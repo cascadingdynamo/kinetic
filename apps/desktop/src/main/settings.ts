@@ -327,6 +327,30 @@ export class SettingsService {
       }
     }
   }
+  /**
+   * The same, for a restart: writes the state (with `statePatch` last), the user and the machine
+   * file now, and throws, naming each, if any of them couldn't be saved (a failed write, or a file
+   * whose changes stay in memory), so nothing is relaunched over unsaved changes. Each file is
+   * tried even when one before it failed.
+   */
+  flushOrThrow(statePatch: Partial<AppState> | (() => Partial<AppState>) = {}): void {
+    const failed: string[] = [];
+    const steps: [string, () => boolean][] = [
+      ["state.json", () => this.stores.state.flushSync(statePatch)],
+      ["settings.json", () => this.stores.user.flushSync()],
+      ["machine.json", () => this.stores.machine.flushSync()],
+    ];
+    for (const [name, flush] of steps) {
+      let ok = false;
+      try {
+        ok = flush();
+      } catch {
+        // counted as failed below
+      }
+      if (!ok) failed.push(name);
+    }
+    if (failed.length > 0) throw new Error(`Couldn't save ${failed.join(", ")}`);
+  }
 
   /** Removes the stored value, so the default applies. */
   async reset(scope: unknown, id: unknown): Promise<void> {

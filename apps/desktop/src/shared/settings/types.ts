@@ -58,6 +58,13 @@ interface SettingBase {
   keywords?: readonly string[];
   /** When a change takes effect; default "live". */
   applies?: "live" | "restart";
+  /**
+   * For `applies: "restart"`: which process reads it once at its start, and so which start its
+   * value waits for. "page" (default; every extension setting): the window's page, which a page
+   * reload starts again (the language). "main": the main process, which only a restart of the app
+   * starts again (Output's limits).
+   */
+  appliesIn?: "page" | "main";
   /** Default "ask". */
   agent?: AgentAccess;
   /**

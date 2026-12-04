@@ -211,18 +211,20 @@ export class ProjectLocalPrefs {
    * is about to be ended (Windows logoff, `session-end.ts`), when queued writes would never run.
    * Makes `.kinetic` (and its `.gitignore`) if needed; writes nothing when no set is waiting, when
    * the file wasn't usable when read, or when `.kinetic` or the file is a link or a file in the
-   * way. Never throws.
+   * way. Never throws. False when sets were waiting and couldn't be written (a restart would lose
+   * them); true otherwise.
    */
-  flushSync(): void {
-    if (this.waiting.length === 0 || this.file.isMemoryOnly) return;
-    if (!ensureFolderSync(this.folder)) return;
+  flushSync(): boolean {
+    if (this.waiting.length === 0) return true;
+    if (this.file.isMemoryOnly) return false;
+    if (!ensureFolderSync(this.folder)) return false;
     // the sets the file already has are in its own pending list
     const later: PlannedWrite[] = this.waiting
       .filter((w) => !w.given)
       .map(
         (w) => () => (w.value === undefined ? { removed: [w.id] } : { patch: { [w.id]: w.value } }),
       );
-    this.file.flushSync(later);
+    return this.file.flushSync(later);
   }
 
   /** One write for every set folded into it: the folder check and a re-read once, then the

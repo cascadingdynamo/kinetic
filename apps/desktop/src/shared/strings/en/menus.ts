@@ -69,6 +69,11 @@ export const menus = {
     slot: "menu",
     note: "Help menu item and command, only while Chromium's sandbox is off: opens the guide on how to run Kinetic with it on.",
   },
+  "command.app.restart": {
+    text: "Restart Kinetic",
+    slot: "menu",
+    note: "Command in the palette's Settings group: saves everything, then closes Kinetic and starts it again with the same project and layout (settings that apply after a restart take effect).",
+  },
   "command.app.settings": {
     text: "Settings",
     slot: "menu",

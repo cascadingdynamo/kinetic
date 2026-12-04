@@ -321,7 +321,15 @@ export const US_SPELLINGS: readonly SpellingPair[] = [
  */
 export const UK_SPELLING_ALLOWED: readonly string[] = [];
 
-/** A button's first word. "Done" is allowed only alone. */
+/** Buttons that stand alone, with no verb after them: "Done" (closes what is finished), "Later"
+    (leaves a suggested action to the user). Each only alone. */
+export const STANDALONE_BUTTONS: readonly string[] = ["Done", "Later"];
+
+/** Busy words: a button's text while its own action runs. Each only alone; a new one is added
+    here, by name. */
+export const BUSY_WORDS: readonly string[] = ["Saving…", "Importing…", "Resetting…"];
+
+/** A button's first word. A word of STANDALONE_BUTTONS or BUSY_WORDS is allowed only alone. */
 export const BUTTON_VERBS: readonly string[] = [
   "Open",
   "Close",
@@ -338,6 +346,7 @@ export const BUTTON_VERBS: readonly string[] = [
   "Try",
   "Reload",
   "Reopen",
+  "Restart",
   "Replace",
   "Remove",
   "Keep",
@@ -709,8 +718,10 @@ function rawFindings(
     const firstWord = (words[0] ?? "").replace(/[.…,:;?]+$/, "");
     if (NEVER_BUTTONS.includes(firstWord))
       add("button-verb", `never "${firstWord}": name the action (verb + object)`);
-    else if (firstWord === "Done") {
-      if (words.length > 1) add("button-verb", `"Done" stands alone`);
+    else if (STANDALONE_BUTTONS.includes(firstWord)) {
+      if (words.length > 1) add("button-verb", `"${firstWord}" stands alone`);
+    } else if (BUSY_WORDS.includes(words[0] ?? "")) {
+      if (words.length > 1) add("button-verb", `a busy word ("${words[0]}") stands alone`);
     } else if (!BUTTON_VERBS.includes(firstWord))
       add("button-verb", `"${firstWord}" is not a button verb (BUTTON_VERBS)`);
   }

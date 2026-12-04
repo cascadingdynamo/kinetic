@@ -65,3 +65,12 @@ export function t<K extends StringKey>(key: K, values: Values = {}): UiText<Slot
 export function userText(s: string): UiText<"data"> {
   return s as UiText<"data">;
 }
+
+/** Names joined as the current language writes a list: "A", "A and B", "A, B and C". English is
+    written as the copy guide has it, without the serial comma (British style). Each name is shown
+    as it is (the user's or a reviewed name), so the result is data. */
+export function listText(names: readonly string[]): UiText<"data"> {
+  const locale = currentLocale();
+  const lang = locale === "en" || locale.startsWith("en-") ? "en-GB" : locale;
+  return userText(new Intl.ListFormat(lang, { type: "conjunction", style: "long" }).format(names));
+}

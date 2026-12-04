@@ -3,6 +3,8 @@
  * Starts the real window app off-screen and answers JSON commands over Node IPC, so tests
  * evaluate JS in the UI window, send real input events and capture its pixels.
  */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import {
   clipboard,
   app as electronApp,
@@ -30,6 +32,7 @@ type Cmd =
   | { id: number; cmd: "idle"; timeoutMs: number; since: number }
   | { id: number; cmd: "capture"; rect?: { x: number; y: number; width: number; height: number } }
   | { id: number; cmd: "folders" }
+  | { id: number; cmd: "restarts" }
   | { id: number; cmd: "errors" }
   | { id: number; cmd: "title" }
   | { id: number; cmd: "closeWindow" }
@@ -46,11 +49,16 @@ type Cmd =
     }
   | { id: number; cmd: "resize"; width: number; height: number }
   | { id: number; cmd: "reducedMotion"; on: boolean }
+  | { id: number; cmd: "axNode"; selector: string }
   | { id: number; cmd: "crashRenderer" }
   | { id: number; cmd: "reload"; timeoutMs: number }
   | { id: number; cmd: "quit" };
 
 const send = (m: unknown) => process.send?.(m);
+/** Attaches the DevTools protocol to the window's page once, for the commands that use it. */
+const attachDebugger = (wc: Electron.WebContents) => {
+  if (!wc.debugger.isAttached()) wc.debugger.attach("1.3");
+};
 const errInfo = (e: unknown) =>
   e instanceof Error
     ? { name: e.name, message: e.message }
@@ -68,6 +76,26 @@ const openDelayMs = Number(process.env.KINETIC_TEST_OPEN_DELAY_MS ?? 0);
 const delayOpen = !!folder && openDelayMs > 0;
 
 const folders: string[] = [];
+
+/**
+ * "Restart now" in place of a real relaunch, which the test would lose: each step as it ran, and,
+ * at the relaunch, what the files the next run reads held then (so a test sees the save came
+ * first).
+ */
+const restarts: {
+  step: "relaunch" | "exit";
+  plan?: unknown;
+  code?: number;
+  files?: Record<string, unknown>;
+}[] = [];
+const readSaved = (name: string): unknown => readJson(join(userDataDir ?? "", name));
+const readJson = (file: string): unknown => {
+  try {
+    return JSON.parse(readFileSync(file, "utf8"));
+  } catch (e) {
+    return { unreadable: String(e) };
+  }
+};
 
 /**
  * The shell has mounted (its key handler and commands are live) this many times: once per page
@@ -229,6 +257,24 @@ startWindowApp({
   testHooks: process.env.KINETIC_TEST_HOOKS !== "0",
   ...(userDataDir ? { userDataDir } : {}),
   ...(folder && !delayOpen ? { folder } : {}),
+  restartSeam: {
+    relaunch: (plan) =>
+      restarts.push({
+        step: "relaunch",
+        plan,
+        files: (() => {
+          const state = readSaved("state.json") as { lastProject?: unknown };
+          const open = typeof state.lastProject === "string" ? state.lastProject : undefined;
+          return {
+            settings: readSaved("settings.json"),
+            state,
+            // the project to reopen, as it is on disk at the relaunch
+            ...(open ? { project: readJson(join(open, "project.json")) } : {}),
+          };
+        })(),
+      }),
+    exit: (code) => restarts.push({ step: "exit", code }),
+  },
   // the driver's own setting (from the harness), honoured by the app only with the test hooks
   ...(process.env.KINETIC_TEST_LOCALES_DIR
     ? { localesDir: process.env.KINETIC_TEST_LOCALES_DIR }
@@ -435,6 +481,8 @@ startWindowApp({
         return { ok: true };
       case "folders":
         return folders;
+      case "restarts":
+        return restarts;
       case "errors":
         return errors;
       case "clipboard":
@@ -457,7 +505,7 @@ startWindowApp({
         return process.env.CHROME_DESKTOP ?? null;
       case "dragFiles": {
         // A native drag of real files or folders, sent through the page's input pipeline.
-        if (!wc.debugger.isAttached()) wc.debugger.attach("1.3");
+        attachDebugger(wc);
         await wc.debugger.sendCommand("Input.dispatchDragEvent", {
           type: c.phase,
           x: 400,
@@ -468,11 +516,42 @@ startWindowApp({
       }
       case "reducedMotion": {
         // The page sees prefers-reduced-motion as the OS setting would give it.
-        if (!wc.debugger.isAttached()) wc.debugger.attach("1.3");
+        attachDebugger(wc);
         await wc.debugger.sendCommand("Emulation.setEmulatedMedia", {
           features: [{ name: "prefers-reduced-motion", value: c.on ? "reduce" : "no-preference" }],
         });
         return { ok: true };
+      }
+      case "axNode": {
+        // The element as the accessibility tree has it (Chromium's own, through the DevTools
+        // protocol): ignored, and why (an inert subtree behind a modal dialog, say), and its name.
+        attachDebugger(wc);
+        const doc = (await wc.debugger.sendCommand("DOM.getDocument", { depth: 0 })) as {
+          root: { nodeId: number };
+        };
+        const { nodeId } = (await wc.debugger.sendCommand("DOM.querySelector", {
+          nodeId: doc.root.nodeId,
+          selector: c.selector,
+        })) as { nodeId: number };
+        if (!nodeId) return null;
+        const { nodes } = (await wc.debugger.sendCommand("Accessibility.getPartialAXTree", {
+          nodeId,
+          fetchRelatives: false,
+        })) as {
+          nodes: {
+            ignored: boolean;
+            ignoredReasons?: { name: string }[];
+            name?: { value?: unknown };
+          }[];
+        };
+        const n = nodes[0];
+        return n
+          ? {
+              ignored: n.ignored,
+              reasons: (n.ignoredReasons ?? []).map((r) => r.name),
+              name: n.name?.value ?? null,
+            }
+          : null;
       }
       case "reload": {
         // From main, as the app's own crash recovery does: the page's location.reload() is a
@@ -517,7 +596,7 @@ startWindowApp({
         .quit((written, error) =>
           answer(
             error === undefined
-              ? { result: { ok: true, written, pids: appPids() } }
+              ? { result: { ok: true, written, notes: app.endingNotes(), pids: appPids() } }
               : { error: errInfo(error) },
           ),
         )

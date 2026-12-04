@@ -248,11 +248,20 @@ describe("buttons", () => {
     expect(rules("button", "Submit Report")).toEqual(["button-verb"]);
   });
 
-  it("starts with a known verb, or is Done alone", () => {
+  it("starts with a known verb, or is Done, Later or a busy word alone", () => {
     expect(lint("button", "Reopen {project}")).toEqual([]);
     expect(lint("button", "Show Diagnostics Folder")).toEqual([]);
     expect(lint("button", "Done")).toEqual([]);
     expect(rules("button", "Done Editing")).toEqual(["button-verb"]);
+    expect(lint("button", "Later")).toEqual([]);
+    expect(rules("button", "Later Today")).toEqual(["button-verb"]);
+    // a busy word alone, while the button's own action runs
+    expect(lint("button", "Saving…")).toEqual([]);
+    expect(rules("button", "Saving Now…")).toEqual(["button-verb"]);
+    expect(rules("button", "Saving")).toEqual(["button-verb"]);
+    // only the listed busy words
+    expect(rules("button", "Setting…")).toEqual(["button-verb"]);
+    expect(rules("button", "Pricing…")).toEqual(["button-verb"]);
     expect(rules("button", "Settings")).toEqual(["button-verb"]);
   });
 });

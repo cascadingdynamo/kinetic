@@ -76,6 +76,8 @@ export class StateStore {
   /** While the file is locked: this session's changes (in `state.json.pending`) and the watch. */
   private lock: PendingLock | undefined;
   private log: PendingLog | undefined;
+  /** A change was made that only memory holds (`memoryOnly`): a restart would lose it. */
+  private unsaved = false;
   /** A notice that comes after the start (still locked after 30 s, or changes set aside). */
   onLateNotice: ((notice: Notice) => void) | undefined;
 
@@ -308,6 +310,7 @@ export class StateStore {
       await this.lock.add(patch);
     } else if (!this.memoryOnly)
       await writeJsonAtomic(this.dir, NAME, { ...next, ...kept }, this.io);
+    else this.unsaved = true;
     this.current = next;
     this.kept = kept;
   }
@@ -332,10 +335,11 @@ export class StateStore {
    * Writes the state now, synchronously: what it is, every update still waiting, then `patch`
    * (see `writeJsonSync`). For the moment the process is about to be ended (Windows logoff),
    * when the queued writes would never run. An update that doesn't validate is left out, and so
-   * is `patch` if working it out throws. Never throws.
+   * is `patch` if working it out throws. Never throws. True when it is all on disk (or beside it
+   * in the pending file), or a memory-only state holds no change; false when the write failed or
+   * a memory-only state holds changes (a restart would lose them), as `KeyedFile.flushSync`.
    */
-  flushSync(patch: Partial<AppState> | (() => Partial<AppState>) = {}): void {
-    if (this.memoryOnly) return;
+  flushSync(patch: Partial<AppState> | (() => Partial<AppState>) = {}): boolean {
     let last: Partial<AppState> = {};
     try {
       last = typeof patch === "function" ? patch() : patch;
@@ -343,7 +347,10 @@ export class StateStore {
       // the rest is still worth writing
     }
     const updates = [...this.pending, last];
-    if (updates.every((p) => Object.keys(p).length === 0)) return;
+    const nothingNew = updates.every((p) => Object.keys(p).length === 0);
+    // memory-only: fine while it holds nothing a restart would lose
+    if (this.memoryOnly) return nothingNew && !this.unsaved;
+    if (nothingNew) return true;
     let next = this.current;
     const kept = { ...this.kept };
     for (const p of updates) {
@@ -363,12 +370,13 @@ export class StateStore {
       ) {
         this.current = next;
         this.kept = kept;
+        return true;
       }
-      return;
+      return false;
     }
-    if (writeJsonSync(this.dir, NAME, { ...next, ...kept })) {
-      this.current = next;
-      this.kept = kept;
-    }
+    if (!writeJsonSync(this.dir, NAME, { ...next, ...kept })) return false;
+    this.current = next;
+    this.kept = kept;
+    return true;
   }
 }

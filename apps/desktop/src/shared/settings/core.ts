@@ -61,6 +61,8 @@ export const CORE_SETTINGS: AnySettingDef[] = [
     title: "settings.appearance.language.title",
     keywords: ["locale", "translation"],
     applies: "restart",
+    // chosen by the page before its first render (ui/settings/language.ts)
+    appliesIn: "page",
     agent: "allowed",
     since: SINCE,
   }),
@@ -121,6 +123,7 @@ export const CORE_SETTINGS: AnySettingDef[] = [
     keywords: ["log", "history"],
     // read when a run starts (main/output-log.ts): from the next launch
     applies: "restart",
+    appliesIn: "main",
     agent: "allowed",
     since: SINCE,
   }),
@@ -134,6 +137,7 @@ export const CORE_SETTINGS: AnySettingDef[] = [
     keywords: ["log", "size"],
     // read when a run starts (main/output-log.ts): from the next launch
     applies: "restart",
+    appliesIn: "main",
     agent: "allowed",
     since: SINCE,
   }),

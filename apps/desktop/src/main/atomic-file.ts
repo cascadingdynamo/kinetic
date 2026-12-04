@@ -8,7 +8,7 @@
 import { randomBytes } from "node:crypto";
 import { readlinkSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import * as fsp from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 
 /**
  * The one seam for the app's file work: the settings stores, the migration and the project
@@ -125,6 +125,43 @@ export function slowIo(io: FileIo, ms: number): FileIo {
     mkdir: slow("mkdir"),
     readdir: slow("readdir"),
     readlink: slow("readlink"),
+  };
+}
+
+/** A file step under way (`traceIo`): which one, on which file (its name only, no folder), and
+    how long it has run. */
+export interface RunningStep {
+  step: keyof FileIo;
+  file: string;
+  ms: number;
+}
+
+/**
+ * `io` that keeps the steps under way, so an ending that gives up at its bound can say which
+ * write held it and for how long (`running`). Results and failures pass through unchanged.
+ */
+export function traceIo(
+  io: FileIo,
+  now: () => number = Date.now,
+): { io: FileIo; running: () => RunningStep[] } {
+  const under = new Set<{ step: keyof FileIo; file: string; at: number }>();
+  const traced =
+    <K extends keyof FileIo>(name: K) =>
+    async (...args: Parameters<FileIo[K]>): Promise<Awaited<ReturnType<FileIo[K]>>> => {
+      const entry = { step: name, file: basename(String(args[0])), at: now() };
+      under.add(entry);
+      try {
+        const step = io[name] as (...a: unknown[]) => Promise<Awaited<ReturnType<FileIo[K]>>>;
+        return await step.apply(io, args);
+      } finally {
+        under.delete(entry);
+      }
+    };
+  const names = Object.keys(REAL_IO) as (keyof FileIo)[];
+  const wrapped = Object.fromEntries(names.map((n) => [n, traced(n)])) as unknown as FileIo;
+  return {
+    io: wrapped,
+    running: () => [...under].map((e) => ({ step: e.step, file: e.file, ms: now() - e.at })),
   };
 }
 

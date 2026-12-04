@@ -17,12 +17,24 @@ const bridge: KineticBridge = {
     version,
     testHooks: testHooksFromArgv(process.argv),
     sandboxDisabled: sandboxOffFromArgv(process.argv),
+    restart: () => ipcRenderer.invoke("app:restart"),
+    onEnding(save) {
+      const on = (_e: unknown, id: number) => {
+        void save().then(
+          (saved) => ipcRenderer.send("app:endingSaved", id, saved),
+          () => ipcRenderer.send("app:endingSaved", id, false),
+        );
+      };
+      ipcRenderer.on("app:ending", on);
+      return () => ipcRenderer.off("app:ending", on);
+    },
   },
   help: {
     openSandboxGuide: () => ipcRenderer.invoke("help:openSandboxGuide"),
   },
   settings: {
     all: () => ipcRenderer.invoke("settings:all"),
+    atStart: () => ipcRenderer.invoke("settings:atStart"),
     set: (scope, id, value) => ipcRenderer.invoke("settings:set", scope, id, value),
     reset: (scope, id) => ipcRenderer.invoke("settings:reset", scope, id),
     onChanged(cb) {

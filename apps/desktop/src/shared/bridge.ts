@@ -98,7 +98,24 @@ export type SafeZoneFile = { file: string; json: unknown } | { file: string; err
 
 export interface KineticBridge {
   /** `sandboxDisabled`: the app started with Chromium's sandbox off (see shared/sandbox.ts). */
-  app: { version: string; testHooks: boolean; sandboxDisabled: boolean };
+  app: {
+    version: string;
+    testHooks: boolean;
+    sandboxDisabled: boolean;
+    /**
+     * Ends this run through the session's one ending (`endRun`, strict: agents stopped, the
+     * page's own saves, settings, the window, the layout state, the project's local prefs, the
+     * log, the clean-exit mark), then starts Kinetic again, which reopens the open project
+     * (main/restart.ts). Rejects, still running, if anything couldn't be saved.
+     */
+    restart(): Promise<void>;
+    /**
+     * Main's ending (a quit, a closed window, a restart) asks the page to save what it holds:
+     * `save` runs (ui/shell/app-ending.ts `saveForEnding`) and its answer goes back
+     * (main/page-ending.ts). Returns the removal.
+     */
+    onEnding(save: () => Promise<boolean>): () => void;
+  };
   help: {
     /** Opens the packaging guide's Ubuntu-based section (a fixed URL) in the browser. */
     openSandboxGuide(): Promise<void>;
@@ -110,6 +127,9 @@ export interface KineticBridge {
   settings: {
     /** Every stored value of both files, unknown and bad ones included. */
     all(): Promise<{ user: Record<string, unknown>; machine: Record<string, unknown> }>;
+    /** The same, as they were when this run of the app started (a page reload keeps them): what a
+        setting that applies after a restart is still using. */
+    atStart(): Promise<{ user: Record<string, unknown>; machine: Record<string, unknown> }>;
     /** Stores `value` as given. Rejects, storing nothing, for a core id in the wrong scope, a value
         its schema refuses (the message is the check's strings key, if it has one), an unknown
         `kinetic.` id, a malformed id, or a value that isn't plain JSON of at most 64 KiB. */

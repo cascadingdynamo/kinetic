@@ -240,10 +240,21 @@ export interface AppHarness {
   capture(rect?: { x: number; y: number; width: number; height: number }): Promise<Buffer>;
   /** Makes the page see prefers-reduced-motion (as the OS setting would), so animations are instant. */
   reducedMotion(on: boolean): Promise<void>;
+  /** The first element matching `selector` in Chromium's accessibility tree: whether it is
+      ignored (and why: "inertElement" behind a modal dialog, say) and its name; null if none. */
+  axNode(selector: string): Promise<{ ignored: boolean; reasons: string[]; name: unknown } | null>;
   /** Console errors the UI window has logged so far. */
   errors(): Promise<string[]>;
   /** Folders the running app was asked to open (its own launch folder, then later launches). */
   folders(): Promise<string[]>;
+  /**
+   * What "Restart now" did, in order: the driver replaces the relaunch and the exit (the app keeps
+   * running), recording the relaunch plan and what settings.json and state.json held at the
+   * relaunch, and the exit code.
+   */
+  restarts(): Promise<
+    { step: "relaunch" | "exit"; plan?: unknown; code?: number; files?: Record<string, unknown> }[]
+  >;
   /** What is on the system clipboard as text. */
   clipboardText(): Promise<string>;
   /** The native window's title. */
@@ -457,6 +468,7 @@ export async function launchApp(o: {
     },
     errors: () => order.readOther(() => driver.call<string[]>({ cmd: "errors" })),
     folders: () => order.readOther(() => driver.call<string[]>({ cmd: "folders" })),
+    restarts: () => order.readOther(() => driver.call({ cmd: "restarts" })),
     clipboardText: () => order.readOther(() => driver.call<string>({ cmd: "clipboard" })),
     title: () => order.readOther(() => driver.call<string>({ cmd: "title" })),
     async closeWindow() {
@@ -486,6 +498,9 @@ export async function launchApp(o: {
     },
     async reducedMotion(on) {
       await driver.call({ cmd: "reducedMotion", on });
+    },
+    async axNode(selector) {
+      return await driver.call({ cmd: "axNode", selector });
     },
     async reload() {
       await driver.call({ cmd: "reload", timeoutMs: OPEN_WAIT_MS });

@@ -11,7 +11,7 @@ import type { LastSession } from "../shared/bridge.js";
 import type { Notice } from "../shared/notices.js";
 import { coreSetting, coreSettings, LANGUAGE_ID } from "../shared/settings/core.js";
 import type { AppState } from "../shared/state-schema.js";
-import { REAL_IO, slowIo } from "./atomic-file.js";
+import { REAL_IO, slowIo, traceIo } from "./atomic-file.js";
 import { beginSystemQuit, closeHeld, holdWindowClose } from "./close-hold.js";
 import {
   clearFatalCrash,
@@ -27,6 +27,7 @@ import {
   holdQuitForWrites,
   makeEndRun,
 } from "./end-run.js";
+import { endingWindow } from "./ending-window.js";
 import {
   type BridgeHandlers,
   registerBridgeHandlers,
@@ -37,14 +38,16 @@ import { reportedAppVersion, slowIoMs } from "./launch-args.js";
 import { safeZonesDir } from "./library.js";
 import { listLocales, localesDirFor } from "./locales.js";
 import { type OutputRun, outputLimits, REPORT_OUTPUT_LINES, startOutputRun } from "./output-log.js";
+import { endingPage, savePage } from "./page-ending.js";
 import { whenPrefsWritten } from "./project-local.js";
+import { createRestart, RESTART_EXIT, type RelaunchPlan, relaunchPlan } from "./restart.js";
 import { sandboxDisabled } from "./sandbox.js";
 import { handleSessionEnd } from "./session-end.js";
 import { clampBounds, SettingsService, SettingsStores } from "./settings.js";
 import { DEFAULT_EXPORT_NAME } from "./settings-transfer.js";
 import { installSmokeHook, readyWhenShellMounts, smokeExit, smokeKeysFromEnv } from "./smoke.js";
 import { startApp } from "./start.js";
-import { finishQuitWrites, flushBoundMs } from "./store-flush.js";
+import { finishQuitWrites, flushBoundMs, LOG_SLICE_MS } from "./store-flush.js";
 import { createUiWindow } from "./ui-window.js";
 
 export interface WindowAppOptions {
@@ -64,12 +67,24 @@ export interface WindowAppOptions {
   localesDir?: string;
   /** Tests: settings export and import use this file instead of asking; needs `testHooks`. */
   settingsFile?: string;
+  /** Tests: what "Restart now" does after saving, in place of relaunching and exiting (a test
+      can't follow a new process); needs `testHooks`. */
+  restartSeam?: RestartSeam;
+}
+
+/** The two last steps of a restart (main/restart.ts), which tests replace. */
+export interface RestartSeam {
+  relaunch(plan: RelaunchPlan): void;
+  exit(code: number): void;
 }
 
 export interface WindowApp {
   window: BrowserWindow;
   /** How long each file step of the stores waits first (the slow-disk mode; 0 when off). */
   slowIoMs: number;
+  /** What the endings so far logged as going wrong (a page that didn't save, a write still
+      running at the bound, with the file steps under way): the test driver's failed quit says it. */
+  endingNotes(): string[];
   /**
    * The session's one ending sequence (`end-run.ts`): the agents' work stopped, the last writes,
    * the log, the clean-exit mark. Every way out runs it and adds only its exit; a restart takes
@@ -88,6 +103,10 @@ export interface WindowApp {
 let currentWindow: BrowserWindow | undefined;
 
 export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowApp> {
+  // The dev wrapper's request (bin/kinetic.mjs) is for this process only: read once, then removed,
+  // so nothing this app starts (an editor, a CLI run) inherits it.
+  const launchEnv = { ...process.env };
+  delete process.env.KINETIC_RESTART_BY_PARENT;
   const userDataDir = o.userDataDir ?? process.env.KINETIC_USER_DATA;
   const diagnostics = startApp({ proc: "app", ...(userDataDir ? { userDataDir } : {}) });
   if (!app.requestSingleInstanceLock({ folder: o.folder ?? null })) {
@@ -119,7 +138,9 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   const localesDir = localesDirFor(dirname(fileURLToPath(import.meta.url)), o);
   // the one file-I/O seam for the settings stores and the project writer; KINETIC_SLOW_IO slows it
   const slowMs = slowIoMs(process.env, app.isPackaged);
-  const io = slowMs > 0 ? slowIo(REAL_IO, slowMs) : REAL_IO;
+  // traced, so an ending that gives up at its bound names the write that held it
+  const traced = traceIo(slowMs > 0 ? slowIo(REAL_IO, slowMs) : REAL_IO);
+  const io = traced.io;
   const stores = await SettingsStores.load(
     app.getPath("userData"),
     io,
@@ -131,6 +152,8 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   if (stores.badIds.length > 0)
     diagnostics.log("warn", "Settings with values that can't be used", { ids: stores.badIds });
   const settings = new SettingsService(stores);
+  // what the settings that apply after a restart are using in this run (`settings:atStart`)
+  const settingsAtStart = settings.all();
   // How the last session ended, read before this one marks itself as running. Only the window app
   // uses the marker; a crash leaves it behind, a normal quit clears it.
   const userData = app.getPath("userData");
@@ -169,8 +192,63 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
       beginSystemQuit();
       app.quit();
     });
+  // "Restart now": the open project becomes the last project, which the next start reopens with
+  // the saved layout; everything is written before the relaunch (main/restart.ts)
+  let reopen: string | undefined;
+  const plan = (): RelaunchPlan =>
+    relaunchPlan({
+      argv: process.argv,
+      execPath: process.execPath,
+      defaultApp: process.defaultApp === true,
+      isPackaged: app.isPackaged,
+      env: launchEnv,
+      platform: process.platform,
+    });
+  const seam: RestartSeam =
+    o.testHooks === true && o.restartSeam
+      ? o.restartSeam
+      : {
+          relaunch: (p) => {
+            if (p.by === "self") app.relaunch({ execPath: p.execPath, args: p.args });
+          },
+          exit: (code) => app.exit(code),
+        };
+  let writesDone: () => Promise<void> = async () => {};
+  /** A quit's ending is under way (it may have joined a restart's): the app is exiting. */
+  let quitEnding = false;
+  // the one ending (`endRun`, strict) between the prepare and the relaunch: nothing else saves
+  const restart = createRestart({
+    prepare: async () => {
+      // the project writes asked for land first; the open project becomes the last project
+      await writesDone();
+      await settings.state.update({ lastProject: reopen });
+      diagnostics.log("info", "Restarting", { by: plan().by });
+    },
+    endRun: (o) => endRun(o),
+    // an edit that arrived during the ending lands before the exit (project.json is written by it)
+    settle: () => writesDone(),
+    relaunch: () => seam.relaunch(plan()),
+    exit: () => seam.exit(plan().by === "parent" ? RESTART_EXIT : 0),
+    // failed after its ending: the app runs on (unless a quit is ending it anyway)
+    resume: () => {
+      if (!quitEnding) runOn();
+    },
+  });
   handlers = registerBridgeHandlers({
     settings,
+    settingsAtStart,
+    restart: async (open) => {
+      reopen = open.project;
+      writesDone = open.writesDone;
+      try {
+        await restart();
+      } catch (e) {
+        diagnostics.log("warn", "Restart: couldn't save first, so the app keeps running", {
+          error: String(e),
+        });
+        throw e;
+      }
+    },
     diagnostics,
     outputRun,
     lastSession: prior,
@@ -243,30 +321,89 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   /**
    * The ending's last saves (`endRun`'s second step): the window's bounds, then every settings,
    * state and project-local write queued so far, in flight or folded, all within one bound
-   * (`finishQuitWrites`; on a slow disk `flushBoundMs`). True once every write has landed.
+   * (`finishQuitWrites`; on a slow disk `flushBoundMs`). True once every write has landed; for a
+   * restart (`strict`), also only once nothing is held in memory alone.
    */
-  const finishWrites = () =>
+  /** What the last ending said went wrong (the test driver reports it with a failed quit). */
+  const endingNotes: string[] = [];
+  const endingLog = (message: string, data?: Record<string, unknown>) => {
+    endingNotes.push(data ? `${message} ${JSON.stringify(data)}` : message);
+    diagnostics.log("warn", message, data);
+  };
+  // the ending's one deadline (store-flush.ts): the page's saves and the writes share it
+  const endingBoundMs = flushBoundMs(slowMs);
+  const finishWrites = ({ strict, boundMs }: { strict: boolean; boundMs: number }) =>
     finishQuitWrites({
       saveBounds: () => saveBounds.saveNow(),
       waits: [() => settings.whenWritten(), whenPrefsWritten],
-      log: (message, data) => diagnostics.log("warn", message, data),
-      boundMs: flushBoundMs(slowMs),
+      log: endingLog,
+      boundMs,
+      strict,
+      running: traced.running,
+      // a restart loses nothing: what is still waiting is written now, and a file that can't be
+      // saved, or holds changes in memory alone, stops it (naming the file)
+      saveRest: () => {
+        settings.flushOrThrow();
+        if (!bridge.flushProjectPrefs())
+          throw new Error("Couldn't save the project's .kinetic/prefs.json");
+      },
     });
+  // once the page has saved, the window goes; it comes back if the app runs on after all
+  const duringEnding = endingWindow(window, saveBounds);
+  const runOn = () => {
+    markRunning(userData);
+    duringEnding.runOn();
+  };
   const endRun = makeEndRun({
+    boundMs: endingBoundMs,
     // M3's agent work stops here first; nothing runs yet
     stopAgents: async () => {},
+    // the page saves what it holds (its layout autosave, its unanswered settings writes)
+    savePage: (boundMs) =>
+      savePage(endingPage(window, ipcMain), {
+        boundMs,
+        log: endingLog,
+      }),
+    pageDone: () => duringEnding.hide(),
     finishWrites,
-    flushLog: () => boundLogFlush(() => diagnostics.flush()),
+    flushLog: () => boundLogFlush(() => diagnostics.flush(), { boundMs: LOG_SLICE_MS }),
     markClean: () => markCleanExit(userData),
+    // a restart's ending that failed, with no quit joined: the app runs on
+    resumed: runOn,
   });
-  holdQuitForWrites(app, () => endRun(), {
-    // a question holding the window's close cancels the quit: then nothing is ended
-    closeHeld: () => closeHeld(window),
-    // a question opened during the ending: the app runs on, so the session is running again
-    resumed: () => markRunning(userData),
-    failed: (error) => diagnostics.log("warn", "Could not end the session cleanly", { error }),
+  // the close button is the quit: the ending runs while the page can still save (lettingGo: the
+  // quit's own close after the ending passes)
+  let quitting = false;
+  holdQuitForWrites(
+    app,
+    () => {
+      quitEnding = true;
+      return endRun();
+    },
+    {
+      // a question holding the window's close cancels the quit: then nothing is ended
+      closeHeld: () => closeHeld(window),
+      // a question opened during the ending: the app runs on, so the session is running again
+      resumed: () => {
+        quitEnding = false;
+        runOn();
+      },
+      failed: (error) => diagnostics.log("warn", "Could not end the session cleanly", { error }),
+      lettingGo: () => {
+        quitting = true;
+      },
+    },
+  );
+  holdWindowClose(window, {
+    quitFirst: {
+      quitting: () => quitting,
+      quit: () => app.quit(),
+      // a question held the quit's close: the quit is cancelled, so the next close is a new quit
+      cancelled: () => {
+        quitting = false;
+      },
+    },
   });
-  holdWindowClose(window);
   // Windows logoff or shutdown sends neither will-quit nor SIGTERM, only this, and Electron ends
   // the process right after it: everything it does is synchronous.
   handleSessionEnd({
@@ -301,6 +438,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   return {
     window,
     slowIoMs: slowMs,
+    endingNotes: () => [...endingNotes],
     endRun,
     quit: (beforeExit) => exitAfterEnd({ endRun, beforeExit, exit: (code) => app.exit(code) }),
   };
@@ -360,8 +498,9 @@ function trackWindowState(
   win: BrowserWindow,
   settings: SettingsService,
   diagnostics: { log(level: "warn", msg: string, data?: Record<string, unknown>): void },
-): { saveNow(): void; now(): AppState["window"] | undefined } {
+): { saveNow(): void; now(): AppState["window"] | undefined; hold(on: boolean): void } {
   let timer: NodeJS.Timeout | undefined;
+  let held = false;
   const now = (): AppState["window"] | undefined => {
     if (win.isDestroyed()) return undefined;
     const b = win.getNormalBounds();
@@ -383,6 +522,7 @@ function trackWindowState(
     });
   };
   const schedule = () => {
+    if (held) return;
     if (timer) clearTimeout(timer);
     timer = setTimeout(save, SAVE_DEBOUNCE_MS);
   };
@@ -405,6 +545,11 @@ function trackWindowState(
         clearTimeout(timer);
         save();
       }
+    },
+    /** On: what the window does is not saved (hidden for the ending, it may report no longer
+        being maximized); off: it is again. */
+    hold(on) {
+      held = on;
     },
   };
 }

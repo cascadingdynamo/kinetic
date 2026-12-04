@@ -1,3 +1,5 @@
+import { RENAME_RETRY_MS } from "./atomic-file.js";
+
 /**
  * The settings writes, finished before the app exits (issue #113): a change made just before a
  * quit (the last project, a layout, a setting) would otherwise be lost while its write is still
@@ -21,6 +23,8 @@ export async function flushStores(
   waits: readonly (() => Promise<void>)[],
   log: FlushLog,
   boundMs: number = FLUSH_WAIT_MS,
+  /** The file steps under way (`traceIo`), named in the log when the bound passes. */
+  running?: () => unknown,
 ): Promise<boolean> {
   let bound: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -30,7 +34,11 @@ export async function flushStores(
         bound = setTimeout(() => r(false), boundMs);
       }),
     ]);
-    if (!ended) log("Settings writes still running at quit", { waitedMs: boundMs });
+    if (!ended)
+      log("Settings writes still running at quit", {
+        waitedMs: boundMs,
+        ...(running ? { running: running() } : {}),
+      });
     return ended;
   } catch (e) {
     log("Settings writes failed at quit", { error: String(e) });
@@ -52,31 +60,67 @@ export const WRITES_AT_QUIT = 2;
 export const PREFS_FOLDER_STEPS = 5 + 3;
 
 /**
- * The quit's bound when every file step first waits `slowMs` (the slow-disk mode,
- * `KINETIC_SLOW_IO`): `FLUSH_WAIT_MS` plus the steps the slowest store may still owe, each
- * `slowMs`. The stores flush side by side, so the slowest one sets it: project-local, with
- * 2 writes x 6 steps + 8 folder steps = 20 (the other stores owe 12). At 400 ms,
- * 5000 + 8000 = 13 000 ms.
+ * The one rule for every bound in the ending (the page's saves, the settings writes, the log):
+ * `FLUSH_WAIT_MS`, plus what the slowest store may still owe at a quit.
+ * - When every file step first waits `slowMs` (the slow-disk mode, `KINETIC_SLOW_IO`): the steps
+ *   it owes, each `slowMs`. The stores flush side by side, so the slowest one sets it:
+ *   project-local, with 2 writes x 6 steps + 8 folder steps = 20 (the other stores owe 12). At
+ *   400 ms, 5000 + 8000 = 13 000 ms.
+ * - On Windows: each owed write's rename may be retried for as long as an antivirus scan or the
+ *   indexer holds the new file (`RENAME_RETRY_MS`, about 2 s), so 2 x 2050 ms more (#165).
+ * Never a fixed number in one step and another in the next.
  */
-export function flushBoundMs(slowMs: number): number {
-  return FLUSH_WAIT_MS + (WRITES_AT_QUIT * STEPS_PER_WRITE + PREFS_FOLDER_STEPS) * slowMs;
+export function flushBoundMs(slowMs: number, platform: NodeJS.Platform = process.platform): number {
+  const retries = platform === "win32" ? WRITES_AT_QUIT * RENAME_RETRY_TOTAL_MS : 0;
+  return FLUSH_WAIT_MS + (WRITES_AT_QUIT * STEPS_PER_WRITE + PREFS_FOLDER_STEPS) * slowMs + retries;
+}
+
+/** The longest a busy rename is retried (`RENAME_RETRY_MS` in all). */
+const RENAME_RETRY_TOTAL_MS = RENAME_RETRY_MS.reduce((a, b) => a + b, 0);
+
+/** The log's own short slice of the ending, after the one deadline the page's saves and the
+    writes share (`makeEndRun`, end-run.ts). The log isn't on the slowed disk. */
+export const LOG_SLICE_MS = 2000;
+
+/** The whole ending's bound: the one deadline (`flushBoundMs`) the page's saves and the writes
+    share, then the log's slice (a hang guard waiting for a quit uses it). */
+export function endingBoundMs(
+  slowMs: number,
+  platform: NodeJS.Platform = process.platform,
+): number {
+  return flushBoundMs(slowMs, platform) + LOG_SLICE_MS;
 }
 
 /**
  * The ending's last saves (the writes step of `endRun`, end-run.ts): the window's bounds (a
  * debounced save run now: it only queues its write), then `flushStores`, whose one bound covers
  * that write too, so a hung disk can't hold the ending past it. True once every write has landed.
+ * `strict` (a restart, which must lose nothing): once they have, `saveRest` writes what is still
+ * waiting and throws, naming it, when something couldn't be saved or is held in memory alone
+ * (`SettingsService.flushOrThrow`, the project's local prefs); that gives false, logged with why.
  */
 export async function finishQuitWrites(o: {
   saveBounds: () => void;
   waits: readonly (() => Promise<void>)[];
   log: FlushLog;
   boundMs?: number;
+  strict?: boolean;
+  saveRest?: () => void;
+  /** The file steps under way (`traceIo`), for the log when the bound passes. */
+  running?: () => unknown;
 }): Promise<boolean> {
   try {
     o.saveBounds();
   } catch (e) {
     o.log("Could not save the window's bounds at quit", { error: String(e) });
   }
-  return flushStores(o.waits, o.log, o.boundMs);
+  const landed = await flushStores(o.waits, o.log, o.boundMs, o.running);
+  if (!landed || o.strict !== true || !o.saveRest) return landed;
+  try {
+    o.saveRest();
+    return true;
+  } catch (e) {
+    o.log("Settings not saved at the end", { error: String(e) });
+    return false;
+  }
 }

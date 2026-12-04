@@ -20,6 +20,8 @@
  * which would sit behind the modal dialog (`routeFeedback`, settings/feedback.ts). An Undo stays
  * offered until the dialog closes or another setting change is the newest; closing never raises a
  * toast. Reset All and Import Settings… ask first (kit `confirm`).
+ * Closing it with a changed setting that applies after a restart opens the restart prompt, once
+ * (`promptAfterSettings`, settings/restart.ts).
  */
 import {
   type ReactNode,
@@ -36,6 +38,7 @@ import { t, type UiText, userText } from "../../shared/strings/index.js";
 import { formatTime, type TimeFormat } from "../../shared/time-format.js";
 import { getSettingsTarget, setOverlay } from "../commands/overlays.js";
 import { runCommand } from "../commands/registry.js";
+import { sendDiag } from "../diagnostics.js";
 import {
   AlertIcon,
   CheckIcon,
@@ -57,14 +60,21 @@ import { SectionList, type SectionListItem, sectionTabId } from "../look/kit/Sec
 import { SegmentedControl } from "../look/kit/SegmentedControl.js";
 import { TextField } from "../look/kit/TextField.js";
 import { Announce, VisuallyHidden } from "../look/kit/VisuallyHidden.js";
-import { type Feedback, resetWithUndo, routeFeedback } from "../settings/feedback.js";
+import {
+  type Feedback,
+  resetSayLater,
+  resetWithUndo,
+  routeFeedback,
+} from "../settings/feedback.js";
 import {
   getValue,
   isChanged,
   listSections,
   listSettings,
+  restartPending,
   subscribeSettings,
 } from "../settings/registry.js";
+import { promptAfterSettings, restartAfterwards } from "../settings/restart.js";
 import { FOCUSABLE, ReadOnlyRow, SettingRow } from "../settings/SettingRow.js";
 import {
   isEmptyQuery,
@@ -135,6 +145,8 @@ export function SettingsDialog({ open }: { open: boolean }) {
   useEffect(() => {
     if (!open) return;
     setSaid((s) => ({ ...s, f: null }));
+    // what waited for a restart when it opened: closing asks once if that changed
+    const waiting = restartPending();
     const stopRoute = routeFeedback((f) => {
       if (hasUndo(f)) offered.current = valuesNow();
       setSaid((s) => nextSaid(s, f));
@@ -146,6 +158,7 @@ export function SettingsDialog({ open }: { open: boolean }) {
     return () => {
       stopRoute();
       stopWatch();
+      promptAfterSettings(waiting);
     };
   }, [open]);
   const projectOpen = useStore((s) => s.project !== null);
@@ -446,6 +459,20 @@ function SearchField({
   );
 }
 
+/** An action of the ⋯ menu that threw where nothing expects it: to the diagnostics log. */
+function reportDropped(msg: string, error: unknown): void {
+  sendDiag({
+    type: "log",
+    payload: {
+      t: new Date().toISOString(),
+      level: "warn",
+      proc: "ui",
+      msg,
+      data: { error: String(error) },
+    },
+  });
+}
+
 /** The dialog's ⋯ menu: Reset {section} (the shown one), Reset All (the shown tab), Export
     Settings…, Import Settings…. */
 function MoreMenu({
@@ -500,15 +527,25 @@ function MoreMenu({
               label: t("settings.dialog.resetAll"),
               disabled: !anyChanged,
               ...(anyChanged ? {} : { hint: t("settings.dialog.resetAll.none") }),
+              // the reset runs inside the question, so "Restart Kinetic Afterwards" (offered
+              // when a setting it resets would then wait for a restart) can follow it there; its
+              // result is said once the question has closed
               onSelect: () =>
                 void confirm({
                   title: t("settings.resetAll.confirm.title"),
                   body: t("settings.resetAll.confirm.body"),
                   action: t("settings.resetAll.confirm.action"),
                   variant: "danger",
-                }).then(async (yes) => {
-                  if (yes) await resetWithUndo(own);
-                }),
+                  run: async () => {
+                    const { count, say } = await resetSayLater(own);
+                    return { changed: count > 0, say };
+                  },
+                  busy: t("settings.resetAll.busy"),
+                  afterwards: restartAfterwards(
+                    own.filter((d) => isChanged(d.id)).map((d) => d.id),
+                    (d) => d.default,
+                  ),
+                }).catch((e: unknown) => reportDropped("Reset All failed", e)),
             },
             { separator: true },
             {
@@ -539,12 +576,24 @@ export type Said = { f: Feedback | null; polite: number; urgent: number };
 const hasUndo = (f: Feedback): boolean => f.kind === "reset" || (f.kind === "done" && !!f.undo);
 const NOTHING_SAID: Said = { f: null, polite: 0, urgent: 0 };
 
-/** The footer after `f` is said. */
+/** The Undo the footer offers for `f`, as a done message's (none: undefined). */
+function undoOf(
+  f: Feedback | null,
+): { label: UiText<"button">; run: () => Promise<void> } | undefined {
+  if (f?.kind === "reset") return { label: t("settings.reset.undo"), run: f.undo };
+  if (f?.kind === "done") return f.undo;
+  return undefined;
+}
+
+/** The footer after `f` is said. A follow-up (`keepUndo`) keeps the Undo still offered. */
 export function nextSaid(prev: Said | null, f: Feedback): Said {
   const p = prev ?? NOTHING_SAID;
-  return f.kind === "failed"
-    ? { f, polite: p.polite, urgent: p.urgent + 1 }
-    : { f, polite: p.polite + 1, urgent: p.urgent };
+  if (f.kind === "failed") return { f, polite: p.polite, urgent: p.urgent + 1 };
+  if (f.kind === "done" && f.keepUndo && !f.undo) {
+    const kept = undoOf(p.f);
+    if (kept) return { f: { ...f, undo: kept }, polite: p.polite + 1, urgent: p.urgent };
+  }
+  return { f, polite: p.polite + 1, urgent: p.urgent };
 }
 
 /**

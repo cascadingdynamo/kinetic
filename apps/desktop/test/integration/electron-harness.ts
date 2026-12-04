@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 // @ts-expect-error plain .mjs script
 import * as distUse from "../../bin/dist-use.mjs";
 import { slowIoMs } from "../../src/main/launch-args.js";
-import { FLUSH_WAIT_MS, flushBoundMs } from "../../src/main/store-flush.js";
+import { endingBoundMs } from "../../src/main/store-flush.js";
 import { assertTestDisplay } from "./display-guard.js";
 
 const desktopDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -299,12 +299,12 @@ export async function startDriver(
     if (notes.length > 0) throw new Error(`ending the app: ${notes.join("; ")}`);
   };
   /** Starts the app's own quit (`start`) and waits for its exit: a quit ends the session first,
-      its last saves included, so on a slow disk their bound grows (flushBoundMs), and so does
-      this hang guard. */
+      its bounded steps included (the page and the writes share one deadline, then the log's
+      slice: `endingBoundMs`, longer on a slow disk and on Windows), so this hang guard is that
+      plus the exit's own 3 s. */
   const endBy = async (start: () => unknown) => {
     await endOrThrow(async () => {
-      const extra = flushBoundMs(slowIoMs(env, false)) - FLUSH_WAIT_MS;
-      const t = setTimeout(() => child.kill("SIGKILL"), 8000 + extra);
+      const t = setTimeout(() => child.kill("SIGKILL"), endingBoundMs(slowIoMs(env, false)) + 3000);
       try {
         await start();
         await exited;
@@ -408,12 +408,13 @@ export async function startDriver(
     },
     async quit() {
       let written: boolean | undefined;
+      let notes: string[] = [];
       await endOrThrow(async () => {
         if (ended()) return undefined;
-        const r = await driver
-          .call<{ pids?: number[]; written?: boolean }>({ cmd: "quit" })
-          .catch(() => ({}) as { pids?: number[]; written?: boolean });
+        type Answer = { pids?: number[]; written?: boolean; notes?: string[] };
+        const r = await driver.call<Answer>({ cmd: "quit" }).catch(() => ({}) as Answer);
         written = r.written;
+        notes = r.notes ?? [];
         const t = setTimeout(() => child.kill("SIGKILL"), 5000);
         await exited;
         clearTimeout(t);
@@ -422,7 +423,11 @@ export async function startDriver(
         return r.pids;
       });
       // the app's quit gave up on a write at its bound: a test reading the files would race it
-      if (written === false) throw new Error("settings writes still running at quit");
+      // (what the ending logged says which step and which write held it)
+      if (written === false)
+        throw new Error(
+          `settings writes still running at quit: ${notes.join("; ") || "(no note)"}`,
+        );
     },
   };
   return driver;

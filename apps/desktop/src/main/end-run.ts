@@ -1,42 +1,117 @@
 /**
  * The one ending sequence of a window session (owner rule: quit, close and restart all end the
- * same way). `endRun` stops the agents' work, then saves (the last writes, bounded:
- * `finishQuitWrites`), flushes the log and marks the session clean. Every way out runs it, and
+ * same way). `endRun` stops the agents' work, has the page save what it holds (its pending
+ * layout autosave, its settings writes not answered yet: `savePage`, bounded; a gone or crashed
+ * page isn't waited for), then saves (the last writes, bounded: `finishQuitWrites`), flushes the
+ * log and marks the session clean. Every way out runs it, and
  * adds only its own exit:
  * - a closed window, Ctrl+C, SIGTERM, a shutdown: Electron's `app.quit()`, held in `before-quit`
- *   until `endRun` has finished (`holdQuitForWrites`), then let go on;
+ *   until `endRun` has finished (`holdQuitForWrites`), then let go on; the window's close button
+ *   becomes that quit (close-hold.ts `quitFirst`), so the page is still there to save;
  * - the test driver: `exitAfterEnd`, then `app.exit(code)`;
  * - the smoke check (`smoke.ts`): `endRun`, then stdout drained and `app.exit(code)`;
- * - later, a restart: `endRun({ strict: true })`, then relaunch and exit.
+ * - a restart (`restart.ts`): `endRun({ strict: true })`, then relaunch and exit; a strict ending
+ *   that fails throws, and the restart puts the session back to running.
  * The one exception is Windows logoff and shutdown (`session-end.ts`): Electron ends the process
  * as soon as that event's listeners return, so it writes everything synchronously instead.
  */
 
 export interface EndRunSteps {
+  /** The ending's one bound (`flushBoundMs`), set when it starts: the page's saves and the writes
+      share it, the page at most half, the writes what is left (the log has its own slice,
+      `LOG_SLICE_MS`). */
+  boundMs: number;
+  /** The clock (a test passes its own). */
+  now?: () => number;
   /** Stops the agents' work (a no-op until M3's agent work lands). */
   stopAgents: () => Promise<void>;
-  /** The last writes (`finishQuitWrites`): true once every one has landed. */
-  finishWrites: () => Promise<boolean>;
+  /** The page saves what it holds within `boundMs` (`savePage`, page-ending.ts): false when it
+      couldn't. */
+  savePage: (boundMs: number) => Promise<boolean>;
+  /** The page has saved (or can't): it isn't needed any more, so the window goes (hidden). */
+  pageDone?: () => void;
+  /** The last writes within `boundMs` (`finishQuitWrites`): true once every one has landed.
+      `strict` (a restart): also true only when nothing is held in memory alone. */
+  finishWrites: (o: { strict: boolean; boundMs: number }) => Promise<boolean>;
   flushLog: () => Promise<void>;
   markClean: () => void;
+  /** A strict ending failed and nothing else is ending the app: the session runs on, so it is
+      marked running again (not clean). */
+  resumed?: () => void;
 }
 
-/** Ends the run; true once every settings write landed. `strict`: throws when one didn't. */
+/** Ends the run; true once the page's saves and every settings write landed. `strict`: throws
+    when one didn't (or, for a restart, a change is held in memory alone). */
 export type EndRun = (o?: { strict?: boolean }) => Promise<boolean>;
 
+/**
+ * One ending at a time: a call while one runs joins it (a quit during a restart, or the other
+ * way round), so the steps run once and the clean-exit mark is written once. A strict call that
+ * joins makes the writes strict if they haven't started. A strict ending that fails throws to its
+ * strict callers; it turns back (`resumed`) only when no lax caller (a quit, which ends the app
+ * anyway) has joined, so a quit never exits with the session marked running.
+ *
+ * One deadline: `boundMs` from the start. The page's saves and the writes share it: the page at
+ * most half (a page that doesn't answer can't take the writes' time), the writes what is left
+ * and never less than half, so a hung disk holds the whole ending (the window frozen on screen until
+ * the page has saved, then hidden) one bound plus the log's slice, not a bound per step.
+ */
 export function makeEndRun(steps: EndRunSteps): EndRun {
+  let current:
+    | { done: Promise<boolean>; strict: boolean; quitJoined: boolean; resumedOnce?: boolean }
+    | undefined;
+  const now = steps.now ?? Date.now;
   return async ({ strict = false } = {}) => {
-    await steps.stopAgents();
-    const written = await steps.finishWrites();
-    await steps.flushLog();
-    steps.markClean();
-    if (strict && !written) throw new Error("settings writes still running at the end");
+    let run = current;
+    if (run) {
+      // A strict call joining writes that already started (lax, a quit's) gets their looser
+      // result: true once they landed, without the restart's check for what is held in memory
+      // alone. The app is quitting anyway, so nothing is lost by the restart not happening.
+      if (strict) run.strict = true;
+      // A quit joining a restart: the restart's strict writes go on, but the quit wins the end
+      // (the app exits, never turned back, `quitJoined`).
+      else run.quitJoined = true;
+    } else {
+      const started: NonNullable<typeof current> = {
+        done: Promise.resolve(true),
+        strict,
+        quitJoined: !strict,
+      };
+      started.done = (async () => {
+        const deadline = now() + steps.boundMs;
+        const left = () => Math.max(0, deadline - now());
+        try {
+          await steps.stopAgents();
+          // the page gets at most half, so a page that doesn't answer (busy, not a slow disk)
+          // still leaves the writes queued before the ending at least half the bound
+          const pageSaved = await steps.savePage(Math.min(left(), steps.boundMs / 2));
+          steps.pageDone?.();
+          // the writes' floor is half the bound, whatever came before them took. M3: the agents'
+          // stop gets its own bounded slice before the deadline starts (it isn't part of it).
+          const writesMs = Math.max(left(), steps.boundMs / 2);
+          const written =
+            (await steps.finishWrites({ strict: started.strict, boundMs: writesMs })) && pageSaved;
+          await steps.flushLog();
+          steps.markClean();
+          return written;
+        } finally {
+          current = undefined;
+        }
+      })();
+      current = started;
+      run = started;
+    }
+    const written = await run.done;
+    if (strict && !written) {
+      if (!run.quitJoined && !run.resumedOnce) {
+        run.resumedOnce = true;
+        steps.resumed?.();
+      }
+      throw new Error("settings not all saved at the end");
+    }
     return written;
   };
 }
-
-/** Real time the ending waits for the log's last lines at most. */
-export const LOG_FLUSH_WAIT_MS = 2000;
 
 /**
  * The log's flush (an append the ending waits on), bounded so a hung disk can't hold the quit.
@@ -47,12 +122,13 @@ export const LOG_FLUSH_WAIT_MS = 2000;
 export async function boundLogFlush(
   flush: () => Promise<void>,
   o: {
-    boundMs?: number;
+    /** The bound (`LOG_SLICE_MS`, the log's own slice of the ending). */
+    boundMs: number;
     wait?: (ms: number) => Promise<void>;
     timedOut?: (ms: number) => void;
-  } = {},
+  },
 ): Promise<void> {
-  const boundMs = o.boundMs ?? LOG_FLUSH_WAIT_MS;
+  const boundMs = o.boundMs;
   const wait = o.wait ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms).unref()));
   const timedOut =
     o.timedOut ??
@@ -121,6 +197,8 @@ export function holdQuitForWrites(
     /** The session runs on after all (a question opened during the ending): mark it running. */
     resumed?: () => void;
     failed?: (error: string) => void;
+    /** The quit after the wait is let through: the windows' close that follows must pass. */
+    lettingGo?: () => void;
   } = {},
 ): void {
   const failed = o.failed ?? (() => {});
@@ -144,6 +222,7 @@ export function holdQuitForWrites(
     if (finished) {
       // this is the quit after the wait: let it go, and arm the hold for the next one
       finished = false;
+      o.lettingGo?.();
       return;
     }
     // a question holds the close: this quit will be cancelled, so end nothing

@@ -7,13 +7,15 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ioOf, REAL_IO, slowIo } from "../../src/main/atomic-file.js";
+import { ioOf, REAL_IO, RENAME_RETRY_MS, slowIo, traceIo } from "../../src/main/atomic-file.js";
 import { SettingsService, SettingsStores } from "../../src/main/settings.js";
 import {
+  endingBoundMs,
   FLUSH_WAIT_MS,
   finishQuitWrites,
   flushBoundMs,
   flushStores,
+  LOG_SLICE_MS,
 } from "../../src/main/store-flush.js";
 
 let dir: string;
@@ -33,6 +35,37 @@ describe("flushStores", () => {
     expect(await flushStores([() => service.whenWritten()], log)).toBe(true);
     expect(JSON.parse(readFileSync(join(dir, "state.json"), "utf8")).lastProject).toBe("/p/b");
     expect(log).not.toHaveBeenCalled();
+  });
+
+  it("a write still running at the bound is named in the log: its step, its file and how long it has run", async () => {
+    const stuck = ioOf({
+      writeFile: (path, data) =>
+        path.includes("state.json.") ? new Promise<void>(() => {}) : REAL_IO.writeFile(path, data),
+    });
+    const traced = traceIo(stuck);
+    const service = new SettingsService(await SettingsStores.load(dir, traced.io));
+    void service.state.update({ lastProject: "/p/a" });
+    const log = vi.fn();
+    expect(await flushStores([() => service.whenWritten()], log, 50, traced.running)).toBe(false);
+    const data = log.mock.calls[0]?.[1] as {
+      running: { step: string; file: string; ms: number }[];
+    };
+    expect(data.running).toHaveLength(1);
+    expect(data.running[0]?.step).toBe("writeFile");
+    expect(data.running[0]?.file).toMatch(/^state\.json\./);
+    expect(data.running[0]?.ms).toBeGreaterThanOrEqual(40);
+  });
+
+  it("traceIo lists only the steps under way: a finished or failed one is gone", async () => {
+    const traced = traceIo(
+      ioOf({
+        rename: () => Promise.reject(Object.assign(new Error("busy"), { code: "EBUSY" })),
+        stat: () => new Promise(() => {}),
+      }),
+    );
+    await expect(traced.io.rename("/a/x.tmp", "/a/x")).rejects.toThrow("busy");
+    void traced.io.stat("/a/settings.json");
+    expect(traced.running().map((r) => `${r.step} ${r.file}`)).toEqual(["stat settings.json"]);
   });
 
   it("a write that never ends doesn't hold the quit past the bound: logged, and it goes on", async () => {
@@ -66,8 +99,23 @@ describe("flushStores", () => {
     // stat, writeFile, chmod, rename) = 12; project-local checks its folder before each of its
     // 2 writes: 5 steps the first time (lstat, mkdir, lstat, lstat, writeNew), 3 once it is
     // there (lstat, lstat, writeNew), so 12 + 8 = 20, the most of any store
-    expect(flushBoundMs(0)).toBe(5000);
-    expect(flushBoundMs(400)).toBe(5000 + 20 * 400);
+    expect(flushBoundMs(0, "linux")).toBe(5000);
+    expect(flushBoundMs(400, "linux")).toBe(5000 + 20 * 400);
+  });
+
+  it("on Windows, adds the busy-rename retries each owed write may take (#165): 2 x 2.05 s", () => {
+    // an antivirus scan or the indexer holds a freshly written file, and the rename is retried
+    // for about 2 s (RENAME_RETRY_MS); each store owes up to 2 writes at a quit
+    const retries = RENAME_RETRY_MS.reduce((a, b) => a + b, 0);
+    expect(retries).toBe(2050);
+    expect(flushBoundMs(0, "win32")).toBe(5000 + 2 * retries);
+    expect(flushBoundMs(400, "win32")).toBe(5000 + 20 * 400 + 2 * retries);
+  });
+
+  it("the whole ending's bound is one deadline (the page's saves and the writes share it) plus the log's short slice", () => {
+    expect(LOG_SLICE_MS).toBe(2000);
+    expect(endingBoundMs(0, "linux")).toBe(flushBoundMs(0, "linux") + LOG_SLICE_MS);
+    expect(endingBoundMs(400, "win32")).toBe(flushBoundMs(400, "win32") + LOG_SLICE_MS);
   });
 });
 
@@ -120,5 +168,67 @@ describe("finishQuitWrites", () => {
     expect(log).toHaveBeenCalledWith("Could not save the window's bounds at quit", {
       error: "Error: window gone",
     });
+  });
+
+  it("strict (a restart): waits for the pending writes, then saves what only memory holds", async () => {
+    const service = new SettingsService(await SettingsStores.load(dir, slowIo(REAL_IO, 20)));
+    void service.set("user", "kinetic.output.runsKept", 20);
+    const order: string[] = [];
+    const written = await finishQuitWrites({
+      saveBounds: () => {},
+      waits: [() => service.whenWritten().then(() => void order.push("writes landed"))],
+      saveRest: () => {
+        order.push("rest saved");
+        service.flushOrThrow();
+      },
+      strict: true,
+      log: vi.fn(),
+    });
+    expect(written).toBe(true);
+    expect(order).toEqual(["writes landed", "rest saved"]);
+    expect(
+      JSON.parse(readFileSync(join(dir, "settings.json"), "utf8")).values[
+        "kinetic.output.runsKept"
+      ],
+    ).toBe(20);
+  });
+
+  it("strict: a rest that can't be saved gives false, logged with why", async () => {
+    const log = vi.fn();
+    const written = await finishQuitWrites({
+      saveBounds: () => {},
+      waits: [],
+      saveRest: () => {
+        throw new Error("Couldn't save state.json");
+      },
+      strict: true,
+      log,
+    });
+    expect(written).toBe(false);
+    expect(log).toHaveBeenCalledWith("Settings not saved at the end", {
+      error: "Error: Couldn't save state.json",
+    });
+  });
+
+  it("strict: the rest isn't tried when a write is still running at the bound", async () => {
+    const saveRest = vi.fn();
+    const written = await finishQuitWrites({
+      saveBounds: () => {},
+      waits: [() => new Promise<void>(() => {})],
+      saveRest,
+      strict: true,
+      log: vi.fn(),
+      boundMs: 20,
+    });
+    expect(written).toBe(false);
+    expect(saveRest).not.toHaveBeenCalled();
+  });
+
+  it("not strict (a quit): the rest isn't saved here", async () => {
+    const saveRest = vi.fn();
+    expect(
+      await finishQuitWrites({ saveBounds: () => {}, waits: [], saveRest, log: vi.fn() }),
+    ).toBe(true);
+    expect(saveRest).not.toHaveBeenCalled();
   });
 });

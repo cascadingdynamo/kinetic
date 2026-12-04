@@ -47,6 +47,50 @@ describe("holding the window's close", () => {
     expect(win.focus).toHaveBeenCalled();
     expect(wc.send).toHaveBeenCalledWith("window:closeBlocked");
   });
+  it("an unheld close ends the app through its quit (the one ending, with the page still there); the quit's own close passes", () => {
+    const { win, wc, close } = fakeWindow();
+    let quitting = false;
+    const quit = vi.fn();
+    holdWindowClose(win as never, { quitFirst: { quitting: () => quitting, quit } });
+    expect(close()).toBe(true); // the close button: the window stays while the app ends
+    expect(quit).toHaveBeenCalledTimes(1);
+    quitting = true; // the ending is over and the quit closes the windows
+    expect(close()).toBe(false);
+    expect(quit).toHaveBeenCalledTimes(1);
+    // a held close still only brings the question forward
+    quitting = false;
+    setCloseHeld(wc as never, true);
+    expect(close()).toBe(true);
+    expect(quit).toHaveBeenCalledTimes(1);
+    setCloseHeld(wc as never, false);
+  });
+
+  it("a quit whose close a question holds is cancelled: the next close is a new quit through the ending", () => {
+    const { win, wc, close } = fakeWindow();
+    let quitting = false;
+    const quit = vi.fn(() => {
+      quitting = true; // as the hold's lettingGo does once the ending is over
+    });
+    holdWindowClose(win as never, {
+      quitFirst: {
+        quitting: () => quitting,
+        quit,
+        cancelled: () => {
+          quitting = false;
+        },
+      },
+    });
+    expect(close()).toBe(true);
+    // a question opened just as the quit closed the window: its close is held, the quit cancelled
+    setCloseHeld(wc as never, true);
+    expect(close()).toBe(true);
+    expect(quitting).toBe(false);
+    setCloseHeld(wc as never, false);
+    // the next close goes through the quit (and its ending) again
+    expect(close()).toBe(true);
+    expect(quit).toHaveBeenCalledTimes(2);
+  });
+
   it("a quit the system asked for is never held (these two run last: it cannot be undone)", () => {
     const { win, wc, close } = fakeWindow();
     holdWindowClose(win as never);

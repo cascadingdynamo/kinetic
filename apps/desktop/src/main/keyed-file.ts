@@ -748,11 +748,13 @@ export class KeyedFile {
    * (see `writeJsonSync`). Nothing is written when no write is waiting or the file is memory-only.
    * A waiting `update` whose function throws is left out. `later`: writes the caller has queued
    * but not yet given to this file (project-local prefs), applied after the file's own. Never
-   * throws.
+   * throws. True when everything it holds is on disk (or beside it in the pending file); false
+   * when the write failed or a memory-only file holds changes (a restart would lose them).
    */
-  flushSync(later: readonly PlannedWrite[] = []): void {
+  flushSync(later: readonly PlannedWrite[] = []): boolean {
     const plans = [...this.pending, ...later];
-    if (this.memoryOnly || plans.length === 0) return;
+    if (this.memoryOnly) return !this.unsaved && plans.length === 0;
+    if (plans.length === 0) return true;
     let values: Record<string, unknown> = { ...this.content.values };
     const changes: { patch: Record<string, unknown>; removed: readonly string[] }[] = [];
     for (const plan of plans) {
@@ -767,13 +769,15 @@ export class KeyedFile {
     }
     if (this.lock) {
       // locked: the changes go beside it, as every write does meanwhile
-      if (this.lock.addSync(this.dir, this.name, changes))
-        this.content = { ...this.content, values };
-      return;
+      if (!this.lock.addSync(this.dir, this.name, changes)) return false;
+      this.content = { ...this.content, values };
+      return true;
     }
     const next = { ...this.content, values };
-    if (writeJsonSync(this.dir, this.name, { version: next.version, values, ...next.rest }))
-      this.content = next;
+    if (!writeJsonSync(this.dir, this.name, { version: next.version, values, ...next.rest }))
+      return false;
+    this.content = next;
+    return true;
   }
 
   /** Resolves once every change asked for so far is written (or its write has failed). */
@@ -873,7 +877,10 @@ export class KeyedFile {
         { version: next.version, values: next.values, ...next.rest },
         this.io,
       );
-    }
+    } else this.unsaved = true;
     this.content = next;
   }
+
+  /** A change was made that only memory holds (`memoryOnly`): a restart would lose it. */
+  private unsaved = false;
 }

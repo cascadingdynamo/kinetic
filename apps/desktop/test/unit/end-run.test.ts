@@ -11,21 +11,26 @@ import {
   boundLogFlush,
   exitAfterEnd,
   holdQuitForWrites,
-  LOG_FLUSH_WAIT_MS,
   makeEndRun,
 } from "../../src/main/end-run.js";
+import { flushBoundMs } from "../../src/main/store-flush.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
 
 /** endRun's steps, each noting itself in `order`. */
-const steps = (written = true) => {
+const steps = (written = true, pageSaved = true) => {
   const order: string[] = [];
   return {
     order,
+    boundMs: 10_000,
     stopAgents: async () => {
       order.push("agents");
     },
-    finishWrites: async () => {
-      order.push("writes");
+    savePage: async () => {
+      order.push("page");
+      return pageSaved;
+    },
+    finishWrites: async (o: { strict: boolean; boundMs: number }) => {
+      order.push(o.strict ? "writes (strict)" : "writes");
       return written;
     },
     flushLog: async () => {
@@ -38,22 +43,198 @@ const steps = (written = true) => {
 };
 
 describe("makeEndRun", () => {
-  it("stops the agents' work, then the writes, the log and the clean-exit mark, in that order", async () => {
+  it("stops the agents' work, then the page's saves, the writes, the log and the clean-exit mark, in that order", async () => {
     const s = steps();
     expect(await makeEndRun(s)()).toBe(true);
-    expect(s.order).toEqual(["agents", "writes", "log", "clean"]);
+    expect(s.order).toEqual(["agents", "page", "writes", "log", "clean"]);
   });
 
-  it("gives false when a write was still running at the bound; strict mode throws then", async () => {
+  it("gives false when a write wasn't saved by the bound; strict mode throws then", async () => {
     const lax = steps(false);
     expect(await makeEndRun(lax)()).toBe(false);
-    expect(lax.order).toEqual(["agents", "writes", "log", "clean"]);
+    expect(lax.order).toEqual(["agents", "page", "writes", "log", "clean"]);
     const strict = steps(false);
     await expect(makeEndRun(strict)({ strict: true })).rejects.toThrow(
-      "settings writes still running at the end",
+      "settings not all saved at the end",
     );
-    expect(strict.order).toEqual(["agents", "writes", "log", "clean"]);
+    // the writes step hears it is strict (a restart: nothing may be left only in memory)
+    expect(strict.order).toEqual(["agents", "page", "writes (strict)", "log", "clean"]);
     expect(await makeEndRun(steps(true))({ strict: true })).toBe(true);
+  });
+});
+
+describe("makeEndRun keeps one deadline for the whole ending", () => {
+  it("the page's saves and the writes share one bound: the page at most half, the writes what is left", async () => {
+    let clock = 0;
+    const s = steps();
+    const heard: number[] = [];
+    await makeEndRun({
+      ...s,
+      boundMs: 10_000,
+      now: () => clock,
+      savePage: async (boundMs) => {
+        heard.push(boundMs);
+        clock += 3000;
+        return true;
+      },
+      finishWrites: async (o) => {
+        heard.push(o.boundMs);
+        return true;
+      },
+    })();
+    expect(heard).toEqual([5000, 7000]);
+  });
+
+  it("a page that doesn't answer (a busy page) uses its whole share; the writes still get at least half", async () => {
+    let clock = 0;
+    const heard: number[] = [];
+    await makeEndRun({
+      ...steps(),
+      boundMs: 10_000,
+      now: () => clock,
+      savePage: async (boundMs) => {
+        clock += boundMs;
+        return false;
+      },
+      finishWrites: async (o) => {
+        heard.push(o.boundMs);
+        return true;
+      },
+    })();
+    expect(heard).toEqual([5000]);
+  });
+
+  it("a slow step before them that uses up the deadline still leaves the writes half the bound", async () => {
+    let clock = 0;
+    const heard: number[] = [];
+    await makeEndRun({
+      ...steps(),
+      boundMs: 1000,
+      now: () => clock,
+      stopAgents: async () => {
+        clock += 5000;
+      },
+      finishWrites: async (o) => {
+        heard.push(o.boundMs);
+        return true;
+      },
+    })();
+    expect(heard).toEqual([500]);
+  });
+
+  it("hides the window once the page has saved, before the writes (the page isn't needed then)", async () => {
+    const s = steps();
+    await makeEndRun({ ...s, pageDone: () => s.order.push("hidden") })();
+    expect(s.order).toEqual(["agents", "page", "hidden", "writes", "log", "clean"]);
+  });
+});
+
+describe("makeEndRun and the page's saves", () => {
+  it("a page that couldn't save makes the run unwritten: a quit goes on, strict (a restart) throws", async () => {
+    const lax = steps(true, false);
+    expect(await makeEndRun(lax)()).toBe(false);
+    expect(lax.order).toEqual(["agents", "page", "writes", "log", "clean"]);
+    await expect(makeEndRun(steps(true, false))({ strict: true })).rejects.toThrow(
+      "settings not all saved at the end",
+    );
+  });
+});
+
+describe("makeEndRun runs one ending at a time", () => {
+  /** Steps whose writes wait for `release`, so a second call comes while the first runs. */
+  const gated = (written = true) => {
+    const s = steps(written);
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    return {
+      ...s,
+      finishWrites: async (o: { strict: boolean; boundMs: number }) => {
+        await gate;
+        return s.finishWrites(o);
+      },
+      release: () => release(),
+    };
+  };
+
+  it("a restart (strict) and a quit together run one ending; both hear it, the session ends clean", async () => {
+    const s = gated();
+    const resumed = vi.fn();
+    const endRun = makeEndRun({ ...s, resumed });
+    const restart = endRun({ strict: true });
+    const quit = endRun();
+    await Promise.resolve();
+    s.release();
+    expect(await restart).toBe(true);
+    expect(await quit).toBe(true);
+    expect(s.order).toEqual(["agents", "page", "writes (strict)", "log", "clean"]);
+    expect(resumed).not.toHaveBeenCalled();
+  });
+
+  it("a strict call joining a running quit upgrades its writes to strict", async () => {
+    const s = gated();
+    const endRun = makeEndRun(s);
+    const quit = endRun();
+    const restart = endRun({ strict: true });
+    s.release();
+    await Promise.all([quit, restart]);
+    expect(s.order).toEqual(["agents", "page", "writes (strict)", "log", "clean"]);
+  });
+
+  it("a strict call joining a quit whose writes already started gets the quit's looser result, and doesn't turn back", async () => {
+    const s = steps();
+    let writing: () => void = () => {};
+    const started = new Promise<void>((r) => (writing = r));
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    const resumed = vi.fn();
+    const endRun = makeEndRun({
+      ...s,
+      resumed,
+      finishWrites: async (o) => {
+        writing();
+        await gate;
+        return s.finishWrites(o);
+      },
+    });
+    const quit = endRun();
+    await started;
+    const restart = endRun({ strict: true });
+    release();
+    // the writes ran lax (nothing held in memory alone was checked), and the restart hears true
+    expect(await restart).toBe(true);
+    expect(await quit).toBe(true);
+    expect(s.order).toEqual(["agents", "page", "writes", "log", "clean"]);
+    expect(resumed).not.toHaveBeenCalled();
+  });
+
+  it("a failed strict ending turns back (the session runs on) only when no quit joined it", async () => {
+    const alone = gated(false);
+    const resumedAlone = vi.fn();
+    const endAlone = makeEndRun({ ...alone, resumed: resumedAlone });
+    const r1 = endAlone({ strict: true });
+    alone.release();
+    await expect(r1).rejects.toThrow("settings not all saved at the end");
+    expect(resumedAlone).toHaveBeenCalledTimes(1);
+
+    // a quit joined: the app ends anyway, so the session stays marked clean (no false crash)
+    const both = gated(false);
+    const resumed = vi.fn();
+    const endBoth = makeEndRun({ ...both, resumed });
+    const restart = endBoth({ strict: true });
+    const quit = endBoth();
+    both.release();
+    await expect(restart).rejects.toThrow("settings not all saved at the end");
+    expect(await quit).toBe(false);
+    expect(resumed).not.toHaveBeenCalled();
+    expect(both.order.filter((o) => o === "clean")).toEqual(["clean"]);
+  });
+
+  it("once an ending is over, the next call runs a new one", async () => {
+    const s = steps();
+    const endRun = makeEndRun(s);
+    await endRun();
+    await endRun();
+    expect(s.order.filter((o) => o === "clean")).toHaveLength(2);
   });
 });
 
@@ -69,6 +250,7 @@ describe("exitAfterEnd", () => {
     });
     expect(s.order).toEqual([
       "agents",
+      "page",
       "writes",
       "log",
       "clean",
@@ -162,7 +344,7 @@ describe("holdQuitForWrites", () => {
       held = false; // the user answered the question and quits again: now it ends
       app.quit();
       await vi.waitFor(() => expect(app.quits).toBe(1));
-      expect(s.order).toEqual(["agents", "writes", "log"]);
+      expect(s.order).toEqual(["agents", "page", "writes", "log"]);
       expect(marker()).toBe("clean");
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -203,10 +385,11 @@ describe("holdQuitForWrites with endRun (the user's quit)", () => {
       },
     };
     const s = steps();
-    holdQuitForWrites(app, makeEndRun(s));
+    holdQuitForWrites(app, makeEndRun(s), { lettingGo: () => s.order.push("let go") });
     app.quit();
     await vi.waitFor(() => expect(quits).toBe(1));
-    expect(s.order).toEqual(["agents", "writes", "log", "clean"]);
+    // the quit after the wait is told before the windows close (their close then passes)
+    expect(s.order).toEqual(["agents", "page", "writes", "log", "clean", "let go"]);
   });
 
   it("an ending that throws is logged, and the quit still goes on", async () => {
@@ -250,28 +433,27 @@ describe("boundLogFlush", () => {
   it("a log flush that never ends is let go at the bound, and said on stderr", async () => {
     const g = gate();
     const timedOut = vi.fn();
+    const bound = flushBoundMs(0, "linux");
     const ended = boundLogFlush(() => new Promise<void>(() => {}), {
+      boundMs: bound,
       wait: g.wait,
       timedOut,
     });
-    expect(g.asked).toEqual([LOG_FLUSH_WAIT_MS]);
+    expect(g.asked).toEqual([bound]);
     g.pass();
     await ended;
-    expect(timedOut).toHaveBeenCalledWith(LOG_FLUSH_WAIT_MS);
+    expect(timedOut).toHaveBeenCalledWith(bound);
   });
 
   it("a flush that ends first (or fails) needs no bound and says nothing", async () => {
     const timedOut = vi.fn();
-    await boundLogFlush(async () => {}, { wait: gate().wait, timedOut });
+    await boundLogFlush(async () => {}, { boundMs: 1000, wait: gate().wait, timedOut });
     await boundLogFlush(() => Promise.reject(new Error("disk full")), {
+      boundMs: 1000,
       wait: gate().wait,
       timedOut,
     });
     expect(timedOut).not.toHaveBeenCalled();
-  });
-
-  it("bounds the log at 2 s", () => {
-    expect(LOG_FLUSH_WAIT_MS).toBe(2000);
   });
 });
 
@@ -304,7 +486,7 @@ describe("holdQuitForWrites and the close guard", () => {
     });
     a.quit();
     await vi.waitFor(() => expect(a.quits).toBe(1));
-    expect(s.order).toEqual(["agents", "writes", "log", "clean"]);
+    expect(s.order).toEqual(["agents", "page", "writes", "log", "clean"]);
     a.quit();
     await vi.waitFor(() => expect(a.quits).toBe(2));
     expect(failed).toHaveBeenCalledTimes(1);
