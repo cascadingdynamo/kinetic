@@ -383,3 +383,11 @@ describe("test profiles", () => {
     }
   });
 });
+
+describe("runKind (the integration run's kind in the heavy-lock queue)", () => {
+  it("is a run of named files when any plain argument narrows it, else the full suite", () => {
+    expect(wrapper.runKind([])).toBe("suite");
+    expect(wrapper.runKind(["--reporter=dot"])).toBe("suite");
+    expect(wrapper.runKind(["apps/desktop/test/integration/x.test.ts"])).toBe("files");
+  });
+});
