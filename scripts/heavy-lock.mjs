@@ -988,8 +988,12 @@ function lineReader(stream) {
 // another process (its leader's start time differs from the one it was told) is never
 // signalled, checked before the SIGTERM and again before the SIGKILL: while any member of our
 // group lives, Linux gives its number to no one else, so a live leader with another start means
-// our group is gone and the number was reused. $3 is the proc folder (a test seam).
-const HOLDER_SCRIPT = `exec 9>>"$1" || exit 3
+// our group is gone and the number was reused. It ignores SIGPIPE: an owner that dies while
+// the holder answers it (a "try" after giving way) closes the pipe the answer goes to, and the
+// holder must not die of that before it ends the groups. $3 is the proc folder (a test seam).
+// Exported for its tests.
+export const HOLDER_SCRIPT = `exec 9>>"$1" || exit 3
+trap '' PIPE
 proc=\${3:-/proc}
 held=
 ever=

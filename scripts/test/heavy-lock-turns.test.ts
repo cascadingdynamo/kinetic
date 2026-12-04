@@ -870,9 +870,13 @@ describe.skipIf(process.platform !== "linux")(
       });
       const ownerExited = new Promise((r) => owner.on("exit", r));
       let guarded = 0;
-      const w = waiter(env, waiterM);
+      let w: ReturnType<typeof waiter> | null = null;
       try {
+        // The guarded child writes its marker only once it runs under the owner's lock (the
+        // gate opens after the guard). Start the other job only then: started at once, it can
+        // take the lock first on a slow machine, and the owner would never start the child.
         guarded = await waitForMarker(guardedM);
+        w = waiter(env, waiterM);
         // the waiter runs: the owner has given way
         await waitForMarker(waiterM);
         owner.kill("SIGKILL");
@@ -893,9 +897,56 @@ describe.skipIf(process.platform !== "linux")(
         expect(await next.exited).toBe(0);
       } finally {
         owner.kill("SIGKILL");
-        w.c.kill("SIGKILL");
+        w?.c.kill("SIGKILL");
         if (guarded && alive(guarded)) process.kill(guarded, "SIGKILL");
       }
     }, 40_000);
   },
 );
+
+describe.skipIf(process.platform !== "linux")("the holder outlives its owner's pipe", () => {
+  it("an owner that dies while the holder answers a try: the holder still ends the guarded groups (no SIGPIPE death)", async () => {
+    // The holder answers each "try" on its stdout. An owner that has given way tries again
+    // and again; if it dies meanwhile, the answer goes to a closed pipe. The holder must not
+    // die of that before it ends the groups it guards.
+    const flock = execFileSync("sh", ["-c", "command -v flock"], { encoding: "utf8" }).trim();
+    const lockPath = join(dir, "pipe.lock");
+    const holder = (stdio: "pipe" | "ignore") =>
+      spawn("/bin/sh", ["-c", heavy.HOLDER_SCRIPT, "sh", lockPath, flock], {
+        stdio: ["pipe", stdio, "ignore"],
+        detached: true,
+      });
+    // another job holds the lock, so a try waits its 1 s and answers "busy"
+    const other = holder("pipe");
+    other.stdin?.write("try\n");
+    await new Promise<void>((r) =>
+      other.stdout?.on("data", (d) => {
+        if (String(d).includes("locked")) r();
+      }),
+    );
+    const marker = join(dir, "pipe-guarded");
+    const child = spawn(
+      process.execPath,
+      ["-e", `${writeMarker(marker)} setInterval(() => {}, 1000);`],
+      {
+        stdio: "ignore",
+        detached: true,
+      },
+    );
+    const pid = await waitForMarker(marker);
+    const h = holder("pipe");
+    const hExited = new Promise((r) => h.on("exit", (code, sig) => r(sig ?? code)));
+    try {
+      h.stdin?.write(`${pid} ${heavy.procStart(pid)}\n`);
+      h.stdin?.write("try\n");
+      // the owner dies: its end of both pipes closes while the holder waits in flock
+      h.stdout?.destroy();
+      h.stdin?.end();
+      await vi.waitFor(() => expect(alive(pid)).toBe(false), { timeout: 15_000 });
+      expect(await hExited).toBe(0);
+    } finally {
+      if (alive(pid)) child.kill("SIGKILL");
+      other.stdin?.end("done\n");
+    }
+  }, 30_000);
+});
