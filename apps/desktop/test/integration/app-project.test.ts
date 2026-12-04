@@ -213,6 +213,22 @@ describe("a project that won't open, with the start screen up", () => {
   });
 });
 
+describe("quitting saves the last project", () => {
+  // SIGTERM quits through the real before-quit hold (the logout path), with no settle first: the
+  // open's last-project write still lands, so the next start opens the project again
+  it("after a SIGTERM with no settle first, the next start opens the last project", async () => {
+    const userDataDir = temp();
+    const dir = join(temp(), "last-term");
+    cpSync(join(desktopDir, "test", "fixtures", "ok"), dir, { recursive: true });
+    app = await launchApp({ size: [1280, 800], userDataDir, folder: dir });
+    await until(app, `!${START}`);
+    await app.signal("SIGTERM");
+    app = await launchApp({ size: [1280, 800], userDataDir });
+    await until(app, `!${START}`);
+    expect(await app.title()).toBe("last-term – Kinetic");
+  });
+});
+
 describe("dropping a folder", () => {
   it("dropping exactly one folder shows 'Open Project' overlay and opens it; a file shows nothing", async () => {
     app = await launchApp({ size: [1280, 800] });

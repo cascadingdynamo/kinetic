@@ -9,7 +9,12 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ioOf, REAL_IO, slowIo } from "../../src/main/atomic-file.js";
 import { SettingsService, SettingsStores } from "../../src/main/settings.js";
-import { FLUSH_WAIT_MS, flushStores } from "../../src/main/store-flush.js";
+import {
+  FLUSH_WAIT_MS,
+  finishQuitWrites,
+  flushBoundMs,
+  flushStores,
+} from "../../src/main/store-flush.js";
 
 let dir: string;
 beforeEach(() => {
@@ -55,5 +60,66 @@ describe("flushStores", () => {
 
   it("bounds the wait at 5 s, as the app's ending bounds its stop", () => {
     expect(FLUSH_WAIT_MS).toBe(5000);
+  });
+
+  it("on a slow disk, adds the steps a quit may still owe: 17 a store, each slowMs", () => {
+    // 2 writes (in flight + folded) x 6 steps (realpath, readlink, stat, writeFile, chmod,
+    // rename), plus 5 project-local folder steps (lstat, mkdir, lstat, lstat, writeNew)
+    expect(flushBoundMs(0)).toBe(5000);
+    expect(flushBoundMs(400)).toBe(5000 + 17 * 400);
+  });
+});
+
+describe("finishQuitWrites", () => {
+  it("a stuck state write and a pending bounds save still end within the bound", async () => {
+    const stuck = ioOf({
+      writeFile: (path, data) =>
+        path.includes("state.json.") ? new Promise<void>(() => {}) : REAL_IO.writeFile(path, data),
+    });
+    const service = new SettingsService(await SettingsStores.load(dir, stuck));
+    void service.state.update({ lastProject: "/p/a" });
+    let boundsSaved = false;
+    const log = vi.fn();
+    const start = Date.now();
+    const written = await finishQuitWrites({
+      // the debounced bounds save, run now: it only queues its write
+      saveBounds: () => {
+        boundsSaved = true;
+        void service.state.update({ lastProject: "/p/b" });
+      },
+      waits: [() => service.whenWritten()],
+      log,
+      boundMs: 50,
+    });
+    expect(written).toBe(false);
+    expect(boundsSaved).toBe(true);
+    expect(Date.now() - start).toBeLessThan(2000);
+    expect(log).toHaveBeenCalledWith("Settings writes still running at quit", { waitedMs: 50 });
+  });
+
+  it("gives true once the bounds save and every store's writes have landed", async () => {
+    const service = new SettingsService(await SettingsStores.load(dir, slowIo(REAL_IO, 20)));
+    const written = await finishQuitWrites({
+      saveBounds: () => void service.state.update({ lastProject: "/p/c" }),
+      waits: [() => service.whenWritten()],
+      log: vi.fn(),
+    });
+    expect(written).toBe(true);
+    expect(JSON.parse(readFileSync(join(dir, "state.json"), "utf8")).lastProject).toBe("/p/c");
+  });
+
+  it("a bounds save that throws is logged and the stores still flush", async () => {
+    const log = vi.fn();
+    const written = await finishQuitWrites({
+      saveBounds: () => {
+        throw new Error("window gone");
+      },
+      waits: [],
+      log,
+    });
+    expect(written).toBe(true);
+    expect(log).toHaveBeenCalledWith("Could not save the window's bounds at quit", {
+      error: "Error: window gone",
+    });
   });
 });

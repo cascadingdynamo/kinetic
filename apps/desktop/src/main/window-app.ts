@@ -35,7 +35,7 @@ import { clampBounds, SettingsService, SettingsStores } from "./settings.js";
 import { DEFAULT_EXPORT_NAME } from "./settings-transfer.js";
 import { installSmokeHook, readyWhenShellMounts, smokeExit } from "./smoke.js";
 import { startApp } from "./start.js";
-import { flushStores } from "./store-flush.js";
+import { finishQuitWrites, flushBoundMs } from "./store-flush.js";
 import { createUiWindow } from "./ui-window.js";
 
 export interface WindowAppOptions {
@@ -61,6 +61,9 @@ export interface WindowApp {
   window: BrowserWindow;
   /** How long each file step of the stores waits first (the slow-disk mode; 0 when off). */
   slowIoMs: number;
+  /** What `quit` does before the exit: the last saves (`finishQuitWrites`), the log, the clean-exit
+      mark. False when a settings write was still running at the bound. */
+  prepareQuit(): Promise<boolean>;
   quit(): Promise<void>;
 }
 
@@ -216,16 +219,18 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   /**
    * Every quit's last saves, the one sequence for each way out (a closed window, Ctrl+C or
    * SIGTERM, the test driver): the window's bounds, then every settings, state and project-local
-   * write still in flight or folded, within `FLUSH_WAIT_MS` (`flushStores`).
+   * write still in flight or folded, all within one bound (`finishQuitWrites`; on a slow disk
+   * `flushBoundMs`). True once every write has landed.
    */
-  const finishWrites = async () => {
-    await saveBounds.flush();
-    await flushStores([() => settings.whenWritten(), whenPrefsWritten], (message, data) =>
-      diagnostics.log("warn", message, data),
-    );
-  };
+  const finishWrites = () =>
+    finishQuitWrites({
+      saveBounds: () => saveBounds.saveNow(),
+      waits: [() => settings.whenWritten(), whenPrefsWritten],
+      log: (message, data) => diagnostics.log("warn", message, data),
+      boundMs: flushBoundMs(slowMs),
+    });
   // `will-quit` can't wait for a write: hold the quit here until they have landed, then go on
-  let finishing: Promise<void> | undefined;
+  let finishing: Promise<unknown> | undefined;
   let finished = false;
   app.on("before-quit", (e) => {
     if (finished) return;
@@ -266,13 +271,18 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     window.webContents.once("did-finish-load", () => resolve());
     window.webContents.once("did-fail-load", () => resolve());
   });
+  const prepareQuit = async () => {
+    const written = await finishWrites();
+    await diagnostics.flush();
+    markCleanExit(userData);
+    return written;
+  };
   return {
     window,
     slowIoMs: slowMs,
+    prepareQuit,
     async quit() {
-      await finishWrites();
-      await diagnostics.flush();
-      markCleanExit(userData);
+      await prepareQuit();
       app.exit(0);
     },
   };
@@ -332,9 +342,8 @@ function trackWindowState(
   win: BrowserWindow,
   settings: SettingsService,
   diagnostics: { log(level: "warn", msg: string, data?: Record<string, unknown>): void },
-): { flush(): Promise<void>; now(): AppState["window"] | undefined } {
+): { saveNow(): void; now(): AppState["window"] | undefined } {
   let timer: NodeJS.Timeout | undefined;
-  let pending: Promise<void> = Promise.resolve();
   const now = (): AppState["window"] | undefined => {
     if (win.isDestroyed()) return undefined;
     const b = win.getNormalBounds();
@@ -351,7 +360,7 @@ function trackWindowState(
     timer = undefined;
     const window = now();
     if (!window) return;
-    pending = settings.state.update({ window }).catch((e: unknown) => {
+    void settings.state.update({ window }).catch((e: unknown) => {
       diagnostics.log("warn", "Could not save window state", { error: String(e) });
     });
   };
@@ -372,12 +381,12 @@ function trackWindowState(
   return {
     /** The window's bounds right now, for a synchronous save (undefined once it is gone). */
     now,
-    async flush() {
+    /** A debounced save, run now; it only queues its write (the quit's flush waits for it). */
+    saveNow() {
       if (timer) {
         clearTimeout(timer);
         save();
       }
-      await pending;
     },
   };
 }

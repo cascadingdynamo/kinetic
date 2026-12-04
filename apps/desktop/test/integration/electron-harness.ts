@@ -7,6 +7,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 // @ts-expect-error plain .mjs script
 import * as distUse from "../../bin/dist-use.mjs";
+import { slowIoMs } from "../../src/main/launch-args.js";
+import { FLUSH_WAIT_MS, flushBoundMs } from "../../src/main/store-flush.js";
 
 const desktopDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 /** Says so when apps/desktop/dist changed since the run's build (bin/dist-use.mjs); else "". */
@@ -363,7 +365,10 @@ export async function startDriver(
     async signal(sig) {
       await endOrThrow(async () => {
         if (!ended()) child.kill(sig);
-        const t = setTimeout(() => child.kill("SIGKILL"), 8000);
+        // a signal quits as a user's quit does, its last saves first: on a slow disk their bound
+        // grows (flushBoundMs), and so does this hang guard
+        const extra = flushBoundMs(slowIoMs(env, false)) - FLUSH_WAIT_MS;
+        const t = setTimeout(() => child.kill("SIGKILL"), 8000 + extra);
         await exited;
         clearTimeout(t);
         return undefined;
@@ -376,16 +381,22 @@ export async function startDriver(
       });
     },
     async quit() {
+      let written: boolean | undefined;
       await endOrThrow(async () => {
         if (ended()) return undefined;
-        const r = await driver.call<{ pids?: number[] }>({ cmd: "quit" }).catch(() => ({}));
+        const r = await driver
+          .call<{ pids?: number[]; written?: boolean }>({ cmd: "quit" })
+          .catch(() => ({}) as { pids?: number[]; written?: boolean });
+        written = r.written;
         const t = setTimeout(() => child.kill("SIGKILL"), 5000);
         await exited;
         clearTimeout(t);
         // The app's other processes end a little after the browser process; until they have,
         // on Windows, its files can't be removed (EPERM): `tearDown` waits for them.
-        return (r as { pids?: number[] }).pids;
+        return r.pids;
       });
+      // the app's quit gave up on a write at its bound: a test reading the files would race it
+      if (written === false) throw new Error("settings writes still running at quit");
     },
   };
   return driver;

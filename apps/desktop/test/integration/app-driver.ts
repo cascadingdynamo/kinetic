@@ -471,12 +471,16 @@ startWindowApp({
         // hangs here without ever reporting the process gone.
         process.kill(wc.getOSProcessId(), "SIGKILL");
         return { ok: true };
-      case "quit":
-        setTimeout(() => void app.quit(), 50);
+      case "quit": {
+        // the quit's last saves first (bounded), then the answer: the harness's exit bound then
+        // covers only the process ending, and it hears whether every settings write landed
+        const written = await app.prepareQuit();
+        setTimeout(() => electronApp.exit(0), 50);
         // Every process of this app: they end after the browser process does, and on Windows
         // they hold files in the profile until then, so the harness waits for them before
         // removing it.
-        return { ok: true, pids: appPids() };
+        return { ok: true, written, pids: appPids() };
+      }
     }
   };
   process.on("message", (m: Cmd) => {
