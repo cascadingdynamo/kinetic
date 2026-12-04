@@ -43,8 +43,9 @@ import {
   useState,
 } from "react";
 import { CheckIcon, CloseIcon, IconSizeProvider } from "../icons.js";
-import { focusModality, lastModality, restoreFocus } from "./focus-modality.js";
+import { focusModality, giveFocusBack, lastModality } from "./focus-modality.js";
 import { Kbd } from "./Kbd.js";
+import { endHeldKeystrokes } from "./keystroke.js";
 import { Tooltip } from "./Tooltip.js";
 import { shownTip, type Text } from "./text.js";
 
@@ -204,7 +205,8 @@ export function Menu({
     } else el.focus();
     return () => {
       // Reached as it was before: a button clicked to open the menu still lets Space play.
-      if (!document.activeElement || el.contains(document.activeElement)) restoreFocus(opener, how);
+      if (!document.activeElement || el.contains(document.activeElement))
+        giveFocusBack(opener, how);
     };
   }, [placed, inline]);
 
@@ -387,6 +389,9 @@ function MenuItem({ item, onClose }: { item: MenuItemEntry; onClose: () => void 
       }}
       onClick={() => {
         if (item.disabled) return;
+        // A held Enter that chose it ends here: its repeats must not reach the opener the focus
+        // goes back to (they would open the menu again)
+        endHeldKeystrokes();
         onClose();
         item.onSelect();
       }}

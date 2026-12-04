@@ -2,9 +2,10 @@
  * Dialog: a modal sheet for a focused task (settings, crash report, shortcut list). Built on the
  * native <dialog> (showModal), which traps focus and makes the page behind it inert. Escape, the
  * close button and `onClose` all close it; focus returns to what had it before, reached as it was
- * then (a button clicked to open it still lets Space play after Esc closes it); when that is gone,
- * to the shell's fallback (`giveFocusBack`: the active panel, else the main region), never the
- * page's body. An element marked `data-autofocus` gets focus first.
+ * then (a button clicked to open it still lets Space play after Esc closes it). When focus would
+ * otherwise land on the page itself (the opener is gone, or was nothing), it goes to the shell's
+ * fallback instead (`giveFocusBack`: the topmost open dialog, the active panel, else the main
+ * region). An element marked `data-autofocus` gets focus first.
  * The rest of a keystroke under way when it opens or closes (its keypress, repeats, keyup) does
  * not act in it or on the opener (`keystroke.ts`): a dialog opened by Enter is not also answered by
  * that Enter, and the Enter that closes it does not click the button the focus returns to.

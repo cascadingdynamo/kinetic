@@ -176,3 +176,46 @@ describe("palette → another overlay", () => {
     expect(await app.ui("!!document.querySelector('dialog[open]')")).toBe(false);
   });
 });
+
+describe("a held Enter on a menu item", () => {
+  it("runs it once, and its repeats never open the menu again", async () => {
+    app = await launchApp({ size: [1280, 800] });
+    await app.ui(
+      "window.__kineticTest.api.registerCommand({ id: 'test.count', title: 'Count Once', category: 'View', run: () => { window.__runs = (window.__runs ?? 0) + 1; } }), 0",
+    );
+    await tabInto(app, ".k-menubar-btn");
+    for (let i = 0; i < 12 && (await app.ui(FOCUSED_TEXT)) !== "View"; i++) {
+      press(app, "Tab");
+      await app.settle();
+    }
+    expect(await app.ui(FOCUSED_TEXT)).toBe("View");
+    press(app, "Enter");
+    await until(app, "!!document.querySelector('[role=menu]')");
+    for (let i = 0; i < 30 && (await app.ui(FOCUSED_ITEM)) !== "Count Once"; i++) {
+      press(app, "Down");
+      await app.settle();
+    }
+    expect(await app.ui(FOCUSED_ITEM)).toBe("Count Once");
+    // raw-key: Enter goes down and stays down: its keypress chooses the item
+    app.input({ type: "keyDown", keyCode: "Return" });
+    app.input({ type: "char", keyCode: "\r" });
+    await until(app, "window.__runs === 1 && !document.querySelector('[role=menu]')");
+    // a keyboard's first repeat comes about 500 ms later: past the menu bar's 300 ms guard
+    // against a click reopening the menu it just closed
+    await app.ui("window.__chosenAt = performance.now(), 0");
+    await app.waitFor("performance.now() - window.__chosenAt > 550", {
+      label: "a held key's first repeat",
+    });
+    // raw-key: the held Enter's repeats (each with its keypress), then its keyup
+    for (let i = 0; i < 2; i++) {
+      app.input({ type: "keyDown", keyCode: "Return", modifiers: ["isautorepeat"] });
+      app.input({ type: "char", keyCode: "\r", modifiers: ["isautorepeat"] });
+    }
+    app.input({ type: "keyUp", keyCode: "Return" });
+    await app.settle();
+    await frames(app);
+    expect(await app.ui("document.querySelectorAll('[role=menu]').length")).toBe(0);
+    expect(await app.ui("window.__runs")).toBe(1);
+    expect(await app.ui(FOCUSED_TEXT)).toBe("View");
+  });
+});

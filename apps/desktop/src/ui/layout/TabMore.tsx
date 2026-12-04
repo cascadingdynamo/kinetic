@@ -10,7 +10,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } fr
 import { createPortal, flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { t } from "../../shared/strings/index.js";
-import { lastModality } from "../look/kit/focus-modality.js";
+import { isParkedFocus, lastModality } from "../look/kit/focus-modality.js";
 import { Menu, type MenuEntry } from "../look/kit/Menu.js";
 import { MoreButton } from "../look/kit/MoreButton.js";
 import { panelName } from "../panels/registry.js";
@@ -113,8 +113,10 @@ export function TabMore({ src }: { src: MoreSource }) {
     setAt(null);
     if (lastModality() !== "keyboard") return;
     requestAnimationFrame(() => {
+      // nowhere, or only where the menu's focus fallback parked it (the button it would go back
+      // to is hidden now): the shown tab is the better place
       const a = document.activeElement;
-      if (!a || a === document.body) src.focusShown();
+      if (!a || a === document.body || isParkedFocus(a)) src.focusShown();
     });
   }, [count, src]);
 

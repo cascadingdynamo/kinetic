@@ -27,7 +27,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { ErrorIcon } from "../icons.js";
-import { focusModality, type Modality, restoreFocus } from "./focus-modality.js";
+import { focusModality, giveFocusBack, type Modality } from "./focus-modality.js";
 import { endHeldKeystrokes } from "./keystroke.js";
 import { clampNumber, parseNumber } from "./NumberField.js";
 import { placeTip, Tooltip, tipLayer } from "./Tooltip.js";
@@ -162,7 +162,7 @@ export function InlineNumber({
     if (!editing) {
       const to = refocus.current;
       refocus.current = null;
-      if (to) restoreFocus(to.el, to.how);
+      if (to) giveFocusBack(to.el, to.how);
       return;
     }
     input.current?.focus();

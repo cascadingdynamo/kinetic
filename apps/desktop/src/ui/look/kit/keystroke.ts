@@ -7,11 +7,14 @@
  * moment the palette opened it.
  *
  * The direct guard is where the key is handled: a handler that acts on a keydown cancels it
- * (`preventDefault`), and a cancelled keydown sends no keypress (TextField's `onEnter`, the command
- * registry's shortcuts, InlineNumber). This module is the backstop for the rest: auto-repeats,
+ * (`preventDefault`), and a cancelled keydown sends no keypress (TextField's `onEnter`, NumberField's
+ * Enter, the command registry's shortcuts, InlineNumber). This module is the backstop for the rest: auto-repeats,
  * a keyup's default, and openers that don't cancel. `endHeldKeystrokes()` drops the rest of every
  * keystroke under way at that moment (its keypress and repeats, and its keyup's default), so only
- * a new press acts in the new place. Dialog calls it when it opens and when it closes.
+ * a new press acts in the new place. Dialog calls it when it opens and when it closes, a Menu
+ * item when it is chosen, InlineNumber when it opens.
+ * A keypress with no `code` (some synthetic input) can't be matched to its key; one is dropped as a
+ * last resort, but nothing relies on it now that the openers cancel their keydowns.
  */
 
 /** The keys held now, by `code` (the key's place, the same in all three events). */

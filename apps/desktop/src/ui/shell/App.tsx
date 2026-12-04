@@ -39,9 +39,13 @@ export function App({ menuBar, children }: AppProps) {
 
   // The setup, with the project connection (the smoke "shell mounted" signal) last.
   useEffect(() => startShell(toast), [toast]);
-  // Where the keyboard goes when what should get it back is gone (a dialog opened from the
-  // palette, whose field is gone when the dialog closes): the active panel, else the main region.
-  useEffect(() => setFocusFallback(() => layout.focusActivePanel() || focusMain()), []);
+  // Where the keyboard goes when focus would otherwise land on the page itself (the opener is
+  // gone, or was nothing: a dialog run from the palette, whose field is gone when it closes): the
+  // topmost open dialog, the active panel, else the main region.
+  useEffect(
+    () => setFocusFallback(() => focusTopDialog() || layout.focusActivePanel() || focusMain()),
+    [],
+  );
 
   return (
     <div className="k-app">
@@ -102,11 +106,30 @@ function useHash(): string {
   return hash;
 }
 
-/** Puts the keyboard on the main region (the dock area, or the start screen): never the body. */
+/** Puts the keyboard in the topmost open modal dialog (a menu of it closed): its autofocus
+    control, else the dialog itself. */
+function focusTopDialog(): boolean {
+  const top = [...document.querySelectorAll<HTMLDialogElement>("dialog[open]")]
+    .filter((d) => d.matches(":modal"))
+    .at(-1);
+  if (!top) return false;
+  const target = top.querySelector<HTMLElement>("[data-autofocus]") ?? top;
+  target.focus({ preventScroll: true });
+  return top.contains(document.activeElement);
+}
+
+/**
+ * Puts the keyboard on the main region (the dock area, or the start screen): never the body. It
+ * is focusable only while it holds the focus: a lasting tabindex would let a click on its empty
+ * background take the focus too (and a focused region is not where Space plays from a click).
+ */
 function focusMain(): boolean {
   const main = document.querySelector<HTMLElement>("main.k-dock");
   if (!main) return false;
-  if (!main.hasAttribute("tabindex")) main.tabIndex = -1;
+  if (!main.hasAttribute("tabindex")) {
+    main.tabIndex = -1;
+    main.addEventListener("blur", () => main.removeAttribute("tabindex"), { once: true });
+  }
   main.focus({ preventScroll: true });
   return document.activeElement === main;
 }
