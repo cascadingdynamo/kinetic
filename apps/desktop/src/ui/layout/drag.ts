@@ -749,17 +749,31 @@ export function createDragMachine(deps: DragDeps) {
     const f = x.f;
     if (!f) return;
     const prev = x.target;
+    // the selection this move slides on from, as `hit` picks it: the last target's on the same
+    // line, else the remembered seam's while the pointer is still in its band
+    const memo = f.memo && inSpan(f, f.memo.L, x.px, x.py) ? f.memo : null;
     const t = hit(f, x.panelId, prev, x.px, x.py);
     x.target = t;
     // bump: the selection reached past what the tree can make (index.html:1267). A slide past
-    // the end is a new bump; a move that keeps the selection keeps it; anything else clears it.
+    // the end is a new bump; a move that keeps the selection keeps it, as does one through a
+    // strip's notch (the seam is still remembered); anything else clears it. Judged against the selection slid from, never against the last pointer sample's target: a
+    // sample that fell in a tab strip's notch on the way (or not, when the page merged the moves
+    // of a busy frame) must not decide it (#122).
     const over = t.k === "seam" && t.at === "split" ? t.over : 0;
-    const sameLine = prev?.k === "seam" && t.k === "seam" && prev.line === t.line;
-    const slid = sameLine && prev?.k === "seam" && (prev.lo !== t.lo || prev.hi !== t.hi);
+    const from =
+      t.k !== "seam"
+        ? null
+        : prev?.k === "seam" && prev.line === t.line
+          ? prev.sel
+          : memo?.L === t.line
+            ? memo.sel
+            : null;
+    const sameLine = from !== null;
+    const slid = t.k === "seam" && from !== null && (from.lo !== t.lo || from.hi !== t.hi);
     if (over !== 0 && slid) {
       f.bump = over;
       f.bumps++;
-    } else if (over === 0 || !sameLine) f.bump = 0;
+    } else if (t.k === "seam" ? over === 0 || !sameLine : f.memo === null) f.bump = 0;
     const title = deps.title(x.panelId);
     const key = `${keyOf(f, t)}|${f.bump}|${f.bumps}`;
     if (!f.part || f.part.key !== key)
