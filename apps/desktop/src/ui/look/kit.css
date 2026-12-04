@@ -317,12 +317,14 @@ textarea {
   animation: none;
 }
 .k-menu-item {
+  position: relative;
   display: flex;
   align-items: center;
   gap: var(--k-space-5);
   width: 100%;
   height: var(--k-control-h);
-  padding: 0 var(--k-space-2);
+  /* Every menu's labels start at one x: the leading padding has room for a chosen item's check. */
+  padding: 0 var(--k-space-2) 0 var(--k-menu-item-pad);
   border: 0;
   border-radius: var(--k-radius-sm);
   background: transparent;
@@ -330,8 +332,7 @@ textarea {
   text-align: left;
   cursor: pointer;
 }
-/* The check and badge columns are kept for every item, so a label never moves when chosen. */
-.k-menu--checks .k-menu-item,
+/* The badge column is kept for every item, so labels line up. */
 .k-menu--badges .k-menu-item {
   gap: var(--k-space-2);
 }
@@ -392,14 +393,21 @@ textarea {
   min-width: var(--k-menu-chooser-w);
   max-width: var(--k-menu-chooser-w);
 }
-.k-menu-check,
+/* A chosen item's check, over the item's leading padding: it takes no room in the row. */
+.k-menu-check {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--k-space-1);
+  display: inline-grid;
+  place-items: center;
+  width: var(--k-icon-sm);
+  pointer-events: none;
+}
 .k-menu-badge {
   flex: none;
   display: inline-grid;
   place-items: center;
-  width: var(--k-icon);
-}
-.k-menu-badge {
   width: var(--k-icon-sm);
   color: var(--k-dim);
 }
@@ -441,17 +449,14 @@ textarea {
 .k-menu-remove:active {
   background: var(--k-line-strong);
 }
-/* A group's label, lined up with the item labels after the check column. */
+/* A group's label, lined up with the item labels. */
 .k-menu-group-label {
   display: flex;
   align-items: flex-end;
   height: var(--k-space-5);
-  padding: 0 var(--k-space-2) var(--k-space-1);
+  padding: 0 var(--k-space-2) var(--k-space-1) var(--k-menu-item-pad);
   color: var(--k-dim);
   font-size: var(--k-text-sm);
-}
-.k-menu--checks .k-menu-group-label {
-  padding-left: calc(var(--k-space-2) * 2 + var(--k-icon));
 }
 /* A tooltip anchor around a menu item (its hint) takes the row's whole width. */
 .k-tip-anchor--side {

@@ -27,12 +27,12 @@ function ordered(
 
 const same = (_k: string, v: unknown): unknown => v;
 
-/** Recursively sort object keys; keyframe objects keep frame, value, easing. */
+/** Recursively sort object keys; keyframe objects keep id, frame, value, easing. */
 function canonical(v: unknown): unknown {
   if (Array.isArray(v)) return v.map(canonical);
   if (typeof v !== "object" || v === null) return v;
   const o = v as Obj;
-  const order = "frame" in o && "value" in o ? ["frame", "value", "easing"] : [];
+  const order = "frame" in o && "value" in o ? ["id", "frame", "value", "easing"] : [];
   return ordered(o, order, (_k, x) => canonical(x));
 }
 

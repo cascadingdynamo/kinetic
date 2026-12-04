@@ -1,0 +1,67 @@
+﻿{
+  "schemaVersion": 2,
+  "settings": {
+    "width": 1280,
+    "height": 720,
+    "fps": 30,
+    "durationFrames": 120,
+    "background": "#101010"
+  },
+  "assets": [],
+  "tracks": [
+    {
+      "id": "t1",
+      "name": "Main",
+      "kind": "visual",
+      "clips": [
+        {
+          "id": "c1",
+          "component": "Box",
+          "from": 10,
+          "duration": 100,
+          "props": {
+            "label": "héllo ✓",
+            "size": {
+              "keyframes": [
+                {
+                  "id": "k_0",
+                  "frame": 10,
+                  "value": 1
+                },
+                {
+                  "id": "k_1",
+                  "frame": 109,
+                  "value": 2
+                }
+              ]
+            }
+          },
+          "transform": {
+            "scale": {
+              "keyframes": [
+                {
+                  "id": "k_2",
+                  "frame": 10,
+                  "value": 0.5,
+                  "easing": {
+                    "cubicBezier": [
+                      0.16,
+                      1,
+                      0.3,
+                      1
+                    ]
+                  }
+                },
+                {
+                  "id": "k_3",
+                  "frame": 40,
+                  "value": 1
+                }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

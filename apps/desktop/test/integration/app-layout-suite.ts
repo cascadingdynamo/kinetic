@@ -94,7 +94,7 @@ async function openMenuBar(a: AppHarness, title: string) {
 }
 async function menuLabels(a: AppHarness): Promise<string[]> {
   return (await a.ui(
-    // the label, not the check column a menu with an on/off item (Window's Full Screen) has
+    // the label, not the check an on/off item (Window's Full Screen) draws
     "[...document.querySelectorAll('[role=menu] [role^=menuitem]')].map(b => b.querySelector('.k-menu-label').textContent)",
   )) as string[];
 }

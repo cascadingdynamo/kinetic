@@ -15,10 +15,14 @@ export interface LoadAsset {
 }
 
 export interface LoadPayload {
-  /** project.json content (parsed JSON) */
+  /** project.json content (parsed JSON; a version 1 file as upgraded in memory, see
+      `main/project-upgrade.ts`) */
   project: unknown;
   componentCode: string;
   assets: LoadAsset[];
+  /** Set when the project can't be changed: "newer-version", made by a newer Kinetic (main
+      refuses every change with `project.readOnly.newer`; the page shows why). */
+  readOnly?: "newer-version";
 }
 
 /** Diagnostics events forwarded to main. Mirrors the diagnostics module's LogEvent / CrashInput. */

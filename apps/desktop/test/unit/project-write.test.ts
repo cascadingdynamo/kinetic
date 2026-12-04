@@ -4,11 +4,12 @@
  * meanwhile, and replaces the file atomically (temp file, flush, rename) through a symlink with its
  * mode kept. Every test works in its own temp folder.
  */
+import { execFileSync } from "node:child_process";
 import {
   chmodSync,
+  cpSync,
   lstatSync,
   mkdirSync,
-  mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
@@ -17,13 +18,17 @@ import {
   writeFileSync,
 } from "node:fs";
 import { rename as realRename, writeFile as realWriteFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { migrateText } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ioOf } from "../../src/main/atomic-file.js";
+import { buildLoadPayload } from "../../src/main/load-payload.js";
+import { loadProjectFolder } from "../../src/main/project-folder.js";
+import { keyframeIdsFor } from "../../src/main/project-upgrade.js";
 import {
   applyProjectOperation,
+  backupBeforeUpgrade,
   forgetProjectBytes,
   KEEP_TOTAL_BYTES,
   projectBytesKept,
@@ -31,16 +36,24 @@ import {
 } from "../../src/main/project-write.js";
 import { checkScopedWrite } from "../../src/main/settings.js";
 import { defineSetting } from "../../src/shared/settings/define.js";
+import { realTempDir } from "../helpers/real-temp-dir.js";
 
 const example = join(
   dirname(fileURLToPath(import.meta.url)),
   "../../../../examples/hello-short/project.json",
 );
-const SAMPLE = readFileSync(example, "utf8");
+/** The example as it ships: a version 1 file. */
+const V1 = readFileSync(example, "utf8");
+/** The example upgraded: what most tests start from, so only the operation changes the file. */
+const SAMPLE = (() => {
+  const m = migrateText(V1);
+  if ("problem" in m) throw new Error(m.problem.message);
+  return m.text;
+})();
 
 let dir: string;
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), "kinetic-project-write-"));
+  dir = realTempDir("kinetic-project-write-");
 });
 afterEach(() => {
   chmodSync(dir, 0o755);
@@ -465,5 +478,215 @@ describe("the bytes an exact undo keeps (M6)", () => {
     await applyProjectOperation(dir, r.inverse, {}, undefined, r.exact);
     expect(JSON.parse(read()).prefs["acme.a.b"]).toBe(100000);
     expect(read()).toContain('"acme.a.b": 100000');
+  });
+});
+
+/** Every keyframe id in a project's JSON, in file order. */
+function keyframeIds(json: unknown): string[] {
+  const out: string[] = [];
+  const walk = (v: unknown): void => {
+    if (Array.isArray(v)) v.forEach(walk);
+    else if (typeof v === "object" && v !== null) {
+      const o = v as Record<string, unknown>;
+      if (Array.isArray(o.keyframes))
+        for (const k of o.keyframes) out.push(String((k as { id?: unknown }).id));
+      else Object.values(o).forEach(walk);
+    }
+  };
+  walk(json);
+  return out;
+}
+
+/** The example upgraded with the ids main gives this content (the ones the page was sent). */
+function upgradedV1(): string {
+  const m = migrateText(V1, keyframeIdsFor(JSON.parse(V1)));
+  if ("problem" in m) throw new Error(m.problem.message);
+  return m.text;
+}
+
+describe("a version 1 project is upgraded on its first change, after a backup", () => {
+  it("opening a v1 project writes nothing (bytes and modified time unchanged, no backup)", async () => {
+    const proj = join(dir, "hello-short");
+    cpSync(dirname(example), proj, { recursive: true });
+    const pj = join(proj, "project.json");
+    const before = statSync(pj).mtimeMs;
+    for (let i = 0; i < 2; i++) await buildLoadPayload(await loadProjectFolder(proj));
+    expect(readFileSync(pj, "utf8")).toBe(V1);
+    expect(statSync(pj).mtimeMs).toBe(before);
+    expect(readdirSync(proj).filter((n) => n.includes("backup"))).toEqual([]);
+  });
+
+  it("the keyframe ids the page is sent are the same at every read and are the ones written", async () => {
+    const proj = join(dir, "hello-short");
+    cpSync(dirname(example), proj, { recursive: true });
+    const first = await buildLoadPayload(await loadProjectFolder(proj));
+    const again = await buildLoadPayload(await loadProjectFolder(proj));
+    const seen = keyframeIds(first?.project);
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.every((id) => /^k_[0-9a-z]{8}$/.test(id))).toBe(true);
+    expect(keyframeIds(again?.project)).toEqual(seen);
+    expect((first?.project as { schemaVersion?: number } | undefined)?.schemaVersion).toBe(2);
+    const r = await applyProjectOperation(proj, set("test.prefs.flag", true));
+    expect("inverse" in r).toBe(true);
+    expect(keyframeIds(JSON.parse(readFileSync(join(proj, "project.json"), "utf8")))).toEqual(seen);
+  });
+
+  it("the first change: project.json.backup is the original, project.json the upgrade plus the change", async () => {
+    writeFileSync(file(), V1);
+    const r = await applyProjectOperation(dir, set("test.prefs.flag", true));
+    expect(r).toEqual({ inverse: set("test.prefs.flag"), exact: expect.any(Object) });
+    expect(readFileSync(join(dir, "project.json.backup"), "utf8")).toBe(V1);
+    const out = read();
+    expect(JSON.parse(out).prefs).toEqual({ "test.prefs.flag": true });
+    expect(withoutPrefs(out)).toBe(upgradedV1());
+  });
+
+  it("undo of the first change leaves the upgrade (one entry: the change)", async () => {
+    writeFileSync(file(), V1);
+    const r = await applyProjectOperation(dir, set("test.prefs.flag", true));
+    if (!("inverse" in r)) throw new Error(r.reason);
+    const u = await applyProjectOperation(dir, r.inverse, {}, undefined, r.exact);
+    expect("inverse" in u).toBe(true);
+    expect(read()).toBe(upgradedV1());
+    // a second change makes no second backup: the file is version 2 now
+    await applyProjectOperation(dir, set("test.prefs.flag", true));
+    expect(readdirSync(dir).filter((n) => n.includes("backup"))).toEqual(["project.json.backup"]);
+  });
+
+  it("never writes over a backup: .backup, then .backup.1, then .backup.2", async () => {
+    writeFileSync(join(dir, "project.json.backup"), "older backup");
+    writeFileSync(file(), V1);
+    await applyProjectOperation(dir, set("test.prefs.flag", true));
+    expect(readFileSync(join(dir, "project.json.backup"), "utf8")).toBe("older backup");
+    expect(readFileSync(join(dir, "project.json.backup.1"), "utf8")).toBe(V1);
+
+    const other = V1.replace('"durationFrames": 450', '"durationFrames": 300');
+    writeFileSync(file(), other);
+    expect(await backupBeforeUpgrade(file(), ioOf())).toBe(join(dir, "project.json.backup.2"));
+    expect(readFileSync(join(dir, "project.json.backup.2"), "utf8")).toBe(other);
+    expect(readFileSync(join(dir, "project.json.backup.1"), "utf8")).toBe(V1);
+  });
+
+  it("a refused change tried again makes no second backup (the same bytes reuse it)", async () => {
+    writeFileSync(file(), V1);
+    const failRename = ioOf({
+      rename: async () => {
+        throw Object.assign(new Error("i/o"), { code: "EIO" });
+      },
+    });
+    for (let i = 0; i < 2; i++) {
+      const r = await applyProjectOperation(dir, set("test.prefs.flag", true), failRename);
+      expect(r).toMatchObject({ problem: { key: "project.write.failed" } });
+    }
+    expect(read()).toBe(V1);
+    expect(readdirSync(dir).sort()).toEqual(["project.json", "project.json.backup"]);
+    expect(readFileSync(join(dir, "project.json.backup"), "utf8")).toBe(V1);
+    // and the change that then works uses that backup too
+    await applyProjectOperation(dir, set("test.prefs.flag", true));
+    expect(readdirSync(dir).sort()).toEqual(["project.json", "project.json.backup"]);
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "a .backup that is a link to project.json is taken, never reused: the copy goes to .backup.1",
+    async () => {
+      writeFileSync(file(), V1);
+      symlinkSync(file(), join(dir, "project.json.backup"));
+      const r = await applyProjectOperation(dir, set("test.prefs.flag", true));
+      expect("inverse" in r).toBe(true);
+      const copy = join(dir, "project.json.backup.1");
+      expect(lstatSync(copy).isSymbolicLink()).toBe(false);
+      expect(readFileSync(copy, "utf8")).toBe(V1);
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "a .backup that is a FIFO neither hangs the write nor is reused",
+    async () => {
+      writeFileSync(file(), V1);
+      execFileSync("mkfifo", [join(dir, "project.json.backup")]);
+      const r = await applyProjectOperation(dir, set("test.prefs.flag", true));
+      expect("inverse" in r).toBe(true);
+      expect(readFileSync(join(dir, "project.json.backup.1"), "utf8")).toBe(V1);
+      expect(lstatSync(join(dir, "project.json.backup")).isFIFO()).toBe(true);
+    },
+    5000,
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "a symlinked project.json: the backup is a plain copy beside the link, in the project folder",
+    async () => {
+      const target = join(dir, "elsewhere");
+      const proj = join(dir, "proj");
+      mkdirSync(target);
+      mkdirSync(proj);
+      writeFileSync(join(target, "project.json"), V1);
+      symlinkSync(join(target, "project.json"), join(proj, "project.json"));
+      const r = await applyProjectOperation(proj, set("test.prefs.flag", true));
+      expect("inverse" in r).toBe(true);
+      const backup = join(proj, "project.json.backup");
+      expect(lstatSync(backup).isSymbolicLink()).toBe(false);
+      expect(readFileSync(backup, "utf8")).toBe(V1);
+      expect(readdirSync(target)).toEqual(["project.json"]);
+      expect(lstatSync(join(proj, "project.json")).isSymbolicLink()).toBe(true);
+      expect(JSON.parse(readFileSync(join(target, "project.json"), "utf8")).schemaVersion).toBe(2);
+    },
+  );
+
+  it("a backup that can't be written: nothing is written to project.json and the change is refused", async () => {
+    writeFileSync(file(), V1);
+    const before = statSync(file()).mtimeMs;
+    const r = await applyProjectOperation(
+      dir,
+      set("test.prefs.flag", true),
+      ioOf({
+        writeNew: async () => {
+          throw Object.assign(new Error("no space"), { code: "ENOSPC" });
+        },
+      }),
+    );
+    expect(r).toEqual({
+      problem: { key: "project.write.backupFailed" },
+      reason: expect.stringContaining("the disk is full"),
+    });
+    expect(read()).toBe(V1);
+    expect(statSync(file()).mtimeMs).toBe(before);
+    expect(readdirSync(dir)).toEqual(["project.json"]);
+  });
+
+  it("a read-only project.json is refused before any backup is made", async () => {
+    if (noChmod) return;
+    writeFileSync(file(), V1);
+    chmodSync(file(), 0o444);
+    const r = await applyProjectOperation(dir, set("test.prefs.flag", true));
+    expect(r).toMatchObject({ problem: { key: "project.write.readOnly" } });
+    expect(readdirSync(dir)).toEqual(["project.json"]);
+  });
+});
+
+describe("a project from a newer version is read-only", () => {
+  const V3 = SAMPLE.replace('"schemaVersion": 2', '"schemaVersion": 3');
+
+  it("every operation is refused with project.readOnly.newer, and nothing is written", async () => {
+    writeFileSync(file(), V3);
+    for (const call of [set("test.prefs.flag", true), set("test.prefs.flag")]) {
+      const r = await applyProjectOperation(dir, call);
+      expect(r).toEqual({
+        problem: { key: "project.readOnly.newer" },
+        reason: expect.stringContaining("newer"),
+      });
+    }
+    expect(read()).toBe(V3);
+    expect(readdirSync(dir)).toEqual(["project.json"]);
+  });
+
+  it("its load payload says so; a current or v1 project's doesn't", async () => {
+    const proj = join(dir, "hello-short");
+    cpSync(dirname(example), proj, { recursive: true });
+    const v1 = await buildLoadPayload(await loadProjectFolder(proj));
+    expect(v1?.readOnly).toBeUndefined();
+    writeFileSync(join(proj, "project.json"), V3);
+    const v3 = await buildLoadPayload(await loadProjectFolder(proj));
+    expect(v3?.readOnly).toBe("newer-version");
+    expect((v3?.project as { schemaVersion?: number } | undefined)?.schemaVersion).toBe(3);
   });
 });

@@ -369,4 +369,9 @@ export const outputChecks = {
     slot: "status",
     note: "Status bar warning badge (a shield icon), tooltip and accessible name: the app runs with Chromium's sandbox off (some Linux systems block it for the AppImage). The .deb package is the Linux install that keeps it on; clicking opens the guide.",
   },
+  "read-only-status.label": {
+    text: "Read-only: this project is from a newer version of Kinetic",
+    slot: "status",
+    note: "Status bar badge (a lock icon, beside the sandbox shield when that shows, left of the check count), tooltip and accessible name, while the open project was saved by a newer Kinetic: this version shows it but never changes it. The same state is in the window title ('(Read-Only)') and the notice over the Preview.",
+  },
 } as const satisfies Record<string, StringEntry>;

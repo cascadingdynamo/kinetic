@@ -1,0 +1,66 @@
+{
+  "schemaVersion": 2,
+  "settings": {
+    "width": 540,
+    "height": 960,
+    "fps": 30,
+    "durationFrames": 30,
+    "background": "#101018"
+  },
+  "assets": [],
+  "tracks": [
+    {
+      "id": "t1",
+      "name": "Main",
+      "kind": "visual",
+      "clips": [
+        {
+          "id": "shown",
+          "component": "Badge",
+          "from": 0,
+          "duration": 30,
+          "props": {
+            "size": 300,
+            "color": "#ff5577"
+          }
+        }
+      ]
+    },
+    {
+      "id": "t3",
+      "name": "Off",
+      "kind": "visual",
+      "clips": [
+        {
+          "id": "off",
+          "enabled": false,
+          "component": "Badge",
+          "from": 0,
+          "duration": 30,
+          "props": {
+            "size": 500,
+            "color": "#33cc66"
+          }
+        }
+      ]
+    },
+    {
+      "id": "t2",
+      "name": "Hidden",
+      "kind": "visual",
+      "hidden": true,
+      "clips": [
+        {
+          "id": "behind",
+          "component": "Badge",
+          "from": 0,
+          "duration": 30,
+          "props": {
+            "size": 700,
+            "color": "#3366ff"
+          }
+        }
+      ]
+    }
+  ]
+}

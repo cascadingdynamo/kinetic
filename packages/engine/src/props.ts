@@ -58,25 +58,54 @@ function numeric(kind: "number" | "int", o: NumOpts = {}): PropDef {
   if (o.step !== undefined) meta.step = o.step;
   return {
     kind,
-    animatable: o.animatable ?? true,
+    animatable: byDefault(kind, o.animatable),
     default: o.default ?? clamp(0, o.min, o.max),
     meta,
     schema: s,
   };
 }
 
+/**
+ * How each kind behaves when keyframed: `interp` is how a value between two keys is found
+ * (`discrete` holds the earlier key's value until the next key's frame, `none` cannot be
+ * keyframed), `animatableByDefault` is whether `p.*()` makes it animatable unless told otherwise.
+ */
+export const PROP_KIND_TRAITS: Record<
+  PropKind,
+  { interp: "number" | "int" | "color" | "discrete" | "none"; animatableByDefault: boolean }
+> = {
+  text: { interp: "none", animatableByDefault: false },
+  number: { interp: "number", animatableByDefault: true },
+  int: { interp: "int", animatableByDefault: true },
+  color: { interp: "color", animatableByDefault: true },
+  boolean: { interp: "none", animatableByDefault: false },
+  select: { interp: "discrete", animatableByDefault: true },
+  asset: { interp: "discrete", animatableByDefault: true },
+  list: { interp: "none", animatableByDefault: false },
+  object: { interp: "none", animatableByDefault: false },
+};
+
+const byDefault = (kind: PropKind, o?: boolean): boolean =>
+  o ?? PROP_KIND_TRAITS[kind].animatableByDefault;
+
 export const p = {
   text(o: { default?: string; multiline?: boolean } = {}): PropDef {
     const meta: PropMeta = {};
     if (o.multiline !== undefined) meta.multiline = o.multiline;
-    return { kind: "text", animatable: false, default: o.default ?? "", meta, schema: z.string() };
+    return {
+      kind: "text",
+      animatable: byDefault("text"),
+      default: o.default ?? "",
+      meta,
+      schema: z.string(),
+    };
   },
   number: (o?: NumOpts): PropDef => numeric("number", o),
   int: (o?: NumOpts): PropDef => numeric("int", o),
   color(o: { default?: string; animatable?: boolean } = {}): PropDef {
     return {
       kind: "color",
-      animatable: o.animatable ?? true,
+      animatable: byDefault("color", o.animatable),
       default: o.default ?? "#ffffff",
       meta: {},
       schema: z
@@ -88,27 +117,29 @@ export const p = {
   boolean(o: { default?: boolean } = {}): PropDef {
     return {
       kind: "boolean",
-      animatable: false,
+      animatable: byDefault("boolean"),
       default: o.default ?? false,
       meta: {},
       schema: z.boolean(),
     };
   },
-  select(o: { options: string[]; default?: string }): PropDef {
+  /** Animatable by default; keyframes hold their value until the next one (discrete). */
+  select(o: { options: string[]; default?: string; animatable?: boolean }): PropDef {
     const [first] = o.options;
     if (first === undefined) throw new Error("p.select: options must be non-empty");
     return {
       kind: "select",
-      animatable: false,
+      animatable: byDefault("select", o.animatable),
       default: o.default ?? first,
       meta: { options: [...o.options] },
       schema: z.enum(o.options as [string, ...string[]]),
     };
   },
-  asset(o: { kind: "image" | "font" | "audio" }): PropDef {
+  /** Animatable by default; keyframes hold their value until the next one (discrete). */
+  asset(o: { kind: "image" | "font" | "audio"; animatable?: boolean }): PropDef {
     return {
       kind: "asset",
-      animatable: false,
+      animatable: byDefault("asset", o.animatable),
       default: "",
       meta: { assetKind: o.kind },
       schema: z.string(),
@@ -117,7 +148,7 @@ export const p = {
   list(item: PropDef, o: { default?: unknown[] } = {}): PropDef {
     return {
       kind: "list",
-      animatable: false,
+      animatable: byDefault("list"),
       default: o.default ?? [],
       meta: {},
       schema: z.array(item.schema),
@@ -129,7 +160,7 @@ export const p = {
     for (const [k, d] of Object.entries(shape)) zs[k] = d.schema;
     return {
       kind: "object",
-      animatable: false,
+      animatable: byDefault("object"),
       default: o.default ?? defaultProps({ props: shape }),
       meta: {},
       schema: z.strictObject(zs),
@@ -192,6 +223,10 @@ function buildValueSchema(def: PropDef, o: PropValueSchemaOptions): z.ZodType {
   const value = o.unknownKeys === "strip" ? stripping(def) : def.schema;
   if (!def.animatable) return value;
   const keyframe = z.strictObject({
+    // Any value here: the project package checks ids (present in v2 files, a non-empty string,
+    // unique) in one place for every keyframe, including values no schema covers. Rendering
+    // never reads it, so v1-shaped data still resolves.
+    id: z.unknown().optional(),
     frame: z.number().int().min(0),
     value,
     easing: easingSchema.optional(),
@@ -201,19 +236,9 @@ function buildValueSchema(def: PropDef, o: PropValueSchemaOptions): z.ZodType {
 
 /** The keys a keyframes wrapper and a single keyframe may have. */
 export const KEYFRAMES_KEYS = ["keyframes"] as const;
-export const KEYFRAME_KEYS = ["frame", "value", "easing"] as const;
+export const KEYFRAME_KEYS = ["id", "frame", "value", "easing"] as const;
 
-const PROP_KINDS: readonly string[] = [
-  "text",
-  "number",
-  "int",
-  "color",
-  "boolean",
-  "select",
-  "asset",
-  "list",
-  "object",
-];
+const PROP_KINDS: readonly string[] = Object.keys(PROP_KIND_TRAITS);
 
 /**
  * Why `v` is not a usable PropDef (as made by `p.*()`), or undefined if it is. Checked when a

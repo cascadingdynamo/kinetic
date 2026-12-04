@@ -2,6 +2,7 @@ export type ProblemCode =
   | "json-syntax"
   | "schema"
   | "unsupported-version"
+  | "newer-version"
   | "duplicate-id"
   | "clip-overlap"
   | "clip-out-of-range"
@@ -15,7 +16,12 @@ export type ProblemCode =
   | "component-build"
   | "missing-asset-file"
   | "project-folder-gone"
-  | "invalid-prefs";
+  | "invalid-prefs"
+  | "unknown-modifier"
+  | "group-single-clip"
+  | "unknown-clip"
+  | "renamed-v1-key"
+  | "upgrade-mismatch";
 
 export interface Problem {
   severity: "error" | "warning";

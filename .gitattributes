@@ -3,6 +3,9 @@
 # a change, and hooks and shell scripts break under sh. The Windows tooling CI job checks out
 # with core.autocrlf=true to keep this true (docs/guide/parallel-work.md, Windows).
 * text=auto eol=lf
+# Project files kept byte for byte (CRLF, BOM, tabs) for the v1 to v2 text-upgrade tests: never converted.
+packages/project/test/fixtures/v1/** -text
+packages/project/test/fixtures/v1-migrated/** -text
 # Binary formats, as one list (never converted, never diffed as text). Add a new binary type here.
 *.png binary
 *.jpg binary

@@ -91,6 +91,26 @@ export const errorsAndWrites = {
     slot: "errorFix",
     note: "Follows 'Couldn't save the change to project.json.': Kinetic refused the change for a reason written to the Output panel (in English).",
   },
+  "project.write.upgradeFailed.fix": {
+    text: "Kinetic couldn't update it to the new format. Details are in Output.",
+    slot: "errorFix",
+    note: "Follows 'Couldn't save the change to project.json.': the project was made by an older Kinetic, and its first change also updates the file to the current format; that update couldn't be written, so nothing was. The exact cause goes to the Output panel (in English).",
+  },
+  "project.write.backupFailed.what": {
+    text: "Couldn't back up project.json before updating it.",
+    slot: "errorWhat",
+    note: "Error toast, first sentence: the project was made by an older Kinetic; before its first change updates the file to the current format, Kinetic copies it to project.json.backup, and that copy couldn't be written, so nothing was. Followed by 'Check that its folder can be written to and the disk has space.'. project.json is a file name: keep it as is.",
+  },
+  "project.readOnly.newer.what": {
+    text: "This project is from a newer version of Kinetic.",
+    slot: "errorWhat",
+    note: "First sentence of the notice over the Preview while such a project is open, and of the error toast when a change to it is refused: a newer Kinetic saved it, so this version only shows it and never changes it. Followed by 'Update Kinetic to change it.'.",
+  },
+  "project.readOnly.newer.fix": {
+    text: "Update Kinetic to change it.",
+    slot: "errorFix",
+    note: "Follows 'This project is from a newer version of Kinetic.': install a newer Kinetic to edit the project.",
+  },
   "project.write.unreadable.what": {
     text: "Couldn't read project.json.",
     slot: "errorWhat",
