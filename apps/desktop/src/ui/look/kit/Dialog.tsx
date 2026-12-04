@@ -113,8 +113,10 @@ export function Dialog({
         .filter(Boolean)
         .join(" ")}
       open={inline || undefined}
-      aria-labelledby={titleId}
-      aria-describedby={describedBy}
+      // only while the title and sentence are on the page: a closed dialog renders neither, and a
+      // name or description that points at nothing is read as an empty one
+      aria-labelledby={open || inline ? titleId : undefined}
+      aria-describedby={open || inline ? describedBy : undefined}
       aria-busy={busy || undefined}
       {...(role ? { role } : {})}
       tabIndex={-1}
