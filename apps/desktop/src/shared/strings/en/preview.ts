@@ -82,7 +82,12 @@ export const preview = {
   "preview.playhead.value": {
     text: "Frame {frame, number}, {time}",
     slot: "aria",
-    note: "What a screen reader says for the scrub bar's value (E10): {frame} is the frame number, {time} the same as a time (0:04.10, minutes:seconds.frames).",
+    note: "What a screen reader says for the scrub bar's value (E10): {frame} is the frame number, {time} the same as a time in the user's time format (4.33s or 00:00:04:10).",
+  },
+  "preview.playhead.value.alone": {
+    text: "Frame {frame, number}",
+    slot: "aria",
+    note: "What a screen reader says for the scrub bar's value when the user's time format is frames (the time would only repeat the number); {frame} is the frame number.",
   },
   "preview.play": {
     text: "Play",
@@ -98,6 +103,11 @@ export const preview = {
     text: "Zoom",
     slot: "aria",
     note: "Name of the zoom button under the Preview; it shows the zoom (Fit or a percentage) and opens a menu of zooms.",
+  },
+  "preview.zoom.tip": {
+    text: "Zoom ({ctrl}+wheel)",
+    slot: "tooltip",
+    note: "Tooltip of the zoom button under the Preview: its name and how to zoom with the mouse. {ctrl} is the Ctrl key's name as printed on the key cap (Strg); wheel is the mouse wheel (a trackpad pinch zooms too).",
   },
   "preview.zoom.fit": {
     text: "Fit",
@@ -204,5 +214,55 @@ export const preview = {
     text: "Zoom Preview to 100%",
     slot: "menu",
     note: "Command and menu item: one video pixel per screen pixel. Also the tooltip of its button under the Preview, followed by the shortcut.",
+  },
+  "command.view.zoomIn": {
+    text: "Zoom Preview In",
+    slot: "menu",
+    note: "Command and menu item: the picture one step larger, around the centre of the Preview (the same step as one Ctrl+wheel notch).",
+  },
+  "command.view.zoomOut": {
+    text: "Zoom Preview Out",
+    slot: "menu",
+    note: "Command and menu item: the picture one step smaller, around the centre of the Preview.",
+  },
+  "command.view.panLeft": {
+    text: "Pan Preview Left",
+    slot: "menu",
+    note: "Command and menu item: when the zoomed picture is bigger than the Preview, shows more of it to the left, a quarter of the panel at a time.",
+  },
+  "command.view.panLeftPage": {
+    text: "Pan Preview Page Left",
+    slot: "menu",
+    note: "Command (palette and shortcut list): as Pan Preview Left, a whole panel at a time.",
+  },
+  "command.view.panRight": {
+    text: "Pan Preview Right",
+    slot: "menu",
+    note: "Command and menu item: when the zoomed picture is bigger than the Preview, shows more of it to the right, a quarter of the panel at a time.",
+  },
+  "command.view.panRightPage": {
+    text: "Pan Preview Page Right",
+    slot: "menu",
+    note: "Command (palette and shortcut list): as Pan Preview Right, a whole panel at a time.",
+  },
+  "command.view.panUp": {
+    text: "Pan Preview Up",
+    slot: "menu",
+    note: "Command and menu item: when the zoomed picture is bigger than the Preview, shows more of it above, a quarter of the panel at a time.",
+  },
+  "command.view.panUpPage": {
+    text: "Pan Preview Page Up",
+    slot: "menu",
+    note: "Command (palette and shortcut list): as Pan Preview Up, a whole panel at a time.",
+  },
+  "command.view.panDown": {
+    text: "Pan Preview Down",
+    slot: "menu",
+    note: "Command and menu item: when the zoomed picture is bigger than the Preview, shows more of it below, a quarter of the panel at a time.",
+  },
+  "command.view.panDownPage": {
+    text: "Pan Preview Page Down",
+    slot: "menu",
+    note: "Command (palette and shortcut list): as Pan Preview Down, a whole panel at a time.",
   },
 } as const satisfies Record<string, StringEntry>;

@@ -59,6 +59,26 @@ export const appSettings = {
     slot: "errorFix",
     note: "Error line under Editor Command when the command has no {file} token. '{file}' is shown literally: the token the user types, not a placeholder.",
   },
+  "settings.editing.timeFormat.title": {
+    text: "Time Format",
+    slot: "label",
+    note: "Settings row label: how times are written everywhere (the ruler, the Preview's time, Go to Frame, the status bar): seconds, timecode or frames.",
+  },
+  "settings.editing.timeFormat.seconds": {
+    text: "Seconds",
+    slot: "label",
+    note: "A Time Format choice: times as seconds with two decimals, like 1.50s.",
+  },
+  "settings.editing.timeFormat.timecode": {
+    text: "Timecode",
+    slot: "label",
+    note: "A Time Format choice: times as hours:minutes:seconds:frames, like 00:00:01:15.",
+  },
+  "settings.editing.timeFormat.frames": {
+    text: "Frames",
+    slot: "label",
+    note: "A Time Format choice: times as the frame number, like 45.",
+  },
   "settings.layout.presets.title": {
     text: "Layout Presets",
     slot: "label",
