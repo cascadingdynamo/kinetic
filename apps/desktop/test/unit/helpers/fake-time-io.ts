@@ -3,14 +3,19 @@
  * while no file step is in flight: a step on a slow disk (Windows: a flush, a scanner on a new
  * file) would otherwise run out a test's budget of fake time before the disk is done. It never
  * waits on a fake timer (a delete or rename tried again waits on one, which only moving the clock
- * ends). Every `FileIo` step counts as in flight, not only the writes and renames: reads, checks
- * and deletes too. So does any other file request of this thread under way (Node's `FSReq*`
- * resources): the steps the app takes outside the seam on purpose (`syncFolder`'s folder flush)
- * or not through it yet (a stat, a backup check), and the test's own. A step still running after
- * `stepWaitMs` of real time fails the test, naming the step.
+ * ends). Every `FileIo` step counts as in flight: reads, listings, checks and deletes as well as
+ * writes. So does any other file request of this thread (an `async_hooks` record of every
+ * `FSREQ*` request and file-handle close, from start to end): the steps the app takes outside
+ * the seam on purpose (`syncFolder`'s folder flush) and the test's own. A step still running
+ * after `stepWaitMs` of real time fails the test, naming the step.
+ *
+ * A wait for `done()` with no timer of the app's due and nothing in flight waits real time for
+ * `done()` or a new timer, up to `stepWaitMs`, then fails by name: the work it waits on runs
+ * outside the io and this thread's file requests, which the helper can't hold time for.
  *
  * Needs `vi.useFakeTimers` with `setImmediate` and `Date` left real.
  */
+import { createHook } from "node:async_hooks";
 import { vi } from "vitest";
 import { type FileIo, ioOf } from "../../../src/main/atomic-file.js";
 
@@ -18,27 +23,35 @@ import { type FileIo, ioOf } from "../../../src/main/atomic-file.js";
 export const STEP_WAIT_MS = 10_000;
 /** The most fake time one step moves, when no timer is due sooner. */
 export const MAX_STEP_MS = 1000;
-/**
- * Real time a wait for `done()` gives work it cannot see (a module the runner loads, a reply
- * from another thread) when the app has no timer left to fire: moving the clock then could not
- * help, and jumping to the end would only fail the wait early.
- */
-export const IDLE_WAIT_MS = 250;
 /** Real ticks that let the promise chains a step started (or ended) run on. */
 const TICKS = 20;
 
 const realTick = () => new Promise<void>((r) => setImmediate(r));
-/**
- * Requests of this thread under way, whoever made them (through the io or not): file requests
- * (`FSReqPromise`, `FSReqCallback`), handle closes (`CloseReq`, `FileHandleCloseReq`: a folder
- * flush ends with one) and other thread-pool requests (`…Request`, `…ReqWrap`). Long-lived
- * handles (timers, immediates, the runner's pipes) are not requests.
- */
-const fsRequests = () =>
-  process
-    .getActiveResourcesInfo()
-    .filter((r) => r.startsWith("FSReq") || /(Req|Request|ReqWrap)$/.test(r));
+// taken before any test fakes it: an idle wait sleeps a real millisecond, not a spin of ticks
+const realSetTimeout = globalThis.setTimeout;
+const realPause = () => new Promise<void>((r) => realSetTimeout(r, 1));
 const nowMs = () => Number(process.hrtime.bigint() / 1_000_000n);
+
+/**
+ * File requests of this thread under way, whoever made them (through the io or not), by id:
+ * `FSREQCALLBACK` (a readFile without an encoding is one, and `getActiveResourcesInfo` does not
+ * list it), `FSREQPROMISE`, and `FILEHANDLECLOSEREQ` (a folder flush ends with one). Tracked from
+ * the first `fakeTimeIo()` on: the hook slows every promise a little, so only tests that use it pay.
+ */
+const fileRequests = new Map<number, string>();
+let tracking = false;
+function trackFileRequests(): void {
+  if (tracking) return;
+  tracking = true;
+  createHook({
+    init(id, type) {
+      if (type.startsWith("FSREQ") || type === "FILEHANDLECLOSEREQ") fileRequests.set(id, type);
+    },
+    destroy(id) {
+      fileRequests.delete(id);
+    },
+  }).enable();
+}
 
 export interface FakeTimeIo {
   io: FileIo;
@@ -56,6 +69,7 @@ export function fakeTimeIo(
   inner: Partial<FileIo> = {},
   { stepWaitMs = STEP_WAIT_MS }: { stepWaitMs?: number } = {},
 ): FakeTimeIo {
+  trackFileRequests();
   const base = ioOf(inner);
   const running = new Map<symbol, string>();
   const counted =
@@ -88,17 +102,36 @@ export function fakeTimeIo(
     readlink: counted("readlink"),
   };
 
+  const inFlight = () => running.size > 0 || fileRequests.size > 0;
+
+  /** Until a whole window of `TICKS` ends with nothing in flight: a step one ends can start another. */
   async function settle(): Promise<void> {
     const start = nowMs();
-    for (let i = 0; i < TICKS; i++) await realTick();
-    while (running.size > 0 || fsRequests().length > 0) {
-      if (nowMs() - start >= stepWaitMs) {
-        const steps = [...running.values(), ...(running.size > 0 ? [] : fsRequests())];
-        throw new Error(`file step ${steps.join(", ")} still running after ${stepWaitMs} ms`);
+    for (;;) {
+      for (let i = 0; i < TICKS; i++) await realTick();
+      if (!inFlight()) return;
+      while (inFlight()) {
+        if (nowMs() - start >= stepWaitMs) {
+          const steps = running.size > 0 ? [...running.values()] : [...fileRequests.values()];
+          throw new Error(`file step ${steps.join(", ")} still running after ${stepWaitMs} ms`);
+        }
+        await realTick();
       }
-      await realTick();
     }
-    for (let i = 0; i < TICKS; i++) await realTick();
+  }
+
+  /**
+   * Nothing of the app's is due and nothing is in flight, yet `done()` is false: waits real time
+   * for `done()`, a new timer or a file step, up to `stepWaitMs`; then fails by name.
+   */
+  async function idle(done: () => boolean): Promise<void> {
+    const start = nowMs();
+    while (!done() && vi.getTimerCount() === 1 && !inFlight()) {
+      if (nowMs() - start >= stepWaitMs)
+        throw new Error("no timer due and no file step in flight: work outside the io?");
+      await realPause();
+    }
+    await settle();
   }
 
   /**
@@ -106,8 +139,8 @@ export function fakeTimeIo(
    * or `done()`. A timer of its own at `ms` marks the end, so the clock never passes it, and one
    * `MAX_STEP_MS` ahead caps each step. Steps cost one per timer or second, not one per 100 ms
    * (155 s of fake time took 1550 steps, past the unit tests' 5 s bound on a loaded machine).
-   * When `waits` (a `done()` to wait for) and the app has no timer left, it first gives
-   * `done()` up to `IDLE_WAIT_MS` of real time.
+   * When `waits` (a `done()` to wait for) and the app has no timer left, moving the clock can't
+   * help: it waits in real time instead (`idle`).
    */
   async function until(done: () => boolean, ms: number, waits: boolean): Promise<boolean> {
     let end = false;
@@ -119,11 +152,9 @@ export function fakeTimeIo(
       while (!end && !done()) {
         // only the end mark is left: nothing of the app's is due, so time is not what it waits on
         if (waits && vi.getTimerCount() === 1) {
-          const idle = nowMs();
-          while (vi.getTimerCount() === 1 && !done() && nowMs() - idle < IDLE_WAIT_MS)
-            await realTick();
-          await settle();
+          await idle(done);
           if (done()) break;
+          if (vi.getTimerCount() === 1) continue; // a step ran: look again
         }
         const step = setTimeout(() => {}, MAX_STEP_MS);
         await vi.advanceTimersToNextTimerAsync();

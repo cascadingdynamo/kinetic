@@ -21,7 +21,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { KeyedFile, whenBackupsWritten } from "../../src/main/keyed-file.js";
 import { whenLockChecksDone } from "../../src/main/pending-file.js";
 import { StateStore } from "../../src/main/state.js";
-import { fakeTimeIo, STEP_WAIT_MS } from "./helpers/fake-time-io.js";
+import { fakeTimeIo } from "./helpers/fake-time-io.js";
 
 const noChmod = process.platform === "win32" || process.getuid?.() === 0;
 
@@ -32,27 +32,38 @@ beforeEach(() => {
   locked = new Set();
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 });
+/** Real time the cleanup waits for the app's last file work: well inside the 10 s hook timeout,
+    so a hang fails here, by name, and the folder still goes. */
+const CLEANUP_WAIT_MS = 3000;
+const realSetTimeout = setTimeout;
+const realClearTimeout = clearTimeout;
 afterEach(async () => {
   // The folder goes whatever happened: a failed test can leave a lock check waiting on a fake
   // timer that switching to real time drops, and waiting for it would leak the folder.
   let ended = false;
+  let bound: ReturnType<typeof setTimeout> | undefined;
   try {
-    await settle();
-    vi.useRealTimers();
-    let bound: ReturnType<typeof setTimeout> | undefined;
     ended = await Promise.race([
-      Promise.all([whenLockChecksDone(), whenBackupsWritten()]).then(() => true),
+      (async () => {
+        await settle();
+        vi.useRealTimers();
+        await Promise.all([whenLockChecksDone(), whenBackupsWritten()]);
+        return true;
+      })(),
       new Promise<false>((r) => {
-        bound = setTimeout(() => r(false), STEP_WAIT_MS);
+        bound = realSetTimeout(() => r(false), CLEANUP_WAIT_MS);
       }),
     ]);
-    clearTimeout(bound);
   } finally {
+    realClearTimeout(bound);
     vi.useRealTimers();
     if (existsSync(dir)) chmodSync(dir, 0o755);
     rmSync(dir, { recursive: true, force: true });
   }
-  if (!ended) throw new Error(`a lock check or backup write still ran after ${STEP_WAIT_MS} ms`);
+  if (!ended)
+    throw new Error(
+      `a file step, lock check or backup write still ran after ${CLEANUP_WAIT_MS} ms`,
+    );
 });
 
 /** The real file steps, counted (fake time waits for them); reads refused with EBUSY while the

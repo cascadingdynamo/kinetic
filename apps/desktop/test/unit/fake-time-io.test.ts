@@ -1,6 +1,6 @@
 /** `fakeTimeIo`: fake time moves on only while no file step is in flight, and a hung step is named. */
 import { execFileSync } from "node:child_process";
-import { closeSync, mkdtempSync, openSync, rmSync } from "node:fs";
+import { closeSync, mkdtempSync, openSync, rmSync, writeSync } from "node:fs";
 import * as fsp from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -89,18 +89,70 @@ describe("fakeTimeIo", () => {
     }
   });
 
-  it("advanceUntil waits a little real time for work it cannot see when no timer of the app's is due", async () => {
+  // Node 26 runs a readFile without an encoding as one callback request that
+  // getActiveResourcesInfo does not list: the helper must still see it
+  it.skipIf(process.platform === "win32")("a buffer fsp.readFile holds the clock", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "kinetic-fti-"));
+    try {
+      const fifo = join(dir, "pipe");
+      execFileSync("mkfifo", [fifo]);
+      const t = fakeTimeIo();
+      let at200 = false;
+      setTimeout(() => {
+        at200 = true;
+      }, 200);
+      const reading = fsp.readFile(fifo);
+      const moving = t.advance(1000);
+      await realWait(60);
+      expect(at200).toBe(false);
+      const writer = openSync(fifo, "w");
+      writeSync(writer, "x");
+      closeSync(writer);
+      expect((await reading).toString()).toBe("x");
+      await moving;
+      expect(at200).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("settle waits for a step that starts after the one it waited on", async () => {
+    let second: Promise<void> | undefined;
+    const t = fakeTimeIo({
+      writeFile: async (path) => {
+        await realWait(path === "/a" ? 30 : 100);
+      },
+    });
+    void t.io.writeFile("/a", "data").then(async () => {
+      for (let i = 0; i < 5; i++) await new Promise<void>((r) => setImmediate(r));
+      second = t.io.writeFile("/b", "data");
+    });
+    await t.settle();
+    expect(second).toBeDefined();
+    expect(t.busy()).toBe(0);
+  });
+
+  it("advanceUntil waits for done() in real time when the app has no timer due", async () => {
     const t = fakeTimeIo();
     let flag = false;
-    void realWait(30).then(() => {
+    void realWait(300).then(() => {
       flag = true;
     });
     expect(await t.advanceUntil(() => flag, 500)).toBe(true);
   });
 
+  it("advanceUntil fails by name when nothing can make done() true", async () => {
+    const t = fakeTimeIo({}, { stepWaitMs: 50 });
+    await expect(t.advanceUntil(() => false, 500)).rejects.toThrow(
+      "no timer due and no file step in flight: work outside the io?",
+    );
+  });
+
   it("advanceUntil gives false when the flag never sets, true when it does", async () => {
     const t = fakeTimeIo();
+    const later = setTimeout(() => {}, 1000);
     expect(await t.advanceUntil(() => false, 500)).toBe(false);
+    clearTimeout(later);
     let flag = false;
     setTimeout(() => {
       flag = true;
