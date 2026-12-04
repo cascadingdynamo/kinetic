@@ -3,7 +3,8 @@
  * section list). One fixed size: the header holds App | Project (Project greyed out with its
  * reason while no project is open); the line under it holds the ⋯ menu (Reset {section}, Reset
  * All, Export Settings…, Import Settings…); the tab's sections are on
- * the left, each with a badge slot for its count of changed settings; the chosen section's rows
+ * the left, each with a badge slot (Video's lock; while searching, the match count; never a count
+ * of changed settings); the chosen section's rows
  * are on the right, in a pane that scrolls with a kept gutter. A section with no row is hidden
  * (the Layout section's presets are a `json` setting with no control: the Layout menu manages
  * them). The Project tab's Video section shows the project's size, frame rate, duration and
@@ -34,7 +35,6 @@ import { getSettingsTarget, setOverlay } from "../commands/overlays.js";
 import { runCommand } from "../commands/registry.js";
 import {
   AlertIcon,
-  ChangedIcon,
   CheckIcon,
   CloseIcon,
   ErrorIcon,
@@ -254,8 +254,9 @@ function SettingsBody({
   const foundFacts = searching ? facts.filter((f) => factMatches(query, f)) : facts;
   const countOf = (id: string) => (id === VIDEO ? foundFacts.length : (found.perSection[id] ?? 0));
   const total = shown.reduce((n, s) => n + countOf(s.section.id), 0);
-  const items: SectionListItem<string>[] = shown.map(({ section: s, rows }) => {
-    const changed = rows.filter((d) => isChanged(d.id)).length;
+  // A section's badge says what it holds (search matches, the locked Video facts), never how many
+  // of its settings differ from their defaults (owner, 2026-12-03).
+  const items: SectionListItem<string>[] = shown.map(({ section: s }) => {
     const matches = countOf(s.id);
     return {
       value: s.id,
@@ -270,13 +271,7 @@ function SettingsBody({
           : null
         : s.id === VIDEO
           ? { icon: <LockIcon />, words: t("settings.dialog.section.locked") }
-          : changed > 0
-            ? {
-                icon: <ChangedIcon />,
-                count: changed,
-                words: t("settings.dialog.section.changed", { count: changed }),
-              }
-            : null,
+          : null,
     };
   });
   // A new query starts at the top of what it found.

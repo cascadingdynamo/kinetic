@@ -6,7 +6,6 @@ import { type ReactNode, useCallback, useRef, useState } from "react";
 import { userText } from "../../shared/strings/index.js";
 import {
   AlertIcon,
-  ChangedIcon,
   CheckIcon,
   ChevronDownIcon,
   CloseIcon,
@@ -361,7 +360,8 @@ export function KitShowcase({
           <span {...{ [MORE_COMPACT]: "" }}>
             <MoreButton count={3} label={u("3 more tabs")} expanded={false} onOpen={() => {}} />
           </span>
-          {/* Sections shown in a pane beside them (the Settings dialog): a badge slot each */}
+          {/* Sections shown in a pane beside them (the Settings dialog): a badge slot each, for
+              what a section holds (a search's matches, a lock), never a count of changed values */}
           <span data-kit-seclist className="k-kit-seclist">
             <SectionList
               label={u("Sections")}
@@ -369,7 +369,7 @@ export function KitShowcase({
                 {
                   value: "appearance",
                   title: u("Appearance"),
-                  badge: { icon: <ChangedIcon />, count: 2, words: u("2 changed settings") },
+                  badge: { icon: <SearchIcon />, count: 2, words: u("2 matches") },
                 },
                 { value: "editing", title: u("Editing") },
                 {
@@ -633,9 +633,6 @@ export function KitShowcase({
           </Tile>
           <Tile name="LockIcon">
             <LockIcon />
-          </Tile>
-          <Tile name="ChangedIcon">
-            <ChangedIcon />
           </Tile>
           <Tile name="SearchIcon">
             <SearchIcon />
