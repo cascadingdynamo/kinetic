@@ -37,11 +37,14 @@ jobs:
     # The other two entries run it on a slow disk (issue #113): KINETIC_SLOW_IO makes every app
     # file step (read, write, rename, delete, listing) wait 400 ms, so a test that races real disk
     # work fails here on every pull request, not only on the Windows runner. Test builds only: a
-    # packaged app ignores it. That run takes about 24 min, so it is split in two shards (vitest
-    # --shard, by file), each well inside the timeout; every launch in either one checks that the
-    # app really slows its disk (slowDiskMismatch in app-harness.ts). All three run on every pull
-    # request, and a merge waits for every check to be green.
-    name: integration${{ matrix.slow_io && format(' (slow disk {0}/2)', matrix.shard) || '' }}
+    # packaged app ignores it. That run takes about an hour of file time, so it is split in three
+    # shards balanced by measured run time (--balanced-shard, scripts/test-shards.mjs; the times
+    # are in scripts/integration-durations.json). vitest's own --shard splits by file count and
+    # left one shard at 1779 s of a 1800 s timeout (issue #179). Every launch in a shard checks
+    # that the app really slows its disk (slowDiskMismatch in app-harness.ts). A guard step
+    # warns above 75% of the timeout and fails above 90%, so drift shows before a shard is
+    # cancelled. All four run on every pull request, and a merge waits for every check to be green.
+    name: integration${{ matrix.slow_io && format(' (slow disk {0}/3)', matrix.shard) || '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -52,11 +55,17 @@ jobs:
             shard: "1"
           - slow_io: "400"
             shard: "2"
+          - slow_io: "400"
+            shard: "3"
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
       CI: "true"
     steps:
+      # First, so the guard step below measures the whole job (checkout, install and display
+      # setup count against the timeout too).
+      - name: Note the start time
+        run: echo "JOB_STARTED=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
@@ -79,8 +88,25 @@ jobs:
         env:
           KINETIC_VDISPLAY: xvfb
           KINETIC_SLOW_IO: ${{ matrix.slow_io }}
-          SHARD: ${{ matrix.shard && format('--shard={0}/2', matrix.shard) || '' }}
-        run: npm run test:integration -- --silent=false $SHARD
+          SHARD: ${{ matrix.shard && format('--balanced-shard={0}/3', matrix.shard) || '' }}
+          # a slow-disk shard also writes its per-file times: the input to refreshing the list
+          # (npm run test:integration:durations -- --run <run id>)
+          REPORT: ${{ matrix.shard && '--reporter=default --reporter=json --outputFile.json=integration-timing.json' || '' }}
+        run: npm run test:integration -- --silent=false $SHARD $REPORT
+      # Fails a shard that used over 90% of its timeout, warns above 75%. Runs after a failed test
+      # run too (not when the job was cancelled, as it would be at the timeout itself).
+      - name: Check the shard's time against the job timeout
+        if: ${{ matrix.shard && !cancelled() }}
+        env:
+          TIMEOUT_MIN: "30" # the job's timeout-minutes (scripts/test/test-shards.test.ts checks they match)
+        run: node scripts/test-shards.mjs guard --started "$JOB_STARTED" --timeout-min "$TIMEOUT_MIN"
+      - uses: actions/upload-artifact@v7
+        if: ${{ matrix.shard && !cancelled() }}
+        with:
+          name: integration-timing-${{ matrix.shard }}
+          path: integration-timing.json
+          if-no-files-found: warn
+          retention-days: 14
       # The kit snapshot report and the actual images (what seeds a linux-ci baseline folder later).
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}

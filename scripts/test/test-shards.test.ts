@@ -1,0 +1,287 @@
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+// @ts-expect-error plain .mjs script
+import * as shards from "../test-shards.mjs";
+import DurationSequencer, { orderByDuration } from "./duration-sequencer.js";
+
+const {
+  listIntegrationFiles,
+  measuredFromReport,
+  splitShards,
+  shardFiles,
+  expandBalancedShard,
+  guardVerdict,
+  mergeDurations,
+  fileSeconds,
+} = shards;
+
+const names = (n: number) => Array.from({ length: n }, (_, i) => `f${i}.test.ts`);
+/** A skewed sample like the real suite: a few heavy files and a tail of light ones. */
+const SAMPLE: Record<string, number> = {
+  "a.test.ts": 870,
+  "b.test.ts": 860,
+  "c.test.ts": 476,
+  "d.test.ts": 370,
+  "e.test.ts": 339,
+  "f.test.ts": 326,
+  "g.test.ts": 313,
+  "h.test.ts": 297,
+  "i.test.ts": 285,
+  "j.test.ts": 253,
+  "k.test.ts": 205,
+  "l.test.ts": 190,
+  "m.test.ts": 185,
+  "n.test.ts": 169,
+  "o.test.ts": 103,
+  "p.test.ts": 92,
+  "q.test.ts": 69,
+  "r.test.ts": 44,
+  "s.test.ts": 38,
+  "t.test.ts": 25,
+};
+const total = (fs: string[], d: Record<string, number>) => fs.reduce((s, f) => s + (d[f] ?? 0), 0);
+
+describe("splitShards", () => {
+  it("is deterministic: the same input in any order gives the same shards", () => {
+    const files = Object.keys(SAMPLE);
+    const a = splitShards(files, SAMPLE, 3);
+    const b = splitShards([...files].reverse(), SAMPLE, 3);
+    expect(b).toEqual(a);
+    expect(splitShards(files, SAMPLE, 3)).toEqual(a);
+  });
+
+  it("puts every file in exactly one shard", () => {
+    const files = Object.keys(SAMPLE);
+    for (const n of [1, 2, 3, 4, 7]) {
+      const out: string[][] = splitShards(files, SAMPLE, n);
+      expect(out).toHaveLength(n);
+      expect(out.flat().sort()).toEqual([...files].sort());
+    }
+  });
+
+  it("keeps the shards balanced on a skewed sample", () => {
+    const sums = (splitShards(Object.keys(SAMPLE), SAMPLE, 3) as string[][]).map((s) =>
+      total(s, SAMPLE),
+    );
+    const mean = total(Object.keys(SAMPLE), SAMPLE) / 3;
+    expect(Math.max(...sums)).toBeLessThanOrEqual(mean * 1.05);
+    expect(Math.min(...sums)).toBeGreaterThanOrEqual(mean * 0.95);
+  });
+
+  it("beats splitting by file count, which put the heavy files together", () => {
+    const files = Object.keys(SAMPLE);
+    const byCount = [0, 1, 2].map((i) => files.filter((_, k) => k % 3 === i));
+    const worstByCount = Math.max(...byCount.map((s) => total(s, SAMPLE)));
+    const worst = Math.max(
+      ...(splitShards(files, SAMPLE, 3) as string[][]).map((s) => total(s, SAMPLE)),
+    );
+    expect(worst).toBeLessThan(worstByCount);
+  });
+
+  it("gives a file missing from the list the average of the listed ones", () => {
+    // two listed (100 and 300: average 200) and two new files: each counts as 200
+    const out: string[][] = splitShards(
+      ["x.test.ts", "y.test.ts", "new1.test.ts", "new2.test.ts"],
+      { "x.test.ts": 100, "y.test.ts": 300 },
+      2,
+    );
+    expect(out.flat().sort()).toEqual(["new1.test.ts", "new2.test.ts", "x.test.ts", "y.test.ts"]);
+    // y (300) alone vs x + new1 + new2 (100 + 200 + 200) would be lopsided; 300 + 200 vs 200 + 100 + 200 fits
+    expect(fileSeconds("new1.test.ts", { "x.test.ts": 100, "y.test.ts": 300 })).toBe(200);
+  });
+
+  it("works with no list at all: every file counts the same", () => {
+    const out: string[][] = splitShards(names(7), {}, 3);
+    expect(out.map((s) => s.length).sort()).toEqual([2, 2, 3]);
+  });
+
+  it("ignores listed files that no longer exist", () => {
+    const out: string[][] = splitShards(["a.test.ts"], { "a.test.ts": 5, "gone.test.ts": 999 }, 2);
+    expect(out.flat()).toEqual(["a.test.ts"]);
+  });
+
+  it("rejects a bad shard count", () => {
+    expect(() => splitShards(["a"], {}, 0)).toThrow();
+    expect(() => splitShards(["a"], {}, 1.5)).toThrow();
+  });
+});
+
+describe("shardFiles", () => {
+  it("returns the files of shard index (1-based) of count", () => {
+    const files = Object.keys(SAMPLE);
+    const all = splitShards(files, SAMPLE, 3);
+    for (const i of [1, 2, 3]) expect(shardFiles(files, SAMPLE, i, 3)).toEqual(all[i - 1]);
+  });
+  it("rejects an index outside 1..count", () => {
+    expect(() => shardFiles(["a"], {}, 0, 2)).toThrow();
+    expect(() => shardFiles(["a"], {}, 3, 2)).toThrow();
+  });
+});
+
+describe("expandBalancedShard", () => {
+  const files = Object.keys(SAMPLE);
+  it("leaves arguments without the flag alone", () => {
+    const args = ["--silent=false", "app-look"];
+    expect(expandBalancedShard(args, files, SAMPLE, "dir")).toEqual(args);
+  });
+  it("replaces the flag with the shard's files as vitest filters, other arguments kept", () => {
+    const out: string[] = expandBalancedShard(
+      ["--silent=false", "--balanced-shard=2/3"],
+      files,
+      SAMPLE,
+      "apps/x",
+    );
+    expect(out[0]).toBe("--silent=false");
+    expect(out.slice(1)).toEqual(shardFiles(files, SAMPLE, 2, 3).map((f: string) => `apps/x/${f}`));
+  });
+  it("rejects a malformed flag", () => {
+    for (const bad of ["--balanced-shard=", "--balanced-shard=1", "--balanced-shard=4/3"]) {
+      expect(() => expandBalancedShard([bad], files, SAMPLE, "d")).toThrow(/balanced-shard/);
+    }
+  });
+});
+
+describe("guardVerdict", () => {
+  const MIN = 30; // 1800 s
+  it("is quiet at or below 75% of the timeout", () => {
+    expect(guardVerdict(1350, MIN).level).toBe("ok");
+  });
+  it("warns above 75%", () => {
+    const v = guardVerdict(1351, MIN);
+    expect(v.level).toBe("warn");
+    expect(v.message).toMatch(/^::warning::/);
+  });
+  it("fails above 90% and says to rebalance or add a shard", () => {
+    const v = guardVerdict(1621, MIN);
+    expect(v.level).toBe("fail");
+    expect(v.message).toMatch(/^::error::/);
+    expect(v.message).toMatch(/rebalance/i);
+    expect(v.message).toMatch(/add a shard/i);
+  });
+  it("still warns, not fails, at exactly 90%", () => {
+    expect(guardVerdict(1620, MIN).level).toBe("warn");
+  });
+});
+
+describe("mergeDurations", () => {
+  it("replaces measured files, keeps the others, and rounds to seconds", () => {
+    const merged = mergeDurations({ "a.test.ts": 10, "b.test.ts": 20 }, { "a.test.ts": 12_400 });
+    expect(merged).toEqual({ "a.test.ts": 12, "b.test.ts": 20 });
+  });
+  it("adds new files and sorts the keys", () => {
+    const merged = mergeDurations({ "b.test.ts": 1 }, { "a.test.ts": 3000 });
+    expect(Object.keys(merged)).toEqual(["a.test.ts", "b.test.ts"]);
+  });
+  it("drops files that no longer exist when given the current file list", () => {
+    const merged = mergeDurations({ "a.test.ts": 1, "gone.test.ts": 9 }, {}, ["a.test.ts"]);
+    expect(merged).toEqual({ "a.test.ts": 1 });
+  });
+});
+
+describe("the CI wiring and the checked-in list", () => {
+  const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+  const ci = readFileSync(join(root, ".github", "workflows", "ci.yml"), "utf8");
+
+  it("the guard's timeout is the job's timeout", () => {
+    const job = /timeout-minutes: (\d+)/.exec(ci)?.[1];
+    expect(/TIMEOUT_MIN: "(\d+)"/.exec(ci)?.[1]).toBe(job);
+  });
+
+  it("the matrix has as many shards as the runner is told to split into", () => {
+    const entries = [...ci.matchAll(/shard: "(\d+)"/g)].map((m) => Number(m[1]));
+    const slow = entries.filter((n) => n > 0);
+    expect(slow).toEqual(slow.map((_, i) => i + 1));
+    expect(ci).toContain(`--balanced-shard={0}/${slow.length}`);
+    expect(ci).toContain(`(slow disk {0}/${slow.length})`);
+  });
+
+  it("every integration test file has a time in the list, and the list names no gone file", () => {
+    const files: string[] = listIntegrationFiles(root);
+    const listed = Object.keys(
+      JSON.parse(readFileSync(join(root, "scripts", "integration-durations.json"), "utf8")).files,
+    );
+    expect(files.filter((f: string) => !listed.includes(f))).toEqual([]);
+    expect(listed.filter((f: string) => !files.includes(f))).toEqual([]);
+  });
+});
+
+describe("listIntegrationFiles", () => {
+  it("finds test files in subfolders too, as relative paths", () => {
+    const tmp = mkdtempSync(join(tmpdir(), "kinetic-shards-"));
+    try {
+      const dir = join(tmp, "apps", "desktop", "test", "integration");
+      mkdirSync(join(dir, "sub"), { recursive: true });
+      for (const f of ["a.test.ts", "helper.ts", "sub/b.test.ts"]) writeFileSync(join(dir, f), "");
+      expect(listIntegrationFiles(tmp)).toEqual(["a.test.ts", "sub/b.test.ts"]);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("measuredFromReport", () => {
+  it("keys each file by its path under the integration folder", () => {
+    const root = "/w/apps/desktop/test/integration";
+    const out = measuredFromReport({
+      testResults: [
+        { name: `${root}/a.test.ts`, startTime: 1000, endTime: 3500 },
+        { name: `${root}/sub/b.test.ts`, startTime: 0, endTime: 100 },
+        { name: "/w/other/c.test.ts", startTime: 0, endTime: 100 },
+      ],
+    });
+    expect(out).toEqual({ "a.test.ts": 2500, "sub/b.test.ts": 100 });
+  });
+});
+
+describe("orderByDuration", () => {
+  const d = { "big.test.ts": 800, "mid.test.ts": 100, "b.test.ts": 100 };
+  const id = (s: string) => s;
+  it("runs the heaviest first, ties by name, an unlisted file as the average", () => {
+    // average of 800, 100, 100 is 333: new sits between big and the 100 s files
+    expect(
+      orderByDuration(["mid.test.ts", "new.test.ts", "big.test.ts", "b.test.ts"], id, d),
+    ).toEqual(["big.test.ts", "new.test.ts", "b.test.ts", "mid.test.ts"]);
+  });
+  it("does not depend on the input order", () => {
+    const a = ["mid.test.ts", "big.test.ts", "b.test.ts"];
+    expect(orderByDuration([...a].reverse(), id, d)).toEqual(orderByDuration(a, id, d));
+  });
+});
+
+describe("DurationSequencer.sort", () => {
+  const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+  const spec = (rel: string) =>
+    ({
+      moduleId: join(root, rel),
+      project: { name: "p", config: { isolate: true, sequence: { groupOrder: 0 } } },
+    }) as never;
+  // no cached results: vitest's own order is by file size, larger first
+  const sequencer = new DurationSequencer({
+    cache: { getTestSpecificationResult: () => undefined },
+  } as never);
+  const I = "apps/desktop/test/integration";
+
+  it("orders integration files heaviest first by the list", async () => {
+    const out = await sequencer.sort([
+      spec(`${I}/cli.test.ts`),
+      spec(`${I}/app-layout-small.test.ts`),
+      spec(`${I}/app-look.test.ts`),
+    ]);
+    expect(out.map((f) => basename(f.moduleId))).toEqual([
+      "app-layout-small.test.ts",
+      "app-look.test.ts",
+      "cli.test.ts",
+    ]);
+  });
+
+  it("leaves other files in vitest's order (by size), not the list's", async () => {
+    // the list knows neither; by size, the larger file goes first whatever the names say
+    const small = "scripts/is-main.mjs";
+    const large = "scripts/heavy-lock.mjs";
+    const out = await sequencer.sort([spec(small), spec(large)]);
+    expect(out.map((f) => basename(f.moduleId))).toEqual(["heavy-lock.mjs", "is-main.mjs"]);
+  });
+});
