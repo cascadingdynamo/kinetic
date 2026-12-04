@@ -48,6 +48,10 @@ async function openCopy(
   return { proj, file, original, a: app };
 }
 
+/** The read-only badge in the status bar, if one shows. */
+const READ_ONLY_BADGE = "document.querySelector('[data-status=\"read-only\"] [data-badge]')";
+const READ_ONLY_WORDS = "Read-only: this project is from a newer version of Kinetic";
+
 const withoutPrefs = (text: string) => text.replace(/,\n {2}"prefs": \{[^}]*\}/, "");
 /** Every keyframe id in the project, in file order. */
 const KEYFRAME_IDS = `(() => {
@@ -82,6 +86,10 @@ describe("an old project is upgraded on its first change", () => {
     const { proj, file, original, a } = await openCopy();
     await a.whenSettled();
     expect(readFileSync(file, "utf8")).toBe(original);
+    // an old project can be changed: no read-only state in the title or the status bar
+    expect(await a.title()).toBe("hello-short – Kinetic");
+    expect(await a.ui(`!!${READ_ONLY_BADGE}`)).toBe(false);
+    expect(await a.ui("!!document.querySelector('[data-status=\"read-only\"]')")).toBe(true);
     expect(readdirSync(proj).filter((n) => n.includes("backup"))).toEqual([]);
     const seen = (await a.ui(KEYFRAME_IDS)) as string[];
     expect(seen.length).toBeGreaterThan(0);
@@ -123,6 +131,12 @@ describe("a project from a newer Kinetic", () => {
       label: "the read-only notice shows",
     });
     expect(await a.ui("document.querySelector('[data-preview-readonly]').textContent")).toBe(words);
+    // a lasting state, also in the window title and as a lock badge in the status bar
+    expect(await a.title()).toBe("hello-short (Read-Only) – Kinetic");
+    expect(await a.ui(`${READ_ONLY_BADGE}?.dataset.badge ?? null`)).toBe("read-only");
+    expect(await a.ui("document.querySelector('[data-status=\"read-only\"]').textContent")).toBe(
+      READ_ONLY_WORDS,
+    );
     // nothing of it is drawn, and the notice is the one place that says why: no second notice
     // in Live Checks (in other words), no "Couldn't draw" box over the picture
     await a.whenSettled();

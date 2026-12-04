@@ -82,6 +82,17 @@ describe("api.project.get", () => {
     expect(api.project.get()).toMatchObject({ tracks: [], assets: [] });
   });
 
+  it("says whether the project is read-only: null, or why (a newer Kinetic made it)", () => {
+    const api = createKineticApi("ext");
+    s().applyPayload(payload(helloShort));
+    expect(api.project.get()?.readOnly).toBeNull();
+    s().applyPayload({
+      ...payload(helloShort),
+      load: { project: helloShort, componentCode: "", assets: [], readOnly: "newer-version" },
+    });
+    expect(api.project.get()?.readOnly).toBe("newer-version");
+  });
+
   it("returns the same object while only playback changes", () => {
     const api = createKineticApi("ext");
     s().applyPayload(payload(helloShort));

@@ -176,13 +176,19 @@ export async function closeProject(): Promise<void> {
   void refreshRecent();
 }
 
-/** The window's title: the project's name and Kinetic's, marked while the project has errors. */
-export const titleFor = (name: string | null, hasErrors = false): string =>
+/**
+ * The window's title: the project's name and Kinetic's, marked while the project is read-only
+ * (a lasting state, as office apps mark a read-only document; it wins, since a newer file isn't
+ * checked) or has errors.
+ */
+export const titleFor = (name: string | null, hasErrors = false, readOnly = false): string =>
   name === null
     ? t("app.name")
-    : hasErrors
-      ? t("app.window.titleErrors", { project: userText(name) })
-      : t("app.window.title", { project: userText(name) });
+    : readOnly
+      ? t("app.window.titleReadOnly", { project: userText(name) })
+      : hasErrors
+        ? t("app.window.titleErrors", { project: userText(name) })
+        : t("app.window.title", { project: userText(name) });
 
 /**
  * The one toast after a payload: only a failure (the folder is gone, or a broken change is not
@@ -251,6 +257,7 @@ export function connectProject(): () => void {
     titleFor(
       s.project?.name ?? null,
       allProblems(s).some((p) => p.severity === "error"),
+      s.project?.load.readOnly !== undefined,
     );
   let shown = titleOf(useStore.getState());
   void win.setTitle(shown).catch(() => {});
