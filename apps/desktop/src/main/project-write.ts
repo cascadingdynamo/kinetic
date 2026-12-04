@@ -40,6 +40,7 @@ import type { ProjectWriteProblem } from "../shared/project-write.js";
 import {
   type FileIo,
   ioOf,
+  numberedName,
   reasonOf,
   renameWithRetry,
   syncFolder,
@@ -119,7 +120,7 @@ export async function backupBeforeUpgrade(
   bytes?: Uint8Array,
 ): Promise<string> {
   const data = Buffer.from(bytes ?? (await io.readFile(file)));
-  const nameOf = (n: number) => (n === 1 ? `${file}.backup` : `${file}.backup.${n - 1}`);
+  const nameOf = numberedName(file, ".backup", 1);
   for (let n = 1; n < 1000; n++) {
     // only a regular file of the same size is read: a link (to project.json, say), a FIFO or a
     // folder under a backup's name is taken, never reused and never read

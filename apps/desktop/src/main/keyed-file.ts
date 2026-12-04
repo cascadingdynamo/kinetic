@@ -13,6 +13,7 @@ import {
   type FileIo,
   ioOf,
   moveToFree,
+  numberedName,
   parseJsonText,
   REAL_IO,
   RENAME_RETRY_MS,
@@ -43,6 +44,7 @@ export {
   type FileIo,
   ioOf,
   moveToFree,
+  numberedName,
   parseJsonText,
   RENAME_RETRY_MS,
   renameWithRetry,
@@ -193,11 +195,7 @@ export async function readJsonFile<T>(
   let target: string;
   try {
     target = await io.realpath(file);
-    await writeNewFile(
-      (n) => (n === 1 ? `${target}.corrupt` : `${target}.corrupt.${n}`),
-      bytes,
-      io,
-    );
+    await writeNewFile(numberedName(target, ".corrupt", 2), bytes, io);
   } catch {
     const saved = backup ? await readBackup(file, parse, io) : undefined;
     if (saved === undefined) return { kind: "reset", notice: RESET_NOTICE, memoryOnly: true };
@@ -307,9 +305,7 @@ async function replaceUnreadable<T>(
   let aside: string;
   try {
     target = await io.realpath(file);
-    aside = await moveToFree(io, target, (n) =>
-      n === 1 ? `${target}.unreadable` : `${target}.unreadable.${n}`,
-    );
+    aside = await moveToFree(io, target, numberedName(target, ".unreadable", 2));
   } catch {
     return unsaved;
   }

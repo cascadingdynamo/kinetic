@@ -141,6 +141,16 @@ export function parseJsonText(text: string | Uint8Array): unknown {
 }
 
 /**
+ * The names of numbered copies beside `path`, for `writeNewFile` and `moveToFree`: copy 1 is
+ * `<path><suffix>`, copy 2 `<path><suffix>.<second>`, then counting up. Each kind keeps its
+ * documented names through `second`: backups count from 1 (`.backup`, `.backup.1`, …), the
+ * settings' set-aside copies from 2 (`.corrupt`, `.corrupt.2`, …).
+ */
+export function numberedName(path: string, suffix: string, second: number): (n: number) => string {
+  return (n) => (n === 1 ? `${path}${suffix}` : `${path}${suffix}.${n - 2 + second}`);
+}
+
+/**
  * Writes `data` to the first free name `nameOf(1)`, `nameOf(2)`, …, never over an existing file
  * (a backup or a `.corrupt` copy is never lost), and flushes it to the disk before returning, so
  * the caller may remove the original. Returns the path written.
