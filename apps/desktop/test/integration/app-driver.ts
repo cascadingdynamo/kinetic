@@ -596,7 +596,7 @@ startWindowApp({
         .quit((written, error) =>
           answer(
             error === undefined
-              ? { result: { ok: true, written, pids: appPids() } }
+              ? { result: { ok: true, written, notes: app.endingNotes(), pids: appPids() } }
               : { error: errInfo(error) },
           ),
         )

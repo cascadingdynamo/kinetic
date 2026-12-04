@@ -7,7 +7,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ioOf, REAL_IO, RENAME_RETRY_MS, slowIo } from "../../src/main/atomic-file.js";
+import { ioOf, REAL_IO, RENAME_RETRY_MS, slowIo, traceIo } from "../../src/main/atomic-file.js";
 import { SettingsService, SettingsStores } from "../../src/main/settings.js";
 import {
   endingBoundMs,
@@ -35,6 +35,37 @@ describe("flushStores", () => {
     expect(await flushStores([() => service.whenWritten()], log)).toBe(true);
     expect(JSON.parse(readFileSync(join(dir, "state.json"), "utf8")).lastProject).toBe("/p/b");
     expect(log).not.toHaveBeenCalled();
+  });
+
+  it("a write still running at the bound is named in the log: its step, its file and how long it has run", async () => {
+    const stuck = ioOf({
+      writeFile: (path, data) =>
+        path.includes("state.json.") ? new Promise<void>(() => {}) : REAL_IO.writeFile(path, data),
+    });
+    const traced = traceIo(stuck);
+    const service = new SettingsService(await SettingsStores.load(dir, traced.io));
+    void service.state.update({ lastProject: "/p/a" });
+    const log = vi.fn();
+    expect(await flushStores([() => service.whenWritten()], log, 50, traced.running)).toBe(false);
+    const data = log.mock.calls[0]?.[1] as {
+      running: { step: string; file: string; ms: number }[];
+    };
+    expect(data.running).toHaveLength(1);
+    expect(data.running[0]?.step).toBe("writeFile");
+    expect(data.running[0]?.file).toMatch(/^state\.json\./);
+    expect(data.running[0]?.ms).toBeGreaterThanOrEqual(40);
+  });
+
+  it("traceIo lists only the steps under way: a finished or failed one is gone", async () => {
+    const traced = traceIo(
+      ioOf({
+        rename: () => Promise.reject(Object.assign(new Error("busy"), { code: "EBUSY" })),
+        stat: () => new Promise(() => {}),
+      }),
+    );
+    await expect(traced.io.rename("/a/x.tmp", "/a/x")).rejects.toThrow("busy");
+    void traced.io.stat("/a/settings.json");
+    expect(traced.running().map((r) => `${r.step} ${r.file}`)).toEqual(["stat settings.json"]);
   });
 
   it("a write that never ends doesn't hold the quit past the bound: logged, and it goes on", async () => {

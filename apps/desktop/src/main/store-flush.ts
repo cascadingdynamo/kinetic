@@ -23,6 +23,8 @@ export async function flushStores(
   waits: readonly (() => Promise<void>)[],
   log: FlushLog,
   boundMs: number = FLUSH_WAIT_MS,
+  /** The file steps under way (`traceIo`), named in the log when the bound passes. */
+  running?: () => unknown,
 ): Promise<boolean> {
   let bound: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -32,7 +34,11 @@ export async function flushStores(
         bound = setTimeout(() => r(false), boundMs);
       }),
     ]);
-    if (!ended) log("Settings writes still running at quit", { waitedMs: boundMs });
+    if (!ended)
+      log("Settings writes still running at quit", {
+        waitedMs: boundMs,
+        ...(running ? { running: running() } : {}),
+      });
     return ended;
   } catch (e) {
     log("Settings writes failed at quit", { error: String(e) });
@@ -100,13 +106,15 @@ export async function finishQuitWrites(o: {
   boundMs?: number;
   strict?: boolean;
   saveRest?: () => void;
+  /** The file steps under way (`traceIo`), for the log when the bound passes. */
+  running?: () => unknown;
 }): Promise<boolean> {
   try {
     o.saveBounds();
   } catch (e) {
     o.log("Could not save the window's bounds at quit", { error: String(e) });
   }
-  const landed = await flushStores(o.waits, o.log, o.boundMs);
+  const landed = await flushStores(o.waits, o.log, o.boundMs, o.running);
   if (!landed || o.strict !== true || !o.saveRest) return landed;
   try {
     o.saveRest();

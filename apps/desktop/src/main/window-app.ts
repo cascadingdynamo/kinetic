@@ -11,7 +11,7 @@ import type { LastSession } from "../shared/bridge.js";
 import type { Notice } from "../shared/notices.js";
 import { coreSetting, coreSettings, LANGUAGE_ID } from "../shared/settings/core.js";
 import type { AppState } from "../shared/state-schema.js";
-import { REAL_IO, slowIo } from "./atomic-file.js";
+import { REAL_IO, slowIo, traceIo } from "./atomic-file.js";
 import { beginSystemQuit, closeHeld, holdWindowClose } from "./close-hold.js";
 import {
   clearFatalCrash,
@@ -82,6 +82,9 @@ export interface WindowApp {
   window: BrowserWindow;
   /** How long each file step of the stores waits first (the slow-disk mode; 0 when off). */
   slowIoMs: number;
+  /** What the endings so far logged as going wrong (a page that didn't save, a write still
+      running at the bound, with the file steps under way): the test driver's failed quit says it. */
+  endingNotes(): string[];
   /**
    * The session's one ending sequence (`end-run.ts`): the agents' work stopped, the last writes,
    * the log, the clean-exit mark. Every way out runs it and adds only its exit; a restart takes
@@ -135,7 +138,9 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   const localesDir = localesDirFor(dirname(fileURLToPath(import.meta.url)), o);
   // the one file-I/O seam for the settings stores and the project writer; KINETIC_SLOW_IO slows it
   const slowMs = slowIoMs(process.env, app.isPackaged);
-  const io = slowMs > 0 ? slowIo(REAL_IO, slowMs) : REAL_IO;
+  // traced, so an ending that gives up at its bound names the write that held it
+  const traced = traceIo(slowMs > 0 ? slowIo(REAL_IO, slowMs) : REAL_IO);
+  const io = traced.io;
   const stores = await SettingsStores.load(
     app.getPath("userData"),
     io,
@@ -319,15 +324,22 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
    * (`finishQuitWrites`; on a slow disk `flushBoundMs`). True once every write has landed; for a
    * restart (`strict`), also only once nothing is held in memory alone.
    */
+  /** What the last ending said went wrong (the test driver reports it with a failed quit). */
+  const endingNotes: string[] = [];
+  const endingLog = (message: string, data?: Record<string, unknown>) => {
+    endingNotes.push(data ? `${message} ${JSON.stringify(data)}` : message);
+    diagnostics.log("warn", message, data);
+  };
   // the ending's one deadline (store-flush.ts): the page's saves and the writes share it
   const endingBoundMs = flushBoundMs(slowMs);
   const finishWrites = ({ strict, boundMs }: { strict: boolean; boundMs: number }) =>
     finishQuitWrites({
       saveBounds: () => saveBounds.saveNow(),
       waits: [() => settings.whenWritten(), whenPrefsWritten],
-      log: (message, data) => diagnostics.log("warn", message, data),
+      log: endingLog,
       boundMs,
       strict,
+      running: traced.running,
       // a restart loses nothing: what is still waiting is written now, and a file that can't be
       // saved, or holds changes in memory alone, stops it (naming the file)
       saveRest: () => {
@@ -350,7 +362,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     savePage: (boundMs) =>
       savePage(endingPage(window, ipcMain), {
         boundMs,
-        log: (message, data) => diagnostics.log("warn", message, data),
+        log: endingLog,
       }),
     pageDone: () => duringEnding.hide(),
     finishWrites,
@@ -426,6 +438,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   return {
     window,
     slowIoMs: slowMs,
+    endingNotes: () => [...endingNotes],
     endRun,
     quit: (beforeExit) => exitAfterEnd({ endRun, beforeExit, exit: (code) => app.exit(code) }),
   };
