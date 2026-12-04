@@ -1,6 +1,10 @@
 // Runs the integration tests on an invisible virtual display where one can be made, so test
 // windows never flash on the developer's screen. Falls back to a plain vitest run otherwise.
-// Usage: node scripts/test-integration.mjs [vitest args]
+// Usage: node scripts/test-integration.mjs [--estimate MIN] [--long "<reason>"]
+//          [--needed-by "<what waits on it>"] [vitest args]
+// The hold flags are the heavy lock's (#176), taken out before vitest sees the rest. Each test
+// file asks the runner before it starts (lock-gate.mjs), so between files the runner can give
+// the lock way to waiting work, or stop a hold 10 min past its estimate.
 // CI runs it with KINETIC_VDISPLAY=xvfb (see ci.yml), so CI and local xvfb use the same server.
 import { randomBytes } from "node:crypto";
 import {
@@ -18,15 +22,19 @@ import { constants as osConstants } from "node:os";
 import { dirname, join } from "node:path";
 import {
   acquireHeavyLock,
+  estimateFor,
   findOnPath,
   GAVE_UP,
+  lastDuration,
   lockWithMemory,
   memoryFloorMb,
+  parseHoldFlags,
   procStart,
   signalGuarded,
   spawnGuarded,
 } from "./heavy-lock.mjs";
 import { isMain } from "./is-main.mjs";
+import { GATE_VAR, serveGate } from "./lock-gate.mjs";
 
 export { findOnPath, procStart };
 
@@ -154,6 +162,7 @@ function takeSignals() {
  */
 async function exitRun(lock, runs, code) {
   for (const r of runs) if (r?.group && !groupAlive(r.group)) await lock.unguard(r.group);
+  if (code === 0) lock.recordTime();
   process.exit(code);
 }
 
@@ -401,14 +410,23 @@ export function runKind(extra) {
  * held now (after a memory wait, the one taken again, not the one let go): every child of the
  * run is guarded with it (#163).
  */
-async function prepareRun(kind) {
+async function prepareRun(kind, key, hold) {
   // fixed once: a run that lets the lock go to wait for memory keeps its place in line
   const since = Date.now();
+  const opts = {
+    kind,
+    since,
+    key,
+    units: true,
+    estimateMs: hold.estimateMin ? hold.estimateMin * 60_000 : estimateFor(kind, lastDuration(key)),
+    ...(hold.longReason ? { longReason: hold.longReason } : {}),
+    ...(hold.neededBy ? { neededBy: hold.neededBy } : {}),
+  };
   try {
-    if (process.env.CI) return await acquireHeavyLock({ kind, since });
+    if (process.env.CI) return await acquireHeavyLock(opts);
     const r = await lockWithMemory({
       floorMb: memoryFloorMb(),
-      acquire: () => acquireHeavyLock({ kind, since }),
+      acquire: () => acquireHeavyLock(opts),
     });
     if (!r.ok) {
       console.error(r.message);
@@ -420,6 +438,9 @@ async function prepareRun(kind) {
     process.exit(e.code === "GAVE_UP" ? GAVE_UP : 2);
   }
 }
+
+/** The time-history key of an integration run with these (vitest) arguments. */
+export const runKey = (extra) => `integration ${extra.join(" ")}`.trimEnd();
 
 function connects(path) {
   return new Promise((resolve) => {
@@ -565,9 +586,25 @@ function runXvfb(lock, xvfb, extra) {
 }
 
 if (isMain(import.meta.url)) {
-  const extra = process.argv.slice(2);
-  const lock = await prepareRun(runKind(extra));
+  let hold;
+  let extra;
+  try {
+    ({ flags: hold, rest: extra } = parseHoldFlags(process.argv.slice(2)));
+  } catch (e) {
+    console.error(e.message);
+    process.exit(2);
+  }
+  const lock = await prepareRun(runKind(extra), runKey(extra), hold);
   takeSignals();
+  // the test files' boundary (#176): only where the lock is real; never one inherited
+  delete process.env[GATE_VAR];
+  const gate = await serveGate(lock).catch((e) => {
+    console.error(
+      `no lock gate between test files (${e.message}); the run holds the lock to its end`,
+    );
+    return null;
+  });
+  if (gate) process.env[GATE_VAR] = gate;
   const choice = chooseDisplay({
     platform: process.platform,
     env: process.env,

@@ -45,6 +45,8 @@ export default defineConfig({
             "scripts/test/tmp-guard.ts",
             "apps/desktop/test/integration/global-setup.ts",
           ],
+          // each file asks the runner before it starts: the heavy lock's boundary (#176)
+          setupFiles: ["apps/desktop/test/integration/lock-gate.ts"],
           // these tests launch Electron and render/encode real frames
           testTimeout: 60000,
           hookTimeout: 60000,

@@ -49,6 +49,8 @@ Started 2026-12-03, the moment v0.8.0 (settings and strings) merged; the side st
 
 **Alongside M3, a patch release: English (UK)** ([#139](https://github.com/cascadingdynamo/kinetic/issues/139), side stream). The built-in English is US spelling, English (US) and English (UK) are two languages in the Language setting, and `en-GB` is the first real language file through the pipeline. A new `lang` commit type makes adding a language a patch release (owner, 2026-12-04).
 
+**Alongside M3, tooling: the heavy lock takes turns** ([#176](https://github.com/cascadingdynamo/kinetic/issues/176), smaller work, in review). Every hold states an estimate (over 30 min needs a reason), long holds give way between their units (stress runs, integration files) unless other work needs them, an overdue hold re-justifies or stops at its next unit, and `heavy-lock status` shows it all without joining the queue. Guide: `docs/guide/parallel-work.md`.
+
 ## Next, in this order
 
 1. **New project in the app** ([#59](https://github.com/cascadingdynamo/kinetic/issues/59)), just before the MCP server: with it, testing and feedback get easier (owner, 2026-12-03).

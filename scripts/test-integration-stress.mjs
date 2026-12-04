@@ -10,6 +10,12 @@
 //   --min-mem-gb G  refuse to start, or to start another run, with less memory available
 //                   (default 2.5); 0 turns the check off
 //   --self-test     also print the busy-loop and thread counts (for the runner's own tests)
+//   --estimate MIN, --long "<reason>", --needed-by "<what waits on it>"   the heavy lock's hold
+//                   (#176): the estimate is the runs times the last run's time (else the kind's
+//                   typical time); over 30 min it needs --long. Between runs the runner gives
+//                   the lock way to waiting work (the busy loops stop meanwhile), unless
+//                   --needed-by; 10 min past its estimate it stops unless re-justified with
+//                   `node scripts/heavy-lock.mjs extend "<reason>"`
 // The busy loops are worker threads inside this process, so they end with it, even on SIGKILL.
 // Each run is its own process group, stopped on exit, SIGINT, SIGTERM, SIGHUP or a crash. On the
 // virtual-display path the wrapper starts vitest (and Electron) in a further group of their own;
@@ -24,18 +30,37 @@ import { availableParallelism, freemem, constants as osConstants } from "node:os
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
-import { acquireHeavyLock, GAVE_UP, maxWaitS, spawnGuarded } from "./heavy-lock.mjs";
+import {
+  acquireHeavyLock,
+  DEFAULT_ESTIMATE_MS,
+  GAVE_UP,
+  lastDuration,
+  maxWaitS,
+  parseHoldFlags,
+  recordDuration,
+  spawnGuarded,
+} from "./heavy-lock.mjs";
 import { isMain } from "./is-main.mjs";
 import { killRecorded } from "./test-integration.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const GB = 2 ** 30;
 const USAGE =
-  "usage: npm run test:integration:stress -- [files...] [--load N] [--runs R] [--min-mem-gb G] [--gpu-delay S]";
+  "usage: npm run test:integration:stress -- [files...] [--load N] [--runs R] [--min-mem-gb G] [--gpu-delay S]\n" +
+  '         [--estimate MIN] [--long "<reason>"] [--needed-by "<what waits on it>"]';
 
 /** Reads the command line. Throws a message naming the bad option. */
-export function parseArgs(argv, { cpus, platform = process.platform }) {
-  const opts = { files: [], load: cpus, runs: 3, minMemGb: 2.5, gpuDelay: 0, selfTest: false };
+export function parseArgs(all, { cpus, platform = process.platform }) {
+  const { flags, rest: argv } = parseHoldFlags(all);
+  const opts = {
+    files: [],
+    load: cpus,
+    runs: 3,
+    minMemGb: 2.5,
+    gpuDelay: 0,
+    selfTest: false,
+    hold: flags,
+  };
   const number = (name, raw, { min, integer }) => {
     const n = Number(raw);
     if (
@@ -75,6 +100,24 @@ export function parseArgs(argv, { cpus, platform = process.platform }) {
       `--gpu-delay works only on Linux (this is ${platform}); it would do nothing here`,
     );
   return opts;
+}
+
+/** The time-history key of one run of `files` under load. */
+export const runKey = (files) => `stress-run ${files.join(" ")}`.trimEnd();
+
+/**
+ * The hold's estimate in ms: --estimate, else the runs times one run's last recorded time
+ * (under load, else a plain integration run of the same files), else the kind's typical time.
+ * `last(key)` reads the history.
+ */
+export function stressEstimateMs(opts, last) {
+  if (opts.hold?.estimateMin) return opts.hold.estimateMin * 60_000;
+  const plain = `integration ${opts.files.join(" ")}`.trimEnd();
+  const perRun =
+    last(runKey(opts.files)) ??
+    last(plain) ??
+    DEFAULT_ESTIMATE_MS[opts.files.length > 0 ? "files" : "suite"];
+  return opts.runs * perRun;
 }
 
 /** The environment of each run: the GPU delay, when asked for, for the Electron harness. */
@@ -219,7 +262,14 @@ if (isMain(import.meta.url)) {
   // A stress session is long anyway: it waits as long as it takes, unless told otherwise.
   let lock;
   try {
-    lock = await acquireHeavyLock({ maxWait: maxWaitS(process.env, 0) });
+    lock = await acquireHeavyLock({
+      maxWait: maxWaitS(process.env, 0),
+      units: true,
+      key: `stress ${opts.runs} ${opts.files.join(" ")}`.trimEnd(),
+      estimateMs: stressEstimateMs(opts, (k) => lastDuration(k)),
+      ...(opts.hold.longReason ? { longReason: opts.hold.longReason } : {}),
+      ...(opts.hold.neededBy ? { neededBy: opts.hold.neededBy } : {}),
+    });
   } catch (e) {
     console.error(`stress: ${e.message}`);
     process.exit(e.code === "GAVE_UP" ? GAVE_UP : 2);
@@ -253,11 +303,14 @@ if (isMain(import.meta.url)) {
 
   baseThreads = threadCount();
   report("before");
-  for (let i = 0; i < opts.load; i++) {
-    const w = new Worker("for (;;) {}", { eval: true });
-    workers.add(w);
-    w.on("exit", () => workers.delete(w));
-  }
+  const startLoad = () => {
+    for (let i = 0; i < opts.load; i++) {
+      const w = new Worker("for (;;) {}", { eval: true });
+      workers.add(w);
+      w.on("exit", () => workers.delete(w));
+    }
+  };
+  startLoad();
   report("started");
   const gpu = opts.gpuDelay > 0 ? `, GPU process ${opts.gpuDelay} s late` : "";
   console.log(`stress: ${opts.load} busy loop(s), ${opts.runs} run(s)${gpu}, ${mem.message}`);
@@ -311,6 +364,24 @@ if (isMain(import.meta.url)) {
         ? `signal ${result.sig}`
         : `exit ${result.code}`;
     console.log(`stress: run ${i}/${opts.runs}: ${ok ? "pass" : "fail"} (${how}, ${secs} s)`);
+    // only a run that held the lock itself is a real one (tests run fakes under a held lock)
+    if (ok && lock.mode === "flock") recordDuration(runKey(opts.files), Date.now() - t0);
+    // a unit boundary: nothing of this session runs now (#176)
+    if (i < opts.runs && !stopping) {
+      const d = lock.decide({ progress: `run ${i}/${opts.runs} done` });
+      if (d.action === "stop") {
+        console.error(`stress: ${d.message}`);
+        refused = true;
+        break;
+      }
+      if (d.action === "giveWay") {
+        // the busy loops would load the machine under the other job: they stop meanwhile
+        await stopLoad();
+        await lock.giveWay(d.to, (line) => console.error(`stress: ${line}`));
+        if (stopping) break;
+        startLoad();
+      }
+    }
   }
   if (stopping) await new Promise(() => {}); // the signal handler finishes and exits
   await stopLoad();
