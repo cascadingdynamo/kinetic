@@ -78,11 +78,15 @@ export function useOverlay(): Overlay {
 /**
  * Opens the palette in its ask stage with `ask`, in place of whatever overlay is open (its list
  * included: never a second sheet); asked again while it asks, the new request replaces the old.
+ * False, and nothing opens, while an open question holds the overlay that is open.
  */
-export function openPaletteAsk(ask: AskRequest, back: PaletteListPlace | null): void {
+export function openPaletteAsk(ask: AskRequest, back: PaletteListPlace | null): boolean {
+  // an open question holds its overlay (as in `setOverlay`): nothing asks in its place
+  if (current !== null && current !== "palette" && closeHeld()) return false;
   current = "palette";
   stage = { stage: "ask", ask, back };
   notify();
+  return true;
 }
 /** The palette's stage (the list while the palette is closed), outside React. */
 export function getPaletteStage(): PaletteStage {

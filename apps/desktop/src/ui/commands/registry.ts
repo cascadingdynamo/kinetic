@@ -355,7 +355,8 @@ export function needsPanelReason(panelId: string): Text<"description"> | undefin
  * when it has no meaning now (its `when` fails, or its panel isn't registered: hidden, as before).
  */
 export function unavailableReason(c: Command): Text<"description"> | undefined {
-  if (isAvailable(c) || !whenPasses(c)) return undefined;
+  // `when` once: it may be costly, and a second answer could differ from the first
+  if (!whenPasses(c)) return undefined;
   if (c.needsPanel !== undefined && !isOnScreen(c.needsPanel))
     return needsPanelReason(c.needsPanel);
   const ask = askAnswer(c);

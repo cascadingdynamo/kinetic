@@ -238,7 +238,8 @@ function homeOnScreen<T>(kind: ValueKind<T>): ValueHost<T> | undefined {
  *   list too: never a second sheet). Back returns to the palette's list only when one of its rows
  *   ran the command (`runFromPaletteList`);
  * - "none": nothing opened: there is no value to edit now (no project), its type is gone, or it
- *   is a project value whose home is off screen (or whose host failed to open).
+ *   is a project value whose home is off screen (or whose host failed to open), or an open
+ *   question holds the overlay that is open (nothing opens behind or in place of it).
  * The on-screen state is read at most once. A request while the palette asks replaces that ask.
  */
 export function requestValue<T>(kindId: string, req: ValueRequestInit<T>): "home" | "ask" | "none" {
@@ -254,6 +255,8 @@ export function requestValue<T>(kindId: string, req: ValueRequestInit<T>): "home
       // the modal sheet is gone when the home field takes the keyboard (pinned by app-values'
       // "an agent's request while the palette lists, Preview on screen").
       if (getOverlay() !== null) setOverlay(null);
+      // an open question held its overlay: the home never opens behind that modal
+      if (getOverlay() !== null) return "none";
       host.open(req);
       return "home";
     } catch (e) {
@@ -266,8 +269,7 @@ export function requestValue<T>(kindId: string, req: ValueRequestInit<T>): "home
     values: [{ kindId, apply: (v) => req.apply(v as T) }],
     at: 0,
   };
-  openPaletteAsk(ask, fromPalette ? getPaletteListPlace() : null);
-  return "ask";
+  return openPaletteAsk(ask, fromPalette ? getPaletteListPlace() : null) ? "ask" : "none";
 }
 
 /**

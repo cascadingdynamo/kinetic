@@ -19,6 +19,7 @@ import {
   unavailableReason,
 } from "../../src/ui/commands/registry.js";
 import { sendDiag } from "../../src/ui/diagnostics.js";
+import { holdClose } from "../../src/ui/look/kit/close-guard.js";
 import { setOnScreenQuery } from "../../src/ui/panels/on-screen.js";
 import { registerPanel } from "../../src/ui/panels/registry.js";
 import {
@@ -376,6 +377,53 @@ describe("a value kind's scope, and where it is asked (#132)", () => {
     expect(isAvailable(c)).toBe(true);
     expect(unavailableReason(c)).toBeUndefined();
     expect(matchShortcut(press)?.id).toBe("test.clipStart");
+  });
+
+  it("a held question keeps its overlay: the home does not open behind it, and the answer is none", () => {
+    keep(defineBuiltInValueKind(kind()));
+    const open = vi.fn();
+    keep(registerValueHost("playhead", { panelId: "preview", open }));
+    onScreen.add("preview");
+    setOverlay("settings");
+    const release = keep(holdClose(() => {}));
+    expect(requestValue("playhead", { title, apply: () => {} })).toBe("none");
+    expect(open).not.toHaveBeenCalled();
+    expect(getOverlay()).toBe("settings");
+    release();
+  });
+
+  it("a held question keeps its overlay: the palette does not ask in its place, and the answer is none", () => {
+    keep(defineBuiltInValueKind(kind()));
+    setOverlay("settings");
+    const release = keep(holdClose(() => {}));
+    expect(requestValue("playhead", { title, apply: () => {} })).toBe("none");
+    expect(getOverlay()).toBe("settings");
+    expect(asked()).toBeNull();
+    release();
+  });
+
+  it("a command's when runs once to say why it is unavailable", () => {
+    keep(
+      registerPanel({
+        id: "preview",
+        title: "Preview",
+        component: () => null,
+        defaultPlacement: "right",
+      }),
+    );
+    keep(defineBuiltInValueKind(kind({ id: "clipStart", scope: "project" })));
+    keep(registerValueHost("clipStart", { panelId: "preview", open: () => {} }));
+    let on = true;
+    const when = vi.fn(() => on);
+    const { c } = asking("test.clipStart", "clipStart", { when });
+    expect(unavailableReason(c)).toBe("Needs the Preview panel on screen");
+    expect(when).toHaveBeenCalledTimes(1);
+    // home on screen, `when` false: nothing to say, and `when` asked once
+    onScreen.add("preview");
+    on = false;
+    when.mockClear();
+    expect(unavailableReason(c)).toBeUndefined();
+    expect(when).toHaveBeenCalledTimes(1);
   });
 
   it("a command asking for an app value is available with its home off screen", () => {
