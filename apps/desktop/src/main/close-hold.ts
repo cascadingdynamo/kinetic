@@ -47,7 +47,14 @@ export function closeHeld(win: BrowserWindow): boolean {
  */
 export function holdWindowClose(
   win: BrowserWindow,
-  o: { quitFirst?: { quitting: () => boolean; quit: () => void } } = {},
+  o: {
+    quitFirst?: {
+      quitting: () => boolean;
+      quit: () => void;
+      /** A question held the quit's own close: the quit is cancelled (the next close quits). */
+      cancelled?: () => void;
+    };
+  } = {},
 ): void {
   const wc = win.webContents;
   win.on("close", (e) => {
@@ -60,6 +67,7 @@ export function holdWindowClose(
       return;
     }
     e.preventDefault();
+    if (o.quitFirst?.quitting()) o.quitFirst.cancelled?.();
     // a close from the taskbar can reach a minimised or hidden window: bring it, and the
     // question, forward
     if (win.isMinimized()) win.restore();

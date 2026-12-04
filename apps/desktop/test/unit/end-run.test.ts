@@ -73,6 +73,77 @@ describe("makeEndRun and the page's saves", () => {
   });
 });
 
+describe("makeEndRun runs one ending at a time", () => {
+  /** Steps whose writes wait for `release`, so a second call comes while the first runs. */
+  const gated = (written = true) => {
+    const s = steps(written);
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    return {
+      ...s,
+      finishWrites: async (o: { strict: boolean }) => {
+        await gate;
+        return s.finishWrites(o);
+      },
+      release: () => release(),
+    };
+  };
+
+  it("a restart (strict) and a quit together run one ending; both hear it, the session ends clean", async () => {
+    const s = gated();
+    const resumed = vi.fn();
+    const endRun = makeEndRun({ ...s, resumed });
+    const restart = endRun({ strict: true });
+    const quit = endRun();
+    await Promise.resolve();
+    s.release();
+    expect(await restart).toBe(true);
+    expect(await quit).toBe(true);
+    expect(s.order).toEqual(["agents", "page", "writes (strict)", "log", "clean"]);
+    expect(resumed).not.toHaveBeenCalled();
+  });
+
+  it("a strict call joining a running quit upgrades its writes to strict", async () => {
+    const s = gated();
+    const endRun = makeEndRun(s);
+    const quit = endRun();
+    const restart = endRun({ strict: true });
+    s.release();
+    await Promise.all([quit, restart]);
+    expect(s.order).toEqual(["agents", "page", "writes (strict)", "log", "clean"]);
+  });
+
+  it("a failed strict ending turns back (the session runs on) only when no quit joined it", async () => {
+    const alone = gated(false);
+    const resumedAlone = vi.fn();
+    const endAlone = makeEndRun({ ...alone, resumed: resumedAlone });
+    const r1 = endAlone({ strict: true });
+    alone.release();
+    await expect(r1).rejects.toThrow("settings not all saved at the end");
+    expect(resumedAlone).toHaveBeenCalledTimes(1);
+
+    // a quit joined: the app ends anyway, so the session stays marked clean (no false crash)
+    const both = gated(false);
+    const resumed = vi.fn();
+    const endBoth = makeEndRun({ ...both, resumed });
+    const restart = endBoth({ strict: true });
+    const quit = endBoth();
+    both.release();
+    await expect(restart).rejects.toThrow("settings not all saved at the end");
+    expect(await quit).toBe(false);
+    expect(resumed).not.toHaveBeenCalled();
+    expect(both.order.filter((o) => o === "clean")).toEqual(["clean"]);
+  });
+
+  it("once an ending is over, the next call runs a new one", async () => {
+    const s = steps();
+    const endRun = makeEndRun(s);
+    await endRun();
+    await endRun();
+    expect(s.order.filter((o) => o === "clean")).toHaveLength(2);
+  });
+});
+
 describe("exitAfterEnd", () => {
   it("ends the run, tells beforeExit, then exits 0", async () => {
     const s = steps();

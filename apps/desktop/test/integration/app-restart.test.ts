@@ -243,8 +243,9 @@ describe("the restart prompt and badge", () => {
   it("a layout change made just before Restart Now is saved before the relaunch", async () => {
     app = await launchApp({ size: [1280, 800] });
     await app.whenSettled();
-    // at once, before the 300 ms autosave: the restart's ending (endRun) asks the page to save it
-    await app.ui(`(window.__kineticLayout.closePanel("inspector"),
+    // the autosave is held, so only the restart's ending (endRun asks the page) can write it
+    await app.ui(`(window.__kineticLayout.holdAutosave(true),
+      window.__kineticLayout.closePanel("inspector"),
       window.__kineticTest.api.runCommand('app.restart').then(() => 0))`);
     const steps = await app.restarts();
     expect(steps.map((s) => s.step)).toEqual(["relaunch", "exit"]);

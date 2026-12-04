@@ -227,8 +227,8 @@ describe.each([
     async (_by, end) => {
       const a = await start(tmpUserData());
       await a.whenSettled();
-      // at once, before the 300 ms autosave: the one ending sequence asks the page to save it
-      await a.ui(`${L}.closePanel("inspector")`);
+      // the autosave is held, so only the ending (endRun asks the page) can write this change
+      await a.ui(`(${L}.holdAutosave(true), ${L}.closePanel("inspector"))`);
       const dir = a.userDataDir;
       apps.splice(apps.indexOf(a), 1);
       await end(a);

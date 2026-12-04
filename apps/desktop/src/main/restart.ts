@@ -76,8 +76,6 @@ export interface RestartSteps {
   endRun: EndRun;
   /** After the ending: a project write that arrived meanwhile lands before the exit. */
   settle(): Promise<void>;
-  /** The ending failed: the session runs on, so it is marked running again (not clean). */
-  resume(): void;
   /** Arranges the next run (it starts once this process has exited). */
   relaunch(): void;
   /** Ends this run. */
@@ -88,7 +86,7 @@ export interface RestartSteps {
  * The restart: prepare, the one ending (`endRun({ strict: true })`: agents stopped, the last
  * writes, the log, the clean-exit mark), then relaunch and exit. If anything fails nothing is
  * relaunched and the app keeps running (the caller says why), with the session marked running
- * again once the ending had begun; it can be asked again. Asked again while it runs, it gives the
+ * again by the ending (`EndRunSteps.resumed`); it can be asked again. Asked again while it runs, it gives the
  * same restart.
  */
 export function createRestart(steps: RestartSteps): () => Promise<void> {
@@ -97,15 +95,15 @@ export function createRestart(steps: RestartSteps): () => Promise<void> {
     if (running) return running;
     const run: Promise<void> = (async () => {
       await Promise.resolve(); // `running` is set before anything below can fail
-      let ending = false;
       try {
         await steps.prepare();
-        ending = true;
+        // a failed strict ending marks the session running again itself (`resumed`), unless a
+        // quit joined it. M3: agent work stopped by an ending that turns back must be resumed
+        // or reported here (its stop step ran); until then stopAgents is a no-op (#124).
         await steps.endRun({ strict: true });
         await steps.settle();
       } catch (e) {
         running = undefined;
-        if (ending) steps.resume();
         throw e;
       }
       steps.relaunch();

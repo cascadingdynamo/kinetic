@@ -37,7 +37,7 @@ import { reportedAppVersion, slowIoMs } from "./launch-args.js";
 import { safeZonesDir } from "./library.js";
 import { listLocales, localesDirFor } from "./locales.js";
 import { type OutputRun, outputLimits, REPORT_OUTPUT_LINES, startOutputRun } from "./output-log.js";
-import { type EndingPage, savePage } from "./page-ending.js";
+import { endingPage, savePage } from "./page-ending.js";
 import { whenPrefsWritten } from "./project-local.js";
 import { createRestart, RESTART_EXIT, type RelaunchPlan, relaunchPlan } from "./restart.js";
 import { sandboxDisabled } from "./sandbox.js";
@@ -219,7 +219,6 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     endRun: (o) => endRun(o),
     // an edit that arrived during the ending lands before the exit (project.json is written by it)
     settle: () => writesDone(),
-    resume: () => markRunning(userData),
     relaunch: () => seam.relaunch(plan()),
     exit: () => seam.exit(plan().by === "parent" ? RESTART_EXIT : 0),
   });
@@ -333,12 +332,15 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     stopAgents: async () => {},
     // the page saves what it holds (its layout autosave, its unanswered settings writes)
     savePage: () =>
-      savePage(endingPage(window), {
+      savePage(endingPage(window, ipcMain), {
+        boundMs: flushBoundMs(slowMs),
         log: (message, data) => diagnostics.log("warn", message, data),
       }),
     finishWrites,
     flushLog: () => boundLogFlush(() => diagnostics.flush()),
     markClean: () => markCleanExit(userData),
+    // a restart's ending that failed, with no quit joined: the app runs on
+    resumed: () => markRunning(userData),
   });
   // the close button is the quit: the ending runs while the page can still save (lettingGo: the
   // quit's own close after the ending passes)
@@ -353,7 +355,16 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
       quitting = true;
     },
   });
-  holdWindowClose(window, { quitFirst: { quitting: () => quitting, quit: () => app.quit() } });
+  holdWindowClose(window, {
+    quitFirst: {
+      quitting: () => quitting,
+      quit: () => app.quit(),
+      // a question held the quit's close: the quit is cancelled, so the next close is a new quit
+      cancelled: () => {
+        quitting = false;
+      },
+    },
+  });
   // Windows logoff or shutdown sends neither will-quit nor SIGTERM, only this, and Electron ends
   // the process right after it: everything it does is synchronous.
   handleSessionEnd({
@@ -407,44 +418,6 @@ function settingsFileDialogs(o: WindowAppOptions): SettingsFileDialogs {
     // no Documents folder known: the dialog's own starting folder
   }
   return systemSettingsFileDialogs(start);
-}
-
-/** The window's page as the ending asks it (page-ending.ts): `app:ending` out, `app:endingSaved`
-    back from that page only; a destroyed or crashed page is gone. */
-function endingPage(win: BrowserWindow): EndingPage {
-  const live = () => {
-    if (win.isDestroyed()) return undefined;
-    const wc = win.webContents;
-    return wc.isDestroyed() || wc.isCrashed() ? undefined : wc;
-  };
-  return {
-    ask(id) {
-      const wc = live();
-      if (!wc) return false;
-      wc.send("app:ending", id);
-      return true;
-    },
-    onAnswer(fn) {
-      const wc = live();
-      const on = (e: Electron.IpcMainEvent, id: unknown, saved: unknown) => {
-        if (e.sender === wc && typeof id === "number") fn(id, saved === true);
-      };
-      ipcMain.on("app:endingSaved", on);
-      return () => ipcMain.off("app:endingSaved", on);
-    },
-    onGone(fn) {
-      const wc = live();
-      if (!wc) return () => {};
-      const gone = () => fn();
-      wc.once("render-process-gone", gone);
-      wc.once("destroyed", gone);
-      return () => {
-        if (wc.isDestroyed()) return;
-        wc.off("render-process-gone", gone);
-        wc.off("destroyed", gone);
-      };
-    },
-  };
 }
 
 const SAVE_FAILED: Notice = { key: "settings.notice.saveFailed" };

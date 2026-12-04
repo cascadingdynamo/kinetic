@@ -26,20 +26,60 @@ export interface EndRunSteps {
   finishWrites: (o: { strict: boolean }) => Promise<boolean>;
   flushLog: () => Promise<void>;
   markClean: () => void;
+  /** A strict ending failed and nothing else is ending the app: the session runs on, so it is
+      marked running again (not clean). */
+  resumed?: () => void;
 }
 
 /** Ends the run; true once the page's saves and every settings write landed. `strict`: throws
     when one didn't (or, for a restart, a change is held in memory alone). */
 export type EndRun = (o?: { strict?: boolean }) => Promise<boolean>;
 
+/**
+ * One ending at a time: a call while one runs joins it (a quit during a restart, or the other
+ * way round), so the steps run once and the clean-exit mark is written once. A strict call that
+ * joins makes the writes strict if they haven't started. A strict ending that fails throws to its
+ * strict callers; it turns back (`resumed`) only when no lax caller (a quit, which ends the app
+ * anyway) has joined, so a quit never exits with the session marked running.
+ */
 export function makeEndRun(steps: EndRunSteps): EndRun {
+  let current:
+    | { done: Promise<boolean>; strict: boolean; quitJoined: boolean; resumedOnce?: boolean }
+    | undefined;
   return async ({ strict = false } = {}) => {
-    await steps.stopAgents();
-    const pageSaved = await steps.savePage();
-    const written = (await steps.finishWrites({ strict })) && pageSaved;
-    await steps.flushLog();
-    steps.markClean();
-    if (strict && !written) throw new Error("settings not all saved at the end");
+    let run = current;
+    if (run) {
+      if (strict) run.strict = true;
+      else run.quitJoined = true;
+    } else {
+      const started: NonNullable<typeof current> = {
+        done: Promise.resolve(true),
+        strict,
+        quitJoined: !strict,
+      };
+      started.done = (async () => {
+        try {
+          await steps.stopAgents();
+          const pageSaved = await steps.savePage();
+          const written = (await steps.finishWrites({ strict: started.strict })) && pageSaved;
+          await steps.flushLog();
+          steps.markClean();
+          return written;
+        } finally {
+          current = undefined;
+        }
+      })();
+      current = started;
+      run = started;
+    }
+    const written = await run.done;
+    if (strict && !written) {
+      if (!run.quitJoined && !run.resumedOnce) {
+        run.resumedOnce = true;
+        steps.resumed?.();
+      }
+      throw new Error("settings not all saved at the end");
+    }
     return written;
   };
 }

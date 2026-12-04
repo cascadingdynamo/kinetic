@@ -141,9 +141,10 @@ describe("createRestart", () => {
       },
       flushLog: async () => void calls.push("log"),
       markClean: () => void calls.push("clean"),
+      // the ending turned back: the session runs on
+      resumed: () => void calls.push("resume"),
     }),
     settle: async () => void calls.push("settle"),
-    resume: () => void calls.push("resume"),
     relaunch: () => void calls.push("relaunch"),
     exit: () => void calls.push("exit"),
   });
@@ -225,9 +226,14 @@ describe("a restart with the window session's real ending (endRun strict)", () =
     markRunning(dir);
     const calls: string[] = [];
     let restRefused = false;
+    let endingStarted: () => void = () => {};
+    const started = new Promise<void>((r) => (endingStarted = r));
     const endRun = makeEndRun({
       stopAgents: async () => {},
-      savePage: async () => true,
+      savePage: async () => {
+        endingStarted();
+        return true;
+      },
       finishWrites: ({ strict }) =>
         finishQuitWrites({
           saveBounds: () => {},
@@ -242,12 +248,12 @@ describe("a restart with the window session's real ending (endRun strict)", () =
         }),
       flushLog: async () => {},
       markClean: () => markCleanExit(dir),
+      resumed: () => markRunning(dir),
     });
     const restart = createRestart({
       prepare: () => settings.state.update({ lastProject: "/p/open" }),
       endRun,
       settle: async () => {},
-      resume: () => markRunning(dir),
       relaunch: () => void calls.push("relaunch"),
       exit: () => void calls.push("exit"),
     });
@@ -255,7 +261,7 @@ describe("a restart with the window session's real ending (endRun strict)", () =
     const refuseRest = () => {
       restRefused = true;
     };
-    return { dir, settings, calls, restart, marker, refuseRest };
+    return { dir, settings, calls, restart, endRun, started, marker, refuseRest };
   };
 
   it("finishes the pending writes and flushes the stores before the relaunch", async () => {
@@ -266,6 +272,20 @@ describe("a restart with the window session's real ending (endRun strict)", () =
     const read = (name: string) => JSON.parse(readFileSync(join(s.dir, name), "utf8"));
     expect(read("settings.json").values["kinetic.output.runsKept"]).toBe(20);
     expect(read("state.json").lastProject).toBe("/p/open");
+    expect(s.marker()).toBe("clean");
+  });
+
+  it("a restart and a quit at the same time run one ending; a failed restart then still ends clean (no false crash)", async () => {
+    const s = await session(slowIo(REAL_IO, 20));
+    void s.settings.set("user", "kinetic.output.runsKept", 20);
+    s.refuseRest();
+    const restart = s.restart();
+    // Ctrl+Q while the restart's ending runs: the quit hold waits on the same ending
+    await s.started;
+    const quit = s.endRun();
+    await expect(restart).rejects.toThrow("settings not all saved at the end");
+    expect(await quit).toBe(false);
+    expect(s.calls).toEqual(["rest saved"]); // one ending, no relaunch
     expect(s.marker()).toBe("clean");
   });
 
