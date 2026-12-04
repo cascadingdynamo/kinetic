@@ -113,6 +113,66 @@ describe("tick-poll", () => {
     ]);
   });
 
+  it("counts a local helper that awaits a tick as a tick, through another helper too", () => {
+    const s = src(
+      'import { fakeTimeIo } from "./helpers/fake-time-io.js";',
+      "const tick = () => new Promise<void>((r) => setImmediate(r));",
+      "async function turns() {",
+      "  await tick();",
+      "}",
+      "async function until(ok: () => boolean) {",
+      "  for (let i = 0; i < 50 && !ok(); i++) await tick();", // 7
+      "  while (!ok()) await turns();", // 8
+      "}",
+    );
+    expect(found(s, UNIT)).toEqual([
+      { line: 7, rule: "tick-poll" },
+      { line: 8, rule: "tick-poll" },
+    ]);
+  });
+
+  it("counts an `if (cond) break` or `return` in the body as the loop's condition", () => {
+    const s = src(
+      'import { readFileSync } from "node:fs";',
+      "for (let i = 0; i < 1000; i++) {", // 2
+      "  if (done) break;",
+      "  await Promise.resolve();",
+      "}",
+      "for (;;) {", // 6
+      "  if (seen()) return;",
+      "  await new Promise((r) => setImmediate(r));",
+      "}",
+    );
+    expect(found(s, UNIT)).toEqual([
+      { line: 2, rule: "tick-poll" },
+      { line: 6, rule: "tick-poll" },
+    ]);
+  });
+
+  it("counts a zero- or one-millisecond setTimeout as a tick", () => {
+    const disk = 'import { x } from "../../src/main/state.js";';
+    for (const ms of ["0", "1"])
+      expect(
+        found(src(disk, `while (!done) await new Promise((r) => setTimeout(r, ${ms}));`), UNIT),
+      ).toEqual([{ line: 2, rule: "tick-poll" }]);
+    expect(
+      found(src(disk, "while (!done) await new Promise((r) => setTimeout(r, 50));"), UNIT),
+    ).toEqual([]);
+  });
+
+  it("scans the unit test helpers too", () => {
+    const s = src(
+      'import { readFileSync } from "node:fs";',
+      "export async function until(ok: () => boolean) {",
+      "  while (!ok()) await Promise.resolve();", // 3
+      "}",
+    );
+    expect(found(s, "apps/desktop/test/unit/helpers/wait.ts")).toEqual([
+      { line: 3, rule: "tick-poll" },
+    ]); // fakeTimeIo itself watches ticks and moves fake time: that is its job
+    expect(found(s, "apps/desktop/test/unit/helpers/fake-time-io.ts")).toEqual([]);
+  });
+
   it("counts a store import, fs, or the io helpers as touching the disk", () => {
     const loop = "for (let i = 0; i < 9 && !done; i++) await new Promise((r) => setImmediate(r));";
     for (const spec of ["../../src/main/state.js", "node:fs", "../../src/main/atomic-file.js"])
@@ -311,6 +371,19 @@ describe("poll-file", () => {
   });
 });
 
+describe("poll-file in unit tests", () => {
+  it("finds a poll whose callback reads a file, in a unit test too", () => {
+    const s = src(
+      'import { readFileSync } from "node:fs";',
+      'it("x", async () => {',
+      "  await vi.waitFor(() => expect(readFileSync(f, 'utf8')).toContain('x'));", // 3
+      "  await expect.poll(() => existsSync(f)).toBe(true);",
+      "});",
+    );
+    expect(found(s, UNIT)).toEqual([{ line: 3, rule: "poll-file" }]);
+  });
+});
+
 describe("checkDiskRaces", () => {
   const files = {
     [INTEGRATION]: src(
@@ -388,6 +461,9 @@ describe("the repo's tests", () => {
   const files = Object.fromEntries(
     [
       ...sources(join(ROOT, "apps", "desktop", "test", "unit"), (n) => /\.test\.tsx?$/.test(n)),
+      ...sources(join(ROOT, "apps", "desktop", "test", "unit", "helpers"), (n) =>
+        n.endsWith(".ts"),
+      ),
       ...packages.flatMap((d) => sources(d, (n) => /\.test\.tsx?$/.test(n))),
       ...sources(join(ROOT, "apps", "desktop", "test", "integration"), (n) => n.endsWith(".ts")),
     ]
@@ -414,6 +490,26 @@ describe("the repo's tests", () => {
       expect.stringMatching(
         /^apps\/desktop\/test\/unit\/store-writes\.test\.ts:\d+: tick-poll not listed: for \(let i = 0; i < 1000 && !ok\(\); i\+\+\)/,
       ),
+    ]);
+  });
+
+  it("mutation: a tick helper polled in store-writes fails, naming the file", () => {
+    const file = "apps/desktop/test/unit/store-writes.test.ts";
+    const code =
+      "const planted = () => new Promise<void>((r) => setTimeout(r, 0));\nasync function poll(ok: () => boolean) {\n  for (let i = 0; i < 9; i++) {\n    if (ok()) break;\n    await planted();\n  }\n}";
+    expect(checkDiskRaces(plant(file, code), DISK_RACE_OPT_OUTS).over).toEqual([
+      expect.stringMatching(
+        /store-writes\.test\.ts:\d+: tick-poll not listed: for \(let i = 0; i < 9; i\+\+\) \{/,
+      ),
+    ]);
+  });
+
+  it("mutation: a file poll planted in a unit test fails", () => {
+    const file = "apps/desktop/test/unit/store-writes.test.ts";
+    const code =
+      'it("planted", async () => {\n  await vi.waitFor(() => expect(readFileSync(join(dir, "state.json"), "utf8")).toContain("x"));\n});';
+    expect(checkDiskRaces(plant(file, code), DISK_RACE_OPT_OUTS).over).toEqual([
+      expect.stringMatching(/store-writes\.test\.ts:\d+: poll-file not listed/),
     ]);
   });
 

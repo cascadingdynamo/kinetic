@@ -19,15 +19,17 @@
  *    test's last file write before it (the app reacts to that write with writes of its own). A
  *    function in the same file that reads counts as a read where it is called; one that calls
  *    `whenSettled(` (before any read of its own) counts as a settle; one that writes, as a write.
- * 3. **poll-file**: in an integration file, an `expect.poll(` or `vi.waitFor(` whose callback
+ * 3. **poll-file**: in an integration or unit file, an `expect.poll(` or `vi.waitFor(` whose callback
  *    reads a file, or a `// wait-loop` whose loop reads one. Wait for the app's own signal
  *    (`whenSettled()`, the page's state) and then read once.
- * 4. **tick-poll**: in a unit test file that touches the disk (as in rule 1, or imports
- *    `fakeTimeIo`), a loop that awaits a tick (`setImmediate`, `nextTick`, `queueMicrotask`,
- *    `Promise.resolve()`) while it checks a condition (`i < 1000 && !ok()`, `while (!ok())`): a
- *    count of ticks is no bound on a disk step running on the threadpool. Wait on a signal the
- *    step gives (a promise it resolves), or on `fakeTimeIo`'s `settle`/`advanceUntil`. A fixed
- *    count of turns with no condition (`i < 20`) only lets queued callbacks run, and passes.
+ * 4. **tick-poll**: in a unit test file or a unit test helper (test/unit/helpers) that touches
+ *    the disk (as in rule 1, or imports `fakeTimeIo`), a loop that awaits a tick
+ *    (`setImmediate`, `nextTick`, `queueMicrotask`, `Promise.resolve()`, `setTimeout(r, 0|1)`,
+ *    or a function of the file's own that awaits one) while it checks a condition
+ *    (`i < 1000 && !ok()`, `while (!ok())`, or an `if (…) break`/`return` in its body): a count
+ *    of ticks is no bound on a disk step running on the threadpool. Wait on a signal the step
+ *    gives (a promise it resolves), or on `fakeTimeIo`'s `settle`/`advanceUntil`. A fixed count
+ *    of turns with no condition (`i < 20`) only lets queued callbacks run, and passes.
  */
 import { maskStrings, matchClose, splitTop, stripComments } from "./sleep-scan.js";
 
@@ -70,8 +72,11 @@ const STORES = [
 const FS_MODULES = new Set(["fs", "node:fs", "fs/promises", "node:fs/promises"]);
 const STORE_SPEC = new RegExp(`/src/main/(${STORES.join("|")})(\\.js)?$`);
 
+/** The one helper allowed to move fake time and to watch ticks: it holds time for file steps. */
+const FAKE_TIME_IO = "apps/desktop/test/unit/helpers/fake-time-io.ts";
 const isUnitTest = (file: string) =>
-  /^(apps\/desktop\/test\/unit|packages\/[^/]+\/test)\/.*\.test\.tsx?$/.test(file);
+  /^(apps\/desktop\/test\/unit|packages\/[^/]+\/test)\/.*\.test\.tsx?$/.test(file) ||
+  (/^apps\/desktop\/test\/unit\/helpers\/[^/]+\.ts$/.test(file) && file !== FAKE_TIME_IO);
 const isIntegration = (file: string) => /^apps\/desktop\/test\/integration\/[^/]+\.ts$/.test(file);
 
 const READ = /\b(readFile\w*|readJson\w*)\s*\(/g;
@@ -89,7 +94,8 @@ const BLOCK = /(?<![\w$.])(it|test)(\.\w+)*\s*\(/g;
 const POLL = /(?<![\w$])(expect\.poll|vi\.waitFor)\s*\(/g;
 const LOOP = /(?<![\w$.])(for|while)\s*\(|(?<![\w$.])do\s*\{/g;
 /** An awaited tick: one turn of the event loop or the microtask queue. */
-const TICK = /\b(setImmediate|nextTick|queueMicrotask)\b|\bPromise\.resolve\(\s*\)/;
+const TICK =
+  /\b(setImmediate|nextTick|queueMicrotask)\b|\bPromise\.resolve\(\s*\)|\bsetTimeout\s*\(\s*[\w$]+\s*,\s*[01]\s*\)/;
 const IO_HELPER = /(^|\/)helpers\/fake-time-io(\.js)?$/;
 /** A loop condition that only counts (`i < 20`), as opposed to one that checks for work done. */
 const COUNT_ONLY = /^\s*[\w$]+\s*[<>]=?\s*[\w$.]+\s*$/;
@@ -313,8 +319,46 @@ function loopAround(masked: string, at: number): [number, number] | undefined {
   return best;
 }
 
+/** The file's own functions that await a tick (directly or through another such function). */
+function tickHelpers(masked: string): Set<string> {
+  const helpers = helpersOf(masked);
+  const names = new Set<string>();
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const h of helpers) {
+      if (names.has(h.name)) continue;
+      const text = masked.slice(h.start, h.end + 1);
+      const viaOther = [...names].some((n) => callsOf(masked, n, h.start + 1, h.end).length > 0);
+      if (TICK.test(text) || viaOther) {
+        names.add(h.name);
+        grew = true;
+      }
+    }
+  }
+  return names;
+}
+
+/** An `if (…) break` or `if (…) return` in a loop's body: the loop's real condition. */
+function breaksOnCondition(body: string): boolean {
+  for (const m of body.matchAll(/(?<![\w$.])if\s*\(/g)) {
+    const open = (m.index ?? 0) + m[0].length - 1;
+    const close = matchClose(body, open);
+    if (close < 0) continue;
+    const after = body
+      .slice(close + 1)
+      .trimStart()
+      .replace(/^\{\s*/, "");
+    if (/^(break|return)\b/.test(after)) return true;
+  }
+  return false;
+}
+
 /** Loops that await a tick while they check a condition (rule 4), by their start. */
 function tickPolls(masked: string): number[] {
+  const helpers = [...tickHelpers(masked)];
+  const awaitsTick = (text: string) =>
+    /\bawait\b/.test(text) &&
+    (TICK.test(text) || helpers.some((n) => new RegExp(`(?<![\\w$.])${n}\\s*\\(`).test(text)));
   const out: number[] = [];
   for (const i of indexes(masked, LOOP)) {
     const isDo = masked.startsWith("do", i);
@@ -340,8 +384,8 @@ function tickPolls(masked: string): number[] {
       ];
     }
     const text = masked.slice(body[0], body[1] + 1);
-    if (/\bawait\b/.test(text) && TICK.test(text) && cond.trim() && !COUNT_ONLY.test(cond))
-      out.push(i);
+    const checks = (cond.trim() !== "" && !COUNT_ONLY.test(cond)) || breaksOnCondition(text);
+    if (checks && awaitsTick(text)) out.push(i);
   }
   return out;
 }
@@ -360,6 +404,16 @@ export function scanDiskRaces(src: string, file: string): DiskRace[] {
     if (disk) for (const i of indexes(masked, MOVE_TIME)) add(i, "fake-timers-real-fs");
     if (disk || specs.some((s) => IO_HELPER.test(s)))
       for (const i of tickPolls(masked)) add(i, "tick-poll");
+  }
+
+  if (isUnitTest(file)) {
+    // rule 3 in a unit test: a poll whose callback reads a file
+    const a = analyse(code, masked);
+    for (const i of indexes(masked, POLL)) {
+      const open = masked.indexOf("(", i);
+      const first = splitTop(masked.slice(open + 1, matchClose(masked, open)), ",")[0] ?? "";
+      if (readsIn(a, masked, open + 1, open + 1 + first.length).length > 0) add(i, "poll-file");
+    }
   }
 
   if (isIntegration(file)) {
