@@ -393,6 +393,67 @@ export class WriteQueue {
     this.queue = run.catch(() => {});
     return run;
   }
+
+  /** Resolves once every job queued so far has ended, written or failed. */
+  whenIdle(): Promise<void> {
+    return this.queue.then(() => {});
+  }
+}
+
+/** What one folded change came to: its result, or the error its own plan threw. */
+export type FoldOutcome<R> = { ok: true; value: R } | { ok: false; error: unknown };
+
+/**
+ * Changes that fold: while a write is in flight (or queued), each later change joins the one
+ * write waiting behind it instead of queueing its own, so a burst of changes is one more write
+ * of the latest content, however slow the disk. `writeAll` gets the folded changes in order,
+ * records each one's outcome (a change whose plan throws fails alone), then writes once; if that
+ * write fails, every change in it rejects with the write's error. Each caller's promise settles
+ * once the write holding its change has.
+ */
+export class FoldedWrites<C, R> {
+  private waiting:
+    | { changes: C[]; outcomes: FoldOutcome<R>[]; options: WriteOptions; done: Promise<void> }
+    | undefined;
+
+  constructor(
+    private readonly queue: WriteQueue,
+    private readonly writeAll: (changes: readonly C[], outcomes: FoldOutcome<R>[]) => Promise<void>,
+  ) {}
+
+  add(change: C, options: WriteOptions = {}): Promise<R> {
+    let batch = this.waiting;
+    if (!batch) {
+      // reported only if every change in it is: one a caller doesn't report makes it unreported
+      const b = {
+        changes: [] as C[],
+        outcomes: [] as FoldOutcome<R>[],
+        options: { reported: true } as WriteOptions,
+        done: Promise.resolve(),
+      };
+      b.done = this.queue.run(() => {
+        // from here on a new change waits for the next write
+        if (this.waiting === b) this.waiting = undefined;
+        return this.writeAll(b.changes, b.outcomes);
+      }, b.options);
+      this.waiting = batch = b;
+    }
+    const i = batch.changes.push(change) - 1;
+    if (!options.reported) batch.options.reported = false;
+    const { outcomes } = batch;
+    const own = () => outcomes[i];
+    return batch.done.then(
+      () => {
+        const o = own();
+        if (o?.ok) return o.value;
+        throw o ? o.error : new Error("a folded change was never planned");
+      },
+      (e: unknown) => {
+        const o = own();
+        throw o && !o.ok ? o.error : e;
+      },
+    );
+  }
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -428,6 +489,10 @@ const keyedJson = (c: KeyedContent) => ({ version: c.version, values: c.values, 
 
 export class KeyedFile {
   private readonly writes = new WriteQueue();
+  private readonly folded = new FoldedWrites<PlannedWrite, unknown>(
+    this.writes,
+    (plans, outcomes) => this.writePlans(plans, outcomes),
+  );
   /** Writes given to `setMany` or `update` that haven't finished, oldest first (for `flushSync`). */
   private readonly pending: PlannedWrite[] = [];
   /** While the file is locked: this session's changes (kept in `<name>.pending`) and the watch
@@ -674,11 +739,8 @@ export class KeyedFile {
     removed: readonly string[] = [],
     options?: WriteOptions,
   ): Promise<void> {
-    return this.queued(
-      () => ({ patch, removed }),
-      () => this.write(patch, removed),
-      options,
-    );
+    // written even when empty, as it always was
+    return this.fold(() => ({ patch, removed, result: undefined, write: true }), options);
   }
 
   /**
@@ -714,23 +776,56 @@ export class KeyedFile {
       this.content = next;
   }
 
-  /** Runs `job` in the write queue, keeping `plan` in `pending` until it has finished. */
-  private queued<T>(plan: PlannedWrite, job: () => Promise<T>, options?: WriteOptions): Promise<T> {
-    this.pending.push(plan);
-    const done = () => {
-      const i = this.pending.indexOf(plan);
-      if (i >= 0) this.pending.splice(i, 1);
-    };
-    const run = this.writes.run(job, options);
-    run.then(done, done);
-    return run;
+  /** Resolves once every change asked for so far is written (or its write has failed). */
+  whenWritten(): Promise<void> {
+    return this.writes.whenIdle();
+  }
+
+  /**
+   * The folded changes' plans, run in order on the values as each earlier one leaves them, then
+   * one write of what they set and remove together (see `FoldedWrites`).
+   */
+  private async writePlans(
+    plans: readonly PlannedWrite[],
+    outcomes: FoldOutcome<unknown>[],
+  ): Promise<void> {
+    let values: Record<string, unknown> = { ...this.content.values };
+    const patch: Record<string, unknown> = {};
+    const removed = new Set<string>();
+    let force = false;
+    for (const plan of plans) {
+      // only the write counts as a failed save: a throwing plan is its caller's error
+      let planned: ReturnType<PlannedWrite> & { result?: unknown; write?: boolean };
+      try {
+        planned = plan(values);
+      } catch (e) {
+        outcomes.push({ ok: false, error: e });
+        continue;
+      }
+      const { patch: p = {}, removed: r = [] } = planned;
+      if (planned.write) force = true;
+      values = { ...values, ...p };
+      for (const [id, v] of Object.entries(p)) {
+        patch[id] = v;
+        removed.delete(id);
+      }
+      for (const id of r) {
+        delete values[id];
+        delete patch[id];
+        removed.add(id);
+      }
+      outcomes.push({ ok: true, value: planned.result });
+    }
+    if (force || Object.keys(patch).length > 0 || removed.size > 0)
+      await this.write(patch, [...removed]);
   }
 
   /**
    * Runs `fn` on the values as they are once every earlier write has landed (in the write queue,
-   * so no write in flight can make what it sees stale), then writes the `patch` and `removed` it
-   * gives in one write, if there are any. Resolves with its `result`; rejects, changing nothing,
-   * if the write fails.
+   * so no write in flight can make what it sees stale) and every change folded before it is
+   * applied, then writes the `patch` and `removed` it gives, if there are any, in one write with
+   * the changes folded beside it (`FoldedWrites`). Resolves with its `result`; rejects, changing
+   * nothing, if the write fails.
    */
   update<T>(
     fn: (values: Readonly<Record<string, unknown>>) => {
@@ -740,22 +835,28 @@ export class KeyedFile {
     },
     options?: WriteOptions,
   ): Promise<T> {
-    const run = async () => {
-      // only the write counts as a failed save: a throwing `fn` is its caller's error
-      let planned: ReturnType<typeof fn>;
-      try {
-        planned = fn(this.content.values);
-      } catch (e) {
-        return { threw: e };
-      }
-      const { patch = {}, removed = [], result } = planned;
-      if (Object.keys(patch).length > 0 || removed.length > 0) await this.write(patch, removed);
-      return { result };
+    return this.fold(fn, options);
+  }
+
+  /** `update`, where `write` makes the change write the file even when it changes nothing. */
+  private fold<T>(
+    fn: (values: Readonly<Record<string, unknown>>) => {
+      patch?: Record<string, unknown>;
+      removed?: readonly string[];
+      result: T;
+      write?: boolean;
+    },
+    options?: WriteOptions,
+  ): Promise<T> {
+    // kept in `pending` (for `flushSync`) until the write holding it has finished
+    this.pending.push(fn);
+    const done = () => {
+      const i = this.pending.indexOf(fn);
+      if (i >= 0) this.pending.splice(i, 1);
     };
-    return this.queued(fn, run, options).then((r) => {
-      if ("threw" in r) throw r.threw;
-      return r.result;
-    });
+    const run = this.folded.add(fn, options) as Promise<T>;
+    run.then(done, done);
+    return run;
   }
 
   private async write(patch: Record<string, unknown>, removed: readonly string[]): Promise<void> {
