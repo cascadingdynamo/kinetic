@@ -55,7 +55,7 @@ function full(): Json {
             from: 0,
             duration: 30,
             name: "Music",
-            label: "grey",
+            label: "gray",
             enabled: true,
             group: "g1",
           },
@@ -83,7 +83,7 @@ describe("format v2", () => {
       "blue",
       "purple",
       "pink",
-      "grey",
+      "gray",
     ]);
   });
 

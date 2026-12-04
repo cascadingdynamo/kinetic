@@ -13,7 +13,7 @@ export const CLIP_LABELS = [
   "blue",
   "purple",
   "pink",
-  "grey",
+  "gray",
 ] as const;
 export type ClipLabel = (typeof CLIP_LABELS)[number];
 
