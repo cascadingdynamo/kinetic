@@ -133,10 +133,10 @@ describe("flushStores", () => {
     expect(flushBoundMs(400, "win32")).toBe(5000 + 20 * 400 + 2 * retries);
   });
 
-  it("the whole ending's bound is one deadline (the page's saves and the writes share it) plus the log's short slice", () => {
+  it("the whole ending's bound: one deadline, the writes' half-bound floor past it, then the log's short slice", () => {
     expect(LOG_SLICE_MS).toBe(2000);
-    expect(endingBoundMs(0, "linux")).toBe(flushBoundMs(0, "linux") + LOG_SLICE_MS);
-    expect(endingBoundMs(400, "win32")).toBe(flushBoundMs(400, "win32") + LOG_SLICE_MS);
+    expect(endingBoundMs(0, "linux")).toBe(flushBoundMs(0, "linux") * 1.5 + LOG_SLICE_MS);
+    expect(endingBoundMs(400, "win32")).toBe(flushBoundMs(400, "win32") * 1.5 + LOG_SLICE_MS);
   });
 });
 

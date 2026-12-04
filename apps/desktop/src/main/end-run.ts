@@ -18,8 +18,7 @@
 
 export interface EndRunSteps {
   /** The ending's one bound (`flushBoundMs`), set when it starts: the page's saves and the writes
-      share it, the page at most half, the writes what is left (the log has its own slice,
-      `LOG_SLICE_MS`). */
+      share it, the writes never less than half (the log has its own slice, `LOG_SLICE_MS`). */
   boundMs: number;
   /** The clock (a test passes its own). */
   now?: () => number;
@@ -51,10 +50,13 @@ export type EndRun = (o?: { strict?: boolean }) => Promise<boolean>;
  * strict callers; it turns back (`resumed`) only when no lax caller (a quit, which ends the app
  * anyway) has joined, so a quit never exits with the session marked running.
  *
- * One deadline: `boundMs` from the start. The page's saves and the writes share it: the page at
- * most half (a page that doesn't answer can't take the writes' time), the writes what is left
- * and never less than half, so a hung disk holds the whole ending (the window frozen on screen until
- * the page has saved, then hidden) one bound plus the log's slice, not a bound per step.
+ * One deadline: `boundMs` from the start. The page's saves and the writes share it: the page may
+ * wait up to all of it, since its saves are store writes on main's disk (state.json, settings)
+ * that the writes step waits for too; cutting the page off sooner failed a quit whose writes all
+ * landed in time (#165). The writes get what is left and never less than half, so a page that
+ * doesn't answer can't take their time. A hung disk holds the whole ending (the window frozen on
+ * screen until the page has saved, then hidden) one and a half bounds plus the log's slice at
+ * most (`endingBoundMs`).
  */
 export function makeEndRun(steps: EndRunSteps): EndRun {
   let current:
@@ -82,9 +84,8 @@ export function makeEndRun(steps: EndRunSteps): EndRun {
         const left = () => Math.max(0, deadline - now());
         try {
           await steps.stopAgents();
-          // the page gets at most half, so a page that doesn't answer (busy, not a slow disk)
-          // still leaves the writes queued before the ending at least half the bound
-          const pageSaved = await steps.savePage(Math.min(left(), steps.boundMs / 2));
+          // the page's saves wait on main's disk like the writes do: the whole deadline is theirs
+          const pageSaved = await steps.savePage(left());
           steps.pageDone?.();
           // the writes' floor is half the bound, whatever came before them took. M3: the agents'
           // stop gets its own bounded slice before the deadline starts (it isn't part of it).

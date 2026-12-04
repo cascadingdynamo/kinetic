@@ -64,7 +64,7 @@ describe("makeEndRun", () => {
 });
 
 describe("makeEndRun keeps one deadline for the whole ending", () => {
-  it("the page's saves and the writes share one bound: the page at most half, the writes what is left", async () => {
+  it("the page's saves and the writes share one bound: the page up to all of it, the writes what is left", async () => {
     let clock = 0;
     const s = steps();
     const heard: number[] = [];
@@ -82,10 +82,10 @@ describe("makeEndRun keeps one deadline for the whole ending", () => {
         return true;
       },
     })();
-    expect(heard).toEqual([5000, 7000]);
+    expect(heard).toEqual([10_000, 7000]);
   });
 
-  it("a page that doesn't answer (a busy page) uses its whole share; the writes still get at least half", async () => {
+  it("a page that doesn't answer (a busy page) uses the whole bound; the writes still get half", async () => {
     let clock = 0;
     const heard: number[] = [];
     await makeEndRun({
