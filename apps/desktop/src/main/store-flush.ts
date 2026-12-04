@@ -124,17 +124,21 @@ export interface QuitApp {
  * for the writes again the next time.
  */
 export function holdQuitForWrites(app: QuitApp, finish: () => Promise<unknown>): void {
-  let finishing: Promise<unknown> | undefined;
+  /** The writes are being waited for (a quit made meanwhile joins the wait). */
+  let waiting = false;
+  /** The wait has ended: the next `before-quit` is the quit after it. */
   let finished = false;
   app.on("before-quit", (e) => {
     if (finished) {
       // this is the quit after the wait: let it go, and arm the hold for the next one
       finished = false;
-      finishing = undefined;
       return;
     }
     e.preventDefault();
-    finishing ??= finish().finally(() => {
+    if (waiting) return;
+    waiting = true;
+    void finish().finally(() => {
+      waiting = false;
       finished = true;
       app.quit();
     });
