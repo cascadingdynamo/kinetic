@@ -14,7 +14,7 @@
 
 ## Commands
 - `orchid status` and `orchid next`: what is open, and what to work on next.
-- `orchid run commit -- npm run check:fast`, `orchid run test -- npm test`, `orchid run integration -- npm run check`: run a job and record it as evidence for a task. A task is done only with a passing `commit` run on its head commit.
+- `orchid run commit -- npm run check:fast`, `orchid run test -- npm test`, `orchid run integration -- npm run check`: run a job and record it as evidence for a task. A task is done only with a passing `commit` run on its head commit. `git commit` is a `commit` job too (its pre-commit hook runs `check:fast`), so `orchid run commit -- git commit ...` makes the new commit's evidence in one run.
 - `orchid check --base origin/main`: what a branch adds (stream ownership, copied code).
 - `orchid gates report`: which gates fired in warn mode, such as a test run that skipped `orchid run`.
 - `orchid issues sync --dry-run`: what the GitHub sync would write.

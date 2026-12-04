@@ -92,7 +92,7 @@
   "jobKinds": {
     "commit": {
       "pool": "test",
-      "patterns": ["npm run check:fast"],
+      "patterns": ["npm run check:fast", "git commit"],
       "maxWaitMinutes": 20
     },
     "test": {
