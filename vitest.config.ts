@@ -40,13 +40,17 @@ export default defineConfig({
           name: "integration",
           include: ["apps/desktop/test/integration/**/*.test.ts"],
           passWithNoTests: true,
+          // test-gate-setup marks each test's end, so a timed-out body's late input is refused (test-gate.ts);
+          // lock-gate makes each file ask the runner before it starts: the heavy lock's boundary (#176)
+          setupFiles: [
+            "apps/desktop/test/integration/test-gate-setup.ts",
+            "apps/desktop/test/integration/lock-gate.ts",
+          ],
           // builds the desktop bundles once, before the files run in parallel
           globalSetup: [
             "scripts/test/tmp-guard.ts",
             "apps/desktop/test/integration/global-setup.ts",
           ],
-          // each file asks the runner before it starts: the heavy lock's boundary (#176)
-          setupFiles: ["apps/desktop/test/integration/lock-gate.ts"],
           // these tests launch Electron and render/encode real frames
           testTimeout: 60000,
           hookTimeout: 60000,

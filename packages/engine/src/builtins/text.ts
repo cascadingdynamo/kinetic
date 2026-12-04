@@ -1,9 +1,9 @@
 import { defineComponent } from "../component.js";
 import { p } from "../props.js";
 
-/** Greedy word wrap using the context's own measurement. maxWidth <= 0 disables wrapping. */
+/** Greedy word wrap using the given measurement (a 2D context will do). maxWidth <= 0 disables wrapping. */
 export function wrapLines(
-  ctx: OffscreenCanvasRenderingContext2D,
+  ctx: { measureText(text: string): { width: number } },
   text: string,
   maxWidth: number,
 ): string[] {
@@ -46,6 +46,24 @@ export const Text = defineComponent<{
     align: p.select({ options: ["left", "center", "right"], default: "center" }),
     maxWidth: p.number({ min: 0, default: 0 }),
     lineHeight: p.number({ min: 0.5, default: 1.2 }),
+  },
+  // The line boxes: widest line × (lines × line height), placed as draw places them.
+  bounds(props, env) {
+    const style = { font: `${props.size}px "${env.font(props.font)}"` };
+    const measure = { measureText: (t: string) => env.measureText(t, style) };
+    const lines = wrapLines(measure, props.text, props.maxWidth);
+    const width = Math.max(0, ...lines.map((l) => measure.measureText(l).width));
+    const step = props.size * props.lineHeight;
+    const cx = env.width / 2;
+    const half = props.maxWidth / 2;
+    const anchor = props.align === "left" ? cx - half : props.align === "right" ? cx + half : cx;
+    const x =
+      props.align === "left"
+        ? anchor
+        : props.align === "right"
+          ? anchor - width
+          : anchor - width / 2;
+    return { x, y: env.height / 2 - (lines.length * step) / 2, width, height: lines.length * step };
   },
   draw(ctx, props, time, h) {
     const family = h.font(props.font);

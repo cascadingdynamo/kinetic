@@ -51,3 +51,23 @@
 | align | select | `"center"` | options: left, center, right | yes |
 | maxWidth | number | `0` | min 0 | yes |
 | lineHeight | number | `1.2` | min 0.5 | yes |
+
+# Modifiers
+
+A clip's `modifiers` list (project format) uses these types. They stack in list order: the first applies to the clip, each next one to the result.
+
+## Blur
+
+| Prop | Kind | Default | Limits | Animatable |
+|---|---|---|---|---|
+| radius | number | `4` | min 0; max 200 | yes |
+
+## Shadow
+
+| Prop | Kind | Default | Limits | Animatable |
+|---|---|---|---|---|
+| color | color | `"#000000"` | - | yes |
+| blur | number | `24` | min 0; max 200 | yes |
+| x | number | `0` | - | yes |
+| y | number | `8` | - | yes |
+| opacity | number | `0.6` | min 0; max 1 | yes |

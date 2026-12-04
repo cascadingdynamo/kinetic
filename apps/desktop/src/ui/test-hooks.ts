@@ -1,6 +1,7 @@
 /** Test handles on `window`: only the integration driver, or KINETIC_TEST_HOOKS=1, turns them on. */
 
 type HookName =
+  | "__kineticCompactHint"
   | "__kineticLayout"
   | "__kineticPreview"
   | "__kineticSettled"

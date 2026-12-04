@@ -3,6 +3,7 @@ import {
   isKeyframed,
   KEYFRAME_KEYS,
   KEYFRAMES_KEYS,
+  type ModifierRegistry,
   type PropDef,
   p,
   propValueSchema,
@@ -20,15 +21,10 @@ const toPath = (path: readonly PropertyKey[]): Path =>
 
 const numberAnimatable = propValueSchema(p.number());
 
-/**
- * Modifier types this version knows. None yet: the modifier registry arrives with the first
- * modifiers, so until then every modifier is an `unknown-modifier` error (never silently ignored).
- */
-const KNOWN_MODIFIER_TYPES: ReadonlySet<string> = new Set();
-
 export function validateProject(
   json: unknown,
   components: ComponentRegistry,
+  modifiers: ModifierRegistry,
   file?: string,
 ): { project: Project | null; problems: Problem[] } {
   const problems: Problem[] = [];
@@ -312,10 +308,14 @@ export function validateProject(
           clipId,
         );
       ids.add(m.id);
-      if (!KNOWN_MODIFIER_TYPES.has(m.type))
-        add("error", "unknown-modifier", `Unknown modifier "${m.type}"`, [...mp, "type"], clipId);
       for (const [key, value] of Object.entries(m.props))
         checkKeyframes(value, [...mp, "props", key], clipId);
+      const def = modifiers.get(m.type);
+      if (!def) {
+        add("error", "unknown-modifier", `Unknown modifier "${m.type}"`, [...mp, "type"], clipId);
+        return;
+      }
+      checkValues(m.type, def.props, m.props, [...mp, "props"], clipId);
     });
   }
 
@@ -337,11 +337,22 @@ export function validateProject(
       );
       return;
     }
-    for (const [key, value] of Object.entries(c.props)) {
-      const path = [...cp, "props", key];
-      const pd: PropDef | undefined = Object.hasOwn(def.props, key) ? def.props[key] : undefined;
+    checkValues(c.component, def.props, c.props, [...cp, "props"], clipId);
+  }
+
+  /** Checks `values` against `defs` (a component's or a modifier's props, named `owner`). */
+  function checkValues(
+    owner: string,
+    defs: Record<string, PropDef>,
+    values: Record<string, unknown>,
+    base: Path,
+    clipId: string,
+  ): void {
+    for (const [key, value] of Object.entries(values)) {
+      const path = [...base, key];
+      const pd: PropDef | undefined = Object.hasOwn(defs, key) ? defs[key] : undefined;
       if (!pd) {
-        add("warning", "unknown-prop", `"${c.component}" has no prop "${key}"`, path, clipId);
+        add("warning", "unknown-prop", `"${owner}" has no prop "${key}"`, path, clipId);
         continue;
       }
       const r = propValueSchema(pd).safeParse(value);

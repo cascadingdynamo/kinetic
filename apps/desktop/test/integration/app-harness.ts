@@ -13,6 +13,7 @@ import { inputOrder } from "./input-order.js";
 import { charOf, type KeyModifier, keyFor } from "./key-chars.js";
 import { settledLoop } from "./settled-loop.js";
 import { TABBABLE, tabFailure, tabLimit } from "./tab-limit.js";
+import { assertTestLive } from "./test-gate.js";
 
 /**
  * A new, empty test profile (userData) folder. All of them live under one parent, so the
@@ -389,7 +390,12 @@ export async function launchApp(o: {
     handled: () => driver.call({ cmd: "handled", timeoutMs: INPUT_WAIT_MS }),
     evalUi,
   });
-  const { input, settle } = order;
+  const { settle } = order;
+  // refuses input from a test that has ended (test-gate.ts)
+  const input = (ev: AppInput) => {
+    assertTestLive("input");
+    order.input(ev);
+  };
   const whenSettled = (timeoutMs = INPUT_WAIT_MS) =>
     settledLoop(
       {

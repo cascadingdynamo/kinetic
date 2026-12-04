@@ -48,6 +48,7 @@ export function fakeCtx(): {
     "scale",
     "setTransform",
     "fillRect",
+    "clearRect",
     "fillText",
     "drawImage",
     "beginPath",
