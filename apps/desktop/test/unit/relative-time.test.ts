@@ -14,19 +14,38 @@ function scriptedClock() {
 }
 
 describe("relativeCost", () => {
-  it("divides the work's best time by the calibration loop's best time", () => {
+  it("is the median of each round's work time over the calibration right after it", () => {
     const clock = scriptedClock();
-    const workTimes = [9, 3, 5]; // the first is a cold run, the others busy and quiet
-    const calTimes = [4, 2, 6];
+    // round ratios 3, 1.5, 2 (a busy round slows both halves alike, so its ratio holds)
+    const workTimes = [9, 3, 4];
+    const calTimes = [3, 2, 2];
     let w = 0;
     let c = 0;
     const r = relativeCost(
       () => w,
       () => clock.spend(workTimes[w++] as number),
-      { rounds: 3, now: clock.now, calibrate: () => clock.spend(calTimes[c++] as number) },
+      {
+        rounds: 3,
+        warmUp: 0,
+        now: clock.now,
+        calibrate: () => clock.spend(calTimes[c++] as number),
+      },
     );
-    expect(r).toBe(3 / 2);
+    expect(r).toBe(2);
     expect([w, c]).toEqual([3, 3]);
+  });
+
+  it("runs the warm-up rounds first and leaves them out", () => {
+    const clock = scriptedClock();
+    const workTimes = [50, 50, 2, 2, 2]; // two cold rounds, then the compiled code
+    let w = 0;
+    const r = relativeCost(
+      () => undefined,
+      () => clock.spend(workTimes[w++] as number),
+      { rounds: 3, warmUp: 2, now: clock.now, calibrate: () => clock.spend(1) },
+    );
+    expect(r).toBe(2);
+    expect(w).toBe(5);
   });
 
   it("leaves the setup out of the time and hands its result to the work", () => {
@@ -42,18 +61,18 @@ describe("relativeCost", () => {
         seen.push(x);
         clock.spend(4);
       },
-      { rounds: 2, now: clock.now, calibrate: () => clock.spend(2) },
+      { rounds: 2, warmUp: 1, now: clock.now, calibrate: () => clock.spend(2) },
     );
     expect(r).toBe(2);
-    expect(seen).toEqual([1, 2]);
+    expect(seen).toEqual([1, 2, 3]);
   });
 
-  it("alternates work and calibration, so both see the same load", () => {
+  it("alternates work and calibration, so both halves of a round see the same load", () => {
     const order: string[] = [];
     relativeCost(
       () => undefined,
       () => order.push("work"),
-      { rounds: 3, now: () => order.length, calibrate: () => order.push("cal") },
+      { rounds: 2, warmUp: 1, now: () => order.length, calibrate: () => order.push("cal") },
     );
     expect(order).toEqual(["work", "cal", "work", "cal", "work", "cal"]);
   });

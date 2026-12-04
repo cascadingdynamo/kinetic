@@ -5,14 +5,21 @@
  * load, alternating with the work. Only for a real latency budget (a drag's frame): a complexity
  * claim counts operations instead (a counter, a spy), which needs no clock at all.
  *
- * Each round runs `setup` (not timed), then `work`, then the calibration loop. The result is the
- * work's best time over the calibration's best time: the best of several rounds drops the runs
- * that a busy machine interrupted, and the first, cold one.
+ * Each round runs `setup` (not timed), then `work`, then the calibration loop right after it,
+ * and takes the ratio of the two: a busy moment slows both halves of a round alike, so the
+ * ratio holds where either time alone would not. The result is the median of the rounds'
+ * ratios, which drops the rounds a busy machine interrupted in one half only. The first
+ * `warmUp` rounds are not counted: until the engine has compiled both, a round measures the
+ * compiler. (On a Steam Deck under load, the best time of each over 11 rounds without a
+ * warm-up gave a drag 1.2 to 1.8 loops; this gives 1.2 to 1.5, and a 3 times slower drag
+ * 2.7 to 3.2 instead of 2.3 to 4.3.)
  */
 
 export interface RelativeCostOptions {
-  /** Rounds of work and calibration (default 7). */
+  /** Rounds of work and calibration whose ratios are counted (default 11). */
   rounds?: number;
+  /** Rounds run first and not counted, while the engine compiles both (default 5). */
+  warmUp?: number;
   /** The clock (default `performance.now`); tests pass a scripted one. */
   now?: () => number;
   /** The reference work (default {@link calibrationLoop}). */
@@ -39,22 +46,24 @@ export function relativeCost<T>(
   setup: () => T,
   work: (prepared: T) => unknown,
   {
-    rounds = 7,
+    rounds = 11,
+    warmUp = 5,
     now = () => performance.now(),
     calibrate = calibrationLoop,
   }: RelativeCostOptions = {},
 ): number {
-  let bestWork = Number.POSITIVE_INFINITY;
-  let bestCal = Number.POSITIVE_INFINITY;
-  for (let i = 0; i < rounds; i++) {
+  const ratios: number[] = [];
+  for (let i = 0; i < warmUp + rounds; i++) {
     const prepared = setup();
     const w0 = now();
     sink = work(prepared);
-    bestWork = Math.min(bestWork, now() - w0);
+    const w = now() - w0;
     const c0 = now();
     sink = calibrate();
-    bestCal = Math.min(bestCal, now() - c0);
+    const c = now() - c0;
+    if (i >= warmUp) ratios.push(w / c);
   }
   void sink;
-  return bestWork / bestCal;
+  ratios.sort((a, b) => a - b);
+  return ratios[ratios.length >> 1] as number;
 }

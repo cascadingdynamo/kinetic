@@ -47,6 +47,58 @@ describe("scanTimingBudgets", () => {
     expect(found(s)).toEqual([2, 3, 6, 8]);
   });
 
+  it("finds a clock reached through an alias of its object or of the function", () => {
+    const s = src(
+      "const clock = performance;",
+      "const t0 = clock.now();",
+      "expect(clock.now() - t0).toBeLessThan(50);", // 3
+      "const { now } = performance;",
+      "expect(now() - t0).toBeLessThan(50);", // 5
+      "const { now: wall } = Date;",
+      "if (wall() > deadline) fail();", // 7
+      "const tick = Date.now;",
+      "expect(tick() - t0).toBeLessThan(9);", // 9
+      "const { hrtime } = process;",
+      "expect(hrtime.bigint() - s).toBeLessThan(9n);", // 11
+    );
+    expect(found(s)).toEqual([3, 5, 7, 9, 11]);
+  });
+
+  it("finds new Date().getTime() and valueOf()", () => {
+    const s = src(
+      "const t0 = new Date().getTime();",
+      "expect(new Date().getTime() - t0).toBeLessThan(50);", // 2
+      "if (new Date().valueOf() > end) fail();", // 3
+    );
+    expect(found(s)).toEqual([2, 3]);
+  });
+
+  it("finds an elapsed time returned by a helper of the file's own, whatever its parameters", () => {
+    const s = src(
+      "function timeIt(f: () => void): number {",
+      "  const t = performance.now();",
+      "  f();",
+      "  return performance.now() - t;",
+      "}",
+      "const ms = timeIt(() => work());",
+      "expect(ms).toBeLessThan(50);", // 7
+      "const took = async (f: () => Promise<void>) => { const s = Date.now(); await f(); return Date.now() - s; };",
+      "expect(await took(run)).toBeLessThan(50);", // 9
+      "const best = (f: () => void) => Math.min(timeIt(f), timeIt(f));",
+      "if (best(work) > LIMIT) fail();", // 11
+    );
+    expect(found(s)).toEqual([7, 9, 11]);
+  });
+
+  it("a parameter hides a clock value of the same name inside its function", () => {
+    const s = src(
+      "const t = performance.now();",
+      "const parse = (t: string) => JSON.parse(t);",
+      "expect(parse('1')).toBeLessThan(2);",
+    );
+    expect(found(s)).toEqual([]);
+  });
+
   it("finds a comparison split over lines at the line the expect starts", () => {
     const s = src("expect(", "  performance.now() - t0,", ").toBeLessThan(50);");
     expect(found(s)).toEqual([1]);
@@ -82,6 +134,57 @@ describe("scanTimingBudgets", () => {
     expect(
       found(src("// timing-budget: far away", "", "expect(Date.now() - t0).toBeLessThan(9);")),
     ).toEqual([3]);
+  });
+
+  it("passes a clock that fake timers fake, in the block around the call or the whole file", () => {
+    const file = src(
+      "beforeEach(() => vi.useFakeTimers());",
+      "it('a', () => {",
+      "  const t0 = Date.now();",
+      "  expect(Date.now() - t0).toBeLessThan(50);",
+      "  expect(performance.now() - t0).toBeLessThan(50);",
+      "});",
+    );
+    expect(found(file)).toEqual([]);
+    const scoped = src(
+      "describe('fake', () => {",
+      "  beforeEach(() => vi.useFakeTimers());",
+      "  it('a', () => expect(Date.now() - t0).toBeLessThan(50));",
+      "});",
+      "describe('real', () => {",
+      "  it('b', () => expect(Date.now() - t0).toBeLessThan(50));", // 6
+      "});",
+      "it.skipIf(x)('c', () => {",
+      "  vi.useFakeTimers();",
+      "  expect(Date.now() - t0).toBeLessThan(50);",
+      "});",
+      "it('d', () => expect(Date.now() - t0).toBeLessThan(50));", // 12
+    );
+    expect(found(scoped)).toEqual([6, 12]);
+  });
+
+  it("fake timers that leave a clock real, or follow real time, exempt nothing for it", () => {
+    const s = src(
+      "it('a', () => {",
+      "  vi.useFakeTimers({ toFake: ['setTimeout', 'Date'] });",
+      "  expect(Date.now() - t0).toBeLessThan(50);",
+      "  expect(performance.now() - t0).toBeLessThan(50);", // 4
+      "});",
+      "it('b', () => {",
+      "  vi.useFakeTimers({ toNotFake: ['performance'] });",
+      "  if (performance.now() > end) fail();", // 8
+      "  if (process.hrtime.bigint() > end) fail();",
+      "});",
+      "it('c', () => {",
+      "  vi.useFakeTimers({ shouldAdvanceTime: true });",
+      "  expect(Date.now() - t0).toBeLessThan(50);", // 13
+      "});",
+      "it('d', () => {",
+      "  vi.useFakeTimers(options);",
+      "  expect(Date.now() - t0).toBeLessThan(50);", // 17
+      "});",
+    );
+    expect(found(s)).toEqual([4, 8, 13, 17]);
   });
 
   it("ignores the clock in strings and comments (fixtures, in-page code)", () => {
@@ -151,6 +254,35 @@ describe("the repo's unit tests", () => {
         /^apps\/desktop\/test\/unit\/layout-seams\.test\.ts:\d+: expect\(performance\.now\(\) - t0\)\.toBeLessThan\(50\);$/,
       ),
     ]);
+  });
+
+  it.each([
+    [
+      "an aliased clock object",
+      "const clock = performance;\nconst a0 = clock.now();\nexpect(clock.now() - a0).toBeLessThan(50);",
+      /expect\(clock\.now\(\) - a0\)/,
+    ],
+    [
+      "a destructured now",
+      "const { now } = performance;\nconst b0 = now();\nexpect(now() - b0).toBeLessThan(50);",
+      /expect\(now\(\) - b0\)/,
+    ],
+    [
+      "new Date().getTime()",
+      "const c0 = new Date().getTime();\nexpect(new Date().getTime() - c0).toBeLessThan(50);",
+      /expect\(new Date\(\)\.getTime\(\) - c0\)/,
+    ],
+    [
+      "an elapsed time from a helper",
+      "function timeIt(f: () => void) {\n  const d0 = performance.now();\n  f();\n  return performance.now() - d0;\n}\nconst ms = timeIt(() => {});\nexpect(ms).toBeLessThan(50);",
+      /expect\(ms\)\.toBeLessThan\(50\);$/,
+    ],
+  ])("mutation: %s planted in operations fails, naming the line", (_, code, line) => {
+    const file = "packages/project/test/operations.test.ts";
+    const out = checkTimingBudgets(plant(file, code));
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatch(/^packages\/project\/test\/operations\.test\.ts:\d+: /);
+    expect(out[0]).toMatch(line);
   });
 
   it("mutation: a deadline poll planted in a package test fails, naming the line", () => {
