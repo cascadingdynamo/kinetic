@@ -1,7 +1,9 @@
 /**
  * The lines the disk-race guard (scripts/test/no-disk-races.test.ts, rules in
  * scripts/test/disk-race-scan.ts, issue #113) still allows: each listed by its file and the code
- * on its line (trimmed, comments removed), with the reason. A line found twice is listed twice.
+ * on its line (trimmed, comments removed), with the reason; a generic line (one that ends open,
+ * like `await vi.waitFor(`, or appears twice in the file) also by the line after it (`next`). A
+ * line found twice is listed twice.
  * The guard fails on a finding that is not listed and on a listed line the file no longer has,
  * so the list only shrinks.
  *
@@ -10,7 +12,7 @@
  * reading the profile's or the project's files or killing the app, then read once.
  */
 /** One allowed line: the shape of disk-race-scan.ts's DiskRaceOptOut. */
-type DiskRaceOptOut = { file: string; line: string; reason: string };
+type DiskRaceOptOut = { file: string; line: string; next?: string; reason: string };
 
 const UNIT = "apps/desktop/test/unit";
 const IT = "apps/desktop/test/integration";
@@ -57,11 +59,13 @@ export const DISK_RACE_OPT_OUTS: DiskRaceOptOut[] = [
   {
     file: `${UNIT}/smoke-hook.test.ts`,
     line: "vi.advanceTimersByTime(120_000);",
+    next: "expect(lines).toEqual([]);",
     reason: OTHER_TESTS_FS,
   },
   {
     file: `${UNIT}/smoke-hook.test.ts`,
     line: "vi.advanceTimersByTime(120_000);",
+    next: "expect(exits).toEqual([0]);",
     reason: OTHER_TESTS_FS,
   },
   {
@@ -82,14 +86,21 @@ export const DISK_RACE_OPT_OUTS: DiskRaceOptOut[] = [
   {
     file: `${UNIT}/project-session.test.ts`,
     line: "await vi.advanceTimersByTimeAsync(1000);",
+    next: 'expect(got.some((p) => p.reason === "gone")).toBe(false);',
     reason: PROJECT_WATCH,
   },
   {
     file: `${UNIT}/project-session.test.ts`,
     line: "await vi.advanceTimersByTimeAsync(1000);",
+    next: "expect(s.isWatching).toBe(false);",
     reason: PROJECT_WATCH,
   },
-  { file: `${IT}/app-checks.test.ts`, line: "await vi.waitFor(", reason: EDITOR_LOG },
+  {
+    file: `${IT}/app-checks.test.ts`,
+    line: "await vi.waitFor(",
+    next: '() => expect(readFileSync(log, "utf8").split("\\n").length).toBeGreaterThan(2),',
+    reason: EDITOR_LOG,
+  },
   {
     file: `${IT}/app-checks.test.ts`,
     line: 'const [flag, line, file] = readFileSync(log, "utf8").trim().split("\\n");',
@@ -98,39 +109,51 @@ export const DISK_RACE_OPT_OUTS: DiskRaceOptOut[] = [
   {
     file: `${IT}/app-crash.test.ts`,
     line: 'await vi.waitFor(() => expect(reportProcs(diagnosticsDir)).toEqual(["ui"]), {',
+    next: "timeout: INPUT_WAIT_MS,",
     reason: CRASH_REPORTS,
   },
   {
     file: `${IT}/app-crash.test.ts`,
     line: 'await vi.waitFor(() => expect(reportProcs(diagnosticsDir)).toEqual(["ui"]), {',
+    next: "timeout: INPUT_WAIT_MS,",
     reason: CRASH_REPORTS,
   },
   {
     file: `${IT}/app-crash.test.ts`,
     line: 'await vi.waitFor(() => expect(reportProcs(diagnosticsDir)).toEqual(["ui", "ui"]), {',
+    next: "timeout: INPUT_WAIT_MS,",
     reason: CRASH_REPORTS,
   },
   {
     file: `${IT}/app-crash.test.ts`,
     line: 'await vi.waitFor(() => expect(reportProcs(diagnosticsDir)).toContain("ui"), {',
+    next: "timeout: OPEN_WAIT_MS,",
     reason: CRASH_REPORTS,
   },
   {
     file: `${IT}/app-crash.test.ts`,
     line: 'await vi.waitFor(() => expect(reportProcs(diagnosticsDir)).toContain("ui"), {',
+    next: "timeout: INPUT_WAIT_MS,",
     reason: CRASH_REPORTS,
   },
   {
     file: `${IT}/app-crash.test.ts`,
     line: 'await vi.waitFor(() => expect(reportProcs(diagnosticsDir)).toEqual(["worker"]), {',
+    next: "timeout: OPEN_WAIT_MS,",
     reason: CRASH_REPORTS,
   },
   {
     file: `${IT}/app-output.test.ts`,
     line: "const report = await vi.waitFor(",
+    next: "() => {",
     reason: CRASH_REPORTS,
   },
-  { file: `${IT}/app-look.test.ts`, line: "await vi.waitFor(", reason: DIAG_LOG },
+  {
+    file: `${IT}/app-look.test.ts`,
+    line: "await vi.waitFor(",
+    next: "() => expect(log()).toMatch(/panel tab crashed.*test\\.badged.*badge on purpose/),",
+    reason: DIAG_LOG,
+  },
   {
     file: `${IT}/app-harness.test.ts`,
     line: "await a.crashRenderer();",
@@ -141,11 +164,13 @@ export const DISK_RACE_OPT_OUTS: DiskRaceOptOut[] = [
   {
     file: `${IT}/render-host.test.ts`,
     line: "await new Promise((r) => setTimeout(r, 100));",
+    next: "}",
     reason: RENDER_HOST_LOGS,
   },
   {
     file: `${IT}/render-host.test.ts`,
     line: "await new Promise((r) => setTimeout(r, 100));",
+    next: "}",
     reason: RENDER_HOST_LOGS,
   },
 ];

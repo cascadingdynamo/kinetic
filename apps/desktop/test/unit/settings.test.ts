@@ -34,6 +34,7 @@ import { StateStore } from "../../src/main/state.js";
 import { coreSetting } from "../../src/shared/settings/core.js";
 import { DEFAULT_STATE } from "../../src/shared/state-schema.js";
 import { samePath } from "../helpers/same-path.js";
+import { fakeTimeIo } from "./helpers/fake-time-io.js";
 
 /** chmod does not stop root, and Windows has no POSIX modes. */
 const noChmod = process.platform === "win32" || process.getuid?.() === 0;
@@ -476,17 +477,21 @@ describe("safe file writes", () => {
   it("keeps retrying a busy rename for about 2 s in all, as a Windows scanner can take (I5)", async () => {
     expect(RENAME_RETRY_MS.reduce((a, b) => a + b, 0)).toBeGreaterThanOrEqual(1800);
     expect(RENAME_RETRY_MS.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(2500);
-    vi.useFakeTimers();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
       const busy = Object.assign(new Error("EBUSY"), { code: "EBUSY" });
       let calls = 0;
-      const rename = async () => {
-        calls++;
-        if (calls <= RENAME_RETRY_MS.length) throw busy;
-      };
-      const done = renameWithRetry(ioOf({ rename }), "a", "b");
-      await vi.runAllTimersAsync();
-      await done;
+      const t = fakeTimeIo({
+        rename: async () => {
+          calls++;
+          if (calls <= RENAME_RETRY_MS.length) throw busy;
+        },
+      });
+      let done = false;
+      void renameWithRetry(t.io, "a", "b").then(() => {
+        done = true;
+      });
+      expect(await t.advanceUntil(() => done, 5000)).toBe(true);
       expect(calls).toBe(RENAME_RETRY_MS.length + 1);
     } finally {
       vi.useRealTimers();

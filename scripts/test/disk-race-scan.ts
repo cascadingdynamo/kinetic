@@ -8,14 +8,17 @@
  *
  * 1. **fake-timers-real-fs**: a unit test file (apps/desktop/test/unit, packages/*\/test) that
  *    touches the disk (imports `node:fs`, `node:fs/promises` or one of the app's stores in
- *    src/main) and moves fake time with `vi.advanceTimersByTime*` without importing
- *    `fakeTimeIo` (test/unit/helpers/fake-time-io.ts), which moves fake time only while no file
- *    step is in flight. Reported at each `vi.advanceTimersByTime*` call.
+ *    src/main) and moves fake time itself (`vi.advanceTimers*`, `vi.runAllTimers*`,
+ *    `vi.runOnlyPendingTimers*`), even if it also imports `fakeTimeIo`
+ *    (test/unit/helpers/fake-time-io.ts): only that helper's `advance`/`advanceUntil` move fake
+ *    time while no file step is in flight. Reported at each such call.
  * 2. **read-without-settled**: in an integration test that drives the app (it imports
- *    app-harness.js or calls `launchApp(`), a file read (`readFile*`/`readJson*`, not of a
- *    fixture) or a `kill`/`crash…`/`forceQuit` call with no `whenSettled(` earlier in the same
- *    `it(`/`test(` block. A function in the same file that reads counts as a read where it is
- *    called; one that calls `whenSettled(` (before any read of its own) counts as a settle.
+ *    app-harness.js or calls `launchApp(`), a file read (`readFile*`/`readJson*`, after the app
+ *    started) or an app `kill`/`crash…`/`forceQuit` call (not a child process's `kill`) with no
+ *    `whenSettled(` (or clean `quit(`) earlier in the same `it(`/`test(` block and after the
+ *    test's last file write before it (the app reacts to that write with writes of its own). A
+ *    function in the same file that reads counts as a read where it is called; one that calls
+ *    `whenSettled(` (before any read of its own) counts as a settle; one that writes, as a write.
  * 3. **poll-file**: in an integration file, an `expect.poll(` or `vi.waitFor(` whose callback
  *    reads a file, or a `// wait-loop` whose loop reads one. Wait for the app's own signal
  *    (`whenSettled()`, the page's state) and then read once.
@@ -27,10 +30,15 @@ export interface DiskRace {
   line: number;
   rule: DiskRaceRule;
 }
-/** A line the guard still allows: the file, the line's code (trimmed, comments removed), why. */
+/**
+ * A line the guard still allows: the file, the line's code (trimmed, comments removed), why. A
+ * generic line (one that ends open, like `await vi.waitFor(`, or appears twice in the file) is
+ * listed with the code of the line after it as `next`, so the entry can't cover a new wait.
+ */
 export interface DiskRaceOptOut {
   file: string;
   line: string;
+  next?: string;
   reason: string;
 }
 
@@ -57,7 +65,13 @@ const isUnitTest = (file: string) =>
 const isIntegration = (file: string) => /^apps\/desktop\/test\/integration\/[^/]+\.ts$/.test(file);
 
 const READ = /\b(readFile\w*|readJson\w*)\s*\(/g;
-const KILL = /(?<![\w$])(kill|forceQuit|crash[A-Z]\w*)\s*\(/g;
+/** The app's kill, not a child process's (`child.kill(`, `process.kill(`). */
+const KILL = /(?<![\w$])(?<!(?:[Cc]hild|process)\.)(kill|forceQuit|crash[A-Z]\w*)\s*\(/g;
+/** A file write of the test's own: the app may answer it with writes of its own. */
+const WRITE =
+  /(?<![\w$])(writeFile\w*|writeJson\w*|appendFile\w*|rename\w*|rm\w*|unlink\w*|mkdir\w*|copyFile\w*|cpSync|cp|utimes\w*)\s*\(/g;
+/** Every way a test moves fake time itself. */
+const MOVE_TIME = /\bvi\.(advanceTimers\w*|runAllTimers\w*|runOnlyPendingTimers\w*)\s*\(/g;
 /** `whenSettled()`, or a clean quit (it waits for every write). */
 const SETTLE = /\b(whenSettled|quit)\s*\(/g;
 const LAUNCH = /\blaunchApp\s*\(/g;
@@ -164,8 +178,12 @@ const callsOf = (masked: string, name: string, from: number, to: number) =>
   indexes(masked, new RegExp(`(?<![\\w$.])${name}\\s*\\(`), from, to);
 
 interface Analysis {
-  /** Reads that count (not of a fixture), by index. */
+  /** Reads that count (not of /proc), by index. */
   reads: number[];
+  /** The test's own file writes, by index. */
+  writes: number[];
+  /** Functions that write a file. */
+  writers: Set<string>;
   /** Functions that read a file without settling first. */
   readers: Set<string>;
   /** Functions that settle (before any read of their own). */
@@ -179,11 +197,16 @@ function analyse(code: string, masked: string): Analysis {
   const reads = indexes(masked, READ).filter((i) => {
     const open = masked.indexOf("(", i);
     const args = code.slice(open, matchClose(masked, open) + 1);
-    return !/fixture|\/proc\//i.test(args);
+    return !/\/proc\//.test(args);
   });
+  const writes = indexes(masked, WRITE);
   const helpers = helpersOf(masked);
   const a: Analysis = {
     reads,
+    writes,
+    writers: new Set(
+      helpers.filter((h) => writes.some((i) => i > h.start && i < h.end)).map((h) => h.name),
+    ),
     readers: new Set(),
     settlers: new Set(),
     launchers: new Set(),
@@ -238,6 +261,16 @@ function readsIn(a: Analysis, masked: string, from: number, to: number): number[
   ];
 }
 
+/** Writes (direct or through a writing function) between `from` and `to`, as `readsIn`. */
+function writesIn(a: Analysis, masked: string, from: number, to: number): number[] {
+  const inHelper = (i: number) =>
+    a.helpers.some((h) => i > h.start && i < h.end && h.start >= from);
+  return [
+    ...a.writes.filter((i) => i >= from && i < to && !inHelper(i)),
+    ...[...a.writers].flatMap((n) => callsOf(masked, n, from, to)),
+  ];
+}
+
 /** `[start, end]` of each `it(`/`test(` block (for `it.each(table)(…)`, the second call). */
 function blocks(masked: string): [number, number][] {
   const out: [number, number][] = [];
@@ -276,10 +309,7 @@ export function scanDiskRaces(src: string, file: string): DiskRace[] {
   if (isUnitTest(file)) {
     const specs = imports(code);
     const disk = specs.some((s) => FS_MODULES.has(s) || STORE_SPEC.test(s));
-    const helper = specs.some((s) => /(^|\/)fake-time-io(\.js)?$/.test(s));
-    if (disk && !helper)
-      for (const i of indexes(masked, /\bvi\.advanceTimersByTime(Async)?\s*\(/))
-        add(i, "fake-timers-real-fs");
+    if (disk) for (const i of indexes(masked, MOVE_TIME)) add(i, "fake-timers-real-fs");
   }
 
   if (isIntegration(file)) {
@@ -312,7 +342,11 @@ export function scanDiskRaces(src: string, file: string): DiskRace[] {
           ...readsIn(a, masked, from, to).filter((e) => e > launched && !inPoll(e)),
           ...indexes(masked, KILL, from, to),
         ];
-        for (const e of events) if (!settles.some((s) => s < e)) add(e, "read-without-settled");
+        const writes = writesIn(a, masked, from, to);
+        // a settle covers what comes after it, up to the test's next write
+        const covered = (e: number) =>
+          settles.some((s) => s < e && !writes.some((w) => w > s && w < e));
+        for (const e of events) if (!covered(e)) add(e, "read-without-settled");
       }
     }
     src.split("\n").forEach((text, n) => {
@@ -349,10 +383,17 @@ export function checkDiskRaces(
   const all = new Set([...Object.keys(files), ...optOuts.map((o) => o.file)]);
   for (const file of all) {
     const src = files[file] ?? "";
-    const lines = stripComments(src).split("\n");
-    const left = optOuts.filter((o) => o.file === file).map((o) => o.line);
+    const lines = stripComments(src)
+      .split("\n")
+      .map((l) => l.trim());
+    const generic = (text: string) =>
+      /[([{,]$/.test(text) || lines.filter((l) => l === text).length > 1;
+    const left = optOuts
+      .filter((o) => o.file === file)
+      .map((o) => (o.next === undefined ? o.line : `${o.line} ⏎ ${o.next}`));
     for (const f of scanDiskRaces(src, file)) {
-      const text = (lines[f.line - 1] ?? "").trim();
+      const own = lines[f.line - 1] ?? "";
+      const text = generic(own) ? `${own} ⏎ ${lines[f.line] ?? ""}` : own;
       const i = left.indexOf(text);
       if (i >= 0) left.splice(i, 1);
       else over.push(`${file}:${f.line}: ${f.rule} not listed: ${text}`);

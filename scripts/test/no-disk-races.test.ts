@@ -50,12 +50,27 @@ describe("fake-timers-real-fs", () => {
     expect(found(promises, UNIT)).toEqual([{ line: 2, rule: "fake-timers-real-fs" }]);
   });
 
+  it("finds every way of moving fake time directly, even in a file that imports fakeTimeIo", () => {
+    const s = src(
+      'import { writeFileSync } from "node:fs";',
+      'import { fakeTimeIo } from "./helpers/fake-time-io.js";',
+      "const t = fakeTimeIo();",
+      "await t.advance(100);",
+      "await vi.advanceTimersByTimeAsync(100);", // 5
+      "await vi.runAllTimersAsync();", // 6
+      "vi.runOnlyPendingTimers();", // 7
+      "await vi.advanceTimersToNextTimerAsync();", // 8
+      "vi.runAllTimers();", // 9
+    );
+    expect(found(s, UNIT).map((f) => f.line)).toEqual([5, 6, 7, 8, 9]);
+  });
+
   it("passes a file that moves time with fakeTimeIo, or touches no disk, or is not a unit test", () => {
     const helper = src(
       'import { writeFileSync } from "node:fs";',
       'import { fakeTimeIo } from "./helpers/fake-time-io.js";',
       "const t = fakeTimeIo();",
-      "await vi.advanceTimersByTimeAsync(100);",
+      "await t.advanceUntil(() => done, 100);",
     );
     expect(found(helper, UNIT)).toEqual([]);
     const noDisk = src(
@@ -154,11 +169,42 @@ describe("read-without-settled", () => {
     expect(found(s, INTEGRATION)).toEqual([{ line: 3, rule: "poll-file" }]);
   });
 
-  it("passes a read after whenSettled, a fixture read, it.each, and files that launch no app", () => {
+  it("a settle covers only the reads before the test's next write", () => {
+    const s = src(
+      'import { launchApp } from "./app-harness.js";',
+      'it("x", async () => {',
+      "  const a = await launchApp({});",
+      "  await a.whenSettled();",
+      '  const before = readFileSync(join(dir, "project.json"), "utf8");',
+      '  writeFileSync(join(dir, "project.json"), before.replace("a", "b"));',
+      '  expect(readFileSync(join(dir, "settings.json"), "utf8")).toBe(x);', // 7
+      "  await a.whenSettled();",
+      '  expect(readFileSync(join(dir, "state.json"), "utf8")).toBe(x);',
+      "});",
+    );
+    expect(found(s, INTEGRATION)).toEqual([{ line: 7, rule: "read-without-settled" }]);
+  });
+
+  it("a fixture's name does not exempt a read; a child process's kill is not the app's", () => {
+    const s = src(
+      'import { launchApp } from "./app-harness.js";',
+      'it("x", async () => {',
+      "  const a = await launchApp({});",
+      '  const xx = readFileSync(join(fixtureDir, "xx.json"), "utf8");', // 4
+      '  child.kill("SIGKILL");',
+      '  process.kill(pid, "SIGKILL");',
+      "  editorChild.kill();",
+      "});",
+    );
+    expect(found(s, INTEGRATION)).toEqual([{ line: 4, rule: "read-without-settled" }]);
+  });
+
+  it("passes a read after whenSettled, a read before launch, it.each, and files that launch no app", () => {
     const s = src(
       'import { launchApp } from "./app-harness.js";',
       'it.each(["a", "b"])("%s", async (k) => {',
       '  const xx = JSON.parse(readFileSync(join(fixtures, "xx.json"), "utf8"));',
+      "  const a = await launchApp({});",
       "  await a.whenSettled();",
       '  expect(readFileSync(join(dir, "settings.json"), "utf8")).toContain(k);',
       "  await a.kill();",
@@ -226,31 +272,58 @@ describe("checkDiskRaces", () => {
       'import { launchApp } from "./app-harness.js";',
       'it("x", async () => {',
       "  await a.kill(); // gone",
-      "  await a.kill();",
+      "  await b.kill();",
       "});",
     ),
   };
   const entry = (line: string, reason = "why") => ({ file: INTEGRATION, line, reason });
 
   it("passes when each finding is listed by its trimmed line (comments do not matter)", () => {
-    const r = checkDiskRaces(files, [entry("await a.kill();"), entry("await a.kill();")]);
+    const r = checkDiskRaces(files, [entry("await a.kill();"), entry("await b.kill();")]);
     expect(r).toEqual({ over: [], stale: [], noReason: [] });
   });
 
   it("fails on an unlisted finding, naming the file, line, rule and text", () => {
     expect(checkDiskRaces(files, [entry("await a.kill();")]).over).toEqual([
-      `${INTEGRATION}:4: read-without-settled not listed: await a.kill();`,
+      `${INTEGRATION}:4: read-without-settled not listed: await b.kill();`,
     ]);
+  });
+
+  it("a generic line (one that opens a call, or appears twice) is listed with its next line", () => {
+    const polls = {
+      [INTEGRATION]: src(
+        'import { launchApp } from "./app-harness.js";',
+        "await vi.waitFor(",
+        "  () => expect(readFileSync(log, 'utf8')).toContain('x'),",
+        ");",
+        "await vi.waitFor(",
+        "  () => expect(readFileSync(other, 'utf8')).toContain('y'),",
+        ");",
+      ),
+    };
+    const listed = {
+      file: INTEGRATION,
+      line: "await vi.waitFor(",
+      next: "() => expect(readFileSync(log, 'utf8')).toContain('x'),",
+      reason: "why",
+    };
+    const r = checkDiskRaces(polls, [listed]);
+    expect(r.over).toEqual([
+      `${INTEGRATION}:5: poll-file not listed: await vi.waitFor( ⏎ () => expect(readFileSync(other, 'utf8')).toContain('y'),`,
+    ]);
+    // the bare line alone no longer covers either
+    const { next: _, ...bare } = listed;
+    expect(checkDiskRaces(polls, [bare]).over).toHaveLength(2);
   });
 
   it("fails on a stale entry and on an entry without a reason", () => {
     const r = checkDiskRaces(files, [
       entry("await a.kill();"),
-      entry("await a.kill();", " "),
-      entry("await b.kill();"),
+      entry("await b.kill();", " "),
+      entry("await c.kill();"),
     ]);
-    expect(r.stale).toEqual([`${INTEGRATION}: lists a line it no longer has: await b.kill();`]);
-    expect(r.noReason).toEqual([`${INTEGRATION}: await a.kill();`]);
+    expect(r.stale).toEqual([`${INTEGRATION}: lists a line it no longer has: await c.kill();`]);
+    expect(r.noReason).toEqual([`${INTEGRATION}: await b.kill();`]);
   });
 });
 
