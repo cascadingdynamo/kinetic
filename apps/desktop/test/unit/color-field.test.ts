@@ -34,8 +34,8 @@ describe("ColorField markup", () => {
     expect(html).toContain('role="group"');
     expect(html).toMatch(/aria-labelledby="([^"]+)-name"/);
     expect(html).toMatch(/id="[^"]+-name" class="k-inline-num-name">Fill</);
-    expect(html).toContain('aria-label="Pick Colour"');
-    expect(html).toContain('aria-label="Hex Colour"');
+    expect(html).toContain('aria-label="Pick Color"');
+    expect(html).toContain('aria-label="Hex Color"');
     expect(html).toContain("Alpha");
   });
   it("the hex box shows and takes #rrggbb only", () => {
