@@ -3,7 +3,10 @@
  * (no-direct-store-fs.test.ts, issue #113). The scan works on the source with comments removed
  * and strings masked. A call is `ns.name(` through a namespace or default import of `fs`,
  * `node:fs`, `fs/promises` or `node:fs/promises` (`import * as fsp`, `import { promises as fsp }`),
- * or `name(` for a function imported from one of them by name. `constants` is a value, not a step.
+ * or `name(` for a function imported from one of them by name. The same holds for a module bound
+ * by `require(...)` or `await import(...)`, and for names destructured from any of these
+ * (`const { readFile } = fsp`); a `require`/`import(...)` of fs used in place is itself reported.
+ * `constants` is a value, not a step.
  * Each call is reported with the top-level declaration it sits in (a function, a const, a class),
  * so an allow-list can name the few that may touch the disk directly; a signature in an
  * interface or type is not a call.
@@ -18,6 +21,7 @@ export const STORE_MODULES = [
   "settings-migrate",
   "settings",
   "state",
+  "project-local",
 ];
 
 /** The declarations that may call fs directly, by module. */
@@ -33,6 +37,12 @@ export const STORE_FS_ALLOWED: Record<string, string[]> = {
     "writeJsonSync",
     "linkTargetSync",
     "REAL_SYNC_IO",
+  ],
+  "project-local": [
+    // `flushSync`'s folder steps, synchronous while the session ends (its write is the file's
+    // own `flushSync`, through `SyncIo`)
+    "kindOfSync",
+    "ensureFolderSync",
   ],
 };
 
@@ -71,6 +81,34 @@ export function scanStoreFs(src: string, allowed: readonly string[]): StoreFsCal
       else if (orig !== "constants") named.push(local);
     }
   }
+  const specAt = (quoteAt: number) => {
+    const q = src[quoteAt] as string;
+    return src.slice(quoteAt + 1, src.indexOf(q, quoteAt + 1));
+  };
+  const addNames = (pattern: string) => {
+    for (const part of pattern.split(",")) {
+      const [orig, alias] = part.split(":").map((x) => x.trim());
+      if (!orig) continue;
+      const local = alias ?? orig;
+      if (orig === "promises") namespaces.push(local);
+      else if (orig !== "constants") named.push(local);
+    }
+  };
+  // `const fs = require("fs")`, `const { stat } = await import("node:fs/promises")`
+  const bound = new Set<number>();
+  for (const m of masked.matchAll(
+    /\b(?:const|let|var)\s+(\{[^}]*\}|\w+)\s*=\s*(?:await\s+)?(?:require|import)\s*\(\s*(?=["'])/g,
+  )) {
+    const quote = (m.index ?? 0) + m[0].length;
+    if (!FS.test(specAt(quote))) continue;
+    bound.add(quote);
+    const target = m[1] as string;
+    if (target.startsWith("{")) addNames(target.slice(1, -1));
+    else namespaces.push(target);
+  }
+  // `const { readFile } = fsp` (after every namespace is known; one pass catches a chain of one)
+  for (const m of masked.matchAll(/\b(?:const|let|var)\s+\{([^}]*)\}\s*=\s*(\w+)\s*[;\n]/g))
+    if (namespaces.includes(m[2] as string)) addNames(m[1] as string);
   const decls = [
     ...masked.matchAll(
       /^(?:export\s+)?(?:default\s+)?(?:async\s+)?(function\s*\*?\s*|const\s+|let\s+|class\s+|interface\s+|type\s+)(\w+)/gm,
@@ -95,5 +133,14 @@ export function scanStoreFs(src: string, allowed: readonly string[]): StoreFsCal
   for (const ns of namespaces)
     find(new RegExp(`(?<![\\w$.])${ns}\\s*\\.\\s*(\\w+)\\s*\\(`, "g"), (m) => `${ns}.${m[1]}`);
   for (const n of named) find(new RegExp(`(?<![\\w$.])${n}\\s*\\(`, "g"), () => n);
+  // fs required or imported in place: `require("fs").rmSync(p)`
+  for (const m of masked.matchAll(/(?<![\w$.])(require|import)\s*\(\s*(?=["'])/g)) {
+    const quote = (m.index ?? 0) + m[0].length;
+    const spec = specAt(quote);
+    if (bound.has(quote) || !FS.test(spec)) continue;
+    const fn = declAt(m.index ?? 0)?.name ?? "";
+    if (!allowed.includes(fn))
+      out.push({ line: lineAt(m.index ?? 0), call: `${m[1]}(${spec.replace(/^node:/, "")})`, fn });
+  }
   return out.sort((a, b) => a.line - b.line);
 }

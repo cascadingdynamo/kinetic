@@ -15,11 +15,10 @@
  * cause goes to the caller's log.
  */
 import { lstatSync, mkdirSync, writeFileSync } from "node:fs";
-import * as fsp from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { Notice } from "../shared/notices.js";
 import type { ProjectWriteProblem } from "../shared/project-write.js";
-import { type FileIo, KeyedFile, type PlannedWrite } from "./keyed-file.js";
+import { type FileIo, ioOf, KeyedFile, type PlannedWrite } from "./keyed-file.js";
 
 export const LOCAL_DIR = ".kinetic";
 export const LOCAL_FILE = "prefs.json";
@@ -36,9 +35,12 @@ export class LocalPrefsError extends Error {
 }
 
 /** What is at `path` without following a link: "missing", "dir", "file" or "link". */
-async function kindOf(path: string): Promise<"missing" | "dir" | "file" | "link"> {
+async function kindOf(
+  io: Partial<FileIo>,
+  path: string,
+): Promise<"missing" | "dir" | "file" | "link"> {
   try {
-    const s = await fsp.lstat(path);
+    const s = await ioOf(io).lstat(path);
     if (s.isSymbolicLink()) return "link";
     return s.isDirectory() ? "dir" : "file";
   } catch (e) {
@@ -76,9 +78,9 @@ async function openFile(
 ): Promise<{ file: KeyedFile; notice?: Notice }> {
   const none = () => ({ file: KeyedFile.inMemory(folder, LOCAL_FILE, {}) });
   try {
-    const kind = await kindOf(folder);
+    const kind = await kindOf(io, folder);
     if (kind === "link" || kind === "file") return none();
-    if (kind === "dir" && (await kindOf(join(folder, LOCAL_FILE))) === "link") return none();
+    if (kind === "dir" && (await kindOf(io, join(folder, LOCAL_FILE))) === "link") return none();
   } catch {
     return { ...none(), notice: { key: "project.local.notice.unreadable" } };
   }
@@ -102,11 +104,31 @@ export function whenPrefsWritten(): Promise<void> {
   return Promise.all([...lastWrite.values()]).then(() => {});
 }
 
+/** `ensureFolder`, synchronously (for `flushSync`): false when `.kinetic` or its file is a link
+    or a file in the way, or a step fails (nothing more to do while the session ends). */
+function ensureFolderSync(folder: string): boolean {
+  try {
+    const kind = kindOfSync(folder);
+    if (kind === "link" || kind === "file") return false;
+    if (kind === "missing") mkdirSync(folder);
+    if (kindOfSync(folder) !== "dir") return false;
+    if (kindOfSync(join(folder, LOCAL_FILE)) === "link") return false;
+    try {
+      writeFileSync(join(folder, ".gitignore"), "*\n", { flag: "wx" });
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** The project folder's real path (its `.kinetic` may not exist yet); its resolved path if the
     folder can't be resolved. */
-async function writeKey(projectDir: string): Promise<string> {
+async function writeKey(io: Partial<FileIo>, projectDir: string): Promise<string> {
   try {
-    return join(await fsp.realpath(projectDir), LOCAL_DIR);
+    return join(await ioOf(io).realpath(projectDir), LOCAL_DIR);
   } catch {
     return resolve(projectDir, LOCAL_DIR);
   }
@@ -135,7 +157,7 @@ export class ProjectLocalPrefs {
     io: Partial<FileIo> = {},
   ): Promise<{ prefs: ProjectLocalPrefs; notice?: Notice }> {
     const folder = resolve(projectDir, LOCAL_DIR);
-    const key = await writeKey(projectDir);
+    const key = await writeKey(io, projectDir);
     await lastWrite.get(key);
     const r = await openFile(folder, io);
     const prefs = new ProjectLocalPrefs(folder, key, r.file, io);
@@ -177,20 +199,7 @@ export class ProjectLocalPrefs {
    */
   flushSync(): void {
     if (this.waiting.length === 0 || this.file.isMemoryOnly) return;
-    try {
-      const kind = kindOfSync(this.folder);
-      if (kind === "link" || kind === "file") return;
-      if (kind === "missing") mkdirSync(this.folder);
-      if (kindOfSync(this.folder) !== "dir") return;
-      if (kindOfSync(join(this.folder, LOCAL_FILE)) === "link") return;
-      try {
-        writeFileSync(join(this.folder, ".gitignore"), "*\n", { flag: "wx" });
-      } catch (e) {
-        if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
-      }
-    } catch {
-      return; // nothing more to do while the session ends
-    }
+    if (!ensureFolderSync(this.folder)) return;
     // the sets the file already has are in its own pending list
     const later: PlannedWrite[] = this.waiting
       .filter((w) => !w.given)
@@ -221,24 +230,24 @@ export class ProjectLocalPrefs {
   /** Makes `.kinetic` (and its `.gitignore`) if needed; refuses a link or a file in its place. */
   private async ensureFolder(): Promise<void> {
     try {
-      const kind = await kindOf(this.folder);
+      const kind = await kindOf(this.io, this.folder);
       if (kind === "link" || kind === "file")
         throw new LocalPrefsError("project.local.notFolder", `${LOCAL_DIR} is a ${kind}`);
       if (kind === "missing") {
         try {
-          await fsp.mkdir(this.folder);
+          await ioOf(this.io).mkdir(this.folder, false);
         } catch (e) {
           // made meanwhile (another window, another instance): look at what is there now
           if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
         }
-        const now = await kindOf(this.folder);
+        const now = await kindOf(this.io, this.folder);
         if (now !== "dir")
           throw new LocalPrefsError("project.local.notFolder", `${LOCAL_DIR} is a ${now}`);
       }
-      if ((await kindOf(join(this.folder, LOCAL_FILE))) === "link")
+      if ((await kindOf(this.io, join(this.folder, LOCAL_FILE))) === "link")
         throw new LocalPrefsError("project.local.notFolder", `${LOCAL_FILE} is a link`);
       try {
-        await fsp.writeFile(join(this.folder, ".gitignore"), "*\n", { flag: "wx" });
+        await ioOf(this.io).writeNew(join(this.folder, ".gitignore"), "*\n");
       } catch (e) {
         if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
       }
