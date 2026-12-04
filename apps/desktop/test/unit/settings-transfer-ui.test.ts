@@ -15,16 +15,12 @@ let log: Log;
 const diag = vi.fn();
 // the question is the kit's (a real window asks it: app-settings integration test)
 const ask = vi.fn(async (_options: unknown) => true);
-// whether anything the import could overwrite differs from its default
-const changed = vi.fn(() => true);
-vi.mock("../../src/ui/settings/registry.js", async (original) => ({
-  ...(await original<typeof import("../../src/ui/settings/registry.js")>()),
-  isChanged: () => changed(),
-}));
+
 vi.mock("../../src/ui/look/kit/confirm.js", () => ({ confirm: (o: unknown) => ask(o) }));
 const bridge = {
   exportTo: vi.fn(),
-  importFrom: vi.fn(),
+  importPlan: vi.fn(),
+  importApply: vi.fn(),
   restore: vi.fn(),
 };
 
@@ -32,7 +28,6 @@ beforeEach(async () => {
   for (const f of Object.values(bridge)) f.mockReset();
   diag.mockReset();
   ask.mockReset();
-  changed.mockReturnValue(true);
   ask.mockResolvedValue(true);
   vi.stubGlobal("window", {
     kinetic: {
@@ -48,6 +43,17 @@ beforeEach(async () => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
+/** The chosen file's plan and the import's answer: everything applied or kept would change. */
+const give = (r: ImportResult) => {
+  bridge.importPlan.mockResolvedValue({
+    token: "t",
+    changes: [...r.applied, ...r.kept],
+    lost: [],
+    total: r.applied.length + r.kept.length + r.skipped.length,
+    skipped: r.skipped.length,
+  });
+  bridge.importApply.mockResolvedValue(r);
+};
 const toasts = () => store.useStore.getState().toasts;
 const lines = () => log.listOutput().map((e) => `${e.level} ${e.source}: ${e.text}`);
 const result = (r: Partial<ImportResult>): ImportResult => ({
@@ -99,7 +105,7 @@ describe("a bridge call that throws (a lost IPC channel)", () => {
     ]);
   });
   it("Import: its own error", async () => {
-    bridge.importFrom.mockRejectedValue(new Error("channel closed"));
+    bridge.importPlan.mockRejectedValue(new Error("channel closed"));
     await transfer.importSettingsFromFile();
     expect(toasts().map((t) => t.tone)).toEqual(["bad"]);
     expect(toasts()[0]?.text).toMatch(
@@ -112,9 +118,7 @@ describe("Import Settings…", () => {
   const previous = [{ id: "kinetic.appearance.uiScale", had: false }];
 
   it("all applied: 'Settings imported' (no period) with Undo, which restores", async () => {
-    bridge.importFrom.mockResolvedValue(
-      result({ applied: ["kinetic.appearance.uiScale"], previous }),
-    );
+    give(result({ applied: ["kinetic.appearance.uiScale"], previous }));
     bridge.restore.mockResolvedValue({ left: [] });
     await transfer.importSettingsFromFile();
     const [toast] = toasts();
@@ -128,9 +132,7 @@ describe("Import Settings…", () => {
   });
 
   it("applied but not saved (settings in memory only): a warning that says so, with Undo", async () => {
-    bridge.importFrom.mockResolvedValue(
-      result({ applied: ["kinetic.appearance.uiScale"], previous, notSaved: true }),
-    );
+    give(result({ applied: ["kinetic.appearance.uiScale"], previous, notSaved: true }));
     await transfer.importSettingsFromFile();
     const [toast] = toasts();
     expect(toast?.text).toBe("Settings imported, but they can't be saved");
@@ -139,7 +141,7 @@ describe("Import Settings…", () => {
   });
 
   it("some skipped and kept: each on its own Output line; the toast says where", async () => {
-    bridge.importFrom.mockResolvedValue(
+    give(
       result({
         applied: ["kinetic.appearance.uiScale"],
         kept: ["acme.a.b"],
@@ -158,9 +160,7 @@ describe("Import Settings…", () => {
   });
 
   it("nothing usable: a warning without Undo, reasons in Output", async () => {
-    bridge.importFrom.mockResolvedValue(
-      result({ skipped: [{ id: "kinetic.x.y", reason: "not a setting in this version" }] }),
-    );
+    give(result({ skipped: [{ id: "kinetic.x.y", reason: "not a setting in this version" }] }));
     await transfer.importSettingsFromFile();
     expect(toasts().map((t) => [t.text, t.tone, t.actions])).toEqual([
       ["No settings imported; the reasons are in Output", "warn", undefined],
@@ -169,7 +169,7 @@ describe("Import Settings…", () => {
   });
 
   it("an empty file: the same warning, and Output says the file held none", async () => {
-    bridge.importFrom.mockResolvedValue(result({}));
+    give(result({}));
     await transfer.importSettingsFromFile();
     expect(toasts().map((t) => t.text)).toEqual([
       "No settings imported; the reasons are in Output",
@@ -178,7 +178,7 @@ describe("Import Settings…", () => {
   });
 
   it("a refused file: one error toast", async () => {
-    bridge.importFrom.mockResolvedValue({ problem: { key: "settings.import.notSettings" } });
+    bridge.importPlan.mockResolvedValue({ problem: { key: "settings.import.notSettings" } });
     await transfer.importSettingsFromFile();
     expect(toasts().map((t) => [t.text, t.tone])).toEqual([
       [
@@ -189,13 +189,13 @@ describe("Import Settings…", () => {
   });
 
   it("cancelled: nothing", async () => {
-    bridge.importFrom.mockResolvedValue({ cancelled: true });
+    bridge.importPlan.mockResolvedValue({ cancelled: true });
     await transfer.importSettingsFromFile();
     expect(toasts()).toEqual([]);
   });
 
   it("Undo that fails: an error toast; the imported values stay", async () => {
-    bridge.importFrom.mockResolvedValue(result({ applied: ["a.b.c"], previous }));
+    give(result({ applied: ["a.b.c"], previous }));
     bridge.restore.mockRejectedValue(new Error("disk full"));
     await transfer.importSettingsFromFile();
     toasts()[0]?.actions?.[0]?.run();
@@ -222,7 +222,7 @@ describe("Output lines (Task 11 review I1, M4)", () => {
         since: "1.0.0",
       }),
     );
-    bridge.importFrom.mockResolvedValue(
+    give(
       result({
         kept: ["acme.view.zoom", "other.a.b", "futureThing"],
         previous: [{ id: "acme.view.zoom", had: false }],
@@ -241,7 +241,7 @@ describe("Output lines (Task 11 review I1, M4)", () => {
       id: `x${i}`,
       reason: "not a setting id",
     }));
-    bridge.importFrom.mockResolvedValue(result({ skipped }));
+    give(result({ skipped }));
     await transfer.importSettingsFromFile();
     const out = lines();
     expect(out).toHaveLength(21);
@@ -251,7 +251,7 @@ describe("Output lines (Task 11 review I1, M4)", () => {
 
   it("ids are printed safely: control characters escaped, long ids cut at 80 characters", async () => {
     const long = `acme.a.${"b".repeat(200)}`;
-    bridge.importFrom.mockResolvedValue(
+    give(
       result({
         skipped: [
           { id: "a\nwarn Fake: forged line\u0007", reason: "not a setting id" },
@@ -269,7 +269,7 @@ describe("Output lines (Task 11 review I1, M4)", () => {
   });
 
   it("Undo that left settings changed since: its own toast, and each one in Output", async () => {
-    bridge.importFrom.mockResolvedValue(
+    give(
       result({
         applied: ["kinetic.appearance.uiScale"],
         previous: [{ id: "kinetic.appearance.uiScale", had: false }],
@@ -294,7 +294,7 @@ describe("the commands", () => {
     const { registerDefaultCommands } = await import("../../src/ui/commands/defaults.js");
     const registry = await import("../../src/ui/commands/registry.js");
     bridge.exportTo.mockResolvedValue({ cancelled: true });
-    bridge.importFrom.mockResolvedValue({ cancelled: true });
+    bridge.importPlan.mockResolvedValue({ cancelled: true });
     const off = registerDefaultCommands();
     try {
       const mine = registry
@@ -308,7 +308,7 @@ describe("the commands", () => {
       await registry.runCommand("app.settings.export");
       await registry.runCommand("app.settings.import");
       expect(bridge.exportTo).toHaveBeenCalledTimes(1);
-      expect(bridge.importFrom).toHaveBeenCalledTimes(1);
+      expect(bridge.importPlan).toHaveBeenCalledTimes(1);
     } finally {
       off();
     }
@@ -328,9 +328,7 @@ describe("run from the open Settings dialog", () => {
 
   it("an import says so in the footer with Undo, whose result lands there too; no toast", async () => {
     const { got, off } = await listen();
-    bridge.importFrom.mockResolvedValue(
-      result({ applied: ["kinetic.appearance.uiScale"], previous }),
-    );
+    give(result({ applied: ["kinetic.appearance.uiScale"], previous }));
     bridge.restore.mockResolvedValue({ left: [] });
     try {
       await transfer.importSettingsFromFile();
@@ -350,7 +348,7 @@ describe("run from the open Settings dialog", () => {
     try {
       bridge.exportTo.mockResolvedValue({ path: "/x/kinetic-settings.json" });
       await transfer.exportSettingsToFile();
-      bridge.importFrom.mockResolvedValue({ problem: { key: "settings.import.notSettings" } });
+      bridge.importPlan.mockResolvedValue({ problem: { key: "settings.import.notSettings" } });
       await transfer.importSettingsFromFile();
     } finally {
       off();
@@ -364,7 +362,7 @@ describe("run from the open Settings dialog", () => {
     const { got, off } = await listen();
     try {
       bridge.exportTo.mockResolvedValue({ cancelled: true });
-      bridge.importFrom.mockResolvedValue({ cancelled: true });
+      bridge.importPlan.mockResolvedValue({ cancelled: true });
       await transfer.exportSettingsToFile();
       await transfer.importSettingsFromFile();
     } finally {
@@ -377,23 +375,54 @@ describe("run from the open Settings dialog", () => {
 });
 
 describe("the question before an import", () => {
-  it("with every setting at its default there is nothing to lose: no question", async () => {
-    changed.mockReturnValue(false);
-    bridge.importFrom.mockResolvedValue({ cancelled: true });
-    await transfer.importSettingsFromFile();
-    expect(ask).not.toHaveBeenCalled();
-    expect(bridge.importFrom).toHaveBeenCalledOnce();
-  });
-  it("a changed setting: it asks, then opens the file chooser", async () => {
-    bridge.importFrom.mockResolvedValue({ cancelled: true });
-    await transfer.importSettingsFromFile();
-    expect(ask).toHaveBeenCalledOnce();
-    expect(bridge.importFrom).toHaveBeenCalledOnce();
-  });
-  it("Cancel: no file chooser, nothing said", async () => {
+  const plan = (o: Record<string, unknown>) =>
+    bridge.importPlan.mockResolvedValue({
+      token: "t",
+      changes: ["kinetic.appearance.uiScale"],
+      lost: [],
+      total: 1,
+      skipped: 0,
+      ...o,
+    });
+  it("a value the user set would be replaced: it asks first; Cancel changes nothing", async () => {
+    plan({ lost: ["kinetic.appearance.uiScale"] });
     ask.mockResolvedValue(false);
     await transfer.importSettingsFromFile();
-    expect(bridge.importFrom).not.toHaveBeenCalled();
+    expect(ask).toHaveBeenCalledOnce();
+    expect(bridge.importApply).not.toHaveBeenCalled();
     expect(toasts()).toEqual([]);
+  });
+  it("the action applies the planned file", async () => {
+    plan({ lost: ["kinetic.appearance.uiScale"] });
+    bridge.importApply.mockResolvedValue(
+      result({
+        applied: ["kinetic.appearance.uiScale"],
+        previous: [{ id: "kinetic.appearance.uiScale", had: false }],
+      }),
+    );
+    await transfer.importSettingsFromFile();
+    expect(bridge.importApply).toHaveBeenCalledWith("t");
+    expect(toasts().map((t) => t.text)).toEqual(["Settings imported"]);
+  });
+  it("changes that replace nothing the user set: no question", async () => {
+    plan({});
+    bridge.importApply.mockResolvedValue(
+      result({
+        applied: ["kinetic.appearance.uiScale"],
+        previous: [{ id: "kinetic.appearance.uiScale", had: false }],
+      }),
+    );
+    await transfer.importSettingsFromFile();
+    expect(ask).not.toHaveBeenCalled();
+    expect(bridge.importApply).toHaveBeenCalledOnce();
+  });
+  it("every value already matches: one plain message, no question, no write, no Undo", async () => {
+    plan({ changes: [], lost: [] });
+    await transfer.importSettingsFromFile();
+    expect(ask).not.toHaveBeenCalled();
+    expect(bridge.importApply).not.toHaveBeenCalled();
+    expect(toasts().map((t) => [t.text, t.actions?.length ?? 0])).toEqual([
+      ["Nothing to import: these settings already match", 0],
+    ]);
   });
 });

@@ -805,7 +805,12 @@ describe("settings dialog", () => {
       expect(
         await app.ui("document.querySelector('[data-confirm-ok]').textContent.includes('Saving…')"),
       ).toBe(true);
-      // Escape does nothing while it runs
+      // the X stays in place but can't be used; Escape does nothing while it runs
+      expect(
+        await app.ui(
+          "document.querySelector('[data-confirm-host] .k-dialog-head button:last-of-type').disabled",
+        ),
+      ).toBe(true);
       press(app, "Escape");
       await app.settle();
       expect(await app.ui(ASKING)).toBe(true);
@@ -817,17 +822,56 @@ describe("settings dialog", () => {
   });
 
   describe("Import Settings asks first", () => {
+    it("a file that matches every current value says so, with no question and no Undo", async () => {
+      const dir = newProfileDir();
+      const out = mkdtempSync(join(tmpdir(), "kinetic-export-"));
+      const file = join(out, "kinetic-settings.json");
+      writeFileSync(
+        join(dir, "settings.json"),
+        JSON.stringify({ version: 2, values: { [UI_SCALE]: 1.25 } }),
+      );
+      writeFileSync(
+        file,
+        JSON.stringify({ kind: "kinetic-settings", version: 1, values: { [UI_SCALE]: 1.25 } }),
+      );
+      try {
+        app = await launchApp({ size: [1280, 800], userDataDir: dir, settingsFile: file });
+        await openDialog(app);
+        await pickMore(app, "Import Settings");
+        await until(
+          app,
+          "document.querySelector('[data-settings-said=done]')?.textContent?.startsWith('Nothing to import: these settings already match')",
+        );
+        expect(await app.ui(NOT_ASKING)).toBe(true);
+        expect(await app.ui("!!document.querySelector('[data-settings-undo]')")).toBe(false);
+      } finally {
+        await app?.quit();
+        app = undefined;
+        removeTestDir(dir);
+        removeTestDir(out);
+      }
+    });
     it("with every setting at its default it runs at once, no question", async () => {
       const dir = newProfileDir();
       const out = mkdtempSync(join(tmpdir(), "kinetic-export-"));
       const file = join(out, "kinetic-settings.json");
       try {
         app = await launchApp({ size: [1280, 800], userDataDir: dir, settingsFile: file });
+        writeFileSync(
+          file,
+          JSON.stringify({ kind: "kinetic-settings", version: 1, values: { [UI_SCALE]: 1.5 } }),
+        );
         await openDialog(app);
         await pickMore(app, "Import Settings");
-        // the file chooser (a stub) answers; its result is said in the footer, and no question came
-        await until(app, "!!document.querySelector('.k-settings-said')?.dataset.settingsSaid");
+        // nothing the user set would be replaced: it imports, and no question came
+        await until(
+          app,
+          "document.querySelector('.k-settings-said')?.dataset.settingsSaid === 'done'",
+        );
         expect(await app.ui(NOT_ASKING)).toBe(true);
+        expect(
+          await app.ui("window.__kineticTest.settings.getValue('kinetic.appearance.uiScale')"),
+        ).toBe(1.5);
       } finally {
         await app?.quit();
         app = undefined;
@@ -845,6 +889,11 @@ describe("settings dialog", () => {
       );
       try {
         app = await launchApp({ size: [1280, 800], userDataDir: dir, settingsFile: file });
+        // a file that would replace the stored 1.25
+        writeFileSync(
+          file,
+          JSON.stringify({ kind: "kinetic-settings", version: 1, values: { [UI_SCALE]: 1.5 } }),
+        );
         await openDialog(app);
         await pickMore(app, "Import Settings");
         await until(app, ASKING);
@@ -1426,8 +1475,8 @@ describe("settings import and export (plan Task 11)", () => {
         `Promise.all([window.kinetic.settings.reset("user", "${UI}"), window.kinetic.settings.reset("user", "${REPORT}")]).then(() => 0)`,
       );
       await until(app, `${stored("user", UI)}.then(v => v === "null")`);
+      // every value was reset: nothing the user set would be replaced, so no question
       await app.ui("(window.__kineticTest.api.runCommand('app.settings.import'), 0)");
-      await answer(app, "action");
       await until(app, toastText("Settings imported"));
       await until(app, `${stored("user", UI)}.then(v => v === "1.25")`);
       // the page's settings follow at once (main announced each id)

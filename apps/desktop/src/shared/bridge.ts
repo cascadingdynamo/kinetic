@@ -10,7 +10,12 @@ import type { Notice } from "./notices.js";
 import type { OutputEntry } from "./output-entry.js";
 import type { OpenCause } from "./project-error.js";
 import type { ProjectWriteProblem } from "./project-write.js";
-import type { ImportResult, PreviousValue, SettingsFileProblem } from "./settings-transfer.js";
+import type {
+  ImportPlan,
+  ImportResult,
+  PreviousValue,
+  SettingsFileProblem,
+} from "./settings-transfer.js";
 import type { AppState } from "./state-schema.js";
 
 /** What main sends the UI when a project opens, reloads or disappears. */
@@ -125,9 +130,12 @@ export interface KineticBridge {
         non-default user-scope settings there (docs/guide/settings.md). Machine settings, state
         and project prefs are never written. */
     exportTo(): Promise<{ path: string } | { cancelled: true } | { problem: SettingsFileProblem }>;
-    /** Asks for a file (at most 1 MiB) and imports the settings in it, each id checked on its
-        own: only ids in the file change, all in one write. Skipped ids come with their reason. */
-    importFrom(): Promise<ImportResult | { cancelled: true } | { problem: SettingsFileProblem }>;
+    /** Asks for a file (at most 1 MiB) and says what importing it would change, writing nothing:
+        the ids that really change and which of those would replace a value the user set. */
+    importPlan(): Promise<ImportPlan | { cancelled: true } | { problem: SettingsFileProblem }>;
+    /** Imports the file of a plan (once): only ids that really change are written, all in one
+        write. Skipped ids come with their reason. */
+    importApply(token: string): Promise<ImportResult | { problem: SettingsFileProblem }>;
     /** Undoes one import: `previous` must be that import's answer (once). Settings changed
         since the import keep their value and are listed in `left`. Rejects for any other list, or
         if the write fails. */

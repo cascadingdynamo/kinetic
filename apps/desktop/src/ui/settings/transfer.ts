@@ -15,7 +15,7 @@ import { sendDiag } from "../diagnostics.js";
 import { confirm } from "../look/kit/confirm.js";
 import { appendOutput } from "../output/log.js";
 import { sayDone, sayFailed } from "./feedback.js";
-import { isChanged, listSettings } from "./registry.js";
+import { listSettings } from "./registry.js";
 
 const RESTORE_FAILED: SettingsFileProblem = { key: "settings.import.restoreFailed" };
 
@@ -124,29 +124,36 @@ async function undoImport(r: ImportResult): Promise<void> {
 /** Asks to be sure, then for a file, imports it, and says how it went (with Undo when anything
     changed). Cancel, Escape or a cancelled file chooser change nothing. */
 export async function importSettingsFromFile(): Promise<void> {
-  // ask only when something would be lost: a setting the file could overwrite (the user and
-  // machine scopes) that now differs from its default
-  const mayLose = listSettings().some(
-    (d) => (d.scope === "user" || d.scope === "machine") && isChanged(d.id),
-  );
-  if (mayLose) {
-    const yes = await confirm({
-      title: t("settings.import.confirm.title"),
-      body: t("settings.import.confirm.body"),
-      action: t("settings.import.confirm.action"),
-    });
-    if (!yes) return;
-  }
-  let r: Awaited<ReturnType<typeof window.kinetic.settings.importFrom>>;
+  let plan: Awaited<ReturnType<typeof window.kinetic.settings.importPlan>>;
+  let r: Awaited<ReturnType<typeof window.kinetic.settings.importApply>>;
   try {
-    r = await window.kinetic.settings.importFrom();
+    plan = await window.kinetic.settings.importPlan();
+    if ("cancelled" in plan) return;
+    if ("problem" in plan) {
+      sayFailed(settingsFileParts(plan.problem));
+      return;
+    }
+    // every value already matches: nothing to write, ask or undo
+    if (plan.changes.length === 0 && plan.skipped === 0 && plan.total > 0) {
+      sayDone(t("settings.import.nothing"), "info");
+      return;
+    }
+    // ask only when a value the user set would be replaced
+    if (plan.lost.length > 0) {
+      const yes = await confirm({
+        title: t("settings.import.confirm.title"),
+        body: t("settings.import.confirm.body"),
+        action: t("settings.import.confirm.action"),
+      });
+      if (!yes) return;
+    }
+    r = await window.kinetic.settings.importApply(plan.token);
   } catch (e) {
     // as for an export: nothing was imported, said where the dialog says things
     bridgeFailed("settings import failed", e);
     sayFailed(settingsFileParts({ key: "settings.import.failed" }));
     return;
   }
-  if ("cancelled" in r) return;
   if ("problem" in r) {
     sayFailed(settingsFileParts(r.problem));
     return;

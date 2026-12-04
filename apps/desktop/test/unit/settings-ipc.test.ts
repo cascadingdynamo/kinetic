@@ -55,6 +55,12 @@ const call = (channel: string, e: unknown, ...args: unknown[]) => {
 const readJson = (name: string) => JSON.parse(readFileSync(join(dir, name), "utf8"));
 const changes = () => sent.filter((m) => m[0] === "settings:changed");
 
+/** Chooses the picker's file and imports it: the plan, then its apply. */
+async function importFile() {
+  const plan = (await call("settings:importPlan", ui)) as { token: string };
+  return await call("settings:importApply", ui, plan.token);
+}
+
 async function start(
   notices: Parameters<typeof registerBridgeHandlers>[0]["settingsNotices"],
   io: Parameters<typeof SettingsStores.load>[1] = {},
@@ -504,7 +510,7 @@ describe("settings import and export (plan Task 11)", () => {
     });
     await call("settings:reset", ui, "user", UI);
     sent = [];
-    const r = (await call("settings:importFrom", ui)) as {
+    const r = (await importFile()) as {
       applied: string[];
       previous: unknown[];
     };
@@ -526,7 +532,7 @@ describe("settings import and export (plan Task 11)", () => {
       JSON.stringify({ kind: "kinetic-settings", version: 1, values: { [UI]: 1.5 } }),
     );
     await start([], {}, pick(f));
-    const r = (await call("settings:importFrom", ui)) as { previous: unknown[] };
+    const r = (await importFile()) as { previous: unknown[] };
     const forged = [{ id: EDITOR, had: true, value: "evil {file}" }];
     await expect(call("settings:restore", ui, forged)).rejects.toThrow("previous values");
     await expect(call("settings:restore", ui, "nope")).rejects.toThrow("previous values");
@@ -539,14 +545,14 @@ describe("settings import and export (plan Task 11)", () => {
   it("a cancelled picker changes nothing", async () => {
     await start([], {}, pick(null));
     expect(await call("settings:exportTo", ui)).toEqual({ cancelled: true });
-    expect(await call("settings:importFrom", ui)).toEqual({ cancelled: true });
+    expect(await call("settings:importPlan", ui)).toEqual({ cancelled: true });
   });
 
   it("a file that isn't a settings export gives its problem; nothing changes", async () => {
     const f = join(dir, "in.json");
     writeFileSync(f, "{ nope");
     await start([], {}, pick(f));
-    expect(await call("settings:importFrom", ui)).toEqual({
+    expect(await call("settings:importPlan", ui)).toEqual({
       problem: { key: "settings.import.notSettings" },
     });
     expect(changes()).toEqual([]);
@@ -561,7 +567,12 @@ describe("settings import and export (plan Task 11)", () => {
 
   it("only the app's own window may export, import or restore", async () => {
     await start([], {}, pick(join(dir, "x.json")));
-    for (const ch of ["settings:exportTo", "settings:importFrom", "settings:restore"])
+    for (const ch of [
+      "settings:exportTo",
+      "settings:importPlan",
+      "settings:importApply",
+      "settings:restore",
+    ])
       await expect(call(ch, other, [])).rejects.toThrow("only available to the Kinetic window");
     expect(existsSync(join(dir, "x.json"))).toBe(false);
   });

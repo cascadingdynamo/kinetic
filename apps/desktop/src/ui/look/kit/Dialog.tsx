@@ -34,6 +34,8 @@ export interface DialogProps {
   actions?: ReactNode;
   /** The id of the element that describes the dialog (its sentence), for a screen reader. */
   describedBy?: string;
+  /** The X stays in place but can't be used (an action is running); Escape is held by `onClose`. */
+  closeDisabled?: boolean;
 }
 
 export function Dialog({
@@ -48,6 +50,7 @@ export function Dialog({
   size,
   actions,
   describedBy,
+  closeDisabled,
 }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
@@ -110,6 +113,7 @@ export function Dialog({
               label={t("kit.dialog.close")}
               tooltip={false}
               onClick={onClose}
+              disabled={closeDisabled ?? false}
             />
           </header>
           <div className="k-dialog-body">{children}</div>

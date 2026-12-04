@@ -16,6 +16,7 @@ import { CORE_SETTINGS, LANGUAGE_ID } from "../shared/settings/core.js";
 import { isSettingId, ownerOf, resolveValue } from "../shared/settings/define.js";
 import type { AnySettingDef } from "../shared/settings/types.js";
 import type {
+  ImportPlan,
   ImportResult,
   PreviousValue,
   SettingsFileProblem,
@@ -186,50 +187,136 @@ function valuesOf(text: string): Record<string, unknown> | undefined {
   return isRecord(values) ? values : undefined;
 }
 
-/**
- * Imports an exported file's text into the user settings: only the ids in the file change, each
- * checked on its own (`verdict`); everything accepted is written in one atomic write. A file that
- * isn't an export (not JSON, no `kind`, wrong types) or is over 1 MiB changes nothing and gives
- * its problem; so does a failed write.
- */
-export async function importSettings(
-  stores: { user: KeyedFile; core?: readonly AnySettingDef[] },
+/** An accepted id of an import: its value, and whether Kinetic knows the setting. */
+type Candidate = { id: string; value: unknown; kind: "apply" | "keep" };
+
+/** What the file's valid ids are, and what it skips. Shared by the plan and the import. */
+function candidatesOf(
   text: string,
-): Promise<ImportOutcome> {
+  core: readonly AnySettingDef[],
+):
+  | { problem: ImportProblem }
+  | { cands: Candidate[]; skipped: { id: string; reason: string }[]; total: number } {
   if (Buffer.byteLength(text, "utf8") > MAX_IMPORT_BYTES)
     return { problem: { key: "settings.import.tooLarge" } };
   const values = valuesOf(text);
   if (!values) return { problem: { key: "settings.import.notSettings" } };
   const entries = Object.entries(values);
   if (entries.length > MAX_IMPORT_IDS) return { problem: { key: "settings.import.tooMany" } };
-  const core = stores.core ?? CORE_SETTINGS;
-  const done: ImportDone = { applied: [], kept: [], skipped: [], previous: [], written: {} };
-  const patch: Record<string, unknown> = {};
+  const cands: Candidate[] = [];
+  const skipped: { id: string; reason: string }[] = [];
   for (const [id, value] of entries) {
     const v = verdict(id, value, core);
-    if (typeof v === "object") {
-      done.skipped.push({ id, reason: v.reason });
-      continue;
-    }
-    (v === "apply" ? done.applied : done.kept).push(id);
-    put(patch, id, value);
-    put(done.written, id, JSON.stringify(value));
+    if (typeof v === "object") skipped.push({ id, reason: v.reason });
+    else cands.push({ id, value, kind: v });
   }
-  if (Object.keys(patch).length === 0) return done;
+  return { cands, skipped, total: entries.length };
+}
+
+/** The value in use for `id` right now: the stored one, else the setting's default (none for an
+    id Kinetic doesn't know). */
+function inUse(id: string, current: Record<string, unknown>, core: readonly AnySettingDef[]) {
+  if (Object.hasOwn(current, id)) return { has: true as const, value: current[id] };
+  const def = core.find((d) => d.id === id);
+  return def ? { has: true as const, value: def.default } : { has: false as const };
+}
+
+/** An imported value that equals the one in use changes nothing (the same JSON equality restore
+    uses). */
+function unchanged(c: Candidate, current: Record<string, unknown>, core: readonly AnySettingDef[]) {
+  const now = inUse(c.id, current, core);
+  return now.has && sameJson(now.value, c.value);
+}
+
+/** What the page learns before anything is written (`planImport`). */
+export interface ImportPlanOutcome {
+  /** The ids that would really change (never an id whose imported value is the one in use). */
+  changes: string[];
+  /** Of `changes`, the ones now holding a value the user set (not the default): those would be
+      lost. */
+  lost: string[];
+  /** How many ids the file has, and how many of them it skips. */
+  total: number;
+  skipped: number;
+}
+
+/**
+ * A dry run of an import: which ids would change, and which of those would overwrite a value the
+ * user set. Writes nothing. A file that isn't an export gives its problem, as the import would.
+ */
+export function planImport(
+  stores: { user: KeyedFile; core?: readonly AnySettingDef[] },
+  text: string,
+): ImportPlanOutcome | { problem: ImportProblem } {
+  const core = stores.core ?? CORE_SETTINGS;
+  const r = candidatesOf(text, core);
+  if ("problem" in r) return r;
+  const current = stores.user.values();
+  const changed = r.cands.filter((c) => !unchanged(c, current, core));
+  const lost = changed.filter((c) => {
+    if (!Object.hasOwn(current, c.id)) return false;
+    const def = core.find((d) => d.id === c.id);
+    if (!def) return true;
+    const now = resolveValue(def, current[c.id], true);
+    return !now.bad && !sameJson(now.value, def.default);
+  });
+  return {
+    changes: changed.map((c) => c.id),
+    lost: lost.map((c) => c.id),
+    total: r.total,
+    skipped: r.skipped.length,
+  };
+}
+
+/**
+ * Imports an exported file's text into the user settings: only the ids in the file that really
+ * change are written (an id whose value is already in use is neither written nor counted), each
+ * checked on its own (`verdict`), all in one atomic write. A file that isn't an export (not JSON,
+ * no `kind`, wrong types) or is over 1 MiB changes nothing and gives its problem; so does a
+ * failed write.
+ */
+export async function importSettings(
+  stores: { user: KeyedFile; core?: readonly AnySettingDef[] },
+  text: string,
+): Promise<ImportOutcome> {
+  const core = stores.core ?? CORE_SETTINGS;
+  const found = candidatesOf(text, core);
+  if ("problem" in found) return found;
+  const done: ImportDone = {
+    applied: [],
+    kept: [],
+    skipped: found.skipped,
+    previous: [],
+    written: {},
+  };
+  // nothing to write when every value is already in use: no write at all
+  if (found.cands.every((c) => unchanged(c, stores.user.values(), core))) return done;
+  let changed: Candidate[] = [];
   try {
-    // "before" is read in the write queue, after every earlier write has landed
+    // "before" and the changes are decided in the write queue, after every earlier write has landed
     done.previous = await stores.user.update(
-      (current) => ({
-        patch,
-        result: Object.keys(patch).map((id) =>
-          Object.hasOwn(current, id) ? { id, had: true, value: current[id] } : { id, had: false },
-        ),
-      }),
+      (current) => {
+        changed = found.cands.filter((c) => !unchanged(c, current, core));
+        const patch: Record<string, unknown> = {};
+        for (const c of changed) put(patch, c.id, c.value);
+        return {
+          patch,
+          result: changed.map((c) =>
+            Object.hasOwn(current, c.id)
+              ? { id: c.id, had: true, value: current[c.id] }
+              : { id: c.id, had: false },
+          ),
+        };
+      },
       // the page's own error toast says it ("Couldn't save the imported settings…")
       { reported: true },
     );
   } catch {
     return { problem: { key: "settings.import.failed" } };
+  }
+  for (const c of changed) {
+    (c.kind === "apply" ? done.applied : done.kept).push(c.id);
+    put(done.written, c.id, JSON.stringify(c.value));
   }
   if (stores.user.isMemoryOnly) done.notSaved = true;
   return done;
@@ -339,6 +426,28 @@ export class SettingsTransfer {
 
   exportText(): ExportOutcome {
     return exportSettings(this.service.userStore, this.appVersion);
+  }
+
+  /** The newest chosen file, kept for `applyPlan` (once). */
+  private chosen: { token: string; text: string } | undefined;
+  private tokens = 0;
+
+  /** A dry run of importing `text` (nothing is written); the file is kept for `applyPlan`. */
+  plan(text: string): ImportPlan | { problem: ImportProblem } {
+    const r = planImport(this.service.userStore, text);
+    if ("problem" in r) return r;
+    const token = `import-${++this.tokens}`;
+    this.chosen = { token, text };
+    return { token, ...r };
+  }
+
+  /** Imports the file of the plan `token` (once). */
+  async applyPlan(token: unknown): Promise<ImportResult | { problem: ImportProblem }> {
+    const chosen = this.chosen;
+    if (!chosen || chosen.token !== token)
+      throw new Error("settings:importApply expects the token of a plan");
+    this.chosen = undefined;
+    return this.importText(chosen.text);
   }
 
   /** Imports `text`; the page gets the result only (never the written values). One change

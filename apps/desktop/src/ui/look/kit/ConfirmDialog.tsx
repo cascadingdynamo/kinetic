@@ -61,6 +61,7 @@ export function ConfirmDialog({
       // the sentence is the dialog's description: a screen reader hears it with the title
       {...(body !== undefined ? { describedBy: bodyId } : {})}
       onClose={busy ? stay : onCancel}
+      closeDisabled={busy !== undefined}
       inline={inline ?? false}
       footer={
         <>

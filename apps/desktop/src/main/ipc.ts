@@ -147,7 +147,8 @@ const CHANNELS = [
   "settings:reset",
   "settings:notice",
   "settings:exportTo",
-  "settings:importFrom",
+  "settings:importPlan",
+  "settings:importApply",
   "settings:restore",
   "state:get",
   "state:update",
@@ -242,13 +243,17 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       return { problem: { key: "settings.export.failed" } };
     }
   });
-  ipcMain.handle("settings:importFrom", async (e) => {
-    requireUi(e, "settings:importFrom");
+  ipcMain.handle("settings:importPlan", async (e) => {
+    requireUi(e, "settings:importPlan");
     const path = await pickers.chooseImport(winOf(e));
     if (!path) return { cancelled: true };
     const read = await readImportFile(path);
     if ("problem" in read) return read;
-    const r = await transfer.importText(read.text);
+    return transfer.plan(read.text);
+  });
+  ipcMain.handle("settings:importApply", async (e, token: unknown) => {
+    requireUi(e, "settings:importApply");
+    const r = await transfer.applyPlan(token);
     if ("problem" in r)
       services.diagnostics?.log("warn", "Settings weren't imported", {
         problem: r.problem.key,

@@ -29,6 +29,7 @@ import {
   MAX_IMPORT_BYTES,
   MAX_IMPORT_DEPTH,
   MAX_IMPORT_IDS,
+  planImport,
   readImportFile,
   restoreSettings,
   SettingsTransfer,
@@ -744,5 +745,66 @@ describe("SettingsTransfer (the bridge's session object)", () => {
     await service.userStore.user.set(PRESETS, [{ name: "Huge", layout: "x".repeat(1000 * 1000) }]);
     await service.userStore.user.set("acme.a.b", "y".repeat(60 * 1024));
     expect(transfer.exportText()).toEqual({ problem: { key: "settings.export.tooLarge" } });
+  });
+});
+
+describe("import is change-only", () => {
+  const LANG = LANGUAGE; // applies: "restart"
+  it("an identical file writes nothing, counts nothing and has nothing to undo", async () => {
+    const s = await stores({ [UI]: 1.25, [REPORT]: false });
+    const before = readFileSync(join(dir, "settings.json"), "utf8");
+    const r = result(await importSettings(s, file({ [UI]: 1.25, [REPORT]: false })));
+    expect([r.applied, r.kept, r.previous]).toEqual([[], [], []]);
+    expect(readFileSync(join(dir, "settings.json"), "utf8")).toBe(before);
+  });
+  it("a value equal to the default of a setting that holds none is not a change either", async () => {
+    const s = await stores({});
+    const r = result(await importSettings(s, file({ [RUNS]: 10 })));
+    expect([r.applied, r.previous]).toEqual([[], []]);
+    expect(onDisk()).toEqual({});
+  });
+  it("one changed and one equal id: only the changed one is written, listed and undone", async () => {
+    const s = await stores({ [UI]: 1.25 });
+    const r = result(await importSettings(s, file({ [UI]: 1.25, [RUNS]: 20 })));
+    expect(r.applied).toEqual([RUNS]);
+    expect(r.previous).toEqual([{ id: RUNS, had: false }]);
+    expect(await restoreSettings(s.user, r)).toEqual({ left: [] });
+    expect(onDisk()).toEqual({ [UI]: 1.25 });
+  });
+  it("planImport lists what would change and which of it replaces a value the user set; it writes nothing", async () => {
+    const s = await stores({ [UI]: 1.25, [REPORT]: false, "acme.a.b": 1 });
+    const before = readFileSync(join(dir, "settings.json"), "utf8");
+    const plan = planImport(
+      s,
+      file({
+        [UI]: 1.25,
+        [REPORT]: true,
+        [RUNS]: 20,
+        "acme.a.b": 2,
+        "acme.new.c": 1,
+        "kinetic.x.y": 1,
+      }),
+    );
+    if ("problem" in plan) throw new Error("refused");
+    expect(plan.changes.sort()).toEqual([REPORT, RUNS, "acme.a.b", "acme.new.c"].sort());
+    // REPORT and acme.a.b hold set values; RUNS and acme.new.c hold none
+    expect(plan.lost.sort()).toEqual([REPORT, "acme.a.b"].sort());
+    expect([plan.total, plan.skipped]).toEqual([6, 1]);
+    expect(readFileSync(join(dir, "settings.json"), "utf8")).toBe(before);
+  });
+  it("a restart-only setting imported with its current value is not in the change list", async () => {
+    const s = await stores({ [LANG]: "de" });
+    const same = planImport(s, file({ [LANG]: "de" }));
+    if ("problem" in same) throw new Error("refused");
+    expect(same.changes).toEqual([]);
+    const other = planImport(s, file({ [LANG]: "en" }));
+    if ("problem" in other) throw new Error("refused");
+    expect(other.changes).toEqual([LANG]);
+  });
+  it("an identical file is 'already matches' for the plan: no changes, nothing skipped", async () => {
+    const s = await stores({ [UI]: 1.25 });
+    const plan = planImport(s, file({ [UI]: 1.25 }));
+    if ("problem" in plan) throw new Error("refused");
+    expect([plan.changes, plan.lost, plan.total, plan.skipped]).toEqual([[], [], 1, 0]);
   });
 });
