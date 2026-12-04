@@ -24,15 +24,16 @@ const PROJECT_WATCH =
   "debt: ProjectSession's real work (fs.watch events, the existence check, the reload's reads " +
   "and esbuild bundle) does not go through FileIo, so fakeTimeIo cannot count it. `until()` " +
   "waits on the effect, bounded in real time; the fixed advances only check that nothing " +
-  "happens (no 'gone', nothing after close), which a slow disk cannot make fail.";
+  "happens (no 'gone', nothing after close), which a slow disk cannot make fail. " +
+  "Issue #129 (a watch and io seam for ProjectSession) removes these.";
 const CRASH_REPORTS =
   "debt: main writes a crash report from the page's error event or the renderer's death, " +
   "which whenSettled does not count (and after a renderer crash the page cannot answer it); " +
   "no signal says a report is written, so the test polls the diagnostics folder. A test hook " +
-  "naming written reports would remove these.";
+  "naming written reports would remove these: issue #128.";
 const DIAG_LOG =
   "debt: main logs a panel's badge crash to the diagnostics log without a signal the test can " +
-  "wait on; the poll reads the log until the line is there.";
+  "wait on; the poll reads the log until the line is there. Issue #128.";
 const EDITOR_LOG =
   "the file is written by a stand-in editor, a separate process the app starts and does not " +
   "wait for; no app signal says it finished, so the test polls its log, then reads it once.";
