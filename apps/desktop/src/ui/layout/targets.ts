@@ -13,10 +13,10 @@
    Step two lists the drops there: a group's tab slots ("First Tab", "After <tab>"), or every
    split that wraps the panel's group, narrowest first, with results already listed (same
    shape) left out. */
-import { t, type UiText, userText } from "../../shared/strings/index.js";
+import { listText, t, type UiText, userText } from "../../shared/strings/index.js";
 import { type DockTree, groupOf, leavesOf, type MinOf, type Rect, shape } from "./dock-tree.js";
 import { freshId } from "./drag.js";
-import { listText, menuLabel } from "./drop-words.js";
+import { menuLabel } from "./drop-words.js";
 import {
   type Cand,
   type Drop,
@@ -145,7 +145,7 @@ export function moveSteps(tree: DockTree, pid: string, deps: TargetDeps): MoveSt
   if (!home) return [];
   const all = dropTargets(tree, pid, deps);
   const { titleOf } = deps;
-  const names = (tabs: string[]) => userText(listText(tabs.filter((p) => p !== pid).map(titleOf)));
+  const names = (tabs: string[]) => listText(tabs.filter((p) => p !== pid).map(titleOf));
   const panel = userText(titleOf(pid));
   const steps: MoveStep[] = [];
   const slots = (gid: string) => all.filter((t) => t.drop.k === "tab" && t.drop.group === gid);

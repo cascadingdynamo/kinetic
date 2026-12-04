@@ -242,7 +242,12 @@ export const PROPER_NOUNS: readonly string[] = [
   "ID",
 ];
 
-/** A button's first word. "Done" is allowed only alone. */
+/** Buttons that stand alone, with no verb after them: "Done" (closes what is finished), "Later"
+    (leaves a suggested action to the user). Each only alone. */
+export const STANDALONE_BUTTONS: readonly string[] = ["Done", "Later"];
+
+/** A button's first word. A word of STANDALONE_BUTTONS, or a busy word ("Saving…", one word in
+    -ing with the ellipsis, shown while the button's own action runs), is allowed only alone. */
 export const BUTTON_VERBS: readonly string[] = [
   "Open",
   "Close",
@@ -399,11 +404,6 @@ export const LINT_OPT_OUTS: LintOptOuts = {
     rule: "no-words",
     reason:
       "Only joins a command's reviewed name and its shortcut (Play Reverse (J)); a language can change the brackets.",
-  },
-  "settings.restart.later": {
-    rule: "button-verb",
-    reason:
-      "The owner-approved restart design (2026-12-03) names the pair Restart Now and Later: Later closes the prompt and leaves the restart to the user, with no verb that says so in fewer words.",
   },
   "settings.video.size.value": {
     rule: "no-words",
@@ -600,8 +600,10 @@ function rawFindings(key: string, entry: StringEntry, names: readonly string[]):
     const firstWord = (words[0] ?? "").replace(/[.…,:;?]+$/, "");
     if (NEVER_BUTTONS.includes(firstWord))
       add("button-verb", `never "${firstWord}": name the action (verb + object)`);
-    else if (firstWord === "Done") {
-      if (words.length > 1) add("button-verb", `"Done" stands alone`);
+    else if (STANDALONE_BUTTONS.includes(firstWord)) {
+      if (words.length > 1) add("button-verb", `"${firstWord}" stands alone`);
+    } else if (/^[A-Z][a-z]+ing…$/.test(words[0] ?? "")) {
+      if (words.length > 1) add("button-verb", `a busy word ("${words[0]}") stands alone`);
     } else if (!BUTTON_VERBS.includes(firstWord))
       add("button-verb", `"${firstWord}" is not a button verb (BUTTON_VERBS)`);
   }

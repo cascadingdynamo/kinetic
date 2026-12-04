@@ -65,6 +65,9 @@ const { SettingsService, SettingsStores } = await import("../../src/main/setting
 let home: string;
 let project: string;
 let dispose: () => void;
+/** What the restart service did, in order; `restartSave` is its save (set per test). */
+const steps: string[] = [];
+let restartSave: (open: { writesDone: () => Promise<void> }) => Promise<void> = async () => {};
 const mainFrame = {};
 const wc = { mainFrame, isDestroyed: () => false, send: () => {} };
 const ui = { sender: wc, senderFrame: mainFrame };
@@ -81,6 +84,8 @@ const turn = async () => {
 
 beforeEach(async () => {
   handlers.clear();
+  steps.length = 0;
+  restartSave = async () => {};
   writes.length = 0;
   home = mkdtempSync(join(tmpdir(), "kinetic-ipc-writes-"));
   project = mkdtempSync(join(tmpdir(), "kinetic-ipc-project-"));
@@ -89,6 +94,7 @@ beforeEach(async () => {
     settings: service,
     settingsNotices: [],
     getWindow: () => ({ isDestroyed: () => false, webContents: wc }) as never,
+    restart: (open) => restartSave(open),
   });
   dispose = () => h.dispose();
 });
@@ -123,5 +129,46 @@ describe("project:applyOperation and the open project", () => {
     expect(writes).toHaveLength(1); // the second change never reached the file
     for (const w of writes) w.finish();
     expect(await second).toEqual({ problem: { key: "project.write.noProject" } });
+  });
+});
+
+describe("app:restart and the writes around it", () => {
+  it("an edit sent while the restart saves lands before the exit; settings writes are refused", async () => {
+    expect(await call("project:open", project)).toEqual({ ok: true });
+    let saved: () => void = () => {};
+    restartSave = async ({ writesDone }) => {
+      await writesDone();
+      steps.push("saved");
+      await new Promise<void>((r) => (saved = r)); // the save is under way
+      await writesDone();
+      steps.push("exit");
+    };
+    const restart = call("app:restart");
+    await turn();
+    expect(steps).toEqual(["saved"]);
+    // an edit (an agent's, a late keystroke) arrives mid-save: it is taken, not lost
+    const edit = call("project:applyOperation", set(1));
+    await turn();
+    await expect(call("settings:set", "user", "kinetic.output.runsKept", 20)).rejects.toThrow(
+      "Kinetic is restarting",
+    );
+    saved();
+    await turn();
+    // the exit waits for that write
+    expect(steps).toEqual(["saved"]);
+    writes[0]?.finish();
+    expect(await edit).toMatchObject({ write: 1 });
+    await restart;
+    expect(steps).toEqual(["saved", "exit"]);
+  });
+
+  it("a restart that fails lets settings be written again", async () => {
+    restartSave = async () => {
+      throw new Error("Couldn't save state.json");
+    };
+    await expect(call("app:restart")).rejects.toThrow("Couldn't save state.json");
+    await expect(
+      call("settings:set", "user", "kinetic.output.runsKept", 20),
+    ).resolves.not.toThrow();
   });
 });

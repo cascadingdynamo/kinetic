@@ -80,9 +80,10 @@ const restarts: {
   code?: number;
   files?: Record<string, unknown>;
 }[] = [];
-const readSaved = (name: string): unknown => {
+const readSaved = (name: string): unknown => readJson(join(userDataDir ?? "", name));
+const readJson = (file: string): unknown => {
   try {
-    return JSON.parse(readFileSync(join(userDataDir ?? "", name), "utf8"));
+    return JSON.parse(readFileSync(file, "utf8"));
   } catch (e) {
     return { unreadable: String(e) };
   }
@@ -253,7 +254,16 @@ startWindowApp({
       restarts.push({
         step: "relaunch",
         plan,
-        files: { settings: readSaved("settings.json"), state: readSaved("state.json") },
+        files: (() => {
+          const state = readSaved("state.json") as { lastProject?: unknown };
+          const open = typeof state.lastProject === "string" ? state.lastProject : undefined;
+          return {
+            settings: readSaved("settings.json"),
+            state,
+            // the project to reopen, as it is on disk at the relaunch
+            ...(open ? { project: readJson(join(open, "project.json")) } : {}),
+          };
+        })(),
       }),
     exit: (code) => restarts.push({ step: "exit", code }),
   },

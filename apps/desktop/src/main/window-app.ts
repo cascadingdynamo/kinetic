@@ -72,6 +72,10 @@ export interface WindowApp {
 let currentWindow: BrowserWindow | undefined;
 
 export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowApp> {
+  // The dev wrapper's request (bin/kinetic.mjs) is for this process only: read once, then removed,
+  // so nothing this app starts (an editor, a CLI run) inherits it.
+  const launchEnv = { ...process.env };
+  delete process.env.KINETIC_RESTART_BY_PARENT;
   const userDataDir = o.userDataDir ?? process.env.KINETIC_USER_DATA;
   const diagnostics = startApp({ proc: "app", ...(userDataDir ? { userDataDir } : {}) });
   if (!app.requestSingleInstanceLock({ folder: o.folder ?? null })) {
@@ -154,7 +158,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
       execPath: process.execPath,
       defaultApp: process.defaultApp === true,
       isPackaged: app.isPackaged,
-      env: process.env,
+      env: launchEnv,
       platform: process.platform,
     });
   const seam: RestartSeam =
@@ -166,15 +170,22 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
           },
           exit: (code) => app.exit(code),
         };
+  let writesDone: () => Promise<void> = async () => {};
   const restart = createRestart({
     save: async () => {
-      await settings.state.update({ lastProject: reopen });
-      await saveBounds.flush();
-      // the user and machine files and the state, with every write still waiting
-      settings.flushSync();
-      handlers?.flushProjectPrefs();
+      await writesDone();
+      // the open project becomes the last project, with the window's bounds; throws if any file
+      // can't be saved, and then nothing is relaunched
+      settings.flushOrThrow(() => {
+        const window = saveBounds.now();
+        return { lastProject: reopen, ...(window ? { window } : {}) };
+      });
+      if (handlers?.flushProjectPrefs() === false)
+        throw new Error("Couldn't save the project's .kinetic/prefs.json");
       diagnostics.log("info", "Restarting", { by: plan().by });
       await diagnostics.flush();
+      // an edit that arrived while saving lands before the exit (project.json is written by it)
+      await writesDone();
       markCleanExit(userData);
     },
     relaunch: () => seam.relaunch(plan()),
@@ -183,8 +194,9 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   handlers = registerBridgeHandlers({
     settings,
     settingsAtStart,
-    restart: async ({ project }) => {
-      reopen = project;
+    restart: async (open) => {
+      reopen = open.project;
+      writesDone = open.writesDone;
       try {
         await restart();
       } catch (e) {

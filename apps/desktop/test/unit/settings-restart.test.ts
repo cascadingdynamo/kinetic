@@ -14,9 +14,14 @@ const RUNS = "kinetic.output.runsKept";
 const SIZE = "kinetic.output.runSizeMb";
 const SCALE = "kinetic.appearance.uiScale"; // applies live
 
-function fakeBridge(initial: Partial<Files> = {}, opts: { atStart?: "fails" } = {}) {
+function fakeBridge(
+  initial: Partial<Files> = {},
+  opts: { atStart?: "fails"; mainStart?: Partial<Files> } = {},
+) {
   const files: Files = { user: { ...initial.user }, machine: { ...initial.machine } };
-  const start = structuredClone(files);
+  const start: Files = opts.mainStart
+    ? { user: { ...opts.mainStart.user }, machine: { ...opts.mainStart.machine } }
+    : structuredClone(files);
   const listeners = new Set<(scope: Scope, id: string) => void>();
   const emit = (scope: Scope, id: string) => {
     for (const l of listeners) l(scope, id);
@@ -48,7 +53,10 @@ function fakeBridge(initial: Partial<Files> = {}, opts: { atStart?: "fails" } = 
 let rt: Runtime;
 let bridge: ReturnType<typeof fakeBridge>;
 
-async function start(initial?: Partial<Files>, opts?: { atStart?: "fails" }) {
+async function start(
+  initial?: Partial<Files>,
+  opts?: { atStart?: "fails"; mainStart?: Partial<Files> },
+) {
   bridge = fakeBridge(initial, opts);
   vi.stubGlobal("window", { kinetic: { settings: bridge.settings } });
   vi.resetModules();
@@ -158,7 +166,7 @@ describe("restartPending", () => {
     );
     const open = (prefs: Record<string, unknown>) => {
       rt.clearProjectValues();
-      rt.markProjectOpen();
+      rt.markProjectOpen(prefs);
       rt.setProjectValues(prefs);
     };
     open({ "acme.p.mode": 3 });
@@ -170,5 +178,90 @@ describe("restartPending", () => {
     expect(pending()).toEqual([]);
     rt.clearProjectValues();
     expect(pending()).toEqual([]);
+  });
+
+  it("after a page reload: a setting main reads still waits, one the page reads has applied", async () => {
+    // main started with 10 and "a"; this page (reloaded since) first read 20 and "b"
+    await start(
+      { user: { [RUNS]: 20, "acme.a.word": "b" } },
+      { mainStart: { user: { [RUNS]: 10, "acme.a.word": "a" } } },
+    );
+    rt.registerSetting(
+      defineSetting({
+        id: "acme.a.word",
+        section: "acme",
+        scope: "user",
+        kind: { type: "string", maxLength: 10 },
+        default: "",
+        title: "acme.a.word.title",
+        applies: "restart", // read by the page (every extension setting is)
+        since: "1.0.0",
+      }),
+    );
+    expect(pending()).toEqual([RUNS]);
+  });
+
+  it("a project opened without its local prefs takes them as its start values when they arrive", async () => {
+    rt.registerSetting(
+      defineSetting({
+        id: "acme.l.mode",
+        section: "acme",
+        scope: "project-local",
+        kind: { type: "number", min: 0, max: 10, step: 1 },
+        default: 0,
+        title: "acme.l.mode.title",
+        applies: "restart",
+        since: "1.0.0",
+      }),
+    );
+    rt.clearProjectValues();
+    rt.markProjectOpen({});
+    rt.setLocalValues({ "acme.l.mode": 6 });
+    expect(pending()).toEqual([]);
+    rt.setLocalValues({ "acme.l.mode": 7 });
+    expect(pending()).toEqual(["acme.l.mode"]);
+  });
+});
+
+describe("restartKinetic", () => {
+  it("goes through the app's ending: an unanswered settings write lands before main is asked", async () => {
+    const calls: string[] = [];
+    let answer: () => void = () => {};
+    bridge.settings.set.mockImplementationOnce(
+      () =>
+        new Promise<void>((r) => {
+          answer = () => {
+            calls.push("settings written");
+            r();
+          };
+        }),
+    );
+    const restart = vi.fn(async () => {
+      calls.push("main restarts");
+    });
+    (window as unknown as { kinetic: Record<string, unknown> }).kinetic.app = { restart };
+    const r = await import("../../src/ui/settings/restart.js");
+    void rt.setValue(RUNS, 30);
+    const done = r.restartKinetic();
+    await flush();
+    expect(calls).toEqual([]);
+    answer();
+    await done;
+    expect(calls).toEqual(["settings written", "main restarts"]);
+  });
+
+  it("a failed save rejects, and the prompt is no longer busy", async () => {
+    (window as unknown as { kinetic: Record<string, unknown> }).kinetic.app = {
+      restart: vi.fn(async () => {
+        throw new Error("Couldn't save state.json");
+      }),
+    };
+    const r = await import("../../src/ui/settings/restart.js");
+    const busy: boolean[] = [];
+    const running = r.restartKinetic();
+    busy.push(r.isRestarting());
+    await expect(running).rejects.toThrow("Couldn't save state.json");
+    busy.push(r.isRestarting());
+    expect(busy).toEqual([true, false]);
   });
 });

@@ -37,12 +37,14 @@ async function start(args?: string[]): Promise<AppHarness> {
   return app;
 }
 
-/** Where every status bar item is (the sandbox badge's own slot left out, and the restart
-    badge's, empty here, which sits before it so that its own coming and going moves nothing). */
+/** Where every status bar item is: the sandbox badge's own slot left out, and so is every empty
+    one (zero wide: nothing there to move, such as an item with nothing to show). */
 const layout = (a: AppHarness) =>
   a.ui(`[...document.querySelectorAll('.k-statusbar-left > *, .k-statusbar-right > *')]
-    .filter((el) => el.dataset.statusSlot !== 'sandbox-status.status' && el.dataset.statusSlot !== 'settings.restart')
-    .map((el) => { const r = el.getBoundingClientRect(); return [r.left, r.width, r.top]; })`);
+    .filter((el) => el.dataset.statusSlot !== 'sandbox-status.status')
+    .map((el) => el.getBoundingClientRect())
+    .filter((r) => r.width > 0)
+    .map((r) => [r.left, r.width, r.top])`);
 
 describe("sandbox badge", () => {
   it("is absent with the sandbox on", async () => {

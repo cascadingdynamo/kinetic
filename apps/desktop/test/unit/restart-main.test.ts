@@ -2,10 +2,15 @@
  * Main's half of "Restart now" (`main/restart.ts`): how Kinetic starts again on each system and
  * build, and that everything is saved before the relaunch.
  */
-import { describe, expect, it } from "vitest";
+import { chmodSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
 // @ts-expect-error: a plain .mjs script without types
 import { RESTART_EXIT as WRAPPER_RESTART_EXIT } from "../../bin/restart-exit.mjs";
+import { whenBackupsWritten } from "../../src/main/keyed-file.js";
 import { createRestart, RESTART_EXIT, relaunchPlan } from "../../src/main/restart.js";
+import { SettingsService, SettingsStores } from "../../src/main/settings.js";
 
 const base = {
   execPath: "/opt/Kinetic/kinetic",
@@ -63,6 +68,21 @@ describe("relaunchPlan", () => {
       by: "self",
       execPath: "/repo/node_modules/electron/dist/electron",
       args: ["/repo/apps/desktop/dist/main.cjs"],
+    });
+  });
+
+  it("a dev build keeps a switch given before the script, and one after it", () => {
+    const plan = relaunchPlan({
+      ...base,
+      isPackaged: false,
+      defaultApp: true,
+      execPath: "electron",
+      argv: ["electron", "--no-sandbox", "main.cjs", "--no-sandbox", "/p"],
+    });
+    expect(plan).toEqual({
+      by: "self",
+      execPath: "electron",
+      args: ["--no-sandbox", "main.cjs", "--no-sandbox"],
     });
   });
 
@@ -141,4 +161,51 @@ describe("createRestart", () => {
     await Promise.all([restart(), restart()]);
     expect(calls).toEqual(["save", "relaunch", "exit"]);
   });
+});
+
+describe("SettingsService.flushOrThrow (a restart's save)", () => {
+  const noChmod = process.platform === "win32" || process.getuid?.() === 0;
+  const temps: string[] = [];
+  afterEach(async () => {
+    await whenBackupsWritten();
+    for (const d of temps.splice(0)) {
+      chmodSync(d, 0o755);
+      rmSync(d, { recursive: true, force: true });
+    }
+  });
+  const service = async () => {
+    const dir = mkdtempSync(join(tmpdir(), "kinetic-restart-"));
+    temps.push(dir);
+    return { dir, s: new SettingsService(await SettingsStores.load(dir)) };
+  };
+
+  it("writes the state patch, and the settings, and returns", async () => {
+    const { dir, s } = await service();
+    await s.set("user", "kinetic.output.runsKept", 20);
+    s.flushOrThrow({ lastProject: "/p" });
+    expect(JSON.parse(readFileSync(join(dir, "state.json"), "utf8")).lastProject).toBe("/p");
+    expect(
+      JSON.parse(readFileSync(join(dir, "settings.json"), "utf8")).values[
+        "kinetic.output.runsKept"
+      ],
+    ).toBe(20);
+  });
+
+  it.skipIf(noChmod)(
+    "throws, naming the file, when it can't be written; flushSync never throws",
+    async () => {
+      const { dir, s } = await service();
+      await s.set("user", "kinetic.output.runsKept", 20);
+      await whenBackupsWritten();
+      chmodSync(dir, 0o555);
+      expect(() => s.flushOrThrow({ lastProject: "/p" })).toThrow("Couldn't save state.json");
+      expect(() => s.flushSync({ lastProject: "/p" })).not.toThrow();
+      // what was saved before stays
+      expect(
+        JSON.parse(readFileSync(join(dir, "settings.json"), "utf8")).values[
+          "kinetic.output.runsKept"
+        ],
+      ).toBe(20);
+    },
+  );
 });

@@ -46,11 +46,23 @@ export function relaunchPlan(f: LaunchFacts): RelaunchPlan {
   if (!f.isPackaged && f.env.KINETIC_RESTART_BY_PARENT === "1") return { by: "parent" };
   const appImage = f.env.APPIMAGE;
   if (f.platform === "linux" && appImage) return { by: "self", execPath: appImage, args: [] };
-  const skip = f.defaultApp ? 2 : 1;
-  const script = f.argv.slice(1, skip);
-  const rest = f.argv.slice(skip);
-  const switches = rest.slice(0, rest.length - userArgs(rest).length);
-  return { by: "self", execPath: f.execPath, args: [...script, ...switches] };
+  const kept: string[] = [];
+  let i = 1;
+  // the switches a launcher put in front (`userArgs`' rule), before and after a dev script
+  const takeSwitches = () => {
+    const rest = f.argv.slice(i);
+    const n = rest.length - userArgs(rest).length;
+    kept.push(...rest.slice(0, n));
+    i += n;
+  };
+  takeSwitches();
+  const script = f.defaultApp ? f.argv[i] : undefined;
+  if (script !== undefined) {
+    kept.push(script);
+    i++;
+    takeSwitches();
+  }
+  return { by: "self", execPath: f.execPath, args: kept };
 }
 
 export interface RestartSteps {

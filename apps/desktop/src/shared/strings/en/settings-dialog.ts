@@ -129,19 +129,24 @@ export const settingsDialog = {
     note: "First line of the restart prompt. {names} lists the changed settings' names, joined as the language joins a list (Language and Runs Kept); {count} is how many.",
   },
   "settings.restart.reopens": {
-    text: "Kinetic saves first and reopens {project} as you left it.",
+    text: "Kinetic saves {project}, then closes and opens it again. Undo history starts fresh.",
     slot: "description",
-    note: "Second line of the restart prompt while a project is open: restarting loses nothing. {project} is the project's folder name.",
+    note: "Second line of the restart prompt while a project is open: what restarting does. {project} is the project's folder name. The history of Undo is not kept across a restart.",
   },
   "settings.restart.reopensNone": {
-    text: "Kinetic saves first and reopens with the same layout.",
+    text: "Kinetic saves your settings, then closes and opens again.",
     slot: "description",
-    note: "Second line of the restart prompt when no project is open: restarting loses nothing.",
+    note: "Second line of the restart prompt when no project is open: what restarting does.",
   },
   "settings.restart.now": {
     text: "Restart Now",
     slot: "button",
     note: "Restart prompt's main button: saves everything, closes Kinetic and starts it again.",
+  },
+  "settings.restart.saving": {
+    text: "Saving…",
+    slot: "button",
+    note: "The restart prompt's main button while Restart Now saves everything before closing Kinetic; it can't be pressed then.",
   },
   "settings.restart.later": {
     text: "Later",

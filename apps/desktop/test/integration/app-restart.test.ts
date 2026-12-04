@@ -4,20 +4,38 @@
  * change prompts once; Later leaves a status bar badge while anything waits; Restart Now saves,
  * then relaunches. The driver records the relaunch instead of doing it (`app.restarts()`).
  */
+import { chmodSync, cpSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   ANIMATIONS_DONE,
   type AppHarness,
   EXAMPLE_PROJECT,
   launchApp,
+  newProfileDir,
   OPEN_WAIT_MS,
 } from "./app-harness.js";
 
 let app: AppHarness | undefined;
+const temps: string[] = [];
 afterEach(async () => {
   await app?.quit();
   app = undefined;
+  for (const d of temps.splice(0)) {
+    chmodSync(d, 0o755);
+    rmSync(d, { recursive: true, force: true });
+  }
 });
+
+/** Opens the restart prompt from the badge and presses Restart Now. */
+async function restartFromBadge(a: AppHarness) {
+  const shown = a.expectChange(PROMPT);
+  await click(a, "[data-status=restart] button");
+  await shown;
+  await a.waitFor(ANIMATIONS_DONE, { label: "the open animation finished" });
+  await click(a, "[data-restart-now]");
+}
 
 const RUNS = "kinetic.output.runsKept";
 const SIZE = "kinetic.output.runSizeMb";
@@ -124,6 +142,10 @@ describe("the restart prompt and badge", () => {
     );
     expect(await app.ui(RECTS)).toBe(before);
     expect(await app.restarts()).toEqual([]);
+    // the prompt said it; the badge's live region didn't say it again
+    expect(
+      await app.ui("document.querySelector('[data-status=restart] [role=status]').textContent"),
+    ).toBe("");
 
     // set back: one waits, then none, and the badge goes
     await set(app, SIZE, 2);
@@ -132,7 +154,7 @@ describe("the restart prompt and badge", () => {
       { label: "the badge names the one left" },
     );
     await set(app, RUNS, 10);
-    await app.waitFor(`!document.querySelector('[data-status=restart]')`, {
+    await app.waitFor(`!${BADGE}`, {
       label: "the badge is gone",
     });
     expect(await app.ui(RECTS)).toBe(before);
@@ -179,15 +201,22 @@ describe("the restart prompt and badge", () => {
     await app.waitFor(`!!${BADGE}`, { label: "the badge" });
     await app.whenSettled();
 
-    const shown = app.expectChange(PROMPT);
-    await click(app, "[data-status=restart] button");
-    await shown;
+    await restartFromBadge(app);
     expect(await app.ui("document.querySelector('[data-restart-prompt]').textContent")).toContain(
-      "Kinetic saves first and reopens hello-short as you left it.",
+      "Kinetic saves hello-short, then closes and opens it again. Undo history starts fresh.",
     );
-    await click(app, "[data-restart-now]");
     // the restart is one call to main, which whenSettled waits for
     await app.whenSettled();
+    // until the app exits (here the exit is only recorded), the prompt stays, busy
+    expect(await app.ui(PROMPT)).toBe(true);
+    expect(
+      await app.ui(
+        "[...document.querySelectorAll('[data-restart-later], [data-restart-now]')].map((b) => b.disabled)",
+      ),
+    ).toEqual([true, true]);
+    expect(
+      await app.ui("document.querySelector('[data-restart-now]').getAttribute('aria-busy')"),
+    ).toBe("true");
     const steps = await app.restarts();
     expect(steps.map((s) => s.step)).toEqual(["relaunch", "exit"]);
     const at = steps[0];
@@ -208,5 +237,65 @@ describe("the restart prompt and badge", () => {
     app = await launchApp({ size: [1280, 800] });
     await app.ui("window.__kineticTest.api.runCommand('app.restart').then(() => 0)");
     expect((await app.restarts()).map((s) => s.step)).toEqual(["relaunch", "exit"]);
+  });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "a save that fails stops the restart: Kinetic stays up, a toast says so, nothing is lost",
+    async () => {
+      const profile = newProfileDir();
+      temps.push(profile);
+      app = await launchApp({ size: [1280, 800], userDataDir: profile });
+      await set(app, RUNS, 20);
+      await app.waitFor(`!!${BADGE}`, { label: "the badge" });
+      await app.whenSettled();
+      // the settings folder can't be written any more
+      chmodSync(profile, 0o555);
+      await restartFromBadge(app);
+      await app.waitFor(`!${PROMPT}`, { label: "the busy prompt closed" });
+      await app.whenSettled();
+      expect(await app.restarts()).toEqual([]);
+      expect(await app.ui("window.__kineticTest.toasts()")).toContain(
+        "Couldn't save before restarting, so Kinetic is still running",
+      );
+      // nothing lost: the value in use, on disk, and still waiting
+      expect(await app.ui(`window.__kineticTest.settings.getValue("${RUNS}")`)).toBe(20);
+      expect(JSON.parse(readFileSync(join(profile, "settings.json"), "utf8")).values[RUNS]).toBe(
+        20,
+      );
+      expect(await app.ui(`!!${BADGE}`)).toBe(true);
+
+      // writable again: the same restart goes through
+      chmodSync(profile, 0o755);
+      await app.ui("window.__kineticTest.api.runCommand('app.restart').then(() => 0)");
+      expect((await app.restarts()).map((s) => s.step)).toEqual(["relaunch", "exit"]);
+    },
+  );
+
+  it("an edit sent while main saves for the restart is written before the exit", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "kinetic-restart-"));
+    temps.push(dir);
+    const proj = join(dir, "hello-short");
+    cpSync(EXAMPLE_PROJECT, proj, { recursive: true });
+    app = await launchApp({ size: [1280, 800], folder: proj });
+    await app.waitFor("!!window.__kineticPreview.store.getState().project", {
+      label: "the project opened",
+      timeoutMs: OPEN_WAIT_MS,
+    });
+    await app.ui(`window.__kineticTest.settings.registerSetting({
+      id: "test.restart.flag", section: "video", scope: "project",
+      kind: { type: "boolean" }, default: false, title: "settings.section.video", since: "0.7.0",
+    }) && 0`);
+    await app.whenSettled();
+    // main takes the restart first, then the edit, while it saves
+    await app.ui(`Promise.all([
+      window.kinetic.app.restart(),
+      window.kinetic.project.applyOperation({
+        type: "setProjectPref", payload: { id: "test.restart.flag", value: true },
+      }),
+    ]).then(() => 0)`);
+    const steps = await app.restarts();
+    expect(steps.map((s) => s.step)).toEqual(["relaunch", "exit"]);
+    const files = steps[0]?.files as { project: { prefs?: Record<string, unknown> } };
+    expect(files.project.prefs).toEqual({ "test.restart.flag": true });
   });
 });

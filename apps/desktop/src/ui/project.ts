@@ -228,7 +228,8 @@ export function connectProject(): () => void {
     if (p.reason === "open") {
       clearHistory();
       clearProjectValues();
-      markProjectOpen();
+      // what its restart settings are using: the values it opened with
+      markProjectOpen(p.prefs ?? {}, p.localPrefs);
       // main sends them with the open, so the first frame has them (the remembered safe-zone
       // set, never None first); asked for only if a payload came without them
       if (p.localPrefs) setLocalValues(p.localPrefs);

@@ -168,23 +168,25 @@ export class ProjectLocalPrefs {
    * is about to be ended (Windows logoff, `session-end.ts`), when queued writes would never run.
    * Makes `.kinetic` (and its `.gitignore`) if needed; writes nothing when no set is waiting, when
    * the file wasn't usable when read, or when `.kinetic` or the file is a link or a file in the
-   * way. Never throws.
+   * way. Never throws. False when sets were waiting and couldn't be written (a restart would lose
+   * them); true otherwise.
    */
-  flushSync(): void {
-    if (this.waiting.length === 0 || this.file.isMemoryOnly) return;
+  flushSync(): boolean {
+    if (this.waiting.length === 0) return true;
+    if (this.file.isMemoryOnly) return false;
     try {
       const kind = kindOfSync(this.folder);
-      if (kind === "link" || kind === "file") return;
+      if (kind === "link" || kind === "file") return false;
       if (kind === "missing") mkdirSync(this.folder);
-      if (kindOfSync(this.folder) !== "dir") return;
-      if (kindOfSync(join(this.folder, LOCAL_FILE)) === "link") return;
+      if (kindOfSync(this.folder) !== "dir") return false;
+      if (kindOfSync(join(this.folder, LOCAL_FILE)) === "link") return false;
       try {
         writeFileSync(join(this.folder, ".gitignore"), "*\n", { flag: "wx" });
       } catch (e) {
         if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
       }
     } catch {
-      return; // nothing more to do while the session ends
+      return false; // nothing more to do while the session ends
     }
     // the sets the file already has are in its own pending list
     const later: PlannedWrite[] = this.waiting
@@ -192,7 +194,7 @@ export class ProjectLocalPrefs {
       .map(
         (w) => () => (w.value === undefined ? { removed: [w.id] } : { patch: { [w.id]: w.value } }),
       );
-    this.file.flushSync(later);
+    return this.file.flushSync(later);
   }
 
   private async setNow(queued: QueuedSet): Promise<void> {

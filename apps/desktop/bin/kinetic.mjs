@@ -34,7 +34,14 @@ if (typeof electron !== "string" || !existsSync(electron)) {
 
 // "Restart now" in the window exits with RESTART_EXIT (KINETIC_RESTART_BY_PARENT tells it this
 // wrapper is waiting): start it again here, so the terminal keeps the app and Ctrl+C still stops
-// it. The new run gets no arguments: it reopens the project that was open (its last project).
+// it. The new run keeps the switches in front (the rule of `userArgs` in
+// apps/desktop/src/main/launch-args.ts: leading --no-sandbox) and drops the rest: it reopens the
+// project that was open (its last project).
+const leadingSwitches = (args) => {
+  let i = 0;
+  while (args[i] === "--no-sandbox") i++;
+  return args.slice(0, i);
+};
 let child;
 const start = (args) => {
   child = spawn(electron, [main, ...args], {
@@ -42,7 +49,7 @@ const start = (args) => {
     env: { ...process.env, KINETIC_RESTART_BY_PARENT: "1" },
   });
   child.on("exit", (code, signal) => {
-    if (code === RESTART_EXIT) return start([]);
+    if (code === RESTART_EXIT) return start(leadingSwitches(args));
     if (code !== null) process.exit(code);
     process.exit(signal === "SIGINT" ? 130 : signal === "SIGTERM" ? 143 : 1);
   });

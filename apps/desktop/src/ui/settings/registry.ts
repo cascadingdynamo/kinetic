@@ -54,12 +54,18 @@ const resolved = new Map<
 const listeners = new Set<() => void>();
 let listedSettings: readonly AnySettingDef[] = [];
 /**
- * The values this run started with, as stored, by scope: user and machine are main's values at
- * its start (`settings.atStart`; until it answers, or if it can't, the first values the page
- * read), so a page reload keeps them; the project scopes are the open project's values when it
- * opened. A scope not known yet is absent. `restartPending` compares against them.
+ * What a setting that applies after a restart is still using, as stored, by where it is read
+ * (`appliesIn`). `pageStart`: the user and machine values this page first read (a page reload
+ * starts it again, and so applies a page setting such as the language). `mainStart`: main's
+ * values at the app's start (`settings.atStart`; a page reload keeps them; until it answers, or
+ * if it can't, `pageStart` stands in). `projectStart`: the open project's values when it opened
+ * (each open starts them again). Absent: not known yet. `restartPending` compares against them.
  */
-let atStart: Partial<Stored> = {};
+let pageStart: Pick<Stored, "user" | "machine"> | undefined;
+let mainStart: Pick<Stored, "user" | "machine"> | undefined;
+let projectStart: Partial<Pick<Stored, "project" | "project-local">> = {};
+/** True from an open whose payload came without its project-local prefs until they arrive. */
+let localStartNext = false;
 const listedSections = new Map<Tab | "all", readonly SectionDef[]>();
 
 /** Tells every listener; one that throws (an extension's) never stops the others or a write. */
@@ -283,7 +289,6 @@ async function writeProject(
 /** The project's prefs, from a project payload (an open, or a reload after any edit). */
 export function setProjectValues(prefs: Record<string, unknown>): void {
   projectOpen = true;
-  if (startNext.delete("project")) atStart = { ...atStart, project: prefs };
   let next: Stored = { ...stored, project: keepEqual(stored.project, prefs) };
   for (const p of pending.values())
     if (p.scope === "project") next = withValue(next, p.scope, p.id, p.next);
@@ -293,24 +298,25 @@ export function setProjectValues(prefs: Record<string, unknown>): void {
 
 /**
  * A project is open (every open payload, even one whose project.json gave no prefs): the project
- * scopes can be written, and main says why if it refuses.
+ * scopes can be written, and main says why if it refuses. `prefs` and `localPrefs` are the open
+ * payload's (none: nothing stored); they are what its restart settings are using. Project-local
+ * prefs that come later (asked for when a payload came without them) are, when they arrive.
  */
-export function markProjectOpen(): void {
+export function markProjectOpen(
+  prefs: Record<string, unknown> = {},
+  localPrefs?: Record<string, unknown>,
+): void {
   projectOpen = true;
-  // its start values: none stored, unless the open payload's own values come with it (in the
-  // same task) and its project-local ones when they first arrive (with the open, or read after)
-  atStart = { ...atStart, project: {}, "project-local": {} };
-  startNext.add("project");
-  startNext.add("project-local");
-  queueMicrotask(() => startNext.delete("project"));
+  projectStart = { project: prefs, "project-local": localPrefs ?? {} };
+  localStartNext = localPrefs === undefined;
 }
-
-/** The project scopes whose next values are the open project's start values (`atStart`). */
-const startNext = new Set<"project" | "project-local">();
 
 /** The project's project-local prefs (`.kinetic/prefs.json`), read when it opens. */
 export function setLocalValues(values: Record<string, unknown>): void {
-  if (startNext.delete("project-local")) atStart = { ...atStart, "project-local": values };
+  if (localStartNext) {
+    localStartNext = false;
+    projectStart = { ...projectStart, "project-local": values };
+  }
   let next: Stored = { ...stored, "project-local": keepEqual(stored["project-local"], values) };
   for (const p of pending.values())
     if (p.scope === "project-local") next = withValue(next, p.scope, p.id, p.next);
@@ -326,9 +332,8 @@ export function clearProjectValues(): void {
     if (p.scope === "project" || p.scope === "project-local") pending.delete(key);
   stored = { ...stored, project: {}, "project-local": {} };
   // no project, so no start values for its scopes until the next one opens
-  const { project: _p, "project-local": _l, ...files } = atStart;
-  atStart = files;
-  startNext.clear();
+  projectStart = {};
+  localStartNext = false;
   announce();
 }
 
@@ -435,8 +440,8 @@ async function readAll(): Promise<void> {
   const mine = ++reads;
   const all = await window.kinetic.settings.all();
   if (mine !== reads) return;
-  // main's start values stand in until `readStart` brings them (or if it can't)
-  if (!atStart.user) atStart = { ...atStart, user: all.user, machine: all.machine };
+  // the page's own start values: its first read
+  pageStart ??= { user: all.user, machine: all.machine };
   let next: Stored = {
     ...stored,
     user: keepEqual(stored.user, all.user),
@@ -498,20 +503,27 @@ function warn(msg: string, error?: unknown): void {
   });
 }
 
-/** Main's values at its start (`atStart`); if it can't say, the first read's stay. Never rejects. */
+/** Main's values at its start (`mainStart`); if it can't say, the page's stand in. Never rejects. */
 async function readStart(): Promise<void> {
   try {
     const start = await window.kinetic.settings.atStart();
-    atStart = { ...atStart, user: start.user, machine: start.machine };
+    mainStart = { user: start.user, machine: start.machine };
     announce();
   } catch (e) {
     warn("Settings: no start values from main; the first values read stand in", e);
   }
 }
 
-/** True when `def`'s value in use differs from the one in use when this run started. */
+/** The values `def` started with in this run, by where it is read; undefined: not known yet. */
+function startOf(def: AnySettingDef): Record<string, unknown> | undefined {
+  if (def.scope === "project" || def.scope === "project-local") return projectStart[def.scope];
+  const files = def.appliesIn === "main" ? (mainStart ?? pageStart) : pageStart;
+  return files?.[def.scope];
+}
+
+/** True when `def`'s value in use differs from the one in use when it was last applied. */
 function differsFromStart(def: AnySettingDef): boolean {
-  const start = atStart[def.scope];
+  const start = startOf(def);
   if (!start) return false;
   const was = resolveValue(def, start[def.id], Object.hasOwn(start, def.id)).value;
   return !sameJson(was, getValue(def.id));
