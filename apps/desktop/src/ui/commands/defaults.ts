@@ -2,6 +2,7 @@
 
 import { t } from "../../shared/strings/index.js";
 import { canRedo, canUndo, redo, undo } from "../history.js";
+import { registerCommandEntries } from "../palette/commands-provider.js";
 import { registerSettingCommands } from "../settings/palette.js";
 import { exportSettingsToFile, importSettingsFromFile } from "../settings/transfer.js";
 import { useStore } from "../store.js";
@@ -136,6 +137,8 @@ export function registerDefaultCommands(): () => void {
     },
   ];
   const offs = defs.map(registerCommand);
+  // the palette lists every command through its commands provider (ui/palette/)
+  offs.push(registerCommandEntries());
   // one palette entry per setting (Settings group), following the registry
   offs.push(
     registerSettingCommands({

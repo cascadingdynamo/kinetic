@@ -94,7 +94,7 @@ export const menus = {
     slot: "menu",
     note: "File menu item and command, one per recently opened project; {project} is the project's folder name.",
   },
-  // The command palette and the shortcut list (commands/Palette.tsx, commands/ShortcutList.tsx)
+  // The command palette and the shortcut list (palette/Palette.tsx, commands/ShortcutList.tsx)
   "palette.title": {
     text: "Command Palette",
     slot: "title",
@@ -119,6 +119,11 @@ export const menus = {
     text: "Commands",
     slot: "aria",
     note: "Accessible name of the command palette's result list.",
+  },
+  "palette.does.run": {
+    text: "Runs {command}",
+    slot: "description",
+    note: "Command palette, the line under the list: what Enter does on a command that has no words of its own (an extension's); {command} is its name.",
   },
   // The quick value box (values/QuickValue.tsx) and a value's home field in edit mode
   "values.editing": {

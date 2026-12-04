@@ -1,33 +1,27 @@
 /**
- * The command palette (Ctrl+K): type to filter every available command by title, Up/Down to
- * choose, Enter to run, Esc to close. Focus stays in the text field; the highlighted result is
- * announced through aria-activedescendant.
+ * The command palette (Ctrl+K): type to filter every entry (`entries.ts`: commands, and what other
+ * providers add) by title, Up/Down to choose, Enter to run, Esc to close. Focus stays in the text
+ * field; the highlighted result is announced through aria-activedescendant.
  */
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { t, userText } from "../../shared/strings/index.js";
+import { formatShortcut } from "../commands/keys.js";
+import { setOverlay } from "../commands/overlays.js";
 import { CheckIcon, IconSizeProvider } from "../look/icons.js";
 import { Dialog } from "../look/kit/Dialog.js";
 import { Kbd } from "../look/kit/Kbd.js";
 import { TextField } from "../look/kit/TextField.js";
-import "./commands.css";
-import { formatShortcut } from "./keys.js";
-import { setOverlay } from "./overlays.js";
 import {
-  getCommandsVersion,
-  groupName,
-  runCommand,
-  searchCommands,
-  subscribeCommands,
-} from "./registry.js";
+  getEntriesVersion,
+  type PaletteEntry,
+  searchEntries,
+  subscribeEntries,
+} from "./entries.js";
+import "./palette.css";
 
-/** A command's on/off state; a `checked` that throws or answers anything but true is off. */
-function isOn(checked: () => boolean): boolean {
-  try {
-    return checked() === true;
-  } catch {
-    return false;
-  }
-}
+/** An entry's check state, when Enter toggles or chooses it; undefined otherwise. */
+const checkOf = (gutter: PaletteEntry["gutter"]): boolean | undefined =>
+  gutter && "check" in gutter ? gutter.check : undefined;
 
 export function Palette({ open }: { open: boolean }) {
   const close = () => setOverlay(null);
@@ -47,9 +41,9 @@ function PaletteBody({ close }: { close: () => void }) {
   const [index, setIndex] = useState(0);
   const root = useRef<HTMLDivElement>(null);
   const listId = useId();
-  const version = useSyncExternalStore(subscribeCommands, getCommandsVersion);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: re-run when commands are registered
-  const results = useMemo(() => searchCommands(query), [query, version]);
+  const version = useSyncExternalStore(subscribeEntries, getEntriesVersion);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-run when the entries change
+  const results = useMemo(() => searchEntries(query), [query, version]);
   const active = Math.min(index, Math.max(0, results.length - 1));
   const optionId = (i: number) => `${listId}-${i}`;
 
@@ -58,10 +52,10 @@ function PaletteBody({ close }: { close: () => void }) {
   });
 
   const run = (i: number) => {
-    const c = results[i];
-    if (!c) return;
+    const entry = results[i];
+    if (!entry) return;
     close();
-    void runCommand(c.id);
+    entry.run("palette");
   };
 
   const onKeyDown = (e: React.KeyboardEvent) => {
@@ -99,13 +93,13 @@ function PaletteBody({ close }: { close: () => void }) {
         <p className="k-palette-empty">{t("palette.none", { query: userText(query) })}</p>
       ) : (
         <div id={listId} role="listbox" aria-label={t("palette.list")} className="k-palette-list">
-          {results.map((c, i) => (
+          {results.map((entry, i) => (
             <div
-              key={c.id}
+              key={entry.id}
               id={optionId(i)}
               role="option"
               aria-selected={i === active}
-              aria-checked={c.checked ? isOn(c.checked) : undefined}
+              aria-checked={checkOf(entry.gutter)}
               tabIndex={-1}
               className={i === active ? "k-palette-item k-palette-item--active" : "k-palette-item"}
               onPointerMove={() => setIndex(i)}
@@ -113,17 +107,19 @@ function PaletteBody({ close }: { close: () => void }) {
               onClick={() => run(i)}
               onKeyDown={() => {}}
             >
-              <span className="k-palette-title">{c.title}</span>
-              {c.checked && isOn(c.checked) && (
+              <span className="k-palette-title">{entry.title}</span>
+              {checkOf(entry.gutter) && (
                 <span className="k-palette-check" aria-hidden="true">
                   <IconSizeProvider size="sm">
                     <CheckIcon />
                   </IconSizeProvider>
                 </span>
               )}
-              {c.detail && <span className="k-palette-detail">{c.detail}</span>}
-              <span className="k-palette-cat">{groupName(c.category)}</span>
-              {c.shortcut && <Kbd className="k-palette-kbd">{formatShortcut(c.shortcut)}</Kbd>}
+              {entry.source && <span className="k-palette-detail">{entry.source}</span>}
+              <span className="k-palette-cat">{entry.section}</span>
+              {entry.shortcut && (
+                <Kbd className="k-palette-kbd">{formatShortcut(entry.shortcut)}</Kbd>
+              )}
             </div>
           ))}
         </div>

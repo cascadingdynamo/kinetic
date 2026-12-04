@@ -813,9 +813,9 @@ const INTERACTIVE_OPT_OUTS: Record<string, OptOut> = {
     "the menu bar is one composite widget (roving arrow keys, click-to-close timing); becomes a kit MenuBar if a second menu bar appears",
   'panels/preview/Transport.tsx: role="slider"':
     "the frame scrub bar is a frame-accurate custom control; becomes a kit Scrubber when the M3 Timeline needs it",
-  'commands/Palette.tsx: <div id={listId} role="listbox" aria-label={t("palette.list")} className="k-palette-list">':
+  'palette/Palette.tsx: <div id={listId} role="listbox" aria-label={t("palette.list")} className="k-palette-list">':
     "the command palette is one combobox widget; becomes a kit ListBox if a second list needs it",
-  'commands/Palette.tsx: role="option"':
+  'palette/Palette.tsx: role="option"':
     "the command palette is one combobox widget; becomes a kit ListBox if a second list needs it",
 };
 const KIT_CLASS_OPT_OUTS: Record<string, OptOut> = {};
@@ -1114,8 +1114,8 @@ describe("interactive elements", () => {
   it("lists the opt-outs (with their reasons)", () => {
     expect(Object.keys(INTERACTIVE_OPT_OUTS).sort()).toEqual(
       [
-        'commands/Palette.tsx: <div id={listId} role="listbox" aria-label={t("palette.list")} className="k-palette-list">',
-        'commands/Palette.tsx: role="option"',
+        'palette/Palette.tsx: <div id={listId} role="listbox" aria-label={t("palette.list")} className="k-palette-list">',
+        'palette/Palette.tsx: role="option"',
         "panels/preview/PreviewPanel.tsx: <div",
         'panels/preview/Transport.tsx: role="slider"',
         "shell/MenuBar.tsx: <button",
@@ -1467,7 +1467,7 @@ const RESTYLE_OPT_OUTS: Record<string, OptOut> = {
     "RowButton has no look of its own by design: the caller lays out the row it wraps",
   "shell/shell.css: .k-start-notice":
     "an overlay Notice under the start actions: its width is the space it is placed in, so nothing shifts",
-  "commands/commands.css: .k-palette-kbd":
+  "palette/palette.css: .k-palette-kbd":
     "a reserved shortcut column: a minimum width and the keys aligned to its right edge",
 };
 

@@ -6,13 +6,13 @@
 import { type ReactNode, useEffect, useState } from "react";
 import { t, userText } from "../../shared/strings/index.js";
 import { useOverlay } from "../commands/overlays.js";
-import { Palette } from "../commands/Palette.js";
 import { ShortcutList } from "../commands/ShortcutList.js";
 import { layout } from "../layout/api.js";
 import { KitShowcase, KitStatus } from "../look/KitShowcase.js";
 import { focusTopDialog } from "../look/kit/Dialog.js";
 import { setFocusFallback } from "../look/kit/focus-modality.js";
 import { StatusItem } from "../look/kit/StatusItem.js";
+import { Palette } from "../palette/Palette.js";
 import { useStore } from "../store.js";
 import { QuickValue } from "../values/QuickValue.js";
 import { CrashDialog } from "./CrashDialog.js";

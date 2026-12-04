@@ -9,6 +9,7 @@ import { sendDiag } from "../diagnostics.js";
 import { reportListener } from "../listeners.js";
 import { modalOpen } from "../look/kit/close-guard.js";
 import { focusedByKeyboard } from "../look/kit/focus-modality.js";
+import type { Text } from "../look/kit/text.js";
 import { isOnScreen, subscribeOnScreen } from "../panels/on-screen.js";
 import { canonicalShortcut, eventToShortcut } from "./keys.js";
 
@@ -54,6 +55,22 @@ export interface Command {
       Export Settings stay out of File (owner), and the safe-zone choices, whose one menu is the
       Preview toolbar's chooser. */
   menu?: false;
+  /** false: in no palette list (Ctrl+K) of its own; a palette provider that draws it another way
+      claims it instead (`ui/palette/entries.ts`). */
+  palette?: false;
+  /** true: it opens something elsewhere (a dialog, the file picker, a panel) rather than acting
+      in place; the palette marks it. */
+  opens?: true;
+  /** What it does, in a few words for the palette's action line ("Turns Loop Playback off"). A
+      getter, read when shown: it may follow the command's state and the language. Without it the
+      palette says "Runs {command}". */
+  readonly does?: Text<"description">;
+  /** The value kind it asks for (`requestValue`), when it asks for one: the palette then asks in
+      place. */
+  asks?: string;
+  /** The name of the extension that registered it (`registerExtensionCommand`); built-ins have
+      none. */
+  source?: string;
   /** An on/off state: the menu item and the palette entry show a check while it returns true
       ("Full Screen"). Read when shown. */
   checked?: () => boolean;

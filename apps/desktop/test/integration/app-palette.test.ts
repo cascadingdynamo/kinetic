@@ -177,6 +177,26 @@ describe("palette → another overlay", () => {
   });
 });
 
+describe("an entry that goes while it is highlighted", () => {
+  // Review Focus 3: a recent project list rebuilt, an extension stopped
+  it("a row whose command unregisters while highlighted: the highlight moves to a live row and Enter runs that row", async () => {
+    app = await launchApp({ size: [1280, 800] });
+    await app.ui(`(() => {
+      const api = window.__kineticTest.api;
+      window.__ran = [];
+      window.__offGone = api.registerCommand({ id: 'test.gone', title: 'Zqx Gone', category: 'View', run: () => window.__ran.push('gone') });
+      api.registerCommand({ id: 'test.stay', title: 'Zqx Stay', category: 'View', run: () => window.__ran.push('stay') });
+      return 0;
+    })()`);
+    await find(app, "zqx", "Zqx Gone");
+    await app.ui("window.__offGone(), 0");
+    await until(app, `${ACTIVE} === "Zqx Stay"`);
+    press(app, "Enter");
+    await until(app, "window.__ran.join() === 'stay'");
+    await until(app, `!${PALETTE}`);
+  });
+});
+
 describe("a held Enter on a menu item", () => {
   it("runs it once, and its repeats never reach the menu title it came from", async () => {
     app = await launchApp({ size: [1280, 800] });
