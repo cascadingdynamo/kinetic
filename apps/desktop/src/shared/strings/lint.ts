@@ -669,7 +669,7 @@ function rawFindings(
         if (!spellingAllowed.includes(found.toLowerCase()))
           add(
             "spelling",
-            `"${found}": the built-in English is US spelling ("${word}" family); UK goes in locales/en-GB.json`,
+            `"${found}": the built-in English is US spelling ("${word}" family); UK goes in the en-GB language file`,
           );
     }
   for (const b of BANNED)

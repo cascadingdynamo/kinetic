@@ -375,7 +375,10 @@ describe("the core settings", () => {
 
   it("name each language in itself, never by a strings key (no language file can rename one)", () => {
     const language = byId("kinetic.appearance.language");
-    expect(language.kind).toEqual({ type: "enum", options: [{ value: "en", name: "English" }] });
+    expect(language.kind).toEqual({
+      type: "enum",
+      options: [{ value: "en", name: "English (US)" }],
+    });
     expect(Object.keys(en).filter((k) => k.startsWith("settings.appearance.language."))).toEqual([
       "settings.appearance.language.title",
     ]);

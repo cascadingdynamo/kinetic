@@ -13,11 +13,22 @@ export function isLocaleCode(code: unknown): code is string {
 }
 
 /**
+ * Names `Intl.DisplayNames` leaves unclear: it says "English" for the built-in US English and
+ * "British English" for en-GB, and the setting must show which is which. Only these two codes.
+ */
+const NAME_OVERRIDES: Readonly<Record<string, string>> = {
+  en: "English (US)",
+  "en-GB": "English (UK)",
+};
+
+/**
  * The language's name in that language ("Deutsch", "English"): an autonym, the same whatever
  * language the interface is in, so it is never a strings key and no language file can rename it.
  * The code itself when the name isn't known.
  */
 export function languageName(code: string): string {
+  const fixed = NAME_OVERRIDES[code];
+  if (fixed !== undefined) return fixed;
   try {
     return new Intl.DisplayNames([code], { type: "language", fallback: "code" }).of(code) ?? code;
   } catch {

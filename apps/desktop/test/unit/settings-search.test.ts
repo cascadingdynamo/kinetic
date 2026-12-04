@@ -139,9 +139,9 @@ describe("searchSettings", () => {
     });
   });
 
-  it("a word is plain text, never a pattern: '(' finds nothing and throws nothing; '1.5' is not '105'", () => {
-    expect(() => ids("(")).not.toThrow();
-    expect(ids("(")).toEqual([]);
+  it("a word is plain text, never a pattern: '[' finds nothing and throws nothing; '1.5' is not '105'", () => {
+    expect(() => ids("[")).not.toThrow();
+    expect(ids("[")).toEqual([]);
     const def = CORE_SETTINGS[0] as AnySettingDef;
     const only105 = { isChanged: () => false, texts: () => ["105"] };
     expect(searchSettings("1.5", [{ ...def, keywords: [] }], only105).ids).toEqual([]);
