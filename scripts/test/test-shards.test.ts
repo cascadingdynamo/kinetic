@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 // @ts-expect-error plain .mjs script
 import * as shards from "../test-shards.mjs";
+import { orderByDuration } from "./duration-sequencer.js";
 
 const {
   listIntegrationFiles,
@@ -232,5 +233,20 @@ describe("measuredFromReport", () => {
       ],
     });
     expect(out).toEqual({ "a.test.ts": 2500, "sub/b.test.ts": 100 });
+  });
+});
+
+describe("orderByDuration", () => {
+  const d = { "big.test.ts": 800, "mid.test.ts": 100, "b.test.ts": 100 };
+  const id = (s: string) => s;
+  it("runs the heaviest first, ties by name, an unlisted file as the average", () => {
+    // average of 800, 100, 100 is 333: new sits between big and the 100 s files
+    expect(
+      orderByDuration(["mid.test.ts", "new.test.ts", "big.test.ts", "b.test.ts"], id, d),
+    ).toEqual(["big.test.ts", "new.test.ts", "b.test.ts", "mid.test.ts"]);
+  });
+  it("does not depend on the input order", () => {
+    const a = ["mid.test.ts", "big.test.ts", "b.test.ts"];
+    expect(orderByDuration([...a].reverse(), id, d)).toEqual(orderByDuration(a, id, d));
   });
 });
