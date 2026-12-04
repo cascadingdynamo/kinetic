@@ -14,6 +14,7 @@ import {
   INPUT_WAIT_MS,
   launchApp,
   OPEN_WAIT_MS,
+  slowDiskMismatch,
 } from "./app-harness.js";
 import { gpuHoldMs } from "./electron-harness.js";
 
@@ -58,6 +59,19 @@ async function settleOutcome(a: AppHarness) {
   );
   return { error, ms: Date.now() - t };
 }
+
+describe("slowDiskMismatch: the slow-disk canary every launch runs", () => {
+  it("fails a launch whose app ignores a KINETIC_SLOW_IO that was set", () => {
+    expect(slowDiskMismatch({ KINETIC_SLOW_IO: "400" }, 0)).toMatch(
+      /KINETIC_SLOW_IO=400 is set but the app's file steps are not slowed/,
+    );
+  });
+  it("passes a slowed app, and any app when it isn't set", () => {
+    expect(slowDiskMismatch({ KINETIC_SLOW_IO: "400" }, 400)).toBeUndefined();
+    expect(slowDiskMismatch({}, 0)).toBeUndefined();
+    expect(slowDiskMismatch({ KINETIC_SLOW_IO: "" }, 0)).toBeUndefined();
+  });
+});
 
 describe("app harness", () => {
   it("settle waits for coalesced moves", async () => {

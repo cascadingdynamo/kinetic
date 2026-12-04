@@ -208,6 +208,18 @@ export interface AppHarness {
   diagnosticsDir: string;
 }
 
+/**
+ * The slow-disk canary each launch runs: why a run that sets `KINETIC_SLOW_IO` has an app whose
+ * file steps are not slowed (`appMs`, the app's own delay), or undefined. Such a run would pass
+ * for the wrong reason, and in every shard of the slow-disk CI run, not only the one that holds
+ * app-shell's canary test.
+ */
+export function slowDiskMismatch(env: NodeJS.ProcessEnv, appMs: number): string | undefined {
+  const set = env.KINETIC_SLOW_IO;
+  if (!set || !(Number(set) > 0) || appMs > 0) return undefined;
+  return `launch: KINETIC_SLOW_IO=${set} is set but the app's file steps are not slowed`;
+}
+
 export async function launchApp(o: {
   size: [number, number];
   userDataDir?: string;
@@ -483,6 +495,8 @@ export async function launchApp(o: {
         );
       }
     }
+    const slowDisk = slowDiskMismatch(process.env, await harness.slowIoMs());
+    if (slowDisk) throw new Error(slowDisk);
     if (o.folder) {
       // The project opens a moment after the page loads; until then the start screen is up and
       // the editor behind it ignores input. A folder that cannot open leaves the start screen up,
