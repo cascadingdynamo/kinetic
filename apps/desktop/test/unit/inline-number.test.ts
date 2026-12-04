@@ -8,7 +8,7 @@ import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { userText } from "../../src/shared/strings/index.js";
-import { InlineNumber, readEntry } from "../../src/ui/look/kit/InlineNumber.js";
+import { InlineNumber, readEntry, typingBack } from "../../src/ui/look/kit/InlineNumber.js";
 import {
   BOX_SCRUB_PX,
   fieldKeyValue,
@@ -100,6 +100,21 @@ describe("typing", () => {
     expect(readEntry("abc", 0, 100, undefined, 1)).toBeUndefined();
     // without decimals, as the frame number has it
     expect(readEntry("42", 0, 100)).toBe(42);
+  });
+});
+
+describe("typingBack: where Enter or Esc gives the focus once a command opened typing", () => {
+  const field = { name: "the field's input" } as unknown as Element;
+  const button = { name: "a button" } as unknown as Element;
+  it("where the focus was, when it came from somewhere else", () => {
+    expect(typingBack(null, button, field)).toEqual({ el: button, how: undefined });
+  });
+
+  it("already in the field: what it noted before stays (null: it stays in the field)", () => {
+    // before: the field itself was noted, so Enter blurred it instead of keeping the focus
+    expect(typingBack(null, field, field)).toBeNull();
+    const clicked = { el: button, how: "pointer" as const };
+    expect(typingBack(clicked, field, field)).toBe(clicked);
   });
 });
 

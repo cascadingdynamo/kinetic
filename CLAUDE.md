@@ -105,7 +105,7 @@ Docs stay organized and current by machine checks (`npm run docs:check`, part of
 ## Commands
 - `npm run desktop:dev` builds and opens the app window (the "Kinetic (dev)" menu entry rebuilds when stale and shows an error dialog naming its log if that fails)
 - `npm run check:fast` typecheck + lint + arch + unit tests + versioning tests + doc checks (pre-commit)
-- `npm run check` the above plus integration tests (before finishing work). On Linux they run on a private virtual display; if it fails to start, the run stops with exit 1 (`KINETIC_VDISPLAY=fallback` uses the real display then, `=0` always, `=xvfb` forces Xvfb as CI does)
+- `npm run check` the above plus integration tests (before finishing work). On Linux they run on a private virtual display; if it fails to start or no tool for one is installed, the run stops with exit 1 (`KINETIC_VDISPLAY=fallback` uses the real display when it fails to start, `=0` always, `=xvfb` forces Xvfb as CI does). Never start integration tests with `vitest` directly: they refuse (`npm run test:integration -- <files>` runs only those)
 - `npm run test:integration:stress -- [files...] [--load N] [--runs R] [--gpu-delay S]` runs the integration tests R times under full CPU load to shake out races (`--gpu-delay` also starts the GPU process late, as a cold CI disk does); refuses below `--min-mem-gb` (2.5) of free memory (guide: `docs/guide/app-shell.md`, Tests)
 - `npm run kit:snapshots` checks the kit showcase screenshots (`-- --update` rewrites them; guide: `docs/guide/look.md`)
 - `npm run typecheck | lint | arch | test | test:integration | test:versioning` run one step

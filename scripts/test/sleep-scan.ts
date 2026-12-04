@@ -36,7 +36,10 @@
  *    `vi.waitFor(`, `until(a, …)`) with a condition (an argument that is an in-page string or a
  *    function) that reads `Date.now()` or `performance.now()` and no other state (no other call,
  *    no `await`). So `a.waitFor("performance.now() - window.t0 > 500")` is a sleep: it waits for
- *    time. (A condition that wraps the clock in another call, `expect(Date.now())…`, is not seen.)
+ *    time. Calls that only pass a value on are not state: `expect(…)` and its matchers
+ *    (`.toBe(…)`, `.not.toBeLessThan(…)`), `Math.*(…)`, `Number(…)`, `String(…)`, `Boolean(…)`,
+ *    `parseInt(…)`, `parseFloat(…)`; so `vi.waitFor(() => expect(Date.now() - t0).toBeGreaterThan(500))`
+ *    is a sleep too.
  *
  * Not sleeps: comments, fake timers (`vi.advanceTimersByTime`) and `clearTimeout`.
  *
@@ -581,9 +584,14 @@ function innermost(decls: Decl[], p: number): Decl | undefined {
   return best;
 }
 
+/** Calls that only pass a value on (an assertion, arithmetic, a conversion): not state. */
+const PASS_ON =
+  /(?<![\w$.])(?:expect|Number|String|Boolean|parseInt|parseFloat)\s*\(|\bMath\s*\.\s*\w+\s*\(|\.\s*(?:not\s*\.\s*)?to\w*\s*\(/g;
+
 /** Does `cond` read state: a call or an await, other than the clock? */
 const readsState = (cond: string) => {
-  const c = cond.replace(CLOCK, "0");
+  // each pass-on call becomes a bare bracket after an operator, which reads as no call
+  const c = cond.replace(CLOCK, "0").replace(PASS_ON, "+(");
   return /\bawait\b/.test(c) || new RegExp(`(?:${ID}|\\))\\s*\\(`).test(c);
 };
 

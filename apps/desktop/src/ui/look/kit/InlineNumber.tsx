@@ -186,6 +186,19 @@ export function readEntry(
   return decimals === undefined ? n : clampNumber(roundTo(n, decimals), min, max);
 }
 
+/** Where the focus goes back to once typing ends (Enter, Esc), or null: it stays in the field. */
+type TypingBack = { el: Element | null; how: Modality | undefined } | null;
+
+/**
+ * Where typing that `edit()` (a command) opens gives the focus back: where the focus was, noted
+ * only when it came from somewhere else. Already in the field (`active` is the field's input),
+ * what was noted before stays (`was`: a click's origin, or null when the keyboard put it there,
+ * so it stays in the field); noting the input itself would make Enter blur it.
+ */
+export function typingBack(was: TypingBack, active: Element | null, field: Element | null) {
+  return active !== null && active === field ? was : { el: active, how: focusModality(active) };
+}
+
 /** Calls `onEditingChange(false)` if the editor is still open when the component goes away (the
     panel closed): the owner still hears that editing ended. */
 function useEndOnUnmount(open: RefObject<boolean>, onEditingChange?: (editing: boolean) => void) {
@@ -422,7 +435,7 @@ function InlineNumberField(props: InlineNumberFieldProps) {
   const open = useRef(false);
   /** Where the focus was when a click opened typing; Enter and Esc give it back there. Null when
       the keyboard put the focus here (it stays, as in any field). */
-  const back = useRef<{ el: Element | null; how: Modality | undefined } | null>(null);
+  const back = useRef<TypingBack>(null);
   /** Select the whole text after this render (after a step or Enter, the value is replaced). */
   const reselect = useRef(false);
   /** Cancels a running scrub (the field unmounting mid-scrub). */
@@ -459,7 +472,7 @@ function InlineNumberField(props: InlineNumberFieldProps) {
     if (disabled) return;
     // The key that opened it (a command's) ends here: a held one's repeats type nothing into it.
     endHeldKeystrokes();
-    back.current = { el: document.activeElement, how: focusModality(document.activeElement) };
+    back.current = typingBack(back.current, document.activeElement, input.current);
     input.current?.focus();
     input.current?.select();
   };

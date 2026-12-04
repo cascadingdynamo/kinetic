@@ -30,11 +30,16 @@ afterEach(async () => {
 });
 
 /** Opens the restart prompt from the badge and presses Restart Now. */
-async function restartFromBadge(a: AppHarness) {
+/** Opens the restart question from the badge and waits until it has finished opening. */
+async function promptFromBadge(a: AppHarness) {
   const shown = a.expectChange(PROMPT);
   await click(a, "[data-status=restart] button");
   await shown;
   await a.waitFor(ANIMATIONS_DONE, { label: "the open animation finished" });
+}
+
+async function restartFromBadge(a: AppHarness) {
+  await promptFromBadge(a);
   await click(a, "[data-confirm-ok]");
 }
 
@@ -199,10 +204,11 @@ describe("the restart prompt and badge", () => {
     await app.waitFor(`!!${BADGE}`, { label: "the badge" });
     await app.whenSettled();
 
-    await restartFromBadge(app);
+    await promptFromBadge(app);
     expect(await app.ui(PROMPT_TEXT)).toContain(
       "Kinetic saves hello-short, then closes and opens it again. Undo history starts fresh.",
     );
+    await click(app, "[data-confirm-ok]");
     // the restart is one call to main, which whenSettled waits for
     await app.whenSettled();
     // until the app exits (here the exit is only recorded), the prompt stays, busy

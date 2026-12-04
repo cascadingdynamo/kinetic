@@ -168,6 +168,55 @@ describe("the quick value box", () => {
     expect(await a.ui("document.querySelectorAll('dialog[open]').length")).toBe(0);
   });
 
+  // The close guard (kit/close-guard.ts) on the box: while a question is open, nothing closes the
+  // box. Keys and presses go to the question, the top dialog; the box's own ways to close (its
+  // Esc, which the browser sends as `cancel`, and a press on its backdrop) are sent to it as the
+  // browser would were it on top, and they bring the question forward instead.
+  it("a question open over the box: Esc, a backdrop press and Enter never close or apply the box", async () => {
+    const a = await open();
+    await request(a);
+    typeText(a, "7");
+    const ASKING = "!!document.querySelector('[data-confirm-host] dialog[open]')";
+    await a.ui(`(window.__answer = window.__kineticTest.confirm({
+      title: "Discard the take?", body: "The take is not saved.", action: "Discard", cancel: "Keep",
+    }), 0)`);
+    await a.waitFor(ASKING, { label: "the question is open" });
+    const inQuestion = "!!document.activeElement?.closest('[data-confirm-host]')";
+    await a.waitFor(inQuestion, { label: "the question has the focus" });
+    const DIALOG = `document.querySelector(${JSON.stringify(BOX)}).closest("dialog")`;
+    // the box's Esc and its light dismiss, as the browser sends them to its dialog
+    await a.ui(`(() => {
+      ${DIALOG}.dispatchEvent(new Event("cancel", { cancelable: true }));
+      ${DIALOG}.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+      return true;
+    })()`);
+    await a.settle();
+    expect(await a.ui(OPEN)).toBe(true);
+    expect(await a.ui(ASKING)).toBe(true);
+    expect(await a.ui(inQuestion)).toBe(true);
+    // a real press outside both sheets lands on the question's backdrop: it asks for an answer
+    click(a, 8, 400);
+    await a.settle();
+    expect(await a.ui(OPEN)).toBe(true);
+    expect(await a.ui(ASKING)).toBe(true);
+    // Enter answers the question, not the box (the press on its backdrop left the focus on the
+    // question itself: put it back on the safe button, where the question opened with it)
+    await a.ui("(document.querySelector('[data-confirm-cancel]').focus(), 0)");
+    press(a, "Enter");
+    await a.waitFor(`!${ASKING}`, { label: "Enter answered the question" });
+    expect(await a.ui("window.__answer")).toBe(false); // Keep, the safe answer
+    expect(await a.ui(OPEN)).toBe(true);
+    expect(await a.ui(`document.querySelector(${JSON.stringify(INPUT)}).value`)).toBe("7");
+    expect(await a.ui(APPLIED)).toEqual([]);
+    // the box takes the keys again: its own Esc closes it, still with nothing applied
+    await a.waitFor(`document.activeElement?.matches(${JSON.stringify(INPUT)})`, {
+      label: "the focus is back in the box",
+    });
+    press(a, "Escape");
+    await a.waitFor(`!${OPEN}`, { label: "Esc closed the box" });
+    expect(await a.ui(APPLIED)).toEqual([]);
+  });
+
   it("a click inside the box keeps it open", async () => {
     const a = await open();
     await request(a);

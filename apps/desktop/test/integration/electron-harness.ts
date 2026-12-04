@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import * as distUse from "../../bin/dist-use.mjs";
 import { slowIoMs } from "../../src/main/launch-args.js";
 import { endingBoundMs } from "../../src/main/store-flush.js";
+import { assertTestDisplay } from "./display-guard.js";
 
 const desktopDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 /** Says so when apps/desktop/dist changed since the run's build (bin/dist-use.mjs); else "". */
@@ -232,6 +233,8 @@ export async function startDriver(
     ownedDirs?: string[];
   } = {},
 ): Promise<Driver> {
+  // no Electron window on the real screen, however the test was started (issue #154)
+  assertTestDisplay();
   buildOnce();
   const electron = createRequire(import.meta.url)("electron") as unknown as string;
   // A test may pass its own diagnostics folder (to keep it across launches); then it also owns it.
