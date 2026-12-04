@@ -268,7 +268,7 @@ describe("Menu row in the real window", () => {
           title: x(".k-menu-row-name"),
           slots: [...row.querySelectorAll("[data-slot]")].map((s) => s.getBoundingClientRect().left),
           keysEnd: r.right - keys.right,
-          wide: row.querySelector("[data-slot=key]").getBoundingClientRect().width > 44,
+          wide: row.querySelector("[data-slot=key]").getBoundingClientRect().width > 48,
         };
       }))`) as Promise<{ title: number; slots: number[]; keysEnd: number; wide: boolean }[][]>;
   const rowOf = (title: string, list = 0) =>
