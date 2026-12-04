@@ -5,6 +5,10 @@ out/
 .superpowers/
 *.partial
 examples/**/*.mp4
+# examples/hello-short stays a version 1 project on purpose: the golden frames and the upgrade
+# tests open it as an old file. Editing it in the app upgrades it and leaves a backup beside it;
+# the backup is never committed (and the upgraded project.json should not be either).
+examples/**/project.json.backup*
 coverage/
 *.kate-swp
 *.swp

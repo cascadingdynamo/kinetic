@@ -2,6 +2,7 @@ import { readFile, realpath, stat } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { type Problem, parseProjectText } from "@kinetic/project";
 import { bundleComponents } from "./bundle-components.js";
+import { upgradeForReading } from "./project-upgrade.js";
 
 export interface LoadedProject {
   dir: string;
@@ -26,7 +27,8 @@ function assetEntries(json: unknown): { index: number; id: string; path: string 
   return out;
 }
 
-/** Reads a project folder. Read-only: never writes anything under `dir`. */
+/** Reads a project folder. Read-only: never writes anything under `dir` (a version 1 project.json
+    is upgraded in memory only). */
 export async function loadProjectFolder(dir: string): Promise<LoadedProject> {
   const projectFile = join(dir, "project.json");
   const loaded: LoadedProject = {
@@ -57,7 +59,11 @@ export async function loadProjectFolder(dir: string): Promise<LoadedProject> {
     loaded.problems.push(parsed.problem);
     return loaded;
   }
-  loaded.json = parsed.json;
+  // a version 1 file is upgraded in memory, with ids that stay the same until the upgrade is
+  // written on the first change (project-upgrade.ts); the file is not touched
+  const upgraded = upgradeForReading(parsed.json);
+  loaded.json = upgraded.json;
+  for (const pr of upgraded.problems) loaded.problems.push({ ...pr, file: "project.json" });
 
   const bundle = await bundleComponents(dir);
   loaded.componentCode = bundle.code;

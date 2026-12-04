@@ -94,7 +94,9 @@ describe("validateProject", () => {
       const j = minimal();
       setClips(j, [
         clip("a", 0, 30, {
-          props: { size: { keyframes: frames.map((f) => ({ frame: f, value: 1 })) } },
+          props: {
+            size: { keyframes: frames.map((f, i) => ({ id: `k${i}`, frame: f, value: 1 })) },
+          },
         }),
       ]);
       const r = validateProject(j, registry);
@@ -114,7 +116,9 @@ describe("validateProject", () => {
 
   it("explains keyframed prop failures at the nested path", () => {
     const j = minimal();
-    setClips(j, [clip("a", 0, 30, { props: { size: { keyframes: [{ frame: 1.5, value: 1 }] } } })]);
+    setClips(j, [
+      clip("a", 0, 30, { props: { size: { keyframes: [{ id: "k1", frame: 1.5, value: 1 }] } } }),
+    ]);
     const r = validateProject(j, registry);
     expect(r.problems).toHaveLength(1);
     expect(r.problems[0]).toMatchObject({
@@ -128,8 +132,8 @@ describe("validateProject", () => {
     const j = minimal();
     setClips(j, [
       clip("a", 0, 30, {
-        props: { size: { keyframes: [{ frame: 0, value: 0, ease: "easeInCubic" }] } },
-        transform: { x: { keyframes: [{ frame: 0, value: 0, frmae: 2 }] } },
+        props: { size: { keyframes: [{ id: "k2", frame: 0, value: 0, ease: "easeInCubic" }] } },
+        transform: { x: { keyframes: [{ id: "k3", frame: 0, value: 0, frmae: 2 }] } },
       }),
     ]);
     const r = validateProject(j, registry);
@@ -147,7 +151,7 @@ describe("validateProject", () => {
     const j = minimal();
     setClips(j, [
       clip("a", 0, 30, {
-        props: { size: { keyframes: [{ frame: 0, value: 0 }], loop: true, keyframe: 1 } },
+        props: { size: { keyframes: [{ id: "k4", frame: 0, value: 0 }], loop: true, keyframe: 1 } },
       }),
     ]);
     const r = validateProject(j, registry);
@@ -174,8 +178,8 @@ describe("validateProject", () => {
         transform: {
           x: {
             keyframes: [
-              { frame: 4, value: 1 },
-              { frame: 2, value: 2 },
+              { id: "k5", frame: 4, value: 1 },
+              { id: "k6", frame: 2, value: 2 },
             ],
           },
           scale: 2,
@@ -256,10 +260,13 @@ describe("validateProject", () => {
     expect(codes(k)).toEqual(["duplicate-id"]);
   });
 
-  it("rejects unsupported versions with a null project", () => {
-    const r = validateProject({ ...minimal(), schemaVersion: 2 }, registry);
+  it("rejects newer and unsupported versions with a null project", () => {
+    const r = validateProject({ ...minimal(), schemaVersion: 3 }, registry);
     expect(r.project).toBeNull();
-    expect(r.problems[0]?.code).toBe("unsupported-version");
+    expect(r.problems[0]?.code).toBe("newer-version");
+    const old = validateProject({ ...minimal(), schemaVersion: 0 }, registry);
+    expect(old.project).toBeNull();
+    expect(old.problems[0]?.code).toBe("unsupported-version");
   });
 
   it("reports structural problems as schema with a null project", () => {

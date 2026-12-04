@@ -33,14 +33,14 @@ describe("describeComponents", () => {
           },
         },
         grow: { kind: "int", default: 24, animatable: true, min: 1, max: 90 },
-        fit: { kind: "select", default: "a", animatable: false, options: ["a", "b"] },
+        fit: { kind: "select", default: "a", animatable: true, options: ["a", "b"] },
       },
     });
     expect(out.Text?.source).toBe("builtin");
     expect(out.Text?.props.font).toEqual({
       kind: "asset",
       default: "",
-      animatable: false,
+      animatable: true,
       assetKind: "font",
     });
   });
