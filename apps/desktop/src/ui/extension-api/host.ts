@@ -5,6 +5,7 @@
  */
 
 import type { FC } from "react";
+import type { MachineFacts } from "../../shared/machine-facts.js";
 import { CORE_SECTIONS } from "../../shared/settings/core.js";
 import { agentAccessOf, isSettingId, ownerOf } from "../../shared/settings/define.js";
 import type {
@@ -43,6 +44,7 @@ import {
 import { BUILT_IN_EXTENSIONS } from "../extensions/index.js";
 import { guarded, reportListener } from "../listeners.js";
 import type { ToastTone } from "../look/kit/Toast.js";
+import { machineFacts } from "../machine-facts.js";
 import { appendOutput } from "../output/log.js";
 import { getPanels, type Placement, registerPanel } from "../panels/registry.js";
 import {
@@ -61,6 +63,7 @@ import { videoSizeOf } from "../video-size.js";
 import {
   type ApiAsset,
   type ApiCategory,
+  type ApiMachineFacts,
   type ApiPlacement,
   type ApiSetting,
   type ApiSettingKind,
@@ -98,6 +101,8 @@ const sameCategory: Within<ApiCategory, CommandCategory> = true;
 const onlyEditIsAppOwn: Same<Exclude<CommandCategory, ApiCategory>, "Edit" | "Settings"> = true;
 void onlyEditIsAppOwn;
 const samePlacement: Same<ApiPlacement, Placement> = true;
+const sameFacts: Same<ApiMachineFacts, MachineFacts> = true;
+void sameFacts;
 const sameTone: Same<ApiTone, ToastTone> = true;
 // Settings and strings (0.4.0): the API's copies of the registry's and the strings file's types.
 const sameSlot: Same<ApiSlot, Slot> = true;
@@ -651,8 +656,8 @@ function readable(owner: string, id: unknown): string {
 
 export interface HostDeps {
   copyText(text: string): Promise<void>;
-  /** Left out: read from the bridge (false without one). */
-  sandboxDisabled?: boolean;
+  /** Left out: read from the bridge (`machineFacts()`, the fallback without one). */
+  facts?: MachineFacts;
   /**
    * Titles and toasts may be any string, not only text from this owner's `api.t`. Only for the
    * test hooks' API object (`window.__kineticTest.api`, test builds), whose page scripts register
@@ -663,6 +668,12 @@ export interface HostDeps {
 const defaultDeps: HostDeps = {
   copyText: (text) => window.kinetic.clipboard.writeText(text),
 };
+
+/** `api.app`: the facts as the API names them (the type check keeps the two lists equal). */
+function appFacts(facts: MachineFacts): KineticApi["app"] {
+  const f: ApiMachineFacts = Object.isFrozen(facts) ? facts : Object.freeze({ ...facts });
+  return Object.freeze({ facts: f, sandboxDisabled: f.sandbox === "off" });
+}
 
 /** An API object plus a way to undo everything registered (and subscribed) through it. */
 function buildApi(owner: string, deps: HostDeps): { api: KineticApi; undo(): void } {
@@ -703,11 +714,7 @@ function buildApi(owner: string, deps: HostDeps): { api: KineticApi; undo(): voi
   const api: KineticApi = {
     apiVersion: KINETIC_API_VERSION,
     owner,
-    app: Object.freeze({
-      sandboxDisabled:
-        deps.sandboxDisabled ??
-        (typeof window !== "undefined" && window.kinetic?.app?.sandboxDisabled === true),
-    }),
+    app: appFacts(deps.facts ?? machineFacts()),
     registerPanel(panel) {
       running();
       // each field read once: a getter can't pass the owner check and then name another id

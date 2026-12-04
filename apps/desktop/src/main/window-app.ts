@@ -37,11 +37,11 @@ import {
 import { reportedAppVersion, slowIoMs } from "./launch-args.js";
 import { safeZonesDir } from "./library.js";
 import { listLocales, localesDirFor } from "./locales.js";
+import { machineFacts } from "./machine-facts.js";
 import { type OutputRun, outputLimits, REPORT_OUTPUT_LINES, startOutputRun } from "./output-log.js";
 import { endingPage, savePage } from "./page-ending.js";
 import { whenPrefsWritten } from "./project-local.js";
 import { createRestart, RESTART_EXIT, type RelaunchPlan, relaunchPlan } from "./restart.js";
-import { sandboxDisabled } from "./sandbox.js";
 import { handleSessionEnd } from "./session-end.js";
 import { clampBounds, SettingsService, SettingsStores } from "./settings.js";
 import { DEFAULT_EXPORT_NAME } from "./settings-transfer.js";
@@ -296,7 +296,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   const smoke = installSmokeHook({
     env: process.env,
     userData,
-    sandbox: !sandboxDisabled(),
+    sandbox: machineFacts().sandbox === "on",
     // the languages this package has, the one set and what the window shows for the keys the smoke
     // check names: it starts a package set to a shipped language and compares them with its file
     facts: async () => ({

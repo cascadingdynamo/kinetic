@@ -48,6 +48,8 @@ Started 2026-12-03, the moment v0.8.0 (settings and strings) merged; the side st
 
 **Alongside M3, a patch release: English (UK)** ([#139](https://github.com/cascadingdynamo/kinetic/issues/139), side stream). The built-in English is US spelling, English (US) and English (UK) are two languages in the Language setting, and `en-GB` is the first real language file through the pipeline. A new `lang` commit type makes adding a language a patch release (owner, 2026-12-04).
 
+**Alongside M3, groundwork for the palette asks: machine facts** ([#175](https://github.com/cascadingdynamo/kinetic/issues/175), part of [#174](https://github.com/cascadingdynamo/kinetic/issues/174)). What differs by OS or install (OS, install kind, sandbox) is read once at startup and given to the UI as typed values; UI code may not check the platform itself (a guard), and `docs/generated/machine-facts.md` lists the facts. Why: ADR 0012. Ordered before #174 because #174's `requires` on commands (Sandbox Guide hidden where it can't apply) and its per-OS command-list test are built on these facts. Branch `feat/machine-facts`.
+
 ## Next, in this order
 
 1. **New project in the app** ([#59](https://github.com/cascadingdynamo/kinetic/issues/59)), just before the MCP server: with it, testing and feedback get easier (owner, 2026-12-03).
