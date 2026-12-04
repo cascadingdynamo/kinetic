@@ -6,9 +6,11 @@
  * drag to scrub). It is a button: double-click, Enter or Space with keyboard focus, a screen
  * reader's click, or
  * `edit()` through `ref` (a command's shortcut) open the editor: the same box, baseline and right
- * edge, the ring drawn outside it, the number selected. Enter commits (parsed and clamped by
- * `parse`); text that is not a value is shown in place (a red ring and an error tip, announced)
- * and the editor stays open. Esc or a click away restores the value. An entry longer than the box
+ * edge, the ring drawn outside it, the number selected. `edit({ cue: true })` (a command opened
+ * it, so the eye may be elsewhere) fades the ring in once, opacity only, over `--k-dur`; with
+ * reduced motion that is 0 and the ring simply appears. A click or key on the field never cues.
+ * Enter commits (parsed and clamped by `parse`); text that is not a value is shown in place (a
+ * red ring and an error tip, announced) and the editor stays open. Esc or a click away restores the value. An entry longer than the box
  * grows to the left as an overlay. Closing gives the focus back to where it was when the editor
  * opened, reached as it was then (mouse or keyboard). A mouse press never takes the focus, so Space after a click still goes to the app.
  *
@@ -27,14 +29,19 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { ErrorIcon } from "../icons.js";
+import { motionMs } from "../motion.js";
 import { focusModality, type Modality, restoreFocus } from "./focus-modality.js";
 import { clampNumber, parseNumber } from "./NumberField.js";
 import { placeTip, Tooltip, tipLayer } from "./Tooltip.js";
 import type { Text } from "./text.js";
 
+/** Fallback if the cue's fade never reports its end (animationend). */
+const CUE_GRACE_MS = 60;
+
 export interface InlineNumberHandle {
-  /** Opens the editor (as a double-click would). */
-  edit(): void;
+  /** Opens the editor (as a double-click would); open already, selects all again. `cue`: the
+      ring fades in once, for an editor a command opened. */
+  edit(opts?: { cue?: boolean }): void;
 }
 
 export interface InlineNumberProps {
@@ -43,6 +50,8 @@ export interface InlineNumberProps {
   max?: number;
   /** Reads typed text; undefined means "not a value". Default: a number. Clamped to min..max after. */
   parse?: (text: string) => number | undefined;
+  /** How the value is written, at rest and as the editor's starting text. Default: the number. */
+  format?: (value: number) => string;
   /** A new value was entered (only called when it differs). */
   onCommit: (value: number) => void;
   /** The editor opened (or closed): a player pauses here, a layout can make room. */
@@ -58,16 +67,24 @@ export interface InlineNumberProps {
   shortcut?: string | undefined;
   /** Shown when the typed text is not a value: what is wrong, and what to type. */
   error: { what: Text<"errorWhat">; fix: Text<"errorFix"> };
-  /** Figures to hold room for; default: the widest of min and max. */
+  /** Figures to hold room for; default: the widest of min and max, as `format` writes them. */
   digits?: number;
   /** Placement only. */
   className?: string;
   ref?: Ref<InlineNumberHandle>;
 }
 
-/** How many figures the widest value in min..max needs (a minus sign counts as one). */
-export function reservedDigits(min: number, max: number, value: number): number {
-  const width = (n: number) => String(Math.trunc(n)).length;
+/** How many figures the widest value in min..max needs (a minus sign counts as one); with a
+ * `format`, the longer of the formatted ends ("0042" for 0..500 padded to four). */
+export function reservedDigits(
+  min: number,
+  max: number,
+  value: number,
+  format?: (value: number) => string,
+): number {
+  const width = format
+    ? (n: number) => format(n).length
+    : (n: number) => String(Math.trunc(n)).length;
   const ends = [min, max].filter(Number.isFinite);
   return Math.max(1, ...(ends.length === 2 ? ends : [...ends, value]).map(width));
 }
@@ -89,6 +106,7 @@ export function InlineNumber({
   min = -Infinity,
   max = Infinity,
   parse,
+  format = String,
   onCommit,
   onEditingChange,
   valueLabel,
@@ -115,18 +133,31 @@ export function InlineNumber({
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState("");
   const [invalid, setInvalid] = useState(false);
+  const [cue, setCue] = useState(false);
+  const cueTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [bubbleAt, setBubbleAt] = useState<{ left: number; top: number } | null>(null);
 
-  const begin = () => {
+  const stopCue = () => {
+    clearTimeout(cueTimer.current);
+    cueTimer.current = undefined;
+    setCue(false);
+  };
+  const begin = ({ cue: cued = false }: { cue?: boolean } = {}) => {
     if (open.current) {
       input.current?.focus();
       input.current?.select();
       return;
     }
     open.current = true;
+    // The cue lasts one fade of the ring and ends with it (animationend, below); the timer is
+    // only a fallback for an end that never comes. Under reduced motion the fade is 0: no cue.
+    if (cued && motionMs("--k-dur") > 0) {
+      setCue(true);
+      cueTimer.current = setTimeout(stopCue, motionMs("--k-dur") + CUE_GRACE_MS);
+    }
     // And how it got there: a control reached with the mouse gets it back as such (Space plays).
     back.current = { el: document.activeElement, how: focusModality(document.activeElement) };
-    setText(String(value));
+    setText(format(value));
     setInvalid(false);
     setEditing(true);
     onEditingChange?.(true);
@@ -134,6 +165,7 @@ export function InlineNumber({
   const end = (giveBack: boolean) => {
     if (!open.current) return;
     open.current = false;
+    stopCue();
     setEditing(false);
     setInvalid(false);
     setBubbleAt(null);
@@ -148,12 +180,15 @@ export function InlineNumber({
   const commit = () => {
     if (text.trim() === "") return end(true);
     const n = readEntry(text, min, max, parse);
-    if (n === undefined) return setInvalid(true);
+    if (n === undefined) {
+      stopCue();
+      return setInvalid(true);
+    }
     if (n !== value) onCommit(n);
     end(true);
   };
 
-  useImperativeHandle(ref, () => ({ edit: begin }));
+  useImperativeHandle(ref, () => ({ edit: (opts) => begin(opts) }));
 
   useLayoutEffect(() => {
     if (!editing) {
@@ -178,12 +213,13 @@ export function InlineNumber({
   editingChange.current = onEditingChange;
   useEffect(
     () => () => {
+      clearTimeout(cueTimer.current);
       if (open.current) editingChange.current?.(false);
     },
     [],
   );
 
-  const reserve = digits ?? reservedDigits(min, max, value);
+  const reserve = digits ?? reservedDigits(min, max, value, format);
   const style = {
     "--k-inline-num-ch": reserve,
     "--k-inline-num-len": Math.max(reserve, text.length + 1),
@@ -192,8 +228,12 @@ export function InlineNumber({
   return (
     <span
       ref={box}
-      className={`k-inline-num${editing ? " k-inline-num--editing" : ""}${className ? ` ${className}` : ""}`}
+      className={`k-inline-num${editing ? " k-inline-num--editing" : ""}${editing && cue ? " k-inline-num--cue" : ""}${className ? ` ${className}` : ""}`}
       style={style}
+      onAnimationEnd={(e) => {
+        // The cue's own fade (drawn by ::after on this box) ended: the ring is the input's again.
+        if (e.target === e.currentTarget && e.pseudoElement === "::after") stopCue();
+      }}
     >
       <Tooltip title={hint} shortcut={shortcut} showOnClick disabled={editing}>
         <button
@@ -207,7 +247,7 @@ export function InlineNumber({
             // Enter, Space or a screen reader's click (detail 0) opens it; a mouse click only shows the tip.
             if (e.detail === 0) begin();
           }}
-          onDoubleClick={begin}
+          onDoubleClick={() => begin()}
           onKeyDown={(e) => {
             // Enter opens it on the press itself, as Enter in the editor commits on the press. A
             // held key's repeats do nothing, so holding Enter never opens and then commits.
@@ -217,7 +257,7 @@ export function InlineNumber({
             }
           }}
         >
-          {value}
+          {format(value)}
         </button>
       </Tooltip>
       {editing && (

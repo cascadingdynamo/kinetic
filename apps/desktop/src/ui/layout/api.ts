@@ -8,7 +8,9 @@ import { createRoot, type Root } from "react-dom/client";
 import { t, type UiText, userText } from "../../shared/strings/index.js";
 import { formatShortcut } from "../commands/keys.js";
 import { isTextEntry } from "../commands/registry.js";
+import { notifyAll } from "../listeners.js";
 import { lastModality } from "../look/kit/focus-modality.js";
+import { screenChanged, setOnScreenQuery } from "../panels/on-screen.js";
 import { PanelErrorBoundary } from "../panels/PanelErrorBoundary.js";
 import { getPanel, getPanels, minOf, subscribePanels, tabBadgeOf } from "../panels/registry.js";
 import { type PanelVisibility, PanelVisibilityContext } from "../panels/visibility.js";
@@ -85,6 +87,14 @@ let offPanels: (() => void) | null = null;
 let userPresets: UserPreset[] = [];
 let beforeFocus: SerializedLayout | null = null;
 const changeListeners = new Set<() => void>();
+const screenListeners = new Set<() => void>();
+/** The panel covering the whole window (Preview fullscreen), or null. */
+let covering: string | null = null;
+/** Tells the UI's listeners, then the registries'. One that throws stops neither (reported once). */
+const fireScreen = () => {
+  notifyAll(screenListeners, "layout.onScreenChange listener");
+  screenChanged();
+};
 const presetListeners = new Set<() => void>();
 
 const known = () => getPanels().map((p) => p.id);
@@ -729,6 +739,12 @@ export const layout = {
     dock.api.onDidLayoutChange(() => {
       for (const cb of changeListeners) cb();
     });
+    dock.api.onDidLayoutChange(fireScreen);
+    dock.api.onDidActivePanelChange(fireScreen);
+    dock.api.onDidMaximizedGroupChange(fireScreen);
+    dock.api.onDidAddPanel(fireScreen);
+    dock.api.onDidRemovePanel(fireScreen);
+    dock.api.onDidMovePanel(fireScreen);
     dock.api.onDidAddPanel(later);
     dock.api.onDidRemovePanel(later);
     dock.api.onDidMovePanel(later);
@@ -762,6 +778,10 @@ export const layout = {
     });
     dock?.dispose();
     dock = null;
+    covering = null;
+    screenListeners.clear();
+    // no dock: every panel is off screen now (the registries' listeners outlive the dock)
+    screenChanged();
   },
 
   /** Opens the move chooser for `panelId` (default: the panel whose tab has the keyboard, else
@@ -833,6 +853,38 @@ export const layout = {
   onDropHover(cb: DropHover): () => void {
     hoverListeners.add(cb);
     return () => hoverListeners.delete(cb);
+  },
+
+  /**
+   * True while the panel is open and its content is actually showing: not a background tab, not
+   * in a group hidden behind a maximized one (focus mode closes the other panels, so they are
+   * simply not open). Read fresh from the dock each time. A covering panel (setCovering) is the
+   * only one on screen.
+   */
+  isPanelOnScreen(id: string): boolean {
+    if (!dock) return false;
+    const p = dock.api.getPanel(id);
+    if (!p) return false;
+    // a closed panel covers nothing (a layout load closes and reopens panels, so the request
+    // stays until its owner clears it)
+    if (covering !== null && dock.api.getPanel(covering)) return id === covering;
+    const away = dock.api.hasMaximizedGroup() && !p.group.api.isMaximized();
+    return !away && p.api.isVisible && p.group.api.isVisible;
+  },
+
+  /** A panel covers the whole window (Preview fullscreen) until `setCovering(null)`: only it
+      counts as on screen meanwhile, whatever its dock tab says. */
+  setCovering(panelId: string | null): void {
+    if (covering === panelId) return;
+    covering = panelId;
+    fireScreen();
+  },
+
+  /** Subscribes to changes that may flip any panel's on-screen state (tab shown, maximize,
+      panel opened, closed or moved, layout loaded). */
+  onScreenChange(cb: () => void): () => void {
+    screenListeners.add(cb);
+    return () => screenListeners.delete(cb);
   },
 
   /** Ids of the panels open now. */
@@ -986,6 +1038,9 @@ export const layout = {
     return dropTargets(liveTree(), panelId, targetDeps());
   },
 };
+
+// The registries' on-screen answer (value homes, panel-bound commands) is the layout's.
+setOnScreenQuery((id) => layout.isPanelOnScreen(id));
 
 /** For the integration tests only (on `window.__kineticLayout` with the rest). */
 export const layoutTestHooks = {

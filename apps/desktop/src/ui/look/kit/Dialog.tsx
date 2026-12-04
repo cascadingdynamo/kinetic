@@ -3,6 +3,9 @@
  * native <dialog> (showModal), which traps focus and makes the page behind it inert. Escape, the
  * close button and `onClose` all close it; focus returns to what had it before, reached as it was
  * then (a button clicked to open it still lets Space play after Esc closes it). An element marked `data-autofocus` gets focus first.
+ * `lightDismiss` (the quick value box) also closes on a press outside the sheet. `bare` (the
+ * quick value box too) has no header: no title bar and no close X; `title` is then its accessible
+ * name only, and Esc or a light dismiss close it.
  * `size="settings"` is one fixed width and height (`--k-dialog-settings-w`, `-h`), clamped to the
  * window, whatever it shows, with a body that has no padding of its own (the caller lays it out
  * and scrolls inside it): switching what it shows never resizes it. `actions` go in the header,
@@ -32,6 +35,13 @@ export interface DialogProps {
   size?: "settings";
   /** Controls in the header, after the title and before the close X. */
   actions?: ReactNode;
+  /**
+   * Light dismiss (the quick value box): a press outside the sheet closes it, as Esc does, and a
+   * press on the sheet outside a text field leaves the focus in the field.
+   */
+  lightDismiss?: boolean;
+  /** No header (title bar, close X): the title only names it. The quick value box. */
+  bare?: boolean;
   /** The id of the element that describes the dialog (its sentence), for a screen reader. */
   describedBy?: string;
   /** The X stays in place but can't be used (an action is running); Escape is held by `onClose`. */
@@ -54,6 +64,8 @@ export function Dialog({
   inline = false,
   size,
   actions,
+  lightDismiss = false,
+  bare = false,
   describedBy,
   closeDisabled,
   role,
@@ -114,8 +126,10 @@ export function Dialog({
         .join(" ")}
       open={inline || undefined}
       // only while the title and sentence are on the page: a closed dialog renders neither, and a
-      // name or description that points at nothing is read as an empty one
-      aria-labelledby={open || inline ? titleId : undefined}
+      // name or description that points at nothing is read as an empty one. A bare dialog has no
+      // title element: its title is the name, as text.
+      aria-labelledby={!bare && (open || inline) ? titleId : undefined}
+      aria-label={bare && (open || inline) ? title : undefined}
       aria-describedby={open || inline ? describedBy : undefined}
       aria-busy={busy || undefined}
       {...(role ? { role } : {})}
@@ -138,25 +152,40 @@ export function Dialog({
         e.preventDefault();
         onClose();
       }}
+      onMouseDown={
+        lightDismiss
+          ? (e) => {
+              // The dialog itself is only hit outside its sheet: on the backdrop.
+              if (e.target === e.currentTarget) {
+                e.preventDefault();
+                onClose();
+              } else if (!(e.target as Element).closest("input, textarea, select")) {
+                e.preventDefault();
+              }
+            }
+          : undefined
+      }
     >
       {(open || inline) && (
         // The sheet, not the <dialog>, rises in: a transformed dialog would be the containing
         // block of a tooltip placed in it while it animates, and the tooltip would land off its
         // control.
         <div className="k-dialog-sheet">
-          <header className="k-dialog-head">
-            <h2 id={titleId} className="k-dialog-title">
-              {title}
-            </h2>
-            {actions}
-            <IconButton
-              icon={<CloseIcon />}
-              label={t("kit.dialog.close")}
-              tooltip={false}
-              onClick={onClose}
-              disabled={closeDisabled ?? false}
-            />
-          </header>
+          {!bare && (
+            <header className="k-dialog-head">
+              <h2 id={titleId} className="k-dialog-title">
+                {title}
+              </h2>
+              {actions}
+              <IconButton
+                icon={<CloseIcon />}
+                label={t("kit.dialog.close")}
+                tooltip={false}
+                onClick={onClose}
+                disabled={closeDisabled ?? false}
+              />
+            </header>
+          )}
           <div className="k-dialog-body">{children}</div>
           {footer && (
             <footer className={footerWrap ? "k-dialog-foot k-foot-wrap" : "k-dialog-foot"}>

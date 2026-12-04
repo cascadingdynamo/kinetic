@@ -11,6 +11,7 @@ import { ShortcutList } from "../commands/ShortcutList.js";
 import { KitShowcase, KitStatus } from "../look/KitShowcase.js";
 import { StatusItem } from "../look/kit/StatusItem.js";
 import { useStore } from "../store.js";
+import { QuickValue } from "../values/QuickValue.js";
 import { CrashDialog } from "./CrashDialog.js";
 import { Dock } from "./Dock.js";
 import { FileDropOverlay } from "./FileDropOverlay.js";
@@ -78,6 +79,7 @@ export function App({ menuBar, children }: AppProps) {
         }
       />
       <Palette open={overlay === "palette"} />
+      <QuickValue />
       <ShortcutList open={overlay === "shortcuts"} />
       <SettingsDialog open={overlay === "settings"} />
       <CrashDialog />
