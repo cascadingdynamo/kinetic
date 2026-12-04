@@ -313,6 +313,15 @@ export function isOpenRequest(req: ValueRequest): boolean {
   return now !== null && now.kind.id === req.kind.id && now.apply === req.apply;
 }
 
+/**
+ * Whether the palette is in its ask stage with nothing it can ask for (its value's kind or type
+ * gone, or never defined): the palette closes such an ask rather than show an empty sheet.
+ */
+export function isDeadAsk(): boolean {
+  const st = getPaletteStage();
+  return st.stage === "ask" && resolve(st) === null;
+}
+
 /** What the palette asks for while it asks, else null. */
 export function getValueRequest(): ValueRequest | null {
   return resolve(getPaletteStage());

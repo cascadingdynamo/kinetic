@@ -630,6 +630,8 @@ describe("the ask stage", () => {
   const ENTER_CAP = `document.querySelector('${ASK} .k-field-enter')`;
   const SEARCH = "document.querySelector('[data-palette] [role=combobox]')";
   const DIALOGS = "document.querySelectorAll('dialog[open]').length";
+  /** An element's accessible name as the field gets it: its aria-label, else its labels' text. */
+  const NAME_OF = `(e) => e.getAttribute("aria-label") ?? [...(e.labels ?? [])].map((l) => l.textContent).join(" ")`;
   /** The ask stage holds the keyboard with `value` in its field, all selected. */
   const asking = (value: string) => `(() => { const i = document.activeElement;
     return !!i?.matches('${ASK_INPUT}') && i.value === ${JSON.stringify(value)}
@@ -653,12 +655,18 @@ describe("the ask stage", () => {
     press(a, "K", ["control"]);
     await until(a, "!!document.querySelector('[data-palette] input')");
     typeText(a, "go to");
-    await until(a, "document.querySelectorAll('[data-palette] [role=option]').length > 1");
-    for (let i = 0; i < 8 && (await a.ui(ACTIVE)) !== "Go to Frame…"; i++) {
-      press(a, "Down");
-      await a.settle();
-    }
-    expect(await a.ui(ACTIVE)).toBe("Go to Frame…");
+    const NAMES =
+      "[...document.querySelectorAll('[data-palette] [role=option] .k-menu-row-name')].map((e) => e.textContent)";
+    // the query is all typed and filtered: Go to Frame… is listed, the first row highlighted
+    await until(
+      a,
+      `${SEARCH}?.value === "go to" && ${NAMES}.includes("Go to Frame…") && ${ACTIVE} === ${NAMES}[0]`,
+    );
+    // how far down it is, from the list order; then that many Downs
+    const steps = (await a.ui(`${NAMES}.indexOf("Go to Frame…")`)) as number;
+    expect(steps).toBeGreaterThan(0);
+    for (let i = 0; i < steps; i++) press(a, "Down");
+    await a.waitFor(`${ACTIVE} === "Go to Frame…"`, { label: "Go to Frame… is highlighted" });
   };
   /** Ctrl+K, "go to", Go to Frame…, Enter: the ask stage. Returns the list field's top, read
       before Enter. */
@@ -696,9 +704,7 @@ describe("the ask stage", () => {
       await app.ui(`document.querySelector('${ASK}').closest('dialog').getAttribute('aria-label')`),
     ).toBe("Command Palette");
     // a new input, so the change is heard: "Go to Frame, editing, 120, selected"
-    expect(
-      await app.ui(`[...document.activeElement.labels].map((l) => l.textContent).join(' ')`),
-    ).toBe("Go to Frame, editing");
+    expect(await app.ui(`(${NAME_OF})(document.activeElement)`)).toBe("Go to Frame, editing");
   });
 
   it("Backspace on an empty field goes back", async () => {
@@ -838,8 +844,6 @@ describe("the ask stage", () => {
       `window.__sets = []; window.__kineticPreview.store.subscribe((s, p) => { if (s.playback.frame !== p.playback.frame) window.__sets.push(s.playback.frame); }); ${STORE}.closeProject(); 0`,
     );
     await until(app, `${DIALOGS} === 0`);
-    press(app, "Enter");
-    await app.settle();
     expect(await app.ui("window.__sets.includes(45)")).toBe(false);
     press(app, "K", ["control"]);
     await until(app, "!!document.querySelector('[data-palette] [role=option]')");

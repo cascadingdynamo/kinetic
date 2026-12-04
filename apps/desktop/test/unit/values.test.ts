@@ -7,6 +7,7 @@ import {
   type AskRequest,
   getOverlay,
   getPaletteStage,
+  openPaletteAsk,
   runFromPaletteList,
   setOverlay,
 } from "../../src/ui/commands/overlays.js";
@@ -27,6 +28,7 @@ import {
   defineValueKind,
   defineValueType,
   getValueRequest,
+  isDeadAsk,
   registerValueHost,
   requestValue,
   type ValueKind,
@@ -431,6 +433,29 @@ describe("a value kind's scope, and where it is asked (#132)", () => {
     const { c } = asking("test.goTo", "playhead");
     expect(isAvailable(c)).toBe(true);
     expect(unavailableReason(c)).toBeUndefined();
+  });
+});
+
+describe("an ask with nothing left to ask for (#132)", () => {
+  it("an ask whose value cannot be resolved is a dead ask: the palette closes it", () => {
+    keep(defineBuiltInValueKind(kind()));
+    expect(requestValue("playhead", { title, apply: () => {} })).toBe("ask");
+    expect(isDeadAsk()).toBe(false);
+    // an ask for a kind nobody defined (opened past requestValue): nothing to draw
+    openPaletteAsk({ title, values: [{ kindId: "test.gone", apply: () => {} }], at: 0 }, null);
+    expect(getValueRequest()).toBeNull();
+    expect(isDeadAsk()).toBe(true);
+    setOverlay(null);
+    expect(isDeadAsk()).toBe(false);
+  });
+
+  it("the value's type going away mid-ask closes the palette", () => {
+    const offType = defineValueType({ ...frameType, id: "test.frame" });
+    keep(defineBuiltInValueKind(kind({ id: "count", type: "test.frame" })));
+    expect(requestValue("count", { title, apply: () => {} })).toBe("ask");
+    offType();
+    expect(getOverlay()).toBeNull();
+    expect(isDeadAsk()).toBe(false);
   });
 });
 

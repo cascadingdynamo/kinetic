@@ -7,6 +7,7 @@ export {
   defineValueType,
   fieldParse,
   getValueRequest,
+  isDeadAsk,
   isOpenRequest,
   type NumberValueField,
   registerValueHost,

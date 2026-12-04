@@ -42,7 +42,7 @@ import { endHeldKeystrokes } from "../look/kit/keystroke.js";
 import { MenuRow } from "../look/kit/MenuRow.js";
 import { TextField } from "../look/kit/TextField.js";
 import { useSetting } from "../settings/use-setting.js";
-import { useValueRequest, type ValueRequest } from "../values/registry.js";
+import { isDeadAsk, useValueRequest, type ValueRequest } from "../values/registry.js";
 import { AskStage } from "./AskStage.js";
 import { type ListedEntry, searchEntries } from "./entries.js";
 import { isCloseKey } from "./keys.js";
@@ -63,6 +63,11 @@ export function Palette({ open }: { open: boolean }) {
     input?.focus();
     if (stage.stage === "ask") input?.select();
   }, [open, stage]);
+  // an ask with nothing left to ask for (its kind or type gone) closes: never an empty sheet
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-checked whenever the request changes
+  useEffect(() => {
+    if (open && isDeadAsk()) setOverlay(null);
+  }, [open, stage, req]);
   const back = () => {
     paletteBack();
     // a held Backspace's repeats must not eat the query it returns to
