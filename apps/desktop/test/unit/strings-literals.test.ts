@@ -102,6 +102,7 @@ const OPT_OUTS: Record<string, OptOut> = {
   'look/kit/IconButton.tsx: .join(" ");': CLASS_LIST,
   'look/kit/EmptyState.tsx: .join(" ");': CLASS_LIST,
   'look/kit/Notice.tsx: .join(" ");': CLASS_LIST,
+  'look/kit/Viewport.tsx: .join(" ");': CLASS_LIST,
   'look/kit/Dialog.tsx: .join(" ")}': CLASS_LIST,
   'look/icons.tsx: .join(" ");': CLASS_LIST,
   'look/kit/RowButton.tsx: className={["k-rowbtn", className].filter(Boolean).join(" ")}':

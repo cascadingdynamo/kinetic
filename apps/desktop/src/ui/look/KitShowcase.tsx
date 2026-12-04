@@ -2,7 +2,14 @@
  * The kit on one page (shown at `#kit`), for reviewing the look with the owner and for screenshot
  * checks at 1280x800 and 4K. Not a product screen.
  */
-import { type ReactNode, useCallback, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { userText } from "../../shared/strings/index.js";
 import {
   AlertIcon,
@@ -61,6 +68,7 @@ import { Toast, ToastStack } from "./kit/Toast.js";
 import { Toggle } from "./kit/Toggle.js";
 import { Tooltip } from "./kit/Tooltip.js";
 import type { Text } from "./kit/text.js";
+import { useViewport, Viewport } from "./kit/Viewport.js";
 import { Announce, VisuallyHidden } from "./kit/VisuallyHidden.js";
 
 /** Sample words: the showcase shows the kit, not app copy, so its words are data, not strings keys. */
@@ -92,6 +100,28 @@ export function KitStatus() {
         badges={[<Badge key="error" name="error" tone="bad" icon={<ErrorIcon />} count={2} />]}
       />
     </>
+  );
+}
+
+/** A Viewport over a 16:9 sheet of squares, at 100% (drag to pan, Ctrl+wheel to zoom). */
+function ViewportDemo() {
+  const view = useViewport({ axis: "xy", min: 0.25, max: 4, content: { w: 16, h: 9 } });
+  // starts at four times fit once measured, so there is something to pan to
+  const measured = view.size.w > 0;
+  const { setScale, fitScale } = view;
+  const started = useRef(false);
+  useEffect(() => {
+    if (!measured || started.current) return;
+    started.current = true;
+    setScale(fitScale * 4);
+  }, [measured, setScale, fitScale]);
+  return (
+    <Viewport view={view} className="k-kit-viewport" onDoubleClick={() => view.fit()}>
+      <div
+        className="k-kit-viewport-sheet"
+        style={{ "--k-kit-vp-unit": view.scale } as CSSProperties}
+      />
+    </Viewport>
   );
 }
 
@@ -477,6 +507,7 @@ export function KitShowcase({
               label={u("Playhead")}
             />
           </div>
+          <ViewportDemo />
         </div>
       </section>
 

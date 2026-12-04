@@ -15,28 +15,16 @@
   background: var(--k-bg);
 }
 
-/* ---- the stage ---- */
-.k-preview-viewport {
+/* ---- the stage: a kit Viewport (pan and zoom) with the error notice over it ---- */
+.k-preview-area {
   position: relative;
+  display: flex;
   flex: 1;
   min-height: 0;
-  overflow: hidden;
-  touch-action: none;
 }
-.k-preview-viewport--big {
-  overflow: auto;
-  cursor: grab;
-}
-.k-preview-viewport--big:active {
-  cursor: grabbing;
-}
-.k-preview-stagewrap {
-  display: grid;
-  place-items: center;
-  min-width: 100%;
-  min-height: 100%;
-  width: max-content;
-  height: max-content;
+.k-preview-viewport {
+  flex: 1;
+  min-width: 0;
 }
 .k-preview-stage {
   position: relative;

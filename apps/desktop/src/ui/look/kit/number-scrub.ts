@@ -146,8 +146,9 @@ export interface ScrubEvents {
 }
 
 export interface Scrub {
-  /** The pointer is at `x`; the keys held now set how fast the next pixels count. */
-  move(x: number, keys: StepKeys): void;
+  /** The pointer is at `x` (and `y`, for a drag in two directions such as the Viewport's pan);
+      the keys held now set how fast the next pixels count. */
+  move(x: number, keys: StepKeys, y?: number): void;
   /** Let go: keeps the value. */
   end(): void;
   /** Esc: puts the start value back. */
@@ -225,7 +226,12 @@ type Capturing = EventTarget & {
   hasPointerCapture?: (id: number) => boolean;
 };
 
-type PointerLike = Event & { clientX: number; shiftKey: boolean; ctrlKey: boolean };
+type PointerLike = Event & {
+  clientX: number;
+  clientY: number;
+  shiftKey: boolean;
+  ctrlKey: boolean;
+};
 
 /**
  * Wires a scrub to its pointer and Esc until it ends, and returns `abort` (the field unmounting
@@ -236,7 +242,10 @@ type PointerLike = Event & { clientX: number; shiftKey: boolean; ctrlKey: boolea
 export function wireScrub(w: ScrubWiring): () => void {
   const target = w.target as Capturing;
   let live = true;
-  const move = (e: Event) => w.scrub.move((e as PointerLike).clientX, e as PointerLike);
+  const move = (e: Event) => {
+    const p = e as PointerLike;
+    w.scrub.move(p.clientX, p, p.clientY);
+  };
   let cancelled = false;
   const up = () => {
     finish();

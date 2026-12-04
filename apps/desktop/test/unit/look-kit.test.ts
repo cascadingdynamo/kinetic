@@ -807,8 +807,6 @@ export function extensionCssFindings(name: string, css: string): string[] {
 
 /** Opt-outs: `"<path>: <source line>": "<reason>"`. */
 const INTERACTIVE_OPT_OUTS: Record<string, OptOut> = {
-  "panels/preview/PreviewPanel.tsx: <div":
-    "the preview viewport is a pointer zoom and pan surface (the keyboard has the View commands); becomes a kit Viewport when the M3 Timeline needs one",
   "shell/MenuBar.tsx: <button":
     "the menu bar is one composite widget (roving arrow keys, click-to-close timing); becomes a kit MenuBar if a second menu bar appears",
   'commands/Palette.tsx: <div id={listId} role="listbox" aria-label={t("palette.list")} className="k-palette-list">':
@@ -1114,7 +1112,6 @@ describe("interactive elements", () => {
       [
         'commands/Palette.tsx: <div id={listId} role="listbox" aria-label={t("palette.list")} className="k-palette-list">',
         'commands/Palette.tsx: role="option"',
-        "panels/preview/PreviewPanel.tsx: <div",
         "shell/MenuBar.tsx: <button",
       ].sort(),
     );

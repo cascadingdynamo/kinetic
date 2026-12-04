@@ -985,6 +985,30 @@ textarea {
 /* A time ruler (look page option D): labels on top, ticks along the bottom, an accent playhead
    with a triangle, and brackets for the in and out points with what lies outside dimmed. Every
    part sits in the ruler's fixed box: no value, range or format moves anything. */
+/* ---- Viewport (Viewport.tsx): pan and zoom over content; the content sits at the view's offset ---- */
+.k-viewport {
+  position: relative;
+  overflow: hidden;
+  /* the viewport has every pointer gesture; on axis x a vertical touch scroll stays the page's */
+  touch-action: none;
+}
+.k-viewport--x {
+  touch-action: pan-y;
+}
+.k-viewport--pannable {
+  cursor: grab;
+}
+.k-viewport--panning {
+  cursor: grabbing;
+}
+.k-viewport-content {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: max-content;
+  transform-origin: 0 0;
+}
+
 .k-scrubber {
   position: relative;
   height: var(--k-scrubber-h);
@@ -1627,6 +1651,25 @@ button.k-status-item:hover {
   gap: var(--k-space-2);
   min-width: var(--k-kit-tile-min);
   padding: 0 var(--k-space-2);
+}
+.k-kit-viewport {
+  flex: 1 1 0;
+  min-width: var(--k-kit-tile-min);
+  height: var(--k-kit-viewport-h);
+}
+.k-kit-viewport-sheet {
+  /* 16 by 9 units, each the token's length times --k-kit-vp-unit (the view's scale) */
+  width: calc(16 * var(--k-kit-viewport-unit) * var(--k-kit-vp-unit));
+  height: calc(9 * var(--k-kit-viewport-unit) * var(--k-kit-vp-unit));
+  background-color: var(--k-panel-2);
+  background-image: conic-gradient(
+    var(--k-line) 25%,
+    transparent 0 50%,
+    var(--k-line) 0 75%,
+    transparent 0
+  );
+  background-size: calc(2 * var(--k-kit-viewport-unit) * var(--k-kit-vp-unit))
+    calc(2 * var(--k-kit-viewport-unit) * var(--k-kit-vp-unit));
 }
 .k-kit-grid {
   display: grid;

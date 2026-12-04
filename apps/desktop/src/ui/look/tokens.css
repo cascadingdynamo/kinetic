@@ -231,8 +231,10 @@
   --k-num-field-h: 24px; /* an InlineNumber field's value box: 24px meets WCAG 2.5.8 */
   --k-num-unit-w: 3ch; /* an InlineNumber field's unit slot, held whether it shows a unit or not */
   --k-kit-tile-min: 200px; /* a showcase tile */
+  --k-kit-viewport-h: 120px; /* the showcase's Viewport */
+  --k-kit-viewport-unit: 1px; /* one content unit of the showcase's Viewport at scale 1 */
   --k-report-pre-max-h: 200px; /* the crash report's text box */
-  --k-preview-pad: 24px; /* space around the picture at Fit (PreviewPanel.tsx reads it) */
+  --k-viewport-pad: 24px; /* space around the content at Fit (kit Viewport reads it) */
 
   /* Focus: always a 2px accent ring, offset so it reads on any fill */
   --k-focus: 2px solid var(--k-accent);
