@@ -9,6 +9,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { KeyboardInputEvent, MouseInputEvent, MouseWheelInputEvent } from "electron";
 import { startDriver, withNotes } from "./electron-harness.js";
+import { TABBABLE, tabFailure, tabLimit } from "./tab-limit.js";
 
 /**
  * A new, empty test profile (userData) folder. All of them live under one parent, so the
@@ -540,14 +541,19 @@ export async function launchApp(o: {
 export async function tabInto(
   app: AppHarness,
   selector: string,
-  maxPresses = 120,
+  maxPresses?: number,
 ): Promise<{ presses: number; first: string }> {
   const inside = () =>
     app.ui(`!!document.activeElement?.closest(${JSON.stringify(selector)})`) as Promise<boolean>;
   // Which element has the focus, as an identity (not a description: sibling buttons look alike).
   const mark = () => app.ui("window.__tabMark = document.activeElement; true");
+  // One full cycle of the page's tabbable elements, counted once (tab-limit.ts).
+  const tabbable = (await app.ui(
+    `document.querySelectorAll(${JSON.stringify(TABBABLE)}).length`,
+  )) as number;
+  const limit = maxPresses ?? tabLimit(tabbable);
   let first = "";
-  for (let i = 0; i < maxPresses; i++) {
+  for (let i = 0; i < limit; i++) {
     if (await inside()) return { presses: i, first };
     await mark();
     app.input({ type: "keyDown", keyCode: "Tab" });
@@ -557,6 +563,6 @@ export async function tabInto(
     });
     if (i === 0) first = (await app.ui("document.activeElement?.className ?? ''")) as string;
   }
-  if (!(await inside())) throw new Error(`Tab never reached ${selector}`);
-  return { presses: maxPresses, first };
+  if (!(await inside())) throw new Error(tabFailure(selector, limit, tabbable));
+  return { presses: limit, first };
 }

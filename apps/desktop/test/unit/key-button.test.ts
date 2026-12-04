@@ -1,4 +1,4 @@
-/** KeyButton: the names a screen reader hears, and the arrows disabled at the ends. */
+/** KeyButton: what a screen reader hears (a toggle named Keyframe, described by its easing), and the arrows at the ends. */
 import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -18,44 +18,59 @@ const render = (p: Partial<KeyButtonProps>) =>
       ...p,
     }),
   );
+/** The opening tag of the button named `name`. */
+const button = (html: string, name: string) =>
+  new RegExp(`<button[^>]*aria-label="${name}"[^>]*>`).exec(html)?.[0] ?? "";
 
-describe("KeyButton names", () => {
-  it("names the action for each state", () => {
-    expect(render({ state: "off" })).toContain('aria-label="Add Keyframe"');
-    expect(render({ state: "between" })).toContain('aria-label="Add Keyframe, Between Keyframes"');
+describe("KeyButton diamond", () => {
+  it("is always named Keyframe, pressed only on a keyframe", () => {
+    for (const state of ["off", "between", "on-key"] as const) {
+      const b = button(render({ state }), "Keyframe");
+      expect(b, state).not.toBe("");
+      expect(b.includes('aria-pressed="true"'), state).toBe(state === "on-key");
+      expect(b.includes('aria-pressed="false"'), state).toBe(state !== "on-key");
+    }
   });
-  it("names the easing on a keyframe", () => {
+  it("is described by its easing on a keyframe", () => {
     for (const [easing, word] of [
       ["linear", "Linear"],
       ["eased", "Eased"],
       ["hold", "Hold"],
       ["custom", "Custom"],
     ] as const)
-      expect(render({ state: "on-key", easing })).toContain(
-        `aria-label="Remove Keyframe, ${word}"`,
+      expect(button(render({ state: "on-key", easing }), "Keyframe")).toContain(
+        `aria-description="${word}"`,
       );
   });
-  it("names the arrows", () => {
-    const html = render({});
-    expect(html).toContain('aria-label="Previous Keyframe"');
-    expect(html).toContain('aria-label="Next Keyframe"');
+  it("says Between Keyframes between two, and nothing with none", () => {
+    expect(button(render({ state: "between" }), "Keyframe")).toContain(
+      'aria-description="Between Keyframes"',
+    );
+    expect(button(render({ state: "off" }), "Keyframe")).not.toContain("aria-description");
   });
 });
 
 describe("KeyButton arrows", () => {
-  const disabled = (html: string, name: string) =>
-    new RegExp(`<button[^>]*aria-label="${name}"[^>]*disabled`).test(html) ||
-    new RegExp(`<button[^>]*disabled[^>]*aria-label="${name}"`).test(html);
-  it("are enabled with keyframes on both sides", () => {
-    const html = render({});
-    expect(disabled(html, "Previous Keyframe")).toBe(false);
-    expect(disabled(html, "Next Keyframe")).toBe(false);
+  const prev = (p: Partial<KeyButtonProps>) => button(render(p), "Previous Keyframe");
+  const next = (p: Partial<KeyButtonProps>) => button(render(p), "Next Keyframe");
+  it("are named and live with keyframes on both sides", () => {
+    expect(prev({})).not.toContain("disabled");
+    expect(next({})).not.toContain("disabled");
   });
-  it("are disabled at the ends", () => {
-    expect(disabled(render({ hasPrev: false }), "Previous Keyframe")).toBe(true);
-    expect(disabled(render({ hasNext: false }), "Next Keyframe")).toBe(true);
+  it("are aria-disabled at the ends, not disabled, so a focused arrow keeps the focus", () => {
+    expect(prev({ hasPrev: false })).toContain('aria-disabled="true"');
+    expect(prev({ hasPrev: false })).not.toMatch(/\sdisabled(=|\s|>)/);
+    expect(next({ hasNext: false })).toContain('aria-disabled="true"');
+    expect(next({ hasNext: false })).not.toMatch(/\sdisabled(=|\s|>)/);
   });
-  it("the diamond stays enabled at both ends", () => {
-    expect(disabled(render({ hasPrev: false, hasNext: false }), "Add Keyframe")).toBe(false);
+  it("the whole control disabled disables all three for real", () => {
+    const html = render({ disabled: true });
+    for (const n of ["Previous Keyframe", "Keyframe", "Next Keyframe"])
+      expect(button(html, n)).toMatch(/\sdisabled(=|\s|>)/);
+  });
+  it("the diamond stays live at both ends", () => {
+    expect(button(render({ hasPrev: false, hasNext: false }), "Keyframe")).not.toContain(
+      "disabled",
+    );
   });
 });

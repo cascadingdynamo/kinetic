@@ -113,6 +113,9 @@ interface FieldBaseProps extends SharedProps {
   /** Shown after the value in a slot of fixed width ("px", "%", "°"), cut with an ellipsis (its
       words then its tooltip); read after the value. */
   unit?: Text<"label"> | undefined;
+  /** No name column: the name is only the accessible name (a number inside another control,
+      such as a colour field's alpha). Scrub then starts from the box. */
+  compact?: boolean;
   /** What an arrow press or SCRUB_PX_PER_STEP pixels of scrub add. Default 1. */
   step?: number;
   /** Dimmed, out of the Tab order, no scrub. */
@@ -407,6 +410,7 @@ function InlineNumberField(props: InlineNumberFieldProps) {
     step = 1,
     scrub = false,
     disabled = false,
+    compact = false,
     mixed = false,
     onGestureStart,
     onGestureEnd,
@@ -544,6 +548,7 @@ function InlineNumberField(props: InlineNumberFieldProps) {
     (len > reserve ? " k-inline-num--over" : "") +
     (scrubs ? " k-inline-num--scrub" : "") +
     (scrubbing ? " k-inline-num--scrubbing" : "") +
+    (compact ? " k-inline-num--compact" : "") +
     (disabled ? " k-inline-num--disabled" : "") +
     (className ? ` ${className}` : "");
 
@@ -552,7 +557,7 @@ function InlineNumberField(props: InlineNumberFieldProps) {
     <span
       ref={nameEl}
       id={nameId}
-      className="k-inline-num-name"
+      className={compact ? "k-inline-num-name k-visually-hidden" : "k-inline-num-name"}
       onMouseDown={scrubs ? (e) => e.preventDefault() : undefined}
       onPointerDown={
         scrubs
@@ -585,7 +590,7 @@ function InlineNumberField(props: InlineNumberFieldProps) {
 
   return (
     <span className={cls} style={style}>
-      {nameCut ? (
+      {nameCut && !compact ? (
         <Tooltip title={name} describe={false} disabled={scrubbing}>
           {label}
         </Tooltip>

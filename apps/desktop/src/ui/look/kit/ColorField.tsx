@@ -1,21 +1,37 @@
 /**
  * ColorField: a colour edited three ways at once, in one row: a swatch that opens the system
- * picker (RGB), the hex code typed in a box, and the alpha as a percent (an InlineNumber field).
+ * picker (RGB), the hex code typed in a box, and the alpha as a percent (a compact InlineNumber).
  * The value is the engine's colour text: `#rrggbb` when alpha is 100%, else `#rrggbbaa`
  * (`parseColor` reads what is typed, `formatColor` writes what is kept). The swatch shows the
  * alpha over a checker, so a see-through colour reads as see-through.
  *
  * A typed code is kept on Enter or when the box loses focus; until then it is a draft and the
- * box shows it as typed. A code that is not a colour keeps the draft, marks the box invalid and
- * says what is wrong and what to type in the error line under the row. That line always holds
- * its height (`--k-field-error-h`), so an error appearing or clearing moves nothing. `name`
- * names the group (the colour's own name: "Fill"); the swatch and the box are named from it.
- * `onGestureStart` / `onGestureEnd` pass through to the alpha's scrub (see InlineNumber).
+ * box shows it as typed. Esc puts back the last kept colour. A code that is not a colour keeps
+ * the draft, marks the box invalid and says what is wrong and what to type in the one error
+ * line under the row. That line always holds its height (`--k-field-error-h`), so an error
+ * appearing or clearing moves nothing. A change of `value` from outside (undo) drops the draft.
+ * `name` names the group (the colour's own name: "Fill").
+ * One drag in the system picker is one gesture: `onGestureStart` on its first change,
+ * `onGestureEnd(true)` when the picker closes with a colour or the swatch loses focus (the
+ * picker's own cancel is not reported, so none is promised). The alpha's scrub uses the same two.
+ * `onChange` gets every live value in between.
  */
-import { formatColor, parseColor, type Rgba } from "@kinetic/engine";
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { t } from "../../../shared/strings/index.js";
 import { ErrorIcon } from "../icons.js";
+import {
+  alphaPercent,
+  escapeHex,
+  formatHex,
+  HEX_IDLE,
+  type HexState,
+  pickerSession,
+  readColor,
+  settleHex,
+  typeHex,
+  withAlphaPercent,
+  withPicked,
+} from "./color-field-logic.js";
 import { InlineNumber } from "./InlineNumber.js";
 import type { Text } from "./text.js";
 
@@ -33,11 +49,6 @@ export interface ColorFieldProps {
   className?: string;
 }
 
-/** What an unreadable value shows as: the engine never hands one over. */
-const UNREADABLE: Rgba = [0, 0, 0, 255];
-const alphaPercent = (a: number) => Math.round((a / 255) * 100);
-const alphaByte = (pct: number) => Math.round((pct / 100) * 255);
-
 export function ColorField({
   value,
   onChange,
@@ -48,20 +59,40 @@ export function ColorField({
   className,
 }: ColorFieldProps) {
   const id = useId();
-  const color = parseColor(value) ?? UNREADABLE;
-  const [draft, setDraft] = useState<string | null>(null);
-  const [invalid, setInvalid] = useState(false);
-  const shown = draft ?? formatColor(color);
+  const color = readColor(value);
+  const [hex, setHex] = useState<HexState>(HEX_IDLE);
+  const shown = hex.draft ?? formatHex(color);
+
+  // A new value from outside (an undo): what was being typed no longer applies.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the value changes
+  useEffect(() => setHex(HEX_IDLE), [value]);
 
   const settle = () => {
-    if (draft === null) return;
-    const read = parseColor(draft.trim());
-    if (!read) return setInvalid(true);
-    setDraft(null);
-    setInvalid(false);
-    const next = formatColor(read);
-    if (next !== formatColor(color)) onChange(next);
+    const r = settleHex(hex, value);
+    setHex(r.state);
+    if (r.commit !== undefined) onChange(r.commit);
   };
+
+  // The picker's session; the callbacks it calls are always the latest.
+  const latest = useRef({ onGestureStart, onGestureEnd });
+  latest.current = { onGestureStart, onGestureEnd };
+  const [session] = useState(() =>
+    pickerSession({
+      start: () => latest.current.onGestureStart?.(),
+      end: (kept) => latest.current.onGestureEnd?.(kept),
+    }),
+  );
+  const pick = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const el = pick.current;
+    // React's onChange is the native `input` (every live colour); the native `change` is the
+    // picker closing with one
+    el?.addEventListener("change", session.end);
+    return () => {
+      el?.removeEventListener("change", session.end);
+      session.end();
+    };
+  }, [session]);
 
   return (
     // biome-ignore lint/a11y/useSemanticElements: a group of three controls, named once
@@ -73,18 +104,22 @@ export function ColorField({
       <span className="k-colorfield-swatch">
         <span
           className="k-colorfield-fill"
-          style={{ "--k-colorfield": formatColor(color) } as never}
+          style={{ "--k-colorfield": formatHex(color) } as never}
         />
         <input
+          ref={pick}
           type="color"
           className="k-colorfield-pick"
           aria-label={t("kit.colorField.pick")}
           disabled={disabled}
-          value={formatColor([color[0], color[1], color[2], 255])}
+          value={formatHex([color[0], color[1], color[2], 255])}
           onChange={(e) => {
-            const rgb = parseColor(e.target.value);
-            if (rgb) onChange(formatColor([rgb[0], rgb[1], rgb[2], color[3]]));
+            const next = withPicked(color, e.target.value);
+            if (next === undefined) return;
+            session.input();
+            onChange(next);
           }}
+          onBlur={session.end}
         />
       </span>
       <input
@@ -92,17 +127,21 @@ export function ColorField({
         type="text"
         spellCheck={false}
         aria-label={t("kit.colorField.hex")}
-        aria-invalid={invalid || undefined}
-        aria-describedby={invalid ? `${id}-error` : undefined}
+        aria-invalid={hex.invalid || undefined}
+        aria-describedby={hex.invalid ? `${id}-error` : undefined}
         disabled={disabled}
         value={shown}
-        onChange={(e) => {
-          setDraft(e.target.value);
-          setInvalid(false);
-        }}
+        onChange={(e) => setHex(typeHex(e.target.value))}
         onBlur={settle}
         onKeyDown={(e) => {
           if (e.key === "Enter") settle();
+          else if (e.key === "Escape") {
+            const r = escapeHex(hex);
+            if (!r.handled) return; // not ours: a dialog's
+            e.preventDefault();
+            e.stopPropagation();
+            setHex(r.state);
+          }
         }}
       />
       <InlineNumber
@@ -113,14 +152,15 @@ export function ColorField({
         max={100}
         decimals={0}
         disabled={disabled ?? false}
+        compact
         scrub
-        onCommit={(pct) => onChange(formatColor([color[0], color[1], color[2], alphaByte(pct)]))}
+        onCommit={(pct) => onChange(withAlphaPercent(color, pct))}
         {...(onGestureStart ? { onGestureStart } : {})}
         {...(onGestureEnd ? { onGestureEnd } : {})}
         error={{ what: t("kit.colorField.alphaWhat"), fix: t("kit.colorField.alphaFix") }}
       />
       <span id={`${id}-error`} className="k-field-error k-field-error--line k-colorfield-error">
-        {invalid && (
+        {hex.invalid && (
           <>
             <ErrorIcon size="sm" />
             <span className="k-field-error-text">

@@ -248,7 +248,10 @@ textarea {
   height: var(--k-play-btn);
   color: var(--k-text);
 }
-.k-iconbtn:disabled {
+.k-iconbtn:disabled,
+.k-iconbtn[aria-disabled="true"],
+.k-iconbtn[aria-disabled="true"]:hover,
+.k-iconbtn[aria-disabled="true"]:active {
   background: transparent;
   color: var(--k-faint);
   cursor: default;
@@ -884,6 +887,10 @@ textarea {
   text-align: left;
   vertical-align: middle;
 }
+/* No name column (a colour field's alpha): just the box. */
+.k-inline-num--field.k-inline-num--compact {
+  grid-template-columns: var(--k-num-box-w);
+}
 /* A cut name's tooltip anchor fills the column, so the name inside it is cut at the column. */
 .k-inline-num--field > .k-tip-anchor {
   min-width: 0;
@@ -988,7 +995,6 @@ textarea {
   display: grid;
   grid-template-columns: var(--k-control-h) minmax(var(--k-colorfield-hex-w), 1fr) auto;
   align-items: center;
-  min-width: var(--k-colorfield-min-w);
   gap: var(--k-space-2);
 }
 .k-colorfield-swatch {
@@ -1753,7 +1759,7 @@ button.k-status-item:hover {
 }
 .k-kit-colors {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(var(--k-colorfield-min-w), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(var(--k-kit-colorfield-w), 1fr));
   gap: var(--k-space-4);
 }
 .k-kit-rowbtn {

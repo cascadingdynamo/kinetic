@@ -309,40 +309,35 @@ export const outputChecks = {
     slot: "errorFix",
     note: "After 'Not a colour.': the hex forms that work (#rrggbb, or #rrggbbaa with alpha). Keep the example code as it is.",
   },
-  "kit.keyButton.add": {
-    text: "Add Keyframe",
+  "kit.keyButton.label": {
+    text: "Keyframe",
     slot: "aria",
-    note: "Accessible name and tooltip of the diamond button on a property that has no keyframes yet: adds one at the playhead.",
+    note: "Accessible name and tooltip of the diamond button beside a property: adds a keyframe at the playhead, or removes the one under it. Whether the property has one here is its pressed state, and its easing is read as its description.",
   },
-  "kit.keyButton.addBetween": {
-    text: "Add Keyframe, Between Keyframes",
+  "kit.keyButton.between": {
+    text: "Between Keyframes",
     slot: "aria",
-    note: "Accessible name and tooltip of the diamond button when the playhead sits between two keyframes of the property: adds one at the playhead.",
-  },
-  "kit.keyButton.remove": {
-    text: "Remove Keyframe, {easing}",
-    slot: "aria",
-    note: "Accessible name and tooltip of the diamond button when the playhead is on a keyframe: removes it. {easing} is how the property moves from it (Linear, Eased, Hold, Custom).",
+    note: "Description read after the keyframe diamond's name when the playhead sits between two keyframes of the property (the diamond is not pressed).",
   },
   "kit.keyButton.linear": {
     text: "Linear",
     slot: "aria",
-    note: "Easing name: the value changes at a steady rate from one keyframe to the next. Used in the keyframe diamond's name.",
+    note: "Easing name: the value changes at a steady rate from one keyframe to the next. Read as the keyframe diamond's description when the playhead is on a keyframe.",
   },
   "kit.keyButton.eased": {
     text: "Eased",
     slot: "aria",
-    note: "Easing name: the value speeds up and slows down between keyframes. Used in the keyframe diamond's name.",
+    note: "Easing name: the value speeds up and slows down between keyframes. Read as the keyframe diamond's description when the playhead is on a keyframe.",
   },
   "kit.keyButton.hold": {
     text: "Hold",
     slot: "aria",
-    note: "Easing name: the value stays put until the next keyframe, then jumps. Used in the keyframe diamond's name.",
+    note: "Easing name: the value stays put until the next keyframe, then jumps. Read as the keyframe diamond's description when the playhead is on a keyframe.",
   },
   "kit.keyButton.custom": {
     text: "Custom",
     slot: "aria",
-    note: "Easing name: a curve the user shaped. Used in the keyframe diamond's name.",
+    note: "Easing name: a curve the user shaped. Read as the keyframe diamond's description when the playhead is on a keyframe.",
   },
   "kit.keyButton.prev": {
     text: "Previous Keyframe",

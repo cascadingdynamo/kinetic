@@ -250,6 +250,66 @@ describe("kit behaviour", () => {
     return { x: c[0] as number, y: c[1] as number };
   };
 
+  it("a colour field: Enter keeps a typed code, a bad one keeps its draft until Esc; a dimmed arrow keeps the focus", async () => {
+    const a = await openKit();
+    const FIELD = "[data-kit-colorkey] .k-colorfield:nth-child(1)";
+    const hex = `document.querySelector(${JSON.stringify(`${FIELD} .k-colorfield-hex`)})`;
+    const errorBox = `document.querySelector(${JSON.stringify(`${FIELD} .k-colorfield-error`)})`;
+    const typeText = (text: string) => {
+      for (const ch of text) {
+        a.input({ type: "keyDown", keyCode: ch });
+        a.input({ type: "char", keyCode: ch });
+        a.input({ type: "keyUp", keyCode: ch });
+      }
+    };
+    const replaceWith = async (text: string) => {
+      await a.ui(`(${hex}.focus(), ${hex}.select(), true)`);
+      typeText(text);
+    };
+    const hexValue = () => a.ui(`${hex}.value`);
+    const invalid = () => a.ui(`${hex}.getAttribute('aria-invalid')`);
+    const errorHeight = () => a.ui(`${errorBox}.getBoundingClientRect().height`);
+    const room = await errorHeight();
+
+    await replaceWith("#00FF00");
+    key(a, "Enter");
+    await vi.waitFor(async () => expect(await hexValue()).toBe("#00ff00"), {
+      timeout: INPUT_WAIT_MS,
+    });
+    expect(await invalid()).toBeNull();
+
+    await replaceWith("#12");
+    key(a, "Enter");
+    await vi.waitFor(async () => expect(await invalid()).toBe("true"), { timeout: INPUT_WAIT_MS });
+    expect(await hexValue()).toBe("#12"); // the draft stays
+    expect(await a.ui(`${errorBox}.textContent`)).toBe(
+      "Not a colour. Type # and 6 or 8 digits, like #ff6a4d.",
+    );
+    expect(await errorHeight()).toBe(room); // the line was always there: nothing moved
+    key(a, "Escape");
+    await vi.waitFor(async () => expect(await hexValue()).toBe("#00ff00"), {
+      timeout: INPUT_WAIT_MS,
+    });
+    expect(await invalid()).toBeNull();
+    expect(await a.ui(`${errorBox}.textContent`)).toBe("");
+
+    // leaving the box keeps a good code too
+    await replaceWith("#0000ff");
+    await a.ui("(document.activeElement.blur(), true)");
+    await vi.waitFor(async () => expect(await hexValue()).toBe("#0000ff"), {
+      timeout: INPUT_WAIT_MS,
+    });
+
+    // the first diamond's previous arrow is dimmed (aria-disabled), not disabled: Enter on it
+    // changes nothing and the focus stays
+    const prev = "document.querySelector('[data-kit-colorkey] .k-keybutton button')";
+    await a.ui(`(${prev}.focus(), true)`);
+    expect(await a.ui(`${prev}.getAttribute('aria-disabled')`)).toBe("true");
+    key(a, "Enter");
+    await a.settle();
+    expect(await a.ui(`document.activeElement === ${prev}`)).toBe(true);
+  });
+
   it("a segmented control: equal segments; arrows choose, and only focus a disabled one", async () => {
     const a = await openKit();
     const quality = await segments(a, "quality");

@@ -515,3 +515,13 @@ describe("the shortcut list (?)", () => {
     expect(section?.[2]).toContain(`id="${labelledBy}"`);
   });
 });
+
+describe("canonicalShortcut: the plus key", () => {
+  it("reads a lone + as the plus key, and a trailing + after modifiers as the key", async () => {
+    const { canonicalShortcut } = await import("../../src/ui/commands/keys.js");
+    expect(canonicalShortcut("+")).toBe("+");
+    expect(canonicalShortcut("Ctrl++")).toBe("Ctrl++");
+    expect(canonicalShortcut("ctrl+shift++")).toBe("Ctrl++"); // Shift is part of typing +
+    expect(canonicalShortcut("Shift++")).toBe("+");
+  });
+});
