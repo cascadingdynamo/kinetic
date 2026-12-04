@@ -50,7 +50,7 @@ describe("the frame value type", () => {
     const f = frameType.field();
     expect([f.min, f.max]).toEqual([0, 449]);
     expect(f.error.what).toBe("Not a frame or time.");
-    expect(f.error.fix).toBe("Type 0–449, or a time like 0:02.10.");
+    expect(f.error.fix).toBe("Type 0–449, a time like 0:02.10, or seconds like 2s.");
   });
 
   it("says what it takes and its range, for the quick box", () => {

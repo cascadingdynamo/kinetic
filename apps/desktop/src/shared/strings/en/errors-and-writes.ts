@@ -34,9 +34,9 @@ export const errorsAndWrites = {
     note: "Shown dim at the end of the quick box's frame field, after the typed frame: 120 … of 449. {last} is the project's last frame number.",
   },
   "preview.frame.invalid.fix": {
-    text: "Type {first}–{last}, or a time like 0:02.10.",
+    text: "Type {first}–{last}, a time like 0:02.10, or seconds like 2s.",
     slot: "errorFix",
-    note: "Follows the error above. {first} and {last} are the project's first and last frame numbers; 0:02.10 is an example time (minutes:seconds.frames) and stays as is.",
+    note: "Follows the error above. {first} and {last} are the project's first and last frame numbers; 0:02.10 is an example time (minutes:seconds.frames) and 2s an example in seconds; both stay as is.",
   },
   // Dock tabs and a narrow strip's hidden-tab list (layout/DockTabContent.tsx, layout/TabMore.tsx)
   "layout.tab.close": {
