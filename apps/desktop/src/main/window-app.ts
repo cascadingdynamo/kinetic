@@ -37,7 +37,7 @@ import { clampBounds, SettingsService, SettingsStores } from "./settings.js";
 import { DEFAULT_EXPORT_NAME } from "./settings-transfer.js";
 import { installSmokeHook, readyWhenShellMounts, smokeExit } from "./smoke.js";
 import { startApp } from "./start.js";
-import { finishQuitWrites, flushBoundMs, runQuit } from "./store-flush.js";
+import { finishQuitWrites, flushBoundMs, holdQuitForWrites, runQuit } from "./store-flush.js";
 import { createUiWindow } from "./ui-window.js";
 
 export interface WindowAppOptions {
@@ -241,17 +241,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
       log: (message, data) => diagnostics.log("warn", message, data),
       boundMs: flushBoundMs(slowMs),
     });
-  // `will-quit` can't wait for a write: hold the quit here until they have landed, then go on
-  let finishing: Promise<unknown> | undefined;
-  let finished = false;
-  app.on("before-quit", (e) => {
-    if (finished) return;
-    e.preventDefault();
-    finishing ??= finishWrites().finally(() => {
-      finished = true;
-      app.quit();
-    });
-  });
+  holdQuitForWrites(app, finishWrites);
   holdWindowClose(window);
   // Windows logoff or shutdown sends neither will-quit nor SIGTERM, only this, and Electron ends
   // the process right after it: everything it does is synchronous.

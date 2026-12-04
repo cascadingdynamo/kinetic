@@ -108,3 +108,35 @@ export async function runQuit(o: {
   }
   if (failed) throw failed.error;
 }
+
+/** The part of Electron's `app` the quit hold uses. */
+export interface QuitApp {
+  on(event: "before-quit", fn: (e: { preventDefault(): void }) => void): void;
+  quit(): void;
+}
+
+/**
+ * Holds every quit that goes through `before-quit` (a closed window, Ctrl+C, SIGTERM) until
+ * `finish` (the last writes, `finishQuitWrites`) has ended, then quits again. `will-quit` can't
+ * wait for a write, so the hold sits here. A quit made during the wait joins it. The quit made
+ * after the wait passes once: the `before-quit` it lets through arms the hold again, so a quit
+ * that then doesn't go through (a window's close held by an open question, cancelled) waits
+ * for the writes again the next time.
+ */
+export function holdQuitForWrites(app: QuitApp, finish: () => Promise<unknown>): void {
+  let finishing: Promise<unknown> | undefined;
+  let finished = false;
+  app.on("before-quit", (e) => {
+    if (finished) {
+      // this is the quit after the wait: let it go, and arm the hold for the next one
+      finished = false;
+      finishing = undefined;
+      return;
+    }
+    e.preventDefault();
+    finishing ??= finish().finally(() => {
+      finished = true;
+      app.quit();
+    });
+  });
+}

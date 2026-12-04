@@ -14,6 +14,7 @@ import {
   finishQuitWrites,
   flushBoundMs,
   flushStores,
+  holdQuitForWrites,
   runQuit,
 } from "../../src/main/store-flush.js";
 
@@ -185,5 +186,70 @@ describe("runQuit", () => {
       }),
     ).rejects.toThrow("channel closed");
     expect(s.order.at(-1)).toBe("exit 0");
+  });
+});
+
+describe("holdQuitForWrites", () => {
+  /**
+   * Electron's quit as far as the hold sees it: `quit()` emits `before-quit` at once; when no
+   * handler prevents it, the windows are asked to close, and a window whose close is held (a
+   * question is open) cancels the quit.
+   */
+  function fakeApp(o: { closeHeld: () => boolean }) {
+    let handler: ((e: { preventDefault(): void }) => void) | undefined;
+    const a = {
+      quits: 0,
+      on: (_event: "before-quit", fn: (e: { preventDefault(): void }) => void) => {
+        handler = fn;
+      },
+      quit: () => {
+        let prevented = false;
+        handler?.({
+          preventDefault: () => {
+            prevented = true;
+          },
+        });
+        if (!prevented && !o.closeHeld()) a.quits++;
+      },
+    };
+    return a;
+  }
+
+  it("a quit a question cancelled still waits for the writes the next time", async () => {
+    let held = true;
+    const app = fakeApp({ closeHeld: () => held });
+    let finishes = 0;
+    let done = Promise.resolve();
+    holdQuitForWrites(app, () => {
+      finishes++;
+      done = Promise.resolve();
+      return done.then(() => true);
+    });
+    app.quit(); // held for the writes, then let go: the open question cancels it
+    await vi.waitFor(() => expect(finishes).toBe(1));
+    await Promise.resolve();
+    expect(app.quits).toBe(0);
+    held = false; // the user answered the question and quits again
+    app.quit();
+    await vi.waitFor(() => expect(app.quits).toBe(1));
+    expect(finishes).toBe(2);
+  });
+
+  it("a quit during the wait joins it: the writes are waited for once", async () => {
+    const app = fakeApp({ closeHeld: () => false });
+    let finishes = 0;
+    let release = () => {};
+    holdQuitForWrites(app, () => {
+      finishes++;
+      return new Promise<boolean>((r) => {
+        release = () => r(true);
+      });
+    });
+    app.quit();
+    app.quit();
+    expect(finishes).toBe(1);
+    release();
+    await vi.waitFor(() => expect(app.quits).toBe(1));
+    expect(finishes).toBe(1);
   });
 });
