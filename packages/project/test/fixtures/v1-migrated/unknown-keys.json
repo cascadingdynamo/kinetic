@@ -1,0 +1,55 @@
+{
+  "__proto__": { "a": 1 },
+  "schemaVersion": 2,
+  "x-note": "made by hand",
+  "v1_checks_2": "all good",
+  "v1_checks": 0,
+  "settings": {
+    "width": 640,
+    "height": 360,
+    "fps": 24,
+    "durationFrames": 48,
+    "background": "#000000",
+    "extra": true
+  },
+  "assets": [],
+  "tracks": [
+    {
+      "id": "t1",
+      "v1_locked": true,
+      "name": "Main",
+      "v1_hidden": "yes",
+      "kind": "visual",
+      "v1_muted": 1,
+      "color": "red",
+      "clips": [
+        {
+          "id": "c1",
+          "v1_name": 7,
+          "component": "Box",
+          "v1_label_2": "important",
+          "v1_label": "taken",
+          "from": 0,
+          "v1_enabled": false,
+          "duration": 48,
+          "v1_group": "g1",
+          "v1_modifiers": [{ "keyframes": [{ "frame": 0, "value": 1 }] }],
+          "v1_label_2": "said twice",
+          "notes": { "keyframes": [{ "frame": 0, "value": "not a prop" }] },
+          "props": {
+            "size": { "keyframes": [{ "frame": 0, "value": 1 }] },
+            "10": { "keyframes": [{ "id": "k_0", "frame": 0, "value": 3 }, { "id": "k_1", "frame": 9, "value": 4 }] },
+            "fill": "#00ff00",
+            "size": {
+              "keyframes": [
+                { "id": "k_2", "frame": 0, "value": 10 },
+                { "id": "k_3", "frame": 47, "value": 20 }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "after": { "keyframes": [{ "frame": 0, "value": 0 }] }
+}

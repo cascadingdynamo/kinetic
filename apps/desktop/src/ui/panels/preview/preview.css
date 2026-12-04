@@ -35,16 +35,25 @@
   width: 100%;
   height: 100%;
 }
-.k-preview-error {
+/* a notice floating over the picture (an overlay: nothing moves when it comes or goes) */
+.k-preview-float {
   position: absolute;
   left: var(--k-space-3);
-  bottom: var(--k-space-3);
   display: flex;
   max-width: calc(100% - var(--k-space-5));
   padding: var(--k-space-1) var(--k-space-2);
   border-radius: var(--k-radius-sm);
   background: var(--k-raised);
   box-shadow: var(--k-shadow);
+}
+
+.k-preview-error {
+  bottom: var(--k-space-3);
+}
+
+/* the read-only notice (a project from a newer Kinetic) */
+.k-preview-readonly {
+  top: var(--k-space-3);
 }
 
 /* ---- safe zones (SafeZones.tsx): every mark is the text colour at a low strength ---- */

@@ -28,6 +28,7 @@ import {
   type FileIo,
   ioOf,
   type KeyedContent,
+  numberedName,
   parseJsonText,
   parseKeyed,
   renameWithRetry,
@@ -143,8 +144,7 @@ async function readExisting<T>(
     // not JSON: unusable, below
   }
   if (value !== undefined) return value;
-  if (write)
-    await writeNewFile((n) => (n === 1 ? `${file}.corrupt` : `${file}.corrupt.${n}`), bytes, io);
+  if (write) await writeNewFile(numberedName(file, ".corrupt", 2), bytes, io);
   // unusable: its backup (the last copy that loaded cleanly) is the base instead, if it reads
   try {
     return parse(parseJsonText(await io.readFile(`${file}.backup`)));

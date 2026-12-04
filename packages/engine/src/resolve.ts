@@ -1,6 +1,6 @@
 import type { ComponentRegistry, DrawTime } from "./component.js";
 import { type Animatable, resolveAnimatable } from "./keyframes.js";
-import { type PropDef, p, propValueSchema } from "./props.js";
+import { PROP_KIND_TRAITS, type PropDef, p, propValueSchema } from "./props.js";
 import { defaultTransform, TRANSFORM_KEYS, type Transform } from "./transform.js";
 
 /** Minimal structural view of a project; the project package's `Project` satisfies it. */
@@ -11,6 +11,18 @@ export interface ResolvableClip {
   duration: number;
   props: Record<string, unknown>;
   transform?: Partial<Record<keyof Transform, Animatable<number>>>;
+  /** Absent means true. A disabled clip is not drawn or heard. */
+  enabled?: boolean;
+}
+
+/** The part of an audio clip the mix needs. */
+export interface ResolvableAudioClip {
+  id: string;
+  asset: string;
+  from: number;
+  duration: number;
+  volume?: number;
+  enabled?: boolean;
 }
 
 export interface ResolvableProject {
@@ -22,9 +34,31 @@ export interface ResolvableProject {
     background: string;
   };
   tracks: ReadonlyArray<
-    | { kind: "visual"; clips: ReadonlyArray<ResolvableClip> }
-    | { kind: "audio"; clips: ReadonlyArray<unknown> }
+    | { kind: "visual"; clips: ReadonlyArray<ResolvableClip>; hidden?: boolean }
+    | { kind: "audio"; clips: ReadonlyArray<unknown>; muted?: boolean }
   >;
+}
+
+/**
+ * The audio clips an audio mix plays: those on audio tracks that are not muted, minus disabled
+ * clips. (Locked tracks still play: a lock is an editing rule.)
+ *
+ * Kinetic has no audio export yet, so nothing calls this today. It is the required entry point
+ * for that mix (and any audio preview): build the mix from this list, never from
+ * `project.tracks` directly, so muted tracks and disabled clips stay silent.
+ */
+export function audibleAudioClips(project: {
+  tracks: ReadonlyArray<{ kind: string; clips: ReadonlyArray<unknown>; muted?: boolean }>;
+}): ResolvableAudioClip[] {
+  const out: ResolvableAudioClip[] = [];
+  for (const track of project.tracks) {
+    if (track.kind !== "audio" || track.muted === true) continue;
+    // The cast relies on the project schema having validated audio clips.
+    for (const clip of track.clips as ReadonlyArray<ResolvableAudioClip>) {
+      if (clip.enabled !== false) out.push(clip);
+    }
+  }
+  return out;
 }
 
 export interface DrawItem {
@@ -48,14 +82,8 @@ export interface DrawList {
 const numberSchema = propValueSchema(p.number());
 
 function resolveProp(def: PropDef, value: unknown, frame: number): unknown {
-  switch (def.kind) {
-    case "number":
-    case "int":
-    case "color":
-      return resolveAnimatable(value as Animatable<unknown>, frame, def.kind);
-    default:
-      return value;
-  }
+  const { interp } = PROP_KIND_TRAITS[def.kind];
+  return interp === "none" ? value : resolveAnimatable(value as Animatable<unknown>, frame, interp);
 }
 
 /** Pure: what is on screen at `frame`, in draw order (track 0 first). */
@@ -72,8 +100,9 @@ export function resolveFrame(
   }
   const items: DrawItem[] = [];
   for (const track of project.tracks) {
-    if (track.kind !== "visual") continue;
+    if (track.kind !== "visual" || track.hidden === true) continue;
     for (const clip of track.clips) {
+      if (clip.enabled === false) continue;
       if (frame < clip.from || frame >= clip.from + clip.duration) continue;
       const propIssues: string[] = [];
 
