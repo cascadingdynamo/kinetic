@@ -509,12 +509,37 @@ describe("lockWithMemory (lock, then the memory floor, never waiting for memory 
 });
 
 /**
- * Starts the helper around a child that writes its pid to `name` and runs until its stdin
- * closes.
+ * Code for a helper process that writes its pid to `marker` in one step (a temp file, then a
+ * rename), so a marker that exists is never empty: a plain writeFileSync creates the file
+ * before it writes, and a test that polls can read "" in between (#158).
  */
-function contender(name: string, env: Record<string, string | undefined> = {}, helper = HELPER) {
+const writeMarker = (marker: string) =>
+  `{ const fs = require("node:fs"); fs.writeFileSync(${JSON.stringify(`${marker}.tmp`)}, String(process.pid)); fs.renameSync(${JSON.stringify(`${marker}.tmp`)}, ${JSON.stringify(marker)}); }`;
+
+/** The pid a helper wrote to `marker` (writeMarker); throws unless it is a real pid. */
+const markerPid = (marker: string) => {
+  const pid = Number(readFileSync(marker, "utf8"));
+  if (!Number.isInteger(pid) || pid <= 0) throw new Error(`no pid in ${marker}`);
+  return pid;
+};
+
+/** Code for a helper process that runs until its stdin closes. */
+const UNTIL_STDIN_ENDS = `process.stdin.resume(); process.stdin.on("end", () => process.exit(0));`;
+/** Code for a helper process that runs until it is killed, as real commands do (npm, vitest). */
+const UNTIL_KILLED = "setInterval(() => {}, 1000);";
+
+/**
+ * Starts the helper around a child that writes its pid to `name`, then runs `body` (by default
+ * until its stdin closes).
+ */
+function contender(
+  name: string,
+  env: Record<string, string | undefined> = {},
+  helper = HELPER,
+  body = UNTIL_STDIN_ENDS,
+) {
   const marker = join(dir, name);
-  const script = `require("node:fs").writeFileSync(${JSON.stringify(marker)}, String(process.pid)); process.stdin.resume(); process.stdin.on("end", () => process.exit(0));`;
+  const script = `${writeMarker(marker)} ${body}`;
   const base: Record<string, string | undefined> = { ...process.env };
   delete base.CI;
   delete base.KINETIC_HEAVY_LOCK_HELD;
@@ -545,7 +570,9 @@ const ISOLATED = {
   XDG_CACHE_HOME: CACHE_HOME,
 };
 const end = (c: ChildProcess) => c.stdin?.end();
+/** Whether process `pid` exists. Never true for 0 or less (kill(0) means our own group). */
 const alive = (pid: number) => {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
     process.kill(pid, 0);
     return true;
@@ -722,9 +749,10 @@ describe("heavy-lock CLI (flock)", () => {
   it.skipIf(process.platform === "win32")(
     "when the lock owner is SIGKILLed, its command dies too and the lock is free",
     async () => {
-      const a = contender("kill-a");
+      // not ended by its stdin closing with the owner: only the lock's guard can end it
+      const a = contender("kill-a", {}, HELPER, UNTIL_KILLED);
       await vi.waitFor(() => expect(existsSync(a.marker)).toBe(true), { timeout: 10_000 });
-      const commandPid = Number(readFileSync(a.marker, "utf8"));
+      const commandPid = markerPid(a.marker);
       expect(alive(commandPid)).toBe(true);
       a.child.kill("SIGKILL");
       await a.exited;
