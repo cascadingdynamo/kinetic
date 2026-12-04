@@ -160,7 +160,12 @@ export function holdQuitForWrites(
           // runs on. The session goes back to running, there is no quit again, and the hold is
           // armed for the next one. stopAgents is a no-op until M3: agent work added then must
           // make its stop resumable (or block input during the hold), since it was stopped.
-          resumed();
+          // the chain is voided: a resume that throws is logged, never an unhandled rejection
+          try {
+            resumed();
+          } catch (error) {
+            failed(String(error));
+          }
           return;
         }
         finished = true;

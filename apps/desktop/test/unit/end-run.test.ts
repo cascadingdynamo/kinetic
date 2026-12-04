@@ -352,4 +352,22 @@ describe("holdQuitForWrites and the close guard", () => {
     await vi.waitFor(() => expect(a.quits).toBe(1));
     expect(resumed).toHaveBeenCalledTimes(1);
   });
+
+  it("a resume that throws is logged, never an unhandled rejection", async () => {
+    const a = app();
+    const failed = vi.fn();
+    holdQuitForWrites(a, async () => {}, {
+      closeHeld: (() => {
+        let asks = 0;
+        return () => asks++ > 0; // not held at the quit, held by the ending's end
+      })(),
+      resumed: () => {
+        throw new Error("marker locked");
+      },
+      failed,
+    });
+    a.quit();
+    await vi.waitFor(() => expect(failed).toHaveBeenCalledWith("Error: marker locked"));
+    expect(a.quits).toBe(0);
+  });
 });
