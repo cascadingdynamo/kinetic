@@ -15,7 +15,6 @@ import { CrashDialog } from "./CrashDialog.js";
 import { Dock } from "./Dock.js";
 import { FileDropOverlay } from "./FileDropOverlay.js";
 import { PlaybackStatus, VideoSizeStatus } from "./PlaybackStatus.js";
-import { RestartPrompt } from "./RestartPrompt.js";
 import { SettingsDialog } from "./SettingsDialog.js";
 import { StartScreen } from "./StartScreen.js";
 import { StatusBar } from "./StatusBar.js";
@@ -81,7 +80,6 @@ export function App({ menuBar, children }: AppProps) {
       <Palette open={overlay === "palette"} />
       <ShortcutList open={overlay === "shortcuts"} />
       <SettingsDialog open={overlay === "settings"} />
-      <RestartPrompt open={overlay === "restart"} />
       <CrashDialog />
       <FileDropOverlay />
       <Toasts toasts={toasts} onDismiss={dismiss} />

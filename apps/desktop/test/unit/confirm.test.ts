@@ -17,7 +17,7 @@ vi.mock("../../src/ui/history.js", async (original) => ({
   applyOp: (...a: unknown[]) => applyOp(...a),
 }));
 
-import { confirm, confirmEdit } from "../../src/ui/look/kit/confirm.js";
+import { confirm, confirmEdit, settledAnswer } from "../../src/ui/look/kit/confirm.js";
 import {
   listSettings,
   loadSettings,
@@ -124,6 +124,58 @@ describe("confirmEdit and its askSetting", () => {
       // @ts-expect-error confirmEdit resolves to void: there is no answer to test
       if (await confirmEdit({ title: text("Delete?"), action: text("Delete"), edit: EDIT })) return;
     };
+    expect(never).toBeTypeOf("function");
+  });
+});
+
+describe("the checkbox's follow-up (afterwards)", () => {
+  const steps: string[] = [];
+  beforeEach(() => {
+    steps.length = 0;
+  });
+  const afterwards = {
+    label: text("Restart Kinetic Afterwards"),
+    busy: text("Saving…"),
+    run: async () => {
+      steps.push("afterwards");
+    },
+    declined: () => steps.push("declined"),
+  };
+  const run = async () => {
+    steps.push("run");
+  };
+  const phases: string[] = [];
+  const phase = (p: string) => phases.push(p);
+
+  it("ticked: the action runs first, then the follow-up, each under its own busy words", async () => {
+    phases.length = 0;
+    await settledAnswer({ run, afterwards }, true, phase);
+    expect(steps).toEqual(["run", "afterwards"]);
+    expect(phases).toEqual(["run", "afterwards"]);
+  });
+  it("unticked: the action runs, the follow-up doesn't, and its owner hears it was declined", async () => {
+    await settledAnswer({ run, afterwards }, false);
+    expect(steps).toEqual(["run", "declined"]);
+  });
+  it("an action that answers false changed nothing: no follow-up, nothing declined", async () => {
+    await settledAnswer({ run: async () => false, afterwards }, true);
+    expect(steps).toEqual([]);
+  });
+  it("an action that fails rejects, and the follow-up never runs", async () => {
+    const failing = async () => {
+      throw new Error("no disk");
+    };
+    await expect(settledAnswer({ run: failing, afterwards }, true)).rejects.toThrow("no disk");
+    expect(steps).toEqual([]);
+  });
+  it("a follow-up that rejects doesn't undo the answer: the action was done", async () => {
+    const bad = { ...afterwards, run: async () => Promise.reject(new Error("restart failed")) };
+    await expect(settledAnswer({ run, afterwards: bad }, true)).resolves.toBeUndefined();
+  });
+  it("a follow-up needs an action to follow: a type error without run", () => {
+    const never = () =>
+      // @ts-expect-error afterwards comes only with run (and busy)
+      confirm({ title: text("Reset All Settings?"), action: text("Reset All"), afterwards });
     expect(never).toBeTypeOf("function");
   });
 });

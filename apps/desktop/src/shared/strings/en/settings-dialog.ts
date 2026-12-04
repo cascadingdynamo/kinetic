@@ -149,24 +149,19 @@ export const settingsDialog = {
     note: "Tooltip and accessible name of the status bar badge (a clockwise circular arrow) shown while a changed setting waits for a restart; clicking it offers Restart Now. {names} lists the settings' names, joined as the language joins a list (Language and Runs Kept); {count} is how many.",
   },
   "settings.restart.title": {
-    text: "Restart Kinetic",
-    slot: "title",
-    note: "Title of the small prompt shown when the Settings dialog closes with a changed setting that applies after a restart (or the status bar's restart badge is clicked).",
+    text: "Restart Kinetic?",
+    slot: "confirm",
+    note: "Title of the question shown when the Settings dialog closes with a changed setting that applies after a restart (or the status bar's restart badge is clicked).",
   },
   "settings.restart.body": {
-    text: "{count, plural, one {{names} applies after Kinetic restarts.} other {{names} apply after Kinetic restarts.}}",
+    text: "{count, plural, one {{names} applies after a restart. Kinetic saves {project}, then closes and opens it again. Undo history starts fresh.} other {{names} apply after a restart. Kinetic saves {project}, then closes and opens it again. Undo history starts fresh.}}",
     slot: "description",
-    note: "First line of the restart prompt. {names} lists the changed settings' names, joined as the language joins a list (Language and Runs Kept); {count} is how many.",
+    note: "The restart question's text while a project is open: which settings wait, then what restarting does. {names} lists the changed settings' names, joined as the language joins a list (Language and Runs Kept); {count} is how many; {project} is the open project's folder name. The history of Undo is not kept across a restart.",
   },
-  "settings.restart.reopens": {
-    text: "Kinetic saves {project}, then closes and opens it again. Undo history starts fresh.",
+  "settings.restart.bodyNone": {
+    text: "{count, plural, one {{names} applies after a restart. Kinetic saves your settings, then closes and opens again.} other {{names} apply after a restart. Kinetic saves your settings, then closes and opens again.}}",
     slot: "description",
-    note: "Second line of the restart prompt while a project is open: what restarting does. {project} is the project's folder name. The history of Undo is not kept across a restart.",
-  },
-  "settings.restart.reopensNone": {
-    text: "Kinetic saves your settings, then closes and opens again.",
-    slot: "description",
-    note: "Second line of the restart prompt when no project is open: what restarting does.",
+    note: "The restart question's text when no project is open: which settings wait, then what restarting does. {names} lists the changed settings' names, joined as the language joins a list (Language and Runs Kept); {count} is how many.",
   },
   "settings.restart.now": {
     text: "Restart Now",
@@ -182,6 +177,21 @@ export const settingsDialog = {
     text: "Later",
     slot: "button",
     note: "Restart prompt button: closes the prompt; the changes wait for the next start, and the status bar shows a restart badge until then.",
+  },
+  "settings.restart.afterwards": {
+    text: "Restart Kinetic Afterwards",
+    slot: "label",
+    note: "Checkbox, unticked, in the Import Settings and Reset All questions when the change includes a setting that applies after a restart (Language): ticked, the change is made, then Kinetic saves everything, closes and starts again. Unticked, the change waits for the next start.",
+  },
+  "settings.import.busy": {
+    text: "Importing…",
+    slot: "button",
+    note: "The Import button of the 'Import settings?' question while the settings are written; it can't be pressed then.",
+  },
+  "settings.resetAll.busy": {
+    text: "Resetting…",
+    slot: "button",
+    note: "The Reset All button of the 'Reset all settings?' question while the settings are reset; it can't be pressed then.",
   },
   "settings.restart.failed": {
     text: "Couldn't save before restarting, so Kinetic is still running",

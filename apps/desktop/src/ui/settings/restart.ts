@@ -2,9 +2,13 @@
  * Settings that apply after a restart, in the window (design: docs/superpowers/specs/
  * 2026-12-03-restart-prompt-design.md). Which ones wait is `restartPending` (registry.ts): the
  * value in use differs from the one this run started with. Here:
- * - the words that name them (`pendingWords`, the badge's and the prompt's);
- * - the prompt after the Settings dialog closes (`promptAfterSettings`): once per Settings
- *   session, only when what waits changed while it was open and something still waits;
+ * - the words that name them (`pendingWords`, the badge's and the question's);
+ * - the restart question (`showRestartPrompt`, the kit's `confirm`: Later or Restart Now), after
+ *   the Settings dialog closes (`promptAfterSettings`): once per Settings session, only when what
+ *   waits changed while it was open and something still waits, and not for a change whose
+ *   restart the user already turned down (`restartAfterwards`' unticked box);
+ * - "Restart Kinetic Afterwards" (`restartAfterwards`), the checkbox a confirmation offers when
+ *   its action changes a setting that applies after a restart (Import Settings, Reset All);
  * - the restart itself (`restartKinetic`, the `app.restart` command), through the app's ending
  *   (shell/app-ending.ts): agent work stops, the page writes what it holds (the layout's pending
  *   autosave, the settings writes not answered yet), then main saves the rest and starts Kinetic
@@ -12,10 +16,19 @@
  */
 import { useSyncExternalStore } from "react";
 import type { AnySettingDef } from "../../shared/settings/types.js";
-import { listText, t, type UiText } from "../../shared/strings/index.js";
-import { getOverlay, setOverlay } from "../commands/overlays.js";
+import { listText, t, type UiText, userText } from "../../shared/strings/index.js";
+import { getOverlay } from "../commands/overlays.js";
+import { type ConfirmAfterwards, confirm } from "../look/kit/confirm.js";
 import { endApp, onEnding } from "../shell/app-ending.js";
-import { restartPending, settingsWritesDone, subscribeSettings } from "./registry.js";
+import { useStore } from "../store.js";
+import { sayDone } from "./feedback.js";
+import {
+  getValue,
+  listSettings,
+  restartPending,
+  settingsWritesDone,
+  subscribeSettings,
+} from "./registry.js";
 import { keyText } from "./text.js";
 
 /** What waits for a restart, as a React hook (the same array until it changes). */
@@ -38,43 +51,92 @@ export function pendingSentence(defs: readonly AnySettingDef[]): UiText<"descrip
   return t("settings.restart.body", { count: defs.length, names: namesOf(defs) });
 }
 
-/** Opens the restart prompt (the badge's click). */
+/** The settings whose restart the user turned down, with the value they had then: while a
+    setting still holds that value, closing Settings doesn't ask about it again (the badge stays). */
+const declined = new Map<AnySettingDef, string>();
+
+function stillDeclined(d: AnySettingDef): boolean {
+  return declined.get(d) === JSON.stringify(getValue(d.id) ?? null);
+}
+
+/** What waits for a restart that the user has not already turned down. */
+function undecided(defs: readonly AnySettingDef[]): AnySettingDef[] {
+  return defs.filter((d) => !stillDeclined(d));
+}
+
+/** The restart question's text: what waits, then what restarting does to the open project. */
+function promptBody(defs: readonly AnySettingDef[]): UiText<"description"> {
+  const project = useStore.getState().project?.name;
+  const names = namesOf(defs);
+  return project === undefined
+    ? t("settings.restart.bodyNone", { count: defs.length, names })
+    : t("settings.restart.body", { count: defs.length, names, project: userText(project) });
+}
+
+/**
+ * Asks to restart now (the badge's click, and Settings closing): Later or Restart Now. Restart
+ * Now keeps the question open and busy (Saving…) until the app exits; if saving fails it closes
+ * and says so, with Kinetic still running. Nothing waiting: nothing to ask.
+ */
 export function showRestartPrompt(): void {
-  setOverlay("restart");
+  const pending = restartPending();
+  if (pending.length === 0) return;
+  void confirm({
+    title: t("settings.restart.title"),
+    body: promptBody(pending),
+    action: t("settings.restart.now"),
+    cancel: t("settings.restart.later"),
+    run: restartThenWait,
+    busy: t("settings.restart.saving"),
+  }).catch(sayRestartFailed);
 }
 
 /**
  * Called as the Settings dialog closes, with what waited when it opened. Prompts once if what
  * waits now is not empty and not the same as then (a Later, then a Settings visit that changed
  * nothing, doesn't ask again), and nothing else took the screen (the palette opened from it).
+ * A setting whose restart the user turned down in a confirmation counts as not waiting.
  */
 export function promptAfterSettings(atOpen: readonly AnySettingDef[]): void {
-  const now = restartPending();
-  const same = now.length === atOpen.length && now.every((d) => atOpen.includes(d));
+  const now = undecided(restartPending());
+  const then = undecided(atOpen);
+  const same = now.length === then.length && now.every((d) => then.includes(d));
   if (now.length === 0 || same) return;
   if (getOverlay() !== null) return;
-  setOverlay("restart");
+  showRestartPrompt();
 }
 
-let busy = false;
-const busyListeners = new Set<() => void>();
-function setBusy(on: boolean): void {
-  busy = on;
-  for (const l of busyListeners) l();
-}
-const subscribeBusy = (l: () => void) => {
-  busyListeners.add(l);
-  return () => busyListeners.delete(l);
-};
-
-/** True while Restart Now saves (the prompt shows it and takes no input). */
-export function isRestarting(): boolean {
-  return busy;
+/** Says that a restart couldn't save first (Kinetic still runs): in the Settings dialog's footer
+    while it is open, else a toast. */
+export function sayRestartFailed(): void {
+  sayDone(t("settings.restart.failed"), "warn");
 }
 
-/** `isRestarting`, for a component. */
-export function useRestarting(): boolean {
-  return useSyncExternalStore(subscribeBusy, isRestarting);
+/**
+ * The checkbox "Restart Kinetic Afterwards" for a confirmation whose action changes the settings
+ * `ids`, or undefined (no checkbox) when none of them applies after a restart. Ticked: once the
+ * action is done, Kinetic restarts (`restartKinetic`; a failure is said). Unticked: the change
+ * waits for the next start; the badge shows it and closing Settings doesn't ask again.
+ */
+export function restartAfterwards(ids: Iterable<string>): ConfirmAfterwards | undefined {
+  const wanted = new Set(ids);
+  const restartOnes = listSettings().filter((d) => d.applies === "restart" && wanted.has(d.id));
+  if (restartOnes.length === 0) return undefined;
+  return {
+    label: t("settings.restart.afterwards"),
+    busy: t("settings.restart.saving"),
+    run: () => restartThenWait().catch(sayRestartFailed),
+    declined: () => {
+      for (const d of restartPending()) declined.set(d, JSON.stringify(getValue(d.id) ?? null));
+    },
+  };
+}
+
+/** Restarts, then never resolves: main exits once its restart has saved, and until it has the
+    question that asked stays busy, so nothing else starts. Rejects as `restartKinetic` does. */
+async function restartThenWait(): Promise<never> {
+  await restartKinetic();
+  return new Promise<never>(() => {});
 }
 
 // a settings write not answered yet is part of what the page saves before an ending
@@ -84,14 +146,8 @@ onEnding("save", settingsWritesDone);
  * Restart now, through the app's ending (shell/app-ending.ts: agent work stops, the page saves),
  * then main saves the rest and relaunches (`app.restart`). Asked again while it runs, it is the
  * same restart. Rejects, with Kinetic still running and nothing lost, if anything couldn't be
- * saved; the caller says so.
+ * saved; the caller says so (`sayRestartFailed`).
  */
-export async function restartKinetic(): Promise<void> {
-  setBusy(true);
-  try {
-    await endApp(() => window.kinetic.app.restart());
-  } catch (e) {
-    setBusy(false);
-    throw e;
-  }
+export function restartKinetic(): Promise<void> {
+  return endApp(() => window.kinetic.app.restart());
 }

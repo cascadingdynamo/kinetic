@@ -6,6 +6,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defineSetting } from "../../src/shared/settings/define.js";
 
+// the question is the kit's (a real window asks it: app-restart integration test)
+const asked: Record<string, unknown>[] = [];
+vi.mock("../../src/ui/look/kit/confirm.js", () => ({
+  confirm: async (o: Record<string, unknown>) => {
+    asked.push(o);
+    return false;
+  },
+}));
+const toasts: unknown[][] = [];
+vi.mock("../../src/ui/store.js", () => ({
+  useStore: { getState: () => ({ project: null, toast: (...a: unknown[]) => toasts.push(a) }) },
+}));
+
 type Scope = "user" | "machine";
 type Files = Record<Scope, Record<string, unknown>>;
 type Runtime = typeof import("../../src/ui/settings/registry.js");
@@ -250,18 +263,84 @@ describe("restartKinetic", () => {
     expect(calls).toEqual(["settings written", "main restarts"]);
   });
 
-  it("a failed save rejects, and the prompt is no longer busy", async () => {
-    (window as unknown as { kinetic: Record<string, unknown> }).kinetic.app = {
-      restart: vi.fn(async () => {
-        throw new Error("Couldn't save state.json");
-      }),
-    };
+  it("a restart whose save fails can be asked again: nothing of the first one is left", async () => {
+    const restart = vi
+      .fn<() => Promise<void>>()
+      .mockRejectedValueOnce(new Error("Couldn't save state.json"))
+      .mockResolvedValueOnce(undefined);
+    (window as unknown as { kinetic: Record<string, unknown> }).kinetic.app = { restart };
     const r = await import("../../src/ui/settings/restart.js");
-    const busy: boolean[] = [];
-    const running = r.restartKinetic();
-    busy.push(r.isRestarting());
-    await expect(running).rejects.toThrow("Couldn't save state.json");
-    busy.push(r.isRestarting());
-    expect(busy).toEqual([true, false]);
+    const ending = await import("../../src/ui/shell/app-ending.js");
+    await expect(r.restartKinetic()).rejects.toThrow("Couldn't save state.json");
+    expect(ending.agentsRefused()).toBe(false);
+    await r.restartKinetic();
+    expect(restart).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("the restart question and the Restart Kinetic Afterwards box", () => {
+  const LANGUAGE = "kinetic.appearance.language";
+  type Restart = typeof import("../../src/ui/settings/restart.js");
+  let r: Restart;
+  let appRestart: ReturnType<typeof vi.fn>;
+  beforeEach(async () => {
+    asked.length = 0;
+    appRestart = vi.fn(async () => {});
+    (window as unknown as { kinetic: Record<string, unknown> }).kinetic.app = {
+      restart: appRestart,
+    };
+    r = await import("../../src/ui/settings/restart.js");
+  });
+
+  it("offers no box for a change with no setting that applies after a restart", () => {
+    expect(r.restartAfterwards([SCALE])).toBeUndefined();
+    expect(r.restartAfterwards([])).toBeUndefined();
+  });
+
+  it("offers the box, unticked words and all, when one of them applies after a restart", () => {
+    const offer = r.restartAfterwards([SCALE, LANGUAGE]);
+    expect(offer?.label).toBe("Restart Kinetic Afterwards");
+    expect(offer?.busy).toBe("Saving…");
+  });
+
+  it("ticked, it restarts through the app's ending; a failed save is said, never thrown", async () => {
+    const offer = r.restartAfterwards([RUNS]);
+    let settled = false;
+    void offer?.run().then(() => {
+      settled = true;
+    });
+    await flush();
+    expect(appRestart).toHaveBeenCalledTimes(1);
+    // main exits once it has saved: until then the question stays busy (it never resolves)
+    expect(settled).toBe(false);
+    appRestart.mockRejectedValueOnce(new Error("Couldn't save state.json"));
+    await expect(offer?.run()).resolves.toBeUndefined();
+    expect(toasts.map((a) => a.slice(0, 2))).toContainEqual([
+      "Couldn't save before restarting, so Kinetic is still running",
+      "warn",
+    ]);
+  });
+
+  it("closing Settings asks once about what now waits, in one question", async () => {
+    await rt.setValue(RUNS, 30);
+    r.promptAfterSettings([]);
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toMatchObject({
+      title: "Restart Kinetic?",
+      action: "Restart Now",
+      cancel: "Later",
+      busy: "Saving…",
+      body: "Runs Kept applies after a restart. Kinetic saves your settings, then closes and opens again.",
+    });
+  });
+
+  it("unticked, closing Settings doesn't ask about that change again; a later change asks", async () => {
+    await rt.setValue(RUNS, 30);
+    r.restartAfterwards([RUNS])?.declined?.();
+    r.promptAfterSettings([]);
+    expect(asked).toHaveLength(0);
+    await rt.setValue(RUNS, 40);
+    r.promptAfterSettings([]);
+    expect(asked).toHaveLength(1);
   });
 });

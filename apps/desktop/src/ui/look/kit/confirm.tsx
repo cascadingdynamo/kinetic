@@ -10,6 +10,11 @@
  *   `confirmEdit` applies with `applyOp` when confirmed: nothing else can be passed, so an edit
  *   that bypasses the history can't be asked this way. Only it takes `askSetting` (below).
  *
+ * `confirm` with `run` may offer one follow-up behind the dialog's checkbox (`afterwards`: the
+ * settings import and Reset All offer "Restart Kinetic Afterwards" when they change a setting that
+ * applies after a restart). It is unticked to start; ticked, it runs once the action has, with the
+ * dialog still busy (`settledAnswer`).
+ *
  * Nothing needs mounting: the first call makes its own host in the page. One question at a time
  * (a second call waits for the first). Cancel has the focus first, so a stray Enter or Space does
  * nothing; Enter acts on the focused button only.
@@ -35,6 +40,19 @@ import { ConfirmDialog, type ConfirmDialogProps } from "./ConfirmDialog.js";
 import { holdClose } from "./close-guard.js";
 import type { Text } from "./text.js";
 
+/** A step the dialog's checkbox offers to run after the action (see above). */
+export interface ConfirmAfterwards {
+  /** The checkbox's label. */
+  label: Text<"label">;
+  /** The action button's words while it runs. */
+  busy: NonNullable<ConfirmDialogProps["busy"]>;
+  /** Runs after `run` when the box is ticked and `run` didn't answer false. It says its own
+      failure and never rejects (a rejection is dropped: the action itself was done). */
+  run: () => Promise<void>;
+  /** Called after `run` when the box was left unticked: the user chose not to. */
+  declined?: () => void;
+}
+
 export type ConfirmOptions = Pick<
   ConfirmDialogProps,
   "title" | "body" | "action" | "variant" | "cancel"
@@ -43,14 +61,40 @@ export type ConfirmOptions = Pick<
     | {
         /** An async action to run when the action is chosen: the dialog stays open, its action
             disabled and showing `busy`, until it resolves (then `confirm` answers true) or throws
-            (the dialog closes and `confirm` rejects with the error). Given together with `busy`. */
-        run: () => Promise<void>;
+            (the dialog closes and `confirm` rejects with the error). Given together with `busy`.
+            Resolving to false says it changed nothing, so `afterwards` doesn't run. */
+        run: () => Promise<unknown>;
         busy: NonNullable<ConfirmDialogProps["busy"]>;
+        /** The checkbox's follow-up; absent, there is no checkbox (and no room kept for one). */
+        afterwards?: ConfirmAfterwards | undefined;
       }
-    | { run?: undefined; busy?: undefined }
+    | { run?: undefined; busy?: undefined; afterwards?: undefined }
   );
 
-export type ConfirmEditOptions = Omit<ConfirmOptions, "run" | "busy"> & {
+/**
+ * What a chosen action does, in order: `run`, then `afterwards` if the box is ticked (else its
+ * `declined`). `phase` says which of the two runs, for the busy words. Rejects only with `run`'s
+ * error (nothing after it runs then).
+ */
+export async function settledAnswer(
+  options: Pick<ConfirmOptions, "run" | "afterwards">,
+  ticked: boolean,
+  phase: (p: "run" | "afterwards") => void = () => {},
+): Promise<void> {
+  const { run, afterwards } = options;
+  if (!run) return;
+  phase("run");
+  const done = await run();
+  if (!afterwards || done === false) return;
+  if (!ticked) {
+    afterwards.declined?.();
+    return;
+  }
+  phase("afterwards");
+  await afterwards.run().catch(() => {});
+}
+
+export type ConfirmEditOptions = Omit<ConfirmOptions, "run" | "busy" | "afterwards"> & {
   /** The edit to apply when confirmed: it goes through the undo history. */
   edit: OperationCall;
   by?: ChangeBy;
@@ -86,13 +130,12 @@ function Question({
   onAnswer: (yes: boolean, ticked: boolean, error?: unknown) => void;
 }) {
   const [ticked, setTicked] = useState(false);
-  const [running, setRunning] = useState(false);
-  const { run, busy, ...shown } = options;
+  const [phase, setPhase] = useState<"run" | "afterwards" | null>(null);
+  const { run, busy, afterwards, ...shown } = options;
   const confirmed = async () => {
     if (!run) return onAnswer(true, ticked);
-    setRunning(true);
     try {
-      await run();
+      await settledAnswer({ run, afterwards }, ticked, setPhase);
       onAnswer(true, ticked);
     } catch (error) {
       onAnswer(true, ticked, error ?? new Error("failed"));
@@ -102,7 +145,13 @@ function Question({
     <ConfirmDialog
       open={open}
       {...shown}
-      busy={running ? (busy ?? shown.action) : undefined}
+      busy={
+        phase === "afterwards"
+          ? afterwards?.busy
+          : phase === "run"
+            ? (busy ?? shown.action)
+            : undefined
+      }
       option={
         optionLabel ? { label: optionLabel, checked: ticked, onChange: setTicked } : undefined
       }
@@ -159,7 +208,7 @@ function queued<T>(run: () => Promise<T>): Promise<T> {
 /** Asks `options.title`; resolves true when the action is chosen, false for anything else. */
 export function confirm(options: ConfirmOptions): Promise<boolean> {
   return queued(async () => {
-    const { yes, error } = await show(options);
+    const { yes, error } = await show(options, options.afterwards?.label);
     if (error !== undefined) throw error;
     return yes;
   });

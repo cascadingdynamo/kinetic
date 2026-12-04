@@ -22,3 +22,7 @@ Prompt on every change (rejected: noisy), automatic restart (rejected by owner),
 
 ## Left to the builder
 How the relaunch reopens the project (find what start-up already restores), the prompt's exact placement (palette's place or centred like other prompts), and the badge's position among status items.
+
+## Later decisions (owner, 2026-12-03)
+- The prompt is the kit's shared confirmation (`confirm`): one place for questions, its busy state (Saving…) keeps every way out closed while the restart saves.
+- **Restart toggle on confirms (approved).** A confirmation whose action changes a setting that applies after a restart (Import Settings, Reset All) shows the checkbox "Restart Kinetic Afterwards", unticked. Ticked: the action runs, then the app restarts through the same ending (stop, save, exit). Unticked: the badge only; closing Settings doesn't ask about that change again (the user already chose). A confirmation whose change needs no restart shows no checkbox and keeps no room for one. Unticked by default: restarting is the bigger action (it ends the session and its Undo history), so it is never chosen for the user.

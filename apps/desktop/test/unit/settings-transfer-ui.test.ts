@@ -30,7 +30,12 @@ beforeEach(async () => {
   bridge.importDrop.mockResolvedValue(undefined);
   diag.mockReset();
   ask.mockReset();
-  ask.mockResolvedValue(true);
+  // the action is chosen: the question runs it (with the box unticked)
+  ask.mockImplementation(async (o) => {
+    const { run } = o as { run?: () => Promise<unknown> };
+    await run?.();
+    return true;
+  });
   vi.stubGlobal("window", {
     kinetic: {
       settings: bridge,
@@ -462,6 +467,34 @@ describe("the question before an import", () => {
     );
     await transfer.importSettingsFromFile();
     expect(bridge.importDrop).not.toHaveBeenCalled();
+  });
+  it("asking about a change to a setting that applies after a restart offers Restart Kinetic Afterwards", async () => {
+    const LANGUAGE = "kinetic.appearance.language";
+    plan({ changes: [LANGUAGE, "kinetic.appearance.uiScale"], lost: [LANGUAGE] });
+    bridge.importApply.mockResolvedValue(
+      result({ applied: [LANGUAGE], previous: [{ id: LANGUAGE, had: true, value: "en" }] }),
+    );
+    await transfer.importSettingsFromFile();
+    const asked = ask.mock.calls[0]?.[0] as Record<string, unknown> & {
+      afterwards?: { label: string };
+    };
+    expect(asked.afterwards?.label).toBe("Restart Kinetic Afterwards");
+    // the import runs inside the question (busy), so the restart can follow it there
+    expect(asked.busy).toBe("Importing…");
+    expect(bridge.importApply).toHaveBeenCalledWith("t");
+    expect(toasts().map((t) => t.text)).toEqual(["Settings imported"]);
+  });
+  it("a change to live settings only: no box", async () => {
+    plan({ lost: ["kinetic.appearance.uiScale"] });
+    bridge.importApply.mockResolvedValue(
+      result({
+        applied: ["kinetic.appearance.uiScale"],
+        previous: [{ id: "kinetic.appearance.uiScale", had: false }],
+      }),
+    );
+    await transfer.importSettingsFromFile();
+    expect(ask).toHaveBeenCalledOnce();
+    expect(ask.mock.calls[0]?.[0]).toMatchObject({ afterwards: undefined });
   });
   it("every value already matches: one plain message, no question, no write, no Undo", async () => {
     plan({ changes: [], lost: [] });

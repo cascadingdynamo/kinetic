@@ -1,10 +1,9 @@
-/** Which command overlay is open: the palette, the shortcut list, the settings or the restart
-    prompt (one at a time). */
+/** Which command overlay is open: the palette, the shortcut list or the settings (one at a time). */
 import { useSyncExternalStore } from "react";
 import type { Tab } from "../../shared/settings/types.js";
 import { closeHeld } from "../look/kit/close-guard.js";
 
-export type Overlay = "palette" | "shortcuts" | "settings" | "restart" | null;
+export type Overlay = "palette" | "shortcuts" | "settings" | null;
 
 let current: Overlay = null;
 const listeners = new Set<() => void>();

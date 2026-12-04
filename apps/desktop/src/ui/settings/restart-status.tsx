@@ -3,8 +3,8 @@
  * (`restartPending`), a quiet state badge (the clockwise circular arrow and tone of the Settings
  * rows' restart badge: a pending restart is not a problem). Its words ("Language applies after
  * Kinetic restarts") are the tooltip and the button's name, and a polite live region says them,
- * except for a change made while Settings or the prompt is open (the prompt says it). Clicking
- * opens the restart prompt, which offers Restart Now. With nothing waiting it takes no room: it
+ * except for a change made while Settings is open (the restart question says it). Clicking
+ * opens the restart question, which offers Restart Now. With nothing waiting it takes no room: it
  * sits first on the right side (before the sandbox warning), which grows leftward, so its coming
  * and going never moves another item.
  */
@@ -20,8 +20,8 @@ import { pendingWords, showRestartPrompt, useRestartPending } from "./restart.js
 function RestartStatus() {
   const pending = useRestartPending();
   const words = pending.length > 0 ? pendingWords(pending) : "";
-  // What the live region says: a change made while Settings or the prompt is open is not said
-  // (the prompt says it when Settings closes); one made with neither open is (a value set back, an
+  // What the live region says: a change made while Settings is open is not said (the restart
+  // question says it when Settings closes); one made with it closed is (a value set back, an
   // agent's change).
   const overlay = useOverlay();
   const known = useRef(words);
@@ -29,7 +29,7 @@ function RestartStatus() {
   useEffect(() => {
     if (words === known.current) return;
     known.current = words;
-    if (overlay !== "settings" && overlay !== "restart") setSpoken(words);
+    if (overlay !== "settings") setSpoken(words);
   }, [words, overlay]);
   return (
     <span data-status="restart" data-count={pending.length > 0 ? pending.length : undefined}>

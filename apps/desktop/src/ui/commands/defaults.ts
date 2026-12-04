@@ -3,10 +3,10 @@
 import { t } from "../../shared/strings/index.js";
 import { canRedo, canUndo, redo, undo } from "../history.js";
 import { registerSettingCommands } from "../settings/palette.js";
-import { restartKinetic } from "../settings/restart.js";
+import { restartKinetic, sayRestartFailed } from "../settings/restart.js";
 import { exportSettingsToFile, importSettingsFromFile } from "../settings/transfer.js";
 import { useStore } from "../store.js";
-import { getOverlay, openSettings, setOverlay, toggleOverlay } from "./overlays.js";
+import { openSettings, setOverlay, toggleOverlay } from "./overlays.js";
 import { type Command, registerCommand } from "./registry.js";
 
 /**
@@ -99,16 +99,9 @@ export function registerDefaultCommands(): () => void {
       },
       category: "Settings",
       menu: false,
-      run: async () => {
-        try {
-          await restartKinetic();
-        } catch {
-          // something couldn't be saved first: nothing restarted, nothing lost (main's
-          // diagnostics log says why); the busy prompt closes so the toast shows
-          if (getOverlay() === "restart") setOverlay(null);
-          useStore.getState().toast(t("settings.restart.failed"), "warn");
-        }
-      },
+      // something couldn't be saved first: nothing restarted, nothing lost (main's diagnostics
+      // log says why), and it is said
+      run: () => restartKinetic().catch(sayRestartFailed),
     },
     {
       // Settings import and export (ui/settings/transfer.ts): user settings only, one file. In

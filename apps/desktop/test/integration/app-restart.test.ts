@@ -4,7 +4,7 @@
  * change prompts once; Later leaves a status bar badge while anything waits; Restart Now saves,
  * then relaunches. The driver records the relaunch instead of doing it (`app.restarts()`).
  */
-import { chmodSync, cpSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { chmodSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -34,7 +34,7 @@ async function restartFromBadge(a: AppHarness) {
   await click(a, "[data-status=restart] button");
   await shown;
   await a.waitFor(ANIMATIONS_DONE, { label: "the open animation finished" });
-  await click(a, "[data-restart-now]");
+  await click(a, "[data-confirm-ok]");
 }
 
 const RUNS = "kinetic.output.runsKept";
@@ -42,7 +42,9 @@ const SIZE = "kinetic.output.runSizeMb";
 const REPORT = "kinetic.output.reportIncludeOutput"; // applies live
 
 const DIALOG = "!!document.querySelector('[data-settings]')";
-const PROMPT = "!!document.querySelector('[data-restart-prompt]')";
+/** The restart question is the kit's confirmation (one open at a time). */
+const PROMPT = "!!document.querySelector('[data-confirm-host] dialog[open]')";
+const PROMPT_TEXT = "document.querySelector('[data-confirm-host] .k-confirm-text')?.textContent";
 const BADGE = "document.querySelector('[data-status=restart] button')";
 const OPEN_DIALOGS = "document.querySelectorAll('dialog[open]').length";
 
@@ -124,15 +126,16 @@ describe("the restart prompt and badge", () => {
     await closeSettings(app);
     expect(await app.ui(PROMPT)).toBe(true);
     expect(await app.ui(OPEN_DIALOGS)).toBe(1);
-    expect(await app.ui("document.querySelector('[data-restart-prompt]').textContent")).toContain(
-      "Runs Kept and Run Size Limit apply after Kinetic restarts.",
+    expect(await app.ui(PROMPT_TEXT)).toContain(
+      "Runs Kept and Run Size Limit apply after a restart.",
     );
     // the safe choice has the focus
-    expect(await app.ui("document.activeElement?.hasAttribute('data-restart-later')")).toBe(true);
+    expect(await app.ui("document.activeElement?.hasAttribute('data-confirm-cancel')")).toBe(true);
+    expect(await app.ui("document.activeElement?.textContent")).toBe("Later");
     expect(await app.ui(RECTS)).toBe(before);
 
     const gone = app.expectChange(`!${PROMPT}`);
-    await click(app, "[data-restart-later]");
+    await click(app, "[data-confirm-cancel]");
     await gone;
     await app.whenSettled();
     // no second prompt
@@ -202,7 +205,7 @@ describe("the restart prompt and badge", () => {
     await app.whenSettled();
 
     await restartFromBadge(app);
-    expect(await app.ui("document.querySelector('[data-restart-prompt]').textContent")).toContain(
+    expect(await app.ui(PROMPT_TEXT)).toContain(
       "Kinetic saves hello-short, then closes and opens it again. Undo history starts fresh.",
     );
     // the restart is one call to main, which whenSettled waits for
@@ -211,12 +214,21 @@ describe("the restart prompt and badge", () => {
     expect(await app.ui(PROMPT)).toBe(true);
     expect(
       await app.ui(
-        "[...document.querySelectorAll('[data-restart-later], [data-restart-now]')].map((b) => b.disabled)",
+        "[...document.querySelectorAll('[data-confirm-cancel], [data-confirm-ok]')].map((b) => b.disabled)",
       ),
     ).toEqual([true, true]);
     expect(
-      await app.ui("document.querySelector('[data-restart-now]').getAttribute('aria-busy')"),
+      await app.ui(
+        "document.querySelector('[data-confirm-host] dialog').getAttribute('aria-busy')",
+      ),
     ).toBe("true");
+    expect(await app.ui("document.querySelector('[data-confirm-ok]').textContent")).toContain(
+      "Saving…",
+    );
+    // the X does nothing while it saves (it is disabled, as are both buttons)
+    expect(
+      await app.ui("document.querySelector('[data-confirm-host] .k-dialog-head button')?.disabled"),
+    ).toBe(true);
     const steps = await app.restarts();
     expect(steps.map((s) => s.step)).toEqual(["relaunch", "exit"]);
     const at = steps[0];
@@ -297,5 +309,103 @@ describe("the restart prompt and badge", () => {
     expect(steps.map((s) => s.step)).toEqual(["relaunch", "exit"]);
     const files = steps[0]?.files as { project: { prefs?: Record<string, unknown> } };
     expect(files.project.prefs).toEqual({ "test.restart.flag": true });
+  });
+});
+
+describe("Restart Kinetic Afterwards on the import and Reset All questions", () => {
+  const ASKING = "!!document.querySelector('[data-confirm-host] dialog[open] [data-confirm-ok]')";
+  const NOT_ASKING = "!document.querySelector('[data-confirm-host] dialog[open]')";
+  const BOX = "[data-confirm-host] dialog[open] input[type=checkbox]";
+  /** The question's checkbox label, or null when it has none. */
+  const boxLabel = (a: AppHarness) =>
+    a.ui(`document.querySelector(${JSON.stringify(BOX)})?.closest("label")?.textContent ?? null`);
+
+  /** A profile whose user settings are `values`, and a settings file holding `file`. */
+  function profile(values: Record<string, unknown>, file?: Record<string, unknown>) {
+    const dir = newProfileDir();
+    temps.push(dir);
+    writeFileSync(join(dir, "settings.json"), JSON.stringify({ version: 2, values }));
+    const out = mkdtempSync(join(tmpdir(), "kinetic-import-"));
+    temps.push(out);
+    const settingsFile = join(out, "kinetic-settings.json");
+    if (file)
+      writeFileSync(
+        settingsFile,
+        JSON.stringify({ kind: "kinetic-settings", version: 1, values: file }),
+      );
+    return { dir, settingsFile };
+  }
+
+  /** Picks the Settings ⋯ menu item that starts with `words`, and waits for the question. */
+  async function ask(a: AppHarness, words: string) {
+    await click(a, "[data-settings-more]");
+    await a.waitFor("!!document.querySelector('[role=menu] [role=menuitem]')", {
+      label: "the ⋯ menu",
+    });
+    await a.ui(`(() => {
+      const item = [...document.querySelectorAll('[role=menu] [role=menuitem]')].find(
+        (e) => e.textContent.startsWith(${JSON.stringify(words)}),
+      );
+      item?.setAttribute('data-test-pick', '');
+      return 0;
+    })()`);
+    await click(a, "[data-test-pick]");
+    await a.waitFor(ASKING, { label: "the question" });
+    await a.waitFor(ANIMATIONS_DONE, { label: "the question finished opening" });
+  }
+
+  it("an import that changes Runs Kept offers the box, unticked; ticked, it imports, then restarts", async () => {
+    const p = profile({ [RUNS]: 20 }, { [RUNS]: 30 });
+    app = await launchApp({ size: [1280, 800], userDataDir: p.dir, settingsFile: p.settingsFile });
+    await openSettings(app);
+    await ask(app, "Import Settings");
+    expect(await boxLabel(app)).toBe("Restart Kinetic Afterwards");
+    expect(await app.ui(`document.querySelector(${JSON.stringify(BOX)}).checked`)).toBe(false);
+    await click(app, BOX);
+    await app.waitFor(`document.querySelector(${JSON.stringify(BOX)}).checked`, {
+      label: "the box is ticked",
+    });
+    await click(app, "[data-confirm-ok]");
+    await app.whenSettled();
+    const steps = await app.restarts();
+    expect(steps.map((s) => s.step)).toEqual(["relaunch", "exit"]);
+    // imported before the restart saved
+    const files = steps[0]?.files as { settings: { values: Record<string, unknown> } };
+    expect(files.settings.values[RUNS]).toBe(30);
+  });
+
+  it("Reset All that changes Runs Kept offers the box; unticked, it resets, doesn't restart, and closing Settings asks nothing", async () => {
+    const p = profile({ [RUNS]: 20 });
+    app = await launchApp({ size: [1280, 800], userDataDir: p.dir });
+    await openSettings(app);
+    await ask(app, "Reset All");
+    expect(await boxLabel(app)).toBe("Restart Kinetic Afterwards");
+    const closed = app.expectChange(NOT_ASKING);
+    await click(app, "[data-confirm-ok]");
+    await closed;
+    await app.whenSettled();
+    expect(await app.ui(`window.__kineticTest.settings.getValue("${RUNS}")`)).toBe(10);
+    expect(await app.restarts()).toEqual([]);
+    // the change waits: the badge says so, and the user already chose, so no question on close
+    expect(await app.ui(`!!${BADGE}`)).toBe(true);
+    await closeSettings(app);
+    expect(await app.ui(OPEN_DIALOGS)).toBe(0);
+    expect(await app.restarts()).toEqual([]);
+  });
+
+  it("an import or Reset All that changes only settings that apply at once has no box", async () => {
+    const p = profile({ [REPORT]: false }, { [REPORT]: true });
+    app = await launchApp({ size: [1280, 800], userDataDir: p.dir, settingsFile: p.settingsFile });
+    await openSettings(app);
+    await ask(app, "Import Settings");
+    expect(await boxLabel(app)).toBe(null);
+    let closed = app.expectChange(NOT_ASKING);
+    await click(app, "[data-confirm-cancel]");
+    await closed;
+    await ask(app, "Reset All");
+    expect(await boxLabel(app)).toBe(null);
+    closed = app.expectChange(NOT_ASKING);
+    await click(app, "[data-confirm-cancel]");
+    await closed;
   });
 });

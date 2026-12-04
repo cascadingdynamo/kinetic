@@ -182,6 +182,8 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   let writesDone: () => Promise<void> = async () => {};
   const restart = createRestart({
     save: async () => {
+      // TODO(#113): once stream A merges, this save also waits for the store writes through its
+      // shared finishWrites/flushStores (one bound for every quit's last saves), not only flushOrThrow
       await writesDone();
       // the open project becomes the last project, with the window's bounds; throws if any file
       // can't be saved, and then nothing is relaunched

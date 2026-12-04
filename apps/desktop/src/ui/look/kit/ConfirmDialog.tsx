@@ -25,7 +25,8 @@ export interface ConfirmDialogProps {
   /** "danger" styles the action as the destructive one (as `Button`'s). */
   variant?: "primary" | "danger" | undefined;
   /** The dialog's one optional checkbox, under the words, unticked to start ("Don't ask again"
-      from `confirmEdit`; another entry point fills it with its own label). */
+      from `confirmEdit`, a follow-up such as "Restart Kinetic Afterwards" from `confirm`'s
+      `afterwards`). Disabled while busy. Absent, no room is kept for it. */
   option?:
     | { label: Text<"label">; checked: boolean; onChange: (checked: boolean) => void }
     | undefined;
@@ -102,7 +103,13 @@ export function ConfirmDialog({
       {/* the busy words, read once when the action starts (the disabled button is not) */}
       <Announce>{busy ?? ""}</Announce>
       {option && (
-        <Checkbox label={option.label} checked={option.checked} onChange={option.onChange} />
+        // read when the action is chosen: changing it while that runs would mean nothing
+        <Checkbox
+          label={option.label}
+          checked={option.checked}
+          onChange={option.onChange}
+          disabled={busy !== undefined}
+        />
       )}
     </Dialog>
   );

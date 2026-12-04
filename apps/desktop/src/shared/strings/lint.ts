@@ -248,7 +248,7 @@ export const STANDALONE_BUTTONS: readonly string[] = ["Done", "Later"];
 
 /** Busy words: a button's text while its own action runs. Each only alone; a new one is added
     here, by name. */
-export const BUSY_WORDS: readonly string[] = ["Saving…"];
+export const BUSY_WORDS: readonly string[] = ["Saving…", "Importing…", "Resetting…"];
 
 /** A button's first word. A word of STANDALONE_BUTTONS or BUSY_WORDS is allowed only alone. */
 export const BUTTON_VERBS: readonly string[] = [

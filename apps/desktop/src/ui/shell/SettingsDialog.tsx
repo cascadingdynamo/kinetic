@@ -68,7 +68,7 @@ import {
   restartPending,
   subscribeSettings,
 } from "../settings/registry.js";
-import { promptAfterSettings } from "../settings/restart.js";
+import { promptAfterSettings, restartAfterwards } from "../settings/restart.js";
 import { FOCUSABLE, ReadOnlyRow, SettingRow } from "../settings/SettingRow.js";
 import {
   isEmptyQuery,
@@ -505,14 +505,19 @@ function MoreMenu({
               label: t("settings.dialog.resetAll"),
               disabled: !anyChanged,
               ...(anyChanged ? {} : { hint: t("settings.dialog.resetAll.none") }),
+              // the reset runs inside the question, so "Restart Kinetic Afterwards" (offered
+              // when it changes a setting that applies after a restart) can follow it there
               onSelect: () =>
                 void confirm({
                   title: t("settings.resetAll.confirm.title"),
                   body: t("settings.resetAll.confirm.body"),
                   action: t("settings.resetAll.confirm.action"),
                   variant: "danger",
-                }).then(async (yes) => {
-                  if (yes) await resetWithUndo(own);
+                  run: async () => (await resetWithUndo(own)) > 0,
+                  busy: t("settings.resetAll.busy"),
+                  afterwards: restartAfterwards(
+                    own.filter((d) => isChanged(d.id)).map((d) => d.id),
+                  ),
                 }),
             },
             { separator: true },
