@@ -14,6 +14,7 @@ import {
   launchApp,
   newProfileDir,
   OPEN_WAIT_MS,
+  press,
   tabInto,
 } from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
@@ -129,8 +130,7 @@ describe("look", () => {
 
   it("focus ring visible", async () => {
     app = await launchApp({ folder: EXAMPLE_PROJECT, size: [1280, 800] });
-    app.input({ type: "keyDown", keyCode: "Tab" });
-    app.input({ type: "keyUp", keyCode: "Tab" });
+    press(app, "Tab");
     await vi.waitFor(
       async () => expect(await app?.ui("document.activeElement?.tagName")).toBe("BUTTON"),
       { timeout: INPUT_WAIT_MS },
@@ -154,8 +154,7 @@ describe("look", () => {
     // Focus the last menu bar button, then Tab moves on to the start screen's "Open Project…"
     // button, as a keyboard user would.
     await app.ui("[...document.querySelectorAll('.k-menubar-btn')].at(-1).focus()");
-    app.input({ type: "keyDown", keyCode: "Tab" });
-    app.input({ type: "keyUp", keyCode: "Tab" });
+    press(app, "Tab");
     await vi.waitFor(
       async () =>
         expect(await app?.ui("document.querySelector('[role=tooltip]')?.textContent")).toBe(
@@ -187,10 +186,6 @@ describe("kit behaviour", () => {
     );
     return app;
   };
-  const key = (a: AppHarness, keyCode: string) => {
-    a.input({ type: "keyDown", keyCode });
-    a.input({ type: "keyUp", keyCode });
-  };
   const focused = (a: AppHarness) =>
     a.ui(
       "(() => { const e = document.activeElement; const s = getComputedStyle(e); return { role: e.getAttribute('role'), text: e.textContent, outline: s.outlineStyle + ' ' + s.outlineWidth }; })()",
@@ -201,7 +196,7 @@ describe("kit behaviour", () => {
     // The showcase's View menu (the MoreButton before it opens nothing there), reached by keyboard:
     // Space opens a control's menu only when the keyboard put the focus there.
     await tabInto(a, ".k-dock .k-kit-menu [aria-haspopup=menu]");
-    key(a, "Space");
+    press(a, "Space");
     await vi.waitFor(async () => expect((await focused(a)).role).toBe("menuitem"), {
       timeout: INPUT_WAIT_MS,
     });
@@ -210,27 +205,27 @@ describe("kit behaviour", () => {
       text: "Zoom to FitShift+Z",
       outline: "solid 2px",
     });
-    key(a, "Down");
+    press(a, "Down");
     await vi.waitFor(async () => expect((await focused(a)).text).toBe("Actual SizeCtrl+1"), {
       timeout: INPUT_WAIT_MS,
     });
-    key(a, "Down");
+    press(a, "Down");
     await vi.waitFor(async () => expect((await focused(a)).text).toBe("Full ScreenF11"), {
       timeout: INPUT_WAIT_MS,
     });
-    key(a, "Down"); // the disabled "Reset Layout" takes focus too (aria-disabled), so it is heard
+    press(a, "Down"); // the disabled "Reset Layout" takes focus too (aria-disabled), so it is heard
     await vi.waitFor(async () => expect((await focused(a)).text).toBe("Reset Layout"), {
       timeout: INPUT_WAIT_MS,
     });
     expect(await a.ui("document.activeElement.getAttribute('aria-disabled')")).toBe("true");
-    key(a, "Enter"); // does nothing: the menu stays open on it
+    press(a, "Enter"); // does nothing: the menu stays open on it
     await a.settle();
     expect((await focused(a)).text).toBe("Reset Layout");
-    key(a, "Down"); // wraps
+    press(a, "Down"); // wraps
     await vi.waitFor(async () => expect((await focused(a)).text).toBe("Zoom to FitShift+Z"), {
       timeout: INPUT_WAIT_MS,
     });
-    key(a, "Escape");
+    press(a, "Escape");
     await vi.waitFor(async () => expect((await focused(a)).text).toBe("View menu"), {
       timeout: INPUT_WAIT_MS,
     });
@@ -269,19 +264,19 @@ describe("kit behaviour", () => {
       ["true", true],
       ["false", false],
     ]);
-    key(a, "Right");
+    press(a, "Right");
     await vi.waitFor(
       async () =>
         expect((await segments(a, "quality"))[2]).toMatchObject({ checked: "true", focused: true }),
       { timeout: INPUT_WAIT_MS },
     );
-    key(a, "Right"); // wraps to the first
+    press(a, "Right"); // wraps to the first
     await vi.waitFor(
       async () =>
         expect((await segments(a, "quality"))[0]).toMatchObject({ checked: "true", focused: true }),
       { timeout: INPUT_WAIT_MS },
     );
-    key(a, "Left"); // wraps back to the last
+    press(a, "Left"); // wraps back to the last
     await vi.waitFor(
       async () =>
         expect((await segments(a, "quality"))[2]).toMatchObject({ checked: "true", focused: true }),
@@ -292,7 +287,7 @@ describe("kit behaviour", () => {
     // App | Project: Project is disabled. An arrow focuses it without choosing it, and its
     // reason shows as its tooltip (a keyboard user hears and sees why)
     await tabInto(a, "[data-kit-seg=scope]");
-    key(a, "Right");
+    press(a, "Right");
     await vi.waitFor(
       async () =>
         expect((await segments(a, "scope")).map((s) => [s.checked, s.focused])).toEqual([
@@ -308,8 +303,8 @@ describe("kit behaviour", () => {
         ),
       { timeout: INPUT_WAIT_MS },
     );
-    key(a, "Space"); // does nothing on a disabled segment
-    key(a, "Right"); // wraps back to App
+    press(a, "Space"); // does nothing on a disabled segment
+    press(a, "Right"); // wraps back to App
     await vi.waitFor(
       async () =>
         expect((await segments(a, "scope")).map((s) => [s.checked, s.focused])).toEqual([
@@ -319,8 +314,7 @@ describe("kit behaviour", () => {
       { timeout: INPUT_WAIT_MS },
     );
     // an arrow with a modifier is left alone
-    a.input({ type: "keyDown", keyCode: "Right", modifiers: ["shift"] });
-    a.input({ type: "keyUp", keyCode: "Right", modifiers: ["shift"] });
+    press(a, "Right", ["shift"]);
     await a.settle();
     expect((await segments(a, "scope")).map((s) => s.focused)).toEqual([true, false]);
     // hovering the disabled segment shows why
@@ -416,9 +410,7 @@ describe("kit behaviour", () => {
 describe("palette contrast", () => {
   it("every palette row's text meets 4.5:1 on its row, the highlighted one included", async () => {
     app = await launchApp({ size: [1280, 800] });
-    app.input({ type: "keyDown", keyCode: "K", modifiers: ["control"] });
-    app.input({ type: "char", keyCode: "K", modifiers: ["control"] });
-    app.input({ type: "keyUp", keyCode: "K", modifiers: ["control"] });
+    press(app, "K", ["control"]);
     await app.waitFor(
       "!!document.querySelector('[data-palette] .k-palette-item--active .k-palette-cat')",
       {
@@ -525,10 +517,6 @@ describe("menu highlight", () => {
       { timeout: INPUT_WAIT_MS },
     );
   };
-  const press = (a: AppHarness, keyCode: string) => {
-    a.input({ type: "keyDown", keyCode });
-    a.input({ type: "keyUp", keyCode });
-  };
   const ACTIVE = "document.activeElement?.textContent";
 
   it("opened by click, ArrowDown selects the first item (a disabled one too: it takes focus)", async () => {
@@ -599,14 +587,37 @@ describe("menu highlight", () => {
   it("opened by keyboard: the first item is highlighted", async () => {
     const a = await open();
     await tabInto(a, ".k-menubar-btn");
-    a.input({ type: "keyDown", keyCode: "Space" });
-    a.input({ type: "keyUp", keyCode: "Space" });
+    press(a, "Space");
     await vi.waitFor(async () => expect(await a.ui(FIRST)).toMatchObject({ focused: true }), {
       timeout: INPUT_WAIT_MS,
     });
     const lit = (await a.ui(FIRST)) as { bg: string };
     expect(lit.bg).not.toBe("rgba(0, 0, 0, 0)");
     await shot(a, "after-menu-keyboard.png");
+  });
+
+  it("a held Enter's repeats don't choose the focused item", async () => {
+    const a = await open();
+    await tabInto(a, ".k-menubar-btn");
+    press(a, "Space");
+    await vi.waitFor(async () => expect(await a.ui(FIRST)).toMatchObject({ focused: true }), {
+      timeout: INPUT_WAIT_MS,
+    });
+    // the keyboard on an item that would run (and close the menu) if chosen
+    for (let i = 0; i < 20; i++) {
+      if ((await a.ui("document.activeElement?.getAttribute('aria-disabled')")) !== "true") break;
+      press(a, "Down");
+      await a.settle();
+    }
+    expect(await a.ui("document.activeElement?.getAttribute('aria-disabled')")).not.toBe("true");
+    const item = await a.ui(ACTIVE);
+    // raw-key: only the repeats of a held Enter (with the keypress each one makes), no first press
+    a.input({ type: "keyDown", keyCode: "Return", modifiers: ["isautorepeat"] });
+    a.input({ type: "char", keyCode: "\r", modifiers: ["isautorepeat"] });
+    await a.settle();
+    expect(await a.ui("document.querySelectorAll('[role=menu]').length")).toBe(1);
+    expect(await a.ui(ACTIVE)).toBe(item);
+    press(a, "Escape");
   });
 });
 
@@ -934,8 +945,7 @@ describe.each([
       d.append(anchor); d.showModal(); return 0; })()`);
     // Keyboard focus opens a kit tooltip at once. A key press makes the keyboard the last input,
     // so the focus that follows counts as keyboard focus (:focus-visible).
-    a.input({ type: "keyDown", keyCode: "Shift" });
-    a.input({ type: "keyUp", keyCode: "Shift" });
+    press(a, "Shift");
     await a.settle();
     await a.ui(`document.querySelector('#k-test-modal button[aria-label="Play"]').focus(), 0`);
     await a.waitFor(
@@ -982,8 +992,7 @@ describe.each([
         component: () => h(Dialog, { open: true, title: 'Rising', onClose() {} },
           h(Button, { tooltip: 'Tip under me', 'data-autofocus': true }, 'Go')) });
       return 0; })()`);
-    a.input({ type: "keyDown", keyCode: "Shift" });
-    a.input({ type: "keyUp", keyCode: "Shift" });
+    press(a, "Shift");
     await a.settle();
     await a.ui(`window.__kineticLayout.showPanel('t.dialog'), 0`);
     await a.waitFor("window.__first !== null", { label: "the tooltip is drawn" });
@@ -1221,15 +1230,11 @@ describe.skipIf(!shots)("look review screenshots", () => {
     await tabInto(app, "[data-dock]");
     await save(app, "tab-focus.png");
     await app.ui("document.querySelector('.k-menubar-btn').focus()");
-    app.input({ type: "keyDown", keyCode: "Space" });
-    app.input({ type: "keyUp", keyCode: "Space" });
+    press(app, "Space");
     await app.waitFor("!!document.querySelector('[role=menu] [role=menuitem]')", { label: "menu" });
     await save(app, "menu.png");
-    app.input({ type: "keyDown", keyCode: "Escape" });
-    app.input({ type: "keyUp", keyCode: "Escape" });
-    app.input({ type: "keyDown", keyCode: ",", modifiers: ["control"] });
-    app.input({ type: "char", keyCode: ",", modifiers: ["control"] });
-    app.input({ type: "keyUp", keyCode: ",", modifiers: ["control"] });
+    press(app, "Escape");
+    press(app, ",", ["control"]);
     await app.waitFor("!!document.querySelector('[data-settings]')", { label: "settings dialog" });
     await save(app, "dialog.png");
   });

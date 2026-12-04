@@ -30,7 +30,8 @@ import {
 import { createPortal } from "react-dom";
 import { ErrorIcon } from "../icons.js";
 import { motionMs } from "../motion.js";
-import { focusModality, type Modality, restoreFocus } from "./focus-modality.js";
+import { focusModality, giveFocusBack, type Modality } from "./focus-modality.js";
+import { endHeldKeystrokes } from "./keystroke.js";
 import { clampNumber, parseNumber } from "./NumberField.js";
 import { placeTip, Tooltip, tipLayer } from "./Tooltip.js";
 import type { Text } from "./text.js";
@@ -149,6 +150,8 @@ export function InlineNumber({
       return;
     }
     open.current = true;
+    // The key that opened it (G, Enter) ends here: a held one's repeats type nothing into it.
+    endHeldKeystrokes();
     // The cue lasts one fade of the ring and ends with it (animationend, below); the timer is
     // only a fallback for an end that never comes. Under reduced motion the fade is 0: no cue.
     if (cued && motionMs("--k-dur") > 0) {
@@ -194,7 +197,7 @@ export function InlineNumber({
     if (!editing) {
       const to = refocus.current;
       refocus.current = null;
-      if (to) restoreFocus(to.el, to.how);
+      if (to) giveFocusBack(to.el, to.how);
       return;
     }
     input.current?.focus();

@@ -13,7 +13,14 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { ANIMATIONS_DONE, type AppHarness, EXAMPLE_PROJECT, launchApp } from "./app-harness.js";
+import {
+  ANIMATIONS_DONE,
+  type AppHarness,
+  EXAMPLE_PROJECT,
+  launchApp,
+  press,
+  typeText,
+} from "./app-harness.js";
 
 let app: AppHarness | undefined;
 afterEach(async () => {
@@ -45,15 +52,6 @@ async function shot(a: AppHarness, name: string) {
   writeFileSync(join(shots, name), await a.capture());
 }
 
-function press(a: AppHarness, keyCode: string, modifiers: "control"[] = []) {
-  a.input({ type: "keyDown", keyCode, modifiers });
-  if (keyCode.length === 1) a.input({ type: "char", keyCode, modifiers });
-  if (keyCode === "Space") a.input({ type: "char", keyCode: " " });
-  a.input({ type: "keyUp", keyCode, modifiers });
-}
-const type = (a: AppHarness, text: string) => {
-  for (const ch of text) press(a, ch === " " ? "Space" : ch);
-};
 function click(a: AppHarness, x: number, y: number) {
   a.input({ type: "mouseMove", x, y });
   a.input({ type: "mouseDown", x, y, button: "left", clickCount: 1 });
@@ -94,11 +92,15 @@ async function open(): Promise<AppHarness> {
   expect(await a.ui(DEFINE)).toBe(true);
   return a;
 }
+/** Asks for the value; waits until the box's field has the focus with all its text selected (each
+    request selects it, after the render it causes: reading at once raced that effect). */
 async function request(a: AppHarness) {
   expect(await a.ui(REQUEST)).toBe("box");
-  await a.waitFor(`document.activeElement?.matches(${JSON.stringify(INPUT)})`, {
-    label: "the box's field has the focus",
-  });
+  await a.waitFor(
+    `(() => { const i = document.activeElement;
+      return !!i?.matches(${JSON.stringify(INPUT)}) && i.selectionStart === 0 && i.selectionEnd === i.value.length; })()`,
+    { label: "the box's field has the focus, all selected" },
+  );
 }
 
 describe("the quick value box", () => {
@@ -137,7 +139,7 @@ describe("the quick value box", () => {
     expect(await a.ui(RECTS)).toBe(before);
     await shot(a, "quick-value.png");
 
-    type(a, "7");
+    typeText(a, "7");
     await shot(a, "quick-value-typing.png");
     press(a, "Enter");
     await a.waitFor(`!${OPEN}`, { label: "the box closed" });
@@ -152,13 +154,13 @@ describe("the quick value box", () => {
     await a.ui(`(() => { const b = document.querySelector('[data-dock] button'); window.__before = b;
       b.focus(); return true; })()`);
     await request(a);
-    type(a, "9");
+    typeText(a, "9");
     press(a, "Escape");
     await a.waitFor(`!${OPEN}`, { label: "Esc closed the box" });
     expect(await a.ui("document.activeElement === window.__before")).toBe(true);
 
     await request(a);
-    type(a, "9");
+    typeText(a, "9");
     click(a, 8, 400);
     await a.waitFor(`!${OPEN}`, { label: "a click outside closed the box" });
     expect(await a.ui("document.activeElement === window.__before")).toBe(true);
@@ -181,7 +183,7 @@ describe("the quick value box", () => {
   it("text that is not a value shows the field's error and keeps the box open; Space types, never plays", async () => {
     const a = await open();
     await request(a);
-    type(a, "1 2");
+    typeText(a, "1 2");
     expect(await a.ui(`document.querySelector(${JSON.stringify(INPUT)}).value`)).toBe("1 2");
     expect(await a.ui(`${STORE}.getState().playback.playing`)).toBe(false);
     press(a, "Enter");
@@ -201,7 +203,7 @@ describe("the quick value box", () => {
     expect(await a.ui(OPEN)).toBe(true);
     expect(await a.ui(APPLIED)).toEqual([]);
     for (let i = 0; i < 3; i++) press(a, "Backspace");
-    type(a, "12");
+    typeText(a, "12");
     press(a, "Enter");
     await a.waitFor(`!${OPEN}`, { label: "the box closed" });
     expect(await a.ui(APPLIED)).toEqual([12]);
@@ -219,7 +221,7 @@ describe("the quick value box", () => {
     expect(await a.ui(`document.querySelector(${JSON.stringify(LINE)}).textContent`)).toBe(
       "Type a whole number",
     );
-    type(a, "x");
+    typeText(a, "x");
     press(a, "Enter");
     await a.waitFor(
       `document.querySelector(${JSON.stringify(INPUT)}).getAttribute("aria-invalid") === "true"`,
@@ -247,7 +249,7 @@ describe("the quick value box", () => {
     await a.ui(`window.__qv.value = 50; ${STORE}.setState({}); true`);
     await a.settle();
     expect(await a.ui(`document.querySelector(${JSON.stringify(INPUT)}).value`)).toBe("0042");
-    type(a, "42");
+    typeText(a, "42");
     press(a, "Enter");
     await a.waitFor(`!${OPEN}`, { label: "the box closed" });
     expect(await a.ui(APPLIED)).toEqual([42]);
@@ -257,8 +259,7 @@ describe("the quick value box", () => {
     const a = await open();
     await request(a);
     press(a, "Tab");
-    a.input({ type: "keyDown", keyCode: "Tab", modifiers: ["shift"] });
-    a.input({ type: "keyUp", keyCode: "Tab", modifiers: ["shift"] });
+    press(a, "Tab", ["shift"]);
     await a.settle();
     expect(await a.ui(OPEN)).toBe(true);
     expect(await a.ui(`document.activeElement?.matches(${JSON.stringify(INPUT)})`)).toBe(true);
@@ -272,7 +273,7 @@ describe("the quick value box", () => {
     await request(a);
     // the project got shorter while the box was open
     await a.ui("window.__qv.max = 10; true");
-    type(a, "300");
+    typeText(a, "300");
     press(a, "Enter");
     await a.waitFor(`!${OPEN}`, { label: "the box closed" });
     expect(await a.ui(APPLIED)).toEqual([10]);
@@ -295,7 +296,7 @@ describe("the quick value box", () => {
     expect(await a.ui(PALETTE)).toBe(false);
     expect(await a.ui(OPEN)).toBe(true);
     // asked again while open: the same box, selected again
-    type(a, "5");
+    typeText(a, "5");
     await request(a);
     expect(await a.ui("document.querySelectorAll('dialog[open]').length")).toBe(1);
     expect(
@@ -399,7 +400,7 @@ describe("go to frame: the Preview's frame number is the playhead's home", () =>
     expect(cue.spans).toHaveLength(1);
     expect(cue.spans[0]).toBeGreaterThan(0);
     expect(cue.spans[0]).toBeLessThanOrEqual(300);
-    type(a, "45");
+    typeText(a, "45");
     press(a, "Enter");
     await a.waitFor(`${FRAME} === 45`, { label: "went to frame 45" });
     await a.waitFor(`!document.querySelector(${JSON.stringify(HOME_INPUT)})`, {
@@ -565,7 +566,7 @@ describe("go to frame: the Preview's frame number is the playhead's home", () =>
       expect(await a.ui(`document.querySelector(${JSON.stringify(HOME_INPUT)}) === null`)).toBe(
         true,
       );
-      type(a, "45");
+      typeText(a, "45");
       press(a, "Enter");
       await a.waitFor(`${FRAME} === 45`, { label: "went to frame 45" });
       await a.waitFor(`!${OPEN}`, { label: "the box closed" });
@@ -591,10 +592,36 @@ describe("go to frame: the Preview's frame number is the playhead's home", () =>
     }
     press(a, "G");
     await a.settle();
-    // the harness types the key's character as sent, "G": a letter in the field, not a request
-    expect(await a.ui(`document.querySelector(${JSON.stringify(INPUT)}).value`)).toBe("G");
+    // the harness types the key's character, as a keyboard does ("g"): a letter in the field,
+    // not a request
+    expect(await a.ui(`document.querySelector(${JSON.stringify(INPUT)}).value`)).toBe("g");
     expect(await a.ui("document.querySelectorAll('dialog[open]').length")).toBe(1);
     press(a, "Escape");
+  });
+
+  it("Preview closed: a held G opens the box once, and its repeats type no g into it", async () => {
+    const a = await openProject();
+    await a.ui(`${L}.closePanel("preview")`);
+    await a.waitFor(`!${L}.openPanels().includes("preview")`, { label: "the Preview closed" });
+    // raw-key: a held G, its auto-repeats (each typing its g, as a keyboard's do), then its keyup
+    a.input({ type: "keyDown", keyCode: "G" });
+    a.input({ type: "char", keyCode: "g" });
+    for (let i = 0; i < 3; i++) {
+      a.input({ type: "keyDown", keyCode: "G", modifiers: ["isautorepeat"] });
+      a.input({ type: "char", keyCode: "g", modifiers: ["isautorepeat"] });
+    }
+    a.input({ type: "keyUp", keyCode: "G" });
+    await boxOpens(a);
+    await a.settle();
+    expect(await a.ui(`document.querySelector(${JSON.stringify(INPUT)}).value`)).not.toMatch(/g/i);
+    expect(await a.ui("document.querySelectorAll('dialog[open]').length")).toBe(1);
+    typeText(a, "12");
+    await a.waitFor(`document.querySelector(${JSON.stringify(INPUT)}).value === "12"`, {
+      label: "the digits typed",
+    });
+    press(a, "Enter");
+    await a.waitFor(`!${OPEN}`, { label: "the box closed" });
+    await a.waitFor(`${STORE}.getState().playback.frame === 12`, { label: "went to frame 12" });
   });
 
   it("Preview fullscreen: G edits the frame number in place when the fullscreen Preview shows it", async () => {
@@ -652,7 +679,7 @@ describe("go to frame: the Preview's frame number is the playhead's home", () =>
     await a.waitFor(`!${L}.openPanels().includes("preview")`, { label: "the Preview closed" });
     press(a, "G");
     await boxOpens(a);
-    type(a, "45");
+    typeText(a, "45");
     await a.ui(`${L}.showPanel("preview")`);
     await a.waitFor(`!!document.querySelector(${JSON.stringify(HOME)})`, {
       label: "the Preview shows",
@@ -675,7 +702,7 @@ describe("go to frame: the Preview's frame number is the playhead's home", () =>
     await a.waitFor(`!${L}.openPanels().includes("preview")`, { label: "the Preview closed" });
     press(a, "G");
     await boxOpens(a);
-    type(a, "45");
+    typeText(a, "45");
     await a.ui(
       `window.__sets = []; ${STORE}.subscribe((s, p) => { if (s.playback.frame !== p.playback.frame) window.__sets.push(s.playback.frame); }); ${STORE}.getState().closeProject(); 0`,
     );

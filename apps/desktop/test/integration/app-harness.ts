@@ -35,6 +35,54 @@ export const EXAMPLE_PROJECT = join(
 
 export type AppInput = MouseInputEvent | MouseWheelInputEvent | KeyboardInputEvent;
 
+/** A modifier held through a key press. */
+export type KeyModifier = "control" | "shift" | "alt" | "meta";
+
+/**
+ * The text a key types (its keypress, the `char` event), as a keyboard sends it: a printable key
+ * its character (lowercase, uppercase with Shift held), Space a space, Enter a carriage return;
+ * nothing with Ctrl, Alt or Meta held (Ctrl+K types no "k"), and nothing for any other key
+ * (Escape, Tab, the arrows, Delete, F-keys). A button acts on Enter's keypress and on Space's
+ * keyup.
+ */
+export function charOf(
+  keyCode: string,
+  modifiers: readonly KeyModifier[] = [],
+): string | undefined {
+  if (modifiers.some((m) => m === "control" || m === "alt" || m === "meta")) return undefined;
+  if (keyCode.length === 1)
+    return modifiers.includes("shift") ? keyCode.toUpperCase() : keyCode.toLowerCase();
+  if (keyCode === "Space") return " ";
+  if (keyCode === "Enter" || keyCode === "Return") return "\r";
+  return undefined;
+}
+
+/**
+ * One key press as a real keyboard sends it: keyDown, then the char it types (if any: the
+ * keypress), then keyUp. Every real-window test presses keys through this, so none can miss what
+ * the keypress does (Enter in the palette opened Settings, and its keypress closed it at once).
+ * Sending key events any other way needs a `// raw-key: <reason>` line above (a unit test checks).
+ */
+export function press(
+  a: Pick<AppHarness, "input">,
+  keyCode: string,
+  modifiers: KeyModifier[] = [],
+) {
+  a.input({ type: "keyDown", keyCode, modifiers });
+  const ch = charOf(keyCode, modifiers);
+  if (ch !== undefined) a.input({ type: "char", keyCode: ch, modifiers });
+  a.input({ type: "keyUp", keyCode, modifiers });
+}
+
+/** Types `text` one key press at a time (a space with the Space key, a capital with Shift). */
+export function typeText(a: Pick<AppHarness, "input">, text: string): void {
+  for (const ch of text) {
+    if (ch === " ") press(a, "Space");
+    else if (ch !== ch.toLowerCase()) press(a, ch, ["shift"]);
+    else press(a, ch);
+  }
+}
+
 /**
  * The bound on "the page has handled the input and drawn it": `waitFor`'s default, and the bound
  * on each of `settle()`'s two waits in turn (marker seen, then frames drawn), so one settle() can
@@ -378,6 +426,7 @@ export async function launchApp(o: {
       input({ type: "mouseDown", x: from[0], y: from[1], button: "left", clickCount: 1 });
       moveTo(from, to, opts.steps ?? 10);
       if (opts.esc) {
+        // raw-key: Escape goes down mid-drag, with the button still held
         input({ type: "keyDown", keyCode: "Escape" });
         await settle();
       }
@@ -503,8 +552,7 @@ export async function tabInto(
   for (let i = 0; i < maxPresses; i++) {
     if (await inside()) return { presses: i, first };
     await mark();
-    app.input({ type: "keyDown", keyCode: "Tab" });
-    app.input({ type: "keyUp", keyCode: "Tab" });
+    press(app, "Tab");
     await app.waitFor("document.activeElement !== window.__tabMark", {
       label: `Tab press ${i + 1} moves the focus`,
     });
