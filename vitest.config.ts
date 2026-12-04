@@ -40,6 +40,8 @@ export default defineConfig({
           name: "integration",
           include: ["apps/desktop/test/integration/**/*.test.ts"],
           passWithNoTests: true,
+          // marks each test's end, so a timed-out body's late input is refused (test-gate.ts)
+          setupFiles: ["apps/desktop/test/integration/test-gate-setup.ts"],
           // builds the desktop bundles once, before the files run in parallel
           globalSetup: [
             "scripts/test/tmp-guard.ts",

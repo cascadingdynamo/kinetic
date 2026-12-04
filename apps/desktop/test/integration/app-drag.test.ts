@@ -647,13 +647,15 @@ describe.each([
     await settled();
   });
 
-  it("property: 30 seeded random drops (panel, band, slide) each land within 2 px of what was drawn", async () => {
-    const rand = rng(width * 31 + 20261202);
+  // 3 parts of 10 (each with its own seed), so each stays well inside the test timeout at load
+  // (30 in one test ran past it, and its body then sent input into the next test: #172)
+  async function randomDrops(part: number) {
+    const rand = rng(width * 31 + 20261202 + part);
     const pick = <T>(xs: readonly T[]): T => xs[Math.floor(rand() * xs.length)] as T;
     const host = await ui<Rect>(DOCK);
     const gap = await ui<number>(GUTTER);
     let drops = 0;
-    for (let i = 0; i < 30; i++) {
+    for (let i = 0; i < 10; i++) {
       // a panel whose tab can be pressed where pickUp presses it (in a crowded dock a narrow
       // group's strip overflows, and its dropdown covers part of a tab)
       const pressable = await ui<string[]>(`${L}.openPanels().filter((id) => {
@@ -661,7 +663,7 @@ describe.each([
         const at = document.elementFromPoint(Math.round(r.left + Math.min(r.width / 2, 24)), Math.round(r.top + r.height / 2));
         return !!at && t.contains(at) && !at.closest('.k-tab-close'); })`);
       const panel = pick(pressable);
-      const label = `drop ${i} (seed ${width}): ${panel}`;
+      const label = `drop ${i} (seed ${width}, part ${part}): ${panel}`;
       const before = await ui<string>(SIG);
       const p = await pickUp(panel);
       const bands = await ui<Rect[]>(MARKS("k-seam-band"));
@@ -708,8 +710,11 @@ describe.each([
       drops++;
     }
     // most of them were real drops
-    expect(drops).toBeGreaterThanOrEqual(15);
-  });
+    expect(drops).toBeGreaterThanOrEqual(5);
+  }
+  for (const part of [0, 1, 2])
+    it(`property: 10 seeded random drops (panel, band, slide) each land within 2 px of what was drawn, part ${part}`, () =>
+      randomDrops(part));
 
   it("a slide to today's layout draws the dashed keep and no slot; the release changes nothing", async () => {
     const before = await ui<string>(SIG);
