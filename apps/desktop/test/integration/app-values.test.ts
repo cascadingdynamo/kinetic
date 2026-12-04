@@ -241,3 +241,389 @@ describe("the quick value box", () => {
     ).toEqual(["5", 0, 1]);
   });
 });
+
+/**
+ * Go to frame (G) through value homes (Task 4): the `playhead` kind's home is the Preview's frame
+ * number. With the Preview on screen G edits it in place, with one quiet cue (the ring fades in,
+ * opacity only); otherwise the quick box asks, and the layout is left exactly as it was. Nothing
+ * opens the Preview. KINETIC_LOOK_SHOTS saves the readout before and after G, the cue's mid
+ * point, and the box G opens with the Preview closed.
+ */
+describe("go to frame: the Preview's frame number is the playhead's home", () => {
+  const L = "window.__kineticLayout";
+  const HOME = "[data-frame-readout] .k-inline-num";
+  const HOME_INPUT = `${HOME} .k-inline-num-input`;
+  const FRAME = `${STORE}.getState().playback.frame`;
+  const HOME_EDITING = `document.activeElement?.matches(${JSON.stringify(HOME_INPUT)}) ?? false`;
+  /** Records every change of the home field's cue class, with its time (ms since the page started). */
+  const WATCH_CUE = `(() => {
+    window.__cue = [];
+    window.__cueWatch?.disconnect();
+    const el = document.querySelector(${JSON.stringify(HOME)});
+    const note = () => window.__cue.push([el.classList.contains("k-inline-num--cue"), performance.now()]);
+    window.__cueWatch = new MutationObserver(note);
+    window.__cueWatch.observe(el, { attributes: true, attributeFilter: ["class"] });
+    return true;
+  })()`;
+  /** The cue's spans: [on, off] times for each time the class came and went. */
+  const CUE_SPANS = `(() => { const out = []; let on = null;
+    for (const [c, t] of window.__cue) {
+      if (c && on === null) on = t; else if (!c && on !== null) { out.push(t - on); on = null; }
+    }
+    return { spans: out, open: on !== null }; })()`;
+
+  async function openProject(): Promise<AppHarness> {
+    const a = await launchApp({ size: [1280, 800], folder: EXAMPLE_PROJECT });
+    app = a;
+    await a.waitFor(`${STORE}.getState().project?.name === "hello-short"`, {
+      timeoutMs: 15000,
+      label: "the project loaded",
+    });
+    await a.waitFor(`!!document.querySelector(${JSON.stringify(HOME)})`, {
+      label: "the frame number shows",
+    });
+    await a.reducedMotion(false);
+    await a.whenSettled();
+    return a;
+  }
+  async function boxOpens(a: AppHarness) {
+    await a.waitFor(`document.activeElement?.matches(${JSON.stringify(INPUT)}) ?? false`, {
+      label: "the box's field has the focus",
+    });
+  }
+
+  it("on screen: G edits the frame number in place, cued once and briefly; Enter goes there", async () => {
+    const a = await openProject();
+    await a.ui(`${STORE}.getState().setFrame(12)`);
+    await a.whenSettled();
+    if (shots) {
+      const r =
+        (await a.ui(`(() => { const r = document.querySelector('.k-transport-row').getBoundingClientRect();
+        return { x: Math.floor(r.x), y: Math.floor(r.y) - 8, width: Math.ceil(r.width / 2), height: Math.ceil(r.height) + 16 }; })()`)) as {
+          x: number;
+          y: number;
+          width: number;
+          height: number;
+        };
+      mkdirSync(shots, { recursive: true });
+      writeFileSync(join(shots, "go-to-frame-before.png"), await a.capture(r));
+      await a.ui(WATCH_CUE);
+      press(a, "G");
+      await a.waitFor(`window.__cue.some(([c]) => c)`, { label: "the cue came" });
+      writeFileSync(join(shots, "go-to-frame-cue.png"), await a.capture(r));
+      await a.waitFor(`${CUE_SPANS}.spans.length >= 1`, { label: "the cue went" });
+      await a.whenSettled();
+      writeFileSync(join(shots, "go-to-frame-after.png"), await a.capture(r));
+      press(a, "Escape");
+      await a.waitFor(`!document.querySelector(${JSON.stringify(HOME_INPUT)})`, {
+        label: "the editor closed",
+      });
+    }
+    await a.ui(WATCH_CUE);
+    press(a, "G");
+    await a.waitFor(HOME_EDITING, {
+      label: "the frame number is being edited",
+    });
+    expect(await a.ui(OPEN)).toBe(false);
+    expect(
+      await a.ui(`(() => { const i = document.activeElement;
+        return [i.value, i.selectionStart, i.selectionEnd, i.getAttribute("aria-label")]; })()`),
+    ).toEqual(["12", 0, 2, "Go to Frame, editing"]);
+    // while cued: only the ring is drawn by the cue, fading in with the kit's fade
+    await a.waitFor(`${CUE_SPANS}.spans.length >= 1`, { label: "the cue came and went" });
+    const cue = (await a.ui(CUE_SPANS)) as { spans: number[]; open: boolean };
+    expect(cue.open).toBe(false);
+    expect(cue.spans).toHaveLength(1);
+    expect(cue.spans[0]).toBeGreaterThan(0);
+    expect(cue.spans[0]).toBeLessThanOrEqual(300);
+    type(a, "45");
+    press(a, "Enter");
+    await a.waitFor(`${FRAME} === 45`, { label: "went to frame 45" });
+    await a.waitFor(`!document.querySelector(${JSON.stringify(HOME_INPUT)})`, {
+      label: "the editor closed",
+    });
+  });
+
+  it("the cue is the ring alone: same colour, width and place as the editing ring; its fade animates only opacity", async () => {
+    const a = await openProject();
+    press(a, "G");
+    await a.waitFor(`!!document.querySelector(${JSON.stringify(HOME_INPUT)})`, {
+      label: "the editor opened",
+    });
+    await a.waitFor(
+      `!document.querySelector(${JSON.stringify(HOME)}).classList.contains("k-inline-num--cue")`,
+      { label: "G's own cue is over" },
+    );
+    // A probe with the cue class held on, to read the cue's styles without racing its timer.
+    const read = (await a.ui(`(() => {
+      const home = document.querySelector(${JSON.stringify(HOME)});
+      const input = home.querySelector('.k-inline-num-input');
+      const ring = getComputedStyle(input);
+      const want = [ring.outlineColor, ring.outlineStyle, ring.outlineWidth, ring.outlineOffset];
+      home.classList.add('k-inline-num--cue');
+      const cue = getComputedStyle(home, '::after');
+      const inputDuring = getComputedStyle(input);
+      const r = home.getBoundingClientRect();
+      const out = {
+        ring: want,
+        cue: [cue.outlineColor, cue.outlineStyle, cue.outlineWidth, cue.outlineOffset],
+        name: cue.animationName,
+        iterations: cue.animationIterationCount,
+        fill: [cue.backgroundColor, cue.boxShadow, cue.transform, cue.filter],
+        inputRing: inputDuring.outlineColor,
+        inputFill: [inputDuring.backgroundColor, inputDuring.boxShadow],
+        place: [parseFloat(cue.right), parseFloat(cue.top), parseFloat(cue.bottom), parseFloat(cue.width)],
+        inputPlace: [r.right - input.getBoundingClientRect().right, input.getBoundingClientRect().width],
+      };
+      home.classList.remove('k-inline-num--cue');
+      out.inputFillAfter = [getComputedStyle(input).backgroundColor, getComputedStyle(input).boxShadow];
+      const props = new Set();
+      for (const sheet of document.styleSheets) for (const rule of sheet.cssRules)
+        if (rule instanceof CSSKeyframesRule && rule.name === out.name)
+          for (const k of rule.cssRules) for (let i = 0; i < k.style.length; i++) props.add(k.style[i]);
+      out.props = [...props];
+      return out;
+    })()`)) as Record<string, unknown>;
+    expect(read.cue).toEqual(read.ring);
+    expect(read.name).not.toBe("none");
+    expect(read.iterations).toBe("1");
+    expect(read.props).toEqual(["opacity"]);
+    expect(read.fill).toEqual(["rgba(0, 0, 0, 0)", "none", "none", "none"]);
+    // the field's own ring steps aside while the cue draws it; its fill is untouched
+    expect(read.inputRing).toBe("rgba(0, 0, 0, 0)");
+    expect(read.inputFill).toEqual(read.inputFillAfter);
+    // over the field's own box: same right edge, top and bottom, same width
+    const [right, top, bottom, width] = read.place as [number, number, number, number];
+    const [inputRight, inputWidth] = read.inputPlace as [number, number];
+    expect([right, top, bottom]).toEqual([inputRight, 0, 0]);
+    expect(width).toBeCloseTo(inputWidth, 1);
+    press(a, "Escape");
+  });
+
+  it("a double-click opens the editor without the cue", async () => {
+    const a = await openProject();
+    await a.ui(WATCH_CUE);
+    const [x, y] =
+      (await a.ui(`(() => { const r = document.querySelector('${HOME} .k-inline-num-value').getBoundingClientRect();
+      return [Math.round(r.x + r.width / 2), Math.round(r.y + r.height / 2)]; })()`)) as [
+        number,
+        number,
+      ];
+    a.input({ type: "mouseMove", x, y });
+    for (const clickCount of [1, 2]) {
+      a.input({ type: "mouseDown", x, y, button: "left", clickCount });
+      a.input({ type: "mouseUp", x, y, button: "left", clickCount });
+    }
+    await a.waitFor(HOME_EDITING, {
+      label: "the frame number is being edited",
+    });
+    await a.whenSettled();
+    expect(await a.ui("window.__cue.filter(([c]) => c).length")).toBe(0);
+    // a click names the field as before; the request's words are for a command's opening
+    expect(await a.ui("document.activeElement.getAttribute('aria-label')")).toBe("Go to Frame");
+    press(a, "Escape");
+  });
+
+  it("with reduced motion the ring just appears: no cue, no animation", async () => {
+    const a = await openProject();
+    await a.reducedMotion(true);
+    await a.ui(WATCH_CUE);
+    press(a, "G");
+    await a.waitFor(HOME_EDITING, {
+      label: "the frame number is being edited",
+    });
+    await a.whenSettled();
+    expect(await a.ui("window.__cue.filter(([c]) => c).length")).toBe(0);
+    expect(
+      await a.ui(`[getComputedStyle(document.querySelector(${JSON.stringify(HOME)}), '::after').animationName,
+        getComputedStyle(document.activeElement).outlineStyle]`),
+    ).toEqual(["none", "solid"]);
+    press(a, "Escape");
+  });
+
+  it("the box and the home field are named the same: '<title>, editing'", async () => {
+    const a = await openProject();
+    press(a, "G");
+    await a.waitFor(HOME_EDITING, {
+      label: "the frame number is being edited",
+    });
+    const home = await a.ui("document.activeElement.getAttribute('aria-label')");
+    press(a, "Escape");
+    await a.ui(`${L}.closePanel("preview")`);
+    await a.waitFor(`!${L}.openPanels().includes("preview")`, { label: "the Preview closed" });
+    press(a, "G");
+    await boxOpens(a);
+    expect(await a.ui("document.activeElement.getAttribute('aria-label')")).toBe(home);
+    expect(home).toBe("Go to Frame, editing");
+    press(a, "Escape");
+  });
+
+  const notOnScreen: [string, (a: AppHarness) => Promise<void>][] = [
+    [
+      "closed",
+      async (a) => {
+        await a.ui(`${L}.closePanel("preview")`);
+        await a.waitFor(`!${L}.openPanels().includes("preview")`, { label: "the Preview closed" });
+      },
+    ],
+    [
+      "a background tab",
+      async (a) => {
+        expect(await a.ui(`${L}.applyPreset('Compact')`)).toBe(true);
+        await a.whenSettled();
+        const group = `(() => { const find = (n) => n.type === "leaf" ? (n.data.views.includes("checks") ? n.data.id : null)
+          : n.data.map(find).find(Boolean); return find(${L}.serialize().grid.root); })()`;
+        const drop = `${L}.targets("preview").filter((t) => t.drop.k === "tab" && t.drop.group === ${group}).at(-1).drop`;
+        expect(await a.ui(`${L}.applyDrop("preview", ${drop})`)).toBe(true);
+        await a.ui(`${L}.showPanel("checks")`);
+        await a.waitFor(`${L}.isPanelOnScreen("preview") === false`, {
+          label: "the Preview's tab is behind",
+        });
+      },
+    ],
+    [
+      "behind another maximized group",
+      async (a) => {
+        await a.ui(`${L}.maximize("timeline")`);
+        await a.waitFor(`${L}.isMaximized("timeline")`, { label: "the Timeline is maximized" });
+      },
+    ],
+  ];
+  // Focus mode keeps the Preview alone on screen, so it never hides it; closed covers the rest.
+  for (const [how, hide] of notOnScreen) {
+    it(`Preview ${how}: G asks in the box, the layout stays exactly as it was, Enter goes to the frame`, async () => {
+      const a = await openProject();
+      await hide(a);
+      await a.whenSettled();
+      const before = await a.ui(`JSON.stringify(${L}.serialize())`);
+      press(a, "G");
+      await boxOpens(a);
+      expect(
+        await a.ui(
+          `document.querySelector(${JSON.stringify(BOX)}).closest("dialog").querySelector("h2").textContent`,
+        ),
+      ).toBe("Go to Frame");
+      expect(await a.ui(`document.querySelector(${JSON.stringify(HOME_INPUT)}) === null`)).toBe(
+        true,
+      );
+      type(a, "45");
+      press(a, "Enter");
+      await a.waitFor(`${FRAME} === 45`, { label: "went to frame 45" });
+      await a.waitFor(`!${OPEN}`, { label: "the box closed" });
+      await a.whenSettled();
+      expect(await a.ui(`JSON.stringify(${L}.serialize())`)).toBe(before);
+      expect(await a.ui(`${L}.isPanelOnScreen("preview")`)).toBe(false);
+    });
+  }
+
+  it("Preview closed: G pauses playback before asking; a second G in the box types a letter", async () => {
+    const a = await openProject();
+    await a.ui(`${L}.closePanel("preview")`);
+    await a.waitFor(`!${L}.openPanels().includes("preview")`, { label: "the Preview closed" });
+    await a.ui(`${STORE}.getState().play()`);
+    await a.waitFor(`${STORE}.getState().playback.playing`, { label: "playing" });
+    press(a, "G");
+    await boxOpens(a);
+    expect(await a.ui(`${STORE}.getState().playback.playing`)).toBe(false);
+    if (shots) {
+      await a.whenSettled();
+      mkdirSync(shots, { recursive: true });
+      writeFileSync(join(shots, "go-to-frame-box.png"), await a.capture());
+    }
+    press(a, "G");
+    await a.settle();
+    // the harness types the key's character as sent, "G": a letter in the field, not a request
+    expect(await a.ui(`document.querySelector(${JSON.stringify(INPUT)}).value`)).toBe("G");
+    expect(await a.ui("document.querySelectorAll('dialog[open]').length")).toBe(1);
+    press(a, "Escape");
+  });
+
+  it("Preview fullscreen: G edits the frame number in place when the fullscreen Preview shows it", async () => {
+    const a = await openProject();
+    await a.ui("window.__kineticTest.api.runCommand('view.previewFullscreen'), 0");
+    await a.waitFor("!!document.querySelector('body > .k-preview--full')", {
+      label: "the Preview is fullscreen",
+    });
+    await a.whenSettled();
+    const shown =
+      await a.ui(`(() => { const e = document.querySelector('body > .k-preview--full ${HOME}');
+      if (!e) return false; const r = e.getBoundingClientRect();
+      return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden'; })()`);
+    expect(shown).toBe(true);
+    press(a, "G");
+    await a.waitFor(HOME_EDITING, {
+      label: "the frame number is being edited",
+    });
+    expect(await a.ui(OPEN)).toBe(false);
+    press(a, "Escape");
+  });
+
+  it("with a dialog open G does nothing", async () => {
+    const a = await openProject();
+    await a.ui("window.__kineticTest.api.runCommand('app.settings'), 0");
+    await a.waitFor("document.querySelectorAll('dialog[open]').length === 1", {
+      label: "Settings opened",
+    });
+    await a.whenSettled();
+    press(a, "G");
+    await a.settle();
+    expect(await a.ui(OPEN)).toBe(false);
+    expect(await a.ui(`document.querySelector(${JSON.stringify(HOME_INPUT)}) === null`)).toBe(true);
+    expect(await a.ui("document.querySelectorAll('dialog[open]').length")).toBe(1);
+  });
+
+  it("with no project G does nothing, and a request for the playhead opens nothing", async () => {
+    const a = await launchApp({ size: [1280, 800] });
+    app = a;
+    await a.whenSettled();
+    press(a, "G");
+    await a.settle();
+    expect(await a.ui(OPEN)).toBe(false);
+    expect(await a.ui("document.querySelectorAll('dialog[open]').length")).toBe(0);
+    expect(
+      await a.ui(
+        `window.__kineticTest.values.requestValue("playhead", { title: "Go to Frame…", apply: () => {} })`,
+      ),
+    ).toBe("none");
+  });
+
+  it("box open, then the Preview is shown: only the box edits", async () => {
+    const a = await openProject();
+    await a.ui(`${L}.closePanel("preview")`);
+    await a.waitFor(`!${L}.openPanels().includes("preview")`, { label: "the Preview closed" });
+    press(a, "G");
+    await boxOpens(a);
+    type(a, "45");
+    await a.ui(`${L}.showPanel("preview")`);
+    await a.waitFor(`!!document.querySelector(${JSON.stringify(HOME)})`, {
+      label: "the Preview shows",
+    });
+    await a.whenSettled();
+    expect(await a.ui(OPEN)).toBe(true);
+    expect(await a.ui(`document.querySelector(${JSON.stringify(HOME_INPUT)}) === null`)).toBe(true);
+    expect(await a.ui(`document.activeElement?.matches(${JSON.stringify(INPUT)}) ?? false`)).toBe(
+      true,
+    );
+    press(a, "Enter");
+    await a.waitFor(`${FRAME} === 45`, { label: "went to frame 45" });
+    await a.waitFor(`!${OPEN}`, { label: "the box closed" });
+    expect(await a.ui(`document.querySelector(${JSON.stringify(HOME_INPUT)}) === null`)).toBe(true);
+  });
+
+  it("box open, then the project closes: the box goes and nothing is applied", async () => {
+    const a = await openProject();
+    await a.ui(`${L}.closePanel("preview")`);
+    await a.waitFor(`!${L}.openPanels().includes("preview")`, { label: "the Preview closed" });
+    press(a, "G");
+    await boxOpens(a);
+    type(a, "45");
+    await a.ui(
+      `window.__sets = []; ${STORE}.subscribe((s, p) => { if (s.playback.frame !== p.playback.frame) window.__sets.push(s.playback.frame); }); ${STORE}.getState().closeProject(); 0`,
+    );
+    await a.waitFor(`!${OPEN}`, { label: "the box closed" });
+    press(a, "Enter");
+    await a.whenSettled();
+    expect(await a.ui("window.__sets.includes(45)")).toBe(false);
+    expect(await a.ui(`${STORE}.getState().project`)).toBe(null);
+  });
+});

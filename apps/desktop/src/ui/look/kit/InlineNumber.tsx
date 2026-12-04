@@ -6,9 +6,11 @@
  * drag to scrub). It is a button: double-click, Enter or Space with keyboard focus, a screen
  * reader's click, or
  * `edit()` through `ref` (a command's shortcut) open the editor: the same box, baseline and right
- * edge, the ring drawn outside it, the number selected. Enter commits (parsed and clamped by
- * `parse`); text that is not a value is shown in place (a red ring and an error tip, announced)
- * and the editor stays open. Esc or a click away restores the value. An entry longer than the box
+ * edge, the ring drawn outside it, the number selected. `edit({ cue: true })` (a command opened
+ * it, so the eye may be elsewhere) fades the ring in once, opacity only, over `--k-dur`; with
+ * reduced motion that is 0 and the ring simply appears. A click or key on the field never cues.
+ * Enter commits (parsed and clamped by `parse`); text that is not a value is shown in place (a
+ * red ring and an error tip, announced) and the editor stays open. Esc or a click away restores the value. An entry longer than the box
  * grows to the left as an overlay. Closing gives the focus back to where it was when the editor
  * opened, reached as it was then (mouse or keyboard). A mouse press never takes the focus, so Space after a click still goes to the app.
  *
@@ -27,14 +29,16 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { ErrorIcon } from "../icons.js";
+import { motionMs } from "../motion.js";
 import { focusModality, type Modality, restoreFocus } from "./focus-modality.js";
 import { clampNumber, parseNumber } from "./NumberField.js";
 import { placeTip, Tooltip, tipLayer } from "./Tooltip.js";
 import type { Text } from "./text.js";
 
 export interface InlineNumberHandle {
-  /** Opens the editor (as a double-click would). */
-  edit(): void;
+  /** Opens the editor (as a double-click would); open already, selects all again. `cue`: the
+      ring fades in once, for an editor a command opened. */
+  edit(opts?: { cue?: boolean }): void;
 }
 
 export interface InlineNumberProps {
@@ -126,15 +130,27 @@ export function InlineNumber({
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState("");
   const [invalid, setInvalid] = useState(false);
+  const [cue, setCue] = useState(false);
+  const cueTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [bubbleAt, setBubbleAt] = useState<{ left: number; top: number } | null>(null);
 
-  const begin = () => {
+  const stopCue = () => {
+    clearTimeout(cueTimer.current);
+    cueTimer.current = undefined;
+    setCue(false);
+  };
+  const begin = ({ cue: cued = false }: { cue?: boolean } = {}) => {
     if (open.current) {
       input.current?.focus();
       input.current?.select();
       return;
     }
     open.current = true;
+    // The cue lasts one fade of the ring; under reduced motion the fade is 0, so no cue at all.
+    if (cued && motionMs("--k-dur") > 0) {
+      setCue(true);
+      cueTimer.current = setTimeout(stopCue, motionMs("--k-dur"));
+    }
     // And how it got there: a control reached with the mouse gets it back as such (Space plays).
     back.current = { el: document.activeElement, how: focusModality(document.activeElement) };
     setText(format(value));
@@ -145,6 +161,7 @@ export function InlineNumber({
   const end = (giveBack: boolean) => {
     if (!open.current) return;
     open.current = false;
+    stopCue();
     setEditing(false);
     setInvalid(false);
     setBubbleAt(null);
@@ -159,12 +176,15 @@ export function InlineNumber({
   const commit = () => {
     if (text.trim() === "") return end(true);
     const n = readEntry(text, min, max, parse);
-    if (n === undefined) return setInvalid(true);
+    if (n === undefined) {
+      stopCue();
+      return setInvalid(true);
+    }
     if (n !== value) onCommit(n);
     end(true);
   };
 
-  useImperativeHandle(ref, () => ({ edit: begin }));
+  useImperativeHandle(ref, () => ({ edit: (opts) => begin(opts) }));
 
   useLayoutEffect(() => {
     if (!editing) {
@@ -189,6 +209,7 @@ export function InlineNumber({
   editingChange.current = onEditingChange;
   useEffect(
     () => () => {
+      clearTimeout(cueTimer.current);
       if (open.current) editingChange.current?.(false);
     },
     [],
@@ -203,7 +224,7 @@ export function InlineNumber({
   return (
     <span
       ref={box}
-      className={`k-inline-num${editing ? " k-inline-num--editing" : ""}${className ? ` ${className}` : ""}`}
+      className={`k-inline-num${editing ? " k-inline-num--editing" : ""}${editing && cue ? " k-inline-num--cue" : ""}${className ? ` ${className}` : ""}`}
       style={style}
     >
       <Tooltip title={hint} shortcut={shortcut} showOnClick disabled={editing}>
@@ -218,7 +239,7 @@ export function InlineNumber({
             // Enter, Space or a screen reader's click (detail 0) opens it; a mouse click only shows the tip.
             if (e.detail === 0) begin();
           }}
-          onDoubleClick={begin}
+          onDoubleClick={() => begin()}
           onKeyDown={(e) => {
             // Enter opens it on the press itself, as Enter in the editor commits on the press. A
             // held key's repeats do nothing, so holding Enter never opens and then commits.

@@ -5,7 +5,8 @@
 import { t } from "../../../shared/strings/index.js";
 import { type Command, registerCommand } from "../../commands/registry.js";
 import { useStore } from "../../store.js";
-import { requestFrameEdit } from "./frame-edit.js";
+import { requestValue } from "../../values/index.js";
+import { defineFrameValues, PLAYHEAD } from "./frame-kind.js";
 import { getPreviewUi, setPreviewFull } from "./playback.js";
 import { registerSafeZoneCommands } from "./safe-zones.js";
 
@@ -32,6 +33,8 @@ export function togglePlayback(): void {
 }
 
 export function registerPlaybackCommands(): () => void {
+  // The playhead G asks for (its home, the Preview's frame number, registers when it mounts).
+  const offValues = defineFrameValues();
   const defs: Command[] = [
     {
       id: "playback.toggle",
@@ -134,8 +137,18 @@ export function registerPlaybackCommands(): () => void {
       },
       category: "Playback",
       shortcut: "G",
+      // Asks for the playhead: the Preview's frame number when it is on screen, else the quick
+      // box. Paused first, so either one edits a playhead that holds still.
       run: () => {
-        requestFrameEdit();
+        const st = s();
+        if (st.playback.playing) st.pause();
+        requestValue<number>(PLAYHEAD, {
+          title: t("command.playback.goTo"),
+          apply: (frame) => {
+            if (s().playback.playing) s().pause();
+            s().setFrame(frame);
+          },
+        });
       },
     },
     {
@@ -199,6 +212,7 @@ export function registerPlaybackCommands(): () => void {
   return () => {
     offSafeZones();
     for (const off of offs) off();
+    offValues();
   };
 }
 

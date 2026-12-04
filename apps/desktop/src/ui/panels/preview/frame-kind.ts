@@ -1,0 +1,69 @@
+/**
+ * The `frame` value type and the `playhead` kind of value (value homes,
+ * `apps/desktop/src/ui/values/`). The type is how a frame is typed, shared by every kind that is a
+ * frame (later the in and out points, a clip's start): whole frames in 0..last of the open
+ * project, read as a frame number, the readout's timecode or seconds, and the Preview's error
+ * words. The playhead's home is the Preview's frame number (the Transport registers it while
+ * mounted); G (`playback.goTo`) asks for it.
+ */
+import { t } from "../../../shared/strings/index.js";
+import { useStore } from "../../store.js";
+import {
+  BUILT_IN_OWNER,
+  defineBuiltInValueKind,
+  defineValueType,
+  type ValueKind,
+  type ValueType,
+} from "../../values/index.js";
+import { parseFrameInput } from "./frame-input.js";
+
+export const FRAME_TYPE = "frame";
+export const PLAYHEAD = "playhead";
+
+const project = () => useStore.getState().project;
+const lastFrame = () => Math.max(0, (project()?.durationFrames ?? 1) - 1);
+const fps = () => project()?.fps ?? 30;
+
+export const frameType: ValueType<number> = {
+  id: FRAME_TYPE,
+  field: () => {
+    const last = lastFrame();
+    return {
+      min: 0,
+      max: last,
+      error: {
+        what: t("preview.frame.invalid.what"),
+        fix: t("preview.frame.invalid.fix", { first: "0", last: String(last) }),
+      },
+    };
+  },
+  format: (frame) => String(frame),
+  // One line on purpose: the shared time format's parser replaces this one (M3 Task 10).
+  parse: (text) => ok(parseFrameInput(text, { fps: fps(), last: lastFrame() })),
+};
+
+const ok = (v: number | undefined) =>
+  v === undefined ? ({ ok: false } as const) : ({ ok: true, value: v } as const);
+
+export const playheadKind: ValueKind<number> = {
+  id: PLAYHEAD,
+  owner: BUILT_IN_OWNER,
+  home: "preview",
+  type: FRAME_TYPE,
+  current: () => (project() ? useStore.getState().playback.frame : null),
+};
+
+/** Defines the type and the kind; returns a function that removes both. */
+export function defineFrameValues(): () => void {
+  const offType = defineValueType(frameType);
+  try {
+    const offKind = defineBuiltInValueKind(playheadKind);
+    return () => {
+      offKind();
+      offType();
+    };
+  } catch (e) {
+    offType();
+    throw e;
+  }
+}
