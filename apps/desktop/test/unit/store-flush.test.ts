@@ -56,6 +56,27 @@ describe("flushStores", () => {
     expect(data.running[0]?.ms).toBeGreaterThanOrEqual(40);
   });
 
+  it("traceIo keeps the last slow steps, with how long each took and how long ago it ended", async () => {
+    let clock = 0;
+    const traced = traceIo(
+      ioOf({
+        stat: async () => {
+          clock += 3000;
+          return { mode: 0, mtimeMs: 0, size: 0 };
+        },
+        access: async () => {
+          clock += 1;
+        },
+      }),
+      () => clock,
+    );
+    await traced.io.stat("/a/state.json");
+    await traced.io.access("/a/state.json", 0);
+    clock += 500;
+    // the quick one isn't kept
+    expect(traced.recent()).toEqual([{ step: "stat", file: "state.json", ms: 3000, endedAt: 501 }]);
+  });
+
   it("traceIo lists only the steps under way: a finished or failed one is gone", async () => {
     const traced = traceIo(
       ioOf({

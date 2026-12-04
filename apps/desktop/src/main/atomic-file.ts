@@ -143,8 +143,9 @@ export interface RunningStep {
 export function traceIo(
   io: FileIo,
   now: () => number = Date.now,
-): { io: FileIo; running: () => RunningStep[] } {
+): { io: FileIo; running: () => RunningStep[]; recent: () => FinishedStep[] } {
   const under = new Set<{ step: keyof FileIo; file: string; at: number }>();
+  const finished: FinishedStep[] = [];
   const traced =
     <K extends keyof FileIo>(name: K) =>
     async (...args: Parameters<FileIo[K]>): Promise<Awaited<ReturnType<FileIo[K]>>> => {
@@ -155,6 +156,11 @@ export function traceIo(
         return await step.apply(io, args);
       } finally {
         under.delete(entry);
+        const ms = now() - entry.at;
+        if (ms >= SLOW_STEP_MS) {
+          finished.push({ step: entry.step, file: entry.file, ms, endedAt: now() });
+          if (finished.length > RECENT_STEPS) finished.shift();
+        }
       }
     };
   const names = Object.keys(REAL_IO) as (keyof FileIo)[];
@@ -162,8 +168,19 @@ export function traceIo(
   return {
     io: wrapped,
     running: () => [...under].map((e) => ({ step: e.step, file: e.file, ms: now() - e.at })),
+    recent: () => finished.map((f) => ({ ...f, endedAt: now() - f.endedAt })),
   };
 }
+
+/** A file step that took a while (`traceIo`'s `recent`): `endedAt` is how long ago it ended. */
+export interface FinishedStep extends RunningStep {
+  endedAt: number;
+}
+
+/** Steps faster than this are not kept in `recent`. */
+const SLOW_STEP_MS = 50;
+/** How many slow steps `recent` keeps (the last ones). */
+const RECENT_STEPS = 16;
 
 /** JSON text (or its UTF-8 bytes) to a value, a leading UTF-8 BOM (some Windows editors save one)
     ignored. Throws on text that isn't JSON. Every reader of the settings files uses it. */

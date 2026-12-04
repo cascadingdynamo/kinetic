@@ -339,7 +339,8 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
       log: endingLog,
       boundMs,
       strict,
-      running: traced.running,
+      // what is under way, and the slow steps that came before it (the ending's timeline)
+      running: () => ({ now: traced.running(), before: traced.recent() }),
       // a restart loses nothing: what is still waiting is written now, and a file that can't be
       // saved, or holds changes in memory alone, stops it (naming the file)
       saveRest: () => {
