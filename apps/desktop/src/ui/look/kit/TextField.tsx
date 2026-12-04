@@ -6,9 +6,9 @@
  * icon and the words, one line, and is the field's description while it shows. With its own
  * label, a hint shows in that line while there is no error (a hint that comes and goes, such as
  * Save Layout Preset's "Replaces the saved … layout.", moves nothing either).
- * `prefix` (the quick value box) puts a short name inside the field's left end, in a row with the
- * text and `end`; the label is then for assistive technology only. `figures` shows the text as a
- * value in figures: monospaced, tabular, at the large text size. An error may be a pair, what is
+ * `prefix` (the quick value box) puts a short name inside the field's left end, in a row with
+ * `start` (if any, first), the text and `end`; the label is then for assistive technology only. `figures` shows the text as a
+ * value in figures: monospaced, tabular, at the extra-large text size. An error may be a pair, what is
  * wrong and what to type, said on the one line.
  */
 import { type ReactNode, useId } from "react";
@@ -50,10 +50,10 @@ export interface TextFieldProps {
   start?: ReactNode;
   /** A search field: its role is `searchbox` (it stays a text input). */
   search?: boolean;
-  /** A short name inside the field's left end, in a row with the text and `end` (the quick value
+  /** A short name inside the field's left end, after `start`, in a row with the text and `end` (the quick value
       box's command); the label is then not shown, only named. */
   prefix?: Text<"label" | "title">;
-  /** The text is a value in figures: monospaced, tabular, at the large text size. */
+  /** The text is a value in figures: monospaced, tabular, at the extra-large text size. */
   figures?: boolean;
 }
 
@@ -132,6 +132,11 @@ export function TextField({
       )}
       {framed ? (
         <div className="k-field-box k-field-box--framed">
+          {start !== undefined && (
+            <span className="k-field-start" aria-hidden="true">
+              {start}
+            </span>
+          )}
           <span className="k-field-prefix" aria-hidden="true">
             {prefix}
           </span>

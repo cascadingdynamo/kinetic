@@ -784,6 +784,7 @@ textarea {
   background: none;
   box-shadow: none;
 }
+.k-field-box--framed .k-field-start,
 .k-field-box--framed .k-field-end {
   position: static;
   flex: none;
@@ -803,7 +804,7 @@ textarea {
 /* A value in figures (TextField `figures`): monospaced and tabular, so digits never shift. */
 .k-input--figures {
   font-family: var(--k-font-mono);
-  font-size: var(--k-text-lg);
+  font-size: var(--k-text-xl);
   font-variant-numeric: tabular-nums;
 }
 .k-number {

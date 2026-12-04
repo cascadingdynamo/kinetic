@@ -228,6 +228,26 @@ export function KitShowcase({
           />
         </div>
         <div className="k-kit-row">
+          {/* The quick value box's parts: a bare Dialog (no header) holding a TextField with a
+              prefix, figures and an error pair on its reserved line */}
+          <Dialog inline open bare title={u("Go to Frame")} onClose={() => {}}>
+            <TextField
+              label={u("Go to Frame, editing")}
+              prefix={u("Go to Frame")}
+              figures
+              reserveError
+              value="4x0"
+              onChange={() => {}}
+              hint={u("Type a frame, a time like 0:02.10, or seconds like 2s")}
+              error={{
+                what: u("Not a frame."),
+                fix: u("Type 0–1439, a time like 0:02.10, or seconds like 2s."),
+              }}
+              end={<Kbd>Enter</Kbd>}
+            />
+          </Dialog>
+        </div>
+        <div className="k-kit-row">
           <Toggle label={u("Snap to frames")} checked={snap} onChange={setSnap} />
           <Toggle label={u("Show safe area")} checked={false} onChange={() => {}} />
           <span className="k-kit-frame">
