@@ -16,7 +16,7 @@ import type { FC } from "react";
  * Once released, bumped on every change to this file (the renames before the first release kept
  * 0.1.0: nothing outside the repo used it). While 0.x, any minor may break.
  */
-export const KINETIC_API_VERSION = "0.4.1";
+export const KINETIC_API_VERSION = "0.5.0";
 
 /** Removes what a register call added (or ends a subscription). Calling it again does nothing. */
 export type Unregister = () => void;
@@ -219,14 +219,33 @@ export interface ProjectSnapshot {
   readonly readOnly: "newer-version" | null;
 }
 
+/**
+ * The machine this run is on (ADR 0012), fixed for the session: read once by Kinetic, never
+ * guessed from the user agent. Windows, Ubuntu-based and Arch-based systems are equal platforms.
+ * - `os`: the operating system.
+ * - `install`: `dev` (not packaged), `appimage`, `deb`, `installer` (Windows installer or a
+ *   packaged macOS app) or `portable` (a portable Windows build).
+ * - `sandbox`: Chromium's sandbox, `off` when the app started with `--no-sandbox` (the AppImage
+ *   where the OS blocks the sandbox).
+ * Later versions may add facts.
+ */
+export interface ApiMachineFacts {
+  readonly os: "linux" | "windows" | "mac";
+  readonly install: "dev" | "appimage" | "deb" | "installer" | "portable";
+  readonly sandbox: "on" | "off";
+}
+
 /** What a feature gets. Ids it registers must start with "<owner>.", or the call throws. */
 export interface KineticApi {
   readonly apiVersion: string;
   readonly owner: string;
   app: {
+    /** The machine this run is on (since 0.5.0), frozen. */
+    readonly facts: ApiMachineFacts;
     /**
      * The app started with Chromium's sandbox off (`--no-sandbox`, e.g. the AppImage where the
      * OS blocks the sandbox). Fixed for the session.
+     * @deprecated Since 0.5.0: read `app.facts.sandbox === "off"`.
      */
     readonly sandboxDisabled: boolean;
   };

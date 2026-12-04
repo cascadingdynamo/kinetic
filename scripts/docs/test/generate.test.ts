@@ -1,10 +1,17 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { FACT_NAMES, FACT_PROFILES } from "../../../apps/desktop/src/shared/machine-facts.ts";
 import { CORE_SETTINGS } from "../../../apps/desktop/src/shared/settings/core.ts";
 import { defineSetting } from "../../../apps/desktop/src/shared/settings/define.ts";
 import { en, type StringKey } from "../../../apps/desktop/src/shared/strings/index.ts";
-import { checkGenerated, generators, HEADER, writeGenerated } from "../generate.ts";
+import {
+  checkGenerated,
+  generators,
+  HEADER,
+  machineFactsMarkdown,
+  writeGenerated,
+} from "../generate.ts";
 import { tempRepo } from "./helpers.ts";
 
 const gen = [{ out: "docs/generated/fake.md", generate: async () => "# Fake\n" }];
@@ -108,5 +115,27 @@ describe("generated settings doc", () => {
     } finally {
       CORE_SETTINGS.pop();
     }
+  });
+});
+
+describe("machine facts doc", () => {
+  it("is registered", () => {
+    expect(generators.map((g) => g.out)).toContain("docs/generated/machine-facts.md");
+  });
+
+  it("lists every fact with its values, and every profile", () => {
+    const md = machineFactsMarkdown();
+    for (const name of FACT_NAMES) expect(md).toContain(`\`${name}\``);
+    for (const p of Object.keys(FACT_PROFILES)) expect(md).toContain(`| ${p} |`);
+    expect(md).toContain("| windows | `os:windows` | `install:installer` | `sandbox:on` |");
+  });
+
+  it("lists what differs by machine, with where each shows", () => {
+    expect(machineFactsMarkdown()).toContain("Nothing declares `requires` yet");
+    const md = machineFactsMarkdown([
+      { kind: "Command", id: "help.sandboxGuide", requires: ["sandbox:off"] },
+    ]);
+    expect(md).toContain("| Command | `help.sandboxGuide` | `sandbox:off` | ubuntu-based |");
+    expect(md).not.toContain("Nothing declares");
   });
 });
