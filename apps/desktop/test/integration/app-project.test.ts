@@ -214,19 +214,37 @@ describe("a project that won't open, with the start screen up", () => {
 });
 
 describe("quitting saves the last project", () => {
-  // SIGTERM quits through the real before-quit hold (the logout path), with no settle first: the
-  // open's last-project write still lands, so the next start opens the project again
-  it("after a SIGTERM with no settle first, the next start opens the last project", async () => {
-    const userDataDir = temp();
-    const dir = join(temp(), "last-term");
-    cpSync(join(desktopDir, "test", "fixtures", "ok"), dir, { recursive: true });
-    app = await launchApp({ size: [1280, 800], userDataDir, folder: dir });
-    await until(app, `!${START}`);
-    await app.signal("SIGTERM");
-    app = await launchApp({ size: [1280, 800], userDataDir });
-    await until(app, `!${START}`);
-    expect(await app.title()).toBe("last-term – Kinetic");
-  });
+  // The OS asking the app to quit goes through the real before-quit hold, with no settle first:
+  // the open's last-project write still lands, and the session ends clean, so the next start
+  // opens the project again (after a crash it waits for "Reopen" instead).
+  // - SIGTERM is the logout path on Linux and macOS. Windows has no SIGTERM to send: a kill
+  //   there is always the hard kind (TerminateProcess), which is a crash.
+  // - The window's close is the user's quit on every platform, and Windows' graceful one (the
+  //   close button, or WM_CLOSE as `taskkill` without /F sends it).
+  const quits = [
+    {
+      by: "a SIGTERM",
+      skip: process.platform === "win32",
+      quit: (a: AppHarness) => a.signal("SIGTERM"),
+    },
+    { by: "closing the window", skip: false, quit: (a: AppHarness) => a.closeToQuit() },
+  ];
+  for (const q of quits) {
+    it.skipIf(q.skip)(
+      `after ${q.by} with no settle first, the next start opens the last project`,
+      async () => {
+        const userDataDir = temp();
+        const dir = join(temp(), "last-term");
+        cpSync(join(desktopDir, "test", "fixtures", "ok"), dir, { recursive: true });
+        app = await launchApp({ size: [1280, 800], userDataDir, folder: dir });
+        await until(app, `!${START}`);
+        await q.quit(app);
+        app = await launchApp({ size: [1280, 800], userDataDir });
+        await until(app, `!${START}`);
+        expect(await app.title()).toBe("last-term – Kinetic");
+      },
+    );
+  }
 });
 
 describe("dropping a folder", () => {
