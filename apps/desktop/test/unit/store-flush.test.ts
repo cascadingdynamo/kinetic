@@ -7,9 +7,10 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ioOf, REAL_IO, slowIo } from "../../src/main/atomic-file.js";
+import { ioOf, REAL_IO, RENAME_RETRY_MS, slowIo } from "../../src/main/atomic-file.js";
 import { SettingsService, SettingsStores } from "../../src/main/settings.js";
 import {
+  endingBoundMs,
   FLUSH_WAIT_MS,
   finishQuitWrites,
   flushBoundMs,
@@ -66,8 +67,22 @@ describe("flushStores", () => {
     // stat, writeFile, chmod, rename) = 12; project-local checks its folder before each of its
     // 2 writes: 5 steps the first time (lstat, mkdir, lstat, lstat, writeNew), 3 once it is
     // there (lstat, lstat, writeNew), so 12 + 8 = 20, the most of any store
-    expect(flushBoundMs(0)).toBe(5000);
-    expect(flushBoundMs(400)).toBe(5000 + 20 * 400);
+    expect(flushBoundMs(0, "linux")).toBe(5000);
+    expect(flushBoundMs(400, "linux")).toBe(5000 + 20 * 400);
+  });
+
+  it("on Windows, adds the busy-rename retries each owed write may take (#165): 2 x 2.05 s", () => {
+    // an antivirus scan or the indexer holds a freshly written file, and the rename is retried
+    // for about 2 s (RENAME_RETRY_MS); each store owes up to 2 writes at a quit
+    const retries = RENAME_RETRY_MS.reduce((a, b) => a + b, 0);
+    expect(retries).toBe(2050);
+    expect(flushBoundMs(0, "win32")).toBe(5000 + 2 * retries);
+    expect(flushBoundMs(400, "win32")).toBe(5000 + 20 * 400 + 2 * retries);
+  });
+
+  it("the whole ending's bound covers its three bounded steps (page, writes, log), each this bound", () => {
+    expect(endingBoundMs(0, "linux")).toBe(3 * flushBoundMs(0, "linux"));
+    expect(endingBoundMs(400, "win32")).toBe(3 * flushBoundMs(400, "win32"));
   });
 });
 

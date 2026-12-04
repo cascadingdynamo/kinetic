@@ -312,12 +312,14 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
    * (`finishQuitWrites`; on a slow disk `flushBoundMs`). True once every write has landed; for a
    * restart (`strict`), also only once nothing is held in memory alone.
    */
+  // every bounded step of the ending (page, writes, log) waits by the one rule (store-flush.ts)
+  const endingStepMs = flushBoundMs(slowMs);
   const finishWrites = ({ strict }: { strict: boolean }) =>
     finishQuitWrites({
       saveBounds: () => saveBounds.saveNow(),
       waits: [() => settings.whenWritten(), whenPrefsWritten],
       log: (message, data) => diagnostics.log("warn", message, data),
-      boundMs: flushBoundMs(slowMs),
+      boundMs: endingStepMs,
       strict,
       // a restart loses nothing: what is still waiting is written now, and a file that can't be
       // saved, or holds changes in memory alone, stops it (naming the file)
@@ -333,11 +335,11 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     // the page saves what it holds (its layout autosave, its unanswered settings writes)
     savePage: () =>
       savePage(endingPage(window, ipcMain), {
-        boundMs: flushBoundMs(slowMs),
+        boundMs: endingStepMs,
         log: (message, data) => diagnostics.log("warn", message, data),
       }),
     finishWrites,
-    flushLog: () => boundLogFlush(() => diagnostics.flush()),
+    flushLog: () => boundLogFlush(() => diagnostics.flush(), { boundMs: endingStepMs }),
     markClean: () => markCleanExit(userData),
     // a restart's ending that failed, with no quit joined: the app runs on
     resumed: () => markRunning(userData),

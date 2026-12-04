@@ -376,6 +376,10 @@ describe("Restart Kinetic Afterwards on the import and Reset All questions", () 
     });
     await click(app, "[data-confirm-ok]");
     await app.whenSettled();
+    // a restart that failed says why (seen once under full load: no relaunch, cause not caught)
+    expect(await app.ui("window.__kineticTest.toasts()")).not.toContain(
+      "Couldn't save before restarting, so Kinetic is still running",
+    );
     const steps = await app.restarts();
     expect(steps.map((s) => s.step)).toEqual(["relaunch", "exit"]);
     // imported before the restart saved

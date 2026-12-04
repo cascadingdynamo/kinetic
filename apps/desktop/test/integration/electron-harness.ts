@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 // @ts-expect-error plain .mjs script
 import * as distUse from "../../bin/dist-use.mjs";
 import { slowIoMs } from "../../src/main/launch-args.js";
-import { FLUSH_WAIT_MS, flushBoundMs } from "../../src/main/store-flush.js";
+import { endingBoundMs } from "../../src/main/store-flush.js";
 
 const desktopDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 /** Says so when apps/desktop/dist changed since the run's build (bin/dist-use.mjs); else "". */
@@ -296,12 +296,11 @@ export async function startDriver(
     if (notes.length > 0) throw new Error(`ending the app: ${notes.join("; ")}`);
   };
   /** Starts the app's own quit (`start`) and waits for its exit: a quit ends the session first,
-      its last saves included, so on a slow disk their bound grows (flushBoundMs), and so does
-      this hang guard. */
+      its bounded steps included (page, writes, log: `endingBoundMs`, longer on a slow disk and
+      on Windows), so this hang guard is that plus the exit's own 3 s. */
   const endBy = async (start: () => unknown) => {
     await endOrThrow(async () => {
-      const extra = flushBoundMs(slowIoMs(env, false)) - FLUSH_WAIT_MS;
-      const t = setTimeout(() => child.kill("SIGKILL"), 8000 + extra);
+      const t = setTimeout(() => child.kill("SIGKILL"), endingBoundMs(slowIoMs(env, false)) + 3000);
       try {
         await start();
         await exited;

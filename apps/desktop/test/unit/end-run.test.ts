@@ -11,9 +11,9 @@ import {
   boundLogFlush,
   exitAfterEnd,
   holdQuitForWrites,
-  LOG_FLUSH_WAIT_MS,
   makeEndRun,
 } from "../../src/main/end-run.js";
+import { flushBoundMs } from "../../src/main/store-flush.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
 
 /** endRun's steps, each noting itself in `order`. */
@@ -339,28 +339,27 @@ describe("boundLogFlush", () => {
   it("a log flush that never ends is let go at the bound, and said on stderr", async () => {
     const g = gate();
     const timedOut = vi.fn();
+    const bound = flushBoundMs(0, "linux");
     const ended = boundLogFlush(() => new Promise<void>(() => {}), {
+      boundMs: bound,
       wait: g.wait,
       timedOut,
     });
-    expect(g.asked).toEqual([LOG_FLUSH_WAIT_MS]);
+    expect(g.asked).toEqual([bound]);
     g.pass();
     await ended;
-    expect(timedOut).toHaveBeenCalledWith(LOG_FLUSH_WAIT_MS);
+    expect(timedOut).toHaveBeenCalledWith(bound);
   });
 
   it("a flush that ends first (or fails) needs no bound and says nothing", async () => {
     const timedOut = vi.fn();
-    await boundLogFlush(async () => {}, { wait: gate().wait, timedOut });
+    await boundLogFlush(async () => {}, { boundMs: 1000, wait: gate().wait, timedOut });
     await boundLogFlush(() => Promise.reject(new Error("disk full")), {
+      boundMs: 1000,
       wait: gate().wait,
       timedOut,
     });
     expect(timedOut).not.toHaveBeenCalled();
-  });
-
-  it("bounds the log at 2 s", () => {
-    expect(LOG_FLUSH_WAIT_MS).toBe(2000);
   });
 });
 

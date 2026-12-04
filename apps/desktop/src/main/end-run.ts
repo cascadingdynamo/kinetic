@@ -84,9 +84,6 @@ export function makeEndRun(steps: EndRunSteps): EndRun {
   };
 }
 
-/** Real time the ending waits for the log's last lines at most. */
-export const LOG_FLUSH_WAIT_MS = 2000;
-
 /**
  * The log's flush (an append the ending waits on), bounded so a hung disk can't hold the quit.
  * A flush still running at the bound is said on stderr (not in the log, which is what's stuck);
@@ -96,12 +93,13 @@ export const LOG_FLUSH_WAIT_MS = 2000;
 export async function boundLogFlush(
   flush: () => Promise<void>,
   o: {
-    boundMs?: number;
+    /** The bound (`flushBoundMs`, the ending's one rule). */
+    boundMs: number;
     wait?: (ms: number) => Promise<void>;
     timedOut?: (ms: number) => void;
-  } = {},
+  },
 ): Promise<void> {
-  const boundMs = o.boundMs ?? LOG_FLUSH_WAIT_MS;
+  const boundMs = o.boundMs;
   const wait = o.wait ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms).unref()));
   const timedOut =
     o.timedOut ??
