@@ -37,6 +37,7 @@ const {
   prCacheDue,
   prCachePath,
   priorityPath,
+  procState,
   queueLines,
   readQueue,
   turnToTry,
@@ -390,6 +391,9 @@ describe("liveHolder", () => {
     expect(liveHolder(rec, { alive: () => true, start: () => "999" })).toBeNull();
     expect(liveHolder(null, { alive: () => true, start: () => "100" })).toBeNull();
   });
+  it("never takes pid 0 or less as alive (kill(0) would test our own process group)", () => {
+    for (const pid of [0, -1]) expect(liveHolder({ ...rec, pid, start: undefined })).toBeNull();
+  });
 });
 
 describe("memory floor", () => {
@@ -509,12 +513,37 @@ describe("lockWithMemory (lock, then the memory floor, never waiting for memory 
 });
 
 /**
- * Starts the helper around a child that writes its pid to `name` and runs until its stdin
- * closes.
+ * Code for a helper process that writes its pid to `marker` in one step (a temp file, then a
+ * rename), so a marker that exists is never empty: a plain writeFileSync creates the file
+ * before it writes, and a test that polls can read "" in between (#158).
  */
-function contender(name: string, env: Record<string, string | undefined> = {}, helper = HELPER) {
+const writeMarker = (marker: string) =>
+  `{ const fs = require("node:fs"); fs.writeFileSync(${JSON.stringify(`${marker}.tmp`)}, String(process.pid)); fs.renameSync(${JSON.stringify(`${marker}.tmp`)}, ${JSON.stringify(marker)}); }`;
+
+/** The pid a helper wrote to `marker` (writeMarker); throws unless it is a real pid. */
+const markerPid = (marker: string) => {
+  const pid = Number(readFileSync(marker, "utf8"));
+  if (!Number.isInteger(pid) || pid <= 0) throw new Error(`no pid in ${marker}`);
+  return pid;
+};
+
+/** Code for a helper process that runs until its stdin closes. */
+const UNTIL_STDIN_ENDS = `process.stdin.resume(); process.stdin.on("end", () => process.exit(0));`;
+/** Code for a helper process that runs until it is killed, as real commands do (npm, vitest). */
+const UNTIL_KILLED = "setInterval(() => {}, 1000);";
+
+/**
+ * Starts the helper around a child that writes its pid to `name`, then runs `body` (by default
+ * until its stdin closes).
+ */
+function contender(
+  name: string,
+  env: Record<string, string | undefined> = {},
+  helper = HELPER,
+  body = UNTIL_STDIN_ENDS,
+) {
   const marker = join(dir, name);
-  const script = `require("node:fs").writeFileSync(${JSON.stringify(marker)}, String(process.pid)); process.stdin.resume(); process.stdin.on("end", () => process.exit(0));`;
+  const script = `${writeMarker(marker)} ${body}`;
   const base: Record<string, string | undefined> = { ...process.env };
   delete base.CI;
   delete base.KINETIC_HEAVY_LOCK_HELD;
@@ -545,7 +574,22 @@ const ISOLATED = {
   XDG_CACHE_HOME: CACHE_HOME,
 };
 const end = (c: ChildProcess) => c.stdin?.end();
+/** The children of `pid`, from every thread of it (Linux). */
+const childrenOf = (pid: number) =>
+  readdirSync(`/proc/${pid}/task`).flatMap((t) =>
+    readFileSync(`/proc/${pid}/task/${t}/children`, "utf8").split(" ").filter(Boolean).map(Number),
+  );
+/** The command line of `pid`, its arguments joined by spaces ("" once it is gone). */
+const cmdline = (pid: number) => {
+  try {
+    return readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0").join(" ");
+  } catch {
+    return "";
+  }
+};
+/** Whether process `pid` exists. Never true for 0 or less (kill(0) means our own group). */
 const alive = (pid: number) => {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
     process.kill(pid, 0);
     return true;
@@ -722,9 +766,10 @@ describe("heavy-lock CLI (flock)", () => {
   it.skipIf(process.platform === "win32")(
     "when the lock owner is SIGKILLed, its command dies too and the lock is free",
     async () => {
-      const a = contender("kill-a");
+      // not ended by its stdin closing with the owner: only the lock's guard can end it
+      const a = contender("kill-a", {}, HELPER, UNTIL_KILLED);
       await vi.waitFor(() => expect(existsSync(a.marker)).toBe(true), { timeout: 10_000 });
-      const commandPid = Number(readFileSync(a.marker, "utf8"));
+      const commandPid = markerPid(a.marker);
       expect(alive(commandPid)).toBe(true);
       a.child.kill("SIGKILL");
       await a.exited;
@@ -736,6 +781,88 @@ describe("heavy-lock CLI (flock)", () => {
       expect(b.err()).not.toContain(`pid ${a.child.pid},`);
       end(b.child);
       expect(await b.exited).toBe(0);
+    },
+    30_000,
+  );
+
+  it.skipIf(process.platform !== "linux")(
+    "when the lock owner is SIGKILLed after starting its command but before guarding it, the command never runs",
+    async () => {
+      // The owner stops itself between starting the command and handing its process group to
+      // the holder (a busy machine can pause it there for any time), then is SIGKILLed.
+      const base: Record<string, string | undefined> = { ...process.env };
+      delete base.CI;
+      delete base.KINETIC_HEAVY_LOCK_HELD;
+      const marker = join(dir, "unguarded-a");
+      const command = `${writeMarker(marker)} ${UNTIL_KILLED}`;
+      const script =
+        `import(${JSON.stringify(HELPER)}).then(async (h) => {` +
+        ` const lock = await h.acquireHeavyLock();` +
+        ` await h.runCommand(${JSON.stringify([process.execPath, "-e", command])}, lock,` +
+        ` { beforeGuard: () => process.kill(process.pid, "SIGSTOP") }); });`;
+      const owner = spawn(process.execPath, ["--input-type=module", "-e", script], {
+        env: { ...base, ...ISOLATED },
+        stdio: ["pipe", "ignore", "ignore"],
+      });
+      const ownerExited = new Promise((r) => owner.on("exit", r));
+      await vi.waitFor(() => expect(procState(owner.pid)).toBe("T"), { timeout: 10_000 });
+      // the lock's holder (the sh with the lock on fd 9) and the command (named by its marker)
+      const kids = childrenOf(owner.pid as number);
+      const holder = kids.filter((pid) => cmdline(pid).includes("exec 9>>"));
+      const cmd = kids.filter((pid) => cmdline(pid).includes(marker));
+      expect(holder).toHaveLength(1);
+      expect(cmd).toHaveLength(1);
+      const started = [...holder, ...cmd];
+      try {
+        owner.kill("SIGKILL");
+        await ownerExited;
+        await vi.waitFor(() => expect(started.filter(alive)).toEqual([]), { timeout: 10_000 });
+        // it never ran, so it never ran unguarded (nor unlocked: the lock went with the owner)
+        expect(existsSync(marker)).toBe(false);
+        const b = contender("unguarded-b");
+        await vi.waitFor(() => expect(existsSync(b.marker)).toBe(true), { timeout: 10_000 });
+        end(b.child);
+        expect(await b.exited).toBe(0);
+      } finally {
+        for (const pid of started.filter(alive)) process.kill(pid, "SIGKILL");
+        owner.stdin?.end();
+      }
+    },
+    30_000,
+  );
+
+  it.skipIf(process.platform !== "linux")(
+    "when the lock's holder cannot be told the command's group, the command never runs",
+    async () => {
+      // The holder dies after the lock is taken, so guard() cannot reach it (EPIPE).
+      const base: Record<string, string | undefined> = { ...process.env };
+      delete base.CI;
+      delete base.KINETIC_HEAVY_LOCK_HELD;
+      const marker = join(dir, "noguard-a");
+      const command = `${writeMarker(marker)} ${UNTIL_KILLED}`;
+      const script = `
+        import(${JSON.stringify(HELPER)}).then(async (h) => {
+          const fs = await import("node:fs");
+          const lock = await h.acquireHeavyLock();
+          const kids = fs.readdirSync("/proc/self/task").flatMap((t) =>
+            fs.readFileSync("/proc/self/task/" + t + "/children", "utf8").split(" ").filter(Boolean));
+          const holder = Number(kids.find((p) => fs.readFileSync("/proc/" + p + "/cmdline", "utf8").includes("exec 9>>")));
+          process.kill(holder, "SIGKILL");
+          while (fs.existsSync("/proc/" + holder)) await new Promise((r) => setTimeout(r, 20));
+          await h.runCommand(${JSON.stringify([process.execPath, "-e", command])}, lock);
+        });`;
+      const owner = spawn(process.execPath, ["--input-type=module", "-e", script], {
+        env: { ...base, ...ISOLATED },
+        stdio: ["pipe", "ignore", "pipe"],
+      });
+      let err = "";
+      owner.stderr?.on("data", (d) => {
+        err += d;
+      });
+      const code = await new Promise((r) => owner.on("exit", r));
+      expect(code).not.toBe(0);
+      expect(err).toMatch(/holder is gone, so it was not run/);
+      expect(existsSync(marker)).toBe(false);
     },
     30_000,
   );
