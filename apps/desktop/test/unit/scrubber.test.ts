@@ -27,25 +27,31 @@ describe("frameAt: where the pointer is, as a whole frame", () => {
 describe("scrubberKey", () => {
   const plain = { shiftKey: false, ctrlKey: false, altKey: false, metaKey: false };
   const shift = { ...plain, shiftKey: true };
-  it("arrows step one frame, Shift ten, Home and End go to the ends", () => {
-    expect(scrubberKey("ArrowRight", plain, 10, 0, 449)).toBe(11);
-    expect(scrubberKey("ArrowLeft", plain, 10, 0, 449)).toBe(9);
-    expect(scrubberKey("ArrowRight", shift, 10, 0, 449)).toBe(20);
-    expect(scrubberKey("ArrowLeft", shift, 10, 0, 449)).toBe(0);
-    expect(scrubberKey("Home", plain, 10, 0, 449)).toBe(0);
-    expect(scrubberKey("End", plain, 10, 0, 449)).toBe(449);
+  it("arrows step one frame, Shift a second (the app's Shift+Right), Home and End the ends", () => {
+    expect(scrubberKey("ArrowRight", plain, 10, 0, 449, 30)).toBe(11);
+    expect(scrubberKey("ArrowLeft", plain, 10, 0, 449, 30)).toBe(9);
+    expect(scrubberKey("ArrowRight", shift, 10, 0, 449, 30)).toBe(40);
+    expect(scrubberKey("ArrowRight", shift, 10, 0, 449, 24)).toBe(34);
+    expect(scrubberKey("ArrowLeft", shift, 40, 0, 449, 30)).toBe(10);
+    expect(scrubberKey("Home", plain, 10, 0, 449, 30)).toBe(0);
+    expect(scrubberKey("End", plain, 10, 0, 449, 30)).toBe(449);
+  });
+  it("PageUp and PageDown step a second, as Shift does", () => {
+    expect(scrubberKey("PageUp", plain, 10, 0, 449, 30)).toBe(40);
+    expect(scrubberKey("PageDown", plain, 40, 0, 449, 30)).toBe(10);
+    expect(scrubberKey("PageDown", plain, 5, 0, 449, 30)).toBe(0);
   });
   it("stays inside min..max", () => {
-    expect(scrubberKey("ArrowRight", shift, 445, 0, 449)).toBe(449);
-    expect(scrubberKey("ArrowLeft", plain, 3, 3, 449)).toBe(3);
-    expect(scrubberKey("Home", plain, 10, 5, 20)).toBe(5);
+    expect(scrubberKey("ArrowRight", shift, 445, 0, 449, 30)).toBe(449);
+    expect(scrubberKey("ArrowLeft", plain, 3, 3, 449, 30)).toBe(3);
+    expect(scrubberKey("Home", plain, 10, 5, 20, 30)).toBe(5);
   });
   it("leaves other keys and Ctrl, Alt or Meta chords to the app", () => {
-    expect(scrubberKey("ArrowUp", plain, 10, 0, 449)).toBeUndefined();
-    expect(scrubberKey(" ", plain, 10, 0, 449)).toBeUndefined();
-    expect(scrubberKey("ArrowRight", { ...plain, ctrlKey: true }, 10, 0, 449)).toBeUndefined();
-    expect(scrubberKey("ArrowRight", { ...plain, altKey: true }, 10, 0, 449)).toBeUndefined();
-    expect(scrubberKey("ArrowRight", { ...plain, metaKey: true }, 10, 0, 449)).toBeUndefined();
+    expect(scrubberKey("ArrowUp", plain, 10, 0, 449, 30)).toBeUndefined();
+    expect(scrubberKey(" ", plain, 10, 0, 449, 30)).toBeUndefined();
+    expect(scrubberKey("ArrowRight", { ...plain, ctrlKey: true }, 10, 0, 449, 30)).toBeUndefined();
+    expect(scrubberKey("ArrowRight", { ...plain, altKey: true }, 10, 0, 449, 30)).toBeUndefined();
+    expect(scrubberKey("ArrowRight", { ...plain, metaKey: true }, 10, 0, 449, 30)).toBeUndefined();
   });
 });
 

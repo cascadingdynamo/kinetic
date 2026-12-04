@@ -284,7 +284,7 @@ describe("agent access and owners", () => {
 describe("the core settings", () => {
   it("are the plan's table", () => {
     for (const s of CORE_SETTINGS)
-      expect(s.since, s.id).toBe(s.id === "kinetic.editing.timeFormat" ? "0.9.0" : "0.7.0");
+      expect(s.since, s.id).toBe(s.id === "kinetic.editing.timeFormat" ? "0.10.0" : "0.7.0");
     const rows = CORE_SETTINGS.map((s) => [
       s.id,
       s.scope,

@@ -13,7 +13,9 @@
  * `onGestureEnd(false)`. A press never takes the focus, so Space after a drag still plays.
  *
  * Keyboard: the ruler and each bracket are sliders in the Tab order (playhead, in, out). Left
- * and Right move a frame, Shift ten; Home and End go to the ends. Space is not theirs: it plays.
+ * and Right move a frame; Shift+Left/Right, PageUp and PageDown a second (as the app's
+ * Shift+Right; a plain number's Shift is ten); Home and End go to the ends. A key's move is an
+ * `onChange` with no gesture around it. Space is not theirs: it plays.
  * Nothing moves as the value, the range or the format changes: the ruler's box is fixed and the
  * ticks don't depend on the labels. Not for picking a plain number in a range: that is Slider.
  */
@@ -27,7 +29,7 @@ import {
   useState,
 } from "react";
 import { t } from "../../../shared/strings/index.js";
-import { formatTime, type TimeFormat } from "../../../shared/time-format.js";
+import { formatTime, framesPerSecond, type TimeFormat } from "../../../shared/time-format.js";
 import type { Scrub } from "./number-scrub.js";
 import { wireScrub } from "./number-scrub.js";
 import { clampRange, frameAt, rulerMarks, scrubberKey } from "./scrubber-math.js";
@@ -126,6 +128,7 @@ export function Scrubber({
 
   useEffect(() => () => abort.current?.(), []);
 
+  const second = framesPerSecond(fps);
   const marks = rulerMarks({ last, fps, width, labelPx });
   const majors = new Set(marks.major);
 
@@ -156,16 +159,24 @@ export function Scrubber({
         latest.current.onRangeChange?.(next.inPoint, next.outPoint);
       }
     };
+    // Ends once, however it ends: a move, release or Esc after that reaches nothing.
+    let done = false;
     const finish = (committed: boolean) => {
+      done = true;
       abort.current = null;
       setDragging(null);
       latest.current.onGestureEnd?.(committed);
     };
     const scrub: Scrub = {
       started: true,
-      move: (x) => move(x),
-      end: () => finish(true),
+      move: (x) => {
+        if (!done) move(x);
+      },
+      end: () => {
+        if (!done) finish(true);
+      },
       cancel: () => {
+        if (done) return;
         if (part === "head" && value !== start.value) latest.current.onChange(start.value);
         if (part !== "head" && start.range && r !== start.range)
           latest.current.onRangeChange?.(start.range.inPoint, start.range.outPoint);
@@ -175,13 +186,17 @@ export function Scrubber({
     setDragging(part);
     onGestureStart?.();
     if (part === "head") move(e.clientX);
-    e.currentTarget.setPointerCapture?.(e.pointerId);
-    abort.current = wireScrub({ target: e.currentTarget, keys: window, scrub });
+    abort.current = wireScrub({
+      target: e.currentTarget,
+      keys: window,
+      scrub,
+      pointerId: e.pointerId,
+    });
   };
 
   const keyOn = (part: Part) => (e: ReactKeyboardEvent<HTMLElement>) => {
     if (part === "head") {
-      const n = scrubberKey(e.key, e, value, 0, last);
+      const n = scrubberKey(e.key, e, value, 0, last, second);
       if (n === undefined) return;
       e.preventDefault();
       if (n !== value) onChange(n);
@@ -190,7 +205,7 @@ export function Scrubber({
     if (!range) return;
     const from = part === "in" ? range.inPoint : range.outPoint;
     const [min, max] = part === "in" ? [0, range.outPoint - 1] : [range.inPoint + 1, last];
-    const n = scrubberKey(e.key, e, from, min, max);
+    const n = scrubberKey(e.key, e, from, min, max, second);
     if (n === undefined) return;
     e.preventDefault();
     if (n === from) return;

@@ -30,7 +30,7 @@ import {
 } from "react";
 import type { AnySettingDef, SectionDef, Tab } from "../../shared/settings/types.js";
 import { t, type UiText, userText } from "../../shared/strings/index.js";
-import { formatTime } from "../../shared/time-format.js";
+import { formatTime, type TimeFormat } from "../../shared/time-format.js";
 import { getSettingsTarget, setOverlay } from "../commands/overlays.js";
 import { runCommand } from "../commands/registry.js";
 import {
@@ -69,7 +69,7 @@ import {
   textsOf,
 } from "../settings/search.js";
 import { keyText, rowsOf, visibleSections } from "../settings/text.js";
-import { timeFormat } from "../settings/time-format.js";
+import { useTimeFormat } from "../settings/time-format.js";
 import { useStore } from "../store.js";
 
 /** The Project tab's section of read-only video facts (not settings until M3). */
@@ -251,7 +251,8 @@ function SettingsBody({
   const searching = !isEmptyQuery(query);
   const found = searchSettings(query, allRows, { isChanged });
   const foundIds = new Set(found.ids);
-  const facts = tab === "project" ? videoFacts(project) : [];
+  const format = useTimeFormat();
+  const facts = tab === "project" ? videoFacts(project, format) : [];
   const foundFacts = searching ? facts.filter((f) => factMatches(query, f)) : facts;
   const countOf = (id: string) => (id === VIDEO ? foundFacts.length : (found.perSection[id] ?? 0));
   const total = shown.reduce((n, s) => n + countOf(s.section.id), 0);
@@ -593,7 +594,10 @@ interface VideoFact {
 }
 
 /** The project's video facts, read-only until M3 (`updateSettings`); none without a project. */
-function videoFacts(project: ReturnType<typeof useStore.getState>["project"]): VideoFact[] {
+function videoFacts(
+  project: ReturnType<typeof useStore.getState>["project"],
+  format: TimeFormat,
+): VideoFact[] {
   const settings = (project?.load.project as { settings?: Record<string, unknown> } | undefined)
     ?.settings;
   if (!project || !settings) return [];
@@ -622,11 +626,11 @@ function videoFacts(project: ReturnType<typeof useStore.getState>["project"]): V
       label: t("settings.video.duration.title"),
       // in frames as the time format, the time would only repeat the count
       value:
-        timeFormat() === "frames"
+        format === "frames"
           ? t("settings.video.duration.alone", { frames: project.durationFrames })
           : t("settings.video.duration.value", {
               frames: project.durationFrames,
-              time: formatTime(project.durationFrames, project.fps, timeFormat()),
+              time: formatTime(project.durationFrames, project.fps, format),
             }),
     },
     {

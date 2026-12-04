@@ -515,8 +515,13 @@ function InlineNumberField(props: InlineNumberFieldProps) {
         },
       },
     );
-    e.currentTarget.setPointerCapture?.(e.pointerId);
-    abortScrub.current = wireScrub({ target: e.currentTarget, keys: window, scrub: g, onClick });
+    abortScrub.current = wireScrub({
+      target: e.currentTarget,
+      keys: window,
+      scrub: g,
+      onClick,
+      pointerId: e.pointerId,
+    });
   };
   // Unmounted mid-scrub (the panel closed): the gesture is cancelled, nothing written.
   useEffect(() => () => abortScrub.current?.(), []);

@@ -95,6 +95,14 @@ export function KitStatus() {
   );
 }
 
+/**
+ * Notes a gesture's start and end on `el` (`data-kit-gestures`, e.g. "start end:false"), so the
+ * real-window tests can see how many times, and how, a drag ended.
+ */
+function logGesture(el: HTMLElement | null, what: string): void {
+  if (el) el.dataset.kitGestures = `${el.dataset.kitGestures ?? ""} ${what}`.trim();
+}
+
 export function KitShowcase({
   toast,
 }: {
@@ -111,6 +119,8 @@ export function KitShowcase({
   const [rotation, setRotation] = useState(12.5);
   const [spacing, setSpacing] = useState<number | null>(null);
   const spacingWasMixed = useRef(false);
+  const fieldsBox = useRef<HTMLDivElement>(null);
+  const scrubbersBox = useRef<HTMLDivElement>(null);
   const [safe, setSafe] = useState<Safe>("tiktok");
   const [snap, setSnap] = useState(true);
   const [size, setSize] = useState(100);
@@ -252,11 +262,13 @@ export function KitShowcase({
             <span className="k-kit-frame-total"> / 1439</span>
           </span>
         </div>
-        <div className="k-kit-grid" data-kit-fields>
+        <div className="k-kit-grid" data-kit-fields ref={fieldsBox}>
           <InlineNumber
             name={u("X")}
             value={x}
             onCommit={setX}
+            onGestureStart={() => logGesture(fieldsBox.current, "start")}
+            onGestureEnd={(kept) => logGesture(fieldsBox.current, `end:${kept}`)}
             unit={u("px")}
             scrub
             error={{ what: u("Not a number."), fix: u("Type a number.") }}
@@ -431,11 +443,13 @@ export function KitShowcase({
               }))}
             />
           </div>
-          <div className="k-kit-scrubbers" data-kit-scrubbers>
+          <div className="k-kit-scrubbers" data-kit-scrubbers ref={scrubbersBox}>
             <Scrubber
               frames={450}
               value={playhead}
               onChange={setPlayhead}
+              onGestureStart={() => logGesture(scrubbersBox.current, "start")}
+              onGestureEnd={(kept) => logGesture(scrubbersBox.current, `end:${kept}`)}
               fps={30}
               format="seconds"
               ticks="auto"

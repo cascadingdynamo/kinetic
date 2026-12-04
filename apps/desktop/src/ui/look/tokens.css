@@ -222,7 +222,7 @@
   --k-scrubber-head-w: 12px; /* the playhead's triangle */
   --k-scrubber-head-h: 8px;
   --k-scrubber-handle-w: 8px; /* an in or out bracket */
-  --k-scrubber-handle-hit: 6px; /* a bracket's grab area past each side of it */
+  --k-scrubber-handle-hit: 8px; /* a bracket's grab area past each side of it */
   --k-play-btn: 34px; /* the transport's play button, a step up from icon buttons */
   --k-kit-side-min: 260px; /* the showcase's side column */
   --k-kit-row-min: 200px; /* the showcase's second row */

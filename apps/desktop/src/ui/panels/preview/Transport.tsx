@@ -8,7 +8,13 @@
 import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from "react";
 import { SAFE_ZONES_SHOW_OPTIONAL_ID } from "../../../shared/settings/core.js";
 import { currentLocale, t, type UiText, userText } from "../../../shared/strings/index.js";
-import { formatTime, parseTime, type TimeFormat, timeChars } from "../../../shared/time-format.js";
+import {
+  formatTime,
+  framesPerSecond,
+  parseTime,
+  type TimeFormat,
+  timeChars,
+} from "../../../shared/time-format.js";
 import { formatShortcut } from "../../commands/keys.js";
 import { commandName, getCommands, runCommand } from "../../commands/registry.js";
 import {
@@ -113,14 +119,15 @@ function CommandButton({
 /** An example time for the frame editor's error, in the user's format (seconds for frames,
     whose example is the range itself): two seconds and a third, or the last frame if shorter. */
 function timeExample(fps: number, last: number, format: TimeFormat): string {
-  const perSecond = Math.max(1, Math.round(fps));
+  const perSecond = framesPerSecond(fps);
   const f = Math.min(last, perSecond * 2 + Math.floor(perSecond / 3));
   return formatTime(f, fps, format === "frames" ? "seconds" : format);
 }
 
 /**
  * The Preview's scrub bar: the kit Scrubber over the project's frames. A drag holds playback and
- * carries on from the new spot on release (or from where it was, after Esc).
+ * carries on from the new spot on release (or from where it was, after Esc); a key on the
+ * focused ruler pauses it, as the step commands (`playback.stepForward`, ...) do.
  */
 export function ScrubBar() {
   const frame = useStore((s) => s.playback.frame);
@@ -138,9 +145,17 @@ export function ScrubBar() {
         ticks="auto"
         label={t("preview.playhead")}
         valueText={(f) =>
-          t("preview.playhead.value", { frame: f, time: userText(formatTime(f, fps, format)) })
+          format === "frames"
+            ? t("preview.playhead.value.alone", { frame: f })
+            : t("preview.playhead.value", { frame: f, time: userText(formatTime(f, fps, format)) })
         }
-        onChange={(f) => useStore.getState().setFrame(f)}
+        onChange={(f) => {
+          // a key on the focused ruler steps as the step commands do: playback pauses first
+          // (a drag has paused it already, and carries on at the end)
+          const s = useStore.getState();
+          if (s.playback.playing) s.pause();
+          s.setFrame(f);
+        }}
         onGestureStart={() => {
           const s = useStore.getState();
           resume.current = s.playback.playing;

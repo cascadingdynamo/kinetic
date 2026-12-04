@@ -313,25 +313,19 @@ describe("the scrub bar and the time format", () => {
     const r = rest.ruler;
     const y = Math.round(r[1] + r[3] / 2);
     const x1 = Math.round(r[0] + r[2] * 0.25);
-    a.input({ type: "mouseMove", x: x1, y });
-    a.input({ type: "mouseDown", x: x1, y, button: "left", clickCount: 1 });
+    a.press([x1, y]);
     await a.waitFor(`!${STORE}.playback.playing`, { label: "the drag holds playback" });
     expect(await frame(a)).toBe(frameAtX(r, x1));
     const x2 = Math.round(r[0] + r[2] * 0.6);
-    a.input({ type: "mouseMove", x: x2, y, modifiers: ["leftbuttondown"] });
+    a.moveHeld([x2, y]);
     await a.waitFor(`${STORE}.playback.frame === ${frameAtX(r, x2)}`, { label: "it follows" });
     expect(await layout(a)).toEqual(rest);
     // past the end: the last frame, never beyond; then back, and let go there
-    a.input({
-      type: "mouseMove",
-      x: Math.round(r[0] + r[2] + 40),
-      y,
-      modifiers: ["leftbuttondown"],
-    });
+    a.moveHeld([Math.round(r[0] + r[2] + 40), y]);
     await a.waitFor(`${STORE}.playback.frame === 449`, { label: "clamped to the last frame" });
-    a.input({ type: "mouseMove", x: x2, y, modifiers: ["leftbuttondown"] });
+    a.moveHeld([x2, y]);
     await a.waitFor(`${STORE}.playback.frame === ${frameAtX(r, x2)}`, { label: "back" });
-    a.input({ type: "mouseUp", x: x2, y, button: "left", clickCount: 1 });
+    a.release([x2, y]);
     await a.waitFor(`${STORE}.playback.playing`, { label: "playback carries on after the drag" });
     expect(await layout(a)).toEqual(rest);
     // the press took no focus: Space still plays and pauses
@@ -340,29 +334,47 @@ describe("the scrub bar and the time format", () => {
     await a.waitFor(`!${STORE}.playback.playing`, { label: "Space pauses" });
   });
 
-  it("Esc during a drag puts the frame back", async () => {
+  it("Esc ends a drag: the frame goes back, and moving on and letting go seek nothing", async () => {
     const a = await open();
     await a.ui(`${STORE}.setFrame(40)`);
     const r = await rect(a, RULER);
     const y = Math.round(r[1] + r[3] / 2);
     const x = Math.round(r[0] + r[2] * 0.75);
-    a.input({ type: "mouseDown", x, y, button: "left", clickCount: 1 });
+    a.press([x, y]);
     await a.waitFor(`${STORE}.playback.frame === ${frameAtX(r, x)}`, { label: "the press seeks" });
+    a.moveHeld([Math.round(r[0] + r[2] * 0.5), y], { steps: 3 });
+    await a.waitFor(`${STORE}.playback.frame === ${frameAtX(r, Math.round(r[0] + r[2] * 0.5))}`, {
+      label: "the drag follows",
+    });
     press(a, "Escape");
     await a.waitFor(`${STORE}.playback.frame === 40`, { label: "Esc puts frame 40 back" });
-    a.input({ type: "mouseUp", x, y, button: "left", clickCount: 1 });
+    // every seek from here on is counted: the drag is over, so there must be none
+    await a.ui(`(() => {
+      window.__seeks = 0;
+      window.__unseek = ${STORE.replace(".getState()", "")}.subscribe((s, p) => {
+        if (s.playback.frame !== p.playback.frame) window.__seeks++;
+      });
+      return true;
+    })()`);
+    a.moveHeld([Math.round(r[0] + r[2] * 0.2), y], { steps: 5 });
+    a.release([Math.round(r[0] + r[2] * 0.2), y]);
     await a.settle();
     expect(await frame(a)).toBe(40);
+    expect(await a.ui("(window.__unseek(), window.__seeks)")).toBe(0);
+    expect(await a.ui(`${STORE}.playback.playing`)).toBe(false);
   });
 
-  it("keys on the focused ruler: arrows a frame, Shift ten, Home and End", async () => {
+  it("keys on the focused ruler: arrows a frame, Shift and PageUp/Down a second, Home and End", async () => {
     const a = await open();
     await tabInto(a, "[data-scrub]");
     await a.ui(`${STORE}.setFrame(100)`);
+    // a second is 30 frames here, as the app's Shift+Right steps
     for (const [key, mods, want] of [
       ["Right", [], 101],
-      ["Right", ["shift"], 111],
+      ["Right", ["shift"], 131],
       ["Left", ["shift"], 101],
+      ["PageUp", [], 131],
+      ["PageDown", [], 101],
       ["Left", [], 100],
       ["End", [], 449],
       ["Home", [], 0],
@@ -373,7 +385,44 @@ describe("the scrub bar and the time format", () => {
     expect(await a.ui("document.activeElement.getAttribute('aria-valuenow')")).toBe("0");
   });
 
-  it("the time format relabels the ruler and the time without moving anything", async () => {
+  it("a key on the focused ruler pauses playback first, as the step commands do", async () => {
+    const a = await open();
+    await tabInto(a, "[data-scrub]");
+    // Space on the focused ruler plays (the Space rule: it is a slider, not a control)
+    press(a, "Space");
+    await a.waitFor(`${STORE}.playback.playing`, { label: "playing" });
+    press(a, "Right");
+    await a.waitFor(`!${STORE}.playback.playing`, { label: "the key paused playback" });
+    const at = await frame(a);
+    press(a, "Right", ["shift"]);
+    await a.waitFor(`${STORE}.playback.frame === ${Math.min(449, at + 30)}`, {
+      label: "then Shift+Right steps a second from there",
+    });
+    expect(await a.ui(`${STORE}.playback.playing`)).toBe(false);
+  });
+
+  /**
+   * The time's width against the room it holds for the chosen format: its reserved characters
+   * (`--k-timecode-ch`, timeChars for the last frame) times 1ch in its own font (a probe inside
+   * it), both read in the page.
+   */
+  const timeRoom = (a: AppHarness) =>
+    a.ui(`(() => {
+      const el = document.querySelector("[data-timecode]");
+      const probe = document.createElement("span");
+      probe.style.cssText = "position:absolute;visibility:hidden;width:1ch";
+      el.appendChild(probe); // in the time's own font
+      const ch = probe.getBoundingClientRect().width;
+      probe.remove();
+      const chars = Number(getComputedStyle(el).getPropertyValue("--k-timecode-ch"));
+      return { chars, width: el.getBoundingClientRect().width, reserved: chars * ch };
+    })()`) as Promise<{ chars: number; width: number; reserved: number }>;
+
+  // Changing the time format is a deliberate settings change, not something done mid-use: the
+  // time beside the frame number may take a different width then (the reflow is accepted). What
+  // must hold: the ruler, its ticks and the play button stay put, and the time is exactly as wide
+  // as the room it holds for the chosen format (so within a format it never moves).
+  it("the time format relabels the ruler; the ruler and play stay put, the time keeps its format's room", async () => {
     const a = await open();
     await a.ui(`${STORE}.setFrame(45)`);
     await a.waitFor(`document.querySelector("[data-timecode]").textContent === "1.50s"`, {
@@ -382,6 +431,10 @@ describe("the scrub bar and the time format", () => {
     const rest = await layout(a);
     const before = await ticks(a);
     expect(await labels(a)).toContain("1s");
+    // seconds: the widest time is "14.97s", six characters
+    const seconds = await timeRoom(a);
+    expect(seconds.chars).toBe(6);
+    expect(seconds.width).toBeCloseTo(seconds.reserved, 1);
     await setFormat(a, "timecode");
     await a.waitFor(`document.querySelector("[data-timecode]").textContent === "00:00:01:15"`, {
       label: "timecode",
@@ -390,9 +443,13 @@ describe("the scrub bar and the time format", () => {
     expect(await ticks(a)).toEqual(before);
     expect((await layout(a)).ruler).toEqual(rest.ruler);
     expect((await layout(a)).play).toEqual(rest.play);
-    expect(
-      await a.ui(`document.querySelector("${RULER}").getAttribute("aria-valuetext")`),
-    ).toContain("00:00:01:15");
+    // timecode: "00:00:14:29", eleven characters (wider than seconds: the accepted reflow)
+    const timecode = await timeRoom(a);
+    expect(timecode.chars).toBe(11);
+    expect(timecode.width).toBeCloseTo(timecode.reserved, 1);
+    expect(await a.ui(`document.querySelector("${RULER}").getAttribute("aria-valuetext")`)).toBe(
+      "Frame 45, 00:00:01:15",
+    );
     await setFormat(a, "frames");
     await a.waitFor(`document.querySelector("[data-timecode]").offsetParent === null`, {
       label: "frames: the time beside the frame number is not shown twice",
@@ -400,6 +457,13 @@ describe("the scrub bar and the time format", () => {
     expect(await labels(a)).toContain("30");
     expect(await ticks(a)).toEqual(before);
     expect((await layout(a)).ruler).toEqual(rest.ruler);
+    expect((await layout(a)).play).toEqual(rest.play);
+    // frames: the frame number says it, so at this width the time holds no room at all
+    expect((await timeRoom(a)).width).toBe(0);
+    // and a screen reader hears the frame once, not "Frame 45, 45"
+    expect(await a.ui(`document.querySelector("${RULER}").getAttribute("aria-valuetext")`)).toBe(
+      "Frame 45",
+    );
     expect(await a.ui("document.querySelector('[data-status=frame]').textContent")).toBe(
       "Frame 45",
     );

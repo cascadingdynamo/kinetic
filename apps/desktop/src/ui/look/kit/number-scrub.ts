@@ -214,7 +214,16 @@ export interface ScrubWiring {
   scrub: Scrub;
   /** Released before the scrub started: a click (on the box, it starts typing). */
   onClick?: (() => void) | undefined;
+  /** The pressing pointer: captured by `target` here and given back however the scrub ends. */
+  pointerId?: number;
 }
+
+/** What `target` needs for the capture (an Element has it; a bare EventTarget in tests not). */
+type Capturing = EventTarget & {
+  setPointerCapture?: (id: number) => void;
+  releasePointerCapture?: (id: number) => void;
+  hasPointerCapture?: (id: number) => boolean;
+};
 
 type PointerLike = Event & { clientX: number; shiftKey: boolean; ctrlKey: boolean };
 
@@ -222,8 +231,10 @@ type PointerLike = Event & { clientX: number; shiftKey: boolean; ctrlKey: boolea
  * Wires a scrub to its pointer and Esc until it ends, and returns `abort` (the field unmounting
  * mid-scrub). Only a release keeps what the scrub reached; Esc, a lost pointer (pointercancel,
  * or the capture lost without a release) and `abort` cancel it, with nothing written (spec 4.3).
+ * However it ends, it ends once: the listeners come off and `pointerId`'s capture is released.
  */
 export function wireScrub(w: ScrubWiring): () => void {
+  const target = w.target as Capturing;
   let live = true;
   const move = (e: Event) => w.scrub.move((e as PointerLike).clientX, e as PointerLike);
   let cancelled = false;
@@ -236,7 +247,10 @@ export function wireScrub(w: ScrubWiring): () => void {
     cancelled = true;
     w.scrub.cancel();
   };
+  // Esc, a lost pointer and abort all end the drag the same way: stop listening (and give the
+  // pointer back) first, then cancel, so nothing that comes after reaches the scrub.
   const lost = () => {
+    if (!live) return;
     finish();
     cancel();
   };
@@ -244,21 +258,25 @@ export function wireScrub(w: ScrubWiring): () => void {
     if ((e as KeyboardEvent).key !== "Escape") return;
     e.preventDefault();
     e.stopPropagation();
-    cancel();
+    lost();
   };
   function finish() {
     if (!live) return;
     live = false;
-    w.target.removeEventListener("pointermove", move);
-    w.target.removeEventListener("pointerup", up);
-    w.target.removeEventListener("pointercancel", lost);
-    w.target.removeEventListener("lostpointercapture", lost);
+    target.removeEventListener("pointermove", move);
+    target.removeEventListener("pointerup", up);
+    target.removeEventListener("pointercancel", lost);
+    target.removeEventListener("lostpointercapture", lost);
     w.keys.removeEventListener("keydown", key, true);
+    // after the listeners are off: giving it back fires lostpointercapture, heard by no one now
+    const id = w.pointerId;
+    if (id !== undefined && target.hasPointerCapture?.(id)) target.releasePointerCapture?.(id);
   }
-  w.target.addEventListener("pointermove", move);
-  w.target.addEventListener("pointerup", up);
-  w.target.addEventListener("pointercancel", lost);
-  w.target.addEventListener("lostpointercapture", lost);
+  target.addEventListener("pointermove", move);
+  target.addEventListener("pointerup", up);
+  target.addEventListener("pointercancel", lost);
+  target.addEventListener("lostpointercapture", lost);
   w.keys.addEventListener("keydown", key, true);
+  if (w.pointerId !== undefined) target.setPointerCapture?.(w.pointerId);
   return lost;
 }

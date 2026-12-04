@@ -114,6 +114,40 @@ describe("parseTime", () => {
     expect(at30("01:00:00:00")).toBe(4499);
   });
 
+  // One rule (as Go to frame): malformed text is refused; a well-formed time that is negative or
+  // past the end clamps to 0..last, in every format. A field past its range (ss 60, ff 30 at
+  // 30 fps) is not a time at all, so it stays refused.
+  it("clamps a well-formed time that is negative or past the end, in every format", () => {
+    const cases: [string, number][] = [
+      ["-1", 0],
+      ["+3", 3],
+      ["4500", 4499],
+      ["-1s", 0],
+      ["-0.5s", 0],
+      ["-2 s", 0],
+      ["+1s", 30],
+      ["9999.5s", 4499],
+      ["-00:00:01:00", 0],
+      ["-00:00:00:00", 0],
+      ["+00:00:01:00", 30],
+      ["99:00:00:00", 4499],
+      ["-0:02", 0],
+      ["-1:23.10", 0],
+      ["+0:02", 60],
+      ["999:00", 4499],
+    ];
+    for (const [text, frame] of cases) expect(at30(text), text).toBe(frame);
+    for (const format of TIME_FORMATS)
+      expect(at30(`-${formatTime(45, 30, format)}`), format).toBe(0);
+    for (const format of TIME_FORMATS)
+      expect(parseTime(formatTime(4000, 30, format), 30, 449), format).toBe(449);
+  });
+
+  it("refuses a sign that is not in front, or two of them", () => {
+    for (const bad of ["1-s", "--1s", "+-1", "00:-1:00:00", "0:-2", "- ", "-s", "-:02", "1s-"])
+      expect(at30(bad), bad).toBeUndefined();
+  });
+
   it("reads hh:mm:ss:ff timecode, and refuses minutes or seconds past 59 or frames past the second", () => {
     expect(at30("00:01:23:10")).toBe(83 * 30 + 10);
     expect(at30("0:0:2:0")).toBe(60);

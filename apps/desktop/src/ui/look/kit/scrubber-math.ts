@@ -27,8 +27,10 @@ export interface KeyChord {
 }
 
 /**
- * The frame a key moves to: Left and Right one frame, with Shift ten; Home and End to min and
- * max. Undefined for any other key and for Ctrl, Alt or Meta chords: those are the app's.
+ * The frame a key moves to: Left and Right one frame; with Shift, and PageUp and PageDown, one
+ * second (`second`, the caller's `framesPerSecond(fps)`): on a time ruler the big step is a
+ * second, as the app's Shift+Right (plain numbers keep ten: InlineNumber, Slider). Home and End go
+ * to min and max. Undefined for any other key, and for Ctrl, Alt or Meta chords (the app's).
  */
 export function scrubberKey(
   key: string,
@@ -36,12 +38,15 @@ export function scrubberKey(
   value: number,
   min: number,
   max: number,
+  second: number,
 ): number | undefined {
   if (keys.ctrlKey || keys.altKey || keys.metaKey) return undefined;
   const clamp = (n: number) => Math.min(max, Math.max(min, n));
-  const by = keys.shiftKey ? 10 : 1;
+  const by = keys.shiftKey ? second : 1;
   if (key === "ArrowRight") return clamp(value + by);
   if (key === "ArrowLeft") return clamp(value - by);
+  if (key === "PageUp") return clamp(value + second);
+  if (key === "PageDown") return clamp(value - second);
   if (key === "Home") return min;
   if (key === "End") return max;
   return undefined;

@@ -62,7 +62,7 @@ export function timeChars(last: number, fps: number, format: TimeFormat): number
   return formatTime(Math.max(0, last), fps, format).length;
 }
 
-const FRAMES = /^[+-]?\d+$/;
+const FRAMES = /^\d+$/;
 const TIMECODE = /^(\d+):(\d{1,2}):(\d{1,2}):(\d{1,3})$/;
 /** m:ss.ff, the Preview readout's format before the setting: still read, so old habits work. */
 const MINUTES = /^(\d+):(\d{1,2})(?:\.(\d{1,3}))?$/;
@@ -72,29 +72,38 @@ const clamp = (n: number, last: number) => Math.min(Math.max(0, last), Math.max(
 
 /**
  * The frame `text` names, in any of the formats whatever the setting is: a frame number ("45"),
- * seconds with an s ("1.5s", "2 s"), timecode ("00:00:01:15") or the older m:ss.ff ("0:01.15").
- * Clamped to 0..last; undefined when it is none of them. A fractional frame number ("12.5") and
- * a comma ("1,000", which could mean a thousand or one) are refused, never rounded; seconds are
- * rounded to the nearest frame.
+ * seconds with an s ("1.5s", "2 s"), timecode ("00:00:01:15") or the older m:ss.ff ("0:01.15"),
+ * each with an optional sign in front. One rule, as Go to frame: a well-formed time that is
+ * negative or past the end is clamped to 0..last; anything else is undefined. A fractional frame
+ * number ("12.5"), a comma ("1,000", which could mean a thousand or one) and a field past its
+ * range ("00:00:60:00") are refused, never rounded; seconds are rounded to the nearest frame.
  */
 export function parseTime(text: string, fps: number, last: number): number | undefined {
   const t = text.trim();
-  const perSecond = framesPerSecond(fps);
-  if (FRAMES.test(t)) return clamp(Number(t), last);
+  // One sign in front, in every format: a negative time is well formed, and clamps to 0.
+  const sign = t[0] === "-" ? -1 : 1;
+  const n = unsigned(t[0] === "-" || t[0] === "+" ? t.slice(1) : t, framesPerSecond(fps));
+  return n === undefined ? undefined : clamp(sign * n, last);
+}
+
+/** The frame an unsigned time names (before clamping), or undefined if it is not a time. */
+function unsigned(t: string, perSecond: number): number | undefined {
+  if (FRAMES.test(t)) return Number(t);
   const tc = TIMECODE.exec(t);
   if (tc) {
     const [hh, mm, ss, ff] = tc.slice(1).map(Number) as [number, number, number, number];
+    // a field past its range is not a time (not a time out of range): refused
     if (mm >= 60 || ss >= 60 || ff >= perSecond) return undefined;
-    return clamp(((hh * 60 + mm) * 60 + ss) * perSecond + ff, last);
+    return ((hh * 60 + mm) * 60 + ss) * perSecond + ff;
   }
   const ms = MINUTES.exec(t);
   if (ms) {
     const ss = Number(ms[2]);
     const ff = Number(ms[3] ?? 0);
     if (ss >= 60 || ff >= perSecond) return undefined;
-    return clamp((Number(ms[1]) * 60 + ss) * perSecond + ff, last);
+    return (Number(ms[1]) * 60 + ss) * perSecond + ff;
   }
   const s = SECONDS.exec(t);
-  if (s) return clamp(Math.round(Number(s[1]) * perSecond), last);
+  if (s) return Math.round(Number(s[1]) * perSecond);
   return undefined;
 }

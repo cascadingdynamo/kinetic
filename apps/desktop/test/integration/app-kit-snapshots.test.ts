@@ -261,10 +261,9 @@ describe("InlineNumber field in the real window", () => {
   };
   /** Presses at `from`, moves right by `dx` in 4 px moves holding `modifiers`, releases. */
   const scrubBy = async ([x, y]: [number, number], dx: number, modifiers: Mod[] = []) => {
-    app.input({ type: "mouseDown", x, y, button: "left", clickCount: 1 });
-    for (let d = 4; d <= dx; d += 4)
-      app.input({ type: "mouseMove", x: x + d, y, button: "left", modifiers });
-    app.input({ type: "mouseUp", x: x + dx, y, button: "left", clickCount: 1 });
+    app.press([x, y]);
+    app.moveHeld([x + dx, y], { modifiers, steps: Math.max(1, Math.floor(dx / 4)) });
+    app.release([x + dx, y]);
     await app.settle();
   };
   const shows = (i: number, text: string) =>
@@ -377,6 +376,25 @@ describe("InlineNumber field in the real window", () => {
       await app.settle();
       expect(await typing(0), `after "${typed}"`).toBe(false);
     }
+  });
+
+  it("Esc ends a scrub: the moves and the release after it change nothing, one end (false)", async () => {
+    await set(0, "0");
+    const gestures = () =>
+      app.ui(`document.querySelector("[data-kit-fields]").dataset.kitGestures ?? ""`);
+    await app.ui(`(delete document.querySelector("[data-kit-fields]").dataset.kitGestures, true)`);
+    const [x, y] = await centre(0, ".k-inline-num-name");
+    app.press([x, y]);
+    app.moveHeld([x + 40, y], { steps: 10 });
+    await shows(0, "10");
+    key("Escape");
+    await shows(0, "0");
+    app.moveHeld([x + 80, y], { steps: 10 });
+    app.release([x + 80, y]);
+    await app.settle();
+    expect(await value(0)).toBe("0");
+    expect(await gestures()).toBe("start end:false");
+    expect(await typing(0)).toBe(false);
   });
 
   it("while typing, dragging the name keeps a valid entry and scrubs from it", async () => {
@@ -501,19 +519,23 @@ describe("Scrubber range in the real window", () => {
     await focus(IN);
     key("Home");
     await until(IN, 0, "in at the start");
-    for (let i = 0; i < 6; i++) key("Right", ["shift"]);
-    await until(IN, 60, "in at 60");
+    for (let i = 0; i < 2; i++) key("Right", ["shift"]);
+    await until(IN, 60, "in at 60 (Shift steps a second, 30 frames)");
     await focus(OUT);
-    for (let i = 0; i < 11; i++) key("Left", ["shift"]);
-    await until(OUT, 339, "out at 339");
-    for (let i = 0; i < 9; i++) key("Left");
+    for (let i = 0; i < 4; i++) key("Left", ["shift"]);
+    await until(OUT, 329, "out at 329");
+    key("Right");
     await until(OUT, 330, "out at 330");
     await app.ui("(document.activeElement.blur(), true)");
   };
 
-  it("keys: a bracket moves a frame (Shift ten) and stops a frame short of the other", async () => {
+  it("keys: a bracket moves a frame (Shift, PageUp and PageDown a second) and stops a frame short of the other", async () => {
     await reset();
     await focus(IN);
+    key("PageUp");
+    await until(IN, 90, "PageUp moves a second");
+    key("PageDown");
+    await until(IN, 60, "PageDown moves a second back");
     key("End");
     await until(IN, 329, "the in point stops before the out point");
     await focus(OUT);
@@ -528,15 +550,13 @@ describe("Scrubber range in the real window", () => {
     const outBox = await box(OUT);
     const [x, y, w, h] = await box(IN);
     const from: [number, number] = [Math.round(x + w / 2), Math.round(y + h / 2)];
-    app.input({ type: "mouseMove", x: from[0], y: from[1] });
-    app.input({ type: "mouseDown", x: from[0], y: from[1], button: "left", clickCount: 1 });
+    app.press(from);
     const far = Math.round(ruler[0] + ruler[2] * 0.95);
-    for (let px = from[0] + 20; px <= far; px += 20)
-      app.input({ type: "mouseMove", x: px, y: from[1], modifiers: ["leftbuttondown"] });
+    app.moveHeld([far, from[1]], { steps: Math.max(1, Math.round((far - from[0]) / 20)) });
     await until(IN, 329, "the in point stops a frame before the out point");
     expect(await box(OUT)).toEqual(outBox);
     expect(await box(`${SCRUB} .k-scrubber-ruler`)).toEqual(ruler);
-    app.input({ type: "mouseUp", x: far, y: from[1], button: "left", clickCount: 1 });
+    app.release([far, from[1]]);
     await app.settle();
     expect(await now(IN)).toBe(329);
   });
@@ -545,18 +565,41 @@ describe("Scrubber range in the real window", () => {
     await reset();
     const [x, y, w, h] = await box(OUT);
     const from: [number, number] = [Math.round(x + w / 2), Math.round(y + h / 2)];
-    app.input({ type: "mouseMove", x: from[0], y: from[1] });
-    app.input({ type: "mouseDown", x: from[0], y: from[1], button: "left", clickCount: 1 });
-    app.input({ type: "mouseMove", x: from[0] + 60, y: from[1], modifiers: ["leftbuttondown"] });
+    app.press(from);
+    app.moveHeld([from[0] + 60, from[1]]);
     await app.waitFor(
       `document.querySelector(${JSON.stringify(OUT)}).getAttribute("aria-valuenow") !== "330"`,
       { label: "the out point moved" },
     );
     key("Escape");
     await until(OUT, 330, "Esc puts the out point back");
-    app.input({ type: "mouseUp", x: from[0] + 60, y: from[1], button: "left", clickCount: 1 });
+    // the drag is over: moving on and letting go change nothing
+    app.moveHeld([from[0] + 120, from[1]], { steps: 3 });
+    app.release([from[0] + 120, from[1]]);
     await app.settle();
     expect(await now(OUT)).toBe(330);
+  });
+
+  it("Esc ends a playhead drag: the moves and the release after it change nothing, one end (false)", async () => {
+    const FIRST = "[data-kit-scrubbers] > .k-scrubber:nth-child(1) .k-scrubber-ruler";
+    const box1 = "document.querySelector('[data-kit-scrubbers]')";
+    await app.ui(`(delete ${box1}.dataset.kitGestures, true)`);
+    const start = await now(FIRST);
+    const [x, y, w, h] = await box(FIRST);
+    const at: [number, number] = [Math.round(x + w * 0.2), Math.round(y + h / 2)];
+    app.press(at);
+    app.moveHeld([Math.round(x + w * 0.5), at[1]], { steps: 5 });
+    await app.waitFor(
+      `document.querySelector(${JSON.stringify(FIRST)}).getAttribute("aria-valuenow") !== "${start}"`,
+      { label: "the playhead moved" },
+    );
+    key("Escape");
+    await until(FIRST, start, "Esc puts the playhead back");
+    app.moveHeld([Math.round(x + w * 0.8), at[1]], { steps: 5 });
+    app.release([Math.round(x + w * 0.8), at[1]]);
+    await app.settle();
+    expect(await now(FIRST)).toBe(start);
+    expect(await app.ui(`${box1}.dataset.kitGestures`)).toBe("start end:false");
   });
 });
 

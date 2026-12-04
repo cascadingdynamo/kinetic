@@ -242,6 +242,42 @@ describe("wireScrub: which pointer event ends the gesture how", () => {
     expect(w.calls).toEqual(["start", "value 15", "value 10", "end false"]);
     expect(w.onClick).not.toHaveBeenCalled();
   });
+  // Esc ends the drag, as a lost pointer does: it stops listening and gives the pointer back,
+  // so a move after it reaches no scrub (a Scrub without its own guard would follow it).
+  it("Esc stops listening and releases the pointer: a move and release after it reach nothing", () => {
+    const el = Object.assign(new EventTarget(), {
+      setPointerCapture: vi.fn(),
+      releasePointerCapture: vi.fn(),
+      hasPointerCapture: () => true,
+    });
+    const win = new EventTarget();
+    const scrubSpy = { started: true, move: vi.fn(), end: vi.fn(), cancel: vi.fn() };
+    wireScrub({ target: el, keys: win, scrub: scrubSpy, pointerId: 7 });
+    expect(el.setPointerCapture).toHaveBeenCalledWith(7);
+    el.dispatchEvent(pointer("pointermove", 120));
+    win.dispatchEvent(Object.assign(new Event("keydown", { cancelable: true }), { key: "Escape" }));
+    expect(scrubSpy.cancel).toHaveBeenCalledOnce();
+    expect(el.releasePointerCapture).toHaveBeenCalledWith(7);
+    el.dispatchEvent(pointer("pointermove", 200));
+    el.dispatchEvent(pointer("lostpointercapture"));
+    el.dispatchEvent(pointer("pointerup", 200));
+    win.dispatchEvent(Object.assign(new Event("keydown", { cancelable: true }), { key: "Escape" }));
+    expect(scrubSpy.move).toHaveBeenCalledOnce();
+    expect(scrubSpy.end).not.toHaveBeenCalled();
+    expect(scrubSpy.cancel).toHaveBeenCalledOnce();
+  });
+  it("a release gives the pointer back too", () => {
+    const el = Object.assign(new EventTarget(), {
+      setPointerCapture: vi.fn(),
+      releasePointerCapture: vi.fn(),
+      hasPointerCapture: () => true,
+    });
+    const scrubSpy = { started: true, move: vi.fn(), end: vi.fn(), cancel: vi.fn() };
+    wireScrub({ target: el, keys: new EventTarget(), scrub: scrubSpy, pointerId: 3 });
+    el.dispatchEvent(pointer("pointerup", 200));
+    expect(el.releasePointerCapture).toHaveBeenCalledWith(3);
+    expect(scrubSpy.end).toHaveBeenCalledOnce();
+  });
   it("abort (the field unmounting mid-scrub) cancels, and nothing listens after", () => {
     const w = wired();
     w.el.dispatchEvent(pointer("pointermove", 120));
