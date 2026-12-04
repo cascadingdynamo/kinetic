@@ -99,6 +99,15 @@ describe("settings:set", () => {
     });
   });
 
+  it("settings:reset puts the Show Time Ruler setting back to off (#178)", async () => {
+    await start([]);
+    const id = "kinetic.preview.scrubBar.show";
+    await call("settings:set", ui, "user", id, true);
+    expect(readJson("settings.json").values[id]).toBe(true);
+    await call("settings:reset", ui, "user", id);
+    expect(readJson("settings.json").values).toEqual({});
+  });
+
   it("settings:set and settings:reset resolve only once the file is on disk", async () => {
     let release: () => void = () => {};
     let held = 0;

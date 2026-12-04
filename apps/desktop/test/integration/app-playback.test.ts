@@ -273,6 +273,17 @@ describe("playback", () => {
  * every format.
  */
 describe("the scrub bar and the time format", () => {
+  /** The window with the Show Time Ruler setting on (it is off by default, #178). */
+  const openRuler = async (): Promise<AppHarness> => {
+    const a = await open();
+    await a.ui(
+      'window.__kineticTest.settings.setValue("kinetic.preview.scrubBar.show", true).then(() => 0)',
+    );
+    await a.waitFor("!!document.querySelector('[data-scrub] .k-scrubber-ruler')", {
+      label: "the ruler shows",
+    });
+    return a;
+  };
   const RULER = "[data-scrub] .k-scrubber-ruler";
   type Rect = [number, number, number, number];
   const rect = async (a: AppHarness, sel: string) =>
@@ -302,7 +313,7 @@ describe("the scrub bar and the time format", () => {
     ) as Promise<number[]>;
 
   it("a press goes to the frame under it, a drag follows and holds playback; nothing moves", async () => {
-    const a = await open();
+    const a = await openRuler();
     await a.ui("window.__focusBefore = document.activeElement; true");
     press(a, "Space");
     await a.waitFor(`${STORE}.playback.playing`, { label: "playing" });
@@ -332,7 +343,7 @@ describe("the scrub bar and the time format", () => {
   });
 
   it("Esc ends a drag: the frame goes back, and moving on and letting go seek nothing", async () => {
-    const a = await open();
+    const a = await openRuler();
     await a.ui(`${STORE}.setFrame(40)`);
     const r = await rect(a, RULER);
     const y = Math.round(r[1] + r[3] / 2);
@@ -362,7 +373,7 @@ describe("the scrub bar and the time format", () => {
   });
 
   it("keys on the focused ruler: arrows a frame, Shift and PageUp/Down a second, Home and End", async () => {
-    const a = await open();
+    const a = await openRuler();
     await tabInto(a, "[data-scrub]");
     await a.ui(`${STORE}.setFrame(100)`);
     // a second is 30 frames here, as the app's Shift+Right steps
@@ -383,7 +394,7 @@ describe("the scrub bar and the time format", () => {
   });
 
   it("a key on the focused ruler pauses playback first, as the step commands do", async () => {
-    const a = await open();
+    const a = await openRuler();
     await tabInto(a, "[data-scrub]");
     // Space on the focused ruler plays (the Space rule: it is a slider, not a control)
     press(a, "Space");
@@ -436,7 +447,7 @@ describe("the scrub bar and the time format", () => {
   // must hold: the ruler, its ticks and the play button stay put, and the time is exactly as wide
   // as the room it holds for the chosen format (so within a format it never moves).
   it("the time format relabels the ruler; the ruler and play stay put, the time keeps its format's room", async () => {
-    const a = await open();
+    const a = await openRuler();
     await a.ui(`${STORE}.setFrame(45)`);
     await a.waitFor(`document.querySelector("[data-timecode]").textContent === "1.50s"`, {
       label: "seconds by default",
@@ -497,7 +508,7 @@ describe("the scrub bar and the time format", () => {
   });
 
   it("Go to frame reads seconds, timecode and frames, whatever the setting", async () => {
-    const a = await open();
+    const a = await openRuler();
     for (const text of ["1.5s", "00:00:01:15", "45"]) {
       await a.ui(`${STORE}.setFrame(0)`);
       press(a, "G");

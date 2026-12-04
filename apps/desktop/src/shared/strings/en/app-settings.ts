@@ -180,4 +180,14 @@ export const appSettings = {
     slot: "label",
     note: "Name of the setting that remembers, per project on this computer, which safe-zone set the Preview shows; listed in the settings doc, changed only from the Preview's Safe Zones menu.",
   },
+  "settings.preview.scrubBar.show.title": {
+    text: "Show Time Ruler",
+    slot: "label",
+    note: "Settings row label (a switch): the ruler with the times above the Preview's play controls, where you drag or click to move the playhead.",
+  },
+  "settings.preview.scrubBar.show.description": {
+    text: "The ruler above the play controls, for dragging the playhead.",
+    slot: "description",
+    note: "Tooltip of the Show Time Ruler row in Settings: what the switch adds to the Preview. The step and Go to Frame commands work either way.",
+  },
 } as const satisfies Record<string, StringEntry>;
