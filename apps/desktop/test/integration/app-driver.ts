@@ -487,7 +487,7 @@ startWindowApp({
       // and it hears whether every settings write landed. Every process of this app goes with
       // it: they end after the browser process does, and on Windows they hold files in the
       // profile until then, so the harness waits for them before removing it.
-      // A step that throws is answered as the error, and the app still exits (`runQuit`); if
+      // A step that throws is answered as the error, and the app still exits (`exitAfterEnd`); if
       // even the answer fails, the error goes out once more and the app exits with 1.
       const answer = (reply: Record<string, unknown>) =>
         new Promise<void>((sent) => {

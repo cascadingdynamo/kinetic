@@ -20,6 +20,7 @@ import {
   markFatalCrash,
   markRunning,
 } from "./crash-marker.js";
+import { type EndRun, exitAfterEnd, holdQuitForWrites, makeEndRun } from "./end-run.js";
 import {
   type BridgeHandlers,
   registerBridgeHandlers,
@@ -37,7 +38,7 @@ import { clampBounds, SettingsService, SettingsStores } from "./settings.js";
 import { DEFAULT_EXPORT_NAME } from "./settings-transfer.js";
 import { installSmokeHook, readyWhenShellMounts, smokeExit } from "./smoke.js";
 import { startApp } from "./start.js";
-import { finishQuitWrites, flushBoundMs, holdQuitForWrites, runQuit } from "./store-flush.js";
+import { finishQuitWrites, flushBoundMs } from "./store-flush.js";
 import { createUiWindow } from "./ui-window.js";
 
 export interface WindowAppOptions {
@@ -64,10 +65,16 @@ export interface WindowApp {
   /** How long each file step of the stores waits first (the slow-disk mode; 0 when off). */
   slowIoMs: number;
   /**
-   * The app's own quit (`runQuit`): the last saves (`finishQuitWrites`), the log, the clean-exit
-   * mark, then the exit, which runs whatever fails before it. `beforeExit` hears whether every
-   * settings write landed (false: one was still running at the bound) and any error of the steps
-   * before it, and may hold the exit until it is done (the test driver answers first).
+   * The session's one ending sequence (`end-run.ts`): the agents' work stopped, the last writes,
+   * the log, the clean-exit mark. Every way out runs it and adds only its exit; a restart takes
+   * it from here (`{ strict: true }` throws when a write was still running).
+   */
+  endRun: EndRun;
+  /**
+   * `endRun`, then the exit (`exitAfterEnd`), which runs whatever fails before it.
+   * `beforeExit` hears whether every settings write landed (false: one was still running at the
+   * bound) and any error of the ending, and may hold the exit until it is done (the test driver
+   * answers first).
    */
   quit(beforeExit?: (written: boolean, error?: unknown) => Promise<void>): Promise<void>;
 }
@@ -143,8 +150,8 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   markRunning(userData);
   app.on("will-quit", () => {
     // a locked settings file is no longer tried; its pending file waits for the next start
+    // (the clean-exit mark is endRun's, held in before-quit)
     settings.stop();
-    markCleanExit(userData);
   });
   // The system asking us to end (logout, shutdown, Ctrl+C) is a normal quit, not a crash. On
   // Windows, logoff and shutdown come as the window's session-end instead (below).
@@ -218,8 +225,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     print: (line) => process.stdout.write(`${line}\n`),
     exit: (code) =>
       smokeExit(code, {
-        flush: () => diagnostics.flush(),
-        markCleanExit: () => markCleanExit(userData),
+        end: () => endRun(),
         drain: () => new Promise<void>((resolve) => process.stdout.write("", () => resolve())),
         exit: (c) => app.exit(c),
       }),
@@ -229,10 +235,9 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   recoverFromRendererCrash(window, userData, diagnostics, handlers);
   const saveBounds = trackWindowState(window, settings, diagnostics);
   /**
-   * Every quit's last saves, the one sequence for each way out (a closed window, Ctrl+C or
-   * SIGTERM, the test driver): the window's bounds, then every settings, state and project-local
-   * write still in flight or folded, all within one bound (`finishQuitWrites`; on a slow disk
-   * `flushBoundMs`). True once every write has landed.
+   * The ending's last saves (`endRun`'s second step): the window's bounds, then every settings,
+   * state and project-local write queued so far, in flight or folded, all within one bound
+   * (`finishQuitWrites`; on a slow disk `flushBoundMs`). True once every write has landed.
    */
   const finishWrites = () =>
     finishQuitWrites({
@@ -241,7 +246,18 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
       log: (message, data) => diagnostics.log("warn", message, data),
       boundMs: flushBoundMs(slowMs),
     });
-  holdQuitForWrites(app, finishWrites);
+  const endRun = makeEndRun({
+    // M3's agent work stops here first; nothing runs yet
+    stopAgents: async () => {},
+    finishWrites,
+    flushLog: () => diagnostics.flush(),
+    markClean: () => markCleanExit(userData),
+  });
+  holdQuitForWrites(
+    app,
+    () => endRun(),
+    (error) => diagnostics.log("warn", "Could not end the session cleanly", { error }),
+  );
   holdWindowClose(window);
   // Windows logoff or shutdown sends neither will-quit nor SIGTERM, only this, and Electron ends
   // the process right after it: everything it does is synchronous.
@@ -277,14 +293,8 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   return {
     window,
     slowIoMs: slowMs,
-    quit: (beforeExit) =>
-      runQuit({
-        finish: finishWrites,
-        flushLog: () => diagnostics.flush(),
-        markClean: () => markCleanExit(userData),
-        beforeExit,
-        exit: (code) => app.exit(code),
-      }),
+    endRun,
+    quit: (beforeExit) => exitAfterEnd({ endRun, beforeExit, exit: (code) => app.exit(code) }),
   };
 }
 

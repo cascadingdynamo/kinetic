@@ -87,21 +87,21 @@ export function readyWhenShellMounts(
 }
 
 export interface SmokeExitDeps {
-  flush(): Promise<void>;
-  markCleanExit(): void;
+  /** The session's one ending sequence (`endRun`, end-run.ts): saves, log, clean-exit mark. */
+  end(): Promise<unknown>;
   /** Lets the stdout line leave before the process ends. */
   drain(): Promise<void>;
   exit(code: number): void;
 }
 
 /**
- * Ends the app like a normal quit (flush diagnostics, mark the session clean), so a smoke run
- * does not make the next launch say Kinetic closed unexpectedly. `app.exit` skips `will-quit`.
+ * Ends the app like a normal quit (the session's one ending sequence: saves, log, clean-exit
+ * mark), so a smoke run does not make the next launch say Kinetic closed unexpectedly. Then the
+ * stdout line leaves and the app exits (`app.exit` skips `will-quit`), even if the ending threw.
  */
 export async function smokeExit(code: number, d: SmokeExitDeps): Promise<void> {
   try {
-    await d.flush();
-    d.markCleanExit();
+    await d.end();
     await d.drain();
   } finally {
     d.exit(code);
