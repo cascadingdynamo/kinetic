@@ -12,9 +12,10 @@ import type { ImportResult, SettingsFileProblem } from "../../shared/settings-tr
 import { settingsFileParts } from "../../shared/settings-transfer.js";
 import { t } from "../../shared/strings/index.js";
 import { sendDiag } from "../diagnostics.js";
+import { confirm } from "../look/kit/confirm.js";
 import { appendOutput } from "../output/log.js";
 import { sayDone, sayFailed } from "./feedback.js";
-import { listSettings } from "./registry.js";
+import { isChanged, listSettings } from "./registry.js";
 
 const RESTORE_FAILED: SettingsFileProblem = { key: "settings.import.restoreFailed" };
 
@@ -120,8 +121,22 @@ async function undoImport(r: ImportResult): Promise<void> {
   );
 }
 
-/** Asks for a file, imports it, and says how it went (with Undo when anything changed). */
+/** Asks to be sure, then for a file, imports it, and says how it went (with Undo when anything
+    changed). Cancel, Escape or a cancelled file chooser change nothing. */
 export async function importSettingsFromFile(): Promise<void> {
+  // ask only when something would be lost: a setting the file could overwrite (the user and
+  // machine scopes) that now differs from its default
+  const mayLose = listSettings().some(
+    (d) => (d.scope === "user" || d.scope === "machine") && isChanged(d.id),
+  );
+  if (mayLose) {
+    const yes = await confirm({
+      title: t("settings.import.confirm.title"),
+      body: t("settings.import.confirm.body"),
+      action: t("settings.import.confirm.action"),
+    });
+    if (!yes) return;
+  }
   let r: Awaited<ReturnType<typeof window.kinetic.settings.importFrom>>;
   try {
     r = await window.kinetic.settings.importFrom();

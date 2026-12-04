@@ -46,7 +46,7 @@ export const settingsDialog = {
   "settings.dialog.resetAll": {
     text: "Reset All",
     slot: "menu",
-    note: "Item of the Settings dialog's ⋯ menu: puts every setting of the shown tab (App or Project) back to its default. The dialog's footer then offers Undo.",
+    note: "Item of the Settings dialog's ⋯ menu: puts every Kinetic setting of the shown tab (App or Project) back to its default; an extension's settings are left alone (each extension section has its own Reset {section}). The dialog's footer then offers Undo.",
   },
   "settings.dialog.resetSection": {
     text: "Reset {section}",
@@ -59,9 +59,39 @@ export const settingsDialog = {
     note: "Tooltip of the greyed-out Reset {section} item: nothing in the shown section differs from its default. {section} is the section's name (Appearance).",
   },
   "settings.dialog.resetAll.none": {
-    text: "Every setting here is at its default.",
+    text: "Every Kinetic setting here is at its default.",
     slot: "tooltip",
-    note: "Tooltip of the greyed-out Reset All item: nothing on the shown tab differs from its default.",
+    note: "Tooltip of the greyed-out Reset All item: no Kinetic setting on the shown tab differs from its default (extension settings don't count).",
+  },
+  "settings.resetAll.confirm.title": {
+    text: "Reset all settings?",
+    slot: "confirm",
+    note: "Title of the question the Settings dialog asks after Reset All in its ⋯ menu, before anything changes.",
+  },
+  "settings.resetAll.confirm.body": {
+    text: "Every Kinetic setting on this tab goes back to its default. Extension settings stay as they are.",
+    slot: "description",
+    note: "Line under the 'Reset all settings?' title: what Reset All does. 'This tab' is the App or Project tab shown in the Settings dialog; extension settings are not reset.",
+  },
+  "settings.resetAll.confirm.action": {
+    text: "Reset All",
+    slot: "button",
+    note: "Button of the 'Reset all settings?' question: resets the settings of the shown tab. Next to Cancel.",
+  },
+  "settings.import.confirm.title": {
+    text: "Import settings?",
+    slot: "confirm",
+    note: "Title of the question the Settings dialog asks after Import Settings… in its ⋯ menu, before the file chooser opens.",
+  },
+  "settings.import.confirm.body": {
+    text: "Settings in the file you choose replace the ones you have now.",
+    slot: "description",
+    note: "Line under the 'Import settings?' title: what an import does. The file chooser opens after the Import button.",
+  },
+  "settings.import.confirm.action": {
+    text: "Import",
+    slot: "button",
+    note: "Button of the 'Import settings?' question: opens the file chooser. Next to Cancel.",
   },
   "settings.search.label": {
     text: "Search Settings",
@@ -161,12 +191,12 @@ export const settingsDialog = {
   "settings.reset.done": {
     text: "{setting} reset",
     slot: "toast",
-    note: "Settings dialog, at the left of its footer, after a reset button or Reset {section} put things back to their defaults; an Undo button follows. A toast with the same Undo if the dialog closes first. {setting} is the setting's or section's name (Interface Size, Appearance).",
+    note: "Settings dialog, at the left of its footer, after a reset button or Reset {section} put things back to their defaults; an Undo button follows. {setting} is the setting's or section's name (Interface Size, Appearance).",
   },
   "settings.resetAll.done": {
     text: "Settings reset",
     slot: "toast",
-    note: "Settings dialog, at the left of its footer, after Reset All put every setting of the shown tab back to its default; an Undo button follows. A toast with the same Undo if the dialog closes first.",
+    note: "Settings dialog, at the left of its footer, after Reset All put every setting of the shown tab back to its default; an Undo button follows.",
   },
   "settings.reset.undo": {
     text: "Undo",

@@ -13,6 +13,15 @@ let transfer: Transfer;
 let store: Store;
 let log: Log;
 const diag = vi.fn();
+// the question is the kit's (a real window asks it: app-settings integration test)
+const ask = vi.fn(async (_options: unknown) => true);
+// whether anything the import could overwrite differs from its default
+const changed = vi.fn(() => true);
+vi.mock("../../src/ui/settings/registry.js", async (original) => ({
+  ...(await original<typeof import("../../src/ui/settings/registry.js")>()),
+  isChanged: () => changed(),
+}));
+vi.mock("../../src/ui/look/kit/confirm.js", () => ({ confirm: (o: unknown) => ask(o) }));
 const bridge = {
   exportTo: vi.fn(),
   importFrom: vi.fn(),
@@ -22,6 +31,9 @@ const bridge = {
 beforeEach(async () => {
   for (const f of Object.values(bridge)) f.mockReset();
   diag.mockReset();
+  ask.mockReset();
+  changed.mockReturnValue(true);
+  ask.mockResolvedValue(true);
   vi.stubGlobal("window", {
     kinetic: {
       settings: bridge,
@@ -361,5 +373,27 @@ describe("run from the open Settings dialog", () => {
     expect(got).toEqual([]);
     expect(toasts()).toEqual([]);
     expect(bridge.restore).not.toHaveBeenCalled();
+  });
+});
+
+describe("the question before an import", () => {
+  it("with every setting at its default there is nothing to lose: no question", async () => {
+    changed.mockReturnValue(false);
+    bridge.importFrom.mockResolvedValue({ cancelled: true });
+    await transfer.importSettingsFromFile();
+    expect(ask).not.toHaveBeenCalled();
+    expect(bridge.importFrom).toHaveBeenCalledOnce();
+  });
+  it("a changed setting: it asks, then opens the file chooser", async () => {
+    bridge.importFrom.mockResolvedValue({ cancelled: true });
+    await transfer.importSettingsFromFile();
+    expect(ask).toHaveBeenCalledOnce();
+    expect(bridge.importFrom).toHaveBeenCalledOnce();
+  });
+  it("Cancel: no file chooser, nothing said", async () => {
+    ask.mockResolvedValue(false);
+    await transfer.importSettingsFromFile();
+    expect(bridge.importFrom).not.toHaveBeenCalled();
+    expect(toasts()).toEqual([]);
   });
 });
