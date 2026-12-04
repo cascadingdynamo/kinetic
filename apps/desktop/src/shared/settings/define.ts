@@ -15,6 +15,14 @@ import type {
 /** `<owner>.<section>.<name>`, lower-case owner (plan Global Constraints, ADR 0007). */
 const SETTING_ID = /^[a-z][a-z0-9-]*(\.[a-zA-Z0-9-]+){2,}$/;
 
+/** An "Ask before…" setting's id ends in `.askBefore<Name>` (see `defineAskSetting`). */
+const ASK_SETTING_ID = /^[a-z][a-z0-9-]*\.[a-zA-Z0-9-]+\.askBefore[A-Z][a-zA-Z0-9]*$/;
+
+/** Whether `id` is an "Ask before…" setting's. */
+export function isAskSettingId(id: string): boolean {
+  return ASK_SETTING_ID.test(id);
+}
+
 /** Whether `id` has the shape of a setting id (`<owner>.<section>.<name>`). */
 export function isSettingId(id: string): boolean {
   return SETTING_ID.test(id);
@@ -163,6 +171,34 @@ export function defineSetting(def: AnySettingDef): AnySettingDef {
   if (!result.success)
     throw new Error(`setting ${def.id}: the default fails its own rules (${result.error.message})`);
   return def;
+}
+
+/**
+ * The "Ask before <name>" setting of a confirmation that offers "Don't ask again": a user
+ * boolean, default true, in the settings section `section` of the area that asks, with the id
+ * `<owner>.<section>.askBefore<Name>`. Only `confirmEdit` (ui/look/kit/confirm.tsx) takes it, and
+ * a guard test fails for one no `confirmEdit` names. `title` is the setting's strings key.
+ */
+export function defineAskSetting(args: {
+  owner: string;
+  section: string;
+  /** UpperCamel: "DeleteClips". */
+  name: string;
+  title: string;
+  since: string;
+  description?: string;
+}): BooleanSetting {
+  const { owner, section, name, title, since, description } = args;
+  return defineSetting({
+    id: `${owner}.${section}.askBefore${name}`,
+    section,
+    scope: "user",
+    kind: { type: "boolean" },
+    default: true,
+    title,
+    since,
+    ...(description !== undefined ? { description } : {}),
+  } as BooleanSetting);
 }
 
 /**

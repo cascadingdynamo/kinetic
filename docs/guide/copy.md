@@ -33,7 +33,7 @@ Each slot has one job and a size it cannot outgrow.
 | Empty state | Title: the state, 2 to 4 words. Hint: one line, the action. Often no hint at all. | "No project open" / "Open a project folder, or drop one here." |
 | Error | {what, fix}: what failed, then what to do. Two short sentences. | "Couldn't open Intro." / "Pick a folder with a project.json file." |
 | Toast | One line, a past-tense fragment, no final period. | "Layout “Review” saved" |
-| Confirmation | Only when the action can't be undone. Title asks with verb + object; buttons repeat the verb. | "Replace layout “Review”?" with "Replace" / "Cancel" |
+| Confirmation | Only for a dangerous or sweeping action (kit `confirm()`); a single undoable change gets Undo instead. Title asks with verb + object; buttons repeat the verb. | "Replace layout “Review”?" with "Replace" / "Cancel" |
 | Status / console | Fragments, past tense for events, file names verbatim, no final period. Counts and states are badges; the words go in the tooltip. | "Opened Intro"; "project.json reloaded" |
 
 ## Ellipsis
@@ -66,7 +66,7 @@ Also avoid: "please", "simply", "just", "easily", "Are you sure?", "Click here",
 ## What goes unsaid
 Pro apps stay quiet when the screen already shows the result. So does Kinetic.
 - No toast for a change you can see: a layout applied, a panel shown, a project reloaded. A failure is still said.
-- No confirmation for anything undoable. Undo is the safety net.
+- No confirmation for a small undoable change; Undo is its safety net. A dangerous or sweeping action (Reset All, Import Settings, deleting) asks first.
 - No tooltip that repeats a visible label, no hint that repeats the field name.
 - No product name in messages ("Internal error", not "Kinetic hit an internal error"), except where it is the subject ("Kinetic quit unexpectedly").
 - No welcome text, no feature tours, no "coming soon" inside a working panel.

@@ -2,6 +2,7 @@
  * The window app: what `kinetic` with no arguments (or a project folder) starts. One instance
  * only: a second launch hands its folder to the first and exits. Closing the window quits.
  */
+
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { app, type BrowserWindow, ipcMain, Menu, screen } from "electron";
@@ -10,6 +11,7 @@ import type { LastSession } from "../shared/bridge.js";
 import type { Notice } from "../shared/notices.js";
 import { coreSetting, coreSettings, LANGUAGE_ID } from "../shared/settings/core.js";
 import type { AppState } from "../shared/state-schema.js";
+import { holdWindowClose } from "./close-hold.js";
 import {
   clearFatalCrash,
   lastSession,
@@ -204,6 +206,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   readyWhenShellMounts(ipcMain, window.webContents, smoke);
   recoverFromRendererCrash(window, userData, diagnostics, handlers);
   const saveBounds = trackWindowState(window, settings, diagnostics);
+  holdWindowClose(window);
   // Windows logoff or shutdown sends neither will-quit nor SIGTERM, only this, and Electron ends
   // the process right after it: everything it does is synchronous.
   handleSessionEnd({

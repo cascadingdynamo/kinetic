@@ -567,6 +567,20 @@ textarea {
   gap: 0;
   overflow: hidden;
 }
+.k-confirm-swap {
+  display: inline-grid;
+}
+.k-confirm-swap > * {
+  grid-area: 1 / 1;
+}
+.k-confirm-swap > [data-off] {
+  visibility: hidden;
+}
+.k-confirm-text {
+  margin: 0;
+  color: var(--k-text);
+  line-height: var(--k-leading);
+}
 .k-dialog-foot {
   display: flex;
   justify-content: flex-end;

@@ -66,6 +66,12 @@ const bridge: KineticBridge = {
     setFullScreen: (on) => ipcRenderer.invoke("window:setFullScreen", on),
     isFullScreen: () => ipcRenderer.invoke("window:isFullScreen"),
     setTitle: (title) => ipcRenderer.invoke("window:setTitle", title),
+    setCloseHeld: (held) => ipcRenderer.invoke("window:setCloseHeld", held),
+    onCloseBlocked(cb) {
+      const on = () => cb();
+      ipcRenderer.on("window:closeBlocked", on);
+      return () => ipcRenderer.off("window:closeBlocked", on);
+    },
   },
   library: {
     safeZones: () => ipcRenderer.invoke("library:safeZones"),

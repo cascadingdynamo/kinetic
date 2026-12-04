@@ -30,6 +30,7 @@ import { SANDBOX_GUIDE_URL } from "../shared/sandbox.js";
 import { coreSetting } from "../shared/settings/core.js";
 import { schemaOf } from "../shared/settings/define.js";
 import { type AppState, StateSchema } from "../shared/state-schema.js";
+import { setCloseHeld } from "./close-hold.js";
 import { findClipSource, openInEditor } from "./editor.js";
 import { asWorker, HostDiagnosticsRelay } from "./host-diagnostics.js";
 import { listSafeZoneSets } from "./library.js";
@@ -156,6 +157,7 @@ const CHANNELS = [
   "window:setFullScreen",
   "window:isFullScreen",
   "window:setTitle",
+  "window:setCloseHeld",
   "clipboard:writeText",
   "library:safeZones",
   "library:showSafeZonesFolder",
@@ -286,6 +288,11 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       throw new Error("window:setZoom expects a number from 0.8 to 2");
     }
     e.sender.setZoomFactor(factor);
+  });
+  // a question is open in the page: the window's close is held (main/close-hold.ts)
+  ipcMain.handle("window:setCloseHeld", (e, held: unknown) => {
+    if (typeof held !== "boolean") throw new Error("window:setCloseHeld expects true or false");
+    setCloseHeld(e.sender, held);
   });
   ipcMain.handle("window:setFullScreen", (e, on: unknown) => {
     if (typeof on !== "boolean") throw new Error("window:setFullScreen expects true or false");

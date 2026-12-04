@@ -182,6 +182,11 @@ export interface KineticBridge {
     isFullScreen(): Promise<boolean>;
     /** Sets the window title (the title bar and task switcher). */
     setTitle(title: string): Promise<void>;
+    /** Tells main whether a question is open in the page: while true, main holds the window's
+        close (the OS's close, Ctrl+Q) and sends `onCloseBlocked` instead. */
+    setCloseHeld(held: boolean): Promise<void>;
+    /** Calls `cb` when main held a close of the window; returns the unsubscribe function. */
+    onCloseBlocked(cb: () => void): () => void;
   };
   library: {
     /** The user's safe-zone set files (`<userData>/library/safe-zones/*.json`), read-only, in

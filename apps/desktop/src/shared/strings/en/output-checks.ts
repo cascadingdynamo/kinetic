@@ -232,6 +232,16 @@ export const outputChecks = {
     slot: "aria",
     note: "Accessible name of the X at the top right of every dialog (it has no tooltip): closes the dialog.",
   },
+  "kit.confirm.cancel": {
+    text: "Cancel",
+    slot: "button",
+    note: "Button in every confirmation dialog, next to the action's own button: closes the dialog and changes nothing. It has the focus first.",
+  },
+  "kit.confirm.dontAsk": {
+    text: "Don't Ask Again",
+    slot: "label",
+    note: "Checkbox, unticked, in a confirmation dialog for an action that can be undone: ticking it and choosing the action stops that question; a setting in Settings turns it back on.",
+  },
   "kit.toast.dismiss": {
     text: "Close",
     slot: "aria",

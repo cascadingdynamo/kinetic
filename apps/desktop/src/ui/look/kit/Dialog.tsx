@@ -17,7 +17,7 @@ import type { Text } from "./text.js";
 
 export interface DialogProps {
   open: boolean;
-  title: Text<"title">;
+  title: Text<"title" | "confirm">;
   onClose: () => void;
   children: ReactNode;
   /** Buttons at the bottom, right-aligned; the primary action goes last. */
@@ -32,6 +32,8 @@ export interface DialogProps {
   size?: "settings";
   /** Controls in the header, after the title and before the close X. */
   actions?: ReactNode;
+  /** The id of the element that describes the dialog (its sentence), for a screen reader. */
+  describedBy?: string;
 }
 
 export function Dialog({
@@ -45,6 +47,7 @@ export function Dialog({
   inline = false,
   size,
   actions,
+  describedBy,
 }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
@@ -86,6 +89,7 @@ export function Dialog({
         .join(" ")}
       open={inline || undefined}
       aria-labelledby={titleId}
+      aria-describedby={describedBy}
       onCancel={(e) => {
         e.preventDefault();
         onClose();

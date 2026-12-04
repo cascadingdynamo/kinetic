@@ -1,6 +1,7 @@
 /** Which command overlay is open: the palette, the shortcut list or the settings (one at a time). */
 import { useSyncExternalStore } from "react";
 import type { Tab } from "../../shared/settings/types.js";
+import { closeHeld } from "../look/kit/close-guard.js";
 
 export type Overlay = "palette" | "shortcuts" | "settings" | null;
 
@@ -9,6 +10,8 @@ const listeners = new Set<() => void>();
 
 export function setOverlay(o: Overlay): void {
   if (o === current) return;
+  // an open question holds its overlay: Escape, the X, a click outside and Ctrl+, all end here
+  if (current !== null && closeHeld()) return;
   current = o;
   for (const l of listeners) l();
 }

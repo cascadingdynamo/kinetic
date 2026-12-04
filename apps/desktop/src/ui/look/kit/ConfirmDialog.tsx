@@ -1,0 +1,104 @@
+/**
+ * ConfirmDialog: the question a dialog asks before an action that changes a lot at once. A kit
+ * `Dialog` with a title that asks (verb + object), one line saying what happens, and two buttons:
+ * the action, named, and Cancel. Focus starts on Cancel, so a stray Enter or Space does nothing;
+ * Escape, the X and Cancel all call `onCancel` and change nothing. Ask only where Undo is not
+ * enough on its own (docs/guide/copy.md). Features ask with `confirm()` (./confirm.tsx), which
+ * shows this and answers true or false.
+ */
+import { useId } from "react";
+import { t } from "../../../shared/strings/index.js";
+import { Button } from "./Button.js";
+import { Checkbox } from "./Checkbox.js";
+import { Dialog } from "./Dialog.js";
+import type { Text } from "./text.js";
+
+export interface ConfirmDialogProps {
+  open: boolean;
+  /** The question, ending in "?". */
+  title: Text<"confirm">;
+  /** What happens if it is confirmed (the title alone may say it). */
+  body?: Text<"description"> | undefined;
+  /** The action's button, named. */
+  action: Text<"button">;
+  /** Styles the action as the destructive one. */
+  danger?: boolean | undefined;
+  /** A "Don't ask again" box under the words (only for an action that can be undone). */
+  dontAsk?: { checked: boolean; onChange: (checked: boolean) => void } | undefined;
+  /** The safe button, focused first (default "Cancel"; a prompt may say "Later"). */
+  cancel?: Text<"button"> | undefined;
+  /** While an async action runs: the action is disabled and shows these words, Cancel, Escape
+      and the X do nothing, and the dialog stays open. */
+  busy?: Text<"button"> | undefined;
+  /** Shown in place, open and not modal (the showcase). */
+  inline?: boolean | undefined;
+  onConfirm: () => void;
+  onCancel: () => void;
+}
+
+export function ConfirmDialog({
+  open,
+  title,
+  body,
+  action,
+  danger,
+  inline,
+  dontAsk,
+  cancel,
+  busy,
+  onConfirm,
+  onCancel,
+}: ConfirmDialogProps) {
+  const bodyId = useId();
+  const stay = () => {};
+  return (
+    <Dialog
+      open={open}
+      title={title}
+      // the sentence is the dialog's description: a screen reader hears it with the title
+      {...(body !== undefined ? { describedBy: bodyId } : {})}
+      onClose={busy ? stay : onCancel}
+      inline={inline ?? false}
+      footer={
+        <>
+          <Button
+            onClick={onCancel}
+            disabled={busy !== undefined}
+            data-autofocus
+            data-confirm-cancel
+          >
+            {cancel ?? t("kit.confirm.cancel")}
+          </Button>
+          <Button
+            variant={danger ? "danger" : "primary"}
+            onClick={onConfirm}
+            disabled={busy !== undefined}
+            data-confirm-ok
+          >
+            {/* both words hold the button's room, so the busy words move nothing; the hidden one
+                is not read */}
+            <span className="k-confirm-swap">
+              <span aria-hidden={busy !== undefined} data-off={busy !== undefined || undefined}>
+                {action}
+              </span>
+              {busy !== undefined && <span className="k-confirm-swap-busy">{busy}</span>}
+            </span>
+          </Button>
+        </>
+      }
+    >
+      {body !== undefined && (
+        <p id={bodyId} className="k-confirm-text">
+          {body}
+        </p>
+      )}
+      {dontAsk && (
+        <Checkbox
+          label={t("kit.confirm.dontAsk")}
+          checked={dontAsk.checked}
+          onChange={dontAsk.onChange}
+        />
+      )}
+    </Dialog>
+  );
+}
