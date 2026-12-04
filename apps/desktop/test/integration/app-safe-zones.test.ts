@@ -15,7 +15,9 @@ import {
   EXAMPLE_PROJECT,
   launchApp,
   newProfileDir,
+  press,
   tabInto,
+  typeText,
 } from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
 
@@ -287,17 +289,11 @@ describe("safe zones: library and keyboard", () => {
     a.input({ type: "keyDown", keyCode: "Escape" });
     a.input({ type: "keyUp", keyCode: "Escape" });
     await a.waitFor("!document.querySelector('[role=menu][aria-label=View]')");
-    a.input({ type: "keyDown", keyCode: "K", modifiers: ["control"] });
-    a.input({ type: "char", keyCode: "K", modifiers: ["control"] });
-    a.input({ type: "keyUp", keyCode: "K", modifiers: ["control"] });
+    press(a, "K", ["control"]);
     await a.waitFor("!!document.querySelector('[data-palette]')", {
       label: "palette open",
     });
-    for (const ch of "safe zones") {
-      a.input({ type: "keyDown", keyCode: ch === " " ? "Space" : ch });
-      a.input({ type: "char", keyCode: ch });
-      a.input({ type: "keyUp", keyCode: ch === " " ? "Space" : ch });
-    }
+    typeText(a, "safe zones");
     await a.waitFor(
       "[...document.querySelectorAll('[data-palette] [role=option]')].some((o) => o.textContent.includes('Safe Zones: Later Kit'))",
       { label: "palette lists the user set" },
@@ -489,10 +485,7 @@ describe("safe zones: library and keyboard", () => {
       // Reached with the keyboard: Enter acts on a control only when the keyboard focused it (the
       // Space rule); after Escape the focus is back on it, still a keyboard focus.
       await tabInto(a, '[aria-haspopup=menu][aria-label^="Safe Zones"]');
-      const keyCode = key === "Enter" ? "Return" : "Up";
-      a.input({ type: "keyDown", keyCode });
-      if (key === "Enter") a.input({ type: "char", keyCode });
-      a.input({ type: "keyUp", keyCode });
+      press(a, key === "Enter" ? "Enter" : "Up");
       await a.waitFor(
         `document.activeElement?.getAttribute('role') === 'menuitemradio' && document.activeElement.textContent === 'None'`,
         { label: `${key} opened the menu on None` },
@@ -542,11 +535,6 @@ describe.skipIf(!shots)("safe zones screenshots", () => {
 describe("safe zones: registered settings (Task 18)", () => {
   const ROW = `[data-settings] [data-setting="${SHOW_OPTIONAL}"]`;
   const SWITCH = `${ROW} [role=switch]`;
-  const press = (a: AppHarness, keyCode: string, modifiers: "control"[] = []) => {
-    a.input({ type: "keyDown", keyCode, modifiers });
-    if (keyCode.length === 1) a.input({ type: "char", keyCode, modifiers });
-    a.input({ type: "keyUp", keyCode, modifiers });
-  };
   const openSettings = async (a: AppHarness) => {
     await a.ui(
       `window.__kineticTest.openSettings({ settingId: ${JSON.stringify(SHOW_OPTIONAL)} }) && 0`,
@@ -617,11 +605,7 @@ describe("safe zones: registered settings (Task 18)", () => {
     await a.waitFor("!!document.querySelector('[data-palette] input')", {
       label: "palette open",
     });
-    for (const ch of "optional") {
-      a.input({ type: "keyDown", keyCode: ch });
-      a.input({ type: "char", keyCode: ch });
-      a.input({ type: "keyUp", keyCode: ch });
-    }
+    typeText(a, "optional");
     await a.waitFor(
       "[...document.querySelectorAll('.k-palette-item')].some(e => e.querySelector('.k-palette-cat')?.textContent === 'Settings')",
       { label: "the setting's palette entry" },
@@ -644,11 +628,7 @@ describe("safe zones: registered settings (Task 18)", () => {
       "document.activeElement === document.querySelector('[data-settings-search] input')",
       { label: "search focused" },
     );
-    for (const ch of "hatching") {
-      a.input({ type: "keyDown", keyCode: ch });
-      a.input({ type: "char", keyCode: ch });
-      a.input({ type: "keyUp", keyCode: ch });
-    }
+    typeText(a, "hatching");
     await a.waitFor(`!!document.querySelector('${ROW}')`, {
       label: "found by a keyword",
     });

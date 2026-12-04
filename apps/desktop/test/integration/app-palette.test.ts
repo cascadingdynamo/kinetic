@@ -5,25 +5,20 @@
  * the command just opened.
  */
 import { afterEach, describe, expect, it } from "vitest";
-import { ANIMATIONS_DONE, type AppHarness, EXAMPLE_PROJECT, launchApp } from "./app-harness.js";
+import {
+  ANIMATIONS_DONE,
+  type AppHarness,
+  EXAMPLE_PROJECT,
+  launchApp,
+  press,
+  typeText,
+} from "./app-harness.js";
 
 let app: AppHarness | undefined;
 afterEach(async () => {
   await app?.quit();
   app = undefined;
 });
-
-function press(a: AppHarness, keyCode: string, modifiers: "control"[] = []) {
-  a.input({ type: "keyDown", keyCode, modifiers });
-  if (keyCode.length === 1) a.input({ type: "char", keyCode, modifiers });
-  a.input({ type: "keyUp", keyCode, modifiers });
-}
-/** Enter as a keyboard sends it: the char between keyDown and keyUp is the keypress. */
-function enter(a: AppHarness) {
-  a.input({ type: "keyDown", keyCode: "Return" });
-  a.input({ type: "char", keyCode: "\r" });
-  a.input({ type: "keyUp", keyCode: "Return" });
-}
 const until = (a: AppHarness, js: string) => a.waitFor(js);
 /** Two animation frames: any late close or focus move has happened. */
 const frames = (a: AppHarness) =>
@@ -39,12 +34,7 @@ const ACTIVE = "document.querySelector('.k-palette-item--active .k-palette-title
 async function find(a: AppHarness, query: string, title: string) {
   press(a, "K", ["control"]);
   await until(a, "!!document.querySelector('[data-palette] input')");
-  for (const ch of query)
-    if (ch === " ") {
-      a.input({ type: "keyDown", keyCode: "Space" });
-      a.input({ type: "char", keyCode: " " });
-      a.input({ type: "keyUp", keyCode: "Space" });
-    } else press(a, ch);
+  typeText(a, query);
   await until(a, `${ACTIVE} === ${JSON.stringify(title)}`);
 }
 
@@ -76,7 +66,7 @@ describe("palette → another overlay", () => {
       app = await launchApp({ size: [1280, 800], ...(folder ? { folder } : {}) });
       if (folder) await until(app, "!!window.__kineticPreview?.store.getState().project");
       await find(app, "interface size", "Interface Size");
-      enter(app);
+      press(app, "Enter");
       await onInterfaceSize(app);
     },
   );
@@ -99,7 +89,7 @@ describe("palette → another overlay", () => {
   it("'keyboard shortcuts' + Enter opens the shortcut list, and it stays open", async () => {
     app = await launchApp({ size: [1280, 800] });
     await find(app, "keyboard shortcuts", "Keyboard Shortcuts");
-    enter(app);
+    press(app, "Enter");
     await until(app, SHORTCUTS);
     await app.waitFor(ANIMATIONS_DONE, { label: "the open animation finished" });
     await frames(app);

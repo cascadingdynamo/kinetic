@@ -13,6 +13,7 @@ import {
   type AppHarness,
   EXAMPLE_PROJECT,
   launchApp,
+  press,
   RECORD_STRIP,
   STRIP_FRAMES,
   STRIP_NOW,
@@ -815,17 +816,10 @@ describe.each([
     ).toBe(true);
     expect(await ui("!!document.activeElement?.closest('.dv-tab')")).toBe(false);
     const open = await ui<string>(`${L}.openPanels().sort().join()`);
-    for (const keyCode of ["Delete", "Backspace"]) {
-      a.input({ type: "keyDown", keyCode });
-      a.input({ type: "keyUp", keyCode });
-    }
+    for (const keyCode of ["Delete", "Backspace"]) press(a, keyCode);
     await a.settle();
     expect(await ui(`${L}.openPanels().sort().join()`)).toBe(open);
-    const space = () => {
-      a.input({ type: "keyDown", keyCode: " " });
-      a.input({ type: "char", keyCode: " " });
-      a.input({ type: "keyUp", keyCode: " " });
-    };
+    const space = () => press(a, "Space");
     space();
     await until(PLAYING, "Space plays");
     space();

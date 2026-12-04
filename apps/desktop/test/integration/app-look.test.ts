@@ -14,6 +14,7 @@ import {
   launchApp,
   newProfileDir,
   OPEN_WAIT_MS,
+  press,
   tabInto,
 } from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
@@ -187,10 +188,6 @@ describe("kit behaviour", () => {
     );
     return app;
   };
-  const key = (a: AppHarness, keyCode: string) => {
-    a.input({ type: "keyDown", keyCode });
-    a.input({ type: "keyUp", keyCode });
-  };
   const focused = (a: AppHarness) =>
     a.ui(
       "(() => { const e = document.activeElement; const s = getComputedStyle(e); return { role: e.getAttribute('role'), text: e.textContent, outline: s.outlineStyle + ' ' + s.outlineWidth }; })()",
@@ -201,7 +198,7 @@ describe("kit behaviour", () => {
     // The showcase's View menu (the MoreButton before it opens nothing there), reached by keyboard:
     // Space opens a control's menu only when the keyboard put the focus there.
     await tabInto(a, ".k-dock .k-kit-menu [aria-haspopup=menu]");
-    key(a, "Space");
+    press(a, "Space");
     await vi.waitFor(async () => expect((await focused(a)).role).toBe("menuitem"), {
       timeout: INPUT_WAIT_MS,
     });
@@ -210,27 +207,27 @@ describe("kit behaviour", () => {
       text: "Zoom to FitShift+Z",
       outline: "solid 2px",
     });
-    key(a, "Down");
+    press(a, "Down");
     await vi.waitFor(async () => expect((await focused(a)).text).toBe("Actual SizeCtrl+1"), {
       timeout: INPUT_WAIT_MS,
     });
-    key(a, "Down");
+    press(a, "Down");
     await vi.waitFor(async () => expect((await focused(a)).text).toBe("Full ScreenF11"), {
       timeout: INPUT_WAIT_MS,
     });
-    key(a, "Down"); // the disabled "Reset Layout" takes focus too (aria-disabled), so it is heard
+    press(a, "Down"); // the disabled "Reset Layout" takes focus too (aria-disabled), so it is heard
     await vi.waitFor(async () => expect((await focused(a)).text).toBe("Reset Layout"), {
       timeout: INPUT_WAIT_MS,
     });
     expect(await a.ui("document.activeElement.getAttribute('aria-disabled')")).toBe("true");
-    key(a, "Enter"); // does nothing: the menu stays open on it
+    press(a, "Enter"); // does nothing: the menu stays open on it
     await a.settle();
     expect((await focused(a)).text).toBe("Reset Layout");
-    key(a, "Down"); // wraps
+    press(a, "Down"); // wraps
     await vi.waitFor(async () => expect((await focused(a)).text).toBe("Zoom to FitShift+Z"), {
       timeout: INPUT_WAIT_MS,
     });
-    key(a, "Escape");
+    press(a, "Escape");
     await vi.waitFor(async () => expect((await focused(a)).text).toBe("View menu"), {
       timeout: INPUT_WAIT_MS,
     });
@@ -269,19 +266,19 @@ describe("kit behaviour", () => {
       ["true", true],
       ["false", false],
     ]);
-    key(a, "Right");
+    press(a, "Right");
     await vi.waitFor(
       async () =>
         expect((await segments(a, "quality"))[2]).toMatchObject({ checked: "true", focused: true }),
       { timeout: INPUT_WAIT_MS },
     );
-    key(a, "Right"); // wraps to the first
+    press(a, "Right"); // wraps to the first
     await vi.waitFor(
       async () =>
         expect((await segments(a, "quality"))[0]).toMatchObject({ checked: "true", focused: true }),
       { timeout: INPUT_WAIT_MS },
     );
-    key(a, "Left"); // wraps back to the last
+    press(a, "Left"); // wraps back to the last
     await vi.waitFor(
       async () =>
         expect((await segments(a, "quality"))[2]).toMatchObject({ checked: "true", focused: true }),
@@ -292,7 +289,7 @@ describe("kit behaviour", () => {
     // App | Project: Project is disabled. An arrow focuses it without choosing it, and its
     // reason shows as its tooltip (a keyboard user hears and sees why)
     await tabInto(a, "[data-kit-seg=scope]");
-    key(a, "Right");
+    press(a, "Right");
     await vi.waitFor(
       async () =>
         expect((await segments(a, "scope")).map((s) => [s.checked, s.focused])).toEqual([
@@ -308,8 +305,8 @@ describe("kit behaviour", () => {
         ),
       { timeout: INPUT_WAIT_MS },
     );
-    key(a, "Space"); // does nothing on a disabled segment
-    key(a, "Right"); // wraps back to App
+    press(a, "Space"); // does nothing on a disabled segment
+    press(a, "Right"); // wraps back to App
     await vi.waitFor(
       async () =>
         expect((await segments(a, "scope")).map((s) => [s.checked, s.focused])).toEqual([
@@ -524,10 +521,6 @@ describe("menu highlight", () => {
       async () => expect(await a.ui("document.activeElement?.getAttribute('role')")).toBe("menu"),
       { timeout: INPUT_WAIT_MS },
     );
-  };
-  const press = (a: AppHarness, keyCode: string) => {
-    a.input({ type: "keyDown", keyCode });
-    a.input({ type: "keyUp", keyCode });
   };
   const ACTIVE = "document.activeElement?.textContent";
 

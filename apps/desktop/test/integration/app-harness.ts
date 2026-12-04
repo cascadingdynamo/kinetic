@@ -34,6 +34,42 @@ export const EXAMPLE_PROJECT = join(
 
 export type AppInput = MouseInputEvent | MouseWheelInputEvent | KeyboardInputEvent;
 
+/** A modifier held through a key press. */
+export type KeyModifier = "control" | "shift" | "alt" | "meta";
+
+/**
+ * The text a key types (its keypress, the `char` event), as a keyboard sends it: a printable key
+ * its character, Space a space, Enter a carriage return; any other key (Escape, Tab, the arrows,
+ * Delete, F-keys) types nothing. A button acts on Enter's keypress and on Space's keyup.
+ */
+function charOf(keyCode: string): string | undefined {
+  if (keyCode.length === 1) return keyCode;
+  if (keyCode === "Space") return " ";
+  if (keyCode === "Enter" || keyCode === "Return") return "\r";
+  return undefined;
+}
+
+/**
+ * One key press as a real keyboard sends it: keyDown, then the char it types (if any: the
+ * keypress), then keyUp. Every real-window test presses keys through this, so none can miss what
+ * the keypress does (Enter in the palette opened Settings, and its keypress closed it at once).
+ */
+export function press(
+  a: Pick<AppHarness, "input">,
+  keyCode: string,
+  modifiers: KeyModifier[] = [],
+) {
+  a.input({ type: "keyDown", keyCode, modifiers });
+  const ch = charOf(keyCode);
+  if (ch !== undefined) a.input({ type: "char", keyCode: ch, modifiers });
+  a.input({ type: "keyUp", keyCode, modifiers });
+}
+
+/** Types `text` one key press at a time (a space with the Space key). */
+export function typeText(a: Pick<AppHarness, "input">, text: string): void {
+  for (const ch of text) press(a, ch === " " ? "Space" : ch);
+}
+
 /**
  * The bound on "the page has handled the input and drawn it": `waitFor`'s default, and the bound
  * on each of `settle()`'s two waits in turn (marker seen, then frames drawn), so one settle() can
