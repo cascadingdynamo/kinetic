@@ -8,6 +8,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 // @ts-expect-error plain .mjs script
 import * as distUse from "../../bin/dist-use.mjs";
+import { assertTestDisplay } from "./display-guard.js";
 import { buildOnce } from "./electron-harness.js";
 
 const { claimDist, releaseDist, distFingerprint } = distUse as {
@@ -19,6 +20,8 @@ const { claimDist, releaseDist, distFingerprint } = distUse as {
 const desktopDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
 export default function setup(): () => void {
+  // Before anything else: never a test window on the real screen (issue #154).
+  assertTestDisplay();
   // The claim comes first, with this run's token, so the build below is let in and any other is not.
   const token = randomBytes(8).toString("hex");
   process.env.KINETIC_DIST_TOKEN = token;

@@ -126,6 +126,20 @@ describe("the barrier's two bounds", () => {
   });
 });
 
+describe("the barrier without frames (the harness's read after input)", () => {
+  it("framesMs null: resolves once the marker is handled, with no frame drawn", async () => {
+    const w = fakeWindow(true, false); // a window that never draws
+    const input = installTestInput(w as never);
+    const later = input?.whenMarker(1, 1000, null);
+    w.dispatchEvent(marker("keydown"));
+    await expect(later).resolves.toBe(1);
+    // a marker already handled answers at once too
+    await expect(input?.whenMarker(1, 1000, null)).resolves.toBe(1);
+    // and the marker is still bounded
+    await expect(input?.whenMarker(2, 20, null)).rejects.toThrow(/marker 2 not seen after 20ms/);
+  });
+});
+
 describe("barrierIds", () => {
   it("numbers each barrier's marker by what was sent, not by what the page has seen", () => {
     const ids = barrierIds();

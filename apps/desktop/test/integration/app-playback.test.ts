@@ -404,7 +404,8 @@ describe("the scrub bar and the time format", () => {
    * sized by the same expression as the time (`calc(chars * 1ch)`, in the time's own font), so
    * both are rounded to the layout grid the same way. (Measuring one `1ch` and multiplying by
    * the characters leaves up to a layout unit's rounding times the characters, which differs
-   * from one machine's font to the next.)
+   * from one machine's font to the next.) `fits`: the text inside does not overflow that room
+   * (the box has a fixed width, so a wider text would spill out without moving the box).
    */
   const timeRoom = (a: AppHarness) =>
     a.ui(`(() => {
@@ -416,8 +417,19 @@ describe("the scrub bar and the time format", () => {
       const reserved = probe.getBoundingClientRect().width;
       probe.remove();
       const chars = Number(getComputedStyle(el).getPropertyValue("--k-timecode-ch"));
-      return { chars, width: el.getBoundingClientRect().width, reserved };
-    })()`) as Promise<{ chars: number; width: number; reserved: number }>;
+      const fits = el.scrollWidth <= Math.ceil(el.clientWidth);
+      return { chars, width: el.getBoundingClientRect().width, reserved, fits };
+    })()`) as Promise<{ chars: number; width: number; reserved: number; fits: boolean }>;
+  /** The time at the last frame (the widest it gets) fits its room too. */
+  const lastFrameFits = async (a: AppHarness, text: string) => {
+    await a.ui(`${STORE}.setFrame(449)`);
+    await a.waitFor(`document.querySelector("[data-timecode]").textContent === "${text}"`, {
+      label: `the last frame's time, ${text}`,
+    });
+    expect((await timeRoom(a)).fits).toBe(true);
+    await a.ui(`${STORE}.setFrame(45)`);
+    await a.waitFor(`${STORE}.playback.frame === 45`, { label: "back at frame 45" });
+  };
 
   // Changing the time format is a deliberate settings change, not something done mid-use: the
   // time beside the frame number may take a different width then (the reflow is accepted). What
@@ -442,6 +454,8 @@ describe("the scrub bar and the time format", () => {
     const seconds = await timeRoom(a);
     expect(seconds.chars).toBe(6);
     expect(seconds.width).toBeCloseTo(seconds.reserved, 1);
+    expect(seconds.fits).toBe(true);
+    await lastFrameFits(a, "14.97s");
     await setFormat(a, "timecode");
     await a.waitFor(`document.querySelector("[data-timecode]").textContent === "00:00:01:15"`, {
       label: "timecode",
@@ -454,6 +468,8 @@ describe("the scrub bar and the time format", () => {
     const timecode = await timeRoom(a);
     expect(timecode.chars).toBe(11);
     expect(timecode.width).toBeCloseTo(timecode.reserved, 1);
+    expect(timecode.fits).toBe(true);
+    await lastFrameFits(a, "00:00:14:29");
     expect(await a.ui(`document.querySelector("${RULER}").getAttribute("aria-valuetext")`)).toBe(
       "Frame 45, 00:00:01:15",
     );

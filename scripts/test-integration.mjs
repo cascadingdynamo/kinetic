@@ -87,12 +87,25 @@ export function chooseDisplay({ platform, env, tools, runtimePrivate }) {
   const shared = tools.kwin && env.XDG_RUNTIME_DIR && !runtimePrivate;
   if (tools.kwin && env.XDG_RUNTIME_DIR && runtimePrivate) return { mode: "kwin" };
   if (tools.xvfb) return { mode: "xvfb" };
+  // never a quiet run on the real screen (issue #154): only KINETIC_VDISPLAY=0 asks for that
   return {
-    mode: "direct",
-    notice: shared
-      ? "the runtime folder (XDG_RUNTIME_DIR) is not private to you, so no virtual display is made; test windows may flash"
-      : "no virtual display tool (kwin_wayland, xvfb-run) found; test windows may flash",
+    mode: "fail",
+    notice: `${
+      shared
+        ? "the runtime folder (XDG_RUNTIME_DIR) is not private to you, so no virtual display can be made"
+        : "no virtual display tool (kwin_wayland, xvfb-run) found"
+    }: their windows would open on your screen. Install xvfb (xvfb-run), or set KINETIC_VDISPLAY=0 to run them on the real display (KINETIC_VDISPLAY=fallback does not cover this: it only applies when a private display was found but failed to start).`,
   };
+}
+
+/**
+ * The marks the test run gets from this runner (display-guard.ts in the integration tests reads
+ * them): it was started here (`KINETIC_TEST_RUNNER`), and on Linux, when it runs on the real
+ * display, that this was asked for (`KINETIC_VDISPLAY_REAL`: KINETIC_VDISPLAY=0, or =fallback
+ * after the private display failed). Without them the tests refuse to open a window.
+ */
+export function runnerMarks(realDisplay = false) {
+  return { KINETIC_TEST_RUNNER: "1", ...(realDisplay ? { KINETIC_VDISPLAY_REAL: "1" } : {}) };
 }
 
 /** Env for the test run on the private Wayland socket: no path back to the real display. */
@@ -114,8 +127,11 @@ function vitestArgs(extra) {
   return [bin, "run", "--project", "integration", ...extra];
 }
 
-function runDirect(extra, env = process.env) {
-  const child = spawn(process.execPath, vitestArgs(extra), { stdio: "inherit", env });
+function runDirect(extra, env = process.env, realDisplay = false) {
+  const child = spawn(process.execPath, vitestArgs(extra), {
+    stdio: "inherit",
+    env: { ...env, ...runnerMarks(realDisplay) },
+  });
   for (const s of ["SIGINT", "SIGTERM"]) process.on(s, () => child.kill(s));
   child.on("exit", (code, sig) => process.exit(exitCodeFor(code, sig)));
 }
@@ -446,7 +462,7 @@ async function runKwin(kwin, extra) {
       console.error(
         "virtual display did not start; KINETIC_VDISPLAY=fallback: using the real display",
       );
-      return runDirect(extra);
+      return runDirect(extra, process.env, true);
     }
     console.error(
       `virtual display did not start, so no tests were run (windows would flash on your screen).\n${kwinErr.trim()}\nSet KINETIC_VDISPLAY=0 to run on the real display, or =fallback to do so only on failure.`,
@@ -457,7 +473,7 @@ async function runKwin(kwin, extra) {
   // Its own process group, so a later run can kill vitest and Electron together if we are killed.
   child = spawn(process.execPath, vitestArgs(extra), {
     stdio: "inherit",
-    env: kwinEnv(process.env, socket),
+    env: { ...kwinEnv(process.env, socket), ...runnerMarks() },
     detached: true,
   });
   child.on("error", (e) => {
@@ -484,7 +500,12 @@ function runXvfb(xvfb, extra) {
     ["-a", "-s", XVFB_SERVER_ARGS, process.execPath, ...vitestArgs(extra)],
     {
       stdio: "inherit",
-      env: { ...env, KINETIC_VDISPLAY_ACTIVE: "1", ELECTRON_OZONE_PLATFORM_HINT: "x11" },
+      env: {
+        ...env,
+        KINETIC_VDISPLAY_ACTIVE: "1",
+        ELECTRON_OZONE_PLATFORM_HINT: "x11",
+        ...runnerMarks(),
+      },
     },
   );
   child.on("error", (e) => {
@@ -514,5 +535,5 @@ if (isMain(import.meta.url)) {
   }
   if (choice.mode === "kwin") await runKwin(findOnPath("kwin_wayland"), extra);
   else if (choice.mode === "xvfb") runXvfb(findOnPath("xvfb-run"), extra);
-  else runDirect(extra);
+  else runDirect(extra, process.env, process.env.KINETIC_VDISPLAY === "0");
 }

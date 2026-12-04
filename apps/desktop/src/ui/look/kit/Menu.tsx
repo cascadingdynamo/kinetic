@@ -379,7 +379,10 @@ function MenuItem({ item, onClose }: { item: MenuItemEntry; onClose: () => void 
       title={cut && words.length === 0 ? item.label : undefined}
       tabIndex={-1}
       // Hover moves the selection (and focus) to the item, so the arrow keys go on from there.
-      onPointerEnter={(e) => {
+      // Any move over it, not only an enter: a menu can open under a resting pointer, and the
+      // arrow keys can move the selection off the item the pointer is on (as native menus do).
+      onPointerMove={(e) => {
+        if (document.activeElement === e.currentTarget) return;
         measure();
         e.currentTarget.focus();
       }}

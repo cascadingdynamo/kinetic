@@ -7,6 +7,7 @@ import * as wrapper from "../test-integration.mjs";
 const {
   XVFB_SERVER_ARGS,
   chooseDisplay,
+  runnerMarks,
   exitCodeFor,
   findOnPath,
   killRecorded,
@@ -24,6 +25,13 @@ const base = {
   tools,
   runtimePrivate: true,
 };
+
+describe("runnerMarks: what tells the tests they were started here (#154)", () => {
+  it("always the runner's mark; the real-display mark only when asked for", () => {
+    expect(runnerMarks()).toEqual({ KINETIC_TEST_RUNNER: "1" });
+    expect(runnerMarks(true)).toEqual({ KINETIC_TEST_RUNNER: "1", KINETIC_VDISPLAY_REAL: "1" });
+  });
+});
 
 describe("chooseDisplay", () => {
   it("uses a private kwin on linux when available", () => {
@@ -53,19 +61,19 @@ describe("chooseDisplay", () => {
   it("runs direct on windows and mac without a notice", () => {
     expect(chooseDisplay({ ...base, platform: "win32" })).toEqual({ mode: "direct" });
   });
-  it("falls back to xvfb, then to direct with a notice", () => {
+  it("falls back to xvfb, then refuses: never a quiet run on the real screen (#154)", () => {
     const x = { kwin: null, xvfb: "/usr/bin/xvfb-run" };
     expect(chooseDisplay({ ...base, tools: x }).mode).toBe("xvfb");
     const none = chooseDisplay({ ...base, tools: { kwin: null, xvfb: null } });
-    expect(none.mode).toBe("direct");
-    expect(none.notice).toMatch(/no virtual display/);
+    expect(none.mode).toBe("fail");
+    expect(none.notice).toMatch(/no virtual display tool .*KINETIC_VDISPLAY=0/);
   });
   it("needs a runtime dir for kwin", () => {
-    expect(chooseDisplay({ ...base, env: {}, tools }).mode).toBe("direct");
+    expect(chooseDisplay({ ...base, env: {}, tools }).mode).toBe("fail");
   });
   it("needs a private runtime dir for kwin (its run records are trusted)", () => {
     const shared = chooseDisplay({ ...base, runtimePrivate: false });
-    expect(shared.mode).toBe("direct");
+    expect(shared.mode).toBe("fail");
     expect(shared.notice).toMatch(/runtime folder/);
     const x = { kwin: "/usr/bin/kwin_wayland", xvfb: "/usr/bin/xvfb-run" };
     expect(chooseDisplay({ ...base, tools: x, runtimePrivate: false }).mode).toBe("xvfb");

@@ -432,6 +432,7 @@ describe("narrow tab strip (#93)", () => {
     // pointer leaves the divider first: the list may reach down to where it is, and a row under
     // the pointer takes the keyboard focus
     a.input({ type: "mouseMove", x: 2, y: 2 });
+    // input-read: the move only takes the pointer away; this sets the focus and reads nothing
     await a.ui(`${cell}.focus()`);
     press(a, "Tab");
     await a.waitFor(`document.activeElement === ${MORE}`, { label: "Tab reaches the button" });

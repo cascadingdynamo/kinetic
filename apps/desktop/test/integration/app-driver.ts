@@ -26,6 +26,7 @@ type Cmd =
   | { id: number; cmd: "eval"; js: string }
   | { id: number; cmd: "input"; ev: AppInput }
   | { id: number; cmd: "barrier"; timeoutMs: number; framesMs?: number }
+  | { id: number; cmd: "handled"; timeoutMs: number }
   | { id: number; cmd: "idle"; timeoutMs: number; since: number }
   | { id: number; cmd: "capture"; rect?: { x: number; y: number; width: number; height: number } }
   | { id: number; cmd: "folders" }
@@ -268,6 +269,8 @@ startWindowApp({
     gone++;
     goneReason = d.reason;
   });
+  /** An error that says the page itself went (crashed, navigated, failed to load). */
+  const pageLost = (message: string) => Object.assign(new Error(message), { pageLost: true });
   /**
    * Runs one step that needs the page (a barrier, a reload) and fails it by name if the page's
    * renderer dies, its load fails, it navigates away (`navigation`), or `boundMs` passes first.
@@ -286,9 +289,9 @@ startWindowApp({
       const gone0 = gone;
       const lost = () =>
         gone !== gone0 || wc.isCrashed()
-          ? new Error(`${what}: the page's renderer is gone (${goneReason || "crashed"})`)
+          ? pageLost(`${what}: the page's renderer is gone (${goneReason || "crashed"})`)
           : navigation && navigations !== nav0
-            ? new Error(`${what}: the page navigated away (a reload or a load) before it finished`)
+            ? pageLost(`${what}: the page navigated away (a reload or a load) before it finished`)
             : null;
       let done = false;
       let grace: ReturnType<typeof setTimeout> | undefined;
@@ -317,7 +320,7 @@ startWindowApp({
         _url: string,
         isMainFrame: boolean,
       ) => {
-        if (isMainFrame) fail(new Error(`${what}: the page failed to load (${code} ${desc})`));
+        if (isMainFrame) fail(pageLost(`${what}: the page failed to load (${code} ${desc})`));
       };
       // the bound: fails the step (a timer that rejects, not a sleep)
       const timer = setTimeout(() => {
@@ -354,16 +357,21 @@ startWindowApp({
   // The page's two waits have their own bounds: the marker seen within timeoutMs, then frames
   // drawn within framesMs (default timeoutMs). The driver's bound is past both, so the page's
   // own, more specific error comes first; it alone ends a page that never answers.
-  const barrier = (timeoutMs: number, framesMs = timeoutMs) =>
+  //
+  // `lenient` (the harness's "handled", before a read): no frame wait, and a page that is gone or
+  // new, or has no test hooks, answers at once: the input went to a page that is not there any
+  // more, so there is nothing to order a read after. A page that does not answer still fails.
+  const barrier = (timeoutMs: number, framesMs: number | null = timeoutMs, lenient = false) =>
     pageBound(
       "settle",
-      timeoutMs + framesMs + 2000,
+      timeoutMs + (framesMs ?? 0) + 2000,
       true,
-      async () => {
+      async (): Promise<unknown> => {
         const state = (await wc.executeJavaScript(
           "(() => { const i = window.__kineticTest?.input; return i ? { page: i.page, markers: i.markers } : null; })()",
         )) as { page: string; markers: number } | null;
         if (!state) {
+          if (lenient) return "no test hooks";
           throw new Error("settle needs test hooks (window.__kineticTest.input is missing)");
         }
         if (typeof state.page !== "string" || !/^[\w-]+$/.test(state.page)) {
@@ -383,14 +391,18 @@ startWindowApp({
         return i && i.page === ${JSON.stringify(state.page)} ? i.whenMarker(${n}, ${timeoutMs}, ${framesMs}) : "new page";
       })()`);
         if (seen === "new page") {
+          if (lenient) return seen;
           throw new Error(
             `settle: the page was reloaded after marker ${n} was counted for it; the marker went to the new page`,
           );
         }
         return seen;
       },
-      (seen) => typeof seen === "number",
-    );
+      (seen) => typeof seen === "number" || (lenient && typeof seen === "string"),
+    ).catch((e: unknown) => {
+      if (lenient && (e as { pageLost?: boolean }).pageLost) return "page lost";
+      throw e;
+    });
   const handle = async (c: Cmd): Promise<unknown> => {
     switch (c.cmd) {
       case "eval":
@@ -400,6 +412,13 @@ startWindowApp({
         return { ok: true };
       case "barrier": {
         const go = () => barrier(c.timeoutMs, c.framesMs);
+        const run = barriers.then(go, go);
+        barriers = run.catch(() => {});
+        return await run;
+      }
+      case "handled": {
+        // the input sent before it handled by the page, no frame wait (input-order.ts)
+        const go = () => barrier(c.timeoutMs, null, true);
         const run = barriers.then(go, go);
         barriers = run.catch(() => {});
         return await run;
