@@ -268,6 +268,92 @@ export const outputChecks = {
     slot: "aria",
     note: "Accessible name of the out point's handle on a time ruler (the bracket where the range ends). Arrows move it a frame.",
   },
+  // ColorField and KeyButton (the Inspector's colour rows and keyframe diamonds)
+  "kit.colorField.pick": {
+    text: "Pick Colour",
+    slot: "aria",
+    note: "Accessible name of a colour field's swatch (the square showing the colour): opens the system colour picker.",
+  },
+  "kit.colorField.hex": {
+    text: "Hex Colour",
+    slot: "aria",
+    note: "Accessible name of the box beside a colour swatch where the colour's hex code (#ff6a4d) is typed.",
+  },
+  "kit.colorField.alpha": {
+    text: "Alpha",
+    slot: "label",
+    note: "Name before the number box that sets how see-through a colour is (0% clear, 100% solid). Shown beside the unit %.",
+  },
+  "kit.colorField.alphaUnit": {
+    text: "%",
+    slot: "label",
+    note: "Unit after a colour's alpha value.",
+  },
+  "kit.colorField.alphaWhat": {
+    text: "Not a number.",
+    slot: "errorWhat",
+    note: "Under a colour field when the alpha box holds text that is not a number.",
+  },
+  "kit.colorField.alphaFix": {
+    text: "Type 0 to 100.",
+    slot: "errorFix",
+    note: "After 'Not a number.' for a colour's alpha: the range it takes, in percent.",
+  },
+  "kit.colorField.hexWhat": {
+    text: "Not a colour.",
+    slot: "errorWhat",
+    note: "Under a colour field when the typed hex code is not a colour.",
+  },
+  "kit.colorField.hexFix": {
+    text: "Type # and 6 or 8 digits, like #ff6a4d.",
+    slot: "errorFix",
+    note: "After 'Not a colour.': the hex forms that work (#rrggbb, or #rrggbbaa with alpha). Keep the example code as it is.",
+  },
+  "kit.keyButton.add": {
+    text: "Add Keyframe",
+    slot: "aria",
+    note: "Accessible name and tooltip of the diamond button on a property that has no keyframes yet: adds one at the playhead.",
+  },
+  "kit.keyButton.addBetween": {
+    text: "Add Keyframe, Between Keyframes",
+    slot: "aria",
+    note: "Accessible name and tooltip of the diamond button when the playhead sits between two keyframes of the property: adds one at the playhead.",
+  },
+  "kit.keyButton.remove": {
+    text: "Remove Keyframe, {easing}",
+    slot: "aria",
+    note: "Accessible name and tooltip of the diamond button when the playhead is on a keyframe: removes it. {easing} is how the property moves from it (Linear, Eased, Hold, Custom).",
+  },
+  "kit.keyButton.linear": {
+    text: "Linear",
+    slot: "aria",
+    note: "Easing name: the value changes at a steady rate from one keyframe to the next. Used in the keyframe diamond's name.",
+  },
+  "kit.keyButton.eased": {
+    text: "Eased",
+    slot: "aria",
+    note: "Easing name: the value speeds up and slows down between keyframes. Used in the keyframe diamond's name.",
+  },
+  "kit.keyButton.hold": {
+    text: "Hold",
+    slot: "aria",
+    note: "Easing name: the value stays put until the next keyframe, then jumps. Used in the keyframe diamond's name.",
+  },
+  "kit.keyButton.custom": {
+    text: "Custom",
+    slot: "aria",
+    note: "Easing name: a curve the user shaped. Used in the keyframe diamond's name.",
+  },
+  "kit.keyButton.prev": {
+    text: "Previous Keyframe",
+    slot: "aria",
+    note: "Accessible name and tooltip of the arrow beside the keyframe diamond: moves the playhead to the property's previous keyframe.",
+  },
+  "kit.keyButton.next": {
+    text: "Next Keyframe",
+    slot: "aria",
+    note: "Accessible name and tooltip of the arrow beside the keyframe diamond: moves the playhead to the property's next keyframe.",
+  },
   "kit.inlineNumber.mixed": {
     text: "Mixed",
     slot: "aria",

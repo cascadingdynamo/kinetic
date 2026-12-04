@@ -384,6 +384,10 @@ export const LINT_OPT_OUTS: LintOptOuts = {
     reason:
       "Only joins a control's reviewed name and the value it shows (Safe Zones: Reels); a language can change the colon or the order.",
   },
+  "kit.colorField.alphaUnit": {
+    rule: "no-words",
+    reason: "A unit symbol (%), like the px and em after the Inspector's other number fields.",
+  },
   "checks.row.name": {
     rule: "no-words",
     reason:

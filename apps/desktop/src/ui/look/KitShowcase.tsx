@@ -2,6 +2,8 @@
  * The kit on one page (shown at `#kit`), for reviewing the look with the owner and for screenshot
  * checks at 1280x800 and 4K. Not a product screen.
  */
+
+import { formatColor } from "@kinetic/engine";
 import { type CSSProperties, type ReactNode, useCallback, useRef, useState } from "react";
 import { userText } from "../../shared/strings/index.js";
 import {
@@ -9,6 +11,8 @@ import {
   ChangedIcon,
   CheckIcon,
   ChevronDownIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
   CloseIcon,
   CollapseIcon,
   ComputerIcon,
@@ -18,6 +22,7 @@ import {
   FolderIcon,
   HistoryIcon,
   InfoIcon,
+  KeyframeIcon,
   KineticMark,
   LockIcon,
   LoopIcon,
@@ -39,12 +44,14 @@ import { Badge, BadgeSlot } from "./kit/Badge.js";
 import { BadgeGroup, BadgeWordsProvider } from "./kit/BadgeGroup.js";
 import { Button } from "./kit/Button.js";
 import { Checkbox } from "./kit/Checkbox.js";
+import { ColorField } from "./kit/ColorField.js";
 import { Dialog } from "./kit/Dialog.js";
 import { EmptyState } from "./kit/EmptyState.js";
 import { Fieldset } from "./kit/Fieldset.js";
 import { IconButton } from "./kit/IconButton.js";
 import { InlineNumber } from "./kit/InlineNumber.js";
 import { Kbd } from "./kit/Kbd.js";
+import { KeyButton } from "./kit/KeyButton.js";
 import { Menu } from "./kit/Menu.js";
 import { MORE_COMPACT, MoreButton } from "./kit/MoreButton.js";
 import { Notice } from "./kit/Notice.js";
@@ -122,6 +129,46 @@ function ViewportDemo() {
         style={{ "--k-kit-vp-unit": view.scale } as CSSProperties}
       />
     </Viewport>
+  );
+}
+
+/** A colour field and the four keyframe diamonds: the Inspector's rows, on their own state. */
+function ColorKeyDemo() {
+  const [fill, setFill] = useState(formatColor([255, 106, 77, 255]));
+  const [sky, setSky] = useState(formatColor([42, 109, 244, 128]));
+  const [key, setKey] = useState<"off" | "between" | "on-key">("between");
+  const easings = ["linear", "eased", "hold", "custom"] as const;
+  return (
+    <div className="k-kit-colors" data-kit-colorkey>
+      <ColorField name={u("Fill")} value={fill} onChange={setFill} />
+      <ColorField name={u("Sky")} value={sky} onChange={setSky} />
+      <div className="k-kit-row">
+        {easings.map((easing) => (
+          <KeyButton
+            key={easing}
+            state={easing === "linear" ? key : "on-key"}
+            easing={easing}
+            onToggle={() => setKey(key === "on-key" ? "off" : "on-key")}
+            onPrev={() => setKey("between")}
+            onNext={() => setKey("between")}
+            hasPrev={easing !== "linear"}
+            hasNext={easing !== "custom"}
+          />
+        ))}
+        <ChevronLeftIcon />
+        <ChevronRightIcon />
+        <KeyframeIcon shape="linear" mark="off" />
+        <KeyButton
+          state="off"
+          easing="linear"
+          onToggle={() => {}}
+          onPrev={() => {}}
+          onNext={() => {}}
+          hasPrev={false}
+          hasNext={false}
+        />
+      </div>
+    </div>
   );
 }
 
@@ -343,6 +390,7 @@ export function KitShowcase({
             error={{ what: u("Not a number."), fix: u("Type 0 to 100.") }}
           />
         </div>
+        <ColorKeyDemo />
         <h3 className="k-kit-head">Choices</h3>
         <div className="k-kit-grid">
           <Slider

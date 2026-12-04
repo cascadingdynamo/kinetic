@@ -540,7 +540,7 @@ export async function launchApp(o: {
 export async function tabInto(
   app: AppHarness,
   selector: string,
-  maxPresses = 60,
+  maxPresses = 120,
 ): Promise<{ presses: number; first: string }> {
   const inside = () =>
     app.ui(`!!document.activeElement?.closest(${JSON.stringify(selector)})`) as Promise<boolean>;

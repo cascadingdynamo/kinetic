@@ -980,6 +980,80 @@ textarea {
   cursor: default;
 }
 
+/* ---------- ColorField (look/kit/ColorField.tsx) ---------- */
+
+/* A swatch, the hex box and the alpha field in one row; the error line under them always holds
+   its height, so nothing moves when it shows. */
+.k-colorfield {
+  display: grid;
+  grid-template-columns: var(--k-control-h) minmax(var(--k-colorfield-hex-w), 1fr) auto;
+  align-items: center;
+  min-width: var(--k-colorfield-min-w);
+  gap: var(--k-space-2);
+}
+.k-colorfield-swatch {
+  position: relative;
+  display: block;
+  width: var(--k-control-h);
+  height: var(--k-control-h);
+  overflow: hidden;
+  border: var(--k-line-w) solid var(--k-line);
+  border-radius: var(--k-radius);
+  background-color: var(--k-panel-2);
+  background-image: conic-gradient(
+    var(--k-line) 25%,
+    transparent 0 50%,
+    var(--k-line) 0 75%,
+    transparent 0
+  );
+  background-size: calc(2 * var(--k-swatch-check)) calc(2 * var(--k-swatch-check));
+  transition: border-color var(--k-dur-fast) var(--k-ease);
+}
+.k-colorfield-swatch:hover {
+  border-color: var(--k-line-strong);
+}
+.k-colorfield-swatch:has(.k-colorfield-pick:focus-visible) {
+  outline: var(--k-focus);
+  outline-offset: var(--k-focus-offset);
+}
+.k-colorfield-swatch:has(.k-colorfield-pick:disabled) {
+  opacity: 0.5;
+}
+.k-colorfield-fill {
+  position: absolute;
+  inset: 0;
+  background-color: var(--k-colorfield);
+}
+/* The system picker's own input, invisible over the swatch: it takes the click and the keys. */
+.k-colorfield-pick {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.k-colorfield-pick:disabled {
+  cursor: default;
+}
+.k-colorfield-hex {
+  font-family: var(--k-font-mono);
+  font-size: var(--k-text-sm);
+}
+.k-colorfield-error {
+  grid-column: 1 / -1;
+}
+
+/* ---------- KeyButton (look/kit/KeyButton.tsx) ---------- */
+
+.k-keybutton {
+  display: inline-flex;
+  align-items: center;
+}
+
 /* ---------- Scrubber (look/kit/Scrubber.tsx) ---------- */
 
 /* A time ruler (look page option D): labels on top, ticks along the bottom, an accent playhead
@@ -1675,6 +1749,11 @@ button.k-status-item:hover {
 .k-kit-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(var(--k-kit-tile-min), 1fr));
+  gap: var(--k-space-4);
+}
+.k-kit-colors {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(var(--k-colorfield-min-w), 1fr));
   gap: var(--k-space-4);
 }
 .k-kit-rowbtn {
