@@ -220,6 +220,7 @@ function viewportCommands(): Command[] {
     shortcut: string,
     run: (v: PreviewViewport) => void,
     inMenu = true,
+    altShortcuts: readonly string[] = [],
   ): Command => ({
     id,
     get title() {
@@ -227,6 +228,7 @@ function viewportCommands(): Command[] {
     },
     category: "View",
     shortcut,
+    ...(altShortcuts.length ? { altShortcuts } : {}),
     repeat: true,
     ...(inMenu ? {} : { menu: false as const }),
     when: on,
@@ -243,6 +245,8 @@ function viewportCommands(): Command[] {
       () => t("command.view.zoomIn"),
       "=",
       (v) => v.zoomBy(NOTCH_ZOOM),
+      true,
+      ["+"], // + on the main row (Shift+=) and the number pad's +: both type "+"
     ),
     def(
       "view.zoomOut",

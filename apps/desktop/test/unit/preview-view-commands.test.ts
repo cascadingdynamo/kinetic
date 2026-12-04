@@ -4,7 +4,7 @@
  * it is not (a closed panel stays closed).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { getCommands, runCommand } from "../../src/ui/commands/registry.js";
+import { getCommands, matchShortcut, runCommand } from "../../src/ui/commands/registry.js";
 import { registerPlaybackCommands } from "../../src/ui/panels/preview/commands.js";
 import { setPreviewViewport } from "../../src/ui/panels/preview/viewport-handle.js";
 import { useStore } from "../../src/ui/store.js";
@@ -65,6 +65,33 @@ describe("Preview zoom and pan commands", () => {
     const [[zin], [zout]] = h.zoomBy.mock.calls as [[number], [number]];
     expect(zin).toBeCloseTo(Math.exp(0.25), 9);
     expect(zout).toBeCloseTo(Math.exp(-0.25), 9);
+  });
+
+  it("every zoom key runs its command: = and + (also the number pad's) in, - (also the pad's) out", async () => {
+    const h = handle();
+    setPreviewViewport(h);
+    // The browser reports a key by what it types: Shift+= and the number pad's + are both "+", the
+    // pad's - is "-", so one canonical key each covers the main row and the pad.
+    const press = (key: string, shiftKey = false) =>
+      matchShortcut({
+        key,
+        ctrlKey: false,
+        metaKey: false,
+        altKey: false,
+        shiftKey,
+      } as KeyboardEvent);
+    for (const [key, shift, id] of [
+      ["=", false, "view.zoomIn"],
+      ["+", true, "view.zoomIn"], // + on the main row
+      ["+", false, "view.zoomIn"], // numpad +
+      ["-", false, "view.zoomOut"], // - on the main row and numpad -
+    ] as const) {
+      const c = press(key, shift);
+      expect(c?.id, `${key} shift=${shift}`).toBe(id);
+      h.zoomBy.mockClear();
+      await c?.run();
+      expect(h.zoomBy).toHaveBeenCalledTimes(1);
+    }
   });
 
   it("do nothing with no Preview on screen: it is not opened", () => {
