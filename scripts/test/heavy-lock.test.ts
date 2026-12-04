@@ -255,12 +255,16 @@ describe("turnToTry (who tries the lock)", () => {
     expect(turnToTry(order, 2, 0)).toBe(true);
     expect(turnToTry(order, 3, 0)).toBe(false);
   });
-  it("lets the second try too once no holder has been seen for 10 s (backstop)", () => {
-    const order = [w(1), w(2), w(3)];
+  it("lets every eligible waiter try once no holder has been seen for 10 s (backstop)", () => {
+    const order = [w(1), w(2), w(3), w(4, true)];
     expect(NO_HOLDER_BACKSTOP_MS).toBe(10_000);
     expect(turnToTry(order, 2, 9_999)).toBe(false);
+    expect(turnToTry(order, 3, 9_999)).toBe(false);
     expect(turnToTry(order, 2, 10_000)).toBe(true);
-    expect(turnToTry(order, 3, 60_000)).toBe(false);
+    // two wedged waiters ahead do not keep the third from a free lock
+    expect(turnToTry(order, 3, 10_000)).toBe(true);
+    expect(turnToTry(order, 4, 60_000)).toBe(false); // stopped: never
+    expect(turnToTry(order, 99, 60_000)).toBe(false); // not in line
   });
 });
 
@@ -276,10 +280,17 @@ describe("liveWaiters", () => {
     expect(reused.live).toEqual([]);
     expect(reused.stale).toHaveLength(3);
   });
-  it("drops a record with an unknown kind, a bad time or a bad branch", () => {
+  it("keeps a kind it does not know (a newer script's), which then ranks last", () => {
+    const d = { alive: () => true, start: () => "100" };
+    const future = { ...rec, pid: 43, kind: "huge", since: 0 };
+    expect(liveWaiters([future], d)).toEqual({ live: [future], stale: [] });
+    const order = orderWaiters([future, { ...rec, kind: "other", since: 9 }], "");
+    expect(order.map((x: { kind: string }) => x.kind)).toEqual(["other", "huge"]);
+  });
+  it("drops a record with a bad kind, a bad time or a bad branch", () => {
     const d = { alive: () => true, start: () => "100" };
     const bad = [
-      { ...rec, kind: "huge" },
+      { ...rec, kind: 7 },
       { ...rec, since: "2026-12-03" },
       { ...rec, since: Number.NaN },
       { ...rec, branch: 7 },

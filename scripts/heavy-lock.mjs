@@ -237,7 +237,7 @@ export function orderWaiters(waiters, priorityText, openPrs = null) {
   };
   const kind = (w) => {
     const i = KINDS.indexOf(w.kind);
-    return i < 0 ? KINDS.length - 1 : i;
+    return i < 0 ? KINDS.length : i; // a newer script's kind: after every known one
   };
   const since = (w) => (Number.isFinite(w.since) ? w.since : Number.MAX_SAFE_INTEGER);
   return [...waiters].sort(
@@ -269,7 +269,7 @@ export function liveWaiters(records, d = { alive: pidAlive, start: procStart, st
       Number.isInteger(r.pid) &&
       r.pid > 0 &&
       typeof r.checkout === "string" &&
-      KINDS.includes(r.kind) &&
+      typeof r.kind === "string" && // a kind this copy does not know ranks last, not out
       Number.isFinite(r.since) &&
       (r.branch === undefined || typeof r.branch === "string") &&
       (r.procStart === undefined || r.procStart === null || typeof r.procStart === "string");
@@ -284,17 +284,18 @@ export function liveWaiters(records, d = { alive: pidAlive, start: procStart, st
 /** The waiters that can take a turn now (not stopped), in queue order. */
 export const eligible = (order) => order.filter((w) => !w.stopped);
 
-/** With no live holder for this long, the second eligible waiter tries too (backstop). */
+/** With no live holder for this long, every eligible waiter tries too (backstop). */
 export const NO_HOLDER_BACKSTOP_MS = 10_000;
 
 /**
  * Whether waiter `pid` tries the lock now, given the queue `order`: the first eligible one
- * does; the second does too once no live holder record has been seen for
- * NO_HOLDER_BACKSTOP_MS (the first then is stuck in a way the queue cannot see). Pure.
+ * does; once this waiter has seen no live holder record for NO_HOLDER_BACKSTOP_MS, every
+ * eligible one does (those ahead are stuck in a way the queue cannot see; flock still lets
+ * only one in). Pure.
  */
 export function turnToTry(order, pid, noHolderMs) {
   const i = eligible(order).findIndex((w) => w.pid === pid);
-  return i === 0 || (i === 1 && noHolderMs >= NO_HOLDER_BACKSTOP_MS);
+  return i === 0 || (i > 0 && noHolderMs >= NO_HOLDER_BACKSTOP_MS);
 }
 
 /** "1st in line", "2nd in line", ... from a 0-based place. */
