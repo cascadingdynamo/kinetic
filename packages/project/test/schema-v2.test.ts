@@ -310,7 +310,7 @@ describe("format v2", () => {
   it("v2 schemaVersion is refused by the v1 reader fixture", () => {
     const r = v080Migrate(full());
     expect("problem" in r && r.problem.code).toBe("unsupported-version");
-    // the frozen reader still takes a v1 file, so the fixture is the real old behaviour
+    // the frozen reader still takes a v1 file, so the fixture is the real old behavior
     expect(v080Migrate({ ...minimal(), schemaVersion: 1 })).toMatchObject({ fromVersion: 1 });
   });
 });

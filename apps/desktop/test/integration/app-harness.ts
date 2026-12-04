@@ -9,6 +9,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { KeyboardInputEvent, MouseInputEvent, MouseWheelInputEvent } from "electron";
 import { startDriver, withNotes } from "./electron-harness.js";
+import { inputOrder } from "./input-order.js";
+import { charOf, type KeyModifier, keyFor } from "./key-chars.js";
 import { settledLoop } from "./settled-loop.js";
 import { TABBABLE, tabFailure, tabLimit } from "./tab-limit.js";
 
@@ -36,27 +38,7 @@ export const EXAMPLE_PROJECT = join(
 
 export type AppInput = MouseInputEvent | MouseWheelInputEvent | KeyboardInputEvent;
 
-/** A modifier held through a key press. */
-export type KeyModifier = "control" | "shift" | "alt" | "meta";
-
-/**
- * The text a key types (its keypress, the `char` event), as a keyboard sends it: a printable key
- * its character (lowercase, uppercase with Shift held), Space a space, Enter a carriage return;
- * nothing with Ctrl, Alt or Meta held (Ctrl+K types no "k"), and nothing for any other key
- * (Escape, Tab, the arrows, Delete, F-keys). A button acts on Enter's keypress and on Space's
- * keyup.
- */
-export function charOf(
-  keyCode: string,
-  modifiers: readonly KeyModifier[] = [],
-): string | undefined {
-  if (modifiers.some((m) => m === "control" || m === "alt" || m === "meta")) return undefined;
-  if (keyCode.length === 1)
-    return modifiers.includes("shift") ? keyCode.toUpperCase() : keyCode.toLowerCase();
-  if (keyCode === "Space") return " ";
-  if (keyCode === "Enter" || keyCode === "Return") return "\r";
-  return undefined;
-}
+export { charOf, type KeyModifier } from "./key-chars.js";
 
 /**
  * One key press as a real keyboard sends it: keyDown, then the char it types (if any: the
@@ -75,13 +57,29 @@ export function press(
   a.input({ type: "keyUp", keyCode, modifiers });
 }
 
-/** Types `text` one key press at a time (a space with the Space key, a capital with Shift). */
+/** Types `text` one key press at a time (a space with the Space key, a capital or a symbol such
+    as "!" with Shift, as a US keyboard does). */
 export function typeText(a: Pick<AppHarness, "input">, text: string): void {
   for (const ch of text) {
-    if (ch === " ") press(a, "Space");
-    else if (ch !== ch.toLowerCase()) press(a, ch, ["shift"]);
-    else press(a, ch);
+    const { keyCode, shift } = keyFor(ch);
+    press(a, keyCode, shift ? ["shift"] : []);
   }
+}
+
+/**
+ * Closes every open menu (`[role=menu]`) with Escape, one level at a time, and waits until none
+ * is left. For an afterEach in a file whose tests share one window: a test that fails with a menu
+ * open must not leave it over what the next test clicks or drags.
+ */
+export async function closeMenus(
+  a: Pick<AppHarness, "ui" | "settle" | "waitFor" | "input">,
+): Promise<void> {
+  const OPEN = "!!document.querySelector('[role=menu]')";
+  for (let i = 0; i < 5 && (await a.ui(OPEN)); i++) {
+    press(a, "Escape");
+    await a.settle();
+  }
+  await a.waitFor(`!(${OPEN})`, { label: "no menu left open" });
 }
 
 /**
@@ -177,9 +175,15 @@ export interface AppHarness {
    * launch without test hooks. Over INPUT_WAIT_MS it is also logged (see `launchApp`'s `log`).
    */
   readonly firstFrameMs: number | null;
-  /** Evaluates JS in the UI window (a promise result is awaited). */
+  /**
+   * Evaluates JS in the UI window (a promise result is awaited), once the page has handled every
+   * input sent before the call (input-order.ts): a read straight after `press` sees what the
+   * key's handlers did. An effect the page makes later (on a frame, a timer, an IPC answer) still
+   * needs a wait (`waitFor`, `expectChange`, `settle`).
+   */
   ui(js: string): Promise<unknown>;
-  /** Sends one input event without waiting for it (events stay in order; see `settle`). */
+  /** Sends one input event without waiting for it (events stay in order; see `settle`). A read
+      after raw input needs a wait for its effect first (scripts/test/no-input-reads.test.ts). */
   input(ev: AppInput): void;
   /**
    * Resolves once every input sent before the call has been handled by the page and a frame has
@@ -354,38 +358,20 @@ export async function launchApp(o: {
     },
   });
 
-  // Messages to the driver are ordered, so fire-and-forget keeps events in sequence. While an
-  // `expectChange` makes its first check, input is queued behind it (in order) instead.
-  let held: Promise<void> | null = null;
-  const after = (step: () => unknown) => {
-    const next = (held ?? Promise.resolve()).then(step).then(
-      () => {},
-      () => {},
-    );
-    held = next;
-    void next.then(() => {
-      if (held === next) held = null;
-    });
-  };
-  // Has input gone out since the last barrier was sent? (A barrier covers only what came before.)
-  let unsettled = false;
-  const send = (ev: AppInput) => {
-    unsettled = true;
-    driver.call({ cmd: "input", ev }).catch(() => {});
-  };
-  const barrier = (timeoutMs = INPUT_WAIT_MS, framesMs = timeoutMs) => {
-    unsettled = false;
-    return driver.call({ cmd: "barrier", timeoutMs, framesMs });
-  };
-  const input = (ev: AppInput) => {
-    if (held) after(() => send(ev));
-    else send(ev);
-  };
+  // Input is fire-and-forget; a read of the page waits until the page has handled the input sent
+  // before it, and an expectChange's first check holds later input (input-order.ts).
+  const barrier = (timeoutMs = INPUT_WAIT_MS, framesMs = timeoutMs) =>
+    driver.call({ cmd: "barrier", timeoutMs, framesMs });
   const evalUi = (js: string) => driver.call<unknown>({ cmd: "eval", js });
-  const settle = async () => {
-    while (held) await held;
-    await barrier();
-  };
+  const order = inputOrder<AppInput>({
+    send: (ev) => {
+      driver.call({ cmd: "input", ev }).catch(() => {});
+    },
+    barrier: () => barrier(),
+    handled: () => driver.call({ cmd: "handled", timeoutMs: INPUT_WAIT_MS }),
+    evalUi,
+  });
+  const { input, settle } = order;
   const whenSettled = (timeoutMs = INPUT_WAIT_MS) =>
     settledLoop(
       {
@@ -402,19 +388,11 @@ export async function launchApp(o: {
   const waitFor = async (js: string, opts: WaitOptions = {}) => {
     const timeoutMs = opts.timeoutMs ?? INPUT_WAIT_MS;
     const label = opts.label ?? js;
-    if (opts.mustStartFalse) {
-      // Behind any input already held (another expectChange's), and after every input sent so
-      // far has been handled; the caller's next input waits for this answer.
-      const first = (held ?? Promise.resolve()).then(async () => {
-        if (unsettled) await barrier();
-        return await evalUi(js);
-      });
-      after(() => first);
-      if (await first) throw new Error(`expectChange(${label}): already true before the input`);
-    }
+    if (opts.mustStartFalse && (await order.firstCheck(js)))
+      throw new Error(`expectChange(${label}): already true before the input`);
     const deadline = Date.now() + timeoutMs;
     for (;;) {
-      if (await evalUi(js)) return;
+      if (await order.read(js)) return;
       if (Date.now() > deadline) {
         throw new Error(`waitFor(${label}): still false after ${timeoutMs}ms`);
       }
@@ -461,11 +439,8 @@ export async function launchApp(o: {
     whenSettled,
     waitFor,
     expectChange: (js, opts) => waitFor(js, { ...opts, mustStartFalse: true }),
-    async ui(js) {
-      // after any held input has gone out, so an eval never overtakes input sent before it
-      while (held) await held;
-      return await evalUi(js);
-    },
+    // once the page has handled the input sent before it: an eval never overtakes it
+    ui: (js) => order.read(js),
     press,
     moveHeld,
     release,
@@ -480,27 +455,15 @@ export async function launchApp(o: {
       release(to);
       await settle();
     },
-    async errors() {
-      return await driver.call<string[]>({ cmd: "errors" });
-    },
-    async folders() {
-      return await driver.call<string[]>({ cmd: "folders" });
-    },
-    async clipboardText() {
-      return await driver.call<string>({ cmd: "clipboard" });
-    },
-    async title() {
-      return await driver.call<string>({ cmd: "title" });
-    },
+    errors: () => order.readOther(() => driver.call<string[]>({ cmd: "errors" })),
+    folders: () => order.readOther(() => driver.call<string[]>({ cmd: "folders" })),
+    clipboardText: () => order.readOther(() => driver.call<string>({ cmd: "clipboard" })),
+    title: () => order.readOther(() => driver.call<string>({ cmd: "title" })),
     async closeWindow() {
       return (await driver.call<{ open: boolean }>({ cmd: "closeWindow" })).open;
     },
-    async zoom() {
-      return await driver.call<number>({ cmd: "zoom" });
-    },
-    async nativeMenu() {
-      return await driver.call<boolean>({ cmd: "nativeMenu" });
-    },
+    zoom: () => order.readOther(() => driver.call<number>({ cmd: "zoom" })),
+    nativeMenu: () => order.readOther(() => driver.call<boolean>({ cmd: "nativeMenu" })),
     async desktopName() {
       return await driver.call<string | null>({ cmd: "desktopName" });
     },
@@ -515,7 +478,9 @@ export async function launchApp(o: {
     },
     async capture(rect) {
       return Buffer.from(
-        await driver.call<string>({ cmd: "capture", ...(rect ? { rect } : {}) }),
+        await order.readOther(() =>
+          driver.call<string>({ cmd: "capture", ...(rect ? { rect } : {}) }),
+        ),
         "base64",
       );
     },

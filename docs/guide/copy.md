@@ -52,6 +52,9 @@ Strings are ICU messages: one key per whole message, values as placeholders, nev
 - A list of facts is one message per combination, or a list formatter, never words glued with " · ".
 - Every key has a translator note saying where it appears and what each placeholder holds.
 
+## Spelling
+The built-in English is US English: "color", "center", "gray", "behavior", "organize", "canceled", also in translator notes. UK spellings go in the English (UK) language file (en-GB, in the strings locales folder), never in the built-in strings. The copy lint's `spelling` rule flags the UK spelling (list: `US_SPELLINGS` in `apps/desktop/src/shared/strings/lint.ts`; `UK_SPELLING_ALLOWED` lets a word through).
+
 ## Banned
 The copy lint rejects these (#21), with the reason:
 - `!` exclamation marks: the app doesn't shout or cheer.

@@ -3,7 +3,7 @@ import { z } from "zod";
 
 export const CURRENT_SCHEMA_VERSION = 2;
 
-/** A clip's colour label: a name from this fixed list, each a theme token in the app. */
+/** A clip's color label: a name from this fixed list, each a theme token in the app. */
 export const CLIP_LABELS = [
   "red",
   "orange",

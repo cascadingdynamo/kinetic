@@ -318,6 +318,29 @@ describe("findSleeps", () => {
     expect(findSleeps("await vi.waitFor(async () => expect(await count()).toBe(1));")).toEqual([]);
   });
 
+  it("finds a clock wait wrapped in an assertion or arithmetic: they only pass the value on", () => {
+    expect(
+      findSleeps(
+        "await vi.waitFor(() => expect(Date.now() - t0).toBeGreaterThan(500), { timeout: INPUT_WAIT_MS });",
+      ),
+    ).toEqual([1]);
+    expect(
+      findSleeps(
+        "await vi.waitFor(() => expect(Math.floor(performance.now() / 100)).not.toBe(5));",
+      ),
+    ).toEqual([1]);
+    expect(findSleeps("await until(a, () => Number(Date.now()) > deadline);")).toEqual([1]);
+    // a state read inside the assertion is a real wait
+    expect(
+      findSleeps("await vi.waitFor(() => expect(Date.now() > t && ready()).toBe(true));"),
+    ).toEqual([]);
+    expect(
+      findSleeps(
+        "await vi.waitFor(async () => expect(await count()).toBeGreaterThan(Date.now()));",
+      ),
+    ).toEqual([]);
+  });
+
   it("mutation: a state wait turned into a clock wait is found", () => {
     const state = 'await a.waitFor("window.__seen === 2", { label: "both" });';
     expect(findSleeps(state)).toEqual([]);

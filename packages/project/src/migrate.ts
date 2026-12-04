@@ -49,7 +49,7 @@ export function renamedV1Key(key: string, taken: ReadonlySet<string>): string {
  * the upgrade is the writer's job). v1 to v2: every keyframe gains an `id` from `newId`, as its
  * first key, `schemaVersion` becomes 2, and each key of `V1_COLLIDING_KEYS` is renamed in place
  * (a `renamed-v1-key` warning each, at the key's path in the file). The input is never changed. Shapes the upgrade does
- * not recognise are left as they are, for validation to report.
+ * not recognize are left as they are, for validation to report.
  */
 export function migrate(
   json: unknown,

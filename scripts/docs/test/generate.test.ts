@@ -72,7 +72,7 @@ describe("generated settings doc", () => {
     expect(ui).toContain("| 100% |");
     const lang = text.split("\n").find((l) => l.includes("`kinetic.appearance.language`"));
     expect(lang).toContain("the locale files present (English)");
-    expect(lang).toContain("| English (`en`) |");
+    expect(lang).toContain("| English (US) (`en`) |");
   });
 
   it("puts App tab sections before Project tab sections", async () => {

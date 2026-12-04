@@ -61,7 +61,7 @@ export const safeZones = {
   "safeZones.noSet": {
     text: "Choose a set first.",
     slot: "description",
-    note: "Tooltip of the Crop Marks and Show Optional Areas items while they are greyed out because no set is chosen.",
+    note: "Tooltip of the Crop Marks and Show Optional Areas items while they are grayed out because no set is chosen.",
   },
   "safeZones.fromFile": {
     text: "From {file} in the safe zones folder",
@@ -81,17 +81,17 @@ export const safeZones = {
   "safeZones.unfit.wide": {
     text: "Use with landscape video.",
     slot: "description",
-    note: "Tooltip of a greyed-out set in the Safe Zones menu that is made for landscape video.",
+    note: "Tooltip of a grayed-out set in the Safe Zones menu that is made for landscape video.",
   },
   "safeZones.unfit.tall": {
     text: "Use with vertical video.",
     slot: "description",
-    note: "Tooltip of a greyed-out set in the Safe Zones menu that is made for vertical video.",
+    note: "Tooltip of a grayed-out set in the Safe Zones menu that is made for vertical video.",
   },
   "safeZones.unfit.square": {
     text: "Use with 9:16 video.",
     slot: "description",
-    note: "Tooltip of a greyed-out set in the Safe Zones menu that needs a 9:16 video exactly.",
+    note: "Tooltip of a grayed-out set in the Safe Zones menu that needs a 9:16 video exactly.",
   },
   "safeZones.folder.failed": {
     text: "Couldn't show the safe zones folder.",
