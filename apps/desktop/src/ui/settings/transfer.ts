@@ -8,13 +8,18 @@
  */
 
 import { isSettingId } from "../../shared/settings/define.js";
-import type { ImportResult, SettingsFileProblem } from "../../shared/settings-transfer.js";
+import type {
+  ImportPlan,
+  ImportResult,
+  SettingsFileProblem,
+} from "../../shared/settings-transfer.js";
 import { settingsFileParts } from "../../shared/settings-transfer.js";
 import { t } from "../../shared/strings/index.js";
 import { sendDiag } from "../diagnostics.js";
+import { confirm } from "../look/kit/confirm.js";
 import { appendOutput } from "../output/log.js";
 import { sayDone, sayFailed } from "./feedback.js";
-import { listSettings } from "./registry.js";
+import { listSettings, settleSettings } from "./registry.js";
 
 const RESTORE_FAILED: SettingsFileProblem = { key: "settings.import.restoreFailed" };
 
@@ -120,23 +125,65 @@ async function undoImport(r: ImportResult): Promise<void> {
   );
 }
 
-/** Asks for a file, imports it, and says how it went (with Undo when anything changed). */
+/** Asks to be sure, then for a file, imports it, and says how it went (with Undo when anything
+    changed). Cancel, Escape or a cancelled file chooser change nothing. */
 export async function importSettingsFromFile(): Promise<void> {
-  let r: Awaited<ReturnType<typeof window.kinetic.settings.importFrom>>;
+  let plan: Awaited<ReturnType<typeof window.kinetic.settings.importPlan>>;
+  let r: Awaited<ReturnType<typeof window.kinetic.settings.importApply>>;
+  // The plan main still keeps the file of: whichever way this ends without applying it (Cancel,
+  // nothing to import, a failure), the file is dropped here, in one place.
+  let kept: string | undefined;
   try {
-    r = await window.kinetic.settings.importFrom();
+    plan = await window.kinetic.settings.importPlan();
+    if ("cancelled" in plan) return;
+    if ("problem" in plan) {
+      sayFailed(settingsFileParts(plan.problem));
+      return;
+    }
+    kept = plan.token;
+    // every value already matches: nothing to write, ask or undo
+    if (plan.changes.length === 0 && plan.skipped === 0 && plan.total > 0) {
+      sayDone(t("settings.import.nothing"), "info");
+      return;
+    }
+    // ask only when a value the user set would be replaced; if one more is at risk by the time
+    // it is applied (a setting changed meanwhile), main answers `stale` and the page asks again
+    let current: ImportPlan = plan;
+    for (;;) {
+      if (current.lost.length > 0) {
+        const yes = await confirm({
+          title: t("settings.import.confirm.title"),
+          body: t("settings.import.confirm.body"),
+          action: t("settings.import.confirm.action"),
+        });
+        if (!yes) return;
+      }
+      const answer = await window.kinetic.settings.importApply(current.token);
+      if ("stale" in answer) {
+        current = answer.stale;
+        kept = current.token;
+        continue;
+      }
+      kept = undefined;
+      r = answer;
+      break;
+    }
   } catch (e) {
     // as for an export: nothing was imported, said where the dialog says things
     bridgeFailed("settings import failed", e);
     sayFailed(settingsFileParts({ key: "settings.import.failed" }));
     return;
+  } finally {
+    if (kept !== undefined) await window.kinetic.settings.importDrop(kept).catch(() => {});
   }
-  if ("cancelled" in r) return;
   if ("problem" in r) {
     sayFailed(settingsFileParts(r.problem));
     return;
   }
   report(r);
+  // the settings main wrote are read before the Undo is offered: the dialog ends an offer when
+  // a setting changes after it, and this read is no such change
+  await settleSettings();
   if (r.previous.length === 0) {
     sayDone(t("settings.import.none"), "warn");
     return;

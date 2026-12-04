@@ -214,6 +214,9 @@ describe("the literal-text guard finds", () => {
     ["a content attribute", '<Meta content="Kinetic" />'],
     ["an image alt", '<img alt="Logo" />'],
     ["a confirm", 'confirm("Delete it?");'],
+    ["a confirm's literal title", 'confirm({ title: "Delete it?", action: t("a.b") });'],
+    ["a confirm's literal body", 'confirm({ title: t("a.b"), body: "Gone for good." });'],
+    ["a confirm's literal action", 'confirm({ title: t("a.b"), action: "Delete" });'],
     ["an alert", 'window.alert("Done");'],
     ["a failure helper", 'fail("Couldn\'t show it");'],
     ["a notify helper", 'deps.notify("Can\'t use it");'],
@@ -232,6 +235,12 @@ describe("the literal-text guard finds", () => {
     ["a segment's disabled reason", 'const o = { disabledReason: "Open a project first." };'],
   ])("%s", (_what, src) => {
     expect(fixture(src), src).toHaveLength(1);
+  });
+
+  it("a confirm's object argument is read by its keys: a danger variant is no text", () => {
+    expect(fixture('confirm({ title: t("a.b"), action: t("c.d"), variant: "danger" });')).toEqual(
+      [],
+    );
   });
 
   it.each([

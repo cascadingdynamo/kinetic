@@ -39,7 +39,7 @@
     "pretest:integration:stress": "npm run ensure:electron",
     "test:integration:stress": "node scripts/test-integration-stress.mjs",
     "ensure:electron": "node scripts/ensure-electron.mjs",
-    "check:fast": "node scripts/heavy-lock.mjs npm run check:fast:steps",
+    "check:fast": "node scripts/heavy-lock.mjs --kind commit npm run check:fast:steps",
     "check:fast:steps": "npm run typecheck && npm run lint && npm run arch && npm test && npm run test:versioning && npm run docs:check",
     "check": "npm run check:fast && npm run test:integration",
     "prepare": "node scripts/install-hooks.mjs",

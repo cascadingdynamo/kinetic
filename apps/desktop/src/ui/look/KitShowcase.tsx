@@ -3,10 +3,9 @@
  * checks at 1280x800 and 4K. Not a product screen.
  */
 import { type ReactNode, useCallback, useRef, useState } from "react";
-import { userText } from "../../shared/strings/index.js";
+import { t, userText } from "../../shared/strings/index.js";
 import {
   AlertIcon,
-  ChangedIcon,
   CheckIcon,
   ChevronDownIcon,
   CloseIcon,
@@ -39,6 +38,7 @@ import { Badge, BadgeSlot } from "./kit/Badge.js";
 import { BadgeGroup, BadgeWordsProvider } from "./kit/BadgeGroup.js";
 import { Button } from "./kit/Button.js";
 import { Checkbox } from "./kit/Checkbox.js";
+import { ConfirmDialog } from "./kit/ConfirmDialog.js";
 import { Dialog } from "./kit/Dialog.js";
 import { EmptyState } from "./kit/EmptyState.js";
 import { Fieldset } from "./kit/Fieldset.js";
@@ -110,6 +110,7 @@ export function KitShowcase({
   const [withLog, setWithLog] = useState(true);
   const [preset, setPreset] = useState("Kate");
   const [dialog, setDialog] = useState(false);
+  const [dontAsk, setDontAsk] = useState(false);
   const [fullScreen, setFullScreen] = useState(true);
   const [quality, setQuality] = useState<"draft" | "half" | "full">("half");
   const [section, setSection] = useState<"appearance" | "editing" | "video">("appearance");
@@ -341,7 +342,8 @@ export function KitShowcase({
           <span {...{ [MORE_COMPACT]: "" }}>
             <MoreButton count={3} label={u("3 more tabs")} expanded={false} onOpen={() => {}} />
           </span>
-          {/* Sections shown in a pane beside them (the Settings dialog): a badge slot each */}
+          {/* Sections shown in a pane beside them (the Settings dialog): a badge slot each, for
+              what a section holds (a search's matches, a lock), never a count of changed values */}
           <span data-kit-seclist className="k-kit-seclist">
             <SectionList
               label={u("Sections")}
@@ -349,7 +351,7 @@ export function KitShowcase({
                 {
                   value: "appearance",
                   title: u("Appearance"),
-                  badge: { icon: <ChangedIcon />, count: 2, words: u("2 changed settings") },
+                  badge: { icon: <SearchIcon />, count: 2, words: u("2 matches") },
                 },
                 { value: "editing", title: u("Editing") },
                 {
@@ -614,9 +616,6 @@ export function KitShowcase({
           <Tile name="LockIcon">
             <LockIcon />
           </Tile>
-          <Tile name="ChangedIcon">
-            <ChangedIcon />
-          </Tile>
           <Tile name="SearchIcon">
             <SearchIcon />
           </Tile>
@@ -634,6 +633,29 @@ export function KitShowcase({
         >
           {dialogBody}
         </Dialog>
+      </section>
+
+      <section className="k-kit-panel k-kit-wide" aria-label="ConfirmDialog">
+        <h3 className="k-kit-head">ConfirmDialog</h3>
+        <ConfirmDialog
+          inline
+          open
+          title={u("Delete layout preset?")}
+          body={u("The preset is removed from this computer.")}
+          action={u("Delete")}
+          variant="danger"
+          onConfirm={() => {}}
+          onCancel={() => {}}
+        />
+        <ConfirmDialog
+          inline
+          open
+          title={u("Delete 3 clips?")}
+          action={u("Delete")}
+          option={{ label: t("kit.confirm.dontAsk"), checked: dontAsk, onChange: setDontAsk }}
+          onConfirm={() => {}}
+          onCancel={() => {}}
+        />
       </section>
 
       <Dialog

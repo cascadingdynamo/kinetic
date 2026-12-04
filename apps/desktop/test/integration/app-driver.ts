@@ -31,6 +31,7 @@ type Cmd =
   | { id: number; cmd: "folders" }
   | { id: number; cmd: "errors" }
   | { id: number; cmd: "title" }
+  | { id: number; cmd: "closeWindow" }
   | { id: number; cmd: "zoom" }
   | { id: number; cmd: "clipboard" }
   | { id: number; cmd: "nativeMenu" }
@@ -420,6 +421,10 @@ startWindowApp({
         return clipboard.readText();
       case "title":
         return app.window.getTitle();
+      case "closeWindow":
+        // the OS asking the window to close (its close button, Alt+F4); a held close stays open
+        app.window.close();
+        return { open: !app.window.isDestroyed() };
       case "zoom":
         return app.window.webContents.getZoomFactor();
       case "nativeMenu":

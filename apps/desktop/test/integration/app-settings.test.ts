@@ -46,6 +46,30 @@ async function click(a: AppHarness, selector: string) {
   a.input({ type: "mouseUp", x: r[0], y: r[1], button: "left", clickCount: 1 });
 }
 
+/** The question of the kit's `confirm` (a real dialog in the page): waits for it, then answers. */
+const ASKING = "!!document.querySelector('[data-confirm-host] dialog[open] [data-confirm-ok]')";
+const NOT_ASKING = "!document.querySelector('[data-confirm-host] dialog[open]')";
+async function answer(a: AppHarness, how: "action" | "cancel") {
+  await until(a, ASKING);
+  await a.waitFor(ANIMATIONS_DONE, { label: "the question finished opening" });
+  await click(a, how === "action" ? "[data-confirm-ok]" : "[data-confirm-cancel]");
+  await until(a, NOT_ASKING);
+}
+
+/** Picks the ⋯ menu item that starts with `words`. */
+async function pickMore(a: AppHarness, words: string) {
+  await click(a, "[data-settings-more]");
+  await until(a, "!!document.querySelector('[role=menu] [role=menuitem]')");
+  await a.ui(`(() => {
+    const item = [...document.querySelectorAll('[role=menu] [role=menuitem]')].find(
+      (e) => e.textContent.startsWith(${JSON.stringify(words)}),
+    );
+    item?.setAttribute('data-test-pick', '');
+    return 0;
+  })()`);
+  await click(a, "[data-test-pick]");
+}
+
 const SIZES: [number, number][] = [
   [1280, 800],
   [2259, 1271],
@@ -87,6 +111,20 @@ async function hover(a: AppHarness, selector: string) {
 }
 
 const tooltip = "document.querySelector('[role=tooltip]')?.textContent ?? null";
+
+/** "ok" when nothing in the dialog marks a value as changed from its default: no dot, no changed
+    attribute, no count badge beside a section while not searching (owner, 2026-12-03). */
+const NO_CHANGED_MARK = `(() => {
+  const d = document.querySelector('[data-settings]');
+  const mark = d.querySelector('[data-changed], [data-changed-dot], .k-settings-dot');
+  if (mark) return 'marked: ' + mark.outerHTML.slice(0, 80);
+  const count = d.querySelector('.k-seclist-item .k-badge-count');
+  return count ? 'section count: ' + count.textContent : 'ok';
+})()`;
+
+/** Whether the reset button of the row of setting `id` can be seen (and so clicked or reached by Tab). */
+const resetShown = (id: string) =>
+  `(() => { const b = document.querySelector('${row(id)} [data-reset]'); return !!b && getComputedStyle(b).visibility === 'visible'; })()`;
 
 /** Where everything is (rounded px): `frame` is the dialog, its header controls, the ⋯ line,
     the section list (every item's title and badge slot), the pane and the footer (its feedback
@@ -171,7 +209,7 @@ describe.each(SIZES)("settings dialog at %i×%i", (w, h) => {
     );
     await until(app, `window.devicePixelRatio / ${base} > 1.45`);
     await until(app, `${stored("user", UI_SCALE)}.then(v => v === 1.5)`);
-    await until(app, `!!document.querySelector('${row(UI_SCALE)} [data-changed-dot]')`);
+    await until(app, `!!document.querySelector('${row(UI_SCALE)} [data-reset]')`);
     await app.waitFor(ANIMATIONS_DONE, { label: "animations finished" });
     // at 150% the dialog is clamped to the window: nothing sticks out, nothing covers Done
     expect(await app.ui(NO_OVERFLOW)).toBe("ok");
@@ -232,26 +270,18 @@ describe.each(SIZES)("settings dialog at %i×%i", (w, h) => {
     await until(app, "document.querySelector('[data-settings]')?.dataset.tab === 'app'");
     expect(await app.ui(LAYOUT)).toEqual(appLayout);
 
-    // Output: a change shows its dot and the section's count; a reset says so in the footer
+    // Output: a change marks nothing (no dot, no section count) and its reset shows only on
+    // hover or with the focus in the row; a reset says so in the footer; nothing moves
     await click(app, "[data-settings] .k-seclist-item[data-value=output]");
     await until(app, `!!document.querySelector('${row(INCLUDE)}')`);
     const output = (await app.ui(LAYOUT)) as Layout;
     await click(app, `${row(INCLUDE)} [role=switch]`);
-    await until(app, `!!document.querySelector('${row(INCLUDE)} [data-changed-dot]')`);
-    await until(
-      app,
-      "document.querySelector('.k-seclist-item[data-value=output] .k-badge-count')?.textContent === '1'",
-    );
+    await until(app, `!!document.querySelector('${row(INCLUDE)} [data-reset]')`);
+    expect(await app.ui(NO_CHANGED_MARK)).toBe("ok");
     expect(await app.ui(LAYOUT)).toEqual(output);
-    await hover(app, `${row(INCLUDE)} [data-changed-dot]`);
-    await until(app, `(${tooltip}) === 'Changed; the default is On'`);
     await shot(app, `changed-${w}`);
     await click(app, `${row(INCLUDE)} [data-reset]`);
-    await until(app, `!document.querySelector('${row(INCLUDE)} [data-changed-dot]')`);
-    await until(
-      app,
-      "!document.querySelector('.k-seclist-item[data-value=output] .k-badge-count')",
-    );
+    await until(app, `!document.querySelector('${row(INCLUDE)} [data-reset]')`);
     await until(app, "!!document.querySelector('[data-settings-said=reset]')");
     expect(await app.ui(LAYOUT)).toEqual(output);
 
@@ -370,6 +400,89 @@ describe("settings dialog", () => {
     await until(app, `!${DIALOG}`);
   });
 
+  it("a changed setting is not marked; its reset shows on hover or with the focus in the row, and Tab reaches it", async () => {
+    const dir = newProfileDir();
+    writeFileSync(
+      join(dir, "settings.json"),
+      JSON.stringify({ version: 2, values: { [INCLUDE]: false } }),
+    );
+    try {
+      app = await launchApp({ size: [1280, 800], userDataDir: dir });
+      await app.ui(`window.__kineticTest.openSettings({ settingId: ${JSON.stringify(INCLUDE)} })`);
+      await until(
+        app,
+        `document.activeElement === document.querySelector('${row(INCLUDE)} [role=switch]')`,
+      );
+      await app.waitFor(ANIMATIONS_DONE, { label: "the open animation finished" });
+      // nothing says the value differs from its default; a setting at its default has no reset
+      expect(await app.ui(NO_CHANGED_MARK)).toBe("ok");
+      expect(await app.ui(`!!document.querySelector('${row(SYSTEM)} [data-reset]')`)).toBe(false);
+      const away = "[data-settings] .k-settings-bar";
+      await hover(app, away);
+      const layout = (await app.ui(LAYOUT)) as Layout;
+      // the keyboard in the control: shown, and Tab goes on to it (it keeps itself shown)
+      await until(app, resetShown(INCLUDE));
+      press(app, "Tab");
+      await until(
+        app,
+        `document.activeElement === document.querySelector('${row(INCLUDE)} [data-reset]')`,
+      );
+      expect(await app.ui(resetShown(INCLUDE))).toBe(true);
+      // the focus and the pointer elsewhere: hidden, out of the Tab order, its slot kept
+      press(app, "Tab");
+      await until(app, `!document.activeElement?.closest('${row(INCLUDE)}')`);
+      await until(app, `!${resetShown(INCLUDE)}`);
+      expect(await app.ui(LAYOUT)).toEqual(layout);
+      await shot(app, "reset-at-rest", "fix-0.8.1");
+      // the pointer over the row: shown; away again: hidden
+      await hover(app, `${row(INCLUDE)} .k-settings-label`);
+      await until(app, resetShown(INCLUDE));
+      expect(await app.ui(LAYOUT)).toEqual(layout);
+      await shot(app, "reset-hover", "fix-0.8.1");
+      await hover(app, away);
+      await until(app, `!${resetShown(INCLUDE)}`);
+      // back with Shift+Tab: the hidden button is skipped, the control gets the focus, and shows it
+      press(app, "Tab", ["shift"]);
+      await until(
+        app,
+        `document.activeElement === document.querySelector('${row(INCLUDE)} [role=switch]')`,
+      );
+      await until(app, resetShown(INCLUDE));
+      expect(await app.ui(LAYOUT)).toEqual(layout);
+    } finally {
+      await app?.quit();
+      app = undefined;
+      removeTestDir(dir);
+    }
+  });
+
+  it("the focus on reset stays in the row when the value goes back to its default by another route", async () => {
+    const dir = newProfileDir();
+    writeFileSync(
+      join(dir, "settings.json"),
+      JSON.stringify({ version: 2, values: { [INCLUDE]: false } }),
+    );
+    try {
+      app = await launchApp({ size: [1280, 800], userDataDir: dir });
+      await app.ui(`window.__kineticTest.openSettings({ settingId: ${JSON.stringify(INCLUDE)} })`);
+      const control = `document.querySelector('${row(INCLUDE)} [role=switch]')`;
+      await until(app, `document.activeElement === ${control}`);
+      press(app, "Tab");
+      await until(
+        app,
+        `document.activeElement === document.querySelector('${row(INCLUDE)} [data-reset]')`,
+      );
+      // reset elsewhere (as another window or a file change would): main tells the page
+      await app.ui(`window.kinetic.settings.reset("user", ${JSON.stringify(INCLUDE)})`);
+      await until(app, `!document.querySelector('${row(INCLUDE)} [data-reset]')`);
+      await until(app, `document.activeElement === ${control}`);
+    } finally {
+      await app?.quit();
+      app = undefined;
+      removeTestDir(dir);
+    }
+  });
+
   it("a label cut by a narrower window gets its whole words as a tooltip; first open measures too", async () => {
     app = await launchApp({ size: [1280, 800] });
     await app.ui(`window.__kineticTest.openSettings({ settingId: ${JSON.stringify(SYSTEM)} })`);
@@ -426,7 +539,7 @@ describe("settings dialog", () => {
     await until(app, `!${DIALOG}`);
   });
 
-  it("closing with an Undo in the footer brings it back as a toast, which still undoes", async () => {
+  it("undo, then close: nothing is said again as a toast", async () => {
     app = await launchApp({ size: [1280, 800] });
     await openDialog(app);
     await click(app, "[data-settings] .k-seclist-item[data-value=output]");
@@ -435,16 +548,405 @@ describe("settings dialog", () => {
     await until(app, `${stored("user", INCLUDE)}.then(v => v === false)`);
     await click(app, `${row(INCLUDE)} [data-reset]`);
     await until(app, "!!document.querySelector('[data-settings-undo]')");
-    expect(await app.ui(toastCount("Include Output reset"))).toBe(0);
+    await click(app, "[data-settings-undo]");
+    await until(app, `${stored("user", INCLUDE)}.then(v => v === false)`);
     await click(app, "[data-settings-done]");
     await until(app, `!${DIALOG}`);
-    await until(app, `${toastCount("Include Output reset")} === 1`);
-    // the toast's own Undo, clicked as a pointer would
-    await app.ui(
-      "[...document.querySelectorAll('.k-toast')].find(t => t.textContent.includes('Include Output reset')).querySelector('.k-toast-actions button').dataset.testUndo = ''",
-    );
-    await click(app, "[data-test-undo]");
+    await app.settle();
+    expect(
+      await app.ui("window.__kineticTest.toasts().filter(t => !t.includes('Compact')).length"),
+    ).toBe(0);
+  });
+
+  it("closing with an Undo still offered in the footer raises no toast", async () => {
+    app = await launchApp({ size: [1280, 800] });
+    await openDialog(app);
+    await click(app, "[data-settings] .k-seclist-item[data-value=output]");
+    await until(app, `!!document.querySelector('${row(INCLUDE)}')`);
+    await click(app, `${row(INCLUDE)} [role=switch]`);
     await until(app, `${stored("user", INCLUDE)}.then(v => v === false)`);
+    await click(app, `${row(INCLUDE)} [data-reset]`);
+    await until(app, "!!document.querySelector('[data-settings-undo]')");
+    await click(app, "[data-settings-done]");
+    await until(app, `!${DIALOG}`);
+    await app.settle();
+    expect(await app.ui(toastCount("reset"))).toBe(0);
+    // reopened: the footer starts empty
+    await openDialog(app);
+    expect(await app.ui("!!document.querySelector('[data-settings-undo]')")).toBe(false);
+  });
+
+  describe("Reset All asks first", () => {
+    const changeInclude = async (a: AppHarness) => {
+      await click(a, "[data-settings] .k-seclist-item[data-value=output]");
+      await until(a, `!!document.querySelector('${row(INCLUDE)}')`);
+      await click(a, `${row(INCLUDE)} [role=switch]`);
+      await until(a, `${stored("user", INCLUDE)}.then(v => v === false)`);
+    };
+    it("Cancel and Escape change nothing; Cancel has the focus", async () => {
+      app = await launchApp({ size: [1280, 800] });
+      await openDialog(app);
+      await changeInclude(app);
+      await pickMore(app, "Reset All");
+      await until(app, ASKING);
+      await app.waitFor(ANIMATIONS_DONE, { label: "the question finished opening" });
+      expect(await app.ui("document.activeElement?.hasAttribute('data-confirm-cancel')")).toBe(
+        true,
+      );
+      expect(await app.ui("document.querySelector('[data-confirm-host] h2')?.textContent")).toBe(
+        "Reset all settings?",
+      );
+      await click(app, "[data-confirm-cancel]");
+      await until(app, NOT_ASKING);
+      expect(await app.ui(`${stored("user", INCLUDE)}.then(v => v)`)).toBe(false);
+      expect(await app.ui("!!document.querySelector('[data-settings-undo]')")).toBe(false);
+      // Escape: closes the question only, the Settings dialog stays
+      await pickMore(app, "Reset All");
+      await until(app, ASKING);
+      await app.waitFor(ANIMATIONS_DONE, { label: "the question finished opening" });
+      press(app, "Escape");
+      await until(app, NOT_ASKING);
+      expect(await app.ui(DIALOG)).toBe(true);
+      expect(await app.ui(`${stored("user", INCLUDE)}.then(v => v)`)).toBe(false);
+      // the focus is back on the ⋯ button that started the question
+      expect(await app.ui("document.activeElement?.hasAttribute('data-settings-more')")).toBe(true);
+      expect(await app.ui("!!document.querySelector('[data-settings-undo]')")).toBe(false);
+    });
+    it("the action resets and offers Undo; another change takes the offer away; closing says nothing", async () => {
+      app = await launchApp({ size: [1280, 800] });
+      await openDialog(app);
+      await changeInclude(app);
+      await pickMore(app, "Reset All");
+      await answer(app, "action");
+      await until(app, `${stored("user", INCLUDE)}.then(v => v === null)`);
+      await until(app, "!!document.querySelector('[data-settings-undo]')");
+      // another setting changes: it is the newest, so the Undo offer goes
+      await click(app, `${row(SYSTEM)} [role=switch]`);
+      await until(app, `${stored("user", SYSTEM)}.then(v => v === false)`);
+      await until(app, "!document.querySelector('[data-settings-undo]')");
+      await click(app, "[data-settings-done]");
+      await until(app, `!${DIALOG}`);
+      await app.settle();
+      expect(await app.ui(toastCount("reset"))).toBe(0);
+    });
+  });
+
+  describe("the kit's confirmation with a Don't ask again setting", () => {
+    const ID = "test.editing.askBeforeTestDelete";
+    // no project is open, so the edit itself is refused (an error toast): the question is what is tested
+    const start = () =>
+      app?.ui(`(() => {
+        const k = window.__kineticTest;
+        const ask = {
+          id: "${ID}", section: "editing", scope: "user", kind: { type: "boolean" },
+          default: true, title: "settings.editing.editorCommand.title", since: "0.7.0",
+        };
+        k.settings.registerSetting(ask);
+        window.__asked = [];
+        window.__ask = () => k.confirmEdit({
+          title: "Delete 3 clips?", action: "Delete", askSetting: ask,
+          edit: { type: "setProjectPref", payload: { id: "kinetic.test.x", value: 1 } },
+        }).then(() => { window.__asked.push("done"); }, (e) => { window.__asked.push(String(e)); });
+        return 0;
+      })()`);
+    const ask = () => app?.ui("(window.__ask(), 0)");
+    it("Cancel with the box ticked changes nothing; Delete with it ticked stops the question", async () => {
+      app = await launchApp({ size: [1280, 800] });
+      await start();
+      await ask();
+      await until(app, ASKING);
+      await app.waitFor(ANIMATIONS_DONE, { label: "the question finished opening" });
+      // the box starts unticked
+      expect(
+        await app.ui("document.querySelector('[data-confirm-host] input[type=checkbox]').checked"),
+      ).toBe(false);
+      await click(app, "[data-confirm-host] .k-checkbox");
+      await until(
+        app,
+        "document.querySelector('[data-confirm-host] input[type=checkbox]').checked",
+      );
+      await click(app, "[data-confirm-cancel]");
+      await until(app, "window.__asked.length === 1");
+      // cancelled: nothing applied, nothing said
+      expect(await app.ui("window.__asked[0]")).toBe("done");
+      expect(await app.ui(`window.__kineticTest.settings.getValue("${ID}")`)).toBe(true);
+      // asked again, ticked, confirmed: answers true and the setting goes off
+      await ask();
+      await until(app, ASKING);
+      await app.waitFor(ANIMATIONS_DONE, { label: "the question finished opening" });
+      await click(app, "[data-confirm-host] .k-checkbox");
+      await until(
+        app,
+        "document.querySelector('[data-confirm-host] input[type=checkbox]').checked",
+      );
+      await click(app, "[data-confirm-ok]");
+      await until(app, "window.__asked.length === 2");
+      await until(app, `window.__kineticTest.settings.getValue("${ID}") === false`);
+      // now it shows nothing and applies the edit
+      await ask();
+      await until(app, "window.__asked.length === 3");
+      expect(await app.ui(NOT_ASKING)).toBe(true);
+    });
+  });
+
+  describe("an open question holds what opened it", () => {
+    const changeInclude = async (a: AppHarness) => {
+      await click(a, "[data-settings] .k-seclist-item[data-value=output]");
+      await until(a, `!!document.querySelector('${row(INCLUDE)}')`);
+      await click(a, `${row(INCLUDE)} [role=switch]`);
+      await until(a, `${stored("user", INCLUDE)}.then(v => v === false)`);
+    };
+    const confirmFocused = "!!document.activeElement?.closest('[data-confirm-host]')";
+    it("Ctrl+, and a close of the window leave Settings and the question open; after Cancel, Escape closes Settings", async () => {
+      app = await launchApp({ size: [1280, 800] });
+      await openDialog(app);
+      await changeInclude(app);
+      await pickMore(app, "Reset All");
+      await until(app, ASKING);
+      await app.waitFor(ANIMATIONS_DONE, { label: "the question finished opening" });
+      // Ctrl+, would toggle Settings off: held; the question keeps the focus
+      press(app, ",", ["control"]);
+      await app.settle();
+      expect(await app.ui(DIALOG)).toBe(true);
+      expect(await app.ui(ASKING)).toBe(true);
+      expect(await app.ui(confirmFocused)).toBe(true);
+      // app-modal: a shortcut (F11, Full Screen) does nothing behind the question
+      press(app, "F11");
+      press(app, "k", ["control"]);
+      await app.settle();
+      expect(await app.ui("window.kinetic.window.isFullScreen()")).toBe(false);
+      expect(await app.ui(ASKING)).toBe(true);
+      expect(await app.ui(DIALOG)).toBe(true);
+      // the OS asking the window to close: held, the question brought forward, nothing answered
+      await app.ui("document.querySelector('[data-confirm-ok]').focus()");
+      expect(await app.closeWindow()).toBe(true);
+      await app.settle();
+      expect(await app.ui(ASKING)).toBe(true);
+      expect(await app.ui(confirmFocused)).toBe(true);
+      expect(await app.ui(`${stored("user", INCLUDE)}.then(v => v)`)).toBe(false);
+      // Cancel releases the hold: Settings closes again (Escape)
+      await click(app, "[data-confirm-cancel]");
+      await until(app, NOT_ASKING);
+      press(app, "Escape");
+      await until(app, `!${DIALOG}`);
+    });
+  });
+
+  describe("Reset All is for Kinetic's own settings", () => {
+    const SNAP = "test.grid.snap";
+    const snapOn = () => `window.__kineticTest.settings.getValue("${SNAP}") === true`;
+    const resetAllDisabled = `[...document.querySelectorAll('[role=menu] [role=menuitem]')].some(
+      (e) => e.textContent.startsWith("Reset All") && e.getAttribute("aria-disabled") === "true")`;
+    it("an extension setting is kept by Reset All, greyed out when only it changed, and reset by its own section's Reset", async () => {
+      app = await launchApp({ size: [1280, 800] });
+      await app.ui(`(() => { const api = window.__kineticTest.api;
+        api.registerStrings("en", {
+          "test.grid.title": { text: "Grid", slot: "title", note: "A settings section." },
+          "test.grid.snap.title": { text: "Snap to Grid", slot: "label", note: "A settings row." },
+        });
+        api.registerSettingsSection({ id: "test.grid", title: "test.grid.title", tab: "app" });
+        api.registerSetting({ id: "${SNAP}", section: "test.grid", scope: "user",
+          kind: { type: "boolean" }, default: false, title: "test.grid.snap.title" });
+        return 0; })()`);
+      await openDialog(app);
+      await click(app, "[data-settings] .k-seclist-item[data-value='test.grid']");
+      await until(app, `!!document.querySelector('${row(SNAP)} [role=switch]')`);
+      await click(app, `${row(SNAP)} [role=switch]`);
+      await until(app, snapOn());
+      // only the extension's setting differs: Reset All is greyed out
+      await click(app, "[data-settings-more]");
+      await until(app, "!!document.querySelector('[role=menu] [role=menuitem]')");
+      await until(app, resetAllDisabled);
+      press(app, "Escape");
+      await until(app, "!document.querySelector('[role=menu]')");
+      // a Kinetic setting changes too: Reset All resets it and leaves the extension's
+      await click(app, "[data-settings] .k-seclist-item[data-value=output]");
+      await until(app, `!!document.querySelector('${row(INCLUDE)}')`);
+      await click(app, `${row(INCLUDE)} [role=switch]`);
+      await until(app, `${stored("user", INCLUDE)}.then(v => v === false)`);
+      await pickMore(app, "Reset All");
+      await answer(app, "action");
+      await until(app, `${stored("user", INCLUDE)}.then(v => v === null)`);
+      expect(await app.ui(snapOn())).toBe(true);
+      // the extension's own section reset still works
+      await click(app, "[data-settings] .k-seclist-item[data-value='test.grid']");
+      await until(app, `!!document.querySelector('${row(SNAP)} [role=switch]')`);
+      await pickMore(app, "Reset Grid");
+      await until(app, `window.__kineticTest.settings.getValue("${SNAP}") === false`);
+    });
+  });
+
+  describe("the kit's confirmation: description, safe button and busy state", () => {
+    it("its sentence is the dialog's description; Later is focused; a running action keeps it open", async () => {
+      app = await launchApp({ size: [1280, 800] });
+      await app.ui(`(() => {
+        window.__answers = [];
+        window.__ask = () => window.__kineticTest.confirm({
+          title: "Restart now?", body: "Kinetic restarts to use the new language.",
+          action: "Restart", cancel: "Later", busy: "Saving…",
+          run: () => new Promise((resolve) => { window.__finish = resolve; }),
+        }).then((yes) => window.__answers.push(yes));
+        return 0;
+      })()`);
+      await app.ui("(window.__ask(), 0)");
+      await until(app, ASKING);
+      await app.waitFor(ANIMATIONS_DONE, { label: "the question finished opening" });
+      // a screen reader hears the sentence with the title
+      expect(
+        await app.ui(`(() => {
+          const d = document.querySelector('[data-confirm-host] dialog');
+          return document.getElementById(d.getAttribute('aria-describedby'))?.textContent;
+        })()`),
+      ).toBe("Kinetic restarts to use the new language.");
+      // the safe button has the focus, named Later
+      expect(
+        await app.ui(
+          "document.activeElement?.hasAttribute('data-confirm-cancel') && document.activeElement.textContent",
+        ),
+      ).toBe("Later");
+      await click(app, "[data-confirm-ok]");
+      await until(app, "document.querySelector('[data-confirm-ok]').disabled");
+      await until(
+        app,
+        "document.querySelector('[data-confirm-host] [role=status]')?.textContent === 'Saving…'",
+      );
+      // announced as busy to assistive technology; the question is an alert dialog; the focus
+      // is kept in the dialog although Cancel is now disabled
+      expect(
+        await app.ui(`(() => {
+          const d = document.querySelector('[data-confirm-host] dialog');
+          return [d.getAttribute('role'), d.getAttribute('aria-busy'), d.contains(document.activeElement),
+            document.activeElement?.disabled === true,
+            d.querySelector('[role=status]')?.textContent];
+        })()`),
+      ).toEqual(["alertdialog", "true", true, false, "Saving…"]);
+      expect(
+        await app.ui("document.querySelector('[data-confirm-ok]').textContent.includes('Saving…')"),
+      ).toBe(true);
+      // the X stays in place but can't be used; Escape does nothing while it runs
+      expect(
+        await app.ui(
+          "document.querySelector('[data-confirm-host] .k-dialog-head button:last-of-type').disabled",
+        ),
+      ).toBe(true);
+      // a second Escape too: Chromium closes a modal dialog on it without asking, so the kit
+      // opens it again
+      for (let i = 0; i < 3; i++) {
+        press(app, "Escape");
+        await app.settle();
+      }
+      expect(await app.ui(ASKING)).toBe(true);
+      expect(await app.ui("document.querySelector('[data-confirm-host] dialog').open")).toBe(true);
+      await app.ui("(window.__finish(), 0)");
+      await until(app, NOT_ASKING);
+      await until(app, "window.__answers.length === 1");
+      expect(await app.ui("window.__answers[0]")).toBe(true);
+    });
+  });
+
+  describe("Import Settings asks after the file is chosen, only if it would replace something", () => {
+    it("a file that matches every current value says so, with no question and no Undo", async () => {
+      const dir = newProfileDir();
+      const out = mkdtempSync(join(tmpdir(), "kinetic-export-"));
+      const file = join(out, "kinetic-settings.json");
+      writeFileSync(
+        join(dir, "settings.json"),
+        JSON.stringify({ version: 2, values: { [UI_SCALE]: 1.25 } }),
+      );
+      writeFileSync(
+        file,
+        JSON.stringify({ kind: "kinetic-settings", version: 1, values: { [UI_SCALE]: 1.25 } }),
+      );
+      try {
+        app = await launchApp({ size: [1280, 800], userDataDir: dir, settingsFile: file });
+        await openDialog(app);
+        await pickMore(app, "Import Settings");
+        await until(
+          app,
+          "document.querySelector('[data-settings-said=done]')?.textContent?.startsWith('Nothing to import: these settings already match')",
+        );
+        expect(await app.ui(NOT_ASKING)).toBe(true);
+        expect(await app.ui("!!document.querySelector('[data-settings-undo]')")).toBe(false);
+      } finally {
+        await app?.quit();
+        app = undefined;
+        removeTestDir(dir);
+        removeTestDir(out);
+      }
+    });
+    it("with every setting at its default it runs at once, no question", async () => {
+      const dir = newProfileDir();
+      const out = mkdtempSync(join(tmpdir(), "kinetic-export-"));
+      const file = join(out, "kinetic-settings.json");
+      try {
+        app = await launchApp({ size: [1280, 800], userDataDir: dir, settingsFile: file });
+        writeFileSync(
+          file,
+          JSON.stringify({ kind: "kinetic-settings", version: 1, values: { [UI_SCALE]: 1.5 } }),
+        );
+        await openDialog(app);
+        await pickMore(app, "Import Settings");
+        // nothing the user set would be replaced: it imports, and no question came
+        await until(
+          app,
+          "document.querySelector('.k-settings-said')?.dataset.settingsSaid === 'done'",
+        );
+        expect(await app.ui(NOT_ASKING)).toBe(true);
+        expect(
+          await app.ui("window.__kineticTest.settings.getValue('kinetic.appearance.uiScale')"),
+        ).toBe(1.5);
+      } finally {
+        await app?.quit();
+        app = undefined;
+        removeTestDir(dir);
+        removeTestDir(out);
+      }
+    });
+    it("Cancel and Escape apply nothing: the chosen file changes no setting", async () => {
+      const dir = newProfileDir();
+      const out = mkdtempSync(join(tmpdir(), "kinetic-export-"));
+      const file = join(out, "kinetic-settings.json");
+      writeFileSync(
+        join(dir, "settings.json"),
+        JSON.stringify({ version: 2, values: { [UI_SCALE]: 1.25 } }),
+      );
+      try {
+        app = await launchApp({ size: [1280, 800], userDataDir: dir, settingsFile: file });
+        // a file that would replace the stored 1.25
+        writeFileSync(
+          file,
+          JSON.stringify({ kind: "kinetic-settings", version: 1, values: { [UI_SCALE]: 1.5 } }),
+        );
+        await openDialog(app);
+        await pickMore(app, "Import Settings");
+        await until(app, ASKING);
+        expect(await app.ui("document.querySelector('[data-confirm-host] h2')?.textContent")).toBe(
+          "Import settings?",
+        );
+        await app.waitFor(ANIMATIONS_DONE, { label: "the question finished opening" });
+        await click(app, "[data-confirm-cancel]");
+        await until(app, NOT_ASKING);
+        await pickMore(app, "Import Settings");
+        await until(app, ASKING);
+        await app.waitFor(ANIMATIONS_DONE, { label: "the question finished opening" });
+        press(app, "Escape");
+        await until(app, NOT_ASKING);
+        await app.settle();
+        // nothing was applied: nothing said in the footer, nothing changed
+        expect(
+          await app.ui("document.querySelector('.k-settings-said').dataset.settingsSaid ?? null"),
+        ).toBe(null);
+        expect(await app.ui(DIALOG)).toBe(true);
+        expect(
+          await app.ui("window.__kineticTest.settings.getValue('kinetic.appearance.uiScale')"),
+        ).toBe(1.25);
+      } finally {
+        await app?.quit();
+        app = undefined;
+        removeTestDir(dir);
+        removeTestDir(out);
+      }
+    });
   });
 
   it("a footer message cut by its slot shows it whole as its tooltip", async () => {
@@ -732,7 +1234,7 @@ describe("settings search (plan Task 17)", () => {
       await click(a, "[data-settings] .k-seclist-item[data-value=output]");
       await until(a, `!!document.querySelector('${row(INCLUDE)}')`);
       await click(a, `${row(INCLUDE)} [role=switch]`);
-      await until(a, `!!document.querySelector('${row(INCLUDE)} [data-changed-dot]')`);
+      await until(a, `!!document.querySelector('${row(INCLUDE)} [data-reset]')`);
       const frame = await a.ui(SEARCH_FRAME);
       press(a, "F", ["control"]);
       await until(a, `document.activeElement === document.querySelector('${SEARCH_INPUT}')`);
@@ -997,7 +1499,8 @@ describe("settings import and export (plan Task 11)", () => {
         `Promise.all([window.kinetic.settings.reset("user", "${UI}"), window.kinetic.settings.reset("user", "${REPORT}")]).then(() => 0)`,
       );
       await until(app, `${stored("user", UI)}.then(v => v === "null")`);
-      await app.ui("window.__kineticTest.api.runCommand('app.settings.import').then(() => 0)");
+      // every value was reset: nothing the user set would be replaced, so no question
+      await app.ui("(window.__kineticTest.api.runCommand('app.settings.import'), 0)");
       await until(app, toastText("Settings imported"));
       await until(app, `${stored("user", UI)}.then(v => v === "1.25")`);
       // the page's settings follow at once (main announced each id)
@@ -1073,6 +1576,7 @@ describe("settings import and export (plan Task 11)", () => {
       // import over a reset Interface Size: the dialog stays, the result and its Undo in the footer
       await app.ui(`window.kinetic.settings.reset("user", "${UI}").then(() => 0)`);
       await until(app, `window.__kineticTest.settings.getValue("${UI}") === 1`);
+      // every setting is at its default here, so nothing could be lost: no question
       await pick(app, "Import Settings");
       await until(app, said("done", "Settings imported"));
       await until(app, `window.__kineticTest.settings.getValue("${UI}") === 1.25`);

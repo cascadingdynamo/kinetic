@@ -153,6 +153,6 @@ The bound for all of them is `INPUT_WAIT_MS` (10 s). `launchApp` returns only on
 3. Add a test that the id is in the registry. The Window menu, Ctrl+K and layout validation pick it up on their own.
 
 ## How to add a command
-1. Call `registerCommand({ id, title, category, shortcut?, when?, run })`; built-ins are in `apps/desktop/src/ui/commands/defaults.ts`.
+1. Call `registerCommand({ id, title, category, shortcut?, when?, run })`; built-ins are in `apps/desktop/src/ui/commands/defaults.ts` (the app's own) and in a commands file beside each area's code (`apps/desktop/src/ui/commands/project.ts`, `apps/desktop/src/ui/panels/preview/commands.ts`, `apps/desktop/src/ui/layout/commands.ts`). A new area's set is added to `COMMAND_AREAS` in `apps/desktop/src/ui/shell/command-areas.ts`, which `startCore` registers in list order (menus and the palette list commands in registration order).
 2. Put the shortcut only here, and avoid the reserved keys.
 3. Add a test that it runs and that its shortcut does not clash (registering a clash throws).

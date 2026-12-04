@@ -68,7 +68,7 @@ const SIZE: [number, number] = [1280, 1600];
 
 const results: ShotResult[] = [];
 /** Every shot the baselines hold: `--update` stamps machine.txt only once all of them are written. */
-const SHOTS = ["kit-rest", "kit-focus"];
+const SHOTS = ["kit-rest", "kit-focus", "kit-confirm"];
 /** Did any test fail? Then `--update` leaves machine.txt as it was (a failed beforeAll runs no shot). */
 let failed = false;
 let app: AppHarness;
@@ -205,6 +205,18 @@ describe("kit snapshots", () => {
     expect(await app.ui("document.activeElement?.getAttribute('aria-label')")).toBe("Play");
     await layoutSettled(app, "[role=tooltip]");
     await shot("kit-focus", ctx);
+  });
+
+  it("kit-confirm matches its baseline", async (ctx) => {
+    // the ConfirmDialog section sits below the first 1600 pixels: scroll it to the top, with
+    // nothing focused (the focus ring and tooltip of the shot before are gone)
+    await app.ui(`(() => {
+      document.activeElement?.blur();
+      document.querySelector('[aria-label="ConfirmDialog"]')?.scrollIntoView({ block: "start" });
+      return true;
+    })()`);
+    await layoutSettled(app, '[aria-label="ConfirmDialog"]');
+    await shot("kit-confirm", ctx);
   });
 });
 

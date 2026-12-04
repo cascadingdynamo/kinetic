@@ -17,6 +17,8 @@ import { ErrorIcon } from "./look/icons.js";
 import { Badge } from "./look/kit/Badge.js";
 import { BadgeGroup } from "./look/kit/BadgeGroup.js";
 import { Button } from "./look/kit/Button.js";
+import { closeHeld, onHeldChange } from "./look/kit/close-guard.js";
+import { confirm, confirmEdit } from "./look/kit/confirm.js";
 import { Dialog } from "./look/kit/Dialog.js";
 import { listOutput } from "./output/log.js";
 import { startPage } from "./page-start.js";
@@ -71,6 +73,9 @@ exposeForTests("__kineticTest", {
   }),
   /** The settings runtime, for a test setting (an extension's door is `api.registerSetting`). */
   settings: { registerSetting, setValue, getValue },
+  /** The kit's confirmation, for a test that asks one. */
+  confirm,
+  confirmEdit,
   /** Opens the Settings dialog on a target, as "Open settings" on the editor warning does. */
   openSettings,
   /** For a test panel's component (or tab badge), written in page script: React's createElement
@@ -98,6 +103,10 @@ exposeForTests("__kineticTest", {
 // The default commands (Undo and Redo among them) come before any extension, so an extension can
 // never take their keys; they live as long as the page.
 registerDefaultCommands();
+// An open question (the kit's `confirm`) holds the window's close too: main cancels the close and
+// says so, and the question comes forward (look/kit/close-guard.ts).
+onHeldChange((held) => void window.kinetic?.window.setCloseHeld(held).catch(() => {}));
+window.kinetic?.window.onCloseBlocked(() => void closeHeld());
 // The toasts' clock, so a test moves time on instead of sleeping: `hold` pauses the timers for the
 // test itself, `advance` makes time pass, `pauses` lists the pauses in force.
 exposeForTests("__kineticToasts", {

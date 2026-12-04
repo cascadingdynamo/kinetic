@@ -404,6 +404,26 @@ export default defineComponent<{ size: number; color: string }>({
     90000,
   );
 
+  it.skipIf(process.platform === "win32")(
+    "SIGTERM while a question holds the window's close still quits normally",
+    async () => {
+      const userDataDir = temp();
+      const diagnosticsDir = temp();
+      const first = await launch({ userDataDir, diagnosticsDir, folder: EXAMPLE_PROJECT });
+      await first.ui(`(window.__kineticTest.confirm({
+        title: "Delete everything?", action: "Delete", variant: "danger" }), 0)`);
+      await first.waitFor("!!document.querySelector('[data-confirm-host] dialog[open]')", {
+        label: "the question is open",
+      });
+      // the page's report of the hold has reached main
+      await first.settle();
+      await first.signal("SIGTERM");
+      const second = await launch({ userDataDir, diagnosticsDir });
+      await expectNoDialog(second);
+    },
+    90000,
+  );
+
   it("a CLI render with a throwing component between sessions → no dialog", async () => {
     const userDataDir = temp();
     const diagnosticsDir = temp();

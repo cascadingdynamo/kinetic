@@ -2,15 +2,17 @@
  * The window app: what `kinetic` with no arguments (or a project folder) starts. One instance
  * only: a second launch hands its folder to the first and exits. Closing the window quits.
  */
+
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { app, type BrowserWindow, ipcMain, Menu, screen } from "electron";
+import { app, type BrowserWindow, ipcMain, Menu, powerMonitor, screen } from "electron";
 import { diagnosticsDir } from "../diagnostics/index.js";
 import type { LastSession } from "../shared/bridge.js";
 import type { Notice } from "../shared/notices.js";
 import { coreSetting, coreSettings, LANGUAGE_ID } from "../shared/settings/core.js";
 import type { AppState } from "../shared/state-schema.js";
 import { REAL_IO, slowIo } from "./atomic-file.js";
+import { beginSystemQuit, holdWindowClose } from "./close-hold.js";
 import {
   clearFatalCrash,
   lastSession,
@@ -146,7 +148,14 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   });
   // The system asking us to end (logout, shutdown, Ctrl+C) is a normal quit, not a crash. On
   // Windows, logoff and shutdown come as the window's session-end instead (below).
-  for (const sig of ["SIGTERM", "SIGINT"] as const) process.on(sig, () => app.quit());
+  // Linux and macOS shutdown or logout that arrives as a power event rather than a signal
+  powerMonitor.on("shutdown", () => beginSystemQuit());
+  for (const sig of ["SIGTERM", "SIGINT"] as const)
+    process.on(sig, () => {
+      // a question held open would stop the quit, and the system will not wait for an answer
+      beginSystemQuit();
+      app.quit();
+    });
   handlers = registerBridgeHandlers({
     settings,
     diagnostics,
@@ -243,6 +252,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
       app.quit();
     });
   });
+  holdWindowClose(window);
   // Windows logoff or shutdown sends neither will-quit nor SIGTERM, only this, and Electron ends
   // the process right after it: everything it does is synchronous.
   handleSessionEnd({
