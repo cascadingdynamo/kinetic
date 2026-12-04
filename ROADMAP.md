@@ -54,6 +54,8 @@ Started 2026-12-03, the moment v0.8.0 (settings and strings) merged; the side st
 
 **Alongside M3, a patch fix: the Compact suggestion waits for a project** ([#173](https://github.com/cascadingdynamo/kinetic/issues/173), side stream). The "Compact layout fits this window better" toast is held until a project is open and the dock is on screen, then shown once per run; it goes away with the project and is not asked again (owner, 2026-12-04).
 
+**Alongside M3, tooling: the heavy lock takes turns** ([#176](https://github.com/cascadingdynamo/kinetic/issues/176), smaller work, in review). Every hold states an estimate (an `--estimate` over 30 min needs a reason), long holds give way between their units (stress runs, integration files) unless other work needs them, an overdue hold re-justifies or stops at its next unit, and `heavy-lock status` shows it all without joining the queue. Guide: `docs/guide/parallel-work.md`.
+
 ## Next, in this order
 
 1. **New project in the app** ([#59](https://github.com/cascadingdynamo/kinetic/issues/59)), just before the MCP server: with it, testing and feedback get easier (owner, 2026-12-03).
