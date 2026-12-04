@@ -646,7 +646,7 @@ describe.each([
         "Next to Timeline…",
       ]),
     );
-    expect(first).toEqual(expect.arrayContaining(["Maximise", "Close", "Close Others"]));
+    expect(first).toEqual(expect.arrayContaining(["Maximize", "Close", "Close Others"]));
     await clickMenuItem(a, "Next to Preview…");
     await until(
       a,

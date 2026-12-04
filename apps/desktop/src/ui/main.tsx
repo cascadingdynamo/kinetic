@@ -36,6 +36,7 @@ import { lastSessionAnswer } from "./shell/CrashDialog.js";
 import { startCore } from "./shell/core.js";
 import { MenuBar } from "./shell/MenuBar.js";
 import { toastTimers } from "./shell/Toasts.js";
+import { exposeSmokeTexts } from "./smoke-texts.js";
 import { useStore } from "./store.js";
 import { exposeForTests } from "./test-hooks.js";
 import { defineValueKind, defineValueType, requestValue } from "./values/index.js";
@@ -44,6 +45,8 @@ import { defineValueKind, defineValueType, requestValue } from "./values/index.j
 installUiDiagnostics(window);
 // Main's one ending (a quit, a closed window, a restart) asks the page to save what it holds.
 window.kinetic.app.onEnding(saveForEnding);
+// What the release smoke check reads: the shown text of the keys it names.
+exposeSmokeTexts(window);
 
 // A handle for the integration tests (and devtools): the preview worker, the loaded project and
 // the store.

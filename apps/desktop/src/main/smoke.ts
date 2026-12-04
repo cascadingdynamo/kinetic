@@ -5,6 +5,23 @@
  */
 export const SMOKE_TIMEOUT_MS = 60_000;
 
+/** The most keys the smoke check may ask the page for. */
+export const SMOKE_KEYS_MAX = 40;
+
+/**
+ * The strings keys scripts/package/smoke.sh names in KINETIC_SMOKE_KEYS (a JSON array of
+ * texts): the first 40, or none when the value is anything else.
+ */
+export function smokeKeysFromEnv(env: Record<string, string | undefined>): string[] {
+  try {
+    const v: unknown = JSON.parse(env.KINETIC_SMOKE_KEYS ?? "");
+    if (!Array.isArray(v) || !v.every((k) => typeof k === "string")) return [];
+    return v.slice(0, SMOKE_KEYS_MAX);
+  } catch {
+    return [];
+  }
+}
+
 export interface SmokeOptions {
   env: Record<string, string | undefined>;
   userData: string;
@@ -12,7 +29,7 @@ export interface SmokeOptions {
   sandbox: boolean;
   /**
    * More facts for the ok line, read once the shell has mounted: the languages this build has and
-   * the menu bar's words, so the smoke check can see a language file read from inside the
+   * the shown texts of the keys the check names, so the smoke check can see a language file read from inside the
    * package. They never replace the line's own keys; if they can't be read, the line says why
    * (`factsError`) and is still ok.
    */

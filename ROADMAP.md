@@ -46,6 +46,8 @@ Started 2026-12-03, the moment v0.8.0 (settings and strings) merged; the side st
 
 **Alongside M3, its own release: value homes** ([#126](https://github.com/cascadingdynamo/kinetic/issues/126), smaller work). A command that asks for a value edits it in the value's one home field when that panel is on screen, and otherwise in a quick box in the palette's place; no command opens a panel. G (Go to frame) is the first, so it works with the Preview closed. Branch `feat/value-homes`; M3's Timeline, Inspector and time-format tasks build on it.
 
+**Alongside M3, a patch release: English (UK)** ([#139](https://github.com/cascadingdynamo/kinetic/issues/139), side stream). The built-in English is US spelling, English (US) and English (UK) are two languages in the Language setting, and `en-GB` is the first real language file through the pipeline. A new `lang` commit type makes adding a language a patch release (owner, 2026-12-04).
+
 ## Next, in this order
 
 1. **New project in the app** ([#59](https://github.com/cascadingdynamo/kinetic/issues/59)), just before the MCP server: with it, testing and feedback get easier (owner, 2026-12-03).

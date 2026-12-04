@@ -31,7 +31,7 @@ export const settingsDialog = {
   "settings.dialog.tab.noProject": {
     text: "Open a project to change its settings.",
     slot: "tooltip",
-    note: "Tooltip of the Project segment of the Settings dialog while no project is open (the segment is greyed out).",
+    note: "Tooltip of the Project segment of the Settings dialog while no project is open (the segment is grayed out).",
   },
   "settings.dialog.sections": {
     text: "Sections",
@@ -56,12 +56,12 @@ export const settingsDialog = {
   "settings.dialog.resetSection.none": {
     text: "Every setting in {section} is at its default.",
     slot: "tooltip",
-    note: "Tooltip of the greyed-out Reset {section} item: nothing in the shown section differs from its default. {section} is the section's name (Appearance).",
+    note: "Tooltip of the grayed-out Reset {section} item: nothing in the shown section differs from its default. {section} is the section's name (Appearance).",
   },
   "settings.dialog.resetAll.none": {
     text: "Every Kinetic setting here is at its default.",
     slot: "tooltip",
-    note: "Tooltip of the greyed-out Reset All item: no Kinetic setting on the shown tab differs from its default (extension settings don't count).",
+    note: "Tooltip of the grayed-out Reset All item: no Kinetic setting on the shown tab differs from its default (extension settings don't count).",
   },
   "settings.resetAll.confirm.title": {
     text: "Reset all settings?",
@@ -301,7 +301,7 @@ export const settingsDialog = {
   "settings.video.background.title": {
     text: "Background",
     slot: "label",
-    note: "Settings dialog, Project tab, Video section: row label of the video's background colour.",
+    note: "Settings dialog, Project tab, Video section: row label of the video's background color.",
   },
   "settings.video.size.value": {
     text: "{width} × {height}",

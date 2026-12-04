@@ -559,7 +559,7 @@ function tabMenuItems(
     ...moves,
     ...(moves.length ? ["separator" as const] : []),
     {
-      label: maximized ? t("layout.tab.restore") : t("layout.tab.maximise"),
+      label: maximized ? t("layout.tab.restore") : t("layout.tab.maximize"),
       enabled: d.api.groups.length > 1 || maximized,
       run: () => (maximized ? layout.restore() : layout.maximize(panelId)),
       shortcut: t("layout.tab.doubleClick"),
