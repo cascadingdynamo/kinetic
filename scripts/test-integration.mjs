@@ -418,7 +418,10 @@ async function prepareRun(kind, key, hold) {
     since,
     key,
     units: true,
-    estimateMs: hold.estimateMin ? hold.estimateMin * 60_000 : estimateFor(kind, lastDuration(key)),
+    // --estimate is given outright (the cap refuses it without --long); else worked out
+    ...(hold.estimateMin
+      ? { estimateMs: hold.estimateMin * 60_000 }
+      : { typicalMs: estimateFor(kind, lastDuration(key)) }),
     ...(hold.longReason ? { longReason: hold.longReason } : {}),
     ...(hold.neededBy ? { neededBy: hold.neededBy } : {}),
   };

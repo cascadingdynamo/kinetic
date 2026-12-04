@@ -70,11 +70,12 @@ describe("parseArgs", () => {
       2 * 10 * MIN,
     );
     const seen = (k: string) => (k === runKey(["a.test.ts"]) ? 4 * MIN : null);
+    // a recorded time gets a margin: max(1.5 x, x + 10 min)
     expect(stressEstimateMs(parseArgs(["a.test.ts", "--runs", "5"], { cpus: 2 }), seen)).toBe(
-      20 * MIN,
+      30 * MIN,
     );
     const plain = (k: string) => (k === "integration a.test.ts" ? 3 * MIN : null);
-    expect(stressEstimateMs(parseArgs(["a.test.ts"], { cpus: 2 }), plain)).toBe(9 * MIN);
+    expect(stressEstimateMs(parseArgs(["a.test.ts"], { cpus: 2 }), plain)).toBe(19 * MIN);
     expect(stressEstimateMs(parseArgs(["--estimate", "50"], { cpus: 2 }), none)).toBe(50 * MIN);
   });
 

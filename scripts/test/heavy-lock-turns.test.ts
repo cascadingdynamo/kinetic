@@ -21,6 +21,7 @@ const {
   CAP_MS,
   CHECKOUT,
   DEFAULT_ESTIMATE_MS,
+  withMargin,
   OVERDUE_GRACE_MS,
   capProblem,
   eligible,
@@ -45,7 +46,7 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
 const MIN = 60_000;
 
 describe("estimates", () => {
-  it("default to the kind's typical time, else the last recorded time for the same job", () => {
+  it("default to the kind's typical time, else the last recorded time with a margin", () => {
     expect(DEFAULT_ESTIMATE_MS).toEqual({
       commit: 5 * MIN,
       files: 10 * MIN,
@@ -53,7 +54,10 @@ describe("estimates", () => {
       other: 30 * MIN,
     });
     expect(estimateFor("commit", null)).toBe(5 * MIN);
-    expect(estimateFor("suite", 12 * MIN)).toBe(12 * MIN);
+    // max(1.5 x, x + 10 min): a run a little slower than the last is never stopped for it
+    expect(estimateFor("suite", 12 * MIN)).toBe(22 * MIN);
+    expect(estimateFor("suite", 40 * MIN)).toBe(60 * MIN);
+    expect(withMargin(4 * MIN)).toBe(14 * MIN);
     expect(estimateFor("newer-kind", null)).toBe(30 * MIN);
     expect(estimateFor("files", Number.NaN)).toBe(10 * MIN);
   });
@@ -67,15 +71,36 @@ describe("estimates", () => {
     expect(lastDuration("integration a.test.ts", env)).toBe(7 * MIN);
     expect(existsSync(join(dir, "times-cache", "kinetic", "heavy-lock-times.json"))).toBe(true);
   });
+
+  it("treat a times file that is valid JSON but not an object as empty", () => {
+    for (const [i, text] of ["[1,2]", "null", "42", '"x"'].entries()) {
+      const env = { XDG_CACHE_HOME: join(dir, `times-odd-${i}`) };
+      mkdirSync(join(env.XDG_CACHE_HOME, "kinetic"), { recursive: true });
+      writeFileSync(join(env.XDG_CACHE_HOME, "kinetic", "heavy-lock-times.json"), text);
+      expect(lastDuration("k", env)).toBeNull();
+      recordDuration("k", 3 * MIN, env);
+      expect(lastDuration("k", env)).toBe(3 * MIN);
+    }
+  });
 });
 
 describe("the 30-minute cap", () => {
-  it("needs a reason for an estimate over 30 minutes", () => {
+  it("refuses an estimate given outright over 30 min by a job with units, without a reason", () => {
     expect(CAP_MS).toBe(30 * MIN);
     expect(capProblem({ estimateMs: 30 * MIN })).toBeNull();
-    expect(capProblem({ estimateMs: 31 * MIN })).toMatch(/over the 30 min cap.*--long/);
+    expect(capProblem({ estimateMs: 31 * MIN })).toMatchObject({
+      refuse: true,
+      message: expect.stringMatching(/over the 30 min cap.*--long/),
+    });
     expect(capProblem({ estimateMs: 31 * MIN, longReason: "10 runs for #88" })).toBeNull();
-    expect(capProblem({ estimateMs: 31 * MIN, longReason: "  " })).toMatch(/--long/);
+    expect(capProblem({ estimateMs: 31 * MIN, longReason: "  " })?.refuse).toBe(true);
+  });
+  it("only warns for a worked-out estimate (one slow run never locks a job out) or a job without units", () => {
+    expect(capProblem({ estimateMs: 45 * MIN, explicit: false })).toMatchObject({
+      refuse: false,
+      message: expect.stringMatching(/worked out from recorded times.*goes ahead.*--long/),
+    });
+    expect(capProblem({ estimateMs: 45 * MIN, units: false })?.refuse).toBe(false);
   });
 });
 
@@ -311,6 +336,22 @@ describe("statusLines", () => {
     expect(text).toMatch(/: overdue \(no units: it runs to the end\)/);
     expect(text).not.toContain("needed by");
   });
+  it("shows why a hold counts as needed without --needed-by", () => {
+    const plain = { ...holder, neededBy: undefined, checkout: "/w/top", branch: "fix/x" };
+    const top = statusLines(
+      { holder: plain, extendEntries: [], waiters: [], priority: "top\nother\n" },
+      t0,
+    ).join("\n");
+    expect(top).toContain("needed: the top of the priority list (does not give way");
+    const pr = statusLines(
+      { holder: plain, extendEntries: [], waiters: [], openPrs: new Set(["fix/x"]) },
+      t0,
+    ).join("\n");
+    expect(pr).toContain("needed: an open pull request");
+    const none = statusLines({ holder: plain, extendEntries: [], waiters: [] }, t0).join("\n");
+    expect(none).not.toContain("needed");
+  });
+
   it("shows a job that gave way, after those it let through", () => {
     const q = markYielding(
       [w(3, "co-b", { since: t0 }), w(9, "co-a", { since: t0, resumed: true, yieldingTo: [3] })],
@@ -379,6 +420,26 @@ describe("createGate (the integration runner's boundary between test files)", ()
     await gate.start(b);
     expect(a.said).toEqual(["stop 10 min past its estimate"]);
     expect(b.said).toEqual(["stop 10 min past its estimate"]);
+  });
+
+  it("a check or hand-over that throws stops the gate: no rejection, every file is answered", async () => {
+    for (const fail of ["check", "giveWay"]) {
+      const gate = createGate({
+        check: async () => {
+          if (fail === "check") throw new Error("holder gone");
+          return { action: "giveWay" };
+        },
+        giveWay: async () => {
+          throw new Error("holder gone");
+        },
+      });
+      const a = conn();
+      const b = conn();
+      await expect(gate.start(a)).resolves.toBeUndefined();
+      await expect(gate.start(b)).resolves.toBeUndefined();
+      expect(a.said).toEqual([expect.stringMatching(/^stop .*heavy lock failed.*holder gone/)]);
+      expect(b.said).toHaveLength(1);
+    }
   });
 
   it("a file that ends while the gate is deciding is not lost", async () => {
@@ -474,13 +535,13 @@ describe.skipIf(process.platform === "win32")("the heavy-lock CLI's new commands
     }
   }, 30_000);
 
-  it("refuses a hold estimated over 30 minutes without --long, and runs nothing", async () => {
+  it("a command (no units) estimated over 30 min without --long is warned, never refused", async () => {
     const marker = join(dir, "cap-cmd");
     const c = cli(["--estimate", "45", process.execPath, "-e", writeMarker(marker)]);
     const r = collect(c);
-    expect(await r.exited).toBe(2);
-    expect(r.out()).toMatch(/45 min is over the 30 min cap.*--long/);
-    expect(existsSync(marker)).toBe(false);
+    expect(await r.exited).toBe(0);
+    expect(r.out()).toMatch(/45 min is over the 30 min cap; it goes ahead/);
+    expect(existsSync(marker)).toBe(true);
   }, 30_000);
 
   it("extend re-justifies the hold of this checkout, logs it, and status shows it", async () => {
@@ -630,8 +691,18 @@ describe.skipIf(process.platform !== "linux")("giving way between units (in-proc
     const env = baseEnv();
     env.KINETIC_HEAVY_LOCK_FILE = join(dir, "cap.lock");
     await expect(
-      heavy.acquireHeavyLock({ env, log: () => {}, estimateMs: 31 * MIN }),
+      heavy.acquireHeavyLock({ env, log: () => {}, estimateMs: 31 * MIN, units: true }),
     ).rejects.toMatchObject({ code: "NEEDS_LONG" });
+    // worked out from recorded times: it goes ahead, with a warning
+    const lines: string[] = [];
+    const lock = await heavy.acquireHeavyLock({
+      env: { ...env },
+      log: (l: string) => lines.push(l),
+      typicalMs: 50 * MIN,
+      units: true,
+    });
+    await lock.release();
+    expect(lines.join("\n")).toMatch(/50 min is over the 30 min cap \(worked out/);
     expect(existsSync(`${env.KINETIC_HEAVY_LOCK_FILE}.holder.json`)).toBe(false);
   });
 
@@ -715,3 +786,116 @@ describe.skipIf(process.platform !== "linux")("the holder's final SIGKILL (#170 
     }
   }, 45_000);
 });
+
+/** A CLI job that waits for the lock, writes its marker, then holds it until its stdin ends. */
+function waiter(env: Record<string, string | undefined>, marker: string) {
+  const c = spawn(
+    process.execPath,
+    [
+      HELPER,
+      process.execPath,
+      "-e",
+      `${writeMarker(marker)} process.stdin.resume(); process.stdin.on("end", () => process.exit(0));`,
+    ],
+    { env, stdio: ["pipe", "ignore", "pipe"] },
+  );
+  let err = "";
+  c.stderr?.on("data", (d) => {
+    err += d;
+  });
+  const exited = new Promise((r) => c.on("exit", r));
+  return { c, err: () => err, exited };
+}
+
+describe.skipIf(process.platform !== "linux")(
+  "giving way: more than one waiter, and a death",
+  () => {
+    it("lets two waiting jobs through one after the other, then takes the lock back", async () => {
+      const env = baseEnv();
+      env.KINETIC_HEAVY_LOCK_FILE = join(dir, "chain.lock");
+      const lock = await heavy.acquireHeavyLock({ env: { ...env }, log: () => {}, units: true });
+      const [ma, mb] = [join(dir, "chain-a"), join(dir, "chain-b")];
+      const a = waiter(env, ma);
+      await vi.waitFor(() => expect(a.err()).toMatch(/1st in line/), { timeout: 10_000 });
+      const b = waiter(env, mb);
+      await vi.waitFor(() => expect(b.err()).toMatch(/2nd in line/), { timeout: 10_000 });
+      let back = false;
+      const turn = lock.boundary({ log: () => {} }).then((r: unknown) => {
+        back = true;
+        return r;
+      });
+      try {
+        await waitForMarker(ma);
+        expect(existsSync(mb)).toBe(false);
+        a.c.stdin?.end();
+        await a.exited;
+        // the second one goes next, before this job comes back
+        await waitForMarker(mb);
+        expect(back).toBe(false);
+        b.c.stdin?.end();
+        await b.exited;
+        expect(await turn).toEqual({ go: true, gaveWay: true });
+      } finally {
+        a.c.kill("SIGKILL");
+        b.c.kill("SIGKILL");
+        await lock.release();
+      }
+    }, 40_000);
+
+    it("an owner killed while it has given way: its guarded group dies, the job it let through is untouched, and the queue goes on", async () => {
+      const env = baseEnv();
+      env.KINETIC_HEAVY_LOCK_FILE = join(dir, "death.lock");
+      const [guardedM, waiterM, nextM] = ["death-guarded", "death-waiter", "death-next"].map((n) =>
+        join(dir, n),
+      ) as [string, string, string];
+      const child = JSON.stringify([
+        "-e",
+        `require("node:fs").writeFileSync(${JSON.stringify(`${guardedM}.tmp`)}, String(process.pid)); require("node:fs").renameSync(${JSON.stringify(`${guardedM}.tmp`)}, ${JSON.stringify(guardedM)}); setInterval(() => {}, 1000);`,
+      ]);
+      // the owner guards a group, then gives way at a boundary once a job waits
+      const script = `
+      import(${JSON.stringify(HELPER)}).then(async (h) => {
+        const lock = await h.acquireHeavyLock({ units: true });
+        h.spawnGuarded(lock, process.execPath, ${child}, { stdio: "ignore" });
+        for (;;) {
+          const d = lock.decide();
+          if (d.action === "giveWay") { await lock.giveWay(d.to, () => {}); break; }
+          await new Promise((r) => setTimeout(r, 100)); // wait-loop: polls the queue as a runner would between units
+        }
+        setInterval(() => {}, 1000);
+      });`;
+      const owner = spawn(process.execPath, ["--input-type=module", "-e", script], {
+        env,
+        stdio: ["pipe", "ignore", "ignore"],
+      });
+      const ownerExited = new Promise((r) => owner.on("exit", r));
+      let guarded = 0;
+      const w = waiter(env, waiterM);
+      try {
+        guarded = await waitForMarker(guardedM);
+        // the waiter runs: the owner has given way
+        await waitForMarker(waiterM);
+        owner.kill("SIGKILL");
+        await ownerExited;
+        await vi.waitFor(() => expect(alive(guarded)).toBe(false), { timeout: 15_000 });
+        expect(alive(w.c.pid as number)).toBe(true);
+        const status = execFileSync(process.execPath, [HELPER, "status"], {
+          env,
+          encoding: "utf8",
+        });
+        expect(status).not.toMatch(/gave way/);
+        w.c.stdin?.end();
+        expect(await w.exited).toBe(0);
+        // the lock is free for the next job
+        const next = waiter(env, nextM);
+        await waitForMarker(nextM);
+        next.c.stdin?.end();
+        expect(await next.exited).toBe(0);
+      } finally {
+        owner.kill("SIGKILL");
+        w.c.kill("SIGKILL");
+        if (guarded && alive(guarded)) process.kill(guarded, "SIGKILL");
+      }
+    }, 40_000);
+  },
+);

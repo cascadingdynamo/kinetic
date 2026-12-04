@@ -18,7 +18,8 @@ export const GATE_VAR = "KINETIC_LOCK_GATE";
  * "stop", message? }; `giveWay(decision)` hands the lock over and resolves once it is back.
  * A connection is { reply(line) }: "go", or "stop <why>". `start(c)` is a file asking to start,
  * `end(c)` a file that has ended (or whose connection closed). Returns promises that settle
- * once the gate has done what it can now.
+ * once the gate has done what it can now; they never reject: a check or hand-over that throws
+ * stops the gate, and every file waiting or still to come is told why.
  */
 export function createGate({ check, giveWay }) {
   const running = new Set();
@@ -37,12 +38,17 @@ export function createGate({ check, giveWay }) {
         again = false;
         if (pending.length === 0) break;
         if (!stopped) {
-          const d = await check();
-          if (d.action === "stop") stopped = d.message ?? "stopped";
-          else if (d.action === "giveWay") {
-            // a boundary only once nothing runs: the files still running end first
-            if (running.size > 0) continue;
-            await giveWay(d);
+          try {
+            const d = await check();
+            if (d.action === "stop") stopped = d.message ?? "stopped";
+            else if (d.action === "giveWay") {
+              // a boundary only once nothing runs: the files still running end first
+              if (running.size > 0) continue;
+              await giveWay(d);
+            }
+          } catch (e) {
+            // the lock may be gone (its holder died during a hand-over): run nothing unlocked
+            stopped = `stopped: the heavy lock failed at a boundary (${e?.message ?? e})`;
           }
         }
         for (const c of pending.splice(0)) {

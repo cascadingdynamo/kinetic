@@ -11,8 +11,9 @@
 //                   (default 2.5); 0 turns the check off
 //   --self-test     also print the busy-loop and thread counts (for the runner's own tests)
 //   --estimate MIN, --long "<reason>", --needed-by "<what waits on it>"   the heavy lock's hold
-//                   (#176): the estimate is the runs times the last run's time (else the kind's
-//                   typical time); over 30 min it needs --long. Between runs the runner gives
+//                   (#176): the estimate is the runs times the last run's time, with a margin
+//                   (else the kind's typical time); an --estimate over 30 min needs --long, a
+//                   worked-out one only warns. Between runs the runner gives
 //                   the lock way to waiting work (the busy loops stop meanwhile), unless
 //                   --needed-by; 10 min past its estimate it stops unless re-justified with
 //                   `node scripts/heavy-lock.mjs extend "<reason>"`
@@ -39,6 +40,7 @@ import {
   parseHoldFlags,
   recordDuration,
   spawnGuarded,
+  withMargin,
 } from "./heavy-lock.mjs";
 import { isMain } from "./is-main.mjs";
 import { killRecorded } from "./test-integration.mjs";
@@ -107,17 +109,17 @@ export const runKey = (files) => `stress-run ${files.join(" ")}`.trimEnd();
 
 /**
  * The hold's estimate in ms: --estimate, else the runs times one run's last recorded time
- * (under load, else a plain integration run of the same files), else the kind's typical time.
+ * (under load, else a plain integration run of the same files) with a margin (withMargin),
+ * else the runs times the kind's typical time.
  * `last(key)` reads the history.
  */
 export function stressEstimateMs(opts, last) {
   if (opts.hold?.estimateMin) return opts.hold.estimateMin * 60_000;
   const plain = `integration ${opts.files.join(" ")}`.trimEnd();
-  const perRun =
-    last(runKey(opts.files)) ??
-    last(plain) ??
-    DEFAULT_ESTIMATE_MS[opts.files.length > 0 ? "files" : "suite"];
-  return opts.runs * perRun;
+  const perRun = last(runKey(opts.files)) ?? last(plain);
+  // a recorded time gets a margin for a slower session; the kind's typical time is one already
+  if (perRun) return withMargin(opts.runs * perRun);
+  return opts.runs * DEFAULT_ESTIMATE_MS[opts.files.length > 0 ? "files" : "suite"];
 }
 
 /** The environment of each run: the GPU delay, when asked for, for the Electron harness. */
@@ -266,7 +268,10 @@ if (isMain(import.meta.url)) {
       maxWait: maxWaitS(process.env, 0),
       units: true,
       key: `stress ${opts.runs} ${opts.files.join(" ")}`.trimEnd(),
-      estimateMs: stressEstimateMs(opts, (k) => lastDuration(k)),
+      // --estimate is given outright (the cap refuses it without --long); else worked out
+      ...(opts.hold.estimateMin
+        ? { estimateMs: opts.hold.estimateMin * 60_000 }
+        : { typicalMs: stressEstimateMs(opts, (k) => lastDuration(k)) }),
       ...(opts.hold.longReason ? { longReason: opts.hold.longReason } : {}),
       ...(opts.hold.neededBy ? { neededBy: opts.hold.neededBy } : {}),
     });

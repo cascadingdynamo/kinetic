@@ -228,7 +228,12 @@ export const DEFAULT_ESTIMATE_MS = {
   suite: 15 * MIN_MS,
   other: 30 * MIN_MS,
 };
-/** An estimate over this needs a reason (`--long`). */
+/**
+ * An estimate over this needs a reason (`--long`). Only an estimate given outright
+ * (`--estimate`) by a job with units is refused without one; an estimate worked out from
+ * recorded times, or any job without units, gets a warning instead, so one slow run never locks
+ * a job out (it could never record a shorter time).
+ */
 export const CAP_MS = 30 * MIN_MS;
 /** Past its estimate (and extensions) by this much, a hold must re-justify (`extend`). */
 export const OVERDUE_GRACE_MS = 10 * MIN_MS;
@@ -236,20 +241,44 @@ export const OVERDUE_GRACE_MS = 10 * MIN_MS;
 export const DEFAULT_EXTEND_MIN = 15;
 export const MAX_EXTEND_MIN = 30;
 
-/** The estimate for a job of `kind`: `lastMs` (the last recorded time) if usable, else the kind's. */
+/**
+ * A recorded time with room for a slower run: the larger of 1.5 times it and it plus 10 min. An
+ * estimate equal to the last time would stop a run that is only a little slower, failing it for
+ * a reason that has nothing to do with the code.
+ */
+export const withMargin = (ms) => Math.max(ms * 1.5, ms + 10 * MIN_MS);
+
+/**
+ * The estimate for a job of `kind`: `lastMs` (the last recorded time) with a margin
+ * (`withMargin`) if usable, else the kind's typical time.
+ */
 export function estimateFor(kind, lastMs) {
-  if (Number.isFinite(lastMs) && lastMs > 0) return lastMs;
+  if (Number.isFinite(lastMs) && lastMs > 0) return withMargin(lastMs);
   return DEFAULT_ESTIMATE_MS[kind] ?? DEFAULT_ESTIMATE_MS.other;
 }
 
-/** Why an estimate cannot start (over the cap without a reason), or null. */
-export function capProblem({ estimateMs, longReason }) {
+/**
+ * What the cap says about a hold: null when it is within the cap or has a reason; else
+ * { refuse: true, message } for an estimate given outright by a job with units, or
+ * { refuse: false, message } (a warning) for a worked-out estimate or a job without units.
+ */
+export function capProblem({ estimateMs, longReason, explicit = true, units = true }) {
   if (estimateMs <= CAP_MS || (typeof longReason === "string" && longReason.trim())) return null;
-  return (
-    `this hold's estimate of ${Math.ceil(estimateMs / MIN_MS)} min is over the 30 min cap. ` +
-    'Say why it needs longer with --long "<reason>" (logged and shown in status), or run less ' +
-    "at once."
-  );
+  const min = Math.ceil(estimateMs / MIN_MS);
+  if (explicit && units)
+    return {
+      refuse: true,
+      message:
+        `this hold's estimate of ${min} min is over the 30 min cap. Say why it needs longer ` +
+        'with --long "<reason>" (logged and shown in status), or run less at once.',
+    };
+  return {
+    refuse: false,
+    message:
+      `heavy-lock: this hold's estimate of ${min} min is over the 30 min cap` +
+      `${explicit ? "" : " (worked out from recorded times)"}; it goes ahead. Next time say why ` +
+      'with --long "<reason>".',
+  };
 }
 
 /** The cache folder of the lock's own files (times, log): $XDG_CACHE_HOME/kinetic. */
@@ -279,9 +308,15 @@ function writeJsonFile(file, data) {
   renameSync(tmp, file);
 }
 
+/** The times file as a plain object ({} when missing, unreadable or not an object). */
+function readTimes(env) {
+  const all = readJson(durationsPath(env));
+  return all !== null && typeof all === "object" && !Array.isArray(all) ? all : {};
+}
+
 /** The time job `key` took when it last ran to the end, in ms, or null. */
 export function lastDuration(key, env = process.env) {
-  const ms = readJson(durationsPath(env))?.[key]?.ms;
+  const ms = readTimes(env)[key]?.ms;
   return Number.isFinite(ms) && ms > 0 ? ms : null;
 }
 
@@ -289,7 +324,7 @@ export function lastDuration(key, env = process.env) {
 export function recordDuration(key, ms, env = process.env) {
   if (!key || !Number.isFinite(ms) || ms <= 0) return;
   try {
-    const all = readJson(durationsPath(env)) ?? {};
+    const all = readTimes(env);
     all[key] = { ms: Math.round(ms), at: Date.now() };
     // keep the 200 most recent jobs
     const kept = Object.entries(all)
@@ -639,6 +674,7 @@ export function readQueue(env = process.env, { prune = true } = {}) {
     holder,
     waiters: markYielding(orderWaiters(readWaiters(lock, prune), priority, openPrs), holder?.pid),
     openPrs,
+    priority,
   };
 }
 
@@ -828,7 +864,10 @@ const minutes = (ms) => `${Math.round(ms / MIN_MS)} min`;
  * branch, command, estimate and extensions, time held and state, the long and needed-by
  * reasons, each extension's reason, and its progress. Pure.
  */
-export function statusLines({ holder, extendEntries = [], waiters, openPrs = null }, now) {
+export function statusLines(
+  { holder, extendEntries = [], waiters, openPrs = null, priority = "" },
+  now,
+) {
   const lines = queueLines({ holder, waiters, openPrs }, now);
   if (!holder) return lines;
   const name = typeof holder.checkout === "string" ? basename(holder.checkout) : "?";
@@ -846,10 +885,15 @@ export function statusLines({ holder, extendEntries = [], waiters, openPrs = nul
     out.push(`  estimate ${minutes(t.estimateMs)}${ext}, held ${duration(t.heldMs)}: ${state}`);
   } else out.push(`  held ${duration(t.heldMs)} (no estimate: an older copy of the script)`);
   if (holder.longReason) out.push(`  long: ${JSON.stringify(holder.longReason)}`);
+  const ranked = { ...holder, checkout: name };
   if (holder.neededBy)
     out.push(
       `  needed by: ${JSON.stringify(holder.neededBy)} (does not give way to lower-ranked work)`,
     );
+  else {
+    const why = holderNeeded(ranked, priority, openPrs);
+    if (why) out.push(`  needed: ${why} (does not give way to lower-ranked work)`);
+  }
   for (const e of extendEntries)
     out.push(`  extended ${Number(e.minutes)} min: ${JSON.stringify(String(e.reason))}`);
   if (holder.units === true)
@@ -1095,10 +1139,12 @@ export const cliJobKey = (kind, command) => `cli ${kind} ${command.split(CHECKOU
  * with `code: "GAVE_UP"` after `maxWait` seconds (0: no limit), with a message that says what
  * to do.
  *
- * Every hold states an estimate: `estimateMs`, else KINETIC_HEAVY_LOCK_ESTIMATE_MIN, else the
- * last recorded time of job `key`, else the kind's typical time (DEFAULT_ESTIMATE_MS). Over
- * CAP_MS it needs `longReason` (else it rejects with `code: "NEEDS_LONG"` before joining the
- * queue). `neededBy` says what waits on this hold, so it does not give way to lower-ranked
+ * Every hold states an estimate: `estimateMs` (given outright, as --estimate), else
+ * KINETIC_HEAVY_LOCK_ESTIMATE_MIN, else `typicalMs` (a caller's worked-out estimate), else the
+ * last recorded time of job `key` with a margin, else the kind's typical time
+ * (DEFAULT_ESTIMATE_MS). Over CAP_MS without `longReason`, a job with `units` and an estimate
+ * given outright rejects with `code: "NEEDS_LONG"` before joining the queue; any other only gets
+ * a warning (capProblem). `neededBy` says what waits on this hold, so it does not give way to lower-ranked
  * work. Both also come from KINETIC_HEAVY_LOCK_LONG and KINETIC_HEAVY_LOCK_NEEDED_BY, and are
  * logged. A holder with `units` calls `boundary()` between them (see there).
  */
@@ -1111,6 +1157,7 @@ export async function acquireHeavyLock({
   log = (line) => console.error(line),
   key = undefined,
   estimateMs = undefined,
+  typicalMs = undefined,
   longReason = env.KINETIC_HEAVY_LOCK_LONG,
   neededBy = env.KINETIC_HEAVY_LOCK_NEEDED_BY,
   units = false,
@@ -1138,15 +1185,21 @@ export async function acquireHeavyLock({
   }
   const jobKey = key ?? cliJobKey(kind, command);
   const envMin = Number(env.KINETIC_HEAVY_LOCK_ESTIMATE_MIN);
-  const estimate =
-    estimateMs ??
-    (Number.isFinite(envMin) && envMin > 0
-      ? envMin * MIN_MS
-      : estimateFor(kind, lastDuration(jobKey, env)));
+  const given = estimateMs ?? (Number.isFinite(envMin) && envMin > 0 ? envMin * MIN_MS : null);
+  const estimate = given ?? typicalMs ?? estimateFor(kind, lastDuration(jobKey, env));
   const long = reasonText(longReason);
   const needed = reasonText(neededBy);
-  const cap = capProblem({ estimateMs: estimate, longReason: long });
-  if (cap) throw Object.assign(new Error(cap), { code: "NEEDS_LONG" });
+  const cap = capProblem({
+    estimateMs: estimate,
+    longReason: long,
+    explicit: given !== null,
+    units: units === true,
+  });
+  if (cap?.refuse) throw Object.assign(new Error(cap.message), { code: "NEEDS_LONG" });
+  if (cap) {
+    log(cap.message);
+    logEvent(env, "over-cap", { checkout: basename(CHECKOUT), kind, estimate: minutes(estimate) });
+  }
   const lock = lockFile(env);
   checkLockPath(lock);
   const me = {
