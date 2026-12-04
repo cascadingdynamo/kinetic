@@ -2,13 +2,13 @@
  * Finds a read of the app straight after raw input, for the guard in no-input-reads.test.ts
  * (issue #149).
  *
- * The harness orders a read of the page (`app.ui`, a `waitFor` poll) after input sent before it:
- * it first waits until the page has handled that input (input-order.ts). So a read after `press`
- * or `typeText` sees what the keys' handlers did. What it cannot know is whether the effect has
- * happened by then: raw input (`app.input`, and the drag phases `app.press([x, y])`,
- * `app.moveHeld`, `app.release`) is mostly the pointer, whose effects (a hover, a scrub's value)
- * the page draws on its next frame; and a read of what is not the page (`capture`, the clipboard,
- * the title, a file on disk) is not ordered at all. So after raw input, the next statement that
+ * The harness orders every read of the app (`app.ui`, a `waitFor` poll, `capture`, the clipboard,
+ * the title) after input sent before it: it first waits until the page has handled that input
+ * (input-order.ts). So a read after `press` or `typeText` sees what the keys' handlers did. What
+ * it cannot know is whether the effect has happened by then: raw input (`app.input`, and the drag
+ * phases `app.press([x, y])`, `app.moveHeld`, `app.release`) is mostly the pointer, whose effects
+ * (a hover, a scrub's value, a copied text) the page makes on its next frame or later; and a file
+ * on disk is not ordered at all. So after raw input, the next statement that
  * reads the app must come after an awaited wait for the effect (`settle`, `whenSettled`,
  * `waitFor`, `expectChange`, `drag`, `vi.waitFor`, `expect.poll`, `tabInto`, or an awaited promise
  * made before the input: `const done = app.expectChange(…); app.input(…); await done;`), or carry

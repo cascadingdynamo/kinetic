@@ -2,7 +2,7 @@
  * No integration test window on the real screen (issue #154): the integration tests refuse to
  * start unless `npm run test:integration` started them (display-guard.ts).
  */
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -33,8 +33,18 @@ describe("displayProblem", () => {
   });
 });
 
+/** Ends `pid` and every process under it (a vitest that got past the guard, its Electrons). */
+function killTree(pid: number) {
+  try {
+    if (process.platform === "win32") spawnSync("taskkill", ["/pid", String(pid), "/T", "/F"]);
+    else process.kill(-pid, "SIGKILL");
+  } catch {
+    // already gone
+  }
+}
+
 describe("vitest started directly on the integration tests", () => {
-  it("fails fast, before any build or window, naming npm run test:integration", () => {
+  it("fails fast, before any build or window, naming npm run test:integration", async () => {
     const require = createRequire(import.meta.url);
     const pkg = require.resolve("vitest/package.json");
     const bin = join(dirname(pkg), require(pkg).bin.vitest);
@@ -45,14 +55,34 @@ describe("vitest started directly on the integration tests", () => {
       CI: _ci,
       ...env
     } = process.env;
+    // If the guard ever let it through, nothing may reach a screen: no display to connect to on
+    // Linux, and Electron run as plain Node (no window on any platform) everywhere.
+    const blind = {
+      ...env,
+      DISPLAY: ":kinetic-no-display",
+      WAYLAND_DISPLAY: "kinetic-no-display",
+      ELECTRON_RUN_AS_NODE: "1",
+    };
     const t = Date.now();
-    const run = spawnSync(
+    // its own process group, so a timeout ends it and everything it started
+    const child = spawn(
       process.execPath,
       [bin, "run", "--project", "integration", "apps/desktop/test/integration/app-shell.test.ts"],
-      { cwd: ROOT, env, encoding: "utf8", timeout: 60_000 },
+      { cwd: ROOT, env: blind, detached: process.platform !== "win32" },
     );
-    expect(run.status).not.toBe(0);
-    expect(`${run.stdout}${run.stderr}`).toMatch(/npm run test:integration/);
+    let out = "";
+    child.stdout?.on("data", (d) => {
+      out += d;
+    });
+    child.stderr?.on("data", (d) => {
+      out += d;
+    });
+    const timer = setTimeout(() => child.pid && killTree(child.pid), 30_000);
+    const code = await new Promise<number | null>((r) => child.on("exit", (c) => r(c)));
+    clearTimeout(timer);
+    if (child.pid) killTree(child.pid);
+    expect(code).not.toBe(0);
+    expect(out).toMatch(/npm run test:integration/);
     // nothing was built or launched: it stopped in the global setup
     expect(Date.now() - t).toBeLessThan(30_000);
   }, 60_000);

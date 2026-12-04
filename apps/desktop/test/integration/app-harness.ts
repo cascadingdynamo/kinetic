@@ -422,27 +422,15 @@ export async function launchApp(o: {
       release(to);
       await settle();
     },
-    async errors() {
-      return await driver.call<string[]>({ cmd: "errors" });
-    },
-    async folders() {
-      return await driver.call<string[]>({ cmd: "folders" });
-    },
-    async clipboardText() {
-      return await driver.call<string>({ cmd: "clipboard" });
-    },
-    async title() {
-      return await driver.call<string>({ cmd: "title" });
-    },
+    errors: () => order.readOther(() => driver.call<string[]>({ cmd: "errors" })),
+    folders: () => order.readOther(() => driver.call<string[]>({ cmd: "folders" })),
+    clipboardText: () => order.readOther(() => driver.call<string>({ cmd: "clipboard" })),
+    title: () => order.readOther(() => driver.call<string>({ cmd: "title" })),
     async closeWindow() {
       return (await driver.call<{ open: boolean }>({ cmd: "closeWindow" })).open;
     },
-    async zoom() {
-      return await driver.call<number>({ cmd: "zoom" });
-    },
-    async nativeMenu() {
-      return await driver.call<boolean>({ cmd: "nativeMenu" });
-    },
+    zoom: () => order.readOther(() => driver.call<number>({ cmd: "zoom" })),
+    nativeMenu: () => order.readOther(() => driver.call<boolean>({ cmd: "nativeMenu" })),
     async desktopName() {
       return await driver.call<string | null>({ cmd: "desktopName" });
     },
@@ -454,7 +442,9 @@ export async function launchApp(o: {
     },
     async capture(rect) {
       return Buffer.from(
-        await driver.call<string>({ cmd: "capture", ...(rect ? { rect } : {}) }),
+        await order.readOther(() =>
+          driver.call<string>({ cmd: "capture", ...(rect ? { rect } : {}) }),
+        ),
         "base64",
       );
     },

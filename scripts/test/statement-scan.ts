@@ -6,6 +6,11 @@
  * body too) each line may start a statement. A `{` opens a block, not a literal, after `)`, `=>`,
  * `else`, `try`, `finally`, `do`, `;`, another block's `{`, or at the start of a line that is
  * not inside a bracket. Comments are skipped; string and template contents are not read as code.
+ *
+ * A heuristic, not a parser: a template's `${…}` is read as template text (a `{` or `` ` `` in it
+ * is not tracked), and a regex literal is read as code, so a bracket or quote inside one (`/[(]/`)
+ * can throw the bracket count off until the file's next balanced point. Test files rarely do
+ * either near input; if a scan misreads one, move the regex into a const.
  */
 
 export interface Statement {

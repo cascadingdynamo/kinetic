@@ -43,6 +43,38 @@ async function run<T>(f: ReturnType<typeof fake>, p: Promise<T>): Promise<T> {
 }
 
 describe("inputOrder", () => {
+  it("a read of what is not the page (clipboard, pixels, title) after a key waits for it too", async () => {
+    const f = fake();
+    f.o.input("ctrl+c");
+    const clip = f.o.readOther(async () => {
+      f.log.push("clipboard");
+      return "text";
+    });
+    await Promise.resolve();
+    expect(f.log).toEqual(["send ctrl+c", "handled"]);
+    expect(await run(f, clip)).toBe("text");
+    expect(f.log).toEqual(["send ctrl+c", "handled", "clipboard"]);
+  });
+
+  it("a barrier that fails fails its read only: the next read sends a new one", async () => {
+    const log: string[] = [];
+    let fail = true;
+    const o = inputOrder<string>({
+      send: (ev) => log.push(`send ${ev}`),
+      barrier: async () => log.push("barrier"),
+      handled: async () => {
+        log.push("handled");
+        if (fail) throw new Error("no answer");
+      },
+      evalUi: async (js) => js,
+    });
+    o.input("k");
+    await expect(o.read("a")).rejects.toThrow("no answer");
+    fail = false;
+    expect(await o.read("b")).toBe("b");
+    expect(log).toEqual(["send k", "handled", "handled"]);
+  });
+
   it("a read after input waits until the page has handled it, then reads", async () => {
     const f = fake();
     f.o.input("5");

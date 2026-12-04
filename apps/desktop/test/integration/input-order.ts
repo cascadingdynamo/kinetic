@@ -6,7 +6,8 @@
  * code goes another way and can overtake it. So every read of the page (`read`) that comes after
  * input sent since the last barrier first waits until the page has handled that input (`handled`:
  * a marker key through the same queue, no frame wait). A read straight after a key then sees what
- * the key's handlers did (issue #149). What the page does later (on a frame, a timer, an IPC
+ * the key's handlers did (issue #149). Reads of what is not the page (`readOther`: pixels, the
+ * clipboard, the title) wait the same way. What the page does later (on a frame, a timer, an IPC
  * answer) still needs a wait for its effect (`waitFor`, `expectChange`, `settle`).
  *
  * While an `expectChange` makes its first check, input is queued behind it, in order.
@@ -30,6 +31,9 @@ export interface InputOrder<Ev> {
   settle(): Promise<void>;
   /** Evaluates `js` once every input sent before the call has been handled. */
   read(js: string): Promise<unknown>;
+  /** Runs `get` (a read of what is not the page: pixels, the clipboard, the title, main's state)
+      once every input sent before the call has been handled. */
+  readOther<T>(get: () => Promise<T>): Promise<T>;
   /** `js`'s value before any input sent after the call (an `expectChange`'s first check): later
       input is held until it has answered. Input sent before the call is settled first. */
   firstCheck(js: string): Promise<unknown>;
@@ -63,7 +67,15 @@ export function inputOrder<Ev>(d: OrderDeps<Ev>): InputOrder<Ev> {
     while (held) await held;
     if (unsettled) {
       unsettled = false;
-      ordering = d.handled();
+      const sent = d.handled();
+      ordering = sent;
+      // a barrier that fails (a timeout) fails the reads waiting on it, not every later one: the
+      // input it covered counts as unhandled again, so the next read sends a new barrier
+      sent.catch(() => {
+        if (ordering !== sent) return;
+        ordering = Promise.resolve();
+        unsettled = true;
+      });
     }
     await ordering;
   };
@@ -79,6 +91,10 @@ export function inputOrder<Ev>(d: OrderDeps<Ev>): InputOrder<Ev> {
     async read(js) {
       await handled();
       return await d.evalUi(js);
+    },
+    async readOther(get) {
+      await handled();
+      return await get();
     },
     firstCheck(js) {
       // Behind any input already held (another expectChange's), and after every input sent so

@@ -94,7 +94,7 @@ export function chooseDisplay({ platform, env, tools, runtimePrivate }) {
       shared
         ? "the runtime folder (XDG_RUNTIME_DIR) is not private to you, so no virtual display can be made"
         : "no virtual display tool (kwin_wayland, xvfb-run) found"
-    }: their windows would open on your screen. Install xvfb (xvfb-run), or set KINETIC_VDISPLAY=0 to run them on the real display.`,
+    }: their windows would open on your screen. Install xvfb (xvfb-run), or set KINETIC_VDISPLAY=0 to run them on the real display (KINETIC_VDISPLAY=fallback does not cover this: it only applies when a private display was found but failed to start).`,
   };
 }
 
