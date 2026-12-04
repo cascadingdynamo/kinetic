@@ -399,6 +399,10 @@ describe("InlineNumber field in the real window", () => {
 
   it("while typing, dragging the name keeps a valid entry and scrubs from it", async () => {
     await set(0, "0");
+    // the showcase holds one colour field in its error: its tip is always there
+    const heldTips = (await app.ui(
+      "document.querySelectorAll('.k-inline-num-error').length",
+    )) as number;
     click(await centre(0, ".k-inline-num-box"));
     await vi.waitFor(async () => expect(await typing(0)).toBe(true), { timeout: INPUT_WAIT_MS });
     type("5");
@@ -410,7 +414,7 @@ describe("InlineNumber field in the real window", () => {
     type("abc");
     await scrubBy(await centre(0, ".k-inline-num-name"), 40);
     expect(await value(0)).toBe("25");
-    expect(await app.ui("document.querySelectorAll('.k-inline-num-error').length")).toBe(0);
+    expect(await app.ui("document.querySelectorAll('.k-inline-num-error').length")).toBe(heldTips);
     await app.ui("(document.activeElement.blur(), true)");
   });
 

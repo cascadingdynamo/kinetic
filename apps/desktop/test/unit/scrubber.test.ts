@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   clampRange,
   frameAt,
+  labelsClear,
   rulerMarks,
   scrubberKey,
   TICK_GAP_PX,
@@ -125,5 +126,43 @@ describe("rulerMarks", () => {
   it("no width or one frame: nothing to draw but frame 0", () => {
     expect(marks(449, 30, 0)).toEqual({ minor: [], major: [], labels: [] });
     expect(marks(0, 30, 600).labels).toEqual([0]);
+  });
+});
+
+describe("labelsClear: a label never sits under the playhead or a bracket", () => {
+  // 450 frames over 449 px: one pixel a frame; the playhead's triangle 12 px, a bracket 8 px
+  const geo = { last: 449, width: 449, labelPx: 30, headW: 12, handleW: 8 };
+  const labels = [0, 100, 200, 300, 400];
+  it("with nothing to avoid, every label stays", () => {
+    expect(labelsClear({ ...geo, labels })).toEqual(labels);
+  });
+  it("hides the label the playhead is on, and one it overlaps", () => {
+    // playhead at 100: zone 94..106; label 100 starts there
+    expect(labelsClear({ ...geo, labels, playhead: 100 })).toEqual([0, 200, 300, 400]);
+    // a label whose text (100..130) reaches the playhead's zone from the left
+    expect(labelsClear({ ...geo, labels, playhead: 120 })).toEqual([0, 200, 300, 400]);
+    // a playhead clear of every label's text hides nothing
+    expect(labelsClear({ ...geo, labels, playhead: 160 })).toEqual(labels);
+  });
+  it("hides labels under the in bracket (before its point) and the out bracket (after it)", () => {
+    // in at 200: bracket 192..200; the label at 200 starts right after it and stays
+    expect(labelsClear({ ...geo, labels, inPoint: 200 })).toEqual(labels);
+    // in at 215: bracket 207..215 sits over the text of the label at 200 (200..230)
+    expect(labelsClear({ ...geo, labels, inPoint: 215 })).toEqual([0, 100, 300, 400]);
+    // out at 300: bracket 300..308 is over the label at 300
+    expect(labelsClear({ ...geo, labels, outPoint: 300 })).toEqual([0, 100, 200, 400]);
+  });
+  it("a one-frame ruler has nothing to avoid", () => {
+    expect(
+      labelsClear({
+        last: 0,
+        width: 100,
+        labelPx: 30,
+        headW: 12,
+        handleW: 8,
+        playhead: 0,
+        labels: [0],
+      }),
+    ).toEqual([0]);
   });
 });

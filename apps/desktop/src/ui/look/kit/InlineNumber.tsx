@@ -45,6 +45,7 @@ import {
   useState,
 } from "react";
 import { t } from "../../../shared/strings/index.js";
+import { errorTip } from "./error-tip.js";
 import { focusModality, type Modality, restoreFocus } from "./focus-modality.js";
 import { clampNumber, parseNumber } from "./NumberField.js";
 import {
@@ -59,7 +60,6 @@ import {
 } from "./number-scrub.js";
 import { Tooltip } from "./Tooltip.js";
 import type { Text } from "./text.js";
-import { errorTip } from "./use-error-tip.js";
 import { useIsCut } from "./use-is-cut.js";
 
 export interface InlineNumberHandle {

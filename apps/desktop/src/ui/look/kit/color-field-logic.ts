@@ -56,6 +56,18 @@ export function settleHex(
   return { state: HEX_IDLE, commit: next === formatColor(readColor(value)) ? undefined : next };
 }
 
+/**
+ * Leaving the box, as InlineNumber's blur: a good code is kept, a bad one is dropped quietly (the
+ * box shows the value again, no flag, no tip). The tip is for Enter while the box has the focus.
+ */
+export function blurHex(
+  state: HexState,
+  value: string,
+): { state: HexState; commit: string | undefined } {
+  const r = settleHex(state, value);
+  return r.state.invalid ? { state: HEX_IDLE, commit: undefined } : r;
+}
+
 /** Esc: back to the last kept colour. `handled` is false when there was nothing to undo (Esc is
     then a dialog's). */
 export function escapeHex(state: HexState): { state: HexState; handled: boolean } {

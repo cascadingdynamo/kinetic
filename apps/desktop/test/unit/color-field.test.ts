@@ -11,6 +11,7 @@ import { ColorField, type ColorFieldProps } from "../../src/ui/look/kit/ColorFie
 import {
   alphaByte,
   alphaPercent,
+  blurHex,
   escapeHex,
   HEX_IDLE,
   pickerSession,
@@ -119,6 +120,16 @@ describe("the hex box", () => {
       expect(r.commit, bad).toBeUndefined();
       expect(r.state, bad).toEqual({ draft: bad, invalid: true });
     }
+  });
+  it("leaving the box keeps a good code, as InlineNumber does", () => {
+    expect(blurHex(typeHex("#00FF00"), value)).toEqual({ state: HEX_IDLE, commit: "#00ff00" });
+    expect(blurHex(typeHex("00ff00"), "#ff6a4d80").commit).toBe("#00ff0080");
+  });
+  it("leaving the box with a bad code drops the draft quietly: no flag, no tip", () => {
+    for (const bad of ["red", "#12", "#ff6a4d80", ""])
+      expect(blurHex(typeHex(bad), value), bad).toEqual({ state: HEX_IDLE, commit: undefined });
+    // Enter is where a bad code is told about
+    expect(settleHex(typeHex("#12"), value).state.invalid).toBe(true);
   });
   it("Esc puts back the last kept colour and clears the flag", () => {
     const bad = settleHex(typeHex("#12"), value).state;

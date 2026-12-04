@@ -9,10 +9,11 @@
  * The hex box shows and takes `#rrggbb` only (a missing `#` is added); alpha is the % field's,
  * and typing a code keeps the current alpha. A typed code is kept on Enter or when the box loses
  * focus; until then it is a draft. Esc puts back the last kept colour. A code that is not a
- * colour keeps the draft, rings the box and shows InlineNumber's floating error tip (what is
- * wrong, what to type), so nothing moves. A change of `value` from outside (undo) drops the
+ * colour, on Enter, keeps the draft, rings the box and shows InlineNumber's floating error tip
+ * (what is wrong, what to type), so nothing moves; leaving the box with one drops the draft
+ * quietly, as InlineNumber's blur does. A change of `value` from outside (undo) drops the
  * draft. `mixed` (several clips, different colours) shows a split swatch and an empty box with
- * a dash; typing a code or picking sets them all, each keeping its own alpha is the caller's.
+ * a dash; typing a code or picking sets them all (the caller keeps each clip's own alpha).
  * `name` is the visible name, cut with an ellipsis at its fixed width (its tooltip then).
  * One drag in the system picker is one gesture: `onGestureStart` on its first change,
  * `onGestureEnd(true)` when the picker closes with a colour or the swatch loses focus (the
@@ -23,6 +24,7 @@ import { type CSSProperties, useEffect, useId, useRef, useState } from "react";
 import { t } from "../../../shared/strings/index.js";
 import {
   alphaPercent,
+  blurHex,
   escapeHex,
   HEX_IDLE,
   type HexState,
@@ -34,10 +36,10 @@ import {
   withAlphaPercent,
   withPicked,
 } from "./color-field-logic.js";
+import { errorTip } from "./error-tip.js";
 import { InlineNumber } from "./InlineNumber.js";
 import { Tooltip } from "./Tooltip.js";
 import type { Text } from "./text.js";
-import { errorTip } from "./use-error-tip.js";
 import { useIsCut } from "./use-is-cut.js";
 
 /** The mark the hex box shows for several different colours (a symbol, not words). */
@@ -52,6 +54,9 @@ export interface ColorFieldProps {
   name: Text<"label">;
   /** Several clips with different colours. */
   mixed?: boolean;
+  /** Holds the error ring and tip, as a bad typed code does: a caller whose own rule refused the
+      colour, or a showcase showing the tip. */
+  invalid?: boolean;
   disabled?: boolean;
   onGestureStart?: () => void;
   onGestureEnd?: (committed: boolean) => void;
@@ -64,6 +69,7 @@ export function ColorField({
   onChange,
   name,
   mixed = false,
+  invalid = false,
   disabled,
   onGestureStart,
   onGestureEnd,
@@ -74,6 +80,7 @@ export function ColorField({
   const errorId = `${id}-error`;
   const color = readColor(value);
   const [hex, setHex] = useState<HexState>(HEX_IDLE);
+  const bad = hex.invalid || invalid;
   const shown = hex.draft ?? (mixed ? "" : rgbHex(color));
   const hexEl = useRef<HTMLInputElement>(null);
   const nameEl = useRef<HTMLSpanElement>(null);
@@ -83,8 +90,8 @@ export function ColorField({
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the value changes
   useEffect(() => setHex(HEX_IDLE), [value]);
 
-  const settle = () => {
-    const r = settleHex(hex, value);
+  const settle = (leaving: boolean) => {
+    const r = (leaving ? blurHex : settleHex)(hex, value);
     setHex(r.state);
     if (r.commit !== undefined) onChange(r.commit);
   };
@@ -160,14 +167,14 @@ export function ColorField({
           maxLength={7}
           placeholder={mixed ? MIXED_MARK : undefined}
           aria-label={t("kit.colorField.hex")}
-          aria-invalid={hex.invalid || undefined}
-          aria-describedby={hex.invalid ? errorId : undefined}
+          aria-invalid={bad || undefined}
+          aria-describedby={bad ? errorId : undefined}
           disabled={disabled}
           value={shown}
           onChange={(e) => setHex(typeHex(e.target.value))}
-          onBlur={settle}
+          onBlur={() => settle(true)}
           onKeyDown={(e) => {
-            if (e.key === "Enter") settle();
+            if (e.key === "Enter") settle(false);
             else if (e.key === "Escape") {
               const r = escapeHex(hex);
               if (!r.handled) return; // not ours: a dialog's
@@ -196,7 +203,7 @@ export function ColorField({
       {errorTip(
         errorId,
         hexEl,
-        hex.invalid ? { what: t("kit.colorField.hexWhat"), fix: t("kit.colorField.hexFix") } : null,
+        bad ? { what: t("kit.colorField.hexWhat"), fix: t("kit.colorField.hexFix") } : null,
       )}
     </div>
   );

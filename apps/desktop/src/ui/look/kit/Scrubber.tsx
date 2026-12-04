@@ -32,7 +32,7 @@ import { t } from "../../../shared/strings/index.js";
 import { formatTime, framesPerSecond, type TimeFormat } from "../../../shared/time-format.js";
 import type { Scrub } from "./number-scrub.js";
 import { wireScrub } from "./number-scrub.js";
-import { clampRange, frameAt, rulerMarks, scrubberKey } from "./scrubber-math.js";
+import { clampRange, frameAt, labelsClear, rulerMarks, scrubberKey } from "./scrubber-math.js";
 import type { Text } from "./text.js";
 
 export interface ScrubberProps {
@@ -89,6 +89,8 @@ export function Scrubber({
   const probe = useRef<HTMLSpanElement>(null);
   const [width, setWidth] = useState(0);
   const [labelPx, setLabelPx] = useState(0);
+  /** The playhead's triangle and a bracket, in pixels (the tokens), for keeping labels clear. */
+  const [markPx, setMarkPx] = useState({ head: 0, handle: 0 });
   const [dragging, setDragging] = useState<Part | null>(null);
   /** Cancels a running drag (the Scrubber unmounting mid-drag). */
   const abort = useRef<(() => void) | null>(null);
@@ -104,7 +106,12 @@ export function Scrubber({
   useLayoutEffect(() => {
     const el = ruler.current;
     if (!el) return;
-    const measure = () => setWidth(el.clientWidth);
+    const measure = () => {
+      setWidth(el.clientWidth);
+      const css = getComputedStyle(el);
+      const px = (name: string) => Number.parseFloat(css.getPropertyValue(name)) || 0;
+      setMarkPx({ head: px("--k-scrubber-head-w"), handle: px("--k-scrubber-handle-w") });
+    };
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(el);
@@ -131,6 +138,20 @@ export function Scrubber({
   const second = framesPerSecond(fps);
   const marks = rulerMarks({ last, fps, width, labelPx });
   const majors = new Set(marks.major);
+  // Labels the playhead or a bracket would sit on are hidden in place (never removed: no moves).
+  const clear = new Set(
+    labelsClear({
+      labels: marks.labels,
+      last,
+      width,
+      labelPx,
+      headW: markPx.head,
+      handleW: markPx.handle,
+      playhead: value,
+      inPoint: range?.inPoint,
+      outPoint: range?.outPoint,
+    }),
+  );
 
   const drag = (e: ReactPointerEvent<HTMLElement>, part: Part) => {
     if (e.button !== 0 || abort.current) return;
@@ -251,7 +272,13 @@ export function Scrubber({
             />
           ))}
           {marks.labels.map((f) => (
-            <span key={`l${f}`} className="k-scrubber-label" style={at(f, last)}>
+            <span
+              key={`l${f}`}
+              className={
+                clear.has(f) ? "k-scrubber-label" : "k-scrubber-label k-scrubber-label--under"
+              }
+              style={at(f, last)}
+            >
               {formatTime(f, fps, format, "label")}
             </span>
           ))}

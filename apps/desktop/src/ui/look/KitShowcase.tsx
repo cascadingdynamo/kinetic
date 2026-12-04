@@ -151,6 +151,10 @@ function ColorKeyDemo() {
       />
       <ColorField name={u("Shadow")} value={shadow} onChange={setShadow} />
       <ColorField name={u("Disabled")} value={fill} onChange={noop} disabled />
+      {/* held in its error, so the floating tip is in the snapshots; room kept under it */}
+      <div className="k-kit-tiproom">
+        <ColorField name={u("Invalid")} value={fill} onChange={noop} invalid />
+      </div>
       <div className="k-kit-row">
         {easings.map((easing) => (
           <KeyButton

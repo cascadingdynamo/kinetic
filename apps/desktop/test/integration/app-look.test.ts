@@ -268,7 +268,13 @@ describe("kit behaviour", () => {
     };
     const hexValue = () => a.ui(`${hex}.value`);
     const invalid = () => a.ui(`${hex}.getAttribute('aria-invalid')`);
-    const tip = () => a.ui("document.querySelector('[role=alert]')?.textContent ?? ''");
+    // this field's own tip (the showcase holds another field in its error, so not "the alert")
+    const tip = () =>
+      a.ui(
+        `document.getElementById(${hex}.getAttribute('aria-describedby') ?? '')?.textContent ?? ''`,
+      );
+    const tipCount = () => a.ui("document.querySelectorAll('.k-inline-num-error').length");
+    const baseTips = await tipCount();
     const rowBox = () => a.ui(`JSON.stringify(${field}.getBoundingClientRect())`);
     const before = await rowBox();
     // the row is as tall as a number row (the parts are --k-num-field-h)
@@ -300,6 +306,16 @@ describe("kit behaviour", () => {
     });
     expect(await invalid()).toBeNull();
     expect(await tip()).toBe("");
+
+    // leaving the box with a bad code drops the draft quietly: no flag, no tip (Enter tells)
+    await replaceWith("#12");
+    await a.ui("(document.activeElement.blur(), true)");
+    await vi.waitFor(async () => expect(await hexValue()).toBe("#00ff00"), {
+      timeout: INPUT_WAIT_MS,
+    });
+    expect(await invalid()).toBeNull();
+    expect(await tip()).toBe("");
+    expect(await tipCount()).toBe(baseTips);
 
     // leaving the box keeps a good code too
     await replaceWith("#0000ff");

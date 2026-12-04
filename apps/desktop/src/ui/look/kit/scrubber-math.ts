@@ -130,3 +130,34 @@ export function rulerMarks(o: {
     labels: every(labelStep, last).filter((f) => f * ppf + o.labelPx <= width),
   };
 }
+
+/**
+ * The labels (frames) that sit clear of the playhead's triangle and the range's brackets. A label
+ * whose text (`labelPx` from its frame) would run under one of them is left out, so no mark is
+ * drawn over words: the time under the playhead is the playhead's, and the brackets read as
+ * brackets. The label keeps its place on the ruler (the caller hides it, never removes it), so
+ * nothing moves. `headW` and `handleW` are the marks' widths in pixels, from the tokens.
+ */
+export function labelsClear(o: {
+  labels: number[];
+  last: number;
+  width: number;
+  labelPx: number;
+  headW: number;
+  handleW: number;
+  playhead?: number | undefined;
+  inPoint?: number | undefined;
+  outPoint?: number | undefined;
+}): number[] {
+  if (o.last <= 0 || o.width <= 0) return o.labels;
+  const px = (f: number) => (f / o.last) * o.width;
+  const zones: [number, number][] = [];
+  if (o.playhead !== undefined)
+    zones.push([px(o.playhead) - o.headW / 2, px(o.playhead) + o.headW / 2]);
+  if (o.inPoint !== undefined) zones.push([px(o.inPoint) - o.handleW, px(o.inPoint)]);
+  if (o.outPoint !== undefined) zones.push([px(o.outPoint), px(o.outPoint) + o.handleW]);
+  return o.labels.filter((f) => {
+    const x = px(f);
+    return !zones.some(([z0, z1]) => x < z1 && x + o.labelPx > z0);
+  });
+}

@@ -122,7 +122,7 @@ const SLOTS: Record<string, [prop: string, type: string][]> = {
     ["title", 'Text<"tooltip">'],
   ],
   "ColorField.tsx": [["name", 'Text<"label">']],
-  "use-error-tip.tsx": [
+  "error-tip.tsx": [
     ["what", 'Text<"errorWhat">'],
     ["fix", 'Text<"errorFix">'],
   ],

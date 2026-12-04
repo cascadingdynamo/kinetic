@@ -1173,6 +1173,10 @@ textarea {
   line-height: 1;
   white-space: nowrap;
 }
+/* a label the playhead or a bracket would sit on: hidden, its room kept */
+.k-scrubber-label--under {
+  opacity: 0;
+}
 /* the widest label, measured for the labels' room; never seen */
 .k-scrubber-probe {
   left: 0;
@@ -1822,6 +1826,9 @@ button.k-status-item:hover {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(var(--k-kit-colorfield-w), 1fr));
   gap: var(--k-space-4);
+}
+.k-kit-tiproom {
+  padding-bottom: var(--k-kit-tip-room);
 }
 .k-kit-rowbtn {
   align-items: center;
