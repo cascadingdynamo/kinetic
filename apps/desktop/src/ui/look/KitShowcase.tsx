@@ -3,7 +3,7 @@
  * checks at 1280x800 and 4K. Not a product screen.
  */
 import { type ReactNode, useCallback, useRef, useState } from "react";
-import { userText } from "../../shared/strings/index.js";
+import { t, userText } from "../../shared/strings/index.js";
 import {
   AlertIcon,
   CheckIcon,
@@ -38,6 +38,7 @@ import { Badge, BadgeSlot } from "./kit/Badge.js";
 import { BadgeGroup, BadgeWordsProvider } from "./kit/BadgeGroup.js";
 import { Button } from "./kit/Button.js";
 import { Checkbox } from "./kit/Checkbox.js";
+import { ConfirmDialog } from "./kit/ConfirmDialog.js";
 import { Dialog } from "./kit/Dialog.js";
 import { EmptyState } from "./kit/EmptyState.js";
 import { Fieldset } from "./kit/Fieldset.js";
@@ -109,6 +110,7 @@ export function KitShowcase({
   const [withLog, setWithLog] = useState(true);
   const [preset, setPreset] = useState("Kate");
   const [dialog, setDialog] = useState(false);
+  const [dontAsk, setDontAsk] = useState(false);
   const [fullScreen, setFullScreen] = useState(true);
   const [quality, setQuality] = useState<"draft" | "half" | "full">("half");
   const [section, setSection] = useState<"appearance" | "editing" | "video">("appearance");
@@ -651,6 +653,29 @@ export function KitShowcase({
         >
           {dialogBody}
         </Dialog>
+      </section>
+
+      <section className="k-kit-panel k-kit-wide" aria-label="ConfirmDialog">
+        <h3 className="k-kit-head">ConfirmDialog</h3>
+        <ConfirmDialog
+          inline
+          open
+          title={u("Delete layout preset?")}
+          body={u("The preset is removed from this computer.")}
+          action={u("Delete")}
+          variant="danger"
+          onConfirm={() => {}}
+          onCancel={() => {}}
+        />
+        <ConfirmDialog
+          inline
+          open
+          title={u("Delete 3 clips?")}
+          action={u("Delete")}
+          option={{ label: t("kit.confirm.dontAsk"), checked: dontAsk, onChange: setDontAsk }}
+          onConfirm={() => {}}
+          onCancel={() => {}}
+        />
       </section>
 
       <Dialog

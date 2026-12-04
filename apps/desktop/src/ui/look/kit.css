@@ -502,6 +502,10 @@ textarea {
 /* The <dialog> is only the frame the browser places (in the top layer, with the backdrop); the
    sheet inside it is what you see, and it is what animates. The dialog itself is never
    transformed and never clips, so a tooltip placed in it is placed against the window. */
+.k-dialog:focus {
+  outline: none;
+}
+
 .k-dialog {
   width: min(var(--k-dialog-w), calc(100vw - 2 * var(--k-space-5)));
   max-height: calc(100vh - 2 * var(--k-space-6));
@@ -566,6 +570,20 @@ textarea {
   padding: 0;
   gap: 0;
   overflow: hidden;
+}
+.k-confirm-swap {
+  display: inline-grid;
+}
+.k-confirm-swap > * {
+  grid-area: 1 / 1;
+}
+.k-confirm-swap > [data-off] {
+  visibility: hidden;
+}
+.k-confirm-text {
+  margin: 0;
+  color: var(--k-text);
+  line-height: var(--k-leading);
 }
 .k-dialog-foot {
   display: flex;

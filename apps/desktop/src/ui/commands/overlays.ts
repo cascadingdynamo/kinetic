@@ -4,6 +4,7 @@
  */
 import { useSyncExternalStore } from "react";
 import type { Tab } from "../../shared/settings/types.js";
+import { closeHeld } from "../look/kit/close-guard.js";
 import type { Text } from "../look/kit/text.js";
 
 export type Overlay = "palette" | "shortcuts" | "settings" | "value" | null;
@@ -33,6 +34,8 @@ const notify = () => {
 /** Opens an overlay (null: closes the open one). The value box opens only through `openValueBox`. */
 export function setOverlay(o: Exclude<Overlay, "value">): void {
   if (o === current) return;
+  // an open question holds its overlay: Escape, the X, a click outside and Ctrl+, all end here
+  if (current !== null && closeHeld()) return;
   current = o;
   valueBox = null;
   notify();

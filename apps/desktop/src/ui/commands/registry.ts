@@ -7,6 +7,7 @@
 import { t, type UiText } from "../../shared/strings/index.js";
 import { sendDiag } from "../diagnostics.js";
 import { reportListener } from "../listeners.js";
+import { modalOpen } from "../look/kit/close-guard.js";
 import { focusedByKeyboard } from "../look/kit/focus-modality.js";
 import { isOnScreen, subscribeOnScreen } from "../panels/on-screen.js";
 import { canonicalShortcut, eventToShortcut } from "./keys.js";
@@ -447,6 +448,8 @@ function insideDialog(t: unknown): boolean {
 export function installKeyHandler(target: Window): () => void {
   const onKey = (e: KeyboardEvent) => {
     if (e.defaultPrevented) return;
+    // an open question is app-modal: no shortcut runs behind it (look/kit/close-guard.ts)
+    if (modalOpen()) return;
     const plain = !(e.ctrlKey || e.metaKey || e.altKey || e.shiftKey);
     if (e.key !== "Escape") {
       if (isTextEntry(e.target)) return;
