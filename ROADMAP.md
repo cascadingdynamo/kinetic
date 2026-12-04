@@ -84,6 +84,7 @@ In the spec's old order:
 - **M6 Hardware-adaptive performance.** Kinetic measures what the machine can do and picks preview and export settings to match: real test encodes, encoder ranking, a Performance settings section. Issue: [#17](https://github.com/cascadingdynamo/kinetic/issues/17).
 - **M7 AI, part 2.** Kinetic works with Claude from inside the app: generated agent docs in each project, example projects, then the in-app AI panel with choice cards and clickable references ([#23](https://github.com/cascadingdynamo/kinetic/issues/23)). The `inspect` command shipped in v0.1.0.
 - **Smaller work, not ordered:** code signing ([#30](https://github.com/cascadingdynamo/kinetic/issues/30), once others download releases), an example under Recent on fresh installs ([#31](https://github.com/cascadingdynamo/kinetic/issues/31), once M3 makes it worth showing), click-to-type frame number ([#29](https://github.com/cascadingdynamo/kinetic/issues/29): the in-place editor ships; related: with value homes, #126, G works with the Preview closed), custom keyboard shortcuts ([#45](https://github.com/cascadingdynamo/kinetic/issues/45): rebind any command; needs the settings registry #22 and the strings file #21).
+- **Show Time Ruler setting** ([#178](https://github.com/cascadingdynamo/kinetic/issues/178)): the Preview's scrub bar is hidden by default and shown by a setting (branch `feat/preview-scrub-setting`).
 
 ## Ideas inbox
 

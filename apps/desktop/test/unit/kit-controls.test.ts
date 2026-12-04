@@ -219,7 +219,7 @@ describe("Menu choosers", () => {
     { label: u("Reset layout"), disabled: true, onSelect: () => {} },
   ];
 
-  it("a menu without choices is unchanged: no check column, plain menu items", () => {
+  it("a menu without choices has no checks, plain menu items", () => {
     const html = menu(plain);
     expect(html).toContain('class="k-menu k-menu--inline"');
     expect(html).not.toContain("k-menu-check");
@@ -227,19 +227,20 @@ describe("Menu choosers", () => {
     expect(html.match(/role="menuitem"/g)).toHaveLength(2);
   });
 
-  it("choices are radio or checkbox items with aria-checked, the check in its own column", () => {
+  it("choices are radio or checkbox items with aria-checked; only a chosen one draws its check", () => {
     const html = menu([
       { label: u("None"), checked: false, onSelect: () => {} },
       { label: u("Reels"), checked: true, onSelect: () => {} },
       { label: u("Crop Marks"), checked: true, toggle: true, onSelect: () => {} },
       { label: u("Show Safe Zones Folder"), onSelect: () => {} },
     ]);
-    expect(html).toContain("k-menu--checks");
+    // no menu-wide check column: the check lies in the item's leading padding
+    expect(html).not.toContain("k-menu--checks");
     expect(html).toMatch(/role="menuitemradio"[^>]*aria-checked="false"/);
     expect(html).toMatch(/role="menuitemradio"[^>]*aria-checked="true"/);
     expect(html).toMatch(/role="menuitemcheckbox"[^>]*aria-checked="true"/);
-    // every item keeps the column (so all labels line up); only the chosen ones draw the check
-    expect(html.match(/class="k-menu-check"/g)).toHaveLength(4);
+    // only the chosen ones draw the check (over the padding, so no label moves)
+    expect(html.match(/class="k-menu-check"/g)).toHaveLength(2);
     expect(html.match(/<svg/g)).toHaveLength(2);
     expect(html).toContain(">Reels</span>");
   });
@@ -540,9 +541,12 @@ describe("Menu checked item (Full Screen)", () => {
     expect(menu(false)).toMatch(/role="menuitemcheckbox"[^>]*aria-checked="false"/);
     expect(menu(false)).not.toContain("<svg");
   });
-  it("on and off draw the same columns, so the item keeps its width", () => {
-    const cols = (html: string) => html.match(/class="k-menu-(check|label)"|class="k-kbd"/g);
+  it("on and off lay out the same columns, so the item keeps its width; the check is an overlay", () => {
+    const cols = (html: string) => html.match(/class="k-menu-label"|class="k-kbd"/g);
     expect(cols(menu(true))).toEqual(cols(menu(false)));
+    // the check lies over the item's leading padding (kit.css), drawn only while on
+    expect(menu(true)).toContain('class="k-menu-check"');
+    expect(menu(false)).not.toContain("k-menu-check");
   });
 });
 

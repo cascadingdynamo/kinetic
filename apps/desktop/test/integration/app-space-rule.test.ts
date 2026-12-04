@@ -78,6 +78,11 @@ async function open(): Promise<AppHarness> {
 describe("Space with keyboard focus on something Space means nothing to", () => {
   it("the scrub bar: Space plays and pauses; the arrows still step the frame", async () => {
     const a = await open();
+    // the ruler is off by default (#178)
+    await a.ui(
+      'window.__kineticTest.settings.setValue("kinetic.preview.scrubBar.show", true).then(() => 0)',
+    );
+    await a.waitFor("!!document.querySelector('[data-scrub]')", { label: "the ruler shows" });
     await tabInto(a, "[data-scrub]");
     expect(await a.ui("document.activeElement.getAttribute('role')")).toBe("slider");
     await a.ui(`${STORE}.setFrame(10)`);

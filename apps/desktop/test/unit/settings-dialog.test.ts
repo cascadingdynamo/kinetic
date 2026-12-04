@@ -123,9 +123,10 @@ describe("sections and rows", () => {
       UI_SCALE.id,
       LANGUAGE.id,
     ]);
-    // the remembered safe-zone set is json (no row): Preview shows only Show Optional Areas
+    // the remembered safe-zone set is json (no row): Preview shows Show Optional Areas and Show Time Ruler
     expect(app.find((v) => v.section.id === "preview")?.rows.map((d) => d.id)).toEqual([
       "kinetic.preview.safeZones.showOptional",
+      "kinetic.preview.scrubBar.show",
     ]);
   });
   it("an extension's setting shows only while its words exist; its section with it", () => {

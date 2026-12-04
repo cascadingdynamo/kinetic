@@ -266,7 +266,7 @@ export function KitShowcase({
     { label: u("Zoom to Fit"), shortcut: "Shift+Z", onSelect: () => {} },
     { label: u("Actual Size"), shortcut: "Ctrl+1", onSelect: () => {} },
     { separator: true as const },
-    // a checked item (exemplar E02): checked while on, a check mark in its own column
+    // a checked item (exemplar E02): checked while on, its check in the item's leading padding
     {
       label: u("Full Screen"),
       shortcut: "F11",
