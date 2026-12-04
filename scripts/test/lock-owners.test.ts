@@ -9,7 +9,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 // @ts-expect-error plain .mjs script
 import { procState } from "../heavy-lock.mjs";
 import { waitForMarker, writeMarker } from "./marker.js";
@@ -21,43 +21,74 @@ const RUNNER = join(HERE, "..", "test-integration.mjs");
 const STRESS = join(HERE, "..", "test-integration-stress.mjs");
 const UNTIL_KILLED = "setInterval(() => {}, 1000);";
 
-const dir = mkdtempSync(join(tmpdir(), "kinetic-lock-owners-"));
-afterAll(() => rmSync(dir, { recursive: true, force: true }));
-const bin = join(dir, "bin");
-// short, outside the run's temp folder: kwin's socket path in it must fit a socket address (108)
-const runtime = mkdtempSync("/tmp/klo-");
-afterAll(() => rmSync(runtime, { recursive: true, force: true }));
-mkdirSync(bin);
-const cache = join(dir, "cache");
-mkdirSync(join(cache, "kinetic"), { recursive: true });
-writeFileSync(
-  join(cache, "kinetic", "open-prs.json"),
-  JSON.stringify({ fetchedAt: Date.now(), branches: [] }),
-);
+/**
+ * POSIX only: process groups, signals and /proc (Linux). Windows has no lock to guard with
+ * (`unlocked` mode) and spawns as before, so nothing here applies there; the fixtures are made
+ * only where the tests run.
+ */
+const linux = process.platform === "linux";
+/**
+ * Whether kwin's socket (<runtime>/kinetic-test-<pid>-<6 hex>, runtime = <tmp>/klo-XXXXXX) fits a
+ * socket address (107 bytes); a very long TMPDIR skips the kwin cases rather than fail them.
+ */
+const SOCKET_FITS = join(tmpdir(), "klo-XXXXXX", "kinetic-test-4194304-abcdef").length <= 107;
 
-/** An executable node script in the fake tools folder (first on PATH). */
-function tool(name: string, body: string) {
-  const p = join(bin, name);
+/** The fixtures (made in `setUp`), each removed by `tearDown` even if setting up failed. */
+let dir = "";
+let runtime = "";
+let bin = "";
+let badKwinBin = "";
+let cache = "";
+let stressCmd = "";
+const made: string[] = [];
+const temp = (prefix: string) => {
+  const d = mkdtempSync(join(tmpdir(), prefix));
+  made.push(d);
+  return d;
+};
+function tearDown() {
+  for (const d of made.splice(0)) rmSync(d, { recursive: true, force: true });
+}
+
+/** An executable node script in a fake tools folder (first on PATH). */
+function tool(folder: string, name: string, body: string) {
+  const p = join(folder, name);
   writeFileSync(p, `#!${process.execPath}\n${body}\n`);
   chmodSync(p, 0o755);
   return p;
 }
 const marker = (name: string) => join(dir, name);
-// a fake xvfb-run: says it runs (its pid), then runs until killed, as the real one does
-tool("xvfb-run", `${writeMarker(marker("xvfb"))} ${UNTIL_KILLED}`);
-// a fake kwin: serves the socket it is asked for, so the runner goes on to start vitest
-tool(
-  "kwin_wayland",
-  `const a = process.argv; const s = a[a.indexOf("--socket") + 1];
+
+function setUp() {
+  dir = temp("kinetic-lock-owners-");
+  // its own folder, not inside `dir`: kwin's socket path in it must fit a socket address (108)
+  runtime = temp("klo-");
+  bin = join(dir, "bin");
+  mkdirSync(bin);
+  cache = join(dir, "cache");
+  mkdirSync(join(cache, "kinetic"), { recursive: true });
+  writeFileSync(
+    join(cache, "kinetic", "open-prs.json"),
+    JSON.stringify({ fetchedAt: Date.now(), branches: [] }),
+  );
+  // a fake xvfb-run: says it runs (its pid), then runs until killed, as the real one does
+  tool(bin, "xvfb-run", `${writeMarker(marker("xvfb"))} ${UNTIL_KILLED}`);
+  // a fake kwin: serves the socket it is asked for, so the runner goes on to start vitest
+  tool(
+    bin,
+    "kwin_wayland",
+    `const a = process.argv; const s = a[a.indexOf("--socket") + 1];
 require("node:net").createServer(() => {}).listen(require("node:path").join(process.env.XDG_RUNTIME_DIR, s));
 ${writeMarker(marker("kwin"))} ${UNTIL_KILLED}`,
-);
-
-// a fake kwin that never serves its socket: the runner falls back to the real display (when told)
-const badKwinBin = join(dir, "bin-badkwin");
-mkdirSync(badKwinBin);
-writeFileSync(join(badKwinBin, "kwin_wayland"), `#!${process.execPath}\nprocess.exit(1);\n`);
-chmodSync(join(badKwinBin, "kwin_wayland"), 0o755);
+  );
+  // a fake kwin that never serves its socket: the runner falls back to the real display (when told)
+  badKwinBin = join(dir, "bin-badkwin");
+  mkdirSync(badKwinBin);
+  tool(badKwinBin, "kwin_wayland", "process.exit(1);");
+  // the stress runner's command: says it runs, then runs until killed
+  stressCmd = join(dir, "stress-cmd.cjs");
+  writeFileSync(stressCmd, `${writeMarker(marker("stress-cmd"))} ${UNTIL_KILLED}\n`);
+}
 
 /** The environment of an owner: its own lock, queue and runtime folder; no CI, nothing held. */
 function ownerEnv(name: string, extra: Record<string, string> = {}) {
@@ -79,14 +110,15 @@ function ownerEnv(name: string, extra: Record<string, string> = {}) {
 let owners: ChildProcess[] = [];
 /** What a test saw it start; ended afterwards only if it is still that process (procs.ts). */
 let strays: Seen[] = [];
-afterEach(() => {
+function endStrays() {
   // an owner still running is ours (node has not reaped it); one that exited is left alone
   for (const o of owners) if (o.exitCode === null && o.signalCode === null) o.kill("SIGKILL");
   for (const p of strays) killSeen(p);
   owners = [];
   strays = [];
-  for (const m of ["xvfb", "kwin", "stress-cmd", "next"]) rmSync(marker(m), { force: true });
-});
+  if (dir)
+    for (const m of ["xvfb", "kwin", "stress-cmd", "next"]) rmSync(marker(m), { force: true });
+}
 
 function startOwner(argv: string[], env: Record<string, string | undefined>) {
   const owner = spawn(process.execPath, argv, { env, stdio: ["ignore", "ignore", "ignore"] });
@@ -123,12 +155,22 @@ async function killAndCheck(
   await lockIsFree(lock);
 }
 
-const linux = process.platform === "linux";
+describe.runIf(linux)("in-process lock owners (POSIX: process groups, signals, /proc)", () => {
+  beforeAll(() => {
+    try {
+      setUp();
+    } catch (e) {
+      tearDown(); // a setup that throws half way leaves nothing behind
+      throw e;
+    }
+  });
+  afterEach(endStrays);
+  afterAll(() => {
+    endStrays();
+    tearDown();
+  });
 
-describe.runIf(linux)(
-  "the integration runner guards its children (#163)",
-  { timeout: 60_000 },
-  () => {
+  describe("the integration runner guards its children (#163)", { timeout: 60_000 }, () => {
     it("SIGKILLed while xvfb-run runs: xvfb-run dies before the lock is free", async () => {
       const o = startOwner(
         [RUNNER, "no-such-test"],
@@ -150,19 +192,22 @@ describe.runIf(linux)(
       expect(existsSync(marker("xvfb"))).toBe(false);
     });
 
-    it("SIGKILLed between starting vitest and guarding it: kwin dies, vitest never runs", async () => {
-      const o = startOwner(
-        [RUNNER, "no-such-test"],
-        ownerEnv("kwin-gate", { KINETIC_TEST_STOP_BEFORE_GUARD: "2" }),
-      );
-      const kwin = await waitForMarker(marker("kwin"));
-      await vi.waitFor(() => expect(procState(o.owner.pid)).toBe("T"), { timeout: 20_000 });
-      const gate = childrenOf(o.owner.pid as number).filter((p) => cmdline(p).includes("vitest"));
-      expect(gate).toHaveLength(1);
-      // still the gate's shell: vitest itself has not started
-      expect(cmdline(gate[0] as number)).toMatch(/^\/bin\/sh -c /);
-      await killAndCheck(o, [kwin, ...gate], "kwin-gate");
-    });
+    it.skipIf(!SOCKET_FITS)(
+      "SIGKILLed between starting vitest and guarding it: kwin dies, vitest never runs",
+      async () => {
+        const o = startOwner(
+          [RUNNER, "no-such-test"],
+          ownerEnv("kwin-gate", { KINETIC_TEST_STOP_BEFORE_GUARD: "2" }),
+        );
+        const kwin = await waitForMarker(marker("kwin"));
+        await vi.waitFor(() => expect(procState(o.owner.pid)).toBe("T"), { timeout: 20_000 });
+        const gate = childrenOf(o.owner.pid as number).filter((p) => cmdline(p).includes("vitest"));
+        expect(gate).toHaveLength(1);
+        // still the gate's shell: vitest itself has not started
+        expect(cmdline(gate[0] as number)).toMatch(/^\/bin\/sh -c /);
+        await killAndCheck(o, [kwin, ...gate], "kwin-gate");
+      },
+    );
 
     it("kwin fails, the run falls back to the real display: vitest there is guarded too", async () => {
       const env = ownerEnv("fallback-gate", {
@@ -189,29 +234,30 @@ describe.runIf(linux)(
       expect(cmdline(gate[0] as number)).toMatch(/^\/bin\/sh -c /);
       await killAndCheck(o, gate, "direct-gate");
     });
-  },
-);
-
-describe.runIf(linux)("the stress runner guards its runs (#163)", { timeout: 60_000 }, () => {
-  const cmd = join(dir, "stress-cmd.cjs");
-  writeFileSync(cmd, `${writeMarker(marker("stress-cmd"))} ${UNTIL_KILLED}\n`);
-  const args = [STRESS, "--load", "0", "--runs", "1", "--min-mem-gb", "0"];
-
-  it("SIGKILLed during a run: the run dies before the lock is free", async () => {
-    const o = startOwner(args, ownerEnv("stress", { KINETIC_STRESS_COMMAND: cmd }));
-    const run = await waitForMarker(marker("stress-cmd"));
-    await killAndCheck(o, [run], "stress");
   });
 
-  it("SIGKILLed between starting a run and guarding it: the run never starts", async () => {
-    const o = startOwner(
-      args,
-      ownerEnv("stress-gate", { KINETIC_STRESS_COMMAND: cmd, KINETIC_TEST_STOP_BEFORE_GUARD: "1" }),
-    );
-    await vi.waitFor(() => expect(procState(o.owner.pid)).toBe("T"), { timeout: 20_000 });
-    const gate = childrenOf(o.owner.pid as number).filter((p) => cmdline(p).includes(cmd));
-    expect(gate).toHaveLength(1);
-    await killAndCheck(o, gate, "stress-gate");
-    expect(existsSync(marker("stress-cmd"))).toBe(false);
+  describe("the stress runner guards its runs (#163)", { timeout: 60_000 }, () => {
+    const args = [STRESS, "--load", "0", "--runs", "1", "--min-mem-gb", "0"];
+
+    it("SIGKILLed during a run: the run dies before the lock is free", async () => {
+      const o = startOwner(args, ownerEnv("stress", { KINETIC_STRESS_COMMAND: stressCmd }));
+      const run = await waitForMarker(marker("stress-cmd"));
+      await killAndCheck(o, [run], "stress");
+    });
+
+    it("SIGKILLed between starting a run and guarding it: the run never starts", async () => {
+      const o = startOwner(
+        args,
+        ownerEnv("stress-gate", {
+          KINETIC_STRESS_COMMAND: stressCmd,
+          KINETIC_TEST_STOP_BEFORE_GUARD: "1",
+        }),
+      );
+      await vi.waitFor(() => expect(procState(o.owner.pid)).toBe("T"), { timeout: 20_000 });
+      const gate = childrenOf(o.owner.pid as number).filter((p) => cmdline(p).includes(stressCmd));
+      expect(gate).toHaveLength(1);
+      await killAndCheck(o, gate, "stress-gate");
+      expect(existsSync(marker("stress-cmd"))).toBe(false);
+    });
   });
 });
