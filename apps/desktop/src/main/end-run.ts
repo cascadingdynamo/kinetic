@@ -35,6 +35,43 @@ export function makeEndRun(steps: EndRunSteps): EndRun {
   };
 }
 
+/** Real time the ending waits for the log's last lines at most. */
+export const LOG_FLUSH_WAIT_MS = 2000;
+
+/**
+ * The log's flush (an append the ending waits on), bounded so a hung disk can't hold the quit.
+ * A flush still running at the bound is said on stderr (not in the log, which is what's stuck);
+ * a flush that fails is the log's own business and says nothing here. `wait` is the clock
+ * (a test passes a gate).
+ */
+export async function boundLogFlush(
+  flush: () => Promise<void>,
+  o: {
+    boundMs?: number;
+    wait?: (ms: number) => Promise<void>;
+    timedOut?: (ms: number) => void;
+  } = {},
+): Promise<void> {
+  const boundMs = o.boundMs ?? LOG_FLUSH_WAIT_MS;
+  const wait = o.wait ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms).unref()));
+  const timedOut =
+    o.timedOut ??
+    ((ms: number) => {
+      process.stderr.write(`kinetic: the log was still being written ${ms} ms into the quit\n`);
+    });
+  let ended = false;
+  const flushed = flush().then(
+    () => {
+      ended = true;
+    },
+    () => {
+      ended = true;
+    },
+  );
+  await Promise.race([flushed, wait(boundMs)]);
+  if (!ended) timedOut(boundMs);
+}
+
 /**
  * `endRun`, then `beforeExit` (the test driver answers there), then the exit, which runs
  * whatever fails before it, so the app can't be left running: code 1 when the ending threw
@@ -68,17 +105,21 @@ export interface QuitApp {
 
 /**
  * Holds every quit that goes through `before-quit` (a closed window, Ctrl+C, SIGTERM) until
- * `finish` (`endRun`) has ended, then quits again; `will-quit` can't wait. A quit made during
- * the wait joins it. The quit made after the wait passes once: the `before-quit` it lets
- * through arms the hold again, so a quit that then doesn't go through (a window's close held by
- * an open question, cancelled) runs the ending again the next time. An ending that throws is
- * told to `failed` and the quit still goes on.
+ * `finish` (`endRun`) has ended, then quits again; `will-quit` can't wait. First it asks the
+ * close guard (`closeHeld`, close-hold.ts): when a question holds the window's close, the quit
+ * won't happen, so nothing is ended (no agents stopped, no session marked clean in a live app)
+ * and the quit goes on to be cancelled by the guard, as before. A system quit is never held. A
+ * quit made during the wait joins it. The quit made after the wait passes once: the
+ * `before-quit` it lets through arms the hold again. An ending that throws is told to `failed`
+ * and the quit still goes on.
  */
 export function holdQuitForWrites(
   app: QuitApp,
   finish: () => Promise<unknown>,
-  failed: (error: string) => void = () => {},
+  o: { closeHeld?: () => boolean; failed?: (error: string) => void } = {},
 ): void {
+  const closeHeld = o.closeHeld ?? (() => false);
+  const failed = o.failed ?? (() => {});
   /** The ending is running (a quit made meanwhile joins it). */
   let waiting = false;
   /** The ending is over: the next `before-quit` is the quit after it. */
@@ -89,6 +130,8 @@ export function holdQuitForWrites(
       finished = false;
       return;
     }
+    // a question holds the close: this quit will be cancelled, so end nothing
+    if (!waiting && closeHeld()) return;
     e.preventDefault();
     if (waiting) return;
     waiting = true;

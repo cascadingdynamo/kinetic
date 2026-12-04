@@ -3,8 +3,18 @@
  * SIGTERM, the test driver, the smoke check, later a restart) runs `endRun`: the agents' work
  * stopped, the last writes, the log, the clean-exit mark. Each caller adds only its own exit.
  */
+import { readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { exitAfterEnd, holdQuitForWrites, makeEndRun } from "../../src/main/end-run.js";
+import { markCleanExit, markRunning } from "../../src/main/crash-marker.js";
+import {
+  boundLogFlush,
+  exitAfterEnd,
+  holdQuitForWrites,
+  LOG_FLUSH_WAIT_MS,
+  makeEndRun,
+} from "../../src/main/end-run.js";
+import { realTempDir } from "../helpers/real-temp-dir.js";
 
 /** endRun's steps, each noting itself in `order`. */
 const steps = (written = true) => {
@@ -133,24 +143,30 @@ describe("holdQuitForWrites", () => {
     return a;
   }
 
-  it("a quit a question cancelled still waits for the writes the next time", async () => {
-    let held = true;
-    const app = fakeApp({ closeHeld: () => held });
-    let finishes = 0;
-    let done = Promise.resolve();
-    holdQuitForWrites(app, () => {
-      finishes++;
-      done = Promise.resolve();
-      return done.then(() => true);
-    });
-    app.quit(); // held for the writes, then let go: the open question cancels it
-    await vi.waitFor(() => expect(app.closes).toBe(1));
-    expect(finishes).toBe(1);
-    expect(app.quits).toBe(0);
-    held = false; // the user answered the question and quits again
-    app.quit();
-    await vi.waitFor(() => expect(app.quits).toBe(1));
-    expect(finishes).toBe(2);
+  it("a quit a question cancels ends nothing: the session stays running, the agents and writes untouched", async () => {
+    const dir = realTempDir("kinetic-end-run-");
+    try {
+      markRunning(dir);
+      let held = true;
+      const app = fakeApp({ closeHeld: () => held });
+      const s = steps();
+      const marker = () => JSON.parse(readFileSync(join(dir, "session.marker"), "utf8")).state;
+      holdQuitForWrites(app, makeEndRun({ ...s, markClean: () => markCleanExit(dir) }), {
+        closeHeld: () => held,
+      });
+      app.quit(); // Ctrl+Q with a question open: the close guard cancels it
+      expect(app.closes).toBe(1);
+      expect(app.quits).toBe(0);
+      expect(s.order).toEqual([]); // no agents stopped, no writes, no log
+      expect(marker()).toBe("running");
+      held = false; // the user answered the question and quits again: now it ends
+      app.quit();
+      await vi.waitFor(() => expect(app.quits).toBe(1));
+      expect(s.order).toEqual(["agents", "writes", "log"]);
+      expect(marker()).toBe("clean");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("a quit during the wait joins it: the writes are waited for once", async () => {
@@ -207,9 +223,54 @@ describe("holdQuitForWrites with endRun (the user's quit)", () => {
       },
     };
     const failed = vi.fn();
-    holdQuitForWrites(app, () => Promise.reject(new Error("disk gone")), failed);
+    holdQuitForWrites(app, () => Promise.reject(new Error("disk gone")), { failed });
     app.quit();
     await vi.waitFor(() => expect(quits).toBe(1));
     expect(failed).toHaveBeenCalledWith("Error: disk gone");
+  });
+});
+
+describe("boundLogFlush", () => {
+  /** A stand-in for the clock: the bound passes when the test says so. */
+  const gate = () => {
+    let pass = () => {};
+    const asked: number[] = [];
+    return {
+      asked,
+      pass: () => pass(),
+      wait: (ms: number) => {
+        asked.push(ms);
+        return new Promise<void>((r) => {
+          pass = r;
+        });
+      },
+    };
+  };
+
+  it("a log flush that never ends is let go at the bound, and said on stderr", async () => {
+    const g = gate();
+    const timedOut = vi.fn();
+    const ended = boundLogFlush(() => new Promise<void>(() => {}), {
+      wait: g.wait,
+      timedOut,
+    });
+    expect(g.asked).toEqual([LOG_FLUSH_WAIT_MS]);
+    g.pass();
+    await ended;
+    expect(timedOut).toHaveBeenCalledWith(LOG_FLUSH_WAIT_MS);
+  });
+
+  it("a flush that ends first (or fails) needs no bound and says nothing", async () => {
+    const timedOut = vi.fn();
+    await boundLogFlush(async () => {}, { wait: gate().wait, timedOut });
+    await boundLogFlush(() => Promise.reject(new Error("disk full")), {
+      wait: gate().wait,
+      timedOut,
+    });
+    expect(timedOut).not.toHaveBeenCalled();
+  });
+
+  it("bounds the log at 2 s", () => {
+    expect(LOG_FLUSH_WAIT_MS).toBe(2000);
   });
 });

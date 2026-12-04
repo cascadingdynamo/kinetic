@@ -27,11 +27,20 @@ export function setCloseHeld(wc: WebContents, on: boolean): void {
   else held.delete(wc);
 }
 
+/**
+ * Would `win`'s close be held now (a question open, and not a system quit)? The quit hold asks
+ * this first, so a quit that will be cancelled ends nothing (end-run.ts).
+ */
+export function closeHeld(win: BrowserWindow): boolean {
+  const wc = win.webContents;
+  return !systemQuit && !wc.isDestroyed() && held.has(wc);
+}
+
 /** Holds `win`'s close while its page has a question open. */
 export function holdWindowClose(win: BrowserWindow): void {
   const wc = win.webContents;
   win.on("close", (e) => {
-    if (systemQuit || !held.has(wc) || wc.isDestroyed()) return;
+    if (!closeHeld(win)) return;
     e.preventDefault();
     // a close from the taskbar can reach a minimised or hidden window: bring it, and the
     // question, forward

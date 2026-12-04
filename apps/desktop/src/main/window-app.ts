@@ -12,7 +12,7 @@ import type { Notice } from "../shared/notices.js";
 import { coreSetting, coreSettings, LANGUAGE_ID } from "../shared/settings/core.js";
 import type { AppState } from "../shared/state-schema.js";
 import { REAL_IO, slowIo } from "./atomic-file.js";
-import { beginSystemQuit, holdWindowClose } from "./close-hold.js";
+import { beginSystemQuit, closeHeld, holdWindowClose } from "./close-hold.js";
 import {
   clearFatalCrash,
   lastSession,
@@ -20,7 +20,13 @@ import {
   markFatalCrash,
   markRunning,
 } from "./crash-marker.js";
-import { type EndRun, exitAfterEnd, holdQuitForWrites, makeEndRun } from "./end-run.js";
+import {
+  boundLogFlush,
+  type EndRun,
+  exitAfterEnd,
+  holdQuitForWrites,
+  makeEndRun,
+} from "./end-run.js";
 import {
   type BridgeHandlers,
   registerBridgeHandlers,
@@ -250,14 +256,14 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     // M3's agent work stops here first; nothing runs yet
     stopAgents: async () => {},
     finishWrites,
-    flushLog: () => diagnostics.flush(),
+    flushLog: () => boundLogFlush(() => diagnostics.flush()),
     markClean: () => markCleanExit(userData),
   });
-  holdQuitForWrites(
-    app,
-    () => endRun(),
-    (error) => diagnostics.log("warn", "Could not end the session cleanly", { error }),
-  );
+  holdQuitForWrites(app, () => endRun(), {
+    // a question holding the window's close cancels the quit: then nothing is ended
+    closeHeld: () => closeHeld(window),
+    failed: (error) => diagnostics.log("warn", "Could not end the session cleanly", { error }),
+  });
   holdWindowClose(window);
   // Windows logoff or shutdown sends neither will-quit nor SIGTERM, only this, and Electron ends
   // the process right after it: everything it does is synchronous.
