@@ -11,14 +11,14 @@
  * ratios, which drops the rounds a busy machine interrupted in one half only. The first
  * `warmUp` rounds are not counted: until the engine has compiled both, a round measures the
  * compiler. (On a Steam Deck under load, the best time of each over 11 rounds without a
- * warm-up gave a drag 1.2 to 1.8 loops; this gives 1.2 to 1.5, and a 3 times slower drag
- * 2.7 to 3.2 instead of 2.3 to 4.3.)
+ * warm-up gave a drag 1.2 to 1.8 loops and a 3 times slower one 2.3 to 4.3; paired medians after
+ * 10 warm-up rounds give a 3 times slower drag 2.4 to 3.7 times the cost of one.)
  */
 
 export interface RelativeCostOptions {
   /** Rounds of work and calibration whose ratios are counted (default 11). */
   rounds?: number;
-  /** Rounds run first and not counted, while the engine compiles both (default 5). */
+  /** Rounds run first and not counted, while the engine compiles both (default 10). */
   warmUp?: number;
   /** The clock (default `performance.now`); tests pass a scripted one. */
   now?: () => number;
@@ -47,7 +47,7 @@ export function relativeCost<T>(
   work: (prepared: T) => unknown,
   {
     rounds = 11,
-    warmUp = 5,
+    warmUp = 10,
     now = () => performance.now(),
     calibrate = calibrationLoop,
   }: RelativeCostOptions = {},
