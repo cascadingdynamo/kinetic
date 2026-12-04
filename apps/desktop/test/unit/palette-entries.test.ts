@@ -13,7 +13,10 @@ import {
 } from "../../src/ui/commands/registry.js";
 import { layout } from "../../src/ui/layout/api.js";
 import { registerLayoutCommands } from "../../src/ui/layout/commands.js";
-import { registerCommandEntries } from "../../src/ui/palette/commands-provider.js";
+import {
+  registerCommandEntries,
+  registerCommandFamily,
+} from "../../src/ui/palette/commands-provider.js";
 import {
   getEntriesVersion,
   type ListedEntry,
@@ -26,6 +29,7 @@ import {
 import { registerSafeZoneCommands } from "../../src/ui/panels/preview/safe-zones.js";
 import { registerPanel } from "../../src/ui/panels/registry.js";
 import { refreshRecent } from "../../src/ui/project.js";
+import { loadZoneLibrary, resetZoneLibrary } from "../../src/ui/safe-zones/library.js";
 import { loadSettings, setValue } from "../../src/ui/settings/registry.js";
 import { useStore } from "../../src/ui/store.js";
 
@@ -473,6 +477,85 @@ describe("today's sources as providers", () => {
   it("Command Palette is not listed", () => {
     // "Command Palette is hidden from its own list."
     expect(listEntries().some((e) => e.commandId === "app.palette")).toBe(false);
+  });
+
+  const gutterOf = (commandId: string) =>
+    listEntries().find((e) => e.commandId === commandId)?.gutter;
+
+  it("a user entry's viewer: the first is checked while none is chosen, as the menu shows", async () => {
+    const kit = (viewer: string) => ({
+      kineticSafeZones: 1,
+      name: "Agency Kit",
+      app: "kit",
+      viewer,
+      fit: "height",
+      basis: "estimate",
+      summary: "A test set.",
+      screens: ["iphone-17"],
+      regions: [
+        {
+          id: "bar",
+          label: "Bar",
+          h: null,
+          v: { edge: "bottom", near: 0, far: 80 },
+          src: "estimate",
+        },
+      ],
+    });
+    await loadZoneLibrary(async () => [
+      { file: "kit-a.json", json: kit("Stories") },
+      { file: "kit-b.json", json: kit("Ads") },
+    ]);
+    try {
+      useStore.setState({ project: { load: { project: {} } } as never });
+      // choosing a set resets the viewer to none chosen: the first is the one drawn
+      useStore.getState().setSafeZones({ set: "user.kit-a", viewer: null });
+      expect(gutterOf("view.safeZones.viewer.user.kit-a")).toEqual({ check: true });
+      expect(gutterOf("view.safeZones.viewer.user.kit-b")).toEqual({ check: false });
+      useStore.getState().setSafeZones({ viewer: "user.kit-b" });
+      expect(gutterOf("view.safeZones.viewer.user.kit-a")).toEqual({ check: false });
+      expect(gutterOf("view.safeZones.viewer.user.kit-b")).toEqual({ check: true });
+    } finally {
+      resetZoneLibrary();
+    }
+  });
+
+  it("a chosen set that is gone, or doesn't fit the video, shows None checked, as the menu does", () => {
+    // a landscape video: no built-in set fits
+    useStore.setState({
+      project: { load: { project: { settings: { width: 1920, height: 1080 } } } } as never,
+    });
+    useStore.getState().setSafeZones({ set: "reels", viewer: null });
+    expect(gutterOf("view.safeZones.none")).toEqual({ check: true });
+    useStore.getState().setSafeZones({ set: "user.gone", viewer: null });
+    expect(gutterOf("view.safeZones.none")).toEqual({ check: true });
+  });
+
+  it("Crop Marks and Show Optional Areas carry their on/off state", async () => {
+    useStore.setState({ project: { load: { project: {} } } as never });
+    useStore.getState().setSafeZones({ set: "reels", viewer: null, crop: true });
+    await setValue("kinetic.preview.safeZones.showOptional", false);
+    expect(gutterOf("view.safeZones.crop")).toEqual({ check: true });
+    expect(gutterOf("view.safeZones.showOptional")).toEqual({ check: false });
+    useStore.getState().setSafeZones({ crop: false });
+    await setValue("kinetic.preview.safeZones.showOptional", true);
+    expect(gutterOf("view.safeZones.crop")).toEqual({ check: false });
+    expect(gutterOf("view.safeZones.showOptional")).toEqual({ check: true });
+  });
+
+  it("a family command marked palette: false is not listed", () => {
+    keep(registerCommand(cmd("fam.shown", "Fam Shown")));
+    keep(registerCommand(cmd("fam.hidden", "Fam Hidden", { palette: false })));
+    keep(
+      registerCommandFamily({
+        id: "fam",
+        prefix: "fam.",
+        entry: (_, rest) => ({ id: `fam:${rest}`, kind: "panel", gutter: { icon: "panel" } }),
+      }),
+    );
+    const titles = listEntries().map((e) => e.title);
+    expect(titles).toContain("Fam Shown");
+    expect(titles).not.toContain("Fam Hidden");
   });
 
   it("the chosen safe-zone set is checked, the others are not", () => {

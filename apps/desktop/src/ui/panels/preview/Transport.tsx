@@ -46,7 +46,7 @@ import { Scrubber } from "../../look/kit/Scrubber.js";
 import { Tooltip } from "../../look/kit/Tooltip.js";
 import type { Text } from "../../look/kit/text.js";
 import { Announce } from "../../look/kit/VisuallyHidden.js";
-import type { ZoneApp } from "../../safe-zones/apps.js";
+import { type ZoneApp, zoneChoice } from "../../safe-zones/apps.js";
 import {
   loadZoneLibrary,
   whenZoneLibraryLoaded,
@@ -387,7 +387,7 @@ export function Transport({ fitScale }: { fitScale: number }) {
     checked: zoom === z,
     onSelect: set(() => useStore.getState().setZoom(z)),
   }));
-  const chosenApp = zoneApps.find((a) => a.id === safeZones.set) ?? null;
+  const chosenApp = zoneChoice(zoneApps, safeZones, { width, height }).app;
   const safeItems = safeZonesMenu({
     apps: openApps ?? zoneApps,
     state: safeZones,

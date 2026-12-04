@@ -151,7 +151,10 @@ export function registerSettingEntries({
         opens: true,
         ...(value ? { value } : {}),
         ...(source !== undefined ? { source } : {}),
-        ...(section ? { tip: t("palette.tip.setting", { section: keyText(section.title) }) } : {}),
+        // the row shows its section already when it has a source: no tooltip saying it again
+        ...(section && source === undefined
+          ? { tip: t("palette.tip.setting", { section: keyText(section.title) }) }
+          : {}),
         does: () => t("palette.does.openSetting", { setting: c.title }),
       };
     },

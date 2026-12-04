@@ -188,16 +188,21 @@ describe("a setting row", () => {
     await until(app, `${ACTIVE} === "Interface Size"`);
     const ROW = "document.querySelector('.k-palette-item--active')";
     const VALUE = `${ROW}?.querySelector('.k-palette-value')?.textContent`;
-    // the title's x within its row, in CSS pixels: Interface Size zooms the whole window, so the
-    // row's place on screen may change, never the title's place in it
-    const TITLE_X = `(() => { const row = ${ROW};
-      return row.querySelector('.k-palette-title').getBoundingClientRect().left - row.getBoundingClientRect().left; })()`;
+    // the title's edges and the section's right edge within the row, in CSS pixels: Interface
+    // Size zooms the whole window, so the row's place on screen may change, never the slots in
+    // it. The title's right edge moves if the value's width changes or the value moves.
+    const EDGES = `(() => { const row = ${ROW}; const x0 = row.getBoundingClientRect().left;
+      const t = row.querySelector('.k-palette-title').getBoundingClientRect();
+      const c = row.querySelector('.k-palette-cat').getBoundingClientRect();
+      return [t.left - x0, t.right - x0, c.right - x0]; })()`;
     await until(app, `${VALUE} === "100%"`);
-    const before = (await app.ui(TITLE_X)) as number;
+    const before = (await app.ui(EDGES)) as number[];
     await app.ui(`window.kinetic.settings.set("user", "kinetic.appearance.uiScale", 1.1)`);
     await app.waitFor(`${VALUE} === "110%"`);
+    const after = (await app.ui(EDGES)) as number[];
     // within half a pixel: the zoomed layout rounds to device pixels (8 reads 7.997 at 110%)
-    expect(Math.abs(((await app.ui(TITLE_X)) as number) - before)).toBeLessThan(0.5);
+    for (const [i, x] of after.entries())
+      expect(Math.abs(x - (before[i] as number)), String(i)).toBeLessThan(0.5);
     expect(await app.ui(ACTIVE)).toBe("Interface Size");
   });
 });

@@ -37,7 +37,13 @@ import { t, type UiText, userText } from "../../../shared/strings/index.js";
 import { type Command, getCommands, registerCommand, runCommand } from "../../commands/registry.js";
 import { sendDiag } from "../../diagnostics.js";
 import { appendOutput } from "../../output/log.js";
-import { appFits, type ZoneApp, zoneApps } from "../../safe-zones/apps.js";
+import {
+  appFits,
+  type ZoneApp,
+  type ZoneChoice,
+  zoneApps,
+  zoneChoice,
+} from "../../safe-zones/apps.js";
 import { subscribeZoneSets, zoneSetFile, zoneSets } from "../../safe-zones/library.js";
 import { saveSetting } from "../../settings/feedback.js";
 import { getValue, SettingRefused, setValue, subscribeSettings } from "../../settings/registry.js";
@@ -58,6 +64,11 @@ export function currentZoneApps(): ZoneApp[] {
 export function chosenZoneApp(apps: readonly ZoneApp[] = currentZoneApps()): ZoneApp | null {
   const id = s().view.safeZones.set;
   return apps.find((a) => a.id === id) ?? null;
+}
+
+/** What shows as chosen now (`zoneChoice`): the palette's checks read what the chooser shows. */
+function shownChoice(): ZoneChoice {
+  return zoneChoice(currentZoneApps(), s().view.safeZones, videoSize());
 }
 
 /** A choice that no longer exists (its file is gone) or doesn't fit the video becomes None. */
@@ -183,7 +194,7 @@ function libraryCommands(): Command[] {
       menu: false,
       when: () => hasProject() && appFits(a, videoSize()),
       // one of: the palette checks the chosen set
-      checked: () => s().view.safeZones.set === a.id,
+      checked: () => shownChoice().app?.id === a.id,
       run: () => chooseSafeZones(a.id),
     });
     if (a.user && a.viewers.length > 1)
@@ -196,14 +207,14 @@ function libraryCommands(): Command[] {
           category: "View",
           menu: false,
           when: () => hasProject() && s().view.safeZones.set === a.id,
-          checked: () => s().view.safeZones.viewer === v.id,
+          checked: () => shownChoice().viewer?.id === v.id,
           run: () => s().setSafeZones({ viewer: v.id }),
         });
   }
   return out;
 }
 
-const chosen = () => hasProject() && chosenZoneApp() !== null;
+const chosen = () => hasProject() && shownChoice().app !== null;
 
 /**
  * Runs a chooser item's command. The chooser's list is frozen while it is open, so a set whose
@@ -224,7 +235,7 @@ export function registerSafeZoneCommands(): () => void {
       },
       category: "View",
       menu: false,
-      checked: () => s().view.safeZones.set === null,
+      checked: () => shownChoice().app === null,
       run: () => chooseSafeZones(null),
     },
     {
@@ -235,6 +246,8 @@ export function registerSafeZoneCommands(): () => void {
       category: "View",
       menu: false,
       when: chosen,
+      // the menu's check: the crop marks of this session's view
+      checked: () => s().view.safeZones.crop,
       run: () => s().setSafeZones({ crop: !s().view.safeZones.crop }),
     },
     {
@@ -245,6 +258,8 @@ export function registerSafeZoneCommands(): () => void {
       category: "View",
       menu: false,
       when: chosen,
+      // the menu's check: the user setting
+      checked: () => getValue(SAFE_ZONES_SHOW_OPTIONAL_ID) === true,
       run: async () => {
         await toggleSafeZonesShowOptional();
       },

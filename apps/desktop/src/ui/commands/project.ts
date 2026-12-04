@@ -53,20 +53,25 @@ export function registerProjectCommands(): () => void {
 
   // One command per recent project, named for its folder; rebuilt when the list changes.
   let recentOffs: (() => void)[] = [];
+  /** Each recent command's folder, for its palette entry's id. */
+  const folders = new Map<string, string>();
   const syncRecent = () => {
     for (const off of recentOffs) off();
+    folders.clear();
     recentOffs = getRecent()
       .slice(0, MAX_RECENT)
-      .map((dir, i) =>
-        registerCommand({
-          id: `file.openRecent.${i + 1}`,
+      .map((dir, i) => {
+        const id = `file.openRecent.${i + 1}`;
+        folders.set(id, dir);
+        return registerCommand({
+          id,
           get title() {
             return t("command.file.openRecent", { project: userText(folderName(dir)) });
           },
           category: "File",
           run: async () => void (await openProjectFolder(dir)),
-        }),
-      );
+        });
+      });
   };
   syncRecent();
   const offList = subscribeRecent(syncRecent);
@@ -74,8 +79,8 @@ export function registerProjectCommands(): () => void {
     id: "recent",
     prefix: "file.openRecent.",
     // id by the folder, so the row keeps its id when the list reorders
-    entry: (_, n) => ({
-      id: `project:${getRecent()[Number(n) - 1] ?? n}`,
+    entry: (c) => ({
+      id: `project:${folders.get(c.id)}`,
       kind: "project",
       gutter: { icon: "folder" },
       opens: true,

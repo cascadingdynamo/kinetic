@@ -82,13 +82,16 @@ export interface CommandFamily {
   subscribe?(cb: () => void): () => void;
 }
 
-/** Registers a provider for a family of commands (see the top); returns a function that removes it. */
+/**
+ * Registers a provider for a family of commands (see the top): those that can run now, except
+ * `palette: false`, as the plain list. Returns a function that removes it.
+ */
 export function registerCommandFamily(f: CommandFamily): () => void {
   return registerPaletteProvider({
     id: f.id,
     entries: () =>
       getCommands()
-        .filter((c) => c.id.startsWith(f.prefix) && isAvailable(c))
+        .filter((c) => c.id.startsWith(f.prefix) && c.palette !== false && isAvailable(c))
         .map((c) => ({ ...commandEntry(c), ...f.entry(c, c.id.slice(f.prefix.length)) })),
     subscribe: (cb) => {
       const offs = [subscribeCommands(cb), ...(f.subscribe ? [f.subscribe(cb)] : [])];
