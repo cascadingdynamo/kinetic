@@ -430,7 +430,13 @@ describe("the scrub bar and the time format", () => {
     });
     const rest = await layout(a);
     const before = await ticks(a);
-    expect(await labels(a)).toContain("1s");
+    // the label step depends on the ruler's width and the font, so check the format, not the step
+    const evenlySpaced = (ns: number[]) =>
+      ns.length >= 2 && ns.every((n, i) => i === 0 || n - (ns[i - 1] as number) === ns[1]);
+    const secondLabels = await labels(a);
+    expect(secondLabels[0]).toBe("0s");
+    for (const l of secondLabels) expect(l).toMatch(/^\d+s$/);
+    expect(evenlySpaced(secondLabels.map((l) => Number.parseInt(l, 10)))).toBe(true);
     // seconds: the widest time is "14.97s", six characters
     const seconds = await timeRoom(a);
     expect(seconds.chars).toBe(6);
@@ -454,7 +460,11 @@ describe("the scrub bar and the time format", () => {
     await a.waitFor(`document.querySelector("[data-timecode]").offsetParent === null`, {
       label: "frames: the time beside the frame number is not shown twice",
     });
-    expect(await labels(a)).toContain("30");
+    const frameLabels = await labels(a);
+    expect(frameLabels[0]).toBe("0");
+    for (const l of frameLabels) expect(l).toMatch(/^\d+$/);
+    expect(evenlySpaced(frameLabels.map(Number))).toBe(true);
+    expect(Number(frameLabels[1]) % 30).toBe(0); // on whole seconds, at 30 fps
     expect(await ticks(a)).toEqual(before);
     expect((await layout(a)).ruler).toEqual(rest.ruler);
     expect((await layout(a)).play).toEqual(rest.play);

@@ -353,7 +353,7 @@ describe("InlineNumber field in the real window", () => {
     click(await centre(0, ".k-inline-num-box"));
     await vi.waitFor(async () => expect(await typing(0)).toBe(true), { timeout: INPUT_WAIT_MS });
     type("5");
-    expect(await value(0)).toBe("5");
+    await shows(0, "5"); // the keys are queued input: wait for them, not for the next read
     key("Escape");
     await shows(0, "640");
     expect(await typing(0)).toBe(false);
