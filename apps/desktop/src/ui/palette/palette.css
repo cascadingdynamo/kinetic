@@ -34,7 +34,9 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* What tells a command from a look-alike (a setting's section): one line, cut, dim. */
+/* A setting's value ("100%"), and what tells an entry from a look-alike (a setting's section, an
+   extension's name): one line each, cut, dim. */
+.k-palette-value,
 .k-palette-detail {
   flex: none;
   max-width: var(--k-palette-detail-w);

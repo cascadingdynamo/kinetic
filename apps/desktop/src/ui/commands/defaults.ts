@@ -3,7 +3,7 @@
 import { t } from "../../shared/strings/index.js";
 import { canRedo, canUndo, redo, undo } from "../history.js";
 import { registerCommandEntries } from "../palette/commands-provider.js";
-import { registerSettingCommands } from "../settings/palette.js";
+import { registerSettingCommands, registerSettingEntries } from "../settings/palette.js";
 import { exportSettingsToFile, importSettingsFromFile } from "../settings/transfer.js";
 import { useStore } from "../store.js";
 import { openSettings, setOverlay, toggleOverlay } from "./overlays.js";
@@ -44,6 +44,8 @@ export function registerDefaultCommands(): () => void {
       },
       category: "View",
       shortcut: "Ctrl+K",
+      // "Command Palette is hidden from its own list."
+      palette: false,
       run: () => toggleOverlay("palette"),
     },
     {
@@ -139,13 +141,11 @@ export function registerDefaultCommands(): () => void {
   const offs = defs.map(registerCommand);
   // the palette lists every command through its commands provider (ui/palette/)
   offs.push(registerCommandEntries());
-  // one palette entry per setting (Settings group), following the registry
-  offs.push(
-    registerSettingCommands({
-      category: "Settings",
-      projectOpen: () => useStore.getState().project !== null,
-    }),
-  );
+  // one command per setting (Settings group), following the registry, drawn in the palette by
+  // the settings provider with the setting's value
+  const projectOpen = () => useStore.getState().project !== null;
+  offs.push(registerSettingCommands({ category: "Settings", projectOpen }));
+  offs.push(registerSettingEntries({ projectOpen }));
   return () => {
     win?.removeEventListener?.("resize", onResize);
     clearTimeout(settle);

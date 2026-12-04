@@ -125,6 +125,16 @@ export const menus = {
     slot: "description",
     note: "Command palette, the line under the list: what Enter does on a command that has no words of its own (an extension's); {command} is its name.",
   },
+  "palette.does.openSetting": {
+    text: "Opens Settings at {setting}",
+    slot: "description",
+    note: "Command palette, the line under the list: what Enter does on a setting's row; {setting} is the setting's name (Interface Size).",
+  },
+  "palette.tip.setting": {
+    text: "In the {section} section of Settings",
+    slot: "tooltip",
+    note: "Command palette, the tooltip of a setting's row: where the setting is in Settings; {section} is the section's name (Appearance).",
+  },
   // The quick value box (values/QuickValue.tsx) and a value's home field in edit mode
   "values.editing": {
     text: "{title}, editing",

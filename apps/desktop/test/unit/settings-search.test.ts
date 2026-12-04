@@ -17,7 +17,12 @@ import {
   searchCommands,
 } from "../../src/ui/commands/registry.js";
 import { createKineticApi } from "../../src/ui/extension-api/host.js";
-import { registerSettingCommands, settingCommandId } from "../../src/ui/settings/palette.js";
+import { listEntries } from "../../src/ui/palette/entries.js";
+import {
+  registerSettingCommands,
+  registerSettingEntries,
+  settingCommandId,
+} from "../../src/ui/settings/palette.js";
 import {
   listSections,
   listSettings,
@@ -163,19 +168,24 @@ describe("a palette entry per setting", () => {
     onChanged: vi.fn(() => () => {}),
   };
   let off: (() => void) | undefined;
+  let offEntries: (() => void) | undefined;
   let projectOpen = false;
   beforeEach(async () => {
     vi.stubGlobal("window", { kinetic: { settings, window: { setZoom: async () => {} } } });
     await loadSettings();
     projectOpen = false;
     off = registerSettingCommands({ category: "Settings", projectOpen: () => projectOpen });
+    offEntries = registerSettingEntries({ projectOpen: () => projectOpen });
   });
   afterEach(() => {
+    offEntries?.();
     off?.();
     setOverlay(null);
     vi.unstubAllGlobals();
   });
   const entries = () => getCommands().filter((c) => c.id.startsWith(settingCommandId("")));
+  /** The words after a setting's title in the palette (its section, when it needs telling apart). */
+  const sourceOf = (id: string) => listEntries().find((e) => e.id === `setting:${id}`)?.source;
 
   it("one per setting with a row, in the Settings group, palette only, named by its title", () => {
     const shown = entries();
@@ -253,9 +263,10 @@ describe("a palette entry per setting", () => {
     const entry = () => getCommands().find((c) => c.id === settingCommandId("acme.grid.snap"));
     expect(entry()?.title).toBe("Snap to Grid");
     // an extension's setting says where it lives
-    expect(entry()?.detail).toBe("Grid");
-    // a Kinetic setting with a title of its own needs no detail
-    expect(getCommands().find((c) => c.id === settingCommandId(UI_SCALE))?.detail).toBeUndefined();
+    expect(sourceOf("acme.grid.snap")).toBe("Grid");
+    // a Kinetic setting with a title of its own needs no section after it
+    expect(listEntries().some((e) => e.id === `setting:${UI_SCALE}`)).toBe(true);
+    expect(sourceOf(UI_SCALE)).toBeUndefined();
     const shownEntry = entry();
     expect(shownEntry && isAvailable(shownEntry)).toBe(true);
     // its words gone: no row, so not offered
@@ -270,10 +281,8 @@ describe("a palette entry per setting", () => {
   it("two settings with the same title: each entry names its section", () => {
     const off = registerSettingTwin();
     try {
-      const detail = (id: string) =>
-        getCommands().find((c) => c.id === settingCommandId(id))?.detail;
-      expect(detail("kinetic.output.reportIncludeOutput")).toBe("Output");
-      expect(detail("kinetic.appearance.twin")).toBe("Appearance");
+      expect(sourceOf("kinetic.output.reportIncludeOutput")).toBe("Output");
+      expect(sourceOf("kinetic.appearance.twin")).toBe("Appearance");
     } finally {
       off();
     }

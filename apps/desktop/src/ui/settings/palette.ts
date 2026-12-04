@@ -1,17 +1,23 @@
 /**
- * One palette entry (Ctrl+K) per setting that has a row in the Settings dialog: its title, in the
- * Settings group, palette only (`menu: false`); running it opens Settings on that setting with
- * the keyboard in its control. The entries follow the registry: an extension's setting adds its
- * entry when it registers and takes it away when it goes. A setting whose words are gone (no row)
- * or whose section is on the Project tab while no project is open is not offered.
+ * One command per setting that has a row in the Settings dialog (`settings.open.<id>`): its title,
+ * in the Settings group, palette only (`menu: false`); running it opens Settings on that setting
+ * with the keyboard in its control. The commands follow the registry: an extension's setting adds
+ * its command when it registers and takes it away when it goes. A setting whose words are gone (no
+ * row) or whose section is on the Project tab while no project is open is not offered.
+ *
+ * The palette draws them through the settings provider (`registerSettingEntries`, which claims
+ * them): a setting entry shows the setting's current value (not a text's: long text values and
+ * paths are not shown) and, when the title alone can't tell it apart, its section. Never a restart
+ * mark or restart words: "Nothing in the palette ever shows a restart badge or restart wording."
  */
 
-import { currentLocale } from "../../shared/strings/index.js";
+import { currentLocale, t } from "../../shared/strings/index.js";
 import { openSettings } from "../commands/overlays.js";
 import { type Command, type CommandCategory, registerCommand } from "../commands/registry.js";
 import { extensionText } from "../extension-api/host.js";
-import { listSections, listSettings, subscribeSettings } from "./registry.js";
-import { fromExtension, hasRow, keyText } from "./text.js";
+import { registerCommandFamily } from "../palette/commands-provider.js";
+import { getValue, listSections, listSettings, subscribeSettings } from "./registry.js";
+import { fromExtension, hasRow, keyText, valueText } from "./text.js";
 
 /** The palette entry's command id of a setting. */
 export function settingCommandId(settingId: string): string {
@@ -28,7 +34,7 @@ function offered(id: string, projectOpen: () => boolean): boolean {
 }
 
 /**
- * How many offered settings have each title. The palette reads every entry's detail in one
+ * How many offered settings have each title. The palette reads every entry's source in one
  * render, so the count is built once and kept for the rest of that task (dropped in a
  * microtask), or until the settings, the sections, the open project or the language change.
  */
@@ -47,8 +53,11 @@ function titleCountsNow(projectOpen: () => boolean): Map<string, number> {
   return counts;
 }
 
-/** The section's title, when the entry needs it to be told apart (see `entry`). */
-function detailOf(id: string, projectOpen: () => boolean): string | undefined {
+/**
+ * The section's title, when the entry needs it to be told apart: an extension added the setting,
+ * or another offered setting has the same title.
+ */
+function sourceOf(id: string, projectOpen: () => boolean): string | undefined {
   const def = listSettings().find((d) => d.id === id);
   if (!def) return undefined;
   const title = keyText(def.title);
@@ -73,11 +82,6 @@ function entry(id: string, { category, projectOpen }: Options): Command {
     get title() {
       const def = listSettings().find((d) => d.id === id);
       return def ? keyText(def.title) : "";
-    },
-    // its section, when the title alone can't tell it apart: an extension added it, or another
-    // offered setting has the same title
-    get detail() {
-      return detailOf(id, projectOpen);
     },
     category,
     menu: false,
@@ -117,4 +121,41 @@ export function registerSettingCommands(options: Options): () => void {
 /** A setting kind that can have a row (json has none): it gets an entry, shown while `offered`. */
 function hasControl(def: { kind: { type: string } }): boolean {
   return def.kind.type !== "json";
+}
+
+/** A setting kind whose value its entry shows: a text (a path, a command line) never shows. */
+const SHOWN_VALUES: readonly string[] = ["boolean", "number", "enum"];
+
+/**
+ * Registers the settings provider: one entry per offered setting, drawn from its command (which
+ * it claims), with the setting's value and section. Returns a function that removes it.
+ */
+export function registerSettingEntries({
+  projectOpen,
+}: {
+  projectOpen: () => boolean;
+}): () => void {
+  return registerCommandFamily({
+    id: "settings",
+    prefix: settingCommandId(""),
+    entry: (c, id) => {
+      const def = listSettings().find((d) => d.id === id);
+      const value =
+        def && SHOWN_VALUES.includes(def.kind.type) ? valueText(def, getValue(id)) : undefined;
+      const source = sourceOf(id, projectOpen);
+      const section = def && listSections().find((s) => s.id === def.section);
+      return {
+        id: `setting:${id}`,
+        kind: "setting",
+        gutter: { icon: "setting" },
+        opens: true,
+        ...(value ? { value } : {}),
+        ...(source !== undefined ? { source } : {}),
+        ...(section ? { tip: t("palette.tip.setting", { section: keyText(section.title) }) } : {}),
+        does: () => t("palette.does.openSetting", { setting: c.title }),
+      };
+    },
+    // a value, a section or the language changes the words
+    subscribe: subscribeSettings,
+  });
 }

@@ -182,6 +182,8 @@ function libraryCommands(): Command[] {
       category: "View",
       menu: false,
       when: () => hasProject() && appFits(a, videoSize()),
+      // one of: the palette checks the chosen set
+      checked: () => s().view.safeZones.set === a.id,
       run: () => chooseSafeZones(a.id),
     });
     if (a.user && a.viewers.length > 1)
@@ -194,6 +196,7 @@ function libraryCommands(): Command[] {
           category: "View",
           menu: false,
           when: () => hasProject() && s().view.safeZones.set === a.id,
+          checked: () => s().view.safeZones.viewer === v.id,
           run: () => s().setSafeZones({ viewer: v.id }),
         });
   }
@@ -221,6 +224,7 @@ export function registerSafeZoneCommands(): () => void {
       },
       category: "View",
       menu: false,
+      checked: () => s().view.safeZones.set === null,
       run: () => chooseSafeZones(null),
     },
     {

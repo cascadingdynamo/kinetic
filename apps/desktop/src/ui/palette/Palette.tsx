@@ -115,6 +115,7 @@ function PaletteBody({ close }: { close: () => void }) {
                   </IconSizeProvider>
                 </span>
               )}
+              {entry.value && <span className="k-palette-value">{entry.value}</span>}
               {entry.source && <span className="k-palette-detail">{entry.source}</span>}
               <span className="k-palette-cat">{entry.section}</span>
               {entry.shortcut && (

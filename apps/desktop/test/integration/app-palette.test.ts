@@ -177,6 +177,31 @@ describe("palette → another overlay", () => {
   });
 });
 
+describe("a setting row", () => {
+  // Review Focus 5: a setting's value changes while its row is shown; the dim value updates in
+  // place without moving the title.
+  it("a setting row's value updates in place; the title does not move", async () => {
+    app = await launchApp({ size: [1280, 800] });
+    press(app, "K", ["control"]);
+    await until(app, "!!document.querySelector('[data-palette] input')");
+    typeText(app, "interface");
+    await until(app, `${ACTIVE} === "Interface Size"`);
+    const ROW = "document.querySelector('.k-palette-item--active')";
+    const VALUE = `${ROW}?.querySelector('.k-palette-value')?.textContent`;
+    // the title's x within its row, in CSS pixels: Interface Size zooms the whole window, so the
+    // row's place on screen may change, never the title's place in it
+    const TITLE_X = `(() => { const row = ${ROW};
+      return row.querySelector('.k-palette-title').getBoundingClientRect().left - row.getBoundingClientRect().left; })()`;
+    await until(app, `${VALUE} === "100%"`);
+    const before = (await app.ui(TITLE_X)) as number;
+    await app.ui(`window.kinetic.settings.set("user", "kinetic.appearance.uiScale", 1.1)`);
+    await app.waitFor(`${VALUE} === "110%"`);
+    // within half a pixel: the zoomed layout rounds to device pixels (8 reads 7.997 at 110%)
+    expect(Math.abs(((await app.ui(TITLE_X)) as number) - before)).toBeLessThan(0.5);
+    expect(await app.ui(ACTIVE)).toBe("Interface Size");
+  });
+});
+
 describe("an entry that goes while it is highlighted", () => {
   // Review Focus 3: a recent project list rebuilt, an extension stopped
   it("a row whose command unregisters while highlighted: the highlight moves to a live row and Enter runs that row", async () => {

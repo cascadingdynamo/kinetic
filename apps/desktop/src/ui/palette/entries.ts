@@ -57,7 +57,12 @@ export interface PaletteEntry {
 
 export interface PaletteProvider {
   id: string;
-  /** Its entries now. Read whenever the palette needs them; cheap, and fresh each time. */
+  /**
+   * Its entries now. Read whenever the palette needs them; cheap, and fresh each time. Each entry
+   * is a plain object: `listEntries` spreads it to stamp the provider, so a prototype method or a
+   * getter would be lost (a getter's value frozen at that read). Words that change go in a
+   * function (`does`) or are built fresh on each read.
+   */
   entries(): readonly PaletteEntry[];
   /** Calls `cb` when its entries or its claims change; returns an unsubscribe. */
   subscribe(cb: () => void): () => void;

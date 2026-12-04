@@ -2,6 +2,10 @@
  * The commands provider: one palette entry per command that can run now (`isAvailable`), except
  * those marked `palette: false` and those another provider claims (it draws them its own way).
  * Entries are built when read, so a claim, a check or a title in a new language is always current.
+ *
+ * `registerCommandFamily` is how an area draws a family of its commands its own way (the
+ * `window.show.*` ones as panels, say): it claims the family's ids and lists each command that
+ * can run now as an entry built like the plain one, with the area's kind, id and gutter on top.
  */
 
 import { t } from "../../shared/strings/index.js";
@@ -28,10 +32,11 @@ function isOn(checked: () => boolean): boolean {
   }
 }
 
-function entryOf(c: Command): PaletteEntry {
+/** A command's entry as the plain list draws it. */
+export function commandEntry(c: Command): PaletteEntry {
   const title = commandName(c);
-  // a setting's section (until settings have their own provider) or the extension's name
-  const source = c.source ?? c.detail;
+  // the extension's name
+  const source = c.source;
   return {
     id: `command:${c.id}`,
     kind: "command",
@@ -58,7 +63,39 @@ export function registerCommandEntries(): () => void {
     entries: () =>
       getCommands()
         .filter((c) => c.palette !== false && isAvailable(c) && !claimedElsewhere(c.id, ID))
-        .map(entryOf),
+        .map(commandEntry),
     subscribe: subscribeCommands,
+  });
+}
+
+/** What an area puts on top of a family command's plain entry. */
+export type FamilyEntry = Partial<PaletteEntry> & Pick<PaletteEntry, "id" | "kind" | "gutter">;
+
+export interface CommandFamily {
+  /** The provider's id. */
+  id: string;
+  /** The family's command ids start with this (`window.show.`). */
+  prefix: string;
+  /** The entry of a command of the family; `rest` is its id after the prefix. */
+  entry(c: Command, rest: string): FamilyEntry;
+  /** More to listen to than the commands, when `entry` reads something else (a setting's value). */
+  subscribe?(cb: () => void): () => void;
+}
+
+/** Registers a provider for a family of commands (see the top); returns a function that removes it. */
+export function registerCommandFamily(f: CommandFamily): () => void {
+  return registerPaletteProvider({
+    id: f.id,
+    entries: () =>
+      getCommands()
+        .filter((c) => c.id.startsWith(f.prefix) && isAvailable(c))
+        .map((c) => ({ ...commandEntry(c), ...f.entry(c, c.id.slice(f.prefix.length)) })),
+    subscribe: (cb) => {
+      const offs = [subscribeCommands(cb), ...(f.subscribe ? [f.subscribe(cb)] : [])];
+      return () => {
+        for (const off of offs) off();
+      };
+    },
+    claims: (commandId) => commandId.startsWith(f.prefix),
   });
 }

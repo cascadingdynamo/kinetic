@@ -1,5 +1,10 @@
-/** The project commands: open, open recent, close, show the folder. */
+/**
+ * The project commands: open, open recent, close, show the folder. The palette draws the recent
+ * ones through the recent projects provider (it claims `file.openRecent.*`), registered and
+ * removed with them.
+ */
 import { t, userText } from "../../shared/strings/index.js";
+import { registerCommandFamily } from "../palette/commands-provider.js";
 import {
   chooseAndOpenProject,
   closeProject,
@@ -65,8 +70,20 @@ export function registerProjectCommands(): () => void {
   };
   syncRecent();
   const offList = subscribeRecent(syncRecent);
+  const offEntries = registerCommandFamily({
+    id: "recent",
+    prefix: "file.openRecent.",
+    // id by the folder, so the row keeps its id when the list reorders
+    entry: (_, n) => ({
+      id: `project:${getRecent()[Number(n) - 1] ?? n}`,
+      kind: "project",
+      gutter: { icon: "folder" },
+      opens: true,
+    }),
+  });
 
   return () => {
+    offEntries();
     offList();
     for (const off of recentOffs) off();
     for (const off of offs) off();

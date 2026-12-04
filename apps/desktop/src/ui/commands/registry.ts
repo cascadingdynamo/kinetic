@@ -34,9 +34,6 @@ export interface Command {
   id: string;
   title: string;
   category: CommandCategory;
-  /** A few words that tell it from a look-alike, shown dim after its title in the palette (a
-      setting's section, when another setting has the same title or an extension added it). */
-  detail?: string | undefined;
   /** Like "Ctrl+K", "Shift+ArrowLeft" or "Space". */
   shortcut?: string;
   /** More keys that run it, not shown in menus (Ctrl+Y for Redo). Same rules as `shortcut`. */

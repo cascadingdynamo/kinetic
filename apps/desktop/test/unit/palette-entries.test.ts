@@ -3,28 +3,40 @@
  * the commands provider (ui/palette/commands-provider.ts), and the search the palette draws.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { registerDefaultCommands } from "../../src/ui/commands/defaults.js";
+import { getSettingsTarget, setOverlay } from "../../src/ui/commands/overlays.js";
+import { registerProjectCommands } from "../../src/ui/commands/project.js";
 import {
   type Command,
   registerCommand,
   registerExtensionCommand,
 } from "../../src/ui/commands/registry.js";
+import { layout } from "../../src/ui/layout/api.js";
+import { registerLayoutCommands } from "../../src/ui/layout/commands.js";
 import { registerCommandEntries } from "../../src/ui/palette/commands-provider.js";
 import {
   getEntriesVersion,
+  type ListedEntry,
   listEntries,
   type PaletteEntry,
   type PaletteProvider,
   registerPaletteProvider,
   searchEntries,
 } from "../../src/ui/palette/entries.js";
+import { registerSafeZoneCommands } from "../../src/ui/panels/preview/safe-zones.js";
+import { registerPanel } from "../../src/ui/panels/registry.js";
+import { refreshRecent } from "../../src/ui/project.js";
+import { loadSettings, setValue } from "../../src/ui/settings/registry.js";
+import { useStore } from "../../src/ui/store.js";
 
 const undo: (() => void)[] = [];
 const keep = (off: () => void) => {
   undo.push(off);
   return off;
 };
+let offCommandEntries: () => void = () => {};
 beforeEach(() => {
-  keep(registerCommandEntries());
+  offCommandEntries = keep(registerCommandEntries());
 });
 afterEach(() => {
   for (const off of undo.splice(0).reverse()) off();
@@ -322,5 +334,156 @@ describe("the commands provider", () => {
     const before = getEntriesVersion();
     keep(registerCommand(cmd("test.late", "Late")));
     expect(getEntriesVersion()).toBeGreaterThan(before);
+  });
+});
+
+/**
+ * Today's sources as providers (Task 2): settings, panels, layout presets and recent projects
+ * each list their own entries, claiming their commands so no row shows twice.
+ */
+describe("today's sources as providers", () => {
+  const UI_SCALE = "kinetic.appearance.uiScale";
+  const settings = {
+    all: vi.fn(async () => ({ user: {}, machine: {} })),
+    set: vi.fn(async () => {}),
+    reset: vi.fn(async () => {}),
+    onChanged: vi.fn(() => () => {}),
+  };
+  beforeEach(async () => {
+    vi.stubGlobal("window", {
+      kinetic: {
+        settings,
+        window: { setZoom: async () => {}, isFullScreen: async () => false },
+        state: { get: async () => ({ recent: ["/home/u/Videos/Launch Teaser"] }) },
+      },
+    });
+    await loadSettings();
+    // registerDefaultCommands registers the commands provider itself
+    offCommandEntries();
+    keep(registerDefaultCommands());
+    keep(registerLayoutCommands({ savePreset() {}, notify() {} }));
+    keep(registerProjectCommands());
+    keep(registerSafeZoneCommands());
+  });
+  afterEach(() => {
+    useStore.setState({ project: null });
+    layout.setUserPresets([]);
+    vi.unstubAllGlobals();
+  });
+  const byTitle = (title: string) => listEntries().filter((e) => e.title === title);
+  const one = (title: string) => {
+    const found = byTitle(title);
+    expect(found, title).toHaveLength(1);
+    return found[0] as ListedEntry;
+  };
+
+  it("Interface Size shows its value, 100%, and no restart words anywhere", () => {
+    const e = one("Interface Size");
+    expect(e).toMatchObject({
+      id: `setting:${UI_SCALE}`,
+      kind: "setting",
+      provider: "settings",
+      gutter: { icon: "setting" },
+      opens: true,
+      value: "100%",
+    });
+    // "Nothing in the palette ever shows a restart badge or restart wording."
+    expect(JSON.stringify(e)).not.toMatch(/restart/i);
+    expect(e.does()).not.toMatch(/restart/i);
+  });
+
+  it("Runs Kept (applies after a restart) says nothing of a restart either", () => {
+    // "Nothing in the palette ever shows a restart badge or restart wording."
+    const e = one("Runs Kept");
+    expect(JSON.stringify(e)).not.toMatch(/restart/i);
+    expect(e.does()).not.toMatch(/restart/i);
+    expect(e.tip ?? "").not.toMatch(/restart/i);
+  });
+
+  it("Editor Command shows no value: long text values and paths are not shown", () => {
+    const e = one("Editor Command");
+    expect(e.kind).toBe("setting");
+    expect(e.value).toBeUndefined();
+  });
+
+  it("Language shows its value, English", () => {
+    expect(one("Language").value).toBe("English");
+  });
+
+  it("a setting's tip names its section", () => {
+    expect(one("Interface Size").tip).toContain("Appearance");
+  });
+
+  it("changing Interface Size updates the listed value", async () => {
+    const before = getEntriesVersion();
+    await setValue(UI_SCALE, 1.1);
+    expect(getEntriesVersion()).toBeGreaterThan(before);
+    expect(one("Interface Size").value).toBe("110%");
+  });
+
+  it("picking a setting opens Settings at that setting", async () => {
+    one("Interface Size").run("palette");
+    await vi.waitFor(() => expect(getSettingsTarget()).toEqual({ settingId: UI_SCALE }));
+    setOverlay(null);
+  });
+
+  it("Show Timeline is listed once, a panel entry that opens it", () => {
+    keep(
+      registerPanel({
+        id: "timeline",
+        title: "Timeline",
+        component: () => null,
+        defaultPlacement: "bottom",
+      }),
+    );
+    expect(one("Show Timeline")).toMatchObject({
+      id: "panel:timeline",
+      kind: "panel",
+      provider: "panels",
+      gutter: { icon: "panel" },
+      opens: true,
+      commandId: "window.show.timeline",
+    });
+  });
+
+  it("a saved layout preset is a layout entry, and so is a built-in one", () => {
+    layout.setUserPresets([{ name: "Mine", layout: {} as never }]);
+    expect(one("“Mine” Layout")).toMatchObject({
+      id: "layout:Mine",
+      kind: "layout",
+      provider: "layouts",
+      gutter: { icon: "layout" },
+      commandId: "layout.preset.Mine",
+    });
+    expect(one("Edit Layout")).toMatchObject({ kind: "layout", id: "layout:Edit" });
+  });
+
+  it("a recent project is a project entry", async () => {
+    await refreshRecent();
+    expect(one("Open Recent: Launch Teaser")).toMatchObject({
+      id: "project:/home/u/Videos/Launch Teaser",
+      kind: "project",
+      provider: "recent",
+      gutter: { icon: "folder" },
+      opens: true,
+      commandId: "file.openRecent.1",
+    });
+  });
+
+  it("Command Palette is not listed", () => {
+    // "Command Palette is hidden from its own list."
+    expect(listEntries().some((e) => e.commandId === "app.palette")).toBe(false);
+  });
+
+  it("the chosen safe-zone set is checked, the others are not", () => {
+    useStore.setState({ project: { load: { project: {} } } as never });
+    useStore.getState().setSafeZones({ set: "tiktok", viewer: null });
+    const zones = listEntries().filter((e) => e.commandId?.startsWith("view.safeZones.set."));
+    expect(zones.length).toBeGreaterThan(1);
+    for (const z of zones)
+      expect(z.gutter, z.commandId).toEqual({ check: z.commandId === "view.safeZones.set.tiktok" });
+    expect(listEntries().find((e) => e.commandId === "view.safeZones.none")?.gutter).toEqual({
+      check: false,
+    });
   });
 });

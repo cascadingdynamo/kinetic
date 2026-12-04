@@ -1,9 +1,12 @@
 /* The layout's commands: presets, reset, Focus Mode (Ctrl+B), Move Tab Left / Right (Ctrl+Shift+Page Up /
    Page Down: the focused group's shown tab one place; Ctrl+K only) and one "Show <panel>" per registered panel.
    They show in the Layout and Window menus and in Ctrl+K. Saved presets get a command each;
-   the set is rebuilt whenever the saved presets change. */
+   the set is rebuilt whenever the saved presets change. The palette draws the Show commands
+   through the panels provider and the presets through the layouts provider (each claims its
+   family), registered and removed with the commands. */
 import { t, type UiText, userText } from "../../shared/strings/index.js";
 import { type Command, registerCommand } from "../commands/registry.js";
+import { registerCommandFamily } from "../palette/commands-provider.js";
 import { getPanels, subscribePanels } from "../panels/registry.js";
 import { layout } from "./api.js";
 import { BUILT_IN_PRESETS, type BuiltInPreset, isBuiltInPreset } from "./presets.js";
@@ -139,7 +142,26 @@ export function registerLayoutCommands(deps: LayoutCommandDeps): () => void {
   syncUser();
   const offPresets = layout.onPresetsChange(syncUser);
 
+  const offEntries = [
+    registerCommandFamily({
+      id: "panels",
+      prefix: "window.show.",
+      entry: (_, panel) => ({
+        id: `panel:${panel}`,
+        kind: "panel",
+        gutter: { icon: "panel" },
+        opens: true,
+      }),
+    }),
+    registerCommandFamily({
+      id: "layouts",
+      prefix: "layout.preset.",
+      entry: (_, name) => ({ id: `layout:${name}`, kind: "layout", gutter: { icon: "layout" } }),
+    }),
+  ];
+
   return () => {
+    for (const off of offEntries) off();
     offPresets();
     offPanels();
     for (const off of [...offs, ...showOffs, ...userOffs]) off();
