@@ -1,0 +1,10 @@
+/*
+ * The quick value box's body: one field, the value at the dialog's title size. The field is the
+ * kit's InlineNumber in edit mode, styled by the kit; only this wrapper is the box's own.
+ */
+.k-quick-value {
+  display: flex;
+  align-items: center;
+  min-height: var(--k-control-h);
+  font-size: var(--k-text-lg);
+}

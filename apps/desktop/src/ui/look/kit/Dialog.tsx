@@ -3,6 +3,7 @@
  * native <dialog> (showModal), which traps focus and makes the page behind it inert. Escape, the
  * close button and `onClose` all close it; focus returns to what had it before, reached as it was
  * then (a button clicked to open it still lets Space play after Esc closes it). An element marked `data-autofocus` gets focus first.
+ * `light` (the quick value box) also closes on a press outside the sheet.
  * `size="settings"` is one fixed width and height (`--k-dialog-settings-w`, `-h`), clamped to the
  * window, whatever it shows, with a body that has no padding of its own (the caller lays it out
  * and scrolls inside it): switching what it shows never resizes it. `actions` go in the header,
@@ -32,6 +33,11 @@ export interface DialogProps {
   size?: "settings";
   /** Controls in the header, after the title and before the close X. */
   actions?: ReactNode;
+  /**
+   * A light dialog (the quick value box): a press outside the sheet closes it, as Esc does, and a
+   * press on the sheet outside a text field leaves the focus in the field.
+   */
+  light?: boolean;
 }
 
 export function Dialog({
@@ -45,6 +51,7 @@ export function Dialog({
   inline = false,
   size,
   actions,
+  light = false,
 }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
@@ -90,6 +97,19 @@ export function Dialog({
         e.preventDefault();
         onClose();
       }}
+      onMouseDown={
+        light
+          ? (e) => {
+              // The dialog itself is only hit outside its sheet: on the backdrop.
+              if (e.target === e.currentTarget) {
+                e.preventDefault();
+                onClose();
+              } else if (!(e.target as Element).closest("input, textarea, select")) {
+                e.preventDefault();
+              }
+            }
+          : undefined
+      }
     >
       {(open || inline) && (
         // The sheet, not the <dialog>, rises in: a transformed dialog would be the containing

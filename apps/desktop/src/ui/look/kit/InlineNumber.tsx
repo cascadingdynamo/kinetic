@@ -43,6 +43,8 @@ export interface InlineNumberProps {
   max?: number;
   /** Reads typed text; undefined means "not a value". Default: a number. Clamped to min..max after. */
   parse?: (text: string) => number | undefined;
+  /** How the value is written, at rest and as the editor's starting text. Default: the number. */
+  format?: (value: number) => string;
   /** A new value was entered (only called when it differs). */
   onCommit: (value: number) => void;
   /** The editor opened (or closed): a player pauses here, a layout can make room. */
@@ -89,6 +91,7 @@ export function InlineNumber({
   min = -Infinity,
   max = Infinity,
   parse,
+  format = String,
   onCommit,
   onEditingChange,
   valueLabel,
@@ -126,7 +129,7 @@ export function InlineNumber({
     open.current = true;
     // And how it got there: a control reached with the mouse gets it back as such (Space plays).
     back.current = { el: document.activeElement, how: focusModality(document.activeElement) };
-    setText(String(value));
+    setText(format(value));
     setInvalid(false);
     setEditing(true);
     onEditingChange?.(true);
@@ -217,7 +220,7 @@ export function InlineNumber({
             }
           }}
         >
-          {value}
+          {format(value)}
         </button>
       </Tooltip>
       {editing && (

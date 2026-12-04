@@ -206,7 +206,8 @@ export function requestValue<T>(kindId: string, req: ValueRequestInit<T>): "home
   return "box";
 }
 
-function currentOf<T>(kind: ValueKind<T>): T | null {
+/** The kind's value now; null when there is none, or when its `current` throws (reported once). */
+export function currentOf<T>(kind: ValueKind<T>): T | null {
   try {
     return kind.current();
   } catch (e) {
@@ -219,6 +220,12 @@ function resolve(box: ReturnType<typeof getValueBox>): ValueRequest | null {
   const kind = box ? kinds.get(box.kindId) : undefined;
   const type = kind ? types.get(kind.type) : undefined;
   return box && kind && type ? { kind, type, title: box.title, apply: box.apply } : null;
+}
+
+/** Whether `req` is still the open box's request (a newer one replaces it, closing ends it). */
+export function isOpenRequest(req: ValueRequest): boolean {
+  const box = getValueBox();
+  return box !== null && box.kindId === req.kind.id && box.apply === req.apply;
 }
 
 /** The quick box's request while it is open, else null. */

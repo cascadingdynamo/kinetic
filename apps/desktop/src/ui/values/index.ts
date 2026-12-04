@@ -1,11 +1,13 @@
 /** Value homes (registry.ts): value types, kinds of value, their home hosts and `requestValue`. */
 export {
   BUILT_IN_OWNER,
+  currentOf,
   defineBuiltInValueKind,
   defineValueKind,
   defineValueType,
   fieldParse,
   getValueRequest,
+  isOpenRequest,
   type NumberValueField,
   registerValueHost,
   requestValue,
@@ -17,3 +19,4 @@ export {
   type ValueRequestInit,
   type ValueType,
 } from "./registry.js";
+export { editingName, requestName } from "./words.js";

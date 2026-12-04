@@ -399,6 +399,11 @@ export const LINT_OPT_OUTS: LintOptOuts = {
     reason:
       "Only joins a command's reviewed name and its shortcut (Play Reverse (J)); a language can change the brackets.",
   },
+  "values.editing": {
+    rule: "case",
+    reason:
+      "A name then its state, as a screen reader says it (Go to Frame, editing): the state word stays lower case. The design's announcement, the same in the home field and the quick box.",
+  },
   "settings.video.size.value": {
     rule: "no-words",
     reason:
