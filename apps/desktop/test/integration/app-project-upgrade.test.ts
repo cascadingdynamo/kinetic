@@ -123,11 +123,18 @@ describe("a project from a newer Kinetic", () => {
       label: "the read-only notice shows",
     });
     expect(await a.ui("document.querySelector('[data-preview-readonly]').textContent")).toBe(words);
-    // the worker refused the project: nothing of it is drawn
-    await a.waitFor(
-      "window.__kineticPreview.store.getState().workerProblems.some(p => p.code === 'newer-version')",
-      { label: "the worker refused the newer project" },
-    );
+    // nothing of it is drawn, and the notice is the one place that says why: no second notice
+    // in Live Checks (in other words), no "Couldn't draw" box over the picture
+    await a.whenSettled();
+    expect(
+      await a.ui("document.querySelector('[data-preview-canvas]').dataset.shown ?? null"),
+    ).toBe(null);
+    expect(await a.ui("document.querySelectorAll('.k-notice').length")).toBe(1);
+    expect(await a.ui("!!document.querySelector('.k-preview-error')")).toBe(false);
+    const { problems, workerProblems } = (await a.ui(
+      "(() => { const s = window.__kineticPreview.store.getState(); return { problems: s.problems, workerProblems: s.workerProblems }; })()",
+    )) as { problems: unknown[]; workerProblems: unknown[] };
+    expect([...problems, ...workerProblems]).toEqual([]);
 
     // Undo is off in the Edit menu
     await a.ui(
@@ -149,6 +156,12 @@ describe("a project from a newer Kinetic", () => {
     await a.waitFor(`window.__kineticTest.toasts().includes(${JSON.stringify(words)})`, {
       label: "the refusal toast",
     });
+    // any other edit is refused the same way (a clip property edit, through the same write)
+    const prop = await a.ui(
+      `window.kinetic.project.applyOperation({ type: "setProp", payload: { clip: "title", prop: "text", value: "Hi" } })`,
+    );
+    expect(prop).toMatchObject({ problem: { key: "project.readOnly.newer" } });
+    await a.whenSettled();
     expect(readFileSync(file, "utf8")).toBe(original);
     expect(await a.ui("document.querySelector('[data-preview-readonly]').textContent")).toBe(words);
   });

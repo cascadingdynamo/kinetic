@@ -15,8 +15,9 @@
  *
  * A version 1 file is upgraded on its first change, never on open (spec §4.4): its original bytes
  * are copied to `project.json.backup` (or `.backup.1`, `.backup.2`, …: an existing backup is never
- * written over), flushed, and then the upgraded text with the change is written in one atomic
- * write. The upgrade keeps the keyframe ids the page was sent (`project-upgrade.ts`), and it is
+ * written over, and one that already holds these bytes is used instead), flushed, and then the
+ * upgraded text with the change is written in one atomic write. The backup sits beside the name in
+ * the project folder, also when that name is a symlink. The upgrade keeps the keyframe ids the page was sent (`project-upgrade.ts`), and it is
  * not part of the change: its undo gives back the upgraded file without the change. If the
  * upgrade can't be written (`upgrade-mismatch`) or the backup fails, nothing is written. A file
  * from a newer Kinetic is read-only: every change is refused.
@@ -104,15 +105,29 @@ function checkProject(text: string, call: OperationCall): ProjectWriteResult | n
 /**
  * Copies `file`'s bytes (`bytes`, the ones read and upgraded, or as it is now) to `<file>.backup`,
  * or the first of `.backup.1`, `.backup.2`, … that doesn't exist (never over one), flushed to the
- * disk. Returns the path written. Rejects when the copy can't be made.
+ * disk. A backup already there with exactly these bytes is used instead (a change refused after
+ * its backup, then tried again, makes no second copy). Returns the backup's path. Rejects when
+ * the copy can't be made. `file` is the path in the project folder: for a symlinked project.json
+ * the backup is a plain copy beside the link, never beside its target.
  */
 export async function backupBeforeUpgrade(
   file: string,
   io: FileIo,
   bytes?: Uint8Array,
 ): Promise<string> {
-  const data = bytes ?? (await io.readFile(file));
-  return writeNewFile((n) => (n === 1 ? `${file}.backup` : `${file}.backup.${n - 1}`), data, io);
+  const data = Buffer.from(bytes ?? (await io.readFile(file)));
+  const nameOf = (n: number) => (n === 1 ? `${file}.backup` : `${file}.backup.${n - 1}`);
+  for (let n = 1; n < 1000; n++) {
+    let have: Buffer;
+    try {
+      have = await io.readFile(nameOf(n));
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") break; // the first free name
+      continue; // one that can't be read is never the same copy
+    }
+    if (have.equals(data)) return nameOf(n);
+  }
+  return writeNewFile(nameOf, data, io);
 }
 
 /** The refusal for a project from a newer Kinetic (read-only), or null. */
@@ -205,14 +220,16 @@ export async function applyProjectOperation(
   exact?: ExactBytes,
 ): Promise<ProjectWriteResult> {
   const io = ioOf(ioPart);
-  let file = join(dir, "project.json");
+  /** The name in the project folder (a link, maybe): where the upgrade's backup goes. */
+  const named = join(dir, "project.json");
+  let file = named;
   try {
     file = await io.realpath(file);
   } catch {
     // missing (or a dangling link): the read below says so
   }
   const before = inFlight.get(file) ?? Promise.resolve();
-  const run = before.then(() => applyNow(file, call, io, checkInverse, exact));
+  const run = before.then(() => applyNow(file, named, call, io, checkInverse, exact));
   const settled = run.catch(() => {});
   inFlight.set(file, settled);
   try {
@@ -224,13 +241,12 @@ export async function applyProjectOperation(
 
 async function applyNow(
   file: string,
+  named: string,
   call: OperationCall,
   io: FileIo,
   checkInverse: InverseCheck | undefined,
   exact: ExactBytes | undefined,
 ): Promise<ProjectWriteResult> {
-  /** The bytes already backed up in this call: a retry on the same bytes makes no second copy. */
-  let backedUp: Buffer | undefined;
   for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
     let bytes: Buffer;
     let text: string;
@@ -270,22 +286,20 @@ async function applyNow(
     const verbatim =
       exact !== undefined && hashOf(bytes) === exact.after ? byHash.get(exact.before) : undefined;
     const next = verbatim ?? Buffer.from(r.text, "utf8");
-    // the backup is made after every check, just before the write, and only once per bytes
-    const backup =
-      base.upgrade && !backedUp?.equals(bytes)
-        ? async (): Promise<ProjectWriteResult | null> => {
-            try {
-              await backupBeforeUpgrade(file, io, bytes);
-              backedUp = bytes;
-              return null;
-            } catch (e) {
-              return refuse(
-                { key: "project.write.backupFailed" },
-                `Couldn't back up project.json before upgrading it to format 2: ${reasonOf(e)}`,
-              );
-            }
+    // the backup is made after every check, just before the write (one copy per bytes)
+    const backup = base.upgrade
+      ? async (): Promise<ProjectWriteResult | null> => {
+          try {
+            await backupBeforeUpgrade(named, io, bytes);
+            return null;
+          } catch (e) {
+            return refuse(
+              { key: "project.write.backupFailed" },
+              `Couldn't back up project.json before upgrading it to format 2: ${reasonOf(e)}`,
+            );
           }
-        : undefined;
+        }
+      : undefined;
     const written = await replaceIfUnchanged(file, bytes, next, io, backup);
     if (written === "written")
       return {

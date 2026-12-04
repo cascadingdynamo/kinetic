@@ -559,11 +559,51 @@ describe("a version 1 project is upgraded on its first change, after a backup", 
     expect(readFileSync(join(dir, "project.json.backup"), "utf8")).toBe("older backup");
     expect(readFileSync(join(dir, "project.json.backup.1"), "utf8")).toBe(V1);
 
-    writeFileSync(file(), V1);
+    const other = V1.replace('"durationFrames": 450', '"durationFrames": 300');
+    writeFileSync(file(), other);
     expect(await backupBeforeUpgrade(file(), ioOf())).toBe(join(dir, "project.json.backup.2"));
-    expect(readFileSync(join(dir, "project.json.backup.2"), "utf8")).toBe(V1);
+    expect(readFileSync(join(dir, "project.json.backup.2"), "utf8")).toBe(other);
     expect(readFileSync(join(dir, "project.json.backup.1"), "utf8")).toBe(V1);
   });
+
+  it("a refused change tried again makes no second backup (the same bytes reuse it)", async () => {
+    writeFileSync(file(), V1);
+    const failRename = ioOf({
+      rename: async () => {
+        throw Object.assign(new Error("i/o"), { code: "EIO" });
+      },
+    });
+    for (let i = 0; i < 2; i++) {
+      const r = await applyProjectOperation(dir, set("test.prefs.flag", true), failRename);
+      expect(r).toMatchObject({ problem: { key: "project.write.failed" } });
+    }
+    expect(read()).toBe(V1);
+    expect(readdirSync(dir).sort()).toEqual(["project.json", "project.json.backup"]);
+    expect(readFileSync(join(dir, "project.json.backup"), "utf8")).toBe(V1);
+    // and the change that then works uses that backup too
+    await applyProjectOperation(dir, set("test.prefs.flag", true));
+    expect(readdirSync(dir).sort()).toEqual(["project.json", "project.json.backup"]);
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "a symlinked project.json: the backup is a plain copy beside the link, in the project folder",
+    async () => {
+      const target = join(dir, "elsewhere");
+      const proj = join(dir, "proj");
+      mkdirSync(target);
+      mkdirSync(proj);
+      writeFileSync(join(target, "project.json"), V1);
+      symlinkSync(join(target, "project.json"), join(proj, "project.json"));
+      const r = await applyProjectOperation(proj, set("test.prefs.flag", true));
+      expect("inverse" in r).toBe(true);
+      const backup = join(proj, "project.json.backup");
+      expect(lstatSync(backup).isSymbolicLink()).toBe(false);
+      expect(readFileSync(backup, "utf8")).toBe(V1);
+      expect(readdirSync(target)).toEqual(["project.json"]);
+      expect(lstatSync(join(proj, "project.json")).isSymbolicLink()).toBe(true);
+      expect(JSON.parse(readFileSync(join(target, "project.json"), "utf8")).schemaVersion).toBe(2);
+    },
+  );
 
   it("a backup that can't be written: nothing is written to project.json and the change is refused", async () => {
     writeFileSync(file(), V1);
