@@ -8,7 +8,9 @@ import { t, userText } from "../../shared/strings/index.js";
 import { useOverlay } from "../commands/overlays.js";
 import { Palette } from "../commands/Palette.js";
 import { ShortcutList } from "../commands/ShortcutList.js";
+import { layout } from "../layout/api.js";
 import { KitShowcase, KitStatus } from "../look/KitShowcase.js";
+import { setFocusFallback } from "../look/kit/focus-modality.js";
 import { StatusItem } from "../look/kit/StatusItem.js";
 import { useStore } from "../store.js";
 import { CrashDialog } from "./CrashDialog.js";
@@ -37,6 +39,9 @@ export function App({ menuBar, children }: AppProps) {
 
   // The setup, with the project connection (the smoke "shell mounted" signal) last.
   useEffect(() => startShell(toast), [toast]);
+  // Where the keyboard goes when what should get it back is gone (a dialog opened from the
+  // palette, whose field is gone when the dialog closes): the active panel, else the main region.
+  useEffect(() => setFocusFallback(() => layout.focusActivePanel() || focusMain()), []);
 
   return (
     <div className="k-app">
@@ -95,4 +100,13 @@ function useHash(): string {
     return () => window.removeEventListener("hashchange", on);
   }, []);
   return hash;
+}
+
+/** Puts the keyboard on the main region (the dock area, or the start screen): never the body. */
+function focusMain(): boolean {
+  const main = document.querySelector<HTMLElement>("main.k-dock");
+  if (!main) return false;
+  if (!main.hasAttribute("tabindex")) main.tabIndex = -1;
+  main.focus({ preventScroll: true });
+  return document.activeElement === main;
 }

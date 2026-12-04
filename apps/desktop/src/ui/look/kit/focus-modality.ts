@@ -63,5 +63,29 @@ export function restoreFocus(el: unknown, how: Modality | undefined = focusModal
   return el.ownerDocument.activeElement === el;
 }
 
+/** Where the keyboard goes when what should get it back is gone (set by the shell). */
+let fallback: (() => boolean) | undefined;
+
+/**
+ * Sets where the keyboard goes when what should get it back is gone: the shell puts it in the
+ * active panel, else the main region. Returns a function that takes it away again.
+ */
+export function setFocusFallback(f: () => boolean): () => void {
+  fallback = f;
+  return () => {
+    if (fallback === f) fallback = undefined;
+  };
+}
+
+/**
+ * Gives the focus back to `el` as `restoreFocus` does; when `el` is gone or can't take it, to the
+ * shell's fallback (the active panel, else the main region), so the keyboard is never left on the
+ * page's body (where only the shortcuts hear it). Returns whether something took the focus.
+ */
+export function giveFocusBack(el: unknown, how?: Modality): boolean {
+  if (restoreFocus(el, how)) return true;
+  return fallback?.() ?? false;
+}
+
 if (typeof window !== "undefined" && typeof window.addEventListener === "function")
   trackFocusModality(window);

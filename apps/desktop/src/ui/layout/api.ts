@@ -205,15 +205,19 @@ function focusPanel(id: string): void {
     if (from === null && !modal()) from = document.activeElement; // where the dialog put it back
     const now = document.activeElement;
     if (from !== null && now !== from && now !== document.body && !host?.contains(now)) return;
-    if (host && drawn && !modal()) {
-      const target = host.querySelector<HTMLElement>("[data-autofocus]") ?? host;
-      if (target === host && !host.hasAttribute("tabindex")) host.tabIndex = -1;
-      target.focus({ preventScroll: true });
-      if (document.activeElement === target) return;
-    }
+    if (host && drawn && !modal() && focusHost(host)) return;
     if (tries > 0) requestAnimationFrame(() => attempt(tries - 1));
   };
   attempt(30);
+}
+
+/** Puts the keyboard in a panel's host: its first `[data-autofocus]`, else the host itself (made
+    focusable with tabIndex -1). Returns whether it took the focus. */
+function focusHost(host: HTMLElement): boolean {
+  const target = host.querySelector<HTMLElement>("[data-autofocus]") ?? host;
+  if (target === host && !host.hasAttribute("tabindex")) host.tabIndex = -1;
+  target.focus({ preventScroll: true });
+  return document.activeElement === target;
 }
 
 function renderPanel(panelId: string, el: HTMLElement, visibility: PanelVisibility): () => void {
@@ -794,6 +798,16 @@ export const layout = {
       );
     };
     go(30);
+  },
+
+  /** Puts the keyboard in the active panel, as showing it does; false when none is shown or can
+      take it (no project: the dock is inert). Where a closing dialog sends the keyboard when what
+      opened it is gone. */
+  focusActivePanel(): boolean {
+    const id = dock?.api.activePanel?.id;
+    const host = id ? hosts.get(id) : undefined;
+    if (!host?.isConnected || host.getClientRects().length === 0) return false;
+    return focusHost(host);
   },
 
   /** Can Move tab left (-1) / right (+1) move a shown tab now? */

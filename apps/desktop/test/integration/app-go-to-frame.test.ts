@@ -445,6 +445,25 @@ describe("go to frame: review fixes", () => {
     }
   });
 
+  it("holding G opens the field once: its repeats type no g, and the digits after it go in", async () => {
+    const a = await open();
+    // raw-key: a held G, its auto-repeats (each typing its g, as a keyboard's do), then its keyup
+    a.input({ type: "keyDown", keyCode: "G" });
+    a.input({ type: "char", keyCode: "g" });
+    for (let i = 0; i < 3; i++) {
+      a.input({ type: "keyDown", keyCode: "G", modifiers: ["isautorepeat"] });
+      a.input({ type: "char", keyCode: "g", modifiers: ["isautorepeat"] });
+    }
+    a.input({ type: "keyUp", keyCode: "G" });
+    await vi.waitFor(async () => expect(await editing(a)).toBe(true), { timeout: INPUT_WAIT_MS });
+    await a.settle();
+    expect(await a.ui("document.activeElement.value")).not.toMatch(/g/i);
+    typeText(a, "12");
+    await a.waitFor("document.activeElement?.value === '12'", { label: "the digits typed" });
+    press(a, "Enter");
+    await vi.waitFor(async () => expect(await frame(a)).toBe(12), { timeout: INPUT_WAIT_MS });
+  });
+
   it("holding Enter on the readout opens the editor and leaves it open", async () => {
     const a = await open();
     await setFrame(a, 21);

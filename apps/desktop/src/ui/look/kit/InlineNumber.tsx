@@ -28,6 +28,7 @@ import {
 import { createPortal } from "react-dom";
 import { ErrorIcon } from "../icons.js";
 import { focusModality, type Modality, restoreFocus } from "./focus-modality.js";
+import { endHeldKeystrokes } from "./keystroke.js";
 import { clampNumber, parseNumber } from "./NumberField.js";
 import { placeTip, Tooltip, tipLayer } from "./Tooltip.js";
 import type { Text } from "./text.js";
@@ -124,6 +125,8 @@ export function InlineNumber({
       return;
     }
     open.current = true;
+    // The key that opened it (G, Enter) ends here: a held one's repeats type nothing into it.
+    endHeldKeystrokes();
     // And how it got there: a control reached with the mouse gets it back as such (Space plays).
     back.current = { el: document.activeElement, how: focusModality(document.activeElement) };
     setText(String(value));
