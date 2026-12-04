@@ -1,6 +1,9 @@
 /**
- * What the page says when a setting it asked to change couldn't be saved, and a reset with Undo:
- * in the Settings dialog's footer while it is open (`routeFeedback`), else as a toast. One
+ * What the page says when a setting it asked to change couldn't be saved, and a reset or an
+ * import with Undo: in the Settings dialog's footer while it is open (`routeFeedback`), else as a
+ * toast (a failure) or a toast with its Undo (an import run with the dialog closed). The footer's
+ * Undo is offered until the dialog closes or another setting change is the newest (the settings registry's change subscription, in the dialog);
+ * closing never turns it into a toast. One
  * failure is said once: main's own notice (`settings.notice.saveFailed`) is only
  * for writes nobody asked for (state, a migration); a write the page asks for rejects, and its
  * caller reports it here.
@@ -39,11 +42,15 @@ export type Feedback =
       tone: "info" | "warn";
       text: UiText<"toast">;
       undo?: { label: UiText<"button">; run: () => Promise<void> };
+      /** A follow-up to the message before (a failed restart after an import): it keeps that
+          message's Undo while the offer stands (`sayFollowUp`). */
+      keepUndo?: true;
     };
 
 let sink: ((f: Feedback) => void) | null = null;
 
-/** While the dialog is open, its feedback goes to `fn`, never to a toast. Returns the undo. */
+/** While the dialog is open, its feedback goes to `fn`, never to a toast. Returns the stop
+    function. */
 export function routeFeedback(fn: (f: Feedback) => void): () => void {
   sink = fn;
   return () => {
@@ -67,19 +74,12 @@ export function sayDone(
     );
 }
 
-/**
- * The dialog closed while its footer still offered Undo (a reset, an import): the same message
- * comes back as a toast with that Undo, so the undo stays reachable. Anything else is dropped.
- */
-export function raisePendingUndo(f: Feedback | undefined): void {
-  if (f?.kind === "reset")
-    toast(f.text, "ok", [{ label: t("settings.reset.undo"), run: () => void f.undo() }]);
-  else if (f?.kind === "done" && f.undo) {
-    const undo = f.undo;
-    toast(f.text, f.tone === "info" ? "ok" : "warn", [
-      { label: undo.label, run: () => void undo.run() },
-    ]);
-  }
+/** Says a follow-up to the message before it (a ticked restart that failed after an import or a
+    reset): in the open dialog's footer it takes the slot but keeps that message's Undo, while
+    it is still offered; else a toast of its own (the toast before keeps its Undo). */
+export function sayFollowUp(text: UiText<"toast">, tone: "info" | "warn"): void {
+  if (sink) sink({ kind: "done", tone, text, keepUndo: true });
+  else toast(text, tone === "info" ? "ok" : "warn");
 }
 
 /** Says that something failed, in two sentences: in the open dialog's footer, else a toast. */
@@ -124,13 +124,17 @@ export async function saveSetting(def: AnySettingDef, value: unknown): Promise<b
   }
 }
 
-/** `resetValue`, with its failure reported. Resolves true when it was saved. */
-export async function resetSetting(def: AnySettingDef): Promise<boolean> {
+/** `resetValue`, with its failure reported (by `report`, default at once). Resolves true when it
+    was saved. */
+export async function resetSetting(
+  def: AnySettingDef,
+  report: (def: AnySettingDef, error: unknown) => void = reportSaveFailed,
+): Promise<boolean> {
   try {
     await resetValue(def.id);
     return true;
   } catch (e) {
-    reportSaveFailed(def, e);
+    report(def, e);
     return false;
   }
 }
@@ -161,13 +165,31 @@ export async function resetWithUndo(
   defs: readonly AnySettingDef[],
   name?: string,
 ): Promise<number> {
+  const { count, say } = await resetSayLater(defs, name);
+  say();
+  return count;
+}
+
+/**
+ * `resetWithUndo` for a reset made inside a question (Reset All): it resets now and gives what to
+ * say (each failure, then the reset with its Undo) for once the question has closed, when the
+ * footer is no longer inert behind it.
+ */
+export async function resetSayLater(
+  defs: readonly AnySettingDef[],
+  name?: string,
+): Promise<{ count: number; say: () => void }> {
   const changed = defs.filter((d) => isChanged(d.id));
   const was = changed.map(before);
   const done: Before[] = [];
-  for (const b of was) if (await resetSetting(b.def)) done.push(b);
-  if (done.length === 0) return 0;
+  const failed: [AnySettingDef, unknown][] = [];
+  for (const b of was)
+    if (await resetSetting(b.def, (def, e) => failed.push([def, e]))) done.push(b);
   const text =
     name !== undefined ? t("settings.reset.done", { setting: name }) : t("settings.resetAll.done");
-  sink?.({ kind: "reset", text, undo: () => restore(done) });
-  return done.length;
+  const say = () => {
+    for (const [def, e] of failed) reportSaveFailed(def, e);
+    if (done.length > 0) sink?.({ kind: "reset", text, undo: () => restore(done) });
+  };
+  return { count: done.length, say };
 }

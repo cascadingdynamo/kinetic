@@ -396,7 +396,7 @@ describe("spawnDetached through cmd.exe: a failing .cmd is never silent", () => 
 });
 
 // ---------------------------------------------------------------------------------------------
-// The real thing: cmd.exe, a batch file's %* and node's argv. The Windows tooling job runs these.
+// The real thing: cmd.exe, a batch file's %* and node's argv. The Windows CI job runs these.
 
 const temps: string[] = [];
 afterEach(() => {
@@ -498,6 +498,7 @@ describe.runIf(process.platform === "win32")(
       writeFileSync(join(dir, "components", "c d.ts"), "x\n");
       await openInEditor({ dir }, "components/c d.ts", 3);
       const deadline = Date.now() + 15_000;
+      // timing-budget: a hang bound on an outside editor process (Windows only), not a speed claim
       while (!existsSync(out) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
       const got = JSON.parse(readFileSync(out, "utf8")) as string[];
       expect(got[0]).toBe("--goto");

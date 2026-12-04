@@ -154,6 +154,7 @@ function snapshotOf(p: NonNullable<StoreState["project"]>): ProjectSnapshot {
     durationFrames: p.durationFrames,
     tracks,
     assets,
+    readOnly: p.load.readOnly ?? null,
   };
 }
 

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { languageOptions } from "../strings/languages.js";
+import { TIME_FORMAT_ID, type TIME_FORMATS } from "../time-format.js";
 import { defineSetting, isKind, type SettingOfKind } from "./define.js";
 import type { AnySettingDef, SectionDef, SettingKind } from "./types.js";
 
@@ -60,6 +61,8 @@ export const CORE_SETTINGS: AnySettingDef[] = [
     title: "settings.appearance.language.title",
     keywords: ["locale", "translation"],
     applies: "restart",
+    // chosen by the page before its first render (ui/settings/language.ts)
+    appliesIn: "page",
     agent: "allowed",
     since: SINCE,
   }),
@@ -77,6 +80,26 @@ export const CORE_SETTINGS: AnySettingDef[] = [
     // a command line Kinetic runs: never changed by an agent
     agent: "blocked",
     since: SINCE,
+  }),
+  defineSetting({
+    // how time is written everywhere it shows (shared/time-format.ts, #53)
+    id: TIME_FORMAT_ID,
+    section: "editing",
+    scope: "user",
+    kind: {
+      type: "enum",
+      options: [
+        { value: "seconds", title: "settings.editing.timeFormat.seconds" },
+        { value: "timecode", title: "settings.editing.timeFormat.timecode" },
+        { value: "frames", title: "settings.editing.timeFormat.frames" },
+      ] satisfies { value: (typeof TIME_FORMATS)[number]; title: string }[],
+    },
+    default: "seconds",
+    title: "settings.editing.timeFormat.title",
+    keywords: ["timecode", "frames", "seconds", "ruler", "units"],
+    applies: "live",
+    agent: "allowed",
+    since: "0.11.0",
   }),
   defineSetting({
     id: "kinetic.layout.presets",
@@ -100,6 +123,7 @@ export const CORE_SETTINGS: AnySettingDef[] = [
     keywords: ["log", "history"],
     // read when a run starts (main/output-log.ts): from the next launch
     applies: "restart",
+    appliesIn: "main",
     agent: "allowed",
     since: SINCE,
   }),
@@ -113,6 +137,7 @@ export const CORE_SETTINGS: AnySettingDef[] = [
     keywords: ["log", "size"],
     // read when a run starts (main/output-log.ts): from the next launch
     applies: "restart",
+    appliesIn: "main",
     agent: "allowed",
     since: SINCE,
   }),

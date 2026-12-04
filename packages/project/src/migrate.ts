@@ -1,3 +1,5 @@
+import { type Member, type ObjectSpan, readJsonText, type TextEdit } from "./json-edit.js";
+import { parseProjectText } from "./parse.js";
 import type { Problem } from "./problems.js";
 import { CURRENT_SCHEMA_VERSION } from "./schema.js";
 
@@ -47,7 +49,7 @@ export function renamedV1Key(key: string, taken: ReadonlySet<string>): string {
  * the upgrade is the writer's job). v1 to v2: every keyframe gains an `id` from `newId`, as its
  * first key, `schemaVersion` becomes 2, and each key of `V1_COLLIDING_KEYS` is renamed in place
  * (a `renamed-v1-key` warning each, at the key's path in the file). The input is never changed. Shapes the upgrade does
- * not recognise are left as they are, for validation to report.
+ * not recognize are left as they are, for validation to report.
  */
 export function migrate(
   json: unknown,
@@ -98,20 +100,31 @@ function rebuild(o: Obj, map: (key: string, value: unknown) => [string, unknown]
   return out;
 }
 
-/** v1 keyframes live in visual clips' `props` and `transform` values. */
-function v1ToV2(doc: Obj, newId: () => string, problems: Problem[]): Obj {
+/** Ids from `newId`, skipping any it already gave in this upgrade. */
+function uniqueIds(newId: () => string): () => string {
   const used = new Set<string>();
-  const uniqueId = (): string => {
+  return () => {
     let id = newId();
     while (used.has(id)) id = newId();
     used.add(id);
     return id;
   };
+}
+
+/**
+ * v1 keyframes live in clips' `props` and `transform` values. A keyframe that already has an
+ * `id` (v1 never allowed one) keeps it, where it is; validation checks it like any other.
+ * `v1ToV2Text` walks the same way and must stay in step with this.
+ */
+function v1ToV2(doc: Obj, newId: () => string, problems: Problem[]): Obj {
+  const uniqueId = uniqueIds(newId);
   const withIds = (value: unknown): unknown => {
     if (!isObj(value) || !Array.isArray(value.keyframes)) return value;
     return {
       ...value,
-      keyframes: value.keyframes.map((k: unknown) => (isObj(k) ? { id: uniqueId(), ...k } : k)),
+      keyframes: value.keyframes.map((k: unknown) =>
+        !isObj(k) ? k : Object.hasOwn(k, "id") ? { ...k } : { id: uniqueId(), ...k },
+      ),
     };
   };
   const values = (o: unknown): unknown => (isObj(o) ? rebuild(o, (k, v) => [k, withIds(v)]) : o);
@@ -164,6 +177,127 @@ function v1ToV2(doc: Obj, newId: () => string, problems: Problem[]): Obj {
     if (k === "tracks" && Array.isArray(v)) return v.map(track);
     return v;
   });
+}
+
+/**
+ * Brings project text to the current version by minimal edits, for writing back to the file:
+ * every other byte stays as the user wrote it (indent, line endings, spacing, key order, a BOM,
+ * the final newline). v1 to v2: each keyframe gains `"id"` as its first member, written in that
+ * object's own style; `schemaVersion`'s value becomes `2`; each key of `V1_COLLIDING_KEYS` is
+ * renamed where it stands (every copy of a key written twice). Text already at the current
+ * version comes back unchanged.
+ *
+ * The result parses to exactly what `migrate` gives with the same `newId` (same ids, same key
+ * order); that is checked before returning, and a mismatch is an `upgrade-mismatch` problem
+ * (the file is fine, the upgrade couldn't be written), never a wrong file.
+ */
+export function migrateText(
+  text: string,
+  newId: () => string = newKeyframeId,
+): { text: string; fromVersion: number; problems: Problem[] } | { problem: Problem } {
+  const parsed = parseProjectText(text);
+  if ("problem" in parsed) return parsed;
+  // migrate() draws the ids; the text walk replays them in the same order
+  const drawn: string[] = [];
+  const mem = migrate(parsed.json, () => {
+    const id = newId();
+    drawn.push(id);
+    return id;
+  });
+  if ("problem" in mem) return mem;
+  if (mem.fromVersion === CURRENT_SCHEMA_VERSION) {
+    return { text, fromVersion: mem.fromVersion, problems: mem.problems };
+  }
+  const refuse = (why: string): { problem: Problem } => ({
+    problem: bad("upgrade-mismatch", `Couldn't write the upgrade to format 2 (${why})`, []),
+  });
+  let out: string;
+  let next = 0;
+  try {
+    out = v1ToV2Text(text, () => {
+      const id = drawn[next++];
+      if (id === undefined) throw new Error("ran out of keyframe ids");
+      return id;
+    });
+  } catch (e) {
+    return refuse(e instanceof Error ? e.message : String(e));
+  }
+  const check = parseProjectText(out);
+  if ("problem" in check || JSON.stringify(check.json) !== JSON.stringify(mem.json)) {
+    return refuse("the edited text does not match the upgrade");
+  }
+  return { text: out, fromVersion: mem.fromVersion, problems: mem.problems };
+}
+
+/** `v1ToV2` as text edits: the same walk, over byte spans instead of parsed values. */
+function v1ToV2Text(text: string, newId: () => string): string {
+  const doc = readJsonText(text);
+  const uniqueId = uniqueIds(newId);
+  const edits: TextEdit[] = [];
+  const isAt = (m: Member, c: "{" | "["): boolean => text[m.valueStart] === c;
+
+  /**
+   * The members as `JSON.parse` sees them: one per key (the last copy wins), keys in JavaScript
+   * order (integer-like keys first), so this walk visits values in the order `v1ToV2` does.
+   */
+  const parsedMembers = (o: ObjectSpan): [string, Member][] => {
+    const last: Record<string, Member> = Object.create(null);
+    for (const m of o.members) last[m.key] = m;
+    return Object.keys(last).map((k) => [k, last[k] as Member]);
+  };
+  const copies = (o: ObjectSpan, key: string): Member[] => o.members.filter((m) => m.key === key);
+  const objects = (m: Member): ObjectSpan[] =>
+    doc
+      .arrayAt(m.valueStart)
+      .filter((item) => text[item.start] === "{")
+      .map((item) => doc.objectAt(item.start));
+
+  const withIds = (m: Member): void => {
+    if (!isAt(m, "{")) return;
+    const kfs = parsedMembers(doc.objectAt(m.valueStart)).find(([k]) => k === "keyframes")?.[1];
+    if (!kfs || !isAt(kfs, "[")) return;
+    for (const k of objects(kfs)) {
+      if (k.members.some((x) => x.key === "id")) continue;
+      edits.push(doc.insertFirst(k, "id", uniqueId()));
+    }
+  };
+  const level = (
+    o: ObjectSpan,
+    colliding: readonly string[],
+    inner: (key: string, m: Member) => void,
+  ): void => {
+    const members = parsedMembers(o);
+    const taken = new Set(members.map(([k]) => k));
+    for (const [key, m] of members) {
+      if (!colliding.includes(key)) {
+        inner(key, m);
+        continue;
+      }
+      const to = renamedV1Key(key, taken);
+      taken.add(to);
+      for (const c of copies(o, key)) {
+        edits.push({ from: c.keyStart, to: c.keyEnd, text: JSON.stringify(to) });
+      }
+    }
+  };
+  const clip = (c: ObjectSpan): void =>
+    level(c, V1_COLLIDING_KEYS.clip, (k, m) => {
+      if ((k === "props" || k === "transform") && isAt(m, "{")) {
+        for (const [, v] of parsedMembers(doc.objectAt(m.valueStart))) withIds(v);
+      }
+    });
+  const track = (t: ObjectSpan): void =>
+    level(t, V1_COLLIDING_KEYS.track, (k, m) => {
+      if (k === "clips" && isAt(m, "[")) for (const c of objects(m)) clip(c);
+    });
+  level(doc.root, V1_COLLIDING_KEYS.project, (k, m) => {
+    if (k === "schemaVersion") {
+      for (const c of copies(doc.root, k)) {
+        edits.push({ from: c.valueStart, to: c.valueEnd, text: "2" });
+      }
+    } else if (k === "tracks" && isAt(m, "[")) for (const t of objects(m)) track(t);
+  });
+  return doc.apply(edits);
 }
 
 function bad(code: Problem["code"], message: string, path: Problem["path"]): Problem {

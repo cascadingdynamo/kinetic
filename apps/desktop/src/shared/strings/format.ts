@@ -177,7 +177,13 @@ function toNumber(v: string | number): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
-function render(nodes: Node[], values: Values, locale: string, pound: number | null): string {
+function render(
+  nodes: Node[],
+  values: Values,
+  locale: string,
+  pound: number | null,
+  pluralLocale: string,
+): string {
   let out = "";
   for (const node of nodes) {
     if (node.kind === "text") {
@@ -207,9 +213,9 @@ function render(nodes: Node[], values: Values, locale: string, pound: number | n
     } else {
       const branch =
         node.branches.get(`=${n}`) ??
-        node.branches.get(new Intl.PluralRules(locale).select(n)) ??
+        node.branches.get(new Intl.PluralRules(pluralLocale).select(n)) ??
         (node.branches.get("other") as Node[]);
-      out += render(branch, values, locale, n);
+      out += render(branch, values, locale, n, pluralLocale);
     }
   }
   return out;
@@ -217,10 +223,16 @@ function render(nodes: Node[], values: Values, locale: string, pound: number | n
 
 /**
  * Formats one ICU message. Throws MessageError on bad syntax; in strict builds also on a missing
- * value or a non-number value for `number` or `plural`.
+ * value or a non-number value for `number` or `plural`. Numbers follow `locale`; the plural
+ * category follows `pluralLocale` (default `locale`): English words keep English's categories.
  */
-export function formatMessage(pattern: string, values: Values, locale: string): string {
-  return render(parse(pattern), values, locale, null);
+export function formatMessage(
+  pattern: string,
+  values: Values,
+  locale: string,
+  pluralLocale: string = locale,
+): string {
+  return render(parse(pattern), values, locale, null, pluralLocale);
 }
 
 /** How a placeholder is used: a plain value, a number, or a plural (`checkMessage`). */

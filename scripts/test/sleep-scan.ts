@@ -32,6 +32,15 @@
  *    namespace import, and `app.nap(…)` (a method of that name) once the file imports anything
  *    from the helper's file, since the harness hands its helpers out on an object.
  *
+ * 4. **A wait on the clock**: a `waitFor(` or `until(` call (bare or a method: `a.waitFor(`,
+ *    `vi.waitFor(`, `until(a, …)`) with a condition (an argument that is an in-page string or a
+ *    function) that reads `Date.now()` or `performance.now()` and no other state (no other call,
+ *    no `await`). So `a.waitFor("performance.now() - window.t0 > 500")` is a sleep: it waits for
+ *    time. Calls that only pass a value on are not state: `expect(…)` and its matchers
+ *    (`.toBe(…)`, `.not.toBeLessThan(…)`), `Math.*(…)`, `Number(…)`, `String(…)`, `Boolean(…)`,
+ *    `parseInt(…)`, `parseFloat(…)`; so `vi.waitFor(() => expect(Date.now() - t0).toBeGreaterThan(500))`
+ *    is a sleep too.
+ *
  * Not sleeps: comments, fake timers (`vi.advanceTimersByTime`) and `clearTimeout`.
  *
  * **`// wait-loop`.** A timer sleep whose first or last line ends in this comment (after code) is a polling
@@ -70,6 +79,10 @@ const FN_START = new RegExp(
   `^\\s*(?:async\\s+)?(?:function\\b|(?:\\((?:[^()]|\\([^()]*\\))*\\)|${ID})\\s*(?::[^=;{]*?)?=>)`,
 );
 const CLOCK = /\b(?:Date|performance)\s*\.\s*now\s*\(\s*\)/g;
+/** A condition wait: `waitFor(` or `until(`, bare or as a method. */
+const CLOCK_WAIT = /(?<![\w$])(?:waitFor|until)\s*\(/g;
+/** An argument that is a function: the condition of a wait helper that takes one. */
+const FN_ARG = /^(?:async\s*)?(?:function\b|\([^)]*\)\s*=>|[A-Za-z_$][\w$]*\s*=>)/;
 
 /** Characters after which a `/` starts a regex literal (not a division). */
 const BEFORE_REGEX = new Set([..."(,=:[!&|?{};+-*%<>~^"]);
@@ -571,9 +584,14 @@ function innermost(decls: Decl[], p: number): Decl | undefined {
   return best;
 }
 
+/** Calls that only pass a value on (an assertion, arithmetic, a conversion): not state. */
+const PASS_ON =
+  /(?<![\w$.])(?:expect|Number|String|Boolean|parseInt|parseFloat)\s*\(|\bMath\s*\.\s*\w+\s*\(|\.\s*(?:not\s*\.\s*)?to\w*\s*\(/g;
+
 /** Does `cond` read state: a call or an await, other than the clock? */
 const readsState = (cond: string) => {
-  const c = cond.replace(CLOCK, "0");
+  // each pass-on call becomes a bare bracket after an operator, which reads as no call
+  const c = cond.replace(CLOCK, "0").replace(PASS_ON, "+(");
   return /\bawait\b/.test(c) || new RegExp(`(?:${ID}|\\))\\s*\\(`).test(c);
 };
 
@@ -749,6 +767,18 @@ function scanFile(source: string, bare: Set<string>, methods: Set<string>): File
       });
     }
     sleepsAt.push(p);
+  }
+  // a wait whose condition reads only the clock waits for time
+  for (const t of stripped.matchAll(CLOCK_WAIT)) {
+    const open = (t.index ?? 0) + t[0].length - 1;
+    const close = matchClose(stripped, open);
+    if (close < 0) continue;
+    const conds = splitTop(stripped.slice(open + 1, close), ",")
+      .map((x) => x.trim())
+      .filter((x) => /^["'`]/.test(x) || FN_ARG.test(x))
+      // a function's own head (`function (…)`, `(…) =>`) is not a call
+      .map((x) => x.replace(FN_ARG, ""));
+    if (conds.some((c) => c.search(CLOCK) >= 0 && !readsState(c))) sleepsAt.push(t.index ?? 0);
   }
   // the timers modules: the reference is a sleep, and renamed timer imports are helpers
   const names = new Set([...BUILTIN_NAMES, ...bare]);

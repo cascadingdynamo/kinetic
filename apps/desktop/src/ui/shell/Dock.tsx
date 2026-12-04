@@ -1,6 +1,7 @@
 /**
  * The dock area: mounts the layout module, restores the saved layout (or the Edit preset),
- * autosaves every change to state 300 ms after it settles, registers the layout commands and
+ * autosaves every change to state 300 ms after it settles (at once when the app ends:
+ * shell/layout-autosave.ts, shell/app-ending.ts), registers the layout commands and
  * the built-in panels, asks for a name when saving a preset, and suggests Compact (never forces
  * it) once when the window is narrow.
  */
@@ -22,6 +23,8 @@ import { getValue, setValue } from "../settings/registry.js";
 import { beginWork } from "../settled.js";
 import { useStore } from "../store.js";
 import { exposeForTests } from "../test-hooks.js";
+import { onEnding } from "./app-ending.js";
+import { layoutAutosave } from "./layout-autosave.js";
 
 export const AUTOSAVE_MS = 300;
 /** Below this window width the Edit layout gets cramped; Compact is suggested. */
@@ -39,18 +42,29 @@ export function Dock() {
     if (!el) return;
     registerBuiltInPanels();
     layout.mount(el);
-    // A handle for the integration tests and for poking at the layout from devtools.
-    exposeForTests("__kineticLayout", { ...layout, ...layoutTestHooks });
+    // every change is written 300 ms after it settles; an ending writes a pending one at once
+    const autosave = layoutAutosave({
+      save: () => window.kinetic.state.update({ layout: layout.serialize() }),
+      delayMs: AUTOSAVE_MS,
+      // until the save is written (test hooks' whenSettled)
+      begin: () => beginWork("layout autosave"),
+    });
+    // A handle for the integration tests and for poking at the layout from devtools;
+    // `holdAutosave` keeps a change pending until an ending writes it (tests of the ending).
+    exposeForTests("__kineticLayout", {
+      ...layout,
+      ...layoutTestHooks,
+      holdAutosave: (on: boolean) => autosave.hold(on),
+    });
     const offCommands = registerLayoutCommands({
       savePreset: () => setNaming(true),
       notify: (t) => toast(t),
     });
     let alive = true;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let endSave = () => {};
     let offChange = () => {};
     let offPresets = () => {};
     let offResize = () => {};
+    let offRestart = () => {};
 
     // the presets through the settings runtime (loaded before the first render)
     void window.kinetic.state.get().then((s) => {
@@ -58,19 +72,7 @@ export function Dock() {
       layout.setUserPresets(getValue(PRESETS.id) as UserPreset[]);
       const { notice } = layout.restoreOrDefault(s.layout);
       if (notice) toast(notice, "warn");
-      offChange = layout.onChange(() => {
-        clearTimeout(timer);
-        endSave();
-        // until the save is written (test hooks' whenSettled)
-        const end = beginWork("layout autosave");
-        endSave = end;
-        timer = setTimeout(() => {
-          void window.kinetic.state
-            .update({ layout: layout.serialize() })
-            .catch(() => {})
-            .finally(end);
-        }, AUTOSAVE_MS);
-      });
+      offChange = layout.onChange(() => autosave.changed());
       offPresets = layout.onPresetsChange(() => {
         // its own toast is the only one: main's notice is for writes nobody asked for
         setValue(PRESETS.id, layout.userPresets()).catch(() =>
@@ -78,15 +80,18 @@ export function Dock() {
         );
       });
       offResize = suggestCompactOnce(s.dismissedCompactHint, toast);
+      // every ending (a quit, a closed window, Restart Now) writes a pending change now, not
+      // 300 ms later (the next run reopens it); a failed write stops a restart, so nothing is lost
+      offRestart = onEnding(() => autosave.flush());
     });
 
     return () => {
       alive = false;
-      clearTimeout(timer);
-      endSave();
+      autosave.dispose();
       offChange();
       offPresets();
       offResize();
+      offRestart();
       offCommands();
       layout.unmount();
     };

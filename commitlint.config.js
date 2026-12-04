@@ -8,6 +8,7 @@ export default {
         "feat",
         "fix",
         "perf",
+        "lang",
         "refactor",
         "docs",
         "test",

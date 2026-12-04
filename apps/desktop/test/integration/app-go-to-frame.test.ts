@@ -12,7 +12,9 @@ import {
   EXAMPLE_PROJECT,
   INPUT_WAIT_MS,
   launchApp,
+  press,
   tabInto,
+  typeText,
 } from "./app-harness.js";
 
 let app: AppHarness | undefined;
@@ -42,15 +44,6 @@ const layout = async (a: AppHarness) => ({
   total: await rect(a, TOTAL),
   timecode: await rect(a, TIMECODE),
 });
-
-function press(a: AppHarness, keyCode: string) {
-  a.input({ type: "keyDown", keyCode });
-  if (keyCode.length === 1) a.input({ type: "char", keyCode });
-  a.input({ type: "keyUp", keyCode });
-}
-const type = (a: AppHarness, text: string) => {
-  for (const ch of text) press(a, ch);
-};
 function click(a: AppHarness, [x, y]: [number, number], count = 1) {
   a.input({ type: "mouseMove", x, y });
   for (let n = 1; n <= count; n++) {
@@ -227,7 +220,7 @@ describe("go to frame: the editor", () => {
     expect(input[3]).toBeCloseTo(rest.box[3], 1);
     expect(await tipText(a)).toBe(null);
 
-    type(a, "120");
+    typeText(a, "120");
     press(a, "Enter");
     await vi.waitFor(async () => expect(await frame(a)).toBe(120), { timeout: INPUT_WAIT_MS });
     await vi.waitFor(
@@ -249,7 +242,7 @@ describe("go to frame: the editor", () => {
     ] as const) {
       press(a, "G");
       await vi.waitFor(async () => expect(await editing(a)).toBe(true), { timeout: INPUT_WAIT_MS });
-      type(a, text);
+      typeText(a, text);
       press(a, "Enter");
       await vi.waitFor(async () => expect(await frame(a)).toBe(want), { timeout: INPUT_WAIT_MS });
       await vi.waitFor(async () => expect(await editing(a)).toBe(false), {
@@ -273,7 +266,7 @@ describe("go to frame: the editor", () => {
     await setFrame(a, 40);
     press(a, "G");
     await vi.waitFor(async () => expect(await editing(a)).toBe(true), { timeout: INPUT_WAIT_MS });
-    type(a, "5");
+    typeText(a, "5");
     press(a, "Escape");
     await vi.waitFor(async () => expect(await editing(a)).toBe(false), { timeout: INPUT_WAIT_MS });
     expect(await frame(a)).toBe(40);
@@ -281,7 +274,7 @@ describe("go to frame: the editor", () => {
 
     press(a, "G");
     await vi.waitFor(async () => expect(await editing(a)).toBe(true), { timeout: INPUT_WAIT_MS });
-    type(a, "5");
+    typeText(a, "5");
     click(a, await centre(a, "[data-preview-canvas]"));
     await vi.waitFor(
       async () =>
@@ -298,7 +291,7 @@ describe("go to frame: the editor", () => {
     press(a, "G");
     await vi.waitFor(async () => expect(await editing(a)).toBe(true), { timeout: INPUT_WAIT_MS });
     const input = await rect(a, INPUT);
-    type(a, "1x");
+    typeText(a, "1x");
     press(a, "Enter");
     await vi.waitFor(
       async () =>
@@ -333,7 +326,7 @@ describe("go to frame: the editor", () => {
     const rest = await layout(a);
     press(a, "G");
     await vi.waitFor(async () => expect(await editing(a)).toBe(true), { timeout: INPUT_WAIT_MS });
-    type(a, "0:02.10");
+    typeText(a, "0:02.10");
     await a.settle();
     const input = await rect(a, INPUT);
     expect(input[2]).toBeGreaterThan(rest.box[2]);
@@ -373,7 +366,7 @@ describe("go to frame: review fixes", () => {
       h.style.transform = 'translate(0px, 0px)'; h.style.overflow = 'hidden'; return 0; })()`);
     press(a, "G");
     await vi.waitFor(async () => expect(await editing(a)).toBe(true), { timeout: INPUT_WAIT_MS });
-    type(a, "x");
+    typeText(a, "x");
     press(a, "Enter");
     await a.waitFor(
       "!!document.querySelector('.k-inline-num-error') && getComputedStyle(document.querySelector('.k-inline-num-error')).visibility === 'visible'",
@@ -401,7 +394,7 @@ describe("go to frame: review fixes", () => {
     const fits = { scroll: true, inside: true, twoLines: true };
     press(a, "G");
     await vi.waitFor(async () => expect(await editing(a)).toBe(true), { timeout: INPUT_WAIT_MS });
-    type(a, "x");
+    typeText(a, "x");
     press(a, "Enter");
     await a.waitFor("!!document.querySelector('.k-inline-num-error[role=alert]')", {
       label: "the error shows",
@@ -419,7 +412,7 @@ describe("go to frame: review fixes", () => {
     );
     press(a, "G");
     await vi.waitFor(async () => expect(await editing(a)).toBe(true), { timeout: INPUT_WAIT_MS });
-    type(a, "x");
+    typeText(a, "x");
     press(a, "Enter");
     await a.waitFor(
       "document.querySelector('.k-inline-num-error[role=alert]')?.textContent.includes('0–99999')",
@@ -437,7 +430,7 @@ describe("go to frame: review fixes", () => {
     for (const text of ["12.5", "1,000"]) {
       press(a, "G");
       await vi.waitFor(async () => expect(await editing(a)).toBe(true), { timeout: INPUT_WAIT_MS });
-      type(a, text);
+      typeText(a, text);
       press(a, "Enter");
       await vi.waitFor(
         async () =>
@@ -452,10 +445,30 @@ describe("go to frame: review fixes", () => {
     }
   });
 
+  it("holding G opens the field once: its repeats type no g, and the digits after it go in", async () => {
+    const a = await open();
+    // raw-key: a held G, its auto-repeats (each typing its g, as a keyboard's do), then its keyup
+    a.input({ type: "keyDown", keyCode: "G" });
+    a.input({ type: "char", keyCode: "g" });
+    for (let i = 0; i < 3; i++) {
+      a.input({ type: "keyDown", keyCode: "G", modifiers: ["isautorepeat"] });
+      a.input({ type: "char", keyCode: "g", modifiers: ["isautorepeat"] });
+    }
+    a.input({ type: "keyUp", keyCode: "G" });
+    await vi.waitFor(async () => expect(await editing(a)).toBe(true), { timeout: INPUT_WAIT_MS });
+    await a.settle();
+    expect(await a.ui("document.activeElement.value")).not.toMatch(/g/i);
+    typeText(a, "12");
+    await a.waitFor("document.activeElement?.value === '12'", { label: "the digits typed" });
+    press(a, "Enter");
+    await vi.waitFor(async () => expect(await frame(a)).toBe(12), { timeout: INPUT_WAIT_MS });
+  });
+
   it("holding Enter on the readout opens the editor and leaves it open", async () => {
     const a = await open();
     await setFrame(a, 21);
     await tabInto(a, "[data-frame-readout]");
+    // raw-key: a held key, its auto-repeats, then its keyup
     a.input({ type: "keyDown", keyCode: "Enter" });
     for (let i = 0; i < 3; i++)
       a.input({ type: "keyDown", keyCode: "Enter", modifiers: ["isautorepeat"] });
@@ -595,7 +608,7 @@ describe("go to frame: a narrow Preview", () => {
     expect(input[2]).toBeGreaterThan(0);
     expect(await rect(a, TIMECODE)).toEqual(timecode);
     expect(await rect(a, ".k-transport-controls")).toEqual(controls);
-    type(a, "33");
+    typeText(a, "33");
     press(a, "Enter");
     await vi.waitFor(async () => expect(await frame(a)).toBe(33), { timeout: INPUT_WAIT_MS });
     await vi.waitFor(

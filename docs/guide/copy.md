@@ -33,7 +33,7 @@ Each slot has one job and a size it cannot outgrow.
 | Empty state | Title: the state, 2 to 4 words. Hint: one line, the action. Often no hint at all. | "No project open" / "Open a project folder, or drop one here." |
 | Error | {what, fix}: what failed, then what to do. Two short sentences. | "Couldn't open Intro." / "Pick a folder with a project.json file." |
 | Toast | One line, a past-tense fragment, no final period. | "Layout “Review” saved" |
-| Confirmation | Only when the action can't be undone. Title asks with verb + object; buttons repeat the verb. | "Replace layout “Review”?" with "Replace" / "Cancel" |
+| Confirmation | Only for a dangerous or sweeping action (kit `confirm()`); a single undoable change gets Undo instead. Title asks with verb + object; buttons repeat the verb. | "Replace layout “Review”?" with "Replace" / "Cancel" |
 | Status / console | Fragments, past tense for events, file names verbatim, no final period. Counts and states are badges; the words go in the tooltip. | "Opened Intro"; "project.json reloaded" |
 
 ## Ellipsis
@@ -52,6 +52,9 @@ Strings are ICU messages: one key per whole message, values as placeholders, nev
 - A list of facts is one message per combination, or a list formatter, never words glued with " · ".
 - Every key has a translator note saying where it appears and what each placeholder holds.
 
+## Spelling
+The built-in English is US English: "color", "center", "gray", "behavior", "organize", "canceled", also in translator notes. UK spellings go in the English (UK) language file (en-GB, in the strings locales folder), never in the built-in strings. The copy lint's `spelling` rule flags the UK spelling (list: `US_SPELLINGS` in `apps/desktop/src/shared/strings/lint.ts`; `UK_SPELLING_ALLOWED` lets a word through).
+
 ## Banned
 The copy lint rejects these (#21), with the reason:
 - `!` exclamation marks: the app doesn't shout or cheer.
@@ -66,7 +69,7 @@ Also avoid: "please", "simply", "just", "easily", "Are you sure?", "Click here",
 ## What goes unsaid
 Pro apps stay quiet when the screen already shows the result. So does Kinetic.
 - No toast for a change you can see: a layout applied, a panel shown, a project reloaded. A failure is still said.
-- No confirmation for anything undoable. Undo is the safety net.
+- No confirmation for a small undoable change; Undo is its safety net. Ask only when something would be lost: an action that would discard what the user set or made, such as Reset All, Import Settings (only when it would replace a value the user set that differs from its default; a file that changes nothing asks nothing) or deleting. Reset All and Import have Undo as well. A question is never asked because an action is merely big.
 - No tooltip that repeats a visible label, no hint that repeats the field name.
 - No product name in messages ("Internal error", not "Kinetic hit an internal error"), except where it is the subject ("Kinetic quit unexpectedly").
 - No welcome text, no feature tours, no "coming soon" inside a working panel.

@@ -59,6 +59,19 @@ describe("api.registerStrings", () => {
     expect(() => api.registerStrings("en", { "ext.a b": HI })).toThrow();
   });
 
+  it("refuses a UK spelling in an extension's English, like Kinetic's own (US spelling)", () => {
+    const api = createKineticApi("ext", fakeDeps);
+    expect(() =>
+      api.registerStrings("en", {
+        "ext.hue": { text: "Background colour", slot: "label", note: "x" },
+      }),
+    ).toThrow(/spelling/);
+    const off = api.registerStrings("en", {
+      "ext.hue": { text: "Background Color", slot: "label", note: "x" },
+    });
+    off();
+  });
+
   it("never replaces a key Kinetic or the owner already has", () => {
     const settings = createKineticApi("settings", fakeDeps);
     expect(() =>

@@ -17,7 +17,9 @@ import { ErrorIcon } from "./look/icons.js";
 import { Badge } from "./look/kit/Badge.js";
 import { BadgeGroup } from "./look/kit/BadgeGroup.js";
 import { Button } from "./look/kit/Button.js";
-import { Dialog } from "./look/kit/Dialog.js";
+import { closeHeld, onHeldChange } from "./look/kit/close-guard.js";
+import { confirm, confirmEdit } from "./look/kit/confirm.js";
+import { Dialog, focusTopDialog } from "./look/kit/Dialog.js";
 import { listOutput } from "./output/log.js";
 import { startPage } from "./page-start.js";
 import { zoneChooserWait } from "./panels/preview/Transport.js";
@@ -29,15 +31,22 @@ import { followInterfaceSize } from "./settings/interface-size.js";
 import { loadLanguage } from "./settings/language.js";
 import { getValue, loadSettings, registerSetting, setValue } from "./settings/registry.js";
 import { App } from "./shell/App.js";
+import { saveForEnding } from "./shell/app-ending.js";
 import { lastSessionAnswer } from "./shell/CrashDialog.js";
 import { startCore } from "./shell/core.js";
 import { MenuBar } from "./shell/MenuBar.js";
 import { toastTimers } from "./shell/Toasts.js";
+import { exposeSmokeTexts } from "./smoke-texts.js";
 import { useStore } from "./store.js";
 import { exposeForTests } from "./test-hooks.js";
+import { defineValueKind, defineValueType, requestValue } from "./values/index.js";
 
 // The window's own errors go to main (proc "ui"); main writes the report.
 installUiDiagnostics(window);
+// Main's one ending (a quit, a closed window, a restart) asks the page to save what it holds.
+window.kinetic.app.onEnding(saveForEnding);
+// What the release smoke check reads: the shown text of the keys it names.
+exposeSmokeTexts(window);
 
 // A handle for the integration tests (and devtools): the preview worker, the loaded project and
 // the store.
@@ -71,11 +80,24 @@ exposeForTests("__kineticTest", {
   }),
   /** The settings runtime, for a test setting (an extension's door is `api.registerSetting`). */
   settings: { registerSetting, setValue, getValue },
+  /** The kit's confirmation, for a test that asks one. */
+  confirm,
+  confirmEdit,
   /** Opens the Settings dialog on a target, as "Open settings" on the editor warning does. */
   openSettings,
   /** For a test panel's component (or tab badge), written in page script: React's createElement
-      and useSyncExternalStore, and kit parts. */
-  kit: { h: createElement, useSyncExternalStore, Badge, BadgeGroup, Button, Dialog, ErrorIcon },
+      and useSyncExternalStore, and kit parts; and the focus fallback's topmost dialog, for a test
+      on dialogs built in the page. */
+  kit: {
+    h: createElement,
+    useSyncExternalStore,
+    Badge,
+    BadgeGroup,
+    Button,
+    Dialog,
+    ErrorIcon,
+    focusTopDialog,
+  },
   /** The input barrier's state (see installTestInput). */
   input: testInput,
   /** The text of every toast raised on this page so far, in order. */
@@ -88,6 +110,8 @@ exposeForTests("__kineticTest", {
   get lastPointer() {
     return testInput?.lastPointer ?? null;
   },
+  /** Value homes: a test type and kind, and asking for one as a command would. */
+  values: { defineValueType, defineValueKind, requestValue },
   /** Unmounts the whole app as React would (every effect cleanup runs inside React's commit). */
   unmountApp: () => {
     disposed = true;
@@ -98,6 +122,10 @@ exposeForTests("__kineticTest", {
 // The default commands (Undo and Redo among them) come before any extension, so an extension can
 // never take their keys; they live as long as the page.
 registerDefaultCommands();
+// An open question (the kit's `confirm`) holds the window's close too: main cancels the close and
+// says so, and the question comes forward (look/kit/close-guard.ts).
+onHeldChange((held) => void window.kinetic?.window.setCloseHeld(held).catch(() => {}));
+window.kinetic?.window.onCloseBlocked(() => void closeHeld());
 // The toasts' clock, so a test moves time on instead of sleeping: `hold` pauses the timers for the
 // test itself, `advance` makes time pass, `pauses` lists the pauses in force.
 exposeForTests("__kineticToasts", {

@@ -53,6 +53,19 @@ const resolved = new Map<
 >();
 const listeners = new Set<() => void>();
 let listedSettings: readonly AnySettingDef[] = [];
+/**
+ * What a setting that applies after a restart is still using, as stored, by where it is read
+ * (`appliesIn`). `pageStart`: the user and machine values this page first read (a page reload
+ * starts it again, and so applies a page setting such as the language). `mainStart`: main's
+ * values at the app's start (`settings.atStart`; a page reload keeps them; until it answers, or
+ * if it can't, `pageStart` stands in). `projectStart`: the open project's values when it opened
+ * (each open starts them again). Absent: not known yet. `restartPending` compares against them.
+ */
+let pageStart: Pick<Stored, "user" | "machine"> | undefined;
+let mainStart: Pick<Stored, "user" | "machine"> | undefined;
+let projectStart: Partial<Pick<Stored, "project" | "project-local">> = {};
+/** True from an open whose payload came without its project-local prefs until they arrive. */
+let localStartNext = false;
 const listedSections = new Map<Tab | "all", readonly SectionDef[]>();
 
 /** Tells every listener; one that throws (an extension's) never stops the others or a write. */
@@ -212,15 +225,29 @@ export async function resetValue(id: string): Promise<void> {
   await writeTo(def.scope, id, undefined);
 }
 
+/** Writes not answered yet, for `settingsWritesDone`. */
+const inFlight = new Set<Promise<unknown>>();
+
 async function writeTo(
   scope: Scope,
   id: string,
   next: { value: unknown } | undefined,
   by: ChangeBy = "you",
 ) {
-  if (scope === "project") return writeProject(id, next, by);
   if (scope === "project-local" && !projectOpen) noProject();
-  await write(scope, id, next);
+  const p = scope === "project" ? writeProject(id, next, by) : write(scope, id, next);
+  inFlight.add(p);
+  try {
+    await p;
+  } finally {
+    inFlight.delete(p);
+  }
+}
+
+/** Resolves once every write asked for so far has been answered, saved or not (a restart waits
+    for them). Never rejects. */
+export async function settingsWritesDone(): Promise<void> {
+  await Promise.allSettled([...inFlight]);
 }
 
 /**
@@ -271,14 +298,25 @@ export function setProjectValues(prefs: Record<string, unknown>): void {
 
 /**
  * A project is open (every open payload, even one whose project.json gave no prefs): the project
- * scopes can be written, and main says why if it refuses.
+ * scopes can be written, and main says why if it refuses. `prefs` and `localPrefs` are the open
+ * payload's (none: nothing stored); they are what its restart settings are using. Project-local
+ * prefs that come later (asked for when a payload came without them) are, when they arrive.
  */
-export function markProjectOpen(): void {
+export function markProjectOpen(
+  prefs: Record<string, unknown> = {},
+  localPrefs?: Record<string, unknown>,
+): void {
   projectOpen = true;
+  projectStart = { project: prefs, "project-local": localPrefs ?? {} };
+  localStartNext = localPrefs === undefined;
 }
 
 /** The project's project-local prefs (`.kinetic/prefs.json`), read when it opens. */
 export function setLocalValues(values: Record<string, unknown>): void {
+  if (localStartNext) {
+    localStartNext = false;
+    projectStart = { ...projectStart, "project-local": values };
+  }
   let next: Stored = { ...stored, "project-local": keepEqual(stored["project-local"], values) };
   for (const p of pending.values())
     if (p.scope === "project-local") next = withValue(next, p.scope, p.id, p.next);
@@ -293,6 +331,9 @@ export function clearProjectValues(): void {
   for (const [key, p] of pending)
     if (p.scope === "project" || p.scope === "project-local") pending.delete(key);
   stored = { ...stored, project: {}, "project-local": {} };
+  // no project, so no start values for its scopes until the next one opens
+  projectStart = {};
+  localStartNext = false;
   announce();
 }
 
@@ -399,6 +440,8 @@ async function readAll(): Promise<void> {
   const mine = ++reads;
   const all = await window.kinetic.settings.all();
   if (mine !== reads) return;
+  // the page's own start values: its first read
+  pageStart ??= { user: all.user, machine: all.machine };
   let next: Stored = {
     ...stored,
     user: keepEqual(stored.user, all.user),
@@ -446,6 +489,19 @@ function readAgain(): Promise<void> {
   return rereading;
 }
 
+/**
+ * Resolves once the page holds what main holds, after a write main made (an import): the
+ * announced change has been read. Never rejects. Whoever offers an Undo for such a write waits
+ * for it first, so the late read is not mistaken for a newer change.
+ */
+export async function settleSettings(): Promise<void> {
+  try {
+    await readAgain();
+  } catch {
+    // reported by the change listener
+  }
+}
+
 /** A warning in the diagnostics log (the page's own lines, proc "ui"). */
 function warn(msg: string, error?: unknown): void {
   sendDiag({
@@ -458,6 +514,55 @@ function warn(msg: string, error?: unknown): void {
       ...(error !== undefined ? { data: { error: String(error) } } : {}),
     },
   });
+}
+
+/** Main's values at its start (`mainStart`); if it can't say, the page's stand in. Never rejects. */
+async function readStart(): Promise<void> {
+  try {
+    const start = await window.kinetic.settings.atStart();
+    mainStart = { user: start.user, machine: start.machine };
+    announce();
+  } catch (e) {
+    warn("Settings: no start values from main; the first values read stand in", e);
+  }
+}
+
+/** The values `def` started with in this run, by where it is read; undefined: not known yet. */
+function startOf(def: AnySettingDef): Record<string, unknown> | undefined {
+  if (def.scope === "project" || def.scope === "project-local") return projectStart[def.scope];
+  const files = def.appliesIn === "main" ? (mainStart ?? pageStart) : pageStart;
+  return files?.[def.scope];
+}
+
+/** True when `def`'s value in use differs from the one in use when it was last applied. */
+function differsFromStart(def: AnySettingDef): boolean {
+  const start = startOf(def);
+  if (!start) return false;
+  const was = resolveValue(def, start[def.id], Object.hasOwn(start, def.id)).value;
+  return !sameJson(was, getValue(def.id));
+}
+
+/** Whether `def` would wait for a restart if its value in use became `value` (it differs from
+    the one this run started with). True while the start value isn't known yet. */
+export function wouldWaitWith(def: AnySettingDef, value: unknown): boolean {
+  const start = startOf(def);
+  if (!start) return true;
+  const was = resolveValue(def, start[def.id], Object.hasOwn(start, def.id)).value;
+  return !sameJson(was, value);
+}
+
+let lastPending: readonly AnySettingDef[] = [];
+
+/**
+ * The settings that wait for a restart: each registered setting with `applies: "restart"` whose
+ * value in use differs from the one this run started with (never "from its default"), in
+ * registration order. Set back, it is gone. The same array until the list changes.
+ */
+export function restartPending(): readonly AnySettingDef[] {
+  const now = listedSettings.filter((d) => d.applies === "restart" && differsFromStart(d));
+  const same = now.length === lastPending.length && now.every((d, i) => d === lastPending[i]);
+  if (!same) lastPending = now;
+  return lastPending;
 }
 
 /** How long the first render waits for the stored values before it uses the defaults. */
@@ -483,7 +588,7 @@ export async function loadSettings(waitMs = LOAD_WAIT_MS): Promise<void> {
   const late = new Promise<"late">((resolve) => {
     timer = setTimeout(() => resolve("late"), waitMs);
   });
-  const read = readAll().then(
+  const read = Promise.all([readAll(), readStart()]).then(
     () => "read" as const,
     (e: unknown) => {
       warn("Settings: couldn't load them; using the defaults", e);

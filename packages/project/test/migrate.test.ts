@@ -1,10 +1,21 @@
-import { readFileSync } from "node:fs";
-import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS } from "@kinetic/engine";
-import { describe, expect, it } from "vitest";
+import { readdirSync, readFileSync } from "node:fs";
+import {
+  BUILTIN_COMPONENTS,
+  BUILTIN_MODIFIERS,
+  type ComponentRegistry,
+  defineComponent,
+  type PropDef,
+  p,
+  type ResolvableProject,
+  resolveFrame,
+} from "@kinetic/engine";
+import { describe, expect, it, vi } from "vitest";
 import {
   CURRENT_SCHEMA_VERSION,
   migrate,
+  migrateText,
   newKeyframeId,
+  type Problem,
   renamedV1Key,
   V1_COLLIDING_KEYS,
   validateProject,
@@ -12,6 +23,29 @@ import {
 import { clip, minimal, minimalV1, registry } from "./fixtures.js";
 
 type Json = Record<string, unknown>;
+
+/**
+ * A v1 document as a v1 engine drew it: the keys v2 gives a meaning (`V1_COLLIDING_KEYS`) meant
+ * nothing then, so they are left out. Today's engine reads some of them (a clip's `enabled`, a
+ * track's `hidden`), so resolving the raw v1 JSON would not show the v1 picture.
+ */
+function asV1EngineSaw(doc: unknown): unknown {
+  const drop = (o: unknown, keys: readonly string[]) => {
+    if (typeof o !== "object" || o === null || Array.isArray(o)) return o;
+    return Object.fromEntries(Object.entries(o).filter(([k]) => !keys.includes(k)));
+  };
+  const d = drop(structuredClone(doc), V1_COLLIDING_KEYS.project) as Json;
+  if (Array.isArray(d.tracks))
+    d.tracks = d.tracks.map((t) => {
+      const track = drop(t, V1_COLLIDING_KEYS.track) as Json;
+      if (Array.isArray(track.clips))
+        track.clips = track.clips.map((c) => drop(c, V1_COLLIDING_KEYS.clip));
+      return track;
+    });
+  return d;
+}
+
+const isObj = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** Ids k_0, k_1, ... in call order. */
 function counter(): () => string {
@@ -236,5 +270,262 @@ describe("v1 keys that v2 gives a meaning", () => {
   it("never renames in a v2 file", () => {
     const j = { ...minimal(), checks: { muted: [] } };
     expect(migrate(j)).toEqual({ json: j, fromVersion: 2, problems: [] });
+  });
+});
+
+describe("migrateText: v1 to v2 as minimal text edits", () => {
+  const dir = new URL("./fixtures/v1/", import.meta.url);
+  const goldenDir = new URL("./fixtures/v1-migrated/", import.meta.url);
+  const fixtures = readdirSync(dir)
+    .filter((f) => f.endsWith(".json"))
+    .sort();
+  const read = (name: string): string => readFileSync(new URL(name, dir), "utf8");
+  const parse = (text: string): unknown => JSON.parse(text.startsWith("﻿") ? text.slice(1) : text);
+
+  function migrated(text: string): { text: string; fromVersion: number; problems: Problem[] } {
+    const r = migrateText(text, counter());
+    if ("problem" in r) throw new Error(`unexpected problem: ${r.problem.message}`);
+    return r;
+  }
+
+  /** The original text back: the inserted ids, the version digit and the renames undone. */
+  function undo(text: string, problems: Problem[]): string {
+    let s = text.replace(/"id"[ \t]*:[ \t]*"k_\d+",[ \t\r\n]*/g, "");
+    s = s.replace(/("schemaVersion"[ \t]*:[ \t]*)2/, "$11");
+    for (const pr of problems) {
+      const to = /to "([^"]+)"/.exec(pr.message)?.[1];
+      const from = pr.path.at(-1);
+      if (to === undefined || typeof from !== "string") throw new Error("odd rename warning");
+      s = s.replaceAll(`"${to}"`, JSON.stringify(from));
+    }
+    return s;
+  }
+
+  /** Components for the example's clips (built by the app): one prop kind per value seen. */
+  function stubRegistry(json: unknown): ComponentRegistry {
+    const reg = new Map(registry);
+    for (const t of (json as { tracks: Json[] }).tracks) {
+      if (t.kind !== "visual") continue;
+      for (const c of t.clips as Json[]) {
+        if (reg.has(c.component as string)) continue;
+        const props: Record<string, PropDef> = {};
+        for (const [k, raw] of Object.entries(c.props as Json)) {
+          const v = isObj(raw) && Array.isArray(raw.keyframes) ? raw.keyframes[0]?.value : raw;
+          if (typeof v === "number") props[k] = p.number();
+          else if (typeof v === "string")
+            props[k] = /^#[0-9a-f]{6}$/i.test(v) ? p.color() : p.text();
+        }
+        reg.set(
+          c.component as string,
+          defineComponent({ name: c.component as string, props, draw: () => {} }),
+        );
+      }
+    }
+    return reg;
+  }
+
+  it("has the fixtures the plan names", () => {
+    expect(fixtures).toEqual([
+      "bom.json",
+      "crlf.json",
+      "hello-short.json",
+      "keyframes-everywhere.json",
+      "one-line.json",
+      "tabs.json",
+      "unknown-keys.json",
+    ]);
+    // the styles survive checkout (.gitattributes keeps these files byte for byte)
+    expect(read("crlf.json")).toMatch(/^\{\r\n {4}"/);
+    expect(read("crlf.json").replaceAll("\r\n", "")).not.toContain("\n");
+    expect(read("bom.json").startsWith('\uFEFF{\n  "')).toBe(true);
+    expect(read("tabs.json")).toMatch(/^\{\n\t"/);
+    expect(read("one-line.json")).not.toMatch(/\s/);
+  });
+
+  it("keeps hello-short frozen as the example was when v2 arrived", () => {
+    expect(parse(read("hello-short.json"))).toMatchObject({ schemaVersion: 1 });
+  });
+
+  for (const name of fixtures) {
+    describe(name, () => {
+      it("parses to exactly what migrate() gives with the same ids, key order included", () => {
+        const text = read(name);
+        const r = migrated(text);
+        const mem = migrate(parse(text), counter());
+        if (!("json" in mem)) throw new Error("expected json");
+        expect(r.fromVersion).toBe(1);
+        expect(JSON.stringify(parse(r.text))).toBe(JSON.stringify(mem.json));
+        expect(r.problems).toEqual(mem.problems);
+      });
+
+      it("validates as v2 with no errors, and needs no further upgrade", () => {
+        const r = migrated(read(name));
+        const json = parse(r.text);
+        expect((json as Json).schemaVersion).toBe(2);
+        expect(migrate(json)).toEqual({ json, fromVersion: 2, problems: [] });
+        const v = validateProject(json, stubRegistry(json), BUILTIN_MODIFIERS);
+        expect(v.problems.filter((x) => x.severity === "error")).toEqual([]);
+        expect(v.project).not.toBeNull();
+      });
+
+      it("changes no byte outside the inserted ids, the version and the renamed keys", () => {
+        const text = read(name);
+        const r = migrated(text);
+        expect(r.text).not.toBe(text);
+        expect(undo(r.text, r.problems)).toBe(text);
+      });
+
+      it("draws the same frames before and after", () => {
+        const text = read(name);
+        const before = asV1EngineSaw(parse(text)) as ResolvableProject;
+        const after = parse(migrated(text).text) as ResolvableProject;
+        const reg = stubRegistry(before);
+        const last = before.settings.durationFrames - 1;
+        for (const f of [0, Math.floor(last / 2), last]) {
+          expect(resolveFrame(after, reg, f)).toEqual(resolveFrame(before, reg, f));
+        }
+      });
+
+      it("writes the same text every time with the same ids (golden file)", () => {
+        const text = read(name);
+        const out = migrated(text).text;
+        expect(migrated(text).text).toBe(out);
+        expect(out).toBe(readFileSync(new URL(name, goldenDir), "utf8"));
+      });
+    });
+  }
+
+  it("gives a v2 file back unchanged", () => {
+    const text = `${JSON.stringify(minimal(), null, 2)}\n`;
+    expect(migrateText(text)).toEqual({ text, fromVersion: 2, problems: [] });
+  });
+
+  it("refuses a newer version, a bad version, broken JSON and a non-object", () => {
+    const code = (text: string) => {
+      const r = migrateText(text);
+      return "problem" in r ? r.problem.code : undefined;
+    };
+    expect(code('{ "schemaVersion": 3 }')).toBe("newer-version");
+    expect(code('{ "schemaVersion": 0 }')).toBe("unsupported-version");
+    expect(code('{ "schemaVersion": 1')).toBe("json-syntax");
+    expect(code("[1]")).toBe("schema");
+  });
+
+  it("inserts the id first in each keyframe's own style", () => {
+    const kf = (body: string) =>
+      `{"schemaVersion":1,"tracks":[{"clips":[{"props":{"a":{"keyframes":[${body}]}}}]}]}`;
+    const one = (body: string) => {
+      const r = migrateText(kf(body), counter());
+      if ("problem" in r) throw new Error(r.problem.message);
+      return r.text.slice(r.text.indexOf("[", r.text.indexOf("keyframes")));
+    };
+    expect(one('{"frame":0,"value":1}')).toBe('[{"id":"k_0","frame":0,"value":1}]}}}]}]}');
+    expect(one('{ "frame" : 0 , "value" : 1 }')).toBe(
+      '[{ "id" : "k_0", "frame" : 0 , "value" : 1 }]}}}]}]}',
+    );
+    expect(one('{\n  "frame": 0,\n  "value": 1\n}')).toBe(
+      '[{\n  "id": "k_0",\n  "frame": 0,\n  "value": 1\n}]}}}]}]}',
+    );
+    expect(one('{\r\n\t"frame": 0\r\n}')).toBe('[{\r\n\t"id": "k_0",\r\n\t"frame": 0\r\n}]}}}]}]}');
+    expect(one("{}")).toBe('[{"id":"k_0"}]}}}]}]}');
+  });
+
+  it("takes a one-member keyframe's spacing from the keyframe, not the file", () => {
+    // a pretty file (": " and line breaks) holding compact and odd keyframes
+    const pretty = (body: string) =>
+      JSON.stringify(
+        { schemaVersion: 1, tracks: [{ clips: [{ props: { a: { keyframes: ["@"] } } }] }] },
+        null,
+        2,
+      ).replace('"@"', body);
+    const one = (body: string, want: string) => {
+      const r = migrateText(pretty(body), counter());
+      if ("problem" in r) throw new Error(r.problem.message);
+      expect(r.text).toBe(pretty(want).replace('"schemaVersion": 1', '"schemaVersion": 2'));
+    };
+    one('{"frame":0}', '{"id":"k_0","frame":0}');
+    one('{ "frame": 0 }', '{ "id": "k_0", "frame": 0 }');
+    // a blank line after "{" stays once, before the id
+    one(
+      '{\n\n            "frame": 0\n          }',
+      '{\n\n            "id": "k_0",\n            "frame": 0\n          }',
+    );
+    one('{\r\n\r\n\t"frame": 0\r\n}', '{\r\n\r\n\t"id": "k_0",\r\n\t"frame": 0\r\n}');
+  });
+
+  it("never shifts, unshifts or splices an array (each is linear: a loop of them is quadratic)", () => {
+    const text = JSON.stringify({
+      schemaVersion: 1,
+      tracks: [
+        {
+          clips: [
+            {
+              props: { a: { keyframes: Array.from({ length: 3000 }, (_, i) => ({ frame: i })) } },
+            },
+          ],
+        },
+      ],
+    });
+    const spies = (["shift", "unshift", "splice"] as const).map((m) =>
+      vi.spyOn(Array.prototype, m),
+    );
+    try {
+      const r = migrateText(text, counter());
+      expect("text" in r).toBe(true);
+      for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+  });
+
+  it("leaves odd shapes as migrate() does", () => {
+    const text = JSON.stringify({
+      schemaVersion: 1,
+      tracks: [
+        5,
+        { clips: "x" },
+        {
+          clips: [
+            null,
+            { props: 3, transform: { x: { keyframes: [1, null, []] }, y: { keyframes: 2 } } },
+          ],
+        },
+      ],
+    });
+    const r = migrateText(text, counter());
+    if ("problem" in r) throw new Error(r.problem.message);
+    expect(r.text).toBe(text.replace('"schemaVersion":1', '"schemaVersion":2'));
+  });
+
+  it("keeps a keyframe's own id where it is, and gives it no new one (in memory too)", () => {
+    const text = JSON.stringify({
+      schemaVersion: 1,
+      tracks: [
+        { clips: [{ props: { a: { keyframes: [{ frame: 0, id: "mine" }, { frame: 1 }] } } }] },
+      ],
+    });
+    const r = migrateText(text, counter());
+    if ("problem" in r) throw new Error(r.problem.message);
+    expect(r.text).toContain('[{"frame":0,"id":"mine"},{"id":"k_0","frame":1}]');
+    const mem = migrate(JSON.parse(text), counter());
+    if (!("json" in mem)) throw new Error("expected json");
+    expect(JSON.stringify(mem.json)).toBe(r.text.replace('"schemaVersion":1', '"schemaVersion":2'));
+  });
+
+  it("never hands out the same id twice, like migrate()", () => {
+    const text = read("crlf.json");
+    const ids = () => {
+      const seq = ["k_a", "k_a", "k_b", "k_a", "k_c", "k_d", "k_e", "k_f"];
+      return () => seq.shift() as string;
+    };
+    const r = migrateText(text, ids());
+    if ("problem" in r) throw new Error(r.problem.message);
+    expect(r.text.match(/"k_[a-z]"/g)).toEqual(['"k_a"', '"k_b"', '"k_c"', '"k_d"', '"k_e"']);
+  });
+
+  it("uses random keyframe ids by default", () => {
+    const r = migrateText(read("one-line.json"));
+    if ("problem" in r) throw new Error(r.problem.message);
+    expect(r.text.match(/"id":"k_[0-9a-z]{8}"/g)).toHaveLength(4);
   });
 });

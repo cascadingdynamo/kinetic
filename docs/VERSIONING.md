@@ -4,7 +4,7 @@ Version numbers are **computed from commit messages, never written by hand.** Th
 
 ## Commit labels
 
-Every commit message starts with a label: `type(scope): summary` (the scope is optional). Allowed types: `feat, fix, perf, refactor, docs, test, build, ci, chore, style, revert, spike`. The header may be at most 100 characters. A `Co-Authored-By:` line at the end is fine.
+Every commit message starts with a label: `type(scope): summary` (the scope is optional). Allowed types: `feat, fix, perf, lang, refactor, docs, test, build, ci, chore, style, revert, spike`. The header may be at most 100 characters. A `Co-Authored-By:` line at the end is fine.
 
 A commit is **breaking** if it has `!` after the type (`feat!: drop field`) or a `BREAKING CHANGE:` line at the end of its message.
 
@@ -14,7 +14,10 @@ A commit is **breaking** if it has `!` after the type (`feat!: drop field`) or a
 | `feat` | minor (0.1.0 -> 0.2.0) | Added |
 | `fix` | patch (0.1.0 -> 0.1.1) | Fixed |
 | `perf` | patch (0.1.0 -> 0.1.1) | Performance |
+| `lang` | patch (0.1.0 -> 0.1.1) | Languages |
 | `docs`, `test`, `build`, `ci`, `chore`, `style`, `refactor`, `spike`, `revert` | no release | hidden |
+
+`lang` is for adding or changing a language file (`apps/desktop/src/shared/strings/locales/`) and the names that list it. Owner rule: adding a language is a patch release, never a `feat`. Fixing the base English text is a `fix`.
 
 If a merge contains only "no release" commits, nothing is released. The first release is `v0.1.0`.
 

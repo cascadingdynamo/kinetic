@@ -8,13 +8,19 @@
  */
 
 import { isSettingId } from "../../shared/settings/define.js";
-import type { ImportResult, SettingsFileProblem } from "../../shared/settings-transfer.js";
+import type {
+  ImportPlan,
+  ImportResult,
+  SettingsFileProblem,
+} from "../../shared/settings-transfer.js";
 import { settingsFileParts } from "../../shared/settings-transfer.js";
 import { t } from "../../shared/strings/index.js";
 import { sendDiag } from "../diagnostics.js";
+import { confirm } from "../look/kit/confirm.js";
 import { appendOutput } from "../output/log.js";
 import { sayDone, sayFailed } from "./feedback.js";
-import { listSettings } from "./registry.js";
+import { listSettings, settleSettings } from "./registry.js";
+import { restartAfterwards } from "./restart.js";
 
 const RESTORE_FAILED: SettingsFileProblem = { key: "settings.import.restoreFailed" };
 
@@ -120,33 +126,89 @@ async function undoImport(r: ImportResult): Promise<void> {
   );
 }
 
-/** Asks for a file, imports it, and says how it went (with Undo when anything changed). */
+/** How an applied import went, to say (with Undo when anything changed), and whether it changed
+    anything. Its Output lines are written now; the message is said by `say`, once whatever asked
+    has closed. */
+async function importOutcome(
+  r: ImportResult | { problem: SettingsFileProblem },
+): Promise<{ changed: boolean; say: () => void }> {
+  if ("problem" in r) {
+    const problem = r.problem;
+    return { changed: false, say: () => sayFailed(settingsFileParts(problem)) };
+  }
+  report(r);
+  // the settings main wrote are read before the Undo is offered: the dialog ends an offer when
+  // a setting changes after it, and this read is no such change
+  await settleSettings();
+  if (r.previous.length === 0)
+    return { changed: false, say: () => sayDone(t("settings.import.none"), "warn") };
+  const undo = { label: t("settings.import.undo"), run: () => undoImport(r) };
+  // in use now, but main's settings are in memory only (the file couldn't be read)
+  if (r.notSaved)
+    return { changed: true, say: () => sayDone(t("settings.import.notSaved"), "warn", undo) };
+  const text = r.skipped.length > 0 ? t("settings.import.partial") : t("settings.import.done");
+  return { changed: true, say: () => sayDone(text, "info", undo) };
+}
+
+/** Asks to be sure, then for a file, imports it, and says how it went (with Undo when anything
+    changed). Cancel, Escape or a cancelled file chooser change nothing. When it asks, the import
+    runs inside the question and is said once it has closed; if the import changes a setting that
+    applies after a restart, the question offers "Restart Kinetic Afterwards"
+    (`restartAfterwards`), which follows the import there. */
 export async function importSettingsFromFile(): Promise<void> {
-  let r: Awaited<ReturnType<typeof window.kinetic.settings.importFrom>>;
+  // The plan main still keeps the file of: whichever way this ends without applying it (Cancel,
+  // nothing to import, a failure), the file is dropped here, in one place.
+  let kept: string | undefined;
   try {
-    r = await window.kinetic.settings.importFrom();
+    const plan = await window.kinetic.settings.importPlan();
+    if ("cancelled" in plan) return;
+    if ("problem" in plan) {
+      sayFailed(settingsFileParts(plan.problem));
+      return;
+    }
+    kept = plan.token;
+    // every value already matches: nothing to write, ask or undo
+    if (plan.changes.length === 0 && plan.skipped === 0 && plan.total > 0) {
+      sayDone(t("settings.import.nothing"), "info");
+      return;
+    }
+    // ask only when a value the user set would be replaced; if one more is at risk by the time
+    // it is applied (a setting changed meanwhile), main answers `stale` and the page asks again
+    let current: ImportPlan = plan;
+    for (;;) {
+      const next: { stale?: ImportPlan } = {};
+      const token = current.token;
+      // whether it changed anything (stale, refused or nothing usable: no, so nothing restarts)
+      // and what to say, once the question (if any) has closed
+      const apply = async (): Promise<{ changed: boolean; say: () => void }> => {
+        const answer = await window.kinetic.settings.importApply(token);
+        if ("stale" in answer) {
+          next.stale = answer.stale;
+          kept = answer.stale.token;
+          return { changed: false, say: () => {} };
+        }
+        kept = undefined;
+        return await importOutcome(answer);
+      };
+      if (current.lost.length > 0) {
+        const yes = await confirm({
+          title: t("settings.import.confirm.title"),
+          body: t("settings.import.confirm.body"),
+          action: t("settings.import.confirm.action"),
+          run: apply,
+          busy: t("settings.import.busy"),
+          afterwards: restartAfterwards(current.changes),
+        });
+        if (!yes) return;
+      } else (await apply()).say();
+      if (!next.stale) return;
+      current = next.stale;
+    }
   } catch (e) {
     // as for an export: nothing was imported, said where the dialog says things
     bridgeFailed("settings import failed", e);
     sayFailed(settingsFileParts({ key: "settings.import.failed" }));
-    return;
+  } finally {
+    if (kept !== undefined) await window.kinetic.settings.importDrop(kept).catch(() => {});
   }
-  if ("cancelled" in r) return;
-  if ("problem" in r) {
-    sayFailed(settingsFileParts(r.problem));
-    return;
-  }
-  report(r);
-  if (r.previous.length === 0) {
-    sayDone(t("settings.import.none"), "warn");
-    return;
-  }
-  const undo = { label: t("settings.import.undo"), run: () => undoImport(r) };
-  // in use now, but main's settings are in memory only (the file couldn't be read)
-  if (r.notSaved) {
-    sayDone(t("settings.import.notSaved"), "warn", undo);
-    return;
-  }
-  const text = r.skipped.length > 0 ? t("settings.import.partial") : t("settings.import.done");
-  sayDone(text, "info", undo);
 }

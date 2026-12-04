@@ -18,7 +18,9 @@ import {
   SMALL_WORDS,
   TITLE_SLOTS,
   titleCase,
+  UK_SPELLING_ALLOWED,
   UNITS,
+  US_SPELLINGS,
   WORD_RANGE,
 } from "../../src/shared/strings/lint.js";
 
@@ -246,11 +248,20 @@ describe("buttons", () => {
     expect(rules("button", "Submit Report")).toEqual(["button-verb"]);
   });
 
-  it("starts with a known verb, or is Done alone", () => {
+  it("starts with a known verb, or is Done, Later or a busy word alone", () => {
     expect(lint("button", "Reopen {project}")).toEqual([]);
     expect(lint("button", "Show Diagnostics Folder")).toEqual([]);
     expect(lint("button", "Done")).toEqual([]);
     expect(rules("button", "Done Editing")).toEqual(["button-verb"]);
+    expect(lint("button", "Later")).toEqual([]);
+    expect(rules("button", "Later Today")).toEqual(["button-verb"]);
+    // a busy word alone, while the button's own action runs
+    expect(lint("button", "Saving…")).toEqual([]);
+    expect(rules("button", "Saving Now…")).toEqual(["button-verb"]);
+    expect(rules("button", "Saving")).toEqual(["button-verb"]);
+    // only the listed busy words
+    expect(rules("button", "Setting…")).toEqual(["button-verb"]);
+    expect(rules("button", "Pricing…")).toEqual(["button-verb"]);
     expect(rules("button", "Settings")).toEqual(["button-verb"]);
   });
 });
@@ -490,7 +501,7 @@ describe("edge cases", () => {
   });
 
   it("checks an =N branch with its own number", () => {
-    expect(rules("status", "{n, plural, =7 {Seven Frames} other {# frames}}")).toEqual(["case"]);
+    expect(rules("status", "{n, plural, =7 {Seven Apples} other {# apples}}")).toEqual(["case"]);
   });
 
   it("measures numbers with their thousands separator", () => {
@@ -710,6 +721,71 @@ describe("the owner's exemplars", () => {
 
   it.each(EXEMPLARS)("%s (%s) passes: %s", (id, slot, text) => {
     expect(lintEntry(`exemplar.${id.toLowerCase()}`, entry(slot, text))).toEqual([]);
+  });
+});
+
+describe("US spelling", () => {
+  const uk: [string, string][] = [
+    ["colour", "Background colour"],
+    ["Colours", "Colours"],
+    ["coloured", "A coloured frame"],
+    ["centre", "Centre the clip"],
+    ["behaviour", "Playback behaviour"],
+    ["grey", "Grey out the clip"],
+    ["greyed", "The item is greyed out."],
+    ["maximise", "Maximise"],
+    ["organise", "Organise the panels"],
+    ["initialising", "Initialising the preview"],
+    ["cancelled", "Render cancelled"],
+    ["cancelling", "Cancelling the render"],
+    ["analyse", "Analyse the clip"],
+  ];
+  it.each(uk)("flags %s and names the US spelling", (_, text) => {
+    const found = lint("description", text).filter((f) => f.rule === "spelling");
+    expect(found).toHaveLength(1);
+    expect(found[0]?.message).toMatch(/US spelling/);
+  });
+
+  it("leaves words that are ambiguous in UK use alone", () => {
+    for (const text of [
+      "Open the licence",
+      "Open the license",
+      "A fair judgement",
+      "Review judgment",
+    ])
+      expect(rules("description", text)).not.toContain("spelling");
+  });
+
+  it("reads the translator note too", () => {
+    const found = lintEntry("k", entry("label", "Gray", "Row label, greyed out when idle."));
+    expect(found.map((f) => f.rule)).toEqual(["spelling"]);
+  });
+
+  it("passes the US spellings", () => {
+    for (const text of ["Background color", "Center the clip", "Canceled", "Maximize", "Gray"])
+      expect(rules("description", text)).not.toContain("spelling");
+  });
+
+  it("matches whole words only", () => {
+    // "Cancel" is the same in both; "greyhound", "licenced" aside, other words are not touched
+    expect(rules("description", "Cancel the render. Promise the exercise a rise.")).toEqual([]);
+  });
+
+  it("skips the words on the allow-list", () => {
+    expect(UK_SPELLING_ALLOWED).toEqual(expect.any(Array));
+    const e = entry("label", "Greyhound Colour");
+    expect(lintEntry("k", e).map((f) => f.rule)).toContain("spelling");
+    expect(
+      lintEntry("k", e, { spellingAllowed: ["colour", "greyhound"] }).map((f) => f.rule),
+    ).not.toContain("spelling");
+  });
+
+  it("lists each US word with its UK twin for the en-GB guard", () => {
+    for (const { us, uk: ukPattern } of US_SPELLINGS) {
+      expect(us).toBeInstanceOf(RegExp);
+      expect(ukPattern).toBeInstanceOf(RegExp);
+    }
+    expect(US_SPELLINGS.some((s) => s.us.test("Color"))).toBe(true);
   });
 });
 

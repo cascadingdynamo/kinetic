@@ -11,13 +11,14 @@ Applies: `live` takes effect at once, `restart` from the next launch. Agent: an 
 | Setting | Id | Scope | Type | Default | Applies | Agent |
 |---|---|---|---|---|---|---|
 | Interface Size | `kinetic.appearance.uiScale` | user | number, 80%–200%, step 1% | 100% | live | allowed |
-| Language | `kinetic.appearance.language` | user | one of the locale files present (English) | English (`en`) | restart | allowed |
+| Language | `kinetic.appearance.language` | user | one of the locale files present (English) | English (US) (`en`) | restart | allowed |
 
 ## Editing (App tab)
 
 | Setting | Id | Scope | Type | Default | Applies | Agent |
 |---|---|---|---|---|---|---|
 | Editor Command | `kinetic.editing.editorCommand` | machine | text, at most 400 characters | (empty) | live | blocked |
+| Time Format | `kinetic.editing.timeFormat` | user | one of: Seconds (`seconds`), Timecode (`timecode`), Frames (`frames`) | Seconds (`seconds`) | live | allowed |
 
 ## Layout (App tab)
 

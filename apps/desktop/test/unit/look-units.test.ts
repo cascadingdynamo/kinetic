@@ -38,6 +38,8 @@ const OPT_OUTS: Record<string, OptOut> = {
     "measured geometry: a narrow strip's room beside its overflow button, in px",
   'panels/preview/PreviewPanel.tsx: <div className="k-preview-stage" style={{ width: stageW, height: stageH }}>':
     "the picture's size is computed from the panel and the video size",
+  "look/kit/Viewport.tsx: style={{ transform: `translate(${snap(view.offset.x)}px, ${snap(view.offset.y)}px)` }}":
+    "the pan offset is measured pointer geometry, snapped to device pixels",
   'look/kit/Menu.tsx: style={inline ? undefined : (pos ?? { left: at.x, top: at.y, visibility: "hidden" })}':
     "a menu opens at the pointer or its opener: measured pixel placement",
   'look/kit/Tooltip.tsx: pos ? { left: pos.left, top: pos.top } : { left: 0, top: 0, visibility: "hidden" }':
@@ -220,9 +222,10 @@ describe("look units", () => {
   });
 
   it("lists the opt-outs (with their reasons)", () => {
-    // 1 CSS (container queries cannot read custom properties) and 7 measured-geometry sites in TS
-    // (the hidden twins' placement went with the twins, Task 10; a narrow strip's tab cap, #93)
-    expect(Object.keys(OPT_OUTS)).toHaveLength(8);
+    // 1 CSS (container queries cannot read custom properties) and 8 measured-geometry sites in TS
+    // (the hidden twins' placement went with the twins, Task 10; a narrow strip's tab cap, #93;
+    // the kit Viewport's pan offset, M3 Task 11)
+    expect(Object.keys(OPT_OUTS)).toHaveLength(9);
     expect(OPT_OUTS["panels/preview/preview.css: @container (max-width: 460px) {"]).toBe(
       "container query conditions cannot read custom properties",
     );

@@ -17,12 +17,24 @@ const bridge: KineticBridge = {
     version,
     testHooks: testHooksFromArgv(process.argv),
     sandboxDisabled: sandboxOffFromArgv(process.argv),
+    restart: () => ipcRenderer.invoke("app:restart"),
+    onEnding(save) {
+      const on = (_e: unknown, id: number) => {
+        void save().then(
+          (saved) => ipcRenderer.send("app:endingSaved", id, saved),
+          () => ipcRenderer.send("app:endingSaved", id, false),
+        );
+      };
+      ipcRenderer.on("app:ending", on);
+      return () => ipcRenderer.off("app:ending", on);
+    },
   },
   help: {
     openSandboxGuide: () => ipcRenderer.invoke("help:openSandboxGuide"),
   },
   settings: {
     all: () => ipcRenderer.invoke("settings:all"),
+    atStart: () => ipcRenderer.invoke("settings:atStart"),
     set: (scope, id, value) => ipcRenderer.invoke("settings:set", scope, id, value),
     reset: (scope, id) => ipcRenderer.invoke("settings:reset", scope, id),
     onChanged(cb) {
@@ -32,7 +44,9 @@ const bridge: KineticBridge = {
     },
     notice: () => ipcRenderer.invoke("settings:notice"),
     exportTo: () => ipcRenderer.invoke("settings:exportTo"),
-    importFrom: () => ipcRenderer.invoke("settings:importFrom"),
+    importPlan: () => ipcRenderer.invoke("settings:importPlan"),
+    importApply: (token) => ipcRenderer.invoke("settings:importApply", token),
+    importDrop: (token) => ipcRenderer.invoke("settings:importDrop", token),
     restore: (previous) => ipcRenderer.invoke("settings:restore", previous),
     onNotice(cb) {
       const on = (_e: unknown, notice: Notice) => cb(notice);
@@ -66,6 +80,12 @@ const bridge: KineticBridge = {
     setFullScreen: (on) => ipcRenderer.invoke("window:setFullScreen", on),
     isFullScreen: () => ipcRenderer.invoke("window:isFullScreen"),
     setTitle: (title) => ipcRenderer.invoke("window:setTitle", title),
+    setCloseHeld: (held) => ipcRenderer.invoke("window:setCloseHeld", held),
+    onCloseBlocked(cb) {
+      const on = () => cb();
+      ipcRenderer.on("window:closeBlocked", on);
+      return () => ipcRenderer.off("window:closeBlocked", on);
+    },
   },
   library: {
     safeZones: () => ipcRenderer.invoke("library:safeZones"),

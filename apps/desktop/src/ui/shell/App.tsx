@@ -8,12 +8,17 @@ import { t, userText } from "../../shared/strings/index.js";
 import { useOverlay } from "../commands/overlays.js";
 import { Palette } from "../commands/Palette.js";
 import { ShortcutList } from "../commands/ShortcutList.js";
+import { layout } from "../layout/api.js";
 import { KitShowcase, KitStatus } from "../look/KitShowcase.js";
+import { focusTopDialog } from "../look/kit/Dialog.js";
+import { setFocusFallback } from "../look/kit/focus-modality.js";
 import { StatusItem } from "../look/kit/StatusItem.js";
 import { useStore } from "../store.js";
+import { QuickValue } from "../values/QuickValue.js";
 import { CrashDialog } from "./CrashDialog.js";
 import { Dock } from "./Dock.js";
 import { FileDropOverlay } from "./FileDropOverlay.js";
+import { focusMain } from "./focus-main.js";
 import { PlaybackStatus, VideoSizeStatus } from "./PlaybackStatus.js";
 import { SettingsDialog } from "./SettingsDialog.js";
 import { StartScreen } from "./StartScreen.js";
@@ -37,6 +42,13 @@ export function App({ menuBar, children }: AppProps) {
 
   // The setup, with the project connection (the smoke "shell mounted" signal) last.
   useEffect(() => startShell(toast), [toast]);
+  // Where the keyboard goes when focus would otherwise land on the page itself (the opener is
+  // gone, or was nothing: a dialog run from the palette, whose field is gone when it closes): the
+  // topmost open dialog, the active panel, else the main region.
+  useEffect(
+    () => setFocusFallback(() => focusTopDialog() || layout.focusActivePanel() || focusMain()),
+    [],
+  );
 
   return (
     <div className="k-app">
@@ -78,6 +90,7 @@ export function App({ menuBar, children }: AppProps) {
         }
       />
       <Palette open={overlay === "palette"} />
+      <QuickValue />
       <ShortcutList open={overlay === "shortcuts"} />
       <SettingsDialog open={overlay === "settings"} />
       <CrashDialog />

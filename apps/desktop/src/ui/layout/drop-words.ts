@@ -2,22 +2,14 @@
  * The words for a drop, in the window's language: the sentence announced after it (`describe`)
  * and its item in the move menus (`menuLabel`). The planner (seams.ts) says what a drop does in
  * parts (`DropWords`); this file is the only place they become text. Lists of panels join as the
- * language joins a list ("Preview and Inspector"; `listText`).
+ * language joins a list ("Preview and Inspector"; `listText` in shared/strings).
  */
-import { currentLocale, t, type UiText, userText } from "../../shared/strings/index.js";
+import { listText, t, type UiText, userText } from "../../shared/strings/index.js";
 import type { DockTree } from "./dock-tree.js";
 import { type Drop, type DropWords, placeWords, resultWords } from "./seams.js";
 
-/** Panel names joined as the language writes a list: "A", "A and B", "A, B and C". English is
-    written as the copy guide has it, without the serial comma (British style). */
-export function listText(names: readonly string[]): string {
-  const locale = currentLocale();
-  const lang = locale === "en" || locale.startsWith("en-") ? "en-GB" : locale;
-  return new Intl.ListFormat(lang, { type: "conjunction", style: "long" }).format(names);
-}
-
 type TitleOf = (panelId: string) => string;
-const names = (ids: readonly string[], titleOf: TitleOf) => userText(listText(ids.map(titleOf)));
+const names = (ids: readonly string[], titleOf: TitleOf) => listText(ids.map(titleOf));
 
 /** The sentence announced after a drop or a move: "Timeline now sits under Preview and Inspector". */
 export function describe(

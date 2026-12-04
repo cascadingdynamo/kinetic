@@ -7,6 +7,7 @@ import * as wrapper from "../test-integration.mjs";
 const {
   XVFB_SERVER_ARGS,
   chooseDisplay,
+  runnerMarks,
   exitCodeFor,
   findOnPath,
   killRecorded,
@@ -24,6 +25,13 @@ const base = {
   tools,
   runtimePrivate: true,
 };
+
+describe("runnerMarks: what tells the tests they were started here (#154)", () => {
+  it("always the runner's mark; the real-display mark only when asked for", () => {
+    expect(runnerMarks()).toEqual({ KINETIC_TEST_RUNNER: "1" });
+    expect(runnerMarks(true)).toEqual({ KINETIC_TEST_RUNNER: "1", KINETIC_VDISPLAY_REAL: "1" });
+  });
+});
 
 describe("chooseDisplay", () => {
   it("uses a private kwin on linux when available", () => {
@@ -53,19 +61,19 @@ describe("chooseDisplay", () => {
   it("runs direct on windows and mac without a notice", () => {
     expect(chooseDisplay({ ...base, platform: "win32" })).toEqual({ mode: "direct" });
   });
-  it("falls back to xvfb, then to direct with a notice", () => {
+  it("falls back to xvfb, then refuses: never a quiet run on the real screen (#154)", () => {
     const x = { kwin: null, xvfb: "/usr/bin/xvfb-run" };
     expect(chooseDisplay({ ...base, tools: x }).mode).toBe("xvfb");
     const none = chooseDisplay({ ...base, tools: { kwin: null, xvfb: null } });
-    expect(none.mode).toBe("direct");
-    expect(none.notice).toMatch(/no virtual display/);
+    expect(none.mode).toBe("fail");
+    expect(none.notice).toMatch(/no virtual display tool .*KINETIC_VDISPLAY=0/);
   });
   it("needs a runtime dir for kwin", () => {
-    expect(chooseDisplay({ ...base, env: {}, tools }).mode).toBe("direct");
+    expect(chooseDisplay({ ...base, env: {}, tools }).mode).toBe("fail");
   });
   it("needs a private runtime dir for kwin (its run records are trusted)", () => {
     const shared = chooseDisplay({ ...base, runtimePrivate: false });
-    expect(shared.mode).toBe("direct");
+    expect(shared.mode).toBe("fail");
     expect(shared.notice).toMatch(/runtime folder/);
     const x = { kwin: "/usr/bin/kwin_wayland", xvfb: "/usr/bin/xvfb-run" };
     expect(chooseDisplay({ ...base, tools: x, runtimePrivate: false }).mode).toBe("xvfb");
@@ -381,5 +389,32 @@ describe("test profiles", () => {
     for (const f of readdirSync(dir).filter((n) => n.endsWith(".ts"))) {
       expect(readFileSync(join(dir, f), "utf8"), f).not.toContain('"kinetic-userdata-"');
     }
+  });
+});
+
+describe("runKind (the integration run's kind in the heavy-lock queue)", () => {
+  it("is a run of named files when any plain argument narrows it, else the full suite", () => {
+    expect(wrapper.runKind([])).toBe("suite");
+    expect(wrapper.runKind(["--reporter=dot"])).toBe("suite");
+    expect(wrapper.runKind(["apps/desktop/test/integration/x.test.ts"])).toBe("files");
+  });
+  it("does not take an option's value for a file", () => {
+    expect(wrapper.runKind(["--reporter", "dot"])).toBe("suite");
+    expect(wrapper.runKind(["-t", "drag"])).toBe("suite");
+    expect(wrapper.runKind(["--reporter", "dot", "x.test.ts"])).toBe("files");
+    expect(wrapper.runKind(["--reporter=dot", "x.test.ts"])).toBe("files");
+  });
+});
+
+describe("the runner's signals (#170 review)", () => {
+  it("has one signal owner: every signal handler goes through it, so a switch of child (kwin failing over to the real display) cannot leave an old handler that exits first", () => {
+    const src = readFileSync(join(import.meta.dirname, "..", "test-integration.mjs"), "utf8");
+    const handlers = [
+      ...src.matchAll(/process\.(?:on|once|addListener|prependListener)\(\s*([^,]+),/g),
+    ]
+      .map((m) => (m[1] ?? "").trim())
+      .filter((what) => what !== '"exit"');
+    expect(handlers).toEqual(["s"]);
+    expect(src).toMatch(/for \(const s of FORWARDED\) process\.on\(s, \(\) => onSignal\(s\)\);/);
   });
 });

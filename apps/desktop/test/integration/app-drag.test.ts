@@ -11,8 +11,10 @@ import { GHOST_OFFSET } from "../../src/ui/layout/drag.js";
 import {
   ANIMATIONS_DONE,
   type AppHarness,
+  closeMenus,
   EXAMPLE_PROJECT,
   launchApp,
+  press,
   RECORD_STRIP,
   STRIP_FRAMES,
   STRIP_NOW,
@@ -183,6 +185,7 @@ describe.each([
   const moveTo = (from: Pt, to: Pt, n = 10) => {
     for (const p of path(from, to, n)) move(p);
   };
+  // raw-key: Escape goes down mid-drag, with the button still held
   const esc = () => a.input({ type: "keyDown", keyCode: "Escape" });
   /** Waits for `js`, failing loudly (the harness's one bound, INPUT_WAIT_MS). */
   const until = (js: string, label: string) => a.waitFor(js, { label });
@@ -265,8 +268,15 @@ describe.each([
     await a?.quit();
   });
   afterEach(async () => {
+    // nor a menu open over the tabs: a test that failed with one open would make every later
+    // pick-up in the shared window grab the menu instead of a tab (Esc closes one menu at a time)
+    if (a) await closeMenus(a);
     // a failed test must not leave a watcher or a frame recorder running in the shared window
     await a?.ui(`(${SNAP_TO}, ${STRIP_FRAMES}, true)`);
+    // nor its layout saves still running: on a slow disk they would run into the next test's
+    // bounds (the saves fold into one write behind the one in flight, but that write still takes
+    // its time)
+    await a?.whenSettled();
   });
   beforeEach(async () => {
     await reset();
@@ -815,17 +825,10 @@ describe.each([
     ).toBe(true);
     expect(await ui("!!document.activeElement?.closest('.dv-tab')")).toBe(false);
     const open = await ui<string>(`${L}.openPanels().sort().join()`);
-    for (const keyCode of ["Delete", "Backspace"]) {
-      a.input({ type: "keyDown", keyCode });
-      a.input({ type: "keyUp", keyCode });
-    }
+    for (const keyCode of ["Delete", "Backspace"]) press(a, keyCode);
     await a.settle();
     expect(await ui(`${L}.openPanels().sort().join()`)).toBe(open);
-    const space = () => {
-      a.input({ type: "keyDown", keyCode: " " });
-      a.input({ type: "char", keyCode: " " });
-      a.input({ type: "keyUp", keyCode: " " });
-    };
+    const space = () => press(a, "Space");
     space();
     await until(PLAYING, "Space plays");
     space();
@@ -921,10 +924,15 @@ describe.each([
   it("reload restores the dragged layout", async () => {
     const { at } = await aimUnderPreview();
     await release(at, "under Preview");
-    await until(
-      `window.kinetic.state.get().then(s => JSON.stringify(s.layout) === JSON.stringify(${L}.serialize()))`,
+    // the page's layout save and main's state write, then one look: on a slow disk a poll's
+    // bound ran out before the save landed
+    await a.whenSettled();
+    expect(
+      await ui<boolean>(
+        `window.kinetic.state.get().then(s => JSON.stringify(s.layout) === JSON.stringify(${L}.serialize()))`,
+      ),
       "layout saved",
-    );
+    ).toBe(true);
     const before = await ui<string>(SIG);
     // READY is already true on this page: wait for the new one (its own page token)
     const page = await ui<string>("window.__kineticTest.input.page");
@@ -1146,10 +1154,13 @@ describe.each([
     a.input({ type: "mouseMove", x: item[0], y: item[1] });
     await previewed.catch(async (e) => {
       const seen = await ui(
-        `({ slot: ${MARK("k-drag-slot")}, wash: ${MARK("k-drag-wash")}, overlay: ${OVERLAY}, menu: [...document.querySelectorAll('[role=menu] [role=menuitem]')].map(b => b.firstChild.textContent) })`,
+        `({ slot: ${MARK("k-drag-slot")}, wash: ${MARK("k-drag-wash")}, overlay: ${OVERLAY}, menu: [...document.querySelectorAll('[role=menu] [role=menuitem]')].map(b => b.firstChild.textContent),
+          focus: document.hasFocus(), active: (document.activeElement?.className ?? "") + ":" + (document.activeElement?.textContent ?? "").slice(0, 20),
+          under: (() => { const u = document.elementFromPoint(${item[0]}, ${item[1]}); return u && (u.className + ":" + (u.textContent ?? "").slice(0, 20)); })(),
+          pointer: window.__kineticTest.lastPointer, menuBox: (() => { const r = document.querySelector('[role=menu]').getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; })() })`,
       );
       throw new Error(
-        `${(e as Error).message}: want ${JSON.stringify(below)}, drawn ${JSON.stringify(seen)}`,
+        `${(e as Error).message}: want ${JSON.stringify(below)} at ${item}, drawn ${JSON.stringify(seen)}`,
       );
     });
     // the slot opens up into Preview from the seam, so its edge on the seam is its bottom, on the

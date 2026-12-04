@@ -153,7 +153,12 @@ describe("buildLoadPayload", () => {
   });
 });
 
-describe("ProjectSession watching", () => {
+/** `until`'s real-time bound: it only catches a hang (a watcher event or bundle that never comes). */
+const UNTIL_BOUND_MS = 10_000;
+
+// The tests wait on real watcher events and esbuild bundles. Their timeout sits above `until`'s
+// bound, so a hang fails by name ("still waiting for …") rather than as vitest's bare timeout.
+describe("ProjectSession watching", { timeout: UNTIL_BOUND_MS + 10_000 }, () => {
   const realSetTimeout = globalThis.setTimeout;
   const real = (ms: number) => new Promise<void>((r) => realSetTimeout(r, ms));
   const sessions: ProjectSession[] = [];
@@ -175,10 +180,11 @@ describe("ProjectSession watching", () => {
     what: string,
     done: () => boolean,
     stepMs = RELOAD_DEBOUNCE_MS,
-    boundMs = 10_000,
+    boundMs = UNTIL_BOUND_MS,
   ) {
     const deadline = Date.now() + boundMs; // real time (Date is not faked): a bound, not a pause
     while (!done()) {
+      // timing-budget: a hang bound on real watcher events, inside the describe's timeout
       if (Date.now() > deadline) throw new Error(`still waiting for ${what}`);
       await vi.advanceTimersByTimeAsync(stepMs);
       await real(10); // poll interval

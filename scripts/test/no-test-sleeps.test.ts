@@ -304,6 +304,51 @@ describe("findSleeps", () => {
     expect(findSleeps(s)).toEqual([1, 3, 6, 7, 8, 9, 11, 14]);
   });
 
+  it("finds a wait whose condition reads only the clock", () => {
+    expect(findSleeps('await a.waitFor("performance.now() - window.__t0 > 550");')).toEqual([1]);
+    expect(findSleeps("await until(a, () => Date.now() - start > 500);")).toEqual([1]);
+    expect(findSleeps("await vi.waitFor(function () { return performance.now() > t; });")).toEqual([
+      1,
+    ]);
+    // a condition that reads state as well is a real wait; one with no clock is not this rule's
+    expect(
+      findSleeps("await a.waitFor(\"performance.now() > 0 && !!document.querySelector('p')\");"),
+    ).toEqual([]);
+    expect(findSleeps('await a.waitFor("window.__runs === 1");')).toEqual([]);
+    expect(findSleeps("await vi.waitFor(async () => expect(await count()).toBe(1));")).toEqual([]);
+  });
+
+  it("finds a clock wait wrapped in an assertion or arithmetic: they only pass the value on", () => {
+    expect(
+      findSleeps(
+        "await vi.waitFor(() => expect(Date.now() - t0).toBeGreaterThan(500), { timeout: INPUT_WAIT_MS });",
+      ),
+    ).toEqual([1]);
+    expect(
+      findSleeps(
+        "await vi.waitFor(() => expect(Math.floor(performance.now() / 100)).not.toBe(5));",
+      ),
+    ).toEqual([1]);
+    expect(findSleeps("await until(a, () => Number(Date.now()) > deadline);")).toEqual([1]);
+    // a state read inside the assertion is a real wait
+    expect(
+      findSleeps("await vi.waitFor(() => expect(Date.now() > t && ready()).toBe(true));"),
+    ).toEqual([]);
+    expect(
+      findSleeps(
+        "await vi.waitFor(async () => expect(await count()).toBeGreaterThan(Date.now()));",
+      ),
+    ).toEqual([]);
+  });
+
+  it("mutation: a state wait turned into a clock wait is found", () => {
+    const state = 'await a.waitFor("window.__seen === 2", { label: "both" });';
+    expect(findSleeps(state)).toEqual([]);
+    expect(
+      findSleeps(state.replace("window.__seen === 2", "performance.now() > window.__t + 500")),
+    ).toEqual([1]);
+  });
+
   it("is not fooled by quotes in a regex or a string", () => {
     const s = src(
       "expect(x).toThrow(/e1's y, already true/);",

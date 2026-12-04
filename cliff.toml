@@ -2,7 +2,7 @@
 # Version numbers are never written by hand; see docs/VERSIONING.md.
 
 [bump]
-# Pre-1.0 rules: breaking or feat -> minor, otherwise fix/perf -> patch.
+# Pre-1.0 rules: breaking or feat -> minor, otherwise fix/perf/lang -> patch.
 features_always_bump_minor = true
 breaking_always_bump_major = false
 initial_tag = "v0.1.0"
@@ -25,6 +25,8 @@ commit_parsers = [
   { message = "^feat", group = "<!-- 1 -->Added" },
   { message = "^fix", group = "<!-- 2 -->Fixed" },
   { message = "^perf", group = "<!-- 3 -->Performance" },
+  # A new or changed language file: a patch release (owner rule), listed on its own.
+  { message = "^lang", group = "<!-- 4 -->Languages" },
   # Hidden from the changelog and never releasable on their own.
   { message = "^(docs|test|build|ci|chore|style|refactor|spike|revert)", skip = true },
 ]

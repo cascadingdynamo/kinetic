@@ -2,7 +2,6 @@
 // windows never flash on the developer's screen. Falls back to a plain vitest run otherwise.
 // Usage: node scripts/test-integration.mjs [vitest args]
 // CI runs it with KINETIC_VDISPLAY=xvfb (see ci.yml), so CI and local xvfb use the same server.
-import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
   existsSync,
@@ -24,6 +23,8 @@ import {
   lockWithMemory,
   memoryFloorMb,
   procStart,
+  signalGuarded,
+  spawnGuarded,
 } from "./heavy-lock.mjs";
 import { isMain } from "./is-main.mjs";
 
@@ -87,12 +88,25 @@ export function chooseDisplay({ platform, env, tools, runtimePrivate }) {
   const shared = tools.kwin && env.XDG_RUNTIME_DIR && !runtimePrivate;
   if (tools.kwin && env.XDG_RUNTIME_DIR && runtimePrivate) return { mode: "kwin" };
   if (tools.xvfb) return { mode: "xvfb" };
+  // never a quiet run on the real screen (issue #154): only KINETIC_VDISPLAY=0 asks for that
   return {
-    mode: "direct",
-    notice: shared
-      ? "the runtime folder (XDG_RUNTIME_DIR) is not private to you, so no virtual display is made; test windows may flash"
-      : "no virtual display tool (kwin_wayland, xvfb-run) found; test windows may flash",
+    mode: "fail",
+    notice: `${
+      shared
+        ? "the runtime folder (XDG_RUNTIME_DIR) is not private to you, so no virtual display can be made"
+        : "no virtual display tool (kwin_wayland, xvfb-run) found"
+    }: their windows would open on your screen. Install xvfb (xvfb-run), or set KINETIC_VDISPLAY=0 to run them on the real display (KINETIC_VDISPLAY=fallback does not cover this: it only applies when a private display was found but failed to start).`,
   };
+}
+
+/**
+ * The marks the test run gets from this runner (display-guard.ts in the integration tests reads
+ * them): it was started here (`KINETIC_TEST_RUNNER`), and on Linux, when it runs on the real
+ * display, that this was asked for (`KINETIC_VDISPLAY_REAL`: KINETIC_VDISPLAY=0, or =fallback
+ * after the private display failed). Without them the tests refuse to open a window.
+ */
+export function runnerMarks(realDisplay = false) {
+  return { KINETIC_TEST_RUNNER: "1", ...(realDisplay ? { KINETIC_VDISPLAY_REAL: "1" } : {}) };
 }
 
 /** Env for the test run on the private Wayland socket: no path back to the real display. */
@@ -114,10 +128,56 @@ function vitestArgs(extra) {
   return [bin, "run", "--project", "integration", ...extra];
 }
 
-function runDirect(extra, env = process.env) {
-  const child = spawn(process.execPath, vitestArgs(extra), { stdio: "inherit", env });
-  for (const s of ["SIGINT", "SIGTERM"]) process.on(s, () => child.kill(s));
-  child.on("exit", (code, sig) => process.exit(exitCodeFor(code, sig)));
+/**
+ * Signals that reach the runner's children through it: a guarded child runs in its own process
+ * group (spawnGuarded), so the terminal's Ctrl-C or hangup reaches only the runner.
+ */
+const FORWARDED =
+  process.platform === "win32" ? ["SIGINT", "SIGTERM"] : ["SIGINT", "SIGTERM", "SIGHUP"];
+
+/**
+ * The runner's one signal owner: what SIGINT, SIGTERM and SIGHUP do now. Each way of running
+ * (kwin, xvfb, direct) sets it for the child it has; a switch (kwin failing over to the real
+ * display) replaces it, so a signal always reaches the child that is running.
+ */
+let onSignal = (sig) => process.exit(128 + osConstants.signals[sig]);
+const signalOwner = (fn) => {
+  onSignal = fn;
+};
+function takeSignals() {
+  for (const s of FORWARDED) process.on(s, () => onSignal(s));
+}
+
+/**
+ * Ends the run with `code` once each guarded group it started is gone: the holder forgets
+ * those groups first, so it never signals their numbers after this process exits (#170).
+ */
+async function exitRun(lock, runs, code) {
+  for (const r of runs) if (r?.group && !groupAlive(r.group)) await lock.unguard(r.group);
+  process.exit(code);
+}
+
+/** Whether anything in process group `pgid` is left (POSIX). */
+function groupAlive(pgid) {
+  try {
+    process.kill(-pgid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function runDirect(lock, extra, env = process.env, realDisplay = false) {
+  const run = spawnGuarded(lock, process.execPath, vitestArgs(extra), {
+    stdio: "inherit",
+    env: { ...env, ...runnerMarks(realDisplay) },
+  });
+  signalOwner((s) => signalGuarded(run, s));
+  run.child.on("exit", (code, sig) => {
+    // whatever the tests left in its group goes with it
+    if (run.group) signalGuarded(run, "SIGKILL");
+    exitRun(lock, [run], exitCodeFor(code, sig));
+  });
 }
 
 /** Exit code for a child that ended by a signal (128 + signal number, as a shell reports it). */
@@ -319,20 +379,42 @@ export function liveRefs() {
 }
 
 /**
- * Before any Electron starts: the machine-wide heavy-job lock (one run at a time across all
- * checkouts), then the memory floor (waited for without holding the lock).
+ * The kind of job for the lock queue: "files" when the run names test files (a plain argument
+ * that is not the value of an option before it: `--reporter dot`, `-t name`), else "suite".
  */
-async function prepareRun() {
-  try {
-    if (process.env.CI) {
-      await acquireHeavyLock();
-      return;
+export function runKind(extra) {
+  for (let i = 0; i < extra.length; i++) {
+    const a = extra[i];
+    if (a.startsWith("-")) {
+      // `--opt value` (not `--opt=value`): the value is not a file
+      if (!a.includes("=") && i + 1 < extra.length && !extra[i + 1].startsWith("-")) i++;
+      continue;
     }
-    const r = await lockWithMemory({ floorMb: memoryFloorMb() });
+    return "files";
+  }
+  return "suite";
+}
+
+/**
+ * Before any Electron starts: the machine-wide heavy-job lock (one run at a time across all
+ * checkouts), then the memory floor (waited for without holding the lock). Resolves to the lock
+ * held now (after a memory wait, the one taken again, not the one let go): every child of the
+ * run is guarded with it (#163).
+ */
+async function prepareRun(kind) {
+  // fixed once: a run that lets the lock go to wait for memory keeps its place in line
+  const since = Date.now();
+  try {
+    if (process.env.CI) return await acquireHeavyLock({ kind, since });
+    const r = await lockWithMemory({
+      floorMb: memoryFloorMb(),
+      acquire: () => acquireHeavyLock({ kind, since }),
+    });
     if (!r.ok) {
       console.error(r.message);
       process.exit(2);
     }
+    return r.lock;
   } catch (e) {
     console.error(e.message);
     process.exit(e.code === "GAVE_UP" ? GAVE_UP : 2);
@@ -350,7 +432,7 @@ function connects(path) {
   });
 }
 
-async function runKwin(kwin, extra) {
+async function runKwin(lock, kwin, extra) {
   const runtime = process.env.XDG_RUNTIME_DIR;
   const reaped = reapStale(runtime);
   if (reaped) console.error(`removed ${reaped} leftover virtual display run(s)`);
@@ -359,42 +441,41 @@ async function runKwin(kwin, extra) {
   const socketPath = join(runtime, socket);
   for (const f of [socketPath, `${socketPath}.lock`]) rmSync(f, { force: true });
 
-  let comp;
+  let kwinRun;
+  let vitestRun;
   let child;
   let compDead = false;
   const cleanup = () => {
     if (child?.pid) killQuietly(-child.pid);
-    if (comp && !compDead) comp.kill("SIGKILL"); // nothing in a virtual compositor needs a graceful exit
+    // nothing in a virtual compositor needs a graceful exit
+    if (kwinRun && !compDead) signalGuarded(kwinRun, "SIGKILL");
     for (const f of [stateFile, socket, `${socket}.lock`])
       rmSync(join(runtime, f), { force: true });
   };
   process.on("exit", cleanup);
-  // Registered before kwin starts, so a signal during startup cannot leak it. The test group
-  // gets SIGTERM first and SIGKILL after a short grace period.
-  for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) {
-    process.on(sig, () => {
-      const code = 128 + osConstants.signals[sig];
-      if (!child?.pid) {
-        cleanup();
-        process.exit(code);
-      }
-      killQuietly(-child.pid, "SIGTERM");
-      setTimeout(() => {
-        cleanup();
-        process.exit(code);
-      }, 3000).unref?.();
-      child.once("exit", () => {
-        cleanup();
-        process.exit(code);
-      });
-    });
-  }
+  const done = (code) => {
+    cleanup();
+    exitRun(lock, [kwinRun, vitestRun], code);
+  };
+  // Set before kwin starts, so a signal during startup cannot leak it. The test group gets
+  // SIGTERM first and SIGKILL after a short grace period.
+  signalOwner((sig) => {
+    const code = 128 + osConstants.signals[sig];
+    if (!child?.pid) return done(code);
+    killQuietly(-child.pid, "SIGTERM");
+    setTimeout(() => done(code), 3000).unref?.();
+    child.once("exit", () => done(code));
+  });
 
-  comp = spawn(
+  // Guarded (spawnGuarded): if the runner is killed, even before kwin runs, the lock's holder
+  // ends it before the lock goes. vitest below likewise.
+  kwinRun = spawnGuarded(
+    lock,
     kwin,
     ["--virtual", "--socket", socket, "--width", String(WIDTH), "--height", String(HEIGHT)],
     { stdio: ["ignore", "ignore", "pipe"] },
   );
+  const comp = kwinRun.child;
   let kwinErr = "";
   comp.stderr.on("data", (d) => {
     kwinErr += d;
@@ -419,12 +500,16 @@ async function runKwin(kwin, extra) {
     await new Promise((r) => setTimeout(r, 100));
   }
   if (!ready || compDead) {
+    const gone = compDead ? null : new Promise((r) => comp.once("exit", r));
     cleanup();
+    await gone;
+    // kwin is gone: the holder forgets its group before the run goes on without it
+    if (kwinRun.group && !groupAlive(kwinRun.group)) await lock.unguard(kwinRun.group);
     if (process.env.KINETIC_VDISPLAY === "fallback") {
       console.error(
         "virtual display did not start; KINETIC_VDISPLAY=fallback: using the real display",
       );
-      return runDirect(extra);
+      return runDirect(lock, extra, process.env, true);
     }
     console.error(
       `virtual display did not start, so no tests were run (windows would flash on your screen).\n${kwinErr.trim()}\nSet KINETIC_VDISPLAY=0 to run on the real display, or =fallback to do so only on failure.`,
@@ -433,49 +518,56 @@ async function runKwin(kwin, extra) {
   }
   console.error(`tests run on a private virtual display (${socket}, ${WIDTH}x${HEIGHT})`);
   // Its own process group, so a later run can kill vitest and Electron together if we are killed.
-  child = spawn(process.execPath, vitestArgs(extra), {
+  vitestRun = spawnGuarded(lock, process.execPath, vitestArgs(extra), {
     stdio: "inherit",
-    env: kwinEnv(process.env, socket),
+    env: { ...kwinEnv(process.env, socket), ...runnerMarks() },
     detached: true,
   });
+  child = vitestRun.child;
   child.on("error", (e) => {
     console.error(`could not start vitest: ${e}`);
-    cleanup();
-    process.exit(1);
+    done(1);
   });
   if (child.pid) {
     // Written in the same tick as the spawn; a kill in between is still found by its env.
     writeState(join(runtime, stateFile), { ...state, group: record(child.pid) });
   }
-  child.on("exit", (code, sig) => {
-    cleanup();
-    process.exit(exitCodeFor(code, sig));
-  });
+  child.on("exit", (code, sig) => done(exitCodeFor(code, sig)));
 }
 
-function runXvfb(xvfb, extra) {
+function runXvfb(lock, xvfb, extra) {
   console.error(`tests run on a virtual X display (xvfb-run -s "${XVFB_SERVER_ARGS}")`);
   const { WAYLAND_DISPLAY: _w, ...env } = process.env;
   // If Xvfb cannot start, xvfb-run prints why and exits non-zero, so the run fails.
-  const child = spawn(
+  const run = spawnGuarded(
+    lock,
     xvfb,
     ["-a", "-s", XVFB_SERVER_ARGS, process.execPath, ...vitestArgs(extra)],
     {
       stdio: "inherit",
-      env: { ...env, KINETIC_VDISPLAY_ACTIVE: "1", ELECTRON_OZONE_PLATFORM_HINT: "x11" },
+      env: {
+        ...env,
+        KINETIC_VDISPLAY_ACTIVE: "1",
+        ELECTRON_OZONE_PLATFORM_HINT: "x11",
+        ...runnerMarks(),
+      },
     },
   );
-  child.on("error", (e) => {
+  run.child.on("error", (e) => {
     console.error(`could not start xvfb-run, so no tests were run: ${e}`);
     process.exit(1);
   });
-  for (const s of ["SIGINT", "SIGTERM"]) process.on(s, () => child.kill(s));
-  child.on("exit", (code, sig) => process.exit(exitCodeFor(code, sig)));
+  signalOwner((s) => signalGuarded(run, s));
+  run.child.on("exit", (code, sig) => {
+    if (run.group) signalGuarded(run, "SIGKILL"); // Xvfb or tests xvfb-run left behind
+    exitRun(lock, [run], exitCodeFor(code, sig));
+  });
 }
 
 if (isMain(import.meta.url)) {
   const extra = process.argv.slice(2);
-  await prepareRun();
+  const lock = await prepareRun(runKind(extra));
+  takeSignals();
   const choice = chooseDisplay({
     platform: process.platform,
     env: process.env,
@@ -490,7 +582,7 @@ if (isMain(import.meta.url)) {
     console.error("no tests were run.");
     process.exit(1);
   }
-  if (choice.mode === "kwin") await runKwin(findOnPath("kwin_wayland"), extra);
-  else if (choice.mode === "xvfb") runXvfb(findOnPath("xvfb-run"), extra);
-  else runDirect(extra);
+  if (choice.mode === "kwin") await runKwin(lock, findOnPath("kwin_wayland"), extra);
+  else if (choice.mode === "xvfb") runXvfb(lock, findOnPath("xvfb-run"), extra);
+  else runDirect(lock, extra, process.env, process.env.KINETIC_VDISPLAY === "0");
 }

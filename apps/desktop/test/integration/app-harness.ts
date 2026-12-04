@@ -9,6 +9,10 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { KeyboardInputEvent, MouseInputEvent, MouseWheelInputEvent } from "electron";
 import { startDriver, withNotes } from "./electron-harness.js";
+import { inputOrder } from "./input-order.js";
+import { charOf, type KeyModifier, keyFor } from "./key-chars.js";
+import { settledLoop } from "./settled-loop.js";
+import { TABBABLE, tabFailure, tabLimit } from "./tab-limit.js";
 
 /**
  * A new, empty test profile (userData) folder. All of them live under one parent, so the
@@ -33,6 +37,50 @@ export const EXAMPLE_PROJECT = join(
 );
 
 export type AppInput = MouseInputEvent | MouseWheelInputEvent | KeyboardInputEvent;
+
+export { charOf, type KeyModifier } from "./key-chars.js";
+
+/**
+ * One key press as a real keyboard sends it: keyDown, then the char it types (if any: the
+ * keypress), then keyUp. Every real-window test presses keys through this, so none can miss what
+ * the keypress does (Enter in the palette opened Settings, and its keypress closed it at once).
+ * Sending key events any other way needs a `// raw-key: <reason>` line above (a unit test checks).
+ */
+export function press(
+  a: Pick<AppHarness, "input">,
+  keyCode: string,
+  modifiers: KeyModifier[] = [],
+) {
+  a.input({ type: "keyDown", keyCode, modifiers });
+  const ch = charOf(keyCode, modifiers);
+  if (ch !== undefined) a.input({ type: "char", keyCode: ch, modifiers });
+  a.input({ type: "keyUp", keyCode, modifiers });
+}
+
+/** Types `text` one key press at a time (a space with the Space key, a capital or a symbol such
+    as "!" with Shift, as a US keyboard does). */
+export function typeText(a: Pick<AppHarness, "input">, text: string): void {
+  for (const ch of text) {
+    const { keyCode, shift } = keyFor(ch);
+    press(a, keyCode, shift ? ["shift"] : []);
+  }
+}
+
+/**
+ * Closes every open menu (`[role=menu]`) with Escape, one level at a time, and waits until none
+ * is left. For an afterEach in a file whose tests share one window: a test that fails with a menu
+ * open must not leave it over what the next test clicks or drags.
+ */
+export async function closeMenus(
+  a: Pick<AppHarness, "ui" | "settle" | "waitFor" | "input">,
+): Promise<void> {
+  const OPEN = "!!document.querySelector('[role=menu]')";
+  for (let i = 0; i < 5 && (await a.ui(OPEN)); i++) {
+    press(a, "Escape");
+    await a.settle();
+  }
+  await a.waitFor(`!(${OPEN})`, { label: "no menu left open" });
+}
 
 /**
  * The bound on "the page has handled the input and drawn it": `waitFor`'s default, and the bound
@@ -118,15 +166,24 @@ export interface WaitOptions {
   label?: string;
 }
 
+/** A key held through a drag's moves (see `moveHeld`). */
+export type HeldModifier = "shift" | "control" | "meta";
+
 export interface AppHarness {
   /**
    * How long the page took to draw its first frame, from the app's start (ms), or null for a
    * launch without test hooks. Over INPUT_WAIT_MS it is also logged (see `launchApp`'s `log`).
    */
   readonly firstFrameMs: number | null;
-  /** Evaluates JS in the UI window (a promise result is awaited). */
+  /**
+   * Evaluates JS in the UI window (a promise result is awaited), once the page has handled every
+   * input sent before the call (input-order.ts): a read straight after `press` sees what the
+   * key's handlers did. An effect the page makes later (on a frame, a timer, an IPC answer) still
+   * needs a wait (`waitFor`, `expectChange`, `settle`).
+   */
   ui(js: string): Promise<unknown>;
-  /** Sends one input event without waiting for it (events stay in order; see `settle`). */
+  /** Sends one input event without waiting for it (events stay in order; see `settle`). A read
+      after raw input needs a wait for its effect first (scripts/test/no-input-reads.test.ts). */
   input(ev: AppInput): void;
   /**
    * Resolves once every input sent before the call has been handled by the page and a frame has
@@ -160,6 +217,17 @@ export interface AppHarness {
    * effect. Several may be in flight: each one's first check waits behind the input held before it.
    */
   expectChange(js: string, opts?: Omit<WaitOptions, "mustStartFalse">): Promise<void>;
+  /**
+   * A drag in its phases, for tests that look or press keys between them: `press(at)` puts the
+   * left button down, `moveHeld(to)` moves there in `steps` moves (default 1) from where the
+   * pointer last was, and `release(at)` lets go. Each move always says the left button is held
+   * (`leftbuttondown`, merged with `modifiers`): without it, a move may not reach the element
+   * that captured the pointer. Each only sends input, as `input` does: `settle()` before reading.
+   * Never "alt": Linux window managers take Alt+drag.
+   */
+  press(at: [number, number]): void;
+  moveHeld(to: [number, number], opts?: { modifiers?: HeldModifier[]; steps?: number }): void;
+  release(at: [number, number]): void;
   /** Presses at `from`, moves to `to` in `steps` moves, releases; returns after `settle()`. */
   drag(
     from: [number, number],
@@ -172,14 +240,27 @@ export interface AppHarness {
   capture(rect?: { x: number; y: number; width: number; height: number }): Promise<Buffer>;
   /** Makes the page see prefers-reduced-motion (as the OS setting would), so animations are instant. */
   reducedMotion(on: boolean): Promise<void>;
+  /** The first element matching `selector` in Chromium's accessibility tree: whether it is
+      ignored (and why: "inertElement" behind a modal dialog, say) and its name; null if none. */
+  axNode(selector: string): Promise<{ ignored: boolean; reasons: string[]; name: unknown } | null>;
   /** Console errors the UI window has logged so far. */
   errors(): Promise<string[]>;
   /** Folders the running app was asked to open (its own launch folder, then later launches). */
   folders(): Promise<string[]>;
+  /**
+   * What "Restart now" did, in order: the driver replaces the relaunch and the exit (the app keeps
+   * running), recording the relaunch plan and what settings.json and state.json held at the
+   * relaunch, and the exit code.
+   */
+  restarts(): Promise<
+    { step: "relaunch" | "exit"; plan?: unknown; code?: number; files?: Record<string, unknown> }[]
+  >;
   /** What is on the system clipboard as text. */
   clipboardText(): Promise<string>;
   /** The native window's title. */
   title(): Promise<string>;
+  /** Asks the window to close, as the OS's close button does; true when it is still open after. */
+  closeWindow(): Promise<boolean>;
   /** The page's zoom factor (Interface Size). Input events take window coordinates: multiply a
       `getBoundingClientRect` point by it. */
   zoom(): Promise<number>;
@@ -187,6 +268,8 @@ export interface AppHarness {
   nativeMenu(): Promise<boolean>;
   /** The app's Linux desktop name (CHROME_DESKTOP in the main process), or null. */
   desktopName(): Promise<string | null>;
+  /** How long the app's file steps wait first (its slow-disk mode, from KINETIC_SLOW_IO); 0 when off. */
+  slowIoMs(): Promise<number>;
   /** Sends one phase of a native drag of these files or folders over the window. */
   dragFiles(
     phase: "dragEnter" | "dragOver" | "drop" | "dragCancel",
@@ -198,12 +281,27 @@ export interface AppHarness {
   crashRenderer(): Promise<void>;
   /** Sends the app a signal (SIGTERM as at logout) and waits for it to exit. */
   signal(sig: NodeJS.Signals): Promise<void>;
+  /** Closes the window with no question open, as its close button does, and waits for the app
+      to quit by itself (the last window gone quits it). */
+  closeToQuit(): Promise<void>;
   /** Kills the app without letting it quit (as a crash or a power cut would). */
   kill(): Promise<void>;
   quit(): Promise<void>;
   userDataDir: string;
   /** The diagnostics folder this launch writes to. */
   diagnosticsDir: string;
+}
+
+/**
+ * The slow-disk canary each launch runs: why a run that sets `KINETIC_SLOW_IO` has an app whose
+ * file steps are not slowed (`appMs`, the app's own delay), or undefined. Such a run would pass
+ * for the wrong reason, and in every shard of the slow-disk CI run, not only the one that holds
+ * app-shell's canary test.
+ */
+export function slowDiskMismatch(env: NodeJS.ProcessEnv, appMs: number): string | undefined {
+  const set = env.KINETIC_SLOW_IO;
+  if (!set || !(Number(set) > 0) || appMs > 0) return undefined;
+  return `launch: KINETIC_SLOW_IO=${set} is set but the app's file steps are not slowed`;
 }
 
 export async function launchApp(o: {
@@ -271,104 +369,57 @@ export async function launchApp(o: {
     },
   });
 
-  // Messages to the driver are ordered, so fire-and-forget keeps events in sequence. While an
-  // `expectChange` makes its first check, input is queued behind it (in order) instead.
-  let held: Promise<void> | null = null;
-  const after = (step: () => unknown) => {
-    const next = (held ?? Promise.resolve()).then(step).then(
-      () => {},
-      () => {},
-    );
-    held = next;
-    void next.then(() => {
-      if (held === next) held = null;
-    });
-  };
-  // Has input gone out since the last barrier was sent? (A barrier covers only what came before.)
-  let unsettled = false;
-  const send = (ev: AppInput) => {
-    unsettled = true;
-    driver.call({ cmd: "input", ev }).catch(() => {});
-  };
-  const barrier = (timeoutMs = INPUT_WAIT_MS, framesMs = timeoutMs) => {
-    unsettled = false;
-    return driver.call({ cmd: "barrier", timeoutMs, framesMs });
-  };
-  const input = (ev: AppInput) => {
-    if (held) after(() => send(ev));
-    else send(ev);
-  };
+  // Input is fire-and-forget; a read of the page waits until the page has handled the input sent
+  // before it, and an expectChange's first check holds later input (input-order.ts).
+  const barrier = (timeoutMs = INPUT_WAIT_MS, framesMs = timeoutMs) =>
+    driver.call({ cmd: "barrier", timeoutMs, framesMs });
   const evalUi = (js: string) => driver.call<unknown>({ cmd: "eval", js });
-  const settle = async () => {
-    while (held) await held;
-    await barrier();
-  };
-  const whenSettled = async (timeoutMs = INPUT_WAIT_MS) => {
-    const t0 = Date.now();
-    await settle();
-    const deadline = Date.now() + timeoutMs;
-    const left = () => Math.max(1, deadline - Date.now());
-    const fail = (why: string) =>
-      new Error(`whenSettled: ${why} (bound ${timeoutMs}ms, ${Date.now() - t0}ms in all)`);
-    let seen = -1;
-    let started: string[] = [];
-    for (;;) {
-      if (seen >= 0 && Date.now() > deadline) {
-        throw fail(`main kept starting work: ${started.join(", ")}`);
-      }
-      const page = (await evalUi(
-        `window.__kineticSettled?.whenSettled(${left()}) ?? { ok: false, busy: ["(no test hooks)"] }`,
-      )) as { ok: boolean; busy?: string[] };
-      if (!page.ok) {
-        const busy = `the page is still busy: ${page.busy?.join(", ")}`;
-        // The look at the page got only what was left of the bound: main's churn is the news.
-        throw fail(
-          started.length > 0 ? `main kept starting work: ${started.join(", ")}; ${busy}` : busy,
-        );
-      }
-      const main = await driver
-        .call<{ started: number; labels: string[] }>({
-          cmd: "idle",
-          timeoutMs: left(),
-          since: Math.max(0, seen),
-        })
-        .catch((e: unknown) => {
-          throw fail((e as Error).message);
-        });
-      if (main.started === seen) return;
-      seen = main.started;
-      started = main.labels;
-    }
-  };
+  const order = inputOrder<AppInput>({
+    send: (ev) => {
+      driver.call({ cmd: "input", ev }).catch(() => {});
+    },
+    barrier: () => barrier(),
+    handled: () => driver.call({ cmd: "handled", timeoutMs: INPUT_WAIT_MS }),
+    evalUi,
+  });
+  const { input, settle } = order;
+  const whenSettled = (timeoutMs = INPUT_WAIT_MS) =>
+    settledLoop(
+      {
+        settle,
+        page: async (ms) =>
+          (await evalUi(
+            `window.__kineticSettled?.whenSettled(${ms}) ?? { ok: false, busy: ["(no test hooks)"] }`,
+          )) as { ok: boolean; busy?: string[] },
+        idle: (ms, since) =>
+          driver.call<{ started: number; labels: string[] }>({ cmd: "idle", timeoutMs: ms, since }),
+      },
+      timeoutMs,
+    );
   const waitFor = async (js: string, opts: WaitOptions = {}) => {
     const timeoutMs = opts.timeoutMs ?? INPUT_WAIT_MS;
     const label = opts.label ?? js;
-    if (opts.mustStartFalse) {
-      // Behind any input already held (another expectChange's), and after every input sent so
-      // far has been handled; the caller's next input waits for this answer.
-      const first = (held ?? Promise.resolve()).then(async () => {
-        if (unsettled) await barrier();
-        return await evalUi(js);
-      });
-      after(() => first);
-      if (await first) throw new Error(`expectChange(${label}): already true before the input`);
-    }
+    if (opts.mustStartFalse && (await order.firstCheck(js)))
+      throw new Error(`expectChange(${label}): already true before the input`);
     const deadline = Date.now() + timeoutMs;
     for (;;) {
-      if (await evalUi(js)) return;
+      if (await order.read(js)) return;
       if (Date.now() > deadline) {
         throw new Error(`waitFor(${label}): still false after ${timeoutMs}ms`);
       }
       await new Promise((r) => setTimeout(r, 10)); // wait-loop
     }
   };
+  // Where the pointer last went (press and moveHeld), for the next held move's path.
+  let pointerAt: [number, number] = [0, 0];
   // The steps model a real pointer path; the page may coalesce them (as it would a real pointer's).
-  const moveTo = (
-    from: [number, number],
+  const moveHeld = (
     to: [number, number],
-    steps: number,
-    modifiers: ("leftbuttondown" | "shift")[] = ["leftbuttondown"],
+    o: { modifiers?: HeldModifier[]; steps?: number } = {},
   ) => {
+    const from = pointerAt;
+    const steps = Math.max(1, o.steps ?? 1);
+    const modifiers = ["leftbuttondown" as const, ...(o.modifiers ?? [])];
     for (let i = 1; i <= steps; i++) {
       input({
         type: "mouseMove",
@@ -377,6 +428,15 @@ export async function launchApp(o: {
         modifiers,
       });
     }
+    pointerAt = to;
+  };
+  const press = (at: [number, number]) => {
+    pointerAt = at;
+    input({ type: "mouseDown", x: at[0], y: at[1], button: "left", clickCount: 1 });
+  };
+  const release = (at: [number, number]) => {
+    pointerAt = at;
+    input({ type: "mouseUp", x: at[0], y: at[1], button: "left", clickCount: 1 });
   };
 
   const harness: AppHarness = {
@@ -390,41 +450,37 @@ export async function launchApp(o: {
     whenSettled,
     waitFor,
     expectChange: (js, opts) => waitFor(js, { ...opts, mustStartFalse: true }),
-    async ui(js) {
-      // after any held input has gone out, so an eval never overtakes input sent before it
-      while (held) await held;
-      return await evalUi(js);
-    },
+    // once the page has handled the input sent before it: an eval never overtakes it
+    ui: (js) => order.read(js),
+    press,
+    moveHeld,
+    release,
     async drag(from, to, opts = {}) {
-      input({ type: "mouseDown", x: from[0], y: from[1], button: "left", clickCount: 1 });
-      moveTo(from, to, opts.steps ?? 10);
+      press(from);
+      moveHeld(to, { steps: opts.steps ?? 10 });
       if (opts.esc) {
+        // raw-key: Escape goes down mid-drag, with the button still held
         input({ type: "keyDown", keyCode: "Escape" });
         await settle();
       }
-      input({ type: "mouseUp", x: to[0], y: to[1], button: "left", clickCount: 1 });
+      release(to);
       await settle();
     },
-    async errors() {
-      return await driver.call<string[]>({ cmd: "errors" });
+    errors: () => order.readOther(() => driver.call<string[]>({ cmd: "errors" })),
+    folders: () => order.readOther(() => driver.call<string[]>({ cmd: "folders" })),
+    restarts: () => order.readOther(() => driver.call({ cmd: "restarts" })),
+    clipboardText: () => order.readOther(() => driver.call<string>({ cmd: "clipboard" })),
+    title: () => order.readOther(() => driver.call<string>({ cmd: "title" })),
+    async closeWindow() {
+      return (await driver.call<{ open: boolean }>({ cmd: "closeWindow" })).open;
     },
-    async folders() {
-      return await driver.call<string[]>({ cmd: "folders" });
-    },
-    async clipboardText() {
-      return await driver.call<string>({ cmd: "clipboard" });
-    },
-    async title() {
-      return await driver.call<string>({ cmd: "title" });
-    },
-    async zoom() {
-      return await driver.call<number>({ cmd: "zoom" });
-    },
-    async nativeMenu() {
-      return await driver.call<boolean>({ cmd: "nativeMenu" });
-    },
+    zoom: () => order.readOther(() => driver.call<number>({ cmd: "zoom" })),
+    nativeMenu: () => order.readOther(() => driver.call<boolean>({ cmd: "nativeMenu" })),
     async desktopName() {
       return await driver.call<string | null>({ cmd: "desktopName" });
+    },
+    async slowIoMs() {
+      return await driver.call<number>({ cmd: "slowIoMs" });
     },
     async dragFiles(phase, files) {
       await driver.call({ cmd: "dragFiles", phase, files });
@@ -434,12 +490,17 @@ export async function launchApp(o: {
     },
     async capture(rect) {
       return Buffer.from(
-        await driver.call<string>({ cmd: "capture", ...(rect ? { rect } : {}) }),
+        await order.readOther(() =>
+          driver.call<string>({ cmd: "capture", ...(rect ? { rect } : {}) }),
+        ),
         "base64",
       );
     },
     async reducedMotion(on) {
       await driver.call({ cmd: "reducedMotion", on });
+    },
+    async axNode(selector) {
+      return await driver.call({ cmd: "axNode", selector });
     },
     async reload() {
       await driver.call({ cmd: "reload", timeoutMs: OPEN_WAIT_MS });
@@ -449,6 +510,9 @@ export async function launchApp(o: {
     },
     async signal(sig) {
       await driver.signal(sig);
+    },
+    async closeToQuit() {
+      await driver.closeToQuit();
     },
     async kill() {
       await driver.kill();
@@ -478,6 +542,8 @@ export async function launchApp(o: {
         );
       }
     }
+    const slowDisk = slowDiskMismatch(process.env, await harness.slowIoMs());
+    if (slowDisk) throw new Error(slowDisk);
     if (o.folder) {
       // The project opens a moment after the page loads; until then the start screen is up and
       // the editor behind it ignores input. A folder that cannot open leaves the start screen up,
@@ -511,23 +577,27 @@ export async function launchApp(o: {
 export async function tabInto(
   app: AppHarness,
   selector: string,
-  maxPresses = 60,
+  maxPresses?: number,
 ): Promise<{ presses: number; first: string }> {
   const inside = () =>
     app.ui(`!!document.activeElement?.closest(${JSON.stringify(selector)})`) as Promise<boolean>;
   // Which element has the focus, as an identity (not a description: sibling buttons look alike).
   const mark = () => app.ui("window.__tabMark = document.activeElement; true");
+  // One full cycle of the page's tabbable elements, counted once (tab-limit.ts).
+  const tabbable = (await app.ui(
+    `document.querySelectorAll(${JSON.stringify(TABBABLE)}).length`,
+  )) as number;
+  const limit = maxPresses ?? tabLimit(tabbable);
   let first = "";
-  for (let i = 0; i < maxPresses; i++) {
+  for (let i = 0; i < limit; i++) {
     if (await inside()) return { presses: i, first };
     await mark();
-    app.input({ type: "keyDown", keyCode: "Tab" });
-    app.input({ type: "keyUp", keyCode: "Tab" });
+    press(app, "Tab");
     await app.waitFor("document.activeElement !== window.__tabMark", {
       label: `Tab press ${i + 1} moves the focus`,
     });
     if (i === 0) first = (await app.ui("document.activeElement?.className ?? ''")) as string;
   }
-  if (!(await inside())) throw new Error(`Tab never reached ${selector}`);
-  return { presses: maxPresses, first };
+  if (!(await inside())) throw new Error(tabFailure(selector, limit, tabbable));
+  return { presses: limit, first };
 }

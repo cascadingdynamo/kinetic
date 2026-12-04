@@ -6,11 +6,18 @@
  * icon and the words, one line, and is the field's description while it shows. With its own
  * label, a hint shows in that line while there is no error (a hint that comes and goes, such as
  * Save Layout Preset's "Replaces the saved … layout.", moves nothing either).
+ * `prefix` (the quick value box) puts a short name inside the field's left end, in a row with
+ * `start` (if any, first), the text and `end`; the label is then for assistive technology only. `figures` shows the text as a
+ * value in figures: monospaced, tabular, at the extra-large text size. An error may be a pair, what is
+ * wrong and what to type, said on the one line.
  */
 import { type ReactNode, useId } from "react";
 import { ErrorIcon } from "../icons.js";
 import { idList } from "./ids.js";
 import type { Text } from "./text.js";
+
+/** What is wrong and what to type, said together on the field's one error line. */
+type ErrorPair = { what: Text<"errorWhat">; fix: Text<"errorFix"> };
 
 export interface TextFieldProps {
   label: Text<"label" | "aria">;
@@ -18,10 +25,10 @@ export interface TextFieldProps {
   onChange: (value: string) => void;
   placeholder?: Text<"placeholder">;
   hint?: Text<"description">;
-  /** Shown instead of the hint, and marks the field invalid. */
-  error?: Text<"errorWhat" | "errorFix"> | undefined;
+  /** Shown instead of the hint, and marks the field invalid; a pair is said on the one line. */
+  error?: Text<"errorWhat" | "errorFix"> | ErrorPair | undefined;
   disabled?: boolean;
-  /** Commit on Enter (the field keeps its value). */
+  /** Commit on Enter (the field keeps its value); that Enter's keydown is cancelled, so it has no keypress. */
   onEnter?: () => void;
   /** Focus left the field. */
   onBlur?: () => void;
@@ -43,6 +50,11 @@ export interface TextFieldProps {
   start?: ReactNode;
   /** A search field: its role is `searchbox` (it stays a text input). */
   search?: boolean;
+  /** A short name inside the field's left end, after `start`, in a row with the text and `end` (the quick value
+      box's command); the label is then not shown, only named. */
+  prefix?: Text<"label" | "title">;
+  /** The text is a value in figures: monospaced, tabular, at the extra-large text size. */
+  figures?: boolean;
 }
 
 export function TextField({
@@ -63,22 +75,33 @@ export function TextField({
   end,
   start,
   search = false,
+  prefix,
+  figures = false,
 }: TextFieldProps) {
   const id = useId();
   const own = labelledBy === undefined;
-  const note = error ?? (own ? hint : undefined);
+  const framed = prefix !== undefined;
+  const errorText =
+    error === undefined || typeof error === "string" ? (
+      error
+    ) : (
+      <>
+        {error.what} {error.fix}
+      </>
+    );
+  const note = errorText ?? (own ? hint : undefined);
   const input = (
     <input
       id={id}
-      className="k-input"
+      className={figures ? "k-input k-input--figures" : "k-input"}
       type="text"
       spellCheck={false}
       value={value}
       placeholder={placeholder}
       disabled={disabled}
       maxLength={maxLength}
-      data-start={start !== undefined || undefined}
-      data-end={end !== undefined || undefined}
+      data-start={(!framed && start !== undefined) || undefined}
+      data-end={(!framed && end !== undefined) || undefined}
       {...(combobox
         ? {
             role: "combobox",
@@ -96,18 +119,35 @@ export function TextField({
       onChange={(e) => onChange(e.target.value)}
       onBlur={onBlur}
       onKeyDown={(e) => {
-        if (e.key === "Enter") onEnter?.();
+        if (e.key !== "Enter" || !onEnter) return;
+        // a cancelled keydown sends no keypress: the Enter that commits (and may open a dialog,
+        // in the palette) cannot also click what has the focus next
+        e.preventDefault();
+        onEnter();
       }}
     />
   );
   return (
     <div className="k-field">
       {own && (
-        <label className="k-field-label" htmlFor={id}>
+        <label className={framed ? "k-visually-hidden" : "k-field-label"} htmlFor={id}>
           {label}
         </label>
       )}
-      {end === undefined && start === undefined ? (
+      {framed ? (
+        <div className="k-field-box k-field-box--framed">
+          {start !== undefined && (
+            <span className="k-field-start" aria-hidden="true">
+              {start}
+            </span>
+          )}
+          <span className="k-field-prefix" aria-hidden="true">
+            {prefix}
+          </span>
+          {input}
+          {end !== undefined && <span className="k-field-end">{end}</span>}
+        </div>
+      ) : end === undefined && start === undefined ? (
         input
       ) : (
         <div className="k-field-box">
@@ -129,10 +169,10 @@ export function TextField({
               : "k-field-hint k-field-error--line"
           }
         >
-          {error ? (
+          {errorText ? (
             <>
               <ErrorIcon size="sm" />
-              <span className="k-field-error-text">{error}</span>
+              <span className="k-field-error-text">{errorText}</span>
             </>
           ) : (
             note && <span className="k-field-error-text">{note}</span>

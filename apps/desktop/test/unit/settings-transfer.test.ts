@@ -7,7 +7,6 @@ import { execFileSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
@@ -15,9 +14,9 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { type FileIo, REAL_IO } from "../../src/main/atomic-file.js";
 import { KeyedFile, whenBackupsWritten } from "../../src/main/keyed-file.js";
 import { SettingsService, SettingsStores } from "../../src/main/settings.js";
 import {
@@ -29,16 +28,18 @@ import {
   MAX_IMPORT_BYTES,
   MAX_IMPORT_DEPTH,
   MAX_IMPORT_IDS,
+  planImport,
   readImportFile,
   restoreSettings,
   SettingsTransfer,
   writeExportFile,
 } from "../../src/main/settings-transfer.js";
 import { coreSettings } from "../../src/shared/settings/core.js";
+import { realTempDir } from "../helpers/real-temp-dir.js";
 
 let dir: string;
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), "kinetic-transfer-"));
+  dir = realTempDir("kinetic-transfer-");
 });
 afterEach(async () => {
   vi.restoreAllMocks();
@@ -53,11 +54,15 @@ const EDITOR = "kinetic.editing.editorCommand";
 const LANGUAGE = "kinetic.appearance.language";
 const PRESETS = "kinetic.layout.presets";
 
-async function stores(user: Record<string, unknown> = {}, machine: Record<string, unknown> = {}) {
+async function stores(
+  user: Record<string, unknown> = {},
+  machine: Record<string, unknown> = {},
+  io: Partial<FileIo> = {},
+) {
   writeFileSync(join(dir, "settings.json"), JSON.stringify({ version: 2, values: user }));
   writeFileSync(join(dir, "machine.json"), JSON.stringify({ version: 2, values: machine }));
   return {
-    user: (await KeyedFile.load(dir, "settings.json")).file,
+    user: (await KeyedFile.load(dir, "settings.json", io)).file,
     machine: (await KeyedFile.load(dir, "machine.json")).file,
     core: coreSettings(["en", "de"]),
   };
@@ -470,11 +475,11 @@ describe("readImportFile", () => {
     "a symlink to /dev/zero is refused at once, never read",
     async () => {
       symlinkSync("/dev/zero", join(dir, "zero.json"));
-      const started = Date.now();
+      // notSettings comes from the stat (not a file), before any read: a read of /dev/zero
+      // would give tooLarge instead
       expect(await readImportFile(join(dir, "zero.json"))).toEqual({
         problem: { key: "settings.import.notSettings" },
       });
-      expect(Date.now() - started).toBeLessThan(2000);
     },
   );
 
@@ -483,11 +488,10 @@ describe("readImportFile", () => {
     async () => {
       const fifo = join(dir, "pipe.json");
       execFileSync("mkfifo", [fifo]);
-      const started = Date.now();
+      // refused by the stat (not a file); waiting on it would hang into the test's timeout
       expect(await readImportFile(fifo)).toEqual({
         problem: { key: "settings.import.notSettings" },
       });
-      expect(Date.now() - started).toBeLessThan(2000);
     },
   );
 });
@@ -552,16 +556,36 @@ describe("Task 11 review fixes", () => {
         len += p.length + 1;
       }
       const text = `{"kind":"kinetic-settings","version":1,"values":{${parts.join(",")}}}`;
-      const s = await stores();
-      const started = performance.now();
-      expect(await importSettings(s, text)).toEqual({
+      // the user file's temp writes, counted through the io
+      let writes = 0;
+      const s = await stores(
+        {},
+        {},
+        {
+          writeFile: async (path, data) => {
+            if (path.startsWith(join(dir, "settings.json.")) && path.endsWith(".tmp")) writes++;
+            await REAL_IO.writeFile(path, data);
+          },
+        },
+      );
+      // refused before any id is checked: the settings list is never looked at
+      let looked = 0;
+      const core = new Proxy(s.core, {
+        get(target, key, receiver) {
+          looked++;
+          return Reflect.get(target, key, receiver);
+        },
+      });
+      expect(await importSettings({ ...s, core }, text)).toEqual({
         problem: { key: "settings.import.tooMany" },
       });
-      expect(performance.now() - started).toBeLessThan(2000);
+      expect(looked).toBe(0);
       expect(onDisk()).toEqual({});
-      const t1 = performance.now();
+      expect(writes).toBe(0);
+      // later sets stay cheap: they fold into at most two writes (one in flight, one behind it)
       await Promise.all(Array.from({ length: 20 }, (_, k) => s.user.set(`z.z.z${k}`, k)));
-      expect(performance.now() - t1).toBeLessThan(2000);
+      expect(writes).toBeLessThanOrEqual(2);
+      expect(Object.keys(onDisk())).toHaveLength(20);
     }
   });
 
@@ -744,5 +768,107 @@ describe("SettingsTransfer (the bridge's session object)", () => {
     await service.userStore.user.set(PRESETS, [{ name: "Huge", layout: "x".repeat(1000 * 1000) }]);
     await service.userStore.user.set("acme.a.b", "y".repeat(60 * 1024));
     expect(transfer.exportText()).toEqual({ problem: { key: "settings.export.tooLarge" } });
+  });
+});
+
+describe("import is change-only", () => {
+  const LANG = LANGUAGE; // applies: "restart"
+  it("an identical file writes nothing, counts nothing and has nothing to undo", async () => {
+    const s = await stores({ [UI]: 1.25, [REPORT]: false });
+    const before = readFileSync(join(dir, "settings.json"), "utf8");
+    const r = result(await importSettings(s, file({ [UI]: 1.25, [REPORT]: false })));
+    expect([r.applied, r.kept, r.previous]).toEqual([[], [], []]);
+    expect(readFileSync(join(dir, "settings.json"), "utf8")).toBe(before);
+  });
+  it("a value equal to the default of a setting that holds none is not a change either", async () => {
+    const s = await stores({});
+    const r = result(await importSettings(s, file({ [RUNS]: 10 })));
+    expect([r.applied, r.previous]).toEqual([[], []]);
+    expect(onDisk()).toEqual({});
+  });
+  it("one changed and one equal id: only the changed one is written, listed and undone", async () => {
+    const s = await stores({ [UI]: 1.25 });
+    const r = result(await importSettings(s, file({ [UI]: 1.25, [RUNS]: 20 })));
+    expect(r.applied).toEqual([RUNS]);
+    expect(r.previous).toEqual([{ id: RUNS, had: false }]);
+    expect(await restoreSettings(s.user, r)).toEqual({ left: [] });
+    expect(onDisk()).toEqual({ [UI]: 1.25 });
+  });
+  it("planImport lists what would change and which of it replaces a value the user set; it writes nothing", async () => {
+    const s = await stores({ [UI]: 1.25, [REPORT]: false, "acme.a.b": 1 });
+    const before = readFileSync(join(dir, "settings.json"), "utf8");
+    const plan = planImport(
+      s,
+      file({
+        [UI]: 1.25,
+        [REPORT]: true,
+        [RUNS]: 20,
+        "acme.a.b": 2,
+        "acme.new.c": 1,
+        "kinetic.x.y": 1,
+      }),
+    );
+    if ("problem" in plan) throw new Error("refused");
+    expect(plan.changes.sort()).toEqual([REPORT, RUNS, "acme.a.b", "acme.new.c"].sort());
+    // REPORT and acme.a.b hold set values; RUNS and acme.new.c hold none
+    expect(plan.lost.sort()).toEqual([REPORT, "acme.a.b"].sort());
+    expect([plan.total, plan.skipped]).toEqual([6, 1]);
+    expect(readFileSync(join(dir, "settings.json"), "utf8")).toBe(before);
+  });
+  it("a restart-only setting imported with its current value is not in the change list", async () => {
+    const s = await stores({ [LANG]: "de" });
+    const same = planImport(s, file({ [LANG]: "de" }));
+    if ("problem" in same) throw new Error("refused");
+    expect(same.changes).toEqual([]);
+    const other = planImport(s, file({ [LANG]: "en" }));
+    if ("problem" in other) throw new Error("refused");
+    expect(other.changes).toEqual([LANG]);
+  });
+  it("an identical file is 'already matches' for the plan: no changes, nothing skipped", async () => {
+    const s = await stores({ [UI]: 1.25 });
+    const plan = planImport(s, file({ [UI]: 1.25 }));
+    if ("problem" in plan) throw new Error("refused");
+    expect([plan.changes, plan.lost, plan.total, plan.skipped]).toEqual([[], [], 1, 0]);
+  });
+});
+
+describe("a plan applied after settings changed", () => {
+  async function session() {
+    const service = new SettingsService(await SettingsStores.load(dir));
+    return { service, transfer: new SettingsTransfer(service, "1.0.0") };
+  }
+  const planOf = (r: ReturnType<SettingsTransfer["plan"]>) => {
+    if ("problem" in r) throw new Error(r.problem.key);
+    return r;
+  };
+  it("a value set after the plan that the file would replace: nothing is written, a fresh plan comes back", async () => {
+    const { service, transfer } = await session();
+    const p = planOf(transfer.plan(file({ [UI]: 1.5 })));
+    expect(p.lost).toEqual([]);
+    await service.set("user", UI, 1.25);
+    const r = await transfer.applyPlan(p.token);
+    if (!("stale" in r)) throw new Error("expected stale");
+    expect(r.stale.lost).toEqual([UI]);
+    expect(r.stale.token).not.toBe(p.token);
+    expect(onDisk()).toEqual({ [UI]: 1.25 });
+    // asked again and applied with the new token
+    const done = await transfer.applyPlan(r.stale.token);
+    expect("applied" in done && done.applied).toEqual([UI]);
+    expect(onDisk()).toEqual({ [UI]: 1.5 });
+  });
+  it("a value the page was already asked about does not make it stale", async () => {
+    const { service, transfer } = await session();
+    await service.set("user", UI, 1.25);
+    const p = planOf(transfer.plan(file({ [UI]: 1.5 })));
+    expect(p.lost).toEqual([UI]);
+    await service.set("user", UI, 1.75);
+    const r = await transfer.applyPlan(p.token);
+    expect("applied" in r).toBe(true);
+  });
+  it("a dropped plan keeps no file: its token is refused", async () => {
+    const { transfer } = await session();
+    const p = planOf(transfer.plan(file({ [UI]: 1.5 })));
+    transfer.dropPlan(p.token);
+    await expect(transfer.applyPlan(p.token)).rejects.toThrow("token of a plan");
   });
 });

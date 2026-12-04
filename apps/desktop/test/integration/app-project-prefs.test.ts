@@ -2,13 +2,15 @@
  * Project prefs in the real window (plan Task 10): a project-scope setting is written to
  * project.json as an operation, Ctrl+Z takes it back, Ctrl+Shift+Z puts it back, and the Edit menu
  * holds Undo and Redo. Ctrl+Z in a text field undoes the typing, never the project. The project is
- * a copy of hello-short in a temp folder.
+ * a copy of hello-short in a temp folder, upgraded to format 2 first so that only the prefs change
+ * (the upgrade on a first change is app-project-upgrade.test.ts).
  */
-import { cpSync, mkdtempSync, readFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { migrateText } from "@kinetic/project";
 import { afterEach, describe, expect, it } from "vitest";
-import { type AppHarness, EXAMPLE_PROJECT, launchApp } from "./app-harness.js";
+import { type AppHarness, EXAMPLE_PROJECT, launchApp, press } from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
 
 let app: AppHarness | undefined;
@@ -18,12 +20,6 @@ afterEach(async () => {
   app = undefined;
   for (const d of temps.splice(0)) removeTestDir(d);
 });
-
-function press(a: AppHarness, keyCode: string, modifiers: ("control" | "shift")[] = []) {
-  a.input({ type: "keyDown", keyCode, modifiers });
-  if (keyCode.length === 1) a.input({ type: "char", keyCode, modifiers });
-  a.input({ type: "keyUp", keyCode, modifiers });
-}
 
 /** Clicks the element's centre, as a pointer would (real events, real hit test). */
 async function click(a: AppHarness, selector: string) {
@@ -51,6 +47,9 @@ async function openCopy(): Promise<{ file: string; original: string; a: AppHarne
   const proj = join(dir, "hello-short");
   cpSync(EXAMPLE_PROJECT, proj, { recursive: true });
   const file = join(proj, "project.json");
+  const v2 = migrateText(readFileSync(file, "utf8"));
+  if ("problem" in v2) throw new Error(v2.problem.message);
+  writeFileSync(file, v2.text);
   const original = readFileSync(file, "utf8");
   app = await launchApp({ size: [1280, 800] });
   await app.ui(`window.kinetic.project.open(${JSON.stringify(proj)}).then(() => 0)`);
@@ -73,6 +72,7 @@ describe("project prefs, Undo and Redo", () => {
     await a.ui(
       `window.__kineticTest.settings.setValue(${JSON.stringify(FLAG)}, true).then(() => 0)`,
     );
+    await a.whenSettled(); // the write is on disk before it is read
     const set = readFileSync(file, "utf8");
     expect(prefsIn(file)).toEqual({ [FLAG]: true });
     expect(withoutPrefs(set)).toBe(original);
@@ -96,13 +96,14 @@ describe("project prefs, Undo and Redo", () => {
     await a.waitFor(`window.__kineticTest.settings.getValue(${JSON.stringify(FLAG)}) === false`, {
       label: "Undo took the pref back",
     });
-    // the value flips once main has written the file
+    await a.whenSettled(); // the value can flip before main has written the file
     expect(readFileSync(file, "utf8")).toBe(original);
 
     press(a, "Z", ["control", "shift"]);
     await a.waitFor(`window.__kineticTest.settings.getValue(${JSON.stringify(FLAG)}) === true`, {
       label: "Redo put it back",
     });
+    await a.whenSettled(); // the write is on disk before it is read
     expect(readFileSync(file, "utf8")).toBe(set);
   });
 
@@ -111,6 +112,7 @@ describe("project prefs, Undo and Redo", () => {
     await a.ui(
       `window.__kineticTest.settings.setValue(${JSON.stringify(FLAG)}, true).then(() => 0)`,
     );
+    await a.whenSettled(); // the write is on disk before it is read
     const set = readFileSync(file, "utf8");
     await a.ui("window.__kineticTest.openSettings({ settingId: 'kinetic.editing.editorCommand' })");
     await a.waitFor("!!document.querySelector('[data-settings]')", { label: "Settings opened" });
@@ -124,7 +126,7 @@ describe("project prefs, Undo and Redo", () => {
     await a.waitFor(`document.querySelector(${JSON.stringify(field)}).value !== 'abc'`, {
       label: "the typing was undone",
     });
-    await a.settle();
+    await a.whenSettled();
     expect(readFileSync(file, "utf8")).toBe(set);
     expect(await a.ui(`window.__kineticTest.settings.getValue(${JSON.stringify(FLAG)})`)).toBe(
       true,

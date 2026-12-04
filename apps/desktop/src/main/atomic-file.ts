@@ -8,19 +8,46 @@
 import { randomBytes } from "node:crypto";
 import { readlinkSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import * as fsp from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 
 /**
- * The file writes the stores and the migration make, so a test can fail any write step: `writeFile`
- * (each temp file and the v1 copy) and `rename` (each atomic replace). Reads go to `node:fs`.
+ * The one seam for the app's file work: the settings stores, the migration and the project
+ * writer all go through it, so a test can fail any step (`writeFile`, `rename`, ...) and the
+ * slow-disk mode (`slowIo`) delays every one. Not through it, on purpose: `syncFolder` (best
+ * effort) and `writeJsonSync` (the synchronous end-of-session write, which has its own `SyncIo`).
  */
-export interface SettingsIo {
+export interface FileIo {
   rename(from: string, to: string): Promise<void>;
   writeFile(path: string, data: string | Uint8Array): Promise<void>;
   /** Reads one of the files `readJsonFile` loads (a test can refuse it for a while). */
   readFile(path: string): Promise<Buffer>;
   /** Deletes a file (none there is fine): a pending file once its changes are saved. */
   rm(path: string): Promise<void>;
+  /** The real path of a file, a symlink followed (rejects when there is none). */
+  realpath(path: string): Promise<string>;
+  /** The mode, time and size of a file (rejects when there is none). */
+  stat(path: string): Promise<{ mode: number; mtimeMs: number; size: number }>;
+  /** Rejects unless the file allows `mode` (`fs.constants.W_OK`, ...). */
+  access(path: string, mode: number): Promise<void>;
+  chmod(path: string, mode: number): Promise<void>;
+  /** Writes a file that must not exist yet, flushed (rejects `EEXIST` when it does). */
+  writeNew(path: string, data: string | Uint8Array): Promise<void>;
+  unlink(path: string): Promise<void>;
+  /** A hard link `to` for `from` (rejects `EEXIST` when `to` is taken). */
+  link(from: string, to: string): Promise<void>;
+  /** What is at `path`, a symlink not followed (rejects when there is nothing). */
+  lstat(path: string): Promise<{
+    isSymbolicLink(): boolean;
+    isDirectory(): boolean;
+    isFile(): boolean;
+    size: number;
+  }>;
+  /** Makes a folder (with its parents when `recursive`; one already there is fine then). */
+  mkdir(path: string, recursive: boolean): Promise<void>;
+  /** The names in a folder. */
+  readdir(path: string): Promise<string[]>;
+  /** Where a symlink points, as stored (rejects when `path` isn't one). */
+  readlink(path: string): Promise<string>;
 }
 
 /** Writes `data` and flushes it to the disk, so a power cut after the rename can't leave an empty file. */
@@ -34,16 +61,113 @@ async function durableWrite(path: string, data: string | Uint8Array): Promise<vo
   }
 }
 
-export const REAL_IO: SettingsIo = {
+/** Like `durableWrite`, but fails with `EEXIST` rather than replace a file. */
+async function durableWriteNew(path: string, data: string | Uint8Array): Promise<void> {
+  const fh = await fsp.open(path, "wx");
+  try {
+    await fh.writeFile(data);
+    await fh.sync();
+  } catch (e) {
+    await fh.close().catch(() => {});
+    await fsp.rm(path, { force: true });
+    throw e;
+  }
+  await fh.close();
+}
+
+export const REAL_IO: FileIo = {
   rename: (from, to) => fsp.rename(from, to),
   writeFile: durableWrite,
   readFile: (path) => fsp.readFile(path),
   rm: (path) => fsp.rm(path, { force: true }),
+  realpath: (path) => fsp.realpath(path),
+  stat: (path) => fsp.stat(path),
+  access: (path, mode) => fsp.access(path, mode),
+  chmod: (path, mode) => fsp.chmod(path, mode),
+  writeNew: durableWriteNew,
+  unlink: (path) => fsp.unlink(path),
+  link: (from, to) => fsp.link(from, to),
+  lstat: (path) => fsp.lstat(path),
+  mkdir: async (path, recursive) => {
+    await fsp.mkdir(path, { recursive });
+  },
+  readdir: (path) => fsp.readdir(path),
+  readlink: (path) => fsp.readlink(path),
 };
 
 /** `io` with the real operation for each one a test left out. */
-export function ioOf(io: Partial<SettingsIo> = {}): SettingsIo {
+export function ioOf(io: Partial<FileIo> = {}): FileIo {
   return { ...REAL_IO, ...io };
+}
+
+/**
+ * `io` with every step waiting `ms` first, as on a slow or busy disk (the test-only slow-disk
+ * mode, `slowIoMs`). Results and failures pass through unchanged.
+ */
+export function slowIo(io: FileIo, ms: number): FileIo {
+  const wait = () => new Promise<void>((r) => setTimeout(r, ms));
+  // by name, so a class-based `io` keeps its `this`
+  const slow =
+    <K extends keyof FileIo>(name: K) =>
+    async (...args: Parameters<FileIo[K]>): Promise<Awaited<ReturnType<FileIo[K]>>> => {
+      await wait();
+      const step = io[name] as (...a: unknown[]) => Promise<Awaited<ReturnType<FileIo[K]>>>;
+      return step.apply(io, args);
+    };
+  return {
+    rename: slow("rename"),
+    writeFile: slow("writeFile"),
+    writeNew: slow("writeNew"),
+    readFile: slow("readFile"),
+    rm: slow("rm"),
+    realpath: slow("realpath"),
+    stat: slow("stat"),
+    access: slow("access"),
+    chmod: slow("chmod"),
+    unlink: slow("unlink"),
+    link: slow("link"),
+    lstat: slow("lstat"),
+    mkdir: slow("mkdir"),
+    readdir: slow("readdir"),
+    readlink: slow("readlink"),
+  };
+}
+
+/** A file step under way (`traceIo`): which one, on which file (its name only, no folder), and
+    how long it has run. */
+export interface RunningStep {
+  step: keyof FileIo;
+  file: string;
+  ms: number;
+}
+
+/**
+ * `io` that keeps the steps under way, so an ending that gives up at its bound can say which
+ * write held it and for how long (`running`). Results and failures pass through unchanged.
+ */
+export function traceIo(
+  io: FileIo,
+  now: () => number = Date.now,
+): { io: FileIo; running: () => RunningStep[] } {
+  const under = new Set<{ step: keyof FileIo; file: string; at: number }>();
+  const traced =
+    <K extends keyof FileIo>(name: K) =>
+    async (...args: Parameters<FileIo[K]>): Promise<Awaited<ReturnType<FileIo[K]>>> => {
+      const entry = { step: name, file: basename(String(args[0])), at: now() };
+      under.add(entry);
+      try {
+        const step = io[name] as (...a: unknown[]) => Promise<Awaited<ReturnType<FileIo[K]>>>;
+        return await step.apply(io, args);
+      } finally {
+        under.delete(entry);
+      }
+    };
+  const names = Object.keys(REAL_IO) as (keyof FileIo)[];
+  const wrapped = Object.fromEntries(names.map((n) => [n, traced(n)])) as unknown as FileIo;
+  return {
+    io: wrapped,
+    running: () => [...under].map((e) => ({ step: e.step, file: e.file, ms: now() - e.at })),
+  };
 }
 
 /** JSON text (or its UTF-8 bytes) to a value, a leading UTF-8 BOM (some Windows editors save one)
@@ -54,6 +178,16 @@ export function parseJsonText(text: string | Uint8Array): unknown {
 }
 
 /**
+ * The names of numbered copies beside `path`, for `writeNewFile` and `moveToFree`: copy 1 is
+ * `<path><suffix>`, copy 2 `<path><suffix>.<second>`, then counting up. Each kind keeps its
+ * documented names through `second`: backups count from 1 (`.backup`, `.backup.1`, …), the
+ * settings' set-aside copies from 2 (`.corrupt`, `.corrupt.2`, …).
+ */
+export function numberedName(path: string, suffix: string, second: number): (n: number) => string {
+  return (n) => (n === 1 ? `${path}${suffix}` : `${path}${suffix}.${n - 2 + second}`);
+}
+
+/**
  * Writes `data` to the first free name `nameOf(1)`, `nameOf(2)`, …, never over an existing file
  * (a backup or a `.corrupt` copy is never lost), and flushes it to the disk before returning, so
  * the caller may remove the original. Returns the path written.
@@ -61,32 +195,32 @@ export function parseJsonText(text: string | Uint8Array): unknown {
 export async function writeNewFile(
   nameOf: (n: number) => string,
   data: string | Uint8Array,
+  io: FileIo = REAL_IO,
 ): Promise<string> {
   for (let n = 1; ; n++) {
     const path = nameOf(n);
-    let fh: Awaited<ReturnType<typeof fsp.open>>;
     try {
-      fh = await fsp.open(path, "wx");
+      await io.writeNew(path, data);
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== "EEXIST" || n >= 1000) throw e;
       continue;
     }
-    try {
-      await fh.writeFile(data);
-      await fh.sync();
-    } catch (e) {
-      await fh.close().catch(() => {});
-      await fsp.rm(path, { force: true });
-      throw e;
-    }
-    await fh.close();
     await syncFolder(dirname(path));
     return path;
   }
 }
 
 /** Where a symlink at `path` points (relative links resolved), or undefined when it isn't one. */
-function linkTarget(path: string): string | undefined {
+async function linkTargetOf(path: string, io: FileIo): Promise<string | undefined> {
+  try {
+    return resolve(dirname(path), await io.readlink(path));
+  } catch {
+    return undefined;
+  }
+}
+
+/** `linkTargetOf` for the synchronous end-of-session write. */
+function linkTargetSync(path: string): string | undefined {
   try {
     return resolve(dirname(path), readlinkSync(path));
   } catch {
@@ -102,7 +236,7 @@ const BUSY = new Set(["EPERM", "EBUSY", "EACCES"]);
     or the indexer can hold a freshly written file. Project writes use the same retry. */
 export const RENAME_RETRY_MS = [50, 100, 200, 400, 600, 700];
 
-export async function renameWithRetry(io: SettingsIo, from: string, to: string): Promise<void> {
+export async function renameWithRetry(io: FileIo, from: string, to: string): Promise<void> {
   for (let attempt = 0; ; attempt++) {
     try {
       await io.rename(from, to);
@@ -139,7 +273,7 @@ export async function writeJsonAtomic(
   dir: string,
   name: string,
   data: unknown,
-  io: SettingsIo,
+  io: FileIo,
 ): Promise<void> {
   await writeTextAtomic(join(dir, name), `${JSON.stringify(data, null, 2)}\n`, io);
 }
@@ -152,22 +286,22 @@ export async function writeJsonAtomic(
 export async function writeTextAtomic(
   path: string,
   text: string | Uint8Array,
-  io: SettingsIo,
+  io: FileIo,
   /** False: write onto `path` itself, replacing a symlink there instead of writing through it. */
   { follow = true }: { follow?: boolean } = {},
 ): Promise<void> {
   let file = path;
   if (follow) {
     try {
-      file = await fsp.realpath(file);
+      file = await io.realpath(file);
     } catch {
       // no file yet: write the path itself; a link whose target was set aside: write its target
-      file = linkTarget(path) ?? path;
+      file = (await linkTargetOf(path, io)) ?? path;
     }
   }
   let mode: number | undefined;
   try {
-    mode = (await fsp.stat(file)).mode & 0o777;
+    mode = (await io.stat(file)).mode & 0o777;
   } catch {
     // a new file: the default mode
   }
@@ -175,10 +309,10 @@ export async function writeTextAtomic(
   const tmp = `${file}.${process.pid}.${(++tmpCount).toString(36)}${randomBytes(4).toString("hex")}.tmp`;
   try {
     await io.writeFile(tmp, text);
-    if (mode !== undefined) await fsp.chmod(tmp, mode).catch(() => {});
+    if (mode !== undefined) await io.chmod(tmp, mode).catch(() => {});
     await renameWithRetry(io, tmp, file);
   } catch (e) {
-    await fsp.rm(tmp, { force: true });
+    await io.rm(tmp).catch(() => {}); // the write's own error is the one to report
     throw e;
   }
   await syncFolder(dirname(file));
@@ -217,7 +351,7 @@ export function writeJsonSync(
     file = realpathSync(file);
   } catch {
     // no file yet: write the path itself; a link whose target was set aside: write its target
-    file = linkTarget(file) ?? file;
+    file = linkTargetSync(file) ?? file;
   }
   const tmp = `${file}.${process.pid}.sync.tmp`;
   try {
@@ -248,21 +382,21 @@ export function writeJsonSync(
  * to a name that was free. Needs only the folder's permission, not the file's. Returns the name.
  */
 export async function moveToFree(
-  io: SettingsIo,
+  io: FileIo,
   from: string,
   nameOf: (n: number) => string,
-  unlink: (path: string) => Promise<void> = (path) => fsp.unlink(path),
+  unlink: (path: string) => Promise<void> = (path) => io.unlink(path),
 ): Promise<string> {
   for (let n = 1; n < 1000; n++) {
     const to = nameOf(n);
     try {
-      await fsp.link(from, to);
+      await io.link(from, to);
     } catch (e) {
       const code = (e as NodeJS.ErrnoException).code;
       if (code === "EEXIST") continue;
       // no hard links here (or not for this file): a rename, to a name nothing holds
       try {
-        await fsp.lstat(to);
+        await io.lstat(to);
         continue;
       } catch {
         await renameWithRetry(io, from, to);
@@ -273,7 +407,7 @@ export async function moveToFree(
       await unlink(from);
     } catch (e) {
       // the original stays where it was: no second name for it left behind
-      await fsp.unlink(to).catch(() => {});
+      await io.unlink(to).catch(() => {});
       throw e;
     }
     return to;

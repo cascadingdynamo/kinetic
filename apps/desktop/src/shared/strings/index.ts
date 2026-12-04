@@ -1,8 +1,8 @@
-import { en } from "./en.js";
+import { en } from "./en/index.js";
 import { formatMessage, MessageError, strict } from "./format.js";
 import type { UiText, Values } from "./types.js";
 
-export { en } from "./en.js";
+export { en } from "./en/index.js";
 export { checkMessage, formatMessage, MessageError } from "./format.js";
 export type { Slot, StringEntry, UiText, Values } from "./types.js";
 
@@ -52,9 +52,10 @@ export function t<K extends StringKey>(key: K, values: Values = {}): UiText<Slot
     return key as string as UiText<SlotOf<K>>;
   }
   const text: string = en[key].text;
-  if (strict()) return formatMessage(text, values, "en") as UiText<SlotOf<K>>;
+  // English's words: English's plural categories, the current language's number format
+  if (strict()) return formatMessage(text, values, locale, "en") as UiText<SlotOf<K>>;
   try {
-    return formatMessage(text, values, "en") as UiText<SlotOf<K>>;
+    return formatMessage(text, values, locale, "en") as UiText<SlotOf<K>>;
   } catch {
     return text as UiText<SlotOf<K>>;
   }
@@ -63,4 +64,13 @@ export function t<K extends StringKey>(key: K, values: Values = {}): UiText<Slot
 /** The user's own data (file, clip and project names): shown as is, never translated. */
 export function userText(s: string): UiText<"data"> {
   return s as UiText<"data">;
+}
+
+/** Names joined as the current language writes a list: "A", "A and B", "A, B and C". English is
+    written as the copy guide has it, without the serial comma (British style). Each name is shown
+    as it is (the user's or a reviewed name), so the result is data. */
+export function listText(names: readonly string[]): UiText<"data"> {
+  const locale = currentLocale();
+  const lang = locale === "en" || locale.startsWith("en-") ? "en-GB" : locale;
+  return userText(new Intl.ListFormat(lang, { type: "conjunction", style: "long" }).format(names));
 }

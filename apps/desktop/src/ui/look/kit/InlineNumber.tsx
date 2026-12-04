@@ -1,23 +1,44 @@
 /**
- * InlineNumber: a number that reads as plain text and turns into an editor in place. At rest it
- * is the number alone (no box, no border), in tabular figures inside a box held for the widest
- * value, so the text beside it never moves. Its tooltip says how to edit; a single click shows
- * that tooltip at once and changes nothing else (plain clicks stay free for later uses, such as
- * drag to scrub). It is a button: double-click, Enter or Space with keyboard focus, a screen
- * reader's click, or
- * `edit()` through `ref` (a command's shortcut) open the editor: the same box, baseline and right
- * edge, the ring drawn outside it, the number selected. Enter commits (parsed and clamped by
- * `parse`); text that is not a value is shown in place (a red ring and an error tip, announced)
- * and the editor stays open. Esc or a click away restores the value. An entry longer than the box
- * grows to the left as an overlay. Closing gives the focus back to where it was when the editor
- * opened, reached as it was then (mouse or keyboard). A mouse press never takes the focus, so Space after a click still goes to the app.
+ * InlineNumber: a number edited in place, in one of two forms.
  *
- * Use it for a value that is mostly read and sometimes typed (the Preview's frame number; later
- * the Timeline and Inspector). For a value that is a form field, use NumberField.
+ * The readout (no `name`): a number that reads as plain text and turns into an editor in place.
+ * At rest it is the number alone (no box, no border), in tabular figures inside a box held for
+ * the widest value, so the text beside it never moves. Its tooltip says how to edit; a single
+ * click shows that tooltip at once and changes nothing else. It is a button: double-click, Enter
+ * or Space with keyboard focus, a screen reader's click, or `edit()` through `ref` (a command's
+ * shortcut) open the editor: the same box, baseline and right edge, the ring drawn outside it,
+ * the number selected. `edit({ cue: true })` (a command opened it, so the eye may be elsewhere)
+ * fades the ring in once, opacity only, over `--k-dur`; with reduced motion that is 0 and the
+ * ring simply appears. A click or key on the field never cues. Enter commits (parsed and clamped
+ * by `parse`); text that is not a value is shown in place (a red ring and an error tip,
+ * announced) and the editor stays open. Esc or a click away restores the value. An entry longer than the box grows to the left as an overlay.
+ * Closing gives the focus back to where it was when the editor opened, reached as it was then
+ * (mouse or keyboard). A mouse press never takes the focus, so Space after a click still goes to
+ * the app. Use it for a value that is mostly read and sometimes typed (the Preview's frame
+ * number).
+ *
+ * The field (with `name`, look page option D): the Inspector's number field. The name before a
+ * quiet value box (no border at rest, a border on hover, the accent border while typing) and a
+ * unit slot of fixed width. With `scrub`, dragging the name changes the value (ew-resize cursor),
+ * and so does dragging the box once the pointer has moved BOX_SCRUB_PX; a click on the box that
+ * does not move starts typing. Shift scrubs and steps ten times as fast, Ctrl a tenth (not Alt,
+ * which Linux desktops take for moving the window). A scrub is one gesture (`onGestureStart`,
+ * live `onCommit`s, `onGestureEnd(true)` on release); Esc, a lost pointer or the field going away
+ * cancel it: the start value is committed again and it ends with `onGestureEnd(false)`. The box is a spin button (named by
+ * the name shown): Tab focuses it with the value selected, so typing replaces it; arrows step;
+ * Enter keeps what was typed, Esc puts the value back; a click away keeps a valid entry. After
+ * a click opened it, Enter and Esc give the focus back to where it was. `mixed` shows a dash
+ * (several values): typing sets them all. `disabled` dims it and takes it out of the Tab order.
+ *
+ * Both forms hold their width for `chars` characters (default: the widest of min and max at the
+ * field's decimals), so no value moves anything. For a settings-style form field, use
+ * NumberField.
  */
 import {
   type CSSProperties,
+  type PointerEvent as ReactPointerEvent,
   type Ref,
+  type RefObject,
   useEffect,
   useId,
   useImperativeHandle,
@@ -25,28 +46,61 @@ import {
   useRef,
   useState,
 } from "react";
-import { createPortal } from "react-dom";
-import { ErrorIcon } from "../icons.js";
-import { focusModality, type Modality, restoreFocus } from "./focus-modality.js";
+import { t } from "../../../shared/strings/index.js";
+import { motionMs } from "../motion.js";
+import { errorTip } from "./error-tip.js";
+import { focusModality, giveFocusBack, type Modality } from "./focus-modality.js";
+import { endHeldKeystrokes } from "./keystroke.js";
 import { clampNumber, parseNumber } from "./NumberField.js";
-import { placeTip, Tooltip, tipLayer } from "./Tooltip.js";
+import {
+  BOX_SCRUB_PX,
+  decimalsOf,
+  fieldKeyValue,
+  formatNumber,
+  reservedChars,
+  roundTo,
+  startScrub,
+  wireScrub,
+} from "./number-scrub.js";
+import { Tooltip } from "./Tooltip.js";
 import type { Text } from "./text.js";
+import { useIsCut } from "./use-is-cut.js";
+
+/** Fallback if the cue's fade never reports its end (animationend). */
+const CUE_GRACE_MS = 60;
 
 export interface InlineNumberHandle {
-  /** Opens the editor (as a double-click would). */
-  edit(): void;
+  /** Opens the editor (as a double-click would); open already, selects all again. `cue`: the
+      ring fades in once, for an editor a command opened. */
+  edit(opts?: { cue?: boolean }): void;
 }
 
-export interface InlineNumberProps {
+interface SharedProps {
   value: number;
-  min?: number;
-  max?: number;
-  /** Reads typed text; undefined means "not a value". Default: a number. Clamped to min..max after. */
+  min?: number | undefined;
+  max?: number | undefined;
+  /** Reads typed text; undefined means "not a value". Default: a number. Clamped to min..max
+      and rounded to `decimals` after. */
   parse?: (text: string) => number | undefined;
-  /** A new value was entered (only called when it differs). */
+  /** A new value was entered (only called when it differs; a mixed field always calls it). */
   onCommit: (value: number) => void;
   /** The editor opened (or closed): a player pauses here, a layout can make room. */
   onEditingChange?: (editing: boolean) => void;
+  /** Shown when the typed text is not a value: what is wrong, and what to type. */
+  error: { what: Text<"errorWhat">; fix: Text<"errorFix"> };
+  /** Characters to hold room for; default: the widest of min and max at `decimals`. */
+  chars?: number;
+  /** Places after the point, shown and kept. Default: the readout shows the value as it is; a
+      field uses the decimals of `step`. */
+  decimals?: number;
+  /** Placement only. */
+  className?: string;
+  ref?: Ref<InlineNumberHandle>;
+}
+
+/** The readout form: the number alone, a button that opens an editor. */
+export interface InlineNumberReadoutProps extends SharedProps {
+  name?: undefined;
   /** The readout's accessible name, holding the number as shown ("Frame 124"). */
   valueLabel: Text<"aria">;
   /** The editor's accessible name ("Go to Frame"). */
@@ -56,39 +110,122 @@ export interface InlineNumberProps {
   /** The shortcut that opens the editor, shown in the tooltip ("G", "Ctrl+G") and given to
    * assistive tech as aria-keyshortcuts. */
   shortcut?: string | undefined;
-  /** Shown when the typed text is not a value: what is wrong, and what to type. */
-  error: { what: Text<"errorWhat">; fix: Text<"errorFix"> };
-  /** Figures to hold room for; default: the widest of min and max. */
-  digits?: number;
-  /** Placement only. */
-  className?: string;
-  ref?: Ref<InlineNumberHandle>;
+  /** How the value is written, at rest and as the editor's starting text. Default: the number
+      (at `decimals`, when given). The widest of `format(min)` and `format(max)` is the room held. */
+  format?: (value: number) => string;
 }
 
-/** How many figures the widest value in min..max needs (a minus sign counts as one). */
-export function reservedDigits(min: number, max: number, value: number): number {
-  const width = (n: number) => String(Math.trunc(n)).length;
-  const ends = [min, max].filter(Number.isFinite);
-  return Math.max(1, ...(ends.length === 2 ? ends : [...ends, value]).map(width));
+/** The field form: a name, a quiet value box and a unit (an Inspector row). */
+interface FieldBaseProps extends SharedProps {
+  /** The name shown before the box, and the field's accessible name; the scrub handle. Cut with
+      an ellipsis at its fixed width, its whole words then its tooltip. */
+  name: Text<"label">;
+  /** Shown after the value in a slot of fixed width ("px", "%", "°"), cut with an ellipsis (its
+      words then its tooltip); read after the value. */
+  unit?: Text<"label"> | undefined;
+  /** No name column: the name is only the accessible name (a number inside another control,
+      such as a colour field's alpha). Scrub then starts from the box. */
+  compact?: boolean;
+  /** What an arrow press or SCRUB_PX_PER_STEP pixels of scrub add. Default 1. */
+  step?: number;
+  /** Dimmed, out of the Tab order, no scrub. */
+  disabled?: boolean;
+  /** A scrub started: the `onCommit`s until `onGestureEnd` are one gesture's live values. */
+  onGestureStart?: () => void;
 }
 
-/** What `text` means as a value in min..max: read by `parse` (default: a number), then clamped;
- * undefined when it is not a value. */
+/** How a scrub ends: kept (true), or cancelled (false: Esc, a lost pointer, the field going
+    away). On false an owner that keeps history drops the gesture; the field has already
+    committed the start value again, unless it was mixed (see the mixed variant). */
+type GestureEnd = (committed: boolean) => void;
+
+/** A field that scrubs and may show several values: it must hear how a scrub ended. */
+interface MixedScrubProps extends FieldBaseProps {
+  scrub: boolean;
+  /** Several values (a multi-selection): shows the mixed mark; typing sets them all. */
+  mixed: boolean;
+  /** Required here: on a mixed field, `false` means the caller must put every clip's own value
+      back itself (the field can't: it committed one value to all of them while scrubbing). */
+  onGestureEnd: GestureEnd;
+}
+/** A field that scrubs but is never mixed. */
+interface ScrubProps extends FieldBaseProps {
+  /** Drag the name (or the box, once moved) to change the value. */
+  scrub?: boolean;
+  mixed?: false;
+  onGestureEnd?: GestureEnd;
+}
+/** A field that never scrubs, mixed or not. */
+interface NoScrubProps extends FieldBaseProps {
+  scrub?: false;
+  mixed?: boolean;
+  onGestureEnd?: GestureEnd;
+}
+
+export type InlineNumberFieldProps = MixedScrubProps | ScrubProps | NoScrubProps;
+
+export type InlineNumberProps = InlineNumberReadoutProps | InlineNumberFieldProps;
+
+/** The mark a field shows for several different values (a symbol, not words). */
+const MIXED_MARK = "\u2013";
+/** The room a field with an open range holds: -1234.56. */
+const FIELD_OPEN_CHARS = 8;
+
+/** What `text` means as a value in min..max: read by `parse` (default: a number), then clamped
+ * and, given `decimals`, rounded; undefined when it is not a value. */
 export function readEntry(
   text: string,
   min: number,
   max: number,
   parse?: (text: string) => number | undefined,
+  decimals?: number,
 ): number | undefined {
   const read = parse ? parse(text) : parseNumber(text);
-  return read === undefined ? undefined : clampNumber(read, min, max);
+  if (read === undefined) return undefined;
+  const n = clampNumber(read, min, max);
+  return decimals === undefined ? n : clampNumber(roundTo(n, decimals), min, max);
 }
 
-export function InlineNumber({
+/** Where the focus goes back to once typing ends (Enter, Esc), or null: it stays in the field. */
+type TypingBack = { el: Element | null; how: Modality | undefined } | null;
+
+/**
+ * Where typing that `edit()` (a command) opens gives the focus back: where the focus was, noted
+ * only when it came from somewhere else. Already in the field (`active` is the field's input),
+ * what was noted before stays (`was`: a click's origin, or null when the keyboard put it there,
+ * so it stays in the field); noting the input itself would make Enter blur it.
+ */
+export function typingBack(was: TypingBack, active: Element | null, field: Element | null) {
+  return active !== null && active === field ? was : { el: active, how: focusModality(active) };
+}
+
+/** Calls `onEditingChange(false)` if the editor is still open when the component goes away (the
+    panel closed): the owner still hears that editing ended. */
+function useEndOnUnmount(open: RefObject<boolean>, onEditingChange?: (editing: boolean) => void) {
+  const latest = useRef(onEditingChange);
+  latest.current = onEditingChange;
+  useEffect(
+    () => () => {
+      if (open.current) latest.current?.(false);
+    },
+    [open],
+  );
+}
+
+export function InlineNumber(props: InlineNumberProps) {
+  return props.name === undefined ? (
+    <InlineNumberReadout {...props} />
+  ) : (
+    <InlineNumberField {...props} />
+  );
+}
+
+function InlineNumberReadout({
   value,
   min = -Infinity,
   max = Infinity,
   parse,
+  format,
   onCommit,
   onEditingChange,
   valueLabel,
@@ -96,15 +233,14 @@ export function InlineNumber({
   hint,
   shortcut,
   error,
-  digits,
+  chars,
+  decimals,
   className,
   ref,
-}: InlineNumberProps) {
+}: InlineNumberReadoutProps) {
   const id = useId();
   const box = useRef<HTMLSpanElement>(null);
-  const readout = useRef<HTMLButtonElement>(null);
   const input = useRef<HTMLInputElement>(null);
-  const bubble = useRef<HTMLSpanElement>(null);
   /** Where the focus was when the editor opened; it goes back there on close. */
   const back = useRef<{ el: Element | null; how: Modality | undefined }>({
     el: null,
@@ -115,18 +251,33 @@ export function InlineNumber({
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState("");
   const [invalid, setInvalid] = useState(false);
-  const [bubbleAt, setBubbleAt] = useState<{ left: number; top: number } | null>(null);
+  const shown = format ? format(value) : formatNumber(value, decimals);
+  const [cue, setCue] = useState(false);
+  const cueTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
-  const begin = () => {
+  const stopCue = () => {
+    clearTimeout(cueTimer.current);
+    cueTimer.current = undefined;
+    setCue(false);
+  };
+  const begin = ({ cue: cued = false }: { cue?: boolean } = {}) => {
     if (open.current) {
       input.current?.focus();
       input.current?.select();
       return;
     }
     open.current = true;
+    // The key that opened it (G, Enter) ends here: a held one's repeats type nothing into it.
+    endHeldKeystrokes();
+    // The cue lasts one fade of the ring and ends with it (animationend, below); the timer is
+    // only a fallback for an end that never comes. Under reduced motion the fade is 0: no cue.
+    if (cued && motionMs("--k-dur") > 0) {
+      setCue(true);
+      cueTimer.current = setTimeout(stopCue, motionMs("--k-dur") + CUE_GRACE_MS);
+    }
     // And how it got there: a control reached with the mouse gets it back as such (Space plays).
     back.current = { el: document.activeElement, how: focusModality(document.activeElement) };
-    setText(String(value));
+    setText(shown);
     setInvalid(false);
     setEditing(true);
     onEditingChange?.(true);
@@ -134,9 +285,9 @@ export function InlineNumber({
   const end = (giveBack: boolean) => {
     if (!open.current) return;
     open.current = false;
+    stopCue();
     setEditing(false);
     setInvalid(false);
-    setBubbleAt(null);
     onEditingChange?.(false);
     const to = back.current;
     back.current = { el: null, how: undefined };
@@ -147,43 +298,33 @@ export function InlineNumber({
   };
   const commit = () => {
     if (text.trim() === "") return end(true);
-    const n = readEntry(text, min, max, parse);
-    if (n === undefined) return setInvalid(true);
+    const n = readEntry(text, min, max, parse, decimals);
+    if (n === undefined) {
+      stopCue();
+      return setInvalid(true);
+    }
     if (n !== value) onCommit(n);
     end(true);
   };
 
-  useImperativeHandle(ref, () => ({ edit: begin }));
+  useImperativeHandle(ref, () => ({ edit: (opts) => begin(opts) }));
 
   useLayoutEffect(() => {
     if (!editing) {
       const to = refocus.current;
       refocus.current = null;
-      if (to) restoreFocus(to.el, to.how);
+      if (to) giveFocusBack(to.el, to.how);
       return;
     }
     input.current?.focus();
     input.current?.select();
   }, [editing]);
 
-  useLayoutEffect(() => {
-    if (!invalid || !box.current || !bubble.current) return;
-    setBubbleAt(
-      placeTip(box.current.getBoundingClientRect(), bubble.current.getBoundingClientRect()),
-    );
-  }, [invalid]);
+  useEndOnUnmount(open, onEditingChange);
 
-  // Unmounted while open (the panel closed): the owner still hears that editing ended.
-  const editingChange = useRef(onEditingChange);
-  editingChange.current = onEditingChange;
-  useEffect(
-    () => () => {
-      if (open.current) editingChange.current?.(false);
-    },
-    [],
-  );
+  useEffect(() => () => clearTimeout(cueTimer.current), []);
 
-  const reserve = digits ?? reservedDigits(min, max, value);
+  const reserve = chars ?? reservedChars(min, max, value, decimals, undefined, format);
   const style = {
     "--k-inline-num-ch": reserve,
     "--k-inline-num-len": Math.max(reserve, text.length + 1),
@@ -192,12 +333,15 @@ export function InlineNumber({
   return (
     <span
       ref={box}
-      className={`k-inline-num${editing ? " k-inline-num--editing" : ""}${className ? ` ${className}` : ""}`}
+      className={`k-inline-num${editing ? " k-inline-num--editing" : ""}${editing && cue ? " k-inline-num--cue" : ""}${className ? ` ${className}` : ""}`}
       style={style}
+      onAnimationEnd={(e) => {
+        // The cue's own fade (drawn by ::after on this box) ended: the ring is the input's again.
+        if (e.target === e.currentTarget && e.pseudoElement === "::after") stopCue();
+      }}
     >
       <Tooltip title={hint} shortcut={shortcut} showOnClick disabled={editing}>
         <button
-          ref={readout}
           type="button"
           className="k-inline-num-value"
           tabIndex={editing ? -1 : 0}
@@ -207,7 +351,7 @@ export function InlineNumber({
             // Enter, Space or a screen reader's click (detail 0) opens it; a mouse click only shows the tip.
             if (e.detail === 0) begin();
           }}
-          onDoubleClick={begin}
+          onDoubleClick={() => begin()}
           onKeyDown={(e) => {
             // Enter opens it on the press itself, as Enter in the editor commits on the press. A
             // held key's repeats do nothing, so holding Enter never opens and then commits.
@@ -217,7 +361,7 @@ export function InlineNumber({
             }
           }}
         >
-          {value}
+          {shown}
         </button>
       </Tooltip>
       {editing && (
@@ -235,7 +379,6 @@ export function InlineNumber({
           onChange={(e) => {
             setText(e.target.value);
             setInvalid(false);
-            setBubbleAt(null);
           }}
           onKeyDown={(e) => {
             if (e.key === "Enter") {
@@ -249,29 +392,327 @@ export function InlineNumber({
           onBlur={() => end(false)}
         />
       )}
-      {editing &&
-        invalid &&
-        // A portal, as the tooltip's (Tooltip.tsx): a transformed or clipping ancestor (a sliding
-        // dock group, the timecode's clip) must neither move nor clip it. The input's
-        // aria-describedby still reaches it by id.
-        createPortal(
-          <span
-            ref={bubble}
-            id={`${id}-error`}
-            role="alert"
-            className="k-tip k-inline-num-error"
-            style={bubbleAt ?? { left: 0, top: 0, visibility: "hidden" }}
-          >
-            <span className="k-inline-num-error-icon">
-              <ErrorIcon size="sm" />
-            </span>
-            <span className="k-inline-num-error-text">
-              <span>{error.what}</span>
-              <span>{error.fix}</span>
-            </span>
-          </span>,
-          tipLayer(box.current),
+      {errorTip(`${id}-error`, box, editing && invalid ? error : null)}
+    </span>
+  );
+}
+
+/** Keys that move the caret once something is typed, and step or jump the value before. */
+const CARET_KEYS = new Set(["ArrowLeft", "ArrowRight", "Home", "End"]);
+
+function InlineNumberField(props: InlineNumberFieldProps) {
+  const {
+    value,
+    min = -Infinity,
+    max = Infinity,
+    parse,
+    onCommit,
+    onEditingChange,
+    error,
+    chars,
+    decimals: decimalsProp,
+    className,
+    ref,
+    name,
+    unit,
+    step = 1,
+    scrub = false,
+    disabled = false,
+    compact = false,
+    mixed = false,
+    onGestureStart,
+    onGestureEnd,
+  } = props;
+  const id = useId();
+  const nameId = `${id}-name`;
+  const errorId = `${id}-error`;
+  const decimals = decimalsProp ?? decimalsOf(step);
+  const box = useRef<HTMLSpanElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const nameEl = useRef<HTMLSpanElement>(null);
+  const unitEl = useRef<HTMLSpanElement>(null);
+  /** Typing is open (the input has the focus). */
+  const open = useRef(false);
+  /** Where the focus was when a click opened typing; Enter and Esc give it back there. Null when
+      the keyboard put the focus here (it stays, as in any field). */
+  const back = useRef<TypingBack>(null);
+  /** Select the whole text after this render (after a step or Enter, the value is replaced). */
+  const reselect = useRef(false);
+  /** Cancels a running scrub (the field unmounting mid-scrub). */
+  const abortScrub = useRef<(() => void) | null>(null);
+  /** The scrub's value while it runs: shown at once, whatever the owner does with onCommit. */
+  const [live, setLive] = useState<number | undefined>(undefined);
+  const [scrubbing, setScrubbing] = useState(false);
+  const [focused, setFocused] = useState(false);
+  /** The typed text; null while the input shows the value. */
+  const [draft, setDraftState] = useState<string | null>(null);
+  /** The same, at once: a blur that Enter or Esc causes must see the draft already cleared. */
+  const draftNow = useRef<string | null>(null);
+  const setDraft = (next: string | null) => {
+    draftNow.current = next;
+    setDraftState(next);
+  };
+  const [invalid, setInvalid] = useState(false);
+
+  const showsMixed = mixed && live === undefined;
+  const current = live ?? value;
+  const formatted = formatNumber(current, decimals);
+  const text = draft ?? (showsMixed ? (focused ? "" : MIXED_MARK) : formatted);
+  const range = { step, decimals, min, max };
+
+  // Selects the value again after a render that asked for it; only while the field has the
+  // focus: select() focuses, so an owed one run after a blur would take the focus back.
+  useLayoutEffect(() => {
+    if (!reselect.current) return;
+    reselect.current = false;
+    if (document.activeElement === input.current) input.current?.select();
+  });
+
+  const openTyping = () => {
+    if (disabled) return;
+    // The key that opened it (a command's) ends here: a held one's repeats type nothing into it.
+    endHeldKeystrokes();
+    back.current = typingBack(back.current, document.activeElement, input.current);
+    input.current?.focus();
+    input.current?.select();
+  };
+  useImperativeHandle(ref, () => ({ edit: openTyping }));
+
+  /** Ends a typing session a click opened: the focus goes back to where it was. */
+  const giveBack = () => {
+    const to = back.current;
+    back.current = null;
+    if (to && to.el instanceof HTMLElement && to.el !== document.body && to.el !== input.current)
+      giveFocusBack(to.el, to.how);
+    else input.current?.blur();
+  };
+  /** Commits `n` from the keyboard or typing (a mixed field always commits: it sets them all). */
+  const commit = (n: number) => {
+    if (n !== value || mixed) onCommit(n);
+  };
+  /** Commits typed text; false when it is not a value (the error tip shows, unless `quiet`). */
+  const commitText = (typed: string, quiet = false): number | false | undefined => {
+    if (typed.trim() === "") return undefined;
+    const n = readEntry(typed, min, max, parse, decimals);
+    if (n === undefined) {
+      if (!quiet) setInvalid(true);
+      return false;
+    }
+    commit(n);
+    return n;
+  };
+
+  // --- the scrub -------------------------------------------------------------------------------
+  const beginScrub = (
+    e: ReactPointerEvent<HTMLElement>,
+    threshold: number,
+    from: number,
+    onClick?: () => void,
+  ) => {
+    const startedMixed = mixed;
+    const g = startScrub(
+      { value: from, ...range, threshold, x: e.clientX, restoreOnCancel: !startedMixed },
+      {
+        onStart: () => {
+          setScrubbing(true);
+          onGestureStart?.();
+        },
+        onValue: (n) => {
+          setLive(n);
+          onCommit(n);
+        },
+        onEnd: (committed) => {
+          abortScrub.current = null;
+          setScrubbing(false);
+          setLive(undefined);
+          onGestureEnd?.(committed);
+        },
+      },
+    );
+    abortScrub.current = wireScrub({
+      target: e.currentTarget,
+      keys: window,
+      scrub: g,
+      onClick,
+      pointerId: e.pointerId,
+    });
+  };
+  // Unmounted mid-scrub (the panel closed): the gesture is cancelled, nothing written.
+  useEffect(() => () => abortScrub.current?.(), []);
+  useEndOnUnmount(open, onEditingChange);
+
+  const nameCut = useIsCut(nameEl, [name]);
+  const unitCut = useIsCut(unitEl, [unit]);
+  const scrubs = scrub && !disabled;
+  const reserve = chars ?? reservedChars(min, max, value, decimals, FIELD_OPEN_CHARS);
+  const len = Math.max(reserve, text.length + (focused ? 1 : 0));
+  // A longer value or entry grows the box to the left, over the name: nothing beside it moves.
+  const style = {
+    "--k-inline-num-ch": reserve,
+    // while typing, one more character of room for the caret, so the first one is never cut
+    "--k-inline-num-len": len,
+  } as CSSProperties;
+  const cls =
+    "k-inline-num k-inline-num--field" +
+    // raised over the name only while it is wider than its room (an overlay), not always
+    (len > reserve ? " k-inline-num--over" : "") +
+    (scrubs ? " k-inline-num--scrub" : "") +
+    (scrubbing ? " k-inline-num--scrubbing" : "") +
+    (compact ? " k-inline-num--compact" : "") +
+    (disabled ? " k-inline-num--disabled" : "") +
+    (className ? ` ${className}` : "");
+
+  const label = (
+    // biome-ignore lint/a11y/noStaticElementInteractions: the pointer's scrub handle; the keyboard steps with the arrows in the spin button it names
+    <span
+      ref={nameEl}
+      id={nameId}
+      className={compact ? "k-inline-num-name k-visually-hidden" : "k-inline-num-name"}
+      onMouseDown={scrubs ? (e) => e.preventDefault() : undefined}
+      onPointerDown={
+        scrubs
+          ? (e) => {
+              if (e.button !== 0) return;
+              e.preventDefault();
+              // Typing is open: a valid entry is kept and the scrub starts from it; anything
+              // else is dropped quietly (no error flashes on the way to a drag).
+              let from = current;
+              if (open.current) {
+                const typed = draftNow.current;
+                const kept = typed === null ? undefined : commitText(typed, true);
+                if (typeof kept === "number") from = kept;
+                setDraft(null);
+                setInvalid(false);
+              }
+              beginScrub(e, 0, from);
+            }
+          : undefined
+      }
+    >
+      {name}
+    </span>
+  );
+  const unitSlot = (
+    <span ref={unitEl} className="k-inline-num-unit" aria-hidden="true">
+      {unit}
+    </span>
+  );
+
+  return (
+    <span className={cls} style={style}>
+      {nameCut && !compact ? (
+        <Tooltip title={name} describe={false} disabled={scrubbing}>
+          {label}
+        </Tooltip>
+      ) : (
+        label
+      )}
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: a pointer's way in (scrub, or a click anywhere on the box to type); the keyboard's is the spin button inside */}
+      <span
+        ref={box}
+        className="k-inline-num-box"
+        onMouseDown={(e) => {
+          // Typing places the caret and selects text where pressed; otherwise a press never
+          // takes the focus (it may become a scrub, and a click opens typing on release).
+          if (!open.current) e.preventDefault();
+        }}
+        onPointerDown={(e) => {
+          if (disabled || e.button !== 0 || open.current) return;
+          e.preventDefault();
+          if (scrub) beginScrub(e, BOX_SCRUB_PX, current, openTyping);
+          else openTyping();
+        }}
+      >
+        <input
+          ref={input}
+          className="k-inline-num-field"
+          type="text"
+          role="spinbutton"
+          inputMode="decimal"
+          autoComplete="off"
+          spellCheck={false}
+          disabled={disabled}
+          tabIndex={disabled ? undefined : 0}
+          aria-labelledby={nameId}
+          aria-valuenow={showsMixed ? undefined : current}
+          aria-valuemin={Number.isFinite(min) ? min : undefined}
+          aria-valuemax={Number.isFinite(max) ? max : undefined}
+          aria-valuetext={
+            showsMixed
+              ? t("kit.inlineNumber.mixed")
+              : unit
+                ? t("kit.inlineNumber.valueText", { value: formatted, unit })
+                : undefined
+          }
+          aria-invalid={invalid ? true : undefined}
+          aria-describedby={invalid ? errorId : undefined}
+          value={text}
+          onFocus={(e) => {
+            open.current = true;
+            setFocused(true);
+            onEditingChange?.(true);
+            e.currentTarget.select();
+            // a mixed field empties on focus: select again once it has
+            if (mixed) reselect.current = true;
+          }}
+          onBlur={() => {
+            // a click away keeps a valid entry; anything else goes back to the value
+            if (draftNow.current !== null) commitText(draftNow.current, true);
+            open.current = false;
+            back.current = null;
+            reselect.current = false;
+            setDraft(null);
+            setInvalid(false);
+            setFocused(false);
+            onEditingChange?.(false);
+          }}
+          onChange={(e) => {
+            setDraft(e.target.value);
+            setInvalid(false);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              if (e.repeat) return;
+              if (draft !== null && commitText(draft) === false) return;
+              setDraft(null);
+              if (back.current) giveBack();
+              else reselect.current = true;
+              return;
+            }
+            if (e.key === "Escape") {
+              if (draft === null && !back.current && !invalid) return; // not ours: a dialog's
+              e.preventDefault();
+              e.stopPropagation();
+              setDraft(null);
+              setInvalid(false);
+              if (back.current) giveBack();
+              else reselect.current = true;
+              return;
+            }
+            // Alt and Meta keys are not the field's (Ctrl is the fine step).
+            if (e.altKey || e.metaKey) return;
+            // Once something is typed, Left, Right, Home and End move the caret.
+            if (draft !== null && CARET_KEYS.has(e.key)) return;
+            const typed = draft === null ? undefined : readEntry(draft, min, max, parse, decimals);
+            const n = fieldKeyValue(e.key, e, typed ?? value, range);
+            if (n === undefined) return;
+            e.preventDefault();
+            setDraft(null);
+            setInvalid(false);
+            reselect.current = true;
+            commit(n);
+          }}
+        />
+        {unitCut && unit ? (
+          <Tooltip title={unit} describe={false}>
+            {unitSlot}
+          </Tooltip>
+        ) : (
+          unitSlot
         )}
+      </span>
+      {errorTip(errorId, box, invalid ? error : null)}
     </span>
   );
 }

@@ -32,6 +32,19 @@ export interface PreviousValue {
   value?: unknown;
 }
 
+/** What the page learns about a chosen file before anything is written (a dry run). */
+export interface ImportPlan {
+  /** Hands the file back to `importApply`: main keeps what it read, once. */
+  token: string;
+  /** The ids that would really change (an id whose imported value is already in use is not one). */
+  changes: string[];
+  /** Of `changes`, the ids now holding a value the user set: an import would replace those. */
+  lost: string[];
+  /** How many ids the file holds, and how many of them it skips. */
+  total: number;
+  skipped: number;
+}
+
 export interface ImportResult {
   /** Kinetic's own settings, set. */
   applied: string[];

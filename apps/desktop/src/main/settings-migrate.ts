@@ -20,17 +20,18 @@
  * it left in state.json moves to the user setting and leaves state (`moveStateToSettings`), on
  * every start that finds it there.
  */
-import * as fsp from "node:fs/promises";
+import { constants } from "node:fs";
 import { join } from "node:path";
 import { SAFE_ZONES_SHOW_OPTIONAL_ID } from "../shared/settings/core.js";
 import { SettingsV1Schema } from "../shared/settings-schema.js";
 import {
+  type FileIo,
   ioOf,
   type KeyedContent,
+  numberedName,
   parseJsonText,
   parseKeyed,
   renameWithRetry,
-  type SettingsIo,
   writeJsonAtomic,
   writeNewFile,
 } from "./keyed-file.js";
@@ -84,10 +85,13 @@ export function migrateV1(v1: unknown): MigratedV1 {
 }
 
 /** The v1 content of `settings.json`, if it is a readable v1 file; anything else isn't ours to migrate. */
-export async function readV1(dir: string): Promise<{ bytes: Buffer; v1: unknown } | undefined> {
+export async function readV1(
+  dir: string,
+  io: FileIo,
+): Promise<{ bytes: Buffer; v1: unknown } | undefined> {
   let bytes: Buffer;
   try {
-    bytes = await fsp.readFile(join(dir, "settings.json"));
+    bytes = await io.readFile(join(dir, "settings.json"));
   } catch {
     // missing or unreadable: the settings loader handles it
     return undefined;
@@ -114,6 +118,8 @@ export async function readV1(dir: string): Promise<{ bytes: Buffer; v1: unknown 
  */
 interface ReadMode {
   write: boolean;
+  /** The file steps it reads and writes through. */
+  io: FileIo;
 }
 
 /** `<dir>/<name>` parsed by `parse` (undefined: unusable), or undefined when it isn't there. */
@@ -121,12 +127,12 @@ async function readExisting<T>(
   dir: string,
   name: string,
   parse: (json: unknown) => T | undefined,
-  { write }: ReadMode,
+  { write, io }: ReadMode,
 ): Promise<T | undefined> {
   const file = join(dir, name);
   let bytes: Buffer;
   try {
-    bytes = await fsp.readFile(file);
+    bytes = await io.readFile(file);
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === "ENOENT" || !write) return undefined;
     throw e;
@@ -138,11 +144,10 @@ async function readExisting<T>(
     // not JSON: unusable, below
   }
   if (value !== undefined) return value;
-  if (write)
-    await writeNewFile((n) => (n === 1 ? `${file}.corrupt` : `${file}.corrupt.${n}`), bytes);
+  if (write) await writeNewFile(numberedName(file, ".corrupt", 2), bytes, io);
   // unusable: its backup (the last copy that loaded cleanly) is the base instead, if it reads
   try {
-    return parse(parseJsonText(await fsp.readFile(`${file}.backup`)));
+    return parse(parseJsonText(await io.readFile(`${file}.backup`)));
   } catch {
     return undefined;
   }
@@ -168,10 +173,11 @@ async function existingState(dir: string, mode: ReadMode): Promise<Record<string
  */
 async function setAsideV2(
   dir: string,
+  io: FileIo,
 ): Promise<{ name: string; bytes: Buffer; content: KeyedContent } | undefined> {
   let names: string[];
   try {
-    names = (await fsp.readdir(dir)).filter((n) => n.startsWith("settings.json.bad"));
+    names = (await io.readdir(dir)).filter((n) => n.startsWith("settings.json.bad"));
   } catch {
     return undefined;
   }
@@ -181,11 +187,11 @@ async function setAsideV2(
     let content: KeyedContent | undefined;
     let mtime: number;
     try {
-      bytes = await fsp.readFile(join(dir, name));
+      bytes = await io.readFile(join(dir, name));
       content = parseKeyed(parseJsonText(bytes));
       if (content === undefined) continue;
       // gone or unreadable since the listing: not a base (loading never throws for it)
-      mtime = (await fsp.stat(join(dir, name))).mtimeMs;
+      mtime = (await io.stat(join(dir, name))).mtimeMs;
     } catch {
       continue;
     }
@@ -255,12 +261,12 @@ const MAX_RECENT = 10;
  * Keeps the v1 file byte for byte as `settings.v1.json`, never over an earlier backup (then
  * `settings.v1.2.json`, …). A backup with the same bytes already there (a crash retry) is enough.
  */
-async function backUpV1(dir: string, bytes: Buffer, io: SettingsIo): Promise<void> {
+async function backUpV1(dir: string, bytes: Buffer, io: FileIo): Promise<void> {
   for (let n = 1; n < 1000; n++) {
     const path = join(dir, n === 1 ? "settings.v1.json" : `settings.v1.${n}.json`);
     let existing: Buffer;
     try {
-      existing = await fsp.readFile(path);
+      existing = await io.readFile(path);
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
       await writeBytesAtomic(path, bytes, io);
@@ -272,13 +278,13 @@ async function backUpV1(dir: string, bytes: Buffer, io: SettingsIo): Promise<voi
 }
 
 /** `bytes` to `path` through a temp file and a rename: a crash never leaves a partial file. */
-async function writeBytesAtomic(path: string, bytes: Buffer, io: SettingsIo): Promise<void> {
+async function writeBytesAtomic(path: string, bytes: Buffer, io: FileIo): Promise<void> {
   const tmp = `${path}.${process.pid}.tmp`;
   try {
     await io.writeFile(tmp, bytes);
     await renameWithRetry(io, tmp, path);
   } catch (e) {
-    await fsp.rm(tmp, { force: true });
+    await io.rm(tmp).catch(() => {});
     throw e;
   }
 }
@@ -289,14 +295,14 @@ async function writeBytesAtomic(path: string, bytes: Buffer, io: SettingsIo): Pr
  * file that parses as v2: this build sets aside only what `parseKeyed` refuses, and retires every
  * set-aside it has used.
  */
-async function restoreSetAside(dir: string, io: SettingsIo): Promise<"none" | "restored"> {
+async function restoreSetAside(dir: string, io: FileIo): Promise<"none" | "restored"> {
   try {
-    await fsp.access(join(dir, "settings.json"));
+    await io.access(join(dir, "settings.json"), constants.F_OK);
     return "none";
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== "ENOENT") return "none";
   }
-  const aside = await setAsideV2(dir);
+  const aside = await setAsideV2(dir, io);
   if (aside === undefined) return "none";
   await writeBytesAtomic(join(dir, "settings.json"), aside.bytes, io);
   return "restored";
@@ -309,10 +315,10 @@ async function restoreSetAside(dir: string, io: SettingsIo): Promise<"none" | "r
  * a used set-aside is then never restored again, so a later reset (deleting settings.json, or a
  * corrupt file reset with a notice) stays a reset, and an old build can't overwrite it.
  */
-async function retireSetAsides(dir: string, io: SettingsIo, log: MigrationLog): Promise<void> {
+async function retireSetAsides(dir: string, io: FileIo, log: MigrationLog): Promise<void> {
   let names: string[];
   try {
-    names = await fsp.readdir(dir);
+    names = await io.readdir(dir);
   } catch {
     return;
   }
@@ -326,11 +332,11 @@ async function retireSetAsides(dir: string, io: SettingsIo, log: MigrationLog): 
   }
 }
 
-async function retireOne(dir: string, name: string, io: SettingsIo): Promise<void> {
+async function retireOne(dir: string, name: string, io: FileIo): Promise<void> {
   const from = join(dir, name);
   let bytes: Buffer;
   try {
-    bytes = await fsp.readFile(from);
+    bytes = await io.readFile(from);
     if (parseKeyed(parseJsonText(bytes)) === undefined) return;
   } catch {
     return; // not JSON, or unreadable: v0.7's own copy of a broken file, not ours to retire
@@ -339,14 +345,14 @@ async function retireOne(dir: string, name: string, io: SettingsIo): Promise<voi
     const to = join(dir, n === 1 ? "settings.v2.json" : `settings.v2.${n}.json`);
     let existing: Buffer;
     try {
-      existing = await fsp.readFile(to);
+      existing = await io.readFile(to);
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== "ENOENT") continue; // a folder, say: next number
       await renameWithRetry(io, from, to);
       return;
     }
     if (existing.equals(bytes)) {
-      await fsp.rm(from);
+      await io.unlink(from);
       return;
     }
   }
@@ -369,7 +375,7 @@ export interface MigrationPlan {
 export async function planMigration(
   dir: string,
   v1Json: unknown,
-  mode: ReadMode = { write: true },
+  mode: ReadMode,
 ): Promise<MigrationPlan> {
   const { user, machine, state } = migrateV1(v1Json);
   const oldMachine = await existingKeyed(dir, "machine.json", mode);
@@ -377,7 +383,7 @@ export async function planMigration(
   const nextState = overlay(oldState, state);
   if (Object.hasOwn(state, "recent") && Object.hasOwn(oldState, "recent"))
     put(nextState, "recent", mergeRecent(state.recent, oldState.recent));
-  const oldUser = (await setAsideV2(dir))?.content;
+  const oldUser = (await setAsideV2(dir, mode.io))?.content;
   // A field an older build left in state.json only fills a setting the base doesn't hold, and goes
   // under the v1 file's values (newer still). state.json is written before settings.json here, so
   // a crash between them loses such a field; only unreleased builds ever wrote it to state.
@@ -424,10 +430,10 @@ function fillMissing(
 }
 
 /** settings.json's content: missing gives an empty v2 file; anything else unusable, undefined. */
-async function currentUser(dir: string): Promise<KeyedContent | undefined> {
-  let text: string;
+async function currentUser(dir: string, io: FileIo): Promise<KeyedContent | undefined> {
+  let text: Buffer;
   try {
-    text = await fsp.readFile(join(dir, "settings.json"), "utf8");
+    text = await io.readFile(join(dir, "settings.json"));
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === "ENOENT") return { version: 2, values: {}, rest: {} };
     return undefined;
@@ -447,12 +453,12 @@ async function currentUser(dir: string): Promise<KeyedContent | undefined> {
  * left to the loader (which sets it aside), and state keeps the field until a later start. Best
  * effort: a failed write is logged, and the next start tries again.
  */
-async function moveStateToSettings(dir: string, io: SettingsIo, log: MigrationLog): Promise<void> {
+async function moveStateToSettings(dir: string, io: FileIo, log: MigrationLog): Promise<void> {
   // a state.json that can't be used is left to its loader (it sets it aside)
-  const state = await existingState(dir, { write: false });
+  const state = await existingState(dir, { write: false, io });
   if (![...STATE_TO_USER.keys()].some((k) => Object.hasOwn(state, k))) return;
   try {
-    const current = await currentUser(dir);
+    const current = await currentUser(dir, io);
     if (current === undefined) return;
     const rest = { ...state };
     const moved = takeStateSettings(rest);
@@ -479,18 +485,18 @@ const keyedJson = (c: KeyedContent) => ({ version: c.version, values: c.values, 
  */
 export async function runMigrationIfNeeded(
   dir: string,
-  ioPart: Partial<SettingsIo> = {},
+  ioPart: Partial<FileIo> = {},
   log: MigrationLog = () => {},
 ): Promise<"none" | "migrated" | "restored"> {
   const io = ioOf(ioPart);
-  const found = await readV1(dir);
+  const found = await readV1(dir, io);
   if (found === undefined) {
     const restored = await restoreSetAside(dir, io);
     await retireSetAsides(dir, io, log);
     await moveStateToSettings(dir, io, log);
     return restored;
   }
-  const plan = await planMigration(dir, found.v1);
+  const plan = await planMigration(dir, found.v1, { write: true, io });
   await backUpV1(dir, found.bytes, io);
   await writeJsonAtomic(dir, "machine.json", keyedJson(plan.machine), io);
   await writeJsonAtomic(dir, "state.json", plan.state, io);

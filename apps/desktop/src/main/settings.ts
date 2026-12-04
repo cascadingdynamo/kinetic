@@ -17,7 +17,8 @@ import {
 import type { AnySettingDef, Scope, ValueOf } from "../shared/settings/types.js";
 import type { AppState, Rect } from "../shared/state-schema.js";
 import { isLocaleCode } from "../shared/strings/languages.js";
-import { KeyedFile, reasonOf, type SettingsIo } from "./keyed-file.js";
+import { ioOf } from "./atomic-file.js";
+import { type FileIo, KeyedFile, reasonOf } from "./keyed-file.js";
 import {
   type MigrationLog,
   planMigration,
@@ -26,7 +27,7 @@ import {
 } from "./settings-migrate.js";
 import { StateStore } from "./state.js";
 
-export type { SettingsIo };
+export type { FileIo };
 
 const MAX_RECENT = 10;
 const BAD_VALUES_NOTICE: Notice = { key: "settings.notice.badValues" };
@@ -62,7 +63,7 @@ export const SettingsStores = {
    */
   async load(
     dir: string,
-    io: Partial<SettingsIo> = {},
+    io: Partial<FileIo> = {},
     log: MigrationLog = () => {},
     core: readonly AnySettingDef[] = CORE_SETTINGS,
   ): Promise<LoadedStores> {
@@ -85,7 +86,7 @@ export const SettingsStores = {
 /** The three files, after the migration; their notices, each once. */
 async function loadFiles(
   dir: string,
-  io: Partial<SettingsIo>,
+  io: Partial<FileIo>,
   log: MigrationLog,
 ): Promise<{ stores: Pick<LoadedStores, "user" | "machine" | "state">; notices: Notice[] }> {
   try {
@@ -94,9 +95,10 @@ async function loadFiles(
     // the same merge as on disk, in memory: the files stay as they were for the next start
     // a look only: nothing is set aside or written, and an unreadable file counts as missing
     // never throws: failing even that, the session starts from the defaults
-    const plan = await readV1(dir)
-      .then((v1) => planMigration(dir, v1?.v1, { write: false }))
-      .catch(() => planMigration(dir, undefined, { write: false }))
+    const look = { write: false, io: ioOf(io) };
+    const plan = await readV1(dir, look.io)
+      .then((v1) => planMigration(dir, v1?.v1, look))
+      .catch(() => planMigration(dir, undefined, look))
       .catch(() => ({ user: { values: {} }, machine: { values: {} }, state: {} }));
     return {
       stores: {
@@ -253,6 +255,15 @@ export class SettingsService {
     return () => this.noticeListeners.delete(cb);
   }
 
+  /** Resolves once every write asked for so far, in all three files, has ended (written or failed). */
+  whenWritten(): Promise<void> {
+    return Promise.all([
+      this.stores.user.whenWritten(),
+      this.stores.machine.whenWritten(),
+      this.stores.state.whenWritten(),
+    ]).then(() => {});
+  }
+
   /** Ends the background reads of locked files (the app quits); their pending files stay. */
   stop(): void {
     this.stores.user.stop();
@@ -315,6 +326,30 @@ export class SettingsService {
         // nothing more to do while the session ends
       }
     }
+  }
+  /**
+   * The same, for a restart: writes the state (with `statePatch` last), the user and the machine
+   * file now, and throws, naming each, if any of them couldn't be saved (a failed write, or a file
+   * whose changes stay in memory), so nothing is relaunched over unsaved changes. Each file is
+   * tried even when one before it failed.
+   */
+  flushOrThrow(statePatch: Partial<AppState> | (() => Partial<AppState>) = {}): void {
+    const failed: string[] = [];
+    const steps: [string, () => boolean][] = [
+      ["state.json", () => this.stores.state.flushSync(statePatch)],
+      ["settings.json", () => this.stores.user.flushSync()],
+      ["machine.json", () => this.stores.machine.flushSync()],
+    ];
+    for (const [name, flush] of steps) {
+      let ok = false;
+      try {
+        ok = flush();
+      } catch {
+        // counted as failed below
+      }
+      if (!ok) failed.push(name);
+    }
+    if (failed.length > 0) throw new Error(`Couldn't save ${failed.join(", ")}`);
   }
 
   /** Removes the stored value, so the default applies. */
