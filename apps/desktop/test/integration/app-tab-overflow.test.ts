@@ -371,15 +371,15 @@ describe("narrow tab strip (#93)", () => {
     await a.waitFor(`!${MENU}`);
     expect(await a.ui(ACTIVE)).toBe("checks");
     await openList();
-    /** each row's label: its left edge, and whether the row has its check column */
+    /** each row's label: its left edge, and whether the row is still a choice (aria-checked) */
     const LABELS = `[...document.querySelectorAll('[role=menu] [role^=menuitem]')].map((b) =>
-      [b.textContent, Math.round(b.querySelector('.k-menu-label').getBoundingClientRect().left), !!b.querySelector('.k-menu-check')])`;
+      [b.textContent, Math.round(b.querySelector('.k-menu-label').getBoundingClientRect().left), b.hasAttribute('aria-checked')])`;
     const before = (await a.ui(LABELS)) as [string, number, boolean][];
     const x = `[...document.querySelectorAll('[role=menu] .k-menu-remove')].find((b) => b.getAttribute('aria-label') === 'Close Live Checks')`;
     click(a, ...centre((await a.ui(rectOf(x))) as Rect));
     await a.waitFor(`!${L}.openPanels().includes("checks")`, { label: "X closes Live Checks" });
-    // the list stays open with its check column, whatever the new shown tab's room: no label
-    // moves (the column is kept for every row until the list closes)
+    // the list stays open, every row still a choice, whatever the new shown tab's room: no label
+    // moves (a check lies in the row's leading padding, never in front of its label)
     expect(await a.ui(`!!${MENU}`)).toBe(true);
     const after = (await a.ui(LABELS)) as [string, number, boolean][];
     expect(after.every((r) => r[2])).toBe(true);
