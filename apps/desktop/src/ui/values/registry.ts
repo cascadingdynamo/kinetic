@@ -17,7 +17,9 @@
  * `own()` in `apps/desktop/src/ui/extension-api/host.ts` makes every extension panel id start
  * with its owner. None of this is on the extension API yet; when it is, the API must inject
  * `owner` itself (never take it from the caller), and check that a host's panel belongs to the
- * caller. Likewise a type defined from the API must get an `<owner>.` id.
+ * caller. Likewise a type defined from the API must get an `<owner>.` id. An API kind must also
+ * provide `subscribe` (its value may live outside the store), and the quick box must follow the
+ * value through it instead of the store, as it does today for built-in kinds.
  */
 import { useMemo } from "react";
 import { getValueBox, openValueBox, setOverlay, useValueBox } from "../commands/overlays.js";

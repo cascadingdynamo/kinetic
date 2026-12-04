@@ -5,10 +5,12 @@
  * with the value formatted and all selected, named "<title>, editing" as the home field is. Enter
  * applies the value (read again against the type's bounds at that moment) and closes; Esc, a
  * press outside or the close X apply nothing. Text that is not a value shows the field's own
- * error and the box stays. It closes by itself when the value goes away (the project closed).
+ * error and the box stays. Tab stays in the field. The value is followed while the box is open
+ * (the typed text is not touched), and the box closes by itself when it goes away (the project
+ * closed).
  * Focus goes back where it was, as from the palette. It overlays: nothing on the page moves.
  */
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 import { setOverlay } from "../commands/overlays.js";
 import { Dialog } from "../look/kit/Dialog.js";
 import { InlineNumber, type InlineNumberHandle, reservedDigits } from "../look/kit/InlineNumber.js";
@@ -42,16 +44,6 @@ export function QuickValue() {
     if (req) field.current?.edit();
   }, [req]);
 
-  // No value left to edit (the project closed): the box goes.
-  useEffect(() => {
-    if (!req) return;
-    const check = () => {
-      if (isOpenRequest(req) && currentOf(req.kind) === null) setOverlay(null);
-    };
-    check();
-    return useStore.subscribe(check);
-  }, [req]);
-
   const shown = req ?? last.current;
   // Mounted from the first request on: closing it must run the dialog's own close (focus back).
   return shown ? (
@@ -59,7 +51,7 @@ export function QuickValue() {
       open={req !== null}
       title={requestName(shown.title)}
       onClose={() => setOverlay(null)}
-      light
+      lightDismiss
     >
       {req && <QuickValueField key={req.kind.id} req={req} handle={field} />}
     </Dialog>
@@ -74,12 +66,28 @@ function QuickValueField({
   handle: React.RefObject<InlineNumberHandle | null>;
 }) {
   const { kind, type, title } = req;
-  const value = currentOf(kind) ?? 0;
+  // The value now, followed while the box is open (playback, an agent): a commit compares
+  // against it, so typing the value the box opened with still applies it. The typed text stays.
+  const live = useSyncExternalStore(useStore.subscribe, () => currentOf(kind));
+  // No value left to edit (the project closed): the box goes.
+  useEffect(() => {
+    if (live === null && isOpenRequest(req)) setOverlay(null);
+  }, [live, req]);
+  const value = live ?? 0;
   const f = type.field() as NumberValueField;
   const read = fieldParse(type);
   const name = editingName(title);
   return (
-    <div className="k-quick-value" data-quick-value>
+    // Tab and Shift+Tab stay in the one field (focus moving away would close the box); Esc is
+    // the keyboard's way out.
+    // biome-ignore lint/a11y/noStaticElementInteractions: Tab from the field bubbles up to here
+    <div
+      className="k-quick-value"
+      data-quick-value
+      onKeyDown={(e) => {
+        if (e.key === "Tab") e.preventDefault();
+      }}
+    >
       <InlineNumber
         ref={handle}
         value={value}
@@ -91,13 +99,16 @@ function QuickValueField({
           const now = type.field() as NumberValueField;
           return clampNumber(v, now.min, now.max);
         }}
-        digits={Math.max(f.digits ?? reservedDigits(f.min ?? 0, f.max ?? 0, value), BOX_DIGITS)}
+        digits={Math.max(
+          f.digits ?? reservedDigits(f.min ?? 0, f.max ?? 0, value, type.format),
+          BOX_DIGITS,
+        )}
         error={f.error}
         label={name}
         valueLabel={name}
         hint={shownTip(requestName(title))}
         onCommit={(v) => {
-          if (isOpenRequest(req) && currentOf(kind) !== null) req.apply(v);
+          if (isOpenRequest(req) && live !== null) req.apply(v);
         }}
         onEditingChange={(editing) => {
           if (!editing && isOpenRequest(req)) setOverlay(null);

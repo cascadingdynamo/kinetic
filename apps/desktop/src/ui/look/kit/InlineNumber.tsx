@@ -60,16 +60,24 @@ export interface InlineNumberProps {
   shortcut?: string | undefined;
   /** Shown when the typed text is not a value: what is wrong, and what to type. */
   error: { what: Text<"errorWhat">; fix: Text<"errorFix"> };
-  /** Figures to hold room for; default: the widest of min and max. */
+  /** Figures to hold room for; default: the widest of min and max, as `format` writes them. */
   digits?: number;
   /** Placement only. */
   className?: string;
   ref?: Ref<InlineNumberHandle>;
 }
 
-/** How many figures the widest value in min..max needs (a minus sign counts as one). */
-export function reservedDigits(min: number, max: number, value: number): number {
-  const width = (n: number) => String(Math.trunc(n)).length;
+/** How many figures the widest value in min..max needs (a minus sign counts as one); with a
+ * `format`, the longer of the formatted ends ("0042" for 0..500 padded to four). */
+export function reservedDigits(
+  min: number,
+  max: number,
+  value: number,
+  format?: (value: number) => string,
+): number {
+  const width = format
+    ? (n: number) => format(n).length
+    : (n: number) => String(Math.trunc(n)).length;
   const ends = [min, max].filter(Number.isFinite);
   return Math.max(1, ...(ends.length === 2 ? ends : [...ends, value]).map(width));
 }
@@ -186,7 +194,7 @@ export function InlineNumber({
     [],
   );
 
-  const reserve = digits ?? reservedDigits(min, max, value);
+  const reserve = digits ?? reservedDigits(min, max, value, format);
   const style = {
     "--k-inline-num-ch": reserve,
     "--k-inline-num-len": Math.max(reserve, text.length + 1),

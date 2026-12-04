@@ -136,6 +136,7 @@ describe("the quick value box", () => {
     type(a, "9");
     click(a, 8, 400);
     await a.waitFor(`!${OPEN}`, { label: "a click outside closed the box" });
+    expect(await a.ui("document.activeElement === window.__before")).toBe(true);
     expect(await a.ui(APPLIED)).toEqual([]);
     expect(await a.ui("document.querySelectorAll('dialog[open]').length")).toBe(0);
   });
@@ -174,6 +175,33 @@ describe("the quick value box", () => {
     press(a, "Enter");
     await a.waitFor(`!${OPEN}`, { label: "the box closed" });
     expect(await a.ui(APPLIED)).toEqual([12]);
+  });
+
+  it("follows the value while open: typing the value it opened with still applies it", async () => {
+    const a = await open();
+    await request(a);
+    // the value moved on (playback, an agent) while the box was open; the typed text stays
+    await a.ui(`window.__qv.value = 50; ${STORE}.setState({}); true`);
+    await a.settle();
+    expect(await a.ui(`document.querySelector(${JSON.stringify(INPUT)}).value`)).toBe("0042");
+    type(a, "42");
+    press(a, "Enter");
+    await a.waitFor(`!${OPEN}`, { label: "the box closed" });
+    expect(await a.ui(APPLIED)).toEqual([42]);
+  });
+
+  it("Tab and Shift+Tab stay in the field; Esc is the keyboard's way out", async () => {
+    const a = await open();
+    await request(a);
+    press(a, "Tab");
+    a.input({ type: "keyDown", keyCode: "Tab", modifiers: ["shift"] });
+    a.input({ type: "keyUp", keyCode: "Tab", modifiers: ["shift"] });
+    await a.settle();
+    expect(await a.ui(OPEN)).toBe(true);
+    expect(await a.ui(`document.activeElement?.matches(${JSON.stringify(INPUT)})`)).toBe(true);
+    press(a, "Escape");
+    await a.waitFor(`!${OPEN}`, { label: "Esc closed the box" });
+    expect(await a.ui(APPLIED)).toEqual([]);
   });
 
   it("reads the bounds at Enter, and closes when the value goes away", async () => {
