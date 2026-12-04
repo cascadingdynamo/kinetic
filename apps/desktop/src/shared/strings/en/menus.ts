@@ -1,0 +1,200 @@
+import type { StringEntry } from "../types.js";
+
+/** English strings, area: Menu bar menus, palette groups, built-in commands, the palette, the shell. Merged with the other areas in ./index.ts. */
+export const menus = {
+  // The menu bar's menus and the palette's groups (plan Task 19; commands/registry.ts)
+  "menu.kinetic": {
+    text: "Kinetic",
+    slot: "menu",
+    note: "Name of the first menu of the menu bar: the app's own items (Settings today). On macOS this is the system's app menu. The product name; usually not translated.",
+  },
+  "menu.file": {
+    text: "File",
+    slot: "menu",
+    note: "Menu bar menu with the project items (Open Project…, Close Project, recent projects).",
+  },
+  "menu.edit": {
+    text: "Edit",
+    slot: "menu",
+    note: "Menu bar menu with Undo and Redo.",
+  },
+  "menu.view": {
+    text: "View",
+    slot: "menu",
+    note: "Menu bar menu with what the window shows (the command palette).",
+  },
+  "menu.playback": {
+    text: "Playback",
+    slot: "menu",
+    note: "Menu bar menu with play, pause and frame stepping.",
+  },
+  "menu.layout": {
+    text: "Layout",
+    slot: "menu",
+    note: "Menu bar menu with the panel layout presets and panel moves.",
+  },
+  "menu.window": {
+    text: "Window",
+    slot: "menu",
+    note: "Menu bar menu with Full Screen and the panels to show.",
+  },
+  "menu.help": {
+    text: "Help",
+    slot: "menu",
+    note: "Menu bar menu with Keyboard Shortcuts and the guides.",
+  },
+  "command.group.settings": {
+    text: "Settings",
+    slot: "title",
+    note: "Group name in the command palette and the keyboard shortcut list for Settings, Export Settings…, Import Settings… and one entry per setting. In the menu bar these sit in the Kinetic menu.",
+  },
+  // Built-in commands: menu items and palette entries (commands/defaults.ts, commands/project.ts)
+  "command.app.palette": {
+    text: "Command Palette",
+    slot: "menu",
+    note: "View menu item and command (Ctrl+K): opens the command palette, a search over every command.",
+  },
+  "command.app.shortcuts": {
+    text: "Keyboard Shortcuts",
+    slot: "menu",
+    note: "Help menu item and command (?): shows the list of keyboard shortcuts.",
+  },
+  "command.app.fullscreen": {
+    text: "Full Screen",
+    slot: "menu",
+    note: "Window menu item and command (F11), checked while the window fills the screen; choosing it turns full screen on or off.",
+  },
+  "command.help.sandboxGuide": {
+    text: "Sandbox Guide",
+    slot: "menu",
+    note: "Help menu item and command, only while Chromium's sandbox is off: opens the guide on how to run Kinetic with it on.",
+  },
+  "command.app.settings": {
+    text: "Settings",
+    slot: "menu",
+    note: "Kinetic menu item and command (Ctrl+,): opens the Settings dialog. No ellipsis: it opens a window and asks nothing first.",
+  },
+  "command.file.open": {
+    text: "Open Project…",
+    slot: "menu",
+    note: "File menu item and command (Ctrl+O): asks for a project folder, then opens it. Also the Open button's tooltip on the start screen and in the empty Preview.",
+  },
+  "command.file.close": {
+    text: "Close Project",
+    slot: "menu",
+    note: "File menu item and command: closes the open project and shows the start screen.",
+  },
+  "command.file.revealFolder": {
+    text: "Show Project Folder",
+    slot: "menu",
+    note: "File menu item and command: shows the project's folder in the system's file manager.",
+  },
+  "command.file.openRecent": {
+    text: "Open Recent: {project}",
+    slot: "menu",
+    note: "File menu item and command, one per recently opened project; {project} is the project's folder name.",
+  },
+  // The command palette and the shortcut list (commands/Palette.tsx, commands/ShortcutList.tsx)
+  "palette.title": {
+    text: "Command Palette",
+    slot: "title",
+    note: "Title of the command palette (Ctrl+K), read by screen readers: a search over every command.",
+  },
+  "palette.search": {
+    text: "Search Commands",
+    slot: "label",
+    note: "Accessible name of the command palette's search field.",
+  },
+  "palette.placeholder": {
+    text: "Type a command",
+    slot: "placeholder",
+    note: "Placeholder in the command palette's empty search field.",
+  },
+  "palette.none": {
+    text: "No commands match “{query}”",
+    slot: "emptyTitle",
+    note: "Command palette, when no command matches the search; {query} is what the user typed.",
+  },
+  "palette.list": {
+    text: "Commands",
+    slot: "aria",
+    note: "Accessible name of the command palette's result list.",
+  },
+  // The quick value box (values/QuickValue.tsx) and a value's home field in edit mode
+  "values.editing": {
+    text: "{title}, editing",
+    slot: "aria",
+    note: "Accessible name of the field where a command asks for a value: the quick value box's field, or the value's own field (such as the frame number under the Preview) opened by the command. {title} is the command's name without its ellipsis (Go to Frame). Screen readers hear the same words in both places.",
+  },
+  "shortcuts.title": {
+    text: "Keyboard Shortcuts",
+    slot: "title",
+    note: "Title of the dialog listing every keyboard shortcut, grouped like the menus.",
+  },
+  "shortcuts.done": {
+    text: "Done",
+    slot: "button",
+    note: "Closes the keyboard shortcut list.",
+  },
+  "shortcuts.none": {
+    text: "No shortcuts",
+    slot: "emptyTitle",
+    note: "Keyboard shortcut list when no command has a shortcut.",
+  },
+  // The shell: menu bar, status bar and window title (shell/App.tsx, shell/PlaybackStatus.tsx, project.ts)
+  "app.name": {
+    text: "Kinetic",
+    slot: "title",
+    note: "The product name, next to its mark at the left of the menu bar, and the window title while no project is open. Usually not translated.",
+  },
+  "app.menuBar": {
+    text: "Menu Bar",
+    slot: "aria",
+    note: "Accessible name of the bar with the menus at the top of the window.",
+  },
+  "app.noProject": {
+    text: "No project open",
+    slot: "status",
+    note: "Status bar, left, where the project's name shows once one is open.",
+  },
+  "app.version": {
+    text: "Kinetic {version}",
+    slot: "status",
+    note: "Status bar, right: the app and its version; {version} is like 0.7.2.",
+  },
+  "app.window.title": {
+    text: "{project} – Kinetic",
+    slot: "title",
+    note: "Window title (taskbar and window switcher) while a project is open; {project} is its folder name.",
+  },
+  "app.window.titleErrors": {
+    text: "{project} (Errors) – Kinetic",
+    slot: "title",
+    note: "Window title while the open project has errors (Live Checks lists them); {project} is its folder name.",
+  },
+  "status.frame": {
+    text: "Frame {frame} ({time})",
+    slot: "status",
+    note: "Status bar: the playhead's frame, then the same point as a time in the user's time format; {frame} is the frame number, {time} like 4.33s or 00:00:04:10.",
+  },
+  "status.frame.alone": {
+    text: "Frame {frame}",
+    slot: "status",
+    note: "Status bar: the playhead's frame, when the user's time format is frames (the time would only repeat it); {frame} is the frame number.",
+  },
+  "status.dropping": {
+    text: "Dropping frames",
+    slot: "status",
+    note: "Status bar warning badge (an icon), tooltip and accessible name: playback can't keep up, so frames are skipped. Also said to screen readers from under the Preview when it starts.",
+  },
+  "status.size": {
+    text: "Frame size and aspect ratio",
+    slot: "tooltip",
+    note: "Tooltip of the status bar's video size, like 1920 × 1080 (16:9).",
+  },
+  "status.size.aria": {
+    text: "Frame Size: {size}",
+    slot: "aria",
+    note: "Accessible name of the status bar's video size; {size} is like 1920 × 1080 (16:9).",
+  },
+} as const satisfies Record<string, StringEntry>;

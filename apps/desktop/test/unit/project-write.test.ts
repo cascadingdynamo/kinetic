@@ -21,6 +21,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { ioOf } from "../../src/main/atomic-file.js";
 import {
   applyProjectOperation,
   forgetProjectBytes,
@@ -191,6 +192,65 @@ describe("applyProjectOperation", () => {
     });
     expect("inverse" in r).toBe(true);
     expect(JSON.parse(read()).prefs).toEqual({ "test.prefs.flag": true });
+  });
+
+  it("lands a write through ioOf with a rename that fails once, every step going through the seam", async () => {
+    writeFileSync(file(), SAMPLE);
+    let failed = false;
+    const seen: string[] = [];
+    const real = ioOf();
+    const spy =
+      <A extends unknown[], R>(name: string, f: (...a: A) => R) =>
+      (...a: A): R => {
+        seen.push(name);
+        return f(...a);
+      };
+    const r = await applyProjectOperation(
+      dir,
+      set("test.prefs.flag", true),
+      ioOf({
+        rename: async (from, to) => {
+          seen.push("rename");
+          if (!failed) {
+            failed = true;
+            throw Object.assign(new Error("busy"), { code: "EBUSY" });
+          }
+          await real.rename(from, to);
+        },
+        realpath: spy("realpath", real.realpath),
+        readFile: spy("readFile", real.readFile),
+        stat: spy("stat", real.stat),
+        access: spy("access", real.access),
+        chmod: spy("chmod", real.chmod),
+      }),
+    );
+    expect("inverse" in r).toBe(true);
+    expect(JSON.parse(read()).prefs).toEqual({ "test.prefs.flag": true });
+    expect(failed).toBe(true);
+    for (const step of ["realpath", "readFile", "stat", "access", "chmod", "rename"])
+      expect(seen).toContain(step);
+  });
+
+  it("removes its temp file through the seam when the write fails", async () => {
+    writeFileSync(file(), SAMPLE);
+    const removed: string[] = [];
+    const real = ioOf();
+    const r = await applyProjectOperation(
+      dir,
+      set("test.prefs.flag", true),
+      ioOf({
+        rename: async () => {
+          throw new Error("nope");
+        },
+        rm: async (p) => {
+          removed.push(p);
+          await real.rm(p);
+        },
+      }),
+    );
+    expect(r).toMatchObject({ problem: { key: "project.write.failed" } });
+    expect(removed).toHaveLength(1);
+    expect(readdirSync(dir)).toEqual(["project.json"]);
   });
 
   it.skipIf(noChmod)("refuses a read-only project.json and leaves it alone", async () => {

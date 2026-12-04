@@ -63,5 +63,56 @@ export function restoreFocus(el: unknown, how: Modality | undefined = focusModal
   return el.ownerDocument.activeElement === el;
 }
 
+/** Where the keyboard goes when focus would otherwise land on the page itself (set by the shell). */
+let fallback: (() => boolean) | undefined;
+
+/**
+ * Sets where the keyboard goes when focus would otherwise land on the page itself: the shell puts
+ * it in the topmost open dialog, the active panel, else the main region. Returns a function that
+ * takes it away again (only if it is still the one set).
+ */
+export function setFocusFallback(f: () => boolean): () => void {
+  fallback = f;
+  return () => {
+    if (fallback === f) fallback = undefined;
+  };
+}
+
+/**
+ * Gives the focus back to `el` as `restoreFocus` does. When focus would otherwise land on the page
+ * itself (`el` is gone, can't take it, or was nothing: the body), it goes to the shell's fallback
+ * (`setFocusFallback`), so the keyboard is never left on the body, where only the shortcuts hear
+ * it. Returns whether something took the focus.
+ */
+export function giveFocusBack(el: unknown, how?: Modality): boolean {
+  if (restoreFocus(el, how)) {
+    parked = null;
+    return true;
+  }
+  const took = fallback?.() ?? false;
+  const at = took && typeof document !== "undefined" ? document.activeElement : null;
+  parked = at;
+  // parked only while it keeps the focus
+  at?.addEventListener(
+    "focusout",
+    () => {
+      if (parked === at) parked = null;
+    },
+    { once: true },
+  );
+  return took;
+}
+
+/** Where the fallback last put the focus. */
+let parked: Element | null = null;
+
+/**
+ * Whether `el` has the focus only because the fallback parked it there: a component with a better
+ * place for it (the tab strip's shown tab, once its list of hidden tabs empties) may move it on.
+ */
+export function isParkedFocus(el: unknown): boolean {
+  return el !== null && el === parked;
+}
+
 if (typeof window !== "undefined" && typeof window.addEventListener === "function")
   trackFocusModality(window);

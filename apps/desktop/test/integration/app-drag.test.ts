@@ -13,6 +13,7 @@ import {
   type AppHarness,
   EXAMPLE_PROJECT,
   launchApp,
+  press,
   RECORD_STRIP,
   STRIP_FRAMES,
   STRIP_NOW,
@@ -183,6 +184,7 @@ describe.each([
   const moveTo = (from: Pt, to: Pt, n = 10) => {
     for (const p of path(from, to, n)) move(p);
   };
+  // raw-key: Escape goes down mid-drag, with the button still held
   const esc = () => a.input({ type: "keyDown", keyCode: "Escape" });
   /** Waits for `js`, failing loudly (the harness's one bound, INPUT_WAIT_MS). */
   const until = (js: string, label: string) => a.waitFor(js, { label });
@@ -267,6 +269,10 @@ describe.each([
   afterEach(async () => {
     // a failed test must not leave a watcher or a frame recorder running in the shared window
     await a?.ui(`(${SNAP_TO}, ${STRIP_FRAMES}, true)`);
+    // nor its layout saves still running: on a slow disk they would run into the next test's
+    // bounds (the saves fold into one write behind the one in flight, but that write still takes
+    // its time)
+    await a?.whenSettled();
   });
   beforeEach(async () => {
     await reset();
@@ -815,17 +821,10 @@ describe.each([
     ).toBe(true);
     expect(await ui("!!document.activeElement?.closest('.dv-tab')")).toBe(false);
     const open = await ui<string>(`${L}.openPanels().sort().join()`);
-    for (const keyCode of ["Delete", "Backspace"]) {
-      a.input({ type: "keyDown", keyCode });
-      a.input({ type: "keyUp", keyCode });
-    }
+    for (const keyCode of ["Delete", "Backspace"]) press(a, keyCode);
     await a.settle();
     expect(await ui(`${L}.openPanels().sort().join()`)).toBe(open);
-    const space = () => {
-      a.input({ type: "keyDown", keyCode: " " });
-      a.input({ type: "char", keyCode: " " });
-      a.input({ type: "keyUp", keyCode: " " });
-    };
+    const space = () => press(a, "Space");
     space();
     await until(PLAYING, "Space plays");
     space();
@@ -921,10 +920,15 @@ describe.each([
   it("reload restores the dragged layout", async () => {
     const { at } = await aimUnderPreview();
     await release(at, "under Preview");
-    await until(
-      `window.kinetic.state.get().then(s => JSON.stringify(s.layout) === JSON.stringify(${L}.serialize()))`,
+    // the page's layout save and main's state write, then one look: on a slow disk a poll's
+    // bound ran out before the save landed
+    await a.whenSettled();
+    expect(
+      await ui<boolean>(
+        `window.kinetic.state.get().then(s => JSON.stringify(s.layout) === JSON.stringify(${L}.serialize()))`,
+      ),
       "layout saved",
-    );
+    ).toBe(true);
     const before = await ui<string>(SIG);
     // READY is already true on this page: wait for the new one (its own page token)
     const page = await ui<string>("window.__kineticTest.input.page");

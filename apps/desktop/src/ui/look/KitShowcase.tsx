@@ -2,13 +2,16 @@
  * The kit on one page (shown at `#kit`), for reviewing the look with the owner and for screenshot
  * checks at 1280x800 and 4K. Not a product screen.
  */
-import { type ReactNode, useCallback, useRef, useState } from "react";
-import { userText } from "../../shared/strings/index.js";
+
+import { formatColor } from "@kinetic/engine";
+import { type CSSProperties, type ReactNode, useCallback, useRef, useState } from "react";
+import { t, userText } from "../../shared/strings/index.js";
 import {
   AlertIcon,
-  ChangedIcon,
   CheckIcon,
   ChevronDownIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
   CloseIcon,
   CollapseIcon,
   ComputerIcon,
@@ -18,6 +21,7 @@ import {
   FolderIcon,
   HistoryIcon,
   InfoIcon,
+  KeyframeIcon,
   KineticMark,
   LockIcon,
   LoopIcon,
@@ -39,17 +43,21 @@ import { Badge, BadgeSlot } from "./kit/Badge.js";
 import { BadgeGroup, BadgeWordsProvider } from "./kit/BadgeGroup.js";
 import { Button } from "./kit/Button.js";
 import { Checkbox } from "./kit/Checkbox.js";
+import { ColorField } from "./kit/ColorField.js";
+import { ConfirmDialog } from "./kit/ConfirmDialog.js";
 import { Dialog } from "./kit/Dialog.js";
 import { EmptyState } from "./kit/EmptyState.js";
 import { Fieldset } from "./kit/Fieldset.js";
 import { IconButton } from "./kit/IconButton.js";
 import { InlineNumber } from "./kit/InlineNumber.js";
 import { Kbd } from "./kit/Kbd.js";
+import { KeyButton } from "./kit/KeyButton.js";
 import { Menu } from "./kit/Menu.js";
 import { MORE_COMPACT, MoreButton } from "./kit/MoreButton.js";
 import { Notice } from "./kit/Notice.js";
 import { NumberField } from "./kit/NumberField.js";
 import { RowButton } from "./kit/RowButton.js";
+import { Scrubber } from "./kit/Scrubber.js";
 import { SectionList } from "./kit/SectionList.js";
 import { SegmentedControl, SegmentSelect } from "./kit/SegmentedControl.js";
 import { Select } from "./kit/Select.js";
@@ -60,6 +68,7 @@ import { Toast, ToastStack } from "./kit/Toast.js";
 import { Toggle } from "./kit/Toggle.js";
 import { Tooltip } from "./kit/Tooltip.js";
 import type { Text } from "./kit/text.js";
+import { useViewport, Viewport } from "./kit/Viewport.js";
 import { Announce, VisuallyHidden } from "./kit/VisuallyHidden.js";
 
 /** Sample words: the showcase shows the kit, not app copy, so its words are data, not strings keys. */
@@ -94,6 +103,111 @@ export function KitStatus() {
   );
 }
 
+/**
+ * A Viewport over a sheet of 16 by 9 units (`--k-kit-viewport-unit` each at scale 1). It starts
+ * at 32 pixels a unit, bigger than its box, so there is something to drag, wheel or pinch to;
+ * double-click fits it. The view is the demo's own state: the Viewport is always controlled.
+ */
+function ViewportDemo() {
+  const [scale, setScale] = useState<number | "fit">(32);
+  const [center, setCenter] = useState<{ x: number; y: number } | null>(null);
+  const view = useViewport({
+    axis: "xy",
+    min: 2,
+    max: 64,
+    content: { w: 16, h: 9 },
+    scale,
+    onScale: setScale,
+    center,
+    onCenter: setCenter,
+    leftDrag: true,
+  });
+  return (
+    <Viewport view={view} className="k-kit-viewport" onDoubleClick={view.fit}>
+      <div
+        className="k-kit-viewport-sheet"
+        style={{ "--k-kit-vp-unit": view.scale } as CSSProperties}
+      />
+    </Viewport>
+  );
+}
+
+/** Colour rows and keyframe buttons: the Inspector's rows, on their own state. */
+function ColorKeyDemo() {
+  const [fill, setFill] = useState(formatColor([255, 106, 77, 255]));
+  const [stroke, setStroke] = useState<string | null>(null);
+  const [shadow, setShadow] = useState(formatColor([0, 0, 0, 153]));
+  const [key, setKey] = useState<"off" | "between" | "on-key">("between");
+  const easings = ["linear", "eased", "hold", "custom"] as const;
+  const noop = () => {};
+  return (
+    <div className="k-kit-colors" data-kit-colorkey>
+      <ColorField name={u("Fill")} value={fill} onChange={setFill} />
+      <ColorField
+        name={u("Stroke")}
+        value={stroke ?? formatColor([58, 141, 222, 255])}
+        mixed={stroke === null}
+        onChange={setStroke}
+      />
+      <ColorField name={u("Shadow")} value={shadow} onChange={setShadow} />
+      <ColorField name={u("Disabled")} value={fill} onChange={noop} disabled />
+      {/* held in its error, so the floating tip is in the snapshots; room kept under it */}
+      <div className="k-kit-tiproom">
+        <ColorField
+          name={u("Invalid")}
+          value={fill}
+          onChange={noop}
+          error={{ what: t("kit.colorField.hexWhat"), fix: t("kit.colorField.hexFix") }}
+        />
+      </div>
+      <div className="k-kit-row">
+        {easings.map((easing) => (
+          <KeyButton
+            key={easing}
+            state={easing === "linear" ? key : "on-key"}
+            easing={easing}
+            onToggle={() => setKey(key === "on-key" ? "off" : "on-key")}
+            onPrev={() => setKey("between")}
+            onNext={() => setKey("between")}
+            hasPrev={easing !== "linear"}
+            hasNext={easing !== "custom"}
+          />
+        ))}
+        <KeyButton
+          state="off"
+          easing="linear"
+          onToggle={noop}
+          onPrev={noop}
+          onNext={noop}
+          hasPrev={false}
+          hasNext={false}
+        />
+        <KeyButton
+          state="between"
+          easing="eased"
+          onToggle={noop}
+          onPrev={noop}
+          onNext={noop}
+          hasPrev
+          hasNext
+          disabled
+        />
+        <ChevronLeftIcon />
+        <ChevronRightIcon />
+        <KeyframeIcon shape="linear" mark="off" />
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Notes a gesture's start and end on `el` (`data-kit-gestures`, e.g. "start end:false"), so the
+ * real-window tests can see how many times, and how, a drag ended.
+ */
+function logGesture(el: HTMLElement | null, what: string): void {
+  if (el) el.dataset.kitGestures = `${el.dataset.kitGestures ?? ""} ${what}`.trim();
+}
+
 export function KitShowcase({
   toast,
 }: {
@@ -104,12 +218,21 @@ export function KitShowcase({
   const [name, setName] = useState("hello-short");
   const [fps, setFps] = useState(30);
   const [frame, setFrame] = useState(124);
+  const [playhead, setPlayhead] = useState(124);
+  const [range, setRange] = useState<[number, number]>([60, 330]);
+  const [x, setX] = useState(640);
+  const [rotation, setRotation] = useState(12.5);
+  const [spacing, setSpacing] = useState<number | null>(null);
+  const spacingWasMixed = useRef(false);
+  const fieldsBox = useRef<HTMLDivElement>(null);
+  const scrubbersBox = useRef<HTMLDivElement>(null);
   const [safe, setSafe] = useState<Safe>("tiktok");
   const [snap, setSnap] = useState(true);
   const [size, setSize] = useState(100);
   const [withLog, setWithLog] = useState(true);
   const [preset, setPreset] = useState("Kate");
   const [dialog, setDialog] = useState(false);
+  const [dontAsk, setDontAsk] = useState(false);
   const [fullScreen, setFullScreen] = useState(true);
   const [quality, setQuality] = useState<"draft" | "half" | "full">("half");
   const [section, setSection] = useState<"appearance" | "editing" | "video">("appearance");
@@ -228,6 +351,26 @@ export function KitShowcase({
           />
         </div>
         <div className="k-kit-row">
+          {/* The quick value box's parts: a bare Dialog (no header) holding a TextField with a
+              prefix, figures and an error pair on its reserved line */}
+          <Dialog inline open bare title={u("Go to Frame")} onClose={() => {}}>
+            <TextField
+              label={u("Go to Frame, editing")}
+              prefix={u("Go to Frame")}
+              figures
+              reserveError
+              value="4x0"
+              onChange={() => {}}
+              hint={u("Type a frame, a time like 0:02.10, or seconds like 2s")}
+              error={{
+                what: u("Not a frame."),
+                fix: u("Type 0–1439, a time like 0:02.10, or seconds like 2s."),
+              }}
+              end={<Kbd>Enter</Kbd>}
+            />
+          </Dialog>
+        </div>
+        <div className="k-kit-row">
           <Toggle label={u("Snap to frames")} checked={snap} onChange={setSnap} />
           <Toggle label={u("Show safe area")} checked={false} onChange={() => {}} />
           <span className="k-kit-frame">
@@ -245,6 +388,58 @@ export function KitShowcase({
             <span className="k-kit-frame-total"> / 1439</span>
           </span>
         </div>
+        <div className="k-kit-grid" data-kit-fields ref={fieldsBox}>
+          <InlineNumber
+            name={u("X")}
+            value={x}
+            onCommit={setX}
+            onGestureStart={() => logGesture(fieldsBox.current, "start")}
+            onGestureEnd={(kept) => logGesture(fieldsBox.current, `end:${kept}`)}
+            unit={u("px")}
+            scrub
+            error={{ what: u("Not a number."), fix: u("Type a number.") }}
+          />
+          <InlineNumber
+            name={u("Rotation")}
+            value={rotation}
+            onCommit={setRotation}
+            step={0.5}
+            min={-3600}
+            max={3600}
+            unit={u("°")}
+            scrub
+            error={{ what: u("Not a number."), fix: u("Type -3600 to 3600.") }}
+          />
+          <InlineNumber
+            name={u("Letter spacing")}
+            value={spacing ?? 0}
+            mixed={spacing === null}
+            onCommit={setSpacing}
+            onGestureEnd={(kept) => {
+              // a cancelled scrub puts every clip's own value back: here, the mixed state
+              if (!kept && spacingWasMixed.current) setSpacing(null);
+            }}
+            onGestureStart={() => {
+              spacingWasMixed.current = spacing === null;
+            }}
+            step={0.05}
+            unit={u("em")}
+            scrub
+            error={{ what: u("Not a number."), fix: u("Type a number.") }}
+          />
+          <InlineNumber
+            name={u("Blur")}
+            value={0}
+            onCommit={() => {}}
+            min={0}
+            max={100}
+            unit={u("px")}
+            scrub
+            disabled
+            error={{ what: u("Not a number."), fix: u("Type 0 to 100.") }}
+          />
+        </div>
+        <ColorKeyDemo />
         <h3 className="k-kit-head">Choices</h3>
         <div className="k-kit-grid">
           <Slider
@@ -335,13 +530,14 @@ export function KitShowcase({
         </div>
         {/* What a row had no room for (a narrow tab strip's hidden tabs): the button (compact:
             the chevron alone), and the list it opens, a name and an X on each row */}
-        <h3 className="k-kit-head">Lists</h3>
+        <h3 className="k-kit-head">Lists and scrubbers</h3>
         <div className="k-kit-row">
           <MoreButton count={2} label={u("2 more tabs")} expanded={false} onOpen={() => {}} />
           <span {...{ [MORE_COMPACT]: "" }}>
             <MoreButton count={3} label={u("3 more tabs")} expanded={false} onOpen={() => {}} />
           </span>
-          {/* Sections shown in a pane beside them (the Settings dialog): a badge slot each */}
+          {/* Sections shown in a pane beside them (the Settings dialog): a badge slot each, for
+              what a section holds (a search's matches, a lock), never a count of changed values */}
           <span data-kit-seclist className="k-kit-seclist">
             <SectionList
               label={u("Sections")}
@@ -349,7 +545,7 @@ export function KitShowcase({
                 {
                   value: "appearance",
                   title: u("Appearance"),
-                  badge: { icon: <ChangedIcon />, count: 2, words: u("2 changed settings") },
+                  badge: { icon: <SearchIcon />, count: 2, words: u("2 matches") },
                 },
                 { value: "editing", title: u("Editing") },
                 {
@@ -375,6 +571,41 @@ export function KitShowcase({
               }))}
             />
           </div>
+          <div className="k-kit-scrubbers" data-kit-scrubbers ref={scrubbersBox}>
+            <Scrubber
+              frames={450}
+              value={playhead}
+              onChange={setPlayhead}
+              onGestureStart={() => logGesture(scrubbersBox.current, "start")}
+              onGestureEnd={(kept) => logGesture(scrubbersBox.current, `end:${kept}`)}
+              fps={30}
+              format="seconds"
+              ticks="auto"
+              label={u("Playhead")}
+            />
+            <Scrubber
+              frames={450}
+              value={playhead}
+              onChange={setPlayhead}
+              inPoint={range[0]}
+              outPoint={range[1]}
+              onRangeChange={(i, o) => setRange([i, o])}
+              fps={30}
+              format="timecode"
+              ticks="auto"
+              label={u("Playhead")}
+            />
+            <Scrubber
+              frames={1440}
+              value={playhead}
+              onChange={setPlayhead}
+              fps={24}
+              format="frames"
+              ticks="auto"
+              label={u("Playhead")}
+            />
+          </div>
+          <ViewportDemo />
         </div>
       </section>
 
@@ -614,9 +845,6 @@ export function KitShowcase({
           <Tile name="LockIcon">
             <LockIcon />
           </Tile>
-          <Tile name="ChangedIcon">
-            <ChangedIcon />
-          </Tile>
           <Tile name="SearchIcon">
             <SearchIcon />
           </Tile>
@@ -634,6 +862,29 @@ export function KitShowcase({
         >
           {dialogBody}
         </Dialog>
+      </section>
+
+      <section className="k-kit-panel k-kit-wide" aria-label="ConfirmDialog">
+        <h3 className="k-kit-head">ConfirmDialog</h3>
+        <ConfirmDialog
+          inline
+          open
+          title={u("Delete layout preset?")}
+          body={u("The preset is removed from this computer.")}
+          action={u("Delete")}
+          variant="danger"
+          onConfirm={() => {}}
+          onCancel={() => {}}
+        />
+        <ConfirmDialog
+          inline
+          open
+          title={u("Delete 3 clips?")}
+          action={u("Delete")}
+          option={{ label: t("kit.confirm.dontAsk"), checked: dontAsk, onChange: setDontAsk }}
+          onConfirm={() => {}}
+          onCancel={() => {}}
+        />
       </section>
 
       <Dialog

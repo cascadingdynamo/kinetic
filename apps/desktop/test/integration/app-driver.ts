@@ -31,10 +31,12 @@ type Cmd =
   | { id: number; cmd: "folders" }
   | { id: number; cmd: "errors" }
   | { id: number; cmd: "title" }
+  | { id: number; cmd: "closeWindow" }
   | { id: number; cmd: "zoom" }
   | { id: number; cmd: "clipboard" }
   | { id: number; cmd: "nativeMenu" }
   | { id: number; cmd: "desktopName" }
+  | { id: number; cmd: "slowIoMs" }
   | {
       id: number;
       cmd: "dragFiles";
@@ -371,6 +373,7 @@ startWindowApp({
         // The marker goes through the same input queue as every event sent before it (see
         // installTestInput in src/ui/test-hooks.ts for why it cannot overtake them).
         const marker = { keyCode: BARRIER_INPUT.keyCode, modifiers: [...BARRIER_INPUT.modifiers] };
+        // raw-key: the settle marker, a key the page swallows (never a press)
         wc.sendInputEvent({ type: "keyDown", ...marker });
         wc.sendInputEvent({ type: "keyUp", ...marker });
         // Still the page whose count picked n? A reload in between sent the marker to a new page,
@@ -419,10 +422,16 @@ startWindowApp({
         return clipboard.readText();
       case "title":
         return app.window.getTitle();
+      case "closeWindow":
+        // the OS asking the window to close (its close button, Alt+F4); a held close stays open
+        app.window.close();
+        return { open: !app.window.isDestroyed() };
       case "zoom":
         return app.window.webContents.getZoomFactor();
       case "nativeMenu":
         return Menu.getApplicationMenu() !== null || app.window.isMenuBarVisible();
+      case "slowIoMs":
+        return app.slowIoMs;
       case "desktopName":
         // app.setDesktopName() writes it here, and Chromium takes the Wayland app_id and the X11
         // WM_CLASS from it (the name without ".desktop"). Electron has no getter.
@@ -469,14 +478,36 @@ startWindowApp({
         process.kill(wc.getOSProcessId(), "SIGKILL");
         return { ok: true };
       case "quit":
-        setTimeout(() => void app.quit(), 50);
-        // Every process of this app: they end after the browser process does, and on Windows
-        // they hold files in the profile until then, so the harness waits for them before
-        // removing it.
-        return { ok: true, pids: appPids() };
+        throw new Error("quit is answered by the app's quit itself");
     }
   };
   process.on("message", (m: Cmd) => {
+    if (m.cmd === "quit") {
+      // The app's one quit path: the last saves (bounded), then the answer, then the exit once
+      // the answer has gone out. The harness's exit bound then covers only the process ending,
+      // and it hears whether every settings write landed. Every process of this app goes with
+      // it: they end after the browser process does, and on Windows they hold files in the
+      // profile until then, so the harness waits for them before removing it.
+      // A step that throws is answered as the error, and the app still exits (`exitAfterEnd`); if
+      // even the answer fails, the error goes out once more and the app exits with 1.
+      const answer = (reply: Record<string, unknown>) =>
+        new Promise<void>((sent) => {
+          process.send?.({ id: m.id, ...reply, pids: appPids() }, () => sent());
+        });
+      app
+        .quit((written, error) =>
+          answer(
+            error === undefined
+              ? { result: { ok: true, written, pids: appPids() } }
+              : { error: errInfo(error) },
+          ),
+        )
+        .catch(async (e: unknown) => {
+          await answer({ error: errInfo(e) }).catch(() => {});
+          electronApp.exit(1);
+        });
+      return;
+    }
     // each reply carries the app's processes now: the harness waits for them all when it ends
     // the app, however it ends (`tearDown`)
     handle(m).then(

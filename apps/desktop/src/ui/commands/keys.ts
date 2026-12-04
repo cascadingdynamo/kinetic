@@ -39,7 +39,8 @@ function build(mods: Set<string>, key: string): string {
 
 /** The one spelling used to compare shortcuts: "Ctrl+Alt+Shift+Key", key capitalised. */
 export function canonicalShortcut(shortcut: string): string {
-  // "Ctrl++" style (the plus key itself) is not used by Kinetic; a trailing "+" is the key.
+  // A trailing "+" is the plus key itself ("+", "Ctrl++").
+  if (shortcut === "+") return "+";
   const parts = shortcut.endsWith("+")
     ? [...shortcut.slice(0, -2).split("+"), "+"]
     : shortcut.split("+");

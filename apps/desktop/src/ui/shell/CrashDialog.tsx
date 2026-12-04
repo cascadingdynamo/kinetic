@@ -61,6 +61,7 @@ export function CrashDialog() {
         open={session !== null && !viewing}
         title={t("crash.title")}
         onClose={dismiss}
+        describedBy="crash-text"
         footer={
           <>
             {reportId && <Button onClick={() => setViewing(true)}>{t("crash.viewReport")}</Button>}
@@ -78,7 +79,9 @@ export function CrashDialog() {
         footerWrap
       >
         <div data-crash-dialog className="k-stack">
-          <p className="k-crash-text">{reportId ? t("crash.saved") : t("crash.notSaved")}</p>
+          <p id="crash-text" className="k-crash-text">
+            {reportId ? t("crash.saved") : t("crash.notSaved")}
+          </p>
           {lastProject && (
             <p className="k-crash-note">
               {t("crash.notReopened", { project: userText(folderName(lastProject)) })}

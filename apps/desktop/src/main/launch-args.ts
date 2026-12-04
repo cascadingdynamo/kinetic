@@ -48,6 +48,16 @@ export function testHooksEnabled(env: NodeJS.ProcessEnv, isPackaged: boolean): b
 }
 
 /**
+ * How many milliseconds every file step waits (the slow-disk mode, `slowIo`): KINETIC_SLOW_IO as a
+ * positive integer, at most 5000, else 0 (off). Never applies in a packaged build.
+ */
+export function slowIoMs(env: NodeJS.ProcessEnv, isPackaged: boolean): number {
+  const raw = env.KINETIC_SLOW_IO;
+  if (isPackaged || raw === undefined || !/^[0-9]+$/.test(raw)) return 0;
+  return Math.min(Number(raw), 5000);
+}
+
+/**
  * The version the UI reports. KINETIC_TEST_APP_VERSION replaces the built one so golden
  * screenshots do not move with the latest git tag; it needs the test hooks (the same gate as
  * testHooksEnabled) and never applies in a packaged build.

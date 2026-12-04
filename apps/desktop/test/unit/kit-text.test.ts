@@ -52,7 +52,12 @@ const SLOTS: Record<string, [prop: string, type: string][]> = {
     ["caption", 'Text<"label">'],
     ["text", 'Text<"label">'],
   ],
-  "Dialog.tsx": [["title", 'Text<"title">']],
+  "Dialog.tsx": [["title", 'Text<"title" | "confirm">']],
+  "ConfirmDialog.tsx": [
+    ["title", 'Text<"confirm">'],
+    ["body", 'Text<"description">'],
+    ["action", 'Text<"button">'],
+  ],
   "EmptyState.tsx": [
     ["title", 'Text<"emptyTitle">'],
     ["hint", 'Text<"emptyHint">'],
@@ -121,11 +126,19 @@ const SLOTS: Record<string, [prop: string, type: string][]> = {
     ["label", 'Text<"aria">'],
     ["title", 'Text<"tooltip">'],
   ],
+  "ColorField.tsx": [["name", 'Text<"label">']],
+  "error-tip.tsx": [
+    ["what", 'Text<"errorWhat">'],
+    ["fix", 'Text<"errorFix">'],
+  ],
+  "Scrubber.tsx": [["label", 'Text<"aria">']],
   "InlineNumber.tsx": [
     ["valueLabel", 'Text<"aria">'],
     ["label", 'Text<"aria">'],
     ["hint", 'Text<"tooltip">'],
     ["error", 'what: Text<"errorWhat">; fix: Text<"errorFix">'],
+    ["name", 'Text<"label">'],
+    ["unit", 'Text<"label">'],
   ],
 };
 

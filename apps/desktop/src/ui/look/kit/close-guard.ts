@@ -1,0 +1,50 @@
+/**
+ * The close guard: while a question (`confirm`, `confirmEdit`) is open, whatever opened it cannot
+ * close: an overlay (Settings: Escape, its X, a click outside and Ctrl+, all end in
+ * `setOverlay(null)`), a panel (its close button or close command) or the window itself (the
+ * OS's close, Ctrl+Q). The question registers a hold; whoever is about to close asks
+ * `closeHeld()` first and stops if it is true. A held close never cancels or answers the question:
+ * it brings the question forward (the focus goes to it), with no animation.
+ *
+ * The same hold is the app's modality: while a question is open nothing else in the app is usable
+ * (`modalOpen()`: the shortcut handler and the other global key listeners stand down; the native
+ * modal dialog already blocks the pointer and the focus behind it). One place, so a second window
+ * can join it later: it would register its holds here and report them to the others.
+ *
+ * Built once here, not by each caller: `confirm` registers its hold itself, and the shell tells
+ * main while a hold is open (`onHeldChange`) so main holds the window's close too and sends the
+ * page back a "close blocked" (`closeHeld()` again).
+ */
+const holds: (() => void)[] = [];
+const watchers = new Set<(held: boolean) => void>();
+
+/** Registers a hold: `focus` brings its question forward. Returns the release. */
+export function holdClose(focus: () => void): () => void {
+  holds.push(focus);
+  if (holds.length === 1) for (const w of watchers) w(true);
+  return () => {
+    const i = holds.indexOf(focus);
+    if (i < 0) return;
+    holds.splice(i, 1);
+    if (holds.length === 0) for (const w of watchers) w(false);
+  };
+}
+
+/** True while a question is open: the caller must not close. The question is brought forward. */
+export function closeHeld(): boolean {
+  const top = holds.at(-1);
+  if (!top) return false;
+  top();
+  return true;
+}
+
+/** True while a question is open: every shortcut and global key does nothing. */
+export function modalOpen(): boolean {
+  return holds.length > 0;
+}
+
+/** Calls `fn` when the first hold opens (true) and the last one ends (false). */
+export function onHeldChange(fn: (held: boolean) => void): () => void {
+  watchers.add(fn);
+  return () => watchers.delete(fn);
+}

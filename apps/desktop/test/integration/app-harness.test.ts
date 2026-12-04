@@ -14,6 +14,9 @@ import {
   INPUT_WAIT_MS,
   launchApp,
   OPEN_WAIT_MS,
+  press,
+  slowDiskMismatch,
+  typeText,
 } from "./app-harness.js";
 import { gpuHoldMs } from "./electron-harness.js";
 
@@ -59,6 +62,19 @@ async function settleOutcome(a: AppHarness) {
   return { error, ms: Date.now() - t };
 }
 
+describe("slowDiskMismatch: the slow-disk canary every launch runs", () => {
+  it("fails a launch whose app ignores a KINETIC_SLOW_IO that was set", () => {
+    expect(slowDiskMismatch({ KINETIC_SLOW_IO: "400" }, 0)).toMatch(
+      /KINETIC_SLOW_IO=400 is set but the app's file steps are not slowed/,
+    );
+  });
+  it("passes a slowed app, and any app when it isn't set", () => {
+    expect(slowDiskMismatch({ KINETIC_SLOW_IO: "400" }, 400)).toBeUndefined();
+    expect(slowDiskMismatch({}, 0)).toBeUndefined();
+    expect(slowDiskMismatch({ KINETIC_SLOW_IO: "" }, 0)).toBeUndefined();
+  });
+});
+
 describe("app harness", () => {
   it("settle waits for coalesced moves", async () => {
     const a = await start();
@@ -92,17 +108,12 @@ describe("app harness", () => {
 
   it("the marker never reaches the app", async () => {
     const a = await start();
-    a.input({ type: "keyDown", keyCode: "K", modifiers: ["control"] });
-    a.input({ type: "keyUp", keyCode: "K", modifiers: ["control"] });
+    press(a, "K", ["control"]);
     await a.waitFor(
       `${PALETTE} && document.activeElement === document.querySelector('[data-palette] input')`,
       { label: "palette open with its field focused" },
     );
-    for (const ch of "ab") {
-      a.input({ type: "keyDown", keyCode: ch });
-      a.input({ type: "char", keyCode: ch });
-      a.input({ type: "keyUp", keyCode: ch });
-    }
+    typeText(a, "ab");
     await a.waitFor("document.querySelector('[data-palette] input').value === 'ab'", {
       label: "typed into the palette",
     });
@@ -152,8 +163,7 @@ describe("app harness", () => {
   it("expectChange resolves on the change the input causes", async () => {
     const a = await start();
     const opened = a.expectChange(PALETTE, { label: "palette opens" });
-    a.input({ type: "keyDown", keyCode: "K", modifiers: ["control"] });
-    a.input({ type: "keyUp", keyCode: "K", modifiers: ["control"] });
+    press(a, "K", ["control"]);
     await opened;
     expect(await a.ui(PALETTE)).toBe(true);
   });
@@ -176,11 +186,14 @@ describe("app harness", () => {
     await expect(second).rejects.toThrow(/expectChange\(e1's y, already true\): already true/);
     // and the ordinary chained case still works
     const third = a.expectChange(at(150), { label: "third", timeoutMs: 300 });
+    // its failure is expected: handled from the start, so it is never an unhandled rejection
+    // while fourth is still awaited (it can fail first, 300 ms on)
+    const thirdFails = expect(third).rejects.toThrow(/waitFor\(third\): still false/);
     const fourth = a.expectChange(at(303), { label: "fourth" });
     a.input({ type: "mouseMove", x: 303, y: 303 });
     // third never comes true (the pointer skips 150), fourth does
     await expect(fourth).resolves.toBeUndefined();
-    await expect(third).rejects.toThrow(/waitFor\(third\): still false/);
+    await thirdFails;
   });
 
   it("expectChange's first check sees input sent before it, even unsettled", async () => {
@@ -336,6 +349,9 @@ describe("app harness", () => {
 
   it("whenSettled fails naming the work when main keeps starting more", async () => {
     const a = await start();
+    // the start's own work first (its layout save takes a while on a slow disk): the churn is
+    // then the only thing left to name
+    await a.whenSettled();
     // Each call starts as the one before it answers, so a new one is always out before the
     // harness's next look at the page comes back. (A timer left gaps: Windows' ~15.6 ms timer
     // granularity made a 20 ms interval fire about once per look, and a look with no new call

@@ -1,7 +1,7 @@
 /**
  * Text files are checked out with LF everywhere (.gitattributes). A Windows checkout with
  * core.autocrlf=true used to get CRLF, and then the formatter failed every file and the
- * generated-docs check saw changes (found by the Windows tooling CI job, which checks out that
+ * generated-docs check saw changes (found by the Windows CI job, which checks out that
  * way to keep this test meaningful).
  */
 import { execFileSync } from "node:child_process";

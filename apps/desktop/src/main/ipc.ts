@@ -30,6 +30,8 @@ import { SANDBOX_GUIDE_URL } from "../shared/sandbox.js";
 import { coreSetting } from "../shared/settings/core.js";
 import { schemaOf } from "../shared/settings/define.js";
 import { type AppState, StateSchema } from "../shared/state-schema.js";
+import type { FileIo } from "./atomic-file.js";
+import { setCloseHeld } from "./close-hold.js";
 import { findClipSource, openInEditor } from "./editor.js";
 import { asWorker, HostDiagnosticsRelay } from "./host-diagnostics.js";
 import { listSafeZoneSets } from "./library.js";
@@ -81,6 +83,8 @@ export interface BridgeServices {
   safeZonesDir?: string | undefined;
   /** Opens a folder in the file manager (default `shell.openPath`; tests replace it). */
   openFolder?: ((dir: string) => Promise<string>) | undefined;
+  /** The file-I/O seam the project writer uses (the real one, or the slow-disk mode's). */
+  io?: FileIo | undefined;
 }
 
 /** The two file pickers of settings export and import: a path, or null when cancelled. */
@@ -146,7 +150,9 @@ const CHANNELS = [
   "settings:reset",
   "settings:notice",
   "settings:exportTo",
-  "settings:importFrom",
+  "settings:importPlan",
+  "settings:importApply",
+  "settings:importDrop",
   "settings:restore",
   "state:get",
   "state:update",
@@ -156,6 +162,7 @@ const CHANNELS = [
   "window:setFullScreen",
   "window:isFullScreen",
   "window:setTitle",
+  "window:setCloseHeld",
   "clipboard:writeText",
   "library:safeZones",
   "library:showSafeZonesFolder",
@@ -240,18 +247,26 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       return { problem: { key: "settings.export.failed" } };
     }
   });
-  ipcMain.handle("settings:importFrom", async (e) => {
-    requireUi(e, "settings:importFrom");
+  ipcMain.handle("settings:importPlan", async (e) => {
+    requireUi(e, "settings:importPlan");
     const path = await pickers.chooseImport(winOf(e));
     if (!path) return { cancelled: true };
     const read = await readImportFile(path);
     if ("problem" in read) return read;
-    const r = await transfer.importText(read.text);
+    return transfer.plan(read.text);
+  });
+  ipcMain.handle("settings:importApply", async (e, token: unknown) => {
+    requireUi(e, "settings:importApply");
+    const r = await transfer.applyPlan(token);
     if ("problem" in r)
       services.diagnostics?.log("warn", "Settings weren't imported", {
         problem: r.problem.key,
       });
     return r;
+  });
+  ipcMain.handle("settings:importDrop", (e, token: unknown) => {
+    requireUi(e, "settings:importDrop");
+    transfer.dropPlan(token);
   });
   ipcMain.handle("settings:restore", async (e, previous: unknown) => {
     requireUi(e, "settings:restore");
@@ -286,6 +301,11 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       throw new Error("window:setZoom expects a number from 0.8 to 2");
     }
     e.sender.setZoomFactor(factor);
+  });
+  // a question is open in the page: the window's close is held (main/close-hold.ts)
+  ipcMain.handle("window:setCloseHeld", (e, held: unknown) => {
+    if (typeof held !== "boolean") throw new Error("window:setCloseHeld expects true or false");
+    setCloseHeld(e.sender, held);
   });
   ipcMain.handle("window:setFullScreen", (e, on: unknown) => {
     if (typeof on !== "boolean") throw new Error("window:setFullScreen expects true or false");
@@ -479,7 +499,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     // The project-local prefs travel in the open payload, so the page's first frame of the
     // project already has them (the remembered safe-zone set, never None and then the set).
     // Loading never throws; a damaged or unreadable .kinetic/prefs.json is left as it is.
-    const loaded = await ProjectLocalPrefs.load(next.dir);
+    const loaded = await ProjectLocalPrefs.load(next.dir, services.io ?? {});
     if (mine !== latest || wc.isDestroyed()) {
       next.close();
       return { ok: true };
@@ -642,7 +662,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       const r = await applyProjectOperation(
         dir,
         op,
-        {},
+        services.io ?? {},
         (inverse) => {
           const p = inverse.payload as { id?: unknown; value?: unknown } | null;
           if (inverse.type !== "setProjectPref" || typeof p?.id !== "string") return null;

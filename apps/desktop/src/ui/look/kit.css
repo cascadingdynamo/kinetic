@@ -248,7 +248,10 @@ textarea {
   height: var(--k-play-btn);
   color: var(--k-text);
 }
-.k-iconbtn:disabled {
+.k-iconbtn:disabled,
+.k-iconbtn[aria-disabled="true"],
+.k-iconbtn[aria-disabled="true"]:hover,
+.k-iconbtn[aria-disabled="true"]:active {
   background: transparent;
   color: var(--k-faint);
   cursor: default;
@@ -502,6 +505,10 @@ textarea {
 /* The <dialog> is only the frame the browser places (in the top layer, with the backdrop); the
    sheet inside it is what you see, and it is what animates. The dialog itself is never
    transformed and never clips, so a tooltip placed in it is placed against the window. */
+.k-dialog:focus {
+  outline: none;
+}
+
 .k-dialog {
   width: min(var(--k-dialog-w), calc(100vw - 2 * var(--k-space-5)));
   max-height: calc(100vh - 2 * var(--k-space-6));
@@ -566,6 +573,20 @@ textarea {
   padding: 0;
   gap: 0;
   overflow: hidden;
+}
+.k-confirm-swap {
+  display: inline-grid;
+}
+.k-confirm-swap > * {
+  grid-area: 1 / 1;
+}
+.k-confirm-swap > [data-off] {
+  visibility: hidden;
+}
+.k-confirm-text {
+  margin: 0;
+  color: var(--k-text);
+  line-height: var(--k-leading);
 }
 .k-dialog-foot {
   display: flex;
@@ -753,6 +774,60 @@ textarea {
   color: var(--k-faint);
   background: var(--k-panel);
 }
+/* A field with a prefix (TextField `prefix`, the quick value box): the box draws the field's
+   frame, the same border, fill and focus ring as `.k-input`, and the prefix, the text and the end
+   sit in one row inside it. */
+.k-field-box--framed {
+  height: var(--k-control-h);
+  gap: var(--k-space-2);
+  padding: 0 var(--k-space-2);
+  border: var(--k-line-w) solid var(--k-line);
+  border-radius: var(--k-radius);
+  background: var(--k-bg);
+  transition: border-color var(--k-dur-fast) var(--k-ease);
+}
+.k-field-box--framed:hover {
+  border-color: var(--k-line-strong);
+}
+.k-field-box--framed:focus-within {
+  border-color: var(--k-accent);
+  box-shadow: var(--k-shadow-field-focus);
+}
+.k-field-box--framed:has(.k-input[aria-invalid="true"]) {
+  border-color: var(--k-bad);
+}
+.k-field-box--framed .k-input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+}
+.k-field-box--framed .k-field-start,
+.k-field-box--framed .k-field-end {
+  position: static;
+  flex: none;
+  align-items: center;
+  gap: var(--k-space-2);
+}
+/* The field's name in short, before the text: smaller and dim, so the value reads first; never
+   a target. */
+.k-field-prefix {
+  flex: none;
+  padding-right: var(--k-space-1);
+  color: var(--k-dim);
+  font-size: var(--k-text-sm);
+  white-space: nowrap;
+  pointer-events: none;
+}
+/* A value in figures (TextField `figures`): monospaced and tabular, so digits never shift. */
+.k-input--figures {
+  font-family: var(--k-font-mono);
+  font-size: var(--k-text-xl);
+  font-variant-numeric: tabular-nums;
+}
 .k-number {
   position: relative;
   display: flex;
@@ -851,6 +926,27 @@ textarea {
 .k-inline-num-input[aria-invalid="true"] {
   outline-color: var(--k-bad);
 }
+/* The cue (edit({ cue: true }), a command opened the field): the same ring, drawn over the
+   input's own for one fade in. Opacity only: the fill and the number are there at once, nothing
+   moves, grows or changes colour, and it never repeats. The class goes when the fade ends; under
+   reduced motion it is never set and the ring simply shows. */
+.k-inline-num--cue .k-inline-num-input {
+  outline-color: transparent;
+}
+.k-inline-num--cue::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: var(--k-z-raise);
+  width: calc(var(--k-inline-num-len) * 1ch);
+  border-radius: var(--k-radius-sm);
+  outline: var(--k-focus);
+  outline-offset: var(--k-focus-offset);
+  pointer-events: none;
+  animation: k-fade var(--k-dur) var(--k-ease);
+}
 /* The error tip: the icon beside two lines, what is wrong and what to type. */
 .k-inline-num-error {
   display: flex;
@@ -868,6 +964,431 @@ textarea {
   display: inline-flex;
   flex: none;
   color: var(--k-bad);
+}
+
+/* The field form (an Inspector row, look page option D): the name, then a quiet value box with a
+   unit slot. Every part has a fixed width, so no value, unit or state moves anything. */
+.k-inline-num--field {
+  /* the box's padding, border and the unit's gap, and its room: held whatever it shows */
+  --k-num-box-edges: calc(var(--k-space-2) + 2 * var(--k-space-1) + 2 * var(--k-line-w));
+  --k-num-box-w: calc(var(--k-inline-num-ch) * 1ch + var(--k-num-unit-w) + var(--k-num-box-edges));
+  display: inline-grid;
+  grid-template-columns: var(--k-num-name-w) var(--k-num-box-w);
+  align-items: center;
+  gap: var(--k-space-2);
+  width: auto;
+  text-align: left;
+  vertical-align: middle;
+}
+/* No name column (a colour field's alpha): just the box. */
+.k-inline-num--field.k-inline-num--compact {
+  grid-template-columns: var(--k-num-box-w);
+}
+/* A cut name's tooltip anchor fills the column, so the name inside it is cut at the column. */
+.k-inline-num--field > .k-tip-anchor {
+  min-width: 0;
+}
+.k-inline-num-name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--k-dim);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: none;
+}
+/* The name is the scrub handle: the resize cursor says it drags sideways. */
+.k-inline-num--scrub .k-inline-num-name {
+  cursor: ew-resize;
+  touch-action: none;
+}
+.k-inline-num--scrubbing .k-inline-num-name,
+.k-inline-num--scrub .k-inline-num-name:hover {
+  color: var(--k-text);
+}
+/* No border at rest, a border on hover and while scrubbing, the accent border while typing. A
+   value or entry wider than the room grows the box to the left over the name, as an overlay:
+   its column keeps its width, so nothing beside it moves. It is raised only then (and while it
+   has the focus, so its ring is drawn over a neighbour), never at rest. */
+.k-inline-num-box {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-self: end;
+  width: calc(var(--k-inline-num-len) * 1ch + var(--k-num-unit-w) + var(--k-num-box-edges));
+  height: var(--k-num-field-h);
+  padding: 0 var(--k-space-1) 0 var(--k-space-2);
+  border: var(--k-line-w) solid transparent;
+  border-radius: var(--k-radius-sm);
+  background: var(--k-panel-2);
+  cursor: text;
+  transition: border-color var(--k-dur-fast) var(--k-ease);
+}
+.k-inline-num--over .k-inline-num-box,
+.k-inline-num-box:focus-within {
+  z-index: var(--k-z-raise);
+}
+.k-inline-num--scrub .k-inline-num-box {
+  cursor: ew-resize;
+  touch-action: none;
+}
+.k-inline-num-box:hover,
+.k-inline-num--scrubbing .k-inline-num-box {
+  border-color: var(--k-line-strong);
+}
+.k-inline-num--field .k-inline-num-box:focus-within {
+  border-color: var(--k-accent);
+  box-shadow: var(--k-shadow-field-focus);
+  cursor: text;
+}
+.k-inline-num--field .k-inline-num-box:has([aria-invalid="true"]) {
+  border-color: var(--k-bad);
+}
+/* The input draws nothing of its own: the box shows hover, focus and error. */
+.k-inline-num-field {
+  width: calc(var(--k-inline-num-len) * 1ch);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  cursor: inherit;
+}
+/* 3ch of room for the unit's own letters, its gap to the value on top */
+.k-inline-num-unit {
+  box-sizing: content-box;
+  flex: none;
+  width: var(--k-num-unit-w);
+  padding-left: var(--k-space-1);
+  overflow: hidden;
+  color: var(--k-faint);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.k-inline-num--field.k-inline-num--disabled .k-inline-num-name,
+.k-inline-num--field.k-inline-num--disabled .k-inline-num-field {
+  color: var(--k-faint);
+}
+.k-inline-num--field.k-inline-num--disabled .k-inline-num-box,
+.k-inline-num--field.k-inline-num--disabled .k-inline-num-box:hover {
+  border-color: transparent;
+  background: transparent;
+  cursor: default;
+}
+
+/* ---------- ColorField (look/kit/ColorField.tsx) ---------- */
+
+/* InlineNumber's field vocabulary: the name column, then swatch, hex box and alpha in one row of
+   --k-num-field-h parts, so a colour row is as tall as a number row. */
+.k-colorfield {
+  display: grid;
+  grid-template-columns: var(--k-num-name-w) minmax(0, 1fr);
+  align-items: center;
+  gap: var(--k-space-2);
+}
+.k-colorfield-parts {
+  display: flex;
+  align-items: center;
+  gap: var(--k-space-2);
+  min-width: 0;
+}
+.k-colorfield-swatch {
+  position: relative;
+  flex: none;
+  width: var(--k-num-field-h);
+  height: var(--k-num-field-h);
+  overflow: hidden;
+  border: var(--k-line-w) solid var(--k-line-strong);
+  border-radius: var(--k-radius-sm);
+  background-color: var(--k-panel-2);
+  background-image: conic-gradient(
+    var(--k-line) 25%,
+    transparent 0 50%,
+    var(--k-line) 0 75%,
+    transparent 0
+  );
+  background-size: calc(2 * var(--k-swatch-check)) calc(2 * var(--k-swatch-check));
+}
+/* several colours: a diagonal split of two text tones */
+.k-colorfield-swatch[data-mixed] {
+  background-image: linear-gradient(135deg, var(--k-dim) 50%, var(--k-faint) 50%);
+}
+.k-colorfield-swatch:has(.k-colorfield-pick:focus-visible) {
+  outline: var(--k-focus);
+  outline-offset: var(--k-focus-offset);
+}
+.k-colorfield--disabled .k-colorfield-swatch,
+.k-colorfield--disabled .k-inline-num-name {
+  opacity: 0.5;
+}
+.k-colorfield-fill {
+  position: absolute;
+  inset: 0;
+  background-color: var(--k-colorfield);
+}
+/* The system picker's own input, invisible over the swatch: it takes the click and the keys. */
+.k-colorfield-pick {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.k-colorfield-pick:disabled {
+  cursor: default;
+}
+/* The hex box: InlineNumber's quiet box (no border at rest; hover, accent focus, error ring). */
+.k-colorfield-hex {
+  flex: 1 1 var(--k-colorfield-hex-w);
+  min-width: var(--k-colorfield-hex-w);
+  height: var(--k-num-field-h);
+  padding: 0 var(--k-space-2);
+  border: var(--k-line-w) solid transparent;
+  border-radius: var(--k-radius-sm);
+  background: var(--k-panel-2);
+  color: var(--k-text);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  user-select: text;
+  transition: border-color var(--k-dur-fast) var(--k-ease);
+}
+.k-colorfield-hex::placeholder {
+  color: var(--k-faint);
+}
+.k-colorfield-hex:hover {
+  border-color: var(--k-line-strong);
+}
+.k-colorfield-hex:focus {
+  outline: none;
+  border-color: var(--k-accent);
+  box-shadow: var(--k-shadow-field-focus);
+}
+.k-colorfield-hex[aria-invalid="true"] {
+  border-color: var(--k-bad);
+}
+.k-colorfield-hex:disabled {
+  color: var(--k-faint);
+  border-color: transparent;
+  background: transparent;
+}
+
+/* ---------- KeyButton (look/kit/KeyButton.tsx) ---------- */
+
+.k-keybutton {
+  display: inline-flex;
+  align-items: center;
+}
+/* The arrows' room is kept while the value is not animated: hidden, not removed, and out of the
+   Tab order (visibility). */
+.k-keybutton:not([data-animated]) .k-keybutton-arrow {
+  visibility: hidden;
+}
+/* The diamond's state is its colour and fill (an outline, a hollow accent one, an accent fill);
+   the button draws no background square, pressed or not. */
+.k-keybutton-key[data-state="off"] {
+  color: var(--k-faint);
+}
+.k-keybutton-key[data-state="between"],
+.k-keybutton-key[data-state="on-key"] {
+  color: var(--k-accent);
+}
+.k-keybutton .k-keybutton-key[aria-pressed="true"] {
+  background: transparent;
+}
+.k-keybutton .k-keybutton-key[aria-pressed="true"]:hover {
+  background: var(--k-hover);
+}
+.k-keybutton-key[data-state="off"]:hover {
+  color: var(--k-dim);
+}
+.k-keybutton-key[data-state="between"]:hover,
+.k-keybutton-key[data-state="on-key"]:hover {
+  color: var(--k-accent-hover);
+}
+
+/* ---------- Scrubber (look/kit/Scrubber.tsx) ---------- */
+
+/* A time ruler (look page option D): labels on top, ticks along the bottom, an accent playhead
+   with a triangle, and brackets for the in and out points with what lies outside dimmed. Every
+   part sits in the ruler's fixed box: no value, range or format moves anything. */
+.k-scrubber {
+  position: relative;
+  height: var(--k-scrubber-h);
+}
+.k-scrubber-ruler {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--k-radius-sm);
+  background: var(--k-panel-2);
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+}
+.k-scrubber-ruler:focus-visible {
+  outline: var(--k-focus);
+  outline-offset: calc(var(--k-focus-offset) * -1);
+}
+/* ticks and labels are clipped to the ruler's corners; the playhead and brackets are not */
+.k-scrubber-marks {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: var(--k-radius-sm);
+}
+.k-scrubber-tick {
+  position: absolute;
+  bottom: 0;
+  left: calc(var(--k-at) * 100%);
+  width: var(--k-line-w);
+  height: var(--k-scrubber-tick);
+  background: var(--k-line-strong);
+}
+.k-scrubber-tick--major {
+  height: var(--k-scrubber-tick-major);
+  background: var(--k-faint);
+}
+.k-scrubber-label {
+  position: absolute;
+  top: var(--k-space-1);
+  left: calc(var(--k-at) * 100%);
+  padding-left: var(--k-space-1);
+  color: var(--k-dim);
+  font-size: var(--k-text-xs);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  white-space: nowrap;
+}
+/* a label the playhead or a bracket would sit on: hidden, its room kept */
+.k-scrubber-label--under {
+  opacity: 0;
+}
+/* the widest label, measured for the labels' room; never seen */
+.k-scrubber-probe {
+  left: 0;
+  visibility: hidden;
+}
+.k-scrubber-shade {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: var(--k-scrubber-shade);
+  pointer-events: none;
+}
+.k-scrubber-shade--before {
+  left: 0;
+  width: calc(var(--k-scrubber-in) * 100%);
+  border-top-left-radius: var(--k-radius-sm);
+  border-bottom-left-radius: var(--k-radius-sm);
+}
+.k-scrubber-shade--after {
+  left: calc(var(--k-scrubber-out) * 100%);
+  right: 0;
+  border-top-right-radius: var(--k-radius-sm);
+  border-bottom-right-radius: var(--k-radius-sm);
+}
+/* the playhead: an accent line the ruler's height under a triangle on its top edge */
+.k-scrubber-head {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--k-scrubber-value) * 100%);
+  width: var(--k-line-w-strong);
+  translate: -50% 0;
+  background: var(--k-accent);
+  pointer-events: none;
+}
+.k-scrubber-head::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: var(--k-scrubber-head-w);
+  height: var(--k-scrubber-head-h);
+  translate: -50% 0;
+  background: var(--k-accent);
+  clip-path: polygon(0 0, 100% 0, 50% 100%);
+}
+/* an in or out bracket: "[" before the in point, "]" after the out point. The bracket is one
+   half of a ringed box twice its width (::after, clipped), so its corners stay round; ::before
+   widens the grab area past each side. */
+.k-scrubber-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: var(--k-scrubber-handle-w);
+  cursor: ew-resize;
+  touch-action: none;
+}
+.k-scrubber-handle::before {
+  content: "";
+  position: absolute;
+  inset: 0 calc(var(--k-scrubber-handle-hit) * -1);
+}
+.k-scrubber-handle::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 200%;
+  border: var(--k-line-w-strong) solid var(--k-text);
+  border-radius: var(--k-radius-dock);
+  pointer-events: none;
+}
+.k-scrubber-handle:focus-visible {
+  outline: var(--k-focus);
+  outline-offset: var(--k-focus-offset);
+}
+.k-scrubber-handle--in {
+  left: calc(var(--k-scrubber-in) * 100%);
+  translate: -100% 0;
+}
+.k-scrubber-handle--in::after {
+  left: 0;
+  clip-path: inset(0 50% 0 0);
+}
+.k-scrubber-handle--out {
+  left: calc(var(--k-scrubber-out) * 100%);
+}
+.k-scrubber-handle--out::after {
+  right: 0;
+  clip-path: inset(0 0 0 50%);
+}
+.k-scrubber--dragging,
+.k-scrubber--dragging .k-scrubber-ruler {
+  cursor: ew-resize;
+}
+
+/* ---------- Viewport (look/kit/Viewport.tsx) ---------- */
+/* Pan and zoom over content; the content layer sits at the view's offset. */
+.k-viewport {
+  position: relative;
+  overflow: hidden;
+  /* the viewport has every pointer gesture; on axis x a vertical touch scroll stays the page's */
+  touch-action: none;
+}
+.k-viewport--x {
+  touch-action: pan-y;
+}
+.k-viewport--grab {
+  cursor: grab;
+}
+.k-viewport--panning {
+  cursor: grabbing;
+}
+.k-viewport-content {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: max-content;
+  transform-origin: 0 0;
 }
 
 /* ---------- SegmentedControl ---------- */
@@ -1363,10 +1884,44 @@ button.k-status-item:hover {
   margin: 0 var(--k-space-2);
   background: var(--k-line);
 }
+.k-kit-scrubbers {
+  display: grid;
+  flex: 1 1 0;
+  gap: var(--k-space-2);
+  min-width: var(--k-kit-tile-min);
+  padding: 0 var(--k-space-2);
+}
+.k-kit-viewport {
+  flex: 1 1 0;
+  min-width: var(--k-kit-tile-min);
+  height: var(--k-kit-viewport-h);
+}
+.k-kit-viewport-sheet {
+  /* 16 by 9 units, each the token's length times --k-kit-vp-unit (the view's scale) */
+  width: calc(16 * var(--k-kit-viewport-unit) * var(--k-kit-vp-unit));
+  height: calc(9 * var(--k-kit-viewport-unit) * var(--k-kit-vp-unit));
+  background-color: var(--k-panel-2);
+  background-image: conic-gradient(
+    var(--k-line) 25%,
+    transparent 0 50%,
+    var(--k-line) 0 75%,
+    transparent 0
+  );
+  background-size: calc(2 * var(--k-kit-viewport-unit) * var(--k-kit-vp-unit))
+    calc(2 * var(--k-kit-viewport-unit) * var(--k-kit-vp-unit));
+}
 .k-kit-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(var(--k-kit-tile-min), 1fr));
   gap: var(--k-space-4);
+}
+.k-kit-colors {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(var(--k-kit-colorfield-w), 1fr));
+  gap: var(--k-space-4);
+}
+.k-kit-tiproom {
+  padding-bottom: var(--k-kit-tip-room);
 }
 .k-kit-rowbtn {
   align-items: center;
