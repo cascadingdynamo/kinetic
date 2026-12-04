@@ -687,6 +687,26 @@ describe("menu highlight", () => {
   };
   const ACTIVE = "document.activeElement?.textContent";
 
+  it("a move over the item under the pointer selects it, even with no enter (keys moved away)", async () => {
+    // Windows found it: a menu that opens under a resting pointer, or arrow keys that move the
+    // selection off the hovered item, leave the pointer inside an item it never entered again
+    const a = await open();
+    await clickFile(a);
+    const items = (await a.ui(ITEMS)) as Item[];
+    const r =
+      (await a.ui(`(() => { const r = document.querySelector('[role=menu] [role=menuitem]').getBoundingClientRect();
+      return [Math.round(r.left + 20), Math.round(r.top + r.height / 2)]; })()`)) as number[];
+    const [x, y] = [r[0] as number, r[1] as number];
+    a.input({ type: "mouseMove", x, y });
+    await a.waitFor(`${ACTIVE} === ${JSON.stringify(items[0]?.text)}`, { label: "first by hover" });
+    press(a, "Down");
+    await a.waitFor(`${ACTIVE} === ${JSON.stringify(items[1]?.text)}`, { label: "second by key" });
+    a.input({ type: "mouseMove", x: x + 6, y });
+    await a.waitFor(`${ACTIVE} === ${JSON.stringify(items[0]?.text)}`, {
+      label: "the item under the pointer selected again by a move within it",
+    });
+  });
+
   it("opened by click, ArrowDown selects the first item (a disabled one too: it takes focus)", async () => {
     const a = await open();
     await clickFile(a);
