@@ -32,7 +32,6 @@ const HINT = "The Compact layout fits this window better";
 /** On screen now / ever raised on this page (a toast can time out before the test looks). */
 const SHOWN = `[...document.querySelectorAll('.k-toasts .k-toast-text')].filter(t => t.textContent === ${JSON.stringify(HINT)}).length`;
 const RAISED = `window.__kineticTest.toasts().filter(t => t === ${JSON.stringify(HINT)}).length`;
-const L = "window.__kineticLayout";
 const STACKED = `(() => { const g = document.querySelector('[data-dock] .k-tab[data-panel="checks"]')?.closest('.dv-groupview');
   return g ? [...g.querySelectorAll('.k-tab')].length : 0; })()`;
 
