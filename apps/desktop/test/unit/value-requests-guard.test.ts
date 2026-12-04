@@ -5,7 +5,8 @@
  * (where a field's editor handle lives, private to its module) or opens a kit field's editor
  * itself, and no UI module outside values/ and the kit exports an editor opener (the shape G
  * used before: `requestFrameEdit` / `onFrameEditRequest`; any exported name, or `export { … as … }`
- * alias, like `(request|open|on|start|begin|focus|show)…(Edit|Editor|Field)…`). A command module is
+ * alias, like `(request|open|start|begin|focus|show)…(Edit|Editor|Field)…` or `on…(Edit|Editor)…`;
+ * `on…Field…` is left alone, as that is a field's own callback, `onFieldChange`). A command module is
  * one that registers commands or builds Command objects (`: Command[]`, `satisfies Command`). The
  * scan is checked against the old shape so it cannot pass by matching nothing.
  *
@@ -43,7 +44,8 @@ export function commandFindings(file: string, code: string): string[] {
   return out;
 }
 
-const OPENER = /^(?:request|open|on|start|begin|focus|show)\w*(?:Edit|Editor|Field)\w*$/;
+const OPENER =
+  /^(?:(?:request|open|start|begin|focus|show)\w*(?:Edit|Editor|Field)|on\w*(?:Edit|Editor))\w*$/;
 
 /** Editor openers a module exports (`requestFrameEdit`, `onFrameEditRequest`, `openNameEditor`,
     `focusNameField`), declared or in an export list (`export { x as requestFrameEdit }`). */
@@ -106,12 +108,12 @@ describe("value requests: the only way a command opens a field", () => {
     expect(
       openerFindings(
         f,
-        "export const focusNameField = () => {};\nexport class showFrameEditor {}\nconst a = 1;\nexport { a as beginTitleEdit, a as frameEditable };\nexport function onFieldChange() {}",
+        "export const focusNameField = () => {};\nexport class showFrameEditor {}\nconst a = 1;\nexport { a as beginTitleEdit, a as frameEditable };\nexport function onFieldChange() {}\nexport const onTitleEditRequest = 1;",
       ),
     ).toEqual([
       "shell/x.ts exports the editor opener focusNameField",
       "shell/x.ts exports the editor opener showFrameEditor",
-      "shell/x.ts exports the editor opener onFieldChange",
+      "shell/x.ts exports the editor opener onTitleEditRequest",
       "shell/x.ts exports the editor opener beginTitleEdit",
     ]);
     expect(openerScope(join(UI_DIR, "values", "requests.ts"))).toBe(false);
