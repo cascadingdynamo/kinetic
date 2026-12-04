@@ -139,7 +139,8 @@ function PaletteBody({ close }: { close: () => void }) {
             return (
               // biome-ignore lint/a11y/useSemanticElements: a group of options inside a listbox (APG), not a form's fieldset
               <div
-                key={`${head}-${from}`}
+                // by its header alone: a row added above it shifts `from`, not the group
+                key={head}
                 role="group"
                 aria-labelledby={headId(from)}
                 className="k-palette-group"

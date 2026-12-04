@@ -422,4 +422,44 @@ describe("the palette's Menu rows", () => {
     );
     await until(app, `${CHECKED} === ${JSON.stringify(was === "true" ? "false" : "true")}`);
   });
+
+  it("a row added above a group keeps that group's element (keyed by its header)", async () => {
+    app = await launchApp({ size: [1280, 800] });
+    await open(app);
+    const GROUPS = "[...document.querySelectorAll('[data-palette] [role=group]')]";
+    // mark each group's element; a remounted group loses its mark
+    await app.ui(`(${GROUPS}.forEach((g) => { g.__mark = true; }), 0)`);
+    const n = (await app.ui(`${ROWS}.length`)) as number;
+    const done = app.expectChange(`${ROWS}.length === ${n + 1}`);
+    await app.ui(
+      "window.__kineticTest.api.registerCommand({ id: 'test.added', title: 'Zqx Added', category: 'File', run: () => {} }), 0",
+    );
+    await done;
+    // a group after File's moved down a row, yet it is the same element
+    expect(
+      await app.ui(
+        `${GROUPS}.filter((g) => !g.__mark).map((g) => g.querySelector('.k-palette-head').textContent)`,
+      ),
+    ).toEqual([]);
+  });
+
+  it("Focus Mode (Ctrl+B's command) turned on with the palette open checks its row", async () => {
+    // toggleFocus says the check changed once, after Focus Mode is on: a notify sent while the
+    // state still read off would leave the row unchecked. Ctrl+B itself can't be pressed here:
+    // the palette's field is a text field, which keeps its keys, so the command runs as an
+    // extension or agent would run it.
+    app = await launchApp({ size: [1280, 800], folder: EXAMPLE_PROJECT });
+    await until(app, "!!window.__kineticPreview?.store.getState().project");
+    await find(app, "focus mode", "Focus Mode");
+    const CHECKED =
+      "document.querySelector('[data-palette] .k-menu-row--active').getAttribute('aria-checked')";
+    expect(await app.ui(CHECKED)).toBe("false");
+    // what Focus Mode reads at each notice: a row re-read then shows what it says
+    await app.ui(`(window.__said = [], window.__kineticTest.commands.subscribeCommandStates(
+      () => window.__said.push(window.__kineticLayout.inFocusMode())), 0)`);
+    await app.ui("window.__kineticTest.api.runCommand('layout.toggleFocus').then(() => 0)");
+    await until(app, `${CHECKED} === "true"`);
+    expect(await app.ui("window.__said")).toEqual([true]);
+    expect(await app.ui(PALETTE)).toBe(true);
+  });
 });

@@ -156,9 +156,9 @@ export const menus = {
     note: "Command palette, the line under the list: what Enter does on Keyboard Shortcuts (a dialog listing every shortcut opens).",
   },
   "palette.does.exportSettings": {
-    text: "Opens a save window to export your settings",
+    text: "Opens a file picker to export settings",
     slot: "description",
-    note: "Command palette, the line under the list: what Enter does on Export Settings… (the system's save window opens to pick the file).",
+    note: "Command palette, the line under the list: what Enter does on Export Settings… (the system's file picker opens to choose where the settings file is saved).",
   },
   "palette.does.importSettings": {
     text: "Opens a file picker to import settings",
