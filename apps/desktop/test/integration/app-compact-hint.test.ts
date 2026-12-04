@@ -88,10 +88,15 @@ describe("the Compact layout suggestion", () => {
     expect(before).not.toBe(2);
   });
 
-  it("a resize on the start screen asks nothing; the open project then gets the one suggestion", async () => {
+  it("a resize on the start screen asks nothing; the open project then gets the one suggestion", async (ctx) => {
     const userDataDir = await primed([1500, 900]);
     const a = await launch({ size: [1500, 900], userDataDir });
     await a.waitFor(`${START} && !!document.querySelector('.k-start-recent-item') && ${ARMED}`);
+    // The test starts wide, then narrows. A screen too small for a wide window (a small CI
+    // display clamps it) cannot make the wide state, so the case is skipped there, not weakened.
+    const screenWidth = (await a.ui("screen.availWidth")) as number;
+    if (screenWidth < 1400)
+      ctx.skip(`the screen is ${screenWidth}px wide, too small for a window above 1400px`);
     expect(await a.ui("window.innerWidth >= 1400")).toBe(true);
     await a.resize(1200, 800);
     await a.waitFor("window.innerWidth < 1400");
