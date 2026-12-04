@@ -143,7 +143,7 @@ export const startCrash = {
   "report.includeOutput.none": {
     text: "This report has no Output log.",
     slot: "tooltip",
-    note: "Tooltip of the greyed Include Output Log checkbox: the report has no Output lines.",
+    note: "Tooltip of the grayed Include Output Log checkbox: the report has no Output lines.",
   },
   "report.includeSystem": {
     text: "Include System Info",

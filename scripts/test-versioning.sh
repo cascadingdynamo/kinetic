@@ -57,12 +57,23 @@ c "docs: more"; git reset -q --hard HEAD~1
 c "chore!: drop"
 ok "breaking chore is minor" "0.2.0" "$(nv)"
 
+new_repo d
+c "feat: a"; git tag -a v0.3.0 -m v0.3.0
+c "lang(strings): add English (UK)"
+ok "lang alone is patch" "0.3.1" "$(nv)"
+ok "lang is listed under Languages" "1" "$("$BIN/git-cliff" --config cliff.toml --unreleased 2>/dev/null | grep -c '^### Languages')"
+c "fix: b"
+ok "lang and fix are still patch" "0.3.1" "$(nv)"
+c "feat: c"
+ok "feat beats lang" "0.4.0" "$(nv)"
+
 lint() { printf '%s\n' "$1" | "$BIN/commitlint" --config "$ROOT/commitlint.config.js" >/dev/null 2>&1; echo $?; }
 ok "reject 'added stuff'" 1 "$(lint 'added stuff')"
 ok "reject 'Feat: x'" 1 "$(lint 'Feat: x')"
 ok "accept scoped feat" 0 "$(lint 'feat(engine): add easing')"
 ok "accept breaking fix" 0 "$(lint 'fix!: drop field')"
 ok "accept spike" 0 "$(lint 'spike: try thing')"
+ok "accept lang" 0 "$(lint 'lang(strings): add English (UK)')"
 ok "accept co-author trailer" 0 "$(lint 'ci: x
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>')"

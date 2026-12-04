@@ -167,7 +167,7 @@ describe("a value in words", () => {
     expect(valueText(RUN_SIZE, 2)).toBe("2 MB");
     expect(valueText(INCLUDE, true)).toBe("On");
     expect(valueText(INCLUDE, false)).toBe("Off");
-    expect(valueText(LANGUAGE, "en")).toBe("English");
+    expect(valueText(LANGUAGE, "en")).toBe("English (US)");
     expect(valueText(EDITOR, "")).toBe("Empty");
   });
 });
