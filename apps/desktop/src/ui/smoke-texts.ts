@@ -20,11 +20,11 @@ export function shownTexts(keys: readonly string[]): Record<string, string | nul
 
 declare global {
   interface Window {
-    __kineticSmokeTexts?: typeof shownTexts;
+    kineticSmokeTexts?: typeof shownTexts;
   }
 }
 
 /** Makes `shownTexts` reachable from main (`executeJavaScript`) in every build. */
 export function exposeSmokeTexts(win: Window): void {
-  win.__kineticSmokeTexts = shownTexts;
+  win.kineticSmokeTexts = shownTexts;
 }
