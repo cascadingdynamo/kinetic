@@ -671,6 +671,7 @@ describe("safe zones: registered settings (Task 18)", () => {
       label: "None again",
     });
     expect(await a.ui("document.querySelector('[data-safe-zones]')")).toBe(null);
+    await a.whenSettled(); // the prefs write is on disk before it is read
     expect(JSON.parse(readFileSync(join(first, ".kinetic", "prefs.json"), "utf8")).values).toEqual({
       [LAST_SET]: "reels",
     });

@@ -1,0 +1,175 @@
+/**
+ * The one ending sequence of a window session (owner rule: quit, close and restart all end the
+ * same way). `endRun` stops the agents' work, then saves (the last writes, bounded:
+ * `finishQuitWrites`), flushes the log and marks the session clean. Every way out runs it, and
+ * adds only its own exit:
+ * - a closed window, Ctrl+C, SIGTERM, a shutdown: Electron's `app.quit()`, held in `before-quit`
+ *   until `endRun` has finished (`holdQuitForWrites`), then let go on;
+ * - the test driver: `exitAfterEnd`, then `app.exit(code)`;
+ * - the smoke check (`smoke.ts`): `endRun`, then stdout drained and `app.exit(code)`;
+ * - later, a restart: `endRun({ strict: true })`, then relaunch and exit.
+ * The one exception is Windows logoff and shutdown (`session-end.ts`): Electron ends the process
+ * as soon as that event's listeners return, so it writes everything synchronously instead.
+ */
+
+export interface EndRunSteps {
+  /** Stops the agents' work (a no-op until M3's agent work lands). */
+  stopAgents: () => Promise<void>;
+  /** The last writes (`finishQuitWrites`): true once every one has landed. */
+  finishWrites: () => Promise<boolean>;
+  flushLog: () => Promise<void>;
+  markClean: () => void;
+}
+
+/** Ends the run; true once every settings write landed. `strict`: throws when one didn't. */
+export type EndRun = (o?: { strict?: boolean }) => Promise<boolean>;
+
+export function makeEndRun(steps: EndRunSteps): EndRun {
+  return async ({ strict = false } = {}) => {
+    await steps.stopAgents();
+    const written = await steps.finishWrites();
+    await steps.flushLog();
+    steps.markClean();
+    if (strict && !written) throw new Error("settings writes still running at the end");
+    return written;
+  };
+}
+
+/** Real time the ending waits for the log's last lines at most. */
+export const LOG_FLUSH_WAIT_MS = 2000;
+
+/**
+ * The log's flush (an append the ending waits on), bounded so a hung disk can't hold the quit.
+ * A flush still running at the bound is said on stderr (not in the log, which is what's stuck);
+ * a flush that fails is the log's own business and says nothing here. `wait` is the clock
+ * (a test passes a gate).
+ */
+export async function boundLogFlush(
+  flush: () => Promise<void>,
+  o: {
+    boundMs?: number;
+    wait?: (ms: number) => Promise<void>;
+    timedOut?: (ms: number) => void;
+  } = {},
+): Promise<void> {
+  const boundMs = o.boundMs ?? LOG_FLUSH_WAIT_MS;
+  const wait = o.wait ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms).unref()));
+  const timedOut =
+    o.timedOut ??
+    ((ms: number) => {
+      process.stderr.write(`kinetic: the log was still being written ${ms} ms into the quit\n`);
+    });
+  let ended = false;
+  const flushed = flush().then(
+    () => {
+      ended = true;
+    },
+    () => {
+      ended = true;
+    },
+  );
+  await Promise.race([flushed, wait(boundMs)]);
+  if (!ended) timedOut(boundMs);
+}
+
+/**
+ * `endRun`, then `beforeExit` (the test driver answers there), then the exit, which runs
+ * whatever fails before it, so the app can't be left running: code 1 when the ending threw
+ * (`beforeExit` is told the error, then it is thrown on), 0 otherwise.
+ */
+export async function exitAfterEnd(o: {
+  endRun: EndRun;
+  beforeExit?: ((written: boolean, error?: unknown) => Promise<void>) | undefined;
+  exit: (code: number) => void;
+}): Promise<void> {
+  let written = false;
+  let failed: { error: unknown } | undefined;
+  try {
+    written = await o.endRun();
+  } catch (error) {
+    failed = { error };
+  }
+  try {
+    await o.beforeExit?.(written, failed?.error);
+  } finally {
+    o.exit(failed ? 1 : 0);
+  }
+  if (failed) throw failed.error;
+}
+
+/** The part of Electron's `app` the quit hold uses. */
+export interface QuitApp {
+  on(event: "before-quit", fn: (e: { preventDefault(): void }) => void): void;
+  quit(): void;
+}
+
+/**
+ * Holds every quit that goes through `before-quit` (a closed window, Ctrl+C, SIGTERM) until
+ * `finish` (`endRun`) has ended, then quits again; `will-quit` can't wait. First it asks the
+ * close guard (`closeHeld`, close-hold.ts): when a question holds the window's close, the quit
+ * won't happen, so nothing is ended (no agents stopped, no session marked clean in a live app)
+ * and the quit goes on to be cancelled by the guard, as before. A system quit is never held. A
+ * quit made during the wait joins it. The quit made after the wait passes once: the
+ * `before-quit` it lets through arms the hold again. An ending that throws is told to `failed`
+ * and the quit still goes on.
+ */
+export function holdQuitForWrites(
+  app: QuitApp,
+  finish: () => Promise<unknown>,
+  o: {
+    closeHeld?: () => boolean;
+    /** The session runs on after all (a question opened during the ending): mark it running. */
+    resumed?: () => void;
+    failed?: (error: string) => void;
+  } = {},
+): void {
+  const failed = o.failed ?? (() => {});
+  const resumed = o.resumed ?? (() => {});
+  let guardFailed = false;
+  /** Asks the close guard; one that throws counts as "not held" (the ending must run), said once. */
+  const closeHeld = () => {
+    try {
+      return o.closeHeld?.() ?? false;
+    } catch (error) {
+      if (!guardFailed) failed(String(error));
+      guardFailed = true;
+      return false;
+    }
+  };
+  /** The ending is running (a quit made meanwhile joins it). */
+  let waiting = false;
+  /** The ending is over: the next `before-quit` is the quit after it. */
+  let finished = false;
+  app.on("before-quit", (e) => {
+    if (finished) {
+      // this is the quit after the wait: let it go, and arm the hold for the next one
+      finished = false;
+      return;
+    }
+    // a question holds the close: this quit will be cancelled, so end nothing
+    if (!waiting && closeHeld()) return;
+    e.preventDefault();
+    if (waiting) return;
+    waiting = true;
+    void finish()
+      .catch((error: unknown) => failed(String(error)))
+      .finally(() => {
+        waiting = false;
+        if (closeHeld()) {
+          // A question opened while the ending ran: the close would be cancelled, so the app
+          // runs on. The session goes back to running, there is no quit again, and the hold is
+          // armed for the next one. stopAgents is a no-op until M3: agent work added then must
+          // make its stop resumable (or block input during the hold), since it was stopped.
+          // the chain is voided: a resume that throws is logged, never an unhandled rejection
+          try {
+            resumed();
+          } catch (error) {
+            failed(String(error));
+          }
+          return;
+        }
+        finished = true;
+        app.quit();
+      });
+  });
+}

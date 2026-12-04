@@ -122,13 +122,21 @@ describe("localesDirFor", () => {
 
 describe("language names and options", () => {
   it("names each language in itself, not in the current language", () => {
-    expect(languageName("en")).toBe("English");
     expect(languageName("de")).toBe("Deutsch");
     expect(languageName("de-DE")).toBe(
       new Intl.DisplayNames(["de-DE"], { type: "language" }).of("de-DE"),
     );
     // no name known: the code itself
     expect(languageName("xx")).toBe("xx");
+  });
+
+  it("tells the two Englishes apart: Intl alone says only English and British English", () => {
+    expect(languageName("en")).toBe("English (US)");
+    expect(languageName("en-GB")).toBe("English (UK)");
+    // a region of English we have no word for keeps the Intl name
+    expect(languageName("en-AU")).toBe(
+      new Intl.DisplayNames(["en-AU"], { type: "language" }).of("en-AU"),
+    );
   });
 
   it("checks the code's shape", () => {
@@ -141,7 +149,7 @@ describe("language names and options", () => {
   it("makes options with a name, never a strings key: no language file can rename English", () => {
     expect(languageOptions(["de", "en"])).toEqual([
       { value: "de", name: "Deutsch" },
-      { value: "en", name: "English" },
+      { value: "en", name: "English (US)" },
     ]);
   });
 
@@ -154,7 +162,7 @@ describe("language names and options", () => {
     expect(resolveValue(lang, "zz", true)).toEqual({ value: "en", bad: true });
     // the shared declaration is unchanged: English only
     expect(CORE_SETTINGS.find((d) => d.id === LANGUAGE)).toBe(before);
-    expect(before.kind.options).toEqual([{ value: "en", name: "English" }]);
+    expect(before.kind.options).toEqual([{ value: "en", name: "English (US)" }]);
     // every other setting is the same object
     expect(defs.filter((d) => d.id !== LANGUAGE)).toEqual(
       CORE_SETTINGS.filter((d) => d.id !== LANGUAGE),
@@ -222,7 +230,7 @@ describe("loadLanguage (the page's start)", () => {
     await startPage({});
     const def = rt.listSettings().find((d) => d.id === LANGUAGE) as EnumSetting;
     expect(def.kind.options).toEqual([
-      { value: "en", name: "English" },
+      { value: "en", name: "English (US)" },
       { value: "xx", name: "xx" },
     ]);
     expect(s.currentLocale()).toBe("en");

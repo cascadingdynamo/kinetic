@@ -34,6 +34,24 @@ jobs:
     # Launches Electron (sandbox on) under a virtual X display and runs the integration tests.
     # Golden frames are compared only against test/golden/linux-ci; until that exists they are
     # skipped and logged (the references in test/golden/linux come from the owner's machine).
+    # The other two entries run it on a slow disk (issue #113): KINETIC_SLOW_IO makes every app
+    # file step (read, write, rename, delete, listing) wait 400 ms, so a test that races real disk
+    # work fails here on every pull request, not only on the Windows runner. Test builds only: a
+    # packaged app ignores it. That run takes about 24 min, so it is split in two shards (vitest
+    # --shard, by file), each well inside the timeout; every launch in either one checks that the
+    # app really slows its disk (slowDiskMismatch in app-harness.ts). All three run on every pull
+    # request, and a merge waits for every check to be green.
+    name: integration${{ matrix.slow_io && format(' (slow disk {0}/2)', matrix.shard) || '' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - slow_io: ""
+            shard: ""
+          - slow_io: "400"
+            shard: "1"
+          - slow_io: "400"
+            shard: "2"
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -60,12 +78,14 @@ jobs:
       - name: Integration tests
         env:
           KINETIC_VDISPLAY: xvfb
-        run: npm run test:integration -- --silent=false
+          KINETIC_SLOW_IO: ${{ matrix.slow_io }}
+          SHARD: ${{ matrix.shard && format('--shard={0}/2', matrix.shard) || '' }}
+        run: npm run test:integration -- --silent=false $SHARD
       # The kit snapshot report and the actual images (what seeds a linux-ci baseline folder later).
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          name: kit-snapshots
+          name: kit-snapshots${{ matrix.slow_io && format('-slow-io-{0}', matrix.shard) || '' }}
           path: apps/desktop/test/kit-snapshots/out/
           if-no-files-found: warn
           retention-days: 7

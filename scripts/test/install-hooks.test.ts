@@ -1,7 +1,7 @@
 /**
  * `npm install` / `npm ci` point git at the repo's hooks (the `prepare` script). It used to be a
  * POSIX shell line (`>/dev/null`, `|| true`) that cmd.exe cannot run, so on Windows the hooks
- * were never installed and nothing said so (found by the Windows tooling CI job).
+ * were never installed and nothing said so (found by the Windows CI job).
  */
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";

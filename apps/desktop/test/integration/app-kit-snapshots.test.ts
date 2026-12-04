@@ -28,6 +28,7 @@ import {
   typeText,
 } from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
+import { layoutSettled } from "./layout-settled.js";
 import { machineId } from "./machine-id.js";
 import {
   compareShot,
@@ -85,24 +86,6 @@ async function settle(): Promise<void> {
     timeout: INPUT_WAIT_MS,
     interval: 20,
   });
-}
-
-/** Waits until an element stops moving (same rectangle on two frames in a row). */
-async function settledRect(selector: string): Promise<void> {
-  await vi.waitFor(
-    async () =>
-      expect(
-        await app.ui(`(async () => {
-          const el = document.querySelector(${JSON.stringify(selector)});
-          if (!el || el.style.visibility === 'hidden') return false;
-          const r = () => JSON.stringify(el.getBoundingClientRect());
-          const a = r();
-          await new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
-          return a === r();
-        })()`),
-      ).toBe(true),
-    { timeout: INPUT_WAIT_MS, interval: 20 },
-  );
 }
 
 /** The texts in the app's own toast stack (not the showcase's inline Toast demo). */
@@ -223,7 +206,7 @@ describe("kit snapshots", () => {
     expect(titles).toBeGreaterThan(0);
     expect(presses).toBe(titles + 1);
     expect(await app.ui("document.activeElement?.getAttribute('aria-label')")).toBe("Play");
-    await settledRect("[role=tooltip]");
+    await layoutSettled(app, "[role=tooltip]");
     await shot("kit-focus", ctx);
   });
 
@@ -235,7 +218,7 @@ describe("kit snapshots", () => {
       document.querySelector('[aria-label="ConfirmDialog"]')?.scrollIntoView({ block: "start" });
       return true;
     })()`);
-    await settledRect('[aria-label="ConfirmDialog"]');
+    await layoutSettled(app, '[aria-label="ConfirmDialog"]');
     await shot("kit-confirm", ctx);
   });
 });
@@ -477,14 +460,32 @@ describe("InlineNumber field in the real window", () => {
   });
 
   it("a cut name ends in an ellipsis inside its column", async () => {
-    const [nameX, , nameW] = await rect(2, ".k-inline-num-name");
-    const [boxX] = await rect(2, ".k-inline-num-box");
-    expect(nameX + nameW).toBeLessThanOrEqual(boxX);
-    expect(
-      await app.ui(
-        `(() => { const n = document.querySelector(${part(2, ".k-inline-num-name")}); return n.scrollWidth > n.clientWidth; })()`,
-      ),
-    ).toBe(true);
+    // Whether "Letter spacing" fits the 84 px column depends on the system font (Noto Sans
+    // cuts it, the narrower Segoe UI on Windows does not), so the column is narrowed to half
+    // the name's width in the real font: the name is cut on every system.
+    const name = `document.querySelector(${part(2, ".k-inline-num-name")})`;
+    const fieldEl = `${name}.closest(".k-inline-num--field")`;
+    const natural = (await app.ui(`${name}.scrollWidth`)) as number;
+    await app.ui(
+      `(${fieldEl}.style.setProperty("--k-num-name-w", "${Math.floor(natural / 2)}px"), true)`,
+    );
+    try {
+      // the cut name moves into its tooltip's anchor (a new element, measured after a render)
+      await app.waitFor(`${name}.parentElement.classList.contains("k-tip-anchor")`, {
+        label: "the cut name has its tooltip",
+      });
+      const [nameX, , nameW] = await rect(2, ".k-inline-num-name");
+      const [boxX] = await rect(2, ".k-inline-num-box");
+      expect(nameX + nameW).toBeLessThanOrEqual(boxX);
+      expect(
+        await app.ui(
+          `(() => { const n = ${name}; return n.scrollWidth > n.clientWidth && getComputedStyle(n).textOverflow === "ellipsis"; })()`,
+        ),
+      ).toBe(true);
+    } finally {
+      await app.ui(`(${fieldEl}.style.removeProperty("--k-num-name-w"), true)`);
+      await app.settle();
+    }
   });
 
   it("a disabled field takes no focus, no typing and no scrub", async () => {

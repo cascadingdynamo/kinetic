@@ -5,6 +5,23 @@
  */
 export const SMOKE_TIMEOUT_MS = 60_000;
 
+/** The most keys the smoke check may ask the page for. */
+export const SMOKE_KEYS_MAX = 40;
+
+/**
+ * The strings keys scripts/package/smoke.sh names in KINETIC_SMOKE_KEYS (a JSON array of
+ * texts): the first 40, or none when the value is anything else.
+ */
+export function smokeKeysFromEnv(env: Record<string, string | undefined>): string[] {
+  try {
+    const v: unknown = JSON.parse(env.KINETIC_SMOKE_KEYS ?? "");
+    if (!Array.isArray(v) || !v.every((k) => typeof k === "string")) return [];
+    return v.slice(0, SMOKE_KEYS_MAX);
+  } catch {
+    return [];
+  }
+}
+
 export interface SmokeOptions {
   env: Record<string, string | undefined>;
   userData: string;
@@ -12,7 +29,7 @@ export interface SmokeOptions {
   sandbox: boolean;
   /**
    * More facts for the ok line, read once the shell has mounted: the languages this build has and
-   * the menu bar's words, so the smoke check can see a language file read from inside the
+   * the shown texts of the keys the check names, so the smoke check can see a language file read from inside the
    * package. They never replace the line's own keys; if they can't be read, the line says why
    * (`factsError`) and is still ok.
    */
@@ -87,21 +104,21 @@ export function readyWhenShellMounts(
 }
 
 export interface SmokeExitDeps {
-  flush(): Promise<void>;
-  markCleanExit(): void;
+  /** The session's one ending sequence (`endRun`, end-run.ts): saves, log, clean-exit mark. */
+  end(): Promise<unknown>;
   /** Lets the stdout line leave before the process ends. */
   drain(): Promise<void>;
   exit(code: number): void;
 }
 
 /**
- * Ends the app like a normal quit (flush diagnostics, mark the session clean), so a smoke run
- * does not make the next launch say Kinetic closed unexpectedly. `app.exit` skips `will-quit`.
+ * Ends the app like a normal quit (the session's one ending sequence: saves, log, clean-exit
+ * mark), so a smoke run does not make the next launch say Kinetic closed unexpectedly. Then the
+ * stdout line leaves and the app exits (`app.exit` skips `will-quit`), even if the ending threw.
  */
 export async function smokeExit(code: number, d: SmokeExitDeps): Promise<void> {
   try {
-    await d.flush();
-    d.markCleanExit();
+    await d.end();
     await d.drain();
   } finally {
     d.exit(code);

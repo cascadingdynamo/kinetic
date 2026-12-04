@@ -40,6 +40,15 @@ const lines = (file: string) =>
         .map((l) => JSON.parse(l) as { text: string; level: string })
     : [];
 
+/**
+ * Waits until the page's Output shows what `js` checks for, then until main has written it
+ * (every line reaches the run file through the page's `output:append` call).
+ */
+async function saved(app: AppHarness, js: string) {
+  await app.waitFor(js, { label: "the page's Output has the line" });
+  await app.whenSettled();
+}
+
 describe("Output run log", () => {
   it("a bad safe-zone file in the user library is named once in Output; a good one is read", async () => {
     const diagnosticsDir = temp();
@@ -81,9 +90,8 @@ describe("Output run log", () => {
     const latest = join(diagnosticsDir, "output", "latest.jsonl");
     const wanted =
       "Couldn't read safe zones from broken.json: It isn't valid JSON: the first mistake is on line 3, column 1.";
-    await vi.waitFor(() => expect(lines(latest).map((l) => l.text)).toContain(wanted), {
-      timeout: INPUT_WAIT_MS,
-    });
+    await saved(app, `window.__kineticTest.output().includes(${JSON.stringify(wanted)})`);
+    expect(lines(latest).map((l) => l.text)).toContain(wanted);
     // The bridge call itself: names and parsed JSON only, and a second read adds no Output line.
     const files = (await app.ui(
       "window.kinetic.library.safeZones().then((f) => f.map((e) => [e.file, 'json' in e]))",
@@ -92,6 +100,7 @@ describe("Output run log", () => {
       ["broken.json", false],
       ["tv.json", true],
     ]);
+    await app.whenSettled();
     expect(lines(latest).filter((l) => l.text === wanted)).toHaveLength(1);
   }, 60000);
 
@@ -100,11 +109,8 @@ describe("Output run log", () => {
     const app = await launchApp({ size: [1280, 800], diagnosticsDir, folder: EXAMPLE_PROJECT });
     apps.push(app);
     const latest = join(diagnosticsDir, "output", "latest.jsonl");
-    await vi.waitFor(
-      () =>
-        expect(lines(latest).map((l) => l.text)).toEqual([expect.stringMatching(/^Opened \S+/)]),
-      { timeout: INPUT_WAIT_MS },
-    );
+    await saved(app, "window.__kineticTest.output().some((t) => t.startsWith('Opened '))");
+    expect(lines(latest).map((l) => l.text)).toEqual([expect.stringMatching(/^Opened \S+/)]);
     const runs = readdirSync(join(diagnosticsDir, "output")).filter((f) => f.startsWith("run-"));
     expect(runs).toHaveLength(1);
     expect(lines(join(diagnosticsDir, "output", runs[0] as string))).toEqual(lines(latest));
@@ -121,6 +127,7 @@ describe("Output run log", () => {
     await app.ui(
       `window.kinetic.output.append({ id: 2, time: 2, level: "info", source: "x", text: "t".repeat(9000), detail: "d".repeat(30000) }).then(() => true)`,
     );
+    await app.whenSettled();
     const saved = readFileSync(join(diagnosticsDir, "output", "latest.jsonl"), "utf8")
       .split("\n")
       .filter(Boolean)
@@ -146,11 +153,19 @@ describe("Output run log", () => {
         : undefined;
       return id ? join(crashes, id, "report.json") : undefined;
     };
-    await vi.waitFor(() => expect(reportFile()).toBeDefined(), { timeout: INPUT_WAIT_MS });
-    const report = JSON.parse(readFileSync(reportFile() as string, "utf8")) as {
-      id: string;
-      outputTail?: { text: string }[];
-    };
+    // a report is written by main from the page's error event, which whenSettled does not
+    // count: wait until one is there and parses (it can be seen before its bytes are)
+    const report = await vi.waitFor(
+      () => {
+        const file = reportFile();
+        if (!file) throw new Error("no crash report yet");
+        return JSON.parse(readFileSync(file, "utf8")) as {
+          id: string;
+          outputTail?: { text: string }[];
+        };
+      },
+      { timeout: INPUT_WAIT_MS },
+    );
     expect(report.outputTail?.map((e) => e.text)).toEqual([expect.stringMatching(/^Opened /)]);
   }, 90000);
 });

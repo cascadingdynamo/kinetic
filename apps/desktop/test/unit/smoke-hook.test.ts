@@ -9,6 +9,7 @@ import {
   readyWhenShellMounts,
   SHELL_MOUNTED_CHANNEL,
   smokeExit,
+  smokeKeysFromEnv,
 } from "../../src/main/smoke.js";
 
 function setup(env: Record<string, string | undefined>) {
@@ -148,17 +149,14 @@ describe("smoke ready signal", () => {
 });
 
 describe("smoke exit", () => {
-  it("leaves the crash marker clean, after flushing diagnostics", async () => {
+  it("ends the run (the clean-exit mark included), drains stdout, then exits", async () => {
     const dir = mkdtempSync(join(tmpdir(), "kinetic-smoke-"));
     try {
       markRunning(dir);
       const order: string[] = [];
       await smokeExit(0, {
-        flush: async () => {
-          order.push("flush");
-        },
-        markCleanExit: () => {
-          order.push("clean");
+        end: async () => {
+          order.push("end");
           markCleanExit(dir);
         },
         drain: async () => {
@@ -166,10 +164,26 @@ describe("smoke exit", () => {
         },
         exit: (c) => order.push(`exit${c}`),
       });
-      expect(order).toEqual(["flush", "clean", "drain", "exit0"]);
+      expect(order).toEqual(["end", "drain", "exit0"]);
       expect(lastSession(dir, []).crashed).toBe(false);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("smokeKeysFromEnv", () => {
+  it("reads a JSON array of key names, at most 40", () => {
+    expect(smokeKeysFromEnv({ KINETIC_SMOKE_KEYS: '["a.b","c.d"]' })).toEqual(["a.b", "c.d"]);
+    expect(
+      smokeKeysFromEnv({
+        KINETIC_SMOKE_KEYS: JSON.stringify(Array.from({ length: 50 }, (_, i) => `k${i}`)),
+      }),
+    ).toHaveLength(40);
+  });
+
+  it("gives none for anything else", () => {
+    for (const v of [undefined, "", "nope", "{}", "[1]", '["a",2]', '"a"'])
+      expect(smokeKeysFromEnv({ KINETIC_SMOKE_KEYS: v })).toEqual([]);
   });
 });

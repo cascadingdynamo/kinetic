@@ -78,8 +78,8 @@ export const layout = {
     slot: "aria",
     note: "Accessible name of a dock tab's right-click menu; {panel} is the tab's panel name.",
   },
-  "layout.tab.maximise": {
-    text: "Maximise",
+  "layout.tab.maximize": {
+    text: "Maximize",
     slot: "menu",
     note: "Tab menu item: the tab's group fills the dock (double-click on the tab does the same).",
   },
@@ -101,7 +101,7 @@ export const layout = {
   "layout.tab.doubleClick": {
     text: "Double-Click",
     slot: "label",
-    note: "Shown where a shortcut goes, beside Maximise in a tab's menu: a double-click on the tab does the same.",
+    note: "Shown where a shortcut goes, beside Maximize in a tab's menu: a double-click on the tab does the same.",
   },
   "layout.move.inGroup": {
     text: "In This Group…",

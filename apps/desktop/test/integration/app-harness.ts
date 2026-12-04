@@ -241,6 +241,8 @@ export interface AppHarness {
   nativeMenu(): Promise<boolean>;
   /** The app's Linux desktop name (CHROME_DESKTOP in the main process), or null. */
   desktopName(): Promise<string | null>;
+  /** How long the app's file steps wait first (its slow-disk mode, from KINETIC_SLOW_IO); 0 when off. */
+  slowIoMs(): Promise<number>;
   /** Sends one phase of a native drag of these files or folders over the window. */
   dragFiles(
     phase: "dragEnter" | "dragOver" | "drop" | "dragCancel",
@@ -252,12 +254,27 @@ export interface AppHarness {
   crashRenderer(): Promise<void>;
   /** Sends the app a signal (SIGTERM as at logout) and waits for it to exit. */
   signal(sig: NodeJS.Signals): Promise<void>;
+  /** Closes the window with no question open, as its close button does, and waits for the app
+      to quit by itself (the last window gone quits it). */
+  closeToQuit(): Promise<void>;
   /** Kills the app without letting it quit (as a crash or a power cut would). */
   kill(): Promise<void>;
   quit(): Promise<void>;
   userDataDir: string;
   /** The diagnostics folder this launch writes to. */
   diagnosticsDir: string;
+}
+
+/**
+ * The slow-disk canary each launch runs: why a run that sets `KINETIC_SLOW_IO` has an app whose
+ * file steps are not slowed (`appMs`, the app's own delay), or undefined. Such a run would pass
+ * for the wrong reason, and in every shard of the slow-disk CI run, not only the one that holds
+ * app-shell's canary test.
+ */
+export function slowDiskMismatch(env: NodeJS.ProcessEnv, appMs: number): string | undefined {
+  const set = env.KINETIC_SLOW_IO;
+  if (!set || !(Number(set) > 0) || appMs > 0) return undefined;
+  return `launch: KINETIC_SLOW_IO=${set} is set but the app's file steps are not slowed`;
 }
 
 export async function launchApp(o: {
@@ -434,6 +451,9 @@ export async function launchApp(o: {
     async desktopName() {
       return await driver.call<string | null>({ cmd: "desktopName" });
     },
+    async slowIoMs() {
+      return await driver.call<number>({ cmd: "slowIoMs" });
+    },
     async dragFiles(phase, files) {
       await driver.call({ cmd: "dragFiles", phase, files });
     },
@@ -459,6 +479,9 @@ export async function launchApp(o: {
     },
     async signal(sig) {
       await driver.signal(sig);
+    },
+    async closeToQuit() {
+      await driver.closeToQuit();
     },
     async kill() {
       await driver.kill();
@@ -488,6 +511,8 @@ export async function launchApp(o: {
         );
       }
     }
+    const slowDisk = slowDiskMismatch(process.env, await harness.slowIoMs());
+    if (slowDisk) throw new Error(slowDisk);
     if (o.folder) {
       // The project opens a moment after the page loads; until then the start screen is up and
       // the editor behind it ignores input. A folder that cannot open leaves the start screen up,

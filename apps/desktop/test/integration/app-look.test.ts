@@ -345,7 +345,7 @@ describe("kit behaviour", () => {
     press(a, "Enter");
     await vi.waitFor(async () => expect(await invalid()).toBe("true"), { timeout: INPUT_WAIT_MS });
     expect(await hexValue()).toBe("#12"); // the draft stays
-    await vi.waitFor(async () => expect(await tip()).toContain("Not a colour."), {
+    await vi.waitFor(async () => expect(await tip()).toContain("Not a color."), {
       timeout: INPUT_WAIT_MS,
     });
     expect(await tip()).toContain("Type 6 digits, like #ff6a4d.");

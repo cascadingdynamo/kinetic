@@ -11,13 +11,12 @@
  * v0.7 and older never read these names.
  */
 import { createHash, randomUUID } from "node:crypto";
-import { promises as fsp } from "node:fs";
 import type { Notice } from "../shared/notices.js";
 import {
+  type FileIo,
   moveToFree,
   parseJsonText,
   RENAME_RETRY_MS,
-  type SettingsIo,
   writeJsonSync,
   writeNewFile,
   writeTextAtomic,
@@ -76,9 +75,9 @@ function parsePending(json: unknown): PendingRecord | undefined {
 }
 
 /** `path`'s stamp, or undefined when it can't be read. */
-export async function stampOf(path: string): Promise<FileStamp | undefined> {
+export async function stampOf(path: string, io: FileIo): Promise<FileStamp | undefined> {
   try {
-    const st = await fsp.stat(path);
+    const st = await io.stat(path);
     return { mtimeMs: st.mtimeMs, size: st.size };
   } catch {
     return undefined;
@@ -96,11 +95,11 @@ export const newRecord = (base: FileStamp | undefined): PendingRecord => ({
  * The pending changes left beside `file`, or undefined when there are none. One that can't be
  * read as pending changes is moved to `<file>.pending.corrupt` (never applied).
  */
-export async function readPending(file: string): Promise<PendingRecord | undefined> {
+export async function readPending(file: string, io: FileIo): Promise<PendingRecord | undefined> {
   const path = `${file}${PENDING_SUFFIX}`;
   let bytes: Buffer;
   try {
-    bytes = await fsp.readFile(path);
+    bytes = await io.readFile(path);
   } catch {
     return undefined;
   }
@@ -112,8 +111,8 @@ export async function readPending(file: string): Promise<PendingRecord | undefin
   }
   if (pending) return pending;
   try {
-    await writeNewFile((n) => (n === 1 ? `${path}.corrupt` : `${path}.corrupt.${n}`), bytes);
-    await fsp.rm(path, { force: true });
+    await writeNewFile((n) => (n === 1 ? `${path}.corrupt` : `${path}.corrupt.${n}`), bytes, io);
+    await io.rm(path);
   } catch {
     // left where it is; still never applied
   }
@@ -159,7 +158,7 @@ const pendingJson = (r: PendingRecord) => ({
 });
 
 /** Writes the pending file beside `file` (atomic and flushed; onto that name itself). */
-export async function writePending(file: string, r: PendingRecord, io: SettingsIo): Promise<void> {
+export async function writePending(file: string, r: PendingRecord, io: FileIo): Promise<void> {
   const text = `${JSON.stringify(pendingJson(r), null, 2)}\n`;
   await writeTextAtomic(`${file}${PENDING_SUFFIX}`, text, io, { follow: false });
 }
@@ -174,7 +173,7 @@ export function writePendingSync(dir: string, name: string, r: PendingRecord): b
  * moment). If it still can't, it is logged: the id saved in the file keeps it from being applied
  * again. Never throws.
  */
-export async function removePending(file: string, io: SettingsIo, log?: PendingLog): Promise<void> {
+export async function removePending(file: string, io: FileIo, log?: PendingLog): Promise<void> {
   const path = `${file}${PENDING_SUFFIX}`;
   for (let attempt = 0; ; attempt++) {
     try {
@@ -198,19 +197,20 @@ export async function removePending(file: string, io: SettingsIo, log?: PendingL
 export async function isStale(
   r: PendingRecord,
   file: string,
+  io: FileIo,
   /** The file's stamp as found (before the start read it); now when not given. */
   found?: FileStamp,
 ): Promise<boolean> {
   if (!r.base) return false;
-  const now = found ?? (await stampOf(file));
-  const pending = await stampOf(`${file}${PENDING_SUFFIX}`);
+  const now = found ?? (await stampOf(file, io));
+  const pending = await stampOf(`${file}${PENDING_SUFFIX}`, io);
   if (!now || !pending) return false;
   const changed = now.mtimeMs !== r.base.mtimeMs || now.size !== r.base.size;
   return changed && now.mtimeMs > pending.mtimeMs;
 }
 
 /** Moves the pending file to `.pending.stale` (then `.stale.2`, …: never over one), logged. */
-export async function setAsideStale(file: string, io: SettingsIo, log?: PendingLog): Promise<void> {
+export async function setAsideStale(file: string, io: FileIo, log?: PendingLog): Promise<void> {
   const path = `${file}${PENDING_SUFFIX}`;
   try {
     const aside = await moveToFree(io, path, (n) =>
@@ -248,16 +248,16 @@ export async function startPending(
       Kinetic itself (its backup or defaults put in its place: never "changed elsewhere"), and
       its stamp before the start read it (Kinetic's own repair doesn't count). */
   at: { locked: boolean; repaired: boolean; found: FileStamp | undefined },
-  io: SettingsIo,
+  io: FileIo,
   log?: PendingLog,
 ): Promise<StartPending> {
-  const record = await readPending(file);
+  const record = await readPending(file, io);
   if (!record) return { kind: "none" };
   if (record.id === appliedId) {
     await removePending(file, io, log);
     return { kind: "none" };
   }
-  if (!at.locked && !at.repaired && at.found && (await isStale(record, file, at.found))) {
+  if (!at.locked && !at.repaired && at.found && (await isStale(record, file, io, at.found))) {
     await setAsideStale(file, io, log);
     return { kind: "stale" };
   }
@@ -274,7 +274,7 @@ export class PendingLock {
 
   constructor(
     private readonly file: string,
-    private readonly io: SettingsIo,
+    private readonly io: FileIo,
     public record: PendingRecord,
     /** True once the pending file holds this episode's changes. */
     public written: boolean,
@@ -311,8 +311,12 @@ export class PendingLock {
   async keepCorrupt(bytes: Buffer): Promise<void> {
     const hash = createHash("sha256").update(bytes).digest("hex");
     if (hash === this.copied) return;
-    const target = await fsp.realpath(this.file);
-    await writeNewFile((n) => (n === 1 ? `${target}.corrupt` : `${target}.corrupt.${n}`), bytes);
+    const target = await this.io.realpath(this.file);
+    await writeNewFile(
+      (n) => (n === 1 ? `${target}.corrupt` : `${target}.corrupt.${n}`),
+      bytes,
+      this.io,
+    );
     this.copied = hash;
   }
 
@@ -342,7 +346,7 @@ export class LockWatch {
 
   constructor(
     private readonly file: string,
-    private readonly io: SettingsIo,
+    private readonly io: FileIo,
     private readonly onFree: (bytes: Buffer) => Promise<boolean>,
     private readonly onLong: () => void,
   ) {

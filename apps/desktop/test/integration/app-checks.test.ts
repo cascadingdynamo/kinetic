@@ -447,17 +447,22 @@ describe("checks", () => {
     const rows = () => a.ui("document.querySelectorAll('.k-check').length");
 
     // A component that does not build: the open project stays, the clip error stays too.
+    await a.whenSettled(); // nothing of the open is still writing
+    const proj = JSON.parse(readFileSync(join(dir, "project.json"), "utf8"));
     writeFileSync(
       join(dir, "components", "Broken.ts"),
       "export default {\n  name: 'Broken',\n  draw( {\n",
     );
-    const proj = JSON.parse(readFileSync(join(dir, "project.json"), "utf8"));
     proj.assets = [{ id: "logo", type: "image", path: "assets/logo.png" }];
     writeFileSync(join(dir, "project.json"), JSON.stringify(proj, null, 2));
-    await vi.waitFor(async () => expect(await codes()).toContain("component-build"), {
-      timeout: OPEN_WAIT_MS,
-    });
-    expect(await codes()).toContain("missing-asset-file");
+    // the two writes can land in one reload or two: wait for both effects
+    await vi.waitFor(
+      async () =>
+        expect(await codes()).toEqual(
+          expect.arrayContaining(["component-build", "missing-asset-file"]),
+        ),
+      { timeout: OPEN_WAIT_MS },
+    );
     await a.ui("document.querySelector('[data-status=checks] button').click()");
     await vi.waitFor(async () => expect(await rows()).toBe(3), { timeout: INPUT_WAIT_MS });
     expect(
@@ -482,6 +487,7 @@ describe("checks", () => {
   it("a mistake only the preview worker finds (an invalid prop) shows in Live Checks, the count and the title; fixing it clears them", async () => {
     const { a, dir } = await open("ok");
     const file = join(dir, "project.json");
+    await a.whenSettled(); // nothing of the open is still writing
     const proj = JSON.parse(readFileSync(file, "utf8"));
     const COUNT = "document.querySelector('[data-status=checks]')?.dataset.count";
     await vi.waitFor(async () => expect(await a.ui(COUNT)).toBe("0"), { timeout: OPEN_WAIT_MS });
