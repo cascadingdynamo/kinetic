@@ -132,17 +132,22 @@ describe("fakeTimeIo", () => {
     expect(t.busy()).toBe(0);
   });
 
-  it("advanceUntil waits for done() in real time when the app has no timer due", async () => {
+  it("advanceUntil fails at once, by name, when done() waits on work it cannot see", async () => {
+    // a real-time wait would hide the work: it must be an io step, a file request or a timer
     const t = fakeTimeIo();
     let flag = false;
     void realWait(300).then(() => {
       flag = true;
     });
-    expect(await t.advanceUntil(() => flag, 500)).toBe(true);
+    const start = Date.now();
+    await expect(t.advanceUntil(() => flag, 500)).rejects.toThrow(
+      "no timer due and no file step in flight: work outside the io?",
+    );
+    expect(Date.now() - start).toBeLessThan(250);
   });
 
   it("advanceUntil fails by name when nothing can make done() true", async () => {
-    const t = fakeTimeIo({}, { stepWaitMs: 50 });
+    const t = fakeTimeIo();
     await expect(t.advanceUntil(() => false, 500)).rejects.toThrow(
       "no timer due and no file step in flight: work outside the io?",
     );

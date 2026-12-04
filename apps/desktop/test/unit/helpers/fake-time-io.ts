@@ -9,9 +9,9 @@
  * the seam on purpose (`syncFolder`'s folder flush) and the test's own. A step still running
  * after `stepWaitMs` of real time fails the test, naming the step.
  *
- * A wait for `done()` with no timer of the app's due and nothing in flight waits real time for
- * `done()` or a new timer, up to `stepWaitMs`, then fails by name: the work it waits on runs
- * outside the io and this thread's file requests, which the helper can't hold time for.
+ * A wait for `done()` with no timer of the app's due and nothing in flight fails by name at once
+ * (after one more settle): the work it waits on runs outside the io and this thread's file
+ * requests, which the helper can't hold time for, and a real-time wait would only hide it.
  *
  * Needs `vi.useFakeTimers` with `setImmediate` and `Date` left real.
  */
@@ -27,9 +27,6 @@ export const MAX_STEP_MS = 1000;
 const TICKS = 20;
 
 const realTick = () => new Promise<void>((r) => setImmediate(r));
-// taken before any test fakes it: an idle wait sleeps a real millisecond, not a spin of ticks
-const realSetTimeout = globalThis.setTimeout;
-const realPause = () => new Promise<void>((r) => realSetTimeout(r, 1));
 const nowMs = () => Number(process.hrtime.bigint() / 1_000_000n);
 
 /**
@@ -121,17 +118,15 @@ export function fakeTimeIo(
   }
 
   /**
-   * Nothing of the app's is due and nothing is in flight, yet `done()` is false: waits real time
-   * for `done()`, a new timer or a file step, up to `stepWaitMs`; then fails by name.
+   * Nothing of the app's is due and nothing is in flight, yet `done()` is false: one more settle
+   * (a whole window of ticks with nothing in flight), then, if that changed nothing, it fails by
+   * name at once. Waiting real time here would hide the work: what `done()` waits on must be an
+   * io step, a file request of this thread or a timer, so the helper can hold time for it.
    */
   async function idle(done: () => boolean): Promise<void> {
-    const start = nowMs();
-    while (!done() && vi.getTimerCount() === 1 && !inFlight()) {
-      if (nowMs() - start >= stepWaitMs)
-        throw new Error("no timer due and no file step in flight: work outside the io?");
-      await realPause();
-    }
     await settle();
+    if (!done() && vi.getTimerCount() === 1 && !inFlight())
+      throw new Error("no timer due and no file step in flight: work outside the io?");
   }
 
   /**
@@ -140,7 +135,7 @@ export function fakeTimeIo(
    * `MAX_STEP_MS` ahead caps each step. Steps cost one per timer or second, not one per 100 ms
    * (155 s of fake time took 1550 steps, past the unit tests' 5 s bound on a loaded machine).
    * When `waits` (a `done()` to wait for) and the app has no timer left, moving the clock can't
-   * help: it waits in real time instead (`idle`).
+   * help: it settles once more, then fails by name (`idle`).
    */
   async function until(done: () => boolean, ms: number, waits: boolean): Promise<boolean> {
     let end = false;
