@@ -145,7 +145,17 @@ describe("guards", () => {
    */
   const askProblems = (sources: { path: string; text: string }[]) => {
     const problems: string[] = [];
-    for (const { text } of sources) {
+    for (const { path, text } of sources) {
+      // every call must be an exported const the pattern below reads: a bare, inline or
+      // non-exported call (or a description holding "}") would slip past it
+      const calls = [...text.matchAll(/defineAskSetting\(/g)].length;
+      const read = [
+        ...text.matchAll(/export const \w+\s*=\s*defineAskSetting\(\{[^}]*?section:\s*"[^"]+"/gs),
+      ].length;
+      if (calls !== read && !path.endsWith("define.ts"))
+        problems.push(
+          `${path}: a defineAskSetting( that is not an exported const this guard reads`,
+        );
       for (const m of text.matchAll(
         /export const (\w+)\s*=\s*defineAskSetting\(\{[^}]*?section:\s*"([^"]+)"/gs,
       )) {
@@ -171,6 +181,12 @@ describe("guards", () => {
 
   it("every defineAskSetting constant is named by a confirmEdit in its own area", () => {
     expect(askProblems(readSources())).toEqual([]);
+  });
+  it("the guard flags a defineAskSetting( it cannot read", () => {
+    const inline = `confirmEdit({ askSetting: defineAskSetting({ owner: "k", section: "a", name: "X" }) })`;
+    const hidden = `const ASK_Y = defineAskSetting({ owner: "k", section: "a", name: "Y" });`;
+    expect(askProblems([{ path: "a/x.ts", text: inline }])).toHaveLength(1);
+    expect(askProblems([{ path: "a/y.ts", text: hidden }])).toHaveLength(1);
   });
   it("the guard catches a setting nothing asks about, and one asked from another area", () => {
     const def = `export const ASK_X = defineAskSetting({ owner: "kinetic", section: "timeline", name: "X" });`;

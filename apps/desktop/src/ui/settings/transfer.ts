@@ -130,6 +130,9 @@ async function undoImport(r: ImportResult): Promise<void> {
 export async function importSettingsFromFile(): Promise<void> {
   let plan: Awaited<ReturnType<typeof window.kinetic.settings.importPlan>>;
   let r: Awaited<ReturnType<typeof window.kinetic.settings.importApply>>;
+  // The plan main still keeps the file of: whichever way this ends without applying it (Cancel,
+  // nothing to import, a failure), the file is dropped here, in one place.
+  let kept: string | undefined;
   try {
     plan = await window.kinetic.settings.importPlan();
     if ("cancelled" in plan) return;
@@ -137,6 +140,7 @@ export async function importSettingsFromFile(): Promise<void> {
       sayFailed(settingsFileParts(plan.problem));
       return;
     }
+    kept = plan.token;
     // every value already matches: nothing to write, ask or undo
     if (plan.changes.length === 0 && plan.skipped === 0 && plan.total > 0) {
       sayDone(t("settings.import.nothing"), "info");
@@ -152,16 +156,15 @@ export async function importSettingsFromFile(): Promise<void> {
           body: t("settings.import.confirm.body"),
           action: t("settings.import.confirm.action"),
         });
-        if (!yes) {
-          await window.kinetic.settings.importDrop(current.token);
-          return;
-        }
+        if (!yes) return;
       }
       const answer = await window.kinetic.settings.importApply(current.token);
       if ("stale" in answer) {
         current = answer.stale;
+        kept = current.token;
         continue;
       }
+      kept = undefined;
       r = answer;
       break;
     }
@@ -170,6 +173,8 @@ export async function importSettingsFromFile(): Promise<void> {
     bridgeFailed("settings import failed", e);
     sayFailed(settingsFileParts({ key: "settings.import.failed" }));
     return;
+  } finally {
+    if (kept !== undefined) await window.kinetic.settings.importDrop(kept).catch(() => {});
   }
   if ("problem" in r) {
     sayFailed(settingsFileParts(r.problem));

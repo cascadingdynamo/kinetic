@@ -18,12 +18,15 @@ function fakeWindow() {
     show: vi.fn(),
     focus: vi.fn(),
   };
+  const emit = (ev: string) => {
+    for (const h of handlers[ev] ?? []) h({ preventDefault() {} });
+  };
   const close = () => {
     const e = { preventDefault: vi.fn() };
     for (const h of handlers.close ?? []) h(e);
     return e.preventDefault.mock.calls.length > 0;
   };
-  return { win, wc, close };
+  return { win, wc, close, emit };
 }
 
 describe("holding the window's close", () => {
@@ -38,11 +41,23 @@ describe("holding the window's close", () => {
     expect(win.focus).toHaveBeenCalled();
     expect(wc.send).toHaveBeenCalledWith("window:closeBlocked");
   });
-  it("a quit the system asked for is never held (runs last: it cannot be undone)", () => {
+  it("a quit the system asked for is never held (these two run last: it cannot be undone)", () => {
     const { win, wc, close } = fakeWindow();
     holdWindowClose(win as never);
     setCloseHeld(wc as never, true);
     beginSystemQuit();
+    expect(close()).toBe(false);
+  });
+
+  it("Windows logoff or shutdown (session-end) is never held", async () => {
+    // a system quit cannot be undone in a module, so this one starts from a fresh copy
+    vi.resetModules();
+    const fresh = await import("../../src/main/close-hold.js");
+    const { win, wc, close, emit } = fakeWindow();
+    fresh.holdWindowClose(win as never);
+    fresh.setCloseHeld(wc as never, true);
+    expect(close()).toBe(true);
+    emit("session-end");
     expect(close()).toBe(false);
   });
 });

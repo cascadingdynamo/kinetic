@@ -27,6 +27,7 @@ const bridge = {
 
 beforeEach(async () => {
   for (const f of Object.values(bridge)) f.mockReset();
+  bridge.importDrop.mockResolvedValue(undefined);
   diag.mockReset();
   ask.mockReset();
   ask.mockResolvedValue(true);
@@ -441,6 +442,26 @@ describe("the question before an import", () => {
     await transfer.importSettingsFromFile();
     expect(ask).not.toHaveBeenCalled();
     expect(bridge.importApply).toHaveBeenCalledOnce();
+  });
+  it("nothing to import and a failed apply both drop the kept file", async () => {
+    plan({ changes: [], lost: [] });
+    await transfer.importSettingsFromFile();
+    expect(bridge.importDrop).toHaveBeenCalledWith("t");
+    bridge.importDrop.mockClear();
+    plan({});
+    bridge.importApply.mockRejectedValue(new Error("channel closed"));
+    await transfer.importSettingsFromFile();
+    expect(bridge.importDrop).toHaveBeenCalledWith("t");
+    bridge.importDrop.mockClear();
+    plan({});
+    bridge.importApply.mockResolvedValue(
+      result({
+        applied: ["kinetic.appearance.uiScale"],
+        previous: [{ id: "kinetic.appearance.uiScale", had: false }],
+      }),
+    );
+    await transfer.importSettingsFromFile();
+    expect(bridge.importDrop).not.toHaveBeenCalled();
   });
   it("every value already matches: one plain message, no question, no write, no Undo", async () => {
     plan({ changes: [], lost: [] });
