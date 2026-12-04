@@ -40,8 +40,9 @@ export type NumberValueField = Pick<InlineNumberProps, "min" | "max" | "digits">
   error: InlineNumberProps["error"];
 };
 
-/** The kit field that edits a value of type T (numbers: `InlineNumber`). The home and the quick
-    box both take it from the type, so both edit alike. */
+/** How a value of type T is edited: its bounds and error words (numbers: the options of a home's
+    `InlineNumber`). The home and the quick box both take them from the type, so both read,
+    bound and refuse alike. */
 export type ValueField<T> = T extends number ? NumberValueField : never;
 
 /** What a value is and how it is typed; shared by every kind of that type. */
@@ -50,6 +51,11 @@ export interface ValueType<T> {
   /** Read when the field opens: bounds may follow the project (the last frame). */
   field(): ValueField<T>;
   format(v: T): string;
+  /** What the field takes, in a few words, under the quick box's field ("Type a frame, a time
+      like 0:02.10, or seconds like 2s"); the error takes its place on bad input. */
+  hint(): Text<"description">;
+  /** Its range, said quietly at the quick box field's end ("of 449"); none for an open range. */
+  range?(): Text<"label">;
   /** Reads typed text. Not a value: `{ ok: false }`, and the field shows its `error`. */
   parse(text: string): { ok: true; value: T } | { ok: false };
 }

@@ -753,6 +753,59 @@ textarea {
   color: var(--k-faint);
   background: var(--k-panel);
 }
+/* A field with a prefix (TextField `prefix`, the quick value box): the box draws the field's
+   frame, the same border, fill and focus ring as `.k-input`, and the prefix, the text and the end
+   sit in one row inside it. */
+.k-field-box--framed {
+  height: var(--k-control-h);
+  gap: var(--k-space-2);
+  padding: 0 var(--k-space-2);
+  border: var(--k-line-w) solid var(--k-line);
+  border-radius: var(--k-radius);
+  background: var(--k-bg);
+  transition: border-color var(--k-dur-fast) var(--k-ease);
+}
+.k-field-box--framed:hover {
+  border-color: var(--k-line-strong);
+}
+.k-field-box--framed:focus-within {
+  border-color: var(--k-accent);
+  box-shadow: var(--k-shadow-field-focus);
+}
+.k-field-box--framed:has(.k-input[aria-invalid="true"]) {
+  border-color: var(--k-bad);
+}
+.k-field-box--framed .k-input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+}
+.k-field-box--framed .k-field-end {
+  position: static;
+  flex: none;
+  align-items: center;
+  gap: var(--k-space-2);
+}
+/* The field's name in short, before the text: smaller and dim, so the value reads first; never
+   a target. */
+.k-field-prefix {
+  flex: none;
+  padding-right: var(--k-space-1);
+  color: var(--k-dim);
+  font-size: var(--k-text-sm);
+  white-space: nowrap;
+  pointer-events: none;
+}
+/* A value in figures (TextField `figures`): monospaced and tabular, so digits never shift. */
+.k-input--figures {
+  font-family: var(--k-font-mono);
+  font-size: var(--k-text-lg);
+  font-variant-numeric: tabular-nums;
+}
 .k-number {
   position: relative;
   display: flex;

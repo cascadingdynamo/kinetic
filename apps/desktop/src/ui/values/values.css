@@ -1,10 +1,11 @@
 /*
- * The quick value box's body: one field, the value at the dialog's title size. The field is the
- * kit's InlineNumber in edit mode, styled by the kit; only this wrapper is the box's own.
+ * The quick value box's own pieces. The field (TextField with `prefix`, `figures`, `end` and
+ * `reserveError`) and the dialog (`bare`) are the kit's and styled there; only the range at the
+ * field's end is the box's: said quietly, after the typed value.
  */
-.k-quick-value {
-  display: flex;
-  align-items: center;
-  min-height: var(--k-control-h);
-  font-size: var(--k-text-lg);
+.k-quick-value-range {
+  color: var(--k-dim);
+  font-size: var(--k-text-sm);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }

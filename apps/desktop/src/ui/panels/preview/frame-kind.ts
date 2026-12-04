@@ -38,6 +38,8 @@ export const frameType: ValueType<number> = {
     };
   },
   format: (frame) => String(frame),
+  hint: () => t("preview.frame.formats"),
+  range: () => t("preview.frame.range", { last: String(lastFrame()) }),
   // One line on purpose: the shared time format's parser replaces this one (M3 Task 10).
   parse: (text) => ok(parseFrameInput(text, { fps: fps(), last: lastFrame() })),
 };

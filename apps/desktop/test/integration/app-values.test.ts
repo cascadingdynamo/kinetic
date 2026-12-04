@@ -28,6 +28,12 @@ const OPEN = `!!document.querySelector(${JSON.stringify(BOX)})`;
 const PALETTE = "!!document.querySelector('[data-palette]')";
 const APPLIED = "window.__qv.applied";
 /** The text of what the field's aria-describedby names: its error, once shown. */
+/** The box's prefix: the asking command's name, inside the field's left end. */
+const PREFIX = `document.querySelector(${JSON.stringify(BOX)}).closest("dialog").querySelector(".k-field-prefix")?.textContent`;
+/** The line under the field: the type's hint, or the error in its place. */
+const LINE = `${BOX} .k-field-error--line`;
+/** An element's accessible name as the field gets it: its aria-label, else its labels' text. */
+const NAME_OF = `(e) => e.getAttribute("aria-label") ?? [...(e.labels ?? [])].map((l) => l.textContent).join(" ")`;
 const DESCRIPTION = `(document.querySelector(${JSON.stringify(INPUT)}).getAttribute('aria-describedby') ?? '')
   .split(/\\s+/).filter(Boolean).map((id) => document.getElementById(id)?.textContent ?? '').join(' ')`;
 
@@ -66,6 +72,8 @@ const DEFINE = `(() => {
     id: "test.count",
     field: () => ({ min: 0, max: window.__qv.max, digits: 4,
       error: { what: "Not a count.", fix: "Type a whole number." } }),
+    hint: () => "Type a whole number",
+    range: () => "of " + window.__qv.max,
     format: (n) => String(n).padStart(4, "0"),
     parse: (text) => /^\\s*\\d+\\s*$/.test(text) ? { ok: true, value: Number(text) } : { ok: false },
   });
@@ -100,12 +108,28 @@ describe("the quick value box", () => {
     await request(a);
     expect(
       await a.ui(`(() => { const i = document.querySelector(${JSON.stringify(INPUT)});
-        return [i.value, i.selectionStart, i.selectionEnd, i.getAttribute("aria-label")]; })()`),
+        return [i.value, i.selectionStart, i.selectionEnd, (${NAME_OF})(i)]; })()`),
     ).toEqual(["0042", 0, 4, "Set Count, editing"]);
+    expect(await a.ui(PREFIX)).toBe("Set Count");
+    // the palette asking a question: no header bar, no close X; the dialog is named by the command
+    const shell =
+      await a.ui(`(() => { const d = document.querySelector(${JSON.stringify(BOX)}).closest("dialog");
+      return [d.querySelector("h2, header, .k-dialog-head") === null, d.querySelectorAll("button").length,
+        d.getAttribute("aria-label"), d.getBoundingClientRect().width,
+        getComputedStyle(document.querySelector(${JSON.stringify(INPUT)})).textAlign]; })()`);
+    expect(shell).toEqual([true, 0, "Set Count", expect.any(Number), "start"]);
+    // the palette's width
+    expect((shell as unknown[])[3]).toBe(
+      await a.ui(`(() => { const d = document.createElement("dialog"); d.className = "k-dialog";
+        d.open = true; document.body.append(d); const w = d.getBoundingClientRect().width; d.remove(); return w; })()`),
+    );
+    // the right end: the range, quietly, and the Enter key; the hint below, describing the field
     expect(
-      await a.ui(`document.querySelector(${JSON.stringify(BOX)}).closest("dialog")
-      .querySelector("h2").textContent`),
-    ).toBe("Set Count");
+      await a.ui(
+        `document.querySelector(${JSON.stringify(BOX)}).querySelector(".k-field-end").textContent`,
+      ),
+    ).toBe("of 500Enter");
+    expect(await a.ui(DESCRIPTION)).toBe("Type a whole number of 500");
     // one field, no list
     expect(
       await a.ui(`document.querySelectorAll('${BOX} input, ${BOX} [role=listbox]').length`),
@@ -114,6 +138,7 @@ describe("the quick value box", () => {
     await shot(a, "quick-value.png");
 
     type(a, "7");
+    await shot(a, "quick-value-typing.png");
     press(a, "Enter");
     await a.waitFor(`!${OPEN}`, { label: "the box closed" });
     expect(await a.ui(APPLIED)).toEqual([7]);
@@ -145,7 +170,7 @@ describe("the quick value box", () => {
     const a = await open();
     await request(a);
     const [x, y] = (await a.ui(`(() => { const r = document.querySelector(${JSON.stringify(BOX)})
-      .closest("dialog").querySelector("h2").getBoundingClientRect();
+      .closest("dialog").querySelector(".k-field-prefix").getBoundingClientRect();
       return [Math.round(r.x + 4), Math.round(r.y + r.height / 2)]; })()`)) as [number, number];
     click(a, x, y);
     await a.settle();
@@ -166,7 +191,12 @@ describe("the quick value box", () => {
         label: "the field is marked invalid",
       },
     );
-    expect(await a.ui(DESCRIPTION)).toBe("Not a count.Type a whole number.");
+    expect(await a.ui(DESCRIPTION)).toBe("Not a count. Type a whole number. of 500");
+    // said once, as the home field's error is
+    await a.waitFor(
+      `[...document.querySelectorAll('[role=alert]')].some((e) => e.textContent === "Not a count. Type a whole number.")`,
+      { label: "the error is announced" },
+    );
     await shot(a, "quick-value-error.png");
     expect(await a.ui(OPEN)).toBe(true);
     expect(await a.ui(APPLIED)).toEqual([]);
@@ -175,6 +205,39 @@ describe("the quick value box", () => {
     press(a, "Enter");
     await a.waitFor(`!${OPEN}`, { label: "the box closed" });
     expect(await a.ui(APPLIED)).toEqual([12]);
+  });
+
+  it("the hint line turns into the error in the same spot: nothing moves", async () => {
+    const a = await open();
+    await request(a);
+    const RECTS_BOX = `JSON.stringify([${JSON.stringify(BOX)}, ${JSON.stringify(LINE)}, ${JSON.stringify(INPUT)}]
+      .map((s) => document.querySelector(s).getBoundingClientRect()).map((r) => [r.x, r.y, r.width, r.height])
+      .concat([document.querySelector(${JSON.stringify(BOX)}).closest(".k-dialog-sheet").getBoundingClientRect()]
+      .map((r) => [r.x, r.y, r.width, r.height])))`;
+    await a.whenSettled();
+    const rest = await a.ui(RECTS_BOX);
+    expect(await a.ui(`document.querySelector(${JSON.stringify(LINE)}).textContent`)).toBe(
+      "Type a whole number",
+    );
+    type(a, "x");
+    press(a, "Enter");
+    await a.waitFor(
+      `document.querySelector(${JSON.stringify(INPUT)}).getAttribute("aria-invalid") === "true"`,
+      {
+        label: "the field is marked invalid",
+      },
+    );
+    await a.whenSettled();
+    expect(await a.ui(`document.querySelector(${JSON.stringify(LINE)}).textContent`)).toBe(
+      "Not a count. Type a whole number.",
+    );
+    expect(await a.ui(RECTS_BOX)).toBe(rest);
+    press(a, "Backspace");
+    await a.whenSettled();
+    expect(await a.ui(`document.querySelector(${JSON.stringify(LINE)}).textContent`)).toBe(
+      "Type a whole number",
+    );
+    expect(await a.ui(RECTS_BOX)).toBe(rest);
   });
 
   it("follows the value while open: typing the value it opened with still applies it", async () => {
@@ -447,13 +510,13 @@ describe("go to frame: the Preview's frame number is the playhead's home", () =>
     await a.waitFor(HOME_EDITING, {
       label: "the frame number is being edited",
     });
-    const home = await a.ui("document.activeElement.getAttribute('aria-label')");
+    const home = await a.ui(`(${NAME_OF})(document.activeElement)`);
     press(a, "Escape");
     await a.ui(`${L}.closePanel("preview")`);
     await a.waitFor(`!${L}.openPanels().includes("preview")`, { label: "the Preview closed" });
     press(a, "G");
     await boxOpens(a);
-    expect(await a.ui("document.activeElement.getAttribute('aria-label')")).toBe(home);
+    expect(await a.ui(`(${NAME_OF})(document.activeElement)`)).toBe(home);
     expect(home).toBe("Go to Frame, editing");
     press(a, "Escape");
   });
@@ -498,11 +561,7 @@ describe("go to frame: the Preview's frame number is the playhead's home", () =>
       const before = await a.ui(`JSON.stringify(${L}.serialize())`);
       press(a, "G");
       await boxOpens(a);
-      expect(
-        await a.ui(
-          `document.querySelector(${JSON.stringify(BOX)}).closest("dialog").querySelector("h2").textContent`,
-        ),
-      ).toBe("Go to Frame");
+      expect(await a.ui(PREFIX)).toBe("Go to Frame");
       expect(await a.ui(`document.querySelector(${JSON.stringify(HOME_INPUT)}) === null`)).toBe(
         true,
       );

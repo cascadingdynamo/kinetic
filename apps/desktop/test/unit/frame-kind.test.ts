@@ -53,6 +53,12 @@ describe("the frame value type", () => {
     expect(f.error.fix).toBe("Type 0–449, or a time like 0:02.10.");
   });
 
+  it("says what it takes and its range, for the quick box", () => {
+    openProject(30, 450);
+    expect(frameType.hint()).toBe("Type a frame, a time like 0:02.10, or seconds like 2s");
+    expect(frameType.range?.()).toBe("of 449");
+  });
+
   it("reads frames, m:ss.ff and seconds at the project's rate, clamped; refuses anything else", () => {
     openProject(30, 450);
     const read = fieldParse(frameType);

@@ -43,6 +43,7 @@ const frameType: ValueType<number> = {
   id: "frame",
   field: () => ({ min: 0, max: 100, digits: 3, error: bad }),
   format: (v) => String(v),
+  hint: () => "Type a frame" as UiText<"description">,
   parse: (text) => {
     const n = Number(text);
     return text.trim() !== "" && Number.isInteger(n) ? { ok: true, value: n } : { ok: false };

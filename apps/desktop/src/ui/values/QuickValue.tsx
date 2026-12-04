@@ -1,21 +1,26 @@
 /**
  * The quick value box: where a command asks for a value whose home panel is not on screen
- * (`requestValue`, registry.ts). It is the palette's Dialog in the palette's place, titled with
- * the command's name, holding one field: the value type's own `InlineNumber`, opened in edit mode
- * with the value formatted and all selected, named "<title>, editing" as the home field is. Enter
- * applies the value (read again against the type's bounds at that moment) and closes; Esc, a
- * press outside or the close X apply nothing. Text that is not a value shows the field's own
- * error and the box stays. Tab stays in the field. The value is followed while the box is open
- * (the typed text is not touched), and the box closes by itself when it goes away (the project
- * closed).
- * Focus goes back where it was, as from the palette. It overlays: nothing on the page moves.
+ * (`requestValue`, registry.ts). It reads as the command palette asking a question: the palette's
+ * place and width, no header, and one line in the palette's field style, the command's name as a
+ * prefix inside its left end, the value typed in figures after it, the type's range and the Enter
+ * key quietly at its end. Under it, one line says what the type takes (`type.hint()`); on text
+ * that is not a value the type's error words take that line's place (its room is held, so
+ * nothing moves) and are announced. The field is named "<title>, editing", as the home field is,
+ * and opens with the value formatted and all selected; a request while it is open selects all
+ * again. Enter applies the value (read by the type, clamped to its bounds read at that moment)
+ * and closes; Esc or a press outside apply nothing. Tab stays in the field. The value is followed
+ * while the box is open (the typed text is not touched), and the box closes by itself when it goes
+ * away (the project closed). Focus goes back where it was, as from the palette. Nothing here
+ * knows any one type: the type supplies the words, bounds, parse and format.
  */
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+import { formatShortcut } from "../commands/keys.js";
 import { setOverlay } from "../commands/overlays.js";
 import { Dialog } from "../look/kit/Dialog.js";
-import { InlineNumber, type InlineNumberHandle, reservedDigits } from "../look/kit/InlineNumber.js";
+import { Kbd } from "../look/kit/Kbd.js";
 import { clampNumber } from "../look/kit/NumberField.js";
-import { shownTip } from "../look/kit/text.js";
+import { TextField } from "../look/kit/TextField.js";
+import { Announce } from "../look/kit/VisuallyHidden.js";
 import { useStore } from "../store.js";
 import {
   currentOf,
@@ -28,22 +33,11 @@ import {
 import { editingName, requestName } from "./words.js";
 import "./values.css";
 
-/** Room the field holds, in figures, at least: a time as typed (00:00:01:15) fits unmoved. */
-const BOX_DIGITS = 12;
-
 export function QuickValue() {
   const req = useValueRequest() as ValueRequest<number> | null;
-  const field = useRef<InlineNumberHandle>(null);
   // The last request: the closed dialog keeps its words (and stays mounted).
   const last = useRef(req);
   if (req) last.current = req;
-
-  // After the dialog's own effect has shown it, and again for each new request: the field opens
-  // (or, already open, selects all again).
-  useEffect(() => {
-    if (req) field.current?.edit();
-  }, [req]);
-
   const shown = req ?? last.current;
   // Mounted from the first request on: closing it must run the dialog's own close (focus back).
   return shown ? (
@@ -52,68 +46,96 @@ export function QuickValue() {
       title={requestName(shown.title)}
       onClose={() => setOverlay(null)}
       lightDismiss
+      bare
     >
-      {req && <QuickValueField key={req.kind.id} req={req} handle={field} />}
+      {req && <QuickValueField key={req.kind.id} req={req} />}
     </Dialog>
   ) : null;
 }
 
-function QuickValueField({
-  req,
-  handle,
-}: {
-  req: ValueRequest<number>;
-  handle: React.RefObject<InlineNumberHandle | null>;
-}) {
+function QuickValueField({ req }: { req: ValueRequest<number> }) {
   const { kind, type, title } = req;
-  // The value now, followed while the box is open (playback, an agent): a commit compares
-  // against it, so typing the value the box opened with still applies it. The typed text stays.
+  const root = useRef<HTMLDivElement>(null);
+  const rangeId = useId();
+  // The value now, followed while the box is open (playback, an agent): Enter compares against
+  // it, so typing the value the box opened with still applies it. The typed text stays.
   const live = useSyncExternalStore(useStore.subscribe, () => currentOf(kind));
+  // Opens with the value formatted; asked again while open, the typed text stays.
+  const [text, setText] = useState(() => {
+    const now = currentOf(kind);
+    return now === null ? "" : type.format(now);
+  });
+  const [invalid, setInvalid] = useState(0);
+  const close = () => {
+    if (isOpenRequest(req)) setOverlay(null);
+  };
+
+  // For each request (the first, or the same kind asked again): the focus in the field and all
+  // its text selected. After the dialog's own effect has shown it, as the palette's field.
+  useEffect(() => {
+    if (!req) return;
+    const input = root.current?.querySelector("input");
+    input?.focus();
+    input?.select();
+  }, [req]);
   // No value left to edit (the project closed): the box goes.
   useEffect(() => {
-    if (live === null && isOpenRequest(req)) setOverlay(null);
-  }, [live, req]);
-  const value = live ?? 0;
+    if (live === null) close();
+  });
+
+  const enter = () => {
+    if (text.trim() === "") return close();
+    const v = fieldParse(type)(text);
+    if (v === undefined) return setInvalid((n) => n + 1);
+    // The bounds are read again now: the project may have changed while the box was open.
+    const f = type.field() as NumberValueField;
+    const value = clampNumber(v, f.min, f.max);
+    if (isOpenRequest(req) && live !== null && value !== live) req.apply(value);
+    close();
+  };
   const f = type.field() as NumberValueField;
-  const read = fieldParse(type);
-  const name = editingName(title);
+  const range = type.range?.();
   return (
-    // Tab and Shift+Tab stay in the one field (focus moving away would close the box); Esc is
-    // the keyboard's way out.
+    // Tab and Shift+Tab stay in the one field; Esc is the keyboard's way out.
     // biome-ignore lint/a11y/noStaticElementInteractions: Tab from the field bubbles up to here
     <div
+      ref={root}
       className="k-quick-value"
       data-quick-value
       onKeyDown={(e) => {
         if (e.key === "Tab") e.preventDefault();
       }}
     >
-      <InlineNumber
-        ref={handle}
-        value={value}
-        format={(v) => type.format(v)}
-        // The bounds are read again at Enter: the project may have changed while the box was open.
-        parse={(text) => {
-          const v = read(text);
-          if (v === undefined) return undefined;
-          const now = type.field() as NumberValueField;
-          return clampNumber(v, now.min, now.max);
+      <TextField
+        label={editingName(title)}
+        prefix={requestName(title)}
+        figures
+        value={text}
+        onChange={(v) => {
+          setText(v);
+          setInvalid(0);
         }}
-        digits={Math.max(
-          f.digits ?? reservedDigits(f.min ?? 0, f.max ?? 0, value, type.format),
-          BOX_DIGITS,
-        )}
-        error={f.error}
-        label={name}
-        valueLabel={name}
-        hint={shownTip(requestName(title))}
-        onCommit={(v) => {
-          if (isOpenRequest(req) && live !== null) req.apply(v);
-        }}
-        onEditingChange={(editing) => {
-          if (!editing && isOpenRequest(req)) setOverlay(null);
-        }}
+        onEnter={enter}
+        hint={type.hint()}
+        error={invalid > 0 ? f.error : undefined}
+        reserveError
+        describedBy={range === undefined ? undefined : rangeId}
+        end={
+          <>
+            {range !== undefined && (
+              <span id={rangeId} className="k-quick-value-range">
+                {range}
+              </span>
+            )}
+            <span aria-hidden="true">
+              <Kbd>{formatShortcut("Enter")}</Kbd>
+            </span>
+          </>
+        }
       />
+      <Announce urgent nth={invalid}>
+        {invalid > 0 ? `${f.error.what} ${f.error.fix}` : ""}
+      </Announce>
     </div>
   );
 }
