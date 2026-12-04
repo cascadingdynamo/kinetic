@@ -23,6 +23,27 @@ import { clip, minimal, minimalV1, registry } from "./fixtures.js";
 
 type Json = Record<string, unknown>;
 
+/**
+ * A v1 document as a v1 engine drew it: the keys v2 gives a meaning (`V1_COLLIDING_KEYS`) meant
+ * nothing then, so they are left out. Today's engine reads some of them (a clip's `enabled`, a
+ * track's `hidden`), so resolving the raw v1 JSON would not show the v1 picture.
+ */
+function asV1EngineSaw(doc: unknown): unknown {
+  const drop = (o: unknown, keys: readonly string[]) => {
+    if (typeof o !== "object" || o === null || Array.isArray(o)) return o;
+    return Object.fromEntries(Object.entries(o).filter(([k]) => !keys.includes(k)));
+  };
+  const d = drop(structuredClone(doc), V1_COLLIDING_KEYS.project) as Json;
+  if (Array.isArray(d.tracks))
+    d.tracks = d.tracks.map((t) => {
+      const track = drop(t, V1_COLLIDING_KEYS.track) as Json;
+      if (Array.isArray(track.clips))
+        track.clips = track.clips.map((c) => drop(c, V1_COLLIDING_KEYS.clip));
+      return track;
+    });
+  return d;
+}
+
 const isObj = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** Ids k_0, k_1, ... in call order. */
@@ -355,7 +376,7 @@ describe("migrateText: v1 to v2 as minimal text edits", () => {
 
       it("draws the same frames before and after", () => {
         const text = read(name);
-        const before = parse(text) as ResolvableProject;
+        const before = asV1EngineSaw(parse(text)) as ResolvableProject;
         const after = parse(migrated(text).text) as ResolvableProject;
         const reg = stubRegistry(before);
         const last = before.settings.durationFrames - 1;
