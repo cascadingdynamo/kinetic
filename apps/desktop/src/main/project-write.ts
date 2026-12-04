@@ -20,7 +20,10 @@
  * the project folder, also when that name is a symlink. The upgrade keeps the keyframe ids the page was sent (`project-upgrade.ts`), and it is
  * not part of the change: its undo gives back the upgraded file without the change. If the
  * upgrade can't be written (`upgrade-mismatch`) or the backup fails, nothing is written. A file
- * from a newer Kinetic is read-only: every change is refused.
+ * from a newer Kinetic is read-only: every change is refused. (`backupBeforeUpgrade` checks an
+ * existing backup with `lstat`, then reads it: a regular file swapped for a FIFO or a link in the
+ * milliseconds between the two can still be read, as with the rename gap above: no portable
+ * call opens a file only if it is still the one checked.)
  */
 import { createHash, randomBytes } from "node:crypto";
 import { constants } from "node:fs";
