@@ -31,6 +31,7 @@ import { followInterfaceSize } from "./settings/interface-size.js";
 import { loadLanguage } from "./settings/language.js";
 import { getValue, loadSettings, registerSetting, setValue } from "./settings/registry.js";
 import { App } from "./shell/App.js";
+import { saveForEnding } from "./shell/app-ending.js";
 import { lastSessionAnswer } from "./shell/CrashDialog.js";
 import { startCore } from "./shell/core.js";
 import { MenuBar } from "./shell/MenuBar.js";
@@ -41,6 +42,8 @@ import { defineValueKind, defineValueType, requestValue } from "./values/index.j
 
 // The window's own errors go to main (proc "ui"); main writes the report.
 installUiDiagnostics(window);
+// Main's one ending (a quit, a closed window, a restart) asks the page to save what it holds.
+window.kinetic.app.onEnding(saveForEnding);
 
 // A handle for the integration tests (and devtools): the preview worker, the loaded project and
 // the store.

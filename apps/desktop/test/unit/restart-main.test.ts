@@ -131,6 +131,10 @@ describe("createRestart", () => {
       }),
     endRun: makeEndRun({
       stopAgents: async () => void calls.push("agents"),
+      savePage: async () => {
+        calls.push("page");
+        return true;
+      },
       finishWrites: async ({ strict }) => {
         calls.push(strict ? "writes (strict)" : "writes");
         return o.written?.() ?? true;
@@ -150,6 +154,7 @@ describe("createRestart", () => {
     expect(calls).toEqual([
       "prepare",
       "agents",
+      "page",
       "writes (strict)",
       "log",
       "clean",
@@ -163,7 +168,15 @@ describe("createRestart", () => {
     const calls: string[] = [];
     const restart = createRestart(deps(calls, { written: () => false }));
     await expect(restart()).rejects.toThrow("settings not all saved at the end");
-    expect(calls).toEqual(["prepare", "agents", "writes (strict)", "log", "clean", "resume"]);
+    expect(calls).toEqual([
+      "prepare",
+      "agents",
+      "page",
+      "writes (strict)",
+      "log",
+      "clean",
+      "resume",
+    ]);
   });
 
   it("cancelled before the ending (preparing failed): nothing is ended, nothing to resume", async () => {
@@ -214,6 +227,7 @@ describe("a restart with the window session's real ending (endRun strict)", () =
     let restRefused = false;
     const endRun = makeEndRun({
       stopAgents: async () => {},
+      savePage: async () => true,
       finishWrites: ({ strict }) =>
         finishQuitWrites({
           saveBounds: () => {},

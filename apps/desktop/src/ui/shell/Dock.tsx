@@ -80,8 +80,8 @@ export function Dock() {
         );
       });
       offResize = suggestCompactOnce(s.dismissedCompactHint, toast);
-      // an ending (Restart Now) writes the layout now, not 300 ms later (the next run reopens
-      // it); a failed write stops the ending, so the layout is never lost
+      // every ending (a quit, a closed window, Restart Now) writes the layout now, not 300 ms
+      // later (the next run reopens it); a failed write stops a restart, so nothing is lost
       offRestart = onEnding(async () => {
         clearTimeout(timer);
         try {

@@ -1,10 +1,12 @@
 /**
- * The page's part of an ending (Restart Now today; see docs/guide/app-shell.md, Ending the app):
- * the page hands over what it holds (the layout's pending autosave, the settings writes not
- * answered yet), then `end` asks main, which runs the session's one ending sequence (`endRun` in
- * main/end-run.ts: agents stopped, the last writes, the log, the clean-exit mark). Every save step
- * runs at once; one that fails stops the ending (nothing is lost, the app keeps running).
+ * The page's part of the one ending (see docs/guide/app-shell.md, Ending the app). Main runs the
+ * session's ending (`endRun` in main/end-run.ts) for a quit, a closed window and a restart alike;
+ * after the agents stop it asks the page to save what it holds (main/page-ending.ts), and the page
+ * answers with `saveForEnding`: every registered step (the layout's pending autosave, the settings
+ * writes not answered yet) runs at once. A step that fails makes the answer false: a restart then
+ * stops (nothing is lost), a quit goes on.
  */
+import { sendDiag } from "../diagnostics.js";
 
 const steps = new Set<() => Promise<void>>();
 
@@ -16,20 +18,23 @@ export function onEnding(step: () => Promise<void>): () => void {
   };
 }
 
-let ending: Promise<void> | undefined;
-
-/**
- * Ends the app: the page's save steps, then `end`. Asked again while it runs, it is the same
- * ending. Rejects (the app keeps running) if a save step or `end` fails.
- */
-export function endApp(end: () => Promise<void>): Promise<void> {
-  ending ??= (async () => {
-    try {
-      await Promise.all([...steps].map((step) => step()));
-      await end();
-    } finally {
-      ending = undefined;
+/** Runs every save step; true once all have saved, false (reported) when one failed. */
+export async function saveForEnding(): Promise<boolean> {
+  const results = await Promise.allSettled([...steps].map((step) => step()));
+  let saved = true;
+  for (const r of results)
+    if (r.status === "rejected") {
+      saved = false;
+      sendDiag({
+        type: "log",
+        payload: {
+          t: new Date().toISOString(),
+          level: "warn",
+          proc: "ui",
+          msg: "Ending: a page save failed",
+          data: { error: String(r.reason) },
+        },
+      });
     }
-  })();
-  return ending;
+  return saved;
 }

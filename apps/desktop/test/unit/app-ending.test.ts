@@ -1,72 +1,65 @@
 /**
- * The page's part of an ending (`ui/shell/app-ending.ts`): it hands over what it holds (the
- * layout's pending autosave, the settings writes not answered yet), then main runs the one ending
- * sequence (`endRun` in main/end-run.ts: agents stopped, last writes, log, clean-exit mark).
+ * The page's part of the one ending (`ui/shell/app-ending.ts`): when main runs `endRun` (a quit,
+ * a closed window, a restart) it asks the page to save what it holds (`savePage` in
+ * main/page-ending.ts), and the page runs every registered step and answers whether all saved.
  */
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 type Ending = typeof import("../../src/ui/shell/app-ending.js");
 let m: Ending;
+let send: ReturnType<typeof vi.fn>;
 
 beforeEach(async () => {
+  send = vi.fn();
+  vi.stubGlobal("window", { kinetic: { diagnostics: { send } } });
   vi.resetModules();
   m = await import("../../src/ui/shell/app-ending.js");
 });
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
-describe("endApp", () => {
-  it("runs every save step to its end before the end (main's one ending) starts", async () => {
+const logged = () => send.mock.calls.map((c) => (c[0] as { payload: { msg: string } }).payload.msg);
+
+describe("saveForEnding", () => {
+  it("runs every save step at once and answers true once all have saved", async () => {
     const calls: string[] = [];
-    let finishSave: () => void = () => {};
+    let finish: () => void = () => {};
     m.onEnding(async () => {
-      calls.push("save begins");
-      await new Promise<void>((r) => (finishSave = r));
-      calls.push("save ends");
+      calls.push("layout begins");
+      await new Promise<void>((r) => (finish = r));
+      calls.push("layout saved");
     });
-    const done = m.endApp(async () => {
-      calls.push("end");
+    m.onEnding(async () => {
+      calls.push("settings saved");
     });
+    const saved = m.saveForEnding();
     await Promise.resolve();
-    expect(calls).toEqual(["save begins"]);
-    finishSave();
-    await done;
-    expect(calls).toEqual(["save begins", "save ends", "end"]);
+    expect(calls).toEqual(["layout begins", "settings saved"]);
+    finish();
+    expect(await saved).toBe(true);
   });
 
-  it("has no agent phase of its own: stopping agents is main's endRun's first step", () => {
-    expect(Object.keys(m).sort()).toEqual(["endApp", "onEnding"]);
-  });
-
-  it("a save step that fails stops the ending: no end, the app keeps running", async () => {
-    const end = vi.fn(async () => {});
+  it("a step that fails answers false (a restart then stops), and is reported; the others still run", async () => {
+    const other = vi.fn(async () => {});
     m.onEnding(async () => {
       throw new Error("disk full");
     });
-    await expect(m.endApp(end)).rejects.toThrow("disk full");
-    expect(end).not.toHaveBeenCalled();
-  });
-
-  it("an end that fails can be asked again", async () => {
-    let fail = true;
-    const end = vi.fn(async () => {
-      if (fail) throw new Error("couldn't save");
-    });
-    await expect(m.endApp(end)).rejects.toThrow("couldn't save");
-    fail = false;
-    await m.endApp(end);
-    expect(end).toHaveBeenCalledTimes(2);
-  });
-
-  it("asked twice while it runs, it is one ending", async () => {
-    const end = vi.fn(async () => {});
-    await Promise.all([m.endApp(end), m.endApp(end)]);
-    expect(end).toHaveBeenCalledTimes(1);
+    m.onEnding(other);
+    expect(await m.saveForEnding()).toBe(false);
+    expect(other).toHaveBeenCalled();
+    expect(logged()).toEqual(["Ending: a page save failed"]);
   });
 
   it("a removed step doesn't run", async () => {
     const save = vi.fn(async () => {});
     const off = m.onEnding(save);
     off();
-    await m.endApp(async () => {});
+    expect(await m.saveForEnding()).toBe(true);
     expect(save).not.toHaveBeenCalled();
+  });
+
+  it("has no ending of its own: main runs it (endRun), the page only answers", () => {
+    expect(Object.keys(m).sort()).toEqual(["onEnding", "saveForEnding"]);
   });
 });

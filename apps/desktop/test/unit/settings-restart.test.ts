@@ -237,30 +237,31 @@ describe("restartPending", () => {
 });
 
 describe("restartKinetic", () => {
-  it("goes through the app's ending: an unanswered settings write lands before main is asked", async () => {
-    const calls: string[] = [];
+  it("asks main, which runs the one ending; the page's part waits for an unanswered settings write", async () => {
     let answer: () => void = () => {};
     bridge.settings.set.mockImplementationOnce(
       () =>
         new Promise<void>((r) => {
-          answer = () => {
-            calls.push("settings written");
-            r();
-          };
+          answer = r;
         }),
     );
-    const restart = vi.fn(async () => {
-      calls.push("main restarts");
-    });
+    const restart = vi.fn(async () => {});
     (window as unknown as { kinetic: Record<string, unknown> }).kinetic.app = { restart };
     const r = await import("../../src/ui/settings/restart.js");
+    const ending = await import("../../src/ui/shell/app-ending.js");
     void rt.setValue(RUNS, 30);
-    const done = r.restartKinetic();
+    await r.restartKinetic();
+    expect(restart).toHaveBeenCalledTimes(1);
+    // main's endRun asks the page: its answer waits for the write
+    let saved: boolean | undefined;
+    void ending.saveForEnding().then((s) => {
+      saved = s;
+    });
     await flush();
-    expect(calls).toEqual([]);
+    expect(saved).toBeUndefined();
     answer();
-    await done;
-    expect(calls).toEqual(["settings written", "main restarts"]);
+    await flush();
+    expect(saved).toBe(true);
   });
 
   it("a restart whose save fails can be asked again: nothing of the first one is left", async () => {

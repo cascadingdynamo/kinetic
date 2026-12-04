@@ -103,12 +103,18 @@ export interface KineticBridge {
     testHooks: boolean;
     sandboxDisabled: boolean;
     /**
-     * Ends this run through the session's one ending (`endRun`, strict: agents stopped, settings,
-     * the window, the layout state, the project's local prefs, the log, the clean-exit mark), then
-     * starts Kinetic again, which reopens the open project (main/restart.ts). The page writes what
-     * it holds first (`restartKinetic`). Rejects, still running, if anything couldn't be saved.
+     * Ends this run through the session's one ending (`endRun`, strict: agents stopped, the
+     * page's own saves, settings, the window, the layout state, the project's local prefs, the
+     * log, the clean-exit mark), then starts Kinetic again, which reopens the open project
+     * (main/restart.ts). Rejects, still running, if anything couldn't be saved.
      */
     restart(): Promise<void>;
+    /**
+     * Main's ending (a quit, a closed window, a restart) asks the page to save what it holds:
+     * `save` runs (ui/shell/app-ending.ts `saveForEnding`) and its answer goes back
+     * (main/page-ending.ts). Returns the removal.
+     */
+    onEnding(save: () => Promise<boolean>): () => void;
   };
   help: {
     /** Opens the packaging guide's Ubuntu-based section (a fixed URL) in the browser. */

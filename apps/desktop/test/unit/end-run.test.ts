@@ -17,12 +17,16 @@ import {
 import { realTempDir } from "../helpers/real-temp-dir.js";
 
 /** endRun's steps, each noting itself in `order`. */
-const steps = (written = true) => {
+const steps = (written = true, pageSaved = true) => {
   const order: string[] = [];
   return {
     order,
     stopAgents: async () => {
       order.push("agents");
+    },
+    savePage: async () => {
+      order.push("page");
+      return pageSaved;
     },
     finishWrites: async (o: { strict: boolean }) => {
       order.push(o.strict ? "writes (strict)" : "writes");
@@ -38,23 +42,34 @@ const steps = (written = true) => {
 };
 
 describe("makeEndRun", () => {
-  it("stops the agents' work, then the writes, the log and the clean-exit mark, in that order", async () => {
+  it("stops the agents' work, then the page's saves, the writes, the log and the clean-exit mark, in that order", async () => {
     const s = steps();
     expect(await makeEndRun(s)()).toBe(true);
-    expect(s.order).toEqual(["agents", "writes", "log", "clean"]);
+    expect(s.order).toEqual(["agents", "page", "writes", "log", "clean"]);
   });
 
   it("gives false when a write wasn't saved by the bound; strict mode throws then", async () => {
     const lax = steps(false);
     expect(await makeEndRun(lax)()).toBe(false);
-    expect(lax.order).toEqual(["agents", "writes", "log", "clean"]);
+    expect(lax.order).toEqual(["agents", "page", "writes", "log", "clean"]);
     const strict = steps(false);
     await expect(makeEndRun(strict)({ strict: true })).rejects.toThrow(
       "settings not all saved at the end",
     );
     // the writes step hears it is strict (a restart: nothing may be left only in memory)
-    expect(strict.order).toEqual(["agents", "writes (strict)", "log", "clean"]);
+    expect(strict.order).toEqual(["agents", "page", "writes (strict)", "log", "clean"]);
     expect(await makeEndRun(steps(true))({ strict: true })).toBe(true);
+  });
+});
+
+describe("makeEndRun and the page's saves", () => {
+  it("a page that couldn't save makes the run unwritten: a quit goes on, strict (a restart) throws", async () => {
+    const lax = steps(true, false);
+    expect(await makeEndRun(lax)()).toBe(false);
+    expect(lax.order).toEqual(["agents", "page", "writes", "log", "clean"]);
+    await expect(makeEndRun(steps(true, false))({ strict: true })).rejects.toThrow(
+      "settings not all saved at the end",
+    );
   });
 });
 
@@ -70,6 +85,7 @@ describe("exitAfterEnd", () => {
     });
     expect(s.order).toEqual([
       "agents",
+      "page",
       "writes",
       "log",
       "clean",
@@ -163,7 +179,7 @@ describe("holdQuitForWrites", () => {
       held = false; // the user answered the question and quits again: now it ends
       app.quit();
       await vi.waitFor(() => expect(app.quits).toBe(1));
-      expect(s.order).toEqual(["agents", "writes", "log"]);
+      expect(s.order).toEqual(["agents", "page", "writes", "log"]);
       expect(marker()).toBe("clean");
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -204,10 +220,11 @@ describe("holdQuitForWrites with endRun (the user's quit)", () => {
       },
     };
     const s = steps();
-    holdQuitForWrites(app, makeEndRun(s));
+    holdQuitForWrites(app, makeEndRun(s), { lettingGo: () => s.order.push("let go") });
     app.quit();
     await vi.waitFor(() => expect(quits).toBe(1));
-    expect(s.order).toEqual(["agents", "writes", "log", "clean"]);
+    // the quit after the wait is told before the windows close (their close then passes)
+    expect(s.order).toEqual(["agents", "page", "writes", "log", "clean", "let go"]);
   });
 
   it("an ending that throws is logged, and the quit still goes on", async () => {
@@ -305,7 +322,7 @@ describe("holdQuitForWrites and the close guard", () => {
     });
     a.quit();
     await vi.waitFor(() => expect(a.quits).toBe(1));
-    expect(s.order).toEqual(["agents", "writes", "log", "clean"]);
+    expect(s.order).toEqual(["agents", "page", "writes", "log", "clean"]);
     a.quit();
     await vi.waitFor(() => expect(a.quits).toBe(2));
     expect(failed).toHaveBeenCalledTimes(1);

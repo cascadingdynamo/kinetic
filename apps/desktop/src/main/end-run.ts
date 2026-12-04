@@ -1,10 +1,13 @@
 /**
  * The one ending sequence of a window session (owner rule: quit, close and restart all end the
- * same way). `endRun` stops the agents' work, then saves (the last writes, bounded:
- * `finishQuitWrites`), flushes the log and marks the session clean. Every way out runs it, and
+ * same way). `endRun` stops the agents' work, has the page save what it holds (its pending
+ * layout autosave, its settings writes not answered yet: `savePage`, bounded; a gone or crashed
+ * page isn't waited for), then saves (the last writes, bounded: `finishQuitWrites`), flushes the
+ * log and marks the session clean. Every way out runs it, and
  * adds only its own exit:
  * - a closed window, Ctrl+C, SIGTERM, a shutdown: Electron's `app.quit()`, held in `before-quit`
- *   until `endRun` has finished (`holdQuitForWrites`), then let go on;
+ *   until `endRun` has finished (`holdQuitForWrites`), then let go on; the window's close button
+ *   becomes that quit (close-hold.ts `quitFirst`), so the page is still there to save;
  * - the test driver: `exitAfterEnd`, then `app.exit(code)`;
  * - the smoke check (`smoke.ts`): `endRun`, then stdout drained and `app.exit(code)`;
  * - a restart (`restart.ts`): `endRun({ strict: true })`, then relaunch and exit; a strict ending
@@ -16,6 +19,8 @@
 export interface EndRunSteps {
   /** Stops the agents' work (a no-op until M3's agent work lands). */
   stopAgents: () => Promise<void>;
+  /** The page saves what it holds (`savePage`, page-ending.ts): false when it couldn't. */
+  savePage: () => Promise<boolean>;
   /** The last writes (`finishQuitWrites`): true once every one has landed. `strict` (a
       restart): also true only when nothing is held in memory alone. */
   finishWrites: (o: { strict: boolean }) => Promise<boolean>;
@@ -23,14 +28,15 @@ export interface EndRunSteps {
   markClean: () => void;
 }
 
-/** Ends the run; true once every settings write landed. `strict`: throws when one didn't (or,
-    for a restart, a change is held in memory alone). */
+/** Ends the run; true once the page's saves and every settings write landed. `strict`: throws
+    when one didn't (or, for a restart, a change is held in memory alone). */
 export type EndRun = (o?: { strict?: boolean }) => Promise<boolean>;
 
 export function makeEndRun(steps: EndRunSteps): EndRun {
   return async ({ strict = false } = {}) => {
     await steps.stopAgents();
-    const written = await steps.finishWrites({ strict });
+    const pageSaved = await steps.savePage();
+    const written = (await steps.finishWrites({ strict })) && pageSaved;
     await steps.flushLog();
     steps.markClean();
     if (strict && !written) throw new Error("settings not all saved at the end");
@@ -124,6 +130,8 @@ export function holdQuitForWrites(
     /** The session runs on after all (a question opened during the ending): mark it running. */
     resumed?: () => void;
     failed?: (error: string) => void;
+    /** The quit after the wait is let through: the windows' close that follows must pass. */
+    lettingGo?: () => void;
   } = {},
 ): void {
   const failed = o.failed ?? (() => {});
@@ -147,6 +155,7 @@ export function holdQuitForWrites(
     if (finished) {
       // this is the quit after the wait: let it go, and arm the hold for the next one
       finished = false;
+      o.lettingGo?.();
       return;
     }
     // a question holds the close: this quit will be cancelled, so end nothing

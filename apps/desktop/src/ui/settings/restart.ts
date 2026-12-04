@@ -9,17 +9,16 @@
  *   restart the user already turned down (`restartAfterwards`' unticked box);
  * - "Restart Kinetic Afterwards" (`restartAfterwards`), the checkbox a confirmation offers when
  *   its action changes a setting that would then wait for a restart (Import Settings, Reset All);
- * - the restart itself (`restartKinetic`, the `app.restart` command): the page hands over what it
- *   holds (shell/app-ending.ts: the layout's pending autosave, the settings writes not answered
- *   yet), then main runs the session's one ending (`endRun`, strict) and starts Kinetic again.
- *   Never on its own.
+ * - the restart itself (`restartKinetic`, the `app.restart` command): main runs the session's one
+ *   ending (`endRun`, strict; it asks the page to save what it holds, shell/app-ending.ts) and
+ *   starts Kinetic again. Never on its own.
  */
 import { useSyncExternalStore } from "react";
 import type { AnySettingDef } from "../../shared/settings/types.js";
 import { listText, t, type UiText, userText } from "../../shared/strings/index.js";
 import { getOverlay } from "../commands/overlays.js";
 import { type ConfirmAfterwards, confirm } from "../look/kit/confirm.js";
-import { endApp, onEnding } from "../shell/app-ending.js";
+import { onEnding } from "../shell/app-ending.js";
 import { useStore } from "../store.js";
 import { sayFollowUp } from "./feedback.js";
 import {
@@ -153,15 +152,15 @@ async function restartThenWait(): Promise<never> {
   return new Promise<never>(() => {});
 }
 
-// a settings write not answered yet is part of what the page saves before an ending
+// a settings write not answered yet is part of what the page saves in every ending
 onEnding(settingsWritesDone);
 
 /**
- * Restart now: the page hands over what it holds (shell/app-ending.ts), then main runs the one
- * ending (`endRun`, strict) and relaunches (`app.restart`). Asked again while it runs, it is the
+ * Restart now: main runs the one ending (`endRun`, strict, which asks the page to save what it
+ * holds: shell/app-ending.ts) and relaunches (`app.restart`). Asked again while it runs, it is the
  * same restart. Rejects, with Kinetic still running and nothing lost, if anything couldn't be
  * saved; the caller says so (`sayRestartFailed`).
  */
 export function restartKinetic(): Promise<void> {
-  return endApp(() => window.kinetic.app.restart());
+  return window.kinetic.app.restart();
 }

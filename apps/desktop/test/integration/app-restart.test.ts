@@ -240,6 +240,19 @@ describe("the restart prompt and badge", () => {
     expect(steps[1]?.code).toBe(0);
   });
 
+  it("a layout change made just before Restart Now is saved before the relaunch", async () => {
+    app = await launchApp({ size: [1280, 800] });
+    await app.whenSettled();
+    // at once, before the 300 ms autosave: the restart's ending (endRun) asks the page to save it
+    await app.ui(`(window.__kineticLayout.closePanel("inspector"),
+      window.__kineticTest.api.runCommand('app.restart').then(() => 0))`);
+    const steps = await app.restarts();
+    expect(steps.map((s) => s.step)).toEqual(["relaunch", "exit"]);
+    const state = steps[0]?.files?.state as { layout?: { panels: Record<string, unknown> } };
+    expect(state.layout?.panels).toBeTruthy();
+    expect(state.layout?.panels.inspector).toBeUndefined();
+  });
+
   it("is a command: app.restart in the palette's Settings group runs the same restart", async () => {
     app = await launchApp({ size: [1280, 800] });
     await app.ui("window.__kineticTest.api.runCommand('app.restart').then(() => 0)");

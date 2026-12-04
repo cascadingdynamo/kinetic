@@ -219,6 +219,24 @@ describe.each([
     expect(await b.ui(OPEN)).toEqual(["checks", "preview", "timeline"]);
   });
 
+  it.each([
+    ["a quit", (a: AppHarness) => a.quit()],
+    ["closing the window", (a: AppHarness) => a.closeToQuit()],
+  ])(
+    "a layout change made just before %s is kept (the ending saves the page's autosave)",
+    async (_by, end) => {
+      const a = await start(tmpUserData());
+      await a.whenSettled();
+      // at once, before the 300 ms autosave: the one ending sequence asks the page to save it
+      await a.ui(`${L}.closePanel("inspector")`);
+      const dir = a.userDataDir;
+      apps.splice(apps.indexOf(a), 1);
+      await end(a);
+      const b = await start(dir);
+      expect(await b.ui(OPEN)).toEqual(["checks", "preview", "timeline"]);
+    },
+  );
+
   it("corrupt saved layout → Edit preset + notice", async () => {
     const dir = tmpUserData();
     writeFileSync(

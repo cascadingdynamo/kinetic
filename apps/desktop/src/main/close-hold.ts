@@ -39,11 +39,26 @@ export function closeHeld(win: BrowserWindow): boolean {
   return !wc.isDestroyed() && held.has(wc);
 }
 
-/** Holds `win`'s close while its page has a question open. */
-export function holdWindowClose(win: BrowserWindow): void {
+/**
+ * Holds `win`'s close while its page has a question open. With `quitFirst`, a close that isn't
+ * held (the close button, Alt+F4) doesn't close the window yet: it becomes the app's quit, whose
+ * one ending (`endRun`, end-run.ts) runs while the page is still there to save what it holds; the
+ * quit's own close afterwards (`quitting()` true) passes.
+ */
+export function holdWindowClose(
+  win: BrowserWindow,
+  o: { quitFirst?: { quitting: () => boolean; quit: () => void } } = {},
+): void {
   const wc = win.webContents;
   win.on("close", (e) => {
-    if (!closeHeld(win)) return;
+    if (!closeHeld(win)) {
+      const q = o.quitFirst;
+      if (q && !q.quitting()) {
+        e.preventDefault();
+        q.quit();
+      }
+      return;
+    }
     e.preventDefault();
     // a close from the taskbar can reach a minimised or hidden window: bring it, and the
     // question, forward
