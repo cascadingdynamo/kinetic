@@ -55,7 +55,7 @@ describe("the frame value type", () => {
 
   it("says what it takes and its range, for the quick box", () => {
     openProject(30, 450);
-    expect(frameType.hint()).toBe("Type a frame, a time like 0:02.10, or seconds like 2s");
+    expect(frameType.hint()).toBe("Type a frame or a time like 2.33s.");
     expect(frameType.range?.()).toBe("of 449");
   });
 

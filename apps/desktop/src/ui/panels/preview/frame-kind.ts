@@ -45,7 +45,10 @@ export const frameType: ValueType<number> = {
     };
   },
   format: (frame) => String(frame),
-  hint: () => t("preview.frame.formats"),
+  hint: () =>
+    t("preview.frame.formats", {
+      example: userText(timeExample(fps(), lastFrame(), currentTimeFormat())),
+    }),
   range: () => t("preview.frame.range", { last: String(lastFrame()) }),
   // Any time format whatever the setting: frames, seconds, timecode or m:ss.ff (`parseTime`).
   parse: (text) => ok(parseTime(text, fps(), lastFrame())),

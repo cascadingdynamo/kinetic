@@ -9,9 +9,9 @@
  * shortcut) open the editor: the same box, baseline and right edge, the ring drawn outside it,
  * the number selected. `edit({ cue: true })` (a command opened it, so the eye may be elsewhere)
  * fades the ring in once, opacity only, over `--k-dur`; with reduced motion that is 0 and the
- * ring simply appears. A click or key on the field never cues. Enter commits (parsed and clamped by `parse`); text that is not a value is
- * shown in place (a red ring and an error tip, announced) and the editor stays open. Esc or a
- * click away restores the value. An entry longer than the box grows to the left as an overlay.
+ * ring simply appears. A click or key on the field never cues. Enter commits (parsed and clamped
+ * by `parse`); text that is not a value is shown in place (a red ring and an error tip,
+ * announced) and the editor stays open. Esc or a click away restores the value. An entry longer than the box grows to the left as an overlay.
  * Closing gives the focus back to where it was when the editor opened, reached as it was then
  * (mouse or keyboard). A mouse press never takes the focus, so Space after a click still goes to
  * the app. Use it for a value that is mostly read and sometimes typed (the Preview's frame
