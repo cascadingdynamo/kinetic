@@ -334,6 +334,36 @@ describe("kit behaviour", () => {
     expect(await a.ui(`document.activeElement === ${prev}`)).toBe(true);
   });
 
+  it("the playhead never changes which ruler labels are hidden (they would blink in playback)", async () => {
+    const a = await openKit();
+    // the showcase's second scrubber (timecode labels, a range): labels under a bracket are hidden
+    const RULER = "[data-kit-scrubbers] .k-scrubber:nth-child(2)";
+    const hidden = () =>
+      a.ui(
+        `[...document.querySelectorAll(${JSON.stringify(`${RULER} .k-scrubber-label--under:not(.k-scrubber-probe)`)})].map((l) => l.textContent).join('|')`,
+      ) as Promise<string>;
+    const shown = () =>
+      a.ui(
+        `[...document.querySelectorAll(${JSON.stringify(`${RULER} .k-scrubber-label:not(.k-scrubber-label--under):not(.k-scrubber-probe)`)})].map((l) => l.textContent).join('|')`,
+      ) as Promise<string>;
+    const before = [await hidden(), await shown()];
+    expect(before[0]).not.toBe(""); // something is hidden under a bracket
+    expect(before[1]).not.toBe(""); // and something is shown
+    await a.ui(
+      `(document.querySelector(${JSON.stringify(`${RULER} [role=slider]`)}).focus(), true)`,
+    );
+    for (const k of ["Right", "Right", "Right", "End", "Home", "Right"]) {
+      key(a, k);
+      await a.settle();
+      expect([await hidden(), await shown()], k).toEqual(before);
+    }
+    // a big move: the playhead crosses labels and brackets
+    a.input({ type: "keyDown", keyCode: "PageDown" });
+    a.input({ type: "keyUp", keyCode: "PageDown" });
+    await a.settle();
+    expect([await hidden(), await shown()]).toEqual(before);
+  });
+
   it("a segmented control: equal segments; arrows choose, and only focus a disabled one", async () => {
     const a = await openKit();
     const quality = await segments(a, "quality");

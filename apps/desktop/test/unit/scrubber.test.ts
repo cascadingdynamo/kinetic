@@ -1,5 +1,4 @@
 /** The Scrubber's maths (kit/scrubber-math.ts): pointer to frame, keys, the range, the ruler's ticks. */
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { formatTime } from "../../src/shared/time-format.js";
 import {
@@ -139,6 +138,12 @@ describe("rulerMarks: the label step", () => {
     expect(m.major.slice(0, 3)).toEqual([0, 60, 120]); // 2 s majors
     expect(m.labels).toEqual([0, 120, 240, 360]); // 4 s: more than the two a 10 s step leaves
   });
+  it("a narrow label gets the first step: 2 s, the major step itself", () => {
+    const m = rulerMarks({ last: 449, fps: 30, width: 355, labelPx: 26 });
+    expect(m.labels.every((f) => f % 60 === 0)).toBe(true);
+    expect(m.labels.length).toBeGreaterThanOrEqual(7); // every 2 s up to the room
+    expect(m.labels.slice(0, 3)).toEqual([0, 60, 120]);
+  });
   it("is the first multiple with room for the label and its gap, whatever the width", () => {
     for (const [last, fps, width, labelPx] of [
       [449, 30, 355, 60],
@@ -184,15 +189,6 @@ describe("labelsClear: a label never sits under a bracket", () => {
     expect(
       labelsClear({ last: 0, width: 100, widthOf: () => 30, handleW: 8, labels: [0] }),
     ).toEqual([0]);
-  });
-  it("the playhead never hides a label (it would blink in playback): the Scrubber passes none", () => {
-    const src = readFileSync(
-      new URL("../../src/ui/look/kit/Scrubber.tsx", import.meta.url),
-      "utf8",
-    );
-    const call = /labelsClear\(\{[^}]*\}\)/s.exec(src)?.[0] ?? "";
-    expect(call).not.toBe("");
-    expect(call).not.toMatch(/value|playhead/);
   });
   it("the timecode demo ruler keeps at least two labels", () => {
     // the Preview's second ruler: timecode labels, range 60..330, the playhead anywhere
