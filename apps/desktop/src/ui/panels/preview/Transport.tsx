@@ -1,5 +1,5 @@
 /**
- * The Preview's transport: a scrub bar (drag or click anywhere on it; the playhead follows) and a
+ * The Preview's transport: a scrub bar (the Show Time Ruler setting, off by default; drag or click anywhere on it; the playhead follows) and a
  * row with the time, the play controls, loop, safe zones, zoom and full screen. Buttons run the
  * same commands as the keys, and their tooltips show those keys. Buttons do not take focus on a
  * mouse click, so Space after clicking one still plays (Tab still reaches them).
@@ -14,7 +14,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { SAFE_ZONES_SHOW_OPTIONAL_ID } from "../../../shared/settings/core.js";
+import { SAFE_ZONES_SHOW_OPTIONAL_ID, SCRUB_BAR_ID } from "../../../shared/settings/core.js";
 import { currentLocale, t, type UiText, userText } from "../../../shared/strings/index.js";
 import {
   formatTime,
@@ -367,6 +367,7 @@ export function Transport({ fitScale }: { fitScale: number }) {
   const zoom = useStore((s) => s.view.zoom);
   const safeZones = useStore((s) => s.view.safeZones);
   const showOptional = useSetting<boolean>(SAFE_ZONES_SHOW_OPTIONAL_ID);
+  const showScrub = useSetting<boolean>(SCRUB_BAR_ID);
   const zoneApps = useZoneApps();
   // The chooser's list is fixed while it is open: a library read that ends later (slower than
   // its wait, FRESH_WAIT_MS or FIRST_WAIT_MS) shows on the next open, so no row moves under the
@@ -399,7 +400,7 @@ export function Transport({ fitScale }: { fitScale: number }) {
 
   return (
     <div className="k-transport" data-transport-bar>
-      <ScrubBar />
+      {showScrub && <ScrubBar />}
       <div className="k-transport-row">
         {/* seen as the status bar's badge (E26); said here, where playback is */}
         <Announce>{dropping ? t("status.dropping") : ""}</Announce>
