@@ -6,11 +6,12 @@
 
 import { t, type UiText } from "../../shared/strings/index.js";
 import { sendDiag } from "../diagnostics.js";
-import { reportListener } from "../listeners.js";
+import { notifyAll, reportListener } from "../listeners.js";
 import { modalOpen } from "../look/kit/close-guard.js";
 import { focusedByKeyboard } from "../look/kit/focus-modality.js";
 import type { Text } from "../look/kit/text.js";
 import { isOnScreen, subscribeOnScreen } from "../panels/on-screen.js";
+import { getPanel, panelName } from "../panels/registry.js";
 import { canonicalShortcut, eventToShortcut } from "./keys.js";
 
 /**
@@ -43,7 +44,8 @@ export interface Command {
   /**
    * A panel-bound command (Go to line, Timeline zoom): the id of the panel it only means something
    * in. While that panel is not on screen (closed, a background tab, behind a maximized group) the
-   * command is unavailable, as a `when` returning false. Nothing ever opens the panel for it. A
+   * command can't run and its key does nothing; the palette shows it dimmed with the reason
+   * (`unavailableReason`) while its `when` passes. Nothing ever opens the panel for it. A
    * command that edits a value shown in a panel is a value request instead (`requestValue`,
    * `apps/desktop/src/ui/values/`).
    */
@@ -69,7 +71,9 @@ export interface Command {
       none. */
   source?: string;
   /** An on/off state: the menu item and the palette entry show a check while it returns true
-      ("Full Screen"). Read when shown. */
+      ("Full Screen"). Read when shown, and again while the palette is open whenever the store, a
+      setting or the panels on screen change; state kept anywhere else calls
+      `commandStatesChanged` when it changes. */
   checked?: () => boolean;
   /** Runs again while the key is held (key auto-repeat), e.g. stepping frames. Off by default. */
   repeat?: boolean;
@@ -277,10 +281,15 @@ export function menuCommands(category: CommandCategory): Command[] {
  * or a `when` that returns true. A `when` that
  * throws or returns anything but a boolean counts as false (reported once to the diagnostics
  * log), so one broken command never breaks the menus, the palette or the keys. Every reader of
- * `when` goes through here.
+ * `when` goes through here (or `whenPasses`).
  */
 export function isAvailable(c: Command): boolean {
   if (c.needsPanel !== undefined && !isOnScreen(c.needsPanel)) return false;
+  return whenPasses(c);
+}
+
+/** Whether a command's `when` passes (none passes; one that throws or answers junk does not). */
+function whenPasses(c: Command): boolean {
   const when = c.when;
   if (when === undefined) return true;
   try {
@@ -291,6 +300,35 @@ export function isAvailable(c: Command): boolean {
     reportListener(when, `when of command "${c.id}"`, e);
   }
   return false;
+}
+
+/**
+ * Why a command that means something now can't run, when that is worth showing: a panel-bound
+ * command whose `when` passes but whose panel is off screen ("Needs the Code panel on screen").
+ * Undefined when it can run, or when it has no meaning now (its `when` fails: hidden, as before).
+ */
+export function unavailableReason(c: Command): Text<"description"> | undefined {
+  if (c.needsPanel === undefined || isOnScreen(c.needsPanel) || !whenPasses(c)) return undefined;
+  const panel = getPanel(c.needsPanel);
+  return t("palette.unavailable.panel", {
+    panel: panel ? panelName(panel.title) : panelName(c.needsPanel),
+  });
+}
+
+const stateListeners = new Set<() => void>();
+/**
+ * A command's state outside the store, the settings and the panels changed (the window's full
+ * screen, Focus Mode): whoever shows checks reads them again. A `checked` that reads only the
+ * store, a setting or what is on screen needs no call; those are watched already
+ * (`ui/palette/live.ts`).
+ */
+export function commandStatesChanged(): void {
+  notifyAll(stateListeners, "command state listener");
+}
+/** Subscribes to `commandStatesChanged`. */
+export function subscribeCommandStates(l: () => void): () => void {
+  stateListeners.add(l);
+  return () => stateListeners.delete(l);
 }
 
 /** Commands that can run right now (`isAvailable`). */

@@ -79,12 +79,16 @@ export function registerProjectCommands(): () => void {
     id: "recent",
     prefix: "file.openRecent.",
     // id by the folder, so the row keeps its id when the list reorders
-    entry: (c) => ({
-      id: `project:${folders.get(c.id)}`,
-      kind: "project",
-      gutter: { icon: "folder" },
-      opens: true,
-    }),
+    entry: (c) => {
+      const dir = folders.get(c.id) ?? "";
+      return {
+        id: `project:${dir}`,
+        kind: "project",
+        gutter: { icon: "folder" },
+        opens: true,
+        does: () => t("palette.does.openProject", { project: userText(folderName(dir)) }),
+      };
+    },
   });
 
   return () => {

@@ -7,7 +7,7 @@ import { createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { t, type UiText, userText } from "../../shared/strings/index.js";
 import { formatShortcut } from "../commands/keys.js";
-import { isTextEntry } from "../commands/registry.js";
+import { commandStatesChanged, isTextEntry } from "../commands/registry.js";
 import { notifyAll } from "../listeners.js";
 import { isParkedFocus, lastModality } from "../look/kit/focus-modality.js";
 import { screenChanged, setOnScreenQuery } from "../panels/on-screen.js";
@@ -950,6 +950,7 @@ export const layout = {
     if (!j) return false;
     beforeFocus = null;
     load(j);
+    commandStatesChanged(); // Focus Mode's check may have gone off
     return true;
   },
 
@@ -1001,10 +1002,12 @@ export const layout = {
       const back = beforeFocus;
       beforeFocus = null;
       if (validateLayout(back, known())) load(prepared(back));
+      commandStatesChanged();
       return;
     }
     const was = d.api.toJSON();
     if (layout.applyPreset("Focus")) beforeFocus = was;
+    commandStatesChanged(); // Focus Mode's check
   },
 
   /** The current layout as plain JSON: what the state file stores and gives back. */

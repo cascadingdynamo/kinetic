@@ -2,26 +2,26 @@
  * The command palette (Ctrl+K): type to filter every entry (`entries.ts`: commands, and what other
  * providers add) by title, Up/Down to choose, Enter to run, Esc to close. Focus stays in the text
  * field; the highlighted result is announced through aria-activedescendant.
+ *
+ * Each entry is a kit `MenuRow` (`row.ts`), so titles and key slots line up down the list (the
+ * zig-zag of the old row is gone). The area shows only as quiet section headers in the unfiltered
+ * list, and in each row's tooltip when filtered. An unavailable row is dimmed with its reason:
+ * the arrows reach it, Enter on it does nothing and the palette stays open.
+ *
+ * The highlight follows the entry's id, not its place: when the list is rebuilt while open (a
+ * check flips, a recent project moves), the same entry stays highlighted; if it is gone, the
+ * highlight stays at its place, on a live row.
  */
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { t, userText } from "../../shared/strings/index.js";
-import { formatShortcut } from "../commands/keys.js";
 import { setOverlay } from "../commands/overlays.js";
-import { CheckIcon, IconSizeProvider } from "../look/icons.js";
 import { Dialog } from "../look/kit/Dialog.js";
-import { Kbd } from "../look/kit/Kbd.js";
+import { MenuRow } from "../look/kit/MenuRow.js";
 import { TextField } from "../look/kit/TextField.js";
-import {
-  getEntriesVersion,
-  type PaletteEntry,
-  searchEntries,
-  subscribeEntries,
-} from "./entries.js";
+import { searchEntries } from "./entries.js";
+import { getLiveEntriesVersion, subscribeLiveEntries } from "./live.js";
+import { rowLook } from "./row.js";
 import "./palette.css";
-
-/** An entry's check state, when Enter toggles or chooses it; undefined otherwise. */
-const checkOf = (gutter: PaletteEntry["gutter"]): boolean | undefined =>
-  gutter && "check" in gutter ? gutter.check : undefined;
 
 export function Palette({ open }: { open: boolean }) {
   const close = () => setOverlay(null);
@@ -36,33 +36,52 @@ export function Palette({ open }: { open: boolean }) {
   );
 }
 
+/** The highlighted entry: its id, and its place when last seen (where the highlight stays if it goes). */
+interface Highlight {
+  id: string | null;
+  index: number;
+}
+
 function PaletteBody({ close }: { close: () => void }) {
   const [query, setQuery] = useState("");
-  const [index, setIndex] = useState(0);
+  const [lit, setLit] = useState<Highlight>({ id: null, index: 0 });
   const root = useRef<HTMLDivElement>(null);
   const listId = useId();
-  const version = useSyncExternalStore(subscribeEntries, getEntriesVersion);
+  const version = useSyncExternalStore(subscribeLiveEntries, getLiveEntriesVersion);
   // biome-ignore lint/correctness/useExhaustiveDependencies: re-run when the entries change
   const results = useMemo(() => searchEntries(query), [query, version]);
-  const active = Math.min(index, Math.max(0, results.length - 1));
+  const filtered = query.trim() !== "";
+  const byId = lit.id === null ? -1 : results.findIndex((e) => e.id === lit.id);
+  const active = byId >= 0 ? byId : Math.min(lit.index, Math.max(0, results.length - 1));
+  const activeId = results[active]?.id ?? null;
   const optionId = (i: number) => `${listId}-${i}`;
+  const headId = (i: number) => `${listId}-head-${i}`;
 
+  // keep the highlight's id and place current (a gone entry's place is taken by a live one)
   useEffect(() => {
-    root.current?.querySelector(`[id="${optionId(active)}"]`)?.scrollIntoView({ block: "nearest" });
+    if (activeId !== lit.id || active !== lit.index) setLit({ id: activeId, index: active });
+  }, [activeId, active, lit]);
+
+  // the highlighted row in view, with its section's header when it is the section's first row
+  useEffect(() => {
+    const at = (id: string) => root.current?.querySelector(`[id="${id}"]`);
+    at(headId(active))?.scrollIntoView({ block: "nearest" });
+    at(optionId(active))?.scrollIntoView({ block: "nearest" });
   });
 
   const run = (i: number) => {
     const entry = results[i];
-    if (!entry) return;
+    if (!entry || entry.unavailable !== undefined) return;
     close();
     entry.run("palette");
   };
+  const highlight = (i: number) => setLit({ id: results[i]?.id ?? null, index: i });
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       if (results.length === 0) return;
       const step = e.key === "ArrowDown" ? 1 : -1;
-      setIndex((active + step + results.length) % results.length);
+      highlight((active + step + results.length) % results.length);
     } else if (e.ctrlKey && e.key.toLowerCase() === "k") {
       close();
     } else {
@@ -80,7 +99,7 @@ function PaletteBody({ close }: { close: () => void }) {
         placeholder={t("palette.placeholder")}
         onChange={(v) => {
           setQuery(v);
-          setIndex(0);
+          setLit({ id: null, index: 0 });
         }}
         onEnter={() => run(active)}
         combobox={{
@@ -94,37 +113,49 @@ function PaletteBody({ close }: { close: () => void }) {
       ) : (
         <div id={listId} role="listbox" aria-label={t("palette.list")} className="k-palette-list">
           {results.map((entry, i) => (
-            <div
+            <PaletteRow
               key={entry.id}
-              id={optionId(i)}
-              role="option"
-              aria-selected={i === active}
-              aria-checked={checkOf(entry.gutter)}
-              tabIndex={-1}
-              className={i === active ? "k-palette-item k-palette-item--active" : "k-palette-item"}
-              onPointerMove={() => setIndex(i)}
-              onPointerDown={(e) => e.preventDefault()}
-              onClick={() => run(i)}
-              onKeyDown={() => {}}
+              head={
+                !filtered && entry.section !== results[i - 1]?.section ? entry.section : undefined
+              }
+              headId={headId(i)}
             >
-              <span className="k-palette-title">{entry.title}</span>
-              {checkOf(entry.gutter) && (
-                <span className="k-palette-check" aria-hidden="true">
-                  <IconSizeProvider size="sm">
-                    <CheckIcon />
-                  </IconSizeProvider>
-                </span>
-              )}
-              {entry.value && <span className="k-palette-value">{entry.value}</span>}
-              {entry.source && <span className="k-palette-detail">{entry.source}</span>}
-              <span className="k-palette-cat">{entry.section}</span>
-              {entry.shortcut && (
-                <Kbd className="k-palette-kbd">{formatShortcut(entry.shortcut)}</Kbd>
-              )}
-            </div>
+              <MenuRow
+                {...rowLook(entry, filtered)}
+                id={optionId(i)}
+                active={i === active}
+                onPick={() => run(i)}
+                onHover={() => {
+                  if (i !== active) highlight(i);
+                }}
+              />
+            </PaletteRow>
           ))}
         </div>
       )}
     </div>
+  );
+}
+
+/** A row, after its section's header when it starts a section (unfiltered list only). */
+function PaletteRow({
+  head,
+  headId,
+  children,
+}: {
+  head: string | undefined;
+  headId: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <>
+      {head !== undefined && (
+        // the area: a quiet header, not an option (the arrows skip it)
+        <div id={headId} role="presentation" className="k-palette-head">
+          {head}
+        </div>
+      )}
+      {children}
+    </>
   );
 }

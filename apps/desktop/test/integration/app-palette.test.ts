@@ -34,7 +34,8 @@ const SAVED = `window.kinetic.settings.all().then(s => (s.user["kinetic.layout.p
 const FOCUSED_TEXT = "document.activeElement?.textContent";
 const FOCUSED_ITEM =
   "document.activeElement?.closest('[role=menuitem]')?.querySelector('.k-menu-label')?.textContent";
-const ACTIVE = "document.querySelector('.k-palette-item--active .k-palette-title')?.textContent";
+const ACTIVE =
+  "document.querySelector('[data-palette] .k-menu-row--active .k-menu-row-name')?.textContent";
 
 /** Ctrl+K, the query typed, until `title` is the highlighted result. */
 async function find(a: AppHarness, query: string, title: string) {
@@ -81,7 +82,7 @@ describe("palette → another overlay", () => {
     app = await launchApp({ size: [1280, 800] });
     await find(app, "interface size", "Interface Size");
     const css = (await app.ui(`(() => {
-      const r = document.querySelector('.k-palette-item--active').getBoundingClientRect();
+      const r = document.querySelector('[data-palette] .k-menu-row--active').getBoundingClientRect();
       return [r.x + r.width / 2, r.y + r.height / 2];
     })()`)) as [number, number];
     const zoom = await app.zoom();
@@ -186,14 +187,14 @@ describe("a setting row", () => {
     await until(app, "!!document.querySelector('[data-palette] input')");
     typeText(app, "interface");
     await until(app, `${ACTIVE} === "Interface Size"`);
-    const ROW = "document.querySelector('.k-palette-item--active')";
-    const VALUE = `${ROW}?.querySelector('.k-palette-value')?.textContent`;
-    // the title's edges and the section's right edge within the row, in CSS pixels: Interface
+    const ROW = "document.querySelector('[data-palette] .k-menu-row--active')";
+    const VALUE = `${ROW}?.querySelector('.k-menu-row-value')?.textContent`;
+    // the title's edges and the keys' right edge within the row, in CSS pixels: Interface
     // Size zooms the whole window, so the row's place on screen may change, never the slots in
     // it. The title's right edge moves if the value's width changes or the value moves.
     const EDGES = `(() => { const row = ${ROW}; const x0 = row.getBoundingClientRect().left;
-      const t = row.querySelector('.k-palette-title').getBoundingClientRect();
-      const c = row.querySelector('.k-palette-cat').getBoundingClientRect();
+      const t = row.querySelector('.k-menu-row-name').getBoundingClientRect();
+      const c = row.querySelector('.k-keycaps').getBoundingClientRect();
       return [t.left - x0, t.right - x0, c.right - x0]; })()`;
     await until(app, `${VALUE} === "100%"`);
     const before = (await app.ui(EDGES)) as number[];
@@ -269,5 +270,135 @@ describe("a held Enter on a menu item", () => {
     expect(await app.ui("document.querySelectorAll('[role=menu]').length")).toBe(0);
     expect(await app.ui("window.__runs")).toBe(1);
     expect(await app.ui(FOCUSED_TEXT)).toBe("View");
+  });
+});
+
+/**
+ * The palette's rows are the kit Menu row (#132; owner's picks, 2026-12-04): "Left gutter: a check
+ * for on/off and one-of commands, or the kind icon." "On the right: shortcut key caps, flush
+ * right, with fixed Ctrl/Alt/Shift/key slots and never truncated." "No middle column."
+ */
+describe("the palette's Menu rows", () => {
+  const ROWS = "[...document.querySelectorAll('[data-palette] [role=option]')]";
+  /** Each row's title left x, and each key slot's left x, rounded to the pixel. */
+  const COLUMNS = `(() => {
+    const rows = ${ROWS};
+    const x = (el) => Math.round(el.getBoundingClientRect().left * 2) / 2;
+    const slot = (s) => [...new Set(rows.map((r) => x(r.querySelector('[data-slot=' + s + ']'))))];
+    return { n: rows.length, title: [...new Set(rows.map((r) => x(r.querySelector('.k-menu-row-name'))))],
+      ctrl: slot('ctrl'), alt: slot('alt'), shift: slot('shift') };
+  })()`;
+  const open = async (a: AppHarness) => {
+    press(a, "K", ["control"]);
+    await until(a, "!!document.querySelector('[data-palette] [role=option]')");
+  };
+
+  it("The zig-zag in today's palette is fixed by the Menu row.", async () => {
+    app = await launchApp({ size: [1280, 800], folder: EXAMPLE_PROJECT });
+    await until(app, "!!window.__kineticPreview?.store.getState().project");
+    await open(app);
+    for (const query of ["", "s"]) {
+      if (query) {
+        const n = (await app.ui(`${ROWS}.length`)) as number;
+        const done = app.expectChange(`${ROWS}.length < ${n}`);
+        typeText(app, query);
+        await done;
+      }
+      const c = (await app.ui(COLUMNS)) as Record<string, number[] | number>;
+      expect(c.n, query).toBeGreaterThan(5);
+      // every title starts at the same x, and every modifier slot is at the same x down the list
+      expect(c.title, `${query}: title`).toHaveLength(1);
+      expect(c.ctrl, `${query}: ctrl`).toHaveLength(1);
+      expect(c.alt, `${query}: alt`).toHaveLength(1);
+      expect(c.shift, `${query}: shift`).toHaveLength(1);
+    }
+    // "Nothing in the palette ever shows a restart badge or restart wording."
+    expect(await app.ui("document.querySelector('[data-palette]').textContent")).not.toMatch(
+      /restart/i,
+    );
+  });
+
+  it("The area shows only as quiet section headers in the unfiltered list, and in the tooltip when filtered.", async () => {
+    // a project open: Loop Playback is a Preview command, offered only with a project
+    app = await launchApp({ size: [1280, 800], folder: EXAMPLE_PROJECT });
+    await until(app, "!!window.__kineticPreview?.store.getState().project");
+    await open(app);
+    const HEADS = "[...document.querySelectorAll('[data-palette] .k-palette-head')]";
+    expect(await app.ui(`${HEADS}.length`)).toBeGreaterThan(1);
+    // a header is not an option: the arrows and screen readers' option counts skip it
+    expect(await app.ui(`${HEADS}.every((h) => h.getAttribute('role') === 'presentation')`)).toBe(
+      true,
+    );
+    // each area once, in the order of the list
+    const heads = (await app.ui(`${HEADS}.map((h) => h.textContent)`)) as string[];
+    expect(new Set(heads).size).toBe(heads.length);
+    typeText(app, "loop");
+    await until(app, `${ACTIVE} === "Loop Playback"`);
+    expect(await app.ui(`${HEADS}.length`)).toBe(0);
+    // filtered, the row's tooltip (its described words) names the area
+    expect(
+      await app.ui(`(() => { const row = document.querySelector('[data-palette] .k-menu-row--active');
+        return document.getElementById(row.id + '-tip')?.textContent ?? ''; })()`),
+    ).toContain("Playback");
+  });
+
+  it("Unavailable rows are dimmed with their reason for panel-bound commands", async () => {
+    app = await launchApp({ size: [1280, 800] });
+    // a test panel that is registered but never opened: not on screen
+    await app.ui(`(() => {
+      window.__ran = [];
+      const t = window.__kineticTest;
+      t.registerPanel({ id: 'test.closed', title: 'Closed', component: () => null, defaultPlacement: 'right' });
+      const reg = t.commands.registerCommand;
+      reg({ id: 'test.live', title: 'Zqx A Live', category: 'View', run: () => window.__ran.push('live') });
+      reg({ id: 'test.bound', title: 'Zqx B Bound', category: 'View', needsPanel: 'test.closed', run: () => window.__ran.push('bound') });
+      return 0;
+    })()`);
+    await find(app, "zqx", "Zqx A Live");
+    press(app, "Down");
+    await until(app, `${ACTIVE} === "Zqx B Bound"`);
+    const ROW = "document.querySelector('[data-palette] .k-menu-row--active')";
+    expect(await app.ui(`${ROW}.getAttribute('aria-disabled')`)).toBe("true");
+    expect(await app.ui(`${ROW}.classList.contains('k-menu-row--dimmed')`)).toBe(true);
+    expect(await app.ui(`${ROW}.getAttribute('aria-description')`)).toBe(
+      "Needs the Closed panel on screen",
+    );
+    press(app, "Enter");
+    await app.settle();
+    await frames(app);
+    expect(await app.ui(PALETTE)).toBe(true);
+    expect(await app.ui("window.__ran.length")).toBe(0);
+    expect(await app.ui(ACTIVE)).toBe("Zqx B Bound");
+  });
+
+  it("the highlight follows the entry, not its place, when the list rebuilds", async () => {
+    app = await launchApp({ size: [1280, 800] });
+    await app.ui(`(() => {
+      const api = window.__kineticTest.api;
+      window.__offOne = api.registerCommand({ id: 'test.one', title: 'Zqx 1', category: 'View', run: () => {} });
+      api.registerCommand({ id: 'test.two', title: 'Zqx 2', category: 'View', run: () => {} });
+      api.registerCommand({ id: 'test.three', title: 'Zqx 3', category: 'View', run: () => {} });
+      return 0;
+    })()`);
+    await find(app, "zqx", "Zqx 1");
+    press(app, "Down");
+    await until(app, `${ACTIVE} === "Zqx 2"`);
+    await app.ui("window.__offOne(), 0");
+    await until(app, `${ROWS}.length === 2`);
+    expect(await app.ui(ACTIVE)).toBe("Zqx 2");
+  });
+
+  it("a check follows the app while the palette is open", async () => {
+    app = await launchApp({ size: [1280, 800], folder: EXAMPLE_PROJECT });
+    await until(app, "!!window.__kineticPreview?.store.getState().project");
+    await find(app, "loop playback", "Loop Playback");
+    const CHECKED =
+      "document.querySelector('[data-palette] .k-menu-row--active').getAttribute('aria-checked')";
+    const was = await app.ui(CHECKED);
+    expect(["true", "false"]).toContain(was);
+    await app.ui(
+      "(() => { const s = window.__kineticPreview.store.getState(); s.setLoop(!s.playback.loop); return 0; })()",
+    );
+    await until(app, `${CHECKED} === ${JSON.stringify(was === "true" ? "false" : "true")}`);
   });
 });

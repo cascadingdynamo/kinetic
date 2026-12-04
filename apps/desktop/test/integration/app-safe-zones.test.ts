@@ -604,14 +604,17 @@ describe("safe zones: registered settings (Task 18)", () => {
       label: "palette open",
     });
     typeText(a, "optional");
-    await a.waitFor(
-      "[...document.querySelectorAll('.k-palette-item')].some(e => e.querySelector('.k-palette-cat')?.textContent === 'Settings')",
-      { label: "the setting's palette entry" },
-    );
-    const items = (await a.ui(
-      "[...document.querySelectorAll('.k-palette-item')].map(e => [e.querySelector('.k-palette-title').textContent, e.querySelector('.k-palette-cat').textContent])",
-    )) as [string, string][];
-    expect(items).toContainEqual(["Show Optional Areas", "Settings"]);
+    // filtered, a setting's row says where it is in Settings in its tooltip (its described words)
+    const items = `[...document.querySelectorAll('[data-palette] [role=option]')].map(e => [e.querySelector('.k-menu-row-name').textContent, document.getElementById(e.id + '-tip')?.textContent ?? ''])`;
+    await a.waitFor(`${items}.some(([, tip]) => tip.startsWith('In Settings at'))`, {
+      label: "the setting's palette entry",
+    });
+    const rows = (await a.ui(items)) as [string, string][];
+    expect(
+      rows.some(
+        ([name, tip]) => name === "Show Optional Areas" && tip.startsWith("In Settings at"),
+      ),
+    ).toBe(true);
     press(a, "Escape");
     await a.waitFor("!document.querySelector('[data-palette]')", {
       label: "palette closed",

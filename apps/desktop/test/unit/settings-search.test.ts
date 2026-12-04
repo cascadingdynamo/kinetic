@@ -284,9 +284,9 @@ describe("a palette entry per setting", () => {
       expect(sourceOf("kinetic.output.reportIncludeOutput")).toBe("Output");
       expect(sourceOf("kinetic.appearance.twin")).toBe("Appearance");
       // the row already shows the section: no tooltip saying it again (copy.md)
-      const tipOf = (id: string) => listEntries().find((e) => e.id === `setting:${id}`)?.tip;
-      expect(tipOf("kinetic.appearance.twin")).toBeUndefined();
-      expect(tipOf(UI_SCALE)).toBe("In the Appearance section of Settings");
+      const whereOf = (id: string) => listEntries().find((e) => e.id === `setting:${id}`)?.where;
+      expect(whereOf("kinetic.appearance.twin")).toBeUndefined();
+      expect(whereOf(UI_SCALE)).toBe("In Settings at Appearance");
     } finally {
       off();
     }

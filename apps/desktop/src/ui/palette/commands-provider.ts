@@ -1,6 +1,8 @@
 /**
- * The commands provider: one palette entry per command that can run now (`isAvailable`), except
- * those marked `palette: false` and those another provider claims (it draws them its own way).
+ * The commands provider: one palette entry per command that can run now (`isAvailable`), or that
+ * means something now but can't run, with the reason (`unavailableReason`: a panel-bound command
+ * whose panel is off screen), except those marked `palette: false` and those another provider
+ * claims (it draws them its own way).
  * Entries are built when read, so a claim, a check or a title in a new language is always current.
  *
  * `registerCommandFamily` is how an area draws a family of its commands its own way (the
@@ -18,6 +20,7 @@ import {
   isAvailable,
   runCommand,
   subscribeCommands,
+  unavailableReason,
 } from "../commands/registry.js";
 import { claimedElsewhere, type PaletteEntry, registerPaletteProvider } from "./entries.js";
 
@@ -35,6 +38,7 @@ function isOn(checked: () => boolean): boolean {
 /** A command's entry as the plain list draws it. */
 export function commandEntry(c: Command): PaletteEntry {
   const title = commandName(c);
+  const unavailable = unavailableReason(c);
   // the extension's name
   const source = c.source;
   return {
@@ -50,11 +54,17 @@ export function commandEntry(c: Command): PaletteEntry {
     ...(c.shortcut !== undefined ? { shortcut: c.shortcut } : {}),
     ...(c.altShortcuts !== undefined ? { altShortcuts: c.altShortcuts } : {}),
     does: () => c.does ?? t("palette.does.run", { command: title }),
+    ...(unavailable !== undefined ? { unavailable } : {}),
     commandId: c.id,
     // the command may have gone since the row was drawn: then nothing runs
     run: () => void runCommand(c.id).catch(() => {}),
   };
 }
+
+/** Whether the palette lists a command: it can run now, or it is worth showing with its reason
+    why not (`unavailableReason`). */
+const listed = (c: Command): boolean =>
+  c.palette !== false && (isAvailable(c) || unavailableReason(c) !== undefined);
 
 /** Registers the commands provider; returns a function that removes it. */
 export function registerCommandEntries(): () => void {
@@ -62,7 +72,7 @@ export function registerCommandEntries(): () => void {
     id: ID,
     entries: () =>
       getCommands()
-        .filter((c) => c.palette !== false && isAvailable(c) && !claimedElsewhere(c.id, ID))
+        .filter((c) => listed(c) && !claimedElsewhere(c.id, ID))
         .map(commandEntry),
     subscribe: subscribeCommands,
   });
@@ -91,7 +101,7 @@ export function registerCommandFamily(f: CommandFamily): () => void {
     id: f.id,
     entries: () =>
       getCommands()
-        .filter((c) => c.id.startsWith(f.prefix) && c.palette !== false && isAvailable(c))
+        .filter((c) => c.id.startsWith(f.prefix) && listed(c))
         .map((c) => ({ ...commandEntry(c), ...f.entry(c, c.id.slice(f.prefix.length)) })),
     subscribe: (cb) => {
       const offs = [subscribeCommands(cb), ...(f.subscribe ? [f.subscribe(cb)] : [])];

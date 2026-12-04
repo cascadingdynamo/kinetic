@@ -10,6 +10,7 @@ import {
   type Command,
   registerCommand,
   registerExtensionCommand,
+  runCommand,
 } from "../../src/ui/commands/registry.js";
 import { layout } from "../../src/ui/layout/api.js";
 import { registerLayoutCommands } from "../../src/ui/layout/commands.js";
@@ -26,6 +27,8 @@ import {
   registerPaletteProvider,
   searchEntries,
 } from "../../src/ui/palette/entries.js";
+import { subscribeLiveEntries } from "../../src/ui/palette/live.js";
+import { setOnScreenQuery } from "../../src/ui/panels/on-screen.js";
 import { registerSafeZoneCommands } from "../../src/ui/panels/preview/safe-zones.js";
 import { registerPanel } from "../../src/ui/panels/registry.js";
 import { refreshRecent } from "../../src/ui/project.js";
@@ -240,6 +243,23 @@ describe("the commands provider", () => {
     expect(listed).toContain("test.shown");
   });
 
+  it("a panel-bound command whose panel is off screen is listed, unavailable with its reason; with its when false it is not listed", () => {
+    keep(registerPanel({ id: "x", title: "X", component: () => null, defaultPlacement: "right" }));
+    keep(registerCommand(cmd("test.bound", "Bound", { needsPanel: "x" })));
+    keep(
+      registerCommand(
+        cmd("test.boundNever", "Bound Never", { needsPanel: "x", when: () => false }),
+      ),
+    );
+    const bound = listEntries().find((e) => e.commandId === "test.bound");
+    // "Unavailable rows are dimmed, with a reason."
+    expect(bound?.unavailable).toBe("Needs the X panel on screen");
+    expect(ids(listEntries())).not.toContain("test.boundNever");
+    const off = keep(setOnScreenQuery((id) => id === "x"));
+    expect(listEntries().find((e) => e.commandId === "test.bound")?.unavailable).toBeUndefined();
+    off();
+  });
+
   it("searchEntries('') orders by section, then title", () => {
     keep(registerCommand(cmd("test.b", "Bravo", { category: "Help" })));
     keep(registerCommand(cmd("test.a", "Alpha", { category: "Help" })));
@@ -414,8 +434,28 @@ describe("today's sources as providers", () => {
     expect(one("Language").value).toBe("English");
   });
 
-  it("a setting's tip names its section", () => {
-    expect(one("Interface Size").tip).toContain("Appearance");
+  it("a setting says where it is in Settings: 'In Settings at Appearance'", () => {
+    expect(one("Interface Size").where).toBe("In Settings at Appearance");
+  });
+
+  it("every row that opens something elsewhere says so in what Enter does", async () => {
+    keep(
+      registerPanel({
+        id: "timeline",
+        title: "Timeline",
+        component: () => null,
+        defaultPlacement: "bottom",
+      }),
+    );
+    await refreshRecent();
+    useStore.setState({ project: { load: { project: {} } } as never });
+    const opening = listEntries().filter((e) => e.opens);
+    expect(opening.map((e) => e.kind)).toEqual(
+      expect.arrayContaining(["setting", "panel", "project"]),
+    );
+    for (const e of opening) expect(e.does(), e.id).toMatch(/^(Opens|Shows) /);
+    expect(one("Show Timeline").does()).toBe("Shows the Timeline panel");
+    expect(one("Open Recent: Launch Teaser").does()).toBe("Opens Launch Teaser");
   });
 
   it("changing Interface Size updates the listed value", async () => {
@@ -520,6 +560,48 @@ describe("today's sources as providers", () => {
     }
   });
 
+  it("a user entry's viewer rows hide with their set's row when the set doesn't fit the video", async () => {
+    const kit = (viewer: string) => ({
+      kineticSafeZones: 1,
+      name: "Agency Kit",
+      app: "kit",
+      viewer,
+      fit: "height",
+      basis: "estimate",
+      summary: "A test set.",
+      screens: ["iphone-17"],
+      regions: [
+        {
+          id: "bar",
+          label: "Bar",
+          h: null,
+          v: { edge: "bottom", near: 0, far: 80 },
+          src: "estimate",
+        },
+      ],
+    });
+    await loadZoneLibrary(async () => [
+      { file: "kit-a.json", json: kit("Stories") },
+      { file: "kit-b.json", json: kit("Ads") },
+    ]);
+    try {
+      useStore.setState({ project: { load: { project: {} } } as never });
+      useStore.getState().setSafeZones({ set: "user.kit-a", viewer: null });
+      expect(gutterOf("view.safeZones.set.user.kit-a")).toEqual({ check: true });
+      expect(gutterOf("view.safeZones.viewer.user.kit-a")).toEqual({ check: true });
+      // a landscape video: the set doesn't fit, so its row and its viewers' rows go together
+      useStore.setState({
+        project: { load: { project: { settings: { width: 1920, height: 1080 } } } } as never,
+      });
+      useStore.getState().setSafeZones({ set: "user.kit-a", viewer: null });
+      expect(gutterOf("view.safeZones.set.user.kit-a")).toBeUndefined();
+      expect(gutterOf("view.safeZones.viewer.user.kit-a")).toBeUndefined();
+      expect(gutterOf("view.safeZones.viewer.user.kit-b")).toBeUndefined();
+    } finally {
+      resetZoneLibrary();
+    }
+  });
+
   it("a chosen set that is gone, or doesn't fit the video, shows None checked, as the menu does", () => {
     // a landscape video: no built-in set fits
     useStore.setState({
@@ -568,5 +650,77 @@ describe("today's sources as providers", () => {
     expect(listEntries().find((e) => e.commandId === "view.safeZones.none")?.gutter).toEqual({
       check: false,
     });
+  });
+});
+
+/**
+ * Checks follow the app while the palette is open, by class: whatever a `checked` reads (the
+ * store, a setting, the window's full screen), the live subscription hears of a change in any
+ * entry's check or availability, and of nothing else.
+ */
+describe("checks update while the palette is open", () => {
+  let full = false;
+  beforeEach(async () => {
+    full = false;
+    vi.stubGlobal("window", {
+      kinetic: {
+        settings: {
+          all: vi.fn(async () => ({ user: {}, machine: {} })),
+          set: vi.fn(async () => {}),
+          reset: vi.fn(async () => {}),
+          onChanged: vi.fn(() => () => {}),
+        },
+        window: {
+          setZoom: async () => {},
+          isFullScreen: async () => full,
+          setFullScreen: async (on: boolean) => {
+            full = on;
+          },
+        },
+        state: { get: async () => ({ recent: [] }) },
+      },
+    });
+    await loadSettings();
+    offCommandEntries();
+    keep(registerDefaultCommands());
+    keep(registerSafeZoneCommands());
+    useStore.setState({ project: { load: { project: {} } } as never });
+    useStore.getState().setSafeZones({ set: "reels", viewer: null, crop: false });
+  });
+  afterEach(() => {
+    useStore.setState({ project: null });
+    vi.unstubAllGlobals();
+  });
+  const checkOf = (commandId: string) =>
+    listEntries().find((e) => e.commandId === commandId)?.gutter;
+
+  it("a store change (Crop Marks), a setting (Show Optional Areas) and Full Screen each notify once the check flips", async () => {
+    const heard = vi.fn();
+    keep(subscribeLiveEntries(heard));
+    useStore.getState().setSafeZones({ crop: true });
+    expect(heard).toHaveBeenCalled();
+    expect(checkOf("view.safeZones.crop")).toEqual({ check: true });
+    heard.mockClear();
+    await setValue("kinetic.preview.safeZones.showOptional", true);
+    expect(heard).toHaveBeenCalled();
+    heard.mockClear();
+    await runCommand("app.fullscreen");
+    await vi.waitFor(() => expect(heard).toHaveBeenCalled());
+    expect(checkOf("app.fullscreen")).toEqual({ check: true });
+  });
+
+  it("the safe-zone viewer's check follows the store", async () => {
+    const heard = vi.fn();
+    keep(subscribeLiveEntries(heard));
+    useStore.getState().setSafeZones({ set: "tiktok", viewer: null });
+    expect(heard).toHaveBeenCalled();
+    expect(checkOf("view.safeZones.set.tiktok")).toEqual({ check: true });
+  });
+
+  it("a store change no check or row reads is not heard (playback moves the frame)", () => {
+    const heard = vi.fn();
+    keep(subscribeLiveEntries(heard));
+    useStore.getState().setFrame(3);
+    expect(heard).not.toHaveBeenCalled();
   });
 });

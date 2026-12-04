@@ -244,8 +244,9 @@ function viewportCommands(): Command[] {
     ...(altShortcuts.length ? { altShortcuts } : {}),
     repeat: true,
     ...(inMenu ? {} : { menu: false as const }),
-    // Not on screen (closed, or a background tab): unavailable, no palette entry, its key does
-    // nothing, and nothing opens the Preview. The viewport is only the bridge to the hook.
+    // Not on screen (closed, or a background tab): its key does nothing, the palette shows it
+    // dimmed with the reason, and nothing opens the Preview. The viewport is only the bridge to
+    // the hook.
     needsPanel: "preview",
     run: () => {
       const v = previewViewport();

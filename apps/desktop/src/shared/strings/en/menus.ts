@@ -130,10 +130,35 @@ export const menus = {
     slot: "description",
     note: "Command palette, the line under the list: what Enter does on a setting's row; {setting} is the setting's name (Interface Size).",
   },
-  "palette.tip.setting": {
-    text: "In the {section} section of Settings",
+  "palette.does.showPanel": {
+    text: "Shows the {panel} panel",
+    slot: "description",
+    note: "Command palette, the line under the list: what Enter does on a Show {panel} row; {panel} is the panel's name (Timeline).",
+  },
+  "palette.does.openProject": {
+    text: "Opens {project}",
+    slot: "description",
+    note: "Command palette, the line under the list: what Enter does on a recent project's row; {project} is the project's folder name.",
+  },
+  "palette.unavailable.panel": {
+    text: "Needs the {panel} panel on screen",
+    slot: "description",
+    note: "Command palette: why a dimmed row can't run now; the command works only while its panel shows. {panel} is the panel's name (Code). Enter does nothing on it; nothing opens the panel.",
+  },
+  "palette.tip.group": {
+    text: "In the {area} group",
+    slot: "tooltip",
+    note: "Command palette, the tooltip of a row while the list is filtered (unfiltered, the group is a header above the rows); {area} is the group's name (Playback).",
+  },
+  "palette.tip.section": {
+    text: "In Settings at {section}",
     slot: "tooltip",
     note: "Command palette, the tooltip of a setting's row: where the setting is in Settings; {section} is the section's name (Appearance).",
+  },
+  "palette.tip.alsoKey": {
+    text: "Also {shortcut}",
+    slot: "tooltip",
+    note: "Command palette, the tooltip of a row whose command has a second shortcut (the row shows the first); {shortcut} is that key, such as Ctrl+Y.",
   },
   // The quick value box (values/QuickValue.tsx) and a value's home field in edit mode
   "values.editing": {

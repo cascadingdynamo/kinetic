@@ -112,6 +112,8 @@ const OPT_OUTS: Record<string, OptOut> = {
   'look/kit/MenuRow.tsx: .join(" ")}': { reason: CLASS_LIST, count: 2 },
   'look/kit/MenuRow.tsx: return [cut ? title : "", tip ?? ""].filter(Boolean).join("\\n");':
     CALLER_WORDS,
+  'palette/row.ts: return lines.length ? shownTip(lines.join("\\n")) : undefined;':
+    "joins a palette row's tooltip lines, each a strings-file key's words; never words of its own",
   'layout/api.ts: .map((b) => `${[b.x, b.y, b.w, b.h].map(Math.round).join(",")}:${b.panels.join(",")}`)':
     { reason: "a layout signature to compare two layouts, never shown", count: 2 },
   'layout/api.ts: .join("|");': "a layout signature to compare two layouts, never shown",

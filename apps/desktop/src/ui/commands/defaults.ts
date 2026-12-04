@@ -7,7 +7,7 @@ import { registerSettingCommands, registerSettingEntries } from "../settings/pal
 import { exportSettingsToFile, importSettingsFromFile } from "../settings/transfer.js";
 import { useStore } from "../store.js";
 import { openSettings, setOverlay, toggleOverlay } from "./overlays.js";
-import { type Command, registerCommand } from "./registry.js";
+import { type Command, commandStatesChanged, registerCommand } from "./registry.js";
 
 /**
  * Whether the window fills the screen, as last asked of main: the Full Screen item's check. Asked
@@ -21,7 +21,9 @@ const RESIZE_SETTLE_MS = 150;
 export const isFullScreen = (): boolean => fullScreen;
 async function refreshFullScreen(): Promise<void> {
   try {
+    const was = fullScreen;
     fullScreen = await window.kinetic.window.isFullScreen();
+    if (fullScreen !== was) commandStatesChanged();
   } catch {
     // keep the last answer
   }

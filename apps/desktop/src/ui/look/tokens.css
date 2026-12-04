@@ -210,11 +210,11 @@
   --k-keycap-ctrl-w: 30px; /* the Ctrl slot */
   --k-keycap-alt-w: 26px; /* the Alt slot */
   --k-keycap-shift-w: 35px; /* the Shift slot */
-  --k-keycap-key-w: 40px; /* the key's slot, at least (a longer key name widens it) */
+  --k-keycap-key-w: 44px; /* the key's slot, at least: Space and Home fit (a longer key name widens it) */
   /* a cut title fades out over its last 20px instead of ending in "…" (a mask: only the alpha
      counts, and --k-text is opaque) */
   --k-fade-end: linear-gradient(to right, var(--k-text) calc(100% - 20px), transparent);
-  --k-palette-detail-w: 160px; /* a palette entry's detail (a setting's section) before it is cut */
+  --k-palette-head-h: 24px; /* a section header in the unfiltered palette list (the area) */
   --k-settings-nav-w: 184px; /* the Settings dialog's section list */
   --k-settings-label-w: 140px; /* a settings row's label column (a longer label ends in …) */
   /* the least the Settings dialog's section list and label column narrow to in a small window */

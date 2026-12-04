@@ -1336,19 +1336,22 @@ describe("settings search (plan Task 17)", () => {
     await typeEach(app, "size");
     await until(
       app,
-      "[...document.querySelectorAll('.k-palette-item')].some(e => e.textContent.includes('Interface Size'))",
+      "[...document.querySelectorAll('[data-palette] [role=option]')].some(e => e.textContent.includes('Interface Size'))",
     );
+    // filtered, a setting's row says where it is in Settings in its tooltip (its described words)
     const items = (await app.ui(
-      "[...document.querySelectorAll('.k-palette-item')].map(e => [e.querySelector('.k-palette-title').textContent, e.querySelector('.k-palette-cat').textContent])",
+      "[...document.querySelectorAll('[data-palette] [role=option]')].map(e => [e.querySelector('.k-menu-row-name').textContent, document.getElementById(e.id + '-tip')?.textContent ?? ''])",
     )) as [string, string][];
-    expect(items).toContainEqual(["Interface Size", "Settings"]);
-    expect(items).toContainEqual(["Run Size Limit", "Settings"]);
+    expect(items).toContainEqual(["Interface Size", "In Settings at Appearance"]);
+    expect(
+      items.some(([n, tip]) => n === "Run Size Limit" && tip.startsWith("In Settings at")),
+    ).toBe(true);
     await shot(app, "palette", "t17");
     press(app, "A", ["control"]);
     await typeEach(app, "Interface Size");
     await until(
       app,
-      "document.querySelector('.k-palette-item--active .k-palette-title')?.textContent === 'Interface Size'",
+      "document.querySelector('[data-palette] .k-menu-row--active .k-menu-row-name')?.textContent === 'Interface Size'",
     );
     press(app, "Enter");
     await until(app, DIALOG);

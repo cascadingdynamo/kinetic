@@ -7,7 +7,7 @@
 import { t, type UiText, userText } from "../../shared/strings/index.js";
 import { type Command, registerCommand } from "../commands/registry.js";
 import { registerCommandFamily } from "../palette/commands-provider.js";
-import { getPanels, subscribePanels } from "../panels/registry.js";
+import { getPanel, getPanels, panelName, subscribePanels } from "../panels/registry.js";
 import { layout } from "./api.js";
 import { BUILT_IN_PRESETS, type BuiltInPreset, isBuiltInPreset } from "./presets.js";
 
@@ -151,6 +151,8 @@ export function registerLayoutCommands(deps: LayoutCommandDeps): () => void {
         kind: "panel",
         gutter: { icon: "panel" },
         opens: true,
+        does: () =>
+          t("palette.does.showPanel", { panel: panelName(getPanel(panel)?.title ?? panel) }),
       }),
     }),
     registerCommandFamily({

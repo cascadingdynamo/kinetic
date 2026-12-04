@@ -206,7 +206,8 @@ function libraryCommands(): Command[] {
           },
           category: "View",
           menu: false,
-          when: () => hasProject() && s().view.safeZones.set === a.id,
+          // with its set's row: shown while that set is the one shown (it fits the video)
+          when: () => hasProject() && shownChoice().app?.id === a.id,
           checked: () => shownChoice().viewer?.id === v.id,
           run: () => s().setSafeZones({ viewer: v.id }),
         });

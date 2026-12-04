@@ -48,6 +48,12 @@ export interface PaletteEntry {
   does(): Text<"description">;
   /** Set: shown dimmed with this reason, and Enter does nothing. */
   unavailable?: Text<"description">;
+  /**
+   * Where it lives, for the tooltip, when the area alone doesn't say it ("In Settings at
+   * Appearance"); shown filtered or not. Without it the filtered list's tooltip names the area
+   * ("In the Playback group"), which the unfiltered list shows as a header.
+   */
+  where?: Text<"tooltip">;
   /** More words for the tooltip. */
   tip?: Text<"tooltip">;
   /** The command it runs, when it runs one (claims and tests find it by this). */

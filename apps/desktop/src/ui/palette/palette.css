@@ -1,5 +1,5 @@
 /*
- * The command palette. Only its own classes live here; the kit's components (Dialog, Kbd,
+ * The command palette. Only its own classes live here; the kit's components (Dialog, MenuRow,
  * TextField) are styled in look/kit.css and never restyled here.
  */
 
@@ -14,51 +14,18 @@
   max-height: calc(8 * var(--k-control-h));
   overflow: auto;
 }
-.k-palette-item {
+/* The area above its rows in the unfiltered list: quiet, its text where the rows' titles start. */
+.k-palette-head {
   display: flex;
-  align-items: center;
-  gap: var(--k-space-3);
   flex: none;
-  height: var(--k-control-h);
-  padding: 0 var(--k-space-2);
-  border-radius: var(--k-radius-sm);
-  cursor: pointer;
-}
-.k-palette-item--active {
-  background: var(--k-press);
-}
-.k-palette-title {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-/* A setting's value ("100%"), and what tells an entry from a look-alike (a setting's section, an
-   extension's name): one line each, cut, dim. */
-.k-palette-value,
-.k-palette-detail {
-  flex: none;
-  max-width: var(--k-palette-detail-w);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  align-items: flex-end;
+  height: var(--k-palette-head-h);
+  padding: 0 var(--k-space-2) var(--k-space-1)
+    calc(var(--k-space-2) + var(--k-menu-row-gutter) + var(--k-space-3));
   color: var(--k-dim);
   font-size: var(--k-text-xs);
-}
-/* an on/off command that is on ("Full Screen"), the menus' check; off: nothing, the title keeps its room */
-.k-palette-check {
-  display: inline-flex;
-  flex: none;
-}
-.k-palette-cat {
-  /* dim, not faint: faint is under 4.5:1 on the highlighted row (panel-2 under --k-press) */
-  color: var(--k-dim);
-  font-size: var(--k-text-xs);
-}
-.k-palette-kbd {
-  min-width: var(--k-space-6);
-  text-align: right;
+  white-space: nowrap;
+  overflow: hidden;
 }
 .k-palette-empty {
   margin: 0;

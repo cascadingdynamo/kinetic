@@ -772,7 +772,7 @@ describe("Move tab left / right: Ctrl+Shift+Page Up / Page Down (#87)", () => {
     press(a, "K", ["control"]);
     await a.waitFor("!!document.querySelector('[data-palette]')", { label: "palette open" });
     expect(await a.ui(`${L}.canMoveShownTab(1)`)).toBe(true);
-    const titles = `[...document.querySelectorAll('[data-palette] .k-palette-title')].map((t) => t.textContent)`;
+    const titles = `[...document.querySelectorAll('[data-palette] .k-menu-row-name')].map((t) => t.textContent)`;
     await a.ui(
       `(() => { const f = document.querySelector('[data-palette] input');
         const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
