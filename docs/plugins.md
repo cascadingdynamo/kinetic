@@ -2,7 +2,7 @@
 
 An index of the plugin ideas, so none are lost. The issues stay the record: every plugin idea is an issue with the [`plugin` label](https://github.com/cascadingdynamo/kinetic/labels/plugin), and this page lists them with what each waits on.
 
-**What counts as a plugin.** Per [ADR 0007](decisions/0007-extension-api.md), a feature is core when most users need it or the app can't do its job without it. It is a plugin when it is optional or specific to some users, or when it needs heavy outside tools. Plugins reach the app only through the extension API. Until the plugin format exists, "extension" means in-tree code behind that API; nothing is installed by a user yet.
+**What counts as a plugin.** An idea is a plugin when the idea itself is optional: specific to some users, or needing heavy outside tools not everyone wants. Base features stay core even when plugins build on them: the theme and plugin stores, provider slots (text-to-speech, transcription and the like, where Kinetic ships the feature and a provider does one job inside it), and anything most users need. What an agent does on its own side, such as generating images, is not a Kinetic plugin. Plugins reach the app only through the extension API ([ADR 0007](decisions/0007-extension-api.md)); until the plugin format exists, "extension" means in-tree code behind that API.
 
 **Where this page goes.** It moves to the official plugin-library repo once that repo exists. That needs all three: the API is at 1.0, a plugin format and manifest exist, and there are plugins with their own release cadence or for other users (ADR 0007).
 
