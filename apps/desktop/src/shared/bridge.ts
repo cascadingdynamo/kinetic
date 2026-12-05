@@ -6,6 +6,7 @@
 
 import type { OperationCall, Problem } from "@kinetic/project";
 import type { CrashReport, CrashSummary } from "../diagnostics/index.js";
+import type { ComponentInfo } from "../worker/describe-components.js";
 import type { DiagMessage, LoadPayload } from "../worker/protocol.js";
 import type { MachineFacts } from "./machine-facts.js";
 import type { Notice } from "./notices.js";
@@ -284,6 +285,12 @@ export interface KineticBridge {
       | { inverse: OperationCall; write: number; exact?: ProjectWriteExact }
       | { problem: ProjectWriteProblem; reason?: string }
     >;
+    /**
+     * Tells main the props the components of the project at `dir` declare, as the Preview's worker
+     * loaded them (null: they didn't build), for the operations' component table (spec §4.1).
+     * Ignored unless `dir` is the open project.
+     */
+    publishComponents(dir: string, components: Record<string, ComponentInfo> | null): void;
     /** The open project's project-local prefs (`.kinetic/prefs.json`), as stored; {} when none. */
     localPrefs(): Promise<Record<string, unknown>>;
     /** Stores one project-local pref (undefined removes it) and gives every value now stored.

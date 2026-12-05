@@ -2,7 +2,9 @@
  * Main-side handlers for every `window.kinetic` call. One `ipcMain.handle` per channel, named
  * `<namespace>:<call>` to match the bridge in shared/bridge.ts. Each feature adds its own block here.
  */
+
 import { dirname } from "node:path";
+import { createOperationContext } from "@kinetic/project";
 import {
   BrowserWindow,
   clipboard,
@@ -38,6 +40,7 @@ import { listSafeZoneSets } from "./library.js";
 import { showSafeZonesFolder } from "./library-folder.js";
 import { listLocales, loadLocale } from "./locales.js";
 import type { OutputRun } from "./output-log.js";
+import { PageComponentTable } from "./page-component-table.js";
 import { LocalPrefsError, ProjectLocalPrefs } from "./project-local.js";
 import { ProjectSession } from "./project-session.js";
 import { applyProjectOperation, forgetProjectBytes } from "./project-write.js";
@@ -204,6 +207,9 @@ const CHANNELS = [
 ] as const;
 
 const MISSING = "This folder doesn't exist";
+
+/** The most a published component description may weigh (plain JSON, UTF-8). */
+const MAX_COMPONENTS_BYTES = 4 * 1024 * 1024;
 
 const UI_SCALE = coreSetting("kinetic.appearance.uiScale", "number");
 const EDITOR = coreSetting("kinetic.editing.editorCommand", "string");
@@ -474,6 +480,8 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   let pending: { dir: string; restore: boolean } | undefined;
   /** Each open takes a number; an open that is no longer the newest when it ends is dropped. */
   let latest = 0;
+  /** The open project's component table, as the page's Preview last published it. */
+  const components = new PageComponentTable();
 
   const forgetRecent = (dir: string) => {
     const s = services.settings.state.get();
@@ -536,6 +544,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     session?.close();
     forgetProjectBytes(); // the page's history starts empty for this project
     session = next;
+    components.open(next.dir);
     if (loaded.notice) notifyUi(loaded.notice); // one toast
     localNow = loaded.prefs;
     local = Promise.resolve(loaded.prefs);
@@ -595,6 +604,18 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       );
     }
   });
+  // The page's Preview loaded the open project: its components' prop descriptions (or null when
+  // they didn't build), for the operations' component table (spec §4.1).
+  ipcMain.on("project:components", (e, dir: unknown, described: unknown) => {
+    if (!fromUiFrame(e)) return;
+    try {
+      if (described !== null) checkPlainJson(described, MAX_COMPONENTS_BYTES, "project:components");
+    } catch {
+      components.publish(dir, null);
+      return;
+    }
+    components.publish(dir, described);
+  });
   ipcMain.handle("project:openDialog", async (e) => {
     const win = BrowserWindow.fromWebContents(e.sender);
     const last = services.settings.state.get().lastProject;
@@ -617,6 +638,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     session?.close();
     forgetProjectBytes(); // no Undo can reach them now
     session = undefined;
+    components.open(undefined);
     local = undefined;
     localNow = undefined;
     lastPayload = undefined;
@@ -703,6 +725,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
           }
         },
         exact,
+        createOperationContext(components.get()),
       );
       // numbered by the session it was written for (see ProjectPayload.writes)
       if ("inverse" in r) return { inverse: r.inverse, write: s.noteWrite(), exact: r.exact };
@@ -786,6 +809,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       offNotice();
       for (const c of CHANNELS) ipcMain.removeHandler(c);
       ipcMain.removeAllListeners("project:listening");
+      ipcMain.removeAllListeners("project:components");
       ipcMain.removeAllListeners(DIAGNOSTICS_CHANNEL);
       ipcMain.removeAllListeners(DIAGNOSTICS_WORKER_CHANNEL);
       relay.endAll();

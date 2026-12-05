@@ -15,6 +15,7 @@
  */
 import type { ClipError } from "@kinetic/engine";
 import type { Problem } from "@kinetic/project";
+import type { ComponentInfo } from "../../worker/describe-components.js";
 import {
   type DiagMessage,
   type FromWorker,
@@ -76,10 +77,14 @@ interface FrameRequest extends Waiter<PreviewFrame> {
   code: string;
 }
 
+/** A load's answer: the worker's problems, and the props of the components it loaded. */
+export interface Loaded {
+  problems: Problem[];
+  components: Record<string, ComponentInfo>;
+}
+
 /** What the worker will answer next, in order (it handles its messages one after another). */
-type Expect =
-  | { kind: "load"; waiters: Waiter<{ problems: Problem[] }>[] }
-  | { kind: "frame"; req: FrameRequest };
+type Expect = { kind: "load"; waiters: Waiter<Loaded>[] } | { kind: "frame"; req: FrameRequest };
 
 export class PreviewWorker {
   private readonly frameTimeoutMs: number;
@@ -115,8 +120,9 @@ export class PreviewWorker {
     this.stallTimeoutMs = o.stallTimeoutMs ?? DEFAULT_STALL_TIMEOUT_MS;
   }
 
-  /** Loads (or reloads) the project; resolves with the worker's problems. */
-  load(p: LoadPayload): Promise<{ problems: Problem[] }> {
+  /** Loads (or reloads) the project; resolves with the worker's problems and its description of
+      the components it loaded. */
+  load(p: LoadPayload): Promise<Loaded> {
     if (this.disposed) return Promise.reject(new Error("the preview worker is disposed"));
     const codeChanged =
       this.payload !== undefined && this.payload.componentCode !== p.componentCode;
@@ -263,7 +269,8 @@ export class PreviewWorker {
         return;
       case "loaded": {
         const e = this.expecting.shift();
-        if (e?.kind === "load") for (const w of e.waiters) w.resolve({ problems: m.problems });
+        if (e?.kind === "load")
+          for (const w of e.waiters) w.resolve({ problems: m.problems, components: m.components });
         this.guard();
         return;
       }
@@ -337,7 +344,7 @@ export class PreviewWorker {
    * Replaces the worker: loads the newest project into a fresh one (answering every load still
    * waiting, plus `extra`) and sends the in-flight request again.
    */
-  private respawn(extra: Waiter<{ problems: Problem[] }>[]): void {
+  private respawn(extra: Waiter<Loaded>[]): void {
     this.disarm();
     this.worker?.terminate();
     this.worker = undefined;

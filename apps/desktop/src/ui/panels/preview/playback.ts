@@ -12,6 +12,7 @@
  * position, so a loop wrap is not a drop; a new anchor such as a seek skips the check).
  */
 import { useSyncExternalStore } from "react";
+import { type ComponentInfo, componentsBuilt } from "../../../worker/describe-components.js";
 import type { LoadPayload } from "../../../worker/protocol.js";
 import { layout } from "../../layout/index.js";
 import { isSuperseded, PreviewWorker } from "../../preview/worker-client.js";
@@ -126,13 +127,18 @@ function sync(s: StoreState, prev: StoreState): void {
     } else {
       worker ??= new PreviewWorker();
       const w = worker;
+      const dir = s.project?.dir ?? "";
       w.load(load).then(
         // Schema, props and asset-decoding problems are found only here: into Live Checks.
         (r) => {
-          if (w === worker && loaded === load) store().setWorkerProblems(load, r.problems);
+          if (w !== worker || loaded !== load) return;
+          store().setWorkerProblems(load, r.problems);
+          publishComponents(dir, componentsBuilt(r.problems) ? r.components : null);
         },
         (e: unknown) => {
-          if (w === worker && loaded === load) setUi({ error: messageOf(e) });
+          if (w !== worker || loaded !== load) return;
+          setUi({ error: messageOf(e) });
+          publishComponents(dir, null);
         },
       );
     }
@@ -154,6 +160,15 @@ function sync(s: StoreState, prev: StoreState): void {
     if (p.dropping) store().setDropping(false);
   }
   pump();
+}
+
+/**
+ * Tells main which props the open project's components declare (or null: they didn't build), for
+ * the operations' component table (spec §4.1): in the app they compile only in this worker.
+ */
+function publishComponents(dir: string, components: Record<string, ComponentInfo> | null): void {
+  if (typeof window === "undefined") return;
+  window.kinetic?.project?.publishComponents(dir, components);
 }
 
 function reanchor(frame: number): void {

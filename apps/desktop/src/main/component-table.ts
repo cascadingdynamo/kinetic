@@ -7,7 +7,11 @@
  */
 import { type PropDef, p } from "@kinetic/engine";
 import type { OperationContext, Problem } from "@kinetic/project";
-import type { ComponentInfo, PropInfo } from "../worker/describe-components.js";
+import {
+  type ComponentInfo,
+  componentsBuilt,
+  type PropInfo,
+} from "../worker/describe-components.js";
 
 export type ComponentTable = NonNullable<OperationContext["components"]>;
 
@@ -108,6 +112,6 @@ export function tableAfterLoad(
   problems: readonly Problem[],
   info: Record<string, ComponentInfo>,
 ): ComponentTable | null {
-  if (problems.some((x) => x.severity === "error" && x.code === "component-build")) return null;
+  if (!componentsBuilt(problems)) return null;
   return componentTable(info);
 }

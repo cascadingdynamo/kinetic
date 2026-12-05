@@ -3,6 +3,16 @@
  * where project components exist; the result crosses threads, so it holds only cloneable data.
  */
 import { BUILTIN_COMPONENTS, type ComponentRegistry, type PropDef } from "@kinetic/engine";
+import type { Problem } from "@kinetic/project";
+
+/**
+ * Whether a load's description may be used for the operations' component table (spec §4.1): not
+ * after any component build error, even for the components that did build (conservative). The
+ * render host (CLI) and the page's Preview (app) both decide with this.
+ */
+export function componentsBuilt(problems: readonly Problem[]): boolean {
+  return !problems.some((x) => x.severity === "error" && x.code === "component-build");
+}
 
 export interface PropInfo {
   kind: string;
