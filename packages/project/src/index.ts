@@ -5,7 +5,7 @@ export {
   VIDEO_FORMATS,
   type VideoFormat,
 } from "./formats.js";
-export { type EditResult, setTopLevelMember } from "./json-edit.js";
+export { type EditResult, setMemberAt, setTopLevelMember } from "./json-edit.js";
 export {
   CURRENT_SCHEMA_VERSION,
   migrate,

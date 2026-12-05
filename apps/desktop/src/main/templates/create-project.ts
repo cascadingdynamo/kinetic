@@ -1,0 +1,132 @@
+/**
+ * Makes a new project folder from a template (ADR 0013). Never over anything: a target that
+ * exists and isn't an empty folder is refused before any write. The files are made in a hidden
+ * sibling, `.<name>.creating-<random>`, and renamed into place, so a crash or a failure never
+ * leaves a half project under the chosen name; a failure removes what it made, file by file,
+ * never a whole tree. Every step goes through the `FileIo` seam. Creating a project is not an
+ * edit: no operation, no history.
+ */
+import { randomBytes } from "node:crypto";
+import { isAbsolute, join } from "node:path";
+import { getTemplate, isValidSize, projectNameProblem } from "../../shared/templates/index.js";
+import { type FileIo, renameWithRetry, syncFolder } from "../atomic-file.js";
+import { makeGenerated } from "./make-generated.js";
+import { type Made, makeResource } from "./make-resource.js";
+import { resourceFolder } from "./resource-dir.js";
+
+export interface NewProjectRequest {
+  templateId: string;
+  width: number;
+  height: number;
+  /** The project folder's name (`projectNameProblem` rules). */
+  name: string;
+  /** The folder the project folder goes in, absolute; made when missing. */
+  parent: string;
+}
+
+/** `message` is the raw error text, for Output only; the dialog's words come from `reason`. */
+export type CreateResult =
+  | { ok: true; dir: string }
+  | {
+      ok: false;
+      reason: "taken" | "badName" | "badSize" | "noTemplate" | "io";
+      message: string;
+    };
+
+export interface CreateOptions {
+  io: FileIo;
+  /** `resourceRoot(...)`: where `resource` templates are read from. */
+  resourceRoot: string;
+  /** Whether `resourceRoot` is the packaged app's resources (else the repo, `DEV_RESOURCE_PATHS`). */
+  packaged: boolean;
+  /** The build folder's random part (a test fixes it). */
+  random?: () => string;
+}
+
+const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+const codeOf = (e: unknown): string | undefined => (e as NodeJS.ErrnoException)?.code;
+
+/** The names in `parent` (folders and files), to pick a free name; empty when it doesn't exist. */
+export async function takenNames(parent: string, io: FileIo): Promise<Set<string>> {
+  try {
+    return new Set(await io.readdir(parent));
+  } catch (e) {
+    if (codeOf(e) === "ENOENT" || codeOf(e) === "ENOTDIR") return new Set();
+    throw e;
+  }
+}
+
+export async function createProject(
+  req: NewProjectRequest,
+  o: CreateOptions,
+): Promise<CreateResult> {
+  const { io } = o;
+  const refuse = (reason: Exclude<CreateResult, { ok: true }>["reason"], message: string) =>
+    ({ ok: false, reason, message }) as const;
+
+  // the request, before any disk step
+  const problem = projectNameProblem(req.name);
+  if (problem !== null) return refuse("badName", `The name "${req.name}" is refused (${problem})`);
+  if (!isValidSize(req.width) || !isValidSize(req.height)) {
+    return refuse("badSize", `The size ${req.width} × ${req.height} is refused`);
+  }
+  const def = getTemplate(req.templateId);
+  if (def === undefined) return refuse("noTemplate", `No template ${req.templateId}`);
+  if (!isAbsolute(req.parent)) return refuse("io", `The folder ${req.parent} isn't a full path`);
+  const size = { width: req.width, height: req.height };
+  const target = join(req.parent, req.name);
+
+  try {
+    await io.mkdir(req.parent, true);
+  } catch (e) {
+    return refuse("io", errorText(e));
+  }
+
+  // never over anything: only a missing target or an empty folder is used
+  let emptyTarget = false;
+  try {
+    const st = await io.lstat(target);
+    if (!st.isDirectory() || (await io.readdir(target)).length > 0) {
+      return refuse("taken", `${target} already exists`);
+    }
+    emptyTarget = true;
+  } catch (e) {
+    if (codeOf(e) !== "ENOENT") return refuse("io", errorText(e));
+  }
+
+  const random = o.random ?? (() => randomBytes(6).toString("hex"));
+  const build = join(req.parent, `.${req.name}.creating-${random()}`);
+  const made: Made = [];
+  let targetRemoved = false;
+  try {
+    await io.mkdir(build, false);
+    made.push({ kind: "dir", path: build });
+    if (def.source.kind === "generated") {
+      await makeGenerated(build, size, io, made);
+    } else {
+      const from = resourceFolder(o.resourceRoot, def.source.path, o.packaged);
+      await makeResource(from, build, size, io, made);
+    }
+    // only an empty folder can be removed: one that gained a file since the check stays
+    if (emptyTarget) {
+      await io.rmdir(target);
+      targetRemoved = true;
+    }
+    await renameWithRetry(io, build, target);
+  } catch (e) {
+    await removeMade(made, io);
+    // the user's empty folder comes back as it was
+    if (targetRemoved) await io.mkdir(target, false).catch(() => {});
+    return refuse("io", errorText(e));
+  }
+  await syncFolder(req.parent);
+  return { ok: true, dir: target };
+}
+
+/** Removes what a failed create made, deepest first: files with `rm`, folders with `rmdir` (so a
+    folder that holds anything it didn't make stays). Best effort: a step that fails is skipped. */
+async function removeMade(made: Made, io: FileIo): Promise<void> {
+  for (const m of [...made].reverse()) {
+    await (m.kind === "file" ? io.rm(m.path) : io.rmdir(m.path)).catch(() => {});
+  }
+}

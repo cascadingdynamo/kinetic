@@ -1,5 +1,13 @@
 /** The file-I/O seam: `slowIo` delays every step of a `FileIo` and changes nothing else. */
-import { mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -48,6 +56,7 @@ describe("slowIo", () => {
       mkdir: vi.fn(async () => {}),
       readdir: vi.fn(async () => ["x"]),
       readlink: vi.fn(async () => "t"),
+      rmdir: vi.fn(async () => {}),
     };
     const io = slowIo(inner, 10);
     expect(await io.realpath("/p")).toBe("/real");
@@ -129,6 +138,9 @@ describe("slowIo", () => {
         this.bump();
         return "";
       }
+      async rmdir() {
+        this.bump();
+      }
     }
     const inner = new Counting();
     const io = slowIo(inner, 1);
@@ -172,5 +184,30 @@ describe("numberedName", () => {
       "/s/settings.json.corrupt.2",
       "/s/settings.json.corrupt.3",
     ]);
+  });
+});
+
+describe("REAL_IO.rmdir", () => {
+  it("removes an empty folder and refuses one with a file in it", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "kinetic-rmdir-"));
+    try {
+      const empty = join(dir, "empty");
+      const full = join(dir, "full");
+      mkdirSync(empty);
+      mkdirSync(full);
+      writeFileSync(join(full, "keep.txt"), "x");
+      await REAL_IO.rmdir(empty);
+      expect(existsSync(empty)).toBe(false);
+      await expect(REAL_IO.rmdir(full)).rejects.toThrow();
+      expect(readFileSync(join(full, "keep.txt"), "utf8")).toBe("x");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("is delayed by slowIo like every other step", async () => {
+    const rmdir = vi.fn(async () => {});
+    await slowIo(ioOf({ rmdir }), 1).rmdir("/d");
+    expect(rmdir).toHaveBeenCalledWith("/d");
   });
 });
