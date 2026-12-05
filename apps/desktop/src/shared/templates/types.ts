@@ -8,14 +8,20 @@ import type { StringKey } from "../strings/index.js";
  */
 export type TemplateSource = { kind: "generated" } | { kind: "resource"; path: string };
 
+/**
+ * Words a template shows: a strings key (Kinetic's own and an extension's templates), or the
+ * words a person typed (a user-saved or imported template's own name), shown as they are.
+ */
+export type TemplateText = StringKey | { readonly text: string };
+
 /** One template: its card (title, default size) and how it makes its files. */
 export interface TemplateDef {
   /** Bare for a built-in (`blank`), else `<owner>.<name>`. */
   id: string;
-  /** The card's name: a strings key. */
-  title: StringKey;
-  /** The name the Name field starts with: a strings key ("Untitled"). */
-  defaultName: StringKey;
+  /** The card's name: a strings key, or typed text (`templateText` gives the words). */
+  title: TemplateText;
+  /** The name the Name field starts with: a strings key ("Untitled"), or typed text. */
+  defaultName: TemplateText;
   /** The size chosen when the template is picked, in pixels: whole, even, 16–7680. */
   defaultSize: { width: number; height: number };
   source: TemplateSource;

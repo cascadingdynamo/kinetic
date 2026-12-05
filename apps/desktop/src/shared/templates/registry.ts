@@ -9,9 +9,10 @@
  */
 import { BUILTIN_TEMPLATES } from "./builtins.js";
 import { isValidSize, SIZE_MAX, SIZE_MIN } from "./sizes.js";
-import type { TemplateDef } from "./types.js";
+import { isTemplateText } from "./text.js";
+import type { TemplateDef, TemplateText } from "./types.js";
 
-export type { TemplateDef, TemplateSource } from "./types.js";
+export type { TemplateDef, TemplateSource, TemplateText } from "./types.js";
 
 /** Shows the picker's search field once the registry holds more than this many templates. */
 export const SEARCH_AFTER = 6;
@@ -35,8 +36,15 @@ function report(error: unknown): void {
     });
 }
 
+/** The built-ins' ids in their own order: listed first, whenever they were registered. */
+const BUILTIN_ORDER = new Map(BUILTIN_TEMPLATES.map((d, i) => [d.id, i]));
+
 function changed(): void {
-  listed = Object.freeze([...templates.values()]);
+  const all = [...templates.values()];
+  const builtIns = all
+    .filter((d) => BUILTIN_ORDER.has(d.id))
+    .sort((a, b) => (BUILTIN_ORDER.get(a.id) ?? 0) - (BUILTIN_ORDER.get(b.id) ?? 0));
+  listed = Object.freeze([...builtIns, ...all.filter((d) => !BUILTIN_ORDER.has(d.id))]);
   for (const l of [...listeners]) {
     try {
       l();
@@ -68,8 +76,18 @@ function checked(def: TemplateDef): TemplateDef {
     );
   if (source.kind !== "generated" && source.kind !== "resource")
     throw new Error(`template ${id}: unknown source kind`);
+  for (const field of ["title", "defaultName"] as const) {
+    if (!isTemplateText(def[field]))
+      throw new Error(
+        `template ${id}: ${field} must be a key of the English strings or { text } with words in it`,
+      );
+  }
+  const frozenText = (x: TemplateText): TemplateText =>
+    typeof x === "string" ? x : Object.freeze({ text: x.text });
   return Object.freeze({
     ...def,
+    title: frozenText(def.title),
+    defaultName: frozenText(def.defaultName),
     defaultSize: Object.freeze({ width, height }),
     source: Object.freeze({ ...source }),
   });
@@ -108,7 +126,8 @@ export function registerBuiltInTemplates(): void {
   }
 }
 
-/** Every template in registration order (built-ins first); the same array until the list changes. */
+/** Every template: the built-ins first in their own order, then the others in registration
+    order; the same array until the list changes. */
 export function listTemplates(): readonly TemplateDef[] {
   return listed;
 }

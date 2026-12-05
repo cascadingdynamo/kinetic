@@ -8,7 +8,7 @@ New Project (owner-approved 2026-12-04) lets the user start from a template: Bla
 ## Decision
 - **A new extension point, the Templates registry.** A template is a description plus a way to make its files:
   - `id`: built-ins have bare ids (`blank`, `example`); any other is `<owner>.<name>`, as for settings and value kinds.
-  - `title`: a strings key (UI text lives in the strings files), shown on its card.
+  - `title` (and `defaultName`, the Name field's start): a strings key (UI text lives in the strings files), or `{ text }` for words a person typed (a user-saved or imported template's own name); `templateText` gives the words, and the public `registerTemplate` refuses a key the English strings don't hold. Built-ins are listed first, whenever they were registered.
   - `defaultSize`: `{ width, height }` in pixels, chosen in the size row when the template is picked. Every new project is 30 fps.
   - `source`: how it produces the files. `{ kind: "generated" }` writes a minimal `project.json` at the chosen size (Blank). `{ kind: "resource", path }` copies a folder that ships with the app and then sets the chosen size (Example: `examples/hello-short`).
 - **Where it lives.** The descriptions are shared code with no Node (`apps/desktop/src/shared/templates/`), so the UI lists them and main makes them from one list. Making the files is main's job (`apps/desktop/src/main/templates/`): one function per source kind, through the file-I/O seam. One helper resolves a resource folder: the packaged app's `resources` folder, or the repo in dev.

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { en } from "../../src/shared/strings/index.js";
+import { en, type StringKey } from "../../src/shared/strings/index.js";
 import {
   evenSize,
   getTemplate,
@@ -12,6 +12,7 @@ import {
   SIZE_PRESETS,
   subscribeTemplates,
   type TemplateDef,
+  templateText,
 } from "../../src/shared/templates/index.js";
 
 registerBuiltInTemplates();
@@ -71,8 +72,10 @@ describe("built-in templates", () => {
 
   it("have every title and default-name key in the English strings", () => {
     for (const t of listTemplates()) {
-      expect(en).toHaveProperty([t.title]);
-      expect(en).toHaveProperty([t.defaultName]);
+      expect(typeof t.title).toBe("string");
+      expect(typeof t.defaultName).toBe("string");
+      expect(en).toHaveProperty([t.title as string]);
+      expect(en).toHaveProperty([t.defaultName as string]);
     }
   });
 
@@ -187,7 +190,60 @@ describe("registerTemplate", () => {
   });
 });
 
+describe("typed text (user-saved and imported templates)", () => {
+  it("takes typed words for the title and the default name", () => {
+    add(card("acme.cards", { title: { text: "My Intro" }, defaultName: { text: "Intro" } }));
+    const def = getTemplate("acme.cards");
+    expect(def?.title).toEqual({ text: "My Intro" });
+    expect(templateText(def?.title ?? { text: "" })).toBe("My Intro");
+    expect(templateText(def?.defaultName ?? { text: "" })).toBe("Intro");
+  });
+
+  it("templateText gives a key's English words", () => {
+    expect(templateText("newProject.template.blank")).toBe(en["newProject.template.blank"].text);
+  });
+
+  it("keeps typed text unchanged when the caller mutates its object", () => {
+    const title = { text: "Mine" };
+    add(card("acme.cards", { title }));
+    title.text = "changed";
+    expect(getTemplate("acme.cards")?.title).toEqual({ text: "Mine" });
+  });
+
+  it("refuses a key that isn't in the English strings", () => {
+    const bad = "newProject.template.nope" as StringKey;
+    expect(() => registerTemplate(card("acme.cards", { title: bad }))).toThrow(/title/);
+    expect(() => registerTemplate(card("acme.cards", { defaultName: bad }))).toThrow(/defaultName/);
+    expect(getTemplate("acme.cards")).toBeUndefined();
+  });
+
+  it("refuses typed text that is empty or not a string", () => {
+    expect(() => registerTemplate(card("acme.cards", { title: { text: " " } }))).toThrow(/title/);
+    const notText = { text: 3 } as unknown as { text: string };
+    expect(() => registerTemplate(card("acme.cards", { defaultName: notText }))).toThrow(
+      /defaultName/,
+    );
+  });
+});
+
 describe("listTemplates", () => {
+  it("lists the built-ins first even when another template was registered before them", async () => {
+    vi.resetModules();
+    const fresh = await import("../../src/shared/templates/index.js");
+    const dispose = fresh.registerTemplate(card("acme.first"));
+    fresh.registerBuiltInTemplates();
+    expect(fresh.listTemplates().map((t) => t.id)).toEqual(["blank", "example", "acme.first"]);
+    fresh.registerTemplate(card("acme.second"));
+    expect(fresh.listTemplates().map((t) => t.id)).toEqual([
+      "blank",
+      "example",
+      "acme.first",
+      "acme.second",
+    ]);
+    dispose();
+    expect(fresh.listTemplates().map((t) => t.id)).toEqual(["blank", "example", "acme.second"]);
+  });
+
   it("returns the same array between changes and a new one after", () => {
     const a = listTemplates();
     expect(listTemplates()).toBe(a);
