@@ -5,7 +5,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FACT_PROFILES } from "../../src/shared/machine-facts.js";
 import { registerDefaultCommands } from "../../src/ui/commands/defaults.js";
-import { getSettingsTarget, setOverlay } from "../../src/ui/commands/overlays.js";
+import { registerOverlay } from "../../src/ui/commands/overlay-registry.js";
+import { getOverlay, getSettingsTarget, setOverlay } from "../../src/ui/commands/overlays.js";
 import { registerProjectCommands } from "../../src/ui/commands/project.js";
 import {
   type Command,
@@ -519,8 +520,11 @@ describe("today's sources as providers", () => {
   });
 
   it("picking a setting opens Settings at that setting", async () => {
+    // the app registers Settings before anything can run (main.tsx); here it is a stand-in
+    keep(registerOverlay({ id: "settings", component: () => null }));
     one("Interface Size").run("palette");
-    await vi.waitFor(() => expect(getSettingsTarget()).toEqual({ settingId: UI_SCALE }));
+    await vi.waitFor(() => expect(getOverlay()).toBe("settings"));
+    expect(getSettingsTarget()).toEqual({ settingId: UI_SCALE });
     setOverlay(null);
   });
 
