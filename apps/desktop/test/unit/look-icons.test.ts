@@ -400,10 +400,8 @@ describe("icon sizes", () => {
 
   it("every icon is exported from icons.tsx with a size prop", () => {
     const source = read(ICONS);
-    const names = [...source.matchAll(/^export function (\w*(?:Icon|KineticMark))\(/gm)].map(
-      (m) => m[1],
-    );
-    for (const n of ["KineticMark", "PlayIcon", "ChevronDownIcon"]) expect(names, n).toContain(n);
+    const names = [...source.matchAll(/^export function (\w*Icon)\(/gm)].map((m) => m[1]);
+    for (const n of ["PlayIcon", "ChevronDownIcon"]) expect(names, n).toContain(n);
     expect(sizeFindings(source)).toEqual([]);
   });
 

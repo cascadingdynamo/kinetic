@@ -19,7 +19,6 @@ import {
   runCommand,
   subscribeCommands,
 } from "../commands/registry.js";
-import { KineticMark } from "../look/icons.js";
 import { Menu, type MenuEntry } from "../look/kit/Menu.js";
 import { useStore } from "../store.js";
 
@@ -63,18 +62,6 @@ export function menuBarCategories(
   hasProject: boolean,
 ): CommandCategory[] {
   return MENU_ORDER.filter((c) => c === "Settings" || (c === "Edit" && hasProject) || live.has(c));
-}
-
-/** A menu's title: its name, and for the app's own menu the Kinetic mark before it (hidden from
-    screen readers, so the name is still "Kinetic"). */
-export function MenuTitle({ category }: { category: CommandCategory }) {
-  if (category !== "Settings") return menuName(category);
-  return (
-    <>
-      <KineticMark />
-      {menuName(category)}
-    </>
-  );
 }
 
 export function MenuBar() {
@@ -151,7 +138,7 @@ export function MenuBar() {
             if (open && open.category !== category) openMenu(category);
           }}
         >
-          <MenuTitle category={category} />
+          {menuName(category)}
         </button>
       ))}
       {open && (

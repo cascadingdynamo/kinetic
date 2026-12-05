@@ -46,9 +46,16 @@
         "apps/desktop/electron-builder.config.cjs",
         ".github/workflows/release.yml",
         ".github/actions/build-packages/**",
-        ".github/actions/smoke-packages/**"
+        ".github/actions/smoke-packages/**",
+        "apps/desktop/assets/**"
       ],
-      "docs": ["CLAUDE.md", "README.md", "docs/VERSIONING.md", "docs/guide/packaging.md"]
+      "docs": [
+        "CLAUDE.md",
+        "README.md",
+        "docs/VERSIONING.md",
+        "docs/guide/packaging.md",
+        "docs/brand/README.md"
+      ]
     },
     {
       "name": "roadmap",

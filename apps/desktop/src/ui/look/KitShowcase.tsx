@@ -29,7 +29,6 @@ import {
   HistoryIcon,
   InfoIcon,
   KeyframeIcon,
-  KineticMark,
   LockIcon,
   LoopIcon,
   MoreIcon,
@@ -783,9 +782,6 @@ export function KitShowcase({
       <section className="k-kit-panel k-kit-wide" aria-label="Icons">
         <h3 className="k-kit-head">Icons</h3>
         <div className="k-kit-icons">
-          <Tile name="KineticMark">
-            <KineticMark />
-          </Tile>
           <Tile name="PlayIcon">
             <PlayIcon />
           </Tile>

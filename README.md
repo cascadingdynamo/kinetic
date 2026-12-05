@@ -1,4 +1,10 @@
-# Kinetic
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/kinetic-horizontal-dark-transparent.png">
+    <source media="(prefers-color-scheme: light)" srcset="docs/brand/kinetic-horizontal-light-transparent.png">
+    <img alt="Kinetic" src="docs/brand/kinetic-horizontal-light-transparent.png" width="480">
+  </picture>
+</h1>
 
 Early development: not yet usable as an app. What is done and what comes next: [ROADMAP.md](ROADMAP.md).
 

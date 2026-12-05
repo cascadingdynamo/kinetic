@@ -88,12 +88,9 @@
   color: var(--k-text);
   cursor: pointer;
 }
-/* The app's own menu (Kinetic): the mark and the name, as the brand was. Strong in every state,
-   so opening it changes only the background, as for the other titles. */
+/* The app's own menu (Kinetic): its name alone, since the window's icon already shows the brand.
+   Strong in every state, so opening it changes only the background, as for the other titles. */
 .k-menubar-btn--app {
-  display: flex;
-  align-items: center;
-  gap: var(--k-space-2);
   font-weight: var(--k-weight-strong);
   letter-spacing: var(--k-tracking-tight);
 }
