@@ -4,7 +4,7 @@
  * the keyframe rules: moveClip moves every key by the delta, trimClip keeps keys, splitClip keeps
  * the motion of both halves.
  */
-import { resolveFrame } from "@kinetic/engine";
+import { defineComponent, p, resolveFrame } from "@kinetic/engine";
 import { describe, expect, it } from "vitest";
 import {
   addClip,
@@ -688,5 +688,27 @@ describe("the undo check runs the undo, not only its validate (hard rule 3)", ()
     c1.props = { size: "big" };
     const r = applyOperation(d, { type: "removeClip", payload: { clip: "c1" } }, testContext());
     expect(r).toMatchObject({ kind: "undo-impossible" });
+  });
+});
+
+describe("a project component never shadows a built-in in the checks", () => {
+  it("checks a Rect clip against the built-in Rect, as main does", () => {
+    // main checks project.json with the built-ins alone: a project file named Rect must not let a
+    // change through that main would then refuse to write
+    const MyRect = defineComponent<unknown>({
+      name: "Rect",
+      props: { w: p.text() },
+      draw: () => {},
+    });
+    const table = new Map([...registry, ["Rect", MyRect]]);
+    const call = {
+      type: "addClip",
+      payload: {
+        track: "t2",
+        clip: { component: "Rect", from: 0, duration: 10, props: { w: "wide" } },
+      },
+    };
+    const r = applyOperation(doc(), call, testContext(table));
+    expect(r).toHaveProperty("problem");
   });
 });

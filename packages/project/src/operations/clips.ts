@@ -287,11 +287,15 @@ export function startOrderIndex(clips: readonly Obj[], from: number): number {
 export const indexProblem = (index: number, t: Track, length: number): string =>
   `index ${index} is past the end of track "${trackName(t)}" (${length} clips)`;
 
-/** The components validation knows: the built-ins, and the table when there is one. */
-function registryOf(ctx: OperationContext): Map<string, { props: Record<string, PropDef> }> {
+/**
+ * The components validation knows: the table when there is one, then the built-ins, which win a
+ * name both have (main checks project.json against the built-ins alone, so a project component
+ * named like one must not let a change through that main would refuse to write).
+ */
+export function registryOf(ctx: OperationContext): Map<string, { props: Record<string, PropDef> }> {
   return new Map<string, { props: Record<string, PropDef> }>([
-    ...BUILTIN_COMPONENTS,
     ...(ctx.components ?? []),
+    ...BUILTIN_COMPONENTS,
   ]);
 }
 

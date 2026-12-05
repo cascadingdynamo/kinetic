@@ -56,7 +56,7 @@ export function noNewIds(components: ComponentRegistry | null = registry): Opera
 
 /** The validation errors of a document (code and message), as the app's checks see them. */
 function errorsOf(doc: ProjectDoc, components: ComponentRegistry | null): Set<string> {
-  const reg: ComponentRegistry = new Map([...BUILTIN_COMPONENTS, ...(components ?? [])]);
+  const reg: ComponentRegistry = new Map([...(components ?? []), ...BUILTIN_COMPONENTS]);
   return new Set(
     validateProject(doc, reg, BUILTIN_MODIFIERS)
       .problems.filter((x) => x.severity === "error" && x.code !== "unknown-component")
