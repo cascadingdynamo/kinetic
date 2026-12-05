@@ -36,6 +36,7 @@
     "test:contract": "vitest run --project contract",
     "pretest:integration": "npm run ensure:electron",
     "test:integration": "node scripts/test-integration.mjs",
+    "test:integration:durations": "node scripts/test-shards.mjs refresh",
     "pretest:integration:stress": "npm run ensure:electron",
     "test:integration:stress": "node scripts/test-integration-stress.mjs",
     "ensure:electron": "node scripts/ensure-electron.mjs",

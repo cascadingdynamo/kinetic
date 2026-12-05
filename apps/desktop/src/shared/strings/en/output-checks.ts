@@ -278,46 +278,46 @@ export const outputChecks = {
     slot: "aria",
     note: "Accessible name of the out point's handle on a time ruler (the bracket where the range ends). Arrows move it a frame.",
   },
-  // ColorField and KeyButton (the Inspector's colour rows and keyframe diamonds)
+  // ColorField and KeyButton (the Inspector's color rows and keyframe diamonds)
   "kit.colorField.pick": {
-    text: "Pick Colour",
+    text: "Pick Color",
     slot: "aria",
-    note: "Accessible name of a colour field's swatch (the square showing the colour): opens the system colour picker.",
+    note: "Accessible name of a color field's swatch (the square showing the color): opens the system color picker.",
   },
   "kit.colorField.hex": {
-    text: "Hex Colour",
+    text: "Hex Color",
     slot: "aria",
-    note: "Accessible name of the box beside a colour swatch where the colour's hex code (#ff6a4d) is typed.",
+    note: "Accessible name of the box beside a color swatch where the color's hex code (#ff6a4d) is typed.",
   },
   "kit.colorField.alpha": {
     text: "Alpha",
     slot: "label",
-    note: "Name before the number box that sets how see-through a colour is (0% clear, 100% solid). Shown beside the unit %.",
+    note: "Name before the number box that sets how see-through a color is (0% clear, 100% solid). Shown beside the unit %.",
   },
   "kit.colorField.alphaUnit": {
     text: "%",
     slot: "label",
-    note: "Unit after a colour's alpha value.",
+    note: "Unit after a color's alpha value.",
   },
   "kit.colorField.alphaWhat": {
     text: "Not a number.",
     slot: "errorWhat",
-    note: "Under a colour field when the alpha box holds text that is not a number.",
+    note: "Under a color field when the alpha box holds text that is not a number.",
   },
   "kit.colorField.alphaFix": {
     text: "Type 0 to 100.",
     slot: "errorFix",
-    note: "After 'Not a number.' for a colour's alpha: the range it takes, in percent.",
+    note: "After 'Not a number.' for a color's alpha: the range it takes, in percent.",
   },
   "kit.colorField.hexWhat": {
-    text: "Not a colour.",
+    text: "Not a color.",
     slot: "errorWhat",
-    note: "Under a colour field when the typed hex code is not a colour.",
+    note: "Under a color field when the typed hex code is not a color.",
   },
   "kit.colorField.hexFix": {
     text: "Type 6 digits, like #ff6a4d.",
     slot: "errorFix",
-    note: "After 'Not a colour.': the hex form that works (# and six digits; the # may be left out). Keep the example code as it is.",
+    note: "After 'Not a color.': the hex form that works (# and six digits; the # may be left out). Keep the example code as it is.",
   },
   "kit.keyButton.label": {
     text: "Keyframe",
@@ -368,5 +368,10 @@ export const outputChecks = {
     text: "Sandbox off; install the .deb for full protection",
     slot: "status",
     note: "Status bar warning badge (a shield icon), tooltip and accessible name: the app runs with Chromium's sandbox off (some Linux systems block it for the AppImage). The .deb package is the Linux install that keeps it on; clicking opens the guide.",
+  },
+  "read-only-status.label": {
+    text: "Read-only: this project is from a newer version of Kinetic",
+    slot: "status",
+    note: "Status bar badge (a lock icon, beside the sandbox shield when that shows, left of the check count), tooltip and accessible name, while the open project was saved by a newer Kinetic: this version shows it but never changes it. The same state is in the window title ('(Read-Only)') and the notice over the Preview.",
   },
 } as const satisfies Record<string, StringEntry>;

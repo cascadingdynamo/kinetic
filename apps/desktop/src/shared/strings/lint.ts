@@ -26,7 +26,8 @@ export interface LintFinding {
     | "empty"
     | "quotes"
     | "sentences"
-    | "no-words";
+    | "no-words"
+    | "spelling";
   message: string;
 }
 
@@ -242,7 +243,93 @@ export const PROPER_NOUNS: readonly string[] = [
   "ID",
 ];
 
-/** A button's first word. "Done" is allowed only alone. */
+/**
+ * US and UK spellings of the same word, as patterns (docs/guide/copy.md, Spelling). The built-in
+ * `en` strings are US English: the lint flags the UK pattern, and the en-GB guard
+ * (`apps/desktop/test/unit/en-gb.test.ts`) asks for a `locales/en-GB.json` entry for every `en`
+ * text the US pattern matches. Extend the list here, never in a test.
+ */
+export interface SpellingPair {
+  us: RegExp;
+  uk: RegExp;
+  /** The US word, for the message. */
+  word: string;
+}
+
+/** Verb stems spelled -ize in US English and -ise in UK English ("organi" for organize). */
+const IZE_STEMS = [
+  "organi",
+  "maximi",
+  "minimi",
+  "customi",
+  "initiali",
+  "normali",
+  "synchroni",
+  "optimi",
+  "recogni",
+  "reali",
+  "finali",
+  "seriali",
+  "visuali",
+  "summari",
+  "utili",
+  "prioriti",
+  "categori",
+  "stabili",
+  "locali",
+  "personali",
+  "authori",
+  "capitali",
+  "emphasi",
+];
+
+const pair = (us: string, uk: string, word: string): SpellingPair => ({
+  us: new RegExp(`\\b(?:${us})\\b`, "i"),
+  uk: new RegExp(`\\b(?:${uk})\\b`, "i"),
+  word,
+});
+
+export const US_SPELLINGS: readonly SpellingPair[] = [
+  pair("colors?|colored|coloring|colorless", "colours?|coloured|colouring|colourless", "color"),
+  pair("centers?|centered|centering", "centres?|centred|centring", "center"),
+  pair("behaviors?|behavioral", "behaviours?|behavioural", "behavior"),
+  pair("grays?|grayed|graying|grayscale", "greys?|greyed|greying|greyscale", "gray"),
+  pair("favors?|favored|favorite|favorites", "favours?|favoured|favourite|favourites", "favor"),
+  pair("neighbors?|neighboring", "neighbours?|neighbouring", "neighbor"),
+  pair("honors?|honored", "honours?|honoured", "honor"),
+  pair("canceled|canceling", "cancelled|cancelling", "canceled"),
+  pair("labeled|labeling", "labelled|labelling", "labeled"),
+  pair("modeled|modeling", "modelled|modelling", "modeled"),
+  pair("traveled|traveling", "travelled|travelling", "traveled"),
+  pair("analyze[sd]?|analyzing", "analyse[sd]?|analysing", "analyze"),
+  pair("catalogs?", "catalogues?", "catalog"),
+  pair("aging", "ageing", "aging"),
+  // "artefact" in UK English
+  pair("artifacts?", "artefacts?", "artifact"),
+  ...IZE_STEMS.map((stem) =>
+    pair(
+      `${stem}z(?:e|es|ed|ing|ation|ations)`,
+      `${stem}s(?:e|es|ed|ing|ation|ations)`,
+      `${stem}ze`,
+    ),
+  ),
+];
+
+/**
+ * UK spellings the lint lets pass, lower case (a name or a quoted word that must stay as is). Empty
+ * today; each entry needs a comment saying why.
+ */
+export const UK_SPELLING_ALLOWED: readonly string[] = [];
+
+/** Buttons that stand alone, with no verb after them: "Done" (closes what is finished), "Later"
+    (leaves a suggested action to the user). Each only alone. */
+export const STANDALONE_BUTTONS: readonly string[] = ["Done", "Later"];
+
+/** Busy words: a button's text while its own action runs. Each only alone; a new one is added
+    here, by name. */
+export const BUSY_WORDS: readonly string[] = ["Saving…", "Importing…", "Resetting…"];
+
+/** A button's first word. A word of STANDALONE_BUTTONS or BUSY_WORDS is allowed only alone. */
 export const BUTTON_VERBS: readonly string[] = [
   "Open",
   "Close",
@@ -259,6 +346,7 @@ export const BUTTON_VERBS: readonly string[] = [
   "Try",
   "Reload",
   "Reopen",
+  "Restart",
   "Replace",
   "Remove",
   "Keep",
@@ -430,6 +518,8 @@ export interface LintOptions {
   optOuts?: LintOptOuts;
   /** Names a sentence may quote with their capitals; default every label and title in `en`. */
   names?: readonly string[];
+  /** UK spellings to let pass, lower case; default `UK_SPELLING_ALLOWED`. */
+  spellingAllowed?: readonly string[];
 }
 
 /** The label and title texts of a strings table: names a sentence may quote ("Check Editor Command"). */
@@ -567,7 +657,12 @@ function shownVariants(text: string, placeholders: string[]): string[] {
 }
 
 /** Every rule of the guide on one entry, before opt-outs. */
-function rawFindings(key: string, entry: StringEntry, names: readonly string[]): LintFinding[] {
+function rawFindings(
+  key: string,
+  entry: StringEntry,
+  names: readonly string[],
+  spellingAllowed: readonly string[] = UK_SPELLING_ALLOWED,
+): LintFinding[] {
   const out: LintFinding[] = [];
   const add = (rule: Rule, message: string): void => {
     if (!out.some((f) => f.rule === rule && f.message === message))
@@ -584,6 +679,16 @@ function rawFindings(key: string, entry: StringEntry, names: readonly string[]):
 
   if (note.trim() === "")
     add("note", "needs a translator note: where it appears, what each placeholder holds");
+  for (const field of [text, note])
+    for (const { uk, word } of US_SPELLINGS) {
+      const hit = field.match(new RegExp(uk.source, "gi"));
+      for (const found of hit ?? [])
+        if (!spellingAllowed.includes(found.toLowerCase()))
+          add(
+            "spelling",
+            `"${found}": the built-in English is US spelling ("${word}" family); UK goes in the en-GB language file`,
+          );
+    }
   for (const b of BANNED)
     if (b.pattern.test(text)) add("banned", `banned (${b.pattern}): ${b.why}`);
   for (const a of [...AVOID, ...(SLOT_AVOID[slot] ?? [])])
@@ -613,8 +718,10 @@ function rawFindings(key: string, entry: StringEntry, names: readonly string[]):
     const firstWord = (words[0] ?? "").replace(/[.…,:;?]+$/, "");
     if (NEVER_BUTTONS.includes(firstWord))
       add("button-verb", `never "${firstWord}": name the action (verb + object)`);
-    else if (firstWord === "Done") {
-      if (words.length > 1) add("button-verb", `"Done" stands alone`);
+    else if (STANDALONE_BUTTONS.includes(firstWord)) {
+      if (words.length > 1) add("button-verb", `"${firstWord}" stands alone`);
+    } else if (BUSY_WORDS.includes(words[0] ?? "")) {
+      if (words.length > 1) add("button-verb", `a busy word ("${words[0]}") stands alone`);
     } else if (!BUTTON_VERBS.includes(firstWord))
       add("button-verb", `"${firstWord}" is not a button verb (BUTTON_VERBS)`);
   }
@@ -663,7 +770,7 @@ export function lintEntry(
   enNames ??= namesOf(en);
   const names = options.names ?? enNames;
   const skip = Object.hasOwn(optOuts, key) ? optOuts[key]?.rule : undefined;
-  return rawFindings(key, entry, names).filter((f) => f.rule !== skip);
+  return rawFindings(key, entry, names, options.spellingAllowed).filter((f) => f.rule !== skip);
 }
 
 /** Opt-outs without a reason, for a key that doesn't exist, or for a rule that no longer fires. */

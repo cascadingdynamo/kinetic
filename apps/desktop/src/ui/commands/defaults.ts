@@ -2,8 +2,10 @@
 
 import { t } from "../../shared/strings/index.js";
 import { canRedo, canUndo, redo, undo } from "../history.js";
+import { machineFacts } from "../machine-facts.js";
 import { registerCommandEntries } from "../palette/commands-provider.js";
 import { registerSettingCommands, registerSettingEntries } from "../settings/palette.js";
+import { restartKinetic, sayRestartFailed } from "../settings/restart.js";
 import { exportSettingsToFile, importSettingsFromFile } from "../settings/transfer.js";
 import { useStore } from "../store.js";
 import { openSettings, setOverlay, toggleOverlay } from "./overlays.js";
@@ -84,7 +86,8 @@ export function registerDefaultCommands(): () => void {
         return t("command.help.sandboxGuide");
       },
       category: "Help",
-      when: () => window.kinetic?.app?.sandboxDisabled === true,
+      // #174 moves this to `requires: ["sandbox:off"]` (hidden where it can't apply, ADR 0012)
+      when: () => machineFacts().sandbox === "off",
       run: () => window.kinetic.help.openSandboxGuide(),
     },
     {
@@ -100,6 +103,20 @@ export function registerDefaultCommands(): () => void {
         return t("palette.does.openSettings");
       },
       run: () => openSettings(),
+    },
+    {
+      // Saves everything, then starts Kinetic again with the same project and layout, so the
+      // settings that apply after a restart take effect (ui/settings/restart.ts). The restart
+      // prompt and the status bar's restart badge run it too. Never runs on its own.
+      id: "app.restart",
+      get title() {
+        return t("command.app.restart");
+      },
+      category: "Settings",
+      menu: false,
+      // something couldn't be saved first: nothing restarted, nothing lost (main's diagnostics
+      // log says why), and it is said
+      run: () => restartKinetic().catch(sayRestartFailed),
     },
     {
       // Settings import and export (ui/settings/transfer.ts): user settings only, one file. In

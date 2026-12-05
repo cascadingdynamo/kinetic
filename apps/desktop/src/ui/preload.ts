@@ -2,8 +2,8 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { KineticBridge, OpenFailure, ProjectPayload } from "../shared/bridge.js";
 import { DIAGNOSTICS_CHANNEL, DIAGNOSTICS_WORKER_CHANNEL } from "../shared/diagnostics-channel.js";
+import { factsFromArgv } from "../shared/machine-facts.js";
 import type { Notice } from "../shared/notices.js";
-import { sandboxOffFromArgv } from "../shared/sandbox.js";
 import { testHooksFromArgv } from "../shared/test-hooks-arg.js";
 
 // The main process passes its version as `--kinetic-version=<x>` (additionalArguments).
@@ -16,13 +16,25 @@ const bridge: KineticBridge = {
   app: {
     version,
     testHooks: testHooksFromArgv(process.argv),
-    sandboxDisabled: sandboxOffFromArgv(process.argv),
+    facts: factsFromArgv(process.argv),
+    restart: () => ipcRenderer.invoke("app:restart"),
+    onEnding(save) {
+      const on = (_e: unknown, id: number) => {
+        void save().then(
+          (saved) => ipcRenderer.send("app:endingSaved", id, saved),
+          () => ipcRenderer.send("app:endingSaved", id, false),
+        );
+      };
+      ipcRenderer.on("app:ending", on);
+      return () => ipcRenderer.off("app:ending", on);
+    },
   },
   help: {
     openSandboxGuide: () => ipcRenderer.invoke("help:openSandboxGuide"),
   },
   settings: {
     all: () => ipcRenderer.invoke("settings:all"),
+    atStart: () => ipcRenderer.invoke("settings:atStart"),
     set: (scope, id, value) => ipcRenderer.invoke("settings:set", scope, id, value),
     reset: (scope, id) => ipcRenderer.invoke("settings:reset", scope, id),
     onChanged(cb) {

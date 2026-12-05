@@ -20,7 +20,7 @@ import { BadgeGroup } from "./look/kit/BadgeGroup.js";
 import { Button } from "./look/kit/Button.js";
 import { closeHeld, onHeldChange } from "./look/kit/close-guard.js";
 import { confirm, confirmEdit } from "./look/kit/confirm.js";
-import { Dialog } from "./look/kit/Dialog.js";
+import { Dialog, focusTopDialog } from "./look/kit/Dialog.js";
 import { listOutput } from "./output/log.js";
 import { startPage } from "./page-start.js";
 import { zoneChooserWait } from "./panels/preview/Transport.js";
@@ -32,16 +32,22 @@ import { followInterfaceSize } from "./settings/interface-size.js";
 import { loadLanguage } from "./settings/language.js";
 import { getValue, loadSettings, registerSetting, setValue } from "./settings/registry.js";
 import { App } from "./shell/App.js";
+import { onEnding, saveForEnding } from "./shell/app-ending.js";
 import { lastSessionAnswer } from "./shell/CrashDialog.js";
 import { startCore } from "./shell/core.js";
 import { MenuBar } from "./shell/MenuBar.js";
 import { toastTimers } from "./shell/Toasts.js";
+import { exposeSmokeTexts } from "./smoke-texts.js";
 import { useStore } from "./store.js";
 import { exposeForTests } from "./test-hooks.js";
 import { defineValueKind, defineValueType, requestValue } from "./values/index.js";
 
 // The window's own errors go to main (proc "ui"); main writes the report.
 installUiDiagnostics(window);
+// Main's one ending (a quit, a closed window, a restart) asks the page to save what it holds.
+window.kinetic.app.onEnding(saveForEnding);
+// What the release smoke check reads: the shown text of the keys it names.
+exposeSmokeTexts(window);
 
 // A handle for the integration tests (and devtools): the preview worker, the loaded project and
 // the store.
@@ -79,12 +85,25 @@ exposeForTests("__kineticTest", {
   settings: { registerSetting, setValue, getValue },
   /** The kit's confirmation, for a test that asks one. */
   confirm,
+  /** Adds a step to what the page saves in the ending (shell/app-ending.ts), for a test that acts
+      while the ending runs. */
+  onEnding,
   confirmEdit,
   /** Opens the Settings dialog on a target, as "Open settings" on the editor warning does. */
   openSettings,
   /** For a test panel's component (or tab badge), written in page script: React's createElement
-      and useSyncExternalStore, and kit parts. */
-  kit: { h: createElement, useSyncExternalStore, Badge, BadgeGroup, Button, Dialog, ErrorIcon },
+      and useSyncExternalStore, and kit parts; and the focus fallback's topmost dialog, for a test
+      on dialogs built in the page. */
+  kit: {
+    h: createElement,
+    useSyncExternalStore,
+    Badge,
+    BadgeGroup,
+    Button,
+    Dialog,
+    ErrorIcon,
+    focusTopDialog,
+  },
   /** The input barrier's state (see installTestInput). */
   input: testInput,
   /** The text of every toast raised on this page so far, in order. */

@@ -1,6 +1,10 @@
+export { boundsEnv, clipBounds } from "./bounds.js";
 export { BUILTIN_COMPONENTS } from "./builtins/index.js";
 export { formatColor, lerpColor, parseColor, type Rgba } from "./color.js";
 export {
+  type Bounds,
+  type BoundsEnv,
+  type BoundsFn,
   type ComponentDef,
   type ComponentRegistry,
   type DrawFn,
@@ -8,6 +12,7 @@ export {
   type DrawTime,
   defineComponent,
   MissingAssetError,
+  type TextStyle,
 } from "./component.js";
 export { EASING_NAMES, type Easing, type EasingName, ease } from "./easing.js";
 export {
@@ -17,9 +22,26 @@ export {
   resolveAnimatable,
 } from "./keyframes.js";
 export {
+  createLayerPool,
+  type Layer,
+  type LayerFactory,
+  type LayerPool,
+  type PooledLayer,
+} from "./layers.js";
+export {
+  type ApplyFn,
+  defineModifier,
+  type MarginFn,
+  type ModifierDef,
+  type ModifierEnv,
+  type ModifierRegistry,
+} from "./modifiers/define.js";
+export { BUILTIN_MODIFIERS, getModifier, modifierTypes } from "./modifiers/registry.js";
+export {
   defaultProps,
   KEYFRAME_KEYS,
   KEYFRAMES_KEYS,
+  PROP_KIND_TRAITS,
   type PropDef,
   type PropKind,
   type PropMeta,
@@ -33,13 +55,17 @@ export {
   type ClipError,
   ERROR_PLACEHOLDER_COLOR,
   type RenderAssets,
+  type RenderOptions,
   renderFrame,
 } from "./render.js";
 export {
+  audibleAudioClips,
   type DrawItem,
   type DrawList,
+  type ResolvableAudioClip,
   type ResolvableClip,
   type ResolvableProject,
+  type ResolvedModifier,
   resolveFrame,
 } from "./resolve.js";
 export { ImpureCallError, withSandbox } from "./sandbox.js";

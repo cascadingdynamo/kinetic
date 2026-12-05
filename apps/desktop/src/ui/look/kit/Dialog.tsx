@@ -68,15 +68,18 @@ export interface DialogProps {
 /** How many dialogs have been shown: each one's `data-open-order`. */
 let shown = 0;
 
-/** What can take the focus in a dialog when nothing is marked `data-autofocus`. */
+/** What may take the focus in a dialog when nothing is marked `data-autofocus`. */
 const TABBABLE =
-  "button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])";
+  "button:not([disabled]), [href], input:not([disabled]):not([type=hidden]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])";
+/** The dialog's close X: the fallback's choice only when no other control takes the focus. */
+const CLOSE_X = "[data-dialog-close]";
 
 /**
  * Puts the keyboard in the topmost open modal dialog (the one shown last): its `data-autofocus`
- * control, else its first control, else the dialog itself. For the shell's focus fallback: a
- * dialog over another closes and what opened it is gone, so the one underneath takes the focus.
- * Returns whether one took it.
+ * control, else its first control that takes the focus other than the close X (a hidden input or
+ * a control not drawn is passed over), else the X, else the dialog itself (made focusable with
+ * tabindex -1 if it is not). For the shell's focus fallback: a dialog over another closes and
+ * what opened it is gone, so the one underneath takes the focus. Returns whether one took it.
  */
 export function focusTopDialog(root: ParentNode = document): boolean {
   let top: HTMLDialogElement | undefined;
@@ -87,11 +90,18 @@ export function focusTopDialog(root: ParentNode = document): boolean {
     )
       top = d;
   if (!top) return false;
-  const target =
-    top.querySelector<HTMLElement>("[data-autofocus]") ??
-    top.querySelector<HTMLElement>(TABBABLE) ??
-    top;
-  target.focus({ preventScroll: true });
+  const controls = [...top.querySelectorAll<HTMLElement>(TABBABLE)];
+  const candidates = [
+    ...top.querySelectorAll<HTMLElement>("[data-autofocus]"),
+    ...controls.filter((c) => !c.matches(CLOSE_X)),
+    ...controls.filter((c) => c.matches(CLOSE_X)),
+  ];
+  for (const c of candidates) {
+    c.focus({ preventScroll: true });
+    if (document.activeElement === c) return true;
+  }
+  if (!top.hasAttribute("tabindex")) top.tabIndex = -1;
+  top.focus({ preventScroll: true });
   return top.contains(document.activeElement);
 }
 
@@ -232,6 +242,7 @@ export function Dialog({
               <IconButton
                 icon={<CloseIcon />}
                 label={t("kit.dialog.close")}
+                data-dialog-close
                 tooltip={false}
                 onClick={onClose}
                 disabled={closeDisabled ?? false}

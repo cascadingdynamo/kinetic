@@ -42,6 +42,7 @@ const RUN_SIZE = "kinetic.output.runSizeMb";
 const INCLUDE = "kinetic.output.reportIncludeOutput";
 const SYSTEM = "kinetic.output.reportIncludeSystem";
 const SHOW_OPTIONAL = "kinetic.preview.safeZones.showOptional";
+const SHOW_RULER = "kinetic.preview.scrubBar.show";
 
 const nothingChanged = { isChanged: () => false };
 const ids = (query: string, state: { isChanged(id: string): boolean } = nothingChanged) =>
@@ -146,9 +147,9 @@ describe("searchSettings", () => {
     });
   });
 
-  it("a word is plain text, never a pattern: '(' finds nothing and throws nothing; '1.5' is not '105'", () => {
-    expect(() => ids("(")).not.toThrow();
-    expect(ids("(")).toEqual([]);
+  it("a word is plain text, never a pattern: '[' finds nothing and throws nothing; '1.5' is not '105'", () => {
+    expect(() => ids("[")).not.toThrow();
+    expect(ids("[")).toEqual([]);
     const def = CORE_SETTINGS[0] as AnySettingDef;
     const only105 = { isChanged: () => false, texts: () => ["105"] };
     expect(searchSettings("1.5", [{ ...def, keywords: [] }], only105).ids).toEqual([]);
@@ -202,6 +203,7 @@ describe("a palette entry per setting", () => {
         INCLUDE,
         SYSTEM,
         SHOW_OPTIONAL,
+        SHOW_RULER,
       ].map(settingCommandId),
     );
     expect(shown.every((c) => c.category === "Settings" && c.menu === false)).toBe(true);

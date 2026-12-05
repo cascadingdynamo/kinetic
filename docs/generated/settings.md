@@ -4,44 +4,45 @@
 
 Every setting Kinetic declares, from the settings registry. How scopes, files and import and export work: [the settings guide](../guide/settings.md). Only `user` settings travel in an exported settings file.
 
-Applies: `live` takes effect at once, `restart` from the next launch. Agent: an agent may change it (`allowed`), must ask you first (`ask`) or may not change it (`blocked`); declared only, nothing enforces it yet.
+Applies: `live` takes effect at once, `restart` from the next launch. Row reset: `none` means its row has no reset button (the language is individual, so the row never offers the default); Reset All and Reset Section still reset it. Agent: an agent may change it (`allowed`), must ask you first (`ask`) or may not change it (`blocked`); declared only, nothing enforces it yet.
 
 ## Appearance (App tab)
 
-| Setting | Id | Scope | Type | Default | Applies | Agent |
-|---|---|---|---|---|---|---|
-| Interface Size | `kinetic.appearance.uiScale` | user | number, 80%–200%, step 1% | 100% | live | allowed |
-| Palette Rows | `kinetic.appearance.paletteRows` | user | number, 6–14, step 1 | 8 | live | allowed |
-| Language | `kinetic.appearance.language` | user | one of the locale files present (English) | English (`en`) | restart | allowed |
+| Setting | Id | Scope | Type | Default | Applies | Row reset | Agent |
+|---|---|---|---|---|---|---|---|
+| Interface Size | `kinetic.appearance.uiScale` | user | number, 80%–200%, step 1% | 100% | live |  | allowed |
+| Palette Rows | `kinetic.appearance.paletteRows` | user | number, 6–14, step 1 | 8 | live |  | allowed |
+| Language | `kinetic.appearance.language` | user | one of the locale files present (English) | English (US) (`en`) | restart | none | allowed |
 
 ## Editing (App tab)
 
-| Setting | Id | Scope | Type | Default | Applies | Agent |
-|---|---|---|---|---|---|---|
-| Editor Command | `kinetic.editing.editorCommand` | machine | text, at most 400 characters | (empty) | live | blocked |
-| Time Format | `kinetic.editing.timeFormat` | user | one of: Seconds (`seconds`), Timecode (`timecode`), Frames (`frames`) | Seconds (`seconds`) | live | allowed |
+| Setting | Id | Scope | Type | Default | Applies | Row reset | Agent |
+|---|---|---|---|---|---|---|---|
+| Editor Command | `kinetic.editing.editorCommand` | machine | text, at most 400 characters | (empty) | live |  | blocked |
+| Time Format | `kinetic.editing.timeFormat` | user | one of: Seconds (`seconds`), Timecode (`timecode`), Frames (`frames`) | Seconds (`seconds`) | live |  | allowed |
 
 ## Layout (App tab)
 
-| Setting | Id | Scope | Type | Default | Applies | Agent |
-|---|---|---|---|---|---|---|
-| Layout Presets | `kinetic.layout.presets` | user | JSON (no control in the dialog) | `[]` | live | ask |
+| Setting | Id | Scope | Type | Default | Applies | Row reset | Agent |
+|---|---|---|---|---|---|---|---|
+| Layout Presets | `kinetic.layout.presets` | user | JSON (no control in the dialog) | `[]` | live |  | ask |
 
 ## Preview (App tab)
 
-| Setting | Id | Scope | Type | Default | Applies | Agent |
-|---|---|---|---|---|---|---|
-| Show Optional Areas | `kinetic.preview.safeZones.showOptional` | user | on or off | on | live | allowed |
-| Chosen Safe Zones | `kinetic.preview.safeZones.lastSet` | project-local | JSON (no control in the dialog) | `null` | live | allowed |
+| Setting | Id | Scope | Type | Default | Applies | Row reset | Agent |
+|---|---|---|---|---|---|---|---|
+| Show Optional Areas | `kinetic.preview.safeZones.showOptional` | user | on or off | on | live |  | allowed |
+| Chosen Safe Zones | `kinetic.preview.safeZones.lastSet` | project-local | JSON (no control in the dialog) | `null` | live |  | allowed |
+| Show Time Ruler | `kinetic.preview.scrubBar.show` | user | on or off | off | live |  | allowed |
 
 ## Output (App tab)
 
-| Setting | Id | Scope | Type | Default | Applies | Agent |
-|---|---|---|---|---|---|---|
-| Runs Kept | `kinetic.output.runsKept` | user | number, 1–100, step 1 | 10 | restart | allowed |
-| Run Size Limit | `kinetic.output.runSizeMb` | user | number, 1 MB–50 MB, step 1 MB | 2 MB | restart | allowed |
-| Include Output | `kinetic.output.reportIncludeOutput` | user | on or off | on | live | ask |
-| Include System Info | `kinetic.output.reportIncludeSystem` | user | on or off | on | live | ask |
+| Setting | Id | Scope | Type | Default | Applies | Row reset | Agent |
+|---|---|---|---|---|---|---|---|
+| Runs Kept | `kinetic.output.runsKept` | user | number, 1–100, step 1 | 10 | restart |  | allowed |
+| Run Size Limit | `kinetic.output.runSizeMb` | user | number, 1 MB–50 MB, step 1 MB | 2 MB | restart |  | allowed |
+| Include Output | `kinetic.output.reportIncludeOutput` | user | on or off | on | live |  | ask |
+| Include System Info | `kinetic.output.reportIncludeSystem` | user | on or off | on | live |  | ask |
 
 ## Video (Project tab)
 

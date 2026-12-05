@@ -2,13 +2,14 @@
  * The operation registry and `setProjectPref`: apply, reject, and undo (undo gives back the
  * original), on the parsed document and on the file's text.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   applyOperation,
   applyOperationToText,
   getOperation,
   isPlainJson,
   isSettingId,
+  MAX_PREF_BYTES,
   type OperationCall,
   type ProjectDoc,
   registerOperation,
@@ -375,14 +376,30 @@ describe("values that are expensive or odd", () => {
   });
 
   it("checks shared references in linear time", () => {
+    // 23 arrays, each holding the one below twice: 2^22 paths, but only 23 values to check.
+    // Every read of an element is counted, so the claim is checked without a clock.
+    let reads = 0;
+    const counted = (a: unknown[]) =>
+      new Proxy(a, {
+        get(target, key, receiver) {
+          if (typeof key === "string" && /^\d+$/.test(key)) reads++;
+          return Reflect.get(target, key, receiver);
+        },
+      });
     let x: unknown = 1;
-    for (let i = 0; i < 22; i++) x = [x, x];
-    let t = performance.now();
+    for (let i = 0; i < 22; i++) x = counted([x, x]);
     expect(isPlainJson(x)).toBe(true);
-    expect(performance.now() - t).toBeLessThan(50);
-    t = performance.now();
+    // two elements per array, each read once: linear in the arrays, not in the paths. The exact
+    // count follows from isPlainJson's walk (each element read once, in index order, the shared
+    // one found plain the second time); another walk that is still linear may read a few more.
+    expect(reads).toBe(2 * 22);
+    reads = 0;
     expect(problem(applyOperation(minimal(), set("acme.a.b", x)))).toMatch(/64 KiB/);
-    expect(performance.now() - t).toBeLessThan(50);
+    // The size check has no cache of its own (a shared array is counted each time it would be
+    // written), so it reads one element per node until the 64 KiB node bound stops it (65 544
+    // now), instead of walking all 2^23 paths: at most one read per node, and one more per level.
+    expect(reads).toBeGreaterThan(MAX_PREF_BYTES);
+    expect(reads).toBeLessThanOrEqual(MAX_PREF_BYTES + 22);
   });
 
   it("writes a pref in a file nested 10 000 levels deep elsewhere", () => {
@@ -391,22 +408,38 @@ describe("values that are expensive or odd", () => {
     expect(out).toBe(start.replace("}\n", ', "prefs": {"acme.a.b": 1}}\n'));
   });
 
-  it("replaces a pref's object whole when many of its keys change, fast on a large file", () => {
-    const clips = Array.from({ length: 30000 }, (_, i) => ({
+  it("replaces a pref's object whole when many of its keys change: no whole-file parse per key", () => {
+    const clips = Array.from({ length: 3000 }, (_, i) => ({
       id: `c${i}`,
       props: { label: `x${i}` },
     }));
     const old = Object.fromEntries(Array.from({ length: 1000 }, (_, i) => [`k${i}`, i]));
     const doc = { ...minimal(), tracks: [{ id: "t", clips }], prefs: { "acme.a.b": old } };
     const start = `${JSON.stringify(doc, null, 2)}\n`;
-    expect(start.length).toBeGreaterThan(2_000_000);
-    const next = Object.fromEntries(Array.from({ length: 1000 }, (_, i) => [`k${i}`, i + 1]));
-    const t = performance.now();
-    const r = applyOperationToText(start, set("acme.a.b", next));
-    expect(performance.now() - t).toBeLessThan(1000);
-    if ("problem" in r) throw new Error(r.problem);
-    expect(JSON.parse(r.text).prefs["acme.a.b"]).toEqual(next);
-    expect(text(applyOperationToText(r.text, r.inverse))).toBe(start);
+    expect(start.length).toBeGreaterThan(200_000);
+    // Each minimal edit parses the whole file again, so one edit per changed key would cost a
+    // whole-file parse per key. Counted without a clock: the whole-file parses are the same for
+    // 250 changed keys as for 1000.
+    const wholeFileParses = (keys: number) => {
+      const next = Object.fromEntries(
+        Array.from({ length: 1000 }, (_, i) => [`k${i}`, i < keys ? i + 1 : i]),
+      );
+      const parse = vi.spyOn(JSON, "parse");
+      try {
+        const r = applyOperationToText(start, set("acme.a.b", next));
+        if ("problem" in r) throw new Error(r.problem);
+        const parses = parse.mock.calls.filter(([t]) => t.length > start.length / 2).length;
+        parse.mockRestore();
+        expect(JSON.parse(r.text).prefs["acme.a.b"]).toEqual(next);
+        expect(text(applyOperationToText(r.text, r.inverse))).toBe(start);
+        return parses;
+      } finally {
+        parse.mockRestore();
+      }
+    };
+    const few = wholeFileParses(250);
+    expect(few).toBeGreaterThan(0);
+    expect(wholeFileParses(1000)).toBe(few);
   });
 
   it("rewrites an object whose file key order differs from the new value's", () => {

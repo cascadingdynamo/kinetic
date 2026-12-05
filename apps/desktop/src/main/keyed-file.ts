@@ -6,17 +6,18 @@
  * fields and a newer `version` are kept on every write. Writes are atomic (temp file, then rename)
  * and run one at a time. Loading never throws (ADR 0009).
  */
-import * as fsp from "node:fs/promises";
+import { constants } from "node:fs";
 import { join } from "node:path";
 import type { Notice } from "../shared/notices.js";
 import {
+  type FileIo,
   ioOf,
   moveToFree,
+  numberedName,
   parseJsonText,
   REAL_IO,
   RENAME_RETRY_MS,
   renameWithRetry,
-  type SettingsIo,
   writeJsonAtomic,
   writeJsonSync,
   writeNewFile,
@@ -40,12 +41,13 @@ import {
 } from "./pending-file.js";
 
 export {
+  type FileIo,
   ioOf,
   moveToFree,
+  numberedName,
   parseJsonText,
   RENAME_RETRY_MS,
   renameWithRetry,
-  type SettingsIo,
   type SyncIo,
   syncFolder,
   writeJsonAtomic,
@@ -110,7 +112,7 @@ export interface ReadOptions {
    */
   backup?: boolean;
   /** The writes the backup (and a restore) make; a test can fail them. */
-  io?: Partial<SettingsIo>;
+  io?: Partial<FileIo>;
   /** Told when a backup couldn't be written (for the log); a backup never fails a load. */
   onBackupError?: (path: string, error: unknown) => void;
   /** For the log: what happened to a pending file (`pending-file.ts`). */
@@ -149,16 +151,16 @@ export async function readJsonFile<T>(
   const io = ioOf(ioPart);
   let bytes: Buffer;
   try {
-    if (createDir) await fsp.mkdir(dir, { recursive: true });
+    if (createDir) await io.mkdir(dir, true);
     bytes = await readWithRetry(io, file);
   } catch (e) {
     const code = (e as NodeJS.ErrnoException).code ?? "";
     if (code === "ENOENT") return { kind: "missing" };
-    const saved = backup && setAside ? await readBackup(file, parse) : undefined;
+    const saved = backup && setAside ? await readBackup(file, parse, io) : undefined;
     // held by another program (still locked after the retries): never moved. Its backup (or
     // the defaults) until it reads, and this session's changes beside it (`pending-file.ts`),
     // where the folder can be written
-    if (backup && setAside && passes(code) && (await canWrite(dir)))
+    if (backup && setAside && passes(code) && (await canWrite(dir, io)))
       return { kind: "locked", value: saved?.value };
     if (saved === undefined) return { kind: "unreadable", notice: unreadableNotice(e) };
     // anything else (or a lock in a folder nothing can be written in): the backup, this session
@@ -192,10 +194,10 @@ export async function readJsonFile<T>(
   // the broken bytes are kept first; until that copy is on the disk the file stays where it is
   let target: string;
   try {
-    target = await fsp.realpath(file);
-    await writeNewFile((n) => (n === 1 ? `${target}.corrupt` : `${target}.corrupt.${n}`), bytes);
+    target = await io.realpath(file);
+    await writeNewFile(numberedName(target, ".corrupt", 2), bytes, io);
   } catch {
-    const saved = backup ? await readBackup(file, parse) : undefined;
+    const saved = backup ? await readBackup(file, parse, io) : undefined;
     if (saved === undefined) return { kind: "reset", notice: RESET_NOTICE, memoryOnly: true };
     return {
       kind: "restored",
@@ -204,10 +206,10 @@ export async function readJsonFile<T>(
       memoryOnly: true,
     };
   }
-  const saved = backup ? await readBackup(file, parse) : undefined;
+  const saved = backup ? await readBackup(file, parse, io) : undefined;
   if (saved === undefined) {
     try {
-      await fsp.rm(target, { force: true });
+      await io.rm(target);
     } catch {
       return { kind: "reset", notice: RESET_NOTICE, memoryOnly: true };
     }
@@ -238,7 +240,7 @@ function passes(code: string | undefined): boolean {
 
 /** Reads `file`, trying again for about 2 s (`RENAME_RETRY_MS`) while another program holds it
     (a Windows scanner can, for a moment). */
-async function readWithRetry(io: SettingsIo, file: string): Promise<Buffer> {
+async function readWithRetry(io: FileIo, file: string): Promise<Buffer> {
   for (let attempt = 0; ; attempt++) {
     try {
       return await io.readFile(file);
@@ -251,9 +253,9 @@ async function readWithRetry(io: SettingsIo, file: string): Promise<Buffer> {
 }
 
 /** True when files can be created in `dir` (a pending file could be written there). */
-async function canWrite(dir: string): Promise<boolean> {
+async function canWrite(dir: string, io: FileIo): Promise<boolean> {
   try {
-    await fsp.access(dir, fsp.constants.W_OK);
+    await io.access(dir, constants.W_OK);
     return true;
   } catch {
     return false;
@@ -269,13 +271,13 @@ function refused(code: string): boolean {
 }
 
 /** Puts a moved file back at `to`, unless something is there now. Best effort. */
-async function moveBack(io: SettingsIo, from: string, to: string): Promise<void> {
+async function moveBack(io: FileIo, from: string, to: string): Promise<void> {
   try {
-    await fsp.link(from, to);
-    await fsp.unlink(from);
+    await io.link(from, to);
+    await io.unlink(from);
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === "EEXIST") return;
-    await fsp
+    await io
       .lstat(to)
       .catch(() => renameWithRetry(io, from, to))
       .catch(() => {});
@@ -291,7 +293,7 @@ async function moveBack(io: SettingsIo, from: string, to: string): Promise<void>
 async function replaceUnreadable<T>(
   file: string,
   saved: { value: T; bytes: Buffer },
-  io: SettingsIo,
+  io: FileIo,
 ): Promise<JsonRead<T>> {
   const unsaved = {
     kind: "restored" as const,
@@ -302,10 +304,8 @@ async function replaceUnreadable<T>(
   let target: string;
   let aside: string;
   try {
-    target = await fsp.realpath(file);
-    aside = await moveToFree(io, target, (n) =>
-      n === 1 ? `${target}.unreadable` : `${target}.unreadable.${n}`,
-    );
+    target = await io.realpath(file);
+    aside = await moveToFree(io, target, numberedName(target, ".unreadable", 2));
   } catch {
     return unsaved;
   }
@@ -323,9 +323,10 @@ async function replaceUnreadable<T>(
 async function readBackup<T>(
   file: string,
   parse: (json: unknown) => T | undefined,
+  io: FileIo,
 ): Promise<{ value: T; bytes: Buffer } | undefined> {
   try {
-    const bytes = await fsp.readFile(`${file}.backup`);
+    const bytes = await io.readFile(`${file}.backup`);
     const value = parse(parseJsonText(bytes));
     return value === undefined ? undefined : { value, bytes };
   } catch {
@@ -338,11 +339,11 @@ async function readBackup<T>(
  * can't. The
  * backup is the app's own file: written onto that name itself, never through a symlink there.
  */
-async function refreshBackup(file: string, bytes: Buffer, io: SettingsIo): Promise<void> {
+async function refreshBackup(file: string, bytes: Buffer, io: FileIo): Promise<void> {
   const path = `${file}.backup`;
   try {
-    const own = !(await fsp.lstat(path)).isSymbolicLink();
-    if (own && (await fsp.readFile(path)).equals(bytes)) return;
+    const own = !(await io.lstat(path)).isSymbolicLink();
+    if (own && (await io.readFile(path)).equals(bytes)) return;
   } catch {
     // none yet (or unreadable): write it
   }
@@ -388,6 +389,67 @@ export class WriteQueue {
     this.queue = run.catch(() => {});
     return run;
   }
+
+  /** Resolves once every job queued so far has ended, written or failed. */
+  whenIdle(): Promise<void> {
+    return this.queue.then(() => {});
+  }
+}
+
+/** What one folded change came to: its result, or the error its own plan threw. */
+export type FoldOutcome<R> = { ok: true; value: R } | { ok: false; error: unknown };
+
+/**
+ * Changes that fold: while a write is in flight (or queued), each later change joins the one
+ * write waiting behind it instead of queueing its own, so a burst of changes is one more write
+ * of the latest content, however slow the disk. `writeAll` gets the folded changes in order,
+ * records each one's outcome (a change whose plan throws fails alone), then writes once; if that
+ * write fails, every change in it rejects with the write's error. Each caller's promise settles
+ * once the write holding its change has.
+ */
+export class FoldedWrites<C, R> {
+  private waiting:
+    | { changes: C[]; outcomes: FoldOutcome<R>[]; options: WriteOptions; done: Promise<void> }
+    | undefined;
+
+  constructor(
+    private readonly queue: WriteQueue,
+    private readonly writeAll: (changes: readonly C[], outcomes: FoldOutcome<R>[]) => Promise<void>,
+  ) {}
+
+  add(change: C, options: WriteOptions = {}): Promise<R> {
+    let batch = this.waiting;
+    if (!batch) {
+      // reported only if every change in it is: one a caller doesn't report makes it unreported
+      const b = {
+        changes: [] as C[],
+        outcomes: [] as FoldOutcome<R>[],
+        options: { reported: true } as WriteOptions,
+        done: Promise.resolve(),
+      };
+      b.done = this.queue.run(() => {
+        // from here on a new change waits for the next write
+        if (this.waiting === b) this.waiting = undefined;
+        return this.writeAll(b.changes, b.outcomes);
+      }, b.options);
+      this.waiting = batch = b;
+    }
+    const i = batch.changes.push(change) - 1;
+    if (!options.reported) batch.options.reported = false;
+    const { outcomes } = batch;
+    const own = () => outcomes[i];
+    return batch.done.then(
+      () => {
+        const o = own();
+        if (o?.ok) return o.value;
+        throw o ? o.error : new Error("a folded change was never planned");
+      },
+      (e: unknown) => {
+        const o = own();
+        throw o && !o.ok ? o.error : e;
+      },
+    );
+  }
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -423,6 +485,10 @@ const keyedJson = (c: KeyedContent) => ({ version: c.version, values: c.values, 
 
 export class KeyedFile {
   private readonly writes = new WriteQueue();
+  private readonly folded = new FoldedWrites<PlannedWrite, unknown>(
+    this.writes,
+    (plans, outcomes) => this.writePlans(plans, outcomes),
+  );
   /** Writes given to `setMany` or `update` that haven't finished, oldest first (for `flushSync`). */
   private readonly pending: PlannedWrite[] = [];
   /** While the file is locked: this session's changes (kept in `<name>.pending`) and the watch
@@ -438,7 +504,7 @@ export class KeyedFile {
     private readonly dir: string,
     private readonly name: KeyedFileName,
     private content: KeyedContent,
-    private readonly io: SettingsIo,
+    private readonly io: FileIo,
     /** True when the file couldn't be read or set aside: changes stay in memory, never written. */
     private readonly memoryOnly: boolean,
   ) {}
@@ -447,7 +513,7 @@ export class KeyedFile {
   static async load(
     dir: string,
     name: KeyedFileName,
-    ioPart: Partial<SettingsIo> = {},
+    ioPart: Partial<FileIo> = {},
     /** How the folder and a broken file are treated (see `readJsonFile`). */
     options: ReadOptions = {},
   ): Promise<{
@@ -460,7 +526,7 @@ export class KeyedFile {
   }> {
     // the file as found: Kinetic's own repair below (a backup put in its place) is not a change
     // made elsewhere (`startPending`)
-    const found = options.backup ? await stampOf(join(dir, name)) : undefined;
+    const found = options.backup ? await stampOf(join(dir, name), ioOf(ioPart)) : undefined;
     const r = await KeyedFile.open(dir, name, ioPart, options);
     r.file.log = options.log;
     const notices = r.notice ? [r.notice] : [];
@@ -474,7 +540,7 @@ export class KeyedFile {
   private static async open(
     dir: string,
     name: KeyedFileName,
-    ioPart: Partial<SettingsIo>,
+    ioPart: Partial<FileIo>,
     options: ReadOptions,
   ): Promise<{ file: KeyedFile; notice?: Notice; read: JsonRead<KeyedContent>["kind"] }> {
     const io = ioOf(ioPart);
@@ -606,7 +672,7 @@ export class KeyedFile {
     }
     let next: KeyedContent;
     let stale = false;
-    if (read && lock.written && (await isStale(lock.record, this.path))) {
+    if (read && lock.written && (await isStale(lock.record, this.path, this.io))) {
       await setAsideStale(this.path, this.io, this.log);
       stale = true;
       next = read;
@@ -669,11 +735,8 @@ export class KeyedFile {
     removed: readonly string[] = [],
     options?: WriteOptions,
   ): Promise<void> {
-    return this.queued(
-      () => ({ patch, removed }),
-      () => this.write(patch, removed),
-      options,
-    );
+    // written even when empty, as it always was
+    return this.fold(() => ({ patch, removed, result: undefined, write: true }), options);
   }
 
   /**
@@ -681,11 +744,13 @@ export class KeyedFile {
    * (see `writeJsonSync`). Nothing is written when no write is waiting or the file is memory-only.
    * A waiting `update` whose function throws is left out. `later`: writes the caller has queued
    * but not yet given to this file (project-local prefs), applied after the file's own. Never
-   * throws.
+   * throws. True when everything it holds is on disk (or beside it in the pending file); false
+   * when the write failed or a memory-only file holds changes (a restart would lose them).
    */
-  flushSync(later: readonly PlannedWrite[] = []): void {
+  flushSync(later: readonly PlannedWrite[] = []): boolean {
     const plans = [...this.pending, ...later];
-    if (this.memoryOnly || plans.length === 0) return;
+    if (this.memoryOnly) return !this.unsaved && plans.length === 0;
+    if (plans.length === 0) return true;
     let values: Record<string, unknown> = { ...this.content.values };
     const changes: { patch: Record<string, unknown>; removed: readonly string[] }[] = [];
     for (const plan of plans) {
@@ -700,32 +765,67 @@ export class KeyedFile {
     }
     if (this.lock) {
       // locked: the changes go beside it, as every write does meanwhile
-      if (this.lock.addSync(this.dir, this.name, changes))
-        this.content = { ...this.content, values };
-      return;
+      if (!this.lock.addSync(this.dir, this.name, changes)) return false;
+      this.content = { ...this.content, values };
+      return true;
     }
     const next = { ...this.content, values };
-    if (writeJsonSync(this.dir, this.name, { version: next.version, values, ...next.rest }))
-      this.content = next;
+    if (!writeJsonSync(this.dir, this.name, { version: next.version, values, ...next.rest }))
+      return false;
+    this.content = next;
+    return true;
   }
 
-  /** Runs `job` in the write queue, keeping `plan` in `pending` until it has finished. */
-  private queued<T>(plan: PlannedWrite, job: () => Promise<T>, options?: WriteOptions): Promise<T> {
-    this.pending.push(plan);
-    const done = () => {
-      const i = this.pending.indexOf(plan);
-      if (i >= 0) this.pending.splice(i, 1);
-    };
-    const run = this.writes.run(job, options);
-    run.then(done, done);
-    return run;
+  /** Resolves once every change asked for so far is written (or its write has failed). */
+  whenWritten(): Promise<void> {
+    return this.writes.whenIdle();
+  }
+
+  /**
+   * The folded changes' plans, run in order on the values as each earlier one leaves them, then
+   * one write of what they set and remove together (see `FoldedWrites`).
+   */
+  private async writePlans(
+    plans: readonly PlannedWrite[],
+    outcomes: FoldOutcome<unknown>[],
+  ): Promise<void> {
+    let values: Record<string, unknown> = { ...this.content.values };
+    const patch: Record<string, unknown> = {};
+    const removed = new Set<string>();
+    let force = false;
+    for (const plan of plans) {
+      // only the write counts as a failed save: a throwing plan is its caller's error
+      let planned: ReturnType<PlannedWrite> & { result?: unknown; write?: boolean };
+      try {
+        planned = plan(values);
+      } catch (e) {
+        outcomes.push({ ok: false, error: e });
+        continue;
+      }
+      const { patch: p = {}, removed: r = [] } = planned;
+      if (planned.write) force = true;
+      values = { ...values, ...p };
+      for (const [id, v] of Object.entries(p)) {
+        patch[id] = v;
+        removed.delete(id);
+      }
+      for (const id of r) {
+        delete values[id];
+        delete patch[id];
+        removed.add(id);
+      }
+      outcomes.push({ ok: true, value: planned.result });
+    }
+    if (force || Object.keys(patch).length > 0 || removed.size > 0)
+      await this.write(patch, [...removed]);
   }
 
   /**
    * Runs `fn` on the values as they are once every earlier write has landed (in the write queue,
-   * so no write in flight can make what it sees stale), then writes the `patch` and `removed` it
-   * gives in one write, if there are any. Resolves with its `result`; rejects, changing nothing,
-   * if the write fails.
+   * so no write in flight can make what it sees stale) and every change folded before it is
+   * applied, then writes the `patch` and `removed` it gives, if there are any, in one write with
+   * the changes folded beside it (`FoldedWrites`). Resolves with its `result`; rejects, changing
+   * nothing, if the write fails.
    */
   update<T>(
     fn: (values: Readonly<Record<string, unknown>>) => {
@@ -735,22 +835,28 @@ export class KeyedFile {
     },
     options?: WriteOptions,
   ): Promise<T> {
-    const run = async () => {
-      // only the write counts as a failed save: a throwing `fn` is its caller's error
-      let planned: ReturnType<typeof fn>;
-      try {
-        planned = fn(this.content.values);
-      } catch (e) {
-        return { threw: e };
-      }
-      const { patch = {}, removed = [], result } = planned;
-      if (Object.keys(patch).length > 0 || removed.length > 0) await this.write(patch, removed);
-      return { result };
+    return this.fold(fn, options);
+  }
+
+  /** `update`, where `write` makes the change write the file even when it changes nothing. */
+  private fold<T>(
+    fn: (values: Readonly<Record<string, unknown>>) => {
+      patch?: Record<string, unknown>;
+      removed?: readonly string[];
+      result: T;
+      write?: boolean;
+    },
+    options?: WriteOptions,
+  ): Promise<T> {
+    // kept in `pending` (for `flushSync`) until the write holding it has finished
+    this.pending.push(fn);
+    const done = () => {
+      const i = this.pending.indexOf(fn);
+      if (i >= 0) this.pending.splice(i, 1);
     };
-    return this.queued(fn, run, options).then((r) => {
-      if ("threw" in r) throw r.threw;
-      return r.result;
-    });
+    const run = this.folded.add(fn, options) as Promise<T>;
+    run.then(done, done);
+    return run;
   }
 
   private async write(patch: Record<string, unknown>, removed: readonly string[]): Promise<void> {
@@ -767,7 +873,10 @@ export class KeyedFile {
         { version: next.version, values: next.values, ...next.rest },
         this.io,
       );
-    }
+    } else this.unsaved = true;
     this.content = next;
   }
+
+  /** A change was made that only memory holds (`memoryOnly`): a restart would lose it. */
+  private unsaved = false;
 }

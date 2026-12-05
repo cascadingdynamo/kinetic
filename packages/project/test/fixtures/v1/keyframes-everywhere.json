@@ -1,0 +1,67 @@
+{
+  "schemaVersion" : 1,
+  "settings": { "width": 1920, "height": 1080, "fps": 60, "durationFrames": 240, "background": "#202020" },
+  "assets": [
+    { "id": "pic", "type": "image", "path": "assets/a.png" },
+    { "id": "pic2", "type": "image", "path": "assets/b.png" },
+    { "id": "song", "type": "audio", "path": "assets/song.mp3" }
+  ],
+  "tracks": [
+    {
+      "id": "v",
+      "name": "Visual",
+      "kind": "visual",
+      "clips": [
+        {
+          "id": "a",
+          "component": "Box",
+          "from": 0,
+          "duration": 120,
+          "props": {
+            "size": { "keyframes": [ { "frame": 0, "value": 10 }, {"frame":120,"value":90,"easing":"easeInOutCubic"}, { "frame" : 239 , "value" : 30 } ] },
+            "fill": {
+              "keyframes": [
+                {
+                  "frame": 0,
+                  "value": "#ff0000"
+                },
+                {
+
+                  "frame": 239,
+                  "value": "#0000ff"
+                }
+              ]
+            },
+            "shape": { "keyframes": [{ "frame": 0, "value": "square" }, { "frame": 100, "value": "circle" }] },
+            "img": { "keyframes": [{"frame": 0, "value": "pic"}, {"frame": 50, "value": "pic2"}] },
+            "wobble": { "keyframes": [{ "value": "first", "frame": 0 }, { "easing": "linear", "value": "second", "frame": 200 }] }
+          },
+          "transform": {
+            "x": { "keyframes": [{ "frame": 0, "value": 0 }, { "frame": 239, "value": 1920 }] },
+            "y": {"keyframes":[{"frame":0,"value":0}]},
+            "scale": { "keyframes": [ { "frame": 0, "value": 1, "easing": { "cubicBezier": [0.5, 0, 0.5, 1] } }, { "frame": 60, "value": 2 } ] },
+            "rotation": { "keyframes": [{ "frame": 0, "value": -45 }, { "frame": 239, "value": 45 }] },
+            "opacity": { "keyframes": [{ "frame": 0, "value": 0 }, { "frame": 30, "value": 1 }] },
+            "anchorX": { "keyframes": [{ "frame": 0, "value": 960 }, { "frame": 239, "value": 100 }] },
+            "anchorY": 540
+          }
+        },
+		{
+			"id": "b",
+			"component": "Box",
+			"from": 120,
+			"duration": 120,
+			"props": { "size": { "keyframes": [ { "frame": 0, "value": 1 } ] } }
+		}
+      ]
+    },
+    {
+      "id": "music",
+      "name": "Music",
+      "kind": "audio",
+      "clips": [
+        { "id": "m", "asset": "song", "from": 0, "duration": 240, "volume": 1 }
+      ]
+    }
+  ]
+}

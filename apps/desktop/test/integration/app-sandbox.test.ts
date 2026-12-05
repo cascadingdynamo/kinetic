@@ -37,24 +37,29 @@ async function start(args?: string[]): Promise<AppHarness> {
   return app;
 }
 
-/** Where every status bar item is (the sandbox badge's own slot left out). */
+/** Where every status bar item is: the sandbox badge's own slot left out, and so is every empty
+    one (zero wide: nothing there to move, such as an item with nothing to show). */
 const layout = (a: AppHarness) =>
   a.ui(`[...document.querySelectorAll('.k-statusbar-left > *, .k-statusbar-right > *')]
     .filter((el) => el.dataset.statusSlot !== 'sandbox-status.status')
-    .map((el) => { const r = el.getBoundingClientRect(); return [r.left, r.width, r.top]; })`);
+    .map((el) => el.getBoundingClientRect())
+    .filter((r) => r.width > 0)
+    .map((r) => [r.left, r.width, r.top])`);
 
 describe("sandbox badge", () => {
   it("is absent with the sandbox on", async () => {
     const a = await start();
     expect(await a.ui(`!!document.querySelector('${BADGE}')`)).toBe(false);
-    expect(await a.ui("window.kinetic.app.sandboxDisabled")).toBe(false);
+    expect(await a.ui("window.kinetic.app.facts.sandbox")).toBe("on");
+    // a test run is not packaged
+    expect(await a.ui("window.kinetic.app.facts.install")).toBe("dev");
   });
 
   it("shows with --no-sandbox, moves nothing, and is reached by keyboard", async () => {
     const before = await layout(await start());
     await app?.quit();
     const a = await start(["--no-sandbox"]);
-    expect(await a.ui("window.kinetic.app.sandboxDisabled")).toBe(true);
+    expect(await a.ui("window.kinetic.app.facts.sandbox")).toBe("off");
     expect(
       await a.ui(`document.querySelector('${BADGE} button')?.getAttribute('aria-label')`),
     ).toBe(LABEL);

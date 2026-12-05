@@ -1,0 +1,55 @@
+{
+  "__proto__": { "a": 1 },
+  "schemaVersion": 1,
+  "x-note": "made by hand",
+  "checks": "all good",
+  "v1_checks": 0,
+  "settings": {
+    "width": 640,
+    "height": 360,
+    "fps": 24,
+    "durationFrames": 48,
+    "background": "#000000",
+    "extra": true
+  },
+  "assets": [],
+  "tracks": [
+    {
+      "id": "t1",
+      "locked": true,
+      "name": "Main",
+      "hidden": "yes",
+      "kind": "visual",
+      "muted": 1,
+      "color": "red",
+      "clips": [
+        {
+          "id": "c1",
+          "name": 7,
+          "component": "Box",
+          "label": "important",
+          "v1_label": "taken",
+          "from": 0,
+          "enabled": false,
+          "duration": 48,
+          "group": "g1",
+          "modifiers": [{ "keyframes": [{ "frame": 0, "value": 1 }] }],
+          "label": "said twice",
+          "notes": { "keyframes": [{ "frame": 0, "value": "not a prop" }] },
+          "props": {
+            "size": { "keyframes": [{ "frame": 0, "value": 1 }] },
+            "10": { "keyframes": [{ "frame": 0, "value": 3 }, { "frame": 9, "value": 4 }] },
+            "fill": "#00ff00",
+            "size": {
+              "keyframes": [
+                { "frame": 0, "value": 10 },
+                { "frame": 47, "value": 20 }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "after": { "keyframes": [{ "frame": 0, "value": 0 }] }
+}

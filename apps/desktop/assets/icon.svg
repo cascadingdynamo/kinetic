@@ -1,6 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
-  <title>Kinetic</title>
-  <rect width="128" height="128" rx="28" fill="#14161c"/>
-  <path d="M40 30 L88 64 L40 98 Z" fill="#ff6a4d"/>
-  <path d="M96 34 V94" stroke="#ff8a70" stroke-width="10" stroke-linecap="round"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128"><title>Kinetic — kinetic-app-icon</title><rect width="128" height="128" rx="28" fill="#100f0e"/><g transform="translate(27.5 22) scale(.5)" fill="#ff6a4d"><path d="M5 0 H54 Q58 0 58 4 V18 Q58 22 54 22 H24 Q22 22 22 24 V144 Q22 146 24 146 H54 Q58 146 58 150 V164 Q58 168 54 168 H5 Q0 168 0 163 V5 Q0 0 5 0 Z"/><path d="M116 18 Q118 16 121 16 H141 Q146 16 142 20 L79 81 Q76 84 79 87 L142 148 Q146 152 141 152 H121 Q118 152 116 150 L51 88 Q47 84 51 80 Z"/></g></svg>

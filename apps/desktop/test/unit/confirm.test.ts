@@ -17,7 +17,13 @@ vi.mock("../../src/ui/history.js", async (original) => ({
   applyOp: (...a: unknown[]) => applyOp(...a),
 }));
 
-import { confirm, confirmEdit } from "../../src/ui/look/kit/confirm.js";
+import {
+  type ConfirmAfterwards,
+  confirm,
+  confirmEdit,
+  type RunResult,
+  settledAnswer,
+} from "../../src/ui/look/kit/confirm.js";
 import {
   listSettings,
   loadSettings,
@@ -124,6 +130,172 @@ describe("confirmEdit and its askSetting", () => {
       // @ts-expect-error confirmEdit resolves to void: there is no answer to test
       if (await confirmEdit({ title: text("Delete?"), action: text("Delete"), edit: EDIT })) return;
     };
+    expect(never).toBeTypeOf("function");
+  });
+});
+
+describe("the checkbox's follow-up (afterwards)", () => {
+  const steps: string[] = [];
+  beforeEach(() => {
+    steps.length = 0;
+  });
+  const afterwards: ConfirmAfterwards = {
+    label: text("Restart Kinetic Afterwards"),
+    busy: text("Saving…"),
+    run: async () => {
+      steps.push("afterwards");
+    },
+    declined: () => {
+      steps.push("declined");
+    },
+  };
+  const run: () => Promise<RunResult> = async () => {
+    steps.push("run");
+  };
+  const phases: string[] = [];
+  const phase = (p: string) => phases.push(p);
+
+  it("ticked: the action runs first, then the follow-up, each under its own busy words", async () => {
+    phases.length = 0;
+    await settledAnswer({ run, afterwards }, true, phase);
+    expect(steps).toEqual(["run", "afterwards"]);
+    expect(phases).toEqual(["run", "afterwards"]);
+  });
+  it("unticked: the action runs, the follow-up doesn't, and its owner hears it was declined", async () => {
+    await settledAnswer({ run, afterwards }, false);
+    expect(steps).toEqual(["run", "declined"]);
+  });
+  it("an action that answers false changed nothing: no follow-up, nothing declined", async () => {
+    await settledAnswer({ run: async () => false, afterwards }, true);
+    expect(steps).toEqual([]);
+  });
+  it("an action that fails rejects, and the follow-up never runs", async () => {
+    const failing = async () => {
+      throw new Error("no disk");
+    };
+    await expect(settledAnswer({ run: failing, afterwards }, true)).rejects.toThrow("no disk");
+    expect(steps).toEqual([]);
+  });
+  it("a follow-up that rejects doesn't undo the answer; the broken contract goes to diagnostics", async () => {
+    const send = vi.fn();
+    vi.stubGlobal("window", { kinetic: { settings: bridge, diagnostics: { send } } });
+    const bad = { ...afterwards, run: async () => Promise.reject(new Error("restart failed")) };
+    await expect(settledAnswer({ run, afterwards: bad }, true)).resolves.toEqual([]);
+    expect(send).toHaveBeenCalledOnce();
+    expect(JSON.stringify(send.mock.calls[0])).toContain("restart failed");
+  });
+  /** A work mark (ui/settled.ts) a test reads: what is marked right now. */
+  const marks = () => {
+    const open = new Set<number>();
+    let next = 0;
+    return {
+      busy: () => open.size,
+      begin: (_label: string) => {
+        const id = next++;
+        open.add(id);
+        return () => open.delete(id);
+      },
+    };
+  };
+
+  it("the action and its follow-up are settled work, with no gap between them (a test can't read the end early)", async () => {
+    const m = marks();
+    const seen: number[] = [];
+    await settledAnswer(
+      {
+        run: async () => {
+          seen.push(m.busy());
+          // the action's last reply arrives, then the follow-up starts some turns later
+          await new Promise((r) => setTimeout(r, 0));
+        },
+        afterwards: {
+          ...afterwards,
+          run: async () => {
+            seen.push(m.busy());
+          },
+        },
+      },
+      true,
+      () => {},
+      m.begin,
+    );
+    expect(seen).toEqual([1, 1]);
+    expect(m.busy()).toBe(0);
+  });
+
+  it("a restart that never answers ends the mark once it is sent (main's own work takes over)", async () => {
+    const m = marks();
+    const sent: number[] = [];
+    void settledAnswer(
+      {
+        run,
+        afterwards: {
+          ...afterwards,
+          // like the restart: the IPC goes out after a delay, and the step never resolves
+          run: (handedOff) =>
+            new Promise<never>(() => {
+              setTimeout(() => {
+                sent.push(m.busy());
+                handedOff();
+                sent.push(m.busy());
+              }, 20);
+            }),
+        },
+      },
+      true,
+      () => {},
+      m.begin,
+    );
+    await new Promise((r) => setTimeout(r, 0));
+    // the restart isn't sent yet: still marked
+    expect(m.busy()).toBe(1);
+    await vi.waitFor(() => expect(sent).toEqual([1, 0]));
+  });
+
+  it("the mark ends when the action fails, and when the follow-up rejects", async () => {
+    const m = marks();
+    const failing = async () => {
+      throw new Error("no disk");
+    };
+    await expect(
+      settledAnswer({ run: failing, afterwards }, true, () => {}, m.begin),
+    ).rejects.toThrow();
+    expect(m.busy()).toBe(0);
+    vi.stubGlobal("window", { kinetic: { settings: bridge, diagnostics: { send: vi.fn() } } });
+    const bad = { ...afterwards, run: async () => Promise.reject(new Error("restart failed")) };
+    await settledAnswer({ run, afterwards: bad }, true, () => {}, m.begin);
+    expect(m.busy()).toBe(0);
+    await settledAnswer({ run, afterwards }, false, () => {}, m.begin);
+    expect(m.busy()).toBe(0);
+  });
+
+  it("what to say waits for the question to close: the action's, then the follow-up's, in order", async () => {
+    const said: string[] = [];
+    const says = await settledAnswer(
+      {
+        run: async () => ({ changed: true, say: () => said.push("imported") }),
+        afterwards: { ...afterwards, run: async () => () => said.push("restart failed") },
+      },
+      true,
+    );
+    // nothing said yet: the kit calls these once the dialog has closed
+    expect(said).toEqual([]);
+    for (const say of says) say();
+    expect(said).toEqual(["imported", "restart failed"]);
+  });
+  it("an action that changed nothing still has its say, and no follow-up runs", async () => {
+    const said: string[] = [];
+    const says = await settledAnswer(
+      { run: async () => ({ changed: false, say: () => said.push("nothing usable") }), afterwards },
+      true,
+    );
+    for (const say of says) say();
+    expect([said, steps]).toEqual([["nothing usable"], []]);
+  });
+  it("a follow-up needs an action to follow: a type error without run", () => {
+    const never = () =>
+      // @ts-expect-error afterwards comes only with run (and busy)
+      confirm({ title: text("Reset All Settings?"), action: text("Reset All"), afterwards });
     expect(never).toBeTypeOf("function");
   });
 });

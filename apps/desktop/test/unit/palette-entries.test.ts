@@ -433,8 +433,8 @@ describe("today's sources as providers", () => {
     expect(e.value).toBeUndefined();
   });
 
-  it("Language shows its value, English", () => {
-    expect(one("Language").value).toBe("English");
+  it("Language shows its value, English (US)", () => {
+    expect(one("Language").value).toBe("English (US)");
   });
 
   it("a setting says where it is in Settings: 'In Settings at Appearance'", () => {

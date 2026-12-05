@@ -30,6 +30,7 @@ import { SANDBOX_GUIDE_URL } from "../shared/sandbox.js";
 import { coreSetting } from "../shared/settings/core.js";
 import { schemaOf } from "../shared/settings/define.js";
 import { type AppState, StateSchema } from "../shared/state-schema.js";
+import type { FileIo } from "./atomic-file.js";
 import { setCloseHeld } from "./close-hold.js";
 import { findClipSource, openInEditor } from "./editor.js";
 import { asWorker, HostDiagnosticsRelay } from "./host-diagnostics.js";
@@ -82,6 +83,23 @@ export interface BridgeServices {
   safeZonesDir?: string | undefined;
   /** Opens a folder in the file manager (default `shell.openPath`; tests replace it). */
   openFolder?: ((dir: string) => Promise<string>) | undefined;
+  /** The user and machine values as loaded at the app's start (`settings:atStart`); without
+      them, the values now. */
+  settingsAtStart?: ReturnType<SettingsService["all"]> | undefined;
+  /**
+   * "Restart now" (main/restart.ts): ends the run through the one ending (`endRun`, strict), then
+   * starts the app again with `project` (the open project's folder, none when no project is open)
+   * as the one to reopen. `writesDone` resolves once every project write asked for so far has
+   * finished (called before and after the ending, so an edit that arrives meanwhile lands before
+   * the exit). While it runs, settings writes are
+   * refused. Rejects, with the app still running, if anything couldn't be saved. Without it
+   * `app:restart` rejects.
+   */
+  restart?:
+    | ((open: { project: string | undefined; writesDone: () => Promise<void> }) => Promise<void>)
+    | undefined;
+  /** The file-I/O seam the project writer uses (the real one, or the slow-disk mode's). */
+  io?: FileIo | undefined;
 }
 
 /** The two file pickers of settings export and import: a path, or null when cancelled. */
@@ -134,15 +152,17 @@ export interface BridgeHandlers {
   notify(notice: Notice): void;
   /**
    * Writes the open project's `.kinetic/prefs.json` now, synchronously, with every write still
-   * waiting (`ProjectLocalPrefs.flushSync`), for Windows logoff (`session-end.ts`). Nothing when
-   * no project is open or its prefs haven't loaded yet. Never throws.
+   * waiting (`ProjectLocalPrefs.flushSync`), for Windows logoff (`session-end.ts`) and a restart.
+   * Nothing when no project is open or its prefs haven't loaded yet. Never throws. False when
+   * waiting writes couldn't be saved (a restart then stops).
    */
-  flushProjectPrefs(): void;
+  flushProjectPrefs(): boolean;
   dispose(): void;
 }
 
 const CHANNELS = [
   "settings:all",
+  "settings:atStart",
   "settings:set",
   "settings:reset",
   "settings:notice",
@@ -180,6 +200,7 @@ const CHANNELS = [
   "diagnostics:openFolder",
   "output:append",
   "help:openSandboxGuide",
+  "app:restart",
 ] as const;
 
 const MISSING = "This folder doesn't exist";
@@ -203,6 +224,11 @@ const CLIPBOARD_MAX = 1024 * 1024;
 
 /** Registers the handlers. */
 export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers {
+  /** True while a restart saves: settings writes are refused (they would come after the save). */
+  let restarting = false;
+  const refuseWhileRestarting = (call: string) => {
+    if (restarting) throw new Error(`${call}: Kinetic is restarting`);
+  };
   /** True only for a call from the main frame of the app's own UI window. */
   const fromUi = (e: IpcMainInvokeEvent): boolean => {
     const win = services.getWindow?.();
@@ -214,13 +240,17 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   };
 
   ipcMain.handle("settings:all", () => services.settings.all());
+  const atStart = services.settingsAtStart;
+  ipcMain.handle("settings:atStart", () => structuredClone(atStart ?? services.settings.all()));
   // A write may set the editor command, which main later starts: only our own window may write.
   ipcMain.handle("settings:set", (e, scope: unknown, id: unknown, value: unknown) => {
     requireUi(e, "settings:set");
+    refuseWhileRestarting("settings:set");
     return services.settings.set(scope, id, value);
   });
   ipcMain.handle("settings:reset", (e, scope: unknown, id: unknown) => {
     requireUi(e, "settings:reset");
+    refuseWhileRestarting("settings:reset");
     return services.settings.reset(scope, id);
   });
   // ---- settings import and export (settings-transfer.ts) ----
@@ -254,6 +284,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   });
   ipcMain.handle("settings:importApply", async (e, token: unknown) => {
     requireUi(e, "settings:importApply");
+    refuseWhileRestarting("settings:importApply");
     const r = await transfer.applyPlan(token);
     if ("problem" in r)
       services.diagnostics?.log("warn", "Settings weren't imported", {
@@ -267,6 +298,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   });
   ipcMain.handle("settings:restore", async (e, previous: unknown) => {
     requireUi(e, "settings:restore");
+    refuseWhileRestarting("settings:restore");
     return await transfer.restore(previous);
   });
   const offChanged = services.settings.onChanged((scope, id) => {
@@ -496,7 +528,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     // The project-local prefs travel in the open payload, so the page's first frame of the
     // project already has them (the remembered safe-zone set, never None and then the set).
     // Loading never throws; a damaged or unreadable .kinetic/prefs.json is left as it is.
-    const loaded = await ProjectLocalPrefs.load(next.dir);
+    const loaded = await ProjectLocalPrefs.load(next.dir, services.io ?? {});
     if (mine !== latest || wc.isDestroyed()) {
       next.close();
       return { ok: true };
@@ -659,7 +691,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       const r = await applyProjectOperation(
         dir,
         op,
-        {},
+        services.io ?? {},
         (inverse) => {
           const p = inverse.payload as { id?: unknown; value?: unknown } | null;
           if (inverse.type !== "setProjectPref" || typeof p?.id !== "string") return null;
@@ -683,12 +715,35 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     projectWrites = run.catch(() => {});
     return run;
   });
+  // ---- app ----
+  // "Restart now": project writes already asked for land first, and those that arrive while it
+  // saves land before the exit; settings writes are refused meanwhile.
+  ipcMain.handle("app:restart", async (e) => {
+    requireUi(e, "app:restart");
+    if (!services.restart) throw new Error("app:restart is not available");
+    restarting = true;
+    try {
+      await services.restart({
+        project: session?.dir,
+        writesDone: async () => {
+          let seen: Promise<unknown>;
+          do {
+            seen = projectWrites;
+            await seen;
+          } while (seen !== projectWrites);
+        },
+      });
+    } finally {
+      restarting = false;
+    }
+  });
   ipcMain.handle("project:localPrefs", async () => {
     if (!local) return {};
     return { ...(await local).values() };
   });
   ipcMain.handle("project:setLocalPref", async (e, id: unknown, value: unknown) => {
     requireUi(e, "project:setLocalPref");
+    refuseWhileRestarting("project:setLocalPref");
     if (!local) throw new Error("Open a project first");
     checkScopedWrite("project-local", id, value === undefined ? undefined : { value });
     const prefs = await local;
@@ -716,9 +771,9 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     },
     flushProjectPrefs() {
       try {
-        localNow?.flushSync();
+        return localNow?.flushSync() ?? true;
       } catch {
-        // nothing more to do while the session ends
+        return false; // nothing more to do while the session ends
       }
     },
     openFolder(dir, opts = {}) {

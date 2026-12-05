@@ -58,8 +58,21 @@ interface SettingBase {
   keywords?: readonly string[];
   /** When a change takes effect; default "live". */
   applies?: "live" | "restart";
+  /**
+   * For `applies: "restart"`: which process reads it once at its start, and so which start its
+   * value waits for. "page" (default; every extension setting): the window's page, which a page
+   * reload starts again (the language). "main": the main process, which only a restart of the app
+   * starts again (Output's limits).
+   */
+  appliesIn?: "page" | "main";
   /** Default "ask". */
   agent?: AgentAccess;
+  /**
+   * `false`: the row has no reset button, because "the default" is not a neutral choice for
+   * this setting (the language is individual: a button offering English would be wrong for
+   * someone who doesn't read it). Reset All and Reset {section} still reset it. Default true.
+   */
+  rowReset?: boolean;
   /**
    * Whether extensions may read it (`api.settings.get`). Every Kinetic setting is readable except
    * those agents may not touch (`agent: "blocked"`); `"read"` opts such a one in.

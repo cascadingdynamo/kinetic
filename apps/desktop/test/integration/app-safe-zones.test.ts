@@ -563,8 +563,9 @@ describe("safe zones: registered settings (Task 18)", () => {
     expect(await a.ui(`document.querySelector('${ROW} .k-settings-label').textContent`)).toBe(
       "Show Optional Areas",
     );
+    // the Preview section's rows: this one and Show Time Ruler (#178)
     expect(await a.ui("document.querySelectorAll('[data-settings] .k-settings-row').length")).toBe(
-      1,
+      2,
     );
     expect(await switchOn(a)).toBe("true");
     await closeSettings(a);
@@ -674,6 +675,7 @@ describe("safe zones: registered settings (Task 18)", () => {
       label: "None again",
     });
     expect(await a.ui("document.querySelector('[data-safe-zones]')")).toBe(null);
+    await a.whenSettled(); // the prefs write is on disk before it is read
     expect(JSON.parse(readFileSync(join(first, ".kinetic", "prefs.json"), "utf8")).values).toEqual({
       [LAST_SET]: "reels",
     });

@@ -3,6 +3,8 @@
  * Starts the real window app off-screen and answers JSON commands over Node IPC, so tests
  * evaluate JS in the UI window, send real input events and capture its pixels.
  */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import {
   clipboard,
   app as electronApp,
@@ -26,16 +28,20 @@ type Cmd =
   | { id: number; cmd: "eval"; js: string }
   | { id: number; cmd: "input"; ev: AppInput }
   | { id: number; cmd: "barrier"; timeoutMs: number; framesMs?: number }
+  | { id: number; cmd: "handled"; timeoutMs: number }
   | { id: number; cmd: "idle"; timeoutMs: number; since: number }
   | { id: number; cmd: "capture"; rect?: { x: number; y: number; width: number; height: number } }
   | { id: number; cmd: "folders" }
+  | { id: number; cmd: "restarts" }
   | { id: number; cmd: "errors" }
   | { id: number; cmd: "title" }
   | { id: number; cmd: "closeWindow" }
+  | { id: number; cmd: "windowShown" }
   | { id: number; cmd: "zoom" }
   | { id: number; cmd: "clipboard" }
   | { id: number; cmd: "nativeMenu" }
   | { id: number; cmd: "desktopName" }
+  | { id: number; cmd: "slowIoMs" }
   | {
       id: number;
       cmd: "dragFiles";
@@ -44,11 +50,16 @@ type Cmd =
     }
   | { id: number; cmd: "resize"; width: number; height: number }
   | { id: number; cmd: "reducedMotion"; on: boolean }
+  | { id: number; cmd: "axNode"; selector: string }
   | { id: number; cmd: "crashRenderer" }
   | { id: number; cmd: "reload"; timeoutMs: number }
   | { id: number; cmd: "quit" };
 
 const send = (m: unknown) => process.send?.(m);
+/** Attaches the DevTools protocol to the window's page once, for the commands that use it. */
+const attachDebugger = (wc: Electron.WebContents) => {
+  if (!wc.debugger.isAttached()) wc.debugger.attach("1.3");
+};
 const errInfo = (e: unknown) =>
   e instanceof Error
     ? { name: e.name, message: e.message }
@@ -66,6 +77,26 @@ const openDelayMs = Number(process.env.KINETIC_TEST_OPEN_DELAY_MS ?? 0);
 const delayOpen = !!folder && openDelayMs > 0;
 
 const folders: string[] = [];
+
+/**
+ * "Restart now" in place of a real relaunch, which the test would lose: each step as it ran, and,
+ * at the relaunch, what the files the next run reads held then (so a test sees the save came
+ * first).
+ */
+const restarts: {
+  step: "relaunch" | "exit";
+  plan?: unknown;
+  code?: number;
+  files?: Record<string, unknown>;
+}[] = [];
+const readSaved = (name: string): unknown => readJson(join(userDataDir ?? "", name));
+const readJson = (file: string): unknown => {
+  try {
+    return JSON.parse(readFileSync(file, "utf8"));
+  } catch (e) {
+    return { unreadable: String(e) };
+  }
+};
 
 /**
  * The shell has mounted (its key handler and commands are live) this many times: once per page
@@ -227,6 +258,24 @@ startWindowApp({
   testHooks: process.env.KINETIC_TEST_HOOKS !== "0",
   ...(userDataDir ? { userDataDir } : {}),
   ...(folder && !delayOpen ? { folder } : {}),
+  restartSeam: {
+    relaunch: (plan) =>
+      restarts.push({
+        step: "relaunch",
+        plan,
+        files: (() => {
+          const state = readSaved("state.json") as { lastProject?: unknown };
+          const open = typeof state.lastProject === "string" ? state.lastProject : undefined;
+          return {
+            settings: readSaved("settings.json"),
+            state,
+            // the project to reopen, as it is on disk at the relaunch
+            ...(open ? { project: readJson(join(open, "project.json")) } : {}),
+          };
+        })(),
+      }),
+    exit: (code) => restarts.push({ step: "exit", code }),
+  },
   // the driver's own setting (from the harness), honoured by the app only with the test hooks
   ...(process.env.KINETIC_TEST_LOCALES_DIR
     ? { localesDir: process.env.KINETIC_TEST_LOCALES_DIR }
@@ -248,6 +297,15 @@ startWindowApp({
   wc.on("console-message", (e) => {
     if (e.level === "error") errors.push(e.message);
   });
+  // KINETIC_WINDOW_MODE=shown: the off-screen window marked shown, so what acts only on a visible
+  // window runs (the ending's hide, ending-window.ts); it still draws off-screen, nothing appears
+  if (process.env.KINETIC_WINDOW_MODE === "shown") app.window.show();
+  // the window's hides (the ending hides it: `hideWindow` in end-run.ts), for `windowShown` and
+  // the quit's answer
+  let hides = 0;
+  app.window.on("hide", () => {
+    hides++;
+  });
   // A shown window gets keyboard focus from the OS; the hidden off-screen one has to ask for it,
   // or the page never has focus and :focus / :focus-visible never match.
   app.window.focus();
@@ -267,6 +325,8 @@ startWindowApp({
     gone++;
     goneReason = d.reason;
   });
+  /** An error that says the page itself went (crashed, navigated, failed to load). */
+  const pageLost = (message: string) => Object.assign(new Error(message), { pageLost: true });
   /**
    * Runs one step that needs the page (a barrier, a reload) and fails it by name if the page's
    * renderer dies, its load fails, it navigates away (`navigation`), or `boundMs` passes first.
@@ -285,9 +345,9 @@ startWindowApp({
       const gone0 = gone;
       const lost = () =>
         gone !== gone0 || wc.isCrashed()
-          ? new Error(`${what}: the page's renderer is gone (${goneReason || "crashed"})`)
+          ? pageLost(`${what}: the page's renderer is gone (${goneReason || "crashed"})`)
           : navigation && navigations !== nav0
-            ? new Error(`${what}: the page navigated away (a reload or a load) before it finished`)
+            ? pageLost(`${what}: the page navigated away (a reload or a load) before it finished`)
             : null;
       let done = false;
       let grace: ReturnType<typeof setTimeout> | undefined;
@@ -316,7 +376,7 @@ startWindowApp({
         _url: string,
         isMainFrame: boolean,
       ) => {
-        if (isMainFrame) fail(new Error(`${what}: the page failed to load (${code} ${desc})`));
+        if (isMainFrame) fail(pageLost(`${what}: the page failed to load (${code} ${desc})`));
       };
       // the bound: fails the step (a timer that rejects, not a sleep)
       const timer = setTimeout(() => {
@@ -353,16 +413,21 @@ startWindowApp({
   // The page's two waits have their own bounds: the marker seen within timeoutMs, then frames
   // drawn within framesMs (default timeoutMs). The driver's bound is past both, so the page's
   // own, more specific error comes first; it alone ends a page that never answers.
-  const barrier = (timeoutMs: number, framesMs = timeoutMs) =>
+  //
+  // `lenient` (the harness's "handled", before a read): no frame wait, and a page that is gone or
+  // new, or has no test hooks, answers at once: the input went to a page that is not there any
+  // more, so there is nothing to order a read after. A page that does not answer still fails.
+  const barrier = (timeoutMs: number, framesMs: number | null = timeoutMs, lenient = false) =>
     pageBound(
       "settle",
-      timeoutMs + framesMs + 2000,
+      timeoutMs + (framesMs ?? 0) + 2000,
       true,
-      async () => {
+      async (): Promise<unknown> => {
         const state = (await wc.executeJavaScript(
           "(() => { const i = window.__kineticTest?.input; return i ? { page: i.page, markers: i.markers } : null; })()",
         )) as { page: string; markers: number } | null;
         if (!state) {
+          if (lenient) return "no test hooks";
           throw new Error("settle needs test hooks (window.__kineticTest.input is missing)");
         }
         if (typeof state.page !== "string" || !/^[\w-]+$/.test(state.page)) {
@@ -382,14 +447,18 @@ startWindowApp({
         return i && i.page === ${JSON.stringify(state.page)} ? i.whenMarker(${n}, ${timeoutMs}, ${framesMs}) : "new page";
       })()`);
         if (seen === "new page") {
+          if (lenient) return seen;
           throw new Error(
             `settle: the page was reloaded after marker ${n} was counted for it; the marker went to the new page`,
           );
         }
         return seen;
       },
-      (seen) => typeof seen === "number",
-    );
+      (seen) => typeof seen === "number" || (lenient && typeof seen === "string"),
+    ).catch((e: unknown) => {
+      if (lenient && (e as { pageLost?: boolean }).pageLost) return "page lost";
+      throw e;
+    });
   const handle = async (c: Cmd): Promise<unknown> => {
     switch (c.cmd) {
       case "eval":
@@ -399,6 +468,13 @@ startWindowApp({
         return { ok: true };
       case "barrier": {
         const go = () => barrier(c.timeoutMs, c.framesMs);
+        const run = barriers.then(go, go);
+        barriers = run.catch(() => {});
+        return await run;
+      }
+      case "handled": {
+        // the input sent before it handled by the page, no frame wait (input-order.ts)
+        const go = () => barrier(c.timeoutMs, null, true);
         const run = barriers.then(go, go);
         barriers = run.catch(() => {});
         return await run;
@@ -415,12 +491,16 @@ startWindowApp({
         return { ok: true };
       case "folders":
         return folders;
+      case "restarts":
+        return restarts;
       case "errors":
         return errors;
       case "clipboard":
         return clipboard.readText();
       case "title":
         return app.window.getTitle();
+      case "windowShown":
+        return { visible: app.window.isVisible(), hides };
       case "closeWindow":
         // the OS asking the window to close (its close button, Alt+F4); a held close stays open
         app.window.close();
@@ -429,13 +509,15 @@ startWindowApp({
         return app.window.webContents.getZoomFactor();
       case "nativeMenu":
         return Menu.getApplicationMenu() !== null || app.window.isMenuBarVisible();
+      case "slowIoMs":
+        return app.slowIoMs;
       case "desktopName":
         // app.setDesktopName() writes it here, and Chromium takes the Wayland app_id and the X11
         // WM_CLASS from it (the name without ".desktop"). Electron has no getter.
         return process.env.CHROME_DESKTOP ?? null;
       case "dragFiles": {
         // A native drag of real files or folders, sent through the page's input pipeline.
-        if (!wc.debugger.isAttached()) wc.debugger.attach("1.3");
+        attachDebugger(wc);
         await wc.debugger.sendCommand("Input.dispatchDragEvent", {
           type: c.phase,
           x: 400,
@@ -446,11 +528,42 @@ startWindowApp({
       }
       case "reducedMotion": {
         // The page sees prefers-reduced-motion as the OS setting would give it.
-        if (!wc.debugger.isAttached()) wc.debugger.attach("1.3");
+        attachDebugger(wc);
         await wc.debugger.sendCommand("Emulation.setEmulatedMedia", {
           features: [{ name: "prefers-reduced-motion", value: c.on ? "reduce" : "no-preference" }],
         });
         return { ok: true };
+      }
+      case "axNode": {
+        // The element as the accessibility tree has it (Chromium's own, through the DevTools
+        // protocol): ignored, and why (an inert subtree behind a modal dialog, say), and its name.
+        attachDebugger(wc);
+        const doc = (await wc.debugger.sendCommand("DOM.getDocument", { depth: 0 })) as {
+          root: { nodeId: number };
+        };
+        const { nodeId } = (await wc.debugger.sendCommand("DOM.querySelector", {
+          nodeId: doc.root.nodeId,
+          selector: c.selector,
+        })) as { nodeId: number };
+        if (!nodeId) return null;
+        const { nodes } = (await wc.debugger.sendCommand("Accessibility.getPartialAXTree", {
+          nodeId,
+          fetchRelatives: false,
+        })) as {
+          nodes: {
+            ignored: boolean;
+            ignoredReasons?: { name: string }[];
+            name?: { value?: unknown };
+          }[];
+        };
+        const n = nodes[0];
+        return n
+          ? {
+              ignored: n.ignored,
+              reasons: (n.ignoredReasons ?? []).map((r) => r.name),
+              name: n.name?.value ?? null,
+            }
+          : null;
       }
       case "reload": {
         // From main, as the app's own crash recovery does: the page's location.reload() is a
@@ -475,14 +588,44 @@ startWindowApp({
         process.kill(wc.getOSProcessId(), "SIGKILL");
         return { ok: true };
       case "quit":
-        setTimeout(() => void app.quit(), 50);
-        // Every process of this app: they end after the browser process does, and on Windows
-        // they hold files in the profile until then, so the harness waits for them before
-        // removing it.
-        return { ok: true, pids: appPids() };
+        throw new Error("quit is answered by the app's quit itself");
     }
   };
   process.on("message", (m: Cmd) => {
+    if (m.cmd === "quit") {
+      // The app's one quit path: the last saves (bounded), then the answer, then the exit once
+      // the answer has gone out. The harness's exit bound then covers only the process ending,
+      // and it hears whether every settings write landed. Every process of this app goes with
+      // it: they end after the browser process does, and on Windows they hold files in the
+      // profile until then, so the harness waits for them before removing it.
+      // A step that throws is answered as the error, and the app still exits (`exitAfterEnd`); if
+      // even the answer fails, the error goes out once more and the app exits with 1.
+      const answer = (reply: Record<string, unknown>) =>
+        new Promise<void>((sent) => {
+          process.send?.({ id: m.id, ...reply, pids: appPids() }, () => sent());
+        });
+      app
+        .quit((written, error) =>
+          answer(
+            error === undefined
+              ? {
+                  result: {
+                    ok: true,
+                    written,
+                    notes: app.endingNotes(),
+                    windowHides: hides,
+                    pids: appPids(),
+                  },
+                }
+              : { error: errInfo(error) },
+          ),
+        )
+        .catch(async (e: unknown) => {
+          await answer({ error: errInfo(e) }).catch(() => {});
+          electronApp.exit(1);
+        });
+      return;
+    }
     // each reply carries the app's processes now: the harness waits for them all when it ends
     // the app, however it ends (`tearDown`)
     handle(m).then(

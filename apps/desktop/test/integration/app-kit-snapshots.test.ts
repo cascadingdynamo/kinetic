@@ -28,6 +28,7 @@ import {
   typeText,
 } from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
+import { layoutSettled } from "./layout-settled.js";
 import { machineId } from "./machine-id.js";
 import {
   compareShot,
@@ -87,37 +88,21 @@ async function settle(): Promise<void> {
   });
 }
 
-/** Waits until an element stops moving (same rectangle on two frames in a row). */
-async function settledRect(selector: string): Promise<void> {
-  await vi.waitFor(
-    async () =>
-      expect(
-        await app.ui(`(async () => {
-          const el = document.querySelector(${JSON.stringify(selector)});
-          if (!el || el.style.visibility === 'hidden') return false;
-          const r = () => JSON.stringify(el.getBoundingClientRect());
-          const a = r();
-          await new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
-          return a === r();
-        })()`),
-      ).toBe(true),
-    { timeout: INPUT_WAIT_MS, interval: 20 },
-  );
-}
-
 /** The texts in the app's own toast stack (not the showcase's inline Toast demo). */
 const APP_TOASTS =
   "[...document.querySelectorAll('.k-toasts:not(.k-toasts--inline) .k-toast-text')].map((t) => t.textContent)";
 /**
- * The app's toast stack as the baselines have it: the Compact layout hint (it has actions, so it
- * stays) and nothing else. A timed toast the app raises near the shot (a watcher's "project
- * reloaded" on the shared example project, a late notice) would cover part of the page.
+ * The app's toast stack as the baselines have it: the showcase's own sample toast with choices
+ * (the showcase raises it; it has actions, so it stays) and nothing else. A timed toast the app
+ * raises near the shot (a watcher's "project reloaded" on the shared example project, a late
+ * notice) would cover part of the page.
  */
-const ONLY_COMPACT_TOAST = `(() => { const t = ${APP_TOASTS}; return t.length === 1 && t[0] === "The Compact layout fits this window better"; })()`;
+const COMPACT_TEXT = "The Compact layout fits this window better";
+const ONLY_COMPACT_TOAST = `(() => { const t = ${APP_TOASTS}; return t.length === 1 && t[0] === "${COMPACT_TEXT}"; })()`;
 
 async function shot(name: string, ctx: { skip: (why: string) => never }): Promise<Buffer> {
   await app.waitFor(ONLY_COMPACT_TOAST, {
-    label: "the toast stack holds only the Compact layout hint",
+    label: "the toast stack holds only the showcase sample toast",
   });
   await settle();
   const png = await app.capture();
@@ -144,6 +129,14 @@ beforeAll(async () => {
   userDataDir = newProfileDir();
   app = await launchApp({ folder: EXAMPLE_PROJECT, size: SIZE, userDataDir });
   await app.reducedMotion(true);
+  // The project is open (the baselines have its menu bar) and the window is narrow, so the app
+  // raises its own Compact suggestion; it is answered here, and the showcase raises its own sample.
+  await app.waitFor(`${APP_TOASTS}.includes("${COMPACT_TEXT}")`, {
+    label: "the app's Compact suggestion is up",
+  });
+  await app.ui(
+    "(() => { const s = window.__kineticPreview.store.getState(); s.toasts.forEach((t) => s.dismissToast(t.id)); return true; })()",
+  );
   await app.ui("location.hash = '#kit'");
   await vi.waitFor(
     async () => expect(await app.ui("!!document.querySelector('.k-kit')")).toBe(true),
@@ -223,7 +216,7 @@ describe("kit snapshots", () => {
     expect(titles).toBeGreaterThan(0);
     expect(presses).toBe(titles + 1);
     expect(await app.ui("document.activeElement?.getAttribute('aria-label')")).toBe("Play");
-    await settledRect("[role=tooltip]");
+    await layoutSettled(app, "[role=tooltip]");
     await shot("kit-focus", ctx);
   });
 
@@ -234,7 +227,7 @@ describe("kit snapshots", () => {
       document.querySelector("[data-kit-menurows]")?.scrollIntoView({ block: "start" });
       return true;
     })()`);
-    await settledRect("[data-kit-menurows]");
+    await layoutSettled(app, "[data-kit-menurows]");
     await shot("kit-menu-rows", ctx);
   });
 
@@ -246,7 +239,7 @@ describe("kit snapshots", () => {
       document.querySelector('[aria-label="ConfirmDialog"]')?.scrollIntoView({ block: "start" });
       return true;
     })()`);
-    await settledRect('[aria-label="ConfirmDialog"]');
+    await layoutSettled(app, '[aria-label="ConfirmDialog"]');
     await shot("kit-confirm", ctx);
   });
 });
@@ -278,7 +271,7 @@ describe("Menu row in the real window", () => {
     await app.ui(
       `(document.querySelector("[data-kit-menurows]").scrollIntoView({ block: "start" }), true)`,
     );
-    await settledRect("[data-kit-menurows]");
+    await layoutSettled(app, "[data-kit-menurows]");
     const lists = await geometry();
     expect(lists).toHaveLength(2);
     for (const all of lists) {
@@ -430,7 +423,7 @@ describe("floating tips follow their anchor", () => {
     await app.waitFor(`document.querySelectorAll(".k-inline-num-error").length === 1`, {
       label: "the held error tip is up",
     });
-    await settledRect(".k-inline-num-error");
+    await layoutSettled(app, ".k-inline-num-error");
     const gap = (await app.ui(gapUnder)) as number;
     const top0 = (await app.ui(
       `document.querySelector(".k-inline-num-error").getBoundingClientRect().top`,
@@ -713,14 +706,32 @@ describe("InlineNumber field in the real window", () => {
   });
 
   it("a cut name ends in an ellipsis inside its column", async () => {
-    const [nameX, , nameW] = await rect(2, ".k-inline-num-name");
-    const [boxX] = await rect(2, ".k-inline-num-box");
-    expect(nameX + nameW).toBeLessThanOrEqual(boxX);
-    expect(
-      await app.ui(
-        `(() => { const n = document.querySelector(${part(2, ".k-inline-num-name")}); return n.scrollWidth > n.clientWidth; })()`,
-      ),
-    ).toBe(true);
+    // Whether "Letter spacing" fits the 84 px column depends on the system font (Noto Sans
+    // cuts it, the narrower Segoe UI on Windows does not), so the column is narrowed to half
+    // the name's width in the real font: the name is cut on every system.
+    const name = `document.querySelector(${part(2, ".k-inline-num-name")})`;
+    const fieldEl = `${name}.closest(".k-inline-num--field")`;
+    const natural = (await app.ui(`${name}.scrollWidth`)) as number;
+    await app.ui(
+      `(${fieldEl}.style.setProperty("--k-num-name-w", "${Math.floor(natural / 2)}px"), true)`,
+    );
+    try {
+      // the cut name moves into its tooltip's anchor (a new element, measured after a render)
+      await app.waitFor(`${name}.parentElement.classList.contains("k-tip-anchor")`, {
+        label: "the cut name has its tooltip",
+      });
+      const [nameX, , nameW] = await rect(2, ".k-inline-num-name");
+      const [boxX] = await rect(2, ".k-inline-num-box");
+      expect(nameX + nameW).toBeLessThanOrEqual(boxX);
+      expect(
+        await app.ui(
+          `(() => { const n = ${name}; return n.scrollWidth > n.clientWidth && getComputedStyle(n).textOverflow === "ellipsis"; })()`,
+        ),
+      ).toBe(true);
+    } finally {
+      await app.ui(`(${fieldEl}.style.removeProperty("--k-num-name-w"), true)`);
+      await app.settle();
+    }
   });
 
   it("a disabled field takes no focus, no typing and no scrub", async () => {

@@ -46,16 +46,19 @@ vi.mock("../../src/main/project-session.js", () => {
 
 /** Each write waits until the test lets it finish. */
 const writes: { dir: string; finish: () => void }[] = [];
+/** Calls waiting for the n-th write to start (`writeStarted`). */
+const reached: { n: number; go: () => void }[] = [];
 vi.mock("../../src/main/project-write.js", () => ({
   forgetProjectBytes: vi.fn(),
   applyProjectOperation: vi.fn(
     (dir: string) =>
-      new Promise((resolve) =>
+      new Promise((resolve) => {
         writes.push({
           dir,
           finish: () => resolve({ inverse: { type: "setProjectPref", payload: { id: "a.b.c" } } }),
-        }),
-      ),
+        });
+        for (const r of reached.filter((r) => r.n <= writes.length)) r.go();
+      }),
   ),
 }));
 
@@ -65,6 +68,9 @@ const { SettingsService, SettingsStores } = await import("../../src/main/setting
 let home: string;
 let project: string;
 let dispose: () => void;
+/** What the restart service did, in order; `restartSave` is its save (set per test). */
+const steps: string[] = [];
+let restartSave: (open: { writesDone: () => Promise<void> }) => Promise<void> = async () => {};
 const mainFrame = {};
 const wc = { mainFrame, isDestroyed: () => false, send: () => {} };
 const ui = { sender: wc, senderFrame: mainFrame };
@@ -74,6 +80,9 @@ const call = (channel: string, ...args: unknown[]) => {
   return Promise.resolve().then(() => h(ui, ...args));
 };
 const set = (value: unknown) => ({ type: "setProjectPref", payload: { id: "test.a.b", value } });
+/** Resolves once the n-th write has started (the handler reached the faked file write). */
+const writeStarted = (n: number) =>
+  writes.length >= n ? Promise.resolve() : new Promise<void>((go) => reached.push({ n, go }));
 /** Lets queued promise callbacks run (the handler's queue), without any timer. */
 const turn = async () => {
   for (let i = 0; i < 20; i++) await Promise.resolve();
@@ -81,7 +90,10 @@ const turn = async () => {
 
 beforeEach(async () => {
   handlers.clear();
+  steps.length = 0;
+  restartSave = async () => {};
   writes.length = 0;
+  reached.length = 0;
   home = mkdtempSync(join(tmpdir(), "kinetic-ipc-writes-"));
   project = mkdtempSync(join(tmpdir(), "kinetic-ipc-project-"));
   const service = new SettingsService(await SettingsStores.load(home, {}));
@@ -89,6 +101,7 @@ beforeEach(async () => {
     settings: service,
     settingsNotices: [],
     getWindow: () => ({ isDestroyed: () => false, webContents: wc }) as never,
+    restart: (open) => restartSave(open),
   });
   dispose = () => h.dispose();
 });
@@ -103,7 +116,7 @@ describe("project:applyOperation and the open project", () => {
   it("each write is numbered within its open", async () => {
     expect(await call("project:open", project)).toEqual({ ok: true });
     const first = call("project:applyOperation", set(1));
-    await turn();
+    await writeStarted(1);
     writes[0]?.finish();
     expect(await first).toMatchObject({ write: 1 });
   });
@@ -111,7 +124,7 @@ describe("project:applyOperation and the open project", () => {
   it("a change asked for before the same folder was opened again is refused, not written", async () => {
     expect(await call("project:open", project)).toEqual({ ok: true });
     const first = call("project:applyOperation", set(1));
-    await turn();
+    await writeStarted(1);
     // asked while the first open is current, queued behind the first write
     const second = call("project:applyOperation", set(2));
     await turn();
@@ -123,5 +136,46 @@ describe("project:applyOperation and the open project", () => {
     expect(writes).toHaveLength(1); // the second change never reached the file
     for (const w of writes) w.finish();
     expect(await second).toEqual({ problem: { key: "project.write.noProject" } });
+  });
+});
+
+describe("app:restart and the writes around it", () => {
+  it("an edit sent while the restart saves lands before the exit; settings writes are refused", async () => {
+    expect(await call("project:open", project)).toEqual({ ok: true });
+    let saved: () => void = () => {};
+    restartSave = async ({ writesDone }) => {
+      await writesDone();
+      steps.push("saved");
+      await new Promise<void>((r) => (saved = r)); // the save is under way
+      await writesDone();
+      steps.push("exit");
+    };
+    const restart = call("app:restart");
+    await turn();
+    expect(steps).toEqual(["saved"]);
+    // an edit (an agent's, a late keystroke) arrives mid-save: it is taken, not lost
+    const edit = call("project:applyOperation", set(1));
+    await turn();
+    await expect(call("settings:set", "user", "kinetic.output.runsKept", 20)).rejects.toThrow(
+      "Kinetic is restarting",
+    );
+    saved();
+    await turn();
+    // the exit waits for that write
+    expect(steps).toEqual(["saved"]);
+    writes[0]?.finish();
+    expect(await edit).toMatchObject({ write: 1 });
+    await restart;
+    expect(steps).toEqual(["saved", "exit"]);
+  });
+
+  it("a restart that fails lets settings be written again", async () => {
+    restartSave = async () => {
+      throw new Error("Couldn't save state.json");
+    };
+    await expect(call("app:restart")).rejects.toThrow("Couldn't save state.json");
+    await expect(
+      call("settings:set", "user", "kinetic.output.runsKept", 20),
+    ).resolves.not.toThrow();
   });
 });

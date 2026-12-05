@@ -7,6 +7,9 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 // @ts-expect-error plain .mjs script
 import * as distUse from "../../bin/dist-use.mjs";
+import { slowIoMs } from "../../src/main/launch-args.js";
+import { endingBoundMs } from "../../src/main/store-flush.js";
+import { assertTestDisplay } from "./display-guard.js";
 
 const desktopDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 /** Says so when apps/desktop/dist changed since the run's build (bin/dist-use.mjs); else "". */
@@ -19,10 +22,14 @@ export interface Driver {
   call<T = Record<string, unknown>>(cmd: Record<string, unknown>): Promise<T>;
   /** Sends a signal to Electron and waits for it to exit. */
   signal(sig: NodeJS.Signals): Promise<void>;
+  /** Closes the window as the OS's close button does and waits for the app to quit by itself
+      (the user's own quit: `window-all-closed`, then the before-quit hold). */
+  closeToQuit(): Promise<void>;
   /** Kills Electron the hard way (no clean exit); the diagnostics folder is kept. */
   kill(): Promise<void>;
-  /** Stops Electron and deletes `diagDir` (unless KEEP_TEST_DIAGNOSTICS is set). */
-  quit(): Promise<void>;
+  /** Stops Electron and deletes `diagDir` (unless KEEP_TEST_DIAGNOSTICS is set). Resolves with
+      how often the window was hidden (an app driver that counts it). */
+  quit(): Promise<{ windowHides: number | undefined }>;
 }
 
 let built = false;
@@ -227,6 +234,8 @@ export async function startDriver(
     ownedDirs?: string[];
   } = {},
 ): Promise<Driver> {
+  // no Electron window on the real screen, however the test was started (issue #154)
+  assertTestDisplay();
   buildOnce();
   const electron = createRequire(import.meta.url)("electron") as unknown as string;
   // A test may pass its own diagnostics folder (to keep it across launches); then it also owns it.
@@ -289,6 +298,22 @@ export async function startDriver(
   const endOrThrow = async (stop: () => Promise<number[] | undefined>) => {
     const notes = await end(stop);
     if (notes.length > 0) throw new Error(`ending the app: ${notes.join("; ")}`);
+  };
+  /** Starts the app's own quit (`start`) and waits for its exit: a quit ends the session first,
+      its bounded steps included (the page and the writes share one deadline, the writes keep a
+      floor of half past it, then the log's slice: `endingBoundMs`, longer on a slow disk and on
+      Windows), so this hang guard is that plus the exit's own 3 s. */
+  const endBy = async (start: () => unknown) => {
+    await endOrThrow(async () => {
+      const t = setTimeout(() => child.kill("SIGKILL"), endingBoundMs(slowIoMs(env, false)) + 3000);
+      try {
+        await start();
+        await exited;
+      } finally {
+        clearTimeout(t);
+      }
+      return undefined;
+    });
   };
   await new Promise<void>((resolve, reject) => {
     // A launch that fails is ended, and rejects only once Electron has exited and its diagnostics
@@ -361,12 +386,19 @@ export async function startDriver(
       });
     },
     async signal(sig) {
-      await endOrThrow(async () => {
+      await endBy(() => {
         if (!ended()) child.kill(sig);
-        const t = setTimeout(() => child.kill("SIGKILL"), 8000);
-        await exited;
-        clearTimeout(t);
-        return undefined;
+      });
+    },
+    async closeToQuit() {
+      await endBy(async () => {
+        if (ended()) return;
+        // The window goes a moment after close() (its answer may still say open), and the app
+        // may exit before the answer arrives (a pending call is then rejected): both fine. A
+        // close that stays held never exits, and the hang guard kills the app.
+        await driver.call({ cmd: "closeWindow" }).catch((error: unknown) => {
+          if (!ended()) throw error;
+        });
       });
     },
     async kill() {
@@ -376,16 +408,35 @@ export async function startDriver(
       });
     },
     async quit() {
+      let written: boolean | undefined;
+      let notes: string[] = [];
+      let windowHides: number | undefined;
       await endOrThrow(async () => {
         if (ended()) return undefined;
-        const r = await driver.call<{ pids?: number[] }>({ cmd: "quit" }).catch(() => ({}));
+        type Answer = {
+          pids?: number[];
+          written?: boolean;
+          notes?: string[];
+          windowHides?: number;
+        };
+        const r = await driver.call<Answer>({ cmd: "quit" }).catch(() => ({}) as Answer);
+        written = r.written;
+        windowHides = r.windowHides;
+        notes = r.notes ?? [];
         const t = setTimeout(() => child.kill("SIGKILL"), 5000);
         await exited;
         clearTimeout(t);
         // The app's other processes end a little after the browser process; until they have,
         // on Windows, its files can't be removed (EPERM): `tearDown` waits for them.
-        return (r as { pids?: number[] }).pids;
+        return r.pids;
       });
+      // the app's quit gave up on a write at its bound: a test reading the files would race it
+      // (what the ending logged says which step and which write held it)
+      if (written === false)
+        throw new Error(
+          `settings writes still running at quit: ${notes.join("; ") || "(no note)"}`,
+        );
+      return { windowHides };
     },
   };
   return driver;

@@ -11,6 +11,7 @@ import { GHOST_OFFSET } from "../../src/ui/layout/drag.js";
 import {
   ANIMATIONS_DONE,
   type AppHarness,
+  closeMenus,
   EXAMPLE_PROJECT,
   launchApp,
   press,
@@ -267,8 +268,15 @@ describe.each([
     await a?.quit();
   });
   afterEach(async () => {
+    // nor a menu open over the tabs: a test that failed with one open would make every later
+    // pick-up in the shared window grab the menu instead of a tab (Esc closes one menu at a time)
+    if (a) await closeMenus(a);
     // a failed test must not leave a watcher or a frame recorder running in the shared window
     await a?.ui(`(${SNAP_TO}, ${STRIP_FRAMES}, true)`);
+    // nor its layout saves still running: on a slow disk they would run into the next test's
+    // bounds (the saves fold into one write behind the one in flight, but that write still takes
+    // its time)
+    await a?.whenSettled();
   });
   beforeEach(async () => {
     await reset();
@@ -639,13 +647,22 @@ describe.each([
     await settled();
   });
 
-  it("property: 30 seeded random drops (panel, band, slide) each land within 2 px of what was drawn", async () => {
-    const rand = rng(width * 31 + 20261202);
+  // 3 parts of 10 (each with its own seed), so each stays well inside the test timeout at load
+  // (30 in one test ran past it, and its body then sent input into the next test: #172)
+  async function randomDrops(part: number) {
+    const rand = rng(width * 31 + 20261202 + part);
     const pick = <T>(xs: readonly T[]): T => xs[Math.floor(rand() * xs.length)] as T;
     const host = await ui<Rect>(DOCK);
     const gap = await ui<number>(GUTTER);
     let drops = 0;
-    for (let i = 0; i < 30; i++) {
+    // 10 drops, then more until 5 of them were real (no more than 24 in all). A drop is real when
+    // the pointer ends over a target (a plan). In a shrunk window (Windows fits the window to a
+    // smaller screen, 1024x768 on CI) the seams are short and the slide runs over the dock's whole
+    // length, so most slides end off the seam, over no target, and the release changes nothing
+    // (which is also asserted). Which drops those are depends on the layout, so the seed alone
+    // can't promise a count.
+    let i = 0;
+    for (; i < 24 && (i < 10 || drops < 5); i++) {
       // a panel whose tab can be pressed where pickUp presses it (in a crowded dock a narrow
       // group's strip overflows, and its dropdown covers part of a tab)
       const pressable = await ui<string[]>(`${L}.openPanels().filter((id) => {
@@ -653,7 +670,7 @@ describe.each([
         const at = document.elementFromPoint(Math.round(r.left + Math.min(r.width / 2, 24)), Math.round(r.top + r.height / 2));
         return !!at && t.contains(at) && !at.closest('.k-tab-close'); })`);
       const panel = pick(pressable);
-      const label = `drop ${i} (seed ${width}): ${panel}`;
+      const label = `drop ${i} (seed ${width}, part ${part}): ${panel}`;
       const before = await ui<string>(SIG);
       const p = await pickUp(panel);
       const bands = await ui<Rect[]>(MARKS("k-seam-band"));
@@ -699,9 +716,11 @@ describe.each([
       await release(last, label);
       drops++;
     }
-    // most of them were real drops
-    expect(drops).toBeGreaterThanOrEqual(15);
-  });
+    expect(drops, `real drops of the ${i} tried`).toBeGreaterThanOrEqual(5);
+  }
+  for (const part of [0, 1, 2])
+    it(`property: 10 seeded random drops (panel, band, slide) each land within 2 px of what was drawn, part ${part}`, () =>
+      randomDrops(part));
 
   it("a slide to today's layout draws the dashed keep and no slot; the release changes nothing", async () => {
     const before = await ui<string>(SIG);
@@ -916,10 +935,15 @@ describe.each([
   it("reload restores the dragged layout", async () => {
     const { at } = await aimUnderPreview();
     await release(at, "under Preview");
-    await until(
-      `window.kinetic.state.get().then(s => JSON.stringify(s.layout) === JSON.stringify(${L}.serialize()))`,
+    // the page's layout save and main's state write, then one look: on a slow disk a poll's
+    // bound ran out before the save landed
+    await a.whenSettled();
+    expect(
+      await ui<boolean>(
+        `window.kinetic.state.get().then(s => JSON.stringify(s.layout) === JSON.stringify(${L}.serialize()))`,
+      ),
       "layout saved",
-    );
+    ).toBe(true);
     const before = await ui<string>(SIG);
     // READY is already true on this page: wait for the new one (its own page token)
     const page = await ui<string>("window.__kineticTest.input.page");
@@ -1141,10 +1165,13 @@ describe.each([
     a.input({ type: "mouseMove", x: item[0], y: item[1] });
     await previewed.catch(async (e) => {
       const seen = await ui(
-        `({ slot: ${MARK("k-drag-slot")}, wash: ${MARK("k-drag-wash")}, overlay: ${OVERLAY}, menu: [...document.querySelectorAll('[role=menu] [role=menuitem]')].map(b => b.firstChild.textContent) })`,
+        `({ slot: ${MARK("k-drag-slot")}, wash: ${MARK("k-drag-wash")}, overlay: ${OVERLAY}, menu: [...document.querySelectorAll('[role=menu] [role=menuitem]')].map(b => b.firstChild.textContent),
+          focus: document.hasFocus(), active: (document.activeElement?.className ?? "") + ":" + (document.activeElement?.textContent ?? "").slice(0, 20),
+          under: (() => { const u = document.elementFromPoint(${item[0]}, ${item[1]}); return u && (u.className + ":" + (u.textContent ?? "").slice(0, 20)); })(),
+          pointer: window.__kineticTest.lastPointer, menuBox: (() => { const r = document.querySelector('[role=menu]').getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; })() })`,
       );
       throw new Error(
-        `${(e as Error).message}: want ${JSON.stringify(below)}, drawn ${JSON.stringify(seen)}`,
+        `${(e as Error).message}: want ${JSON.stringify(below)} at ${item}, drawn ${JSON.stringify(seen)}`,
       );
     });
     // the slot opens up into Preview from the seam, so its edge on the seam is its bottom, on the

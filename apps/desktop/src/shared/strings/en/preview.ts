@@ -218,12 +218,12 @@ export const preview = {
   "command.view.zoomIn": {
     text: "Zoom Preview In",
     slot: "menu",
-    note: "Command and menu item: the picture one step larger, around the centre of the Preview (the same step as one Ctrl+wheel notch).",
+    note: "Command and menu item: the picture one step larger, around the center of the Preview (the same step as one Ctrl+wheel notch).",
   },
   "command.view.zoomOut": {
     text: "Zoom Preview Out",
     slot: "menu",
-    note: "Command and menu item: the picture one step smaller, around the centre of the Preview.",
+    note: "Command and menu item: the picture one step smaller, around the center of the Preview.",
   },
   "command.view.panLeft": {
     text: "Pan Preview Left",

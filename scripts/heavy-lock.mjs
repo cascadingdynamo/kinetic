@@ -1,8 +1,10 @@
 // One machine-wide lock for heavy jobs (check:fast, the Electron integration runs), so several
 // worktrees on one machine take turns instead of running the machine out of memory together.
-// Usage: node scripts/heavy-lock.mjs [--kind commit|files|suite|other] <command> [args...]
+// Usage: node scripts/heavy-lock.mjs [--kind commit|files|suite|other] [--estimate MIN]
+//          [--long "<reason>"] [--needed-by "<what waits on it>"] <command> [args...]
 //          (runs the command while holding it)
-//        node scripts/heavy-lock.mjs --queue   (prints the holder and the waiters, in order)
+//        node scripts/heavy-lock.mjs status   (read-only: the holder, its estimate, the queue)
+//        node scripts/heavy-lock.mjs extend "<reason>" [--minutes N]   (re-justify a hold)
 // The lock file does not depend on the checkout or TMPDIR, so every checkout and worktree
 // shares it. Skipped in CI. Re-entrant: a command run under the lock sees
 // KINETIC_HEAVY_LOCK_HELD and does not lock again. Uses flock(1); without it (Windows) the
@@ -11,11 +13,14 @@
 // waits for every 30 s and whenever its place in line changes.
 // Waiters queue in <lock>.waiters/ and take turns in the order of `orderWaiters`: branches with
 // an open pull request first, then the controller's priority list (priorityPath), then the kind
-// of job, then arrival.
+// of job, then arrival. Every hold states an estimate (over 30 min needs a reason); a holder
+// that runs in units (the stress runner's runs, the integration runner's files) gives way at
+// each unit boundary to waiting work (`giveWayTo`), unless other work needs it.
 // Guide: docs/guide/parallel-work.md
 import { execFile, execFileSync, spawn } from "node:child_process";
 import {
   accessSync,
+  appendFileSync,
   constants as fsConstants,
   lstatSync,
   mkdirSync,
@@ -212,6 +217,137 @@ export function prBranchesFromGh(out) {
  */
 export const KINDS = ["commit", "files", "suite", "other"];
 
+const MIN_MS = 60_000;
+/**
+ * A hold's estimate when nothing better is known: the kind's typical time. A job run before
+ * uses the time it took last (`lastDuration`); a caller may pass its own (`--estimate`).
+ */
+export const DEFAULT_ESTIMATE_MS = {
+  commit: 5 * MIN_MS,
+  files: 10 * MIN_MS,
+  suite: 15 * MIN_MS,
+  other: 30 * MIN_MS,
+};
+/**
+ * An estimate over this needs a reason (`--long`). Only an estimate given outright
+ * (`--estimate`) by a job with units is refused without one; an estimate worked out from
+ * recorded times, or any job without units, gets a warning instead, so one slow run never locks
+ * a job out (it could never record a shorter time).
+ */
+export const CAP_MS = 30 * MIN_MS;
+/** Past its estimate (and extensions) by this much, a hold must re-justify (`extend`). */
+export const OVERDUE_GRACE_MS = 10 * MIN_MS;
+/** `extend` adds this many minutes unless told otherwise, and at most MAX_EXTEND_MIN. */
+export const DEFAULT_EXTEND_MIN = 15;
+export const MAX_EXTEND_MIN = 30;
+
+/**
+ * A recorded time with room for a slower run: the larger of 1.5 times it and it plus 10 min. An
+ * estimate equal to the last time would stop a run that is only a little slower, failing it for
+ * a reason that has nothing to do with the code.
+ */
+export const withMargin = (ms) => Math.max(ms * 1.5, ms + 10 * MIN_MS);
+
+/**
+ * The estimate for a job of `kind`: `lastMs` (the last recorded time) with a margin
+ * (`withMargin`) if usable, else the kind's typical time.
+ */
+export function estimateFor(kind, lastMs) {
+  if (Number.isFinite(lastMs) && lastMs > 0) return withMargin(lastMs);
+  return DEFAULT_ESTIMATE_MS[kind] ?? DEFAULT_ESTIMATE_MS.other;
+}
+
+/**
+ * What the cap says about a hold: null when it is within the cap or has a reason; else
+ * { refuse: true, message } for an estimate given outright by a job with units, or
+ * { refuse: false, message } (a warning) for a worked-out estimate or a job without units.
+ */
+export function capProblem({ estimateMs, longReason, explicit = true, units = true }) {
+  if (estimateMs <= CAP_MS || (typeof longReason === "string" && longReason.trim())) return null;
+  const min = Math.ceil(estimateMs / MIN_MS);
+  if (explicit && units)
+    return {
+      refuse: true,
+      message:
+        `this hold's estimate of ${min} min is over the 30 min cap. Say why it needs longer ` +
+        'with --long "<reason>" (logged and shown in status), or run less at once.',
+    };
+  return {
+    refuse: false,
+    message:
+      `heavy-lock: this hold's estimate of ${min} min is over the 30 min cap` +
+      `${explicit ? "" : " (worked out from recorded times)"}; it goes ahead. Next time say why ` +
+      'with --long "<reason>".',
+  };
+}
+
+/** The cache folder of the lock's own files (times, log): $XDG_CACHE_HOME/kinetic. */
+const cacheDir = (env) => join(env.XDG_CACHE_HOME || join(homedir(), ".cache"), "kinetic");
+
+/** The last time each job took: $XDG_CACHE_HOME/kinetic/heavy-lock-times.json. */
+export const durationsPath = (env = process.env) => join(cacheDir(env), "heavy-lock-times.json");
+/** The log of long holds, needed-by holds, extensions, give-ways and overdue stops. */
+export const lockLogPath = (env = process.env) => join(cacheDir(env), "heavy-lock.log");
+
+const readJson = (file) => {
+  try {
+    return JSON.parse(readFileSync(file, "utf8"));
+  } catch {
+    return null;
+  }
+};
+
+/** Writes `data` as JSON by a temp file and rename (a reader never sees half of it). */
+function writeJsonFile(file, data) {
+  mkdirSync(dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.tmp`;
+  try {
+    unlinkSync(tmp);
+  } catch {}
+  writeFileSync(tmp, JSON.stringify(data), { flag: "wx" }); // wx: never through a planted link
+  renameSync(tmp, file);
+}
+
+/** The times file as a plain object ({} when missing, unreadable or not an object). */
+function readTimes(env) {
+  const all = readJson(durationsPath(env));
+  return all !== null && typeof all === "object" && !Array.isArray(all) ? all : {};
+}
+
+/** The time job `key` took when it last ran to the end, in ms, or null. */
+export function lastDuration(key, env = process.env) {
+  const ms = readTimes(env)[key]?.ms;
+  return Number.isFinite(ms) && ms > 0 ? ms : null;
+}
+
+/** Records the time job `key` took (a lost race between two writers only loses one record). */
+export function recordDuration(key, ms, env = process.env) {
+  if (!key || !Number.isFinite(ms) || ms <= 0) return;
+  try {
+    const all = readTimes(env);
+    all[key] = { ms: Math.round(ms), at: Date.now() };
+    // keep the 200 most recent jobs
+    const kept = Object.entries(all)
+      .sort((a, b) => (b[1]?.at ?? 0) - (a[1]?.at ?? 0))
+      .slice(0, 200);
+    writeJsonFile(durationsPath(env), Object.fromEntries(kept));
+  } catch {}
+}
+
+/** Appends one line to the lock's log. Never fails the job. */
+export function logEvent(env, event, fields = {}) {
+  try {
+    mkdirSync(dirname(lockLogPath(env)), { recursive: true });
+    const parts = Object.entries(fields)
+      .filter(([, v]) => v !== undefined && v !== null && v !== "")
+      .map(([k, v]) => `${k}=${JSON.stringify(v)}`);
+    appendFileSync(
+      lockLogPath(env),
+      `${new Date().toISOString()} ${event} ${parts.join(" ")}\n`.replace(/ \n$/, "\n"),
+    );
+  } catch {}
+}
+
 /** The checkout folder names in a priority file, top first (blank lines and # comments out). */
 export function parsePriority(text) {
   const names = [];
@@ -225,16 +361,15 @@ export function parsePriority(text) {
 /**
  * The waiters in the order they get the lock: those whose branch has an open pull request
  * first (`openPrs`, a Set of branch names; null: no such floor), then by the checkout's line in
- * the priority list (unlisted after every listed one in its group), then by kind (KINDS order),
- * then first come, then pid.
+ * the priority list (unlisted after every listed one in its group), then a job that gave way
+ * between its units (`resumed`: it goes back to the front of its rank), then by kind (KINDS
+ * order), then first come, then pid.
  */
 export function orderWaiters(waiters, priorityText, openPrs = null) {
   const names = parsePriority(priorityText);
   const group = (w) => (inPrGroup(w, openPrs) ? 0 : 1);
-  const rank = (w) => {
-    const i = names.indexOf(w.checkout);
-    return i < 0 ? names.length : i;
-  };
+  const rank = (w) => rankIn(names, w);
+  const back = (w) => (w.resumed === true ? 0 : 1);
   const kind = (w) => {
     const i = KINDS.indexOf(w.kind);
     return i < 0 ? KINDS.length : i; // a newer script's kind: after every known one
@@ -244,6 +379,7 @@ export function orderWaiters(waiters, priorityText, openPrs = null) {
     (a, b) =>
       group(a) - group(b) ||
       rank(a) - rank(b) ||
+      back(a) - back(b) ||
       kind(a) - kind(b) ||
       since(a) - since(b) ||
       a.pid - b.pid,
@@ -252,6 +388,84 @@ export function orderWaiters(waiters, priorityText, openPrs = null) {
 
 /** Whether a waiter's branch has an open pull request (by the cached list). */
 export const inPrGroup = (w, openPrs) => Boolean(openPrs && w.branch && openPrs.has(w.branch));
+
+/** A job's line in the priority list (`names`), or names.length when it is not listed. */
+const rankIn = (names, w) => {
+  const i = names.indexOf(w.checkout);
+  return i < 0 ? names.length : i;
+};
+
+/**
+ * Whether job `a` ranks above job `b` by priority alone: the open-PR group, then the list. Kind
+ * and arrival are tie-breaks for the queue, not priority.
+ */
+function outranks(a, b, names, openPrs) {
+  const ga = inPrGroup(a, openPrs) ? 0 : 1;
+  const gb = inPrGroup(b, openPrs) ? 0 : 1;
+  return ga < gb || (ga === gb && rankIn(names, a) < rankIn(names, b));
+}
+
+/**
+ * Why other work depends on a holder, so it does not give way to lower-ranked work, or null.
+ * `holder.checkout` is the folder name. Marked with --needed-by, or counted as needed without
+ * it: a branch with an open pull request, or the top line of the priority list.
+ */
+export function holderNeeded(holder, priorityText, openPrs = null) {
+  if (typeof holder.neededBy === "string" && holder.neededBy.trim())
+    return `needed by "${holder.neededBy}"`;
+  if (inPrGroup(holder, openPrs)) return "an open pull request";
+  const names = parsePriority(priorityText);
+  if (names.length > 0 && names[0] === holder.checkout) return "the top of the priority list";
+  return null;
+}
+
+/**
+ * The waiting jobs a holder lets through at a unit boundary, in queue order: every one that can
+ * take a turn, or, when other work needs the holder (`holderNeeded`), only those that rank
+ * above it. `order` is the queue from orderWaiters (and markYielding). Pure.
+ */
+export function giveWayTo(holder, order, priorityText, openPrs = null) {
+  const waiting = eligible(order).filter((w) => w.pid !== holder.pid);
+  if (!holderNeeded(holder, priorityText, openPrs)) return waiting;
+  const names = parsePriority(priorityText);
+  return waiting.filter((w) => outranks(w, holder, names, openPrs));
+}
+
+/**
+ * Marks each waiter that gave way and still waits for a job it let through (`yieldingTo`: that
+ * job holds the lock, or waits and can take a turn): it is `yielding`, so not eligible yet.
+ * A job it let through that is gone or stopped no longer holds it back. Pure.
+ */
+export function markYielding(order, holderPid) {
+  const turnTakers = new Set(order.filter((w) => !w.stopped).map((w) => w.pid));
+  if (Number.isInteger(holderPid)) turnTakers.add(holderPid);
+  return order.map((w) => {
+    const blocked =
+      Array.isArray(w.yieldingTo) && w.yieldingTo.some((p) => p !== w.pid && turnTakers.has(p));
+    return blocked ? { ...w, yielding: true } : w;
+  });
+}
+
+/**
+ * A hold's times at `now`: time held (minus time given way to others), the estimate, minutes
+ * added by `extend` (`entries`), and its state: "on time", "past estimate" (up to
+ * OVERDUE_GRACE_MS past), "overdue" (must re-justify), or null for a record without an
+ * estimate (an older script's). Pure.
+ */
+export function holdTimes(holder, entries, now) {
+  const since = Date.parse(holder?.since);
+  const heldMs = Number.isFinite(since)
+    ? Math.max(0, now - since - (Number(holder.pausedMs) || 0))
+    : 0;
+  const extendMs = (entries ?? []).reduce((t, e) => t + (Number(e?.minutes) || 0) * MIN_MS, 0);
+  const estimateMs = Number(holder?.estimateMs);
+  if (!Number.isFinite(estimateMs) || estimateMs <= 0)
+    return { heldMs, estimateMs: null, extendMs, dueMs: null, limitMs: null, state: null };
+  const dueMs = estimateMs + extendMs;
+  const limitMs = dueMs + OVERDUE_GRACE_MS;
+  const state = heldMs <= dueMs ? "on time" : heldMs <= limitMs ? "past estimate" : "overdue";
+  return { heldMs, estimateMs, extendMs, dueMs, limitMs, state };
+}
 
 /**
  * Splits waiter records into those whose process is still the one recorded (alive, same start)
@@ -272,6 +486,9 @@ export function liveWaiters(records, d = { alive: pidAlive, start: procStart, st
       typeof r.kind === "string" && // a kind this copy does not know ranks last, not out
       Number.isFinite(r.since) &&
       (r.branch === undefined || typeof r.branch === "string") &&
+      (r.resumed === undefined || typeof r.resumed === "boolean") &&
+      (r.yieldingTo === undefined ||
+        (Array.isArray(r.yieldingTo) && r.yieldingTo.every((p) => Number.isInteger(p)))) &&
       (r.procStart === undefined || r.procStart === null || typeof r.procStart === "string");
     const ok = valid && d.alive(r.pid) && (!r.procStart || d.start(r.pid) === r.procStart);
     const state = ok ? d.state?.(r.pid) : null;
@@ -281,8 +498,8 @@ export function liveWaiters(records, d = { alive: pidAlive, start: procStart, st
   return { live, stale };
 }
 
-/** The waiters that can take a turn now (not stopped), in queue order. */
-export const eligible = (order) => order.filter((w) => !w.stopped);
+/** The waiters that can take a turn now (not stopped, not waiting after giving way), in order. */
+export const eligible = (order) => order.filter((w) => !w.stopped && !w.yielding);
 
 /** With no live holder for this long, every eligible waiter tries too (backstop). */
 export const NO_HOLDER_BACKSTOP_MS = 10_000;
@@ -343,7 +560,9 @@ export function waitingLine(holder, elapsedMs, place) {
   return elapsedMs ? `still ${line}${tail}` : `${line}${tail}`;
 }
 
+// pid 0 or less is never a process: kill(0) and kill(-1) test our own group and every process
 const pidAlive = (pid) => {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
     process.kill(pid, 0);
     return true;
@@ -397,8 +616,11 @@ function ensureWaitersDir(dir) {
     throw new Error(`refusing to use the lock queue ${dir}: it belongs to another user.`);
 }
 
-/** The waiter records in the queue folder: live ones (stale ones are removed on the way). */
-function readWaiters(lock) {
+/**
+ * The waiter records in the queue folder: live ones (stale ones are removed on the way, unless
+ * `prune` is false: `status` only reads).
+ */
+function readWaiters(lock, prune = true) {
   const dir = waitersDir(lock);
   let names;
   try {
@@ -416,7 +638,7 @@ function readWaiters(lock) {
     }
     const one = liveWaiters([r]);
     if (one.live.length > 0) live.push(one.live[0]);
-    else {
+    else if (prune) {
       try {
         unlinkSync(join(dir, n)); // by its own name: junk records may look alike
       } catch {}
@@ -439,15 +661,65 @@ const orderInputs = (env) => ({
   openPrs: openPrBranches(readText(prCachePath(env))),
 });
 
-/** The holder (if live), the live waiters in the order they get the lock, and the PR set. */
-export function readQueue(env = process.env) {
+/**
+ * The holder (if live), the live waiters in the order they get the lock, and the PR set. Never
+ * joins the queue; with `prune` false (status) it also leaves stale entries for a waiter to
+ * remove.
+ */
+export function readQueue(env = process.env, { prune = true } = {}) {
   const lock = lockFile(env);
   const { priority, openPrs } = orderInputs(env);
+  const holder = readHolder(lock);
   return {
-    holder: readHolder(lock),
-    waiters: orderWaiters(readWaiters(lock), priority, openPrs),
+    holder,
+    waiters: markYielding(orderWaiters(readWaiters(lock, prune), priority, openPrs), holder?.pid),
     openPrs,
+    priority,
   };
+}
+
+/** Where `extend` records a hold's extensions (one writer: the holder's own checkout). */
+const extendFile = (lock) => `${lock}.extend.json`;
+
+/** The extensions of `holder`'s hold ([] for another hold's file, or none). */
+export function readExtends(lock, holder) {
+  const x = readJson(extendFile(lock));
+  if (!x || !holder || x.pid !== holder.pid || x.start !== holder.start) return [];
+  if (!Array.isArray(x.entries)) return [];
+  return x.entries.filter(
+    (e) => e && Number.isFinite(e.minutes) && e.minutes > 0 && typeof e.reason === "string",
+  );
+}
+
+/**
+ * `extend`: re-justifies the hold of this checkout by `minutes`, with `reason` (logged, shown in
+ * status). Resolves { code, message }; refuses when nothing holds the lock, or another
+ * checkout does.
+ */
+export function extendHold(env, { reason, minutes: mins }, now = Date.now()) {
+  const lock = lockFile(env);
+  const holder = readHolder(lock);
+  if (!holder)
+    return { code: 1, message: "no job holds the heavy lock, so there is nothing to extend" };
+  if (holder.checkout !== CHECKOUT)
+    return {
+      code: 1,
+      message:
+        `the heavy lock is held by ${basename(String(holder.checkout))} (pid ${holder.pid}), ` +
+        "not by this checkout: run extend from the checkout whose job it is",
+    };
+  const entries = [...readExtends(lock, holder), { at: now, minutes: mins, reason }];
+  writeJsonFile(extendFile(lock), { pid: holder.pid, start: holder.start, entries });
+  logEvent(env, "extend", {
+    checkout: basename(CHECKOUT),
+    pid: holder.pid,
+    minutes: `${mins} min`,
+    reason,
+  });
+  const t = holdTimes(holder, entries, now);
+  const left =
+    t.limitMs === null ? "" : `; it must re-justify again in ${duration(t.limitMs - t.heldMs)}`;
+  return { code: 0, message: `extended the hold by ${mins} min (${reason})${left}` };
 }
 
 /**
@@ -562,10 +834,12 @@ export function queueLines({ holder, waiters, openPrs = null }, now = Date.now()
       Number.isFinite(since) ? `for ${duration(now - since)}` : "",
     ]);
   }
+  const ready = eligible(waiters);
+  const yielding = waiters.filter((w) => w.yielding && !w.stopped);
   const stopped = waiters.filter((w) => w.stopped);
-  for (const [i, w] of [...eligible(waiters), ...stopped].entries()) {
+  for (const [i, w] of [...ready, ...yielding, ...stopped].entries()) {
     rows.push([
-      w.stopped ? "stopped" : placeText(i).replace(/ in line$/, ""),
+      w.stopped ? "stopped" : w.yielding ? "gave way" : placeText(i).replace(/ in line$/, ""),
       String(w.checkout),
       String(w.kind),
       inPrGroup(w, openPrs) ? "PR" : "",
@@ -581,6 +855,50 @@ export function queueLines({ holder, waiters, openPrs = null }, now = Date.now()
       .join("  ")
       .trimEnd(),
   );
+}
+
+const minutes = (ms) => `${Math.round(ms / MIN_MS)} min`;
+
+/**
+ * `status` output: the queue table (as --queue), then the holder's details: pid, checkout and
+ * branch, command, estimate and extensions, time held and state, the long and needed-by
+ * reasons, each extension's reason, and its progress. Pure.
+ */
+export function statusLines(
+  { holder, extendEntries = [], waiters, openPrs = null, priority = "" },
+  now,
+) {
+  const lines = queueLines({ holder, waiters, openPrs }, now);
+  if (!holder) return lines;
+  const name = typeof holder.checkout === "string" ? basename(holder.checkout) : "?";
+  const branch = typeof holder.branch === "string" && holder.branch ? ` (${holder.branch})` : "";
+  const out = [...lines, "", `holder: pid ${holder.pid}, ${name}${branch}`];
+  if (typeof holder.command === "string") out.push(`  command: ${holder.command}`);
+  const t = holdTimes(holder, extendEntries, now);
+  if (t.state) {
+    const ext = t.extendMs > 0 ? ` + ${minutes(t.extendMs)} extended` : "";
+    let state = t.state;
+    if (state === "overdue")
+      state = holder.units
+        ? 'overdue: stops at its next unit unless extended (heavy-lock.mjs extend "<reason>")'
+        : "overdue (no units: it runs to the end)";
+    out.push(`  estimate ${minutes(t.estimateMs)}${ext}, held ${duration(t.heldMs)}: ${state}`);
+  } else out.push(`  held ${duration(t.heldMs)} (no estimate: an older copy of the script)`);
+  if (holder.longReason) out.push(`  long: ${JSON.stringify(holder.longReason)}`);
+  const ranked = { ...holder, checkout: name };
+  if (holder.neededBy)
+    out.push(
+      `  needed by: ${JSON.stringify(holder.neededBy)} (does not give way to lower-ranked work)`,
+    );
+  else {
+    const why = holderNeeded(ranked, priority, openPrs);
+    if (why) out.push(`  needed: ${why} (does not give way to lower-ranked work)`);
+  }
+  for (const e of extendEntries)
+    out.push(`  extended ${Number(e.minutes)} min: ${JSON.stringify(String(e.reason))}`);
+  if (holder.units === true)
+    out.push(`  gives way between units${holder.progress ? `; ${holder.progress}` : ""}`);
+  return out;
 }
 
 /** Registers this process as a waiter; `order()` re-reads the queue, `leave()` unregisters. */
@@ -613,7 +931,7 @@ function joinQueue(lock, me, env) {
         live.push(me);
       }
       const { priority, openPrs } = orderInputs(env);
-      return orderWaiters(live, priority, openPrs);
+      return markYielding(orderWaiters(live, priority, openPrs), readHolder(lock)?.pid);
     },
     leave,
   };
@@ -658,27 +976,77 @@ function lineReader(stream) {
 // The lock holder, a detached sh with the lock file on fd 9. For each "try" on its stdin it
 // waits up to 1 s for the lock: "busy" if another process kept it, else it says "locked" and
 // keeps it. Waiting in flock (not polling with -n) gives the first in line the same chance as a
-// waiter still on the old script, which blocks in flock and is woken the moment the lock goes. Our process decides when to try (its turn in the queue); a closed stdin or anything
-// else while waiting ends the holder without the lock (exit 4). Once locked it reads the
-// process group of the command it guards ($pg, from the CLI; empty for in-process use) and
-// waits for "done". If our process dies first, stdin closes without "done": the command's group
-// gets SIGTERM, then SIGKILL, and only then does the lock go.
-const HOLDER_SCRIPT = `exec 9>>"$1" || exit 3
-while :; do
-  IFS= read -r cmd || exit 4
-  [ "$cmd" = try ] || exit 4
-  "$2" -w 1 9 && break
-  echo busy
+// waiter still on the old script, which blocks in flock and is woken the moment the lock goes.
+// Our process decides when to try (its turn in the queue). Once locked, "unlock" lets the lock
+// go and says "unlocked" (a hold giving way between its units), and "try" takes it again. It
+// also reads, line by line, the process groups of the work it guards (`<pgid> [<leader
+// start>]` to add one, `forget <pgid>` to drop one that has ended), until "done". If our process
+// dies first, stdin closes without "done": every group still guarded gets SIGTERM, then
+// SIGKILL, and only then does the holder end (and the lock with it). A closed stdin before the
+// lock was ever taken, with nothing guarded, ends it with exit 4. Groups 0 and 1 (which would
+// mean our own group and every process) are never taken. A group whose number now belongs to
+// another process (its leader's start time differs from the one it was told) is never
+// signalled, checked before the SIGTERM and again before the SIGKILL: while any member of our
+// group lives, Linux gives its number to no one else, so a live leader with another start means
+// our group is gone and the number was reused. It ignores SIGPIPE: an owner that dies while
+// the holder answers it (a "try" after giving way) closes the pipe the answer goes to, and the
+// holder must not die of that before it ends the groups. $3 is the proc folder (a test seam).
+// Exported for its tests.
+export const HOLDER_SCRIPT = `exec 9>>"$1" || exit 3
+trap '' PIPE
+proc=\${3:-/proc}
+held=
+ever=
+pgs=" "
+while IFS= read -r line; do
+  case $line in
+    try)
+      if "$2" -w 1 9; then held=1; ever=1; echo locked; else echo busy; fi ;;
+    unlock)
+      "$2" -u 9
+      held=
+      echo unlocked ;;
+    done) exit 0 ;;
+    "forget "*)
+      n=\${line#forget }
+      kept=" "
+      for e in $pgs; do [ "\${e%%:*}" = "$n" ] || kept="$kept$e "; done
+      pgs=$kept ;;
+    *[!0-9\\ ]*) ;;
+    *)
+      p=\${line%% *}
+      t=\${line#"$p"}
+      t=\${t# }
+      case $p in ""|0|1) ;; *) pgs="$pgs$p:$t " ;; esac ;;
+  esac
 done
-echo locked
-IFS= read -r pg || pg=
-IFS= read -r done || done=
-if [ -n "$pg" ] && [ "$done" != done ]; then
-  kill -TERM -"$pg" 2>/dev/null
-  i=0
-  while kill -0 -"$pg" 2>/dev/null && [ $i -lt 50 ]; do sleep 0.2; i=$((i + 1)); done
-  kill -KILL -"$pg" 2>/dev/null
-fi`;
+[ -z "$ever" ] && [ "$pgs" = " " ] && exit 4
+ours() {
+  want=$2
+  [ -n "$want" ] || return 0
+  { IFS= read -r st < "$proc/$1/stat"; } 2>/dev/null || return 0
+  set -- \${st##*") "}
+  [ "\${20}" = "$want" ]
+}
+mine() {
+  live=" "
+  for e in $pgs; do ours "\${e%%:*}" "\${e#*:}" && live="$live$e "; done
+  pgs=$live
+}
+mine
+[ "$pgs" = " " ] && exit 0
+for e in $pgs; do kill -TERM -"\${e%%:*}" 2>/dev/null; done
+i=0
+while [ $i -lt 50 ]; do
+  left=
+  for e in $pgs; do kill -0 -"\${e%%:*}" 2>/dev/null && left=1; done
+  [ -n "$left" ] || break
+  sleep 0.2
+  i=$((i + 1))
+done
+mine
+for e in $pgs; do kill -KILL -"\${e%%:*}" 2>/dev/null; done
+exit 0`;
 
 /** How often a waiter not first in line re-reads the queue (the first waits in flock, 1 s). */
 const POLL_MS = 1000;
@@ -690,64 +1058,23 @@ export function maxWaitS(env = process.env, fallback = DEFAULT_MAX_WAIT_S) {
   return raw && Number.isInteger(n) && n >= 0 ? n : fallback;
 }
 
+/** A process group the holder may be told to end: a whole number above 1. */
+const isGroup = (pgid) => Number.isInteger(pgid) && pgid > 1;
+
 /**
- * Takes the machine-wide lock for this process. Resolves to { mode, release, guard }: `guard(pgid)`
- * hands the holder a process group to kill if this process dies holding the lock. Sets
- * KINETIC_HEAVY_LOCK_HELD in process.env, so children run under it do not lock again. Waits in
- * the queue as a job of `kind` (KINDS); only the first in line tries the lock. Rejects with
- * `code: "GAVE_UP"` after `maxWait` seconds (0: no limit), with a message that says what to do.
+ * Waits for this process's turn in the queue and takes the lock through `holder` (the sh with
+ * the lock file on fd 9). Leaves the queue whatever happens. With `signals`, a signal while
+ * waiting leaves the queue, then kills this process with it, as it would have died.
  */
-export async function acquireHeavyLock({
-  env = process.env,
-  command = process.argv.slice(1).join(" "),
-  kind = "other",
-  since = Date.now(),
-  maxWait = maxWaitS(env),
-  log = (line) => console.error(line),
-} = {}) {
-  if (!KINDS.includes(kind)) throw new Error(`unknown kind of job ${kind} (${KINDS.join(", ")})`);
-  const flock = process.platform === "win32" ? null : findOnPath("flock", env);
-  const plan = lockPlan({ env, platform: process.platform, flock });
-  const none = { mode: plan.mode, release: async () => {}, guard: () => {} };
-  if (plan.mode === "skip" || plan.mode === "held") return none;
-  if (plan.mode === "unlocked") {
-    log(plan.notice);
-    env[HELD_VAR] = "unlocked"; // nested runs neither lock nor repeat the notice
-    return none;
-  }
-  const lock = lockFile(env);
-  checkLockPath(lock);
-  const queue = joinQueue(
-    lock,
-    {
-      pid: process.pid,
-      procStart: procStart(process.pid),
-      checkout: basename(CHECKOUT),
-      kind,
-      branch: currentBranch(env),
-      since,
-    },
-    env,
-  );
-  const holder = spawn("/bin/sh", ["-c", HOLDER_SCRIPT, "sh", lock, flock], {
-    stdio: ["pipe", "pipe", "inherit"],
-    detached: true, // outlives a kill of our process group, to clean up after us
-  });
-  const exited = new Promise((r) => {
-    holder.on("exit", (code) => r(code));
-    holder.on("error", (e) => r(e));
-  });
-  holder.stdin.on("error", () => {}); // a holder that already exited: its exit says why
-  const next = lineReader(holder.stdout);
+async function waitTurn({ lock, env, queue, holder, next, exited, maxWait, log, signals }) {
   const reportMs = (Number(env.KINETIC_HEAVY_LOCK_REPORT_S) || 30) * 1000;
-  // a signal while waiting: leave the queue, then die of it as we would have
-  const signals = ["SIGINT", "SIGTERM", "SIGHUP"];
+  const sigs = ["SIGINT", "SIGTERM", "SIGHUP"];
   const onSignal = (s) => {
     queue.leave();
-    for (const x of signals) process.off(x, onSignal);
+    for (const x of sigs) process.off(x, onSignal);
     process.kill(process.pid, s);
   };
-  for (const s of signals) process.on(s, onSignal);
+  if (signals) for (const s of sigs) process.on(s, onSignal);
   const t0 = Date.now();
   try {
     let lastPlace = null;
@@ -756,14 +1083,16 @@ export async function acquireHeavyLock({
     for (;;) {
       const order = queue.order();
       if (readHolder(lock)) holderSeen = Date.now();
-      // the place among those who can take a turn (a stopped waiter is passed over)
-      const place = eligible(order).findIndex((w) => w.pid === process.pid);
+      // the place among those who can take a turn (a stopped waiter is passed over); none
+      // while this job waits for the jobs it gave way to
+      const found = eligible(order).findIndex((w) => w.pid === process.pid);
+      const place = found < 0 ? undefined : found;
       let waited = false;
       if (turnToTry(order, process.pid, Date.now() - holderSeen)) {
         waited = true;
         holder.stdin.write("try\n");
         const line = await next();
-        if (line === "locked") break;
+        if (line === "locked") return;
         if (line !== "busy") {
           const why = await exited;
           throw new Error(`could not take the lock ${lock} (${why?.message ?? `exit ${why}`})`);
@@ -792,35 +1121,156 @@ export async function acquireHeavyLock({
       }
       if (!waited) await new Promise((r) => setTimeout(r, POLL_MS));
     }
+  } finally {
+    for (const s of sigs) process.off(s, onSignal);
+    queue.leave();
+  }
+}
+
+/** A reason given on the command line or in the environment: trimmed text, or undefined. */
+const reasonText = (r) => (typeof r === "string" && r.trim() ? r.trim() : undefined);
+
+/** The job key the CLI records its time under: kind and command, the checkout path left out. */
+export const cliJobKey = (kind, command) => `cli ${kind} ${command.split(CHECKOUT).join(".")}`;
+
+/**
+ * Takes the machine-wide lock for this process. Resolves to { mode, release, guard, unguard,
+ * boundary, recordTime, watchOverdue }: `guard(pgid)` hands the holder a process group to end
+ * if this process dies holding the lock, `unguard(pgid)` takes back one that has ended (its
+ * number may be reused). Start children with `spawnGuarded`, which guards them before they run.
+ * Sets KINETIC_HEAVY_LOCK_HELD in process.env, so children run under it do not lock again.
+ * Waits in the queue as a job of `kind` (KINDS); only the first in line tries the lock. Rejects
+ * with `code: "GAVE_UP"` after `maxWait` seconds (0: no limit), with a message that says what
+ * to do.
+ *
+ * Every hold states an estimate: `estimateMs` (given outright, as --estimate), else
+ * KINETIC_HEAVY_LOCK_ESTIMATE_MIN, else `typicalMs` (a caller's worked-out estimate), else the
+ * last recorded time of job `key` with a margin, else the kind's typical time
+ * (DEFAULT_ESTIMATE_MS). Over CAP_MS without `longReason`, a job with `units` and an estimate
+ * given outright rejects with `code: "NEEDS_LONG"` before joining the queue; any other only gets
+ * a warning (capProblem). `neededBy` says what waits on this hold, so it does not give way to lower-ranked
+ * work. Both also come from KINETIC_HEAVY_LOCK_LONG and KINETIC_HEAVY_LOCK_NEEDED_BY, and are
+ * logged. A holder with `units` calls `boundary()` between them (see there).
+ */
+export async function acquireHeavyLock({
+  env = process.env,
+  command = process.argv.slice(1).join(" "),
+  kind = "other",
+  since = Date.now(),
+  maxWait = maxWaitS(env),
+  log = (line) => console.error(line),
+  key = undefined,
+  estimateMs = undefined,
+  typicalMs = undefined,
+  longReason = env.KINETIC_HEAVY_LOCK_LONG,
+  neededBy = env.KINETIC_HEAVY_LOCK_NEEDED_BY,
+  units = false,
+  now = Date.now,
+} = {}) {
+  if (!KINDS.includes(kind)) throw new Error(`unknown kind of job ${kind} (${KINDS.join(", ")})`);
+  const flock = process.platform === "win32" ? null : findOnPath("flock", env);
+  const plan = lockPlan({ env, platform: process.platform, flock });
+  const none = {
+    mode: plan.mode,
+    release: async () => {},
+    guard: async (pgid) => isGroup(pgid),
+    unguard: async () => {},
+    decide: () => ({ action: "go" }),
+    giveWay: async () => {},
+    boundary: async () => ({ go: true, gaveWay: false }),
+    recordTime: () => {},
+    watchOverdue: () => {},
+  };
+  if (plan.mode === "skip" || plan.mode === "held") return none;
+  if (plan.mode === "unlocked") {
+    log(plan.notice);
+    env[HELD_VAR] = "unlocked"; // nested runs neither lock nor repeat the notice
+    return none;
+  }
+  const jobKey = key ?? cliJobKey(kind, command);
+  const envMin = Number(env.KINETIC_HEAVY_LOCK_ESTIMATE_MIN);
+  const given = estimateMs ?? (Number.isFinite(envMin) && envMin > 0 ? envMin * MIN_MS : null);
+  const estimate = given ?? typicalMs ?? estimateFor(kind, lastDuration(jobKey, env));
+  const long = reasonText(longReason);
+  const needed = reasonText(neededBy);
+  const cap = capProblem({
+    estimateMs: estimate,
+    longReason: long,
+    explicit: given !== null,
+    units: units === true,
+  });
+  if (cap?.refuse) throw Object.assign(new Error(cap.message), { code: "NEEDS_LONG" });
+  if (cap) {
+    log(cap.message);
+    logEvent(env, "over-cap", { checkout: basename(CHECKOUT), kind, estimate: minutes(estimate) });
+  }
+  const lock = lockFile(env);
+  checkLockPath(lock);
+  const me = {
+    pid: process.pid,
+    procStart: procStart(process.pid),
+    checkout: basename(CHECKOUT),
+    kind,
+    branch: currentBranch(env),
+    since,
+  };
+  const queue = joinQueue(lock, me, env);
+  const holder = spawn(
+    "/bin/sh",
+    ["-c", HOLDER_SCRIPT, "sh", lock, flock, env.KINETIC_TEST_PROC_ROOT || "/proc"],
+    {
+      stdio: ["pipe", "pipe", "inherit"],
+      detached: true, // outlives a kill of our process group, to clean up after us
+    },
+  );
+  const exited = new Promise((r) => {
+    holder.on("exit", (code) => r(code));
+    holder.on("error", (e) => r(e));
+  });
+  holder.stdin.on("error", () => {}); // a holder that already exited: its exit says why
+  const next = lineReader(holder.stdout);
+  try {
+    await waitTurn({ lock, env, queue, holder, next, exited, maxWait, log, signals: true });
   } catch (e) {
     holder.stdin.end();
     throw e;
-  } finally {
-    for (const s of signals) process.off(s, onSignal);
-    queue.leave();
   }
-  holder.removeAllListeners("exit");
   const record = {
     pid: process.pid,
     start: procStart(process.pid),
     checkout: CHECKOUT,
+    branch: me.branch,
     kind,
     command,
-    since: new Date().toISOString(),
+    since: new Date(now()).toISOString(),
+    estimateMs: estimate,
+    pausedMs: 0,
+    units: units === true,
+    ...(long ? { longReason: long } : {}),
+    ...(needed ? { neededBy: needed } : {}),
   };
   const holderPath = holderFile(lock);
-  const tmp = `${holderPath}.${process.pid}.tmp`;
-  try {
-    unlinkSync(tmp);
-  } catch {}
-  writeFileSync(tmp, JSON.stringify(record), { flag: "wx" }); // wx: never through a planted link
-  renameSync(tmp, holderPath);
+  const writeRecord = () => writeJsonFile(holderPath, record);
+  writeRecord();
+  if (long || needed)
+    logEvent(env, "hold", {
+      checkout: basename(CHECKOUT),
+      kind,
+      estimate: minutes(estimate),
+      long,
+      neededBy: needed,
+      command,
+    });
   env[HELD_VAR] = String(process.pid);
   // the lock must not keep this process alive; it ends when the process does
   holder.unref();
   holder.stdin.unref?.();
-  holder.stdout.destroy();
-  let guarded = false;
+  holder.stdout.unref?.();
+  const tell = (line) =>
+    new Promise((r) => {
+      if (holder.stdin.writableEnded) r(false);
+      else holder.stdin.write(`${line}\n`, (err) => r(!err));
+    });
   // the record goes with the lock, also when this process exits without releasing
   const dropRecord = () => {
     try {
@@ -828,20 +1278,148 @@ export async function acquireHeavyLock({
     } catch {}
   };
   process.on("exit", dropRecord);
-  return {
+  let released = false;
+  let overdueTimer = null;
+  const ranked = () => ({ ...record, checkout: basename(CHECKOUT) });
+
+  /** Lets the lock go to `to` (waiting jobs), waits until they have had their turn, takes it back. */
+  const handOver = async (to, say) => {
+    const pausedAt = now();
+    logEvent(env, "give-way", {
+      checkout: basename(CHECKOUT),
+      kind,
+      to: to.map((w) => `${w.checkout} ${w.kind}`).join(", "),
+    });
+    dropRecord();
+    // the holder's answers must keep this process alive while it waits (a runner that gave
+    // way may have nothing else going)
+    holder.stdout.ref?.();
+    try {
+      if (!(await tell("unlock")) || (await next()) !== "unlocked")
+        throw new Error(`the heavy lock's holder is gone, so ${basename(CHECKOUT)} cannot go on`);
+      const yieldingTo = to.map((w) => w.pid);
+      const back = joinQueue(lock, { ...me, resumed: true, yieldingTo }, env);
+      await waitTurn({ lock, env, queue: back, holder, next, exited, maxWait: 0, log: say });
+    } finally {
+      holder.stdout.unref?.();
+    }
+    record.pausedMs += Math.max(0, now() - pausedAt);
+    writeRecord();
+    say("heavy-lock: took the lock back; going on");
+  };
+
+  const lockApi = {
     mode: "flock",
-    guard: (pgid) => {
-      guarded = true;
-      holder.stdin.write(`${pgid}\n`);
+    /**
+     * Tells the holder a group to end if this process dies. Resolves true once it has been
+     * told (the work may start then), false if it could not be: the holder is gone, the lock
+     * was released (a memory wait lets it go and takes a new one), or `pgid` is not a group.
+     * `start` is the leader's start time (procStart, read now), so the holder never signals a
+     * process that has the number later.
+     */
+    guard: (pgid, start = procStart(pgid)) => {
+      if (!isGroup(pgid)) return Promise.resolve(false);
+      return tell(/^\d+$/.test(start ?? "") ? `${pgid} ${start}` : String(pgid));
+    },
+    /** Takes back a group that has ended, so a later process given its number is never hit. */
+    unguard: async (pgid) => {
+      if (isGroup(pgid)) await tell(`forget ${pgid}`);
+    },
+    /**
+     * What to do at a unit boundary, without doing it: { action: "stop", message } when the
+     * hold is OVERDUE_GRACE_MS past its estimate and extensions (the job stops there, keeping
+     * what it has), { action: "giveWay", to } when waiting work should go first (`giveWayTo`),
+     * else { action: "go" }. `progress` (such as "run 2/3 done") is shown in status.
+     */
+    decide: ({ progress } = {}) => {
+      if (released) return { action: "go" };
+      if (progress !== undefined) {
+        record.progress = progress;
+        writeRecord();
+      }
+      const t = holdTimes(record, readExtends(lock, record), now());
+      if (t.state === "overdue") {
+        const extra = t.extendMs > 0 ? ` and ${minutes(t.extendMs)} of extensions` : "";
+        logEvent(env, "overdue-stop", { checkout: basename(CHECKOUT), kind, command });
+        return {
+          action: "stop",
+          message:
+            `stopped: this hold is ${minutes(OVERDUE_GRACE_MS)} past its estimate of ` +
+            `${minutes(t.estimateMs)}${extra} and was not re-justified. What finished is kept. ` +
+            'To go longer, run node scripts/heavy-lock.mjs extend "<reason>" [--minutes N] ' +
+            "before that point.",
+        };
+      }
+      const { priority, openPrs } = orderInputs(env);
+      const order = markYielding(orderWaiters(readWaiters(lock), priority, openPrs), process.pid);
+      const to = giveWayTo(ranked(), order, priority, openPrs);
+      return to.length === 0 ? { action: "go" } : { action: "giveWay", to };
+    },
+    /**
+     * Lets the lock go to the jobs `to` (from decide), with nothing of this job running, waits
+     * until they have had their turn, then takes it back (at the front of its rank). The
+     * guarded groups stay guarded all along.
+     */
+    giveWay: async (to, say = log) => {
+      if (released || to.length === 0) return;
+      const n = to.length;
+      say(
+        `heavy-lock: giving way to ${n} waiting job${n === 1 ? "" : "s"} ` +
+          `(${to.map((w) => `${w.checkout} ${w.kind}`).join(", ")}); this run goes on after ` +
+          `${n === 1 ? "it" : "them"}`,
+      );
+      await handOver(to, say);
+    },
+    /**
+     * A unit boundary (between the stress runner's runs, with nothing of this job running):
+     * decide, and give way if so. Resolves { go: false, message } to stop, else { go: true,
+     * gaveWay }.
+     */
+    boundary: async ({ progress, log: say = log } = {}) => {
+      const d = lockApi.decide({ progress });
+      if (d.action === "stop") return { go: false, message: d.message };
+      if (d.action === "go") return { go: true, gaveWay: false };
+      await lockApi.giveWay(d.to, say);
+      return { go: true, gaveWay: true };
+    },
+    /** Records the time held (minus time given way) as job `key`'s, for its next estimate. */
+    recordTime: () => recordDuration(jobKey, holdTimes(record, [], now()).heldMs, env),
+    /**
+     * For a hold without units: says once, when it becomes overdue (estimate, extensions and
+     * OVERDUE_GRACE_MS), that it should re-justify; status shows it as overdue too.
+     */
+    watchOverdue: () => {
+      const check = () => {
+        if (released) return;
+        const t = holdTimes(record, readExtends(lock, record), now());
+        if (t.state === "overdue") {
+          log(
+            `heavy-lock: this hold is now ${minutes(OVERDUE_GRACE_MS)} past its estimate of ` +
+              `${minutes(t.estimateMs)}; it has no units to stop at, so it runs to the end. ` +
+              'Re-justify it: node scripts/heavy-lock.mjs extend "<reason>" [--minutes N]',
+          );
+          logEvent(env, "overdue", { checkout: basename(CHECKOUT), kind, command });
+          return;
+        }
+        overdueTimer = setTimeout(check, Math.max(1000, t.limitMs - t.heldMs + 1000));
+        overdueTimer.unref?.();
+      };
+      check();
     },
     /** Lets the lock go; resolves once the holder has been told (before a process.exit). */
     release: () => {
+      released = true;
+      if (overdueTimer) clearTimeout(overdueTimer);
       dropRecord();
       process.off("exit", dropRecord);
       delete env[HELD_VAR];
-      return new Promise((r) => holder.stdin.end(guarded ? "done\n" : "\n\n", r));
+      return new Promise((r) => {
+        if (holder.stdin.writableEnded) r();
+        else holder.stdin.end("done\n", r);
+      });
     },
   };
+  return lockApi;
 }
 
 /** MemAvailable from /proc/meminfo text, in MB, or null. */
@@ -940,68 +1518,275 @@ export async function lockWithMemory({
   }
 }
 
-if (isMain(import.meta.url)) {
-  const usage =
-    "usage: node scripts/heavy-lock.mjs [--kind commit|files|suite|other] <command> [args...]\n" +
-    "       node scripts/heavy-lock.mjs --queue";
-  let argv = process.argv.slice(2);
-  if (argv[0] === "--queue" && argv.length === 1) {
-    for (const line of queueLines(readQueue())) console.log(line);
-    process.exit(0);
+// Starts a POSIX command behind a gate: sh waits for "go" on fd 3, then execs the command (same
+// pid, so its process group is known before it runs). The owner says "go" only once the lock's
+// holder knows that group; if the owner dies first, fd 3 closes and the command never runs.
+const GATE_SCRIPT = `IFS= read -r go <&3 && [ "$go" = go ] || exit 1
+exec 3<&-
+command -v "$1" >/dev/null || { echo "could not start $1: not found" >&2; exit 127; }
+exec "$@"`;
+
+let guardedSpawns = 0;
+/**
+ * Test seam: KINETIC_TEST_STOP_BEFORE_GUARD=N stops this process (SIGSTOP) at its Nth guarded
+ * start, after the spawn and before the guard, so a test can kill it at that exact moment.
+ */
+const STOP_VAR = "KINETIC_TEST_STOP_BEFORE_GUARD";
+function testStop() {
+  guardedSpawns++;
+  if (Number(process.env[STOP_VAR]) === guardedSpawns) process.kill(process.pid, "SIGSTOP");
+}
+
+/** `env` without the test seam: it stops only the owner it was set for, never its children. */
+const withoutTestStop = (env) => {
+  const { [STOP_VAR]: _stop, ...rest } = env;
+  return rest;
+};
+
+/** `stdio` as spawn takes it, with fd 3 a pipe for the gate. */
+function gateStdio(stdio = "pipe") {
+  const three = typeof stdio === "string" ? [stdio, stdio, stdio] : [...stdio];
+  if (three.length !== 3) throw new Error("spawnGuarded takes stdin, stdout and stderr only");
+  return [...three, "pipe"];
+}
+
+/**
+ * Starts a child of a lock owner so that it never runs unguarded: `spawn(file, args, opts)`, but
+ * while this process holds the lock (`lock` from acquireHeavyLock or lockWithMemory: the one held
+ * now, not one let go) the child runs in its own process group and starts only once the lock's
+ * holder has been told that group. A kill of this process at any moment, SIGKILL included, then
+ * ends the child too before the lock goes, or keeps it from starting. Returns { child, group,
+ * started }: `group` is the child's process group when it leads its own (signal it with
+ * `signalGuarded`), else null; `started` resolves true once it may run, false if the holder could
+ * not be told (it then exits 1 without running, and says why). Without the lock here (CI, an
+ * outer owner holds it, Windows) it is a plain spawn: an outer owner's guard covers it, and
+ * Windows has no lock. `beforeGuard` runs between the spawn and the guard (tests stop there).
+ */
+export function spawnGuarded(lock, file, args, opts = {}, { beforeGuard = testStop } = {}) {
+  if (lock.mode !== "flock" || process.platform === "win32") {
+    const child = spawn(file, args, { ...opts, env: withoutTestStop(opts.env ?? process.env) });
+    const group = opts.detached && process.platform !== "win32" ? (child.pid ?? null) : null;
+    return { child, group, started: Promise.resolve(true) };
   }
-  let kind = "other";
-  if (argv[0] === "--kind") {
-    kind = argv[1];
-    argv = argv.slice(2);
-    if (!KINDS.includes(kind)) {
-      console.error(usage);
-      process.exit(2);
+  const child = spawn("/bin/sh", ["-c", GATE_SCRIPT, "sh", file, ...args], {
+    ...opts,
+    env: withoutTestStop(opts.env ?? process.env),
+    stdio: gateStdio(opts.stdio),
+    detached: true,
+  });
+  const gate = child.stdio[3];
+  gate?.on("error", () => {}); // a gate already gone: its exit says why
+  if (!child.pid) return { child, group: null, started: Promise.resolve(false) };
+  beforeGuard();
+  const started = lock.guard(child.pid).then((guarded) => {
+    if (guarded) gate?.end("go\n");
+    else {
+      // nothing could end it if we died, and the lock may be gone with its holder: never run
+      console.error(`could not start ${file}: the heavy lock's holder is gone, so it was not run`);
+      gate?.end();
     }
-  }
-  if (argv.length === 0) {
-    console.error(usage);
-    process.exit(2);
-  }
-  let lock;
+    return guarded;
+  });
+  return { child, group: child.pid, started };
+}
+
+/** Sends `sig` to a child from spawnGuarded: its whole group when it leads one. Never throws. */
+export function signalGuarded({ child, group }, sig) {
   try {
-    lock = await acquireHeavyLock({ command: argv.join(" "), kind });
-  } catch (e) {
-    console.error(e.message);
-    process.exit(e.code === "GAVE_UP" ? GAVE_UP : 1);
-  }
+    if (group) process.kill(-group, sig);
+    else child.kill(sig);
+  } catch {}
+}
+
+/**
+ * Runs `argv` while holding `lock` (from acquireHeavyLock), as the CLI does, and exits with its
+ * exit code. On POSIX the command runs in its own process group, and only after the lock's
+ * holder has been told that group (spawnGuarded), so a kill of this process at any moment
+ * (SIGKILL included) ends the command too, or keeps it from starting. `beforeGuard` runs after
+ * the spawn and before the guard (tests use it to stop this process at that moment).
+ */
+export async function runCommand(argv, lock, { beforeGuard } = {}) {
   const win = process.platform === "win32";
-  // Its own process group, so the holder can end the whole command if we are killed. On
-  // Windows, a program directly and a .cmd shim (npm) through cmd.exe (winSpawn).
-  let child;
+  // On Windows, a program directly and a .cmd shim (npm) through cmd.exe (winSpawn).
+  let run;
   try {
     if (win) {
       const w = winSpawn(argv);
-      child = w.shell
-        ? spawn(w.file, { stdio: "inherit", env: process.env, shell: true })
-        : spawn(w.file, w.args, { stdio: "inherit", env: process.env });
+      run = w.shell
+        ? spawnGuarded(lock, w.file, [], { stdio: "inherit", env: process.env, shell: true })
+        : spawnGuarded(lock, w.file, w.args, { stdio: "inherit", env: process.env });
     } else {
-      child = spawn(argv[0], argv.slice(1), { stdio: "inherit", env: process.env, detached: true });
+      run = spawnGuarded(
+        lock,
+        argv[0],
+        argv.slice(1),
+        // its own process group either way, so the holder can end the whole command
+        { stdio: "inherit", env: process.env, detached: true },
+        beforeGuard ? { beforeGuard } : {},
+      );
     }
   } catch (e) {
     console.error(e.message);
     await lock.release();
     process.exit(1);
   }
-  if (!win && child.pid) lock.guard(child.pid);
-  const forward = (s) => {
-    try {
-      if (win) child.kill(s);
-      else process.kill(-child.pid, s);
-    } catch {}
-  };
-  for (const s of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(s, () => forward(s));
+  const { child } = run;
+  for (const s of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(s, () => signalGuarded(run, s));
   child.on("error", (e) => {
     console.error(`could not start ${argv[0]}: ${e.message}`);
     process.exit(1);
   });
   child.on("exit", async (code, sig) => {
+    if (code === 0) lock.recordTime();
     await lock.release();
     if (code !== null) process.exit(code);
     process.exit(128 + (osConstants.signals[sig] ?? 1));
   });
+  if (await run.started) lock.watchOverdue();
+}
+
+/**
+ * Reads one hold flag at `argv[i]` (`--estimate N`, `--long R`, `--needed-by R`, or the
+ * `--flag=value` form): { name, value, next } (next: the index after it), or null for anything
+ * else. Throws a message naming a flag without a usable value.
+ */
+function holdFlagAt(argv, i) {
+  const arg = argv[i];
+  const eq = arg.indexOf("=");
+  const name = eq < 0 ? arg : arg.slice(0, eq);
+  if (!["--estimate", "--long", "--needed-by"].includes(name)) return null;
+  const raw = eq < 0 ? argv[i + 1] : arg.slice(eq + 1);
+  const next = eq < 0 ? i + 2 : i + 1;
+  if (name === "--estimate") {
+    const n = Number(raw);
+    if (!raw || !Number.isInteger(n) || n < 1)
+      throw new Error(
+        `--estimate needs a whole number of minutes of at least 1, got ${raw ?? "nothing"}`,
+      );
+    return { name: "estimateMin", value: n, next };
+  }
+  if (typeof raw !== "string" || !raw.trim())
+    throw new Error(
+      name === "--long"
+        ? '--long needs a reason: --long "<why it needs over 30 min>"'
+        : '--needed-by needs what waits on this hold: --needed-by "<what>"',
+    );
+  return { name: name === "--long" ? "longReason" : "neededBy", value: raw.trim(), next };
+}
+
+/**
+ * Takes the hold's flags (--estimate, --long, --needed-by, anywhere) out of a runner's
+ * arguments: { flags, rest }. Throws a message for a flag without a usable value.
+ */
+export function parseHoldFlags(argv) {
+  const flags = {};
+  const rest = [];
+  for (let i = 0; i < argv.length; ) {
+    const f = holdFlagAt(argv, i);
+    if (f) {
+      flags[f.name] = f.value;
+      i = f.next;
+    } else rest.push(argv[i++]);
+  }
+  return { flags, rest };
+}
+
+/**
+ * The CLI's arguments: { mode: "status" | "queue" }, { mode: "extend", reason, minutes }, or
+ * { mode: "run", kind, [estimateMin, longReason, neededBy,] command }; { error } when they make
+ * no sense. Hold flags come before the command (the command's own arguments are its own).
+ */
+export function parseCli(argv) {
+  if (argv[0] === "--queue")
+    return argv.length === 1 ? { mode: "queue" } : { error: "--queue takes nothing more" };
+  if (argv[0] === "status")
+    return argv.length === 1 ? { mode: "status" } : { error: "status takes nothing more" };
+  if (argv[0] === "extend") {
+    let reason;
+    let mins = DEFAULT_EXTEND_MIN;
+    for (let i = 1; i < argv.length; i++) {
+      const a = argv[i];
+      const eq = a.indexOf("=");
+      const name = a.startsWith("--") ? (eq < 0 ? a : a.slice(0, eq)) : null;
+      const value = name ? (eq < 0 ? argv[++i] : a.slice(eq + 1)) : a;
+      if (name === "--minutes") {
+        mins = Number(value);
+        if (!Number.isInteger(mins) || mins < 1 || mins > MAX_EXTEND_MIN)
+          return { error: `--minutes needs a whole number from 1 to ${MAX_EXTEND_MIN}` };
+      } else if (name === "--reason" || name === null) {
+        if (reason !== undefined) return { error: "extend takes one reason" };
+        reason = value;
+      } else return { error: `extend does not know ${name}` };
+    }
+    if (typeof reason !== "string" || !reason.trim())
+      return { error: 'extend needs a reason: extend "<why the hold needs longer>"' };
+    return { mode: "extend", reason: reason.trim(), minutes: mins };
+  }
+  let kind = "other";
+  const flags = {};
+  let i = 0;
+  try {
+    while (i < argv.length) {
+      if (argv[i] === "--kind") {
+        kind = argv[i + 1];
+        if (!KINDS.includes(kind)) return { error: `--kind needs one of ${KINDS.join(", ")}` };
+        i += 2;
+        continue;
+      }
+      const f = holdFlagAt(argv, i);
+      if (!f) break;
+      flags[f.name] = f.value;
+      i = f.next;
+    }
+  } catch (e) {
+    return { error: e.message };
+  }
+  const command = argv.slice(i);
+  if (command.length === 0) return { error: "no command to run" };
+  return { mode: "run", kind, ...flags, command };
+}
+
+if (isMain(import.meta.url)) {
+  const usage =
+    "usage: node scripts/heavy-lock.mjs [--kind commit|files|suite|other] [--estimate MIN]\n" +
+    '         [--long "<reason>"] [--needed-by "<what waits on it>"] <command> [args...]\n' +
+    "       node scripts/heavy-lock.mjs status\n" +
+    '       node scripts/heavy-lock.mjs extend "<reason>" [--minutes N]';
+  const parsed = parseCli(process.argv.slice(2));
+  if (parsed.error) {
+    console.error(`${parsed.error}\n${usage}`);
+    process.exit(2);
+  }
+  if (parsed.mode === "queue" || parsed.mode === "status") {
+    const q = readQueue(process.env, { prune: parsed.mode === "queue" });
+    const lines =
+      parsed.mode === "queue"
+        ? queueLines(q)
+        : statusLines(
+            { ...q, extendEntries: readExtends(lockFile(process.env), q.holder) },
+            Date.now(),
+          );
+    for (const line of lines) console.log(line);
+    process.exit(0);
+  }
+  if (parsed.mode === "extend") {
+    const r = extendHold(process.env, parsed);
+    (r.code === 0 ? console.log : console.error)(r.message);
+    process.exit(r.code);
+  }
+  const { command: argv, kind, estimateMin, longReason, neededBy } = parsed;
+  let lock;
+  try {
+    lock = await acquireHeavyLock({
+      command: argv.join(" "),
+      kind,
+      ...(estimateMin ? { estimateMs: estimateMin * 60_000 } : {}),
+      ...(longReason ? { longReason } : {}),
+      ...(neededBy ? { neededBy } : {}),
+    });
+  } catch (e) {
+    console.error(e.message);
+    process.exit(e.code === "GAVE_UP" ? GAVE_UP : e.code === "NEEDS_LONG" ? 2 : 1);
+  }
+  await runCommand(argv, lock);
 }

@@ -192,6 +192,67 @@ describe("kit behaviour", () => {
       "(() => { const e = document.activeElement; const s = getComputedStyle(e); return { role: e.getAttribute('role'), text: e.textContent, outline: s.outlineStyle + ' ' + s.outlineWidth }; })()",
     ) as Promise<{ role: string | null; text: string; outline: string }>;
 
+  // The shell's focus fallback puts the keyboard in the topmost open dialog (focusTopDialog,
+  // kit/Dialog.tsx), on real dialogs in the page: the one shown last, its autofocus control, else
+  // its first control that can take the focus other than the close X, else the X, else itself.
+  it("the focus fallback's topmost dialog: shown last; a real control before the X; else the dialog", async () => {
+    const a = await openKit();
+    // Dialogs built in the page: each holds `html`, is shown in turn, and is closed by `clear()`.
+    await a.ui(`(() => {
+      window.__dialogs = [];
+      window.__show = (html, order, first = false) => {
+        const d = document.createElement('dialog');
+        d.innerHTML = html;
+        if (first) document.body.prepend(d);
+        else document.body.append(d);
+        d.showModal();
+        d.dataset.openOrder = String(order);
+        window.__dialogs.push(d);
+        return d;
+      };
+      window.__clear = () => { for (const d of window.__dialogs.splice(0)) { d.close(); d.remove(); } return true; };
+      return true;
+    })()`);
+    const top = (setup: string) =>
+      a.ui(`(() => {
+        window.__clear();
+        ${setup}
+        document.activeElement?.blur(); // showModal's own focus: the fallback starts from the page
+        const took = window.__kineticTest.kit.focusTopDialog();
+        const at = document.activeElement;
+        return { took, at: at?.id || at?.tagName.toLowerCase() || null };
+      })()`) as Promise<{ took: boolean; at: string | null }>;
+    // shown last, not last in the page (the top layer is not page order); in it the autofocus
+    // control
+    expect(
+      await top(`window.__show('<button id=a1>A</button>', 1);
+        window.__show('<button id=b1>B</button><button id=b2 data-autofocus>B2</button>', 2, true);`),
+    ).toEqual({ took: true, at: "b2" });
+    // no autofocus: a hidden input and a control that can't take the focus are passed over, and
+    // the close X comes after any other control
+    expect(
+      await top(`window.__show('<header><button id=x data-dialog-close>X</button></header>' +
+        '<input id=h type=hidden><button id=gone style="display:none">Gone</button>' +
+        '<button id=ok>OK</button>', 1);`),
+    ).toEqual({ took: true, at: "ok" });
+    // the X alone: it takes it
+    expect(
+      await top(
+        `window.__show('<button id=x data-dialog-close>X</button><input type=hidden>', 1);`,
+      ),
+    ).toEqual({ took: true, at: "x" });
+    // nothing that takes the focus: the dialog itself, even with no tabindex of its own
+    expect(await top(`window.__show('<p>Words</p>', 1).id = 'plain';`)).toEqual({
+      took: true,
+      at: "plain",
+    });
+    // none open (or none modal): nothing takes it
+    expect(
+      await top(`const d = window.__show('<button id=n>N</button>', 1); d.close(); d.show();`),
+    ).toMatchObject({ took: false });
+    await a.ui("window.__clear()");
+  });
+
   it("a menu opened from the keyboard focuses its first item; arrows move; Esc returns focus", async () => {
     const a = await openKit();
     // The showcase's View menu (the MoreButton before it opens nothing there), reached by keyboard:
@@ -284,7 +345,7 @@ describe("kit behaviour", () => {
     press(a, "Enter");
     await vi.waitFor(async () => expect(await invalid()).toBe("true"), { timeout: INPUT_WAIT_MS });
     expect(await hexValue()).toBe("#12"); // the draft stays
-    await vi.waitFor(async () => expect(await tip()).toContain("Not a colour."), {
+    await vi.waitFor(async () => expect(await tip()).toContain("Not a color."), {
       timeout: INPUT_WAIT_MS,
     });
     expect(await tip()).toContain("Type 6 digits, like #ff6a4d.");
@@ -628,6 +689,26 @@ describe("menu highlight", () => {
   };
   const ACTIVE = "document.activeElement?.textContent";
 
+  it("a move over the item under the pointer selects it, even with no enter (keys moved away)", async () => {
+    // Windows found it: a menu that opens under a resting pointer, or arrow keys that move the
+    // selection off the hovered item, leave the pointer inside an item it never entered again
+    const a = await open();
+    await clickFile(a);
+    const items = (await a.ui(ITEMS)) as Item[];
+    const r =
+      (await a.ui(`(() => { const r = document.querySelector('[role=menu] [role=menuitem]').getBoundingClientRect();
+      return [Math.round(r.left + 20), Math.round(r.top + r.height / 2)]; })()`)) as number[];
+    const [x, y] = [r[0] as number, r[1] as number];
+    a.input({ type: "mouseMove", x, y });
+    await a.waitFor(`${ACTIVE} === ${JSON.stringify(items[0]?.text)}`, { label: "first by hover" });
+    press(a, "Down");
+    await a.waitFor(`${ACTIVE} === ${JSON.stringify(items[1]?.text)}`, { label: "second by key" });
+    a.input({ type: "mouseMove", x: x + 6, y });
+    await a.waitFor(`${ACTIVE} === ${JSON.stringify(items[0]?.text)}`, {
+      label: "the item under the pointer selected again by a move within it",
+    });
+  });
+
   it("opened by click, ArrowDown selects the first item (a disabled one too: it takes focus)", async () => {
     const a = await open();
     await clickFile(a);
@@ -727,6 +808,61 @@ describe("menu highlight", () => {
     expect(await a.ui("document.querySelectorAll('[role=menu]').length")).toBe(1);
     expect(await a.ui(ACTIVE)).toBe(item);
     press(a, "Escape");
+  });
+
+  it("labels start at one x in every menu; a check sits in the item's leading padding", async () => {
+    const a = await open();
+    // Full Screen on, so Window has a checked item (its check drawn) beside unchecked ones
+    press(a, "F11");
+    await vi.waitFor(
+      async () => expect(await a.ui("window.kinetic.window.isFullScreen()")).toBe(true),
+      { timeout: INPUT_WAIT_MS },
+    );
+    /** Opens a menu bar menu by its title and reads each item: its label's left edge, its
+        check's box (when drawn), and the menu's left edge. */
+    const read = async (title: string) => {
+      await a.ui(
+        `[...document.querySelectorAll('.k-menubar-btn')].find(b => b.textContent === ${JSON.stringify(title)}).click()`,
+      );
+      await a.waitFor("!!document.querySelector('[role=menu]')", { label: `${title} menu open` });
+      await a.waitFor(ANIMATIONS_DONE, { label: "the menu's fade finished" });
+      const r =
+        (await a.ui(`(() => { const m = document.querySelector('[role=menu]').getBoundingClientRect();
+        return [...document.querySelectorAll('[role=menu] [role^=menuitem]')].map(b => {
+          const l = b.querySelector('.k-menu-label').getBoundingClientRect();
+          const c = b.querySelector('.k-menu-check svg')?.getBoundingClientRect();
+          return { text: b.querySelector('.k-menu-label').textContent, checked: b.getAttribute('aria-checked'),
+            menu: m.left, label: l.left - m.left, check: c ? { left: c.left - m.left, right: c.right - m.left } : null };
+        }); })()`)) as {
+          text: string;
+          checked: string | null;
+          menu: number;
+          label: number;
+          check: { left: number; right: number } | null;
+        }[];
+      return r;
+    };
+    const win = await read("Window");
+    await shot(a, "menu-window-checked.png");
+    press(a, "Escape");
+    await a.waitFor("!document.querySelector('[role=menu]')", { label: "Window menu closed" });
+    const help = await read("Help");
+    await shot(a, "menu-help.png");
+    press(a, "Escape");
+    const on = win.find((i) => i.checked === "true");
+    const off = win.find((i) => i.checked !== "true");
+    expect(on, "a checked item in Window").toBeDefined();
+    expect(off, "an unchecked item in Window").toBeDefined();
+    // Window (with checks) and Help (none) start their labels at the same x
+    expect(win[0]?.label).toBe(help[0]?.label);
+    // a checked label sits where an unchecked one does
+    expect(on?.label).toBe(off?.label);
+    // the check lies inside the menu, left of its label, and only the checked item draws one
+    expect(on?.check).not.toBeNull();
+    expect(on?.check?.left).toBeGreaterThanOrEqual(0);
+    expect(on?.check?.right).toBeLessThanOrEqual(on?.label ?? 0);
+    expect(win.filter((i) => i.check).map((i) => i.text)).toEqual([on?.text]);
+    press(a, "F11");
   });
 });
 
@@ -1000,6 +1136,7 @@ describe.each([
 
     // move away, then reach a tab with the keyboard (the focus ring and the close reveal)
     a.input({ type: "mouseMove", x: 1, y: 1 });
+    // input-read: the move only takes the pointer away; this sets the focus and reads nothing
     await a.ui("[...document.querySelectorAll('.k-menubar-btn')].at(-1).focus()");
     await tabInto(a, "[data-dock]");
     expect(await a.ui("document.activeElement?.matches('.dv-tab:focus-visible')")).toBe(true);

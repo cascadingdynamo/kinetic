@@ -6,7 +6,7 @@ export const dock = {
   "layout.compact.suggest": {
     text: "The Compact layout fits this window better",
     slot: "toast",
-    note: "Toast, once, when the window is narrow. Compact is a layout preset's name.",
+    note: "Toast, once per run, when a project is open and the window is narrow. Compact is a layout preset's name.",
   },
   "layout.compact.use": {
     text: "Use Compact",

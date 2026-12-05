@@ -31,7 +31,7 @@ export const settingsDialog = {
   "settings.dialog.tab.noProject": {
     text: "Open a project to change its settings.",
     slot: "tooltip",
-    note: "Tooltip of the Project segment of the Settings dialog while no project is open (the segment is greyed out).",
+    note: "Tooltip of the Project segment of the Settings dialog while no project is open (the segment is grayed out).",
   },
   "settings.dialog.sections": {
     text: "Sections",
@@ -56,12 +56,12 @@ export const settingsDialog = {
   "settings.dialog.resetSection.none": {
     text: "Every setting in {section} is at its default.",
     slot: "tooltip",
-    note: "Tooltip of the greyed-out Reset {section} item: nothing in the shown section differs from its default. {section} is the section's name (Appearance).",
+    note: "Tooltip of the grayed-out Reset {section} item: nothing in the shown section differs from its default. {section} is the section's name (Appearance).",
   },
   "settings.dialog.resetAll.none": {
     text: "Every Kinetic setting here is at its default.",
     slot: "tooltip",
-    note: "Tooltip of the greyed-out Reset All item: no Kinetic setting on the shown tab differs from its default (extension settings don't count).",
+    note: "Tooltip of the grayed-out Reset All item: no Kinetic setting on the shown tab differs from its default (extension settings don't count).",
   },
   "settings.resetAll.confirm.title": {
     text: "Reset all settings?",
@@ -139,9 +139,64 @@ export const settingsDialog = {
     note: "Tooltip and accessible name of the round-arrow button at the end of a setting's row, there while the value differs from the default and shown while the pointer is over the row or the focus is in it. {value} is the default it goes back to, as shown: 100%, On, English...",
   },
   "settings.row.restart": {
-    text: "Applies after Kinetic restarts",
+    text: "Applies after a restart",
     slot: "status",
-    note: "Tooltip of the badge (a power symbol) on a setting that takes effect the next time the app starts (Language).",
+    note: "Tooltip of the badge (a clockwise circular arrow) on a setting that takes effect the next time the app starts (Language).",
+  },
+  "settings.restart.pending": {
+    text: "{count, plural, one {{names} applies after a restart} other {{names} apply after a restart}}",
+    slot: "status",
+    note: "Tooltip and accessible name of the status bar badge (a clockwise circular arrow) shown while a changed setting waits for a restart; clicking it offers Restart Now. {names} lists the settings' names, joined as the language joins a list (Language and Runs Kept); {count} is how many.",
+  },
+  "settings.restart.title": {
+    text: "Restart Kinetic?",
+    slot: "confirm",
+    note: "Title of the question shown when the Settings dialog closes with a changed setting that applies after a restart (or the status bar's restart badge is clicked).",
+  },
+  "settings.restart.body": {
+    text: "{count, plural, one {{names} applies after a restart. Kinetic saves {project}, then closes and opens it again. Undo history starts fresh.} other {{names} apply after a restart. Kinetic saves {project}, then closes and opens it again. Undo history starts fresh.}}",
+    slot: "description",
+    note: "The restart question's text while a project is open: which settings wait, then what restarting does. {names} lists the changed settings' names, joined as the language joins a list (Language and Runs Kept); {count} is how many; {project} is the open project's folder name. The history of Undo is not kept across a restart.",
+  },
+  "settings.restart.bodyNone": {
+    text: "{count, plural, one {{names} applies after a restart. Kinetic saves your settings, then closes and opens again.} other {{names} apply after a restart. Kinetic saves your settings, then closes and opens again.}}",
+    slot: "description",
+    note: "The restart question's text when no project is open: which settings wait, then what restarting does. {names} lists the changed settings' names, joined as the language joins a list (Language and Runs Kept); {count} is how many.",
+  },
+  "settings.restart.now": {
+    text: "Restart Now",
+    slot: "button",
+    note: "Restart prompt's main button: saves everything, closes Kinetic and starts it again.",
+  },
+  "settings.restart.saving": {
+    text: "Saving…",
+    slot: "button",
+    note: "The restart prompt's main button while Restart Now saves everything before closing Kinetic; it can't be pressed then.",
+  },
+  "settings.restart.later": {
+    text: "Later",
+    slot: "button",
+    note: "Restart prompt button: closes the prompt; the changes wait for the next start, and the status bar shows a restart badge until then.",
+  },
+  "settings.restart.afterwards": {
+    text: "Restart Kinetic Afterwards",
+    slot: "label",
+    note: "Checkbox, unticked, in the Import Settings and Reset All questions when the change includes a setting that applies after a restart (Language): ticked, the change is made, then Kinetic saves everything, closes and starts again. Unticked, the change waits for the next start.",
+  },
+  "settings.import.busy": {
+    text: "Importing…",
+    slot: "button",
+    note: "The Import button of the 'Import settings?' question while the settings are written; it can't be pressed then.",
+  },
+  "settings.resetAll.busy": {
+    text: "Resetting…",
+    slot: "button",
+    note: "The Reset All button of the 'Reset all settings?' question while the settings are reset; it can't be pressed then.",
+  },
+  "settings.restart.failed": {
+    text: "Couldn't save before restarting, so Kinetic is still running",
+    slot: "toast",
+    note: "Warning toast when Restart Now couldn't write the settings or the project first: nothing was restarted.",
   },
   "settings.row.machine": {
     text: "Saved on this computer only, not in exported settings",
@@ -246,7 +301,7 @@ export const settingsDialog = {
   "settings.video.background.title": {
     text: "Background",
     slot: "label",
-    note: "Settings dialog, Project tab, Video section: row label of the video's background colour.",
+    note: "Settings dialog, Project tab, Video section: row label of the video's background color.",
   },
   "settings.video.size.value": {
     text: "{width} × {height}",

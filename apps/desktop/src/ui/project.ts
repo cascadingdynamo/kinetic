@@ -176,13 +176,19 @@ export async function closeProject(): Promise<void> {
   void refreshRecent();
 }
 
-/** The window's title: the project's name and Kinetic's, marked while the project has errors. */
-export const titleFor = (name: string | null, hasErrors = false): string =>
+/**
+ * The window's title: the project's name and Kinetic's, marked while the project is read-only
+ * (a lasting state, as office apps mark a read-only document; it wins, since a newer file isn't
+ * checked) or has errors.
+ */
+export const titleFor = (name: string | null, hasErrors = false, readOnly = false): string =>
   name === null
     ? t("app.name")
-    : hasErrors
-      ? t("app.window.titleErrors", { project: userText(name) })
-      : t("app.window.title", { project: userText(name) });
+    : readOnly
+      ? t("app.window.titleReadOnly", { project: userText(name) })
+      : hasErrors
+        ? t("app.window.titleErrors", { project: userText(name) })
+        : t("app.window.title", { project: userText(name) });
 
 /**
  * The one toast after a payload: only a failure (the folder is gone, or a broken change is not
@@ -228,7 +234,8 @@ export function connectProject(): () => void {
     if (p.reason === "open") {
       clearHistory();
       clearProjectValues();
-      markProjectOpen();
+      // what its restart settings are using: the values it opened with
+      markProjectOpen(p.prefs ?? {}, p.localPrefs);
       // main sends them with the open, so the first frame has them (the remembered safe-zone
       // set, never None first); asked for only if a payload came without them
       if (p.localPrefs) setLocalValues(p.localPrefs);
@@ -251,6 +258,8 @@ export function connectProject(): () => void {
     titleFor(
       s.project?.name ?? null,
       allProblems(s).some((p) => p.severity === "error"),
+      // the same check as the badge's and the Preview notice's, so the three never disagree
+      s.project?.load.readOnly === "newer-version",
     );
   let shown = titleOf(useStore.getState());
   void win.setTitle(shown).catch(() => {});

@@ -4,7 +4,14 @@
  */
 
 import { formatColor } from "@kinetic/engine";
-import { type CSSProperties, type ReactNode, useCallback, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { t, userText } from "../../shared/strings/index.js";
 import {
   AlertIcon,
@@ -22,7 +29,6 @@ import {
   HistoryIcon,
   InfoIcon,
   KeyframeIcon,
-  KineticMark,
   LayoutIcon,
   LockIcon,
   LoopIcon,
@@ -69,7 +75,7 @@ import { Select } from "./kit/Select.js";
 import { Slider } from "./kit/Slider.js";
 import { StatusItem } from "./kit/StatusItem.js";
 import { TextField } from "./kit/TextField.js";
-import { Toast, ToastStack } from "./kit/Toast.js";
+import { Toast, type ToastAction, ToastStack } from "./kit/Toast.js";
 import { Toggle } from "./kit/Toggle.js";
 import { Tooltip } from "./kit/Tooltip.js";
 import type { Text } from "./kit/text.js";
@@ -292,8 +298,20 @@ function logGesture(el: HTMLElement | null, what: string): void {
 export function KitShowcase({
   toast,
 }: {
-  toast: (text: Text<"toast">, tone?: "ok" | "bad") => void;
+  toast: (text: Text<"toast">, tone?: "ok" | "bad" | "info", actions?: ToastAction[]) => void;
 }) {
+  // The picture has one toast with choices, raised here through the kit's own Toast, so the
+  // look baselines do not depend on when the app raises its own (the Compact suggestion waits
+  // for a project, which the showcase never has).
+  const sampleRaised = useRef(false);
+  useEffect(() => {
+    if (sampleRaised.current) return;
+    sampleRaised.current = true;
+    toast(t("layout.compact.suggest"), "info", [
+      { label: t("layout.compact.use"), run: () => {} },
+      { label: t("layout.compact.dismiss"), run: () => {} },
+    ]);
+  }, [toast]);
   const [playing, setPlaying] = useState(false);
   const [loop, setLoop] = useState(true);
   const [name, setName] = useState("hello-short");
@@ -328,7 +346,7 @@ export function KitShowcase({
     { label: u("Zoom to Fit"), shortcut: "Shift+Z", onSelect: () => {} },
     { label: u("Actual Size"), shortcut: "Ctrl+1", onSelect: () => {} },
     { separator: true as const },
-    // a checked item (exemplar E02): checked while on, a check mark in its own column
+    // a checked item (exemplar E02): checked while on, its check in the item's leading padding
     {
       label: u("Full Screen"),
       shortcut: "F11",
@@ -872,9 +890,6 @@ export function KitShowcase({
       <section className="k-kit-panel k-kit-wide" aria-label="Icons">
         <h3 className="k-kit-head">Icons</h3>
         <div className="k-kit-icons">
-          <Tile name="KineticMark">
-            <KineticMark />
-          </Tile>
           <Tile name="PlayIcon">
             <PlayIcon />
           </Tile>

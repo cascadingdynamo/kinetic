@@ -772,6 +772,71 @@ describe("settings dialog", () => {
     });
   });
 
+  describe("the language has no row reset", () => {
+    const LANG = "kinetic.appearance.language";
+    const SHIPPED = join(
+      dirname(fileURLToPath(import.meta.url)),
+      "../../src/shared/strings/locales",
+    );
+    it("no reset on hover or focus for Language; Interface Size has one; Reset All and Reset Appearance reset both", async () => {
+      const dir = newProfileDir();
+      writeFileSync(
+        join(dir, "settings.json"),
+        JSON.stringify({ version: 2, values: { [LANG]: "en-GB", [UI_SCALE]: 1.5 } }),
+      );
+      try {
+        app = await launchApp({ size: [1280, 800], userDataDir: dir, localesDir: SHIPPED });
+        const a = app;
+        await openDialog(a);
+        await click(a, "[data-settings] .k-seclist-item[data-value=appearance]");
+        await until(a, `!!document.querySelector('${row(LANG)}')`);
+        // the row really is changed (en-GB is not the default), so a missing reset means the
+        // setting has none, not that it is at its default
+        await until(a, `document.querySelector('${row(LANG)} select')?.value === "en-GB"`);
+        await hover(a, row(LANG));
+        await a.settle();
+        expect(await a.ui(`!!document.querySelector('${row(LANG)} [data-reset]')`)).toBe(false);
+        expect(await a.ui(`!!document.querySelector('${row(LANG)} .k-settings-reset')`)).toBe(true);
+        await a.ui(
+          `document.querySelector('${row(LANG)} select, ${row(LANG)} [role=radio]')?.focus()`,
+        );
+        await a.settle();
+        expect(await a.ui(`!!document.querySelector('${row(LANG)} [data-reset]')`)).toBe(false);
+        await hover(a, row(UI_SCALE));
+        await until(a, `!!document.querySelector('${row(UI_SCALE)} [data-reset]')`);
+        await pickMore(a, "Reset All");
+        await answer(a, "action");
+        await until(a, `${stored("user", UI_SCALE)}.then(v => v === null)`);
+        await until(a, `${stored("user", LANG)}.then(v => v === null)`);
+      } finally {
+        await app?.quit();
+        app = undefined;
+        removeTestDir(dir);
+      }
+    });
+    it("Reset Appearance resets the language too", async () => {
+      const dir = newProfileDir();
+      writeFileSync(
+        join(dir, "settings.json"),
+        JSON.stringify({ version: 2, values: { [LANG]: "en-GB", [UI_SCALE]: 1.5 } }),
+      );
+      try {
+        app = await launchApp({ size: [1280, 800], userDataDir: dir, localesDir: SHIPPED });
+        const a = app;
+        await openDialog(a);
+        await click(a, "[data-settings] .k-seclist-item[data-value=appearance]");
+        await until(a, `!!document.querySelector('${row(LANG)}')`);
+        await pickMore(a, "Reset Appearance");
+        await until(a, `${stored("user", UI_SCALE)}.then(v => v === null)`);
+        await until(a, `${stored("user", LANG)}.then(v => v === null)`);
+      } finally {
+        await app?.quit();
+        app = undefined;
+        removeTestDir(dir);
+      }
+    });
+  });
+
   describe("the kit's confirmation: description, safe button and busy state", () => {
     it("its sentence is the dialog's description; Later is focused; a running action keeps it open", async () => {
       app = await launchApp({ size: [1280, 800] });
@@ -1485,6 +1550,7 @@ describe("settings import and export (plan Task 11)", () => {
       app = await launchApp({ size: [1280, 800], userDataDir: dir, settingsFile: file });
       await app.ui("window.__kineticTest.api.runCommand('app.settings.export').then(() => 0)");
       await until(app, toastText("Settings exported"));
+      await app.whenSettled(); // the toast can come before the file is flushed
       const exported = JSON.parse(readFileSync(file, "utf8"));
       expect(exported).toEqual({
         kind: "kinetic-settings",
@@ -1555,6 +1621,7 @@ describe("settings import and export (plan Task 11)", () => {
       await openDialog(app);
       await pick(app, "Export Settings");
       await until(app, said("done", "Settings exported"));
+      await app.whenSettled(); // the notice can come before the file is flushed
       expect(JSON.parse(readFileSync(file, "utf8")).values).toEqual({ [UI]: 1.25 });
       // the same message again is said again: the live region is emptied, then filled
       await app.ui(`(() => {

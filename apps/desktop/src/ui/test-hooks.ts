@@ -1,6 +1,7 @@
 /** Test handles on `window`: only the integration driver, or KINETIC_TEST_HOOKS=1, turns them on. */
 
 type HookName =
+  | "__kineticCompactHint"
   | "__kineticLayout"
   | "__kineticPreview"
   | "__kineticSettled"
@@ -46,9 +47,11 @@ export interface TestInput {
    * Resolves once `n` markers have been handled and two animation frames have run since (so the
    * work the earlier input caused has rendered). Rejects if the marker is not seen within
    * `timeoutMs`, and again if, once it is, no frames come within `framesMs` (default
-   * `timeoutMs`; a launch's first frame waits on the GPU process and gets longer).
+   * `timeoutMs`; a launch's first frame waits on the GPU process and gets longer). `framesMs`
+   * null: resolves as soon as the marker is handled, with no frame wait (the harness's ordering
+   * of a read after input, input-order.ts).
    */
-  whenMarker(n: number, timeoutMs?: number, framesMs?: number): Promise<number>;
+  whenMarker(n: number, timeoutMs?: number, framesMs?: number | null): Promise<number>;
 }
 
 type InputTarget = HookTarget &
@@ -141,8 +144,10 @@ export function installTestInput(target: InputTarget = window as never): TestInp
     },
     whenMarker(n, timeoutMs = 5000, framesMs = timeoutMs) {
       return new Promise<number>((resolve, reject) => {
+        const then = () =>
+          framesMs === null ? resolve(markers) : twoFrames(n, framesMs, resolve, reject);
         if (markers >= n) {
-          twoFrames(n, framesMs, resolve, reject);
+          then();
           return;
         }
         const timer = target.setTimeout(() => {
@@ -154,7 +159,7 @@ export function installTestInput(target: InputTarget = window as never): TestInp
           n,
           done: () => {
             target.clearTimeout(timer);
-            twoFrames(n, framesMs, resolve, reject);
+            then();
           },
         };
         waiting.push(entry);

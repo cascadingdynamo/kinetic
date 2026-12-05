@@ -9,6 +9,12 @@ export const Rect = defineComponent<{ w: number; h: number; fill: string; radius
     fill: p.color({ default: "#ffffff" }),
     radius: p.number({ min: 0, default: 0 }),
   },
+  bounds: (props, env) => ({
+    x: env.width / 2 - props.w / 2,
+    y: env.height / 2 - props.h / 2,
+    width: props.w,
+    height: props.h,
+  }),
   draw(ctx, props, time) {
     ctx.fillStyle = props.fill;
     ctx.beginPath();

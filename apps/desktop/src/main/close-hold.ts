@@ -27,12 +27,47 @@ export function setCloseHeld(wc: WebContents, on: boolean): void {
   else held.delete(wc);
 }
 
-/** Holds `win`'s close while its page has a question open. */
-export function holdWindowClose(win: BrowserWindow): void {
+/**
+ * Would `win`'s close be held now (a question open, and not a system quit)? The quit hold asks
+ * this first, so a quit that will be cancelled ends nothing (end-run.ts).
+ */
+export function closeHeld(win: BrowserWindow): boolean {
+  // a window already gone is never held: its webContents getter throws once it is destroyed
+  // (a normal close quits the app from window-all-closed, after the window has gone)
+  if (systemQuit || win.isDestroyed()) return false;
+  const wc = win.webContents;
+  return !wc.isDestroyed() && held.has(wc);
+}
+
+/**
+ * Holds `win`'s close while its page has a question open. With `quitFirst`, a close that isn't
+ * held (the close button, Alt+F4) doesn't close the window yet: it becomes the app's quit, whose
+ * one ending (`endRun`, end-run.ts) runs while the page is still there to save what it holds; the
+ * quit's own close afterwards (`quitting()` true) passes.
+ */
+export function holdWindowClose(
+  win: BrowserWindow,
+  o: {
+    quitFirst?: {
+      quitting: () => boolean;
+      quit: () => void;
+      /** A question held the quit's own close: the quit is cancelled (the next close quits). */
+      cancelled?: () => void;
+    };
+  } = {},
+): void {
   const wc = win.webContents;
   win.on("close", (e) => {
-    if (systemQuit || !held.has(wc) || wc.isDestroyed()) return;
+    if (!closeHeld(win)) {
+      const q = o.quitFirst;
+      if (q && !q.quitting()) {
+        e.preventDefault();
+        q.quit();
+      }
+      return;
+    }
     e.preventDefault();
+    if (o.quitFirst?.quitting()) o.quitFirst.cancelled?.();
     // a close from the taskbar can reach a minimised or hidden window: bring it, and the
     // question, forward
     if (win.isMinimized()) win.restore();

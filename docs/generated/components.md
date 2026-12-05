@@ -7,7 +7,7 @@
 | Prop | Kind | Default | Limits | Animatable |
 |---|---|---|---|---|
 | text | text | `"Caption"` | - | no |
-| font | asset | (none) | font asset | no |
+| font | asset | (none) | font asset | yes |
 | size | number | `48` | min 1 | yes |
 | color | color | `"#ffffff"` | - | yes |
 | boxColor | color | `"#000000cc"` | - | yes |
@@ -26,10 +26,10 @@
 
 | Prop | Kind | Default | Limits | Animatable |
 |---|---|---|---|---|
-| asset | asset | (none) | image asset | no |
+| asset | asset | (none) | image asset | yes |
 | w | number | `400` | min 0 | yes |
 | h | number | `400` | min 0 | yes |
-| fit | select | `"cover"` | options: cover, contain, stretch | no |
+| fit | select | `"cover"` | options: cover, contain, stretch | yes |
 
 ## Rect
 
@@ -45,9 +45,29 @@
 | Prop | Kind | Default | Limits | Animatable |
 |---|---|---|---|---|
 | text | text | `"Text"` | - | no |
-| font | asset | (none) | font asset | no |
+| font | asset | (none) | font asset | yes |
 | size | number | `64` | min 1 | yes |
 | color | color | `"#ffffff"` | - | yes |
-| align | select | `"center"` | options: left, center, right | no |
+| align | select | `"center"` | options: left, center, right | yes |
 | maxWidth | number | `0` | min 0 | yes |
 | lineHeight | number | `1.2` | min 0.5 | yes |
+
+# Modifiers
+
+A clip's `modifiers` list (project format) uses these types. They stack in list order: the first applies to the clip, each next one to the result.
+
+## Blur
+
+| Prop | Kind | Default | Limits | Animatable |
+|---|---|---|---|---|
+| radius | number | `4` | min 0; max 200 | yes |
+
+## Shadow
+
+| Prop | Kind | Default | Limits | Animatable |
+|---|---|---|---|---|
+| color | color | `"#000000"` | - | yes |
+| blur | number | `24` | min 0; max 200 | yes |
+| x | number | `0` | - | yes |
+| y | number | `8` | - | yes |
+| opacity | number | `0.6` | min 0; max 1 | yes |
