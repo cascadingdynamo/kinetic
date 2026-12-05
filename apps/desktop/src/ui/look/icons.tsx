@@ -30,20 +30,10 @@ export function IconSizeProvider({
   return <IconSizeContext.Provider value={size}>{children}</IconSizeContext.Provider>;
 }
 
-function Svg({
-  size: ownSize,
-  accent,
-  children,
-}: {
-  size?: IconSize | undefined;
-  accent?: boolean;
-  children: ReactNode;
-}) {
+function Svg({ size: ownSize, children }: { size?: IconSize | undefined; children: ReactNode }) {
   const inherited = useContext(IconSizeContext);
   const size = ownSize ?? inherited ?? "md";
-  const cls = ["k-icon", size !== "md" && `k-icon--${size}`, accent && "k-icon--accent"]
-    .filter(Boolean)
-    .join(" ");
+  const cls = ["k-icon", size !== "md" && `k-icon--${size}`].filter(Boolean).join(" ");
   return (
     <svg
       className={cls}
@@ -61,15 +51,6 @@ function Svg({
   );
 }
 
-/** The Kinetic mark: a frame with a forward wedge. */
-export function KineticMark({ size }: IconProps) {
-  return (
-    <Svg size={size} accent>
-      <rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2.5" />
-      <path d="M6.5 5.5v5l4-2.5z" fill="currentColor" />
-    </Svg>
-  );
-}
 export function PlayIcon({ size }: IconProps) {
   return (
     <Svg size={size}>

@@ -80,10 +80,6 @@ textarea {
   width: var(--k-icon-lg);
   height: var(--k-icon-lg);
 }
-/* The Kinetic mark draws in the accent. */
-.k-icon--accent {
-  color: var(--k-accent);
-}
 
 .k-kbd {
   font-family: var(--k-font);
