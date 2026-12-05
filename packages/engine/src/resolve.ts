@@ -1,6 +1,8 @@
 import type { ComponentRegistry, DrawTime } from "./component.js";
 import { type Animatable, resolveAnimatable } from "./keyframes.js";
-import { type PropDef, p, propValueSchema } from "./props.js";
+import type { ModifierRegistry } from "./modifiers/define.js";
+import { BUILTIN_MODIFIERS } from "./modifiers/registry.js";
+import { PROP_KIND_TRAITS, type PropDef, p, propValueSchema } from "./props.js";
 import { defaultTransform, TRANSFORM_KEYS, type Transform } from "./transform.js";
 
 /** Minimal structural view of a project; the project package's `Project` satisfies it. */
@@ -11,6 +13,25 @@ export interface ResolvableClip {
   duration: number;
   props: Record<string, unknown>;
   transform?: Partial<Record<keyof Transform, Animatable<number>>>;
+  /** Absent means true. A disabled clip is not drawn or heard. */
+  enabled?: boolean;
+  /** Applied in order; a disabled one (enabled: false) is left out. */
+  modifiers?: ReadonlyArray<{
+    id: string;
+    type: string;
+    enabled?: boolean;
+    props: Record<string, unknown>;
+  }>;
+}
+
+/** The part of an audio clip the mix needs. */
+export interface ResolvableAudioClip {
+  id: string;
+  asset: string;
+  from: number;
+  duration: number;
+  volume?: number;
+  enabled?: boolean;
 }
 
 export interface ResolvableProject {
@@ -22,9 +43,31 @@ export interface ResolvableProject {
     background: string;
   };
   tracks: ReadonlyArray<
-    | { kind: "visual"; clips: ReadonlyArray<ResolvableClip> }
-    | { kind: "audio"; clips: ReadonlyArray<unknown> }
+    | { kind: "visual"; clips: ReadonlyArray<ResolvableClip>; hidden?: boolean }
+    | { kind: "audio"; clips: ReadonlyArray<unknown>; muted?: boolean }
   >;
+}
+
+/**
+ * The audio clips an audio mix plays: those on audio tracks that are not muted, minus disabled
+ * clips. (Locked tracks still play: a lock is an editing rule.)
+ *
+ * Kinetic has no audio export yet, so nothing calls this today. It is the required entry point
+ * for that mix (and any audio preview): build the mix from this list, never from
+ * `project.tracks` directly, so muted tracks and disabled clips stay silent.
+ */
+export function audibleAudioClips(project: {
+  tracks: ReadonlyArray<{ kind: string; clips: ReadonlyArray<unknown>; muted?: boolean }>;
+}): ResolvableAudioClip[] {
+  const out: ResolvableAudioClip[] = [];
+  for (const track of project.tracks) {
+    if (track.kind !== "audio" || track.muted === true) continue;
+    // The cast relies on the project schema having validated audio clips.
+    for (const clip of track.clips as ReadonlyArray<ResolvableAudioClip>) {
+      if (clip.enabled !== false) out.push(clip);
+    }
+  }
+  return out;
 }
 
 export interface DrawItem {
@@ -33,8 +76,18 @@ export interface DrawItem {
   props: Record<string, unknown>;
   transform: Transform;
   time: Omit<DrawTime, "random">;
-  /** Props (and "transform.<key>") that fell back to their default. */
+  /** The clip's enabled, known modifiers in order, props resolved for this frame. */
+  modifiers?: ResolvedModifier[];
+  /**
+   * Props (and "transform.<key>", "modifiers.<id>.<prop>") that fell back to their default, and
+   * "modifiers.<id>" for a modifier of an unknown type (left out).
+   */
   propIssues: string[];
+}
+
+export interface ResolvedModifier {
+  type: string;
+  props: Record<string, unknown>;
 }
 
 export interface DrawList {
@@ -48,14 +101,38 @@ export interface DrawList {
 const numberSchema = propValueSchema(p.number());
 
 function resolveProp(def: PropDef, value: unknown, frame: number): unknown {
-  switch (def.kind) {
-    case "number":
-    case "int":
-    case "color":
-      return resolveAnimatable(value as Animatable<unknown>, frame, def.kind);
-    default:
-      return value;
+  const { interp } = PROP_KIND_TRAITS[def.kind];
+  return interp === "none" ? value : resolveAnimatable(value as Animatable<unknown>, frame, interp);
+}
+
+/**
+ * Resolves `raw` against `defs` at `frame`: a missing value takes its default, an invalid one
+ * takes its default and its name (with `prefix`) goes into `issues`.
+ */
+function resolveProps(
+  defs: Record<string, PropDef>,
+  raw: Record<string, unknown>,
+  frame: number,
+  issues: string[],
+  prefix = "",
+): Record<string, unknown> {
+  const props: Record<string, unknown> = {};
+  for (const [name, pd] of Object.entries(defs)) {
+    const value = raw[name];
+    if (value === undefined) {
+      props[name] = structuredClone(pd.default);
+      continue;
+    }
+    // Leftover keys in object values are only warnings: drop them, keep the value.
+    const parsed = propValueSchema(pd, { unknownKeys: "strip" }).safeParse(value);
+    if (parsed.success) {
+      props[name] = resolveProp(pd, parsed.data, frame);
+    } else {
+      props[name] = structuredClone(pd.default);
+      issues.push(prefix + name);
+    }
   }
+  return props;
 }
 
 /** Pure: what is on screen at `frame`, in draw order (track 0 first). */
@@ -63,6 +140,7 @@ export function resolveFrame(
   project: ResolvableProject,
   components: ComponentRegistry,
   frame: number,
+  modifierDefs: ModifierRegistry = BUILTIN_MODIFIERS,
 ): DrawList {
   const { width, height, fps, durationFrames, background } = project.settings;
   if (!Number.isInteger(frame) || frame < 0 || frame >= durationFrames) {
@@ -72,8 +150,9 @@ export function resolveFrame(
   }
   const items: DrawItem[] = [];
   for (const track of project.tracks) {
-    if (track.kind !== "visual") continue;
+    if (track.kind !== "visual" || track.hidden === true) continue;
     for (const clip of track.clips) {
+      if (clip.enabled === false) continue;
       if (frame < clip.from || frame >= clip.from + clip.duration) continue;
       const propIssues: string[] = [];
 
@@ -88,24 +167,19 @@ export function resolveFrame(
         }
       }
 
-      const props: Record<string, unknown> = {};
       const def = components.get(clip.component);
-      if (def) {
-        for (const [name, pd] of Object.entries(def.props)) {
-          const raw = clip.props[name];
-          if (raw === undefined) {
-            props[name] = structuredClone(pd.default);
-            continue;
-          }
-          // Leftover keys in object values are only warnings: drop them, keep the value.
-          const parsed = propValueSchema(pd, { unknownKeys: "strip" }).safeParse(raw);
-          if (parsed.success) {
-            props[name] = resolveProp(pd, parsed.data, frame);
-          } else {
-            props[name] = structuredClone(pd.default);
-            propIssues.push(name);
-          }
+      const props = def ? resolveProps(def.props, clip.props, frame, propIssues) : {};
+
+      const modifiers: ResolvedModifier[] = [];
+      for (const m of clip.modifiers ?? []) {
+        if (m.enabled === false) continue;
+        const md = modifierDefs.get(m.type);
+        if (!md) {
+          propIssues.push(`modifiers.${m.id}`);
+          continue;
         }
+        const mp = resolveProps(md.props, m.props, frame, propIssues, `modifiers.${m.id}.`);
+        modifiers.push({ type: m.type, props: mp });
       }
 
       const clipFrame = frame - clip.from;
@@ -114,6 +188,7 @@ export function resolveFrame(
         component: clip.component,
         props,
         transform,
+        ...(clip.modifiers ? { modifiers } : {}),
         time: {
           frame,
           clipFrame,

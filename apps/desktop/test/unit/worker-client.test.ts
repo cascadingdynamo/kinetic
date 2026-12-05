@@ -38,7 +38,8 @@ class FakeWorker {
   }
   /** Answers a bitmap request. */
   bitmap(frame: number, clipErrors: ClipError[] = []): void {
-    this.reply({ type: "bitmap", frame, bitmap: { frame } as unknown as ImageBitmap, clipErrors });
+    const bitmap = { frame } as unknown as ImageBitmap;
+    this.reply({ type: "bitmap", frame, bitmap, clipErrors, bounds: {} });
   }
   requests(): Extract<ToWorker, { type: "bitmap" }>[] {
     return this.sent.filter((m) => m.type === "bitmap");

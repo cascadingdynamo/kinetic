@@ -1,8 +1,18 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { BUILTIN_COMPONENTS, type PropDef } from "@kinetic/engine";
+import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS, type PropDef } from "@kinetic/engine";
 import { VIDEO_FORMATS } from "@kinetic/project";
 import { cliMarkdown } from "../../apps/desktop/src/main/cli-commands.ts";
+import {
+  FACT_KEYS,
+  FACT_PROFILES,
+  FACTS,
+  type FactName,
+  factNames,
+  factValues,
+  meets,
+  PROFILE_ABOUT,
+} from "../../apps/desktop/src/shared/machine-facts.ts";
 import {
   CORE_SECTIONS,
   CORE_SETTINGS,
@@ -43,6 +53,21 @@ generators.push({
     )) {
       parts.push(
         `## ${def.name}\n`,
+        "| Prop | Kind | Default | Limits | Animatable |",
+        "|---|---|---|---|---|",
+        ...Object.entries(def.props).map(([n, d]) => propRow(n, d)),
+        "",
+      );
+    }
+    parts.push(
+      "# Modifiers\n",
+      "A clip's `modifiers` list (project format) uses these types. They stack in list order: the first applies to the clip, each next one to the result.\n",
+    );
+    for (const def of [...BUILTIN_MODIFIERS.values()].sort((a, b) =>
+      a.type.localeCompare(b.type),
+    )) {
+      parts.push(
+        `## ${def.type}\n`,
         "| Prop | Kind | Default | Limits | Animatable |",
         "|---|---|---|---|---|",
         ...Object.entries(def.props).map(([n, d]) => propRow(n, d)),
@@ -127,7 +152,7 @@ export function settingsMarkdown(
   const parts = [
     "# Settings\n",
     "Every setting Kinetic declares, from the settings registry. How scopes, files and import and export work: [the settings guide](../guide/settings.md). Only `user` settings travel in an exported settings file.\n",
-    "Applies: `live` takes effect at once, `restart` from the next launch. Agent: an agent may change it (`allowed`), must ask you first (`ask`) or may not change it (`blocked`); declared only, nothing enforces it yet.\n",
+    "Applies: `live` takes effect at once, `restart` from the next launch. Row reset: `none` means its row has no reset button (the language is individual, so the row never offers the default); Reset All and Reset Section still reset it. Agent: an agent may change it (`allowed`), must ask you first (`ask`) or may not change it (`blocked`); declared only, nothing enforces it yet.\n",
   ];
   for (const sec of ordered) {
     const rows = settings.filter((d) => d.section === sec.id);
@@ -137,8 +162,8 @@ export function settingsMarkdown(
       continue;
     }
     parts.push(
-      "| Setting | Id | Scope | Type | Default | Applies | Agent |",
-      "|---|---|---|---|---|---|---|",
+      "| Setting | Id | Scope | Type | Default | Applies | Row reset | Agent |",
+      "|---|---|---|---|---|---|---|---|",
       ...rows.map((d) => {
         const cells = [
           english(d.title),
@@ -147,6 +172,7 @@ export function settingsMarkdown(
           settingType(d),
           settingDefault(d),
           d.applies ?? "live",
+          d.rowReset === false ? "none" : "",
           agentAccessOf(d),
         ];
         return `| ${cells.map(cell).join(" | ")} |`;
@@ -158,6 +184,76 @@ export function settingsMarkdown(
 }
 
 generators.push({ out: "docs/generated/settings.md", generate: async () => settingsMarkdown() });
+
+// Machine facts (ADR 0012): every fact and its values, the machines Kinetic is tested as, and
+// everything that declares `requires`.
+
+/** Something that exists only on some machines: what kind of thing, its id, its `requires`. */
+export interface MachineDependent {
+  kind: string;
+  id: string;
+  requires: readonly FactName[];
+}
+
+/**
+ * `dependents` is everything that declares `requires`; #174 passes the commands (later settings,
+ * status items and panels) from the generator below.
+ */
+export function machineFactsMarkdown(dependents: readonly MachineDependent[] = []): string {
+  const profiles = Object.entries(FACT_PROFILES);
+  const parts = [
+    "# Machine facts\n",
+    "What differs between the machines Kinetic runs on. Main reads these facts once at startup (`apps/desktop/src/main/machine-facts.ts`); the UI reads them through `machineFacts()` and never checks the platform itself. Something that exists only on some machines declares `requires: [...]` with the names below: every fact named must hold, and two values of one fact mean either. What doesn't apply is hidden everywhere. Why: [ADR 0012](../decisions/0012-machine-facts.md).\n",
+    "## Facts\n",
+  ];
+  for (const key of FACT_KEYS) {
+    const fact = FACTS[key];
+    parts.push(
+      `### \`${key}\`\n`,
+      `${fact.about}\n`,
+      "| Name | Means |",
+      "|---|---|",
+      ...factValues(key).map(
+        (v) => `| \`${key}:${v}\` | ${cell((fact.values as Record<string, string>)[v] ?? "")} |`,
+      ),
+      "",
+    );
+  }
+  parts.push(
+    "## Machines tested\n",
+    "Equal platforms: tests that pin what each machine shows run under every one of these.\n",
+    `| Machine | ${FACT_KEYS.map((k) => `\`${k}\``).join(" | ")} | Stands for |`,
+    `|---|${FACT_KEYS.map(() => "---|").join("")}---|`,
+    ...profiles.map(
+      ([name, f]) =>
+        `| ${name} | ${factNames(f)
+          .map((n) => `\`${n}\``)
+          .join(" | ")} | ${cell(PROFILE_ABOUT[name as keyof typeof PROFILE_ABOUT])} |`,
+    ),
+    "",
+    "## What differs by machine\n",
+  );
+  if (dependents.length === 0) {
+    parts.push("Nothing declares `requires` yet.\n");
+  } else {
+    parts.push(
+      "| Kind | Id | Requires | Shows on |",
+      "|---|---|---|---|",
+      ...dependents.map((d) => {
+        const on = profiles.filter(([, f]) => meets(d.requires, f)).map(([n]) => n);
+        const req = d.requires.map((n) => `\`${n}\``).join(", ");
+        return `| ${d.kind} | \`${d.id}\` | ${req} | ${on.join(", ") || "none of these"} |`;
+      }),
+      "",
+    );
+  }
+  return parts.join("\n");
+}
+
+generators.push({
+  out: "docs/generated/machine-facts.md",
+  generate: async () => machineFactsMarkdown(),
+});
 
 async function render(g: Generator): Promise<string> {
   return `${HEADER}\n${await g.generate()}`;

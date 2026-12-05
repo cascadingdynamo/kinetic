@@ -563,8 +563,9 @@ describe("safe zones: registered settings (Task 18)", () => {
     expect(await a.ui(`document.querySelector('${ROW} .k-settings-label').textContent`)).toBe(
       "Show Optional Areas",
     );
+    // the Preview section's rows: this one and Show Time Ruler (#178)
     expect(await a.ui("document.querySelectorAll('[data-settings] .k-settings-row').length")).toBe(
-      1,
+      2,
     );
     expect(await switchOn(a)).toBe("true");
     await closeSettings(a);

@@ -36,6 +36,7 @@ type Cmd =
   | { id: number; cmd: "errors" }
   | { id: number; cmd: "title" }
   | { id: number; cmd: "closeWindow" }
+  | { id: number; cmd: "windowShown" }
   | { id: number; cmd: "zoom" }
   | { id: number; cmd: "clipboard" }
   | { id: number; cmd: "nativeMenu" }
@@ -296,6 +297,15 @@ startWindowApp({
   wc.on("console-message", (e) => {
     if (e.level === "error") errors.push(e.message);
   });
+  // KINETIC_WINDOW_MODE=shown: the off-screen window marked shown, so what acts only on a visible
+  // window runs (the ending's hide, ending-window.ts); it still draws off-screen, nothing appears
+  if (process.env.KINETIC_WINDOW_MODE === "shown") app.window.show();
+  // the window's hides (the ending hides it: `hideWindow` in end-run.ts), for `windowShown` and
+  // the quit's answer
+  let hides = 0;
+  app.window.on("hide", () => {
+    hides++;
+  });
   // A shown window gets keyboard focus from the OS; the hidden off-screen one has to ask for it,
   // or the page never has focus and :focus / :focus-visible never match.
   app.window.focus();
@@ -489,6 +499,8 @@ startWindowApp({
         return clipboard.readText();
       case "title":
         return app.window.getTitle();
+      case "windowShown":
+        return { visible: app.window.isVisible(), hides };
       case "closeWindow":
         // the OS asking the window to close (its close button, Alt+F4); a held close stays open
         app.window.close();
@@ -596,7 +608,15 @@ startWindowApp({
         .quit((written, error) =>
           answer(
             error === undefined
-              ? { result: { ok: true, written, notes: app.endingNotes(), pids: appPids() } }
+              ? {
+                  result: {
+                    ok: true,
+                    written,
+                    notes: app.endingNotes(),
+                    windowHides: hides,
+                    pids: appPids(),
+                  },
+                }
               : { error: errInfo(error) },
           ),
         )

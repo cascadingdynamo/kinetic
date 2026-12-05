@@ -106,7 +106,8 @@ const OPT_OUTS: Record<string, OptOut> = {
   'look/kit/Notice.tsx: .join(" ");': CLASS_LIST,
   'look/kit/Viewport.tsx: .join(" ");': CLASS_LIST,
   'look/kit/Dialog.tsx: .join(" ")}': CLASS_LIST,
-  'look/icons.tsx: .join(" ");': CLASS_LIST,
+  'look/icons.tsx: const cls = ["k-icon", size !== "md" && `k-icon--${size}`].filter(Boolean).join(" ");':
+    CLASS_LIST,
   'look/kit/RowButton.tsx: className={["k-rowbtn", className].filter(Boolean).join(" ")}':
     CLASS_LIST,
   'look/kit/Kbd.tsx: return <kbd className={["k-kbd", className].filter(Boolean).join(" ")}>{children}</kbd>;':
@@ -158,6 +159,7 @@ const OPT_OUTS: Record<string, OptOut> = {
     "a saved layout's stored English default title, rewritten when a panel id is renamed (data, matched as stored; the tab shows the registry's translated title)",
   'extensions/check-count/index.ts: title: "Check count",': EXTENSION_NAME,
   'extensions/sandbox-status/index.ts: title: "Sandbox status",': EXTENSION_NAME,
+  'extensions/read-only-status/index.ts: title: "Read-only status",': EXTENSION_NAME,
   'checks/builtin-sources.ts: if (p.file === undefined) return p.path.length > 0 ? p.path.join(".") : "";':
     "a JSON path into project.json (fps.value), shown verbatim like a file name",
 };

@@ -68,6 +68,12 @@ interface SettingBase {
   /** Default "ask". */
   agent?: AgentAccess;
   /**
+   * `false`: the row has no reset button, because "the default" is not a neutral choice for
+   * this setting (the language is individual: a button offering English would be wrong for
+   * someone who doesn't read it). Reset All and Reset {section} still reset it. Default true.
+   */
+  rowReset?: boolean;
+  /**
    * Whether extensions may read it (`api.settings.get`). Every Kinetic setting is readable except
    * those agents may not touch (`agent: "blocked"`); `"read"` opts such a one in.
    */

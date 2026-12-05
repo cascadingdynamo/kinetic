@@ -10,29 +10,59 @@
 //   --min-mem-gb G  refuse to start, or to start another run, with less memory available
 //                   (default 2.5); 0 turns the check off
 //   --self-test     also print the busy-loop and thread counts (for the runner's own tests)
+//   --estimate MIN, --long "<reason>", --needed-by "<what waits on it>"   the heavy lock's hold
+//                   (#176): the estimate is the runs times the last run's time, with a margin
+//                   (else the kind's typical time); an --estimate over 30 min needs --long, a
+//                   worked-out one only warns. Between runs the runner gives
+//                   the lock way to waiting work (the busy loops stop meanwhile), unless
+//                   --needed-by; 10 min past its estimate it stops unless re-justified with
+//                   `node scripts/heavy-lock.mjs extend "<reason>"`
 // The busy loops are worker threads inside this process, so they end with it, even on SIGKILL.
 // Each run is its own process group, stopped on exit, SIGINT, SIGTERM, SIGHUP or a crash. On the
 // virtual-display path the wrapper starts vitest (and Electron) in a further group of their own;
 // the wrapper ends that group on SIGTERM, and when the runner has to SIGKILL (a wedged wrapper,
-// a crash) it kills that group too, found through the wrapper's state file.
-import { spawn, spawnSync } from "node:child_process";
+// a crash) it kills that group too, found through the wrapper's state file. Each run's group is
+// guarded by the heavy lock before it starts (spawnGuarded), so if the runner itself is
+// SIGKILLed the lock's holder ends the run (SIGTERM first, so the wrapper ends its own groups)
+// before the lock goes.
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { availableParallelism, freemem, constants as osConstants } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
-import { acquireHeavyLock, GAVE_UP, maxWaitS } from "./heavy-lock.mjs";
+import {
+  acquireHeavyLock,
+  DEFAULT_ESTIMATE_MS,
+  GAVE_UP,
+  lastDuration,
+  maxWaitS,
+  parseHoldFlags,
+  recordDuration,
+  spawnGuarded,
+  withMargin,
+} from "./heavy-lock.mjs";
 import { isMain } from "./is-main.mjs";
 import { killRecorded } from "./test-integration.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const GB = 2 ** 30;
 const USAGE =
-  "usage: npm run test:integration:stress -- [files...] [--load N] [--runs R] [--min-mem-gb G] [--gpu-delay S]";
+  "usage: npm run test:integration:stress -- [files...] [--load N] [--runs R] [--min-mem-gb G] [--gpu-delay S]\n" +
+  '         [--estimate MIN] [--long "<reason>"] [--needed-by "<what waits on it>"]';
 
 /** Reads the command line. Throws a message naming the bad option. */
-export function parseArgs(argv, { cpus, platform = process.platform }) {
-  const opts = { files: [], load: cpus, runs: 3, minMemGb: 2.5, gpuDelay: 0, selfTest: false };
+export function parseArgs(all, { cpus, platform = process.platform }) {
+  const { flags, rest: argv } = parseHoldFlags(all);
+  const opts = {
+    files: [],
+    load: cpus,
+    runs: 3,
+    minMemGb: 2.5,
+    gpuDelay: 0,
+    selfTest: false,
+    hold: flags,
+  };
   const number = (name, raw, { min, integer }) => {
     const n = Number(raw);
     if (
@@ -72,6 +102,24 @@ export function parseArgs(argv, { cpus, platform = process.platform }) {
       `--gpu-delay works only on Linux (this is ${platform}); it would do nothing here`,
     );
   return opts;
+}
+
+/** The time-history key of one run of `files` under load. */
+export const runKey = (files) => `stress-run ${files.join(" ")}`.trimEnd();
+
+/**
+ * The hold's estimate in ms: --estimate, else the runs times one run's last recorded time
+ * (under load, else a plain integration run of the same files) with a margin (withMargin),
+ * else the runs times the kind's typical time.
+ * `last(key)` reads the history.
+ */
+export function stressEstimateMs(opts, last) {
+  if (opts.hold?.estimateMin) return opts.hold.estimateMin * 60_000;
+  const plain = `integration ${opts.files.join(" ")}`.trimEnd();
+  const perRun = last(runKey(opts.files)) ?? last(plain);
+  // a recorded time gets a margin for a slower session; the kind's typical time is one already
+  if (perRun) return withMargin(opts.runs * perRun);
+  return opts.runs * DEFAULT_ESTIMATE_MS[opts.files.length > 0 ? "files" : "suite"];
 }
 
 /** The environment of each run: the GPU delay, when asked for, for the Electron harness. */
@@ -214,8 +262,19 @@ if (isMain(import.meta.url)) {
   // One machine-wide lock for all the runs (each run sees it held and does not wait again);
   // the memory floor is checked once it is ours, so a waiting runner does not judge too early.
   // A stress session is long anyway: it waits as long as it takes, unless told otherwise.
+  let lock;
   try {
-    await acquireHeavyLock({ maxWait: maxWaitS(process.env, 0) });
+    lock = await acquireHeavyLock({
+      maxWait: maxWaitS(process.env, 0),
+      units: true,
+      key: `stress ${opts.runs} ${opts.files.join(" ")}`.trimEnd(),
+      // --estimate is given outright (the cap refuses it without --long); else worked out
+      ...(opts.hold.estimateMin
+        ? { estimateMs: opts.hold.estimateMin * 60_000 }
+        : { typicalMs: stressEstimateMs(opts, (k) => lastDuration(k)) }),
+      ...(opts.hold.longReason ? { longReason: opts.hold.longReason } : {}),
+      ...(opts.hold.neededBy ? { neededBy: opts.hold.neededBy } : {}),
+    });
   } catch (e) {
     console.error(`stress: ${e.message}`);
     process.exit(e.code === "GAVE_UP" ? GAVE_UP : 2);
@@ -249,11 +308,14 @@ if (isMain(import.meta.url)) {
 
   baseThreads = threadCount();
   report("before");
-  for (let i = 0; i < opts.load; i++) {
-    const w = new Worker("for (;;) {}", { eval: true });
-    workers.add(w);
-    w.on("exit", () => workers.delete(w));
-  }
+  const startLoad = () => {
+    for (let i = 0; i < opts.load; i++) {
+      const w = new Worker("for (;;) {}", { eval: true });
+      workers.add(w);
+      w.on("exit", () => workers.delete(w));
+    }
+  };
+  startLoad();
   report("started");
   const gpu = opts.gpuDelay > 0 ? `, GPU process ${opts.gpuDelay} s late` : "";
   console.log(`stress: ${opts.load} busy loop(s), ${opts.runs} run(s)${gpu}, ${mem.message}`);
@@ -271,14 +333,14 @@ if (isMain(import.meta.url)) {
       }
     }
     const t0 = Date.now();
-    child = spawn(process.execPath, [command, ...opts.files], {
+    child = spawnGuarded(lock, process.execPath, [command, ...opts.files], {
       stdio: "inherit",
       env: runEnv(process.env, opts),
       // its own process group, so a stop reaches the wrapper and kwin. vitest and Electron run
       // in the wrapper's own detached group: the wrapper ends it on SIGTERM, and killGroup
       // finds it through the wrapper's state file for a SIGKILL.
       detached: !isWindows,
-    });
+    }).child;
     const result = await new Promise((resolve) => {
       child.on("error", (e) => resolve({ code: null, sig: null, error: e }));
       child.on("exit", (c, s) => resolve({ code: c, sig: s }));
@@ -293,6 +355,8 @@ if (isMain(import.meta.url)) {
       } catch {
         // a recorded process went away between the check and the kill
       }
+      // the run's group is gone: the holder forgets it, so a reuse of its number is never hit
+      if (!groupAlive(child.pid)) await lock.unguard(child.pid);
     }
     child = null;
     const secs = ((Date.now() - t0) / 1000).toFixed(1);
@@ -305,6 +369,24 @@ if (isMain(import.meta.url)) {
         ? `signal ${result.sig}`
         : `exit ${result.code}`;
     console.log(`stress: run ${i}/${opts.runs}: ${ok ? "pass" : "fail"} (${how}, ${secs} s)`);
+    // only a run that held the lock itself is a real one (tests run fakes under a held lock)
+    if (ok && lock.mode === "flock") recordDuration(runKey(opts.files), Date.now() - t0);
+    // a unit boundary: nothing of this session runs now (#176)
+    if (i < opts.runs && !stopping) {
+      const d = lock.decide({ progress: `run ${i}/${opts.runs} done` });
+      if (d.action === "stop") {
+        console.error(`stress: ${d.message}`);
+        refused = true;
+        break;
+      }
+      if (d.action === "giveWay") {
+        // the busy loops would load the machine under the other job: they stop meanwhile
+        await stopLoad();
+        await lock.giveWay(d.to, (line) => console.error(`stress: ${line}`));
+        if (stopping) break;
+        startLoad();
+      }
+    }
   }
   if (stopping) await new Promise(() => {}); // the signal handler finishes and exits
   await stopLoad();

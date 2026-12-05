@@ -1,11 +1,11 @@
 /** The menu bar's items come from the command registry; whether one is greyed goes through `isAvailable`. */
 
-import { createElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { registerCommand } from "../../src/ui/commands/registry.js";
+import { menuName, registerCommand } from "../../src/ui/commands/registry.js";
 import type { MenuItemEntry } from "../../src/ui/look/kit/Menu.js";
-import { MenuTitle, menuBarCategories, menuBarItems } from "../../src/ui/shell/MenuBar.js";
+import { menuBarCategories, menuBarItems } from "../../src/ui/shell/MenuBar.js";
 
 const offs: (() => void)[] = [];
 afterEach(() => {
@@ -59,20 +59,17 @@ describe("menu bar items", () => {
   });
 });
 
-describe("the Kinetic menu is the mark and the name (owner: no separate brand label)", () => {
-  it("its title is the Kinetic mark (hidden from screen readers) and the name, so its name stays 'Kinetic'", () => {
-    const html = renderToStaticMarkup(createElement(MenuTitle, { category: "Settings" }));
-    expect(html).toContain('aria-hidden="true"');
-    expect(html).toContain("k-icon--accent");
-    expect(html.replace(/<[^>]*>/g, "")).toBe("Kinetic");
+describe("the Kinetic menu is its name alone (the window's icon already shows the brand)", () => {
+  it("its title is the text 'Kinetic', and the menu bar draws no mark", () => {
+    expect(menuName("Settings")).toBe("Kinetic");
+    const source = readFileSync(
+      fileURLToPath(new URL("../../src/ui/shell/MenuBar.tsx", import.meta.url)),
+      "utf8",
+    );
+    expect(source).not.toContain("look/icons");
   });
 
-  it("the other menus' titles are their names alone", () => {
-    const html = renderToStaticMarkup(createElement(MenuTitle, { category: "File" }));
-    expect(html).toBe("File");
-  });
-
-  it("is always the first menu, even with none of its commands available, so the mark never goes", () => {
+  it("is always the first menu, even with none of its commands available, so the name never goes", () => {
     expect(menuBarCategories(new Set(["File", "View"]), false)).toEqual([
       "Settings",
       "File",

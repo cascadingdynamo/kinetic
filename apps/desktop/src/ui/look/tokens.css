@@ -196,6 +196,8 @@
   --k-iconbtn-caption-w: 120px; /* an icon button with a name (the Preview's Safe Zones button) */
   --k-menu-chooser-w: 264px; /* a chooser menu (width="chooser"): one width whatever is chosen */
   --k-menu-max-w: 360px; /* a longer label ends in an ellipsis */
+  /* a menu item's leading padding, in every menu: room for a chosen item's check before its label */
+  --k-menu-item-pad: calc(var(--k-space-1) * 2 + var(--k-icon-sm));
   --k-dialog-w: 480px;
   --k-dialog-w-wide: 720px; /* a dialog made for reading (the crash report) */
   --k-dialog-settings-w: 760px; /* the Settings dialog: one fixed size whatever it shows */

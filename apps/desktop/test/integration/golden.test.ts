@@ -16,6 +16,7 @@ import { fileURLToPath } from "node:url";
 import { PNG } from "pngjs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Driver, startDriver } from "./electron-harness.js";
+import { fixtureWithFont } from "./fixture-with-font.js";
 import { compareFrame, GOLDEN_SALT, localSetHint, planFrame, stampFile } from "./golden-compare.js";
 import { machineId } from "./machine-id.js";
 
@@ -23,6 +24,16 @@ const here = dirname(fileURLToPath(import.meta.url));
 const example = join(here, "..", "..", "..", "..", "examples", "hello-short");
 const root = join(here, "..", "golden");
 const FRAMES = [0, 45, 200, 420];
+/** A v2 project: a hidden track and a disabled clip must leave only the red badge. */
+const flagsExample = join(here, "..", "fixtures", "v2-flags");
+/**
+ * Modifiers (top row, then bottom): 5 a Shadow with keyframed x, over a square whose Shadow and
+ * Blur are off; 15 a Blur, same square; 25 a Caption with a Shadow; 35 a Shadow then Blur stack,
+ * over a turned and scaled square with a Shadow; 45 a Blur on a rect larger than the frame (no
+ * faded edge); 55 a Shadow on a square half above the frame (its off-frame half still casts).
+ * The fixture uses the shared test font.
+ */
+const modifiersExample = fixtureWithFont("modifiers");
 const machine = machineId(GOLDEN_SALT);
 const stampPath = stampFile(root, process.platform);
 const stamp = existsSync(stampPath) ? readFileSync(stampPath, "utf8").trim() : undefined;
@@ -39,6 +50,7 @@ beforeAll(async () => {
 });
 afterAll(async () => {
   await d?.quit();
+  modifiersExample.dispose();
 });
 
 const write = (file: string, bytes: Buffer) => {
@@ -46,60 +58,67 @@ const write = (file: string, bytes: Buffer) => {
   writeFileSync(file, bytes);
 };
 
-describe("hello-short golden frames", () => {
-  for (const frame of FRAMES) {
-    it(`frame ${frame} matches its golden`, async (ctx) => {
-      const r = await d.call<{ png: string; problems: unknown[]; clipErrors: unknown[] }>({
-        cmd: "render",
-        dir: example,
-        frame,
-      });
-      expect(r.problems).toEqual([]);
-      expect(r.clipErrors).toEqual([]);
-      const bytes = Buffer.from(r.png, "base64");
-      const plan = planFrame(
-        root,
-        process.platform,
-        `hello-short-${frame}.png`,
-        process.env,
-        existsSync,
-        machine,
-        stamp,
-      );
-      switch (plan.kind) {
-        case "skip":
-          console.warn(plan.why);
-          ctx.skip(plan.why);
-          return;
-        case "write":
-          write(plan.file, bytes);
-          if (plan.stamp) write(plan.stamp, Buffer.from(`${machine}\n`));
-          return;
-        case "create":
-          write(plan.file, bytes);
-          throw new Error(`golden created, review and commit it: ${plan.file}`);
-      }
-      if (plan.from === "other" && !process.env.CI && !hinted) {
-        hinted = true;
-        // Straight to stderr: vitest hides the console output of a test that passes.
-        writeSync(2, `${localSetHint(root, process.platform)}\n`);
-      }
-      const actual = PNG.sync.read(bytes);
-      const expected = PNG.sync.read(readFileSync(plan.file));
-      expect([actual.width, actual.height]).toEqual([expected.width, expected.height]);
-      const cmp = compareFrame(actual, expected, plan.tolerance);
-      if (!cmp.ok) {
-        const out = plan.file.replace(/\.png$/, ".diff.png");
-        writeFileSync(out, PNG.sync.write(cmp.diff));
-        const how = process.env.CI
-          ? ""
-          : plan.from === "committed"
-            ? REWRITE_COMMITTED
-            : REWRITE_LOCAL;
-        throw new Error(
-          `frame ${frame}: ${cmp.differing} pixels (${(cmp.ratio * 100).toFixed(3)} %) differ from ${plan.file} (max ${plan.tolerance.maxDiffRatio * 100} %); diff image: ${out}${how}`,
+const SETS = [
+  { name: "hello-short", dir: example, frames: FRAMES },
+  { name: "v2-flags", dir: flagsExample, frames: [10] },
+  { name: "modifiers", dir: modifiersExample.dir, frames: [5, 15, 25, 35, 45, 55] },
+];
+for (const set of SETS) {
+  describe(`${set.name} golden frames`, () => {
+    for (const frame of set.frames) {
+      it(`frame ${frame} matches its golden`, async (ctx) => {
+        const r = await d.call<{ png: string; problems: unknown[]; clipErrors: unknown[] }>({
+          cmd: "render",
+          dir: set.dir,
+          frame,
+        });
+        expect(r.problems).toEqual([]);
+        expect(r.clipErrors).toEqual([]);
+        const bytes = Buffer.from(r.png, "base64");
+        const plan = planFrame(
+          root,
+          process.platform,
+          `${set.name}-${frame}.png`,
+          process.env,
+          existsSync,
+          machine,
+          stamp,
         );
-      }
-    });
-  }
-});
+        switch (plan.kind) {
+          case "skip":
+            console.warn(plan.why);
+            ctx.skip(plan.why);
+            return;
+          case "write":
+            write(plan.file, bytes);
+            if (plan.stamp) write(plan.stamp, Buffer.from(`${machine}\n`));
+            return;
+          case "create":
+            write(plan.file, bytes);
+            throw new Error(`golden created, review and commit it: ${plan.file}`);
+        }
+        if (plan.from === "other" && !process.env.CI && !hinted) {
+          hinted = true;
+          // Straight to stderr: vitest hides the console output of a test that passes.
+          writeSync(2, `${localSetHint(root, process.platform)}\n`);
+        }
+        const actual = PNG.sync.read(bytes);
+        const expected = PNG.sync.read(readFileSync(plan.file));
+        expect([actual.width, actual.height]).toEqual([expected.width, expected.height]);
+        const cmp = compareFrame(actual, expected, plan.tolerance);
+        if (!cmp.ok) {
+          const out = plan.file.replace(/\.png$/, ".diff.png");
+          writeFileSync(out, PNG.sync.write(cmp.diff));
+          const how = process.env.CI
+            ? ""
+            : plan.from === "committed"
+              ? REWRITE_COMMITTED
+              : REWRITE_LOCAL;
+          throw new Error(
+            `frame ${frame}: ${cmp.differing} pixels (${(cmp.ratio * 100).toFixed(3)} %) differ from ${plan.file} (max ${plan.tolerance.maxDiffRatio * 100} %); diff image: ${out}${how}`,
+          );
+        }
+      });
+    }
+  });
+}

@@ -38,10 +38,44 @@ export type DrawFn<P> = (
   h: DrawHelpers,
 ) => void;
 
+/** A rectangle in the clip's local units, before its transform. */
+export interface Bounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** How a text would be set: the canvas text state measureText reads. */
+export interface TextStyle {
+  /** CSS font shorthand, e.g. `48px "Inter"`. */
+  font: string;
+  letterSpacing?: string;
+  textAlign?: CanvasTextAlign;
+  textBaseline?: CanvasTextBaseline;
+}
+
+/** What a bounds function may ask: the frame size, fonts and text measurement. */
+export interface BoundsEnv {
+  /** Frame size in pixels (as in DrawTime). */
+  width: number;
+  height: number;
+  /** CSS family name. Throws MissingAssetError if absent. */
+  font(assetId: string): string;
+  measureText(text: string, style: TextStyle): TextMetrics;
+}
+
+/**
+ * The component's content box at these props, in the clip's local units before its transform
+ * (Preview handles draw around it). Props come with defaults filled in, as in draw.
+ */
+export type BoundsFn<P> = (props: P, env: BoundsEnv) => Bounds;
+
 export interface ComponentDef<P> {
   name: string;
   props: Record<string, PropDef>;
   draw: DrawFn<P>;
+  bounds?: BoundsFn<P>;
 }
 
 // biome-ignore lint/suspicious/noExplicitAny: registry holds components of heterogeneous prop types
@@ -51,6 +85,7 @@ export function defineComponent<P>(def: {
   name: string;
   props: Record<string, PropDef>;
   draw: DrawFn<P>;
+  bounds?: BoundsFn<P>;
 }): ComponentDef<P> {
   if (!/^[A-Z][A-Za-z0-9]*$/.test(def.name)) {
     throw new Error(`Component name "${def.name}" must be PascalCase (/^[A-Z][A-Za-z0-9]*$/)`);
@@ -66,5 +101,10 @@ export function defineComponent<P>(def: {
   if (typeof def.draw !== "function") {
     throw new Error(`Component "${def.name}": draw must be a function`);
   }
-  return { name: def.name, props: def.props, draw: def.draw };
+  if (def.bounds !== undefined && typeof def.bounds !== "function") {
+    throw new Error(`Component "${def.name}": bounds must be a function`);
+  }
+  return def.bounds
+    ? { name: def.name, props: def.props, draw: def.draw, bounds: def.bounds }
+    : { name: def.name, props: def.props, draw: def.draw };
 }

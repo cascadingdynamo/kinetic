@@ -9,7 +9,7 @@ import { BadgeGroup } from "../../look/kit/BadgeGroup.js";
  * tooltip and accessible label only) are the owner's key `sandbox-status.label`.
  */
 export function SandboxStatus({ api }: { api: KineticApi }) {
-  if (!api.app.sandboxDisabled) return null;
+  if (api.app.facts.sandbox !== "off") return null;
   return (
     <span data-status="sandbox">
       <BadgeGroup

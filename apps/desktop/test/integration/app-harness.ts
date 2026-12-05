@@ -13,6 +13,7 @@ import { inputOrder } from "./input-order.js";
 import { charOf, type KeyModifier, keyFor } from "./key-chars.js";
 import { settledLoop } from "./settled-loop.js";
 import { TABBABLE, tabFailure, tabLimit } from "./tab-limit.js";
+import { assertTestLive } from "./test-gate.js";
 
 /**
  * A new, empty test profile (userData) folder. All of them live under one parent, so the
@@ -259,6 +260,9 @@ export interface AppHarness {
   clipboardText(): Promise<string>;
   /** The native window's title. */
   title(): Promise<string>;
+  /** Whether the window is visible (`mode: "shown"` launches it so) and how often it was hidden
+      (the ending hides it first: `hideWindow` in end-run.ts). */
+  windowShown(): Promise<{ visible: boolean; hides: number }>;
   /** Asks the window to close, as the OS's close button does; true when it is still open after. */
   closeWindow(): Promise<boolean>;
   /** The page's zoom factor (Interface Size). Input events take window coordinates: multiply a
@@ -286,7 +290,9 @@ export interface AppHarness {
   closeToQuit(): Promise<void>;
   /** Kills the app without letting it quit (as a crash or a power cut would). */
   kill(): Promise<void>;
-  quit(): Promise<void>;
+  /** The app's own quit; resolves with how often the window was hidden by then (the ending
+      hides it first, when it was shown). */
+  quit(): Promise<{ windowHides: number | undefined }>;
   userDataDir: string;
   /** The diagnostics folder this launch writes to. */
   diagnosticsDir: string;
@@ -313,8 +319,10 @@ export async function launchApp(o: {
   /**
    * "offscreen" (default): off-screen rendering, takes input and paints frames. "hidden": a never
    * shown normal window, whose canvases draw like the render host's (for comparing with export).
+   * "shown": off-screen too, but the window is marked shown (`isVisible()` true), so what acts
+   * only on a visible window runs, such as the ending's hide; nothing appears on a screen.
    */
-  mode?: "offscreen" | "hidden";
+  mode?: "offscreen" | "hidden" | "shown";
   /** Exposes the window.__kinetic* handles (default true); false is a normal launch. */
   testHooks?: boolean;
   /** Extra command-line switches for Electron (e.g. "--no-sandbox"). */
@@ -360,7 +368,7 @@ export async function launchApp(o: {
       KINETIC_WINDOW_SIZE: JSON.stringify({ width: o.size[0], height: o.size[1] }),
       ...(o.folder ? { KINETIC_FOLDER: o.folder } : {}),
       ...(o.testHooks === false ? { KINETIC_TEST_HOOKS: "0" } : {}),
-      ...(o.mode === "hidden" ? { KINETIC_WINDOW_MODE: "hidden" } : {}),
+      ...(o.mode === "hidden" || o.mode === "shown" ? { KINETIC_WINDOW_MODE: o.mode } : {}),
       ...(o.openDelayMs ? { KINETIC_TEST_OPEN_DELAY_MS: String(o.openDelayMs) } : {}),
       ...(o.localesDir ? { KINETIC_TEST_LOCALES_DIR: o.localesDir } : {}),
       ...(o.settingsFile ? { KINETIC_TEST_SETTINGS_FILE: o.settingsFile } : {}),
@@ -382,7 +390,12 @@ export async function launchApp(o: {
     handled: () => driver.call({ cmd: "handled", timeoutMs: INPUT_WAIT_MS }),
     evalUi,
   });
-  const { input, settle } = order;
+  const { settle } = order;
+  // refuses input from a test that has ended (test-gate.ts)
+  const input = (ev: AppInput) => {
+    assertTestLive("input");
+    order.input(ev);
+  };
   const whenSettled = (timeoutMs = INPUT_WAIT_MS) =>
     settledLoop(
       {
@@ -471,6 +484,9 @@ export async function launchApp(o: {
     restarts: () => order.readOther(() => driver.call({ cmd: "restarts" })),
     clipboardText: () => order.readOther(() => driver.call<string>({ cmd: "clipboard" })),
     title: () => order.readOther(() => driver.call<string>({ cmd: "title" })),
+    async windowShown() {
+      return await driver.call<{ visible: boolean; hides: number }>({ cmd: "windowShown" });
+    },
     async closeWindow() {
       return (await driver.call<{ open: boolean }>({ cmd: "closeWindow" })).open;
     },
@@ -518,7 +534,7 @@ export async function launchApp(o: {
       await driver.kill();
     },
     async quit() {
-      await driver.quit();
+      return await driver.quit();
     },
   };
   try {
