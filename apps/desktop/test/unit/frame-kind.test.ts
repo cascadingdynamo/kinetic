@@ -22,6 +22,10 @@ import {
   type ValueRequestInit,
 } from "../../src/ui/values/index.js";
 import type { LoadPayload } from "../../src/worker/protocol.js";
+import { standInOverlays } from "./overlay-stand-ins.js";
+
+// the overlays opened here, without the shell's startup
+standInOverlays();
 
 const st = () => useStore.getState();
 const undo: (() => void)[] = [];

@@ -1,14 +1,17 @@
 /**
- * Which command overlay is open: the palette, the shortcut list or the settings (one at a time,
- * so none stacks on another). The palette is in one of two stages: its list, or asking for a
- * value in place (`openPaletteAsk`, filled by `requestValue` in `apps/desktop/src/ui/values/`).
+ * Which command overlay is open (one at a time, so none stacks on another): one of those
+ * registered in the overlay registry (`overlay-registry.ts`: the palette, the shortcut list,
+ * Settings). The palette is in one of two stages: its list, or asking for a value in place
+ * (`openPaletteAsk`, filled by `requestValue` in `apps/desktop/src/ui/values/`).
  */
 import { useSyncExternalStore } from "react";
 import type { Tab } from "../../shared/settings/types.js";
 import { closeHeld } from "../look/kit/close-guard.js";
 import type { Text } from "../look/kit/text.js";
+import { isOverlay, type OverlayId, subscribeOverlays } from "./overlay-registry.js";
 
-export type Overlay = "palette" | "shortcuts" | "settings" | null;
+/** The open overlay's id, or null. The ids are those overlays declare (`OverlayIds`). */
+export type Overlay = OverlayId | null;
 
 /** One value an ask takes: its kind, and what to do with the value entered. `requestValue`
     checks `apply`'s value type against the kind. */
@@ -55,10 +58,19 @@ const subscribe = (l: () => void) => {
 const notify = () => {
   for (const l of listeners) l();
 };
+// an overlay removed while open (an extension stopped, a test's dispose) is closed
+subscribeOverlays(() => {
+  if (current === null || isOverlay(current)) return;
+  current = null;
+  stage = LIST;
+  notify();
+});
 
 /** Opens an overlay (null: closes the open one). The palette opens in its list stage; it asks
-    only through `openPaletteAsk`. */
+    only through `openPaletteAsk`. An id no overlay registered throws (as an unknown command
+    does): the caller asked for something that does not exist. */
 export function setOverlay(o: Overlay): void {
+  if (o !== null && !isOverlay(o)) throw new Error(`No overlay "${o}"`);
   if (o === current) return;
   // an open question holds its overlay: Escape, the X, a click outside and Ctrl+, all end here
   if (current !== null && closeHeld()) return;
@@ -74,7 +86,8 @@ export function getOverlay(): Overlay {
   return current;
 }
 export function useOverlay(): Overlay {
-  return useSyncExternalStore(subscribe, () => current);
+  const get = () => current;
+  return useSyncExternalStore(subscribe, get, get);
 }
 
 /**
@@ -83,6 +96,7 @@ export function useOverlay(): Overlay {
  * False, and nothing opens, while an open question holds the overlay that is open.
  */
 export function openPaletteAsk(ask: AskRequest, back: PaletteListPlace | null): boolean {
+  if (!isOverlay("palette")) throw new Error('No overlay "palette"');
   // an open question holds its overlay (as in `setOverlay`): nothing asks in its place
   if (current !== null && current !== "palette" && closeHeld()) return false;
   current = "palette";

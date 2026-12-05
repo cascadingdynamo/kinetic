@@ -30,6 +30,7 @@ import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } fro
 import { PALETTE_ROWS_ID } from "../../shared/settings/core.js";
 import { t, userText } from "../../shared/strings/index.js";
 import { formatShortcut } from "../commands/keys.js";
+import { registerOverlay } from "../commands/overlay-registry.js";
 import {
   getPaletteStage,
   type PaletteListPlace,
@@ -260,4 +261,14 @@ function sections(
     else out.push({ head: e.section, from: i, rows: [e] });
   });
   return out;
+}
+
+declare module "../commands/overlay-registry.js" {
+  interface OverlayIds {
+    palette: true;
+  }
+}
+/** Registers the palette (Ctrl+K) as the overlay "palette" (at startup: `registerBuiltInOverlays`). */
+export function registerPaletteOverlay(): () => void {
+  return registerOverlay({ id: "palette", component: Palette });
 }

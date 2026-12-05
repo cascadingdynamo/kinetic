@@ -34,6 +34,10 @@ import {
   type ValueKind,
   type ValueType,
 } from "../../src/ui/values/index.js";
+import { standInOverlays } from "./overlay-stand-ins.js";
+
+// the overlays opened here, without the shell's startup
+standInOverlays();
 
 const undo: (() => void)[] = [];
 const keep = (off: () => void) => {

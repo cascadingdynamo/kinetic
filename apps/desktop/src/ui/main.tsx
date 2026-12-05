@@ -33,6 +33,7 @@ import { loadLanguage } from "./settings/language.js";
 import { getValue, loadSettings, registerSetting, setValue } from "./settings/registry.js";
 import { App } from "./shell/App.js";
 import { onEnding, saveForEnding } from "./shell/app-ending.js";
+import { registerBuiltInOverlays } from "./shell/builtin-overlays.js";
 import { lastSessionAnswer } from "./shell/CrashDialog.js";
 import { startCore } from "./shell/core.js";
 import { MenuBar } from "./shell/MenuBar.js";
@@ -128,6 +129,8 @@ exposeForTests("__kineticTest", {
 // The default commands (Undo and Redo among them) come before any extension, so an extension can
 // never take their keys; they live as long as the page.
 registerDefaultCommands();
+// The command overlays (the palette, the shortcut list, Settings), before the shell mounts them.
+registerBuiltInOverlays();
 // An open question (the kit's `confirm`) holds the window's close too: main cancels the close and
 // says so, and the question comes forward (look/kit/close-guard.ts).
 onHeldChange((held) => void window.kinetic?.window.setCloseHeld(held).catch(() => {}));

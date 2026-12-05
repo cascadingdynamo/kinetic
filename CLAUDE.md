@@ -60,6 +60,7 @@ Adding to one of these must not need edits elsewhere.
 |---|---|
 | New panel (node graph, templates, AI tools...) | **Panel registry**: register id, title, component; it reads/writes only the store |
 | New action (menu item, shortcut, anything a user or agent can trigger) | **Command registry**: every action is a named command; shortcuts live only in its definition |
+| Overlay (a dialog a command opens) | **Overlay registry** (`apps/desktop/src/ui/commands/overlay-registry.ts`): register id and component; the shell mounts it, `setOverlay(id)` opens it |
 | A command that edits a value shown in a panel | **Value homes** (`apps/desktop/src/ui/values/`): `requestValue` edits the value's home field when its panel is on screen, else the quick box; never opens a panel |
 | New visual element or effect | **Component registry** (built-ins + the project's own components folder) |
 | New effect applied to any clip (shadow, blur, glow...) | **Modifier registry** (`packages/engine/src/modifiers/`, ADR 0010) |
@@ -77,6 +78,7 @@ Adding to one of these must not need edits elsewhere.
 ### How to add one
 - **Panel:** make a component file in the desktop panels folder. Register `{ id, title, component }` in the panel registry. Read and write only through the store. Add a test that the panel appears in the registry. Import its own stylesheet from the panel module. Guide: `docs/guide/app-shell.md`.
 - **Command:** call `registerCommand({ id, title, category, shortcut?, run })` (built-ins in `apps/desktop/src/ui/commands/defaults.ts`). Never bind keys in components; avoid the reserved keys. Set `needsProject` if it acts on the open project and `requires` if it exists only on some machines, and give it a row in `apps/desktop/test/unit/command-availability.test.ts`. Test that it runs. Guide: `docs/guide/app-shell.md`.
+- **Overlay:** beside its component, declare its id in `OverlayIds` and export a function that calls `registerOverlay({ id, component })`; the component takes `open`. Call it from `registerBuiltInOverlays` (`apps/desktop/src/ui/shell/builtin-overlays.ts`); open it with `setOverlay(id)` from a command. Guide: `docs/guide/app-shell.md`.
 - **Value command:** call `requestValue(kind, { title, apply })` from the command's `run`. A new kind of value: `defineBuiltInValueKind` (or `defineValueKind` with an `<owner>.` id) naming its type and home panel, and a type with `defineValueType` if none fits; the home's field registers with `registerValueHost` while mounted. A command that only works with its panel open sets `needsPanel` instead. Test both answers (home on screen, quick box). Guide: `docs/guide/app-shell.md`.
 - **Check source** (feeds Live Checks): in an extension, call `api.registerCheckSource({ id, get, subscribe })` with an id starting `<owner>.`. Add a contract test. Guide: `docs/guide/app-shell.md`.
 - **Status item:** in an extension, call `api.registerStatusItem({ id, side, order, component })`. The model is `apps/desktop/src/ui/extensions/check-count/`. Guide: `docs/guide/app-shell.md`.

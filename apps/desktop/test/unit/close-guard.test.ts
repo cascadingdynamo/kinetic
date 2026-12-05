@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { closeHeld, holdClose, onHeldChange } from "../../src/ui/look/kit/close-guard.js";
+import { standInOverlays } from "./overlay-stand-ins.js";
+
+// the overlays opened here, without the shell's startup
+standInOverlays();
 
 describe("the close guard", () => {
   it("nothing held: a close goes ahead", () => {

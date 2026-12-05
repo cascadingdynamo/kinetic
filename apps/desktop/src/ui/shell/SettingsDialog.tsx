@@ -36,6 +36,7 @@ import {
 import type { AnySettingDef, SectionDef, Tab } from "../../shared/settings/types.js";
 import { t, type UiText, userText } from "../../shared/strings/index.js";
 import { formatTime, type TimeFormat } from "../../shared/time-format.js";
+import { registerOverlay } from "../commands/overlay-registry.js";
 import { getSettingsTarget, setOverlay } from "../commands/overlays.js";
 import { runCommand } from "../commands/registry.js";
 import { sendDiag } from "../diagnostics.js";
@@ -732,4 +733,14 @@ function VideoRows({ facts }: { facts: readonly VideoFact[] }) {
       ))}
     </>
   );
+}
+
+declare module "../commands/overlay-registry.js" {
+  interface OverlayIds {
+    settings: true;
+  }
+}
+/** Registers the Settings dialog as the overlay "settings" (at startup: `registerBuiltInOverlays`). */
+export function registerSettingsOverlay(): () => void {
+  return registerOverlay({ id: "settings", component: SettingsDialog });
 }

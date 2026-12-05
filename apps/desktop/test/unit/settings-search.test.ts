@@ -31,6 +31,10 @@ import {
 } from "../../src/ui/settings/registry.js";
 import { parseQuery, searchSettings } from "../../src/ui/settings/search.js";
 import { openView, tabView } from "../../src/ui/shell/SettingsDialog.js";
+import { standInOverlays } from "./overlay-stand-ins.js";
+
+// the overlays opened here, without the shell's startup
+standInOverlays();
 
 const UI_SCALE = "kinetic.appearance.uiScale";
 const PALETTE_ROWS = "kinetic.appearance.paletteRows";
