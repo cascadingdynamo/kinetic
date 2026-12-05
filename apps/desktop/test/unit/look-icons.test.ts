@@ -483,7 +483,7 @@ describe("icon drift traps", () => {
     for (const css of [
       ".k-icon { width: 1px; }",
       ".k-icon--sm { width: 1px; }",
-      ".k-icon--accent { color: red; }",
+      ".k-icon--lg { color: red; }",
     ])
       expect(restyleFindings(kit, css), css).toEqual([]);
   });

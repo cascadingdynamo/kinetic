@@ -30,4 +30,4 @@ The light colours are for places outside the app, such as GitHub's light theme a
 
 ## The companion mark in the app
 
-The app shows the brand through its window icon, and the Kinetic menu is text alone, so the app draws no mark today. If the companion mark is needed later, add it to `apps/desktop/src/ui/look/icons.tsx` like any other icon. Keep the `size` prop and the shared `Svg` wrapper, use filled paths with no stroke, and give the wrapper an accent option for its colour ([look.md](../guide/look.md)).
+The app shows the brand through its window icon, and the Kinetic menu is text alone, so the app draws no mark today. If the companion mark is needed later, add it to `apps/desktop/src/ui/look/icons.tsx` like any other icon. Keep the `size` prop and the shared `Svg` wrapper, and use filled paths with no stroke ([look.md](../guide/look.md)). Icons take the text colour today; drawing it in the coral accent needs a colour option added to the wrapper then.
