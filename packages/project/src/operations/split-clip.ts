@@ -7,7 +7,6 @@ import {
   idField,
   isObj,
   type Keyed,
-  lockedProblem,
   mapKeyed,
   noClip,
   type Obj,
@@ -125,8 +124,6 @@ export const splitClip: Operation<SplitClipPayload> = {
   validate(doc, p) {
     const at = findClip(doc, p.clip);
     if (!at) return noClip(p.clip);
-    const locked = lockedProblem(at.track);
-    if (locked) return locked;
     const from = Number(at.clip.from);
     const last = from + Number(at.clip.duration) - 1;
     if (!(p.at > from && p.at <= last))

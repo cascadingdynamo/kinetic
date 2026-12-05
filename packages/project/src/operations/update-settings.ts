@@ -1,0 +1,72 @@
+import { p as props } from "@kinetic/engine";
+import { z } from "zod";
+import { applyMembers, type MemberChange, restoreMembersCall } from "./members.js";
+import { documentResultProblem } from "./rules.js";
+import type { Operation } from "./types.js";
+
+export interface UpdateSettingsPayload {
+  width?: number;
+  height?: number;
+  fps?: number;
+  durationFrames?: number;
+  background?: string;
+}
+
+const NAMES = ["width", "height", "fps", "durationFrames", "background"] as const;
+
+/** A whole number from `min` (to `max`), refused with `message` otherwise. */
+const whole = (message: string, min: number, max = Number.MAX_SAFE_INTEGER) =>
+  z
+    .number({ error: message })
+    .int({ error: message })
+    .min(min, { error: message })
+    .max(max, { error: message })
+    .optional();
+
+const colour = props.color().schema;
+
+const changes = (p: UpdateSettingsPayload): MemberChange[] =>
+  NAMES.filter((n) => p[n] !== undefined).map((name) => ({ name, value: p[name] }));
+
+/**
+ * Changes the video settings (#107): size, fps, duration and background, each only when given.
+ * A duration that ends before a clip is allowed (a check flags the clip). The inverse puts the
+ * old values back exactly (`restoreMembers`).
+ */
+export const updateSettings: Operation<UpdateSettingsPayload> = {
+  type: "updateSettings",
+  schema: z.object({
+    width: whole("width must be a whole number of pixels (1 or more)", 1),
+    height: whole("height must be a whole number of pixels (1 or more)", 1),
+    fps: whole("fps must be a whole number from 1 to 240", 1, 240),
+    durationFrames: whole("durationFrames must be a whole number of frames (1 or more)", 1),
+    background: z
+      .string({ error: "background must be a colour such as #000000" })
+      .refine((v) => colour.safeParse(v).success, {
+        error: "background must be a colour such as #000000",
+      })
+      .optional(),
+  }) as z.ZodType<UpdateSettingsPayload>,
+
+  validate(doc, p) {
+    if (changes(p).length === 0) return `Give at least one setting to change (${NAMES.join(", ")})`;
+    const s = doc.settings;
+    if (typeof s !== "object" || s === null || Array.isArray(s))
+      return "settings in project.json is not an object";
+    return null;
+  },
+
+  apply(doc, p) {
+    return applyMembers(doc, [{ target: "settings", changes: changes(p) }]);
+  },
+
+  check(before, _p, after, ctx) {
+    return documentResultProblem(before, after, ctx);
+  },
+
+  invert(before, p) {
+    return restoreMembersCall(before, [
+      { target: "settings", names: changes(p).map((c) => c.name) },
+    ]);
+  },
+};

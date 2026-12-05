@@ -1,0 +1,41 @@
+import { z } from "zod";
+import { idField } from "./clips.js";
+import { applyMembers, findModifier, restoreMembersCall } from "./members.js";
+import type { Operation } from "./types.js";
+
+export interface SetModifierEnabledPayload {
+  clip: string;
+  modifier: string;
+  /** false turns it off; true takes the member out (absent means on). */
+  enabled: boolean;
+}
+
+/** Turns a modifier on or off (#71). The inverse puts the old member back exactly (`restoreMembers`). */
+export const setModifierEnabled: Operation<SetModifierEnabledPayload> = {
+  type: "setModifierEnabled",
+  schema: z.object({
+    clip: idField,
+    modifier: idField,
+    enabled: z.boolean({ error: "enabled must be true or false" }),
+  }) as z.ZodType<SetModifierEnabledPayload>,
+
+  validate(doc, p) {
+    const m = findModifier(doc, p.clip, p.modifier);
+    return typeof m === "string" ? m : null;
+  },
+
+  apply(doc, p) {
+    return applyMembers(doc, [
+      {
+        target: { clip: p.clip, modifier: p.modifier },
+        changes: [{ name: "enabled", value: p.enabled ? undefined : false }],
+      },
+    ]);
+  },
+
+  invert(before, p) {
+    return restoreMembersCall(before, [
+      { target: { clip: p.clip, modifier: p.modifier }, names: ["enabled"] },
+    ]);
+  },
+};

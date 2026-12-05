@@ -1,0 +1,61 @@
+import { z } from "zod";
+import { CLIP_LABELS, type ClipLabel } from "../schema.js";
+import { findClip, idField, noClip } from "./clips.js";
+import { applyMembers, type MemberChange, restoreMembersCall } from "./members.js";
+import { documentResultProblem } from "./rules.js";
+import type { Operation } from "./types.js";
+
+export interface SetClipMetaPayload {
+  clip: string;
+  /** Shown on the timeline; null takes it out. */
+  name?: string | null;
+  /** A colour label from the fixed list; null takes it out. */
+  label?: ClipLabel | null;
+  /** false disables the clip; true takes the member out (absent means enabled). */
+  enabled?: boolean;
+}
+
+function changes(p: SetClipMetaPayload): MemberChange[] {
+  const out: MemberChange[] = [];
+  if (p.name !== undefined) out.push({ name: "name", value: p.name ?? undefined });
+  if (p.label !== undefined) out.push({ name: "label", value: p.label ?? undefined });
+  if (p.enabled !== undefined) out.push({ name: "enabled", value: p.enabled ? undefined : false });
+  return out;
+}
+
+/**
+ * Sets a clip's name, colour label and enabled flag (#56, #57), each only when given. A new
+ * member goes last; one the clip has stays where it is. The inverse puts the old members back
+ * exactly (`restoreMembers`).
+ */
+export const setClipMeta: Operation<SetClipMetaPayload> = {
+  type: "setClipMeta",
+  schema: z.object({
+    clip: idField,
+    name: z.string({ error: "name must be text, or null to take it out" }).nullable().optional(),
+    label: z
+      .enum(CLIP_LABELS, { error: `label must be one of ${CLIP_LABELS.join(", ")}, or null` })
+      .nullable()
+      .optional(),
+    enabled: z.boolean({ error: "enabled must be true or false" }).optional(),
+  }) as z.ZodType<SetClipMetaPayload>,
+
+  validate(doc, p) {
+    if (changes(p).length === 0) return "Give the clip a name, label or enabled to change";
+    return findClip(doc, p.clip) ? null : noClip(p.clip);
+  },
+
+  apply(doc, p) {
+    return applyMembers(doc, [{ target: { clip: p.clip }, changes: changes(p) }]);
+  },
+
+  check(before, _p, after, ctx) {
+    return documentResultProblem(before, after, ctx);
+  },
+
+  invert(before, p) {
+    return restoreMembersCall(before, [
+      { target: { clip: p.clip }, names: changes(p).map((c) => c.name) },
+    ]);
+  },
+};

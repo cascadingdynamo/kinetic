@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { findClip, idField, lockedProblem, noClip, withClips } from "./clips.js";
+import { findClip, idField, noClip, withClips } from "./clips.js";
 import type { Operation } from "./types.js";
 
 export interface RemoveClipPayload {
@@ -12,9 +12,7 @@ export const removeClip: Operation<RemoveClipPayload> = {
   schema: z.object({ clip: idField }) as z.ZodType<RemoveClipPayload>,
 
   validate(doc, p) {
-    const at = findClip(doc, p.clip);
-    if (!at) return noClip(p.clip);
-    return lockedProblem(at.track);
+    return findClip(doc, p.clip) ? null : noClip(p.clip);
   },
 
   apply(doc, p) {

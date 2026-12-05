@@ -2,7 +2,7 @@
  * Shared parts of the clip operations: finding tracks and clips, copying the document along the
  * path of a change (every other object is shared, never changed), walking a clip's keyframed
  * values, and the rules every clip change must keep (spec §4.1): no overlap on a track, ids
- * unique, integer frames ≥ 0, keys in order, a locked track's clips left alone.
+ * unique, integer frames ≥ 0, keys in order (a locked track is the shared rule in `rules.ts`).
  */
 import { BUILTIN_COMPONENTS, type PropDef } from "@kinetic/engine";
 import { z } from "zod";
@@ -80,7 +80,7 @@ export const noClip = (id: string) => `There is no clip "${id}"`;
 const trackName = (t: Track): string =>
   typeof t.name === "string" && t.name !== "" ? t.name : t.id;
 
-/** The reason when `t` is locked, or null. */
+/** The reason when `t` is locked, or null (`trackLockProblem` gives it for every operation). */
 export function lockedProblem(t: Track): string | null {
   return t.locked === true
     ? `Track "${trackName(t)}" is locked. Unlock it to change its clips.`

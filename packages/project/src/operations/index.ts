@@ -1,19 +1,39 @@
 import { setMemberAt } from "../json-edit.js";
 import type { OperationContext } from "./context.js";
 import { getOperation } from "./registry.js";
+import { trackLockProblem } from "./rules.js";
 import { sameDocument } from "./self-check.js";
-import type { OperationCall, ProjectDoc } from "./types.js";
+import type { Operation, OperationCall, ProjectDoc } from "./types.js";
 
+export { type AddAssetPayload, addAsset } from "./add-asset.js";
 export { type AddClipPayload, addClip } from "./add-clip.js";
+export { type AddModifierPayload, addModifier } from "./add-modifier.js";
+export { type AddTrackPayload, addTrack } from "./add-track.js";
 export { createOperationContext, type IdPrefix, type OperationContext } from "./context.js";
 export { type MoveClipPayload, moveClip } from "./move-clip.js";
-export { getOperation, operationTypes, registerOperation } from "./registry.js";
+export { type MoveModifierPayload, moveModifier } from "./move-modifier.js";
+export { type MuteCheckPayload, muteCheck } from "./mute-check.js";
+export {
+  getOperation,
+  operationTypes,
+  publicOperationTypes,
+  registerOperation,
+} from "./registry.js";
+export { type RemoveAssetPayload, removeAsset } from "./remove-asset.js";
 export { type RemoveClipPayload, removeClip } from "./remove-clip.js";
 export { type RemoveKeyframePayload, removeKeyframe } from "./remove-keyframe.js";
+export { type RemoveModifierPayload, removeModifier } from "./remove-modifier.js";
+export { type RemoveTrackPayload, removeTrack } from "./remove-track.js";
+export { type ReorderTracksPayload, reorderTracks } from "./reorder-tracks.js";
 export { type ReplaceClipsPayload, replaceClips } from "./replace-clips.js";
+export { type ReplaceDocumentPayload, replaceDocument } from "./replace-document.js";
+export { type RestoreMembersPayload, restoreMembers } from "./restore-members.js";
 export { type RestoreValuePayload, restoreValue } from "./restore-value.js";
 export { type SetAnimatedPayload, setAnimated } from "./set-animated.js";
+export { type SetClipGroupPayload, setClipGroup } from "./set-clip-group.js";
+export { type SetClipMetaPayload, setClipMeta } from "./set-clip-meta.js";
 export { type SetKeyframePayload, setKeyframe } from "./set-keyframe.js";
+export { type SetModifierEnabledPayload, setModifierEnabled } from "./set-modifier-enabled.js";
 export {
   isSettingId,
   MAX_PREF_BYTES,
@@ -22,9 +42,12 @@ export {
   setProjectPref,
 } from "./set-project-pref.js";
 export { type SetPropPayload, setProp } from "./set-prop.js";
+export { type SetTrackMetaPayload, setTrackMeta } from "./set-track-meta.js";
 export { type SplitClipPayload, splitClip } from "./split-clip.js";
 export { type TrimClipPayload, trimClip } from "./trim-clip.js";
 export type { Operation, OperationCall, ProjectDoc } from "./types.js";
+export { type UnmuteCheckPayload, unmuteCheck } from "./unmute-check.js";
+export { type UpdateSettingsPayload, updateSettings } from "./update-settings.js";
 
 /**
  * Runs one operation on a parsed document: checks the payload's shape, then `validate`, then
@@ -48,7 +71,7 @@ export function applyOperation(
     const reason = op.validate(doc, payload, ctx);
     if (reason !== null) return { problem: reason };
     const next = op.apply(doc, payload, ctx);
-    const broken = op.check?.(doc, payload, next, ctx) ?? null;
+    const broken = resultProblem(op, doc, payload, next, ctx);
     if (broken !== null) return { problem: broken };
     const inverse = op.invert(doc, payload, next);
     // hard rule 3: a change is made only if its undo would be accepted on the new document
@@ -106,6 +129,22 @@ export interface OperationProblem {
 }
 
 /**
+ * Why the document `apply` made breaks a rule, or null: the shared rules first (a locked track's
+ * clips stay as they are, unless the operation `ignoresTrackLocks`), then the operation's own
+ * `check`.
+ */
+function resultProblem(
+  op: Operation<unknown>,
+  before: ProjectDoc,
+  payload: unknown,
+  after: ProjectDoc,
+  ctx: OperationContext,
+): string | null {
+  const locked = op.ignoresTrackLocks ? null : trackLockProblem(before, after);
+  return locked ?? op.check?.(before, payload, after, ctx) ?? null;
+}
+
+/**
  * The reason `call` would be refused on `doc`, or null: its shape, `validate`, then `apply` and
  * `check` on the result, as `applyOperation` runs it (the undo's own undo is not checked again).
  */
@@ -118,7 +157,7 @@ function undoProblem(doc: ProjectDoc, call: OperationCall, ctx: OperationContext
   if (reason !== null) return reason;
   try {
     const next = op.apply(doc, parsed.data, ctx);
-    return op.check?.(doc, parsed.data, next, ctx) ?? null;
+    return resultProblem(op, doc, parsed.data, next, ctx);
   } catch (e) {
     return e instanceof Error ? e.message : String(e);
   }

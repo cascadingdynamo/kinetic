@@ -4,7 +4,6 @@ import {
   findClip,
   frameField,
   idField,
-  lockedProblem,
   noClip,
   type Obj,
   withClips,
@@ -42,8 +41,6 @@ export const trimClip: Operation<TrimClipPayload> = {
   validate(doc, p) {
     const at = findClip(doc, p.clip);
     if (!at) return noClip(p.clip);
-    const locked = lockedProblem(at.track);
-    if (locked) return locked;
     if (Number(trimmed(at.clip, p).duration) < 1) return "A clip must be at least 1 frame long";
     return null;
   },

@@ -1,0 +1,41 @@
+import { z } from "zod";
+import { idField, isObj } from "./clips.js";
+import type { Operation, ProjectDoc } from "./types.js";
+
+export interface ReorderTracksPayload {
+  /** Every track id once, in the new layer order (the first drawn at the bottom). */
+  order: string[];
+}
+
+const idsOf = (doc: ProjectDoc): unknown[] =>
+  (Array.isArray(doc.tracks) ? doc.tracks : []).map((t) => (isObj(t) ? t.id : undefined));
+
+/** Puts the tracks in a new layer order; their clips stay as they are. The inverse puts the old order back. */
+export const reorderTracks: Operation<ReorderTracksPayload> = {
+  type: "reorderTracks",
+  schema: z.object({ order: z.array(idField) }) as z.ZodType<ReorderTracksPayload>,
+
+  validate(doc, p) {
+    const ids = idsOf(doc);
+    if (ids.some((id) => typeof id !== "string")) return "A track in project.json has no id";
+    const want = new Set(ids);
+    const given = new Set(p.order);
+    if (
+      want.size !== ids.length ||
+      given.size !== p.order.length ||
+      p.order.length !== ids.length ||
+      p.order.some((id) => !want.has(id))
+    )
+      return `order must name every track once (${ids.join(", ")})`;
+    return null;
+  },
+
+  apply(doc, p) {
+    const byId = new Map((doc.tracks as { id: string }[]).map((t) => [t.id, t]));
+    return { ...doc, tracks: p.order.map((id) => byId.get(id)) };
+  },
+
+  invert(before) {
+    return { type: "reorderTracks", payload: { order: idsOf(before) } };
+  },
+};

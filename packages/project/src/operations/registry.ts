@@ -1,16 +1,33 @@
+import { addAsset } from "./add-asset.js";
 import { addClip } from "./add-clip.js";
+import { addModifier } from "./add-modifier.js";
+import { addTrack } from "./add-track.js";
 import { moveClip } from "./move-clip.js";
+import { moveModifier } from "./move-modifier.js";
+import { muteCheck } from "./mute-check.js";
+import { removeAsset } from "./remove-asset.js";
 import { removeClip } from "./remove-clip.js";
 import { removeKeyframe } from "./remove-keyframe.js";
+import { removeModifier } from "./remove-modifier.js";
+import { removeTrack } from "./remove-track.js";
+import { reorderTracks } from "./reorder-tracks.js";
 import { replaceClips } from "./replace-clips.js";
+import { replaceDocument } from "./replace-document.js";
+import { restoreMembers } from "./restore-members.js";
 import { restoreValue } from "./restore-value.js";
 import { setAnimated } from "./set-animated.js";
+import { setClipGroup } from "./set-clip-group.js";
+import { setClipMeta } from "./set-clip-meta.js";
 import { setKeyframe } from "./set-keyframe.js";
+import { setModifierEnabled } from "./set-modifier-enabled.js";
 import { setProjectPref } from "./set-project-pref.js";
 import { setProp } from "./set-prop.js";
+import { setTrackMeta } from "./set-track-meta.js";
 import { splitClip } from "./split-clip.js";
 import { trimClip } from "./trim-clip.js";
 import type { Operation } from "./types.js";
+import { unmuteCheck } from "./unmute-check.js";
+import { updateSettings } from "./update-settings.js";
 
 /** Every kind of edit, by type. The built-in ones are here from the start. */
 const operations = new Map<string, Operation<unknown>>(
@@ -27,6 +44,23 @@ const operations = new Map<string, Operation<unknown>>(
     removeKeyframe,
     setAnimated,
     restoreValue,
+    setClipMeta,
+    setClipGroup,
+    addTrack,
+    removeTrack,
+    reorderTracks,
+    setTrackMeta,
+    addModifier,
+    removeModifier,
+    moveModifier,
+    setModifierEnabled,
+    restoreMembers,
+    addAsset,
+    removeAsset,
+    updateSettings,
+    muteCheck,
+    unmuteCheck,
+    replaceDocument,
   ].map((op) => [op.type, op as Operation<unknown>]),
 );
 
@@ -43,4 +77,12 @@ export function getOperation(type: string): Operation<unknown> | undefined {
 /** Every registered type, internal ones included. */
 export function operationTypes(): string[] {
   return [...operations.keys()];
+}
+
+/**
+ * The types agents and extensions may run: every registered type that isn't `internal` (undo
+ * steps, outside edits), read from the flag, never a hand list.
+ */
+export function publicOperationTypes(): string[] {
+  return [...operations.values()].filter((op) => op.internal !== true).map((op) => op.type);
 }

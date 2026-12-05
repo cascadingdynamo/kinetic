@@ -1,0 +1,50 @@
+import { z } from "zod";
+import { idField } from "./clips.js";
+import { applyMembers, findModifier } from "./members.js";
+import type { Operation } from "./types.js";
+
+export interface MoveModifierPayload {
+  clip: string;
+  modifier: string;
+  /** Its new place in the clip's modifiers (they apply in order). */
+  index: number;
+}
+
+/** Moves a modifier to another place in its clip's list. The inverse moves it back. */
+export const moveModifier: Operation<MoveModifierPayload> = {
+  type: "moveModifier",
+  schema: z.object({
+    clip: idField,
+    modifier: idField,
+    index: z.number().int().min(0),
+  }) as z.ZodType<MoveModifierPayload>,
+
+  validate(doc, p) {
+    const m = findModifier(doc, p.clip, p.modifier);
+    if (typeof m === "string") return m;
+    const last = m.list.length - 1;
+    if (p.index > last)
+      return `index ${p.index} is past the end of the modifiers of clip "${p.clip}" (${m.list.length})`;
+    return null;
+  },
+
+  apply(doc, p) {
+    const m = findModifier(doc, p.clip, p.modifier) as Exclude<
+      ReturnType<typeof findModifier>,
+      string
+    >;
+    const list = m.list.filter((_, i) => i !== m.mi);
+    list.splice(p.index, 0, m.modifier);
+    return applyMembers(doc, [
+      { target: { clip: p.clip }, changes: [{ name: "modifiers", value: list }] },
+    ]);
+  },
+
+  invert(before, p) {
+    const m = findModifier(before, p.clip, p.modifier) as Exclude<
+      ReturnType<typeof findModifier>,
+      string
+    >;
+    return { type: "moveModifier", payload: { clip: p.clip, modifier: p.modifier, index: m.mi } };
+  },
+};

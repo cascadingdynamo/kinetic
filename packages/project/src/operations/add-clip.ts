@@ -6,7 +6,6 @@ import {
   idField,
   indexProblem,
   isObj,
-  lockedProblem,
   mapKeyed,
   noTrack,
   type Obj,
@@ -42,8 +41,6 @@ export const addClip: Operation<AddClipPayload> = {
   validate(doc, p) {
     const found = findTrack(doc, p.track);
     if (!found) return noTrack(p.track);
-    const locked = lockedProblem(found.track);
-    if (locked) return locked;
     if (p.clip.id !== undefined && (typeof p.clip.id !== "string" || p.clip.id === ""))
       return "A clip id must be a non-empty string";
     const frames = clipFramesProblem(p.clip);

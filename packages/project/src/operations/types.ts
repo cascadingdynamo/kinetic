@@ -23,12 +23,17 @@ export interface OperationCall {
  * see before the change and never runs `apply` itself.
  *
  * `internal`: only the app itself may run it (an undo, an outside edit); never offered to agents
- * or extensions.
+ * or extensions (`publicOperationTypes` leaves it out).
+ *
+ * Every result is also held to the shared rules (`rules.ts`) before `check`: a locked track's
+ * clips stay as they are. `ignoresTrackLocks`: only for a change the user made outside Kinetic
+ * (an outside edit, a snapshot restore), which the lock can't stop.
  */
 export interface Operation<P> {
   type: string;
   schema: z.ZodType<P>;
   internal?: boolean;
+  ignoresTrackLocks?: boolean;
   validate(doc: ProjectDoc, payload: P, ctx: OperationContext): string | null;
   apply(doc: ProjectDoc, payload: P, ctx: OperationContext): ProjectDoc;
   check?(before: ProjectDoc, payload: P, after: ProjectDoc, ctx: OperationContext): string | null;

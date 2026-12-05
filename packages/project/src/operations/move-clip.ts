@@ -6,7 +6,6 @@ import {
   frameField,
   idField,
   indexProblem,
-  lockedProblem,
   mapKeyed,
   noClip,
   noTrack,
@@ -62,12 +61,8 @@ export const moveClip: Operation<MoveClipPayload> = {
       return "Give the clip a new start (from), a new track, or both";
     const at = findClip(doc, p.clip);
     if (!at) return noClip(p.clip);
-    const locked = lockedProblem(at.track);
-    if (locked) return locked;
     const target = p.track === undefined ? at : findTrack(doc, p.track);
     if (!target) return noTrack(String(p.track));
-    const targetLocked = lockedProblem(target.track);
-    if (targetLocked) return targetLocked;
     const n = target.track.clips.length - (target.ti === at.ti ? 1 : 0);
     if (p.index !== undefined && p.index > n) return indexProblem(p.index, target.track, n);
     return null;

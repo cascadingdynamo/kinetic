@@ -6,7 +6,6 @@ import {
   idField,
   indexProblem,
   isObj,
-  lockedProblem,
   noClip,
   noTrack,
   type Obj,
@@ -73,11 +72,6 @@ export const replaceClips: Operation<ReplaceClipsPayload> = {
     for (const x of p.put) {
       if (typeof x.clip.id !== "string" || x.clip.id === "") return "Each clip put needs an id";
       if (!findTrack(doc, x.track)) return noTrack(x.track);
-    }
-    for (const id of touchedTracks(doc, p)) {
-      const t = findTrack(doc, id)?.track;
-      const locked = t ? lockedProblem(t) : null;
-      if (locked) return locked;
     }
     const ids = idsOf(p);
     for (const [ti, list] of putsByTrack(doc, p)) {

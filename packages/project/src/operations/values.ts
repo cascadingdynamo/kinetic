@@ -26,7 +26,6 @@ import {
   findClip,
   isKeyed,
   isObj,
-  lockedProblem,
   noClip,
   type Obj,
   type Place,
@@ -75,8 +74,6 @@ export interface ValueAt {
 export function locateValue(doc: ProjectDoc, clipId: string, path: string[]): ValueAt | string {
   const at = findClip(doc, clipId);
   if (!at) return noClip(clipId);
-  const locked = lockedProblem(at.track);
-  if (locked) return locked;
   if (at.track.kind !== "visual")
     return `Clip "${clipId}" is an audio clip: it has no props, transform or modifiers`;
   if (!isValuePath(path)) return `The ${PATH_SHAPE}`;

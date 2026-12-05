@@ -1,0 +1,170 @@
+/**
+ * An object's own members, written and put back exactly, key order included: the shared part of
+ * the operations that change members of one object (clip meta and group, a modifier's enabled,
+ * track flags, settings, the muted checks) and of their undo, `restoreMembers`.
+ *
+ * A target is a clip `{ clip }`, a clip's modifier `{ clip, modifier }`, a track `{ track }`,
+ * `"settings"` or `"project"` (the document itself).
+ */
+import { z } from "zod";
+import {
+  findClip,
+  findTrack,
+  idField,
+  isObj,
+  noClip,
+  noTrack,
+  type Obj,
+  withClips,
+} from "./clips.js";
+import type { OperationCall, ProjectDoc } from "./types.js";
+
+export type Target =
+  | { clip: string; modifier: string }
+  | { clip: string }
+  | { track: string }
+  | "settings"
+  | "project";
+
+export const targetField: z.ZodType<Target> = z.union([
+  z.literal("settings"),
+  z.literal("project"),
+  z.strictObject({ clip: idField, modifier: idField }),
+  z.strictObject({ clip: idField }),
+  z.strictObject({ track: idField }),
+]);
+
+export type TargetKind = "clip" | "modifier" | "track" | "settings" | "project";
+
+export const kindOf = (t: Target): TargetKind =>
+  typeof t === "string" ? t : "modifier" in t ? "modifier" : "clip" in t ? "clip" : "track";
+
+/** A modifier of a clip, or the reason it isn't there. */
+export function findModifier(
+  doc: ProjectDoc,
+  clipId: string,
+  id: string,
+):
+  | { at: NonNullable<ReturnType<typeof findClip>>; list: Obj[]; mi: number; modifier: Obj }
+  | string {
+  const at = findClip(doc, clipId);
+  if (!at) return noClip(clipId);
+  const list = Array.isArray(at.clip.modifiers) ? (at.clip.modifiers as Obj[]) : [];
+  const mi = list.findIndex((m) => isObj(m) && m.id === id);
+  if (mi < 0) return `Clip "${clipId}" has no modifier "${id}"`;
+  return { at, list, mi, modifier: list[mi] as Obj };
+}
+
+/** The object a target names and how to write a new one in its place, or the reason. */
+export function targetOf(
+  doc: ProjectDoc,
+  t: Target,
+): { obj: Obj; write(next: Obj): ProjectDoc } | string {
+  if (t === "project") return { obj: doc, write: (next) => next };
+  if (t === "settings") {
+    if (!isObj(doc.settings)) return "settings in project.json is not an object";
+    return { obj: doc.settings, write: (next) => ({ ...doc, settings: next }) };
+  }
+  if ("track" in t) {
+    const found = findTrack(doc, t.track);
+    if (!found) return noTrack(t.track);
+    return {
+      obj: found.track,
+      write: (next) => ({
+        ...doc,
+        tracks: (doc.tracks as unknown[]).map((x, i) => (i === found.ti ? next : x)),
+      }),
+    };
+  }
+  const clipAt = (next: Obj, at: NonNullable<ReturnType<typeof findClip>>) => {
+    const clips = [...at.track.clips];
+    clips[at.ci] = next;
+    return withClips(doc, new Map([[at.ti, clips]]));
+  };
+  if ("modifier" in t) {
+    const m = findModifier(doc, t.clip, t.modifier);
+    if (typeof m === "string") return m;
+    return {
+      obj: m.modifier,
+      write: (next) =>
+        clipAt({ ...m.at.clip, modifiers: m.list.map((x, i) => (i === m.mi ? next : x)) }, m.at),
+    };
+  }
+  const at = findClip(doc, t.clip);
+  if (!at) return noClip(t.clip);
+  return { obj: at.clip, write: (next) => clipAt(next, at) };
+}
+
+/** One member to write: `value` undefined takes it out; `index` places it (else it stays, or goes last). */
+export interface MemberChange {
+  name: string;
+  value?: unknown;
+  index?: number;
+}
+
+/**
+ * `obj` with each change made in turn: a member it has keeps its place unless `index` is given; a
+ * new one goes at `index`, or last. Entries, not assignment: an own "__proto__" key stays data.
+ */
+export function withMembers(obj: Obj, changes: readonly MemberChange[]): Obj {
+  const entries = Object.entries(obj);
+  for (const ch of changes) {
+    const i = entries.findIndex(([k]) => k === ch.name);
+    if (ch.value === undefined) {
+      if (i >= 0) entries.splice(i, 1);
+    } else if (i >= 0 && ch.index === undefined) entries[i] = [ch.name, ch.value];
+    else {
+      if (i >= 0) entries.splice(i, 1);
+      entries.splice(Math.min(ch.index ?? entries.length, entries.length), 0, [ch.name, ch.value]);
+    }
+  }
+  return Object.fromEntries(entries);
+}
+
+/** The document with the members of each target changed, in order. The targets must exist. */
+export function applyMembers(
+  doc: ProjectDoc,
+  parts: readonly { target: Target; changes: readonly MemberChange[] }[],
+): ProjectDoc {
+  let out = doc;
+  for (const { target, changes } of parts) {
+    const t = targetOf(out, target);
+    if (typeof t === "string") throw new Error(t);
+    out = t.write(withMembers(t.obj, changes));
+  }
+  return out;
+}
+
+/**
+ * The members `names` of `obj` as they are, in the order that puts them back exactly: those it
+ * doesn't have first (taken out), then the others by their place.
+ */
+export function membersNow(
+  obj: Obj | undefined,
+  names: readonly string[],
+): { name: string; value?: unknown; index: number }[] {
+  const keys = obj ? Object.keys(obj) : [];
+  const list: { name: string; value?: unknown; index: number }[] = names.map((name) =>
+    obj && Object.hasOwn(obj, name)
+      ? { name, value: obj[name], index: keys.indexOf(name) }
+      : { name, index: 0 },
+  );
+  const present = (m: object) => ("value" in m ? 1 : 0);
+  return list.sort((a, b) => present(a) - present(b) || a.index - b.index);
+}
+
+/** The call that puts the members `names` of each target back exactly as they are in `doc`. */
+export function restoreMembersCall(
+  doc: ProjectDoc,
+  parts: readonly { target: Target; names: readonly string[] }[],
+): OperationCall {
+  return {
+    type: "restoreMembers",
+    payload: {
+      restore: parts.map(({ target, names }) => {
+        const t = targetOf(doc, target);
+        return { target, members: membersNow(typeof t === "string" ? undefined : t.obj, names) };
+      }),
+    },
+  };
+}
