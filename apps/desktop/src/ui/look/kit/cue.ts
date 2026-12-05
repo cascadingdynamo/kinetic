@@ -4,11 +4,34 @@
  * ease-out; the control's fill, size and place never change and it never repeats. Under reduced
  * motion `--k-dur` is 0: there is no cue and the ring simply shows. The ring is drawn by
  * `.k-cue-ring` (kit.css), which `InlineNumber`'s own cue shares; `cueMs` is the one length of it.
+ * The ring's geometry is a snapshot taken at the start, good for the ~150 ms fade.
  */
 import { motionMs } from "../motion.js";
 
 /** Fallback if the cue's fade never reports its end (animationend). */
 const CUE_GRACE_MS = 60;
+
+/**
+ * Calls `done` once when the cue's fade on `el` (or on its pseudo-element) ends: on `animationend`,
+ * or `ms` plus a short grace later if that never comes. Returns a cancel that stops both.
+ */
+export function cueEnd(el: HTMLElement, ms: number, done: () => void): () => void {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const end = () => {
+    cancel();
+    done();
+  };
+  const cancel = () => {
+    clearTimeout(timer);
+    el.removeEventListener("animationend", onEnd);
+  };
+  const onEnd = (e: AnimationEvent) => {
+    if (e.target === el) end();
+  };
+  el.addEventListener("animationend", onEnd);
+  timer = setTimeout(end, ms + CUE_GRACE_MS);
+  return cancel;
+}
 
 /** How long a cue lasts; 0 under reduced motion (then there is none). */
 export function cueMs(): number {
@@ -31,12 +54,8 @@ export function cueFocus(el: HTMLElement): void {
   ring.style.cssText = `left:${el.offsetLeft}px;top:${el.offsetTop}px;width:${el.offsetWidth}px;height:${el.offsetHeight}px`;
   el.setAttribute("data-cue", "");
   host.append(ring);
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const end = () => {
-    clearTimeout(timer);
+  cueEnd(ring, ms, () => {
     ring.remove();
     el.removeAttribute("data-cue");
-  };
-  ring.addEventListener("animationend", end, { once: true });
-  timer = setTimeout(end, ms + CUE_GRACE_MS);
+  });
 }
