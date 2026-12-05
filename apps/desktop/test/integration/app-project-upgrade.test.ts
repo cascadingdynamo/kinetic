@@ -184,7 +184,7 @@ describe("a project from a newer Kinetic", () => {
     });
     // any other edit is refused the same way (a clip property edit, through the same write)
     const prop = await a.ui(
-      `window.kinetic.project.applyOperation({ type: "setProp", payload: { clip: "title", prop: "text", value: "Hi" } })`,
+      `window.kinetic.project.applyBatch([{ type: "setProp", payload: { clip: "title", prop: "text", value: "Hi" } }], { by: "you" })`,
     );
     expect(prop).toMatchObject({ problem: { key: "project.readOnly.newer" } });
     await a.whenSettled();

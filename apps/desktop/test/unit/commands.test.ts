@@ -471,6 +471,31 @@ describe("palette-only commands (owner, Task 11 re-review)", () => {
   });
 });
 
+describe("the two Undo tracks (plan Task 18)", () => {
+  it("Ctrl+Z is your track; Ctrl+Alt+Z and Ctrl+Alt+Shift+Z work agents' and other programs'", async () => {
+    vi.stubGlobal("window", { kinetic: {} });
+    try {
+      const { registerDefaultCommands } = await import("../../src/ui/commands/defaults.js");
+      undo.push(registerDefaultCommands());
+      const keys = Object.fromEntries(getCommands().map((c) => [c.id, c.shortcut]));
+      expect(keys["app.undo"]).toBe("Ctrl+Z");
+      expect(keys["history.undoOthers"]).toBe("Ctrl+Alt+Z");
+      expect(keys["history.redoOthers"]).toBe("Ctrl+Alt+Shift+Z");
+      // nothing to undo yet: each is unavailable until its own track has an entry
+      const others = getCommands().find((c) => c.id === "history.undoOthers");
+      expect(others && isAvailable(others)).toBe(false);
+      expect(menuCommands("Edit").map((c) => c.id)).toEqual([
+        "app.undo",
+        "app.redo",
+        "history.undoOthers",
+        "history.redoOthers",
+      ]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
 describe("Full Screen's check", () => {
   it("asks main once when a burst of resizes ends, not on every resize", async () => {
     vi.useFakeTimers();

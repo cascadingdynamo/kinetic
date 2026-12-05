@@ -34,6 +34,7 @@ export {
   addModifier,
   addTrack,
   applyBatch,
+  applyBatchToText,
   applyOperation,
   applyOperationToText,
   createOperationContext,
@@ -65,6 +66,7 @@ export {
   type ReplaceDocumentPayload,
   type RestoreMembersPayload,
   type RestoreValuePayload,
+  recordingContext,
   registerOperation,
   removeAsset,
   removeClip,
@@ -85,6 +87,7 @@ export {
   type SetPropPayload,
   type SetTrackMetaPayload,
   type SplitClipPayload,
+  seededContext,
   setAnimated,
   setClipGroup,
   setClipMeta,
@@ -120,4 +123,5 @@ export {
 } from "./schema.js";
 export { serializeProject } from "./serialize.js";
 export { diffDocuments, MAX_EDITS_PER_VALUE } from "./text-diff.js";
+export { MAX_TOUCHED, type Touched, touchedValues, touchesOverlap } from "./touched.js";
 export { validateProject } from "./validate.js";

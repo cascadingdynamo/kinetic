@@ -332,7 +332,15 @@ describe("the project scopes (plan Task 10)", () => {
   /** Adds a fake `window.kinetic.project` that answers like main: a refusal, or the inverse. */
   function stubProject(answer: (call: { type: string; payload: unknown }) => unknown) {
     const project = {
-      applyOperation: vi.fn(async (call: { type: string; payload: unknown }) => answer(call)),
+      // main's batch answer: the one call's undo, and the pref it touched
+      applyBatch: vi.fn(async (calls: { type: string; payload: unknown }[]) => {
+        const r = (await answer(calls[0] as { type: string; payload: unknown })) as {
+          inverse?: unknown;
+        } | null;
+        return r && "inverse" in r
+          ? { ...r, inverse: [r.inverse], touched: [{ path: ["prefs"] }] }
+          : r;
+      }),
       setLocalPref: vi.fn(async () => {}),
     };
     vi.stubGlobal("window", {
@@ -365,15 +373,25 @@ describe("the project scopes (plan Task 10)", () => {
     const p = rt.setValue("test.prefs.flag", 5);
     expect(rt.getValue("test.prefs.flag")).toBe(5);
     await p;
-    expect(project.applyOperation).toHaveBeenCalledWith({
-      type: "setProjectPref",
-      payload: { id: "test.prefs.flag", value: 5 },
-    });
+    expect(project.applyBatch).toHaveBeenCalledWith(
+      [
+        {
+          type: "setProjectPref",
+          payload: { id: "test.prefs.flag", value: 5 },
+        },
+      ],
+      expect.anything(),
+    );
     await rt.resetValue("test.prefs.flag");
-    expect(project.applyOperation).toHaveBeenLastCalledWith({
-      type: "setProjectPref",
-      payload: { id: "test.prefs.flag" },
-    });
+    expect(project.applyBatch).toHaveBeenLastCalledWith(
+      [
+        {
+          type: "setProjectPref",
+          payload: { id: "test.prefs.flag" },
+        },
+      ],
+      expect.anything(),
+    );
     expect(rt.getValue("test.prefs.flag")).toBe(2);
     expect(bridge.settings.set).not.toHaveBeenCalled();
   });
@@ -411,7 +429,7 @@ describe("the project scopes (plan Task 10)", () => {
     expect(rt.getValue("test.view.zoom")).toBe(4);
     await rt.resetValue("test.view.zoom");
     expect(project.setLocalPref).toHaveBeenLastCalledWith("test.view.zoom", undefined);
-    expect(project.applyOperation).not.toHaveBeenCalled();
+    expect(project.applyBatch).not.toHaveBeenCalled();
   });
 
   it("an open project without prefs in its payload is still open: writes reach main", async () => {
@@ -423,7 +441,7 @@ describe("the project scopes (plan Task 10)", () => {
     expect(project.setLocalPref).toHaveBeenCalledWith("test.view.zoom", 4);
     // main's own refusal (has errors), not "no project open"
     await expect(rt.setValue("test.prefs.flag", 5)).rejects.toThrow("wasn't saved");
-    expect(project.applyOperation).toHaveBeenCalled();
+    expect(project.applyBatch).toHaveBeenCalled();
   });
 
   it("a project-local write main refuses rejects with the bare strings key", async () => {

@@ -1,4 +1,5 @@
 import { writeDocumentChange } from "../text-diff.js";
+import { type Touched, touchedValues } from "../touched.js";
 import { withCheckCache } from "./check-cache.js";
 import type { OperationContext } from "./context.js";
 import { getOperation } from "./registry.js";
@@ -9,7 +10,13 @@ export { type AddAssetPayload, addAsset } from "./add-asset.js";
 export { type AddClipPayload, addClip } from "./add-clip.js";
 export { type AddModifierPayload, addModifier } from "./add-modifier.js";
 export { type AddTrackPayload, addTrack } from "./add-track.js";
-export { createOperationContext, type IdPrefix, type OperationContext } from "./context.js";
+export {
+  createOperationContext,
+  type IdPrefix,
+  type OperationContext,
+  recordingContext,
+  seededContext,
+} from "./context.js";
 export { type MoveClipPayload, moveClip } from "./move-clip.js";
 export { type MoveModifierPayload, moveModifier } from "./move-modifier.js";
 export { type MuteCheckPayload, muteCheck } from "./mute-check.js";
@@ -217,4 +224,32 @@ export function applyOperationToText(
   const w = writeDocumentChange(text, doc, r.doc);
   if ("problem" in w) return w;
   return { text: w.text, inverse: r.inverse };
+}
+
+/**
+ * Runs a batch (`applyBatch`: all or nothing, the undo calls in reverse order) on the text of
+ * project.json and writes back only what changed, as `applyOperationToText` does, with the self-
+ * check. Also gives the values the batch touched (`touchedValues`): none when it changed nothing,
+ * and then the text given comes back as it was.
+ */
+export function applyBatchToText(
+  text: string,
+  calls: readonly OperationCall[],
+  ctx: OperationContext,
+): { text: string; inverse: OperationCall[]; touched: Touched[] } | OperationProblem {
+  const src = text.startsWith("\uFEFF") ? text.slice(1) : text;
+  let doc: unknown;
+  try {
+    doc = JSON.parse(src);
+  } catch {
+    return { problem: "project.json is not valid JSON" };
+  }
+  if (!isObject(doc)) return { problem: "project.json is not a JSON object" };
+  const r = applyBatch(doc, calls, ctx);
+  if ("problem" in r) return r;
+  const touched = touchedValues(doc, r.doc);
+  if (touched.length === 0) return { text, inverse: r.inverse, touched };
+  const w = writeDocumentChange(text, doc, r.doc);
+  if ("problem" in w) return w;
+  return { text: w.text, inverse: r.inverse, touched };
 }

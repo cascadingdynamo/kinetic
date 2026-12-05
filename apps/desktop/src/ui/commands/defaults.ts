@@ -1,7 +1,8 @@
 /** The app-level commands. Later tasks register their own (playback, layout, ...) the same way. */
 
 import { t } from "../../shared/strings/index.js";
-import { canRedo, canUndo, redo, undo } from "../history.js";
+import { canRedo, canUndo, redo, setConflictChooser, undo } from "../history.js";
+import { confirm } from "../look/kit/confirm.js";
 import { machineFacts } from "../machine-facts.js";
 import { registerSettingCommands } from "../settings/palette.js";
 import { restartKinetic, sayRestartFailed } from "../settings/restart.js";
@@ -136,8 +137,9 @@ export function registerDefaultCommands(): () => void {
       },
       category: "Edit",
       shortcut: "Ctrl+Z",
-      when: canUndo,
-      run: undo,
+      // your own changes only: agents' and other programs' are the other track (below)
+      when: () => canUndo("you"),
+      run: () => undo("you"),
     },
     {
       id: "app.redo",
@@ -148,11 +150,43 @@ export function registerDefaultCommands(): () => void {
       shortcut: "Ctrl+Shift+Z",
       // the Windows convention, harmless elsewhere
       altShortcuts: ["Ctrl+Y"],
-      when: canRedo,
-      run: redo,
+      when: () => canRedo("you"),
+      run: () => redo("you"),
+    },
+    {
+      // the other track: changes by AI agents and other programs (spec §4.3, two tracks)
+      id: "history.undoOthers",
+      get title() {
+        return t("command.history.undoOthers");
+      },
+      category: "Edit",
+      shortcut: "Ctrl+Alt+Z",
+      when: () => canUndo("others"),
+      run: () => undo("others"),
+    },
+    {
+      id: "history.redoOthers",
+      get title() {
+        return t("command.history.redoOthers");
+      },
+      category: "Edit",
+      shortcut: "Ctrl+Alt+Shift+Z",
+      when: () => canRedo("others"),
+      run: () => redo("others"),
     },
   ];
   const offs = defs.map(registerCommand);
+  // Undo asks before it takes back the other track's later change to the same values
+  offs.push(
+    setConflictChooser(({ track }) =>
+      confirm({
+        title: t("history.conflict.title"),
+        body: track === "you" ? t("history.conflict.body.you") : t("history.conflict.body.others"),
+        action: t("history.conflict.action"),
+        cancel: t("history.conflict.leave"),
+      }),
+    ),
+  );
   // one palette entry per setting (Settings group), following the registry
   offs.push(
     registerSettingCommands({

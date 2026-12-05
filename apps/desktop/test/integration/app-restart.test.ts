@@ -316,9 +316,9 @@ describe("the restart prompt and badge", () => {
     // main takes the restart first, then the edit, while it saves
     await app.ui(`Promise.all([
       window.kinetic.app.restart(),
-      window.kinetic.project.applyOperation({
+      window.kinetic.project.applyBatch([{
         type: "setProjectPref", payload: { id: "test.restart.flag", value: true },
-      }),
+      }], { by: "you" }),
     ]).then(() => 0)`);
     const steps = await app.restarts();
     expect(steps.map((s) => s.step)).toEqual(["relaunch", "exit"]);

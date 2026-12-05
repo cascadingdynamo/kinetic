@@ -193,4 +193,44 @@ export const errorsAndWrites = {
     slot: "menu",
     note: "Edit menu item and command (Ctrl+Shift+Z): makes the change Undo took back again.",
   },
+  "command.history.undoOthers": {
+    text: "Undo Others' Change",
+    slot: "menu",
+    note: "Edit menu item and command (Ctrl+Alt+Z): takes back the last change an AI agent or another program made to the project ('others': anyone but the user). Plain Undo (Ctrl+Z) takes back only the user's own changes.",
+  },
+  "command.history.redoOthers": {
+    text: "Redo Others' Change",
+    slot: "menu",
+    note: "Edit menu item and command (Ctrl+Alt+Shift+Z): makes the agent's or other program's change that 'Undo Others' Change' took back again.",
+  },
+  "history.conflict.title": {
+    text: "Undo both changes?",
+    slot: "confirm",
+    note: "Title of the question Undo asks when a later change by someone else changed the same values as the change being undone (an AI agent or another program after the user's change, or the user after an agent's change).",
+  },
+  "history.conflict.body.you": {
+    text: "An agent or another program changed the same values after this change. Undoing it also undoes theirs.",
+    slot: "description",
+    note: "Line under 'Undo both changes?' when the user undoes their own change (Ctrl+Z) and an AI agent or another program changed the same values later.",
+  },
+  "history.conflict.body.others": {
+    text: "You changed the same values after this change. Undoing it also undoes yours.",
+    slot: "description",
+    note: "Line under 'Undo both changes?' when the user undoes an agent's or another program's change and they themselves changed the same values later.",
+  },
+  "history.conflict.action": {
+    text: "Undo Both",
+    slot: "button",
+    note: "Button of 'Undo both changes?': undoes the later change first, then the one asked for, as one step. Next to 'Keep Both'.",
+  },
+  "history.conflict.leave": {
+    text: "Keep Both",
+    slot: "button",
+    note: "Cancel button of 'Undo both changes?': nothing is undone, both changes stay.",
+  },
+  "history.redo.changedSince": {
+    text: "Couldn't redo: the same values changed after the undo",
+    slot: "toast",
+    note: "Toast when Redo is refused: after the undo, someone else (an AI agent, another program, or the user on the other track) changed one of the values the redo would set. Nothing changed.",
+  },
 } as const satisfies Record<string, StringEntry>;

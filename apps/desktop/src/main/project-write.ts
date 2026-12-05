@@ -30,12 +30,13 @@ import { constants } from "node:fs";
 import { dirname, join } from "node:path";
 import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS } from "@kinetic/engine";
 import {
-  applyOperationToText,
+  applyBatchToText,
   createOperationContext,
   migrateText,
   type OperationCall,
   type OperationContext,
   parseProjectText,
+  type Touched,
   validateProject,
 } from "@kinetic/project";
 import type { ProjectWriteProblem } from "../shared/project-write.js";
@@ -66,12 +67,23 @@ export interface ExactBytes {
   after: string;
 }
 
-export type ProjectWriteResult =
-  | { inverse: OperationCall; exact: ExactBytes }
-  /** `reason`: plain English for the log and Output, never shown as the toast. */
-  | { problem: ProjectWriteProblem; reason: string };
+/** A refusal: `reason` is plain English for the log and Output, never shown as the toast. */
+export type ProjectWriteRefusal = { problem: ProjectWriteProblem; reason: string };
 
-const refuse = (problem: ProjectWriteProblem, reason: string): ProjectWriteResult => ({
+export type ProjectWriteResult =
+  /** `exact` is absent when the change changed nothing, so nothing was written. */
+  { inverse: OperationCall; exact?: ExactBytes } | ProjectWriteRefusal;
+
+/**
+ * A batch written (plan Task 18): its undo calls in reverse order, the values it touched, and the
+ * bytes' hashes. A batch that changed nothing (`touched` empty) wrote nothing and has no `exact`:
+ * the history records no entry for it.
+ */
+export type ProjectBatchResult =
+  | { inverse: OperationCall[]; touched: Touched[]; exact?: ExactBytes }
+  | ProjectWriteRefusal;
+
+const refuse = (problem: ProjectWriteProblem, reason: string): ProjectWriteRefusal => ({
   problem,
   reason,
 });
@@ -86,7 +98,7 @@ const UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
  * project's own components, so a clip naming one of them ("unknown-component") is left to the
  * render worker, which knows them; every other error refuses.
  */
-function checkProject(text: string, call: OperationCall): ProjectWriteResult | null {
+function checkProject(text: string, calls: readonly OperationCall[]): ProjectWriteRefusal | null {
   const parsed = parseProjectText(text, "project.json");
   if ("problem" in parsed)
     return refuse({ key: "project.write.hasErrors" }, `project.json: ${parsed.problem.message}`);
@@ -102,7 +114,7 @@ function checkProject(text: string, call: OperationCall): ProjectWriteResult | n
       `project.json has errors: ${first.message} (at ${first.path.join(".") || "the top"})`,
     );
   const prefs = isObject(parsed.json) ? parsed.json.prefs : undefined;
-  if (call.type === "setProjectPref" && prefs !== undefined && !isObject(prefs))
+  if (calls.some((c) => c.type === "setProjectPref") && prefs !== undefined && !isObject(prefs))
     return refuse(
       { key: "project.write.prefsNotObject" },
       '"prefs" in project.json is not an object',
@@ -146,7 +158,7 @@ export async function backupBeforeUpgrade(
 }
 
 /** The refusal for a project from a newer Kinetic (read-only), or null. */
-function readOnlyRefusal(text: string): ProjectWriteResult | null {
+function readOnlyRefusal(text: string): ProjectWriteRefusal | null {
   const parsed = parseProjectText(text, "project.json");
   if ("problem" in parsed || !readOnlyOf(parsed.json)) return null;
   return refuse(
@@ -160,7 +172,7 @@ function readOnlyRefusal(text: string): ProjectWriteResult | null {
  * version 1 file its upgrade, with the ids the page was sent, and a note to back up first. A
  * refusal when the upgrade can't be written.
  */
-function baseText(text: string): { text: string; upgrade: boolean } | ProjectWriteResult {
+function baseText(text: string): { text: string; upgrade: boolean } | ProjectWriteRefusal {
   const parsed = parseProjectText(text, "project.json");
   if ("problem" in parsed || !isVersion1(parsed.json)) return { text, upgrade: false };
   const m = migrateText(text, keyframeIdsFor(parsed.json));
@@ -168,9 +180,10 @@ function baseText(text: string): { text: string; upgrade: boolean } | ProjectWri
   return { text: m.text, upgrade: true };
 }
 
-/** The pref id a call names, for the "can't be undone" message. */
-function prefIdOf(call: OperationCall): string {
-  const id = (call.payload as { id?: unknown } | null)?.id;
+/** The pref id the batch's first pref call names, for the "can't be undone" message. */
+function prefIdOf(calls: readonly OperationCall[]): string {
+  const call = calls.find((c) => c.type === "setProjectPref");
+  const id = (call?.payload as { id?: unknown } | null | undefined)?.id;
   return typeof id === "string" ? id : "";
 }
 
@@ -236,6 +249,25 @@ export async function applyProjectOperation(
   exact?: ExactBytes,
   ctx: OperationContext = createOperationContext(),
 ): Promise<ProjectWriteResult> {
+  const r = await applyProjectBatch(dir, [call], ioPart, checkInverse, exact, ctx);
+  if ("problem" in r) return r;
+  const inverse = r.inverse[0] as OperationCall;
+  return r.exact ? { inverse, exact: r.exact } : { inverse };
+}
+
+/**
+ * Runs `calls` as one batch (`applyBatch`: all or nothing) on `<dir>/project.json` and writes the
+ * result once, as `applyProjectOperation` does for one call; every undo call is checked
+ * (`checkInverse`). A batch that changes nothing writes nothing (`touched` is empty, no `exact`).
+ */
+export async function applyProjectBatch(
+  dir: string,
+  calls: readonly OperationCall[],
+  ioPart: Partial<FileIo> = {},
+  checkInverse?: InverseCheck,
+  exact?: ExactBytes,
+  ctx: OperationContext = createOperationContext(),
+): Promise<ProjectBatchResult> {
   const io = ioOf(ioPart);
   /** The name in the project folder (a link, maybe): where the upgrade's backup goes. */
   const named = join(dir, "project.json");
@@ -246,7 +278,7 @@ export async function applyProjectOperation(
     // missing (or a dangling link): the read below says so
   }
   const before = inFlight.get(file) ?? Promise.resolve();
-  const run = before.then(() => applyNow(file, named, call, io, checkInverse, exact, ctx));
+  const run = before.then(() => applyNow(file, named, calls, io, checkInverse, exact, ctx));
   const settled = run.catch(() => {});
   inFlight.set(file, settled);
   try {
@@ -259,12 +291,12 @@ export async function applyProjectOperation(
 async function applyNow(
   file: string,
   named: string,
-  call: OperationCall,
+  calls: readonly OperationCall[],
   io: FileIo,
   checkInverse: InverseCheck | undefined,
   exact: ExactBytes | undefined,
   ctx: OperationContext,
-): Promise<ProjectWriteResult> {
+): Promise<ProjectBatchResult> {
   for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
     let bytes: Buffer;
     let text: string;
@@ -275,19 +307,22 @@ async function applyNow(
       const why = e instanceof TypeError ? "it is not UTF-8 text" : reasonOf(e);
       return refuse({ key: "project.write.unreadable" }, `Couldn't read project.json: ${why}`);
     }
-    const refusal = readOnlyRefusal(text) ?? checkProject(text, call);
+    const refusal = readOnlyRefusal(text) ?? checkProject(text, calls);
     if (refusal) return refusal;
     const base = baseText(text);
     if (!("text" in base)) return base;
-    const r = applyOperationToText(base.text, call, ctx);
+    const r = applyBatchToText(base.text, calls, ctx);
     if ("problem" in r) {
       if (r.kind === "undo-impossible")
-        return refuse({ key: "project.write.undoImpossible", id: prefIdOf(call) }, r.problem);
+        return refuse({ key: "project.write.undoImpossible", id: prefIdOf(calls) }, r.problem);
       return refuse({ key: "project.write.refused" }, r.problem);
     }
-    let undo: string | null;
+    let undo: string | null = null;
     try {
-      undo = checkInverse?.(r.inverse) ?? null;
+      for (const inv of r.inverse) {
+        undo = checkInverse?.(inv) ?? null;
+        if (undo !== null) break;
+      }
     } catch (e) {
       // a broken check is not the user's problem with this change, and this never throws
       return refuse(
@@ -297,16 +332,19 @@ async function applyNow(
     }
     if (undo !== null)
       return refuse(
-        { key: "project.write.undoImpossible", id: prefIdOf(call) },
+        { key: "project.write.undoImpossible", id: prefIdOf(calls) },
         `This change couldn't be undone: ${undo}`,
       );
+    // a change that changes nothing writes nothing (not even a version 1 file's upgrade: that is
+    // written with the first change), and makes no history entry
+    if (r.touched.length === 0) return { inverse: r.inverse, touched: [] };
     // the file is still as the change being undone left it: its bytes from before, verbatim
     const verbatim =
       exact !== undefined && hashOf(bytes) === exact.after ? byHash.get(exact.before) : undefined;
     const next = verbatim ?? Buffer.from(r.text, "utf8");
     // the backup is made after every check, just before the write (one copy per bytes)
     const backup = base.upgrade
-      ? async (): Promise<ProjectWriteResult | null> => {
+      ? async (): Promise<ProjectWriteRefusal | null> => {
           try {
             await backupBeforeUpgrade(named, io, bytes);
             return null;
@@ -322,6 +360,7 @@ async function applyNow(
     if (written === "written")
       return {
         inverse: r.inverse,
+        touched: r.touched,
         // the upgrade is not part of the change: its undo gives back the upgraded file
         exact: {
           before: rememberBytes(base.upgrade ? Buffer.from(base.text, "utf8") : bytes),
@@ -347,8 +386,8 @@ async function replaceIfUnchanged(
   before: Buffer,
   text: Uint8Array,
   io: FileIo,
-  first?: () => Promise<ProjectWriteResult | null>,
-): Promise<"written" | "changed" | ProjectWriteResult> {
+  first?: () => Promise<ProjectWriteRefusal | null>,
+): Promise<"written" | "changed" | ProjectWriteRefusal> {
   let mode: number;
   try {
     mode = (await io.stat(file)).mode & 0o777;

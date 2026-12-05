@@ -29,6 +29,7 @@ import type { Problem } from "@kinetic/project";
 import { app, BrowserWindow, powerMonitor, type Session, session } from "electron";
 import { DIAGNOSTICS_CHANNEL, type Diagnostics, initDiagnostics } from "../diagnostics/index.js";
 import { RENDER_HOST_CSP } from "../host/csp.js";
+import { type ComponentTable, tableAfterLoad } from "../shared/component-table.js";
 import type { ComponentInfo } from "../worker/describe-components.js";
 import type {
   ClipBoundsMap,
@@ -38,7 +39,6 @@ import type {
   LoadPayload,
 } from "../worker/protocol.js";
 import { JOB_CHANNEL, REPLY_CHANNEL } from "../worker/protocol.js";
-import { type ComponentTable, tableAfterLoad } from "./component-table.js";
 import { claimPartial, writeVideo } from "./export-partial.js";
 import { HostDiagnosticsRelay } from "./host-diagnostics.js";
 import { HeartbeatMonitor, ReopenTimer, RestartPolicy } from "./liveness.js";

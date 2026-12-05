@@ -8,7 +8,7 @@ import type { OpenFailure, ProjectPayload } from "../shared/bridge.js";
 import { type OpenCause, ProjectError } from "../shared/project-error.js";
 import { t, type UiText, userText } from "../shared/strings/index.js";
 import { reportFailure } from "./command-errors.js";
-import { clearHistory, readBeforeLatestWrite } from "./history.js";
+import { clearHistory, gatePayload } from "./history.js";
 import type { ToastTone } from "./look/kit/Toast.js";
 import { appendOutput } from "./output/log.js";
 import {
@@ -230,9 +230,15 @@ export function connectProject(): () => void {
   const { project: bridge, window: win } = window.kinetic;
   const offError = bridge.onError(failOpenRequest);
   const offPayload = bridge.onPayload((p) => {
-    // a newly opened project starts with an empty history and its own project-local prefs
+    // a newly opened project starts with an empty history
+    if (p.reason === "open") clearHistory();
+    // the payload filter (spec §4.3): a payload read before the newest answered write is dropped,
+    // and the changes main hasn't answered yet stay on what it read
+    gatePayload(p, show);
+  });
+  function show(p: ProjectPayload): void {
+    // ... and its own project-local prefs
     if (p.reason === "open") {
-      clearHistory();
       clearProjectValues();
       // what its restart settings are using: the values it opened with
       markProjectOpen(p.prefs ?? {}, p.localPrefs);
@@ -241,9 +247,7 @@ export function connectProject(): () => void {
       if (p.localPrefs) setLocalValues(p.localPrefs);
       else void loadLocalPrefs(p.dir);
     }
-    // a payload read before the newest write (an Undo the page already shows) has older prefs;
-    // the reload main sends after that write brings them
-    if (p.prefs && !readBeforeLatestWrite(p.writes)) setProjectValues(p.prefs);
+    if (p.prefs) setProjectValues(p.prefs);
     useStore.getState().applyPayload(p);
     if (p.reason === "open") clearStartFailure();
     // Marks where a project began within this run (clearing the panel doesn't touch the run file).
@@ -253,7 +257,7 @@ export function connectProject(): () => void {
     const said = reloadToast(p);
     if (said) useStore.getState().toast(said.text, said.tone);
     void refreshRecent();
-  });
+  }
   const titleOf = (s: ReturnType<typeof useStore.getState>): string =>
     titleFor(
       s.project?.name ?? null,

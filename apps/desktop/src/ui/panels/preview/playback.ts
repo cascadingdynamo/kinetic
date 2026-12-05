@@ -12,8 +12,10 @@
  * position, so a loop wrap is not a drop; a new anchor such as a seek skips the check).
  */
 import { useSyncExternalStore } from "react";
+import { componentTable } from "../../../shared/component-table.js";
 import { type ComponentInfo, componentsBuilt } from "../../../worker/describe-components.js";
 import type { LoadPayload } from "../../../worker/protocol.js";
+import { setPageComponents } from "../../history.js";
 import { layout } from "../../layout/index.js";
 import { isSuperseded, PreviewWorker } from "../../preview/worker-client.js";
 import { type StoreState, useStore } from "../../store.js";
@@ -167,6 +169,8 @@ function sync(s: StoreState, prev: StoreState): void {
  * the operations' component table (spec §4.1): in the app they compile only in this worker.
  */
 function publishComponents(dir: string, components: Record<string, ComponentInfo> | null): void {
+  // the page runs each change on its own copy first, with the same table (ui/history.ts)
+  setPageComponents(components ? componentTable(components) : null);
   if (typeof window === "undefined") return;
   window.kinetic?.project?.publishComponents(dir, components);
 }

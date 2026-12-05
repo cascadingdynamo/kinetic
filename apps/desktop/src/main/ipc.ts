@@ -4,7 +4,7 @@
  */
 
 import { dirname } from "node:path";
-import { createOperationContext } from "@kinetic/project";
+import { createOperationContext, type OperationCall, seededContext } from "@kinetic/project";
 import {
   BrowserWindow,
   clipboard,
@@ -24,7 +24,13 @@ import {
   formatReportForCopy,
   redactReport,
 } from "../diagnostics/index.js";
-import type { FolderFailure, LastSession, OpenResult, ProjectPayload } from "../shared/bridge.js";
+import type {
+  FolderFailure,
+  LastSession,
+  OpenResult,
+  ProjectBatchMeta,
+  ProjectPayload,
+} from "../shared/bridge.js";
 import { type Notice, sameNotice } from "../shared/notices.js";
 import { type OutputEntry, parseOutputEntry } from "../shared/output-entry.js";
 import { ipcMessage, isProjectError, ProjectError } from "../shared/project-error.js";
@@ -36,14 +42,16 @@ import type { FileIo } from "./atomic-file.js";
 import { setCloseHeld } from "./close-hold.js";
 import { findClipSource, openInEditor } from "./editor.js";
 import { asWorker, HostDiagnosticsRelay } from "./host-diagnostics.js";
+import { IssuedCalls } from "./issued-calls.js";
 import { listSafeZoneSets } from "./library.js";
 import { showSafeZonesFolder } from "./library-folder.js";
 import { listLocales, loadLocale } from "./locales.js";
+import { operationRecord } from "./operation-record.js";
 import type { OutputRun } from "./output-log.js";
 import { PageComponentTable } from "./page-component-table.js";
 import { LocalPrefsError, ProjectLocalPrefs } from "./project-local.js";
 import { ProjectSession } from "./project-session.js";
-import { applyProjectOperation, forgetProjectBytes } from "./project-write.js";
+import { applyProjectBatch, forgetProjectBytes } from "./project-write.js";
 import {
   addRecent,
   checkPlainJson,
@@ -192,7 +200,7 @@ const CHANNELS = [
   "project:revealFolder",
   "project:openInEditor",
   "project:locateClip",
-  "project:applyOperation",
+  "project:applyBatch",
   "project:localPrefs",
   "project:setLocalPref",
   "diagnostics:lastSession",
@@ -482,6 +490,9 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   let latest = 0;
   /** The open project's component table, as the page's Preview last published it. */
   const components = new PageComponentTable();
+  /** The undo calls main answered writes of the open project with: the only internal
+      operations the page may run (#205). */
+  const issued = new IssuedCalls();
 
   const forgetRecent = (dir: string) => {
     const s = services.settings.state.get();
@@ -543,6 +554,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     }
     session?.close();
     forgetProjectBytes(); // the page's history starts empty for this project
+    issued.clear(); // and no undo handed out before belongs to it
     session = next;
     components.open(next.dir);
     if (loaded.notice) notifyUi(loaded.notice); // one toast
@@ -637,6 +649,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     latest++;
     session?.close();
     forgetProjectBytes(); // no Undo can reach them now
+    issued.clear();
     session = undefined;
     components.open(undefined);
     local = undefined;
@@ -688,19 +701,21 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     });
   });
 
-  // An undoable change to project.json (plan Task 10): one at a time, read fresh each time.
-  ipcMain.handle("project:applyOperation", (e, call: unknown, exactArg?: unknown) => {
-    requireUi(e, "project:applyOperation");
-    const exact = exactOf(exactArg);
-    const c = call as { type?: unknown; payload?: unknown } | null;
-    if (typeof c?.type !== "string" || c.type.length > MAX_ID_LENGTH)
-      throw new Error("project:applyOperation expects { type, payload }");
-    checkPlainJson(c.payload ?? null, MAX_CORE_VALUE_BYTES, "project:applyOperation");
-    const op = { type: c.type, payload: c.payload };
+  // An undoable change to project.json (plan Tasks 10 and 18): a batch, all or nothing, one at a
+  // time, read fresh each time.
+  ipcMain.handle("project:applyBatch", (e, callsArg: unknown, metaArg: unknown) => {
+    requireUi(e, "project:applyBatch");
+    const calls = batchOf(callsArg);
+    const meta = batchMetaOf(metaArg);
+    // an undo step or an outside edit's document only as main handed it out (#205)
+    const refusal = issued.refusal(calls);
+    if (refusal) throw new Error(`project:applyBatch: ${refusal}`);
     // a core project setting's value must pass its own schema, as settings:set checks
-    const pref = op.payload as { id?: unknown; value?: unknown } | null;
-    if (op.type === "setProjectPref" && typeof pref?.id === "string")
-      checkScopedWrite("project", pref.id, "value" in pref ? { value: pref.value } : undefined);
+    for (const op of calls) {
+      const pref = op.payload as { id?: unknown; value?: unknown } | null;
+      if (op.type === "setProjectPref" && typeof pref?.id === "string")
+        checkScopedWrite("project", pref.id, "value" in pref ? { value: pref.value } : undefined);
+    }
     // the open the call was asked in, not just its folder: after a close and an open of the same
     // folder the page has a new, empty history, so a change still queued from before would be
     // written where no Undo can take it back (hard rule 3)
@@ -710,9 +725,9 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       if (!opened || s !== opened) return { problem: { key: "project.write.noProject" as const } };
       const dir = s.dir;
       // hard rule 3: the undo of this change must pass the same check as this change
-      const r = await applyProjectOperation(
+      const r = await applyProjectBatch(
         dir,
-        op,
+        calls,
         services.io ?? {},
         (inverse) => {
           const p = inverse.payload as { id?: unknown; value?: unknown } | null;
@@ -724,16 +739,23 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
             return err instanceof Error ? err.message : String(err);
           }
         },
-        exact,
-        createOperationContext(components.get()),
+        meta.exact,
+        // the ids the page made, so main writes the clip the page shows
+        seededContext(createOperationContext(components.get()), meta.ids ?? []),
       );
+      if ("problem" in r) {
+        services.diagnostics?.log("warn", "A project change wasn't saved", {
+          types: calls.map((c) => c.type),
+          reason: r.reason,
+        });
+        return { problem: r.problem, reason: r.reason };
+      }
+      issued.remember(r.inverse);
+      // nothing changed, so nothing was written: no number, no record
+      if (!r.exact) return { inverse: r.inverse, touched: r.touched };
+      services.diagnostics?.recordOperation(operationRecord(calls, meta.by, meta.step ?? "change"));
       // numbered by the session it was written for (see ProjectPayload.writes)
-      if ("inverse" in r) return { inverse: r.inverse, write: s.noteWrite(), exact: r.exact };
-      services.diagnostics?.log("warn", "A project change wasn't saved", {
-        type: op.type,
-        reason: r.reason,
-      });
-      return { problem: r.problem, reason: r.reason };
+      return { inverse: r.inverse, touched: r.touched, write: s.noteWrite(), exact: r.exact };
     });
     projectWrites = run.catch(() => {});
     return run;
@@ -820,6 +842,53 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
 const HASH = /^[0-9a-f]{64}$/;
 /** An undo's byte hashes from the page (`ProjectWriteExact`), or undefined when absent; anything
     else is refused. */
+/** At most this many calls in one batch, and this many bytes of payloads in all. */
+const MAX_BATCH_CALLS = 10_000;
+const MAX_BATCH_BYTES = 32 * 1024 * 1024;
+/** At most this many ids the page made for one batch. */
+const MAX_BATCH_IDS = 10_000;
+const BY = /^(you|ai|outside|extension:[A-Za-z0-9_.-]{1,64})$/;
+
+/** The calls of a batch, checked: a non-empty list of `{ type, payload }` with plain JSON. */
+function batchOf(v: unknown): OperationCall[] {
+  if (!Array.isArray(v) || v.length === 0 || v.length > MAX_BATCH_CALLS)
+    throw new Error("project:applyBatch expects a list of calls");
+  const calls = v.map((c: unknown) => {
+    const x = c as { type?: unknown; payload?: unknown } | null;
+    if (typeof x?.type !== "string" || x.type.length > MAX_ID_LENGTH)
+      throw new Error("project:applyBatch expects calls of { type, payload }");
+    return { type: x.type, payload: x.payload ?? null };
+  });
+  checkPlainJson(
+    calls.map((c) => c.payload),
+    MAX_BATCH_BYTES,
+    "project:applyBatch",
+  );
+  return calls;
+}
+
+function batchMetaOf(v: unknown): ProjectBatchMeta {
+  const m = v as { by?: unknown; step?: unknown; exact?: unknown; ids?: unknown } | null;
+  if (typeof m?.by !== "string" || !BY.test(m.by))
+    throw new Error("project:applyBatch: by must name who made the change");
+  if (m.step !== undefined && m.step !== "change" && m.step !== "undo" && m.step !== "redo")
+    throw new Error("project:applyBatch: step must be change, undo or redo");
+  if (
+    m.ids !== undefined &&
+    (!Array.isArray(m.ids) ||
+      m.ids.length > MAX_BATCH_IDS ||
+      m.ids.some((id) => typeof id !== "string" || id.length > MAX_ID_LENGTH))
+  )
+    throw new Error("project:applyBatch: ids must be a list of ids");
+  const exact = exactOf(m.exact);
+  return {
+    by: m.by as ProjectBatchMeta["by"],
+    ...(m.step ? { step: m.step } : {}),
+    ...(exact ? { exact } : {}),
+    ...(m.ids ? { ids: m.ids as string[] } : {}),
+  };
+}
+
 function exactOf(v: unknown): { before: string; after: string } | undefined {
   if (v === undefined || v === null) return undefined;
   const x = v as { before?: unknown; after?: unknown };
@@ -829,6 +898,6 @@ function exactOf(v: unknown): { before: string; after: string } | undefined {
     !HASH.test(x.before) ||
     !HASH.test(x.after)
   )
-    throw new Error("project:applyOperation: exact must be two SHA-256 hashes");
+    throw new Error("project:applyBatch: exact must be two SHA-256 hashes");
   return { before: x.before, after: x.after };
 }

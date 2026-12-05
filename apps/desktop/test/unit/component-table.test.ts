@@ -5,7 +5,7 @@
 import { BUILTIN_COMPONENTS, defineComponent, p, propValueSchema } from "@kinetic/engine";
 import type { Problem } from "@kinetic/project";
 import { describe, expect, it } from "vitest";
-import { componentTable, tableAfterLoad } from "../../src/main/component-table.js";
+import { componentTable, tableAfterLoad } from "../../src/shared/component-table.js";
 import { describeComponents } from "../../src/worker/describe-components.js";
 
 const Chart = defineComponent({

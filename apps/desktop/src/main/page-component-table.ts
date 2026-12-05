@@ -6,8 +6,9 @@
  * that says the components didn't build, and from every open or close on: an operation that
  * needs a project component's props then refuses with a plain reason.
  */
+
+import { type ComponentTable, componentTable } from "../shared/component-table.js";
 import type { ComponentInfo } from "../worker/describe-components.js";
-import { type ComponentTable, componentTable } from "./component-table.js";
 
 const isObj = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);

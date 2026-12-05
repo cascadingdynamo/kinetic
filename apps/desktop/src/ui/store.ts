@@ -1,6 +1,7 @@
 /**
- * The single app store every panel reads. Project data changes only through `applyPayload`
- * (milestone 3 plugs its edit operations in at that seam).
+ * The single app store every panel reads. Project data changes through `applyPayload` (what main
+ * read) and `showDocument` (the history's optimistic view, `ui/history.ts`: a change shows at
+ * once, before main has written it; a refusal shows the document before it again).
  */
 import type { ClipError } from "@kinetic/engine";
 import type { Problem } from "@kinetic/project";
@@ -67,6 +68,9 @@ export interface StoreState {
   view: { zoom: "fit" | number; center: { x: number; y: number } | null; safeZones: SafeZonesView };
   toasts: ToastItem[];
   applyPayload(p: ProjectPayload): void;
+  /** Shows `doc` as the open project's project.json (the history's view of it); nothing when no
+      project is open or it is already shown. fps and duration follow its settings. */
+  showDocument(doc: unknown): void;
   /** The worker's problems for `load`; dropped if `load` is no longer the current project's. */
   setWorkerProblems(load: LoadPayload, problems: Problem[]): void;
   /** Back to no project open (the user closed it). */
@@ -199,6 +203,22 @@ export const useStore = create<StoreState>()((set, get) => ({
     }
     if (p.reason === "gone") extra.push(gone());
     set({ problems: [...p.problems, ...extra], workerProblems: [] });
+  },
+
+  showDocument(doc) {
+    const project = get().project;
+    if (!project || project.load.project === doc) return;
+    const load = { ...project.load, project: doc };
+    const settings = readSettings(load) ?? project;
+    set((s) => ({
+      project: {
+        ...project,
+        load,
+        fps: settings.fps,
+        durationFrames: settings.durationFrames,
+      },
+      playback: { ...s.playback, frame: clamp(s.playback.frame, settings.durationFrames) },
+    }));
   },
 
   setWorkerProblems(load, problems) {

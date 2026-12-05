@@ -1,5 +1,6 @@
 /**
- * The component table operations run with in main (spec §4.1, `OperationContext.components`):
+ * The component table operations run with in main and on the page (spec §4.1,
+ * `OperationContext.components`; the page runs each change on its own copy first, `ui/history.ts`):
  * the props each component declares, rebuilt as engine `PropDef`s (with their value schemas) from
  * the plain data the render worker sends after loading a project (`describeComponents`). That
  * data comes from component code, so anything this can't read leaves the component out, as if it

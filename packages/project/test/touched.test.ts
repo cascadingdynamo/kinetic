@@ -1,0 +1,142 @@
+/**
+ * The values a change touched (`touched.ts`, plan Task 18): what the history compares to tell
+ * whether two changes on different tracks met the same value. Clips are named by id wherever
+ * they sit; lists with ids are matched by id; a list without ids is one value.
+ */
+import { describe, expect, it } from "vitest";
+import {
+  applyBatch,
+  applyOperation,
+  createOperationContext,
+  type OperationCall,
+  type ProjectDoc,
+  type Touched,
+  touchedValues,
+  touchesOverlap,
+} from "../src/index.js";
+import { clip, editingDoc, minimal, registry } from "./fixtures.js";
+import { testContext } from "./operation-kit.js";
+import { randomCall, seeded } from "./random-edits.js";
+
+const doc = (): ProjectDoc => {
+  const d = minimal();
+  (d.tracks as { clips: unknown[] }[])[0]?.clips.push(clip("c2", 40, 20, { props: { size: 9 } }));
+  (d.tracks as unknown[]).push({ id: "t2", name: "Two", kind: "visual", clips: [] });
+  return d;
+};
+const run = (d: ProjectDoc, calls: OperationCall[]): ProjectDoc => {
+  const r = applyBatch(d, calls, createOperationContext(registry));
+  if ("problem" in r) throw new Error(r.problem);
+  return r.doc;
+};
+const sorted = (t: Touched[]) => [...t].map((x) => JSON.stringify(x)).sort();
+
+describe("touchedValues", () => {
+  it("nothing changed: nothing touched (a no-op)", () => {
+    const d = doc();
+    expect(touchedValues(d, d)).toEqual([]);
+    expect(touchedValues(d, structuredClone(d))).toEqual([]);
+  });
+
+  it("a prop names its clip and the path inside it", () => {
+    const d = doc();
+    const after = run(d, [
+      { type: "setProp", payload: { clip: "c1", path: ["props", "size"], value: 7 } },
+    ]);
+    expect(touchedValues(d, after)).toEqual([{ clip: "c1", path: ["props", "size"] }]);
+  });
+
+  it("a move in time touches the clip's from only", () => {
+    const d = doc();
+    const after = run(d, [{ type: "moveClip", payload: { clip: "c2", from: 50 } }]);
+    expect(touchedValues(d, after)).toEqual([{ clip: "c2", path: ["from"] }]);
+  });
+
+  it("a move to another track touches the clip's place, not its values", () => {
+    const d = doc();
+    const after = run(d, [{ type: "moveClip", payload: { clip: "c2", track: "t2" } }]);
+    expect(touchedValues(d, after)).toEqual([{ clip: "c2", path: ["#place"] }]);
+  });
+
+  it("an added or removed clip touches the whole clip", () => {
+    const d = doc();
+    const after = run(d, [{ type: "removeClip", payload: { clip: "c2" } }]);
+    expect(touchedValues(d, after)).toEqual([{ clip: "c2", path: [] }]);
+    expect(touchedValues(after, d)).toEqual([{ clip: "c2", path: [] }]);
+  });
+
+  it("settings and prefs are named by their path", () => {
+    const d = doc();
+    const after = run(d, [
+      { type: "setProjectPref", payload: { id: "test.prefs.a", value: 1 } },
+      { type: "updateSettings", payload: { fps: 60 } },
+    ]);
+    expect(sorted(touchedValues(d, after))).toEqual(
+      sorted([{ path: ["prefs"] }, { path: ["settings", "fps"] }]),
+    );
+  });
+
+  it("a key order change is a change (a no-op leaves the order too)", () => {
+    const a = { schemaVersion: 2, settings: { fps: 30, width: 10 } };
+    const b = { schemaVersion: 2, settings: { width: 10, fps: 30 } };
+    expect(touchedValues(a, b)).toEqual([{ path: ["settings", "#order"] }]);
+  });
+
+  it("very many values collapse to the whole project", () => {
+    const a: ProjectDoc = { settings: {} };
+    const b: ProjectDoc = {
+      settings: Object.fromEntries(Array.from({ length: 300 }, (_, i) => [`k${i}`, i])),
+    };
+    expect(touchedValues(a, b)).toEqual([{ path: [] }]);
+  });
+});
+
+describe("touchesOverlap", () => {
+  it("the same value, or one inside the other, overlaps; neighbours don't", () => {
+    const size = { clip: "c1", path: ["props", "size"] };
+    expect(touchesOverlap([size], [{ clip: "c1", path: ["props", "size"] }])).toBe(true);
+    expect(touchesOverlap([size], [{ clip: "c1", path: [] }])).toBe(true);
+    expect(touchesOverlap([size], [{ clip: "c1", path: ["props", "fill"] }])).toBe(false);
+    expect(touchesOverlap([size], [{ clip: "c2", path: ["props", "size"] }])).toBe(false);
+    expect(touchesOverlap([size], [{ path: ["props", "size"] }])).toBe(false);
+  });
+
+  it("the whole project overlaps everything", () => {
+    expect(touchesOverlap([{ path: [] }], [{ clip: "c1", path: ["from"] }])).toBe(true);
+    expect(touchesOverlap([{ clip: "c9", path: ["x"] }], [{ path: [] }])).toBe(true);
+  });
+
+  it("a file overlaps only the same file", () => {
+    expect(touchesOverlap([{ file: "components/A.tsx" }], [{ file: "components/A.tsx" }])).toBe(
+      true,
+    );
+    expect(touchesOverlap([{ file: "components/A.tsx" }], [{ file: "components/B.tsx" }])).toBe(
+      false,
+    );
+    expect(touchesOverlap([{ file: "components/A.tsx" }], [{ path: [] }])).toBe(false);
+  });
+});
+
+describe("touchedValues over random edits", () => {
+  it("nothing touched exactly when the document is the same, key order included", () => {
+    for (let seed = 1; seed <= 4; seed++) {
+      const rnd = seeded(seed);
+      let d: ProjectDoc = editingDoc();
+      for (let n = 0; n < 60; n++) {
+        const call = randomCall(d, rnd, n);
+        if (!call) continue;
+        const r = applyOperation(d, call, testContext());
+        if ("problem" in r) continue;
+        const t = touchedValues(d, r.doc);
+        expect(t.length === 0, JSON.stringify(call)).toBe(
+          JSON.stringify(d) === JSON.stringify(r.doc),
+        );
+        // the undo touches what the change touched
+        const back = applyOperation(r.doc, r.inverse, testContext());
+        if ("problem" in back) throw new Error(back.problem);
+        expect(sorted(touchedValues(r.doc, back.doc))).toEqual(sorted(t));
+        d = r.doc;
+      }
+    }
+  });
+});

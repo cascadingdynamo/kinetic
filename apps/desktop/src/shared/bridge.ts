@@ -4,7 +4,7 @@
  * so it holds types only (no Node, no electron).
  */
 
-import type { OperationCall, Problem } from "@kinetic/project";
+import type { OperationCall, Problem, Touched } from "@kinetic/project";
 import type { CrashReport, CrashSummary } from "../diagnostics/index.js";
 import type { ComponentInfo } from "../worker/describe-components.js";
 import type { DiagMessage, LoadPayload } from "../worker/protocol.js";
@@ -28,6 +28,28 @@ export interface ProjectWriteExact {
   after: string;
 }
 
+/** Who asked for a change to the project (spec §4.3): the history's `ChangeBy`. */
+export type ProjectChangeBy = "you" | "ai" | "outside" | `extension:${string}`;
+
+/** What a batch carries besides its calls (`project.applyBatch`). */
+export interface ProjectBatchMeta {
+  by: ProjectChangeBy;
+  /** Whether it is a change, or the undo or redo of one (for crash reports). */
+  step?: "change" | "undo" | "redo";
+  /** From an earlier answer: undo byte for byte while project.json is as that write left it. */
+  exact?: ProjectWriteExact;
+  /** The ids the page made running the batch on its own copy, in order: main's write makes the
+      same ones, so the page shows what main wrote. */
+  ids?: string[];
+}
+
+/** Main's answer to a batch: the undo calls (reverse order), the values it touched, and, when it
+    was written, its number within the open project and its bytes' hashes. A batch that changed
+    nothing has `touched` empty and no `write`: nothing was written. */
+export type ProjectBatchAnswer =
+  | { inverse: OperationCall[]; touched: Touched[]; write?: number; exact?: ProjectWriteExact }
+  | { problem: ProjectWriteProblem; reason?: string };
+
 export interface ProjectPayload {
   dir: string;
   name: string;
@@ -40,7 +62,7 @@ export interface ProjectPayload {
       read; {} when it has none or they aren't an object. Absent when it couldn't be read: the page
       keeps the prefs it has, as it keeps the last good project. */
   prefs?: Record<string, unknown>;
-  /** How many of the app's own writes to project.json (`project.applyOperation`) had finished
+  /** How many of the app's own writes to project.json (`project.applyBatch`) had finished
       before this payload's files were read, counted per open. A payload read before the newest
       write the page has had answered is older than what the page shows: its `prefs` are not
       used. Main asks for a reload after every write and tries a failed one once more; if that
@@ -269,22 +291,15 @@ export interface KineticBridge {
     /** The path of a file or folder the user dropped on the window ("" if it has none). */
     pathForFile(file: File): string;
     /**
-     * Runs an operation on the open project's project.json (an undoable change, hard rule 3) and
-     * gives the call that undoes it. Refused with a problem to show (`projectWriteText`) when no
-     * project is open, project.json has errors or can't be written, or the operation refuses;
-     * `reason` is the plain English cause for Output and the diagnostics log, never the toast.
-     * Rejects (nothing written) for a malformed call. `write` numbers the write within the open
-     * project (see `ProjectPayload.writes`). `exact` (from an earlier answer, given back with its
-     * inverse) makes an undo byte for byte while project.json is as that write left it. Docs:
-     * docs/guide/settings.md.
+     * Runs a batch of operations on the open project's project.json, all or nothing, written once
+     * (an undoable change, hard rule 3), and gives the calls that undo it. Refused with a problem
+     * to show (`projectWriteText`) when no project is open, project.json has errors or can't be
+     * written, or an operation refuses; `reason` is the plain English cause for Output and the
+     * diagnostics log, never the toast. Rejects (nothing written) for a malformed batch, an
+     * unknown operation, or an internal one (an undo step) that main didn't hand out as an undo
+     * of this open project (#205). Docs: docs/guide/settings.md.
      */
-    applyOperation(
-      call: OperationCall,
-      exact?: ProjectWriteExact,
-    ): Promise<
-      | { inverse: OperationCall; write: number; exact?: ProjectWriteExact }
-      | { problem: ProjectWriteProblem; reason?: string }
-    >;
+    applyBatch(calls: OperationCall[], meta: ProjectBatchMeta): Promise<ProjectBatchAnswer>;
     /**
      * Tells main the props the components of the project at `dir` declare, as the Preview's worker
      * loaded them (null: they didn't build), for the operations' component table (spec §4.1).

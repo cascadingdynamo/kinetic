@@ -1,51 +1,122 @@
 /**
- * The minimal history of project changes (plan Task 10; hard rules 2 and 3): every change to the
- * project is an operation that main applies to project.json (`project.applyOperation`), and main
- * answers with the call that undoes it. Undo runs that call through the same write path, and its
- * own inverse is what Redo runs. Each answer also carries the file's bytes before and after as
- * hashes: while project.json is still as that write left it, main undoes (and redoes) byte for
- * byte. Undo after an outside edit runs the operation instead, so it sets the old value and keeps
- * the edit, and Redo then takes back exactly what Undo did (a hand-written value Undo replaced
- * comes back). Milestone 3 grows this history; it does not
- * replace it.
+ * The history of project changes (plan Task 18, spec §4.3; hard rules 2 and 3). Every change is a
+ * batch of operations: the page runs it on its own copy of project.json at once (the optimistic
+ * store: `showDocument`), and main writes it (`project.applyBatch`), the one authority. Main
+ * answers with the calls that undo it, the values it touched and the file's bytes' hashes; a
+ * refusal shows the document from before again and one `bad` toast (its English cause goes to
+ * Output). The ids the page made are sent along, so main writes the clip the page shows.
  *
- * Changes run one at a time, in the order asked. A refused change shows one `bad` toast with the
- * problem (its English cause goes to Output) and changes nothing here: a refused Undo or Redo stays
- * on its stack, so it can be tried again. The history lasts while the project is open
- * (`clearHistory` on open and close); it is not kept across a relaunch.
+ * **Two tracks** (owner, 2026-12-03). Your changes and the extension actions you start are on the
+ * `you` track (Ctrl+Z, Ctrl+Shift+Z); agents' changes and edits by other programs on `others`
+ * (`history.undoOthers`, `history.redoOthers`). Undo runs an entry's undo calls on the document as
+ * it is now, value by value, so the other track's later changes to other values stay; main writes
+ * it byte for byte while project.json is still as that entry left it. When a later entry on the
+ * other track touched one of the same values, Undo asks (`setConflictChooser`): undo both, the
+ * later one first, as one write, or leave it. Redo runs the undo's own undo calls, so it never
+ * makes new ids; a value the other track changed since the undo refuses the redo with a toast.
+ *
+ * **Gestures** (`beginGesture`): a drag shows each move in the store without writing, and commits
+ * one batch (one write, one entry) or cancels with nothing written. **Merging**: repeated changes
+ * with the same `merge` key on one track within 1 s join the previous entry, each still written.
+ *
+ * Changes run one at a time, in the order asked. A batch that changes nothing makes no entry. The
+ * history lasts while the project is open (`clearHistory` on open and close).
  */
-import type { OperationCall } from "@kinetic/project";
+import {
+  createOperationContext,
+  type OperationCall,
+  type ProjectDoc,
+  recordingContext,
+  applyBatch as runOnDoc,
+  seededContext,
+  type Touched,
+  touchesOverlap,
+} from "@kinetic/project";
+import type {
+  ProjectBatchAnswer,
+  ProjectBatchMeta,
+  ProjectChangeBy,
+  ProjectPayload,
+} from "../shared/bridge.js";
+import type { ComponentTable } from "../shared/component-table.js";
 import { projectWriteText } from "../shared/project-write.js";
+import { type StringKey, t } from "../shared/strings/index.js";
 import { notifyAll } from "./listeners.js";
 import { appendOutput } from "./output/log.js";
 import { useStore } from "./store.js";
 
 export type Unregister = () => void;
 
-/** Who made a change: the user, an agent, or an extension through `api.settings.set` (named by
-    its owner id). M3 shows it in the history. */
-export type ChangeBy = "you" | "ai" | `extension:${string}`;
+/** Who made a change (spec §4.3): you, an agent, an extension (by its owner id, an action you
+    started) or another program. */
+export type ChangeBy = ProjectChangeBy;
 
-/** The file's bytes before and after a write, as main hashed them: with them main undoes byte for
-    byte while the file is still as that write left it (`ProjectWriteExact`). */
+/** Your changes and the extension actions you start, or agents' and other programs'. */
+export type Track = "you" | "others";
+
+export const trackOf = (by: ChangeBy): Track =>
+  by === "ai" || by === "outside" ? "others" : "you";
+
+/** The file's bytes before and after a write, as main hashed them (`ProjectWriteExact`). */
 type Exact = { before: string; after: string };
 
-interface Entry {
-  /** The call to run: the inverse on the Undo stack, the change again on the Redo stack. */
-  call: OperationCall;
+/** Repeated changes on one target this close together join one entry (spec §4.3). */
+export const MERGE_WINDOW_MS = 1000;
+
+export interface Entry {
+  readonly id: number;
+  /** What was asked, in order (several, once merged). */
+  calls: OperationCall[];
+  /** What flips it, in the order to run: while done, its undo calls (the latest change's first,
+      once merged); while undone, the undo's own undo calls, which Redo runs. */
+  inverse: OperationCall[];
   by: ChangeBy;
-  /** The write this entry takes back (main's answer to it), if main gave its bytes' hashes. */
+  track: Track;
+  label?: StringKey;
+  target: "project";
+  /** The values it changed (main's answer): what conflicts are told by. */
+  touched: Touched[];
   exact?: Exact;
+  /** When it was made (ms), for merging. */
+  at: number;
+  /** Order among writes: when it was made (or redone); when it was undone. */
+  seq: number;
+  undoneSeq?: number;
+  /** Set when it was undone together with entries of the other track (one write): the undo's
+      clock and its own place before it. Redoing them in their first order isn't a conflict. */
+  undoneWith?: { group: number; seq: number };
+  merge?: string;
 }
 
-/** Main's answer to a change that was written: the call that undoes it, and its bytes' hashes. */
-interface Applied {
-  inverse: OperationCall;
-  exact?: Exact;
+export interface BatchOptions {
+  by: ChangeBy;
+  label?: StringKey;
+  /** The gesture this batch ends (`beginGesture`). */
+  gesture?: GestureId;
+  /** A key naming the target of a repeated change (a nudge, a typed step): the same key on the
+      same track within `MERGE_WINDOW_MS` joins the previous entry. */
+  merge?: string;
 }
 
-let undoStack: Entry[] = [];
-let redoStack: Entry[] = [];
+/** What Undo asks when the other track changed the same values since (`setConflictChooser`). */
+export interface Conflict {
+  /** The track being undone. */
+  track: Track;
+  /** The later entries on the other track that Undo would take back too. */
+  others: readonly Entry[];
+}
+
+/** Answers true to undo both, false to leave them. */
+export type ConflictChooser = (c: Conflict) => Promise<boolean>;
+
+export type GestureId = number;
+
+// ---- state ----
+
+let entries: Entry[] = [];
+let nextId = 1;
+/** Bumped by each write (a change, an undo, a redo): entries are ordered by it. */
+let clock = 0;
 /** Bumped by `clearHistory`: a change still in flight from before doesn't land in the new history. */
 let era = 0;
 /** The newest write main has answered in this era (`ProjectPayload.writes`); 0: none yet. */
@@ -53,10 +124,34 @@ let latestWrite = 0;
 let queue: Promise<unknown> = Promise.resolve();
 const listeners = new Set<() => void>();
 const appliedListeners = new Set<(call: OperationCall) => void>();
+let chooser: ConflictChooser = async () => false;
+/** The props the open project's components declare (the Preview's worker), as main has them. */
+let components: ComponentTable | null = null;
+
+/** A batch the page shows that main hasn't answered yet. */
+interface Pending {
+  calls: OperationCall[];
+  ids: string[];
+  /** The document before it and after it (the page's copy; `after` absent: the page couldn't run
+      it, main decides). */
+  before: ProjectDoc | undefined;
+  after: ProjectDoc | undefined;
+}
+/** The document main has, as far as the page knows (the last payload, plus each answered write). */
+let base: ProjectDoc | undefined;
+let pending: Pending[] = [];
+/** A payload read after a write whose answer hasn't come: delivered once it has. */
+let held: { p: ProjectPayload; deliver: (p: ProjectPayload) => void } | undefined;
+let gesture: { id: GestureId; calls: OperationCall[] } | undefined;
+let nextGesture = 1;
 
 function changed(): void {
   notifyAll(listeners, "history");
 }
+
+const ctx = () => createOperationContext(components);
+const isDoc = (v: unknown): v is ProjectDoc =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** Runs `job` after every change asked for before it. */
 function enqueue<T>(job: () => Promise<T>): Promise<T> {
@@ -65,109 +160,358 @@ function enqueue<T>(job: () => Promise<T>): Promise<T> {
   return run;
 }
 
+// ---- the optimistic document ----
+
+/** The document with every unanswered batch on it: what the page shows, gestures aside. */
+function top(): ProjectDoc | undefined {
+  for (let i = pending.length - 1; i >= 0; i--) {
+    const p = pending[i] as Pending;
+    if (p.after) return p.after;
+    if (p.before) return p.before;
+  }
+  return base;
+}
+
+/** Shows the document: every unanswered batch, and the gesture's preview on top. */
+function show(): void {
+  let doc = top();
+  if (doc && gesture && gesture.calls.length > 0) {
+    const r = runOnDoc(doc, gesture.calls, ctx());
+    if (!("problem" in r)) doc = r.doc;
+  }
+  if (doc) useStore.getState().showDocument(doc);
+}
+
+/** Runs each unanswered batch again from `base` (after a payload or a refusal). */
+function replay(): void {
+  let doc = base;
+  for (const p of pending) {
+    p.before = doc;
+    const r = doc ? runOnDoc(doc, p.calls, seededContext(ctx(), p.ids)) : undefined;
+    p.after = r && !("problem" in r) ? r.doc : undefined;
+    doc = p.after ?? doc;
+  }
+}
+
+/** Runs `calls` on the page's copy at once; the ids it made go to main with them. */
+function runOptimistic(calls: OperationCall[]): Pending {
+  const before = top();
+  const rec = recordingContext(ctx());
+  const r = before ? runOnDoc(before, calls, rec.ctx) : undefined;
+  const p: Pending = {
+    calls,
+    ids: rec.ids,
+    before,
+    after: r && !("problem" in r) ? r.doc : undefined,
+  };
+  pending.push(p);
+  show();
+  return p;
+}
+
+/** Main answered `p` (written, unchanged or refused): it leaves the unanswered list. */
+function settle(p: Pending, written: boolean): void {
+  const i = pending.indexOf(p);
+  if (i < 0) return;
+  pending.splice(i, 1);
+  if (written) {
+    // main has it now; a batch the page couldn't run leaves main's document unknown until the
+    // reload main sends after the write
+    base = p.after ?? base;
+    if (i === 0) return;
+  }
+  if (!written && !p.after) return; // the page never showed it
+  replay();
+  show();
+}
+
+// ---- writing ----
+
+type Written = { inverse: OperationCall[]; touched: Touched[]; exact?: Exact };
+
 /**
- * Applies `call` through main. The inverse, or null when refused (toast and Output said why).
- * `mine`: the era it was asked in; an answer that comes after a project opened or closed says
- * nothing about the project now open, so it is neither counted nor announced.
+ * Runs `calls` on the page and through main. Main's answer, or null when refused (toast and
+ * Output said why; the page shows the document from before again). `mine`: the era it was asked
+ * in; an answer that comes after a project opened or closed is neither counted nor announced.
  */
-async function apply(call: OperationCall, mine: number, exact?: Exact): Promise<Applied | null> {
-  let r: Awaited<ReturnType<typeof window.kinetic.project.applyOperation>>;
+async function write(
+  calls: OperationCall[],
+  meta: Omit<ProjectBatchMeta, "ids">,
+  mine: number,
+): Promise<Written | null> {
+  const p = runOptimistic(calls);
+  let r: ProjectBatchAnswer;
   try {
-    r = await (exact
-      ? window.kinetic.project.applyOperation(call, exact)
-      : window.kinetic.project.applyOperation(call));
+    r = await window.kinetic.project.applyBatch(calls, { ...meta, ids: p.ids });
   } catch (e) {
     // a malformed call (a bug, not the user's file): the command error route reports it
+    if (mine === era) settle(p, false);
     throw e instanceof Error ? e : new Error(String(e));
   }
   if ("problem" in r) {
+    if (mine === era) settle(p, false);
     useStore.getState().toast(projectWriteText(r.problem), "bad");
     if (r.reason)
       appendOutput({ level: "warn", source: "Project", text: `Change not saved: ${r.reason}` });
     return null;
   }
-  if (mine === era) {
+  if (mine !== era) return r;
+  settle(p, r.write !== undefined);
+  if (r.write !== undefined) {
     latestWrite = Math.max(latestWrite, r.write);
-    notifyAll(appliedListeners, "history applied", call);
+    clock++;
+    for (const call of calls) notifyAll(appliedListeners, "history applied", call);
+    deliverHeld();
   }
-  return r.exact ? { inverse: r.inverse, exact: r.exact } : { inverse: r.inverse };
+  return r;
 }
 
-const entry = (call: OperationCall, by: ChangeBy, exact: Exact | undefined): Entry =>
-  exact ? { call, by, exact } : { call, by };
+function record(calls: OperationCall[], w: Written, o: BatchOptions): void {
+  const track = trackOf(o.by);
+  const now = Date.now();
+  const last = undoStack(track).at(-1);
+  if (
+    o.merge !== undefined &&
+    last &&
+    last.merge === o.merge &&
+    last.by === o.by &&
+    now - last.at <= MERGE_WINDOW_MS &&
+    redoStack(track).length === 0
+  ) {
+    // its first `exact.before`, the latest `exact.after`; every undo call, the latest first, so
+    // value-level undo takes back each step (not only the first step's value)
+    last.calls = [...last.calls, ...calls];
+    last.inverse = [...w.inverse, ...last.inverse];
+    last.touched = [...last.touched, ...w.touched];
+    if (last.exact && w.exact) last.exact = { before: last.exact.before, after: w.exact.after };
+    else delete last.exact;
+    last.at = now;
+    last.seq = clock;
+    return;
+  }
+  // a new change on a track ends that track's redo
+  entries = entries.filter((e) => e.track !== track || e.undoneSeq === undefined);
+  entries.push({
+    id: nextId++,
+    calls,
+    inverse: w.inverse,
+    by: o.by,
+    track,
+    ...(o.label ? { label: o.label } : {}),
+    target: "project",
+    touched: w.touched,
+    ...(w.exact ? { exact: w.exact } : {}),
+    at: now,
+    seq: clock,
+    ...(o.merge !== undefined ? { merge: o.merge } : {}),
+  });
+}
 
-/** Applies a change and records it for Undo. Resolves false when it was refused. */
-export function applyOp(call: OperationCall, by: ChangeBy): Promise<boolean> {
+/**
+ * Applies a batch, all or nothing, as one write and one entry (none when it changes nothing).
+ * Resolves false when it was refused. With `gesture`, it ends that gesture.
+ */
+export function applyBatch(calls: OperationCall[], o: BatchOptions): Promise<boolean> {
+  if (o.gesture !== undefined && gesture?.id === o.gesture) gesture = undefined;
+  if (calls.length === 0) {
+    show();
+    return Promise.resolve(true);
+  }
   return enqueue(async () => {
     const mine = era;
-    const done = await apply(call, mine);
-    if (!done) return false;
-    if (mine === era) {
-      undoStack.push(entry(done.inverse, by, done.exact));
-      redoStack = [];
+    const w = await write(calls, { by: o.by, step: "change" }, mine);
+    if (!w) return false;
+    if (mine === era && w.touched.length > 0) {
+      record(calls, w, o);
       changed();
     }
     return true;
   });
 }
 
-/** Takes back the last change. A refused undo stays, so it can be tried again. */
-export function undo(): Promise<void> {
+/** Applies one change and records it for Undo. Resolves false when it was refused. */
+export function applyOp(call: OperationCall, by: ChangeBy): Promise<boolean> {
+  return applyBatch([call], { by });
+}
+
+// ---- gestures ----
+
+/** Starts a gesture: its moves show in the store only (`previewGesture`). */
+export function beginGesture(): GestureId {
+  gesture = { id: nextGesture++, calls: [] };
+  return gesture.id;
+}
+
+/** Shows `calls` (the whole gesture so far, from its start) without writing anything. */
+export function previewGesture(id: GestureId, calls: OperationCall[]): void {
+  if (gesture?.id !== id) return;
+  gesture.calls = calls;
+  show();
+}
+
+/** Ends the gesture with one write of its last preview (nothing when it never moved). */
+export function commitGesture(id: GestureId, o: Omit<BatchOptions, "gesture">): Promise<boolean> {
+  if (gesture?.id !== id) return Promise.resolve(false);
+  return applyBatch(gesture.calls, { ...o, gesture: id });
+}
+
+/** Ends the gesture with nothing written (Esc, a lost pointer): the store shows what it did. */
+export function cancelGesture(id: GestureId): void {
+  if (gesture?.id !== id) return;
+  gesture = undefined;
+  show();
+}
+
+// ---- undo and redo ----
+
+const undoStack = (track: Track) =>
+  entries.filter((e) => e.track === track && e.undoneSeq === undefined);
+const redoStack = (track: Track) =>
+  entries
+    .filter((e) => e.track === track && e.undoneSeq !== undefined)
+    .sort((a, b) => (a.undoneSeq ?? 0) - (b.undoneSeq ?? 0));
+
+/** `chosen`, and every later done entry that touched a value one of them touched (any track). */
+function closure(chosen: Entry[]): Entry[] {
+  const set = [...chosen];
+  const first = Math.min(...chosen.map((e) => e.seq));
+  const later = entries
+    .filter((e) => e.undoneSeq === undefined && e.seq > first && !set.includes(e))
+    .sort((a, b) => a.seq - b.seq);
+  for (const e of later)
+    if (set.some((s) => s.seq < e.seq && touchesOverlap(s.touched, e.touched))) set.push(e);
+  return set;
+}
+
+/** Undoes `chosen` (entries of `track`), asking first when the other track has to come along. */
+async function undoEntries(track: Track, chosen: Entry[], mine: number): Promise<void> {
+  const all = closure(chosen);
+  const others = all.filter((e) => !chosen.includes(e));
+  if (others.length > 0 && !(await chooser({ track, others }))) return;
+  if (mine !== era || all.some((e) => !entries.includes(e) || e.undoneSeq !== undefined)) return;
+  // the latest first, as one write
+  const order = [...all].sort((a, b) => b.seq - a.seq);
+  const calls = order.flatMap((e) => e.inverse);
+  // byte for byte only for one entry: main checks the file is as it left it
+  const single = order.length === 1 ? order[0]?.exact : undefined;
+  const w = await write(
+    calls,
+    { by: order[0]?.by ?? "you", step: "undo", ...(single ? { exact: single } : {}) },
+    mine,
+  );
+  if (!w || mine !== era) return;
+  // the answer's undo calls are in reverse: the first entry's redo calls come last
+  let at = w.inverse.length;
+  const now = clock;
+  for (const e of order) {
+    const n = e.inverse.length;
+    e.inverse = w.inverse.slice(at - n, at);
+    at -= n;
+    e.undoneSeq = now;
+    if (order.length > 1) e.undoneWith = { group: now, seq: e.seq };
+    else delete e.undoneWith;
+    if (order.length === 1 && w.exact) e.exact = w.exact;
+    else delete e.exact;
+  }
+  changed();
+}
+
+/** Takes back the last change on `track`. A refused undo stays, so it can be tried again. */
+export function undo(track: Track = "you"): Promise<void> {
+  return enqueue(async () => {
+    const top = undoStack(track).at(-1);
+    if (top) await undoEntries(track, [top], era);
+  });
+}
+
+/** Undoes the entry's track back to it, that entry included, as one write. */
+export function undoTo(entryId: number): Promise<void> {
+  return enqueue(async () => {
+    const target = entries.find((e) => e.id === entryId && e.undoneSeq === undefined);
+    if (!target) return;
+    const chosen = undoStack(target.track).filter((e) => e.seq >= target.seq);
+    await undoEntries(target.track, chosen, era);
+  });
+}
+
+/** Makes the last undone change on `track` again. A refused redo stays, so it can be tried again;
+    one whose values the other track changed since it was undone is refused with a toast. */
+export function redo(track: Track = "you"): Promise<void> {
   return enqueue(async () => {
     const mine = era;
-    const top = undoStack.pop();
-    if (!top) return;
-    changed();
-    const done = await apply(top.call, mine, top.exact).catch((e: unknown) => {
-      if (mine === era) undoStack.push(top);
-      changed();
-      throw e;
-    });
-    if (mine !== era) return;
-    if (done) redoStack.push(entry(done.inverse, top.by, done.exact));
-    else undoStack.push(top);
+    const e = redoStack(track).at(-1);
+    if (!e) return;
+    const since = entries.some(
+      (o) =>
+        o.track !== track &&
+        o.undoneSeq === undefined &&
+        o.seq > (e.undoneSeq ?? 0) &&
+        // an earlier change undone in the same write and redone first: their first order
+        !(
+          o.undoneWith &&
+          e.undoneWith &&
+          o.undoneWith.group === e.undoneWith.group &&
+          o.undoneWith.seq < e.undoneWith.seq
+        ) &&
+        touchesOverlap(o.touched, e.touched),
+    );
+    if (since) {
+      useStore.getState().toast(t("history.redo.changedSince"), "bad");
+      return;
+    }
+    const w = await write(
+      e.inverse,
+      { by: e.by, step: "redo", ...(e.exact ? { exact: e.exact } : {}) },
+      mine,
+    );
+    if (!w || mine !== era) return;
+    e.inverse = w.inverse;
+    if (w.touched.length > 0) e.touched = w.touched;
+    if (w.exact) e.exact = w.exact;
+    else delete e.exact;
+    delete e.undoneSeq;
+    e.seq = clock;
     changed();
   });
 }
 
-/** Makes the last undone change again. A refused redo stays, so it can be tried again. */
-export function redo(): Promise<void> {
-  return enqueue(async () => {
-    const mine = era;
-    const top = redoStack.pop();
-    if (!top) return;
-    changed();
-    const done = await apply(top.call, mine, top.exact).catch((e: unknown) => {
-      if (mine === era) redoStack.push(top);
-      changed();
-      throw e;
-    });
-    if (mine !== era) return;
-    if (done) undoStack.push(entry(done.inverse, top.by, done.exact));
-    else redoStack.push(top);
-    changed();
-  });
+/** Sets what Undo asks when the other track changed the same values (the app wires the kit's
+    question in `commands/defaults.ts`); until then it leaves them. */
+export function setConflictChooser(fn: ConflictChooser): Unregister {
+  chooser = fn;
+  return () => {
+    if (chooser === fn) chooser = async () => false;
+  };
 }
 
-/** Who made each change Undo can take back, oldest first. */
+/** Every entry, oldest first (the History list). */
+export function historyEntries(): readonly Entry[] {
+  return entries;
+}
+
+/** Who made each change Undo can take back (either track), oldest first. */
 export function undoAuthors(): ChangeBy[] {
-  return undoStack.map((e) => e.by);
+  return entries.filter((e) => e.undoneSeq === undefined).map((e) => e.by);
 }
 
-export function canUndo(): boolean {
-  return undoStack.length > 0;
+export function canUndo(track: Track = "you"): boolean {
+  return undoStack(track).length > 0;
 }
 
-export function canRedo(): boolean {
-  return redoStack.length > 0;
+export function canRedo(track: Track = "you"): boolean {
+  return redoStack(track).length > 0;
 }
 
 /** Forgets every change (a project opened or closed). */
 export function clearHistory(): void {
   era++;
   latestWrite = 0;
-  undoStack = [];
-  redoStack = [];
+  entries = [];
+  pending = [];
+  base = undefined;
+  held = undefined;
+  gesture = undefined;
+  components = null;
   changed();
 }
 
@@ -186,13 +530,72 @@ export function onOperationApplied(fn: (call: OperationCall) => void): Unregiste
   return () => appliedListeners.delete(fn);
 }
 
+/** The open project's component table (the Preview publishes it after each load), for the page's
+    own run of each change; null: none (they didn't build). */
+export function setPageComponents(table: ComponentTable | null): void {
+  components = table;
+}
+
+// ---- payloads ----
+
 /**
  * True when a project payload was read before the newest write main has answered (its `writes`,
  * see `ProjectPayload.writes`, is lower): what it read is older than what the page already shows,
- * such as the value an Undo just wrote. Its project values must not be used; main asks for a
- * reload after that write (tried once more if it fails). False for a payload that doesn't say
- * (it read nothing).
+ * such as the value an Undo just wrote. False for a payload that doesn't say (it read nothing).
  */
 export function readBeforeLatestWrite(writes: number | undefined): boolean {
   return writes !== undefined && writes < latestWrite;
+}
+
+function deliverHeld(): void {
+  const h = held;
+  if (!h || (h.p.writes ?? 0) > latestWrite) return;
+  held = undefined;
+  gatePayload(h.p, h.deliver);
+}
+
+/**
+ * The payload filter (spec §4.3) for every project datum: a payload read before the newest
+ * answered write is dropped (main sends a reload after each write); one read after a write whose
+ * answer hasn't come is held until it has; the rest are delivered with every unanswered change
+ * and the gesture's preview on top, so a reload never takes back what the page shows.
+ */
+export function gatePayload(p: ProjectPayload, deliver: (p: ProjectPayload) => void): void {
+  if (p.reason === "open" || p.writes === undefined) {
+    // main's count of its writes as this open read the project
+    if (p.reason === "open") {
+      base = undefined;
+      latestWrite = p.writes ?? 0;
+    }
+    if (p.load && isDoc(p.load.project)) base = p.load.project;
+    deliver(overlay(p));
+    return;
+  }
+  if (readBeforeLatestWrite(p.writes)) return;
+  if (p.writes > latestWrite) {
+    held = { p, deliver };
+    return;
+  }
+  if (p.load && isDoc(p.load.project)) {
+    base = p.load.project;
+    replay();
+  }
+  deliver(overlay(p));
+}
+
+/** `p` with the page's unanswered changes and gesture preview on its document. */
+function overlay(p: ProjectPayload): ProjectPayload {
+  if (!p.load || (pending.length === 0 && !gesture?.calls.length)) return p;
+  let doc = top();
+  if (doc && gesture && gesture.calls.length > 0) {
+    const r = runOnDoc(doc, gesture.calls, ctx());
+    if (!("problem" in r)) doc = r.doc;
+  }
+  if (!doc) return p;
+  const prefs = (doc as { prefs?: unknown }).prefs;
+  return {
+    ...p,
+    load: { ...p.load, project: doc },
+    ...(isDoc(prefs) ? { prefs } : {}),
+  };
 }

@@ -66,3 +66,48 @@ export function freshId(ctx: OperationContext, prefix: IdPrefix, taken: Set<stri
   }
   throw new Error("couldn't find a free id");
 }
+
+/**
+ * `ctx` with the ids it makes listed (`ids`, in the order made): the page runs a change on its own
+ * copy of the document with it and sends the ids along, so main's run (`seededContext`) makes the
+ * same clip, key or modifier ids and the page shows what main writes.
+ */
+export function recordingContext(ctx: OperationContext): { ctx: OperationContext; ids: string[] } {
+  const ids: string[] = [];
+  return {
+    ids,
+    ctx: {
+      ...ctx,
+      newId(prefix) {
+        const id = ctx.newId(prefix);
+        ids.push(id);
+        return id;
+      },
+    },
+  };
+}
+
+/** The form of an id `createOperationContext` makes (`<prefix>_` then base-36 characters). */
+const MADE_ID = /^([ctkma])_[0-9a-z]{1,32}$/;
+
+/**
+ * `ctx` that gives the ids in `ids` first, per kind and in order, then random ones again. An id
+ * not of the form operations make is never given. Each is still taken through `freshId`, so one
+ * the document already holds is skipped.
+ */
+export function seededContext(ctx: OperationContext, ids: readonly string[]): OperationContext {
+  const queues = new Map<string, string[]>();
+  for (const id of ids) {
+    const kind = MADE_ID.exec(id)?.[1];
+    if (kind === undefined) continue;
+    const q = queues.get(kind) ?? [];
+    q.push(id);
+    queues.set(kind, q);
+  }
+  return {
+    ...ctx,
+    newId(prefix) {
+      return queues.get(prefix)?.shift() ?? ctx.newId(prefix);
+    },
+  };
+}

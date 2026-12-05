@@ -459,11 +459,13 @@ describe("the project calls (plan Task 10)", () => {
     payload: value === undefined ? { id } : { id, value },
   });
 
-  it("with no project open: applyOperation answers noProject, setLocalPref rejects", async () => {
+  it("with no project open: applyBatch answers noProject, setLocalPref rejects", async () => {
     const h = await start([]);
     // the session-end flush has nothing to write
     expect(() => h.flushProjectPrefs()).not.toThrow();
-    expect(await call("project:applyOperation", ui, set("test.prefs.flag", true))).toEqual({
+    expect(
+      await call("project:applyBatch", ui, [set("test.prefs.flag", true)], { by: "you" }),
+    ).toEqual({
       problem: { key: "project.write.noProject" },
     });
     expect(await call("project:localPrefs", ui)).toEqual({});
@@ -475,7 +477,7 @@ describe("the project calls (plan Task 10)", () => {
   it("only the app's own window may write", async () => {
     await start([]);
     await expect(
-      call("project:applyOperation", other, set("test.prefs.flag", true)),
+      call("project:applyBatch", other, [set("test.prefs.flag", true)], { by: "you" }),
     ).rejects.toThrow("only available");
     await expect(call("project:setLocalPref", other, "test.view.zoom", 1)).rejects.toThrow(
       "only available",
@@ -484,12 +486,14 @@ describe("the project calls (plan Task 10)", () => {
 
   it("refuses a malformed call, a value that isn't plain JSON, and a core id of another scope", async () => {
     await start([]);
-    await expect(call("project:applyOperation", ui, { payload: {} })).rejects.toThrow();
     await expect(
-      call("project:applyOperation", ui, set("test.prefs.flag", Number.NaN)),
+      call("project:applyBatch", ui, [{ payload: {} }], { by: "you" }),
+    ).rejects.toThrow();
+    await expect(
+      call("project:applyBatch", ui, [set("test.prefs.flag", Number.NaN)], { by: "you" }),
     ).rejects.toThrow("plain JSON");
     await expect(
-      call("project:applyOperation", ui, set("kinetic.appearance.uiScale", 1.5)),
+      call("project:applyBatch", ui, [set("kinetic.appearance.uiScale", 1.5)], { by: "you" }),
     ).rejects.toThrow("user setting");
   });
 });
