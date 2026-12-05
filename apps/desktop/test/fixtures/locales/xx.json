@@ -4,5 +4,6 @@
   "settings.appearance.language.title": "Xx Làngüàgé",
   "preview.frame.value": "Xx fràmé {frame}",
   "preview.frame.formats": "Xx Týpé à fràmé ör à tîmé lîké {example}.",
-  "preview.frame.invalid.fix": "Xx {first}–{last}, ör à tîmé lîké {example}."
+  "preview.frame.invalid.fix": "Xx {first}–{last}, ör à tîmé lîké {example}.",
+  "palette.does.setting": "Xx Öpéns Séttîngs àt {section}"
 }

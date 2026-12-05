@@ -26,18 +26,21 @@ export function registerProjectCommands(): () => void {
       get title() {
         return t("command.file.open");
       },
+      get does() {
+        return t("command.file.open.does");
+      },
       category: "File",
       shortcut: "Ctrl+O",
       opens: true,
-      get does() {
-        return t("palette.does.openProjectPicker");
-      },
       run: chooseAndOpenProject,
     },
     {
       id: "file.close",
       get title() {
         return t("command.file.close");
+      },
+      get does() {
+        return t("command.file.close.does");
       },
       category: "File",
       needsProject: true,
@@ -50,8 +53,12 @@ export function registerProjectCommands(): () => void {
       get title() {
         return t("command.file.revealFolder");
       },
+      get does() {
+        return t("command.file.revealFolder.does");
+      },
       category: "File",
       needsProject: true,
+      opens: true,
       when: isOpen,
       run: () => window.kinetic.project.revealFolder(),
     },
@@ -93,7 +100,7 @@ export function registerProjectCommands(): () => void {
         kind: "project",
         gutter: { icon: "folder" },
         opens: true,
-        does: () => t("palette.does.openProject", { project: userText(folderName(dir)) }),
+        does: () => t("palette.does.project", { project: userText(folderName(dir)) }),
       };
     },
   });

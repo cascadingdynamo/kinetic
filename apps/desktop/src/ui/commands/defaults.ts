@@ -56,12 +56,12 @@ export function registerDefaultCommands(): () => void {
       get title() {
         return t("command.app.shortcuts");
       },
+      get does() {
+        return t("command.app.shortcuts.does");
+      },
       category: "Help",
       shortcut: "?",
       opens: true,
-      get does() {
-        return t("palette.does.openShortcuts");
-      },
       run: () => setOverlay("shortcuts"),
     },
     {
@@ -84,6 +84,9 @@ export function registerDefaultCommands(): () => void {
       get title() {
         return t("command.help.sandboxGuide");
       },
+      get does() {
+        return t("command.help.sandboxGuide.does");
+      },
       category: "Help",
       // only where the sandbox is off: hidden everywhere else, for the whole run (ADR 0012)
       requires: ["sandbox:off"],
@@ -94,13 +97,13 @@ export function registerDefaultCommands(): () => void {
       get title() {
         return t("command.app.settings");
       },
+      get does() {
+        return t("command.app.settings.does");
+      },
       // the Kinetic menu (the "Settings" category), apart from File's project items (owner)
       category: "Settings",
       shortcut: "Ctrl+,",
       opens: true,
-      get does() {
-        return t("palette.does.openSettings");
-      },
       run: () => openSettings(),
     },
     {
@@ -127,12 +130,12 @@ export function registerDefaultCommands(): () => void {
       get title() {
         return t("command.app.settings.export");
       },
+      get does() {
+        return t("command.app.settings.export.does");
+      },
       category: "Settings",
       menu: false,
       opens: true,
-      get does() {
-        return t("palette.does.exportSettings");
-      },
       run: exportSettingsToFile,
     },
     {
@@ -140,12 +143,12 @@ export function registerDefaultCommands(): () => void {
       get title() {
         return t("command.app.settings.import");
       },
+      get does() {
+        return t("command.app.settings.import.does");
+      },
       category: "Settings",
       menu: false,
       opens: true,
-      get does() {
-        return t("palette.does.importSettings");
-      },
       run: importSettingsFromFile,
     },
     {
@@ -155,6 +158,9 @@ export function registerDefaultCommands(): () => void {
       // read when shown: these register before the language loads (main.tsx)
       get title() {
         return t("command.app.undo");
+      },
+      get does() {
+        return t("command.app.undo.does");
       },
       category: "Edit",
       shortcut: "Ctrl+Z",
@@ -166,6 +172,9 @@ export function registerDefaultCommands(): () => void {
       id: "app.redo",
       get title() {
         return t("command.app.redo");
+      },
+      get does() {
+        return t("command.app.redo.does");
       },
       category: "Edit",
       shortcut: "Ctrl+Shift+Z",

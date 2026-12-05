@@ -4,6 +4,7 @@
  */
 import { t } from "../../../shared/strings/index.js";
 import { type Command, registerCommand } from "../../commands/registry.js";
+import type { Text } from "../../look/kit/text.js";
 import { NOTCH_ZOOM } from "../../look/kit/viewport-math.js";
 import { useStore } from "../../store.js";
 import { requestValue } from "../../values/index.js";
@@ -42,6 +43,9 @@ export function registerPlaybackCommands(): () => void {
       get title() {
         return t("command.playback.toggle");
       },
+      get does() {
+        return t("command.playback.toggle.does");
+      },
       category: "Playback",
       shortcut: "Space",
       run: togglePlayback,
@@ -50,6 +54,9 @@ export function registerPlaybackCommands(): () => void {
       id: "playback.stepBack",
       get title() {
         return t("command.playback.stepBack");
+      },
+      get does() {
+        return t("command.playback.stepBack.does");
       },
       category: "Playback",
       shortcut: "ArrowLeft",
@@ -61,6 +68,9 @@ export function registerPlaybackCommands(): () => void {
       get title() {
         return t("command.playback.stepForward");
       },
+      get does() {
+        return t("command.playback.stepForward.does");
+      },
       category: "Playback",
       shortcut: "ArrowRight",
       repeat: true,
@@ -70,6 +80,9 @@ export function registerPlaybackCommands(): () => void {
       id: "playback.stepBackSecond",
       get title() {
         return t("command.playback.stepBackSecond");
+      },
+      get does() {
+        return t("command.playback.stepBackSecond.does");
       },
       category: "Playback",
       shortcut: "Shift+ArrowLeft",
@@ -81,6 +94,9 @@ export function registerPlaybackCommands(): () => void {
       get title() {
         return t("command.playback.stepForwardSecond");
       },
+      get does() {
+        return t("command.playback.stepForwardSecond.does");
+      },
       category: "Playback",
       shortcut: "Shift+ArrowRight",
       repeat: true,
@@ -91,6 +107,9 @@ export function registerPlaybackCommands(): () => void {
       get title() {
         return t("command.playback.start");
       },
+      get does() {
+        return t("command.playback.start.does");
+      },
       category: "Playback",
       shortcut: "Home",
       run: () => s().setFrame(0),
@@ -99,6 +118,9 @@ export function registerPlaybackCommands(): () => void {
       id: "playback.end",
       get title() {
         return t("command.playback.end");
+      },
+      get does() {
+        return t("command.playback.end.does");
       },
       category: "Playback",
       shortcut: "End",
@@ -109,6 +131,9 @@ export function registerPlaybackCommands(): () => void {
       get title() {
         return t("command.playback.shuttleBack");
       },
+      get does() {
+        return t("command.playback.shuttleBack.does");
+      },
       category: "Playback",
       shortcut: "J",
       run: () => s().shuttle(-1),
@@ -117,6 +142,9 @@ export function registerPlaybackCommands(): () => void {
       id: "playback.shuttleStop",
       get title() {
         return t("command.playback.shuttleStop");
+      },
+      get does() {
+        return t("command.playback.shuttleStop.does");
       },
       category: "Playback",
       shortcut: "K",
@@ -127,6 +155,9 @@ export function registerPlaybackCommands(): () => void {
       get title() {
         return t("command.playback.shuttleForward");
       },
+      get does() {
+        return t("command.playback.shuttleForward.does");
+      },
       category: "Playback",
       shortcut: "L",
       run: () => s().shuttle(1),
@@ -135,6 +166,9 @@ export function registerPlaybackCommands(): () => void {
       id: "playback.goTo",
       get title() {
         return t("command.playback.goTo");
+      },
+      get does() {
+        return t("command.playback.goTo.does");
       },
       category: "Playback",
       shortcut: "G",
@@ -159,6 +193,9 @@ export function registerPlaybackCommands(): () => void {
       get title() {
         return t("command.playback.stopAndReturn");
       },
+      get does() {
+        return t("command.playback.stopAndReturn.does");
+      },
       category: "Playback",
       shortcut: "Enter",
       run: () => s().stopAndReturn(),
@@ -178,6 +215,9 @@ export function registerPlaybackCommands(): () => void {
       get title() {
         return t("command.view.previewFullscreen");
       },
+      get does() {
+        return t("command.view.previewFullscreen.does");
+      },
       category: "View",
       shortcut: "F",
       run: () => setPreviewFull(!getPreviewUi().full),
@@ -186,6 +226,9 @@ export function registerPlaybackCommands(): () => void {
       id: "view.exitPreviewFullscreen",
       get title() {
         return t("command.view.exitPreviewFullscreen");
+      },
+      get does() {
+        return t("command.view.exitPreviewFullscreen.does");
       },
       category: "View",
       shortcut: "Escape",
@@ -198,6 +241,9 @@ export function registerPlaybackCommands(): () => void {
       get title() {
         return t("command.view.zoomFit");
       },
+      get does() {
+        return t("command.view.zoomFit.does");
+      },
       category: "View",
       run: () => s().setZoom("fit"),
     },
@@ -205,6 +251,9 @@ export function registerPlaybackCommands(): () => void {
       id: "view.zoom100",
       get title() {
         return t("command.view.zoom100");
+      },
+      get does() {
+        return t("command.view.zoom100.does");
       },
       category: "View",
       run: () => s().setZoom(1),
@@ -231,6 +280,7 @@ function viewportCommands(): Command[] {
   const def = (
     id: string,
     title: () => string,
+    does: () => Text<"description">,
     shortcut: string,
     run: (v: PreviewViewport) => void,
     inMenu = true,
@@ -239,6 +289,9 @@ function viewportCommands(): Command[] {
     id,
     get title() {
       return title();
+    },
+    get does() {
+      return does();
     },
     category: "View",
     shortcut,
@@ -260,6 +313,7 @@ function viewportCommands(): Command[] {
     def(
       "view.zoomIn",
       () => t("command.view.zoomIn"),
+      () => t("command.view.zoomIn.does"),
       "=",
       (v) => v.zoomBy(NOTCH_ZOOM),
       true,
@@ -268,16 +322,42 @@ function viewportCommands(): Command[] {
     def(
       "view.zoomOut",
       () => t("command.view.zoomOut"),
+      () => t("command.view.zoomOut.does"),
       "-",
       (v) => v.zoomBy(1 / NOTCH_ZOOM),
     ),
-    def("view.panLeft", () => t("command.view.panLeft"), "Ctrl+ArrowLeft", pan(-q, 0)),
-    def("view.panRight", () => t("command.view.panRight"), "Ctrl+ArrowRight", pan(q, 0)),
-    def("view.panUp", () => t("command.view.panUp"), "Ctrl+ArrowUp", pan(0, -q)),
-    def("view.panDown", () => t("command.view.panDown"), "Ctrl+ArrowDown", pan(0, q)),
+    def(
+      "view.panLeft",
+      () => t("command.view.panLeft"),
+      () => t("command.view.panLeft.does"),
+      "Ctrl+ArrowLeft",
+      pan(-q, 0),
+    ),
+    def(
+      "view.panRight",
+      () => t("command.view.panRight"),
+      () => t("command.view.panRight.does"),
+      "Ctrl+ArrowRight",
+      pan(q, 0),
+    ),
+    def(
+      "view.panUp",
+      () => t("command.view.panUp"),
+      () => t("command.view.panUp.does"),
+      "Ctrl+ArrowUp",
+      pan(0, -q),
+    ),
+    def(
+      "view.panDown",
+      () => t("command.view.panDown"),
+      () => t("command.view.panDown.does"),
+      "Ctrl+ArrowDown",
+      pan(0, q),
+    ),
     def(
       "view.panLeftPage",
       () => t("command.view.panLeftPage"),
+      () => t("command.view.panLeftPage.does"),
       "Ctrl+Shift+ArrowLeft",
       pan(-1, 0),
       false,
@@ -285,6 +365,7 @@ function viewportCommands(): Command[] {
     def(
       "view.panRightPage",
       () => t("command.view.panRightPage"),
+      () => t("command.view.panRightPage.does"),
       "Ctrl+Shift+ArrowRight",
       pan(1, 0),
       false,
@@ -292,6 +373,7 @@ function viewportCommands(): Command[] {
     def(
       "view.panUpPage",
       () => t("command.view.panUpPage"),
+      () => t("command.view.panUpPage.does"),
       "Ctrl+Shift+ArrowUp",
       pan(0, -1),
       false,
@@ -299,6 +381,7 @@ function viewportCommands(): Command[] {
     def(
       "view.panDownPage",
       () => t("command.view.panDownPage"),
+      () => t("command.view.panDownPage.does"),
       "Ctrl+Shift+ArrowDown",
       pan(0, 1),
       false,
@@ -308,5 +391,12 @@ function viewportCommands(): Command[] {
 
 /** Every preview command acts on the open project's video (`needsProject`, #174). */
 function withProject(c: Command): Command {
-  return { ...c, needsProject: true };
+  // keep `title` and `does` getters: they read the language when shown
+  return Object.defineProperties(
+    {},
+    {
+      ...Object.getOwnPropertyDescriptors(c),
+      needsProject: { value: true, enumerable: true },
+    },
+  ) as Command;
 }

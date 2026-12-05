@@ -485,7 +485,10 @@ describe("today's sources as providers", () => {
     expect(opening.map((e) => e.kind)).toEqual(
       expect.arrayContaining(["setting", "panel", "project"]),
     );
-    for (const e of opening) expect(e.does(), e.id).toMatch(/^(Opens|Shows) /);
+    // a setting, a panel and a project say where they open; a command says what it asks or shows
+    for (const e of opening.filter((x) => x.kind !== "command"))
+      expect(e.does(), e.id).toMatch(/^(Opens|Shows) /);
+    for (const e of opening) expect(e.does(), e.id).not.toMatch(/^Runs /);
     expect(one("Show Timeline").does()).toBe("Shows the Timeline panel");
     // the arrow means it opens elsewhere: a dialog, a system picker, Settings
     for (const title of [
@@ -497,12 +500,15 @@ describe("today's sources as providers", () => {
       "Keyboard Shortcuts",
     ])
       expect(one(title).opens, title).toBe(true);
-    // asking here (Go to Frame…) or a submenu (Move Panel…) is not opening elsewhere
-    for (const id of ["playback.goTo", "layout.movePanel"]) {
+    // asking here (Go to Frame…) is not opening elsewhere; Move Panel… leaves for its list
+    for (const [id, opens] of [
+      ["playback.goTo", false],
+      ["layout.movePanel", true],
+    ] as const) {
       const e = listEntries().find((x) => x.commandId === id);
-      if (e) expect(e.opens, id).toBe(false);
+      if (e) expect(e.opens, id).toBe(opens);
     }
-    expect(one("Open Recent: Launch Teaser").does()).toBe("Opens Launch Teaser");
+    expect(one("Open Recent: Launch Teaser").does()).toBe("Opens the project Launch Teaser");
   });
 
   it("changing Interface Size updates the listed value", async () => {

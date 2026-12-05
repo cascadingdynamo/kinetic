@@ -60,18 +60,22 @@ export function registerLayoutCommands(deps: LayoutCommandDeps): () => void {
       get title() {
         return t("command.layout.savePreset");
       },
+      get does() {
+        return t("command.layout.savePreset.does");
+      },
       category: "Layout",
       needsProject: true,
       opens: true,
-      get does() {
-        return t("palette.does.savePreset");
-      },
       run: deps.savePreset,
     },
     {
       id: "layout.movePanel",
       get title() {
         return t("command.layout.movePanel");
+      },
+      opens: true,
+      get does() {
+        return t("command.layout.movePanel.does");
       },
       category: "Layout",
       needsProject: true,
@@ -82,6 +86,9 @@ export function registerLayoutCommands(deps: LayoutCommandDeps): () => void {
       id: "layout.moveTabLeft",
       get title() {
         return t("command.layout.moveTabLeft");
+      },
+      get does() {
+        return t("command.layout.moveTabLeft.does");
       },
       category: "Layout",
       needsProject: true,
@@ -96,6 +103,9 @@ export function registerLayoutCommands(deps: LayoutCommandDeps): () => void {
       get title() {
         return t("command.layout.moveTabRight");
       },
+      get does() {
+        return t("command.layout.moveTabRight.does");
+      },
       category: "Layout",
       needsProject: true,
       // Ctrl+K only: the owner keeps the menus short (#87)
@@ -108,6 +118,9 @@ export function registerLayoutCommands(deps: LayoutCommandDeps): () => void {
       id: "layout.reset",
       get title() {
         return t("command.layout.reset");
+      },
+      get does() {
+        return t("command.layout.reset.does");
       },
       category: "Layout",
       needsProject: true,
@@ -164,14 +177,21 @@ export function registerLayoutCommands(deps: LayoutCommandDeps): () => void {
         kind: "panel",
         gutter: { icon: "panel" },
         opens: true,
-        does: () =>
-          t("palette.does.showPanel", { panel: panelName(getPanel(panel)?.title ?? panel) }),
+        does: () => t("palette.does.panel", { panel: panelName(getPanel(panel)?.title ?? panel) }),
       }),
     }),
     registerCommandFamily({
       id: "layouts",
       prefix: "layout.preset.",
-      entry: (_, name) => ({ id: `layout:${name}`, kind: "layout", gutter: { icon: "layout" } }),
+      entry: (_, name) => ({
+        id: `layout:${name}`,
+        kind: "layout",
+        gutter: { icon: "layout" },
+        does: () =>
+          t("palette.does.layout", {
+            preset: isBuiltInPreset(name) ? builtInName(name) : userText(name),
+          }),
+      }),
     }),
   ];
 

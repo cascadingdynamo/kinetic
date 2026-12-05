@@ -155,7 +155,10 @@ export function registerSettingEntries({
         ...(section && source === undefined
           ? { where: t("palette.tip.section", { section: keyText(section.title) }) }
           : {}),
-        does: () => t("palette.does.openSetting", { setting: c.title }),
+        does: () =>
+          section
+            ? t("palette.does.setting", { section: keyText(section.title) })
+            : t("command.app.settings.does"),
       };
     },
     // a value, a section or the language changes the words

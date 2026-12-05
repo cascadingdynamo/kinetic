@@ -125,56 +125,6 @@ export const menus = {
     slot: "aria",
     note: "Accessible name of the command palette's result list.",
   },
-  "palette.does.run": {
-    text: "Runs {command}",
-    slot: "description",
-    note: "Command palette, the line under the list: what Enter does on a command that has no words of its own (an extension's); {command} is its name.",
-  },
-  "palette.does.openSetting": {
-    text: "Opens Settings at {setting}",
-    slot: "description",
-    note: "Command palette, the line under the list: what Enter does on a setting's row; {setting} is the setting's name (Interface Size).",
-  },
-  "palette.does.showPanel": {
-    text: "Shows the {panel} panel",
-    slot: "description",
-    note: "Command palette, the line under the list: what Enter does on a Show {panel} row; {panel} is the panel's name (Timeline).",
-  },
-  "palette.does.openProject": {
-    text: "Opens {project}",
-    slot: "description",
-    note: "Command palette, the line under the list: what Enter does on a recent project's row; {project} is the project's folder name.",
-  },
-  "palette.does.openProjectPicker": {
-    text: "Opens a folder picker to choose a project",
-    slot: "description",
-    note: "Command palette, the line under the list: what Enter does on Open Project… (the system's folder picker opens).",
-  },
-  "palette.does.openSettings": {
-    text: "Opens Settings",
-    slot: "description",
-    note: "Command palette, the line under the list: what Enter does on the Settings row (the Settings dialog opens).",
-  },
-  "palette.does.openShortcuts": {
-    text: "Opens the list of keyboard shortcuts",
-    slot: "description",
-    note: "Command palette, the line under the list: what Enter does on Keyboard Shortcuts (a dialog listing every shortcut opens).",
-  },
-  "palette.does.exportSettings": {
-    text: "Opens a file picker to export settings",
-    slot: "description",
-    note: "Command palette, the line under the list: what Enter does on Export Settings… (the system's file picker opens to choose where the settings file is saved).",
-  },
-  "palette.does.importSettings": {
-    text: "Opens a file picker to import settings",
-    slot: "description",
-    note: "Command palette, the line under the list: what Enter does on Import Settings… (the system's file picker opens to pick a settings file).",
-  },
-  "palette.does.savePreset": {
-    text: "Opens a window to name the layout preset",
-    slot: "description",
-    note: "Command palette, the line under the list: what Enter does on Save Layout Preset… (a small dialog asks for the preset's name).",
-  },
   "palette.unavailable.panel": {
     text: "Needs the {panel} panel on screen",
     slot: "description",

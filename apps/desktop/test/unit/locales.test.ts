@@ -16,6 +16,7 @@ import {
 import { CORE_SETTINGS, coreSettings } from "../../src/shared/settings/core.js";
 import { resolveValue, schemaOf } from "../../src/shared/settings/define.js";
 import type { EnumSetting } from "../../src/shared/settings/types.js";
+import { setLocale, t } from "../../src/shared/strings/index.js";
 import { isLocaleCode, languageName, languageOptions } from "../../src/shared/strings/languages.js";
 
 const FIXTURES = resolve(__dirname, "../fixtures/locales");
@@ -360,5 +361,19 @@ describe("loadLanguage (the page's start)", () => {
     await rt.loadSettings();
     await expect(lang.loadLanguage()).resolves.toBeUndefined();
     expect(s.currentLocale()).toBe("en");
+  });
+});
+
+describe("the palette's default lines in another language", () => {
+  afterEach(() => setLocale("en", null));
+
+  it("palette.does.setting keeps its {section} in the xx fixture", async () => {
+    const table = await loadLocale(FIXTURES, "xx");
+    expect(table?.["palette.does.setting"]).toBeDefined();
+    setLocale("xx", table);
+    const line = String(t("palette.does.setting", { section: "X" }));
+    expect(line).toBe(table?.["palette.does.setting"]?.replace("{section}", "X"));
+    expect(line).toContain("X");
+    expect(line).not.toBe("Opens Settings at X");
   });
 });

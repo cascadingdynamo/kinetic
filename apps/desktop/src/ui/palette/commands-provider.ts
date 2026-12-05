@@ -35,6 +35,17 @@ function isOn(checked: () => boolean): boolean {
   }
 }
 
+/** What Enter does on a command without words of its own: it turns an on/off command the other
+    way, and runs the rest. */
+function defaultDoes(c: Command) {
+  const title = commandName(c);
+  if (c.checked) {
+    if (isOn(c.checked)) return t("palette.does.turnOff", { command: title });
+    return t("palette.does.turnOn", { command: title });
+  }
+  return t("palette.does.run", { command: title });
+}
+
 /** A command's entry as the plain list draws it. */
 export function commandEntry(c: Command): PaletteEntry {
   const title = commandName(c);
@@ -53,7 +64,7 @@ export function commandEntry(c: Command): PaletteEntry {
     asks: c.asks !== undefined,
     ...(c.shortcut !== undefined ? { shortcut: c.shortcut } : {}),
     ...(c.altShortcuts !== undefined ? { altShortcuts: c.altShortcuts } : {}),
-    does: () => c.does ?? t("palette.does.run", { command: title }),
+    does: () => c.does ?? defaultDoes(c),
     ...(unavailable !== undefined ? { unavailable } : {}),
     commandId: c.id,
     // the command may have gone since the row was drawn: then nothing runs

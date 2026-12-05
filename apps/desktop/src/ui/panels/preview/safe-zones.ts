@@ -190,6 +190,9 @@ function libraryCommands(): Command[] {
       get title() {
         return t("command.safeZones.set", { set: userText(a.name) });
       },
+      get does() {
+        return t("command.safeZones.set.does", { set: userText(a.name) });
+      },
       category: "View",
       menu: false,
       needsProject: true,
@@ -204,6 +207,9 @@ function libraryCommands(): Command[] {
           id: CMD.viewer(v.id),
           get title() {
             return t("command.safeZones.viewer", { viewer: userText(v.name) });
+          },
+          get does() {
+            return t("command.safeZones.viewer.does", { viewer: userText(v.name) });
           },
           category: "View",
           menu: false,
@@ -235,6 +241,9 @@ export function registerSafeZoneCommands(): () => void {
       id: CMD.none,
       get title() {
         return t("command.safeZones.set", { set: t("safeZones.none") });
+      },
+      get does() {
+        return t("command.safeZones.none.does");
       },
       category: "View",
       menu: false,
@@ -276,6 +285,10 @@ export function registerSafeZoneCommands(): () => void {
       id: CMD.showFolder,
       get title() {
         return t("command.safeZones.showFolder");
+      },
+      opens: true,
+      get does() {
+        return t("command.safeZones.showFolder.does");
       },
       category: "View",
       menu: false,
