@@ -29,6 +29,7 @@ import {
   lockedProblem,
   noClip,
   type Obj,
+  type Place,
   withClips,
 } from "./clips.js";
 import type { OperationContext } from "./context.js";
@@ -42,10 +43,18 @@ function isValuePath(path: readonly string[]): boolean {
   return path.length === 4 && path[0] === "modifiers" && path[2] === "props";
 }
 
-/** A value's path in a payload. */
+/** Names a path may not hold: they reach an object's prototype, never a value of the file. */
+const RESERVED_NAMES: ReadonlySet<string> = new Set(["__proto__", "constructor", "prototype"]);
+
+/** A value's path in a payload (no reserved name anywhere in it, so every value op refuses one). */
 export const pathField = z
   .array(z.string().min(1, { error: PATH_SHAPE }), { error: PATH_SHAPE })
-  .refine(isValuePath, { error: PATH_SHAPE });
+  .refine(isValuePath, { error: PATH_SHAPE })
+  .superRefine((path, c) => {
+    const bad = path.find((s) => RESERVED_NAMES.has(s));
+    if (bad !== undefined)
+      c.addIssue({ code: "custom", message: `"${bad}" can't be a name in a value's path` });
+  });
 
 /** Where a value is: its clip, the object that holds it (absent: a clip without a transform). */
 export interface ValueAt {
@@ -111,6 +120,48 @@ export function locateValue(doc: ProjectDoc, clipId: string, path: string[]): Va
 
 const TRANSFORM_DEF = p.number();
 
+type DefLookup =
+  | { def: PropDef; fallback: unknown }
+  /** Kinetic can't see the definition (no table, an unknown component or modifier type). */
+  | { unknown: string }
+  /** The definition is known and doesn't declare the name. */
+  | { undeclared: string };
+
+/** What `lookupDef` reads of a value: where it is, and its clip and modifier. */
+type DefQuery = Pick<ValueAt, "path" | "name" | "modifier"> & { at: { clip: Obj } };
+
+function lookupDef(doc: ProjectDoc, v: DefQuery, ctx: OperationContext): DefLookup {
+  if (v.path[0] === "transform") {
+    const s = isObj(doc.settings) ? doc.settings : {};
+    const t = defaultTransform(Number(s.width), Number(s.height));
+    return { def: TRANSFORM_DEF, fallback: t[v.name as TransformKey] };
+  }
+  if (v.modifier) {
+    const type = String(v.modifier.type);
+    const md = ctx.modifiers.get(type);
+    if (!md) return { unknown: `Kinetic doesn't know the modifier "${type}"` };
+    if (!Object.hasOwn(md.props, v.name))
+      return { undeclared: `Modifier "${type}" has no prop "${v.name}"` };
+    const def = md.props[v.name] as PropDef;
+    return { def, fallback: def.default };
+  }
+  const component = String(v.at.clip.component);
+  // a built-in wins over a project component of the same name, as in main's checks
+  const builtin = BUILTIN_COMPONENTS.get(component);
+  if (!builtin && ctx.components === null)
+    return {
+      unknown: `Kinetic can't check the props of "${component}" because the project's components didn't compile. Fix the component errors, then try again.`,
+    };
+  const known = builtin ?? ctx.components?.get(component);
+  if (!known) return { unknown: `Kinetic doesn't know the component "${component}"` };
+  if (!Object.hasOwn(known.props, v.name))
+    return {
+      undeclared: `Component "${component}" has no prop "${v.name}". Add the prop to the component first.`,
+    };
+  const def = known.props[v.name] as PropDef;
+  return { def, fallback: def.default };
+}
+
 /**
  * What the value may hold, and its value when the clip doesn't set it, or the reason it isn't
  * known: a prop the component doesn't declare (the firm half of the AI-uses-props rule, §13), a
@@ -121,30 +172,52 @@ export function valueDef(
   v: ValueAt,
   ctx: OperationContext,
 ): { def: PropDef; fallback: unknown } | string {
-  if (v.path[0] === "transform") {
-    const s = isObj(doc.settings) ? doc.settings : {};
-    const t = defaultTransform(Number(s.width), Number(s.height));
-    return { def: TRANSFORM_DEF, fallback: t[v.name as TransformKey] };
-  }
-  if (v.modifier) {
-    const type = String(v.modifier.type);
-    const md = ctx.modifiers.get(type);
-    if (!md) return `Kinetic doesn't know the modifier "${type}"`;
-    if (!Object.hasOwn(md.props, v.name)) return `Modifier "${type}" has no prop "${v.name}"`;
-    const def = md.props[v.name] as PropDef;
-    return { def, fallback: def.default };
-  }
-  const component = String(v.at.clip.component);
-  // a built-in wins over a project component of the same name, as in main's checks
-  const builtin = BUILTIN_COMPONENTS.get(component);
-  if (!builtin && ctx.components === null)
-    return `Kinetic can't check the props of "${component}" because the project's components didn't compile. Fix the component errors, then try again.`;
-  const known = builtin ?? ctx.components?.get(component);
-  if (!known) return `Kinetic doesn't know the component "${component}"`;
-  if (!Object.hasOwn(known.props, v.name))
-    return `Component "${component}" has no prop "${v.name}". Add the prop to the component first.`;
-  const def = known.props[v.name] as PropDef;
-  return { def, fallback: def.default };
+  const d = lookupDef(doc, v, ctx);
+  if ("unknown" in d) return d.unknown;
+  if ("undeclared" in d) return d.undeclared;
+  return d;
+}
+
+/**
+ * Why the value's name is not one its definition declares, when Kinetic can see the definition
+ * (a built-in component, the transform, a known modifier, a project component with a table), or
+ * null. Without a definition to check against it is null, so an undo still works without a table.
+ */
+export function undeclaredProblem(
+  doc: ProjectDoc,
+  v: ValueAt,
+  ctx: OperationContext,
+): string | null {
+  const d = lookupDef(doc, v, ctx);
+  return "undeclared" in d ? d.undeclared : null;
+}
+
+/** Why `index` is past the end of the values beside `v` (it can go at most after the last), or null. */
+export function indexBesideProblem(v: ValueAt, index: number): string | null {
+  const others = Object.keys(v.container ?? {}).filter((k) => k !== v.name).length;
+  return index > others
+    ? `index ${index} is past the end of the values beside ${v.label} (${others})`
+    : null;
+}
+
+/**
+ * The definition of a keyframed value at `at` in `clip` (`mapKeyed`'s place), as `valueDef` finds
+ * it (built-ins first), or undefined when Kinetic can't see it.
+ */
+export function defAtPlace(clip: Obj, at: Place, ctx: OperationContext): PropDef | undefined {
+  const mods = Array.isArray(clip.modifiers) ? clip.modifiers : [];
+  const modifier = at.in === "modifier" ? mods[at.index] : undefined;
+  if (at.in === "modifier" && !isObj(modifier)) return undefined;
+  const path =
+    at.in === "modifier"
+      ? ["modifiers", String((modifier as Obj).id), "props", at.name]
+      : [at.in, at.name];
+  const d = lookupDef(
+    {},
+    { path, name: at.name, at: { clip }, ...(isObj(modifier) ? { modifier } : {}) },
+    ctx,
+  );
+  return "def" in d ? d.def : undefined;
 }
 
 /** How the engine resolves this value between keys. */

@@ -517,6 +517,49 @@ describeOperation(restoreValue, {
       payload: { clip: "c1", path: ["props", "size"], index: 0, container: false },
       problem: /transform/,
     },
+    ...["__proto__", "constructor", "prototype"].map((name) => ({
+      name: `"${name}" as a prop name`,
+      doc,
+      payload: { clip: "c1", path: ["props", name], value: 1, index: 0 },
+      problem: new RegExp(`"${name}" can't be a name`),
+    })),
+    {
+      name: '"__proto__" as a modifier id',
+      doc,
+      payload: { clip: "c2", path: ["modifiers", "__proto__", "props", "x"], value: 1, index: 0 },
+      problem: /"__proto__" can't be a name/,
+    },
+    {
+      name: "a prop a built-in component doesn't declare",
+      doc,
+      components: null,
+      payload: { clip: "r1", path: ["props", "glow"], value: 1, index: 0 },
+      problem: /"Rect" has no prop "glow"/,
+    },
+    {
+      name: "a prop a project component doesn't declare (table present)",
+      doc,
+      payload: { clip: "c1", path: ["props", "title"], value: "Hi", index: 0 },
+      problem: /"Box" has no prop "title"/,
+    },
+    {
+      name: "a prop a modifier doesn't declare",
+      doc,
+      payload: { clip: "c2", path: ["modifiers", "m1", "props", "glow"], value: 1, index: 0 },
+      problem: /"Shadow" has no prop "glow"/,
+    },
+    {
+      name: "an index past the end of the values beside it",
+      doc,
+      payload: { clip: "c2", path: ["props", "size"], value: 3, index: 2 },
+      problem: /index 2/,
+    },
+    {
+      name: "an index past the end for a new value",
+      doc,
+      payload: { clip: "c1", path: ["props", "fill"], value: "#00ff00", index: 2 },
+      problem: /index 2/,
+    },
   ],
 });
 

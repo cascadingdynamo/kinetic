@@ -4,9 +4,11 @@ import { idField } from "./clips.js";
 import type { Operation } from "./types.js";
 import {
   copyOf,
+  indexBesideProblem,
   locateValue,
   pathField,
   restoreCall,
+  undeclaredProblem,
   type ValueAt,
   valueResultProblem,
   writeValue,
@@ -26,8 +28,10 @@ export interface RestoreValuePayload {
 
 /**
  * Internal (the undo of every value operation): puts one value back exactly as it was, at its
- * place among its neighbours, or takes it out. It checks no prop definition, so an undo still
- * works without a component table. The inverse puts back what it replaced.
+ * place among its neighbours, or takes it out. It refuses a name the value's definition doesn't
+ * declare when that definition is known, and an index past the values beside it; it checks no
+ * value against its definition, so an undo still works without a component table. The inverse
+ * puts back what it replaced.
  */
 export const restoreValue: Operation<RestoreValuePayload> = {
   type: "restoreValue",
@@ -40,9 +44,13 @@ export const restoreValue: Operation<RestoreValuePayload> = {
     container: z.literal(false).optional(),
   }) as z.ZodType<RestoreValuePayload>,
 
-  validate(doc, p) {
+  validate(doc, p, ctx) {
     const v = locateValue(doc, p.clip, p.path);
     if (typeof v === "string") return v;
+    const undeclared = undeclaredProblem(doc, v, ctx);
+    if (undeclared) return undeclared;
+    const index = indexBesideProblem(v, p.index);
+    if (index) return index;
     if (p.container === false && p.path[0] !== "transform")
       return "container: false is only for a transform value";
     if (p.value !== undefined && !isPlainJson(p.value)) return "The value is not plain JSON";
