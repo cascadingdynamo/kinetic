@@ -4,6 +4,8 @@ import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { setLocale, userText as u } from "../../src/shared/strings/index.js";
+import { CardPicker } from "../../src/ui/look/kit/CardPicker.js";
+import { CARD_COLUMNS } from "../../src/ui/look/kit/card-grid-math.js";
 import { IconButton } from "../../src/ui/look/kit/IconButton.js";
 import { InlineNumber, readEntry } from "../../src/ui/look/kit/InlineNumber.js";
 import { Menu, type MenuEntry } from "../../src/ui/look/kit/Menu.js";
@@ -562,5 +564,75 @@ describe("Announce", () => {
     expect(announceSteps({ n: 0, text: "" }, { n: 1, text: "Saved" })).toEqual(["Saved"]);
     expect(announceSteps({ n: 2, text: "Saved" }, { n: 2, text: "Saved" })).toEqual([]);
     expect(announceSteps({ n: 1, text: "" }, { n: 2, text: "" })).toEqual([]);
+  });
+});
+
+describe("CardPicker", () => {
+  type Id = "blank" | "example" | "reveal";
+  const items = [
+    { id: "blank" as const, name: u("Blank"), shape: { width: 1920, height: 1080 } },
+    { id: "example" as const, name: u("Example"), shape: { width: 1080, height: 1920 } },
+    {
+      id: "reveal" as const,
+      name: u("Product reveal, vertical"),
+      shape: { width: 1080, height: 1920 },
+    },
+  ];
+  const picker = (value: Id, shown: readonly (typeof items)[number][] = items) =>
+    renderToStaticMarkup(
+      h(CardPicker<Id>, {
+        label: u("Start from"),
+        items: shown,
+        value,
+        onChange: () => {},
+        rowsFor: items.length,
+        empty: u("No templates match"),
+      }),
+    );
+  const radios = (html: string) => html.match(/<button[^>]*role="radio"[^>]*>/g) ?? [];
+
+  it("is one named radiogroup with a radio per item; only the chosen one is checked and a Tab stop", () => {
+    const html = picker("example");
+    expect(html.match(/role="radiogroup"/g)).toHaveLength(1);
+    expect(html).toContain('aria-label="Start from"');
+    const all = radios(html);
+    expect(all).toHaveLength(3);
+    expect(all.filter((r) => r.includes('aria-checked="true"'))).toHaveLength(1);
+    expect(all.filter((r) => r.includes('tabindex="0"'))).toHaveLength(1);
+    const chosen = all.find((r) => r.includes('aria-checked="true"')) ?? "";
+    expect(chosen).toContain('aria-label="Example"');
+    expect(chosen).toContain('tabindex="0"');
+  });
+
+  it("names each radio by its full name, whatever the label shows", () => {
+    const names = radios(picker("blank")).map((r) => /aria-label="([^"]*)"/.exec(r)?.[1]);
+    expect(names).toEqual(["Blank", "Example", "Product reveal, vertical"]);
+  });
+
+  it("with the chosen item filtered out, the first shown card is the one Tab stop, unchecked", () => {
+    const html = picker("blank", items.slice(1));
+    const all = radios(html);
+    expect(all).toHaveLength(2);
+    expect(html).not.toContain('aria-checked="true"');
+    expect(all.filter((r) => r.includes('tabindex="0"'))).toHaveLength(1);
+    expect(all[0]).toContain('tabindex="0"');
+    expect(all[0]).toContain('aria-label="Example"');
+  });
+
+  it("sets its column count from CARD_COLUMNS on its root", () => {
+    const html = picker("blank");
+    const root = /^<div[^>]*>/.exec(html)?.[0] ?? "";
+    expect(root).toContain(`--k-cardpicker-cols:${CARD_COLUMNS}`);
+  });
+
+  it("shows the empty text and no radio when no item is shown", () => {
+    const html = picker("blank", []);
+    expect(html).toContain("No templates match");
+    expect(html).not.toContain('role="radio"');
+  });
+
+  it("keeps the height of its rowsFor count when filtered (no shift)", () => {
+    const rows = (html: string) => /--k-cardpicker-rows:([0-9.]+)/.exec(html)?.[1];
+    expect(rows(picker("blank"))).toBe(rows(picker("blank", [])));
   });
 });

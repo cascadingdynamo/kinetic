@@ -48,6 +48,7 @@ import {
 import { Badge, BadgeSlot } from "./kit/Badge.js";
 import { BadgeGroup, BadgeWordsProvider } from "./kit/BadgeGroup.js";
 import { Button } from "./kit/Button.js";
+import { CardPicker } from "./kit/CardPicker.js";
 import { Checkbox } from "./kit/Checkbox.js";
 import { ColorField } from "./kit/ColorField.js";
 import { ConfirmDialog } from "./kit/ConfirmDialog.js";
@@ -81,6 +82,51 @@ import { Announce, VisuallyHidden } from "./kit/VisuallyHidden.js";
 const u = userText;
 
 type Safe = "none" | "tiktok" | "shorts" | "reels";
+
+/** The CardPicker's samples: shapes at real template sizes, some names longer than a card. */
+const WIDE = { width: 1920, height: 1080 };
+const TALL = { width: 1080, height: 1920 };
+const SQUARE = { width: 1080, height: 1080 };
+const FEED = { width: 1080, height: 1350 };
+const TWO_CARDS = [
+  { id: "blank", name: u("Blank"), shape: WIDE },
+  { id: "example", name: u("Example"), shape: TALL },
+];
+const MANY_CARDS = [
+  ...TWO_CARDS,
+  ...(
+    [
+      ["Product reveal, vertical", TALL],
+      ["Title card", WIDE],
+      ["Lower third", WIDE],
+      ["Countdown", SQUARE],
+      ["Quote card", FEED],
+      ["Kinetic type", TALL],
+      ["Chart story", WIDE],
+      ["Podcast clip", SQUARE],
+      ["End screen", WIDE],
+      ["Logo sting", SQUARE],
+      ["Recipe steps", TALL],
+      ["Map flyover", WIDE],
+      ["Before and after", SQUARE],
+      ["Event promo", FEED],
+      ["Tutorial intro", WIDE],
+      ["Sale banner", WIDE],
+      ["Testimonial", FEED],
+      ["Weather report", WIDE],
+      ["Score update", TALL],
+      ["Credits roll", WIDE],
+      ["Photo slideshow", SQUARE],
+      ["Album teaser", SQUARE],
+      ["Channel trailer", WIDE],
+      ["Year in review", TALL],
+      ["Launch countdown", TALL],
+      ["Subscribe reminder", TALL],
+      ["Talking points", WIDE],
+      ["Split screen", WIDE],
+    ] as const
+  ).map(([name, shape]) => ({ id: name, name: u(name), shape })),
+];
 
 /** One icon on the page, named. */
 function Tile({ name, children }: { name: string; children: ReactNode }) {
@@ -255,6 +301,8 @@ export function KitShowcase({
   const [quality, setQuality] = useState<"draft" | "half" | "full">("half");
   const [section, setSection] = useState<"appearance" | "editing" | "video">("appearance");
   const [scope, setScope] = useState<"app" | "project">("app");
+  const [template, setTemplate] = useState("blank");
+  const [manyTemplate, setManyTemplate] = useState<string>("Product reveal, vertical");
   const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
   const menuButton = useRef<HTMLSpanElement>(null);
   const closeMenu = useCallback(() => setMenuAt(null), []);
@@ -725,6 +773,27 @@ export function KitShowcase({
           <Toast text={u("2 components rebuilt")} onDismiss={() => {}} />
           <Toast text={u("Title.tsx failed to build")} tone="bad" onDismiss={() => {}} />
         </ToastStack>
+        {/* A radio group of cards in a fixed-height scrolling grid: 30 cards (two and a half rows
+            shown, cut names ending in an ellipsis) and 2 cards (one row). In this column so the
+            page keeps its height (the ConfirmDialog shot scrolls to the page's end); the heading
+            is the column's first child, so the block fits beside the left column. */}
+        <div className="k-kit-col k-kit-cardpickers">
+          <h3 className="k-kit-head">CardPicker</h3>
+          <CardPicker
+            label={u("Many templates")}
+            items={MANY_CARDS}
+            value={manyTemplate}
+            onChange={setManyTemplate}
+            rowsFor={MANY_CARDS.length}
+          />
+          <CardPicker
+            label={u("Two templates")}
+            items={TWO_CARDS}
+            value={template}
+            onChange={setTemplate}
+            rowsFor={TWO_CARDS.length}
+          />
+        </div>
       </section>
 
       <section className="k-kit-panel k-kit-wide" aria-label="Empty state">
