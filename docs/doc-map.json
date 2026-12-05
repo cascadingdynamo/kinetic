@@ -64,7 +64,8 @@
         "scripts/**",
         "cliff.toml",
         "commitlint.config.js",
-        "orchid.config.json"
+        "orchid.config.json",
+        "orchid.health.json"
       ],
       "docs": [
         "CLAUDE.md",

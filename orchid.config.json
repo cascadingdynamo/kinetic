@@ -1,8 +1,10 @@
 {
   "notes": [
     "maxStreams stays 2 until M3's Window 3 opens (Code, Timeline, Inspector side by side); then raise it to 3 (owner, PR #195).",
-    "github.dryRun stays true until Orchid's fix for the false \"tests passed\" closes of done tasks lands on Orchid main (owner, PR #195).",
-    "github.roadmap stays false: no milestone or epic syncing (owner, PR #195)."
+    "github.dryRun stays true until the owner turns the sync on. The false \"tests passed\" closes it waited for are fixed in Orchid PR 5; 11 shipped tasks would still get new open issues (PR #195).",
+    "github.roadmap stays false: no milestone or epic syncing (owner, PR #195).",
+    "docs: Kinetic's npm run docs:check owns references, orphans, hubs and generated docs; Orchid's docs check adds staleness and growth, warn only. The docs-check standard is off because it repeats docs:check (PR #195).",
+    "health: fileLines (400) and duplication (0) only, warn (blockVanity false); lint and type errors are already check:fast's job. Bars in orchid.health.json (PR #195)."
   ],
   "roadmap": "docs/superpowers/plans/2026-12-03-m3-editing.md",
   "rules": ["CLAUDE.md", "docs/guide/parallel-work.md", ".orchid-rules/worker.md"],
@@ -64,7 +66,9 @@
   "allowedTools": [],
   "allowApiBilling": false,
   "enforcement": "warn",
-  "gates": {},
+  "gates": {
+    "docs": "warn"
+  },
   "reuse": {
     "catalog": ["src/**", "lib/**", "app/**", "apps/**", "packages/**"],
     "protected": [
@@ -118,5 +122,43 @@
     "fileInbox": false,
     "roadmap": false,
     "dryRun": true
-  }
+  },
+  "health": {
+    "baseline": "orchid.health.json",
+    "blockVanity": false,
+    "exclude": [
+      "dist/**",
+      "build/**",
+      "node_modules/**",
+      "vendor/**",
+      "**/*.min.js",
+      "**/*.d.ts",
+      "**/generated/**",
+      "**/test/fixtures/**",
+      "scripts/arch-fixtures/**",
+      "spikes/**"
+    ],
+    "metrics": {
+      "fileLines": {
+        "on": true,
+        "budget": 400
+      },
+      "duplication": {
+        "on": true,
+        "budget": 0
+      }
+    }
+  },
+  "docs": {
+    "history": [
+      "docs/decisions.md",
+      "docs/decisions/**",
+      "docs/archive/**",
+      "docs/superpowers/**",
+      "CHANGELOG.md",
+      "docs/generated/**"
+    ],
+    "external": [".orchid/**", ".claude/**", "AGENTS.md"]
+  },
+  "standards": ["risk-review"]
 }
