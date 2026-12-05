@@ -1,12 +1,15 @@
-import { readFile, realpath, stat } from "node:fs/promises";
+import { realpath, stat } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { type Problem, parseProjectText } from "@kinetic/project";
+import { type FileIo, ioOf } from "./atomic-file.js";
 import { bundleComponents } from "./bundle-components.js";
 import { upgradeForReading } from "./project-upgrade.js";
 
 export interface LoadedProject {
   dir: string;
   projectFile: string;
+  /** project.json's bytes as read; null when it couldn't be read. */
+  bytes: Buffer | null;
   json: unknown | null;
   componentCode: string | null;
   /** asset id -> absolute path */
@@ -27,23 +30,39 @@ function assetEntries(json: unknown): { index: number; id: string; path: string 
   return out;
 }
 
+/** Builds a project's components (esbuild: `bundleComponents`). */
+export type BundleComponents = typeof bundleComponents;
+
+/** What a read of the folder may be given: its file steps, the bundler, and project.json's bytes
+    when the caller has read them already (null: they couldn't be read). */
+export interface LoadOptions {
+  io?: Partial<FileIo>;
+  bundle?: BundleComponents;
+  bytes?: Buffer | null;
+}
+
 /** Reads a project folder. Read-only: never writes anything under `dir` (a version 1 project.json
     is upgraded in memory only). */
-export async function loadProjectFolder(dir: string): Promise<LoadedProject> {
+export async function loadProjectFolder(dir: string, o: LoadOptions = {}): Promise<LoadedProject> {
+  const io = ioOf(o.io);
   const projectFile = join(dir, "project.json");
   const loaded: LoadedProject = {
     dir,
     projectFile,
+    bytes: null,
     json: null,
     componentCode: null,
     assetFiles: new Map(),
     problems: [],
   };
 
-  let text: string;
+  let bytes: Buffer | null;
   try {
-    text = await readFile(projectFile, "utf8");
+    bytes = o.bytes !== undefined ? o.bytes : await io.readFile(projectFile);
   } catch {
+    bytes = null;
+  }
+  if (bytes === null) {
     loaded.problems.push({
       severity: "error",
       code: "schema",
@@ -53,6 +72,8 @@ export async function loadProjectFolder(dir: string): Promise<LoadedProject> {
     });
     return loaded;
   }
+  loaded.bytes = bytes;
+  const text = bytes.toString("utf8");
 
   const parsed = parseProjectText(text, "project.json");
   if ("problem" in parsed) {
@@ -65,7 +86,7 @@ export async function loadProjectFolder(dir: string): Promise<LoadedProject> {
   loaded.json = upgraded.json;
   for (const pr of upgraded.problems) loaded.problems.push({ ...pr, file: "project.json" });
 
-  const bundle = await bundleComponents(dir);
+  const bundle = await (o.bundle ?? bundleComponents)(dir);
   loaded.componentCode = bundle.code;
   loaded.problems.push(...bundle.problems);
 

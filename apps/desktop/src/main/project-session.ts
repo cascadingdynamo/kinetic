@@ -6,14 +6,14 @@
  * (without `load`, so the UI keeps the last good project). If the folder itself disappears it
  * sends reason "gone" once and stops watching.
  */
-import { type FSWatcher, watch } from "node:fs";
-import { stat } from "node:fs/promises";
+import { watch } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Problem } from "@kinetic/project";
 import type { ProjectPayload } from "../shared/bridge.js";
 import { ProjectError } from "../shared/project-error.js";
+import { type FileIo, ioOf } from "./atomic-file.js";
 import { buildLoadPayload } from "./load-payload.js";
-import { type LoadedProject, loadProjectFolder } from "./project-folder.js";
+import { type BundleComponents, type LoadedProject, loadProjectFolder } from "./project-folder.js";
 
 /** What each file-system error on the user's own folder means, in their words. */
 const FS_WORDS: Record<string, (what: string) => string> = {
@@ -41,10 +41,16 @@ export function projectFsError(e: unknown, abs: string): ProjectError | null {
   );
 }
 
+const isKind = (s: { isFile(): boolean; isDirectory(): boolean }, kind: "file" | "dir") =>
+  kind === "file" ? s.isFile() : s.isDirectory();
+
+/** What is at `path`, a link followed (`realpath`, then a look at the target). */
+const lookAt = async (io: FileIo, path: string) => io.lstat(await io.realpath(path));
+
 /** Like `exists`, but a folder Kinetic may not look into is the project's error, not "missing". */
-const present = (path: string, kind: "file" | "dir", abs: string): Promise<boolean> =>
-  stat(path).then(
-    (s) => (kind === "file" ? s.isFile() : s.isDirectory()),
+const present = (io: FileIo, path: string, kind: "file" | "dir", abs: string): Promise<boolean> =>
+  lookAt(io, path).then(
+    (s) => isKind(s, kind),
     (e: unknown) => {
       const code = (e as { code?: unknown } | null)?.code;
       // Refused while looking into the folder: the folder is what Kinetic may not read.
@@ -54,11 +60,54 @@ const present = (path: string, kind: "file" | "dir", abs: string): Promise<boole
     },
   );
 
-const exists = (path: string, kind: "file" | "dir"): Promise<boolean> =>
-  stat(path).then(
-    (s) => (kind === "file" ? s.isFile() : s.isDirectory()),
+/** Whether a file or folder is at `path`, a link followed. */
+const exists = (io: FileIo, path: string, kind: "file" | "dir"): Promise<boolean> =>
+  lookAt(io, path).then(
+    (s) => isKind(s, kind),
     () => false,
   );
+
+/**
+ * A watch the session holds (fs.watch's, narrowed): `close` ends it; `onError` hears its failure.
+ */
+export interface FolderWatch {
+  close(): void;
+  onError(fn: (e: unknown) => void): void;
+}
+
+/**
+ * Starts a watch on `path` (with `recursive`, its whole tree): `onChange` gets each changed name
+ * relative to it, null when the OS doesn't say. Throws when the OS refuses.
+ */
+export type WatchFolder = (
+  path: string,
+  recursive: boolean,
+  onChange: (name: string | null) => void,
+) => FolderWatch;
+
+/** `fs.watch`. */
+export const watchFolder: WatchFolder = (path, recursive, onChange) => {
+  const w = watch(path, { recursive }, (_event, name) =>
+    onChange(name === null ? null : String(name)),
+  );
+  return {
+    close: () => w.close(),
+    onError: (fn) => {
+      w.on("error", fn);
+    },
+  };
+};
+
+/**
+ * What the session does its work through (issue #129): its file steps (the existence checks and
+ * the reads of project.json), its watches and the components' bundler. A test gives `fakeTimeIo`,
+ * a fake watch and a bundler of its own, so its fake time counts every step.
+ */
+export interface SessionSeam {
+  io?: Partial<FileIo>;
+  watch?: WatchFolder;
+  bundle?: BundleComponents;
+}
 
 /** Events within this long of each other become one reload. */
 export const RELOAD_DEBOUNCE_MS = 150;
@@ -93,7 +142,7 @@ const withPrefs = (json: unknown): { prefs?: Record<string, unknown> } => {
 
 export class ProjectSession {
   private closed = false;
-  private watcher: FSWatcher | undefined;
+  private watcher: FolderWatch | undefined;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private changed = new Set<string>();
   private running = false;
@@ -107,7 +156,27 @@ export class ProjectSession {
   /** The write count a failed reload was last tried again for (once per count). */
   private retriedFor = -1;
 
-  private constructor(readonly dir: string) {}
+  private readonly io: FileIo;
+  private readonly watchFn: WatchFolder;
+  private readonly bundle: BundleComponents | undefined;
+
+  private constructor(
+    readonly dir: string,
+    seam: SessionSeam,
+  ) {
+    this.io = ioOf(seam.io);
+    this.watchFn = seam.watch ?? watchFolder;
+    this.bundle = seam.bundle;
+  }
+
+  /** Reads the folder through the seam (`bytes`: project.json as already read). */
+  private load(bytes?: Buffer | null): Promise<LoadedProject> {
+    return loadProjectFolder(this.dir, {
+      io: this.io,
+      ...(this.bundle ? { bundle: this.bundle } : {}),
+      ...(bytes !== undefined ? { bytes } : {}),
+    });
+  }
 
   private start(loaded: LoadedProject, send: (p: ProjectPayload) => void): void {
     this.send = send;
@@ -127,10 +196,10 @@ export class ProjectSession {
   private watchParent(): void {
     const name = basename(this.dir);
     try {
-      const w = watch(dirname(this.dir), (_event, n) => {
-        if (n === null || String(n) === name) void this.checkGone();
+      const w = this.watchFn(dirname(this.dir), false, (n) => {
+        if (n === null || n === name) void this.checkGone();
       });
-      w.on("error", () => {
+      w.onError(() => {
         w.close();
         if (this.parentWatcher === w) this.parentWatcher = undefined;
       });
@@ -139,11 +208,11 @@ export class ProjectSession {
       // not watchable (permissions, a system limit): the folder's own watch remains
     }
   }
-  private parentWatcher: FSWatcher | undefined;
+  private parentWatcher: FolderWatch | undefined;
 
   private async checkGone(): Promise<void> {
     if (this.closed || this.gone) return;
-    if (!(await exists(this.dir, "dir"))) this.goneNow();
+    if (!(await exists(this.io, this.dir, "dir"))) this.goneNow();
   }
 
   private remember(loaded: LoadedProject): void {
@@ -155,8 +224,8 @@ export class ProjectSession {
   /** Starts the folder watch. Returns the error when the OS refuses (unreadable subfolder, limit). */
   private startWatcher(): unknown {
     try {
-      const w = watch(this.dir, { recursive: true }, (_event, name) => this.onEvent(name));
-      w.on("error", (e) => void this.onWatchError(e));
+      const w = this.watchFn(this.dir, true, (name) => this.onEvent(name));
+      w.onError((e) => void this.onWatchError(e));
       this.watcher = w;
       return undefined;
     } catch (e) {
@@ -164,10 +233,10 @@ export class ProjectSession {
     }
   }
 
-  private onEvent(name: string | Buffer | null): void {
+  private onEvent(name: string | null): void {
     if (this.closed) return;
     // No name, or the watched folder itself: something big happened; reload and look.
-    const rel = name === null || name === "" ? null : String(name).split(sep).join("/");
+    const rel = name === null || name === "" ? null : name.split(sep).join("/");
     if (rel !== null && !this.matters(rel)) return;
     this.changed.add(rel ?? "project.json");
     this.schedule();
@@ -193,7 +262,7 @@ export class ProjectSession {
     if (this.closed || this.gone) return;
     this.watcher?.close();
     this.watcher = undefined;
-    if (!(await exists(this.dir, "dir"))) return this.goneNow();
+    if (!(await exists(this.io, this.dir, "dir"))) return this.goneNow();
     if (this.watchFails >= WATCH_RETRY_MS.length) {
       this.stopWatching();
       const reason = cause instanceof Error ? cause.message : String(cause);
@@ -269,11 +338,11 @@ export class ProjectSession {
       changedNow = [...this.changed].sort();
       const changed = changedNow;
       this.changed.clear();
-      if (!(await exists(this.dir, "dir"))) return this.goneNow();
+      if (!(await exists(this.io, this.dir, "dir"))) return this.goneNow();
       // counted before the read: a write that ends during it makes this payload count as older,
       // never newer, and noteWrite has already asked for the reload that reads it
       const writes = this.writes;
-      const loaded = await loadProjectFolder(this.dir);
+      const loaded = await this.load();
       const load = await buildLoadPayload(loaded);
       if (this.closed || this.gone) return;
       this.remember(loaded);
@@ -294,7 +363,7 @@ export class ProjectSession {
       // after one of the app's writes (it may be holding back prefs read before it); otherwise
       // the next file change tries again.
       if (this.closed) return;
-      if (!(await exists(this.dir, "dir"))) return this.goneNow();
+      if (!(await exists(this.io, this.dir, "dir"))) return this.goneNow();
       const why = e instanceof Error ? e.message : String(e);
       this.report(`Couldn't reload the project: ${why}`, changedNow);
       if (this.writes > this.readWrites && this.retriedFor !== this.writes) {
@@ -308,22 +377,27 @@ export class ProjectSession {
   }
 
   /** Opens `dir`. Rejects with a message fit to show the user when it cannot be opened. */
-  static async open(dir: string, send: (p: ProjectPayload) => void): Promise<ProjectSession> {
+  static async open(
+    dir: string,
+    send: (p: ProjectPayload) => void,
+    seam: SessionSeam = {},
+  ): Promise<ProjectSession> {
     const abs = resolve(dir);
-    if (!(await present(abs, "dir", abs)))
+    const session = new ProjectSession(abs, seam);
+    const io = session.io;
+    if (!(await present(io, abs, "dir", abs)))
       throw new ProjectError("This folder doesn't exist", "missing");
-    if (!(await present(join(abs, "project.json"), "file", abs))) {
+    if (!(await present(io, join(abs, "project.json"), "file", abs))) {
       throw new ProjectError("No project.json in this folder", "noProjectJson");
     }
     let loaded: LoadedProject;
     let load: Awaited<ReturnType<typeof buildLoadPayload>>;
     try {
-      loaded = await loadProjectFolder(abs);
+      loaded = await session.load();
       load = await buildLoadPayload(loaded);
     } catch (e) {
       throw projectFsError(e, abs) ?? e;
     }
-    const session = new ProjectSession(abs);
     session.start(loaded, send);
     send({
       dir: abs,
