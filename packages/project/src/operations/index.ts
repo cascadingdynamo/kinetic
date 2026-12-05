@@ -1,4 +1,5 @@
 import { writeDocumentChange } from "../text-diff.js";
+import { withCheckCache } from "./check-cache.js";
 import type { OperationContext } from "./context.js";
 import { getOperation } from "./registry.js";
 import { assetPathsProblem, trackLockProblem } from "./rules.js";
@@ -58,6 +59,14 @@ export function applyOperation(
   call: OperationCall,
   ctx: OperationContext,
 ): { doc: ProjectDoc; inverse: OperationCall } | OperationProblem {
+  return withCheckCache(() => applyOnce(doc, call, ctx));
+}
+
+function applyOnce(
+  doc: ProjectDoc,
+  call: OperationCall,
+  ctx: OperationContext,
+): { doc: ProjectDoc; inverse: OperationCall } | OperationProblem {
   try {
     const op = getOperation(call.type);
     if (!op) return { problem: `Unknown operation "${call.type}"` };
@@ -102,6 +111,14 @@ function undoImpossible(reason: string): OperationProblem {
  * call are never made again by the next.
  */
 export function applyBatch(
+  doc: ProjectDoc,
+  calls: readonly OperationCall[],
+  ctx: OperationContext,
+): { doc: ProjectDoc; inverse: OperationCall[] } | OperationProblem {
+  return withCheckCache(() => batchOnce(doc, calls, ctx));
+}
+
+function batchOnce(
   doc: ProjectDoc,
   calls: readonly OperationCall[],
   ctx: OperationContext,

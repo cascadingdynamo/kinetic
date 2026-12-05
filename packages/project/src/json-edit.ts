@@ -322,27 +322,44 @@ const where = (path: JsonPath): string =>
  * object is checked once per batch of edits, by `applyAll`). Scans only as far as it must: up to
  * the key or the item it looks for.
  */
-function walk(text: string, rootOpen: number, path: JsonPath): Span | { problem: string } {
+function walk(
+  text: string,
+  rootOpen: number,
+  path: JsonPath,
+  cache: SpanCache | undefined = activeCache,
+): Span | { problem: string } {
   let span: Span = { start: rootOpen, end: -1 };
-  for (const step of path) {
+  let from = 0;
+  if (cache)
+    for (let n = path.length; n > 0; n--) {
+      const hit = cache.get(keyOf(path, n));
+      if (hit) {
+        span = hit;
+        from = n;
+        break;
+      }
+    }
+  for (let n = from; n < path.length; n++) {
+    const step = path[n] as string | number;
     if (typeof step === "number") {
       const item =
         text[span.start] === "[" ? scanArraySpan(text, span.start, step).items[step] : undefined;
       if (!item) return { problem: `No item ${step} at ${where(path)}` };
-      span = item;
-      continue;
+      span = { start: item.start, end: item.end };
+    } else {
+      if (text[span.start] !== "{") return { problem: `No object at "${step}"` };
+      let obj: ObjectSpan;
+      if (span.start === rootOpen) obj = scanObject(text, rootOpen, step);
+      else {
+        obj = scanObject(text, span.start);
+        const dup = duplicateKey(obj);
+        if (dup !== undefined) return { problem: `The key "${dup}" is in the file twice` };
+      }
+      const m = obj.members.find((x) => x.key === step);
+      if (!m) return { problem: `No object at "${step}"` };
+      span = { start: m.valueStart, end: m.valueEnd };
     }
-    if (text[span.start] !== "{") return { problem: `No object at "${step}"` };
-    let obj: ObjectSpan;
-    if (span.start === rootOpen) obj = scanObject(text, rootOpen, step);
-    else {
-      obj = scanObject(text, span.start);
-      const dup = duplicateKey(obj);
-      if (dup !== undefined) return { problem: `The key "${dup}" is in the file twice` };
-    }
-    const m = obj.members.find((x) => x.key === step);
-    if (!m) return { problem: `No object at "${step}"` };
-    span = { start: m.valueStart, end: m.valueEnd };
+    cache?.set(keyOf(path, n + 1), span);
   }
   return span;
 }
@@ -355,8 +372,49 @@ function arrayAt(text: string, rootOpen: number, path: JsonPath): ArraySpan | { 
   return scanArraySpan(text, at.start);
 }
 
-const splice = (text: string, from: number, to: number, s: string): string =>
-  text.slice(0, from) + s + text.slice(to);
+/** The one splice the edit running now made (`applyAll` moves its cached spans by it). */
+let lastSplice: { from: number; to: number; added: number } | null = null;
+
+const splice = (text: string, from: number, to: number, s: string): string => {
+  lastSplice = { from, to, added: s.length };
+  return text.slice(0, from) + s + text.slice(to);
+};
+
+/**
+ * The spans of values found on the way to earlier edits of a batch, by path, so the next edit
+ * on the same path (a clip's `from` and its keys' frames) doesn't scan the file from the top
+ * again. An object's span is cached only after its keys were checked for duplicates.
+ */
+type SpanCache = Map<string, Span>;
+
+/** The cache of the batch `applyAll` is running, if any. */
+let activeCache: SpanCache | undefined;
+
+const keyOf = (path: JsonPath, n: number): string => JSON.stringify(path.slice(0, n));
+
+/**
+ * Moves the cached spans past a splice: a span before it stays, one after it shifts, one that
+ * holds it grows or shrinks, one inside it goes. After an item is added to, taken out of, or moved
+ * in the array at `array`, the cached items of that array (and all inside them) go too: their
+ * indexes changed.
+ */
+function moveSpans(
+  cache: SpanCache,
+  cut: { from: number; to: number; added: number },
+  array: JsonPath | null,
+): void {
+  const delta = cut.added - (cut.to - cut.from);
+  const stale = array ? JSON.stringify(array).slice(0, -1) : null;
+  for (const [k, span] of cache) {
+    if (stale !== null && k.startsWith(stale) && k.length > stale.length + 1) cache.delete(k);
+    else if (span.end <= cut.from && span.end !== -1) continue;
+    else if (span.start >= cut.to)
+      cache.set(k, { start: span.start + delta, end: span.end + delta });
+    else if (span.start <= cut.from && span.end >= cut.to)
+      cache.set(k, { start: span.start, end: span.end + delta });
+    else cache.delete(k);
+  }
+}
 
 function setMember(
   text: string,
@@ -565,25 +623,34 @@ function removeElement(
  * be plain JSON. Refuses rather than writes when an edit's place isn't there, or an object on its
  * way has a key twice.
  */
-export function applyJsonEdits(text: string, edits: readonly JsonEdit[]): EditResult {
+export function applyJsonEdits(
+  text: string,
+  edits: readonly JsonEdit[],
+  opts: { parsedAsObject?: boolean } = {},
+): EditResult {
   try {
-    return applyAll(text, edits);
+    return applyAll(text, edits, opts.parsedAsObject === true);
   } catch (e) {
     // a value too deep for the printer, or a scanner bug: refuse rather than write
     return { problem: `Couldn't edit the JSON (${e instanceof Error ? e.message : String(e)})` };
+  } finally {
+    activeCache = undefined;
   }
 }
 
-function applyAll(text: string, edits: readonly JsonEdit[]): EditResult {
-  const start = text.startsWith("﻿") ? 1 : 0;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text.slice(start));
-  } catch {
-    return { problem: "The file is not valid JSON" };
+/** `checked`: the caller has parsed `text` as one JSON object already (the text diff has). */
+function applyAll(text: string, edits: readonly JsonEdit[], checked: boolean): EditResult {
+  const start = text.startsWith("\uFEFF") ? 1 : 0;
+  if (!checked) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text.slice(start));
+    } catch {
+      return { problem: "The file is not valid JSON" };
+    }
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed))
+      return { problem: "The file is not a JSON object" };
   }
-  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed))
-    return { problem: "The file is not a JSON object" };
   const rootOpen = skipWs(text, start);
   // once per batch: the file's style, and no key twice at the top (edits never add one)
   const root = scanObject(text, rootOpen);
@@ -591,8 +658,11 @@ function applyAll(text: string, edits: readonly JsonEdit[]): EditResult {
   if (dup !== undefined) return { problem: `The key "${dup}" is in the file twice` };
   const style = fileStyle(text, root);
   const cut = new Map<number, string>();
+  const cache: SpanCache = new Map();
+  activeCache = cache;
   let out = text;
   for (const e of edits) {
+    lastSplice = null;
     if ((e.op === "set" || e.op === "insert") && e.value !== undefined && !isPlainJson(e.value))
       return { problem: "The value is not plain JSON" };
     let r: EditResult;
@@ -613,6 +683,7 @@ function applyAll(text: string, edits: readonly JsonEdit[]): EditResult {
     }
     if ("problem" in r) return r;
     out = r.text;
+    if (lastSplice) moveSpans(cache, lastSplice, e.op === "set" ? null : e.path);
   }
   return { text: out };
 }

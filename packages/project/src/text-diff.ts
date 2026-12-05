@@ -196,8 +196,8 @@ export function diffDocuments(a: Obj, b: Obj): JsonEdit[] {
 }
 
 /**
- * Writes the change from `before` (what `text` holds) to `after` into `text` through the minimal
- * edits, then the self-check: the text must read back as exactly `after`, key order included.
+ * Writes the change from `before` (what `text` holds, already parsed as one JSON object) to
+ * `after` into `text` through the minimal edits, then the self-check: the text must read back as exactly `after`, key order included.
  */
 export function writeDocumentChange(
   text: string,
@@ -210,7 +210,7 @@ export function writeDocumentChange(
   } catch {
     return { problem: "The change is nested too deep to write" };
   }
-  const r = applyJsonEdits(text, edits);
+  const r = applyJsonEdits(text, edits, { parsedAsObject: true });
   if ("problem" in r) return r;
   return selfCheck(r.text, after);
 }

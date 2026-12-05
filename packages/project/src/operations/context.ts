@@ -20,6 +20,12 @@ export interface OperationContext {
   components: ReadonlyMap<string, { props: Record<string, PropDef> }> | null;
   modifiers: ModifierRegistry;
   newId(prefix: IdPrefix): string;
+  /**
+   * How much a clip change's result check validates: the clips it touched (the default, so an
+   * edit's cost follows the change, not the project), or the whole document. Both give the same
+   * answers (the equivalence test runs random edits through each); "document" is for that test.
+   */
+  checkScope?: "touched" | "document";
 }
 
 export type IdPrefix = "c" | "t" | "k" | "m" | "a";

@@ -6,6 +6,7 @@
  */
 import { assetPathProblem } from "../asset-path.js";
 import { validateProject } from "../validate.js";
+import { cachedCheck } from "./check-cache.js";
 import { isObj, lockedProblem, registryOf, type Track } from "./clips.js";
 import type { OperationContext } from "./context.js";
 import { sameDocument } from "./self-check.js";
@@ -55,8 +56,10 @@ export function assetPathsProblem(before: ProjectDoc, after: ProjectDoc): string
 
 /** The validation errors main counts (an unknown component is the render worker's to report). */
 function errorsOf(doc: ProjectDoc, ctx: OperationContext) {
-  return validateProject(doc, registryOf(ctx), ctx.modifiers).problems.filter(
-    (x) => x.severity === "error" && x.code !== "unknown-component",
+  return cachedCheck(doc, "document", () =>
+    validateProject(doc, registryOf(ctx), ctx.modifiers).problems.filter(
+      (x) => x.severity === "error" && x.code !== "unknown-component",
+    ),
   );
 }
 

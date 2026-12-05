@@ -9,6 +9,7 @@ import { z } from "zod";
 import type { Problem } from "../problems.js";
 import { audioClipSchema, visualClipSchema } from "../schema.js";
 import { validateProject } from "../validate.js";
+import { cachedCheck } from "./check-cache.js";
 import type { OperationContext } from "./context.js";
 import type { ProjectDoc } from "./types.js";
 
@@ -311,16 +312,68 @@ function problemClip(doc: ProjectDoc, x: Problem): string | undefined {
 }
 
 /**
+ * The document with only the given clips on its tracks (every track, asset, setting and other
+ * member kept): what validation needs to judge those clips. A clip's own checks (its shape, props,
+ * keys, transform, modifiers, asset) don't look at other clips; the checks that do (ids unique
+ * across the project, overlap on a track) are `clipRulesProblem`'s, which runs first over the
+ * whole document.
+ */
+function withOnlyClips(doc: ProjectDoc, clips: ReadonlySet<string>): ProjectDoc {
+  if (!Array.isArray(doc.tracks)) return doc;
+  return {
+    ...doc,
+    tracks: doc.tracks.map((t) =>
+      isObj(t) && Array.isArray(t.clips)
+        ? {
+            ...t,
+            clips: t.clips.filter((c) => isObj(c) && typeof c.id === "string" && clips.has(c.id)),
+          }
+        : t,
+    ),
+  };
+}
+
+/** A validation error about one clip: its code, message, place inside the clip, and the clip. */
+interface ClipError {
+  code: string;
+  message: string;
+  /** The path inside the clip (after `tracks, i, clips, j`). */
+  inner: (string | number)[];
+  clip: string;
+}
+
+/**
  * The validation errors (as `validateProject` reports them, with the built-ins and the component
  * table) about the given clips. A component that isn't known is not counted: main doesn't build
- * components, the render worker reports it.
+ * components, the render worker reports it. Only those clips are validated (`withOnlyClips`), so
+ * the cost follows the change, not the project (spec §4 budgets); `ctx.checkScope: "document"`
+ * validates the whole document instead (the equivalence test compares the two).
  */
-function clipErrors(doc: ProjectDoc, clips: ReadonlySet<string>, ctx: OperationContext): Problem[] {
-  return validateProject(doc, registryOf(ctx), ctx.modifiers).problems.filter((x) => {
-    if (x.severity !== "error" || x.code === "unknown-component") return false;
-    const id = problemClip(doc, x);
-    return id !== undefined && clips.has(id);
-  });
+function clipErrors(
+  doc: ProjectDoc,
+  clips: ReadonlySet<string>,
+  ctx: OperationContext,
+): ClipError[] {
+  const scope = ctx.checkScope ?? "touched";
+  return cachedCheck(doc, `clips:${scope}:${JSON.stringify([...clips].sort())}`, () =>
+    clipErrorsNow(doc, clips, ctx),
+  );
+}
+
+function clipErrorsNow(
+  doc: ProjectDoc,
+  clips: ReadonlySet<string>,
+  ctx: OperationContext,
+): ClipError[] {
+  const judged = ctx.checkScope === "document" ? doc : withOnlyClips(doc, clips);
+  const out: ClipError[] = [];
+  for (const x of validateProject(judged, registryOf(ctx), ctx.modifiers).problems) {
+    if (x.severity !== "error" || x.code === "unknown-component") continue;
+    const id = problemClip(judged, x);
+    if (id === undefined || !clips.has(id)) continue;
+    out.push({ code: x.code, message: x.message, inner: x.path.slice(4), clip: id });
+  }
+  return out;
 }
 
 /**
@@ -346,6 +399,6 @@ export function clipResultProblem(
   const had = new Set(clipErrors(before, sources, ctx).map((x) => `${x.code}\0${x.message}`));
   const added = now.find((x) => !had.has(`${x.code}\0${x.message}`));
   if (!added) return null;
-  const where = added.path.slice(4).join(".");
-  return `Clip "${problemClip(after, added)}": ${added.message}${where ? ` (at ${where})` : ""}`;
+  const where = added.inner.join(".");
+  return `Clip "${added.clip}": ${added.message}${where ? ` (at ${where})` : ""}`;
 }
