@@ -1,4 +1,4 @@
-# 0012: Templates registry: where a new project starts from
+# 0013: Templates registry: where a new project starts from
 
 Status: accepted (2026-12-04). Design: `docs/superpowers/specs/2026-12-04-new-project-templates-design.md`. Issue: [#59](https://github.com/cascadingdynamo/kinetic/issues/59).
 
@@ -14,6 +14,9 @@ New Project (owner-approved 2026-12-04) lets the user start from a template: Bla
 - **Where it lives.** The descriptions are shared code with no Node (`apps/desktop/src/shared/templates/`), so the UI lists them and main makes them from one list. Making the files is main's job (`apps/desktop/src/main/templates/`): one function per source kind, through the file-I/O seam. One helper resolves a resource folder: the packaged app's `resources` folder, or the repo in dev.
 - **Packaging.** A `resource` template's folder is an `extraResources` entry in `apps/desktop/electron-builder.config.cjs`; a unit test checks every built-in resource template has one.
 - **Never overwrites.** Making a project into a folder that exists and isn't empty fails; the dialog shows why.
+
+## Many templates (owner, 2026-12-05)
+The owner expects more templates over time, user-saved ones and imported ones. So the registry is a list with a change signal, not two constants: `registerTemplate(def)` returns a function that removes it, `listTemplates()` gives the current list in registration order (built-ins first), and `subscribeTemplates(cb)` tells the dialog when it changes. Listing reads only the descriptions (no file is read until Create), so a long list costs nothing to show. An entry may carry an optional `thumbnail` (a picture inside its folder) for later sources; built-ins draw their frame from `defaultSize`. The dialog's picker (the kit's `CardPicker`) is a scrolling grid with search once the list is long and a reserved header spot for the later import and save entries; see the design's builder decisions.
 
 ## How an extension would register one later
 Not exposed yet. When the first extension needs it: `api.registerTemplate({ name, title, defaultSize, files })`, with the API adding the owner to the id (never taken from the caller) and `files` a folder inside the extension, copied like a `resource` template. A user-saved template would be a third source kind (`{ kind: "folder", path }`, a folder under the user's data) listed from app state. Neither changes the dialog: it lists whatever the registry holds.

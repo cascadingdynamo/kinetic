@@ -71,7 +71,7 @@ Adding to one of these must not need edits elsewhere.
 | Different docking library | **`layout` module** |
 | Project format changes | **`schemaVersion` + migrations** |
 | New setting (an option the user can change) | **Settings registry** (`apps/desktop/src/shared/settings/`, ADR 0009) |
-| New project template (Blank, Example, later user-saved or from an extension) | **Templates registry** (ADR 0012, `docs/decisions/0012-templates-registry.md`): id, title key, default size, and a source that makes its files (generated, or copied from a resource); the New Project dialog lists whatever it holds |
+| New project template (Blank, Example, later user-saved or from an extension) | **Templates registry** (ADR 0013, `docs/decisions/0013-templates-registry.md`): id, title key, default size, and a source that makes its files (generated, or copied from a resource); the New Project dialog lists whatever it holds |
 | New UI text | **Strings files** (`apps/desktop/src/shared/strings/en/`, one file per area) |
 | Something that differs by OS or install | **Machine facts** (`apps/desktop/src/shared/machine-facts.ts`, ADR 0012): read with `machineFacts()`, declare `requires: [...]`; UI code never checks the platform itself (a guard) |
 
