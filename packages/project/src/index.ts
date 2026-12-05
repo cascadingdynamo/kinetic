@@ -1,3 +1,4 @@
+export { assetPathProblem } from "./asset-path.js";
 export {
   aspectLabel,
   describeSize,

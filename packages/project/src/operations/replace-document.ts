@@ -18,7 +18,7 @@ export interface ReplaceDocumentPayload {
 export const replaceDocument: Operation<ReplaceDocumentPayload> = {
   type: "replaceDocument",
   internal: true,
-  ignoresTrackLocks: true,
+  outsideChange: true,
   schema: z.object({
     doc: z.record(z.string(), z.unknown(), { error: "doc must be a JSON object" }),
   }) as z.ZodType<ReplaceDocumentPayload>,

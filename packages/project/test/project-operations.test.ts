@@ -73,7 +73,65 @@ describeOperation(addAsset, {
       payload: { asset: { type: "image", path: "x.png" }, index: 4 },
       problem: /index 4/,
     },
+    ...(
+      [
+        ["a POSIX absolute path", "/home/me/logo.png", /relative to the project folder/],
+        ["a Windows drive path", "C:/logo.png", /relative to the project folder/],
+        ["a lower-case drive with a backslash", "c:\\logo.png", /relative to the project folder/],
+        ["a UNC path", "\\\\server\\share\\logo.png", /relative to the project folder/],
+        ["a '..' segment", "../logo.png", /can't go up a folder/],
+        ["a '..' segment inside", "art/../../logo.png", /can't go up a folder/],
+        ["a backslash between folders", "art\\logo.png", /"\/" between folders/],
+        ["an empty segment", "art//logo.png", /empty part/],
+        ["a trailing slash", "art/", /empty part/],
+      ] as const
+    ).map(([name, path, problem]) => ({
+      name: `an asset path that is ${name}`,
+      doc,
+      payload: { asset: { type: "image", path } },
+      problem,
+    })),
   ],
+});
+
+describe("asset paths", () => {
+  it("takes a relative path with folders and a '.' in a name", () => {
+    const r = applyOperation(
+      doc(),
+      { type: "addAsset", payload: { asset: { type: "font", path: "fonts/My.Font.v2.ttf" } } },
+      testContext(),
+    );
+    expect(r).not.toHaveProperty("problem");
+  });
+
+  it("still records an outside edit that wrote an absolute path (the file is what the user made it)", () => {
+    const d = doc();
+    (d.assets as Obj[]).push({ id: "abs", type: "image", path: "/tmp/x.png" });
+    const r = applyOperation(
+      doc(),
+      { type: "replaceDocument", payload: { doc: d } },
+      testContext(),
+    );
+    expect(r).not.toHaveProperty("problem");
+  });
+
+  it("refuses to remove a hand-written absolute-path asset: its undo couldn't write it back", () => {
+    const d = doc();
+    (d.assets as Obj[]).push({ id: "abs", type: "image", path: "/tmp/x.png" });
+    const r = applyOperation(d, { type: "removeAsset", payload: { asset: "abs" } }, testContext());
+    expect(r).toMatchObject({ kind: "undo-impossible", problem: /relative to the project folder/ });
+  });
+
+  it("keeps a hand-written absolute path that an edit doesn't touch", () => {
+    const d = doc();
+    (d.assets as Obj[]).push({ id: "abs", type: "image", path: "/tmp/x.png" });
+    const r = applyOperation(
+      d,
+      { type: "addAsset", payload: { asset: { type: "image", path: "ok.png" } } },
+      testContext(),
+    );
+    expect(r).not.toHaveProperty("problem");
+  });
 });
 
 describeOperation(removeAsset, {

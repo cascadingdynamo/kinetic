@@ -1,8 +1,10 @@
 /**
  * Rules every operation's result keeps, checked in one place (`applyOperation` and the undo check
- * run them), never repeated per operation file: a locked track's clips stay as they are, and a
- * change adds no validation error the document didn't have.
+ * run them), never repeated per operation file: a locked track's clips stay as they are, an asset
+ * path Kinetic writes stays inside the project folder, and a change adds no validation error the
+ * document didn't have.
  */
+import { assetPathProblem } from "../asset-path.js";
 import { validateProject } from "../validate.js";
 import { isObj, lockedProblem, registryOf, type Track } from "./clips.js";
 import type { OperationContext } from "./context.js";
@@ -25,6 +27,25 @@ export function trackLockProblem(before: ProjectDoc, after: ProjectDoc): string 
     if (!isObj(t) || t.locked !== true || typeof t.id !== "string") continue;
     const a = now.get(t.id);
     if (!isObj(a) || !sameDocument(t.clips, a.clips)) return lockedProblem(t as Track);
+  }
+  return null;
+}
+
+/**
+ * Why `after` holds an asset path that is new or changed since `before` (an asset added, or one
+ * whose path differs from the same id's path before) and is not a safe relative path, or null. A
+ * path the file already held is left alone: an edit elsewhere never refuses over it.
+ */
+export function assetPathsProblem(before: ProjectDoc, after: ProjectDoc): string | null {
+  if (!Array.isArray(after.assets)) return null;
+  const had = new Map<unknown, unknown>();
+  if (Array.isArray(before.assets))
+    for (const a of before.assets) if (isObj(a) && !had.has(a.id)) had.set(a.id, a.path);
+  for (const a of after.assets) {
+    if (!isObj(a) || typeof a.path !== "string") continue;
+    if (had.has(a.id) && had.get(a.id) === a.path) continue;
+    const problem = assetPathProblem(a.path);
+    if (problem !== null) return problem;
   }
   return null;
 }

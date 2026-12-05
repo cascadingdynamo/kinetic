@@ -26,14 +26,15 @@ export interface OperationCall {
  * or extensions (`publicOperationTypes` leaves it out).
  *
  * Every result is also held to the shared rules (`rules.ts`) before `check`: a locked track's
- * clips stay as they are. `ignoresTrackLocks`: only for a change the user made outside Kinetic
- * (an outside edit, a snapshot restore), which the lock can't stop.
+ * clips stay as they are, and a new or changed asset path is relative to the project folder.
+ * `outsideChange`: only for a change the user made outside Kinetic (an outside edit, a snapshot
+ * restore), which those rules can't stop: the file is already what the user made it.
  */
 export interface Operation<P> {
   type: string;
   schema: z.ZodType<P>;
   internal?: boolean;
-  ignoresTrackLocks?: boolean;
+  outsideChange?: boolean;
   validate(doc: ProjectDoc, payload: P, ctx: OperationContext): string | null;
   apply(doc: ProjectDoc, payload: P, ctx: OperationContext): ProjectDoc;
   check?(before: ProjectDoc, payload: P, after: ProjectDoc, ctx: OperationContext): string | null;

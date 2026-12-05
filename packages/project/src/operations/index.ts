@@ -1,7 +1,7 @@
 import { setMemberAt } from "../json-edit.js";
 import type { OperationContext } from "./context.js";
 import { getOperation } from "./registry.js";
-import { trackLockProblem } from "./rules.js";
+import { assetPathsProblem, trackLockProblem } from "./rules.js";
 import { sameDocument } from "./self-check.js";
 import type { Operation, OperationCall, ProjectDoc } from "./types.js";
 
@@ -130,8 +130,8 @@ export interface OperationProblem {
 
 /**
  * Why the document `apply` made breaks a rule, or null: the shared rules first (a locked track's
- * clips stay as they are, unless the operation `ignoresTrackLocks`), then the operation's own
- * `check`.
+ * clips stay as they are, and a new or changed asset path is a safe relative one, unless the
+ * operation records an `outsideChange`), then the operation's own `check`.
  */
 function resultProblem(
   op: Operation<unknown>,
@@ -140,8 +140,10 @@ function resultProblem(
   after: ProjectDoc,
   ctx: OperationContext,
 ): string | null {
-  const locked = op.ignoresTrackLocks ? null : trackLockProblem(before, after);
-  return locked ?? op.check?.(before, payload, after, ctx) ?? null;
+  const shared = op.outsideChange
+    ? null
+    : (trackLockProblem(before, after) ?? assetPathsProblem(before, after));
+  return shared ?? op.check?.(before, payload, after, ctx) ?? null;
 }
 
 /**
