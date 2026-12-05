@@ -48,7 +48,7 @@ import { useSetting } from "../settings/use-setting.js";
 import { isDeadAsk, useValueRequest, type ValueRequest } from "../values/registry.js";
 import { AskStage } from "./AskStage.js";
 import { type ListedEntry, searchEntries } from "./entries.js";
-import { isCloseKey } from "./keys.js";
+import { isCloseKey, isTabKey } from "./keys.js";
 import { getLiveEntriesVersion, subscribeLiveEntries } from "./live.js";
 import { rowLook } from "./row.js";
 import "./palette.css";
@@ -144,6 +144,8 @@ function PaletteBody({ close, at }: { close: () => void; at: PaletteListPlace | 
       if (results.length === 0) return;
       const step = e.key === "ArrowDown" ? 1 : -1;
       highlight((active + step + results.length) % results.length);
+    } else if (isTabKey(e)) {
+      // Tab and Shift+Tab stay in the field
     } else if (isCloseKey(e)) {
       close();
     } else {

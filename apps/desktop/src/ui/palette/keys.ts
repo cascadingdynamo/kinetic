@@ -7,3 +7,8 @@
 export function isCloseKey(e: { ctrlKey: boolean; key: string }): boolean {
   return e.ctrlKey && e.key.toLowerCase() === "k";
 }
+
+/** Tab and Shift+Tab: the palette's one field keeps the keyboard in both stages. */
+export function isTabKey(e: { key: string }): boolean {
+  return e.key === "Tab";
+}

@@ -75,7 +75,9 @@
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
-  text-overflow: ellipsis;
+  /* cut by a fade, not "…": in the palette "…" means "asks for more" */
+  -webkit-mask-image: var(--k-fade-end);
+  mask-image: var(--k-fade-end);
 }
 .k-palette-action-key--off {
   visibility: hidden;

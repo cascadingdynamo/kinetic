@@ -106,6 +106,24 @@ describe("palette → another overlay", () => {
     expect(await app.ui("!!document.activeElement?.closest('dialog[open]')")).toBe(true);
   });
 
+  it("Tab and Shift+Tab stay in the field, in the list stage and in the ask stage", async () => {
+    app = await launchApp({ size: [1280, 800], folder: EXAMPLE_PROJECT });
+    await until(app, "!!window.__kineticPreview?.store.getState().project");
+    const IN_FIELD = "document.activeElement?.matches('[data-palette] input')";
+    await find(app, "go to frame", "Go to Frame…");
+    press(app, "Tab");
+    press(app, "Tab", ["shift"]);
+    await frames(app);
+    expect(await app.ui(PALETTE)).toBe(true);
+    expect(await app.ui(IN_FIELD)).toBe(true);
+    press(app, "Enter");
+    await until(app, "!!document.querySelector('[data-palette-ask]')");
+    press(app, "Tab");
+    press(app, "Tab", ["shift"]);
+    await frames(app);
+    expect(await app.ui(IN_FIELD)).toBe(true);
+  });
+
   it("with no project open, Save Layout Preset… is dimmed with its reason and Enter does nothing (#174)", async () => {
     // Owner (#174): "i can click save layout currently for example without a project open"
     app = await launchApp({ size: [1280, 800] });
@@ -848,10 +866,13 @@ describe("the ask stage", () => {
     app = await withProject();
     await askFromList(app);
     typeText(app, "45");
+    await until(app, `document.querySelector(${JSON.stringify(ASK_INPUT)}).value === "45"`);
     await app.ui(
       `window.__sets = []; window.__kineticPreview.store.subscribe((s, p) => { if (s.playback.frame !== p.playback.frame) window.__sets.push(s.playback.frame); }); ${STORE}.closeProject(); 0`,
     );
+    press(app, "Enter");
     await until(app, `${DIALOGS} === 0`);
+    await frames(app);
     expect(await app.ui("window.__sets.includes(45)")).toBe(false);
     press(app, "K", ["control"]);
     await until(app, "!!document.querySelector('[data-palette] [role=option]')");
@@ -964,10 +985,16 @@ describe("the action line", () => {
     expect(await app.ui(`${LINE} === null`)).toBe(true);
   });
 
-  it("a setting row's line is 'Opens Settings at Appearance', and no row in the sheet says restart", async () => {
+  it("a setting row's line is 'Opens Settings at Interface Size' (not its tooltip's words), and no row in the sheet says restart", async () => {
     app = await withProject();
     await find(app, "interface size", "Interface Size");
-    await until(app, `${WORDS} === "Opens Settings at Appearance"`);
+    await until(app, `${WORDS} === "Opens Settings at Interface Size"`);
+    // the tooltip names the section; the screen reader joins both, so they must differ
+    const tip = (await app.ui(
+      `(() => { const row = ${ROW}; return document.getElementById(row.id + '-tip')?.textContent ?? ''; })()`,
+    )) as string;
+    expect(tip).toBe("In Settings at Appearance");
+    expect(tip).not.toBe(await app.ui(WORDS));
     // every row highlighted in turn, from a fresh list
     press(app, "Escape");
     await until(app, `!${PALETTE}`);

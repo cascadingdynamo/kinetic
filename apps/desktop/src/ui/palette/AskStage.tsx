@@ -32,7 +32,7 @@ import {
   type ValueRequest,
 } from "../values/registry.js";
 import { editingName, requestName } from "../values/words.js";
-import { isCloseKey } from "./keys.js";
+import { isCloseKey, isTabKey } from "./keys.js";
 
 export function AskStage({ req, back }: { req: ValueRequest<number>; back: () => void }) {
   const { kind, type, title } = req;
@@ -76,7 +76,7 @@ export function AskStage({ req, back }: { req: ValueRequest<number>; back: () =>
       data-palette
       data-palette-ask
       onKeyDown={(e) => {
-        if (e.key === "Tab") {
+        if (isTabKey(e)) {
           e.preventDefault();
         } else if (isCloseKey(e)) {
           e.preventDefault();

@@ -285,7 +285,7 @@ describe("the core settings", () => {
   it("are the plan's table", () => {
     for (const s of CORE_SETTINGS)
       expect(s.since, s.id).toBe(
-        { "kinetic.editing.timeFormat": "0.11.0", "kinetic.appearance.paletteRows": "0.12.0" }[
+        { "kinetic.editing.timeFormat": "0.11.0", "kinetic.appearance.paletteRows": "0.19.0" }[
           s.id
         ] ?? "0.7.0",
       );

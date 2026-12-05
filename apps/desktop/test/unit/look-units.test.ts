@@ -42,7 +42,7 @@ const OPT_OUTS: Record<string, OptOut> = {
     "the pan offset is measured pointer geometry, snapped to device pixels",
   'look/kit/Menu.tsx: style={inline ? undefined : (pos ?? { left: at.x, top: at.y, visibility: "hidden" })}':
     "a menu opens at the pointer or its opener: measured pixel placement",
-  "look/kit/cue.ts: ring.style.cssText = `left:${el.offsetLeft}px;top:${el.offsetTop}px;width:${el.offsetWidth}px;height:${el.offsetHeight}px`;":
+  "look/kit/cue.ts: ring.style.cssText = `left:${x}px;top:${y}px;width:${el.offsetWidth}px;height:${el.offsetHeight}px`;":
     "measured geometry: the cue's ring is placed over the control it was drawn for",
   "shell/StatusBar.tsx: style={this.lastWidth === undefined ? undefined : { inlineSize: this.lastWidth }}":
     "a crashed status item keeps the measured width it had, so the bar does not shift",

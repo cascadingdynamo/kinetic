@@ -17,10 +17,10 @@ export const palette = {
     slot: "description",
     note: "The line under the command palette's list: what Enter does on an on/off command that is on now and has no words of its own; {command} is its name (Loop Playback).",
   },
-  "palette.does.setting": {
-    text: "Opens Settings at {section}",
+  "palette.does.openSetting": {
+    text: "Opens Settings at {setting}",
     slot: "description",
-    note: "The line under the command palette's list: what Enter does on a setting's row; {section} is the Settings section it is in (Appearance).",
+    note: "The line under the command palette's list: what Enter does on a setting's row; {setting} is the setting's title (Interface Size). The section is in the row's tooltip, not here.",
   },
   "palette.does.panel": {
     text: "Shows the {panel} panel",
@@ -48,14 +48,14 @@ export const palette = {
     note: "The line under the command palette's list: what Enter does on Settings (the Settings dialog opens).",
   },
   "command.app.settings.export.does": {
-    text: "Asks where to save your settings, in a system window",
+    text: "Asks where to save your settings in the file picker",
     slot: "description",
-    note: "The line under the command palette's list: what Enter does on Export Settings… (the system's file picker opens to choose where the settings file is saved).",
+    note: "The line under the command palette's list: what Enter does on Export Settings… (the file picker opens to choose where the settings file is saved).",
   },
   "command.app.settings.import.does": {
-    text: "Asks for a settings file, in a system window",
+    text: "Asks for a settings file in the file picker",
     slot: "description",
-    note: "The line under the command palette's list: what Enter does on Import Settings… (the system's file picker opens to pick a settings file).",
+    note: "The line under the command palette's list: what Enter does on Import Settings… (the file picker opens to pick a settings file).",
   },
   "command.app.undo.does": {
     text: "Takes back the last change to the project",
@@ -63,7 +63,7 @@ export const palette = {
     note: "The line under the command palette's list: what Enter does on Undo.",
   },
   "command.app.redo.does": {
-    text: "Puts back the change you took back",
+    text: "Puts back the last change that was undone",
     slot: "description",
     note: "The line under the command palette's list: what Enter does on Redo.",
   },
@@ -73,9 +73,9 @@ export const palette = {
     note: "The line under the command palette's list: what Enter does on Sandbox Guide (shown only while Chromium's sandbox is off); the guide opens.",
   },
   "command.file.open.does": {
-    text: "Asks for a project folder in a system window",
+    text: "Asks for a project folder in the folder picker",
     slot: "description",
-    note: "The line under the command palette's list: what Enter does on Open Project… (the system's folder picker opens).",
+    note: "The line under the command palette's list: what Enter does on Open Project… (the folder picker opens).",
   },
   "command.file.close.does": {
     text: "Closes the open project",
@@ -83,7 +83,7 @@ export const palette = {
     note: "The line under the command palette's list: what Enter does on Close Project.",
   },
   "command.file.revealFolder.does": {
-    text: "Shows the project's folder in your file manager",
+    text: "Shows the project's folder in the file manager",
     slot: "description",
     note: "The line under the command palette's list: what Enter does on Show Project Folder (the file manager opens).",
   },
@@ -233,7 +233,7 @@ export const palette = {
     note: "The line under the command palette's list: what Enter does on a Safe Zones Viewer row of a user's set; {viewer} is the viewer's name (Stories).",
   },
   "command.safeZones.showFolder.does": {
-    text: "Shows your safe zone sets in your file manager",
+    text: "Shows your safe zone sets in the file manager",
     slot: "description",
     note: "The line under the command palette's list: what Enter does on Show Safe Zones Folder (the file manager opens).",
   },

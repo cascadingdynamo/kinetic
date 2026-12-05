@@ -367,12 +367,12 @@ describe("loadLanguage (the page's start)", () => {
 describe("the palette's default lines in another language", () => {
   afterEach(() => setLocale("en", null));
 
-  it("palette.does.setting keeps its {section} in the xx fixture", async () => {
+  it("palette.does.openSetting keeps its {setting} in the xx fixture", async () => {
     const table = await loadLocale(FIXTURES, "xx");
-    expect(table?.["palette.does.setting"]).toBeDefined();
+    expect(table?.["palette.does.openSetting"]).toBeDefined();
     setLocale("xx", table);
-    const line = String(t("palette.does.setting", { section: "X" }));
-    expect(line).toBe(table?.["palette.does.setting"]?.replace("{section}", "X"));
+    const line = String(t("palette.does.openSetting", { setting: "X" }));
+    expect(line).toBe(table?.["palette.does.openSetting"]?.replace("{setting}", "X"));
     expect(line).toContain("X");
     expect(line).not.toBe("Opens Settings at X");
   });

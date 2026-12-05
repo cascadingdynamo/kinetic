@@ -69,7 +69,7 @@ export const CORE_SETTINGS: AnySettingDef[] = [
     keywords: ["command palette", "results", "rows"],
     applies: "live",
     agent: "allowed",
-    since: "0.12.0",
+    since: "0.19.0",
   }),
   defineSetting({
     id: "kinetic.appearance.language",

@@ -156,8 +156,8 @@ export function registerSettingEntries({
           ? { where: t("palette.tip.section", { section: keyText(section.title) }) }
           : {}),
         does: () =>
-          section
-            ? t("palette.does.setting", { section: keyText(section.title) })
+          def
+            ? t("palette.does.openSetting", { setting: keyText(def.title) })
             : t("command.app.settings.does"),
       };
     },

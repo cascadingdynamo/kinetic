@@ -51,7 +51,16 @@ export function cueFocus(el: HTMLElement): void {
   ring.className = "k-cue-ring";
   ring.setAttribute("data-cue-ring", "");
   ring.setAttribute("aria-hidden", "true");
-  ring.style.cssText = `left:${el.offsetLeft}px;top:${el.offsetTop}px;width:${el.offsetWidth}px;height:${el.offsetHeight}px`;
+  // A scrolled pane between the control and the host (the Settings pane) has moved the control
+  // from where its offsets say; the host's own scroll needs no care, the ring is in its content.
+  // Offsets, not screen boxes: they hold while a dialog's open animation scales the host.
+  let x = el.offsetLeft;
+  let y = el.offsetTop;
+  for (let a = el.parentElement; a && a !== host; a = a.parentElement) {
+    x -= a.scrollLeft;
+    y -= a.scrollTop;
+  }
+  ring.style.cssText = `left:${x}px;top:${y}px;width:${el.offsetWidth}px;height:${el.offsetHeight}px`;
   el.setAttribute("data-cue", "");
   host.append(ring);
   cueEnd(ring, ms, () => {
