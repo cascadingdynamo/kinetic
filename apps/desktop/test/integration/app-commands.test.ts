@@ -321,12 +321,40 @@ describe("commands", () => {
     await until(app, SHORTCUTS);
   });
 
-  it("menu bar shows Kinetic first, then File, View, Layout, Window, Help", async () => {
+  it("menu bar shows Kinetic first, then File, View, Playback, Layout, Window, Help", async () => {
+    // with no project open the menus whose items wait for one stay, greyed (#174)
     app = await launchApp({ size: [1280, 800] });
     const labels = await app.ui(
       "[...document.querySelectorAll('.k-menubar-btn')].map(b => b.textContent)",
     );
-    expect(labels).toEqual(["Kinetic", "File", "View", "Layout", "Window", "Help"]);
+    expect(labels).toEqual(["Kinetic", "File", "View", "Playback", "Layout", "Window", "Help"]);
+  });
+
+  it("with no project open, Layout's Save Layout Preset… is greyed and Help has no Sandbox Guide where the sandbox is on (#174)", async () => {
+    // Owner (#174): "on open project screen, a lot of options under layout and window can
+    // probably be disabled. i can click save layout currently for example without a project open"
+    app = await launchApp({ size: [1280, 800] });
+    const itemJs = (label: string) =>
+      `[...document.querySelectorAll('[role=menu] [role^=menuitem]')].find((i) => i.querySelector('.k-menu-label')?.textContent === ${JSON.stringify(label)})`;
+    const open = async (menu: string) => {
+      await app?.ui(
+        `[...document.querySelectorAll('.k-menubar-btn')].find(b => b.textContent === ${JSON.stringify(menu)}).click()`,
+      );
+      await until(
+        app as AppHarness,
+        `!!document.querySelector('[role=menu][aria-label=${JSON.stringify(menu)}]')`,
+      );
+    };
+    await open("Layout");
+    expect(await app.ui(`${itemJs("Save Layout Preset…")}?.getAttribute('aria-disabled')`)).toBe(
+      "true",
+    );
+    // Owner (#174): "sandbox guide can probably be hidden on windows too"
+    const facts = (await app.ui("window.kinetic.app.facts.sandbox")) as string;
+    press(app, "Escape");
+    await until(app, "!document.querySelector('[role=menu]')");
+    await open("Help");
+    expect(await app.ui(`!!${itemJs("Sandbox Guide")}`)).toBe(facts === "off");
   });
 
   it("a menu item runs its command", async () => {

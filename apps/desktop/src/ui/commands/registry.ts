@@ -4,14 +4,17 @@
  * one shortcut and one implementation.
  */
 
+import type { FactName } from "../../shared/machine-facts.js";
 import { t, type UiText } from "../../shared/strings/index.js";
 import { sendDiag } from "../diagnostics.js";
 import { notifyAll, reportListener } from "../listeners.js";
 import { modalOpen } from "../look/kit/close-guard.js";
 import { focusedByKeyboard } from "../look/kit/focus-modality.js";
 import type { Text } from "../look/kit/text.js";
+import { applies } from "../machine-facts.js";
 import { isOnScreen, subscribeOnScreen } from "../panels/on-screen.js";
 import { getPanel, panelName } from "../panels/registry.js";
+import { useStore } from "../store.js";
 import { canonicalShortcut, eventToShortcut } from "./keys.js";
 
 /**
@@ -50,6 +53,20 @@ export interface Command {
    * `apps/desktop/src/ui/values/`).
    */
   needsPanel?: string;
+  /**
+   * true: it acts on the open project (Save Layout Preset…, Play, Show {panel}: the dock sits
+   * inert behind the start screen). With no project open it can't run and its key does nothing;
+   * menus grey it and the palette shows it dimmed with "Open a project first" while its `when`
+   * passes (#174). A `when` that has no meaning without a project still hides it.
+   */
+  needsProject?: true;
+  /**
+   * The machine facts it only applies under (ADR 0012, `apps/desktop/src/shared/machine-facts.ts`):
+   * `["sandbox:off"]` for the Sandbox Guide. Where they don't hold it is hidden everywhere (menus,
+   * the palette, the shortcut list) and its key does nothing; the facts are fixed for the run, so
+   * this never changes while the app runs (#174). Never a `when` that reads the machine.
+   */
+  requires?: readonly FactName[];
   /** false: a palette command only (Ctrl+K), in no menu-bar menu. E.g. user-level items such as
       Export Settings stay out of File (owner), and the safe-zone choices, whose one menu is the
       Preview toolbar's chooser. */
@@ -257,10 +274,12 @@ function register(c: Command, yields: boolean): () => void {
   if (opts.yields) yielding.add(c);
   for (const key of keys) byShortcut.set(key, c);
   const unbind = bindPanel(c);
+  const unbindProject = bindProject(c);
   changed();
   return () => {
     if (tokens.get(c.id) !== token) return;
     unbind();
+    unbindProject();
     const current = commands.get(c.id);
     tokens.delete(c.id);
     commands.delete(c.id);
@@ -274,9 +293,37 @@ export function getCommands(): Command[] {
   return [...commands.values()];
 }
 
-/** One menu-bar menu's commands, in registration order: palette-only ones (`menu: false`) left out. */
+/** One menu-bar menu's commands, in registration order: palette-only ones (`menu: false`) and
+    those that don't apply on this machine (`requires`) left out. */
 export function menuCommands(category: CommandCategory): Command[] {
-  return getCommands().filter((c) => c.category === category && c.menu !== false);
+  return getCommands().filter((c) => c.category === category && c.menu !== false && appliesHere(c));
+}
+
+/** Whether a command applies on this machine (`requires`, ADR 0012); fixed for the run. */
+function appliesHere(c: Command): boolean {
+  return applies(c.requires);
+}
+
+/** Whether a project is open: the one fact `needsProject` follows. */
+const projectOpen = (): boolean => useStore.getState().project !== null;
+
+/** Commands with `needsProject` registered now; while there are any, opening or closing a project
+    is a change (the menus and the palette read availability again). */
+let projectBound = 0;
+let offProject: (() => void) | null = null;
+function bindProject(c: Command): () => void {
+  if (c.needsProject !== true) return () => {};
+  projectBound++;
+  offProject ??= useStore.subscribe((now, before) => {
+    if ((now.project === null) !== (before.project === null)) changed();
+  });
+  return () => {
+    projectBound--;
+    if (projectBound === 0) {
+      offProject?.();
+      offProject = null;
+    }
+  };
 }
 
 /**
@@ -311,13 +358,16 @@ function askAnswer(c: Command): Text<"description"> | boolean {
 }
 
 /**
- * Whether a command can run right now: its `needsPanel` panel (if any) on screen, the value it
+ * Whether a command can run right now: it applies on this machine (`requires`), a project is open
+ * if it `needsProject`, its `needsPanel` panel (if any) on screen, the value it
  * `asks` for (if any) askable now (`setAskCheck`), and no `when`, or a `when` that returns true.
  * A `when` that throws or returns anything but a boolean counts as false (reported once to the
  * diagnostics log), so one broken command never breaks the menus, the palette or the keys. Every
  * reader of `when` goes through here (or `whenPasses`).
  */
 export function isAvailable(c: Command): boolean {
+  if (!appliesHere(c)) return false;
+  if (c.needsProject === true && !projectOpen()) return false;
   if (c.needsPanel !== undefined && !isOnScreen(c.needsPanel)) return false;
   if (askAnswer(c) !== true) return false;
   return whenPasses(c);
@@ -349,14 +399,17 @@ export function needsPanelReason(panelId: string): Text<"description"> | undefin
 }
 
 /**
- * Why a command that means something now can't run, when that is worth showing: a panel-bound
- * command whose panel is off screen, or one that asks for a project value whose home panel is
- * ("Needs the Code panel on screen"), while its `when` passes. Undefined when it can run, or
- * when it has no meaning now (its `when` fails, or its panel isn't registered: hidden, as before).
+ * Why a command that means something now can't run, when that is worth showing: one that needs
+ * a project while none is open ("Open a project first"), a panel-bound command whose panel is off
+ * screen, or one that asks for a project value whose home panel is ("Needs the Code panel on
+ * screen"), while its `when` passes. Undefined when it can run, or when it has no meaning now (it
+ * doesn't apply on this machine, its `when` fails, or its panel isn't registered: hidden).
  */
 export function unavailableReason(c: Command): Text<"description"> | undefined {
+  if (!appliesHere(c)) return undefined;
   // `when` once: it may be costly, and a second answer could differ from the first
   if (!whenPasses(c)) return undefined;
+  if (c.needsProject === true && !projectOpen()) return t("palette.unavailable.project");
   if (c.needsPanel !== undefined && !isOnScreen(c.needsPanel))
     return needsPanelReason(c.needsPanel);
   const ask = askAnswer(c);
@@ -377,6 +430,14 @@ export function commandStatesChanged(): void {
 export function subscribeCommandStates(l: () => void): () => void {
   stateListeners.add(l);
   return () => stateListeners.delete(l);
+}
+
+/**
+ * Whether a command is shown now: it can run, or it can't but says why (`unavailableReason`).
+ * The palette lists these (dimmed when they can't run) and a menu-bar menu shows while it has one.
+ */
+export function isShown(c: Command): boolean {
+  return isAvailable(c) || unavailableReason(c) !== undefined;
 }
 
 /** Commands that can run right now (`isAvailable`). */

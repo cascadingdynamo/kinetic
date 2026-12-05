@@ -40,6 +40,8 @@ export function registerProjectCommands(): () => void {
         return t("command.file.close");
       },
       category: "File",
+      needsProject: true,
+      // hidden, not dimmed, on the start screen: there is nothing to close or show
       when: isOpen,
       run: closeProject,
     },
@@ -49,6 +51,7 @@ export function registerProjectCommands(): () => void {
         return t("command.file.revealFolder");
       },
       category: "File",
+      needsProject: true,
       when: isOpen,
       run: () => window.kinetic.project.revealFolder(),
     },

@@ -1,7 +1,7 @@
 /**
  * The commands provider: one palette entry per command that can run now (`isAvailable`), or that
- * means something now but can't run, with the reason (`unavailableReason`: a panel-bound command
- * whose panel is off screen), except those marked `palette: false` and those another provider
+ * means something now but can't run, with the reason (`unavailableReason`: no project open, a
+ * panel-bound command whose panel is off screen), except those marked `palette: false` and those another provider
  * claims (it draws them its own way).
  * Entries are built when read, so a claim, a check or a title in a new language is always current.
  *
@@ -17,7 +17,7 @@ import {
   commandName,
   getCommands,
   groupName,
-  isAvailable,
+  isShown,
   runCommand,
   subscribeCommands,
   unavailableReason,
@@ -62,9 +62,8 @@ export function commandEntry(c: Command): PaletteEntry {
 }
 
 /** Whether the palette lists a command: it can run now, or it is worth showing with its reason
-    why not (`unavailableReason`). */
-const listed = (c: Command): boolean =>
-  c.palette !== false && (isAvailable(c) || unavailableReason(c) !== undefined);
+    why not (`isShown`). */
+const listed = (c: Command): boolean => c.palette !== false && isShown(c);
 
 /** Registers the commands provider; returns a function that removes it. */
 export function registerCommandEntries(): () => void {

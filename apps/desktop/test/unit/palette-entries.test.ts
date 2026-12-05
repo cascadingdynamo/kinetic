@@ -3,6 +3,7 @@
  * the commands provider (ui/palette/commands-provider.ts), and the search the palette draws.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { FACT_PROFILES } from "../../src/shared/machine-facts.js";
 import { registerDefaultCommands } from "../../src/ui/commands/defaults.js";
 import { getSettingsTarget, setOverlay } from "../../src/ui/commands/overlays.js";
 import { registerProjectCommands } from "../../src/ui/commands/project.js";
@@ -261,6 +262,27 @@ describe("the commands provider", () => {
     const off = keep(setOnScreenQuery((id) => id === "x"));
     expect(listEntries().find((e) => e.commandId === "test.bound")?.unavailable).toBeUndefined();
     off();
+  });
+
+  it("a command that needs a project is listed dimmed with its reason while none is open (#174)", () => {
+    // Owner (#174): "i can click save layout currently for example without a project open"
+    useStore.setState({ project: null });
+    keep(registerCommand(cmd("test.needsProject", "Needs Project", { needsProject: true })));
+    const row = listEntries().find((e) => e.commandId === "test.needsProject");
+    expect(row?.unavailable).toBe("Open a project first");
+    useStore.setState({ project: { load: { project: {} } } as never });
+    expect(
+      listEntries().find((e) => e.commandId === "test.needsProject")?.unavailable,
+    ).toBeUndefined();
+    useStore.setState({ project: null });
+  });
+
+  it("a command whose machine facts don't hold is not listed (#174)", () => {
+    // Owner (#174): "sandbox guide can probably be hidden on windows too"
+    vi.stubGlobal("window", { kinetic: { app: { facts: FACT_PROFILES.windows } } });
+    keep(registerCommand(cmd("test.notHere", "Not Here", { requires: ["sandbox:off"] })));
+    expect(ids(listEntries())).not.toContain("test.notHere");
+    vi.unstubAllGlobals();
   });
 
   it("searchEntries('') orders by section, then title", () => {

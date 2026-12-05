@@ -1,6 +1,6 @@
 /**
  * The menu bar, generated from the command registry: one menu per category that has a command
- * available. The first, the app's own menu (Kinetic), is always there and its title is the name
+ * shown now (`liveCategories`). The first, the app's own menu (Kinetic), is always there and its title is the name
  * alone (the window's icon already shows the brand). Click
  * opens a menu; while one is open, hovering another title or pressing Left/Right switches to it.
  * Items show the command's shortcut and run it through the registry.
@@ -8,11 +8,12 @@
 import { useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { formatShortcut } from "../commands/keys.js";
 import {
-  availableCommands,
   type CommandCategory,
   commandName,
+  getCommands,
   getCommandsVersion,
   isAvailable,
+  isShown,
   MENU_ORDER,
   menuCommands,
   menuName,
@@ -54,6 +55,20 @@ export function isChecked(checked: () => boolean): boolean {
 }
 
 /**
+ * The categories with a menu command shown now (`isShown`): one that can run, or one that can't
+ * and says why (no project open, its panel off screen), so a menu whose items all wait for a
+ * project stays, greyed, on the start screen (#174). A command that doesn't apply on this
+ * machine (`requires`) keeps no menu up.
+ */
+export function liveCategories(): Set<CommandCategory> {
+  return new Set(
+    getCommands()
+      .filter((c) => c.menu !== false && isShown(c))
+      .map((c) => c.category),
+  );
+}
+
+/**
  * The menus shown, in menu-bar order: the app's own menu always (its title is the brand), Edit
  * while a project is open, and every other category with an available command (`live`).
  */
@@ -75,11 +90,7 @@ export function MenuBar() {
   const categories = useMemo(() => {
     void version;
     void hasProject;
-    const live = new Set(
-      availableCommands()
-        .filter((c) => c.menu !== false)
-        .map((c) => c.category),
-    );
+    const live = liveCategories();
     // Edit stays while a project is open, its items greyed when there is nothing to undo or
     // redo: a menu title that came and went with each change would shift the menus after it.
     return menuBarCategories(live, hasProject);

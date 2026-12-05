@@ -192,6 +192,7 @@ function libraryCommands(): Command[] {
       },
       category: "View",
       menu: false,
+      needsProject: true,
       when: () => hasProject() && appFits(a, videoSize()),
       // one of: the palette checks the chosen set
       checked: () => shownChoice().app?.id === a.id,
@@ -206,6 +207,7 @@ function libraryCommands(): Command[] {
           },
           category: "View",
           menu: false,
+          needsProject: true,
           // with its set's row: shown while that set is the one shown (it fits the video)
           when: () => hasProject() && shownChoice().app?.id === a.id,
           checked: () => shownChoice().viewer?.id === v.id,
@@ -236,6 +238,9 @@ export function registerSafeZoneCommands(): () => void {
       },
       category: "View",
       menu: false,
+      needsProject: true,
+      // hidden with the sets on the start screen (the one-of rows come and go together)
+      when: hasProject,
       checked: () => shownChoice().app === null,
       run: () => chooseSafeZones(null),
     },
@@ -246,6 +251,7 @@ export function registerSafeZoneCommands(): () => void {
       },
       category: "View",
       menu: false,
+      needsProject: true,
       when: chosen,
       // the menu's check: the crop marks of this session's view
       checked: () => s().view.safeZones.crop,
@@ -258,6 +264,7 @@ export function registerSafeZoneCommands(): () => void {
       },
       category: "View",
       menu: false,
+      needsProject: true,
       when: chosen,
       // the menu's check: the user setting
       checked: () => getValue(SAFE_ZONES_SHOW_OPTIONAL_ID) === true,

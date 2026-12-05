@@ -2,7 +2,6 @@
 
 import { t } from "../../shared/strings/index.js";
 import { canRedo, canUndo, redo, undo } from "../history.js";
-import { machineFacts } from "../machine-facts.js";
 import { registerCommandEntries } from "../palette/commands-provider.js";
 import { registerSettingCommands, registerSettingEntries } from "../settings/palette.js";
 import { restartKinetic, sayRestartFailed } from "../settings/restart.js";
@@ -86,8 +85,8 @@ export function registerDefaultCommands(): () => void {
         return t("command.help.sandboxGuide");
       },
       category: "Help",
-      // #174 moves this to `requires: ["sandbox:off"]` (hidden where it can't apply, ADR 0012)
-      when: () => machineFacts().sandbox === "off",
+      // only where the sandbox is off: hidden everywhere else, for the whole run (ADR 0012)
+      requires: ["sandbox:off"],
       run: () => window.kinetic.help.openSandboxGuide(),
     },
     {
@@ -157,6 +156,7 @@ export function registerDefaultCommands(): () => void {
       },
       category: "Edit",
       shortcut: "Ctrl+Z",
+      needsProject: true,
       when: canUndo,
       run: undo,
     },
@@ -169,6 +169,7 @@ export function registerDefaultCommands(): () => void {
       shortcut: "Ctrl+Shift+Z",
       // the Windows convention, harmless elsewhere
       altShortcuts: ["Ctrl+Y"],
+      needsProject: true,
       when: canRedo,
       run: redo,
     },

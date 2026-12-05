@@ -180,6 +180,11 @@ export const menus = {
     slot: "description",
     note: "Command palette: why a dimmed row can't run now; the command works only while its panel shows. {panel} is the panel's name (Code). Enter does nothing on it; nothing opens the panel.",
   },
+  "palette.unavailable.project": {
+    text: "Open a project first",
+    slot: "description",
+    note: "Command palette: why a dimmed row can't run now; the command acts on the open project and none is open (the start screen shows). Enter does nothing on it.",
+  },
   "palette.tip.group": {
     text: "In the {area} group",
     slot: "tooltip",

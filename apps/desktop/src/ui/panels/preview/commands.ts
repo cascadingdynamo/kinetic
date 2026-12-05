@@ -13,7 +13,6 @@ import { registerSafeZoneCommands } from "./safe-zones.js";
 import { type PreviewViewport, previewViewport } from "./viewport-handle.js";
 
 const s = () => useStore.getState();
-const hasProject = () => s().project !== null;
 const last = () => Math.max(0, (s().project?.durationFrames ?? 1) - 1);
 
 /** Steps by `by` frames; stepping pauses playback first, as in other editors. */
@@ -307,8 +306,7 @@ function viewportCommands(): Command[] {
   ];
 }
 
-/** Every preview command needs an open project. */
+/** Every preview command acts on the open project's video (`needsProject`, #174). */
 function withProject(c: Command): Command {
-  const when = c.when;
-  return { ...c, when: () => hasProject() && (when ? when() : true) };
+  return { ...c, needsProject: true };
 }

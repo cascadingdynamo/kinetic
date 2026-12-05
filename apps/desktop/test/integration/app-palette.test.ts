@@ -106,14 +106,26 @@ describe("palette → another overlay", () => {
     expect(await app.ui("!!document.activeElement?.closest('dialog[open]')")).toBe(true);
   });
 
-  it.each([
-    ["no project", undefined],
-    ["a project open", EXAMPLE_PROJECT],
-  ])(
+  it("with no project open, Save Layout Preset… is dimmed with its reason and Enter does nothing (#174)", async () => {
+    // Owner (#174): "i can click save layout currently for example without a project open"
+    app = await launchApp({ size: [1280, 800] });
+    await find(app, "save layout", "Save Layout Preset…");
+    const ROW = "document.querySelector('[data-palette] .k-menu-row--active')";
+    expect(await app.ui(`${ROW}.getAttribute('aria-disabled')`)).toBe("true");
+    expect(await app.ui(`${ROW}.classList.contains('k-menu-row--dimmed')`)).toBe(true);
+    expect(await app.ui(`${ROW}.getAttribute('aria-description')`)).toBe("Open a project first");
+    press(app, "Enter");
+    await app.settle();
+    await frames(app);
+    expect(await app.ui(PALETTE)).toBe(true);
+    expect(await app.ui("!!document.querySelector('[data-save-preset]')")).toBe(false);
+  });
+
+  it.each([["a project open", EXAMPLE_PROJECT]])(
     "with %s: saving a layout from the palette activates nothing and leaves the keyboard on the page",
     async (_, folder) => {
-      app = await launchApp({ size: [1280, 800], ...(folder ? { folder } : {}) });
-      if (folder) await until(app, "!!window.__kineticPreview?.store.getState().project");
+      app = await launchApp({ size: [1280, 800], folder });
+      await until(app, "!!window.__kineticPreview?.store.getState().project");
       // a button holds the keyboard: an Enter keypress landing on it would open its menu
       await tabInto(app, ".k-menubar-btn");
       await find(app, "save layout", "Save Layout Preset…");
@@ -130,17 +142,16 @@ describe("palette → another overlay", () => {
       expect(await app.ui("!!document.querySelector('dialog[open]')")).toBe(false);
       expect(await app.ui(PALETTE)).toBe(false);
       // the save dialog's opener (the palette's field) is gone: the keyboard goes to the active
-      // panel, or with no project to the main region, never to the page's body
+      // panel, never to the page's body (with no project open the command can't run, #174)
       expect(await app.ui("document.activeElement === document.body")).toBe(false);
-      const where = folder ? "[data-dock]" : "main";
-      expect(await app.ui(`!!document.activeElement?.closest(${JSON.stringify(where)})`)).toBe(
-        true,
-      );
+      expect(await app.ui("!!document.activeElement?.closest('[data-dock]')")).toBe(true);
     },
   );
 
   it("a held Enter that saves in a dialog's field never reaches the button that opened it", async () => {
-    app = await launchApp({ size: [1280, 800] });
+    // Save Layout Preset… needs an open project (#174)
+    app = await launchApp({ size: [1280, 800], folder: EXAMPLE_PROJECT });
+    await until(app, "!!window.__kineticPreview?.store.getState().project");
     // the Layout menu's title holds the keyboard; its menu opens the dialog
     await tabInto(app, ".k-menubar-btn");
     for (let i = 0; i < 12 && (await app.ui(FOCUSED_TEXT)) !== "Layout"; i++) {
