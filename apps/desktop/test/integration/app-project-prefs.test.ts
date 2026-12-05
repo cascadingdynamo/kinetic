@@ -86,8 +86,14 @@ describe("project prefs, Undo and Redo", () => {
     );
     await a.waitFor("!!document.querySelector('[role=menu]')", { label: "the Edit menu opened" });
     const items = (await a.ui(menuItems)) as [string, boolean][];
-    expect(items.map(([label]) => label)).toEqual(["Undo", "Redo"]);
-    expect(items.map(([, off]) => off)).toEqual([false, true]);
+    // your track, then agents' and other programs' (plan Task 18), which has nothing yet
+    expect(items.map(([label]) => label)).toEqual([
+      "Undo",
+      "Redo",
+      "Undo Others' Change",
+      "Redo Others' Change",
+    ]);
+    expect(items.map(([, off]) => off)).toEqual([false, true, true, true]);
     press(a, "Escape");
     await a.waitFor("!document.querySelector('[role=menu]')", { label: "the menu closed" });
     await a.settle();
