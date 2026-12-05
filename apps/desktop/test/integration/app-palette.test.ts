@@ -989,3 +989,68 @@ describe("the action line", () => {
     }
   });
 });
+
+/**
+ * Owner's words: "Picking a setting opens Settings at that setting, with the cue." The control's
+ * own focus ring fades in once (opacity only, one running animation on the ring); after it, the
+ * ring is the plain focus ring. With reduced motion the ring is there and nothing animates.
+ */
+describe("a setting picked in the palette", () => {
+  /** Records every cue ring that appears (its animations' properties), before Enter is pressed. */
+  const WATCH = `(() => {
+    window.__rings = [];
+    window.__ringWatch?.disconnect();
+    window.__ringWatch = new MutationObserver(() => {
+      for (const el of document.querySelectorAll('[data-cue-ring]')) {
+        if (el.__seen) continue;
+        el.__seen = true;
+        const anims = el.getAnimations();
+        window.__rings.push(anims.map((a) => ({
+          state: a.playState,
+          props: [...new Set(a.effect.getKeyframes().flatMap((k) => Object.keys(k)))]
+            .filter((k) => !["offset", "easing", "composite", "computedOffset"].includes(k)),
+        })));
+      }
+    });
+    window.__ringWatch.observe(document.body, { childList: true, subtree: true });
+    return true;
+  })()`;
+  const PLAIN_RING = `(() => { const s = getComputedStyle(document.querySelector('${CONTROL}'));
+    return [s.outlineStyle, s.outlineWidth, document.querySelectorAll('[data-cue-ring]').length]; })()`;
+
+  it("Picking a setting opens Settings at that setting, with the cue.", async () => {
+    app = await launchApp({ size: [1280, 800] });
+    await app.reducedMotion(false);
+    await app.ui(WATCH);
+    await find(app, "interface", "Interface Size");
+    press(app, "Enter");
+    await onInterfaceSize(app);
+    await until(app, "window.__rings.length > 0");
+    expect(await app.ui("window.__rings")).toEqual([[{ state: "running", props: ["opacity"] }]]);
+    await app.waitFor(ANIMATIONS_DONE, { label: "the cue finished" });
+    await until(app, "document.querySelectorAll('[data-cue-ring]').length === 0");
+    expect(await app.ui(PLAIN_RING)).toEqual(["solid", "2px", 0]);
+  });
+
+  it("with reduced motion the ring is there and nothing animates", async () => {
+    app = await launchApp({ size: [1280, 800] });
+    await app.reducedMotion(true);
+    await app.ui(WATCH);
+    await find(app, "interface", "Interface Size");
+    press(app, "Enter");
+    await onInterfaceSize(app);
+    await app.whenSettled();
+    expect(await app.ui("window.__rings.length")).toBe(0);
+    expect(await app.ui(PLAIN_RING)).toEqual(["solid", "2px", 0]);
+  });
+
+  it("Settings are not adjusted in the palette.", async () => {
+    app = await launchApp({ size: [1280, 800] });
+    const VALUE = `window.kinetic.settings.all().then(s => s.user[${JSON.stringify(UI_SCALE)}] ?? null)`;
+    const before = await app.ui(VALUE);
+    await find(app, "interface", "Interface Size");
+    press(app, "Enter");
+    await onInterfaceSize(app);
+    expect(await app.ui(VALUE)).toEqual(before);
+  });
+});

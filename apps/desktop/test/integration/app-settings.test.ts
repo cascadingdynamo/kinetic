@@ -1664,3 +1664,16 @@ describe("settings import and export (plan Task 11)", () => {
     }
   });
 });
+
+describe("the cue on a setting", () => {
+  it("Settings opened by hand (Ctrl+,) has no cue: no ring is drawn over any control", async () => {
+    app = await launchApp({ size: [1280, 800] });
+    await app.reducedMotion(false);
+    await openDialog(app);
+    await app.whenSettled();
+    expect(await app.ui("document.querySelectorAll('[data-cue-ring]').length")).toBe(0);
+    expect(
+      await app.ui("document.activeElement === document.querySelector('[data-settings-done]')"),
+    ).toBe(true);
+  });
+});

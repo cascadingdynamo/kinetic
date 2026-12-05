@@ -47,7 +47,7 @@ import {
   useState,
 } from "react";
 import { t } from "../../../shared/strings/index.js";
-import { motionMs } from "../motion.js";
+import { cueMs } from "./cue.js";
 import { errorTip } from "./error-tip.js";
 import { focusModality, giveFocusBack, type Modality } from "./focus-modality.js";
 import { endHeldKeystrokes } from "./keystroke.js";
@@ -66,8 +66,7 @@ import { Tooltip } from "./Tooltip.js";
 import type { Text } from "./text.js";
 import { useIsCut } from "./use-is-cut.js";
 
-/** Fallback if the cue's fade never reports its end (animationend). */
-const CUE_GRACE_MS = 60;
+const CUE_GRACE_MS = 60; // fallback if the fade never reports its end (animationend)
 
 export interface InlineNumberHandle {
   /** Opens the editor (as a double-click would); open already, selects all again. `cue`: the
@@ -271,9 +270,9 @@ function InlineNumberReadout({
     endHeldKeystrokes();
     // The cue lasts one fade of the ring and ends with it (animationend, below); the timer is
     // only a fallback for an end that never comes. Under reduced motion the fade is 0: no cue.
-    if (cued && motionMs("--k-dur") > 0) {
+    if (cued && cueMs() > 0) {
       setCue(true);
-      cueTimer.current = setTimeout(stopCue, motionMs("--k-dur") + CUE_GRACE_MS);
+      cueTimer.current = setTimeout(stopCue, cueMs() + CUE_GRACE_MS);
     }
     // And how it got there: a control reached with the mouse gets it back as such (Space plays).
     back.current = { el: document.activeElement, how: focusModality(document.activeElement) };

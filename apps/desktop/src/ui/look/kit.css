@@ -1154,11 +1154,22 @@ textarea {
   bottom: 0;
   z-index: var(--k-z-raise);
   width: calc(var(--k-inline-num-len) * 1ch);
+}
+/* The cue's ring, shared (cue.ts): the focus ring fading in once over a control's own. */
+.k-inline-num--cue::after,
+.k-cue-ring {
   border-radius: var(--k-radius-sm);
   outline: var(--k-focus);
   outline-offset: var(--k-focus-offset);
   pointer-events: none;
   animation: k-fade var(--k-dur) var(--k-ease);
+}
+.k-cue-ring {
+  position: absolute;
+  z-index: var(--k-z-raise);
+}
+[data-cue]:focus-visible {
+  outline-color: transparent;
 }
 /* The error tip: the icon beside two lines, what is wrong and what to type. */
 .k-inline-num-error {
