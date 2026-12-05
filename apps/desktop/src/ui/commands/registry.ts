@@ -406,14 +406,22 @@ export function needsPanelReason(panelId: string): Text<"description"> | undefin
  * doesn't apply on this machine, its `when` fails, or its panel isn't registered: hidden).
  */
 export function unavailableReason(c: Command): Text<"description"> | undefined {
-  if (!appliesHere(c)) return undefined;
+  return stateOf(c).reason;
+}
+
+/** Whether a command can run and, when it can't, the reason worth showing. `when` runs once. */
+function stateOf(c: Command): { runs: boolean; reason?: Text<"description"> } {
   // `when` once: it may be costly, and a second answer could differ from the first
-  if (!whenPasses(c)) return undefined;
-  if (c.needsProject === true && !projectOpen()) return t("palette.unavailable.project");
-  if (c.needsPanel !== undefined && !isOnScreen(c.needsPanel))
-    return needsPanelReason(c.needsPanel);
+  if (!appliesHere(c) || !whenPasses(c)) return { runs: false };
+  if (c.needsProject === true && !projectOpen())
+    return { runs: false, reason: t("palette.unavailable.project") };
+  if (c.needsPanel !== undefined && !isOnScreen(c.needsPanel)) {
+    const reason = needsPanelReason(c.needsPanel);
+    return reason === undefined ? { runs: false } : { runs: false, reason };
+  }
   const ask = askAnswer(c);
-  return typeof ask === "string" ? ask : undefined;
+  if (ask === true) return { runs: true };
+  return typeof ask === "string" ? { runs: false, reason: ask } : { runs: false };
 }
 
 const stateListeners = new Set<() => void>();
@@ -437,7 +445,8 @@ export function subscribeCommandStates(l: () => void): () => void {
  * The palette lists these (dimmed when they can't run) and a menu-bar menu shows while it has one.
  */
 export function isShown(c: Command): boolean {
-  return isAvailable(c) || unavailableReason(c) !== undefined;
+  const state = stateOf(c);
+  return state.runs || state.reason !== undefined;
 }
 
 /** Commands that can run right now (`isAvailable`). */

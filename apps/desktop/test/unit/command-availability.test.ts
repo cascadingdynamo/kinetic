@@ -10,7 +10,12 @@
  * "sandbox guide can probably be hidden on windows too".
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { FACT_PROFILES, type FactName, type FactProfile } from "../../src/shared/machine-facts.js";
+import {
+  FACT_PROFILES,
+  type FactName,
+  type FactProfile,
+  meets,
+} from "../../src/shared/machine-facts.js";
 import { registerDefaultCommands } from "../../src/ui/commands/defaults.js";
 import {
   type Command,
@@ -21,6 +26,8 @@ import {
 } from "../../src/ui/commands/registry.js";
 import { registerLayoutCommands } from "../../src/ui/layout/commands.js";
 import { registerPanel } from "../../src/ui/panels/registry.js";
+import { refreshRecent } from "../../src/ui/project.js";
+import { loadZoneLibrary, resetZoneLibrary } from "../../src/ui/safe-zones/library.js";
 import { COMMAND_AREAS } from "../../src/ui/shell/command-areas.js";
 import { useStore } from "../../src/ui/store.js";
 
@@ -120,13 +127,40 @@ afterEach(() => {
 });
 
 /** Every built-in command set, as the shell registers them, on a machine of `profile`. */
-function registerAll(profile: FactProfile): Command[] {
+async function registerAll(profile: FactProfile): Promise<Command[]> {
   vi.stubGlobal("window", {
     kinetic: {
       app: { facts: FACT_PROFILES[profile] },
       window: { isFullScreen: async () => false },
+      state: { get: async () => ({ recent: ["/home/u/Videos/Launch Teaser"] }) },
     },
   });
+  // the families that follow data: a recent project, and a user safe-zone set with two viewers
+  await refreshRecent();
+  const kit = (viewer: string) => ({
+    kineticSafeZones: 1,
+    name: "Agency Kit",
+    app: "kit",
+    viewer,
+    fit: "height",
+    basis: "estimate",
+    summary: "A test set.",
+    screens: ["iphone-17"],
+    regions: [
+      {
+        id: "bar",
+        label: "Bar",
+        h: null,
+        v: { edge: "bottom", near: 0, far: 80 },
+        src: "estimate",
+      },
+    ],
+  });
+  await loadZoneLibrary(async () => [
+    { file: "kit-a.json", json: kit("Stories") },
+    { file: "kit-b.json", json: kit("Ads") },
+  ]);
+  offs.push(resetZoneLibrary);
   offs.push(registerDefaultCommands());
   for (const area of COMMAND_AREAS) offs.push(area());
   offs.push(registerLayoutCommands({ savePreset() {}, notify() {} }));
@@ -137,8 +171,8 @@ function registerAll(profile: FactProfile): Command[] {
 }
 
 describe("every built-in command says when it can run (#174)", () => {
-  it("each has a row in the table, and the row says what the command declares", () => {
-    const all = registerAll("arch-based");
+  it("each has a row in the table, and the row says what the command declares", async () => {
+    const all = await registerAll("arch-based");
     expect(all.length).toBeGreaterThan(40);
     const missing = all.filter((c) => !rowOf(c.id)).map((c) => c.id);
     expect(missing, "commands with no row: decide and add them to TABLE").toEqual([]);
@@ -155,23 +189,21 @@ describe("every built-in command says when it can run (#174)", () => {
     expect(declared).toEqual(expected);
   });
 
-  it("every row names a command that exists (no stale rows)", () => {
-    const ids = registerAll("arch-based").map((c) => c.id);
-    const stale = Object.keys(TABLE).filter((k) => (k.endsWith(".*") ? false : !ids.includes(k)));
+  it("every row names a command that exists (no stale rows)", async () => {
+    const ids = (await registerAll("arch-based")).map((c) => c.id);
+    // a family row (ending in ".*") needs at least one registered member
+    const stale = Object.keys(TABLE).filter((k) =>
+      k.endsWith(".*") ? !ids.some((id) => id.startsWith(k.slice(0, -1))) : !ids.includes(k),
+    );
     expect(stale).toEqual([]);
   });
 
   for (const profile of Object.keys(FACT_PROFILES) as FactProfile[]) {
-    it(`on ${profile}: with no project open, what needs one is greyed and says why; what doesn't apply is nowhere`, () => {
+    it(`on ${profile}: with no project open, what needs one is greyed and says why; what doesn't apply is nowhere`, async () => {
       useStore.setState({ project: null });
-      for (const c of registerAll(profile)) {
+      for (const c of await registerAll(profile)) {
         const row = rowOf(c.id) as Row;
-        const here =
-          !row.requires ||
-          row.requires.some((f) => {
-            const [k, v] = f.split(":") as [keyof (typeof FACT_PROFILES)[FactProfile], string];
-            return FACT_PROFILES[profile][k] === v;
-          });
+        const here = meets(row.requires, FACT_PROFILES[profile]);
         if (!here) {
           expect(isAvailable(c), c.id).toBe(false);
           expect(unavailableReason(c), c.id).toBeUndefined();
@@ -188,17 +220,18 @@ describe("every built-in command says when it can run (#174)", () => {
     });
   }
 
-  it("the Sandbox Guide shows only where the sandbox is off", () => {
+  it("the Sandbox Guide shows only where the sandbox is off", async () => {
     const shown = (profile: FactProfile) => {
       const ids = menuCommands("Help").map((c) => c.id);
       for (const off of offs.splice(0).reverse()) off();
       vi.unstubAllGlobals();
       return [profile, ids.includes("help.sandboxGuide")];
     };
-    const got = (Object.keys(FACT_PROFILES) as FactProfile[]).map((p) => {
-      registerAll(p);
-      return shown(p);
-    });
+    const got = [];
+    for (const p of Object.keys(FACT_PROFILES) as FactProfile[]) {
+      await registerAll(p);
+      got.push(shown(p));
+    }
     expect(got).toEqual([
       ["windows", false],
       ["ubuntu-based", true],
@@ -206,9 +239,11 @@ describe("every built-in command says when it can run (#174)", () => {
     ]);
   });
 
-  it("Save Layout Preset… is greyed with no project open and runs with one", () => {
+  it("Save Layout Preset… is greyed with no project open and runs with one", async () => {
     useStore.setState({ project: null });
-    const save = registerAll("windows").find((c) => c.id === "layout.savePreset") as Command;
+    const save = (await registerAll("windows")).find(
+      (c) => c.id === "layout.savePreset",
+    ) as Command;
     expect(isAvailable(save)).toBe(false);
     expect(unavailableReason(save)).toBe("Open a project first");
     useStore.setState({ project: { load: { project: {} } } as never });

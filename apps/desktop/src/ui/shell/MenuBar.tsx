@@ -1,8 +1,8 @@
 /**
  * The menu bar, generated from the command registry: one menu per category that has a command
- * shown now (`liveCategories`). The first, the app's own menu (Kinetic), is always there and its title is the name
- * alone (the window's icon already shows the brand). Click
- * opens a menu; while one is open, hovering another title or pressing Left/Right switches to it.
+ * shown now (`liveCategories`). The first, the app's own menu (Kinetic), is always there and its
+ * title is the name alone (the window's icon already shows the brand). Click opens a menu; while
+ * one is open, hovering another title or pressing Left/Right switches to it.
  * Items show the command's shortcut and run it through the registry.
  */
 import { useMemo, useRef, useState, useSyncExternalStore } from "react";

@@ -121,32 +121,29 @@ describe("palette → another overlay", () => {
     expect(await app.ui("!!document.querySelector('[data-save-preset]')")).toBe(false);
   });
 
-  it.each([["a project open", EXAMPLE_PROJECT]])(
-    "with %s: saving a layout from the palette activates nothing and leaves the keyboard on the page",
-    async (_, folder) => {
-      app = await launchApp({ size: [1280, 800], folder });
-      await until(app, "!!window.__kineticPreview?.store.getState().project");
-      // a button holds the keyboard: an Enter keypress landing on it would open its menu
-      await tabInto(app, ".k-menubar-btn");
-      await find(app, "save layout", "Save Layout Preset…");
-      press(app, "Enter");
-      await until(app, `document.activeElement === document.querySelector('${SAVE_FIELD}')`);
-      await app.waitFor(ANIMATIONS_DONE, { label: "the open animation finished" });
-      typeText(app, "Mine");
-      press(app, "Enter");
-      await until(app, SAVED);
-      await until(app, "!document.querySelector('[data-save-preset]')");
-      await app.settle();
-      await frames(app);
-      expect(await app.ui("document.querySelectorAll('[role=menu]').length")).toBe(0);
-      expect(await app.ui("!!document.querySelector('dialog[open]')")).toBe(false);
-      expect(await app.ui(PALETTE)).toBe(false);
-      // the save dialog's opener (the palette's field) is gone: the keyboard goes to the active
-      // panel, never to the page's body (with no project open the command can't run, #174)
-      expect(await app.ui("document.activeElement === document.body")).toBe(false);
-      expect(await app.ui("!!document.activeElement?.closest('[data-dock]')")).toBe(true);
-    },
-  );
+  it("with a project open: saving a layout from the palette activates nothing and leaves the keyboard on the page", async () => {
+    app = await launchApp({ size: [1280, 800], folder: EXAMPLE_PROJECT });
+    await until(app, "!!window.__kineticPreview?.store.getState().project");
+    // a button holds the keyboard: an Enter keypress landing on it would open its menu
+    await tabInto(app, ".k-menubar-btn");
+    await find(app, "save layout", "Save Layout Preset…");
+    press(app, "Enter");
+    await until(app, `document.activeElement === document.querySelector('${SAVE_FIELD}')`);
+    await app.waitFor(ANIMATIONS_DONE, { label: "the open animation finished" });
+    typeText(app, "Mine");
+    press(app, "Enter");
+    await until(app, SAVED);
+    await until(app, "!document.querySelector('[data-save-preset]')");
+    await app.settle();
+    await frames(app);
+    expect(await app.ui("document.querySelectorAll('[role=menu]').length")).toBe(0);
+    expect(await app.ui("!!document.querySelector('dialog[open]')")).toBe(false);
+    expect(await app.ui(PALETTE)).toBe(false);
+    // the save dialog's opener (the palette's field) is gone: the keyboard goes to the active
+    // panel, never to the page's body (with no project open the command can't run, #174)
+    expect(await app.ui("document.activeElement === document.body")).toBe(false);
+    expect(await app.ui("!!document.activeElement?.closest('[data-dock]')")).toBe(true);
+  });
 
   it("a held Enter that saves in a dialog's field never reaches the button that opened it", async () => {
     // Save Layout Preset… needs an open project (#174)

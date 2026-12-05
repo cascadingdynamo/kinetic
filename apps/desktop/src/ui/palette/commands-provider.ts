@@ -1,8 +1,8 @@
 /**
  * The commands provider: one palette entry per command that can run now (`isAvailable`), or that
  * means something now but can't run, with the reason (`unavailableReason`: no project open, a
- * panel-bound command whose panel is off screen), except those marked `palette: false` and those another provider
- * claims (it draws them its own way).
+ * panel-bound command whose panel is off screen), except those marked `palette: false` and
+ * those another provider claims (it draws them its own way).
  * Entries are built when read, so a claim, a check or a title in a new language is always current.
  *
  * `registerCommandFamily` is how an area draws a family of its commands its own way (the
