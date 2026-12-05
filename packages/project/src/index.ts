@@ -6,7 +6,16 @@ export {
   VIDEO_FORMATS,
   type VideoFormat,
 } from "./formats.js";
-export { type EditResult, setTopLevelMember } from "./json-edit.js";
+export {
+  type EditResult,
+  insertElementAt,
+  type JsonEdit,
+  type JsonPath,
+  removeElementAt,
+  replaceElementAt,
+  setMemberAt,
+  setTopLevelMember,
+} from "./json-edit.js";
 export {
   CURRENT_SCHEMA_VERSION,
   migrate,
@@ -31,7 +40,6 @@ export {
   getOperation,
   type IdPrefix,
   isSettingId,
-  MAX_EDITS_PER_OBJECT,
   MAX_PREF_BYTES,
   MAX_PREF_DEPTH,
   type MoveClipPayload,
@@ -111,4 +119,5 @@ export {
   type VisualTrack,
 } from "./schema.js";
 export { serializeProject } from "./serialize.js";
+export { diffDocuments, MAX_EDITS_PER_VALUE } from "./text-diff.js";
 export { validateProject } from "./validate.js";

@@ -1,11 +1,13 @@
 /**
- * The minimal JSON edit: change one member of a JSON object in a hand-written file and leave every
- * other byte as it was (indent, line endings, key order, spacing, a BOM, the final newline). A
- * code-first app must not reformat the user's project.json (ADR 0009).
+ * The minimal JSON edit: change one member of a JSON object, or insert, remove, replace or move
+ * one item of an array, in a hand-written file and leave every other byte as it was (indent, line
+ * endings, key order, spacing, a BOM, the final newline). A code-first app must not reformat the
+ * user's project.json (ADR 0009). A new value is printed in the style of its neighbours, learned
+ * from the file, never imposed. The text diff (`text-diff.ts`) turns a change into these edits.
  *
  * The text is checked with `JSON.parse` first, so the scanner below walks valid JSON only: it
- * finds an object's members by their byte spans (strings with escapes, nesting depth), never with
- * a regex over JSON, and never recurses, so a deeply nested value elsewhere in the file doesn't
+ * finds an object's members and an array's items by their byte spans (strings with escapes,
+ * nesting depth), never with a regex over JSON, and never recurses, so a deeply nested value elsewhere in the file doesn't
  * stop an edit here. (The value being written is printed recursively; `setProjectPref` caps its
  * depth at 100. `applyOperationToText` compares documents without recursion too.)
  */
@@ -50,43 +52,45 @@ function skipWs(text: string, i: number): number {
 
 /** `text[i]` is an opening quote; returns the index after the closing one. */
 function skipString(text: string, i: number): number {
-  i++;
+  let from = i + 1;
   for (;;) {
-    const c = text[i];
-    if (c === undefined) throw new Error("unterminated string");
-    if (c === "\\") i += 2;
-    else if (c === '"') return i + 1;
-    else i++;
+    const q = text.indexOf('"', from);
+    if (q < 0) throw new Error("unterminated string");
+    // a quote after an odd number of backslashes is escaped
+    let b = q - 1;
+    while (text.charCodeAt(b) === 92) b--;
+    if ((q - 1 - b) % 2 === 0) return q + 1;
+    from = q + 1;
   }
 }
 
-/** Returns the index after the value that starts at `i`. Iterative: no stack limit. */
+/**
+ * Returns the index after the value that starts at `i`. Iterative: no stack limit. Reads char
+ * codes, and jumps over strings with `indexOf` (a scan runs over most of the file per edit).
+ */
 function skipValue(text: string, i: number): number {
-  const c = text[i];
-  if (c === '"') return skipString(text, i);
-  if (c === "{" || c === "[") {
+  const c = text.charCodeAt(i);
+  if (c === 34) return skipString(text, i);
+  if (c === 123 || c === 91) {
     let depth = 0;
-    for (;;) {
-      const d = text[i];
-      if (d === undefined) throw new Error("unterminated value");
-      if (d === '"') {
-        i = skipString(text, i);
-        continue;
-      }
-      if (d === "{" || d === "[") depth++;
-      else if (d === "}" || d === "]") {
+    for (let k = i; k < text.length; k++) {
+      const d = text.charCodeAt(k);
+      if (d === 34) k = skipString(text, k) - 1;
+      else if (d === 123 || d === 91) depth++;
+      else if (d === 125 || d === 93) {
         depth--;
-        if (depth === 0) return i + 1;
+        if (depth === 0) return k + 1;
       }
-      i++;
     }
+    throw new Error("unterminated value");
   }
   while (i < text.length && !isWs(text[i]) && text[i] !== "," && text[i] !== "}" && text[i] !== "]")
     i++;
   return i;
 }
 
-function scanObject(text: string, open: number): ObjectSpan {
+/** `text[open]` is "{"; its span and members. With `stopAt`, the scan ends at that key's member. */
+function scanObject(text: string, open: number, stopAt?: string): ObjectSpan {
   if (text[open] !== "{") throw new Error("not an object");
   const members: Member[] = [];
   let gapStart = open + 1;
@@ -109,6 +113,8 @@ function scanObject(text: string, open: number): ObjectSpan {
       gap: text.slice(gapStart, keyStart),
     });
     i = skipWs(text, valueEnd);
+    // a partial scan: `close` is not known, and not needed by the caller
+    if (key === stopAt) return { open, close: -1, members };
     if (text[i] === "}") return { open, close: i, members };
     if (text[i] !== ",") throw new Error("expected a comma");
     gapStart = i + 1;
@@ -116,21 +122,47 @@ function scanObject(text: string, open: number): ObjectSpan {
   }
 }
 
-/** `text[open]` is "["; the spans of its items, in order. */
-function scanArray(text: string, open: number): { start: number; end: number }[] {
+export interface Item {
+  start: number;
+  end: number;
+  /** The text between the previous comma (or the opening bracket) and this item. */
+  gap: string;
+  /** The text between this item and the comma after it ("" for the last item). */
+  tail: string;
+}
+
+export interface ArraySpan {
+  open: number;
+  close: number;
+  items: Item[];
+}
+
+/**
+ * `text[open]` is "["; the array's span and its items, in order. With `upTo`, the scan ends at
+ * that item (a partial scan: `close` is -1 when it ended early).
+ */
+function scanArraySpan(text: string, open: number, upTo = Number.POSITIVE_INFINITY): ArraySpan {
   if (text[open] !== "[") throw new Error("not an array");
-  const items: { start: number; end: number }[] = [];
-  let i = skipWs(text, open + 1);
-  if (text[i] === "]") return items;
+  const items: Item[] = [];
+  let gapStart = open + 1;
+  let i = skipWs(text, gapStart);
+  if (text[i] === "]") return { open, close: i, items };
   for (;;) {
     const start = i;
     const end = skipValue(text, i);
-    items.push({ start, end });
     i = skipWs(text, end);
-    if (text[i] === "]") return items;
+    const tail = text[i] === "," ? text.slice(end, i) : "";
+    items.push({ start, end, gap: text.slice(gapStart, start), tail });
+    if (text[i] === "]") return { open, close: i, items };
+    if (items.length > upTo) return { open, close: -1, items };
     if (text[i] !== ",") throw new Error("expected a comma");
-    i = skipWs(text, i + 1);
+    gapStart = i + 1;
+    i = skipWs(text, gapStart);
   }
+}
+
+function scanArray(text: string, open: number): { start: number; end: number }[] {
+  return scanArraySpan(text, open).items;
 }
 
 function duplicateKey(obj: ObjectSpan): string | undefined {
@@ -183,6 +215,8 @@ interface Print {
   unit: string;
   colon: string;
   sep: string;
+  /** What stands inside the brackets of a value on one line ("" or a space). */
+  pad: string;
 }
 
 /** Prints a plain-JSON value whose first line starts at `indent`. */
@@ -198,53 +232,153 @@ function print(v: unknown, indent: string, p: Print): string {
       );
   const [o, c] = isArray ? ["[", "]"] : ["{", "}"];
   if (items.length === 0) return `${o}${c}`;
-  if (p.eol === null) return `${o}${items.join(`,${p.sep}`)}${c}`;
+  if (p.eol === null) return `${o}${p.pad}${items.join(`,${p.sep}`)}${p.pad}${c}`;
   return `${o}${p.eol}${inner}${items.join(`,${p.eol}${inner}`)}${p.eol}${indent}${c}`;
 }
 
+const spacesOnly = (s: string | undefined): s is string => s !== undefined && /^[ \t]*$/.test(s);
+
 /**
- * One edit at `path` (object keys from the top level down): sets the last key's value, adds it
- * as the object's last member, or removes it when `value` is undefined. Every object on the path
- * must exist and have no key twice.
+ * How a value written on one line like the object or array at `start` prints: that value's own
+ * colon, spacing between members and inside its brackets. Null when it spans lines or is empty
+ * (nothing to learn from).
  */
-export function setMemberAt(text: string, path: readonly string[], value: unknown): EditResult {
-  try {
-    return edit(text, path, value);
-  } catch (e) {
-    // a value too deep for the printer, or a scanner bug: refuse rather than write
-    return { problem: `Couldn't edit the JSON (${e instanceof Error ? e.message : String(e)})` };
-  }
+function oneLineStyle(text: string, start: number, end: number, style: Style): Print | null {
+  if (text.slice(start, end).includes("\n")) return null;
+  let colon = style.colon;
+  let first: string | undefined;
+  let second: string | undefined;
+  if (text[start] === "{") {
+    const o = scanObject(text, start);
+    const m = o.members[0];
+    if (!m) return null;
+    colon = cleanColon(text.slice(m.keyEnd, m.valueStart)) ?? style.colon;
+    first = m.gap;
+    second = o.members[1]?.gap;
+  } else if (text[start] === "[") {
+    const items = scanArraySpan(text, start).items;
+    if (!items[0]) return null;
+    first = items[0].gap;
+    second = items[1]?.gap;
+  } else return null;
+  return {
+    eol: null,
+    unit: "",
+    colon,
+    sep: spacesOnly(second) ? second : style.sep,
+    pad: spacesOnly(first) ? first : "",
+  };
 }
 
-function edit(text: string, path: readonly string[], value: unknown): EditResult {
-  const start = text.startsWith("﻿") ? 1 : 0;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text.slice(start));
-  } catch {
-    return { problem: "The file is not valid JSON" };
+/**
+ * How a value on several lines prints when it stands where the item at `model` stands (its
+ * first line at `indent`): the model's own indent step and colon when it spans lines, else the
+ * file's.
+ */
+function blockStyle(text: string, model: Item, indent: string, eol: string, style: Style): Print {
+  const p: Print = { eol, unit: style.unit || "  ", colon: ": ", sep: style.sep, pad: "" };
+  const c = text[model.start];
+  if (c !== "{" && c !== "[") return p;
+  const gaps =
+    c === "{"
+      ? scanObject(text, model.start).members.map((m) => m.gap)
+      : scanArraySpan(text, model.start).items.map((x) => x.gap);
+  const g = gaps[0];
+  if (g?.includes("\n")) {
+    const own = indentOnly(g.slice(g.lastIndexOf("\n") + 1));
+    if (own.length > indent.length && own.startsWith(indent)) p.unit = own.slice(indent.length);
   }
-  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed))
-    return { problem: "The file is not a JSON object" };
-  if (value !== undefined && !isPlainJson(value)) return { problem: "The value is not plain JSON" };
+  if (c === "{") {
+    const m = scanObject(text, model.start).members[0];
+    if (m) p.colon = cleanColon(text.slice(m.keyEnd, m.valueStart)) ?? ": ";
+  }
+  return p;
+}
+
+/** A place in the document: object keys and array indexes, from the top level down. */
+export type JsonPath = readonly (string | number)[];
+
+/**
+ * One edit of a document's text. `set`: sets the member at `path` (adds it last, or removes it
+ * when `value` is undefined), or replaces the item when the path ends in an index. `insert`,
+ * `remove`: an item of the array at `path`, printed like its neighbours. `cut` takes an item out
+ * and keeps its text in `slot`; `paste` puts that very text back in the same array, at `index`
+ * (an item that moves keeps its bytes).
+ */
+export type JsonEdit =
+  | { op: "set"; path: JsonPath; value: unknown }
+  | { op: "insert"; path: JsonPath; index: number; value: unknown }
+  | { op: "remove"; path: JsonPath; index: number }
+  | { op: "cut"; path: JsonPath; index: number; slot: number }
+  | { op: "paste"; path: JsonPath; index: number; slot: number };
+
+type Span = { start: number; end: number };
+
+const where = (path: JsonPath): string =>
+  path.map((s) => JSON.stringify(s)).join(" > ") || "the top";
+
+/**
+ * The span of the value at `path`; every object on the way must hold no key twice (the top-level
+ * object is checked once per batch of edits, by `applyAll`). Scans only as far as it must: up to
+ * the key or the item it looks for.
+ */
+function walk(text: string, rootOpen: number, path: JsonPath): Span | { problem: string } {
+  let span: Span = { start: rootOpen, end: -1 };
+  for (const step of path) {
+    if (typeof step === "number") {
+      const item =
+        text[span.start] === "[" ? scanArraySpan(text, span.start, step).items[step] : undefined;
+      if (!item) return { problem: `No item ${step} at ${where(path)}` };
+      span = item;
+      continue;
+    }
+    if (text[span.start] !== "{") return { problem: `No object at "${step}"` };
+    let obj: ObjectSpan;
+    if (span.start === rootOpen) obj = scanObject(text, rootOpen, step);
+    else {
+      obj = scanObject(text, span.start);
+      const dup = duplicateKey(obj);
+      if (dup !== undefined) return { problem: `The key "${dup}" is in the file twice` };
+    }
+    const m = obj.members.find((x) => x.key === step);
+    if (!m) return { problem: `No object at "${step}"` };
+    span = { start: m.valueStart, end: m.valueEnd };
+  }
+  return span;
+}
+
+/** The array at `path`, or why there is none. */
+function arrayAt(text: string, rootOpen: number, path: JsonPath): ArraySpan | { problem: string } {
+  const at = walk(text, rootOpen, path);
+  if ("problem" in at) return at;
+  if (text[at.start] !== "[") return { problem: `No list at ${where(path)}` };
+  return scanArraySpan(text, at.start);
+}
+
+const splice = (text: string, from: number, to: number, s: string): string =>
+  text.slice(0, from) + s + text.slice(to);
+
+function setMember(
+  text: string,
+  rootOpen: number,
+  style: Style,
+  path: JsonPath,
+  value: unknown,
+): EditResult {
   const key = path.at(-1);
   if (key === undefined) return { problem: "No key to edit" };
-
-  const root = scanObject(text, skipWs(text, start));
-  const style = fileStyle(text, root);
-  let obj = root;
-  for (let d = 0; ; d++) {
-    const dup = duplicateKey(obj);
-    if (dup !== undefined) return { problem: `The key "${dup}" is in the file twice` };
-    if (d === path.length - 1) break;
-    const m = obj.members.find((x) => x.key === path[d]);
-    if (!m || text[m.valueStart] !== "{") return { problem: `No object at "${path[d]}"` };
-    obj = scanObject(text, m.valueStart);
+  if (typeof key === "number") {
+    if (value === undefined) return { problem: "An item is taken out with a remove edit" };
+    return replaceElement(text, rootOpen, style, path.slice(0, -1), key, value);
   }
+  const parent = walk(text, rootOpen, path.slice(0, -1));
+  if ("problem" in parent) return parent;
+  if (text[parent.start] !== "{")
+    return { problem: `No object at "${String(path.at(-2) ?? "the top")}"` };
+  const obj = scanObject(text, parent.start);
+  const dup = duplicateKey(obj);
+  if (dup !== undefined) return { problem: `The key "${dup}" is in the file twice` };
 
-  const splice = (from: number, to: number, s: string): EditResult => ({
-    text: text.slice(0, from) + s + text.slice(to),
-  });
   const idx = obj.members.findIndex((m) => m.key === key);
   const member = obj.members[idx];
 
@@ -252,9 +386,9 @@ function edit(text: string, path: readonly string[], value: unknown): EditResult
     if (!member) return { text };
     const next = obj.members[idx + 1];
     const prev = obj.members[idx - 1];
-    if (prev) return splice(prev.valueEnd, member.valueEnd, "");
-    if (next) return splice(member.keyStart, next.keyStart, "");
-    return splice(obj.open + 1, obj.close, "");
+    if (prev) return { text: splice(text, prev.valueEnd, member.valueEnd, "") };
+    if (next) return { text: splice(text, member.keyStart, next.keyStart, "") };
+    return { text: splice(text, obj.open + 1, obj.close, "") };
   }
 
   const last = obj.members.at(-1);
@@ -275,7 +409,8 @@ function edit(text: string, path: readonly string[], value: unknown): EditResult
   } else {
     // an empty object: on several lines if it already spans lines, or if the file is indented
     multiLine =
-      text.slice(obj.open + 1, obj.close).includes("\n") || (obj !== root && style.unit !== "");
+      text.slice(obj.open + 1, obj.close).includes("\n") ||
+      (obj.open !== rootOpen && style.unit !== "");
     if (multiLine) memberIndent = lineIndent(text, obj.open) + (style.unit || "  ");
   }
   // between members on one line: this object's own spacing, else the file's
@@ -283,25 +418,240 @@ function edit(text: string, path: readonly string[], value: unknown): EditResult
     last && !last.gap.includes("\n") && (obj.members.length > 1 || last.gap !== "")
       ? last.gap
       : style.sep;
-  const printed = print(value, memberIndent, {
-    eol: multiLine ? eol : null,
-    unit: style.unit || "  ",
-    // inside a value on several lines, JSON's own ": "; on one line, the file's colon
-    colon: multiLine ? ": " : colon,
-    sep,
-  });
+  // a value the file holds on one line (a short object among multi-line ones) stays on one line
+  const own = member ? oneLineStyle(text, member.valueStart, member.valueEnd, style) : null;
+  const printed = print(
+    value,
+    memberIndent,
+    own ?? {
+      eol: multiLine ? eol : null,
+      unit: style.unit || "  ",
+      // inside a value on several lines, JSON's own ": "; on one line, the file's colon
+      colon: multiLine ? ": " : colon,
+      sep,
+      pad: "",
+    },
+  );
 
-  if (member) return splice(member.valueStart, member.valueEnd, printed);
+  if (member) return { text: splice(text, member.valueStart, member.valueEnd, printed) };
   const entry = `${JSON.stringify(key)}${colon}${printed}`;
   if (!last) {
     const close = multiLine ? `${eol}${lineIndent(text, obj.open)}` : "";
-    return splice(
-      obj.open + 1,
-      obj.close,
-      `${multiLine ? eol + memberIndent : ""}${entry}${close}`,
-    );
+    return {
+      text: splice(
+        text,
+        obj.open + 1,
+        obj.close,
+        `${multiLine ? eol + memberIndent : ""}${entry}${close}`,
+      ),
+    };
   }
-  return splice(last.valueEnd, last.valueEnd, `,${multiLine ? eol + memberIndent : sep}${entry}`);
+  return {
+    text: splice(
+      text,
+      last.valueEnd,
+      last.valueEnd,
+      `,${multiLine ? eol + memberIndent : sep}${entry}`,
+    ),
+  };
+}
+
+/** The indent an item stands at: its own line's when it starts one, else the line it is on. */
+function itemIndent(text: string, item: Item): string {
+  const nl = item.gap.lastIndexOf("\n");
+  return nl >= 0 ? indentOnly(item.gap.slice(nl + 1)) : lineIndent(text, item.start);
+}
+
+/** How a value put where `item` stands prints: on one line like it, or in blocks like it. */
+function itemStyle(text: string, item: Item, indent: string, style: Style): Print {
+  const own = oneLineStyle(text, item.start, item.end, style);
+  if (own) return own;
+  const eol = item.gap.includes("\r\n") ? "\r\n" : item.gap.includes("\n") ? "\n" : style.eol;
+  if (item.gap.includes("\n") || text.slice(item.start, item.end).includes("\n"))
+    return blockStyle(text, item, indent, eol, style);
+  return { eol: null, unit: "", colon: style.colon, sep: style.sep, pad: "" };
+}
+
+function replaceElement(
+  text: string,
+  rootOpen: number,
+  style: Style,
+  path: JsonPath,
+  index: number,
+  value: unknown,
+): EditResult {
+  const arr = arrayAt(text, rootOpen, path);
+  if ("problem" in arr) return arr;
+  const item = arr.items[index];
+  if (!item) return { problem: `No item ${index} at ${where(path)}` };
+  const indent = itemIndent(text, item);
+  const printed = print(value, indent, itemStyle(text, item, indent, style));
+  return { text: splice(text, item.start, item.end, printed) };
+}
+
+/**
+ * Puts an item at `index` of the array at `path` (`index` = its length: last). `render` gives its
+ * text for the indent its first line starts at and the style of its neighbours. The separator is
+ * the array's own: the gap between two of its items, else one learned from its only item, else
+ * (an empty array) the file's style.
+ */
+function insertElement(
+  text: string,
+  rootOpen: number,
+  style: Style,
+  path: JsonPath,
+  index: number,
+  render: (indent: string, p: Print) => string,
+): EditResult {
+  const arr = arrayAt(text, rootOpen, path);
+  if ("problem" in arr) return arr;
+  const { items } = arr;
+  const n = items.length;
+  if (index > n) return { problem: `No place ${index} in a list of ${n} at ${where(path)}` };
+  if (n === 0) {
+    const multi = text.slice(arr.open + 1, arr.close).includes("\n") || style.unit !== "";
+    if (!multi) {
+      const p = { eol: null, unit: "", colon: style.colon, sep: style.sep, pad: "" };
+      return { text: splice(text, arr.open + 1, arr.close, render("", p)) };
+    }
+    const outer = lineIndent(text, arr.open);
+    const indent = outer + (style.unit || "  ");
+    const p = { eol: style.eol, unit: style.unit || "  ", colon: ": ", sep: style.sep, pad: "" };
+    const body = `${style.eol}${indent}${render(indent, p)}${style.eol}${outer}`;
+    return { text: splice(text, arr.open + 1, arr.close, body) };
+  }
+  const model = items[Math.min(index, n - 1)] as Item;
+  const indent = itemIndent(text, model);
+  const printed = render(indent, itemStyle(text, model, indent, style));
+  let gap: string;
+  if (n >= 2) gap = (items[Math.min(Math.max(index, 1), n - 1)] as Item).gap;
+  else {
+    const g = (items[0] as Item).gap;
+    gap = g.includes("\n") ? (g.includes("\r\n") ? "\r\n" : "\n") + indent : style.sep;
+  }
+  // what stands before a comma, as the array writes it (" ," in a hand-spaced one)
+  const tail = n >= 2 ? (items[Math.min(Math.max(index - 1, 0), n - 2)] as Item).tail : "";
+  if (index < n) {
+    const at = (items[index] as Item).start;
+    return { text: splice(text, at, at, `${printed}${tail},${gap}`) };
+  }
+  const end = (items[n - 1] as Item).end;
+  return { text: splice(text, end, end, `${tail},${gap}${printed}`) };
+}
+
+/** Takes the item at `index` out of the array at `path`, with the separator before it. */
+function removeElement(
+  text: string,
+  rootOpen: number,
+  path: JsonPath,
+  index: number,
+): { text: string; item: string } | { problem: string } {
+  const arr = arrayAt(text, rootOpen, path);
+  if ("problem" in arr) return arr;
+  const { items } = arr;
+  const item = items[index];
+  if (!item) return { problem: `No item ${index} at ${where(path)}` };
+  const raw = text.slice(item.start, item.end);
+  const prev = items[index - 1];
+  const next = items[index + 1];
+  if (prev) return { text: splice(text, prev.end, item.end, ""), item: raw };
+  if (next) return { text: splice(text, item.start, next.start, ""), item: raw };
+  return { text: splice(text, arr.open + 1, arr.close, ""), item: raw };
+}
+
+/**
+ * Applies `edits` in order, each to the text the one before made, and leaves every byte no edit
+ * names as it was. The text must be one JSON object (a leading BOM is kept); a value written must
+ * be plain JSON. Refuses rather than writes when an edit's place isn't there, or an object on its
+ * way has a key twice.
+ */
+export function applyJsonEdits(text: string, edits: readonly JsonEdit[]): EditResult {
+  try {
+    return applyAll(text, edits);
+  } catch (e) {
+    // a value too deep for the printer, or a scanner bug: refuse rather than write
+    return { problem: `Couldn't edit the JSON (${e instanceof Error ? e.message : String(e)})` };
+  }
+}
+
+function applyAll(text: string, edits: readonly JsonEdit[]): EditResult {
+  const start = text.startsWith("﻿") ? 1 : 0;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text.slice(start));
+  } catch {
+    return { problem: "The file is not valid JSON" };
+  }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed))
+    return { problem: "The file is not a JSON object" };
+  const rootOpen = skipWs(text, start);
+  // once per batch: the file's style, and no key twice at the top (edits never add one)
+  const root = scanObject(text, rootOpen);
+  const dup = duplicateKey(root);
+  if (dup !== undefined) return { problem: `The key "${dup}" is in the file twice` };
+  const style = fileStyle(text, root);
+  const cut = new Map<number, string>();
+  let out = text;
+  for (const e of edits) {
+    if ((e.op === "set" || e.op === "insert") && e.value !== undefined && !isPlainJson(e.value))
+      return { problem: "The value is not plain JSON" };
+    let r: EditResult;
+    if (e.op === "set") r = setMember(out, rootOpen, style, e.path, e.value);
+    else if (e.op === "insert") {
+      if (e.value === undefined) return { problem: "No value to insert" };
+      const v = e.value;
+      r = insertElement(out, rootOpen, style, e.path, e.index, (indent, p) => print(v, indent, p));
+    } else if (e.op === "paste") {
+      const raw = cut.get(e.slot);
+      if (raw === undefined) return { problem: `Nothing was cut for slot ${e.slot}` };
+      r = insertElement(out, rootOpen, style, e.path, e.index, () => raw);
+    } else {
+      const removed = removeElement(out, rootOpen, e.path, e.index);
+      if ("problem" in removed) return removed;
+      if (e.op === "cut") cut.set(e.slot, removed.item);
+      r = removed;
+    }
+    if ("problem" in r) return r;
+    out = r.text;
+  }
+  return { text: out };
+}
+
+/**
+ * One edit at `path` (object keys and array indexes from the top level down): sets the last key's
+ * value, adds it as the object's last member, or removes it when `value` is undefined; a path
+ * ending in an index replaces that item. Every object on the path must exist and have no key
+ * twice.
+ */
+export function setMemberAt(text: string, path: JsonPath, value: unknown): EditResult {
+  return applyJsonEdits(text, [{ op: "set", path, value }]);
+}
+
+/** Puts `value` at `index` of the array at `path`, printed like the items next to it. */
+export function insertElementAt(
+  text: string,
+  path: JsonPath,
+  index: number,
+  value: unknown,
+): EditResult {
+  if (value === undefined) return { problem: "No value to insert" };
+  return applyJsonEdits(text, [{ op: "insert", path, index, value }]);
+}
+
+/** Takes the item at `index` out of the array at `path`, with its separator. */
+export function removeElementAt(text: string, path: JsonPath, index: number): EditResult {
+  return applyJsonEdits(text, [{ op: "remove", path, index }]);
+}
+
+/** Replaces the item at `index` of the array at `path`, printed in that item's own layout. */
+export function replaceElementAt(
+  text: string,
+  path: JsonPath,
+  index: number,
+  value: unknown,
+): EditResult {
+  if (value === undefined) return { problem: "No value to put in place" };
+  return applyJsonEdits(text, [{ op: "set", path: [...path, index], value }]);
 }
 
 /**

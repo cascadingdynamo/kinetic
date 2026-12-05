@@ -6,7 +6,8 @@
  * case's own `check` passes, the result has no validation error the document didn't have, Undo
  * (the inverse) gives back the document exactly, Redo (the inverse of the undo, as the history
  * runs it) gives back the same result with the same ids, and on the file's text the change and
- * its undo give back the very same bytes, in two layouts. Undo and Redo run with a context that
+ * its undo give back the very same bytes, in every layout of `LAYOUTS`, and the change keeps
+ * every byte of the values it didn't change. Undo and Redo run with a context that
  * can't make ids (`noNewIds`): every id they need must already be in the inverse, so a redo that
  * re-ran the first call (new ids) can't pass by chance.
  * For each `refuses` case: the operation is refused with a reason matching `problem`, and the
@@ -25,6 +26,7 @@ import {
 } from "../src/index.js";
 import { sameDocument } from "../src/operations/self-check.js";
 import { registry } from "./fixtures.js";
+import { untouchedByteProblems } from "./untouched-bytes.js";
 
 export interface Case {
   name: string;
@@ -76,10 +78,18 @@ function textOf(r: { text: string } | { problem: string }): string {
   return r.text;
 }
 
-/** Two layouts the whole-array writer keeps byte for byte (Task 17 adds the odd ones). */
+/**
+ * The layouts every change and its undo keep byte for byte: indent 0 (one line), 2, 4 and tabs,
+ * CRLF, a BOM, no final newline. Hand-written irregular files (Task 5's odd fixtures) are held to
+ * "every untouched byte stays" by the fuzz test (text-fuzz.test.ts): an item an undo puts back
+ * there is printed in the file's learned style, which an irregular file doesn't have one of.
+ */
 const LAYOUTS: [string, (doc: ProjectDoc) => string][] = [
   ["2 spaces, LF", (d) => `${JSON.stringify(d, null, 2)}\n`],
+  ["4 spaces, LF", (d) => `${JSON.stringify(d, null, 4)}\n`],
+  ["one line", (d) => JSON.stringify(d)],
   ["tabs, CRLF, no final newline", (d) => JSON.stringify(d, null, "\t").replace(/\n/g, "\r\n")],
+  ["BOM, 2 spaces, CRLF", (d) => `\uFEFF${JSON.stringify(d, null, 2).replace(/\n/g, "\r\n")}\r\n`],
 ];
 
 export function describeOperation(
@@ -127,6 +137,9 @@ export function describeOperation(
           const r = applyOperationToText(start, call(), ctx());
           if ("problem" in r) throw new Error(`unexpected problem: ${r.problem}`);
           expect(r.text).not.toBe(start);
+          expect(untouchedByteProblems(start, r.text), "a value it didn't change moved").toEqual(
+            [],
+          );
           expect(textOf(applyOperationToText(r.text, r.inverse, noNewIds(c.components)))).toBe(
             start,
           );
