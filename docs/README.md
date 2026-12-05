@@ -7,6 +7,7 @@ The hub for every doc. A doc that is not linked from here (or from [README.md](.
 - [CLAUDE.md](../CLAUDE.md): rules for every session (architecture, hard rules, extension points, commands, docs rules).
 - [VERSIONING.md](VERSIONING.md): commit labels, computed versions, releases.
 - [Foundation design](superpowers/specs/2026-11-30-video-app-foundation-design.md): the approved design for milestone 1 (written under the earlier working name; the app is now Kinetic).
+- [plugins.md](plugins.md): planned plugins: every plugin idea, what is plugin and what is core, and what each waits on.
 - [generated/components.md](generated/components.md): props of every built-in component (generated).
 - [generated/cli.md](generated/cli.md): every CLI command, its options and exit codes (generated).
 - [generated/settings.md](generated/settings.md): every setting, its scope, type, default and agent access (generated).

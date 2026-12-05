@@ -8,7 +8,7 @@
  */
 import { useId, useMemo, useSyncExternalStore } from "react";
 import { SAFE_ZONES_SHOW_OPTIONAL_ID } from "../../../shared/settings/core.js";
-import { appFits, appViewers, type ZoneApp, zoneApps } from "../../safe-zones/apps.js";
+import { appViewers, type ZoneApp, zoneApps, zoneChoice } from "../../safe-zones/apps.js";
 import { subscribeZoneSets, zoneSetFile, zoneSets } from "../../safe-zones/library.js";
 import { useSetting } from "../../settings/use-setting.js";
 import { useStore } from "../../store.js";
@@ -26,10 +26,10 @@ export function SafeZonesOverlay({ width, height }: { width: number; height: num
   const choice = useStore((s) => s.view.safeZones);
   const showOptional = useSetting<boolean>(SAFE_ZONES_SHOW_OPTIONAL_ID);
   const hatchId = useId();
-  const app = apps.find((a) => a.id === choice.set);
+  const app = zoneChoice(apps, choice, { width, height }).app;
   const d = useMemo(
     () =>
-      app && appFits(app, { width, height })
+      app
         ? zoneDrawing(appViewers(app, choice.viewer), app.omit, showOptional, choice.crop, {
             w: width,
             h: height,

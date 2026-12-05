@@ -809,9 +809,7 @@ export function extensionCssFindings(name: string, css: string): string[] {
 const INTERACTIVE_OPT_OUTS: Record<string, OptOut> = {
   "shell/MenuBar.tsx: <button":
     "the menu bar is one composite widget (roving arrow keys, click-to-close timing); becomes a kit MenuBar if a second menu bar appears",
-  'commands/Palette.tsx: <div id={listId} role="listbox" aria-label={t("palette.list")} className="k-palette-list">':
-    "the command palette is one combobox widget; becomes a kit ListBox if a second list needs it",
-  'commands/Palette.tsx: role="option"':
+  'palette/Palette.tsx: <div id={listId} role="listbox" aria-label={t("palette.list")} className="k-palette-list">':
     "the command palette is one combobox widget; becomes a kit ListBox if a second list needs it",
 };
 const KIT_CLASS_OPT_OUTS: Record<string, OptOut> = {};
@@ -1110,8 +1108,7 @@ describe("interactive elements", () => {
   it("lists the opt-outs (with their reasons)", () => {
     expect(Object.keys(INTERACTIVE_OPT_OUTS).sort()).toEqual(
       [
-        'commands/Palette.tsx: <div id={listId} role="listbox" aria-label={t("palette.list")} className="k-palette-list">',
-        'commands/Palette.tsx: role="option"',
+        'palette/Palette.tsx: <div id={listId} role="listbox" aria-label={t("palette.list")} className="k-palette-list">',
         "shell/MenuBar.tsx: <button",
       ].sort(),
     );
@@ -1461,8 +1458,6 @@ const RESTYLE_OPT_OUTS: Record<string, OptOut> = {
     "RowButton has no look of its own by design: the caller lays out the row it wraps",
   "shell/shell.css: .k-start-notice":
     "an overlay Notice under the start actions: its width is the space it is placed in, so nothing shifts",
-  "commands/commands.css: .k-palette-kbd":
-    "a reserved shortcut column: a minimum width and the keys aligned to its right edge",
 };
 
 describe("a kit component's className places it, never restyles it", () => {

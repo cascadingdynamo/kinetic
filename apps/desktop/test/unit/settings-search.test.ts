@@ -17,7 +17,12 @@ import {
   searchCommands,
 } from "../../src/ui/commands/registry.js";
 import { createKineticApi } from "../../src/ui/extension-api/host.js";
-import { registerSettingCommands, settingCommandId } from "../../src/ui/settings/palette.js";
+import { listEntries } from "../../src/ui/palette/entries.js";
+import {
+  registerSettingCommands,
+  registerSettingEntries,
+  settingCommandId,
+} from "../../src/ui/settings/palette.js";
 import {
   listSections,
   listSettings,
@@ -26,8 +31,13 @@ import {
 } from "../../src/ui/settings/registry.js";
 import { parseQuery, searchSettings } from "../../src/ui/settings/search.js";
 import { openView, tabView } from "../../src/ui/shell/SettingsDialog.js";
+import { standInOverlays } from "./overlay-stand-ins.js";
+
+// the overlays opened here, without the shell's startup
+standInOverlays();
 
 const UI_SCALE = "kinetic.appearance.uiScale";
+const PALETTE_ROWS = "kinetic.appearance.paletteRows";
 const LANGUAGE = "kinetic.appearance.language";
 const EDITOR = "kinetic.editing.editorCommand";
 const TIME_FORMAT = "kinetic.editing.timeFormat";
@@ -164,25 +174,31 @@ describe("a palette entry per setting", () => {
     onChanged: vi.fn(() => () => {}),
   };
   let off: (() => void) | undefined;
+  let offEntries: (() => void) | undefined;
   let projectOpen = false;
   beforeEach(async () => {
     vi.stubGlobal("window", { kinetic: { settings, window: { setZoom: async () => {} } } });
     await loadSettings();
     projectOpen = false;
     off = registerSettingCommands({ category: "Settings", projectOpen: () => projectOpen });
+    offEntries = registerSettingEntries({ projectOpen: () => projectOpen });
   });
   afterEach(() => {
+    offEntries?.();
     off?.();
     setOverlay(null);
     vi.unstubAllGlobals();
   });
   const entries = () => getCommands().filter((c) => c.id.startsWith(settingCommandId("")));
+  /** The words after a setting's title in the palette (its section, when it needs telling apart). */
+  const sourceOf = (id: string) => listEntries().find((e) => e.id === `setting:${id}`)?.source;
 
   it("one per setting with a row, in the Settings group, palette only, named by its title", () => {
     const shown = entries();
     expect(shown.map((c) => c.id)).toEqual(
       [
         UI_SCALE,
+        PALETTE_ROWS,
         LANGUAGE,
         EDITOR,
         TIME_FORMAT,
@@ -263,9 +279,10 @@ describe("a palette entry per setting", () => {
     const entry = () => getCommands().find((c) => c.id === settingCommandId("acme.grid.snap"));
     expect(entry()?.title).toBe("Snap to Grid");
     // an extension's setting says where it lives
-    expect(entry()?.detail).toBe("Grid");
-    // a Kinetic setting with a title of its own needs no detail
-    expect(getCommands().find((c) => c.id === settingCommandId(UI_SCALE))?.detail).toBeUndefined();
+    expect(sourceOf("acme.grid.snap")).toBe("Grid");
+    // a Kinetic setting with a title of its own needs no section after it
+    expect(listEntries().some((e) => e.id === `setting:${UI_SCALE}`)).toBe(true);
+    expect(sourceOf(UI_SCALE)).toBeUndefined();
     const shownEntry = entry();
     expect(shownEntry && isAvailable(shownEntry)).toBe(true);
     // its words gone: no row, so not offered
@@ -280,10 +297,12 @@ describe("a palette entry per setting", () => {
   it("two settings with the same title: each entry names its section", () => {
     const off = registerSettingTwin();
     try {
-      const detail = (id: string) =>
-        getCommands().find((c) => c.id === settingCommandId(id))?.detail;
-      expect(detail("kinetic.output.reportIncludeOutput")).toBe("Output");
-      expect(detail("kinetic.appearance.twin")).toBe("Appearance");
+      expect(sourceOf("kinetic.output.reportIncludeOutput")).toBe("Output");
+      expect(sourceOf("kinetic.appearance.twin")).toBe("Appearance");
+      // the row already shows the section: no tooltip saying it again (copy.md)
+      const whereOf = (id: string) => listEntries().find((e) => e.id === `setting:${id}`)?.where;
+      expect(whereOf("kinetic.appearance.twin")).toBeUndefined();
+      expect(whereOf(UI_SCALE)).toBe("In Settings at Appearance");
     } finally {
       off();
     }

@@ -7,6 +7,7 @@ export {
   defineValueType,
   fieldParse,
   getValueRequest,
+  isDeadAsk,
   isOpenRequest,
   type NumberValueField,
   registerValueHost,
@@ -17,6 +18,7 @@ export {
   type ValueKind,
   type ValueRequest,
   type ValueRequestInit,
+  type ValueScope,
   type ValueType,
 } from "./registry.js";
 export { editingName, requestName } from "./words.js";

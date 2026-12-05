@@ -12,7 +12,7 @@
 import type { ReactNode } from "react";
 import { t, userText } from "../../../shared/strings/index.js";
 import type { MenuEntry } from "../../look/kit/Menu.js";
-import { appFits, unfitReason, type ZoneApp } from "../../safe-zones/apps.js";
+import { appFits, unfitReason, type ZoneApp, zoneChoice } from "../../safe-zones/apps.js";
 import type { SafeZonesView } from "../../store.js";
 
 export const CMD = {
@@ -34,7 +34,7 @@ export interface SafeZonesMenuInput {
 }
 
 export function safeZonesMenu(o: SafeZonesMenuInput): MenuEntry[] {
-  const chosen = o.apps.find((a) => a.id === o.state.set) ?? null;
+  const { app: chosen, viewer: on } = zoneChoice(o.apps, o.state, o.video);
   const app = (a: ZoneApp): MenuEntry => {
     const fits = appFits(a, o.video);
     return {
@@ -65,7 +65,6 @@ export function safeZonesMenu(o: SafeZonesMenuInput): MenuEntry[] {
   const mine = o.apps.filter((a) => a.user);
   if (mine.length > 0) out.push({ separator: true }, ...mine.map(app));
   if (chosen?.user && chosen.viewers.length > 1) {
-    const on = chosen.viewers.find((v) => v.id === o.state.viewer) ?? chosen.viewers[0];
     out.push(
       { separator: true },
       {
@@ -74,7 +73,7 @@ export function safeZonesMenu(o: SafeZonesMenuInput): MenuEntry[] {
           (v): MenuEntry => ({
             id: `viewer:${v.id}`,
             label: userText(v.name),
-            checked: v === on,
+            checked: v.id === on?.id,
             onSelect: () => o.run(CMD.viewer(v.id)),
           }),
         ),

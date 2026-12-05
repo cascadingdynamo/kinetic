@@ -5,6 +5,7 @@ import { layout } from "./layout.js";
 import { menus } from "./menus.js";
 import { newProject } from "./new-project.js";
 import { outputChecks } from "./output-checks.js";
+import { palette } from "./palette.js";
 import { preview } from "./preview.js";
 import { safeZones } from "./safe-zones.js";
 import { settingsDialog } from "./settings-dialog.js";
@@ -28,6 +29,7 @@ export const areas = {
   layout: layout,
   "output-checks": outputChecks,
   "new-project": newProject,
+  palette: palette,
 } as const;
 
 /**
@@ -48,4 +50,5 @@ export const en = {
   ...layout,
   ...outputChecks,
   ...newProject,
+  ...palette,
 } as const;

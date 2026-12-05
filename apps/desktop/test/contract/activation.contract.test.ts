@@ -58,6 +58,16 @@ const all = { panel: true, command: true, checks: true, status: true };
 const none = { panel: false, command: false, checks: false, status: false };
 
 describe("api.activate", () => {
+  it("an extension's command carries the extension's name as its source (the palette shows it)", () => {
+    const named: ExtensionModule = {
+      id: "named",
+      title: "Check Count",
+      activate: (api) => everything(api, "named"),
+    };
+    activate([named]);
+    expect(getCommands().find((c) => c.id === "named.cmd")?.source).toBe("Check Count");
+  });
+
   it("an extension that throws while activating is skipped with a warn toast, its registrations undone, and the next one starts", () => {
     const broken: ExtensionModule = {
       id: "broken",

@@ -110,8 +110,13 @@ const OPT_OUTS: Record<string, OptOut> = {
     CLASS_LIST,
   'look/kit/RowButton.tsx: className={["k-rowbtn", className].filter(Boolean).join(" ")}':
     CLASS_LIST,
-  'look/kit/Kbd.tsx: return <kbd className={["k-kbd", className].filter(Boolean).join(" ")}>{children}</kbd>;':
+  'look/kit/Kbd.tsx: <kbd className={["k-kbd", cap && "k-kbd--cap", className].filter(Boolean).join(" ")}>':
     CLASS_LIST,
+  'look/kit/MenuRow.tsx: .join(" ")}': { reason: CLASS_LIST, count: 2 },
+  'look/kit/MenuRow.tsx: return [cut ? title : "", tip ?? ""].filter(Boolean).join("\\n");':
+    CALLER_WORDS,
+  'palette/row.ts: return lines.length ? shownTip(lines.join("\\n")) : undefined;':
+    "joins a palette row's tooltip lines, each a strings-file key's words; never words of its own",
   'layout/api.ts: .map((b) => `${[b.x, b.y, b.w, b.h].map(Math.round).join(",")}:${b.panels.join(",")}`)':
     { reason: "a layout signature to compare two layouts, never shown", count: 2 },
   'layout/api.ts: .join("|");': "a layout signature to compare two layouts, never shown",
@@ -128,7 +133,7 @@ const OPT_OUTS: Record<string, OptOut> = {
     { reason: "tests whether a key has case (a letter), not words", count: 2 },
   "commands/keys.ts: const alias = KEY_ALIASES[key.toLowerCase()];": KEY_MATCH,
   "commands/keys.ts: const m = MODIFIER_ALIASES[p.toLowerCase()];": KEY_MATCH,
-  'commands/Palette.tsx: } else if (e.ctrlKey && e.key.toLowerCase() === "k") {': KEY_MATCH,
+  'palette/keys.ts: return e.ctrlKey && e.key.toLowerCase() === "k";': KEY_MATCH,
   'commands/registry.ts: const q = query.toLowerCase().replace(/\\s+/g, "");': SEARCH,
   "commands/registry.ts: const t = text.toLowerCase();": SEARCH,
   'look/motion.ts: return Math.round(Number(m[1]) * (m[2]?.toLowerCase() === "s" ? 1000 : 1));':

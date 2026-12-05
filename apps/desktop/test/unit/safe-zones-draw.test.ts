@@ -27,7 +27,13 @@ import { registerCommand } from "../../src/ui/commands/registry.js";
 import { runZoneCommand } from "../../src/ui/panels/preview/safe-zones.js";
 import { zoneDrawing } from "../../src/ui/panels/preview/safe-zones-draw.js";
 import { safeZonesMenu } from "../../src/ui/panels/preview/safe-zones-menu.js";
-import { appFits, appViewers, unfitReason, zoneApps } from "../../src/ui/safe-zones/apps.js";
+import {
+  appFits,
+  appViewers,
+  unfitReason,
+  zoneApps,
+  zoneChoice,
+} from "../../src/ui/safe-zones/apps.js";
 
 const set = (id: string) => BUILTIN_SETS.find((s) => s.id === id) as ZoneSet;
 const phones = (s: ZoneSet) => screensOf(s, DEVICES);
@@ -248,6 +254,24 @@ describe("user apps", () => {
     expect(appViewers(app("user.story-a"), null).map((v) => v.set.id)).toEqual(["user.story-a"]);
     expect(appViewers(app("user.story-a"), "nope").map((v) => v.set.id)).toEqual(["user.story-a"]);
   });
+
+  it("zoneChoice: what shows as chosen, read alike by the chooser, the drawing and the palette", () => {
+    const tall = { width: 1080, height: 1920 };
+    const choose = (set: string | null, viewer: string | null, video = tall) => {
+      const c = zoneChoice(apps, { set, viewer }, video);
+      return [c.app?.id ?? null, c.viewer?.id ?? null];
+    };
+    // a user entry with viewers: the chosen viewer, else the first (as drawn)
+    expect(choose("user.story-a", "user.story-b")).toEqual(["user.story-a", "user.story-b"]);
+    expect(choose("user.story-a", null)).toEqual(["user.story-a", "user.story-a"]);
+    expect(choose("user.story-a", "nope")).toEqual(["user.story-a", "user.story-a"]);
+    // a built-in app draws every viewer: no one viewer is chosen
+    expect(choose("reels", null)).toEqual(["reels", null]);
+    // gone, or not fitting the video: None
+    expect(choose("user.gone", null)).toEqual([null, null]);
+    expect(choose("reels", null, { width: 1920, height: 1080 })).toEqual([null, null]);
+    expect(choose(null, null)).toEqual([null, null]);
+  });
 });
 
 describe("the drawing (zoneDrawing)", () => {
@@ -428,6 +452,14 @@ describe("the chooser's menu (safeZonesMenu)", () => {
     expect(by("Show Optional Areas").checked).toBe(true);
     // the label never carries the check
     for (const i of m) expect(i.label).not.toMatch(/✓/);
+  });
+
+  it("a chosen set that doesn't fit the video shows as None, as the drawing does", () => {
+    const m = items(
+      menu({ set: "reels", viewer: null, crop: true }, { width: 1920, height: 1080 }),
+    );
+    expect(m.find((i) => i.label === "None")?.checked).toBe(true);
+    expect(m.find((i) => i.label === "Reels")?.checked).toBe(false);
   });
 
   it("the toggles explain themselves; with None they are greyed out: 'Choose a set first.'", () => {

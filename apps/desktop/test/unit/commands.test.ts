@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { FACT_PROFILES } from "../../src/shared/machine-facts.js";
 import {
   availableCommands,
   getCommands,
@@ -10,11 +11,14 @@ import {
   RESERVED_SHORTCUTS,
   registerCommand,
   runCommand,
+  runVia,
   searchCommands,
   setCommandErrorReporter,
+  unavailableReason,
 } from "../../src/ui/commands/registry.js";
 import { noteFocus } from "../../src/ui/look/kit/focus-modality.js";
 import { screenChanged, setOnScreenQuery } from "../../src/ui/panels/on-screen.js";
+import { useStore } from "../../src/ui/store.js";
 
 const undo: (() => void)[] = [];
 function reg(c: Parameters<typeof registerCommand>[0]) {
@@ -461,7 +465,7 @@ describe("palette-only commands (owner, Task 11 re-review)", () => {
       expect(inMenus).not.toContain("app.settings.export");
       expect(inMenus).not.toContain("app.settings.import");
       // Settings itself is in the Kinetic menu (the "Settings" category), not in File
-      expect(menuCommands("Settings").map((x) => x.id)).toEqual(["app.settings"]);
+      expect(menuCommands("Settings").map((x) => x.id)).toEqual(["app.palette", "app.settings"]);
       expect(menuCommands("File").map((x) => x.id)).not.toContain("app.settings");
       const found = searchCommands("Settings").map((c) => c.id);
       expect(found).toEqual(expect.arrayContaining(["app.settings.export", "app.settings.import"]));
@@ -568,5 +572,130 @@ describe("panel-bound commands (needsPanel)", () => {
     const removed = getCommandsVersion();
     screenChanged();
     expect(getCommandsVersion()).toBe(removed);
+  });
+});
+
+describe("commands that need a project (needsProject, #174)", () => {
+  // Owner (#174): "on open project screen, a lot of options under layout and window can probably
+  // be disabled. i can click save layout currently for example without a project open"
+  const open = () => useStore.setState({ project: { load: { project: {} } } as never });
+  afterEach(() => useStore.setState({ project: null }));
+  const get = (id: string) => {
+    const c = getCommands().find((x) => x.id === id);
+    if (!c) throw new Error(`${id} not registered`);
+    return c;
+  };
+
+  it("with no project open it can't run and its key does nothing; with one it runs", async () => {
+    useStore.setState({ project: null });
+    const run = vi.fn();
+    reg(cmd("test.save", { needsProject: true, shortcut: "Shift+Q", run }));
+    expect(isAvailable(get("test.save"))).toBe(false);
+    expect(availableCommands().map((x) => x.id)).not.toContain("test.save");
+    expect(matchShortcut(key("Q", { shiftKey: true }))).toBeUndefined();
+    await runCommand("test.save");
+    expect(run).not.toHaveBeenCalled();
+    open();
+    expect(isAvailable(get("test.save"))).toBe(true);
+    expect(matchShortcut(key("Q", { shiftKey: true }))?.id).toBe("test.save");
+    await runCommand("test.save");
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it("says why while no project is open: Open a project first", () => {
+    useStore.setState({ project: null });
+    reg(cmd("test.save2", { needsProject: true }));
+    expect(unavailableReason(get("test.save2"))).toBe("Open a project first");
+    open();
+    expect(unavailableReason(get("test.save2"))).toBeUndefined();
+  });
+
+  it("a failing when still hides it (no meaning now), project or not", () => {
+    useStore.setState({ project: null });
+    reg(cmd("test.save3", { needsProject: true, when: () => false }));
+    expect(unavailableReason(get("test.save3"))).toBeUndefined();
+    open();
+    expect(isAvailable(get("test.save3"))).toBe(false);
+  });
+
+  it("opening or closing a project tells the menus and the palette, while such a command exists", () => {
+    useStore.setState({ project: null });
+    const off = reg(cmd("test.save4", { needsProject: true }));
+    const registered = getCommandsVersion();
+    open();
+    expect(getCommandsVersion()).toBe(registered + 1);
+    off();
+    const removed = getCommandsVersion();
+    useStore.setState({ project: null });
+    expect(getCommandsVersion()).toBe(removed);
+  });
+});
+
+describe("commands that don't apply on this machine (requires, #174)", () => {
+  // Owner (#174): "sandbox guide can probably be hidden on windows too"
+  afterEach(() => vi.unstubAllGlobals());
+  const onMachine = (profile: keyof typeof FACT_PROFILES) =>
+    vi.stubGlobal("window", { kinetic: { app: { facts: FACT_PROFILES[profile] } } });
+
+  it("where its facts don't hold it is hidden everywhere and its key does nothing", async () => {
+    onMachine("windows");
+    const run = vi.fn();
+    reg(
+      cmd("test.guide", { category: "Help", requires: ["sandbox:off"], shortcut: "Shift+G", run }),
+    );
+    const c = getCommands().find((x) => x.id === "test.guide");
+    if (!c) throw new Error("not registered");
+    expect(isAvailable(c)).toBe(false);
+    expect(unavailableReason(c)).toBeUndefined();
+    expect(menuCommands("Help").map((x) => x.id)).not.toContain("test.guide");
+    expect(availableCommands().map((x) => x.id)).not.toContain("test.guide");
+    expect(matchShortcut(key("G", { shiftKey: true }))).toBeUndefined();
+    await runCommand("test.guide");
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it("where they hold it is a plain command", async () => {
+    onMachine("ubuntu-based");
+    const run = vi.fn();
+    reg(cmd("test.guide2", { category: "Help", requires: ["sandbox:off"], run }));
+    expect(menuCommands("Help").map((x) => x.id)).toContain("test.guide2");
+    await runCommand("test.guide2");
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("where a command was run from (runVia)", () => {
+  it("is the palette inside the synchronous part of its run, and nothing after an await", async () => {
+    const seen: (string | undefined)[] = [];
+    reg(
+      cmd("test.via", {
+        run: async () => {
+          seen.push(runVia());
+          await Promise.resolve();
+          seen.push(runVia());
+        },
+      }),
+    );
+    await runCommand("test.via", { via: "palette" });
+    expect(seen).toEqual(["palette", undefined]);
+    expect(runVia()).toBeUndefined();
+  });
+
+  it("is nothing for a run that is not the palette's, and after a run that throws", async () => {
+    const seen: (string | undefined)[] = [];
+    reg(cmd("test.plain", { run: () => void seen.push(runVia()) }));
+    reg(
+      cmd("test.throws", {
+        run: () => {
+          throw new Error("broken");
+        },
+      }),
+    );
+    const off = setCommandErrorReporter(() => {});
+    await runCommand("test.plain");
+    await runCommand("test.throws", { via: "palette" });
+    off();
+    expect(seen).toEqual([undefined]);
+    expect(runVia()).toBeUndefined();
   });
 });

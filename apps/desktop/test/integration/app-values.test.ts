@@ -1,14 +1,15 @@
 /**
- * The quick value box in the real window: the place a command asks for a value when the value's
- * home panel is not on screen (value homes, Task 3). A test kind, `test.count`, is defined from
- * page script with no home host, so every request opens the box. Pinned here: it opens titled
- * with the command (no ellipsis) and holding the value formatted and all selected, under the
+ * The palette's ask stage in the real window, where a command asks for an app value when the
+ * value's home panel is not on screen (value homes; #132). A test kind, `test.count`, is defined
+ * from page script with no home host, so every request asks there. Pinned here: it opens with
+ * the command's name as a chip (no ellipsis) and the value formatted and all selected, under the
  * name "<title>, editing"; Enter applies the parsed value, clamped to the bounds read at Enter,
- * and closes; Esc and a click outside apply nothing; text that is not a value shows the field's
- * own error and keeps the box open; Space types a space and never plays; focus goes back where
- * it was; the box and the palette never show together; it closes when the value goes away (no
- * project); and no panel moves while it is open. Set KINETIC_LOOK_SHOTS=<folder> to save
- * screenshots of the open box, and of its error.
+ * and closes; Esc, Ctrl+K and a click outside apply nothing; text that is not a value shows the
+ * field's own error and keeps the stage; Space types a space and never plays; focus goes back
+ * where it was; a request turns the palette's list into the ask (never a second sheet); it closes
+ * when the value goes away (no project); and no panel moves while it is open. The stage's own
+ * keys (Back, the Enter button) are pinned in app-palette.test.ts. Set
+ * KINETIC_LOOK_SHOTS=<folder> to save screenshots of the open stage, and of its error.
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -29,14 +30,14 @@ afterEach(async () => {
 });
 
 const STORE = "window.__kineticPreview.store";
-const BOX = "[data-quick-value]";
+const BOX = "[data-palette-ask]";
 const INPUT = `${BOX} input`;
 const OPEN = `!!document.querySelector(${JSON.stringify(BOX)})`;
-const PALETTE = "!!document.querySelector('[data-palette]')";
+/** The palette shows its list (not the ask stage). */
+const LISTING = "!!document.querySelector('[data-palette] [role=listbox]')";
 const APPLIED = "window.__qv.applied";
-/** The text of what the field's aria-describedby names: its error, once shown. */
-/** The box's prefix: the asking command's name, inside the field's left end. */
-const PREFIX = `document.querySelector(${JSON.stringify(BOX)}).closest("dialog").querySelector(".k-field-prefix")?.textContent`;
+/** The stage's chip: the asking command's name, inside the field's left end. */
+const PREFIX = `document.querySelector(${JSON.stringify(BOX)})?.querySelector(".k-field-prefix")?.textContent`;
 /** The line under the field: the type's hint, or the error in its place. */
 const LINE = `${BOX} .k-field-error--line`;
 /** An element's accessible name as the field gets it: its aria-label, else its labels' text. */
@@ -76,7 +77,7 @@ const DEFINE = `(() => {
     parse: (text) => /^\\s*\\d+\\s*$/.test(text) ? { ok: true, value: Number(text) } : { ok: false },
   });
   v.defineValueKind({ id: "test.count", owner: "test", home: "test.panel", type: "test.count",
-    current: () => window.__qv.value });
+    scope: "app", current: () => window.__qv.value });
   return true;
 })()`;
 const REQUEST = `window.__kineticTest.values.requestValue("test.count",
@@ -95,7 +96,7 @@ async function open(): Promise<AppHarness> {
 /** Asks for the value; waits until the box's field has the focus with all its text selected (each
     request selects it, after the render it causes: reading at once raced that effect). */
 async function request(a: AppHarness) {
-  expect(await a.ui(REQUEST)).toBe("box");
+  expect(await a.ui(REQUEST)).toBe("ask");
   await a.waitFor(
     `(() => { const i = document.activeElement;
       return !!i?.matches(${JSON.stringify(INPUT)}) && i.selectionStart === 0 && i.selectionEnd === i.value.length; })()`,
@@ -103,7 +104,7 @@ async function request(a: AppHarness) {
   );
 }
 
-describe("the quick value box", () => {
+describe("the palette asks for a value", () => {
   it("opens titled with the command, the value formatted and selected; Enter applies and closes; no panel moves", async () => {
     const a = await open();
     const before = await a.ui(RECTS);
@@ -113,13 +114,24 @@ describe("the quick value box", () => {
         return [i.value, i.selectionStart, i.selectionEnd, (${NAME_OF})(i)]; })()`),
     ).toEqual(["0042", 0, 4, "Set Count, editing"]);
     expect(await a.ui(PREFIX)).toBe("Set Count");
-    // the palette asking a question: no header bar, no close X; the dialog is named by the command
+    // the palette asking a question: no header bar, no close X (its two buttons, the chip and the
+    // Enter cap, are pointer-only); the dialog keeps its name
     const shell =
       await a.ui(`(() => { const d = document.querySelector(${JSON.stringify(BOX)}).closest("dialog");
-      return [d.querySelector("h2, header, .k-dialog-head") === null, d.querySelectorAll("button").length,
+      return [d.querySelector("h2, header, .k-dialog-head") === null,
+        [...d.querySelectorAll("button")].map((b) => [b.tabIndex, b.getAttribute("aria-hidden")]),
         d.getAttribute("aria-label"), d.getBoundingClientRect().width,
         getComputedStyle(document.querySelector(${JSON.stringify(INPUT)})).textAlign]; })()`);
-    expect(shell).toEqual([true, 0, "Set Count", expect.any(Number), "start"]);
+    expect(shell).toEqual([
+      true,
+      [
+        [-1, "true"],
+        [-1, "true"],
+      ],
+      "Command Palette",
+      expect.any(Number),
+      "start",
+    ]);
     // the palette's width
     expect((shell as unknown[])[3]).toBe(
       await a.ui(`(() => { const d = document.createElement("dialog"); d.className = "k-dialog";
@@ -137,10 +149,10 @@ describe("the quick value box", () => {
       await a.ui(`document.querySelectorAll('${BOX} input, ${BOX} [role=listbox]').length`),
     ).toBe(1);
     expect(await a.ui(RECTS)).toBe(before);
-    await shot(a, "quick-value.png");
+    await shot(a, "palette-ask.png");
 
     typeText(a, "7");
-    await shot(a, "quick-value-typing.png");
+    await shot(a, "palette-ask-typing.png");
     press(a, "Enter");
     await a.waitFor(`!${OPEN}`, { label: "the box closed" });
     expect(await a.ui(APPLIED)).toEqual([7]);
@@ -220,8 +232,9 @@ describe("the quick value box", () => {
   it("a click inside the box keeps it open", async () => {
     const a = await open();
     await request(a);
+    // on the range, between the value and the Enter cap
     const [x, y] = (await a.ui(`(() => { const r = document.querySelector(${JSON.stringify(BOX)})
-      .closest("dialog").querySelector(".k-field-prefix").getBoundingClientRect();
+      .querySelector(".k-palette-range").getBoundingClientRect();
       return [Math.round(r.x + 4), Math.round(r.y + r.height / 2)]; })()`)) as [number, number];
     click(a, x, y);
     await a.settle();
@@ -248,7 +261,7 @@ describe("the quick value box", () => {
       `[...document.querySelectorAll('[role=alert]')].some((e) => e.textContent === "Not a count. Type a whole number.")`,
       { label: "the error is announced" },
     );
-    await shot(a, "quick-value-error.png");
+    await shot(a, "palette-ask-error.png");
     expect(await a.ui(OPEN)).toBe(true);
     expect(await a.ui(APPLIED)).toEqual([]);
     for (let i = 0; i < 3; i++) press(a, "Backspace");
@@ -333,18 +346,23 @@ describe("the quick value box", () => {
     expect(await a.ui(APPLIED)).toEqual([10]);
   });
 
-  it("never shows with the palette: a request replaces the palette; Ctrl+K in the box does nothing", async () => {
+  it("never shows with the palette's list: a request turns the list into the ask; Ctrl+K closes it", async () => {
     const a = await open();
     press(a, "K", ["control"]);
-    await a.waitFor(PALETTE, { label: "the palette opened" });
+    await a.waitFor(LISTING, { label: "the palette lists" });
     await request(a);
-    expect(await a.ui(PALETTE)).toBe(false);
+    expect(await a.ui(LISTING)).toBe(false);
     expect(await a.ui("document.querySelectorAll('dialog[open]').length")).toBe(1);
     press(a, "K", ["control"]);
-    await a.settle();
-    expect(await a.ui(PALETTE)).toBe(false);
-    expect(await a.ui(OPEN)).toBe(true);
-    // asked again while open: the same box, selected again
+    await a.waitFor("document.querySelectorAll('dialog[open]').length === 0", {
+      label: "Ctrl+K closed the palette",
+    });
+    expect(await a.ui(APPLIED)).toEqual([]);
+  });
+
+  it("asked again while it asks: the same field, all selected again", async () => {
+    const a = await open();
+    await request(a);
     typeText(a, "5");
     await request(a);
     expect(await a.ui("document.querySelectorAll('dialog[open]').length")).toBe(1);
@@ -358,7 +376,7 @@ describe("the quick value box", () => {
 /**
  * Go to frame (G) through value homes (Task 4): the `playhead` kind's home is the Preview's frame
  * number. With the Preview on screen G edits it in place, with one quiet cue (the ring fades in,
- * opacity only); otherwise the quick box asks, and the layout is left exactly as it was. Nothing
+ * opacity only); otherwise the palette asks, and the layout is left exactly as it was. Nothing
  * opens the Preview. KINETIC_LOOK_SHOTS saves the readout before and after G, the cue's mid
  * point, and the box G opens with the Preview closed.
  */
@@ -624,6 +642,64 @@ describe("go to frame: the Preview's frame number is the playhead's home", () =>
       expect(await a.ui(`${L}.isPanelOnScreen("preview")`)).toBe(false);
     });
   }
+
+  // Review Focus 1: an agent's request while the palette lists is not the palette's run: it goes
+  // to the home if on screen, else the list turns into the ask; never a second sheet
+  const AGENT_ASKS = `window.__kineticTest.values.requestValue("playhead", { title: "Go to Frame…", apply: (f) => ${STORE}.getState().setFrame(f) })`;
+  const ASKING = `!!document.querySelector(${JSON.stringify(BOX)}) && !${LISTING} && document.querySelectorAll('dialog[open]').length === 1`;
+  async function paletteLists(a: AppHarness) {
+    press(a, "K", ["control"]);
+    await a.waitFor("!!document.querySelector('[data-palette] [role=option]')", {
+      label: "the palette lists",
+    });
+  }
+
+  it("an agent's request while the palette lists, Preview closed: the palette asks in its place (Review Focus 1)", async () => {
+    const a = await openProject();
+    await a.ui(`${L}.closePanel("preview")`);
+    await a.waitFor(`!${L}.openPanels().includes("preview")`, { label: "the Preview closed" });
+    await paletteLists(a);
+    expect(await a.ui(AGENT_ASKS)).toBe("ask");
+    await a.waitFor(ASKING, { label: "the palette is in its ask stage, one dialog open" });
+    await boxOpens(a);
+    typeText(a, "45");
+    press(a, "Enter");
+    await a.waitFor(`${FRAME} === 45`, { label: "went to frame 45" });
+    await a.waitFor("document.querySelectorAll('dialog[open]').length === 0", {
+      label: "nothing open",
+    });
+  });
+
+  it("an agent's request while the palette lists, Preview on screen: the frame number edits in place and the palette closes (Review Focus 1)", async () => {
+    const a = await openProject();
+    await a.ui(`${STORE}.getState().setFrame(12)`);
+    await paletteLists(a);
+    expect(await a.ui(AGENT_ASKS)).toBe("home");
+    await a.waitFor(HOME_EDITING, { label: "the frame number is being edited, with the keyboard" });
+    expect(await a.ui("document.querySelectorAll('dialog[open]').length")).toBe(0);
+    expect(await a.ui(OPEN)).toBe(false);
+    typeText(a, "45");
+    press(a, "Enter");
+    await a.waitFor(`${FRAME} === 45`, { label: "went to frame 45" });
+  });
+
+  it("Go to Frame picked in the palette asks in the palette, even with the Preview on screen", async () => {
+    const a = await openProject();
+    await paletteLists(a);
+    typeText(a, "go to frame");
+    await a.waitFor(
+      "document.querySelector('[data-palette] .k-menu-row--active .k-menu-row-name')?.textContent === 'Go to Frame…'",
+      { label: "Go to Frame… is highlighted" },
+    );
+    press(a, "Enter");
+    await a.waitFor(ASKING, { label: "the palette is in its ask stage, one dialog open" });
+    await boxOpens(a);
+    expect(await a.ui(`document.querySelector(${JSON.stringify(HOME_INPUT)}) === null`)).toBe(true);
+    press(a, "Escape");
+    await a.waitFor("document.querySelectorAll('dialog[open]').length === 0", {
+      label: "nothing open",
+    });
+  });
 
   it("Preview closed: G pauses playback before asking; a second G in the box types a letter", async () => {
     const a = await openProject();

@@ -8,7 +8,7 @@
 
 Early development: not yet usable as an app. What is done and what comes next: [ROADMAP.md](ROADMAP.md).
 
-A code-first, Remotion-like desktop video app: videos are described as data and components, rendered by a pure engine, and exported by an encoder.
+An open-source, programmable motion graphics editor built for humans and AI agents.
 
 ## Install
 Download Kinetic for Windows or Linux from the [Releases page](https://github.com/cascadingdynamo/kinetic/releases). Which file to pick and how to install it: [docs/guide/packaging.md](docs/guide/packaging.md).

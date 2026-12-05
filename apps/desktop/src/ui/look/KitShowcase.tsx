@@ -29,9 +29,12 @@ import {
   HistoryIcon,
   InfoIcon,
   KeyframeIcon,
+  LayoutIcon,
   LockIcon,
   LoopIcon,
   MoreIcon,
+  OpensIcon,
+  PanelIcon,
   PauseIcon,
   PlayIcon,
   ResetIcon,
@@ -59,7 +62,9 @@ import { IconButton } from "./kit/IconButton.js";
 import { InlineNumber } from "./kit/InlineNumber.js";
 import { Kbd } from "./kit/Kbd.js";
 import { KeyButton } from "./kit/KeyButton.js";
+import { KeyCaps } from "./kit/KeyCaps.js";
 import { Menu } from "./kit/Menu.js";
+import { MenuRow, type MenuRowProps } from "./kit/MenuRow.js";
 import { MORE_COMPACT, MoreButton } from "./kit/MoreButton.js";
 import { Notice } from "./kit/Notice.js";
 import { NumberField } from "./kit/NumberField.js";
@@ -127,6 +132,81 @@ const MANY_CARDS = [
     ] as const
   ).map(([name, shape]) => ({ id: name, name: u(name), shape })),
 ];
+/** A Menu row of the showcase: every gutter, mark and key case, as the palette shows them. */
+type SampleRow = Omit<
+  MenuRowProps,
+  "id" | "active" | "description" | "onPick" | "onHover" | "title"
+> & {
+  title: string;
+};
+const MENU_ROWS: SampleRow[] = [
+  { title: "Interface Size", gutter: "setting", opens: true, value: "110%" },
+  { title: "Loop Playback", gutter: "check", checked: true, shortcut: "Shift+L" },
+  { title: "Go to Frame…", gutter: null, shortcut: "G" },
+  { title: "Redo", gutter: null, shortcut: "Ctrl+Shift+Z" },
+  {
+    title: "Refresh Checks",
+    gutter: null,
+    shortcut: "Ctrl+Alt+Shift+R",
+    source: "Check Count",
+    tip: u("Added by Check Count"),
+  },
+  { title: "Go to Line…", gutter: null, shortcut: "Ctrl+L", dimmed: true },
+  { title: "Open Recent: Intro", gutter: "folder", opens: true },
+  { title: "Open Project…", gutter: null, opens: true, shortcut: "Ctrl+O" },
+  {
+    title: "Safe Zones: Agency brand kit for vertical stories, reels and shorts",
+    gutter: "check",
+    checked: true,
+  },
+  { title: "Show Preview", gutter: "panel", opens: true },
+  { title: "Edit Layout", gutter: "layout" },
+  { title: "Full Screen", gutter: "check", checked: false, shortcut: "F11" },
+  { title: "Back 1 Second", gutter: null, shortcut: "Shift+ArrowLeft" },
+  // a key name wider than its slot: the slot widens, the cap is never cut
+  { title: "Next Page", gutter: null, shortcut: "Ctrl+PageDown" },
+  {
+    title: "Language of menus, dialogs and every other word",
+    gutter: "setting",
+    opens: true,
+    value: "Deutsch",
+  },
+  {
+    title: "Time Format",
+    gutter: "setting",
+    opens: true,
+    value: "Timecode with frames and fields",
+  },
+  { title: "Include System Info", gutter: "setting", opens: true, value: "On" },
+];
+/** The rows at 390 px: the widest keys, a value, a check. */
+const NARROW_ROWS = MENU_ROWS.filter((r) =>
+  ["Refresh Checks", "Interface Size", "Loop Playback", "Include System Info"].includes(r.title),
+);
+
+function MenuRows({ rows, label, narrow }: { rows: SampleRow[]; label: string; narrow?: boolean }) {
+  const [active, setActive] = useState(0);
+  return (
+    <div
+      role="listbox"
+      aria-label={label}
+      className={narrow ? "k-kit-menurows k-kit-menurows--narrow" : "k-kit-menurows"}
+    >
+      {rows.map(({ title, ...r }, i) => (
+        <MenuRow
+          key={title}
+          {...r}
+          id={`kit-menurow-${narrow ? "n" : "w"}-${i}`}
+          title={u(title)}
+          active={i === active}
+          description={u(r.dimmed ? "Needs the Code panel on screen" : "Runs the command")}
+          onPick={() => {}}
+          onHover={() => setActive(i)}
+        />
+      ))}
+    </div>
+  );
+}
 
 /** One icon on the page, named. */
 function Tile({ name, children }: { name: string; children: ReactNode }) {
@@ -417,12 +497,16 @@ export function KitShowcase({
           />
         </div>
         <div className="k-kit-row">
-          {/* The quick value box's parts: a bare Dialog (no header) holding a TextField with a
-              prefix, figures and an error pair on its reserved line */}
-          <Dialog inline open bare title={u("Go to Frame")} onClose={() => {}}>
+          {/* The palette's ask stage: a bare Dialog (no header) holding a TextField with the
+              command's name as a chip (a pointer-only Back), figures, an error pair on its
+              reserved line and the Enter key as a pointer-only button */}
+          <Dialog inline open bare title={u("Command Palette")} onClose={() => {}}>
             <TextField
               label={u("Go to Frame, editing")}
               prefix={u("Go to Frame")}
+              onPrefix={() => {}}
+              enterButton
+              onEnter={() => {}}
               figures
               reserveError
               value="4x0"
@@ -432,7 +516,21 @@ export function KitShowcase({
                 what: u("Not a frame."),
                 fix: u("Type 0–1439, a time like 0:02.10, or seconds like 2s."),
               }}
-              end={<Kbd>Enter</Kbd>}
+            />
+          </Dialog>
+          {/* a name longer than the chip's widest ends in "…" (its whole words in the tooltip) */}
+          <Dialog inline open bare title={u("Command Palette")} onClose={() => {}}>
+            <TextField
+              label={u("Set Preview Zoom Percentage, editing")}
+              prefix={u("Set Preview Zoom Percentage")}
+              onPrefix={() => {}}
+              enterButton
+              onEnter={() => {}}
+              figures
+              reserveError
+              value="100"
+              onChange={() => {}}
+              hint={u("Type a percentage")}
             />
           </Dialog>
         </div>
@@ -804,6 +902,14 @@ export function KitShowcase({
         />
       </section>
 
+      <section className="k-kit-panel k-kit-wide" aria-label="Menu rows" data-kit-menurows>
+        <h3 className="k-kit-head">Menu rows</h3>
+        <div className="k-kit-row k-kit-row--top">
+          <MenuRows rows={MENU_ROWS} label="Commands" />
+          <MenuRows rows={NARROW_ROWS} label="Commands at 390 px" narrow />
+        </div>
+      </section>
+
       <section className="k-kit-panel k-kit-wide" aria-label="Status">
         <h3 className="k-kit-head">Status</h3>
         <div className="k-kit-row">
@@ -843,6 +949,7 @@ export function KitShowcase({
             <Button size="sm">Hover for a tip</Button>
           </Tooltip>
           <Kbd>Ctrl+K</Kbd>
+          <KeyCaps shortcut="Ctrl+K" />
         </div>
         <VisuallyHidden>Status samples</VisuallyHidden>
         <Announce>Kit showcase</Announce>
@@ -931,6 +1038,15 @@ export function KitShowcase({
           </Tile>
           <Tile name="SearchIcon">
             <SearchIcon />
+          </Tile>
+          <Tile name="PanelIcon">
+            <PanelIcon />
+          </Tile>
+          <Tile name="LayoutIcon">
+            <LayoutIcon />
+          </Tile>
+          <Tile name="OpensIcon">
+            <OpensIcon />
           </Tile>
         </div>
       </section>
