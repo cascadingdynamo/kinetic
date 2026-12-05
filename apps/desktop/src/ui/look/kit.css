@@ -2272,9 +2272,13 @@ button.k-status-item:hover {
   align-items: flex-start;
   gap: var(--k-space-2);
 }
-/* the showcase's CardPickers, the side column's width */
+/* the showcase's CardPickers, the side column's width; the two samples apart, so their boxes read
+   as two (the column has room under it: the page keeps its height) */
 .k-kit-cardpickers {
   align-items: stretch;
+}
+.k-kit-cardpickers > .k-cardpicker + .k-cardpicker {
+  margin-top: var(--k-space-4);
 }
 .k-kit-menu {
   align-self: flex-start;

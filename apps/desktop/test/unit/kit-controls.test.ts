@@ -4,7 +4,7 @@ import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { setLocale, userText as u } from "../../src/shared/strings/index.js";
-import { CardPicker } from "../../src/ui/look/kit/CardPicker.js";
+import { CardPicker, focusFellOut, heldAfterBlur } from "../../src/ui/look/kit/CardPicker.js";
 import { CARD_COLUMNS } from "../../src/ui/look/kit/card-grid-math.js";
 import { IconButton } from "../../src/ui/look/kit/IconButton.js";
 import { InlineNumber, readEntry } from "../../src/ui/look/kit/InlineNumber.js";
@@ -629,6 +629,45 @@ describe("CardPicker", () => {
     const html = picker("blank", []);
     expect(html).toContain("No templates match");
     expect(html).not.toContain('role="radio"');
+  });
+
+  it("is always named: by label, or by labelledBy (then no aria-label)", () => {
+    const html = renderToStaticMarkup(
+      h(CardPicker<Id>, {
+        labelledBy: "start-from",
+        items,
+        value: "blank",
+        onChange: () => {},
+        rowsFor: items.length,
+      }),
+    );
+    expect(html).toContain('aria-labelledby="start-from"');
+    expect(html).not.toContain('aria-label="Start from"');
+    const common = { items, value: "blank" as Id, onChange: () => {}, rowsFor: 3 };
+    // @ts-expect-error a group with no name
+    h(CardPicker<Id>, common);
+    // @ts-expect-error a name given twice
+    h(CardPicker<Id>, { ...common, label: u("Start from"), labelledBy: "start-from" });
+  });
+
+  it("the group still holds the focus after a blur only when its card left the page", () => {
+    const inside = (n: unknown) => n === "card2";
+    // the focused card was removed (a filter, a list change): nothing named, the card gone
+    expect(heldAfterBlur({ targetConnected: false, related: null, inside })).toBe(true);
+    // a move to another card of the group
+    expect(heldAfterBlur({ targetConnected: true, related: "card2", inside })).toBe(true);
+    // a move out (Tab to the name field), or a script's blur to the page
+    expect(heldAfterBlur({ targetConnected: true, related: "name", inside })).toBe(false);
+    expect(heldAfterBlur({ targetConnected: true, related: null, inside })).toBe(false);
+  });
+
+  it("the focus fell out when it is on the page itself, nowhere, or outside the box", () => {
+    const body = { b: 1 };
+    const inside = (n: unknown) => n === "card";
+    expect(focusFellOut(body, body, inside)).toBe(true);
+    expect(focusFellOut(null, body, inside)).toBe(true);
+    expect(focusFellOut("search", body, inside)).toBe(true);
+    expect(focusFellOut("card", body, inside)).toBe(false);
   });
 
   it("keeps the height of its rowsFor count when filtered (no shift)", () => {

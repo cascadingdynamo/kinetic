@@ -56,3 +56,18 @@ export function viewportRows(count: number, cols: number, maxRows = MAX_VIEWPORT
 export function viewportGaps(rows: number): number {
   return Math.ceil(rows) - 1;
 }
+
+/**
+ * The box's `scrollTop` that shows a card whole, moving as little as it can (none when the card is
+ * already in view). `box` and `card` are their rects on screen (`top`, `height`), and `box` its
+ * scroll offset; only the box scrolls, never what holds it.
+ */
+export function scrollToShow(
+  box: { top: number; height: number; scrollTop: number },
+  card: { top: number; height: number },
+): number {
+  const top = card.top - box.top + box.scrollTop;
+  if (top < box.scrollTop) return top;
+  if (top + card.height > box.scrollTop + box.height) return top + card.height - box.height;
+  return box.scrollTop;
+}

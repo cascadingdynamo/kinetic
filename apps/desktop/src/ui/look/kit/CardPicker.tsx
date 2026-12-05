@@ -12,19 +12,25 @@
  * Keyboard: one Tab stop, the chosen card (or the first card shown when the chosen one is
  * filtered out: unchecked until chosen). Left and Right move one card and wrap; Up and Down move
  * one row and stay put at the ends; Home and End go to the first and last card. The card moved to
- * is chosen and scrolled into view. Keys with a modifier are left alone. Space or Enter chooses
- * the focused card. No items: `empty` in the middle of the same box.
- * `labelledBy` names the group by an element outside it (the dialog's "Start from") instead of
- * `label`. `className` is for placement only.
+ * is chosen and scrolled into view (the box alone scrolls, never the dialog around it). Keys with a
+ * modifier are left alone. Space or Enter chooses the focused card. No items: `empty` in the middle
+ * of the same box (its owner announces it; the line itself is not a live region).
+ * When the focused card leaves the list (a filter, a list that changes), the focus goes to the
+ * card that is now the Tab stop, reached the way the lost one was; with no card left, to the
+ * shell's fallback (the dialog), never the page's body.
+ * The group always has a name: `label`, or `labelledBy`, the id of an element outside it (the
+ * dialog's "Start from"). `className` is for placement only.
  */
-import { type CSSProperties, type KeyboardEvent, useRef } from "react";
+import { type CSSProperties, type KeyboardEvent, useLayoutEffect, useRef } from "react";
 import {
   CARD_COLUMNS,
   isGridKey,
   nextIndex,
+  scrollToShow,
   viewportGaps,
   viewportRows,
 } from "./card-grid-math.js";
+import { focusModality, giveFocusBack, type Modality } from "./focus-modality.js";
 import { Tooltip } from "./Tooltip.js";
 import type { Text } from "./text.js";
 import { useIsCut } from "./use-is-cut.js";
@@ -38,10 +44,12 @@ export interface CardPickerItem<T extends string> {
   thumbnail?: string;
 }
 
-export interface CardPickerProps<T extends string> {
-  label?: Text<"label">;
-  /** The id of the element that names the group (then `label` is not used as its name). */
-  labelledBy?: string;
+/** The group's name: its own words, or the id of the element that names it. Never neither. */
+export type CardPickerName =
+  | { label: Text<"label">; labelledBy?: never }
+  | { /** The id of the element that names the group. */ labelledBy: string; label?: never };
+
+export type CardPickerProps<T extends string> = CardPickerName & {
   items: readonly CardPickerItem<T>[];
   value: T;
   onChange: (id: T) => void;
@@ -50,6 +58,33 @@ export interface CardPickerProps<T extends string> {
   /** Shown when `items` is empty (a search that matches nothing). */
   empty?: Text<"description">;
   className?: string;
+};
+
+/**
+ * Whether the group still holds the focus after a card of it lost the focus: it moved to another
+ * of its cards, or the card itself left the page (the browser names nowhere then). A move out, or
+ * a script's blur to the page, lets it go.
+ */
+export function heldAfterBlur({
+  targetConnected,
+  related,
+  inside,
+}: {
+  targetConnected: boolean;
+  related: unknown;
+  inside: (node: unknown) => boolean;
+}): boolean {
+  if (related !== null) return inside(related);
+  return !targetConnected;
+}
+
+/** Whether the focus fell out of the box: on the page itself, nowhere, or somewhere else. */
+export function focusFellOut(
+  active: unknown,
+  body: unknown,
+  inside: (node: unknown) => boolean,
+): boolean {
+  return active === null || active === undefined || active === body || !inside(active);
 }
 
 export function CardPicker<T extends string>({
@@ -62,7 +97,10 @@ export function CardPicker<T extends string>({
   empty,
   className,
 }: CardPickerProps<T>) {
+  const root = useRef<HTMLDivElement>(null);
   const group = useRef<HTMLDivElement>(null);
+  // while one of the cards has the focus: how that card got it
+  const held = useRef<{ how: Modality | undefined } | null>(null);
   const rows = viewportRows(rowsFor, CARD_COLUMNS);
   const box = {
     "--k-cardpicker-cols": CARD_COLUMNS,
@@ -81,11 +119,30 @@ export function CardPicker<T extends string>({
     const to = items[nextIndex(e.key, from, items.length, CARD_COLUMNS)];
     if (!to) return;
     if (to.id !== value) onChange(to.id);
-    group.current?.querySelector<HTMLElement>(`[data-id="${CSS.escape(to.id)}"]`)?.focus();
+    group.current
+      ?.querySelector<HTMLElement>(`[data-id="${CSS.escape(to.id)}"]`)
+      ?.focus({ preventScroll: true });
   };
 
+  const inside = (n: unknown) => n instanceof Node && (root.current?.contains(n) ?? false);
+  // After each render: a focused card that left the list hands the focus to the Tab stop.
+  useLayoutEffect(() => {
+    const was = held.current;
+    if (!was || typeof document === "undefined") return;
+    if (!focusFellOut(document.activeElement, document.body, inside)) return;
+    held.current = null;
+    const stop = group.current?.querySelector<HTMLElement>("[role=radio][tabindex='0']") ?? null;
+    stop?.focus({ preventScroll: true });
+    if (giveFocusBack(stop, was.how) && stop && document.activeElement === stop)
+      held.current = { how: was.how };
+  });
+
   return (
-    <div className={className ? `k-cardpicker ${className}` : "k-cardpicker"} style={box}>
+    <div
+      ref={root}
+      className={className ? `k-cardpicker ${className}` : "k-cardpicker"}
+      style={box}
+    >
       {items.length === 0 ? (
         <p className="k-cardpicker-empty">{empty}</p>
       ) : (
@@ -96,6 +153,29 @@ export function CardPicker<T extends string>({
           aria-labelledby={labelledBy}
           className="k-cardpicker-grid"
           onKeyDown={onKeyDown}
+          onFocus={(e) => {
+            if (e.target.getAttribute("role") !== "radio") return;
+            held.current = { how: focusModality(e.target) };
+            // only the box scrolls to show the card: never the dialog or page around it
+            const r = root.current;
+            if (!r) return;
+            const b = r.getBoundingClientRect();
+            const c = e.target.getBoundingClientRect();
+            r.scrollTop = scrollToShow(
+              { top: b.top, height: r.clientHeight, scrollTop: r.scrollTop },
+              { top: c.top, height: c.height },
+            );
+          }}
+          onBlur={(e) => {
+            if (
+              !heldAfterBlur({
+                targetConnected: e.target.isConnected,
+                related: e.relatedTarget,
+                inside,
+              })
+            )
+              held.current = null;
+          }}
         >
           {items.map((item) => (
             <Card
@@ -147,7 +227,6 @@ function Card<T extends string>({
         className="k-cardpicker-card"
         data-id={item.id}
         onClick={onChoose}
-        onFocus={(e) => e.currentTarget.scrollIntoView({ block: "nearest" })}
       >
         <span className="k-cardpicker-thumb" aria-hidden="true">
           <span className="k-cardpicker-frame" style={frame}>

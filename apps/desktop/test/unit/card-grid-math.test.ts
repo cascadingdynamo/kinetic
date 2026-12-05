@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   CARD_COLUMNS,
   nextIndex,
+  scrollToShow,
   viewportGaps,
   viewportRows,
 } from "../../src/ui/look/kit/card-grid-math.js";
@@ -45,5 +46,27 @@ describe("card grid height", () => {
 
   it("has three columns, from one constant", () => {
     expect(CARD_COLUMNS).toBe(3);
+  });
+});
+
+describe("card grid scrolling", () => {
+  // rects as the screen reports them; the box is 200 px tall, at y 0, scrolled 100 px; cards 92 px
+  const box = { top: 0, height: 200, scrollTop: 100 };
+  it("leaves the box where it is when the card is already in view", () => {
+    expect(scrollToShow(box, { top: 20, height: 92 })).toBe(100);
+  });
+  it("scrolls up just enough to show a card above", () => {
+    expect(scrollToShow(box, { top: -60, height: 92 })).toBe(40);
+  });
+  it("scrolls down just enough to show a card below", () => {
+    expect(scrollToShow(box, { top: 150, height: 92 })).toBe(142);
+  });
+  it("measures from the box, wherever the box sits on screen", () => {
+    expect(scrollToShow({ top: 300, height: 200, scrollTop: 100 }, { top: 400, height: 92 })).toBe(
+      100,
+    );
+    expect(scrollToShow({ top: 300, height: 200, scrollTop: 100 }, { top: 250, height: 92 })).toBe(
+      50,
+    );
   });
 });
