@@ -67,6 +67,65 @@ export function typeText(a: Pick<AppHarness, "input">, text: string): void {
   }
 }
 
+/** What `clickOn` clicks: a CSS selector, or `{ js }` for an expression that gives the element. */
+export type ClickTarget = string | { js: string };
+
+/**
+ * A real mouse click at the centre of an element, checked first: the element is scrolled into
+ * view when its centre is outside the page (the Windows CI runner's 1024x768 screen shrinks the
+ * window, and a control below the fold took the click nowhere, which failed later as "the focus is
+ * not on the checkbox", #152), then `elementFromPoint` at the centre must give the element or
+ * something inside it. When it does not, this fails at the click, naming what is there instead.
+ * The page's coordinates are zoomed by Interface Size; the events take window coordinates, so the
+ * point is multiplied by the zoom. Sends mouseMove, then press and release (`clickCount` presses
+ * for a double click). Only sends input, as `input` does: `settle()` before reading its effect.
+ * Every real-window test clicks an element through this; a click at a place that is no element's
+ * centre (a drag, a backdrop, a point measured in a band) needs a `// raw-click: <reason>` line
+ * above (a unit test checks).
+ */
+export async function clickOn(
+  a: Pick<AppHarness, "ui" | "zoom" | "input">,
+  target: ClickTarget,
+  opts: { button?: "left" | "right" | "middle"; clickCount?: number } = {},
+): Promise<void> {
+  const { button = "left", clickCount = 1 } = opts;
+  const el =
+    typeof target === "string"
+      ? `document.querySelector(${JSON.stringify(target)})`
+      : `(${target.js})`;
+  const name = typeof target === "string" ? target : target.js;
+  const m = (await a.ui(`(async () => {
+    const el = ${el};
+    if (!el) return { problem: "there is no such element" };
+    const centre = () => { const r = el.getBoundingClientRect();
+      return { r, x: r.x + r.width / 2, y: r.y + r.height / 2 }; };
+    let c = centre();
+    if (c.x < 0 || c.y < 0 || c.x >= innerWidth || c.y >= innerHeight) {
+      el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+      // the mouse is hit-tested against the scroll position the compositor has drawn, which
+      // trails the script's scroll by a frame: wait for two frames, then measure
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      c = centre();
+    }
+    if (c.r.width === 0 || c.r.height === 0)
+      return { problem: "it has no size (" + c.r.width + "x" + c.r.height + ")" };
+    const at = document.elementFromPoint(c.x, c.y);
+    if (at !== el && !el.contains(at))
+      return { problem: "a click at its centre (" + Math.round(c.x) + ", " + Math.round(c.y) +
+        ") would land on " + (at ? at.outerHTML.slice(0, 100) : "nothing") + ", not on it" };
+    return { x: c.x, y: c.y };
+  })()`)) as { problem: string } | { x: number; y: number };
+  if ("problem" in m) throw new Error(`clickOn(${name}): ${m.problem}`);
+  const zoom = await a.zoom();
+  const x = Math.round(m.x * zoom);
+  const y = Math.round(m.y * zoom);
+  a.input({ type: "mouseMove", x, y });
+  for (let n = 1; n <= clickCount; n++) {
+    a.input({ type: "mouseDown", x, y, button, clickCount: n });
+    a.input({ type: "mouseUp", x, y, button, clickCount: n });
+  }
+}
+
 /**
  * Closes every open menu (`[role=menu]`) with Escape, one level at a time, and waits until none
  * is left. For an afterEach in a file whose tests share one window: a test that fails with a menu

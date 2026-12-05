@@ -170,6 +170,7 @@ describe.each([
   };
   const ui = <T>(js: string) => a.ui(js) as Promise<T>;
   const down = (p: Pt) =>
+    // raw-click: the press that starts a pointer path (drag tests move it on)
     a.input({ type: "mouseDown", x: p[0], y: p[1], button: "left", clickCount: 1 });
   const up = (p: Pt) =>
     a.input({ type: "mouseUp", x: p[0], y: p[1], button: "left", clickCount: 1 });
@@ -1142,6 +1143,7 @@ describe.each([
 
   it("hovering a drop in the move chooser draws it as the drag would: slot, bar, no bands", async () => {
     const [x, y] = await ui<Pt>(tabPoint("inspector"));
+    // raw-click: a right-click at the tab's grab point, not its centre
     a.input({ type: "mouseDown", x, y, button: "right", clickCount: 1 });
     a.input({ type: "mouseUp", x, y, button: "right", clickCount: 1 });
     await until("!!document.querySelector('[role=menu]')", "tab menu open");
@@ -1623,6 +1625,7 @@ describe("unmounting the dock mid-drag", () => {
   it("with the chip drawn in another strip: React logs nothing; overlay, chip room and drag state all go", async () => {
     const from = await ui<Pt>(tabPoint("checks"));
     const to = await ui<Pt>(tabPoint("preview"));
+    // raw-click: the press that starts a drag
     void a.input({ type: "mouseDown", x: from[0], y: from[1], button: "left", clickCount: 1 });
     for (const p of [[from[0] + 6, from[1]], [from[0] + 14, from[1]], to] as Pt[])
       void a.input({ type: "mouseMove", x: p[0], y: p[1], modifiers: ["leftbuttondown"] });

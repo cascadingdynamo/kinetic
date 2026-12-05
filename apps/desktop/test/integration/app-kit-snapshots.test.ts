@@ -19,6 +19,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { expectSamePx } from "../helpers/same-px.js";
 import {
   type AppHarness,
+  clickOn,
   EXAMPLE_PROJECT,
   INPUT_WAIT_MS,
   type KeyModifier,
@@ -508,11 +509,8 @@ describe("InlineNumber field in the real window", () => {
   type Mod = Extract<KeyModifier, "shift" | "control">;
   const key = (keyCode: string, modifiers: Mod[] = []) => press(app, keyCode, modifiers);
   const type = (text: string) => typeText(app, text);
-  const click = ([x, y]: [number, number]) => {
-    app.input({ type: "mouseMove", x, y });
-    app.input({ type: "mouseDown", x, y, button: "left", clickCount: 1 });
-    app.input({ type: "mouseUp", x, y, button: "left", clickCount: 1 });
-  };
+  const clickBox = (i: number) =>
+    clickOn(app, { js: `document.querySelector(${part(i, ".k-inline-num-box")})` });
   /** Presses at `from`, moves right by `dx` in 4 px moves holding `modifiers`, releases. */
   const scrubBy = async ([x, y]: [number, number], dx: number, modifiers: Mod[] = []) => {
     app.press([x, y]);
@@ -537,7 +535,7 @@ describe("InlineNumber field in the real window", () => {
   it("a click on the box types: Enter keeps, the focus goes back, the width holds", async () => {
     await set(0, "640");
     const before = await rect(0, ".k-inline-num-box");
-    click(await centre(0, ".k-inline-num-box"));
+    await clickBox(0);
     await vi.waitFor(async () => expect(await typing(0)).toBe(true), { timeout: INPUT_WAIT_MS });
     // the value is selected, so typing replaces it
     expect(await app.ui(`${input(0)}.selectionEnd - ${input(0)}.selectionStart`)).toBe(3);
@@ -566,7 +564,7 @@ describe("InlineNumber field in the real window", () => {
       app.ui(`getComputedStyle(document.querySelector(${part(0, ".k-inline-num-box")})).zIndex`);
     // at rest and within its room, the box is not raised over its neighbours
     expect(await zIndex()).toBe("auto");
-    click(await centre(0, ".k-inline-num-box"));
+    await clickBox(0);
     await vi.waitFor(async () => expect(await typing(0)).toBe(true), { timeout: INPUT_WAIT_MS });
     type("-1234567890");
     await app.waitFor(`${input(0)}.value === "-1234567890"`, { label: "typed" });
@@ -592,7 +590,7 @@ describe("InlineNumber field in the real window", () => {
 
   it("Esc while typing puts the value back, and the click away after it keeps nothing", async () => {
     await set(0, "640");
-    click(await centre(0, ".k-inline-num-box"));
+    await clickBox(0);
     await vi.waitFor(async () => expect(await typing(0)).toBe(true), { timeout: INPUT_WAIT_MS });
     type("5");
     await shows(0, "5"); // the keys are queued input: wait for them, not for the next read
@@ -657,13 +655,13 @@ describe("InlineNumber field in the real window", () => {
     const heldTips = (await app.ui(
       "document.querySelectorAll('.k-inline-num-error').length",
     )) as number;
-    click(await centre(0, ".k-inline-num-box"));
+    await clickBox(0);
     await vi.waitFor(async () => expect(await typing(0)).toBe(true), { timeout: INPUT_WAIT_MS });
     type("5");
     await scrubBy(await centre(0, ".k-inline-num-name"), 40);
     expect(await value(0)).toBe("15");
     // an entry that is not a value is dropped, with no error on the way
-    click(await centre(0, ".k-inline-num-box"));
+    await clickBox(0);
     await vi.waitFor(async () => expect(await typing(0)).toBe(true), { timeout: INPUT_WAIT_MS });
     type("abc");
     await scrubBy(await centre(0, ".k-inline-num-name"), 40);
@@ -713,7 +711,7 @@ describe("InlineNumber field in the real window", () => {
 
   it("the mixed field shows a dash; typing sets one value", async () => {
     expect(await value(2)).toBe("–");
-    click(await centre(2, ".k-inline-num-box"));
+    await clickBox(2);
     await vi.waitFor(async () => expect(await typing(2)).toBe(true), { timeout: INPUT_WAIT_MS });
     expect(await value(2)).toBe("");
     type("1.5");
@@ -752,7 +750,7 @@ describe("InlineNumber field in the real window", () => {
 
   it("a disabled field takes no focus, no typing and no scrub", async () => {
     expect(await app.ui(`${input(3)}.disabled`)).toBe(true);
-    click(await centre(3, ".k-inline-num-box"));
+    await clickBox(3);
     await scrubBy(await centre(3, ".k-inline-num-name"), 40);
     expect(await typing(3)).toBe(false);
     expect(await value(3)).toBe("0");

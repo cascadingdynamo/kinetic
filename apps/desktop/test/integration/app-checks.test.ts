@@ -21,6 +21,7 @@ import { expectSamePx } from "../helpers/same-px.js";
 import {
   ANIMATIONS_DONE,
   type AppHarness,
+  clickOn,
   INPUT_WAIT_MS,
   launchApp,
   OPEN_WAIT_MS,
@@ -620,11 +621,7 @@ describe("the check count in the status bar", () => {
   /** Clicks the check count with the mouse, then: Live Checks is open, docked, its tab shown, and
       the keyboard is in it (a pointer-started move: no focus ring). */
   async function clickOpens(a: AppHarness) {
-    const [x, y] = (await a.ui(`(() => { const r = ${BUTTON}.getBoundingClientRect();
-      return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)]; })()`)) as number[];
-    a.input({ type: "mouseMove", x: x as number, y: y as number });
-    a.input({ type: "mouseDown", x: x as number, y: y as number, button: "left", clickCount: 1 });
-    a.input({ type: "mouseUp", x: x as number, y: y as number, button: "left", clickCount: 1 });
+    await clickOn(a, { js: BUTTON });
     await a.waitFor(`!!${HOST} && ${HOST}.contains(document.activeElement)`, {
       label: "Live Checks is shown with the keyboard in it",
     });

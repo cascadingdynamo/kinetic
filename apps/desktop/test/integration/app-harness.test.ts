@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
   type AppHarness,
+  clickOn,
   EXAMPLE_PROJECT,
   FIRST_FRAME_WAIT_MS,
   INPUT_WAIT_MS,
@@ -144,6 +145,7 @@ describe("app harness", () => {
     const a = await start();
     await a.settle();
     expect(await a.ui("navigator.userActivation.hasBeenActive")).toBe(false);
+    // raw-click: a click on empty page, no element: the marker's effect on focus is under test
     a.input({ type: "mouseDown", x: 640, y: 400, button: "left", clickCount: 1 });
     a.input({ type: "mouseUp", x: 640, y: 400, button: "left", clickCount: 1 });
     await a.settle();
@@ -537,5 +539,62 @@ describe("input from a test that has ended", () => {
     expect((late as Error).message).toMatch(/input after the test ended/);
     shared.input({ type: "mouseMove", x: 5, y: 5 }); // this test's own input still goes through
     await shared.settle();
+  });
+});
+
+describe("clickOn", () => {
+  /** A button at (x, y) that counts its clicks in `window.__hits`. */
+  const BUTTON = (id: string, x: number, y: number) => `(() => {
+    window.__hits = window.__hits ?? {};
+    const b = document.createElement("button");
+    b.id = ${JSON.stringify(id)};
+    b.textContent = ${JSON.stringify(id)};
+    b.style.cssText = "position:fixed;z-index:99999;width:80px;height:30px;left:${x}px;top:${y}px";
+    b.addEventListener("click", () => { window.__hits[${JSON.stringify(id)}] = (window.__hits[${JSON.stringify(id)}] ?? 0) + 1; });
+    document.body.append(b);
+    return true; })()`;
+  const HITS = "JSON.stringify(window.__hits ?? {})";
+
+  it("clicks the centre of an element, by selector or by expression, with the right button and twice", async () => {
+    const a = await start();
+    await a.ui(BUTTON("one", 300, 300));
+    await a.ui(`(() => { const b = document.getElementById("one");
+      b.addEventListener("contextmenu", () => { window.__hits.right = 1; });
+      b.addEventListener("dblclick", () => { window.__hits.dbl = 1; }); return true; })()`);
+    await clickOn(a, "#one");
+    await clickOn(a, { js: 'document.getElementById("one")' }, { button: "right" });
+    await clickOn(a, "#one", { clickCount: 2 });
+    await a.settle();
+    expect(JSON.parse((await a.ui(HITS)) as string)).toEqual({ one: 3, right: 1, dbl: 1 });
+  });
+
+  it("scrolls an element below the fold into view first", async () => {
+    const a = await start();
+    // a button far down inside a scrolling box: its centre is off the page until scrolled to
+    await a.ui(`(() => { const box = document.createElement("div");
+      box.style.cssText = "position:fixed;z-index:99998;left:500px;top:100px;width:200px;height:200px;overflow:auto";
+      box.innerHTML = '<div style="height:1000px"></div><button id="deep" style="height:30px">deep</button>';
+      document.body.append(box);
+      window.__hits = window.__hits ?? {};
+      document.getElementById("deep").addEventListener("click", () => { window.__hits.deep = 1; });
+      return true; })()`);
+    await clickOn(a, "#deep");
+    await a.settle();
+    expect(JSON.parse((await a.ui(HITS)) as string).deep).toBe(1);
+  });
+
+  it("fails at the click, naming what is there instead, when something covers the centre", async () => {
+    const a = await start();
+    await a.ui(BUTTON("under", 300, 300));
+    await a.ui(`(() => { const cover = document.createElement("div");
+      cover.id = "cover";
+      cover.style.cssText = "position:fixed;z-index:100000;left:290px;top:290px;width:120px;height:60px";
+      document.body.append(cover); return true; })()`);
+    await expect(clickOn(a, "#under")).rejects.toThrow(
+      /clickOn\(#under\).*would land on <div id="cover"/,
+    );
+    await expect(clickOn(a, "#nothing-here")).rejects.toThrow(/there is no such element/);
+    await a.settle();
+    expect(JSON.parse((await a.ui(HITS)) as string)).toEqual({});
   });
 });

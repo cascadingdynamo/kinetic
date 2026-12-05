@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   ANIMATIONS_DONE,
   type AppHarness,
+  clickOn,
   EXAMPLE_PROJECT,
   launchApp,
   press,
@@ -81,15 +82,7 @@ describe("palette → another overlay", () => {
   it("a click on the entry opens Settings on it", async () => {
     app = await launchApp({ size: [1280, 800] });
     await find(app, "interface size", "Interface Size");
-    const css = (await app.ui(`(() => {
-      const r = document.querySelector('[data-palette] .k-menu-row--active').getBoundingClientRect();
-      return [r.x + r.width / 2, r.y + r.height / 2];
-    })()`)) as [number, number];
-    const zoom = await app.zoom();
-    const [x, y] = [css[0] * zoom, css[1] * zoom];
-    app.input({ type: "mouseMove", x, y });
-    app.input({ type: "mouseDown", x, y, button: "left", clickCount: 1 });
-    app.input({ type: "mouseUp", x, y, button: "left", clickCount: 1 });
+    await clickOn(app, "[data-palette] .k-menu-row--active");
     await onInterfaceSize(app);
   });
 
@@ -634,6 +627,7 @@ describe("the palette's place and height", () => {
     const [x, y] = [at[0] * zoom, at[1] * zoom];
     const done = app.expectChange(`!${PALETTE}`);
     app.input({ type: "mouseMove", x, y });
+    // raw-click: a click on the backdrop below the sheet: a point, not an element's centre
     app.input({ type: "mouseDown", x, y, button: "left", clickCount: 1 });
     app.input({ type: "mouseUp", x, y, button: "left", clickCount: 1 });
     await done;
@@ -704,16 +698,6 @@ describe("the ask stage", () => {
     await a.waitFor(asking("120"), { label: "the ask stage holds 120, selected" });
     return top;
   };
-  /** A left click at a CSS point of the page. */
-  const clickAt = async (a: AppHarness, js: string) => {
-    const [cx, cy] = (await a.ui(`(() => { const r = (${js}).getBoundingClientRect();
-      return [r.left + r.width / 2, r.top + r.height / 2]; })()`)) as [number, number];
-    const zoom = await a.zoom();
-    const [x, y] = [cx * zoom, cy * zoom];
-    a.input({ type: "mouseMove", x, y });
-    a.input({ type: "mouseDown", x, y, button: "left", clickCount: 1 });
-    a.input({ type: "mouseUp", x, y, button: "left", clickCount: 1 });
-  };
 
   it("look A, the command's name as a chip in the field", async () => {
     app = await withProject();
@@ -764,7 +748,7 @@ describe("the ask stage", () => {
   it("a click on the chip goes back", async () => {
     app = await withProject();
     await askFromList(app);
-    await clickAt(app, CHIP);
+    await clickOn(app, { js: CHIP });
     await app.waitFor(listing("go to", "Go to Frame…"), { label: "back on the list" });
   });
 
@@ -833,7 +817,7 @@ describe("the ask stage", () => {
     ).toEqual([-1, "true"]);
     typeText(app, "240");
     await until(app, `document.querySelector('${ASK_INPUT}')?.value === '240'`);
-    await clickAt(app, ENTER_CAP);
+    await clickOn(app, { js: ENTER_CAP });
     await until(app, `${FRAME} === 240`);
     await until(app, `${DIALOGS} === 0`);
   });

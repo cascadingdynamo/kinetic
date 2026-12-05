@@ -17,6 +17,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   ANIMATIONS_DONE,
   type AppHarness,
+  clickOn,
   EXAMPLE_PROJECT,
   launchApp,
   press,
@@ -53,8 +54,10 @@ async function shot(a: AppHarness, name: string) {
   writeFileSync(join(shots, name), await a.capture());
 }
 
+/** A click at a point, not an element's centre (the page background, a spot on a field's range). */
 function click(a: AppHarness, x: number, y: number) {
   a.input({ type: "mouseMove", x, y });
+  // raw-click: a point that is no element's centre
   a.input({ type: "mouseDown", x, y, button: "left", clickCount: 1 });
   a.input({ type: "mouseUp", x, y, button: "left", clickCount: 1 });
 }
@@ -534,17 +537,7 @@ describe("go to frame: the Preview's frame number is the playhead's home", () =>
   it("a double-click opens the editor without the cue", async () => {
     const a = await openProject();
     await a.ui(WATCH_CUE);
-    const [x, y] =
-      (await a.ui(`(() => { const r = document.querySelector('${HOME} .k-inline-num-value').getBoundingClientRect();
-      return [Math.round(r.x + r.width / 2), Math.round(r.y + r.height / 2)]; })()`)) as [
-        number,
-        number,
-      ];
-    a.input({ type: "mouseMove", x, y });
-    for (const clickCount of [1, 2]) {
-      a.input({ type: "mouseDown", x, y, button: "left", clickCount });
-      a.input({ type: "mouseUp", x, y, button: "left", clickCount });
-    }
+    await clickOn(a, `${HOME} .k-inline-num-value`, { clickCount: 2 });
     await a.waitFor(HOME_EDITING, {
       label: "the frame number is being edited",
     });
