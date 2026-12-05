@@ -2,7 +2,7 @@
  * Main-side handlers for every `window.kinetic` call. One `ipcMain.handle` per channel, named
  * `<namespace>:<call>` to match the bridge in shared/bridge.ts. Each feature adds its own block here.
  */
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import {
   BrowserWindow,
   clipboard,
@@ -30,7 +30,8 @@ import { SANDBOX_GUIDE_URL } from "../shared/sandbox.js";
 import { coreSetting } from "../shared/settings/core.js";
 import { schemaOf } from "../shared/settings/define.js";
 import { type AppState, StateSchema } from "../shared/state-schema.js";
-import type { FileIo } from "./atomic-file.js";
+import { registerBuiltInTemplates } from "../shared/templates/index.js";
+import { type FileIo, REAL_IO } from "./atomic-file.js";
 import { setCloseHeld } from "./close-hold.js";
 import { findClipSource, openInEditor } from "./editor.js";
 import { asWorker, HostDiagnosticsRelay } from "./host-diagnostics.js";
@@ -56,6 +57,9 @@ import {
   SettingsTransfer,
   writeExportFile,
 } from "./settings-transfer.js";
+import { createProject, takenNames } from "./templates/create-project.js";
+import { readNewProjectRequest } from "./templates/request.js";
+import { sweepStaleBuilds } from "./templates/stale-builds.js";
 
 export interface BridgeServices {
   settings: SettingsService;
@@ -100,6 +104,12 @@ export interface BridgeServices {
     | undefined;
   /** The file-I/O seam the project writer uses (the real one, or the slow-disk mode's). */
   io?: FileIo | undefined;
+  /** The user's Documents folder: New Project's first parent is `<documents>/Kinetic`. */
+  documentsDir?: string | undefined;
+  /** Where resource templates are read from (`resourceRoot(...)`) and whether that is the
+      packaged app's `resources` folder. */
+  resourceRoot?: string | undefined;
+  packaged?: boolean | undefined;
 }
 
 /** The two file pickers of settings export and import: a path, or null when cancelled. */
@@ -185,6 +195,9 @@ const CHANNELS = [
   "library:showSafeZonesFolder",
   "project:openDialog",
   "project:open",
+  "project:newDefaults",
+  "project:create",
+  "project:chooseParent",
   "project:close",
   "project:revealFolder",
   "project:openInEditor",
@@ -611,6 +624,66 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   ipcMain.handle("project:open", (e, dir: unknown) => {
     if (typeof dir !== "string" || dir === "") throw new Error("project:open expects a folder");
     return openProject(dir, e.sender);
+  });
+  // New Project. Main fills its own templates registry (the page fills its own).
+  registerBuiltInTemplates();
+  ipcMain.handle("project:newDefaults", async (e, parent: unknown) => {
+    requireUi(e, "project:newDefaults");
+    if (parent !== undefined && (typeof parent !== "string" || parent === "")) {
+      throw new Error("project:newDefaults expects a folder");
+    }
+    const chosen =
+      parent ??
+      services.settings.state.get().lastNewProjectParent ??
+      join(services.documentsDir ?? "", "Kinetic");
+    const taken = await takenNames(chosen, services.io ?? REAL_IO).catch((err: unknown) => {
+      services.diagnostics?.log("warn", "Could not list the new project folder", {
+        error: String(err),
+      });
+      return new Set<string>();
+    });
+    return { parent: chosen, taken: [...taken] };
+  });
+  ipcMain.handle("project:create", async (e, raw: unknown) => {
+    requireUi(e, "project:create");
+    const req = readNewProjectRequest(raw);
+    const io = services.io ?? REAL_IO;
+    await sweepStaleBuilds(req.parent, io, Date.now(), (message) =>
+      services.diagnostics?.log("warn", message),
+    );
+    const made = await createProject(req, {
+      io,
+      resourceRoot: services.resourceRoot ?? "",
+      packaged: services.packaged ?? false,
+    });
+    if (!made.ok) return made;
+    await services.settings.state
+      .update({ lastNewProjectParent: req.parent })
+      .catch((err: unknown) => {
+        services.diagnostics?.log("warn", "Could not save the new project folder", {
+          error: String(err),
+        });
+      });
+    const opened = await openProject(made.dir, e.sender);
+    return opened.ok
+      ? { ok: true as const, dir: made.dir }
+      : { ok: false as const, reason: "io" as const, message: opened.message };
+  });
+  ipcMain.handle("project:chooseParent", async (e, start: unknown) => {
+    requireUi(e, "project:chooseParent");
+    if (typeof start !== "string" || start === "") {
+      throw new Error("project:chooseParent expects a folder");
+    }
+    const win = BrowserWindow.fromWebContents(e.sender);
+    const options = {
+      title: "New project folder",
+      defaultPath: start,
+      properties: ["openDirectory" as const, "createDirectory" as const],
+    };
+    const r = win
+      ? await dialog.showOpenDialog(win, options)
+      : await dialog.showOpenDialog(options);
+    return r.canceled ? null : (r.filePaths[0] ?? null);
   });
   ipcMain.handle("project:close", async () => {
     latest++;

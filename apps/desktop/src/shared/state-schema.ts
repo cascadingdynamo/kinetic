@@ -25,6 +25,8 @@ export const StateSchema = z.looseObject({
     .transform((a) => a.slice(0, 10))
     .default([]),
   lastProject: z.string().optional(),
+  /** The folder the last new project was made in (New Project's Location starts here). */
+  lastNewProjectParent: z.string().optional(),
   /** Docking layout; validated by the layout module, not here. */
   layout: z.unknown().optional(),
   dismissedCompactHint: z.boolean().default(false),

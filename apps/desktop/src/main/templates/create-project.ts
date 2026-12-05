@@ -8,30 +8,17 @@
  */
 import { randomBytes } from "node:crypto";
 import { isAbsolute, join } from "node:path";
-import { getTemplate, isValidSize, projectNameProblem } from "../../shared/templates/index.js";
+import {
+  type CreateResult,
+  getTemplate,
+  isValidSize,
+  type NewProjectRequest,
+  projectNameProblem,
+} from "../../shared/templates/index.js";
 import { type FileIo, renameWithRetry, syncFolder } from "../atomic-file.js";
 import { makeGenerated } from "./make-generated.js";
 import { type Made, makeResource } from "./make-resource.js";
 import { resourceFolder } from "./resource-dir.js";
-
-export interface NewProjectRequest {
-  templateId: string;
-  width: number;
-  height: number;
-  /** The project folder's name (`projectNameProblem` rules). */
-  name: string;
-  /** The folder the project folder goes in, absolute; made when missing. */
-  parent: string;
-}
-
-/** `message` is the raw error text, for Output only; the dialog's words come from `reason`. */
-export type CreateResult =
-  | { ok: true; dir: string }
-  | {
-      ok: false;
-      reason: "taken" | "badName" | "badSize" | "noTemplate" | "io";
-      message: string;
-    };
 
 export interface CreateOptions {
   io: FileIo;
@@ -42,6 +29,19 @@ export interface CreateOptions {
   /** The build folder's random part (a test fixes it). */
   random?: () => string;
 }
+
+export type { CreateResult, NewProjectRequest };
+
+/** The random part of a build folder's name: 12 lower-case hex digits. */
+export const randomPart = (): string => randomBytes(6).toString("hex");
+
+const BUILD_MARK = ".creating-";
+/** The hidden folder a create builds in, beside the target. */
+export const buildFolderName = (name: string, random: string): string =>
+  `.${name}${BUILD_MARK}${random}`;
+const BUILD_FOLDER = new RegExp(`^\\..+${BUILD_MARK.replaceAll(".", "\\.")}[0-9a-f]+$`);
+/** Whether `name` has the form `buildFolderName` makes (the sweep of stale builds uses it). */
+export const isBuildFolderName = (name: string): boolean => BUILD_FOLDER.test(name);
 
 const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 const codeOf = (e: unknown): string | undefined => (e as NodeJS.ErrnoException)?.code;
@@ -94,8 +94,8 @@ export async function createProject(
     if (codeOf(e) !== "ENOENT") return refuse("io", errorText(e));
   }
 
-  const random = o.random ?? (() => randomBytes(6).toString("hex"));
-  const build = join(req.parent, `.${req.name}.creating-${random()}`);
+  const random = o.random ?? randomPart;
+  const build = join(req.parent, buildFolderName(req.name, random()));
   const made: Made = [];
   let targetRemoved = false;
   try {

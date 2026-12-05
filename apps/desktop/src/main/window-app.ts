@@ -48,6 +48,7 @@ import { DEFAULT_EXPORT_NAME } from "./settings-transfer.js";
 import { installSmokeHook, readyWhenShellMounts, smokeExit, smokeKeysFromEnv } from "./smoke.js";
 import { startApp } from "./start.js";
 import { finishQuitWrites, flushBoundMs, LOG_SLICE_MS } from "./store-flush.js";
+import { resourceRoot } from "./templates/resource-dir.js";
 import { createUiWindow } from "./ui-window.js";
 
 export interface WindowAppOptions {
@@ -131,6 +132,9 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     }
   });
   await app.whenReady();
+  // Tests only: a Documents folder of their own, so New Project never touches the real one.
+  const testDocuments = process.env.KINETIC_TEST_DOCUMENTS;
+  if (o.testHooks === true && testDocuments) app.setPath("documents", testDocuments);
   // The app draws its own menu bar; Electron's default native one (File Edit View Window Help)
   // would show a second bar above it. Copy and paste keys still work without it on Linux.
   Menu.setApplicationMenu(null);
@@ -266,6 +270,13 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
       app.isPackaged,
     ),
     safeZonesDir: safeZonesDir(userData),
+    documentsDir: app.getPath("documents"),
+    resourceRoot: resourceRoot({
+      isPackaged: app.isPackaged,
+      resourcesPath: process.resourcesPath,
+      repoRoot: join(dirname(fileURLToPath(import.meta.url)), "..", "..", ".."),
+    }),
+    packaged: app.isPackaged,
     // Tests never open a file manager (it could appear on the owner's desktop): the folder is
     // still made, so a test can see it.
     ...(o.testHooks ? { openFolder: async () => "" } : {}),

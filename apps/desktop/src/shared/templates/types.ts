@@ -28,3 +28,22 @@ export interface TemplateDef {
   /** A picture inside the template's folder for its card (later sources; built-ins draw a frame). */
   thumbnail?: string;
 }
+
+export interface NewProjectRequest {
+  templateId: string;
+  width: number;
+  height: number;
+  /** The project folder's name (`projectNameProblem` rules). */
+  name: string;
+  /** The folder the project folder goes in, absolute; made when missing. */
+  parent: string;
+}
+
+/** `message` is the raw error text, for Output only; the dialog's words come from `reason`. */
+export type CreateResult =
+  | { ok: true; dir: string }
+  | {
+      ok: false;
+      reason: "taken" | "badName" | "badSize" | "noTemplate" | "io";
+      message: string;
+    };

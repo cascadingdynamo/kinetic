@@ -14,3 +14,4 @@ export {
 } from "./registry.js";
 export { evenSize, isValidSize, SIZE_MAX, SIZE_MIN, SIZE_PRESETS } from "./sizes.js";
 export { isTemplateText, templateText } from "./text.js";
+export type { CreateResult, NewProjectRequest } from "./types.js";

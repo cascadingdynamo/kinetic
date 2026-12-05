@@ -68,7 +68,7 @@ export function workTracker(): WorkTracker {
 }
 
 /** Calls that wait for a person (a native dialog), not for the app: never counted. */
-const UNTRACKED = new Set(["project:openDialog"]);
+const UNTRACKED = new Set(["project:openDialog", "project:chooseParent"]);
 
 /**
  * Wraps `ipcMain.handle` (before the app registers its handlers) and the state store's

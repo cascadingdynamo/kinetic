@@ -1,0 +1,231 @@
+/**
+ * The bridge side of New Project in main: the request check, the startup that fills main's
+ * template registry, `project:newDefaults` precedence, `project:create` (stores the folder,
+ * opens the project, refuses a window that isn't the UI) and `project:chooseParent`.
+ */
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { whenBackupsWritten } from "../../src/main/keyed-file.js";
+
+type Handler = (e: unknown, ...args: unknown[]) => unknown;
+const handlers = new Map<string, Handler>();
+const picked: { options?: unknown; result: { canceled: boolean; filePaths: string[] } } = {
+  result: { canceled: true, filePaths: [] },
+};
+
+vi.mock("electron", () => ({
+  ipcMain: {
+    handle: (channel: string, fn: Handler) => handlers.set(channel, fn),
+    removeHandler: (channel: string) => handlers.delete(channel),
+    on: () => {},
+    removeAllListeners: () => {},
+  },
+  BrowserWindow: { fromWebContents: () => undefined },
+  clipboard: { writeText: () => {} },
+  dialog: {
+    showOpenDialog: async (...a: unknown[]) => {
+      picked.options = a[a.length - 1];
+      return picked.result;
+    },
+  },
+  shell: {},
+}));
+
+const opened: string[] = [];
+let openFails = false;
+vi.mock("../../src/main/project-session.js", () => {
+  class FakeSession {
+    constructor(readonly dir: string) {}
+    static async open(dir: string, send: (p: unknown) => void) {
+      opened.push(dir);
+      if (openFails) throw new Error("can't open that");
+      send({ dir, name: "p", load: {}, problems: [], changed: [], reason: "open", writes: 0 });
+      return new FakeSession(dir);
+    }
+    noteWrite() {
+      return 1;
+    }
+    close() {}
+  }
+  return { ProjectSession: FakeSession };
+});
+
+const { registerBridgeHandlers } = await import("../../src/main/ipc.js");
+const { readNewProjectRequest } = await import("../../src/main/templates/request.js");
+const { SettingsService, SettingsStores } = await import("../../src/main/settings.js");
+const { getTemplate } = await import("../../src/shared/templates/index.js");
+
+let home: string;
+let docs: string;
+let service: InstanceType<typeof SettingsService>;
+let dispose: () => void;
+const mainFrame = {};
+const wc = { mainFrame, isDestroyed: () => false, send: () => {} };
+const ui = { sender: wc, senderFrame: mainFrame };
+const call = (channel: string, ...args: unknown[]) => {
+  const h = handlers.get(channel);
+  if (!h) throw new Error(`no handler ${channel}`);
+  return Promise.resolve().then(() => h(ui, ...args));
+};
+const req = (over: Record<string, unknown> = {}) => ({
+  templateId: "blank",
+  width: 1920,
+  height: 1080,
+  name: "Film",
+  parent: join(docs ?? "/p", "Kinetic"),
+  ...over,
+});
+
+beforeEach(async () => {
+  handlers.clear();
+  opened.length = 0;
+  openFails = false;
+  picked.result = { canceled: true, filePaths: [] };
+  home = mkdtempSync(join(tmpdir(), "kinetic-np-home-"));
+  docs = mkdtempSync(join(tmpdir(), "kinetic-np-docs-"));
+  service = new SettingsService(await SettingsStores.load(home, {}));
+  const h = registerBridgeHandlers({
+    settings: service,
+    settingsNotices: [],
+    getWindow: () => ({ isDestroyed: () => false, webContents: wc }) as never,
+    documentsDir: docs,
+    resourceRoot: process.cwd(),
+    packaged: false,
+  });
+  dispose = () => h.dispose();
+});
+afterEach(async () => {
+  dispose();
+  await whenBackupsWritten();
+  rmSync(home, { recursive: true, force: true });
+  rmSync(docs, { recursive: true, force: true });
+});
+
+describe("main's template registry", () => {
+  it("has the built-ins once the bridge handlers are registered", () => {
+    expect(getTemplate("blank")).toBeDefined();
+    expect(getTemplate("example")).toBeDefined();
+  });
+});
+
+describe("readNewProjectRequest", () => {
+  it("returns the known fields of a good request", () => {
+    const r = req();
+    expect(readNewProjectRequest({ ...r, extra: 1 })).toEqual(r);
+  });
+  it.each([
+    ["null", null],
+    ["a string", "x"],
+    ["an array", []],
+    ["a missing field", { templateId: "blank", width: 1, height: 1, name: "a" }],
+    ["a non-string name", req({ name: 5 })],
+    ["a non-string parent", req({ parent: undefined })],
+    ["a non-string template", req({ templateId: 3 })],
+    ["a non-number width", req({ width: "1920" })],
+    ["a NaN height", req({ height: Number.NaN })],
+    ["a huge name", req({ name: "a".repeat(5000) })],
+  ])("refuses %s", (_label, x) => {
+    expect(() => readNewProjectRequest(x)).toThrow();
+  });
+});
+
+describe("project:newDefaults", () => {
+  it("the given parent wins, with its taken names", async () => {
+    const given = join(docs, "Given");
+    mkdirSync(join(given, "Film"), { recursive: true });
+    await service.state.update({ lastNewProjectParent: join(docs, "Last") });
+    expect(await call("project:newDefaults", given)).toEqual({ parent: given, taken: ["Film"] });
+  });
+  it("else the last parent used", async () => {
+    const last = join(docs, "Last");
+    mkdirSync(join(last, "A"), { recursive: true });
+    await service.state.update({ lastNewProjectParent: last });
+    expect(await call("project:newDefaults")).toEqual({ parent: last, taken: ["A"] });
+  });
+  it("else Documents/Kinetic, taken empty while it doesn't exist", async () => {
+    expect(await call("project:newDefaults")).toEqual({
+      parent: join(docs, "Kinetic"),
+      taken: [],
+    });
+  });
+  it("refuses a parent that isn't text", async () => {
+    await expect(call("project:newDefaults", 5)).rejects.toThrow();
+    await expect(call("project:newDefaults", "")).rejects.toThrow();
+  });
+});
+
+describe("project:create", () => {
+  it("makes the project, remembers the parent, opens it", async () => {
+    const r = await call("project:create", req());
+    const dir = join(docs, "Kinetic", "Film");
+    expect(r).toEqual({ ok: true, dir });
+    expect(existsSync(join(dir, "project.json"))).toBe(true);
+    expect(opened).toEqual([dir]);
+    expect(service.state.get().lastNewProjectParent).toBe(join(docs, "Kinetic"));
+    expect(service.state.get().recent[0]).toBe(dir);
+  });
+  it("a refusal stores nothing and opens nothing", async () => {
+    const r = await call("project:create", req({ name: "bad/name" }));
+    expect(r).toMatchObject({ ok: false, reason: "badName" });
+    expect(opened).toEqual([]);
+    expect(service.state.get().lastNewProjectParent).toBeUndefined();
+  });
+  it("an open that fails comes back as io, the folder stays", async () => {
+    openFails = true;
+    const r = await call("project:create", req());
+    expect(r).toMatchObject({ ok: false, reason: "io" });
+    expect(existsSync(join(docs, "Kinetic", "Film", "project.json"))).toBe(true);
+  });
+  it("throws on a malformed call before any disk work", async () => {
+    await expect(call("project:create", { name: 1 })).rejects.toThrow();
+    expect(existsSync(join(docs, "Kinetic"))).toBe(false);
+  });
+  it("only answers the UI window", async () => {
+    const other = { sender: { mainFrame: {} }, senderFrame: {} };
+    for (const [ch, ...a] of [
+      ["project:create", req()],
+      ["project:newDefaults"],
+      ["project:chooseParent", docs],
+    ] as const) {
+      const h = handlers.get(ch) as Handler;
+      await expect(Promise.resolve().then(() => h(other, ...a))).rejects.toThrow(/only available/);
+    }
+    expect(existsSync(join(docs, "Kinetic"))).toBe(false);
+  });
+});
+
+describe("project:chooseParent", () => {
+  it("shows the system picker at the start folder; null when cancelled", async () => {
+    expect(await call("project:chooseParent", docs)).toBeNull();
+    expect(picked.options).toMatchObject({
+      defaultPath: docs,
+      properties: ["openDirectory", "createDirectory"],
+    });
+    picked.result = { canceled: false, filePaths: ["/x/y"] };
+    expect(await call("project:chooseParent", docs)).toBe("/x/y");
+  });
+  it("refuses a start that isn't text", async () => {
+    await expect(call("project:chooseParent", 1)).rejects.toThrow();
+  });
+});
+
+describe("state.json", () => {
+  it("keeps lastNewProjectParent", async () => {
+    await service.state.update({ lastNewProjectParent: "/p" });
+    await whenBackupsWritten();
+    expect(JSON.parse(readFileSync(join(home, "state.json"), "utf8")).lastNewProjectParent).toBe(
+      "/p",
+    );
+  });
+});
+
+describe("StateSchema", () => {
+  it("parses an older file without lastNewProjectParent, and keeps one with it", async () => {
+    const { StateSchema } = await import("../../src/shared/state-schema.js");
+    expect(StateSchema.parse({ version: 1, recent: [] }).lastNewProjectParent).toBeUndefined();
+    expect(StateSchema.parse({ lastNewProjectParent: "/p" }).lastNewProjectParent).toBe("/p");
+    expect(StateSchema.safeParse({ lastNewProjectParent: 5 }).success).toBe(false);
+  });
+});

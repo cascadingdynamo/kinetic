@@ -19,6 +19,7 @@ import type {
   SettingsFileProblem,
 } from "./settings-transfer.js";
 import type { AppState } from "./state-schema.js";
+import type { CreateResult, NewProjectRequest } from "./templates/index.js";
 
 /** What main sends the UI when a project opens, reloads or disappears. */
 /** project.json's bytes before and after a write, as SHA-256 hex (main keeps the bytes). */
@@ -244,6 +245,20 @@ export interface KineticBridge {
     /** Shows the folder picker; the chosen folder, or null when cancelled. */
     openDialog(): Promise<string | null>;
     open(dir: string): Promise<OpenResult>;
+    /**
+     * Where New Project starts: `parent` as given, else the folder the last new project was made
+     * in, else Documents/Kinetic; and the names already in it (`taken`, files and folders), so
+     * the dialog can pick a free one.
+     */
+    newDefaults(parent?: string): Promise<{ parent: string; taken: string[] }>;
+    /**
+     * Makes a project from a template and opens it. On success the folder is remembered as the
+     * next default and the project is open (Recent and the payload follow) when this resolves; an
+     * open that fails comes back as `reason: "io"`. `message` is for Output only.
+     */
+    create(req: NewProjectRequest): Promise<CreateResult>;
+    /** The system folder picker (with a New Folder button) starting at `start`; null when cancelled. */
+    chooseParent(start: string): Promise<string | null>;
     /** Closes the open project (the next launch starts at the start screen). */
     close(): Promise<void>;
     /** Calls `cb` for each project payload; returns the unsubscribe function. */
