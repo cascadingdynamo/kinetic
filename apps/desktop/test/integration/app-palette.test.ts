@@ -859,3 +859,133 @@ describe("the ask stage", () => {
     expect(await app.ui(`document.querySelector('${ASK}') === null`)).toBe(true);
   });
 });
+
+/**
+ * The action line (#132, owner: "a fixed-height line under the list says what Enter does for the
+ * highlighted row, in plain words. For an unavailable row it gives the reason.").
+ */
+describe("the action line", () => {
+  const LINE = "document.querySelector('[data-palette] .k-palette-action')";
+  const WORDS = `${LINE}?.querySelector('.k-palette-action-words')?.textContent`;
+  const CAP = `${LINE}?.querySelector('.k-palette-action-key')`;
+  const ROW = "document.querySelector('[data-palette] .k-menu-row--active')";
+  const HEIGHT = `${LINE}?.getBoundingClientRect().height`;
+  const withProject = async () => {
+    const a = await launchApp({ size: [1280, 800], folder: EXAMPLE_PROJECT });
+    await until(a, "!!window.__kineticPreview?.store.getState().project");
+    return a;
+  };
+
+  it("a fixed-height line under the list says what Enter does for the highlighted row, in plain words", async () => {
+    app = await withProject();
+    await press(app, "K", ["control"]);
+    await until(app, "!!document.querySelector('[data-palette] [role=option]')");
+    for (let i = 0; i < 200 && (await app.ui(ACTIVE)) !== "Loop Playback"; i++) {
+      const seen = (await app.ui(ACTIVE)) as string;
+      const moved = app.expectChange(`${ACTIVE} !== ${JSON.stringify(seen)}`);
+      press(app, "Down");
+      await moved;
+    }
+    await until(app, `${WORDS} === "Turns Loop Playback on"`);
+    const height = (await app.ui(HEIGHT)) as number;
+    expect(height).toBeGreaterThan(0);
+    // under the list, and the key shown for the row that runs
+    expect(
+      await app.ui(
+        `${LINE}.getBoundingClientRect().top >= document.querySelector('[data-palette] [role=listbox]').getBoundingClientRect().bottom`,
+      ),
+    ).toBe(true);
+    expect(await app.ui(`getComputedStyle(${CAP}).visibility`)).toBe("visible");
+    // the next row's words, the same height
+    const next = app.expectChange(`${WORDS} !== "Turns Loop Playback on"`);
+    press(app, "Down");
+    await next;
+    expect(await app.ui(HEIGHT)).toBe(height);
+    // no results: an empty line, the same height
+    const none = app.expectChange("!!document.querySelector('[data-palette] .k-palette-empty')");
+    typeText(app, "zzqqxx");
+    await none;
+    expect(await app.ui(WORDS)).toBe("");
+    expect(await app.ui(HEIGHT)).toBe(height);
+    expect(await app.ui(`getComputedStyle(${CAP}).visibility`)).toBe("hidden");
+  });
+
+  it("for an unavailable row it gives the reason, and its Enter key is hidden with its box kept", async () => {
+    app = await launchApp({ size: [1280, 800] });
+    await app.ui(`(() => {
+      const t = window.__kineticTest;
+      t.registerPanel({ id: 'test.closed', title: 'Closed', component: () => null, defaultPlacement: 'right' });
+      const reg = t.commands.registerCommand;
+      reg({ id: 'test.live', title: 'Zqx A Live', category: 'View', run: () => {} });
+      reg({ id: 'test.bound', title: 'Zqx B Bound', category: 'View', needsPanel: 'test.closed', run: () => {} });
+      return 0;
+    })()`);
+    await find(app, "zqx", "Zqx A Live");
+    await until(app, `${WORDS} === "Runs Zqx A Live"`);
+    await app.waitFor(ANIMATIONS_DONE, { label: "the open animation finished" });
+    const box = (await app.ui(`JSON.stringify(${CAP}.getBoundingClientRect())`)) as string;
+    const height = (await app.ui(HEIGHT)) as number;
+    const done = app.expectChange(`${ACTIVE} === "Zqx B Bound"`);
+    press(app, "Down");
+    await done;
+    await until(app, `${WORDS} === "Needs the Closed panel on screen"`);
+    expect(await app.ui(`getComputedStyle(${CAP}).visibility`)).toBe("hidden");
+    expect(await app.ui(`JSON.stringify(${CAP}.getBoundingClientRect())`)).toBe(box);
+    expect(await app.ui(HEIGHT)).toBe(height);
+    // the line is hidden from assistive technology; the row says the same words once
+    expect(await app.ui(`${LINE}.closest('[aria-hidden=true]') !== null`)).toBe(true);
+    expect(await app.ui(`${ROW}.getAttribute('aria-description')`)).toBe(await app.ui(WORDS));
+  });
+
+  it("with no project open, a row that needs one gives its reason in the line too (#174)", async () => {
+    app = await launchApp({ size: [1280, 800] });
+    await find(app, "save layout", "Save Layout Preset…");
+    await until(app, `${WORDS} === "Open a project first"`);
+    expect(await app.ui(`getComputedStyle(${CAP}).visibility`)).toBe("hidden");
+    expect((await app.ui(`${CAP}.getBoundingClientRect().width`)) as number).toBeGreaterThan(0);
+    expect(await app.ui(`${ROW}.getAttribute('aria-description')`)).toBe("Open a project first");
+  });
+
+  it("the line is aria-hidden, and the highlighted option's aria-description equals its words", async () => {
+    app = await withProject();
+    await find(app, "loop playback", "Loop Playback");
+    await until(app, `${WORDS} === "Turns Loop Playback on"`);
+    expect(await app.ui(`${LINE}.getAttribute('aria-hidden')`)).toBe("true");
+    expect(await app.ui(`${ROW}.getAttribute('aria-description')`)).toBe("Turns Loop Playback on");
+  });
+
+  it("the ask stage has no action line", async () => {
+    app = await withProject();
+    await find(app, "go to frame", "Go to Frame…");
+    await until(app, `!!${LINE}`);
+    const asking = app.expectChange("!!document.querySelector('[data-palette-ask]')");
+    press(app, "Enter");
+    await asking;
+    expect(await app.ui(`${LINE} === null`)).toBe(true);
+  });
+
+  it("a setting row's line is 'Opens Settings at Appearance', and no row in the sheet says restart", async () => {
+    app = await withProject();
+    await find(app, "interface size", "Interface Size");
+    await until(app, `${WORDS} === "Opens Settings at Appearance"`);
+    // every row highlighted in turn, from a fresh list
+    press(app, "Escape");
+    await until(app, `!${PALETTE}`);
+    press(app, "K", ["control"]);
+    await until(app, "!!document.querySelector('[data-palette] [role=option]')");
+    const n = (await app.ui(
+      "document.querySelectorAll('[data-palette] [role=option]').length",
+    )) as number;
+    for (let i = 0; i < n; i++) {
+      const seen = (await app.ui(ACTIVE)) as string;
+      expect(
+        await app.ui("document.querySelector('[data-palette]').textContent"),
+        seen,
+      ).not.toMatch(/restart/i);
+      if (i === n - 1) break;
+      const done = app.expectChange(`${ACTIVE} !== ${JSON.stringify(seen)}`);
+      press(app, "Down");
+      await done;
+    }
+  });
+});

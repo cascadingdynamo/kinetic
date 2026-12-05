@@ -217,6 +217,7 @@
      counts, and --k-text is opaque) */
   --k-fade-end: linear-gradient(to right, var(--k-text) calc(100% - 20px), transparent);
   --k-palette-head-h: 24px; /* a section header in the unfiltered palette list (the area) */
+  --k-palette-action-h: 32px; /* the action line under the palette list: always this tall, with words or without */
   --k-palette-chip-w: 160px; /* the ask stage's chip (the asking command's name) at its widest; a longer name ends in "…" */
   --k-palette-chip-h: 20px; /* the ask stage's chip, inside the field's 28px box */
   --k-field-enter-h: 24px; /* the Enter button at an asking field's end: 24px meets WCAG 2.5.8 */

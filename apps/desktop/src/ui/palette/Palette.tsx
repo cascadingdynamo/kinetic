@@ -29,6 +29,7 @@
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { PALETTE_ROWS_ID } from "../../shared/settings/core.js";
 import { t, userText } from "../../shared/strings/index.js";
+import { formatShortcut } from "../commands/keys.js";
 import {
   getPaletteStage,
   type PaletteListPlace,
@@ -38,6 +39,7 @@ import {
   usePaletteStage,
 } from "../commands/overlays.js";
 import { Dialog } from "../look/kit/Dialog.js";
+import { Kbd } from "../look/kit/Kbd.js";
 import { endHeldKeystrokes } from "../look/kit/keystroke.js";
 import { MenuRow } from "../look/kit/MenuRow.js";
 import { TextField } from "../look/kit/TextField.js";
@@ -217,6 +219,29 @@ function PaletteBody({ close, at }: { close: () => void; at: PaletteListPlace | 
           })}
         </div>
       )}
+      <ActionLine entry={results[active]} />
+    </div>
+  );
+}
+
+/**
+ * The action line (owner: "a fixed-height line under the list says what Enter does for the
+ * highlighted row, in plain words. For an unavailable row it gives the reason."): the same words
+ * the highlighted option carries as its description, so the line is `aria-hidden` (one voice per
+ * fact). The Enter key shows only where Enter acts; it is hidden, its box kept, on an unavailable
+ * row and with no row, so the line never changes its size.
+ */
+function ActionLine({ entry }: { entry: ListedEntry | undefined }) {
+  const words = entry === undefined ? "" : (entry.unavailable ?? entry.does());
+  const acts = entry !== undefined && entry.unavailable === undefined;
+  return (
+    <div className="k-palette-action" aria-hidden="true">
+      <span className="k-palette-action-words">{words}</span>
+      <span
+        className={acts ? "k-palette-action-key" : "k-palette-action-key k-palette-action-key--off"}
+      >
+        <Kbd>{formatShortcut("Enter")}</Kbd>
+      </span>
     </div>
   );
 }

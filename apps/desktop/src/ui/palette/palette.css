@@ -57,3 +57,26 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+/* The action line under the list (Palette.tsx): always --k-palette-action-h tall, its words at the
+   start and the Enter key at the end. Never shrinks, so the list gives up the room in a short
+   window. The key is hidden, its box kept, where Enter does nothing. */
+.k-palette-action {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--k-space-3);
+  height: var(--k-palette-action-h);
+  padding: 0 var(--k-space-2);
+  color: var(--k-dim);
+  font-size: var(--k-text-sm);
+}
+.k-palette-action-words {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.k-palette-action-key--off {
+  visibility: hidden;
+}
