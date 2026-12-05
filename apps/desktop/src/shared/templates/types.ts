@@ -1,0 +1,24 @@
+/** The shape of a template entry (ADR 0013); the registry checks and holds them. */
+import type { StringKey } from "../strings/index.js";
+
+/**
+ * How a template makes its files. `generated`: a minimal project.json at the chosen size.
+ * `resource`: a folder that ships with the app, copied and then set to the chosen size; `path` is
+ * relative to the resource root, `/`-separated.
+ */
+export type TemplateSource = { kind: "generated" } | { kind: "resource"; path: string };
+
+/** One template: its card (title, default size) and how it makes its files. */
+export interface TemplateDef {
+  /** Bare for a built-in (`blank`), else `<owner>.<name>`. */
+  id: string;
+  /** The card's name: a strings key. */
+  title: StringKey;
+  /** The name the Name field starts with: a strings key ("Untitled"). */
+  defaultName: StringKey;
+  /** The size chosen when the template is picked, in pixels: whole, even, 16–7680. */
+  defaultSize: { width: number; height: number };
+  source: TemplateSource;
+  /** A picture inside the template's folder for its card (later sources; built-ins draw a frame). */
+  thumbnail?: string;
+}

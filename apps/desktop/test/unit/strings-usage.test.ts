@@ -17,7 +17,33 @@ import { isUiScript, KEY_SHAPE, keyCalls, textLiterals, UI_DIR, uiFiles } from "
  * Keys allowed to be unused, each with its reason. A stale entry (a key that is used, or that
  * English no longer has) fails, so the list only shrinks.
  */
-const UNUSED_OK: Record<string, string> = {};
+/** The New Project dialog's words (#59): added with the registry, read once the dialog is built. */
+const NEW_PROJECT_DIALOG = "the New Project dialog (#59) is built in a later task of its plan";
+const UNUSED_OK: Record<string, string> = {
+  "newProject.title": NEW_PROJECT_DIALOG,
+  "newProject.startFrom": NEW_PROJECT_DIALOG,
+  "newProject.size": NEW_PROJECT_DIALOG,
+  "newProject.size.custom": NEW_PROJECT_DIALOG,
+  "newProject.width": NEW_PROJECT_DIALOG,
+  "newProject.height": NEW_PROJECT_DIALOG,
+  "newProject.fps": NEW_PROJECT_DIALOG,
+  "newProject.name": NEW_PROJECT_DIALOG,
+  "newProject.folder": NEW_PROJECT_DIALOG,
+  "newProject.chooseFolder": NEW_PROJECT_DIALOG,
+  "newProject.search": NEW_PROJECT_DIALOG,
+  "newProject.noMatch": NEW_PROJECT_DIALOG,
+  "newProject.create": NEW_PROJECT_DIALOG,
+  "newProject.error.empty": NEW_PROJECT_DIALOG,
+  "newProject.error.badChars": NEW_PROJECT_DIALOG,
+  "newProject.error.trailing": NEW_PROJECT_DIALOG,
+  "newProject.error.reserved": NEW_PROJECT_DIALOG,
+  "newProject.error.tooLong": NEW_PROJECT_DIALOG,
+  "newProject.error.taken": NEW_PROJECT_DIALOG,
+  "newProject.error.io": NEW_PROJECT_DIALOG,
+  "newProject.error.badName": NEW_PROJECT_DIALOG,
+  "newProject.error.badSize": NEW_PROJECT_DIALOG,
+  "newProject.error.noTemplate": NEW_PROJECT_DIALOG,
+};
 
 /** The keys one source uses, once each: `t("…")` keys, and key-shaped literals given as text. */
 export function usedKeys(src: string): string[] {

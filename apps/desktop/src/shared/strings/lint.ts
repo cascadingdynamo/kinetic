@@ -351,6 +351,7 @@ export const BUTTON_VERBS: readonly string[] = [
   "Remove",
   "Keep",
   "Add",
+  "Create",
   "Move",
   "Rename",
   "Delete",

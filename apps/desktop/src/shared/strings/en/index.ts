@@ -3,6 +3,7 @@ import { dock } from "./dock.js";
 import { errorsAndWrites } from "./errors-and-writes.js";
 import { layout } from "./layout.js";
 import { menus } from "./menus.js";
+import { newProject } from "./new-project.js";
 import { outputChecks } from "./output-checks.js";
 import { preview } from "./preview.js";
 import { safeZones } from "./safe-zones.js";
@@ -26,6 +27,7 @@ export const areas = {
   "safe-zones": safeZones,
   layout: layout,
   "output-checks": outputChecks,
+  "new-project": newProject,
 } as const;
 
 /**
@@ -45,4 +47,5 @@ export const en = {
   ...safeZones,
   ...layout,
   ...outputChecks,
+  ...newProject,
 } as const;
