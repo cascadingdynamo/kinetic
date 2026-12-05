@@ -1,4 +1,4 @@
-import type { PropDef } from "@kinetic/engine";
+import { BUILTIN_MODIFIERS, type ModifierRegistry, type PropDef } from "@kinetic/engine";
 
 /**
  * What an operation may know besides the document (spec §4.1).
@@ -8,12 +8,17 @@ import type { PropDef } from "@kinetic/engine";
  * such as when the components failed to compile. An operation that needs a component's props
  * refuses with a plain reason without it; every other operation still works.
  *
+ * `modifiers`: the modifier types this version knows, by type, with their props. Operations look
+ * a modifier's props up here, never in the engine's built-in list directly, so a registry that
+ * gains types (plugins) needs no change in the operations. Main passes the built-ins.
+ *
  * `newId`: a fresh id with the given prefix (`c` clip, `t` track, `k` keyframe, `m` modifier,
  * `a` asset). The ids are random, not checked against a document: operations take them through
  * `freshId`, which skips any the document already holds.
  */
 export interface OperationContext {
   components: ReadonlyMap<string, { props: Record<string, PropDef> }> | null;
+  modifiers: ModifierRegistry;
   newId(prefix: IdPrefix): string;
 }
 
@@ -33,11 +38,15 @@ function randomId(prefix: IdPrefix): string {
   return s;
 }
 
-/** The context main and the CLI run operations with: random ids, and the component table if any. */
+/**
+ * The context main and the CLI run operations with: random ids, the component table if any, and
+ * the modifier registry (the built-ins unless given).
+ */
 export function createOperationContext(
   components: OperationContext["components"] = null,
+  modifiers: ModifierRegistry = BUILTIN_MODIFIERS,
 ): OperationContext {
-  return { components, newId: randomId };
+  return { components, modifiers, newId: randomId };
 }
 
 /** An id from `ctx.newId` that is not in `taken`; it is added to `taken`. */

@@ -4,7 +4,13 @@
  * the keyframe rules: moveClip moves every key by the delta, trimClip keeps keys, splitClip keeps
  * the motion of both halves.
  */
-import { defineComponent, p, resolveFrame } from "@kinetic/engine";
+import {
+  BUILTIN_MODIFIERS,
+  defineComponent,
+  defineModifier,
+  p,
+  resolveFrame,
+} from "@kinetic/engine";
 import { describe, expect, it } from "vitest";
 import {
   addClip,
@@ -634,9 +640,7 @@ describe("ids from the context never collide with the document", () => {
   });
 });
 
-describe("modifier keys (modifier types arrive with the modifier registry)", () => {
-  // Until then every modifier is an unknown-modifier error; an error the clip already had is not
-  // a new one, so these changes are allowed.
+describe("modifier keys", () => {
   function withBlur(): ProjectDoc {
     const d = doc();
     const c2 = trackOf(d, 0).clips[1] as Obj;
@@ -710,5 +714,37 @@ describe("a project component never shadows a built-in in the checks", () => {
     };
     const r = applyOperation(doc(), call, testContext(table));
     expect(r).toHaveProperty("problem");
+  });
+});
+
+describe("modifier props are checked with the context's modifier registry", () => {
+  const Glow = defineModifier<unknown>({
+    type: "Glow",
+    props: { strength: p.number({ min: 0 }) },
+    apply: () => {},
+  });
+  const withGlow = (strength: unknown) => ({
+    type: "addClip",
+    payload: {
+      track: "t2",
+      clip: clip("n1", 0, 10, { modifiers: [{ id: "m9", type: "Glow", props: { strength } }] }),
+    },
+  });
+  const ctxWith = () => ({
+    ...testContext(),
+    modifiers: new Map([...BUILTIN_MODIFIERS, ["Glow", Glow]]),
+  });
+
+  it("knows a modifier the registry passed in has", () => {
+    const r = applyOperation(doc(), withGlow(3), ctxWith());
+    if ("problem" in r) throw new Error(r.problem);
+  });
+
+  it("checks its props by that registry's definition", () => {
+    expect(applyOperation(doc(), withGlow("lots"), ctxWith())).toHaveProperty("problem");
+  });
+
+  it("refuses a modifier the registry doesn't have", () => {
+    expect(applyOperation(doc(), withGlow(3), testContext())).toHaveProperty("problem");
   });
 });

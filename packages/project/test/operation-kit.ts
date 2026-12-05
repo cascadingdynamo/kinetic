@@ -41,13 +41,14 @@ export interface Case {
 /** A context with predictable ids: `c_1`, `k_2`, ... (one counter for every prefix). */
 export function testContext(components: ComponentRegistry | null = registry): OperationContext {
   let n = 0;
-  return { components, newId: (prefix) => `${prefix}_${++n}` };
+  return { components, modifiers: BUILTIN_MODIFIERS, newId: (prefix) => `${prefix}_${++n}` };
 }
 
 /** A context whose `newId` throws: for Undo and Redo, which must carry every id they need. */
 export function noNewIds(components: ComponentRegistry | null = registry): OperationContext {
   return {
     components,
+    modifiers: BUILTIN_MODIFIERS,
     newId: () => {
       throw new Error("Undo and Redo must not make new ids");
     },
