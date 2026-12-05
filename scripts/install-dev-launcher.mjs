@@ -67,9 +67,10 @@ const lines = [
   `Exec=env ELECTRON_RUN_AS_NODE=1 ${quote(electron)} ${quote(launchDev)}`,
   "Terminal=false",
   "Categories=AudioVideo;Video;",
-  // The app's Wayland app_id / X11 WM_CLASS (WM_CLASS in apps/desktop/src/main/app-identity.ts):
-  // the taskbar finds this entry, and its icon, through it.
-  "StartupWMClass=kinetic",
+  // An unpackaged run's Wayland app_id / X11 WM_CLASS (DEV_WM_CLASS in
+  // apps/desktop/src/main/app-identity.ts), the same as this file's name: the title bar and the
+  // taskbar find this entry, and its icon, through it.
+  "StartupWMClass=kinetic-dev",
 ];
 if (existsSync(icon)) lines.push(`Icon=${icon}`);
 const text = `${lines.join("\n")}\n`;

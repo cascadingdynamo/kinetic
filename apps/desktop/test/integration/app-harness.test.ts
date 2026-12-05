@@ -6,7 +6,7 @@
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
   type AppHarness,
   EXAMPLE_PROJECT,
@@ -496,5 +496,46 @@ describe("app harness", () => {
     const { error } = await settleOutcome(a);
     expect(error).toMatch(/settle: the page was reloaded after marker \d+ was counted/);
     await a.settle();
+  });
+});
+
+describe("input from a test that has ended", () => {
+  let shared: AppHarness;
+  let letGo: () => void = () => {};
+  const held = new Promise<void>((r) => {
+    letGo = r;
+  });
+  let bodyDone: () => void = () => {};
+  const finished = new Promise<void>((r) => {
+    bodyDone = r;
+  });
+  let late: unknown = "not yet";
+  beforeAll(async () => {
+    shared = await launchApp({ size: [1280, 800], folder: EXAMPLE_PROJECT });
+  });
+  afterAll(async () => {
+    await shared?.quit();
+  });
+
+  // it.fails: the timeout is this test's expected end; its body runs on until the next test
+  // lets it go
+  it.fails("a body that outlives its timeout keeps running", { timeout: 100 }, async () => {
+    await held;
+    try {
+      press(shared, "a"); // after the timeout: this test is over
+      late = undefined;
+    } catch (e) {
+      late = e;
+    }
+    bodyDone();
+  });
+
+  it("its late input is refused and never reaches the next test", async () => {
+    letGo();
+    await finished;
+    expect(late).toBeInstanceOf(Error);
+    expect((late as Error).message).toMatch(/input after the test ended/);
+    shared.input({ type: "mouseMove", x: 5, y: 5 }); // this test's own input still goes through
+    await shared.settle();
   });
 });

@@ -42,13 +42,22 @@ export const SLEEP_OPT_OUTS: Record<string, SleepOptOut> = {
     reason: "the point of the test: two captures 500 ms apart must be identical (time passing).",
     lines: ["await new Promise((r) => setTimeout(r, 500));"],
   },
-  "apps/desktop/test/integration/app-layout.test.ts": {
+  "apps/desktop/test/integration/app-layout-suite.ts": {
     reason: MENU_WINDOW,
     lines: [
       "const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));",
       "await sleep(350);",
       "await sleep(350);",
     ],
+  },
+  // the suite's two waits above sit inside defineLayoutTests, so each call of it is listed too
+  "apps/desktop/test/integration/app-layout-small.test.ts": {
+    reason: MENU_WINDOW,
+    lines: ["defineLayoutTests([[1280, 800]]);"],
+  },
+  "apps/desktop/test/integration/app-layout-large.test.ts": {
+    reason: MENU_WINDOW,
+    lines: ["defineLayoutTests([[2259, 1271]]);"],
   },
 };
 

@@ -12,7 +12,7 @@ import { afterEach, describe, expect, it } from "vitest";
 // @ts-expect-error plain .mjs script
 import * as stress from "../test-integration-stress.mjs";
 
-const { parseArgs, memoryVerdict, finalCode, runEnv } = stress;
+const { parseArgs, memoryVerdict, finalCode, runEnv, runKey, stressEstimateMs } = stress;
 const RUNNER = join(dirname(fileURLToPath(import.meta.url)), "..", "test-integration-stress.mjs");
 const GB = 2 ** 30;
 
@@ -25,6 +25,7 @@ describe("parseArgs", () => {
       minMemGb: 2.5,
       gpuDelay: 0,
       selfTest: false,
+      hold: {},
     });
   });
 
@@ -40,11 +41,42 @@ describe("parseArgs", () => {
       minMemGb: 0,
       gpuDelay: 0,
       selfTest: false,
+      hold: {},
     });
     expect(parseArgs(["--self-test"], { cpus: 4 }).selfTest).toBe(true);
     expect(parseArgs(["--load", "0"], { cpus: 4 }).load).toBe(0);
     expect(parseArgs(["--gpu-delay", "12"], { cpus: 4, platform: "linux" }).gpuDelay).toBe(12);
     expect(parseArgs(["--gpu-delay=1.5"], { cpus: 4, platform: "linux" }).gpuDelay).toBe(1.5);
+  });
+
+  it("takes the heavy lock's hold flags among its own (#176)", () => {
+    expect(
+      parseArgs(["a.test.ts", "--long", "ten runs for #88", "--runs", "10", "--needed-by=PR #9"], {
+        cpus: 2,
+      }),
+    ).toMatchObject({
+      files: ["a.test.ts"],
+      runs: 10,
+      hold: { longReason: "ten runs for #88", neededBy: "PR #9" },
+    });
+    expect(() => parseArgs(["--long"], { cpus: 2 })).toThrow(/--long needs a reason/);
+  });
+
+  it("estimates the hold as the runs times one run's last time, else the kind's typical time", () => {
+    const none = () => null;
+    const MIN = 60_000;
+    expect(stressEstimateMs(parseArgs([], { cpus: 2 }), none)).toBe(3 * 15 * MIN);
+    expect(stressEstimateMs(parseArgs(["a.test.ts", "--runs", "2"], { cpus: 2 }), none)).toBe(
+      2 * 10 * MIN,
+    );
+    const seen = (k: string) => (k === runKey(["a.test.ts"]) ? 4 * MIN : null);
+    // a recorded time gets a margin: max(1.5 x, x + 10 min)
+    expect(stressEstimateMs(parseArgs(["a.test.ts", "--runs", "5"], { cpus: 2 }), seen)).toBe(
+      30 * MIN,
+    );
+    const plain = (k: string) => (k === "integration a.test.ts" ? 3 * MIN : null);
+    expect(stressEstimateMs(parseArgs(["a.test.ts"], { cpus: 2 }), plain)).toBe(19 * MIN);
+    expect(stressEstimateMs(parseArgs(["--estimate", "50"], { cpus: 2 }), none)).toBe(50 * MIN);
   });
 
   it("passes the GPU delay to each run only when asked for", () => {

@@ -21,6 +21,9 @@ export const SAFE_ZONES_SHOW_OPTIONAL_ID = "kinetic.preview.safeZones.showOption
 /** The Safe Zones chooser's set, remembered per project (project-local). */
 export const SAFE_ZONES_LAST_SET_ID = "kinetic.preview.safeZones.lastSet";
 
+/** Show Time Ruler: the scrub bar above the Preview's transport (user, off by default). */
+export const SCRUB_BAR_ID = "kinetic.preview.scrubBar.show";
+
 /** The error line a check returns, as a `message:` value so the key-usage check sees the key. */
 const FILE_MISSING = { message: "settings.editing.editorCommand.fileMissing" } as const;
 
@@ -61,6 +64,8 @@ export const CORE_SETTINGS: AnySettingDef[] = [
     title: "settings.appearance.language.title",
     keywords: ["locale", "translation"],
     applies: "restart",
+    // the language is individual: its row never offers "back to English"
+    rowReset: false,
     // chosen by the page before its first render (ui/settings/language.ts)
     appliesIn: "page",
     agent: "allowed",
@@ -188,6 +193,19 @@ export const CORE_SETTINGS: AnySettingDef[] = [
     default: null,
     schema: LastSetSchema,
     title: "settings.preview.safeZones.lastSet.title",
+    applies: "live",
+    agent: "allowed",
+    since: SINCE,
+  }),
+  defineSetting({
+    id: SCRUB_BAR_ID,
+    section: "preview",
+    scope: "user",
+    kind: { type: "boolean" },
+    default: false,
+    title: "settings.preview.scrubBar.show.title",
+    description: "settings.preview.scrubBar.show.description",
+    keywords: ["scrub bar", "time ruler", "timeline", "playhead"],
     applies: "live",
     agent: "allowed",
     since: SINCE,

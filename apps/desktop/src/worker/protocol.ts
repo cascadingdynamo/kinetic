@@ -2,11 +2,18 @@
  * Messages between the render host page and the render worker (postMessage), and between the
  * main process and the host page (IPC through the preload). Plain data only (structured clone).
  */
-import type { ClipError } from "@kinetic/engine";
+import type { Bounds, ClipError } from "@kinetic/engine";
 import type { Problem } from "@kinetic/project";
 import type { ComponentInfo } from "./describe-components.js";
 
 export type AssetKind = "image" | "font" | "audio";
+
+/**
+ * Content boxes of the frame's drawn clips, by clip id, in each clip's local units before its
+ * transform (Preview handles draw around them). Only clips whose component declares bounds are
+ * listed; null when its bounds failed.
+ */
+export type ClipBoundsMap = Record<string, Bounds | null>;
 
 export interface LoadAsset {
   id: string;
@@ -65,9 +72,15 @@ export type FromWorker =
   | { type: "drawing"; clipId: string; component: string; frame: number }
   /** All clips of the frame are drawn (disarms the per-clip watchdog). */
   | { type: "drew"; frame: number }
-  | { type: "frame"; png: Uint8Array; clipErrors: ClipError[] }
+  | { type: "frame"; png: Uint8Array; clipErrors: ClipError[]; bounds: ClipBoundsMap }
   /** Answer to `bitmap`: the worker canvas's own pixels (transferToImageBitmap, transferred). */
-  | { type: "bitmap"; frame: number; bitmap: ImageBitmap; clipErrors: ClipError[] }
+  | {
+      type: "bitmap";
+      frame: number;
+      bitmap: ImageBitmap;
+      clipErrors: ClipError[];
+      bounds: ClipBoundsMap;
+    }
   | { type: "progress"; done: number; total: number }
   | { type: "done"; mp4: Uint8Array; clipErrors: ClipError[] }
   /** `blocked`: the project has errors that make it unrenderable (see the `loaded` problems). */
@@ -105,7 +118,13 @@ export type HostReply =
       components: Record<string, ComponentInfo>;
     }
   | { type: "inspected"; jobId: number; components: Record<string, ComponentInfo> }
-  | { type: "frame"; jobId: number; png: Uint8Array; clipErrors: ClipError[] }
+  | {
+      type: "frame";
+      jobId: number;
+      png: Uint8Array;
+      clipErrors: ClipError[];
+      bounds: ClipBoundsMap;
+    }
   | { type: "progress"; jobId: number; done: number; total: number }
   | { type: "done"; jobId: number; mp4: Uint8Array; clipErrors: ClipError[] }
   | { type: "fatal"; jobId: number; message: string; blocked?: boolean };

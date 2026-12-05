@@ -92,15 +92,17 @@ async function settle(): Promise<void> {
 const APP_TOASTS =
   "[...document.querySelectorAll('.k-toasts:not(.k-toasts--inline) .k-toast-text')].map((t) => t.textContent)";
 /**
- * The app's toast stack as the baselines have it: the Compact layout hint (it has actions, so it
- * stays) and nothing else. A timed toast the app raises near the shot (a watcher's "project
- * reloaded" on the shared example project, a late notice) would cover part of the page.
+ * The app's toast stack as the baselines have it: the showcase's own sample toast with choices
+ * (the showcase raises it; it has actions, so it stays) and nothing else. A timed toast the app
+ * raises near the shot (a watcher's "project reloaded" on the shared example project, a late
+ * notice) would cover part of the page.
  */
-const ONLY_COMPACT_TOAST = `(() => { const t = ${APP_TOASTS}; return t.length === 1 && t[0] === "The Compact layout fits this window better"; })()`;
+const COMPACT_TEXT = "The Compact layout fits this window better";
+const ONLY_COMPACT_TOAST = `(() => { const t = ${APP_TOASTS}; return t.length === 1 && t[0] === "${COMPACT_TEXT}"; })()`;
 
 async function shot(name: string, ctx: { skip: (why: string) => never }): Promise<Buffer> {
   await app.waitFor(ONLY_COMPACT_TOAST, {
-    label: "the toast stack holds only the Compact layout hint",
+    label: "the toast stack holds only the showcase sample toast",
   });
   await settle();
   const png = await app.capture();
@@ -127,6 +129,14 @@ beforeAll(async () => {
   userDataDir = newProfileDir();
   app = await launchApp({ folder: EXAMPLE_PROJECT, size: SIZE, userDataDir });
   await app.reducedMotion(true);
+  // The project is open (the baselines have its menu bar) and the window is narrow, so the app
+  // raises its own Compact suggestion; it is answered here, and the showcase raises its own sample.
+  await app.waitFor(`${APP_TOASTS}.includes("${COMPACT_TEXT}")`, {
+    label: "the app's Compact suggestion is up",
+  });
+  await app.ui(
+    "(() => { const s = window.__kineticPreview.store.getState(); s.toasts.forEach((t) => s.dismissToast(t.id)); return true; })()",
+  );
   await app.ui("location.hash = '#kit'");
   await vi.waitFor(
     async () => expect(await app.ui("!!document.querySelector('.k-kit')")).toBe(true),

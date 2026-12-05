@@ -36,6 +36,7 @@ const RUN_SIZE = "kinetic.output.runSizeMb";
 const INCLUDE = "kinetic.output.reportIncludeOutput";
 const SYSTEM = "kinetic.output.reportIncludeSystem";
 const SHOW_OPTIONAL = "kinetic.preview.safeZones.showOptional";
+const SHOW_RULER = "kinetic.preview.scrubBar.show";
 
 const nothingChanged = { isChanged: () => false };
 const ids = (query: string, state: { isChanged(id: string): boolean } = nothingChanged) =>
@@ -180,9 +181,18 @@ describe("a palette entry per setting", () => {
   it("one per setting with a row, in the Settings group, palette only, named by its title", () => {
     const shown = entries();
     expect(shown.map((c) => c.id)).toEqual(
-      [UI_SCALE, LANGUAGE, EDITOR, TIME_FORMAT, RUNS, RUN_SIZE, INCLUDE, SYSTEM, SHOW_OPTIONAL].map(
-        settingCommandId,
-      ),
+      [
+        UI_SCALE,
+        LANGUAGE,
+        EDITOR,
+        TIME_FORMAT,
+        RUNS,
+        RUN_SIZE,
+        INCLUDE,
+        SYSTEM,
+        SHOW_OPTIONAL,
+        SHOW_RULER,
+      ].map(settingCommandId),
     );
     expect(shown.every((c) => c.category === "Settings" && c.menu === false)).toBe(true);
     expect(shown[0]?.title).toBe("Interface Size");

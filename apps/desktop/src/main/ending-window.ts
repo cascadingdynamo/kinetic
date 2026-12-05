@@ -1,6 +1,6 @@
 /**
- * The window during the ending (`pageDone` in end-run.ts): once the page has saved it isn't
- * needed, so the window goes, as a window frozen on screen through the last writes looks hung. A
+ * The window during the ending (`hideWindow` in end-run.ts): it goes as the ending starts (the
+ * page still saves while hidden), as a window frozen on screen through the saves looks hung. A
  * restart's relaunch shows the new window; if the app runs on after all (a failed restart, a quit
  * a question cancelled) it is shown again. A window that isn't visible (a test's) is left alone.
  */

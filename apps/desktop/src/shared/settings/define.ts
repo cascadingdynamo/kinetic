@@ -229,6 +229,11 @@ export function resolveValue<D extends AnySettingDef>(
   return { value: value as ValueOf<D>, bad: false };
 }
 
+/** Whether its row offers a reset button (`rowReset`). */
+export function hasRowReset(def: AnySettingDef): boolean {
+  return def.rowReset !== false;
+}
+
 export function agentAccessOf(def: AnySettingDef): AgentAccess {
   return def.agent ?? "ask";
 }

@@ -27,8 +27,9 @@ export interface Driver {
   closeToQuit(): Promise<void>;
   /** Kills Electron the hard way (no clean exit); the diagnostics folder is kept. */
   kill(): Promise<void>;
-  /** Stops Electron and deletes `diagDir` (unless KEEP_TEST_DIAGNOSTICS is set). */
-  quit(): Promise<void>;
+  /** Stops Electron and deletes `diagDir` (unless KEEP_TEST_DIAGNOSTICS is set). Resolves with
+      how often the window was hidden (an app driver that counts it). */
+  quit(): Promise<{ windowHides: number | undefined }>;
 }
 
 let built = false;
@@ -299,9 +300,9 @@ export async function startDriver(
     if (notes.length > 0) throw new Error(`ending the app: ${notes.join("; ")}`);
   };
   /** Starts the app's own quit (`start`) and waits for its exit: a quit ends the session first,
-      its bounded steps included (the page and the writes share one deadline, then the log's
-      slice: `endingBoundMs`, longer on a slow disk and on Windows), so this hang guard is that
-      plus the exit's own 3 s. */
+      its bounded steps included (the page and the writes share one deadline, the writes keep a
+      floor of half past it, then the log's slice: `endingBoundMs`, longer on a slow disk and on
+      Windows), so this hang guard is that plus the exit's own 3 s. */
   const endBy = async (start: () => unknown) => {
     await endOrThrow(async () => {
       const t = setTimeout(() => child.kill("SIGKILL"), endingBoundMs(slowIoMs(env, false)) + 3000);
@@ -409,11 +410,18 @@ export async function startDriver(
     async quit() {
       let written: boolean | undefined;
       let notes: string[] = [];
+      let windowHides: number | undefined;
       await endOrThrow(async () => {
         if (ended()) return undefined;
-        type Answer = { pids?: number[]; written?: boolean; notes?: string[] };
+        type Answer = {
+          pids?: number[];
+          written?: boolean;
+          notes?: string[];
+          windowHides?: number;
+        };
         const r = await driver.call<Answer>({ cmd: "quit" }).catch(() => ({}) as Answer);
         written = r.written;
+        windowHides = r.windowHides;
         notes = r.notes ?? [];
         const t = setTimeout(() => child.kill("SIGKILL"), 5000);
         await exited;
@@ -428,6 +436,7 @@ export async function startDriver(
         throw new Error(
           `settings writes still running at quit: ${notes.join("; ") || "(no note)"}`,
         );
+      return { windowHides };
     },
   };
   return driver;

@@ -1,0 +1,206 @@
+// Splits the integration test files into shards of about equal run time (issue #179), and checks
+// a shard's wall time against its CI timeout. vitest's own --shard splits by file count, which
+// piled the heavy files into one shard until it hit the job timeout.
+//
+// The run times live in scripts/integration-durations.json (seconds per file, from slow-disk CI
+// runs). A file missing from it counts as the average of the listed ones.
+//
+//   node scripts/test-integration.mjs --balanced-shard=2/3     run shard 2 of 3
+//   node scripts/test-shards.mjs guard --started <epoch s> --timeout-min 30
+//                                                              CI: warn above 75%, fail above 90%
+//   node scripts/test-shards.mjs refresh <vitest json>... | --run <CI run id>
+//                                                              rewrite the list from measured runs
+// See docs/guide/app-shell.md.
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { isMain } from "./is-main.mjs";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+export const DURATIONS_FILE = join(HERE, "integration-durations.json");
+export const INTEGRATION_DIR = "apps/desktop/test/integration";
+export const WARN_AT = 0.75;
+export const FAIL_AT = 0.9;
+
+/** Seconds the list gives `file`; a file not in it counts as the average of those that are. */
+export function fileSeconds(file, durations) {
+  const known = Object.values(durations);
+  if (file in durations) return durations[file];
+  return known.length ? known.reduce((s, n) => s + n, 0) / known.length : 1;
+}
+
+/**
+ * Splits `files` into `count` shards by greedy longest-first: each file, heaviest first, goes to
+ * the lightest shard so far. Deterministic: ties break by name and by shard index, and the input
+ * order does not matter. Returns `count` arrays; every file is in exactly one.
+ */
+export function splitShards(files, durations, count) {
+  if (!Number.isInteger(count) || count < 1) throw new Error(`bad shard count: ${count}`);
+  // the average comes from the files that exist, so a stale entry cannot skew it
+  const listed = Object.fromEntries(
+    files.filter((f) => f in durations).map((f) => [f, durations[f]]),
+  );
+  const weight = (f) => fileSeconds(f, listed);
+  const order = [...new Set(files)].sort((a, b) => weight(b) - weight(a) || (a < b ? -1 : 1));
+  const shards = Array.from({ length: count }, () => ({ files: [], sum: 0 }));
+  for (const f of order) {
+    let lightest = shards[0];
+    for (const s of shards) if (s.sum < lightest.sum) lightest = s;
+    lightest.files.push(f);
+    lightest.sum += weight(f);
+  }
+  return shards.map((s) => s.files);
+}
+
+/** The files of shard `index` (1-based) of `count`. */
+export function shardFiles(files, durations, index, count) {
+  if (!Number.isInteger(index) || index < 1 || index > count) {
+    throw new Error(`shard ${index} is outside 1..${count}`);
+  }
+  return splitShards(files, durations, count)[index - 1];
+}
+
+/**
+ * Replaces a `--balanced-shard=I/N` argument by the vitest file filters of that shard (each is
+ * `<dir>/<file>`, which only matches that file), other arguments kept in place.
+ */
+export function expandBalancedShard(args, files, durations, dir) {
+  const out = [];
+  for (const a of args) {
+    if (!a.startsWith("--balanced-shard")) {
+      out.push(a);
+      continue;
+    }
+    const m = /^--balanced-shard=(\d+)\/(\d+)$/.exec(a);
+    if (!m) throw new Error(`bad ${a}: expected --balanced-shard=<index>/<count>`);
+    const [index, count] = [Number(m[1]), Number(m[2])];
+    if (index < 1 || index > count)
+      throw new Error(`bad ${a}: --balanced-shard needs 1 <= index <= count`);
+    for (const f of shardFiles(files, durations, index, count)) out.push(`${dir}/${f}`);
+  }
+  return out;
+}
+
+/**
+ * The integration test files (`*.test.ts`) under the folder, as paths relative to it with `/`
+ * (vitest's include is recursive, so a test in a subfolder is a test file too).
+ */
+export function listIntegrationFiles(root = join(HERE, "..")) {
+  const base = join(root, INTEGRATION_DIR);
+  return readdirSync(base, { recursive: true })
+    .map((f) => String(f).split("\\").join("/"))
+    .filter((f) => f.endsWith(".test.ts"))
+    .sort();
+}
+
+export function readDurations(file = DURATIONS_FILE) {
+  return JSON.parse(readFileSync(file, "utf8")).files;
+}
+
+/** What the CI guard says about a shard that took `seconds` of a `timeoutMin`-minute job. */
+export function guardVerdict(seconds, timeoutMin) {
+  const limit = timeoutMin * 60;
+  const pct = Math.round((seconds / limit) * 100);
+  const text = `this shard took ${Math.round(seconds)} s, ${pct}% of the ${timeoutMin}-minute job timeout`;
+  if (seconds > limit * FAIL_AT) {
+    return {
+      level: "fail",
+      message: `::error::${text} (limit ${FAIL_AT * 100}%). Rebalance the shards (npm run test:integration:durations, see docs/guide/app-shell.md) or add a shard.`,
+    };
+  }
+  if (seconds > limit * WARN_AT) {
+    return {
+      level: "warn",
+      message: `::warning::${text} (warning above ${WARN_AT * 100}%). Rebalance the shards or add a shard before it reaches ${FAIL_AT * 100}%.`,
+    };
+  }
+  return { level: "ok", message: `${text}: fine` };
+}
+
+/**
+ * The list after a measured run: `measured` is milliseconds per file name. Measured files
+ * replace their entry (whole seconds), the rest stay. With `existing` (the files there are now),
+ * entries of files that are gone are dropped. Keys come out sorted.
+ */
+export function mergeDurations(old, measured, existing) {
+  const out = { ...old };
+  for (const [f, ms] of Object.entries(measured)) out[f] = Math.max(1, Math.round(ms / 1000));
+  const keep = existing ? new Set(existing) : null;
+  return Object.fromEntries(
+    Object.entries(out)
+      .filter(([f]) => !keep || keep.has(f))
+      .sort(([a], [b]) => (a < b ? -1 : 1)),
+  );
+}
+
+/** Milliseconds per file name from a vitest JSON report (--reporter=json). */
+export function measuredFromReport(report) {
+  const out = {};
+  for (const r of report.testResults ?? []) {
+    if (typeof r.name !== "string" || !r.name.endsWith(".test.ts")) continue;
+    if (!(r.endTime > r.startTime)) continue;
+    const at = r.name.split("\\").join("/").indexOf(`${INTEGRATION_DIR}/`);
+    if (at < 0) continue;
+    out[
+      r.name
+        .split("\\")
+        .join("/")
+        .slice(at + INTEGRATION_DIR.length + 1)
+    ] = r.endTime - r.startTime;
+  }
+  return out;
+}
+
+function main(argv) {
+  const [cmd, ...rest] = argv;
+  if (cmd === "guard") {
+    const get = (k) => rest[rest.indexOf(k) + 1];
+    const started = Number(get("--started"));
+    const timeoutMin = Number(get("--timeout-min"));
+    if (!started || !timeoutMin) {
+      console.error("usage: test-shards.mjs guard --started <epoch seconds> --timeout-min <n>");
+      return 2;
+    }
+    const v = guardVerdict(Date.now() / 1000 - started, timeoutMin);
+    console.log(v.message);
+    return v.level === "fail" ? 1 : 0;
+  }
+  if (cmd === "refresh") {
+    let paths = rest;
+    let tmp;
+    const run = rest.indexOf("--run");
+    if (run >= 0) {
+      tmp = mkdtempSync(join(tmpdir(), "kinetic-timing-"));
+      execFileSync(
+        "gh",
+        ["run", "download", rest[run + 1], "--pattern", "integration-timing-*", "--dir", tmp],
+        { stdio: "inherit" },
+      );
+      paths = readdirSync(tmp, { recursive: true })
+        .filter((f) => String(f).endsWith(".json"))
+        .map((f) => join(tmp, String(f)));
+    }
+    try {
+      if (!paths.length) {
+        console.error("no vitest JSON reports given (a path, or --run <CI run id>)");
+        return 2;
+      }
+      const measured = {};
+      for (const p of paths)
+        Object.assign(measured, measuredFromReport(JSON.parse(readFileSync(p, "utf8"))));
+      const doc = JSON.parse(readFileSync(DURATIONS_FILE, "utf8"));
+      doc.files = mergeDurations(doc.files, measured, listIntegrationFiles());
+      writeFileSync(DURATIONS_FILE, `${JSON.stringify(doc, null, 2)}\n`);
+      console.log(`updated ${Object.keys(measured).length} file(s) in ${DURATIONS_FILE}`);
+      return 0;
+    } finally {
+      if (tmp) rmSync(tmp, { recursive: true, force: true });
+    }
+  }
+  console.error("usage: test-shards.mjs guard|refresh ...");
+  return 2;
+}
+
+if (isMain(import.meta.url)) process.exit(main(process.argv.slice(2)));

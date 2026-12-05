@@ -12,10 +12,11 @@ const app = vi.hoisted(() => ({
   getPath: vi.fn(() => "/appdata"),
   setAppUserModelId: vi.fn(),
   setDesktopName: vi.fn(),
+  isPackaged: true,
 }));
 vi.mock("electron", () => ({ app }));
 
-import { APP_ID, setAppIdentity, WM_CLASS } from "../../src/main/app-identity.js";
+import { APP_ID, DEV_WM_CLASS, setAppIdentity, WM_CLASS } from "../../src/main/app-identity.js";
 
 const config = createRequire(import.meta.url)("../../electron-builder.config.cjs") as {
   appId: string;
@@ -25,13 +26,17 @@ const config = createRequire(import.meta.url)("../../electron-builder.config.cjs
 const realPlatform = process.platform;
 const onPlatform = (p: NodeJS.Platform) => Object.defineProperty(process, "platform", { value: p });
 
-beforeEach(() => vi.clearAllMocks());
+beforeEach(() => {
+  vi.clearAllMocks();
+  app.isPackaged = true;
+});
 afterEach(() => onPlatform(realPlatform));
 
 describe("app identity", () => {
   it("is one id, shared with the installer config", () => {
     expect(APP_ID).toBe("io.github.cascadingdynamo.kinetic");
     expect(WM_CLASS).toBe("kinetic");
+    expect(DEV_WM_CLASS).toBe("kinetic-dev");
     expect(config.appId).toBe(APP_ID);
     expect(config.linux.desktop?.entry?.StartupWMClass).toBe(WM_CLASS);
   });
@@ -45,6 +50,13 @@ describe("app identity", () => {
     onPlatform("linux");
     setAppIdentity();
     expect(app.setAppUserModelId).not.toHaveBeenCalled();
+  });
+
+  it("an unpackaged run is kinetic-dev, the dev launcher's own entry", () => {
+    onPlatform("linux");
+    app.isPackaged = false;
+    setAppIdentity();
+    expect(app.setDesktopName).toHaveBeenCalledWith(`${DEV_WM_CLASS}.desktop`);
   });
 
   it("sets the Linux app id (kinetic.desktop) on Linux only", () => {

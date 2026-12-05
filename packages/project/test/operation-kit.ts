@@ -12,7 +12,7 @@
  * For each `refuses` case: the operation is refused with a reason matching `problem`, and the
  * reason is a plain refusal (no `kind`).
  */
-import { BUILTIN_COMPONENTS, type ComponentRegistry } from "@kinetic/engine";
+import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS, type ComponentRegistry } from "@kinetic/engine";
 import { describe, expect, it } from "vitest";
 import {
   applyOperation,
@@ -58,7 +58,7 @@ export function noNewIds(components: ComponentRegistry | null = registry): Opera
 function errorsOf(doc: ProjectDoc, components: ComponentRegistry | null): Set<string> {
   const reg: ComponentRegistry = new Map([...BUILTIN_COMPONENTS, ...(components ?? [])]);
   return new Set(
-    validateProject(doc, reg)
+    validateProject(doc, reg, BUILTIN_MODIFIERS)
       .problems.filter((x) => x.severity === "error" && x.code !== "unknown-component")
       .map((x) => `${x.code}: ${x.message}`),
   );

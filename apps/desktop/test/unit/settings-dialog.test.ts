@@ -10,7 +10,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CORE_SECTIONS, CORE_SETTINGS, coreSetting } from "../../src/shared/settings/core.js";
-import { defineSetting } from "../../src/shared/settings/define.js";
+import { defineSetting, hasRowReset } from "../../src/shared/settings/define.js";
 import type { AnySettingDef } from "../../src/shared/settings/types.js";
 import { setLocale } from "../../src/shared/strings/index.js";
 import { createKineticApi } from "../../src/ui/extension-api/host.js";
@@ -27,6 +27,7 @@ import {
   listSections,
   listSettings,
   loadSettings,
+  registerSetting,
 } from "../../src/ui/settings/registry.js";
 import { rowBadges, SettingRow } from "../../src/ui/settings/SettingRow.js";
 import { controlKind, valueText, visibleSections } from "../../src/ui/settings/text.js";
@@ -123,9 +124,10 @@ describe("sections and rows", () => {
       UI_SCALE.id,
       LANGUAGE.id,
     ]);
-    // the remembered safe-zone set is json (no row): Preview shows only Show Optional Areas
+    // the remembered safe-zone set is json (no row): Preview shows Show Optional Areas and Show Time Ruler
     expect(app.find((v) => v.section.id === "preview")?.rows.map((d) => d.id)).toEqual([
       "kinetic.preview.safeZones.showOptional",
+      "kinetic.preview.scrubBar.show",
     ]);
   });
   it("an extension's setting shows only while its words exist; its section with it", () => {
@@ -372,5 +374,62 @@ describe("the footer's two voices", () => {
     expect([b?.polite, b?.urgent]).toEqual([1, 1]);
     const c = nextSaid(b, done);
     expect([c?.polite, c?.urgent]).toEqual([2, 1]);
+  });
+});
+
+describe("a setting with no row reset (the language)", () => {
+  const NO_RESET = defineSetting({
+    id: "kinetic.appearance.noResetDemo",
+    section: "appearance",
+    scope: "user",
+    kind: { type: "boolean" },
+    default: true,
+    title: "settings.appearance.uiScale.title",
+    rowReset: false,
+    since: "0.0.0",
+  });
+  it("only the language declares it", () => {
+    expect(hasRowReset(LANGUAGE)).toBe(false);
+    expect(CORE_SETTINGS.filter((d) => !hasRowReset(d)).map((d) => d.id)).toEqual([LANGUAGE.id]);
+  });
+  it("its changed row has no reset button, the slot kept; another changed row still has one", async () => {
+    const off = registerSetting(NO_RESET);
+    try {
+      files.user[NO_RESET.id] = false;
+      files.user[INCLUDE.id] = false;
+      await loadSettings();
+      const out = renderToStaticMarkup(createElement(SettingRow, { def: NO_RESET }));
+      expect(out).not.toMatch(/data-reset/);
+      expect(out).toMatch(/<span class="k-settings-reset"><\/span>/);
+      expect(renderToStaticMarkup(createElement(SettingRow, { def: INCLUDE }))).toMatch(
+        /data-reset/,
+      );
+    } finally {
+      off();
+    }
+  });
+  it("Reset All still resets it", async () => {
+    const off = registerSetting(NO_RESET);
+    try {
+      files.user[NO_RESET.id] = false;
+      await loadSettings();
+      expect(await resetWithUndo([NO_RESET])).toBe(1);
+      expect(getValue(NO_RESET.id)).toBe(true);
+    } finally {
+      off();
+    }
+  });
+  it("the generated doc marks it", () => {
+    // docs:check fails when this file is not what the generator makes from the registry
+    const md = readFileSync(
+      join(dirname(fileURLToPath(import.meta.url)), "../../../../docs/generated/settings.md"),
+      "utf8",
+    );
+    expect(md).toContain("| Row reset |");
+    const row = md.split("\n").find((l) => l.includes(`\`${LANGUAGE.id}\``));
+    expect(row).toContain("| none |");
+    expect(md.split("\n").find((l) => l.includes("`kinetic.appearance.uiScale`"))).not.toContain(
+      "| none |",
+    );
   });
 });

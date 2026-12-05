@@ -4,7 +4,7 @@
  * values, and the rules every clip change must keep (spec §4.1): no overlap on a track, ids
  * unique, integer frames ≥ 0, keys in order, a locked track's clips left alone.
  */
-import { BUILTIN_COMPONENTS, type PropDef } from "@kinetic/engine";
+import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS, type PropDef } from "@kinetic/engine";
 import { z } from "zod";
 import type { Problem } from "../problems.js";
 import { audioClipSchema, visualClipSchema } from "../schema.js";
@@ -312,7 +312,7 @@ function problemClip(doc: ProjectDoc, x: Problem): string | undefined {
  * components, the render worker reports it.
  */
 function clipErrors(doc: ProjectDoc, clips: ReadonlySet<string>, ctx: OperationContext): Problem[] {
-  return validateProject(doc, registryOf(ctx)).problems.filter((x) => {
+  return validateProject(doc, registryOf(ctx), BUILTIN_MODIFIERS).problems.filter((x) => {
     if (x.severity !== "error" || x.code === "unknown-component") return false;
     const id = problemClip(doc, x);
     return id !== undefined && clips.has(id);

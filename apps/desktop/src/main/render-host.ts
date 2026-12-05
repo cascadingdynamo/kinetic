@@ -30,7 +30,13 @@ import { app, BrowserWindow, powerMonitor, type Session, session } from "electro
 import { DIAGNOSTICS_CHANNEL, type Diagnostics, initDiagnostics } from "../diagnostics/index.js";
 import { RENDER_HOST_CSP } from "../host/csp.js";
 import type { ComponentInfo } from "../worker/describe-components.js";
-import type { HostJob, HostReply, JobLimits, LoadPayload } from "../worker/protocol.js";
+import type {
+  ClipBoundsMap,
+  HostJob,
+  HostReply,
+  JobLimits,
+  LoadPayload,
+} from "../worker/protocol.js";
 import { JOB_CHANNEL, REPLY_CHANNEL } from "../worker/protocol.js";
 import { type ComponentTable, tableAfterLoad } from "./component-table.js";
 import { claimPartial, writeVideo } from "./export-partial.js";
@@ -471,7 +477,12 @@ export class RenderHost {
   async renderFrame(
     p: LoadedProject,
     frame: number,
-  ): Promise<{ png: Uint8Array; problems: Problem[]; clipErrors: ClipError[] }> {
+  ): Promise<{
+    png: Uint8Array;
+    problems: Problem[];
+    clipErrors: ClipError[];
+    bounds: ClipBoundsMap;
+  }> {
     const load = await this.payload(p);
     const { result, problems } = await this.run(p, load, (jobId, limits) => ({
       type: "render",
@@ -486,6 +497,7 @@ export class RenderHost {
       png: new Uint8Array(r.png),
       problems: [...p.problems, ...problems],
       clipErrors: r.clipErrors,
+      bounds: r.bounds,
     };
   }
 

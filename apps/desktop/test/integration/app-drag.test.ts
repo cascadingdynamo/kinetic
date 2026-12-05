@@ -647,13 +647,22 @@ describe.each([
     await settled();
   });
 
-  it("property: 30 seeded random drops (panel, band, slide) each land within 2 px of what was drawn", async () => {
-    const rand = rng(width * 31 + 20261202);
+  // 3 parts of 10 (each with its own seed), so each stays well inside the test timeout at load
+  // (30 in one test ran past it, and its body then sent input into the next test: #172)
+  async function randomDrops(part: number) {
+    const rand = rng(width * 31 + 20261202 + part);
     const pick = <T>(xs: readonly T[]): T => xs[Math.floor(rand() * xs.length)] as T;
     const host = await ui<Rect>(DOCK);
     const gap = await ui<number>(GUTTER);
     let drops = 0;
-    for (let i = 0; i < 30; i++) {
+    // 10 drops, then more until 5 of them were real (no more than 24 in all). A drop is real when
+    // the pointer ends over a target (a plan). In a shrunk window (Windows fits the window to a
+    // smaller screen, 1024x768 on CI) the seams are short and the slide runs over the dock's whole
+    // length, so most slides end off the seam, over no target, and the release changes nothing
+    // (which is also asserted). Which drops those are depends on the layout, so the seed alone
+    // can't promise a count.
+    let i = 0;
+    for (; i < 24 && (i < 10 || drops < 5); i++) {
       // a panel whose tab can be pressed where pickUp presses it (in a crowded dock a narrow
       // group's strip overflows, and its dropdown covers part of a tab)
       const pressable = await ui<string[]>(`${L}.openPanels().filter((id) => {
@@ -661,7 +670,7 @@ describe.each([
         const at = document.elementFromPoint(Math.round(r.left + Math.min(r.width / 2, 24)), Math.round(r.top + r.height / 2));
         return !!at && t.contains(at) && !at.closest('.k-tab-close'); })`);
       const panel = pick(pressable);
-      const label = `drop ${i} (seed ${width}): ${panel}`;
+      const label = `drop ${i} (seed ${width}, part ${part}): ${panel}`;
       const before = await ui<string>(SIG);
       const p = await pickUp(panel);
       const bands = await ui<Rect[]>(MARKS("k-seam-band"));
@@ -707,9 +716,11 @@ describe.each([
       await release(last, label);
       drops++;
     }
-    // most of them were real drops
-    expect(drops).toBeGreaterThanOrEqual(15);
-  });
+    expect(drops, `real drops of the ${i} tried`).toBeGreaterThanOrEqual(5);
+  }
+  for (const part of [0, 1, 2])
+    it(`property: 10 seeded random drops (panel, band, slide) each land within 2 px of what was drawn, part ${part}`, () =>
+      randomDrops(part));
 
   it("a slide to today's layout draws the dashed keep and no slot; the release changes nothing", async () => {
     const before = await ui<string>(SIG);

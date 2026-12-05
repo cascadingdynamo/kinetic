@@ -7,7 +7,7 @@
  */
 import { writeFile } from "node:fs/promises";
 import { isAbsolute, resolve } from "node:path";
-import { BUILTIN_COMPONENTS, type ClipError } from "@kinetic/engine";
+import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS, type ClipError } from "@kinetic/engine";
 import { hasErrors, type Problem, type Project, validateProject } from "@kinetic/project";
 import { type Diagnostics, diagnosticsDir } from "../diagnostics/index.js";
 import {
@@ -46,7 +46,9 @@ function userPath(p: string): string {
 
 /** The project as far as it can be read without its components (for settings and clip lists). */
 function structure(p: LoadedProject): Project | null {
-  return p.json === null ? null : validateProject(p.json, BUILTIN_COMPONENTS).project;
+  return p.json === null
+    ? null
+    : validateProject(p.json, BUILTIN_COMPONENTS, BUILTIN_MODIFIERS).project;
 }
 
 /** Signals that stop an export cleanly, and the exit code each gives (128 + its number). */
