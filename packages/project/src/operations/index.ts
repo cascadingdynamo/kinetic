@@ -100,13 +100,23 @@ export interface OperationProblem {
   kind?: "undo-impossible";
 }
 
-/** The reason `call` would be refused on `doc`, or null. */
+/**
+ * The reason `call` would be refused on `doc`, or null: its shape, `validate`, then `apply` and
+ * `check` on the result, as `applyOperation` runs it (the undo's own undo is not checked again).
+ */
 function undoProblem(doc: ProjectDoc, call: OperationCall, ctx: OperationContext): string | null {
   const op = getOperation(call.type);
   if (!op) return `unknown operation "${call.type}"`;
   const parsed = op.schema.safeParse(call.payload);
   if (!parsed.success) return parsed.error.issues[0]?.message ?? "wrong shape";
-  return op.validate(doc, parsed.data, ctx);
+  const reason = op.validate(doc, parsed.data, ctx);
+  if (reason !== null) return reason;
+  try {
+    const next = op.apply(doc, parsed.data, ctx);
+    return op.check?.(doc, parsed.data, next, ctx) ?? null;
+  } catch (e) {
+    return e instanceof Error ? e.message : String(e);
+  }
 }
 
 /**

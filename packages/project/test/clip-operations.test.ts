@@ -678,3 +678,15 @@ describe("modifier keys (modifier types arrive with the modifier registry)", () 
     expect(sameDocument(undone.doc, before)).toBe(true);
   });
 });
+
+describe("the undo check runs the undo, not only its validate (hard rule 3)", () => {
+  it("refuses to remove a clip whose re-adding would be refused by its check", () => {
+    // c1's size is the wrong type: addClip's check refuses a clip with a validation error, so
+    // the undo of removing it could never run
+    const d = doc();
+    const c1 = trackOf(d, 0).clips[0] as Obj;
+    c1.props = { size: "big" };
+    const r = applyOperation(d, { type: "removeClip", payload: { clip: "c1" } }, testContext());
+    expect(r).toMatchObject({ kind: "undo-impossible" });
+  });
+});
