@@ -1,7 +1,9 @@
 /**
  * Clears what a crashed create left in a parent folder: hidden `.<name>.creating-<random>`
- * folders (`buildFolderName`) that are older than an hour. Run before each create. Everything
- * goes through `FileIo`; a folder that can't be removed is logged and skipped, never an error.
+ * folders (`buildFolderName`) that are older than an hour. Run before each create. On Windows a
+ * dot-prefixed folder is not hidden, so a leftover shows in Explorer; this sweep is the answer.
+ * Everything goes through `FileIo`; a folder that can't be removed is logged and skipped, never
+ * an error.
  */
 import { join } from "node:path";
 import type { FileIo } from "../atomic-file.js";

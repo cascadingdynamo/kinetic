@@ -132,6 +132,55 @@ describe("createProject: Blank", () => {
   });
 });
 
+describe("createProject: Review fixes (Task 2)", () => {
+  const valid = (dir: string) => {
+    const v = validateProject(loads(dir), BUILTIN_COMPONENTS, BUILTIN_MODIFIERS);
+    return v.problems.filter((p) => p.severity === "error" && p.code !== "unknown-component");
+  };
+
+  it.each([
+    [1920, 1080],
+    [16, 7680],
+    [7680, 16],
+    [1080, 1080],
+  ])("Blank and Example at %i x %i are valid projects", async (width, height) => {
+    expect((await createProject(blank({ width, height, name: "B" }), opts())).ok).toBe(true);
+    expect((await createProject(example({ width, height, name: "E" }), opts())).ok).toBe(true);
+    expect(valid(join(parent, "B"))).toEqual([]);
+    expect(valid(join(parent, "E"))).toEqual([]);
+    expect(loads(join(parent, "E")).settings).toMatchObject({ width, height, fps: 30 });
+  });
+
+  it("the Example is set to 30 fps even when its source says otherwise", async () => {
+    const file = join(res, "templates", "example", "project.json");
+    const j = JSON.parse(readFileSync(file, "utf8"));
+    j.settings.fps = 24;
+    writeFileSync(file, JSON.stringify(j));
+    expect((await createProject(example(), opts())).ok).toBe(true);
+    expect(loads(join(parent, "Example")).settings.fps).toBe(30);
+  });
+
+  it("a template whose project.json is a folder fails with io, nothing left", async () => {
+    const top = join(res, "templates", "example");
+    rmSync(join(top, "project.json"));
+    mkdirSync(join(top, "project.json"));
+    const r = await createProject(example(), opts());
+    expect(r).toMatchObject({ ok: false, reason: "io" });
+    expect(readdirSync(parent)).toEqual([]);
+  });
+
+  it.each([
+    ["name", { name: undefined }, "badName"],
+    ["name number", { name: 5 }, "badName"],
+    ["parent", { parent: 5 }, "io"],
+    ["parent missing", { parent: undefined }, "io"],
+    ["templateId", { templateId: undefined }, "noTemplate"],
+  ])("a malformed %s is a refusal, not a throw", async (_l, over, reason) => {
+    const r = await createProject({ ...blank(), ...over } as never, opts());
+    expect(r).toMatchObject({ ok: false, reason });
+  });
+});
+
 describe("createProject: Example", () => {
   it("copies the folder, at the requested size and format v2, without local state or backups", async () => {
     const r = await createProject(example(), opts());

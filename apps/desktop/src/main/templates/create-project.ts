@@ -65,13 +65,16 @@ export async function createProject(
     ({ ok: false, reason, message }) as const;
 
   // the request, before any disk step
+  // (the page's call is checked first by `readNewProjectRequest`; this is the second line)
+  if (typeof req.name !== "string") return refuse("badName", "The name isn't text");
   const problem = projectNameProblem(req.name);
   if (problem !== null) return refuse("badName", `The name "${req.name}" is refused (${problem})`);
   if (!isValidSize(req.width) || !isValidSize(req.height)) {
     return refuse("badSize", `The size ${req.width} × ${req.height} is refused`);
   }
-  const def = getTemplate(req.templateId);
+  const def = typeof req.templateId === "string" ? getTemplate(req.templateId) : undefined;
   if (def === undefined) return refuse("noTemplate", `No template ${req.templateId}`);
+  if (typeof req.parent !== "string") return refuse("io", "The folder isn't text");
   if (!isAbsolute(req.parent)) return refuse("io", `The folder ${req.parent} isn't a full path`);
   const size = { width: req.width, height: req.height };
   const target = join(req.parent, req.name);

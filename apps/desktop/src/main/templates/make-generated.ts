@@ -2,10 +2,8 @@
 import { join } from "node:path";
 import { CURRENT_SCHEMA_VERSION, type Project, serializeProject } from "@kinetic/project";
 import type { FileIo } from "../atomic-file.js";
-import type { Made } from "./make-resource.js";
+import { type Made, NEW_PROJECT_FPS } from "./make-resource.js";
 
-/** Every new project's frame rate. */
-export const NEW_PROJECT_FPS = 30;
 /** A Blank project's length in frames (5 s at 30 fps). */
 const BLANK_FRAMES = 150;
 

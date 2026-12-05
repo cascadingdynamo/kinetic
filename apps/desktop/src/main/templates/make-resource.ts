@@ -8,6 +8,9 @@ import { join } from "node:path";
 import { migrateText, setMemberAt } from "@kinetic/project";
 import type { FileIo } from "../atomic-file.js";
 
+/** Every new project's frame rate. */
+export const NEW_PROJECT_FPS = 30;
+
 /** What a template source made, in order, so a failure can remove exactly that and no more. */
 export type Made = { kind: "file" | "dir"; path: string }[];
 
@@ -26,6 +29,7 @@ export function resizedProjectText(text: string, width: number, height: number):
   for (const [key, value] of [
     ["width", width],
     ["height", height],
+    ["fps", NEW_PROJECT_FPS],
   ] as const) {
     const r = setMemberAt(out, ["settings", key], value);
     if ("problem" in r) throw new Error(r.problem);
@@ -44,7 +48,15 @@ export async function makeResource(
 ): Promise<void> {
   const top = await io.readdir(from);
   if (!top.includes("project.json")) throw new Error(`The template at ${from} has no project.json`);
+  // project.json is the project: a folder or link by that name is no project
+  if (!(await io.lstat(join(from, "project.json"))).isFile()) {
+    throw new Error(`The template at ${from} has no project.json file`);
+  }
   await copyFolder(from, dir, true, size, io, made);
+  const wrote = join(dir, "project.json");
+  if (!made.some((m) => m.kind === "file" && m.path === wrote)) {
+    throw new Error(`The template at ${from} made no project.json`);
+  }
 }
 
 async function copyFolder(
