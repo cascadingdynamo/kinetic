@@ -67,7 +67,7 @@ afterEach(async () => {
 
 /** The real file steps, counted (fake time waits for them); reads refused with EBUSY while the
     file's name is in `locked`. */
-const { io, settle, advance, advanceUntil } = fakeTimeIo({
+const { io, settle, advance, advanceUntil, advanceWhileHeld, hold } = fakeTimeIo({
   readFile: async (path: string) => {
     for (const name of locked)
       if (path === join(dir, name)) throw Object.assign(new Error("busy"), { code: "EBUSY" });
@@ -130,6 +130,30 @@ describe("a settings file locked at the start", () => {
     expect(json("settings.json").values["a.b.c"]).toBe(9);
     await advance(40_000);
     expect(notices).toEqual([]);
+  });
+
+  // #130: the lock's retry fires while a pending write is half done (its rename held)
+  it("a retry that reads the freed file while a change is being written waits for that write, then merges it", async () => {
+    writeFileSync(join(dir, "settings.json"), keyed({ "a.b.c": 1 }));
+    locked.add("settings.json");
+    const r = await loadUser();
+    let reloaded = 0;
+    r.file.onReloaded = () => reloaded++;
+    const gate = hold("rename");
+    const setting = r.file.set("n.e.w", 3);
+    await gate.reached;
+    locked.clear();
+    // the 1 s try runs now, in the middle of the write: it reads the freed file, then waits its turn
+    await advanceWhileHeld(5000);
+    expect(reloaded).toBe(0);
+    expect(json("settings.json").values).toEqual({ "a.b.c": 1 });
+    gate.release();
+    await run(setting);
+    expect(await advanceUntil(() => reloaded > 0, 20_000)).toBe(true);
+    expect(r.file.values()).toEqual({ "a.b.c": 1, "n.e.w": 3 });
+    expect(json("settings.json").values).toEqual({ "a.b.c": 1, "n.e.w": 3 });
+    expect(existsSync(join(dir, "settings.json.pending"))).toBe(false);
+    expect(reloaded).toBe(1);
   });
 
   it("still locked after 30 s: one notice, however long it stays locked", async () => {

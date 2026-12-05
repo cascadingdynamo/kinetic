@@ -13,6 +13,10 @@
  * (after one more settle): the work it waits on runs outside the io and this thread's file
  * requests, which the helper can't hold time for, and a real-time wait would only hide it.
  *
+ * `hold(step)` stops steps of that name at a gate (still counted in flight) so a test can fire timers
+ * while a write is half done (a lock retry during a rename): move time with `advanceWhileHeld`,
+ * then `release()`. `advance` and `advanceUntil` refuse to run while a step is held, by name.
+ *
  * Needs `vi.useFakeTimers` with `setImmediate` and `Date` left real.
  */
 import { createHook } from "node:async_hooks";
@@ -50,12 +54,29 @@ function trackFileRequests(): void {
   }).enable();
 }
 
+/** A hold on one kind of step (`FakeTimeIo.hold`). */
+export interface Gate {
+  /** Resolves once a step has reached the gate and waits there. */
+  reached: Promise<void>;
+  /** Steps waiting at the gate now. */
+  waiting(): number;
+  /** Lets the waiting steps go on, and every later step of that name straight through. */
+  release(): void;
+}
+
 export interface FakeTimeIo {
   io: FileIo;
   /** File steps under way now. */
   busy(): number;
   /** Lets real file steps finish (and what they started run on); never moves fake time. */
   settle(): Promise<void>;
+  /**
+   * Stops steps named `step` at a gate until `release()`. They still count as in flight (`busy`)
+   * but never keep fake time still: only `advanceWhileHeld` moves time meanwhile.
+   */
+  hold(step: keyof FileIo): Gate;
+  /** As `advance`, with held steps left waiting at their gates (the others still settle first). */
+  advanceWhileHeld(ms: number): Promise<void>;
   /** Moves fake time on by `ms`, from one due timer to the next, settling before each. */
   advance(ms: number): Promise<void>;
   /** As `advance`, stopping once `done()` (at most `ms`); false if it never was. */
@@ -69,15 +90,26 @@ export function fakeTimeIo(
   trackFileRequests();
   const base = ioOf(inner);
   const running = new Map<symbol, string>();
+  /** The steps of `running` waiting at a gate: they wait for the test, not for the disk. */
+  const heldSteps = new Map<symbol, string>();
+  const gates = new Map<string, { open: Promise<void>; arrive: () => void }>();
   const counted =
     <K extends keyof FileIo>(name: K) =>
     async (...args: Parameters<FileIo[K]>): Promise<Awaited<ReturnType<FileIo[K]>>> => {
       const id = Symbol(name);
       running.set(id, name);
       try {
+        const gate = gates.get(name);
+        if (gate) {
+          heldSteps.set(id, name);
+          gate.arrive();
+          await gate.open;
+        }
+        heldSteps.delete(id);
         const step = base[name] as (...a: unknown[]) => Promise<Awaited<ReturnType<FileIo[K]>>>;
         return await step.apply(base, args);
       } finally {
+        heldSteps.delete(id);
         running.delete(id);
       }
     };
@@ -99,7 +131,33 @@ export function fakeTimeIo(
     readlink: counted("readlink"),
   };
 
-  const inFlight = () => running.size > 0 || fileRequests.size > 0;
+  const inFlight = () => running.size > heldSteps.size || fileRequests.size > 0;
+
+  function hold(step: keyof FileIo): Gate {
+    if (gates.has(step)) throw new Error(`step ${step} is already held`);
+    let arrive = () => {};
+    let open = () => {};
+    const reached = new Promise<void>((r) => {
+      arrive = r;
+    });
+    const gate = { open: new Promise<void>((r) => (open = r)), arrive };
+    gates.set(step, gate);
+    return {
+      reached,
+      waiting: () => [...heldSteps.values()].filter((n) => n === step).length,
+      release() {
+        if (gates.get(step) === gate) gates.delete(step);
+        open();
+      },
+    };
+  }
+
+  const assertNoneHeld = () => {
+    if (heldSteps.size > 0)
+      throw new Error(
+        `step ${[...heldSteps.values()].join(", ")} is held: use advanceWhileHeld, or release it first`,
+      );
+  };
 
   /** Until a whole window of `TICKS` ends with nothing in flight: a step one ends can start another. */
   async function settle(): Promise<void> {
@@ -110,7 +168,10 @@ export function fakeTimeIo(
       while (inFlight()) {
         // timing-budget: a hang bound (10 s for one file step), not a speed claim
         if (nowMs() - start >= stepWaitMs) {
-          const steps = running.size > 0 ? [...running.values()] : [...fileRequests.values()];
+          const steps =
+            running.size > heldSteps.size
+              ? [...running].filter(([id]) => !heldSteps.has(id)).map(([, n]) => n)
+              : [...fileRequests.values()];
           throw new Error(`file step ${steps.join(", ")} still running after ${stepWaitMs} ms`);
         }
         await realTick();
@@ -138,7 +199,12 @@ export function fakeTimeIo(
    * When `waits` (a `done()` to wait for) and the app has no timer left, moving the clock can't
    * help: it settles once more, then fails by name (`idle`).
    */
-  async function until(done: () => boolean, ms: number, waits: boolean): Promise<boolean> {
+  async function until(
+    done: () => boolean,
+    ms: number,
+    waits: boolean,
+    whileHeld = false,
+  ): Promise<boolean> {
     let end = false;
     const mark = setTimeout(() => {
       end = true;
@@ -146,6 +212,7 @@ export function fakeTimeIo(
     try {
       await settle();
       while (!end && !done()) {
+        if (!whileHeld) assertNoneHeld();
         // only the end mark is left: nothing of the app's is due, so time is not what it waits on
         if (waits && vi.getTimerCount() === 1) {
           await idle(done);
@@ -156,6 +223,7 @@ export function fakeTimeIo(
         await vi.advanceTimersToNextTimerAsync();
         clearTimeout(step);
         await settle();
+        if (!whileHeld) assertNoneHeld();
       }
       // what else is due at `ms` itself, as advanceTimersByTime would run it
       if (end && !done()) {
@@ -173,5 +241,17 @@ export function fakeTimeIo(
     await until(() => false, ms, false);
   };
 
-  return { io, busy: () => running.size, settle, advance, advanceUntil };
+  const advanceWhileHeld = async (ms: number) => {
+    await until(() => false, ms, false, true);
+  };
+
+  return {
+    io,
+    busy: () => running.size,
+    settle,
+    hold,
+    advance,
+    advanceWhileHeld,
+    advanceUntil,
+  };
 }

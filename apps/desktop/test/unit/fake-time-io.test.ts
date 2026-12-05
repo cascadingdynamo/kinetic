@@ -176,4 +176,49 @@ describe("fakeTimeIo", () => {
     void t.io.writeFile("/x", "data");
     await expect(t.settle()).rejects.toThrow(/writeFile/);
   });
+
+  it("hold stops a step at its gate: it stays in flight while timers fire, then finishes on release", async () => {
+    const t = fakeTimeIo({ rename: async () => {} });
+    const gate = t.hold("rename");
+    let fired = false;
+    setTimeout(() => {
+      fired = true;
+    }, 500);
+    let renamed = false;
+    const renaming = t.io.rename("/a", "/b").then(() => {
+      renamed = true;
+    });
+    await gate.reached;
+    expect(gate.waiting()).toBe(1);
+    expect(t.busy()).toBe(1);
+    await t.advanceWhileHeld(1000);
+    expect(fired).toBe(true);
+    expect(renamed).toBe(false);
+    expect(t.busy()).toBe(1);
+    gate.release();
+    await renaming;
+    expect(renamed).toBe(true);
+    expect(t.busy()).toBe(0);
+    // released: later steps of that name go straight through
+    await t.io.rename("/c", "/d");
+  });
+
+  it("advance refuses, by name, while a step is held", async () => {
+    const t = fakeTimeIo({ rename: async () => {} });
+    const gate = t.hold("rename");
+    void t.io.rename("/a", "/b");
+    await gate.reached;
+    await expect(t.advance(100)).rejects.toThrow("step rename is held");
+    await expect(t.advanceUntil(() => false, 100)).rejects.toThrow("step rename is held");
+    gate.release();
+    await t.settle();
+  });
+
+  it("holds a second gate on the same step only after the first is released", async () => {
+    const t = fakeTimeIo();
+    const gate = t.hold("rename");
+    expect(() => t.hold("rename")).toThrow("already held");
+    gate.release();
+    t.hold("rename").release();
+  });
 });
