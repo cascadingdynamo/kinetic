@@ -6,7 +6,6 @@
  * never a whole tree. Every step goes through the `FileIo` seam. Creating a project is not an
  * edit: no operation, no history.
  */
-import { randomBytes } from "node:crypto";
 import { isAbsolute, join } from "node:path";
 import {
   type CreateResult,
@@ -16,9 +15,11 @@ import {
   projectNameProblem,
 } from "../../shared/templates/index.js";
 import { type FileIo, renameWithRetry, syncFolder } from "../atomic-file.js";
+import { BUILD_MARKER, buildFolderName, randomPart } from "./build-folder.js";
 import { makeGenerated } from "./make-generated.js";
 import { type Made, makeResource } from "./make-resource.js";
 import { resourceFolder } from "./resource-dir.js";
+import { sweepStaleBuilds } from "./stale-builds.js";
 
 export interface CreateOptions {
   io: FileIo;
@@ -28,21 +29,15 @@ export interface CreateOptions {
   packaged: boolean;
   /** The build folder's random part (a test fixes it). */
   random?: () => string;
+  /** The clock for the stale sweep (a test fixes it). */
+  now?: () => number;
+  /** Where the stale sweep says what it could not remove or chose to keep. */
+  log?: (message: string) => void;
 }
 
 export type { CreateResult, NewProjectRequest };
 
 /** The random part of a build folder's name: 12 lower-case hex digits. */
-export const randomPart = (): string => randomBytes(6).toString("hex");
-
-const BUILD_MARK = ".creating-";
-/** The hidden folder a create builds in, beside the target. */
-export const buildFolderName = (name: string, random: string): string =>
-  `.${name}${BUILD_MARK}${random}`;
-const BUILD_FOLDER = new RegExp(`^\\..+${BUILD_MARK.replaceAll(".", "\\.")}[0-9a-f]+$`);
-/** Whether `name` has the form `buildFolderName` makes (the sweep of stale builds uses it). */
-export const isBuildFolderName = (name: string): boolean => BUILD_FOLDER.test(name);
-
 const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 const codeOf = (e: unknown): string | undefined => (e as NodeJS.ErrnoException)?.code;
 
@@ -85,6 +80,9 @@ export async function createProject(
     return refuse("io", errorText(e));
   }
 
+  // leftovers of earlier crashed creates, only now that the request and its parent are good
+  await sweepStaleBuilds(req.parent, io, (o.now ?? Date.now)(), o.log ?? (() => {}));
+
   // never over anything: only a missing target or an empty folder is used
   let emptyTarget = false;
   try {
@@ -104,12 +102,17 @@ export async function createProject(
   try {
     await io.mkdir(build, false);
     made.push({ kind: "dir", path: build });
+    // first of all: the sweep removes a build folder only when this is in it
+    const marker = join(build, BUILD_MARKER);
+    await io.writeFile(marker, "");
+    made.push({ kind: "file", path: marker });
     if (def.source.kind === "generated") {
       await makeGenerated(build, size, io, made);
     } else {
       const from = resourceFolder(o.resourceRoot, def.source.path, o.packaged);
       await makeResource(from, build, size, io, made);
     }
+    await io.rm(marker); // the finished project never holds it
     // only an empty folder can be removed: one that gained a file since the check stays
     if (emptyTarget) {
       await io.rmdir(target);

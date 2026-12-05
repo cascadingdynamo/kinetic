@@ -7,16 +7,22 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ioOf, REAL_IO } from "../../src/main/atomic-file.js";
-import { buildFolderName, isBuildFolderName } from "../../src/main/templates/create-project.js";
+import {
+  BUILD_MARKER,
+  buildFolderName,
+  isBuildFolderName,
+  randomPart,
+} from "../../src/main/templates/build-folder.js";
 import { sweepStaleBuilds } from "../../src/main/templates/stale-builds.js";
 
 let parent: string;
 const NOW = Date.now();
 const HOUR = 3_600_000;
-const make = (name: string, ageMs: number, withFile = true) => {
+const make = (name: string, ageMs: number, marked = true) => {
   const dir = join(parent, name);
   mkdirSync(join(dir, "sub"), { recursive: true });
-  if (withFile) writeFileSync(join(dir, "sub", "a.txt"), "x");
+  writeFileSync(join(dir, "sub", "a.txt"), "x");
+  if (marked) writeFileSync(join(dir, BUILD_MARKER), "");
   const t = new Date(NOW - ageMs);
   utimesSync(dir, t, t);
   return dir;
@@ -30,12 +36,28 @@ afterEach(() => rmSync(parent, { recursive: true, force: true }));
 describe("isBuildFolderName", () => {
   it("matches exactly what the create makes", () => {
     expect(isBuildFolderName(buildFolderName("My film", "abc123def456"))).toBe(true);
-    expect(isBuildFolderName(".x.creating-0a1b")).toBe(true);
+    expect(isBuildFolderName(buildFolderName("x", randomPart()))).toBe(true);
+    expect(isBuildFolderName(".x.creating-0a1b")).toBe(false); // not the random part's length
     expect(isBuildFolderName("My film")).toBe(false);
     expect(isBuildFolderName(".cache")).toBe(false);
     expect(isBuildFolderName("x.creating-abc")).toBe(false);
     expect(isBuildFolderName(".x.creating-")).toBe(false);
     expect(isBuildFolderName(".x.creating-zzz")).toBe(false);
+    // a user's folder that happens to look close
+    expect(isBuildFolderName(".notes.creating-2024")).toBe(false);
+    expect(isBuildFolderName(".x.creating-0123456789AB")).toBe(false); // upper case
+    expect(isBuildFolderName(".x.creating-0123456789abc")).toBe(false);
+  });
+
+  it("the name part is one a project can have", () => {
+    expect(isBuildFolderName(".a/b.creating-0123456789ab")).toBe(false);
+    expect(isBuildFolderName(".CON.creating-0123456789ab")).toBe(false);
+    expect(isBuildFolderName(`.${"x".repeat(300)}.creating-0123456789ab`)).toBe(false);
+  });
+
+  it("randomPart always has the length and alphabet the pattern accepts", () => {
+    for (let i = 0; i < 50; i++)
+      expect(isBuildFolderName(buildFolderName("x", randomPart()))).toBe(true);
   });
 });
 
@@ -50,6 +72,25 @@ describe("sweepStaleBuilds", () => {
     expect(existsSync(fresh)).toBe(true);
     expect(existsSync(other)).toBe(true);
     expect(existsSync(plain)).toBe(true);
+  });
+
+  it("keeps a user's old folder named like a build folder: right-ish name, no marker", async () => {
+    const notes = make(".notes.creating-2024", 5 * HOUR);
+    const unmarked = make(buildFolderName("Notes", "aaaaaaaaaaaa"), 5 * HOUR, false);
+    const logged: string[] = [];
+    await sweepStaleBuilds(parent, REAL_IO, NOW, (m) => logged.push(m));
+    expect(existsSync(notes)).toBe(true);
+    expect(existsSync(unmarked)).toBe(true);
+    expect(existsSync(join(unmarked, "sub", "a.txt"))).toBe(true);
+    expect(logged).toHaveLength(1); // the unmarked one with a right name is logged
+    expect(logged[0]).toContain(unmarked);
+  });
+
+  it("keeps a folder whose marker is a folder or a link", async () => {
+    const dirMarker = make(buildFolderName("D", "aaaaaaaaaaaa"), 5 * HOUR, false);
+    mkdirSync(join(dirMarker, BUILD_MARKER));
+    await sweepStaleBuilds(parent, REAL_IO, NOW, () => {});
+    expect(existsSync(dirMarker)).toBe(true);
   });
 
   it("keeps a matching name that is a file", async () => {

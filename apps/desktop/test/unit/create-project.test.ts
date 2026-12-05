@@ -13,6 +13,7 @@ import {
   readFileSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -26,6 +27,7 @@ import {
 } from "@kinetic/project";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { type FileIo, ioOf, REAL_IO } from "../../src/main/atomic-file.js";
+import { BUILD_MARKER, buildFolderName } from "../../src/main/templates/build-folder.js";
 import { createProject, takenNames } from "../../src/main/templates/create-project.js";
 import {
   DEV_RESOURCE_PATHS,
@@ -327,6 +329,65 @@ describe("createProject: refused before any disk step", () => {
     const r = await createProject(req, opts(io));
     expect(r).toMatchObject({ ok: false, reason });
     expect(calls).toEqual([]);
+  });
+});
+
+describe("createProject: the build marker and the stale sweep (Task 3 fix round 1)", () => {
+  const HOUR = 3_600_000;
+  const stale = (name: string, marked: boolean) => {
+    const dir = join(parent, name);
+    mkdirSync(dir);
+    writeFileSync(join(dir, "a.txt"), "x");
+    if (marked) writeFileSync(join(dir, BUILD_MARKER), "");
+    const t = new Date(Date.now() - 5 * HOUR);
+    utimesSync(dir, t, t);
+    return dir;
+  };
+
+  it("the first write in the build folder is the marker, and the finished project has none", async () => {
+    const { io, calls } = recording();
+    const r = await createProject(blank(), { ...opts(io), random: () => "0123456789ab" });
+    expect(r).toMatchObject({ ok: true });
+    const build = join(parent, buildFolderName("Untitled", "0123456789ab"));
+    const writes = calls.filter((c) => c.step === "writeFile" || c.step === "writeNew");
+    expect(writes[0]?.path).toBe(join(build, BUILD_MARKER));
+    const dir = (r as { dir: string }).dir;
+    expect(existsSync(join(dir, BUILD_MARKER))).toBe(false);
+    expect(readdirSync(dir)).toContain("project.json");
+  });
+
+  it("the Example's finished project has no marker either", async () => {
+    const r = await createProject(example(), opts());
+    expect(existsSync(join((r as { dir: string }).dir, BUILD_MARKER))).toBe(false);
+  });
+
+  it("a failure removes the marker with the rest", async () => {
+    const io = ioOf({ rename: async () => Promise.reject(new Error("no")) });
+    const r = await createProject(blank(), opts(io));
+    expect(r).toMatchObject({ ok: false, reason: "io" });
+    expect(leftovers(parent)).toEqual([]);
+  });
+
+  it("a create clears an old marked build folder, and leaves an old unmarked one and a lookalike", async () => {
+    const old = stale(buildFolderName("Old", "aaaaaaaaaaaa"), true);
+    const unmarked = stale(buildFolderName("Mine", "bbbbbbbbbbbb"), false);
+    const notes = stale(".notes.creating-2024", true);
+    const r = await createProject(blank(), opts());
+    expect(r).toMatchObject({ ok: true });
+    expect(existsSync(old)).toBe(false);
+    expect(existsSync(unmarked)).toBe(true);
+    expect(existsSync(notes)).toBe(true);
+  });
+
+  it.each([
+    ["a bad name", blank({ name: "a:b" })],
+    ["an odd width", blank({ width: 1081 })],
+    ["an unknown template", { ...blank(), templateId: "acme.nope" }],
+  ])("%s sweeps nothing", async (_what, req) => {
+    const old = stale(buildFolderName("Old", "aaaaaaaaaaaa"), true);
+    const r = await createProject(req, opts());
+    expect(r).toMatchObject({ ok: false });
+    expect(existsSync(old)).toBe(true);
   });
 });
 

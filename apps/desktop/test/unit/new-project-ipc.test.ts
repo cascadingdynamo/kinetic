@@ -178,6 +178,18 @@ describe("project:create", () => {
     expect(r).toMatchObject({ ok: false, reason: "io" });
     expect(existsSync(join(docs, "Kinetic", "Film", "project.json"))).toBe(true);
   });
+  it("throws, never guesses a relative path, when the wiring gave no resource root", async () => {
+    dispose();
+    const h = registerBridgeHandlers({
+      settings: service,
+      settingsNotices: [],
+      getWindow: () => ({ isDestroyed: () => false, webContents: wc }) as never,
+      documentsDir: docs,
+    });
+    dispose = () => h.dispose();
+    await expect(call("project:create", req())).rejects.toThrow(/resourceRoot/);
+    expect(existsSync(join(docs, "Kinetic"))).toBe(false);
+  });
   it("throws on a malformed call before any disk work", async () => {
     await expect(call("project:create", { name: 1 })).rejects.toThrow();
     expect(existsSync(join(docs, "Kinetic"))).toBe(false);

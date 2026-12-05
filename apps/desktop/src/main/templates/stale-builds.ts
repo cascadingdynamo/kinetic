@@ -1,13 +1,15 @@
 /**
  * Clears what a crashed create left in a parent folder: hidden `.<name>.creating-<random>`
- * folders (`buildFolderName`) that are older than an hour. Run before each create. On Windows a
+ * folders (`buildFolderName`) that are older than an hour and hold the create's marker file
+ * (`BUILD_MARKER`); a folder with the right name and no marker is not Kinetic's and is only
+ * logged. Run by each create, after its request checks. On Windows a
  * dot-prefixed folder is not hidden, so a leftover shows in Explorer; this sweep is the answer.
  * Everything goes through `FileIo`; a folder that can't be removed is logged and skipped, never
  * an error.
  */
 import { join } from "node:path";
 import type { FileIo } from "../atomic-file.js";
-import { isBuildFolderName } from "./create-project.js";
+import { BUILD_MARKER, isBuildFolderName } from "./build-folder.js";
 
 /** A build folder younger than this may belong to a create that is still running. */
 export const STALE_AFTER_MS = 60 * 60 * 1000;
@@ -21,6 +23,16 @@ async function removeTree(dir: string, io: FileIo): Promise<void> {
     else await io.rm(path);
   }
   await io.rmdir(dir);
+}
+
+/** Whether `dir` holds the create's marker as a regular file. */
+async function hasMarker(dir: string, io: FileIo): Promise<boolean> {
+  try {
+    const st = await io.lstat(join(dir, BUILD_MARKER));
+    return st.isFile() && !st.isSymbolicLink();
+  } catch {
+    return false;
+  }
 }
 
 export async function sweepStaleBuilds(
@@ -42,6 +54,10 @@ export async function sweepStaleBuilds(
       const st = await io.lstat(path);
       if (!st.isDirectory() || st.isSymbolicLink()) continue;
       if (now - (await io.stat(path)).mtimeMs < STALE_AFTER_MS) continue;
+      if (!(await hasMarker(path, io))) {
+        log(`Left the folder ${path} alone: it looks like a build folder but has no marker`);
+        continue;
+      }
       await removeTree(path, io);
     } catch (e) {
       log(`Could not remove the leftover folder ${path}: ${e instanceof Error ? e.message : e}`);

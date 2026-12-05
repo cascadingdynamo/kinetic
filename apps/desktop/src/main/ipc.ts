@@ -59,7 +59,6 @@ import {
 } from "./settings-transfer.js";
 import { createProject, takenNames } from "./templates/create-project.js";
 import { readNewProjectRequest } from "./templates/request.js";
-import { sweepStaleBuilds } from "./templates/stale-builds.js";
 
 export interface BridgeServices {
   settings: SettingsService;
@@ -648,13 +647,16 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     requireUi(e, "project:create");
     const req = readNewProjectRequest(raw);
     const io = services.io ?? REAL_IO;
-    await sweepStaleBuilds(req.parent, io, Date.now(), (message) =>
-      services.diagnostics?.log("warn", message),
-    );
+    // wiring bug, not a user error: never fall back to a relative path
+    const { resourceRoot } = services;
+    if (resourceRoot === undefined || resourceRoot === "") {
+      throw new Error("project:create needs services.resourceRoot (window-app wiring)");
+    }
     const made = await createProject(req, {
       io,
-      resourceRoot: services.resourceRoot ?? "",
+      resourceRoot,
       packaged: services.packaged ?? false,
+      log: (message) => services.diagnostics?.log("warn", message),
     });
     if (!made.ok) return made;
     await services.settings.state
