@@ -410,8 +410,15 @@ describe("Menu row in the real window", () => {
  * A floating tip stays at its anchor while the page scrolls under it (use-anchored.ts): the
  * showcase holds one ColorField in its error, its tip always up. Scrolling the showcase (a scroll
  * container, not the window) moves the field; the tip must move with it.
+ *
+ * Each test starts by scrolling the field to the middle of the showcase, never from the top: how
+ * far down the field sits depends on the window, and a window can be shorter than asked (the
+ * Windows runner's 1024x768 desktop shrinks the 1600 px one, leaving the field out of view at the
+ * top, so its tip rightly hid). The tests run in that size everywhere so Linux sees it too.
  */
 describe("floating tips follow their anchor", () => {
+  beforeAll(() => app.resize(1024, 768));
+  afterAll(() => app.resize(...SIZE));
   const gapUnder = `(() => {
     const tip = document.querySelector(".k-inline-num-error");
     const field = document.querySelector("[aria-describedby='" + tip.id + "']");
@@ -421,25 +428,33 @@ describe("floating tips follow their anchor", () => {
     app.ui(
       `(document.querySelector(".k-kit").scrollTop = ${y}, document.querySelector(".k-kit").scrollTop)`,
     );
-
-  it("a held error tip keeps its place under its field when the page scrolls", async () => {
+  /** Scrolls the held error tip's field to the middle of the showcase; the showcase's scrollTop. */
+  const fieldToMiddle = async () => {
     await app.ui("(document.activeElement?.blur(), true)");
-    expect(await scroll(0)).toBe(0);
     await app.waitFor(`document.querySelectorAll(".k-inline-num-error").length === 1`, {
       label: "the held error tip is up",
     });
+    return (await app.ui(`(() => {
+      const tip = document.querySelector(".k-inline-num-error");
+      document.querySelector("[aria-describedby='" + tip.id + "']").scrollIntoView({ block: "center" });
+      return document.querySelector(".k-kit").scrollTop;
+    })()`)) as number;
+  };
+
+  it("a held error tip keeps its place under its field when the page scrolls", async () => {
+    const start = await fieldToMiddle();
     await layoutSettled(app, ".k-inline-num-error");
     const gap = (await app.ui(gapUnder)) as number;
     const top0 = (await app.ui(
       `document.querySelector(".k-inline-num-error").getBoundingClientRect().top`,
     )) as number;
-    const moved = (await scroll(120)) as number;
+    const moved = ((await scroll(start + 120)) as number) - start;
     expect(moved).toBeGreaterThan(0);
     await app.waitFor(`${gapUnder} === ${gap}`, { label: "the tip followed its field" });
     expect(
       await app.ui(`document.querySelector(".k-inline-num-error").getBoundingClientRect().top`),
     ).toBeCloseTo(top0 - moved, 0);
-    await scroll(0);
+    await scroll(start);
     await app.waitFor(`${gapUnder} === ${gap}`, { label: "and back" });
   });
 
@@ -447,11 +462,7 @@ describe("floating tips follow their anchor", () => {
     const kit = `document.querySelector(".k-kit")`;
     const field = `document.querySelector("[aria-describedby='" + document.querySelector(".k-inline-num-error").id + "']")`;
     const tipShown = `getComputedStyle(document.querySelector(".k-inline-num-error")).visibility === "visible"`;
-    await app.ui("(document.activeElement?.blur(), true)");
-    expect(await scroll(0)).toBe(0);
-    await app.waitFor(`document.querySelectorAll(".k-inline-num-error").length === 1`, {
-      label: "the held error tip is up",
-    });
+    const start = await fieldToMiddle();
     await app.waitFor(tipShown, { label: "the tip shows" });
     // Make the showcase end above the field: the field is clipped by it, yet still inside the
     // window (its rectangle is on screen). A scroll then places the tip again.
@@ -459,7 +470,7 @@ describe("floating tips follow their anchor", () => {
     const kitTop = (await app.ui(`${kit}.getBoundingClientRect().top`)) as number;
     await app.ui(`(${kit}.style.height = "${Math.round(fieldTop - kitTop - 60)}px", true)`);
     try {
-      expect(await scroll(1)).toBe(1);
+      expect(await scroll(start + 1)).toBe(start + 1);
       await app.waitFor(`!(${tipShown})`, { label: "the tip hid with its clipped field" });
       const r = (await app.ui(`(() => { const r = ${field}.getBoundingClientRect();
         return [r.top, r.bottom, ${kit}.getBoundingClientRect().bottom, innerHeight]; })()`)) as number[];
@@ -468,7 +479,7 @@ describe("floating tips follow their anchor", () => {
       expect(bottom).toBeLessThanOrEqual(winH);
     } finally {
       await app.ui(`(${kit}.style.height = "", true)`);
-      await scroll(0);
+      await scroll(start);
     }
     await app.waitFor(tipShown, { label: "the tip shows again once its field is back" });
   });
