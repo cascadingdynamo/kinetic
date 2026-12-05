@@ -13,6 +13,7 @@ import { layout } from "../../src/ui/layout/api.js";
 import { registerLayoutCommands } from "../../src/ui/layout/commands.js";
 import { registerPlaybackCommands } from "../../src/ui/panels/preview/commands.js";
 import { registerPanel } from "../../src/ui/panels/registry.js";
+import { useStore } from "../../src/ui/store.js";
 
 const offs: (() => void)[] = [];
 afterEach(() => {
@@ -72,6 +73,9 @@ describe("Move tab left / Move tab right (#87)", () => {
   });
 
   it("ask the layout whether the shown tab can move that way, and move it", async () => {
+    // they act on the dock, there only with a project open (needsProject, #174)
+    useStore.setState({ project: { load: { project: {} } } as never });
+    offs.push(() => useStore.setState({ project: null }));
     layoutCommands();
     const can = vi.spyOn(layout, "canMoveShownTab").mockImplementation((dir) => dir === 1);
     const move = vi.spyOn(layout, "moveShownTab").mockImplementation(() => {});

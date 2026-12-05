@@ -1401,19 +1401,22 @@ describe("settings search (plan Task 17)", () => {
     await typeEach(app, "size");
     await until(
       app,
-      "[...document.querySelectorAll('.k-palette-item')].some(e => e.textContent.includes('Interface Size'))",
+      "[...document.querySelectorAll('[data-palette] [role=option]')].some(e => e.textContent.includes('Interface Size'))",
     );
+    // filtered, a setting's row says where it is in Settings in its tooltip (its described words)
     const items = (await app.ui(
-      "[...document.querySelectorAll('.k-palette-item')].map(e => [e.querySelector('.k-palette-title').textContent, e.querySelector('.k-palette-cat').textContent])",
+      "[...document.querySelectorAll('[data-palette] [role=option]')].map(e => [e.querySelector('.k-menu-row-name').textContent, document.getElementById(e.id + '-tip')?.textContent ?? ''])",
     )) as [string, string][];
-    expect(items).toContainEqual(["Interface Size", "Settings"]);
-    expect(items).toContainEqual(["Run Size Limit", "Settings"]);
+    expect(items).toContainEqual(["Interface Size", "In Settings at Appearance"]);
+    expect(
+      items.some(([n, tip]) => n === "Run Size Limit" && tip.startsWith("In Settings at")),
+    ).toBe(true);
     await shot(app, "palette", "t17");
     press(app, "A", ["control"]);
     await typeEach(app, "Interface Size");
     await until(
       app,
-      "document.querySelector('.k-palette-item--active .k-palette-title')?.textContent === 'Interface Size'",
+      "document.querySelector('[data-palette] .k-menu-row--active .k-menu-row-name')?.textContent === 'Interface Size'",
     );
     press(app, "Enter");
     await until(app, DIALOG);
@@ -1659,5 +1662,57 @@ describe("settings import and export (plan Task 11)", () => {
       removeTestDir(dir);
       removeTestDir(out);
     }
+  });
+});
+
+describe("the cue on a setting", () => {
+  it("Settings opened by hand (Ctrl+,) has no cue: no ring is drawn over any control", async () => {
+    app = await launchApp({ size: [1280, 800] });
+    await app.reducedMotion(false);
+    await openDialog(app);
+    await app.whenSettled();
+    expect(await app.ui("document.querySelectorAll('[data-cue-ring]').length")).toBe(0);
+    expect(
+      await app.ui("document.activeElement === document.querySelector('[data-settings-done]')"),
+    ).toBe(true);
+  });
+
+  it("a setting low in a scrolled section: the ring sits over the control's own focus box (within 1 px)", async () => {
+    // a short window, so the Output section has to scroll to bring its last setting into view
+    app = await launchApp({ size: [1100, 330] });
+    await app.reducedMotion(false);
+    const id = "kinetic.output.reportIncludeSystem";
+    press(app, "K", ["control"]);
+    await until(app, "!!document.querySelector('[data-palette] input')");
+    typeText(app, "include system info");
+    await until(
+      app,
+      "document.querySelector('[data-palette] .k-menu-row--active .k-menu-row-name')?.textContent?.length > 0",
+    );
+    press(app, "Enter");
+    await until(app, DIALOG);
+    const control = `document.querySelector('[data-settings] [data-setting="${id}"] input, [data-settings] [data-setting="${id}"] button')`;
+    await until(app, `document.activeElement === ${control}`);
+    const read = `new Promise((resolve) => { const poll = () => { if (document.querySelector('[data-cue-ring]')) resolve(measure()); else requestAnimationFrame(poll); };
+      const measure = () => {
+      const ring = document.querySelector('[data-cue-ring]');
+      const pane = document.querySelector('.k-settings-pane');
+      if (!ring) return null;
+      const a = ring.getBoundingClientRect();
+      const b = document.activeElement.getBoundingClientRect();
+      return { scrolled: pane.scrollTop, room: pane.scrollHeight + '/' + pane.clientHeight, dx: a.left - b.left, dy: a.top - b.top, dw: a.width - b.width, dh: a.height - b.height };
+      }; poll(); })`;
+    const got = (await app.ui(read)) as {
+      scrolled: number;
+      room: string;
+      dx: number;
+      dy: number;
+      dw: number;
+      dh: number;
+    } | null;
+    expect(got, "the ring is drawn").not.toBeNull();
+    expect(got?.scrolled, `the pane scrolled (${got?.room})`).toBeGreaterThan(0);
+    for (const d of [got?.dx, got?.dy, got?.dw, got?.dh])
+      expect(Math.abs(d ?? 99)).toBeLessThanOrEqual(1);
   });
 });

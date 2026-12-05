@@ -676,8 +676,11 @@ function appFacts(facts: MachineFacts): KineticApi["app"] {
   return Object.freeze({ facts: f, sandboxDisabled: f.sandbox === "off" });
 }
 
-/** An API object plus a way to undo everything registered (and subscribed) through it. */
-function buildApi(owner: string, deps: HostDeps): { api: KineticApi; undo(): void } {
+/**
+ * An API object plus a way to undo everything registered (and subscribed) through it. `name` is
+ * the extension's name as shown (`nameOf`): its commands carry it as their `source`.
+ */
+function buildApi(owner: string, deps: HostDeps, name?: string): { api: KineticApi; undo(): void } {
   if (typeof owner !== "string" || !OWNER.test(owner) || owner === KINETIC)
     throw new Error(
       `"${String(owner)}" can't own an extension: use lower-case letters, digits and dashes, not "${KINETIC}"`,
@@ -765,6 +768,7 @@ function buildApi(owner: string, deps: HostDeps): { api: KineticApi; undo(): voi
           ...(shortcut !== undefined ? { shortcut } : {}),
           ...(when !== undefined ? { when: safeWhen(id, when) } : {}),
           ...(repeat !== undefined ? { repeat } : {}),
+          ...(name !== undefined ? { source: name } : {}),
         }),
       );
     },
@@ -989,7 +993,7 @@ export function activateExtensions(
     }
     let built: ReturnType<typeof buildApi>;
     try {
-      built = buildApi(id, deps);
+      built = buildApi(id, deps, nameOf(ext, id));
     } catch (e) {
       fail(ext, id, () => {}, e);
       continue;

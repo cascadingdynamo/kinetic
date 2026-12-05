@@ -122,6 +122,7 @@ describe("sections and rows", () => {
     const app = tabView("app", listSections("app"), listSettings());
     expect(app.find((v) => v.section.id === "appearance")?.rows.map((d) => d.id)).toEqual([
       UI_SCALE.id,
+      "kinetic.appearance.paletteRows",
       LANGUAGE.id,
     ]);
     // the remembered safe-zone set is json (no row): Preview shows Show Optional Areas and Show Time Ruler

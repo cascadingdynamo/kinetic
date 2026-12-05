@@ -1,5 +1,5 @@
 /**
- * The words a value request shows, shared by the quick box and a home field opened by a command,
+ * The words a value request shows, shared by the palette's ask stage and a home field opened by a command,
  * so both say the same: the request's name (the command's title without its closing ellipsis,
  * as a dialog opened by a command is titled; docs/guide/copy.md, Ellipsis) and the field's
  * accessible name, "<name>, editing".

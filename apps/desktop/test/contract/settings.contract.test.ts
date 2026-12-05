@@ -74,6 +74,7 @@ beforeEach(() => {
   });
 });
 afterEach(() => {
+  useStore.setState({ project: null });
   clearProjectValues();
   clearHistory();
   vi.unstubAllGlobals();
@@ -385,6 +386,8 @@ describe("api.settings.set", () => {
       }),
     );
     setProjectValues({});
+    // Undo needs an open project (needsProject, #174)
+    useStore.setState({ project: { load: { project: {} } } as never });
     await api.settings.set("ext.look.flag", true);
     expect(bridge.project.applyOperation).toHaveBeenCalledWith({
       type: "setProjectPref",

@@ -50,8 +50,8 @@ describe("the kit stylesheet holds only the kit", () => {
 
   it("the shell and commands bring their own stylesheets", () => {
     expect(code("shell/App.tsx")).toMatch(/import "\.\/shell\.css"/);
-    for (const f of ["commands/Palette.tsx", "commands/ShortcutList.tsx"])
-      expect(code(f), f).toMatch(/import "(?:\.\.\/commands|\.)\/commands\.css"/);
+    expect(code("commands/ShortcutList.tsx")).toMatch(/import "\.\/commands\.css"/);
+    expect(code("palette/Palette.tsx")).toMatch(/import "\.\/palette\.css"/);
     // a comment is not an import
     expect(stripComments('// import "./shell.css";\nconst a = 1;', "ts")).not.toMatch(/shell\.css/);
   });

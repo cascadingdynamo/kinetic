@@ -284,7 +284,11 @@ describe("agent access and owners", () => {
 describe("the core settings", () => {
   it("are the plan's table", () => {
     for (const s of CORE_SETTINGS)
-      expect(s.since, s.id).toBe(s.id === "kinetic.editing.timeFormat" ? "0.11.0" : "0.7.0");
+      expect(s.since, s.id).toBe(
+        { "kinetic.editing.timeFormat": "0.11.0", "kinetic.appearance.paletteRows": "0.19.0" }[
+          s.id
+        ] ?? "0.7.0",
+      );
     const rows = CORE_SETTINGS.map((s) => [
       s.id,
       s.scope,
@@ -295,6 +299,7 @@ describe("the core settings", () => {
     ]);
     expect(rows).toEqual([
       ["kinetic.appearance.uiScale", "user", "number", 1, "live", "allowed"],
+      ["kinetic.appearance.paletteRows", "user", "number", 8, "live", "allowed"],
       ["kinetic.appearance.language", "user", "enum", "en", "restart", "allowed"],
       ["kinetic.editing.editorCommand", "machine", "string", "", "live", "blocked"],
       ["kinetic.editing.timeFormat", "user", "enum", "seconds", "live", "allowed"],
@@ -327,6 +332,7 @@ describe("the core settings", () => {
   it("carry search keywords", () => {
     expect(Object.fromEntries(CORE_SETTINGS.map((s) => [s.id, s.keywords]))).toEqual({
       "kinetic.appearance.uiScale": ["zoom", "scale", "text size"],
+      "kinetic.appearance.paletteRows": ["command palette", "results", "rows"],
       "kinetic.appearance.language": ["locale", "translation"],
       "kinetic.editing.editorCommand": ["code editor", "vs code", "kate"],
       "kinetic.editing.timeFormat": ["timecode", "frames", "seconds", "ruler", "units"],
@@ -462,6 +468,34 @@ describe("the setting-id rule", () => {
       ...CORE_SETTINGS.map((s) => s.id),
     ];
     for (const id of ids) expect(isPrefId(id), id).toBe(isSettingId(id));
+  });
+});
+
+// #132, owner: "Rows can probably be a setting bc it depends on users screen size and
+// orientation, so it's a nice option. 6-14 default 8?"
+describe("the Palette Rows setting (#132)", () => {
+  const ROWS = "kinetic.appearance.paletteRows";
+  it("defaults to 8, whole rows from 6 to 14, with its words", () => {
+    const def = byId(ROWS);
+    expect(def.default).toBe(8);
+    expect(def.kind).toEqual({ type: "number", min: 6, max: 14, step: 1 });
+    expect(def.section).toBe("appearance");
+    expect(def.scope).toBe("user");
+    expect(def.applies).toBe("live");
+    expect(en["settings.appearance.paletteRows.title"].text).toBe("Palette Rows");
+    expect(def.title).toBe("settings.appearance.paletteRows.title");
+    expect(def.description).toBe("settings.appearance.paletteRows.description");
+    expect(en["settings.appearance.paletteRows.description"].text).toBe(
+      "How many results the command palette lists before it scrolls. A short window lists fewer.",
+    );
+  });
+  it("rejects 5, 15 and 8.5: the default is used and the value is bad", () => {
+    const def = byId(ROWS);
+    for (const ok of [6, 8, 12, 14])
+      expect(resolveValue(def, ok, true), String(ok)).toEqual({ value: ok, bad: false });
+    for (const bad of [5, 15, 8.5, "8", null])
+      expect(resolveValue(def, bad, true), String(bad)).toEqual({ value: 8, bad: true });
+    expect(resolveValue(def, undefined, false)).toEqual({ value: 8, bad: false });
   });
 });
 

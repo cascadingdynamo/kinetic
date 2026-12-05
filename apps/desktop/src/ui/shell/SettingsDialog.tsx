@@ -36,6 +36,7 @@ import {
 import type { AnySettingDef, SectionDef, Tab } from "../../shared/settings/types.js";
 import { t, type UiText, userText } from "../../shared/strings/index.js";
 import { formatTime, type TimeFormat } from "../../shared/time-format.js";
+import { registerOverlay } from "../commands/overlay-registry.js";
 import { getSettingsTarget, setOverlay } from "../commands/overlays.js";
 import { runCommand } from "../commands/registry.js";
 import { sendDiag } from "../diagnostics.js";
@@ -51,6 +52,7 @@ import {
 import { Button } from "../look/kit/Button.js";
 import { modalOpen } from "../look/kit/close-guard.js";
 import { confirm } from "../look/kit/confirm.js";
+import { cueFocus } from "../look/kit/cue.js";
 import { Dialog } from "../look/kit/Dialog.js";
 import { EmptyState } from "../look/kit/EmptyState.js";
 import { IconButton } from "../look/kit/IconButton.js";
@@ -200,9 +202,14 @@ export function SettingsDialog({ open }: { open: boolean }) {
     const id = getSettingsTarget().settingId;
     if (!id) return;
     const timer = setTimeout(() => {
-      document
-        .querySelector<HTMLElement>(`[data-setting="${CSS.escape(id)}"] ${FOCUSABLE}`)
-        ?.focus();
+      const control = document.querySelector<HTMLElement>(
+        `[data-setting="${CSS.escape(id)}"] ${FOCUSABLE}`,
+      );
+      // a command brought the eye here: the control's ring fades in once (the cue)
+      if (control) {
+        control.focus();
+        cueFocus(control);
+      }
     }, 0);
     return () => clearTimeout(timer);
   }, [open]);
@@ -732,4 +739,14 @@ function VideoRows({ facts }: { facts: readonly VideoFact[] }) {
       ))}
     </>
   );
+}
+
+declare module "../commands/overlay-registry.js" {
+  interface OverlayIds {
+    settings: true;
+  }
+}
+/** Registers the Settings dialog as the overlay "settings" (at startup: `registerBuiltInOverlays`). */
+export function registerSettingsOverlay(): () => void {
+  return registerOverlay({ id: "settings", component: SettingsDialog });
 }

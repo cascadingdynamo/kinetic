@@ -1,0 +1,84 @@
+/*
+ * The command palette. Only its own classes live here; the kit's components (Dialog, MenuRow,
+ * TextField) are styled in look/kit.css and never restyled here.
+ */
+
+/* A column that may shrink: in a short window the sheet (kit Dialog place="top") stops at the
+   window's bottom, and the list gives up the height, never the field. */
+.k-palette {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  gap: var(--k-space-3);
+  min-height: 0;
+}
+/* At most the Palette Rows setting's rows (--k-palette-rows, set by Palette.tsx; headers count
+   against it), less in a short window, never under one row. */
+.k-palette-list {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  min-height: var(--k-control-h);
+  max-height: calc(var(--k-palette-rows, 8) * var(--k-control-h));
+  overflow: auto;
+}
+/* One area's rows under its header (unfiltered list): a column like the list itself. */
+.k-palette-group {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+}
+/* The area above its rows in the unfiltered list: quiet, its text where the rows' titles start. */
+.k-palette-head {
+  display: flex;
+  flex: none;
+  align-items: flex-end;
+  height: var(--k-palette-head-h);
+  padding: 0 var(--k-space-2) var(--k-space-1)
+    calc(var(--k-space-2) + var(--k-menu-row-gutter) + var(--k-space-3));
+  color: var(--k-dim);
+  font-size: var(--k-text-xs);
+  white-space: nowrap;
+  overflow: hidden;
+}
+/* No results: one row's height, its line centered, so the sheet's bottom edge stays where a
+   single result left it. */
+.k-palette-empty {
+  display: flex;
+  align-items: center;
+  min-height: var(--k-control-h);
+  margin: 0;
+  color: var(--k-dim);
+}
+/* The ask stage's range at the field's end (AskStage.tsx): said quietly, after the typed value. */
+.k-palette-range {
+  color: var(--k-dim);
+  font-size: var(--k-text-sm);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+/* The action line under the list (Palette.tsx): always --k-palette-action-h tall, its words at the
+   start and the Enter key at the end. Never shrinks, so the list gives up the room in a short
+   window. The key is hidden, its box kept, where Enter does nothing. */
+.k-palette-action {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--k-space-3);
+  height: var(--k-palette-action-h);
+  padding: 0 var(--k-space-2);
+  color: var(--k-dim);
+  font-size: var(--k-text-sm);
+}
+.k-palette-action-words {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  /* cut by a fade, not "…": in the palette "…" means "asks for more" */
+  -webkit-mask-image: var(--k-fade-end);
+  mask-image: var(--k-fade-end);
+}
+.k-palette-action-key--off {
+  visibility: hidden;
+}

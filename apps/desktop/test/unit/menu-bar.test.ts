@@ -3,9 +3,11 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { FACT_PROFILES } from "../../src/shared/machine-facts.js";
 import { menuName, registerCommand } from "../../src/ui/commands/registry.js";
 import type { MenuItemEntry } from "../../src/ui/look/kit/Menu.js";
-import { menuBarCategories, menuBarItems } from "../../src/ui/shell/MenuBar.js";
+import { liveCategories, menuBarCategories, menuBarItems } from "../../src/ui/shell/MenuBar.js";
+import { useStore } from "../../src/ui/store.js";
 
 const offs: (() => void)[] = [];
 afterEach(() => {
@@ -77,5 +79,46 @@ describe("the Kinetic menu is its name alone (the window's icon already shows th
     ]);
     expect(menuBarCategories(new Set(), false)).toEqual(["Settings"]);
     expect(menuBarCategories(new Set(["View"]), true)).toEqual(["Settings", "Edit", "View"]);
+  });
+});
+
+describe("commands that can't run (#174)", () => {
+  // Owner (#174): "on open project screen, a lot of options under layout and window can probably
+  // be disabled. i can click save layout currently for example without a project open"
+  afterEach(() => useStore.setState({ project: null }));
+  const layoutItem = (label: string) =>
+    menuBarItems("Layout").find((e): e is MenuItemEntry => "label" in e && e.label === label);
+
+  it("a command that needs a project is greyed with none open, and its menu stays", () => {
+    useStore.setState({ project: null });
+    offs.push(
+      registerCommand({
+        id: "zz.save",
+        title: "Save It",
+        category: "Layout",
+        needsProject: true,
+        run: () => {},
+      }),
+    );
+    expect(layoutItem("Save It")?.disabled).toBe(true);
+    expect(liveCategories().has("Layout")).toBe(true);
+    useStore.setState({ project: { load: { project: {} } } as never });
+    expect(layoutItem("Save It")?.disabled).toBe(false);
+  });
+
+  it("a command whose machine facts don't hold is in no menu, and keeps no menu up", () => {
+    // Owner (#174): "sandbox guide can probably be hidden on windows too"
+    vi.stubGlobal("window", { kinetic: { app: { facts: FACT_PROFILES.windows } } });
+    offs.push(
+      registerCommand({
+        id: "zz.guide",
+        title: "Guide",
+        category: "Playback",
+        requires: ["sandbox:off"],
+        run: () => {},
+      }),
+    );
+    expect(menuBarItems("Playback").some((e) => "label" in e && e.label === "Guide")).toBe(false);
+    expect(liveCategories().has("Playback")).toBe(false);
   });
 });

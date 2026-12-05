@@ -16,6 +16,8 @@ export const CORE_SECTIONS: SectionDef[] = [
 
 const SINCE = "0.7.0";
 
+/** Palette Rows: how many rows the command palette's list shows before it scrolls (user). */
+export const PALETTE_ROWS_ID = "kinetic.appearance.paletteRows";
 /** Show Optional Areas in the Safe Zones chooser (user). */
 export const SAFE_ZONES_SHOW_OPTIONAL_ID = "kinetic.preview.safeZones.showOptional";
 /** The Safe Zones chooser's set, remembered per project (project-local). */
@@ -53,6 +55,21 @@ export const CORE_SETTINGS: AnySettingDef[] = [
     applies: "live",
     agent: "allowed",
     since: SINCE,
+  }),
+  defineSetting({
+    id: PALETTE_ROWS_ID,
+    section: "appearance",
+    scope: "user",
+    // owner (#132): "it depends on users screen size and orientation … 6-14 default 8?"; a
+    // short window lists fewer (the palette's CSS clamps the list to the window)
+    kind: { type: "number", min: 6, max: 14, step: 1 },
+    default: 8,
+    title: "settings.appearance.paletteRows.title",
+    description: "settings.appearance.paletteRows.description",
+    keywords: ["command palette", "results", "rows"],
+    applies: "live",
+    agent: "allowed",
+    since: "0.19.0",
   }),
   defineSetting({
     id: "kinetic.appearance.language",

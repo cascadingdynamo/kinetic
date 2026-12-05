@@ -6,6 +6,7 @@ import { Dialog } from "../look/kit/Dialog.js";
 import { Kbd } from "../look/kit/Kbd.js";
 import "./commands.css";
 import { formatShortcut } from "./keys.js";
+import { registerOverlay } from "./overlay-registry.js";
 import { setOverlay } from "./overlays.js";
 import {
   availableCommands,
@@ -62,4 +63,14 @@ export function ShortcutList({ open }: { open: boolean }) {
       </div>
     </Dialog>
   );
+}
+
+declare module "./overlay-registry.js" {
+  interface OverlayIds {
+    shortcuts: true;
+  }
+}
+/** Registers the shortcut list (?) as the overlay "shortcuts" (at startup: `registerBuiltInOverlays`). */
+export function registerShortcutListOverlay(): () => void {
+  return registerOverlay({ id: "shortcuts", component: ShortcutList });
 }

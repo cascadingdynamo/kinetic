@@ -4,7 +4,7 @@
  * frame (later the in and out points, a clip's start): whole frames in 0..last of the open
  * project, read as a frame number, a time in any of the time formats, and the Preview's error
  * words. The playhead's home is the Preview's frame number (the Transport registers it while
- * mounted); G (`playback.goTo`) asks for it.
+ * mounted); G (`playback.goTo`) asks for it. It is an app value: off screen, the palette asks.
  */
 import { t, userText } from "../../../shared/strings/index.js";
 import { parseTime, timeExample } from "../../../shared/time-format.js";
@@ -62,6 +62,9 @@ export const playheadKind: ValueKind<number> = {
   owner: BUILT_IN_OWNER,
   home: "preview",
   type: FRAME_TYPE,
+  // where you are looking is app state, not project data: asked in the palette when the Preview
+  // is not on screen
+  scope: "app",
   current: () => (project() ? useStore.getState().playback.frame : null),
 };
 

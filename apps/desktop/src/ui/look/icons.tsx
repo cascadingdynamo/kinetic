@@ -1,13 +1,13 @@
 /**
  * Inline SVG icons (the CSP blocks icon fonts and remote images). 16x16 grid, 1.5px strokes in
  * currentColor, so an icon takes its colour from the text around it. Decorative: pair each with a
- * text label or an IconButton `label`. Every icon takes `size` ("sm" 14px, "md" 16px by default,
+ * text label or an IconButton `label`. Every icon takes `size` ("xs" 12px, "sm" 14px, "md" 16px by default,
  * "lg" 20px; the `--k-icon*` tokens): size is a prop, never a CSS restyle. It is the only file that
  * draws SVG (test/unit/look-icons.test.ts). To add one, see docs/guide/look.md ("Icons").
  */
 import { createContext, type ReactNode, useContext } from "react";
 
-export type IconSize = "sm" | "md" | "lg";
+export type IconSize = "xs" | "sm" | "md" | "lg";
 
 export interface IconProps {
   size?: IconSize | undefined;
@@ -70,6 +70,34 @@ export function FolderIcon({ size }: IconProps) {
   return (
     <Svg size={size}>
       <path d="M2 4.5c0-.6.4-1 1-1h3l1.5 1.5H13c.6 0 1 .4 1 1v6c0 .6-.4 1-1 1H3c-.6 0-1-.4-1-1z" />
+    </Svg>
+  );
+}
+/** A panel (a kind icon: Show Preview in the palette): a window with its title strip. */
+export function PanelIcon({ size }: IconProps) {
+  return (
+    <Svg size={size}>
+      <rect x="2" y="2.75" width="12" height="10.5" rx="1.5" />
+      <path d="M2 6h12" />
+    </Svg>
+  );
+}
+/** A layout of panels (a kind icon: a layout preset in the palette): a window split in three. */
+export function LayoutIcon({ size }: IconProps) {
+  return (
+    <Svg size={size}>
+      <rect x="2" y="2.75" width="12" height="10.5" rx="1.5" />
+      <path d="M7 2.75v10.5M7 8h7" />
+    </Svg>
+  );
+}
+/** Opens elsewhere (a dialog, a panel, a system window): an arrow out of a box. */
+export function OpensIcon({ size }: IconProps) {
+  return (
+    <Svg size={size}>
+      <path d="M9.5 2.75h3.75V6.5" />
+      <path d="M13.25 2.75 7.75 8.25" />
+      <path d="M11.75 9.5v3a.75.75 0 0 1-.75.75H3.5a.75.75 0 0 1-.75-.75V5a.75.75 0 0 1 .75-.75h3" />
     </Svg>
   );
 }

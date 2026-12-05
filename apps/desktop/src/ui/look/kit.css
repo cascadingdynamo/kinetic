@@ -72,6 +72,10 @@ textarea {
   flex: none;
   display: block;
 }
+.k-icon--xs {
+  width: var(--k-icon-xs);
+  height: var(--k-icon-xs);
+}
 .k-icon--sm {
   width: var(--k-icon-sm);
   height: var(--k-icon-sm);
@@ -86,6 +90,164 @@ textarea {
   font-size: var(--k-text-xs);
   color: var(--k-dim);
   font-variant-numeric: tabular-nums;
+}
+
+/* A key cap (Kbd cap): one key, bordered, at the shortcut's size; never cut. */
+.k-kbd--cap {
+  display: inline-block;
+  box-sizing: border-box;
+  height: var(--k-keycap-h);
+  min-width: var(--k-keycap-h);
+  padding: 0 var(--k-space-1);
+  border: var(--k-line-w) solid var(--k-line);
+  border-radius: var(--k-radius-sm);
+  line-height: calc(var(--k-keycap-h) - 2 * var(--k-line-w));
+  text-align: center;
+  white-space: nowrap;
+}
+
+/* ---------- KeyCaps: four fixed slots, Ctrl, Alt, Shift and the key ---------- */
+
+.k-keycaps {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--k-keycap-gap);
+}
+/* a slot is at least its token wide and grows for a longer word rather than cut it */
+.k-keycaps-slot {
+  display: flex;
+  flex: none;
+  justify-content: flex-end;
+}
+.k-keycaps-slot--ctrl {
+  min-width: var(--k-keycap-ctrl-w);
+}
+.k-keycaps-slot--alt {
+  min-width: var(--k-keycap-alt-w);
+}
+.k-keycaps-slot--shift {
+  min-width: var(--k-keycap-shift-w);
+}
+/* a modifier fills its slot, so every Shift is as wide as every other */
+.k-keycaps-slot--ctrl .k-kbd--cap,
+.k-keycaps-slot--alt .k-kbd--cap,
+.k-keycaps-slot--shift .k-kbd--cap {
+  flex: 1;
+}
+/* the key starts at the slot's left: one-letter keys line up under each other */
+.k-keycaps-slot--key {
+  min-width: var(--k-keycap-key-w);
+  justify-content: flex-start;
+}
+
+/* ---------- MenuRow: gutter, title block, keys (no middle column) ---------- */
+
+.k-menu-row {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--k-space-3);
+  height: var(--k-control-h);
+  padding: 0 var(--k-space-2);
+  border-radius: var(--k-radius-sm);
+  color: var(--k-text);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.k-menu-row--active {
+  background: var(--k-press);
+}
+.k-menu-row--dimmed {
+  color: var(--k-faint);
+  cursor: default;
+}
+.k-menu-row-gutter {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--k-menu-row-gutter);
+  height: var(--k-menu-row-gutter);
+  color: var(--k-dim);
+}
+.k-menu-row-gutter--check {
+  color: var(--k-text);
+}
+.k-menu-row--dimmed .k-menu-row-gutter {
+  color: var(--k-faint);
+}
+.k-menu-row-title {
+  /* the room the marks after the title keep whatever happens (see .k-menu-row-name) */
+  --k-menu-row-opens-room: 0px;
+  --k-menu-row-value-room: 0px;
+  --k-menu-row-source-room: 0px;
+  display: flex;
+  flex: 1;
+  align-items: center;
+  min-width: 0;
+  overflow: hidden;
+}
+.k-menu-row-title--opens {
+  --k-menu-row-opens-room: calc(var(--k-icon-xs) + var(--k-menu-row-mark-gap));
+}
+.k-menu-row-title--value {
+  --k-menu-row-value-room: var(--k-menu-row-mark-gap);
+}
+.k-menu-row-title--source {
+  --k-menu-row-source-room: var(--k-menu-row-mark-gap);
+}
+/* The title never shrinks while the value or source can: only they shrink, and the title is cut
+   only at its widest, the block less the marks' fixed room (no fractional cut of a whole title).
+   A cut title fades out (never "…", the asks-for-more mark). */
+.k-menu-row-name {
+  flex: none;
+  max-width: calc(
+    100% -
+    var(--k-menu-row-opens-room) -
+    var(--k-menu-row-value-room) -
+    var(--k-menu-row-source-room)
+  );
+  overflow: hidden;
+  text-overflow: clip;
+}
+.k-menu-row-name--cut {
+  -webkit-mask-image: var(--k-fade-end);
+  mask-image: var(--k-fade-end);
+}
+.k-menu-row-opens {
+  display: grid;
+  flex: none;
+  place-items: center;
+  margin-left: var(--k-menu-row-mark-gap);
+  color: var(--k-dim);
+}
+/* The value slot is one width whatever the value, and gives up its room before the title does
+   (MenuRow.tsx says why); the source is as wide as its words and gives way first too. A value or
+   source that doesn't fit whole hides and keeps its place. */
+.k-menu-row-value,
+.k-menu-row-source {
+  min-width: 0;
+  margin-left: var(--k-menu-row-mark-gap);
+  overflow: hidden;
+  text-overflow: clip;
+  color: var(--k-dim);
+  font-size: var(--k-text-xs);
+}
+.k-menu-row-value {
+  flex: 0 1000 var(--k-menu-row-value-w);
+}
+.k-menu-row-source {
+  flex: 0 1000 auto;
+}
+.k-menu-row-value--gone,
+.k-menu-row-source--gone {
+  visibility: hidden;
+}
+.k-menu-row--dimmed .k-menu-row-opens,
+.k-menu-row--dimmed .k-menu-row-value,
+.k-menu-row--dimmed .k-menu-row-source,
+.k-menu-row--dimmed .k-kbd {
+  color: var(--k-faint);
 }
 
 /* ---------- Button ---------- */
@@ -541,6 +703,13 @@ textarea {
   overflow: hidden;
   animation: k-rise var(--k-dur) var(--k-ease);
 }
+/* Anchored at the top (the palette): the top edge stays put and the sheet grows downward with
+   what it shows, never past the window's bottom less --k-palette-bottom. */
+.k-dialog--top {
+  margin-top: var(--k-palette-top);
+  margin-bottom: auto;
+  max-height: calc(100vh - var(--k-palette-top) - var(--k-palette-bottom));
+}
 .k-dialog--inline {
   position: static;
   margin: 0;
@@ -775,7 +944,7 @@ textarea {
   color: var(--k-faint);
   background: var(--k-panel);
 }
-/* A field with a prefix (TextField `prefix`, the quick value box): the box draws the field's
+/* A field with a prefix (TextField `prefix`, the palette's ask stage): the box draws the field's
    frame, the same border, fill and focus ring as `.k-input`, and the prefix, the text and the end
    sit in one row inside it. */
 .k-field-box--framed {
@@ -813,15 +982,58 @@ textarea {
   align-items: center;
   gap: var(--k-space-2);
 }
-/* The field's name in short, before the text: smaller and dim, so the value reads first; never
-   a target. */
-.k-field-prefix {
+/* The field's name in short, before the text, as a chip (TextField `prefix`: the palette's ask
+   stage names the asking command): smaller than the value, so the value reads first; at most
+   --k-palette-chip-w wide, a longer name ending in "…" (its whole words in the tooltip). */
+.k-field-box--framed > .k-tip-anchor {
   flex: none;
-  padding-right: var(--k-space-1);
-  color: var(--k-dim);
+  min-width: 0;
+  max-width: var(--k-palette-chip-w);
+}
+.k-field-prefix {
+  display: block;
+  box-sizing: border-box;
+  max-width: 100%;
+  height: var(--k-palette-chip-h);
+  padding: 0 var(--k-space-2);
+  border: var(--k-line-w) solid var(--k-line);
+  border-radius: var(--k-radius-sm);
+  background: var(--k-panel-2);
+  color: var(--k-text);
+  font: inherit;
   font-size: var(--k-text-sm);
+  line-height: calc(var(--k-palette-chip-h) - 2 * var(--k-line-w));
   white-space: nowrap;
-  pointer-events: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* A chip that goes somewhere (TextField `onPrefix`, the ask stage's Back): a pointer target. */
+.k-field-prefix--button {
+  cursor: pointer;
+  transition: border-color var(--k-dur-fast) var(--k-ease);
+}
+.k-field-prefix--button:hover {
+  border-color: var(--k-line-strong);
+}
+/* The Enter key at an asking field's end (TextField `enterButton`): quiet like the range beside
+   it, lit when the pointer is on it; a touch target of --k-field-enter-h. */
+.k-field-enter {
+  display: inline-flex;
+  align-items: center;
+  height: var(--k-field-enter-h);
+  padding: 0 var(--k-space-1);
+  border: 0;
+  border-radius: var(--k-radius-sm);
+  background: none;
+  color: var(--k-dim);
+  font: inherit;
+  cursor: pointer;
+}
+.k-field-enter:hover {
+  background: var(--k-press);
+}
+.k-field-enter:hover .k-field-enter-key {
+  color: var(--k-text);
 }
 /* A value in figures (TextField `figures`): monospaced and tabular, so digits never shift. */
 .k-input--figures {
@@ -942,11 +1154,22 @@ textarea {
   bottom: 0;
   z-index: var(--k-z-raise);
   width: calc(var(--k-inline-num-len) * 1ch);
+}
+/* The cue's ring, shared (cue.ts): the focus ring fading in once over a control's own. */
+.k-inline-num--cue::after,
+.k-cue-ring {
   border-radius: var(--k-radius-sm);
   outline: var(--k-focus);
   outline-offset: var(--k-focus-offset);
   pointer-events: none;
   animation: k-fade var(--k-dur) var(--k-ease);
+}
+.k-cue-ring {
+  position: absolute;
+  z-index: var(--k-z-raise);
+}
+[data-cue]:focus-visible {
+  outline-color: transparent;
 }
 /* The error tip: the icon beside two lines, what is wrong and what to type. */
 .k-inline-num-error {
@@ -1947,6 +2170,20 @@ button.k-status-item:hover {
 }
 .k-kit-menu {
   align-self: flex-start;
+}
+.k-kit-menurows {
+  display: flex;
+  flex-direction: column;
+  width: var(--k-kit-menurow-w);
+  padding: var(--k-space-1);
+  border-radius: var(--k-radius-lg);
+  background: var(--k-panel-2);
+}
+.k-kit-menurows--narrow {
+  width: var(--k-kit-menurow-w-narrow);
+}
+.k-kit-row--top {
+  align-items: flex-start;
 }
 .k-kit-seclist {
   align-self: flex-start;
