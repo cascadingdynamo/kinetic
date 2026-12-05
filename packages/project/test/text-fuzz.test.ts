@@ -12,7 +12,13 @@ import { readdirSync, readFileSync } from "node:fs";
 import { env } from "node:process";
 import { BUILTIN_COMPONENTS } from "@kinetic/engine";
 import { describe, expect, it } from "vitest";
-import { applyOperationToText, type OperationCall, type ProjectDoc } from "../src/index.js";
+import {
+  applyOperationToText,
+  diffDocuments,
+  type OperationCall,
+  type ProjectDoc,
+} from "../src/index.js";
+import { applyJsonEdits } from "../src/json-edit.js";
 import { editingDoc, registry } from "./fixtures.js";
 import { testContext } from "./operation-kit.js";
 import { randomCall, seeded } from "./random-edits.js";
@@ -62,6 +68,12 @@ function session(start: string, seed: number, exactUndo: boolean): Run {
     }
     for (const p of untouchedByteProblems(text, r.text))
       run.problems.push(`step ${n} ${call.type}${undo ? " (undo)" : ""}: ${p}`);
+    // the spans a batch reuses between its edits give what scanning every edit's path would
+    const fresh = applyJsonEdits(text, diffDocuments(parse(text), parse(r.text)), {
+      reuseSpans: false,
+    });
+    if (!("text" in fresh) || fresh.text !== r.text)
+      run.problems.push(`step ${n} ${call.type}: the reused spans gave another text`);
     if (undo) {
       const before = history.pop() as { text: string };
       if (exactUndo && r.text !== before.text)

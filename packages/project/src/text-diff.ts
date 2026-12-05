@@ -17,47 +17,38 @@ import { sameDocument } from "./operations/self-check.js";
 type Obj = Record<string, unknown>;
 
 /**
- * Edits under one object or array (its members' and items' own edits included) past this many
- * are replaced by one edit of the whole value. Each edit scans the file again, so a change that
- * touches 1000 values of a large file would freeze main; up to this many, a change keeps every
- * untouched byte (a split that trims the keys of a dozen props, a group of clips moved together).
+ * A value whose own members or items changed in more than this many places (each moved, added,
+ * taken out or edited inside) is replaced by one edit of the whole value: it is mostly new, and
+ * the edits stay few. The count is per value, never the edits nested below it, so many small
+ * changes spread over a project (every clip of three tracks moved by a frame) keep every
+ * untouched byte.
  */
 export const MAX_EDITS_PER_VALUE = 64;
 
 const isObject = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /**
- * Whether editing `a` key by key gives `b`'s key order: a changed key stays where it is, a removed
- * one goes, a new one is added last. If not, the object is replaced whole.
+ * What one diff keeps: the cut-and-paste slots, and the items that move from one list to a
+ * sibling list (a clip to another track): by the path of the list they go to, as the diff of
+ * its parent array finds it, the slot each was cut into and its value before.
  */
-function keyEditsKeepOrder(a: Obj, b: Obj): boolean {
-  const kept = Object.keys(a).filter((k) => Object.hasOwn(b, k));
-  const added = Object.keys(b).filter((k) => !Object.hasOwn(a, k));
-  const want = Object.keys(b);
-  const got = [...kept, ...added];
-  return got.length === want.length && got.every((k, i) => k === want[i]);
-}
-
-/** Numbers the cut-and-paste slots of one diff. */
 interface Slots {
   next: number;
+  incoming: Map<string, Map<string, { slot: number; was: Obj }>>;
 }
+
+/** A value's edits, and how many of its own members or items they change. */
+type Diff = { edits: JsonEdit[]; places: number };
 
 /**
  * The edits that turn the value `x` at `path` into `y` (they differ), or null when it is
  * replaced whole. Recurses only where both sides are objects or both arrays.
  */
 function diffValue(x: unknown, y: unknown, path: JsonPath, slots: Slots): JsonEdit[] | null {
-  if (isObject(x) && isObject(y)) {
-    if (!keyEditsKeepOrder(x, y)) return null;
-    const inner = diffObject(x, y, path, slots);
-    return inner.length > MAX_EDITS_PER_VALUE ? null : inner;
-  }
-  if (Array.isArray(x) && Array.isArray(y)) {
-    const inner = diffArray(x, y, path, slots);
-    return inner === null || inner.length > MAX_EDITS_PER_VALUE ? null : inner;
-  }
-  return null;
+  let d: Diff | null = null;
+  if (isObject(x) && isObject(y)) d = diffObject(x, y, path, slots);
+  else if (Array.isArray(x) && Array.isArray(y)) d = diffArray(x, y, path, slots);
+  return d === null || d.places > MAX_EDITS_PER_VALUE ? null : d.edits;
 }
 
 /** The edits for the value at `path`: its own, or one that sets it whole. */
@@ -65,18 +56,48 @@ function changeAt(x: unknown, y: unknown, path: JsonPath, slots: Slots): JsonEdi
   return diffValue(x, y, path, slots) ?? [{ op: "set", path, value: y }];
 }
 
-function diffObject(a: Obj, b: Obj, path: JsonPath, slots: Slots): JsonEdit[] {
+/**
+ * Members are matched by key. The members kept in place are a longest run already in the new
+ * order; the rest of the members both sides hold are cut and pasted at their new place as their
+ * own text, and a new member goes at its place. Paths name members by key, so only the places of
+ * the pastes and new members depend on the order the edits run in: removes and cuts first, then
+ * pastes and new members from the first place on, then the kept and moved members' own edits.
+ */
+function diffObject(a: Obj, b: Obj, path: JsonPath, slots: Slots): Diff {
+  const aKeys = Object.keys(a);
+  const bKeys = Object.keys(b);
+  const bAt = new Map(bKeys.map((k, i) => [k, i]));
+  const common = aKeys.filter((k) => bAt.has(k));
+  const run = longestIncreasing(common.map((k) => bAt.get(k) as number));
+  const kept = new Set(common.filter((_, i) => run.has(i)));
+
   const out: JsonEdit[] = [];
-  for (const k of Object.keys(a))
-    if (!Object.hasOwn(b, k)) out.push({ op: "set", path: [...path, k], value: undefined });
-  for (const k of Object.keys(b)) {
-    const had = Object.hasOwn(a, k);
-    // key order counts: an object the file holds in another order is rewritten in the new one
-    if (had && sameDocument(a[k], b[k])) continue;
-    if (had) out.push(...changeAt(a[k], b[k], [...path, k], slots));
-    else out.push({ op: "set", path: [...path, k], value: b[k] });
+  let places = 0;
+  const slotOf = new Map<string, number>();
+  for (const k of aKeys) {
+    if (!bAt.has(k)) out.push({ op: "set", path: [...path, k], value: undefined });
+    else if (!kept.has(k)) {
+      const slot = slots.next++;
+      slotOf.set(k, slot);
+      out.push({ op: "cutMember", path: [...path, k], slot });
+    } else continue;
+    places++;
   }
-  return out;
+  for (let j = 0; j < bKeys.length; j++) {
+    const k = bKeys[j] as string;
+    if (kept.has(k)) continue;
+    const slot = slotOf.get(k);
+    if (slot === undefined) {
+      out.push({ op: "set", path: [...path, k], value: b[k], index: j });
+      places++;
+    } else out.push({ op: "pasteMember", path: [...path, k], index: j, slot });
+  }
+  for (const k of bKeys) {
+    if (!Object.hasOwn(a, k) || sameDocument(a[k], b[k])) continue;
+    out.push(...changeAt(a[k], b[k], [...path, k], slots));
+    if (kept.has(k)) places++;
+  }
+  return { edits: out, places };
 }
 
 /** The items' ids, when every item is an object with a string id and no id is there twice. */
@@ -112,10 +133,11 @@ function longestIncreasing(seq: readonly number[]): Set<number> {
   return keep;
 }
 
-function diffArray(a: unknown[], b: unknown[], path: JsonPath, slots: Slots): JsonEdit[] | null {
+function diffArray(a: unknown[], b: unknown[], path: JsonPath, slots: Slots): Diff | null {
   const aIds = idsOf(a);
   const bIds = aIds && idsOf(b);
-  if (aIds && bIds) return diffById(a as Obj[], b as Obj[], aIds, bIds, path, slots);
+  const incoming = slots.incoming.get(pathKey(path));
+  if (aIds && bIds) return diffById(a as Obj[], b as Obj[], aIds, bIds, path, slots, incoming);
   return diffByPlace(a, b, path, slots);
 }
 
@@ -123,24 +145,133 @@ function diffArray(a: unknown[], b: unknown[], path: JsonPath, slots: Slots): Js
  * Items without ids: edited in place when the length stayed, or when only the end grew or
  * shrank (the rest equal); else null (replaced whole).
  */
-function diffByPlace(a: unknown[], b: unknown[], path: JsonPath, slots: Slots): JsonEdit[] | null {
+function diffByPlace(a: unknown[], b: unknown[], path: JsonPath, slots: Slots): Diff | null {
   const out: JsonEdit[] = [];
+  let places = 0;
   const common = Math.min(a.length, b.length);
   if (a.length !== b.length)
     for (let i = 0; i < common; i++) if (!sameDocument(a[i], b[i])) return null;
   for (let i = 0; i < common; i++)
-    if (!sameDocument(a[i], b[i])) out.push(...changeAt(a[i], b[i], [...path, i], slots));
+    if (!sameDocument(a[i], b[i])) {
+      out.push(...changeAt(a[i], b[i], [...path, i], slots));
+      places++;
+    }
   for (let i = a.length - 1; i >= b.length; i--) out.push({ op: "remove", path, index: i });
   for (let i = a.length; i < b.length; i++) out.push({ op: "insert", path, index: i, value: b[i] });
+  return { edits: out, places: places + Math.abs(a.length - b.length) };
+}
+
+const pathKey = (path: JsonPath): string => JSON.stringify(path);
+
+/**
+ * Items of sibling lists that move from one list to another: for each key under which the
+ * items `a` and `b` both hold (by id) keep a list of objects with ids, unique across all those
+ * lists on each side, the items whose holder changed. Each is cut from its list first (where it
+ * is in `a`, before any other edit of these items), and its new list's diff pastes it: a clip
+ * moved to another track keeps its bytes.
+ */
+function crossMoves(
+  a: Obj[],
+  b: Obj[],
+  aIds: string[],
+  bAt: Map<string, number>,
+  path: JsonPath,
+  slots: Slots,
+): {
+  cuts: JsonEdit[];
+  left: Map<string, Set<string>>;
+  arriving: Map<string, Map<string, Map<string, { slot: number; was: Obj }>>>;
+} | null {
+  const both = aIds.filter((id) => bAt.has(id));
+  if (both.length < 2) return null;
+  const keys = new Set<string>();
+  for (const id of both) {
+    const x = a[aIds.indexOf(id)] as Obj;
+    const y = b[bAt.get(id) as number] as Obj;
+    for (const k of Object.keys(x)) if (Array.isArray(x[k]) && Array.isArray(y[k])) keys.add(k);
+  }
+  const cuts: JsonEdit[] = [];
+  // by holder id: the ids that leave its list under each key
+  const left = new Map<string, Set<string>>();
+  // by holder id, then key: the items that arrive in its list
+  const arriving = new Map<string, Map<string, Map<string, { slot: number; was: Obj }>>>();
+  for (const k of keys) {
+    const holderA = new Map<string, { holder: string; index: number; was: Obj }>();
+    const holderB = new Map<string, string>();
+    let unique = true;
+    for (const [side, items, ids] of [
+      ["a", a, aIds],
+      ["b", b, null],
+    ] as const) {
+      for (let i = 0; i < items.length && unique; i++) {
+        const holder = items[i] as Obj;
+        const hid = ids ? (ids[i] as string) : (holder.id as string);
+        const list = holder[k];
+        if (!Array.isArray(list)) continue;
+        const listIds = idsOf(list);
+        if (!listIds) {
+          unique = false;
+          break;
+        }
+        listIds.forEach((id, index) => {
+          const seen = side === "a" ? holderA.has(id) : holderB.has(id);
+          if (seen) unique = false;
+          else if (side === "a") holderA.set(id, { holder: hid, index, was: list[index] as Obj });
+          else holderB.set(id, hid);
+        });
+      }
+    }
+    if (!unique) continue;
+    const moving: { holder: string; index: number; id: string }[] = [];
+    for (const [id, from] of holderA) {
+      const to = holderB.get(id);
+      if (to === undefined || to === from.holder) continue;
+      // both holders on both sides: a new holder is written whole, a removed one goes whole
+      if (!bAt.has(from.holder) || !bAt.has(to) || !aIds.includes(to)) continue;
+      moving.push({ holder: from.holder, index: from.index, id });
+    }
+    // from the end of each list, so each index is right when it runs
+    moving.sort((p, q) =>
+      p.holder === q.holder ? q.index - p.index : p.holder < q.holder ? -1 : 1,
+    );
+    for (const m of moving) {
+      const slot = slots.next++;
+      const from = holderA.get(m.id) as { holder: string; index: number; was: Obj };
+      cuts.push({ op: "cut", path: [...path, aIds.indexOf(m.holder), k], index: m.index, slot });
+      const gone = left.get(`${m.holder}\u0000${k}`) ?? new Set<string>();
+      gone.add(m.id);
+      left.set(`${m.holder}\u0000${k}`, gone);
+      const to = holderB.get(m.id) as string;
+      const byKey = arriving.get(to) ?? new Map<string, Map<string, { slot: number; was: Obj }>>();
+      const into = byKey.get(k) ?? new Map<string, { slot: number; was: Obj }>();
+      into.set(m.id, { slot, was: from.was });
+      byKey.set(k, into);
+      arriving.set(to, byKey);
+    }
+  }
+  return cuts.length > 0 ? { cuts, left, arriving } : null;
+}
+
+/** `x` without the items that left its lists (they were cut already). */
+function without(x: Obj, id: string, left: Map<string, Set<string>>): Obj {
+  let out = x;
+  for (const k of Object.keys(x)) {
+    const gone = left.get(`${id}\u0000${k}`);
+    if (!gone) continue;
+    if (out === x) out = { ...x };
+    out[k] = (x[k] as Obj[]).filter((it) => !gone.has(it.id as string));
+  }
   return out;
 }
 
 /**
  * Items matched by id. The items kept in place are a longest run already in the new order; the
  * rest of the items both sides hold are cut and pasted at their new place as their own text.
- * The edits run in an order where each index is right when it runs: removes and cuts from the
- * end, then the kept items' own edits (at their place among the kept), then inserts and pastes
- * from the start (each item before it is then in place), then the moved items' own edits.
+ * The edits run in an order where each index is right when it runs: items moving between the
+ * items' own lists first (`crossMoves`), then removes and cuts from the end, then the kept items'
+ * own edits (at their place among the kept), then inserts and pastes from the start (each item
+ * before it is then in place, an item arriving from a sibling list pasted too), then the moved
+ * and arrived items' own edits.
  */
 function diffById(
   a: Obj[],
@@ -149,14 +280,34 @@ function diffById(
   bIds: string[],
   path: JsonPath,
   slots: Slots,
-): JsonEdit[] {
+  incoming: Map<string, { slot: number; was: Obj }> | undefined,
+): Diff {
   const bAt = new Map(bIds.map((id, i) => [id, i]));
   const aAt = new Map(aIds.map((id, i) => [id, i]));
   const common = aIds.filter((id) => bAt.has(id));
   const run = longestIncreasing(common.map((id) => bAt.get(id) as number));
   const kept = new Set(common.filter((_, i) => run.has(i)));
+  const cross = crossMoves(a, b, aIds, bAt, path, slots);
 
-  const out: JsonEdit[] = [];
+  const out: JsonEdit[] = cross ? [...cross.cuts] : [];
+  let places = 0;
+  const before = (id: string): Obj => {
+    const x = a[aAt.get(id) as number] as Obj;
+    return cross ? without(x, id, cross.left) : x;
+  };
+  /** The item's own edits at `at`, with the items arriving in its lists. */
+  const editsOf = (id: string, at: JsonPath): JsonEdit[] => {
+    const x = before(id);
+    const y = b[bAt.get(id) as number];
+    const arrive = cross?.arriving.get(id);
+    if (!arrive && sameDocument(x, y)) return [];
+    for (const [k, items] of arrive ?? []) slots.incoming.set(pathKey([...at, k]), items);
+    try {
+      return changeAt(x, y, at, slots);
+    } finally {
+      for (const k of arrive?.keys() ?? []) slots.incoming.delete(pathKey([...at, k]));
+    }
+  };
   const slotOf = new Map<string, number>();
   for (let i = aIds.length - 1; i >= 0; i--) {
     const id = aIds[i] as string;
@@ -165,34 +316,45 @@ function diffById(
       const slot = slots.next++;
       slotOf.set(id, slot);
       out.push({ op: "cut", path, index: i, slot });
-    }
+    } else continue;
+    places++;
   }
   let k = 0;
   for (const id of aIds) {
     if (!kept.has(id)) continue;
-    const x = a[aAt.get(id) as number];
-    const y = b[bAt.get(id) as number];
-    if (!sameDocument(x, y)) out.push(...changeAt(x, y, [...path, k], slots));
+    const e = editsOf(id, [...path, k]);
+    if (e.length > 0) places++;
+    out.push(...e);
     k++;
   }
+  const arrived: string[] = [];
   for (let j = 0; j < bIds.length; j++) {
     const id = bIds[j] as string;
     if (kept.has(id)) continue;
     const slot = slotOf.get(id);
-    if (slot === undefined) out.push({ op: "insert", path, index: j, value: b[j] });
-    else out.push({ op: "paste", path, index: j, slot });
+    const from = slot === undefined && !aAt.has(id) ? incoming?.get(id) : undefined;
+    if (slot !== undefined) out.push({ op: "paste", path, index: j, slot });
+    else if (from) {
+      out.push({ op: "paste", path, index: j, slot: from.slot });
+      arrived.push(id);
+      places++;
+    } else {
+      out.push({ op: "insert", path, index: j, value: b[j] });
+      places++;
+    }
   }
-  for (const [id] of slotOf) {
+  for (const [id] of slotOf) out.push(...editsOf(id, [...path, bAt.get(id) as number]));
+  for (const id of arrived) {
     const j = bAt.get(id) as number;
-    const x = a[aAt.get(id) as number];
-    if (!sameDocument(x, b[j])) out.push(...changeAt(x, b[j], [...path, j], slots));
+    const was = incoming?.get(id)?.was as Obj;
+    if (!sameDocument(was, b[j])) out.push(...changeAt(was, b[j], [...path, j], slots));
   }
-  return out;
+  return { edits: out, places };
 }
 
 /** The edits that turn the document `a` into `b`, in the order they must run. */
 export function diffDocuments(a: Obj, b: Obj): JsonEdit[] {
-  return diffObject(a, b, [], { next: 0 });
+  return diffObject(a, b, [], { next: 0, incoming: new Map() }).edits;
 }
 
 /**

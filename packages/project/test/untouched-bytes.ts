@@ -19,6 +19,35 @@ function idsOf(items: readonly unknown[]): string[] | null {
   return ids as string[];
 }
 
+type Listed = { holder: string; value: unknown; span: Span; label: string };
+
+/**
+ * The items of the lists the holders keep under each key (a track's clips), by key and item id,
+ * for lists whose items all have ids: where an item is, whichever holder's list it is in.
+ */
+function listItems(t: ReturnType<typeof readJsonText>, holders: Obj[], spans: Span[]) {
+  const out = new Map<string, Listed>();
+  holders.forEach((h, i) => {
+    const members = t.objectAt((spans[i] as Span).start).members;
+    for (const m of members) {
+      const list = h[m.key];
+      if (!Array.isArray(list)) continue;
+      const ids = idsOf(list);
+      if (!ids) continue;
+      const items = t.arrayAt(m.valueStart);
+      ids.forEach((id, j) => {
+        out.set(`${m.key}\u0000${id}`, {
+          holder: h.id as string,
+          label: `.${m.key}[${id}]`,
+          value: list[j],
+          span: items[j] as Span,
+        });
+      });
+    }
+  });
+  return out;
+}
+
 const parse = (t: string): unknown => JSON.parse(t.startsWith("﻿") ? t.slice(1) : t);
 
 /** Where the two texts differ for a value both documents hold unchanged; [] when none does. */
@@ -72,6 +101,21 @@ export function untouchedByteProblems(beforeText: string, afterText: string): st
           if (j !== undefined)
             stack.push([x[i], y[j], ia[i] as Span, ib[j] as Span, `${where}[${id}]`]);
         });
+        // an item of one holder's list that is in another holder's list now (a clip moved to
+        // another track) is compared there
+        const pa = listItems(a, x as Obj[], ia);
+        const pb = listItems(b, y as Obj[], ib);
+        for (const [key, item] of pa) {
+          const there = pb.get(key);
+          if (there && there.holder !== item.holder)
+            stack.push([
+              item.value,
+              there.value,
+              item.span,
+              there.span,
+              `${where}[${there.holder}]${there.label}`,
+            ]);
+        }
       } else if (x.length === y.length)
         for (let i = 0; i < x.length; i++)
           stack.push([x[i], y[i], ia[i] as Span, ib[i] as Span, `${where}[${i}]`]);

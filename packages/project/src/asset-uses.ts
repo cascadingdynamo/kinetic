@@ -50,3 +50,19 @@ export function assetUses(def: PropDef, value: unknown, path: Path): AssetUse[] 
   // pushed last to first, so they come out in the order the value holds them
   return out;
 }
+
+/**
+ * Whether `value` holds the string `id` anywhere inside it (a key's value, a list item, an object
+ * member at any depth). For a prop whose definition Kinetic can't see: any of those may be an
+ * asset.
+ */
+export function holdsText(value: unknown, id: string): boolean {
+  const stack: unknown[] = [value];
+  while (stack.length > 0) {
+    const v = stack.pop();
+    if (v === id) return true;
+    if (Array.isArray(v)) stack.push(...v);
+    else if (typeof v === "object" && v !== null) stack.push(...Object.values(v));
+  }
+  return false;
+}

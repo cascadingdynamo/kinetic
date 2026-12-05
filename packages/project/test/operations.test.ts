@@ -465,10 +465,10 @@ describe("values that are expensive or odd", () => {
     expect(text(applyOperationToText(r2.text, r2.inverse))).toBe(start2);
   });
 
-  it("replaces a pref's object whole when its keys move", () => {
+  it("moves a pref's key as its own text when its keys move", () => {
     const start = '{"prefs": {"acme.a.b": {"a": 1.0, "b": 1}}}';
     expect(text(applyOperationToText(start, set("acme.a.b", { b: 1, a: 1, c: 2 })))).toBe(
-      '{"prefs": {"acme.a.b": {"b": 1, "a": 1, "c": 2}}}',
+      '{"prefs": {"acme.a.b": {"b": 1, "a": 1.0, "c": 2}}}',
     );
   });
 

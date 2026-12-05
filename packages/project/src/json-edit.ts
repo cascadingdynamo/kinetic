@@ -299,40 +299,71 @@ function blockStyle(text: string, model: Item, indent: string, eol: string, styl
 export type JsonPath = readonly (string | number)[];
 
 /**
- * One edit of a document's text. `set`: sets the member at `path` (adds it last, or removes it
- * when `value` is undefined), or replaces the item when the path ends in an index. `insert`,
- * `remove`: an item of the array at `path`, printed like its neighbours. `cut` takes an item out
- * and keeps its text in `slot`; `paste` puts that very text back in the same array, at `index`
- * (an item that moves keeps its bytes).
+ * One edit of a document's text. `set`: sets the member at `path` (a new one goes at `index`
+ * among the object's members, last by default; `value` undefined removes it), or replaces the
+ * item when the path ends in an index. `insert`, `remove`: an item of the array at `path`,
+ * printed like its neighbours. `cut` takes an item out and keeps its text in `slot`; `paste` puts
+ * that very text back in an array, at `index` (an item that moves keeps its bytes).
+ * `cutMember` and `pasteMember` do the same for the member at `path` of an object: it moves to
+ * `index` among the members, key and value as written.
  */
 export type JsonEdit =
-  | { op: "set"; path: JsonPath; value: unknown }
+  | { op: "set"; path: JsonPath; value: unknown; index?: number }
   | { op: "insert"; path: JsonPath; index: number; value: unknown }
   | { op: "remove"; path: JsonPath; index: number }
   | { op: "cut"; path: JsonPath; index: number; slot: number }
-  | { op: "paste"; path: JsonPath; index: number; slot: number };
+  | { op: "paste"; path: JsonPath; index: number; slot: number }
+  | { op: "cutMember"; path: JsonPath; slot: number }
+  | { op: "pasteMember"; path: JsonPath; index: number; slot: number };
 
 type Span = { start: number; end: number };
+
+/** The one splice an edit made: `text.slice(from, to)` became `added` characters. */
+type Splice = { from: number; to: number; added: number };
+
+/** An edit's text, with the splice that made it (`applyAll` moves its kept spans by it). */
+type Edited = { text: string; at: Splice | null };
+
+const spliced = (text: string, from: number, to: number, s: string): Edited => ({
+  text: text.slice(0, from) + s + text.slice(to),
+  at: { from, to, added: s.length },
+});
+
+/**
+ * What one batch of edits keeps between its edits:
+ * - `spans`: the spans of values found on the way to earlier edits, by path, so the next edit on
+ *   the same path (a clip's `from`, then its keys' frames) doesn't scan the file from the top
+ *   again. An object's span is kept only after its keys were checked for duplicates; an array's
+ *   items are kept all at once, from one scan. Null: every edit scans from the top (the tests
+ *   compare both).
+ * - `looks`: an array's separator and the text before its commas (an object's separator), as it
+ *   was before the batch took items (members) out of it, so one put back into a list of one (a
+ *   swap) is spaced like the list was.
+ */
+interface Batch {
+  rootOpen: number;
+  style: Style;
+  spans: Map<string, Span> | null;
+  looks: Map<string, { gap: string; tail: string }>;
+}
+
+const pathKey = (path: JsonPath): string => JSON.stringify(path);
 
 const where = (path: JsonPath): string =>
   path.map((s) => JSON.stringify(s)).join(" > ") || "the top";
 
 /**
  * The span of the value at `path`; every object on the way must hold no key twice (the top-level
- * object is checked once per batch of edits, by `applyAll`). Scans only as far as it must: up to
- * the key or the item it looks for.
+ * object is checked once per batch of edits, by `applyAll`). Scans only as far as it must: from
+ * the deepest span the batch kept, up to the key it looks for.
  */
-function walk(
-  text: string,
-  rootOpen: number,
-  path: JsonPath,
-  cache: SpanCache | undefined = activeCache,
-): Span | { problem: string } {
-  let span: Span = { start: rootOpen, end: -1 };
+function walk(text: string, b: Batch, path: JsonPath): Span | { problem: string } {
+  // the top object's end is never read (it is not kept, so no splice moves it)
+  let span: Span = { start: b.rootOpen, end: Number.POSITIVE_INFINITY };
   let from = 0;
-  if (cache)
+  if (b.spans)
     for (let n = path.length; n > 0; n--) {
-      const hit = cache.get(keyOf(path, n));
+      const hit = b.spans.get(pathKey(path.slice(0, n)));
       if (hit) {
         span = hit;
         from = n;
@@ -342,146 +373,192 @@ function walk(
   for (let n = from; n < path.length; n++) {
     const step = path[n] as string | number;
     if (typeof step === "number") {
-      const item =
-        text[span.start] === "[" ? scanArraySpan(text, span.start, step).items[step] : undefined;
+      if (text[span.start] !== "[") return { problem: `No item ${step} at ${where(path)}` };
+      const { items } = scanArraySpan(text, span.start);
+      if (b.spans) {
+        const at = path.slice(0, n);
+        items.forEach((it, i) => {
+          b.spans?.set(pathKey([...at, i]), { start: it.start, end: it.end });
+        });
+      }
+      const item = items[step];
       if (!item) return { problem: `No item ${step} at ${where(path)}` };
       span = { start: item.start, end: item.end };
-    } else {
-      if (text[span.start] !== "{") return { problem: `No object at "${step}"` };
-      let obj: ObjectSpan;
-      if (span.start === rootOpen) obj = scanObject(text, rootOpen, step);
-      else {
-        obj = scanObject(text, span.start);
-        const dup = duplicateKey(obj);
-        if (dup !== undefined) return { problem: `The key "${dup}" is in the file twice` };
-      }
-      const m = obj.members.find((x) => x.key === step);
-      if (!m) return { problem: `No object at "${step}"` };
-      span = { start: m.valueStart, end: m.valueEnd };
+      continue;
     }
-    cache?.set(keyOf(path, n + 1), span);
+    if (text[span.start] !== "{") return { problem: `No object at "${step}"` };
+    let obj: ObjectSpan;
+    if (span.start === b.rootOpen) obj = scanObject(text, b.rootOpen, step);
+    else {
+      obj = scanObject(text, span.start);
+      const dup = duplicateKey(obj);
+      if (dup !== undefined) return { problem: `The key "${dup}" is in the file twice` };
+    }
+    const m = obj.members.find((x) => x.key === step);
+    if (!m) return { problem: `No object at "${step}"` };
+    span = { start: m.valueStart, end: m.valueEnd };
+    b.spans?.set(pathKey(path.slice(0, n + 1)), span);
   }
   return span;
 }
 
 /** The array at `path`, or why there is none. */
-function arrayAt(text: string, rootOpen: number, path: JsonPath): ArraySpan | { problem: string } {
-  const at = walk(text, rootOpen, path);
+function arrayAt(text: string, b: Batch, path: JsonPath): ArraySpan | { problem: string } {
+  const at = walk(text, b, path);
   if ("problem" in at) return at;
   if (text[at.start] !== "[") return { problem: `No list at ${where(path)}` };
   return scanArraySpan(text, at.start);
 }
 
-/** The one splice the edit running now made (`applyAll` moves its cached spans by it). */
-let lastSplice: { from: number; to: number; added: number } | null = null;
-
-const splice = (text: string, from: number, to: number, s: string): string => {
-  lastSplice = { from, to, added: s.length };
-  return text.slice(0, from) + s + text.slice(to);
-};
-
-/**
- * The spans of values found on the way to earlier edits of a batch, by path, so the next edit
- * on the same path (a clip's `from` and its keys' frames) doesn't scan the file from the top
- * again. An object's span is cached only after its keys were checked for duplicates.
- */
-type SpanCache = Map<string, Span>;
-
-/** The cache of the batch `applyAll` is running, if any. */
-let activeCache: SpanCache | undefined;
-
-const keyOf = (path: JsonPath, n: number): string => JSON.stringify(path.slice(0, n));
+/** The object at `path` (its keys checked for duplicates), or why there is none. */
+function objectAt(text: string, b: Batch, path: JsonPath): ObjectSpan | { problem: string } {
+  const at = walk(text, b, path);
+  if ("problem" in at) return at;
+  if (text[at.start] !== "{")
+    return { problem: `No object at "${String(path.at(-1) ?? "the top")}"` };
+  const obj = scanObject(text, at.start);
+  const dup = duplicateKey(obj);
+  if (dup !== undefined) return { problem: `The key "${dup}" is in the file twice` };
+  return obj;
+}
 
 /**
- * Moves the cached spans past a splice: a span before it stays, one after it shifts, one that
- * holds it grows or shrinks, one inside it goes. After an item is added to, taken out of, or moved
- * in the array at `array`, the cached items of that array (and all inside them) go too: their
- * indexes changed.
+ * Moves the kept spans past a splice: a span before it stays, one after it shifts, one that holds
+ * it grows or shrinks, one inside it goes. After an item is added to, taken out of, or moved in
+ * the array at `array`, every kept item of that array (and all inside them) goes too, and so do
+ * the looks of arrays inside them: their indexes changed. Members are kept by key, so a member
+ * added or taken out only moves its later siblings.
  */
-function moveSpans(
-  cache: SpanCache,
-  cut: { from: number; to: number; added: number },
-  array: JsonPath | null,
-): void {
+function moveSpans(b: Batch, cut: Splice, array: JsonPath | null): void {
+  if (array) {
+    const inside = `${pathKey(array).slice(0, -1)},`;
+    for (const k of b.looks.keys()) if (k.startsWith(inside)) b.looks.delete(k);
+    if (b.spans) for (const k of b.spans.keys()) if (k.startsWith(inside)) b.spans.delete(k);
+  }
+  if (!b.spans) return;
   const delta = cut.added - (cut.to - cut.from);
-  const stale = array ? JSON.stringify(array).slice(0, -1) : null;
-  for (const [k, span] of cache) {
-    if (stale !== null && k.startsWith(stale) && k.length > stale.length + 1) cache.delete(k);
-    else if (span.end <= cut.from && span.end !== -1) continue;
-    else if (span.start >= cut.to)
-      cache.set(k, { start: span.start + delta, end: span.end + delta });
+  for (const [k, span] of b.spans) {
+    if (span.end <= cut.from) continue;
+    if (span.start >= cut.to) b.spans.set(k, { start: span.start + delta, end: span.end + delta });
     else if (span.start <= cut.from && span.end >= cut.to)
-      cache.set(k, { start: span.start, end: span.end + delta });
-    else cache.delete(k);
+      b.spans.set(k, { start: span.start, end: span.end + delta });
+    else b.spans.delete(k);
   }
 }
 
+/**
+ * Sets, adds or removes the member at `path`; a new member goes at `index` among the object's
+ * members (last by default). A path ending in an index replaces that item.
+ */
 function setMember(
   text: string,
-  rootOpen: number,
-  style: Style,
+  b: Batch,
   path: JsonPath,
   value: unknown,
-): EditResult {
+  index?: number,
+): Edited | { problem: string } {
   const key = path.at(-1);
   if (key === undefined) return { problem: "No key to edit" };
   if (typeof key === "number") {
     if (value === undefined) return { problem: "An item is taken out with a remove edit" };
-    return replaceElement(text, rootOpen, style, path.slice(0, -1), key, value);
+    return replaceElement(text, b, path.slice(0, -1), key, value);
   }
-  const parent = walk(text, rootOpen, path.slice(0, -1));
-  if ("problem" in parent) return parent;
-  if (text[parent.start] !== "{")
-    return { problem: `No object at "${String(path.at(-2) ?? "the top")}"` };
-  const obj = scanObject(text, parent.start);
-  const dup = duplicateKey(obj);
-  if (dup !== undefined) return { problem: `The key "${dup}" is in the file twice` };
-
-  const idx = obj.members.findIndex((m) => m.key === key);
-  const member = obj.members[idx];
-
-  if (value === undefined) {
-    if (!member) return { text };
-    const next = obj.members[idx + 1];
-    const prev = obj.members[idx - 1];
-    if (prev) return { text: splice(text, prev.valueEnd, member.valueEnd, "") };
-    if (next) return { text: splice(text, member.keyStart, next.keyStart, "") };
-    return { text: splice(text, obj.open + 1, obj.close, "") };
+  const obj = objectAt(text, b, path.slice(0, -1));
+  if ("problem" in obj) return obj;
+  const member = obj.members.find((m) => m.key === key);
+  const at = path.slice(0, -1);
+  if (value === undefined)
+    return member ? takeMember(text, b, at, obj, member) : { text, at: null };
+  if (member) {
+    // a changed member keeps its own layout; a value the file holds on one line stays on one
+    const layout = memberLayout(text, b, at, obj, member);
+    const own = oneLineStyle(text, member.valueStart, member.valueEnd, b.style);
+    const printed = print(value, layout.indent, own ?? layout.print);
+    return spliced(text, member.valueStart, member.valueEnd, printed);
   }
+  return addMember(text, b, at, obj, index ?? obj.members.length, (layout) => {
+    return `${JSON.stringify(key)}${layout.colon}${print(value, layout.indent, layout.print)}`;
+  });
+}
 
-  const last = obj.members.at(-1);
-  // a changed member keeps its own layout; a new one copies the member written last
-  const model = member ?? last;
+/**
+ * Takes `member` out of `obj` (at `path`), with the separator before it (or after it, when it is
+ * first). The object's separator is kept for the batch first, for a member put back.
+ */
+function takeMember(
+  text: string,
+  b: Batch,
+  path: JsonPath,
+  obj: ObjectSpan,
+  member: Member,
+): Edited {
+  const key = pathKey(path);
+  const second = obj.members[1];
+  if (second && !b.looks.has(key)) b.looks.set(key, { gap: second.gap, tail: "" });
+  const i = obj.members.indexOf(member);
+  const prev = obj.members[i - 1];
+  const next = obj.members[i + 1];
+  if (prev) return spliced(text, prev.valueEnd, member.valueEnd, "");
+  if (next) return spliced(text, member.keyStart, next.keyStart, "");
+  return spliced(text, obj.open + 1, obj.close, "");
+}
+
+interface MemberLayout {
+  multiLine: boolean;
+  eol: string;
+  indent: string;
+  colon: string;
+  /** Between members on one line. */
+  sep: string;
+  print: Print;
+}
+
+/** How a member of `obj` is laid out, learned from `model` (else from the object and the file). */
+function memberLayout(
+  text: string,
+  b: Batch,
+  path: JsonPath,
+  obj: ObjectSpan,
+  model: Member | undefined,
+): MemberLayout {
+  const { style } = b;
   let multiLine: boolean;
   let eol = style.eol;
-  let memberIndent = "";
+  let indent = "";
   let colon = style.colon;
   if (model) {
     const nl = model.gap.lastIndexOf("\n");
     multiLine = nl >= 0;
     if (multiLine) {
       eol = model.gap.includes("\r\n") ? "\r\n" : "\n";
-      memberIndent = indentOnly(model.gap.slice(nl + 1));
+      indent = indentOnly(model.gap.slice(nl + 1));
     }
     colon = cleanColon(text.slice(model.keyEnd, model.valueStart)) ?? style.colon;
   } else {
     // an empty object: on several lines if it already spans lines, or if the file is indented
     multiLine =
       text.slice(obj.open + 1, obj.close).includes("\n") ||
-      (obj.open !== rootOpen && style.unit !== "");
-    if (multiLine) memberIndent = lineIndent(text, obj.open) + (style.unit || "  ");
+      (obj.open !== b.rootOpen && style.unit !== "");
+    if (multiLine) indent = lineIndent(text, obj.open) + (style.unit || "  ");
   }
-  // between members on one line: this object's own spacing, else the file's
+  // between members on one line: this object's own spacing (a gap after a comma), else the file's
+  const later =
+    obj.members.slice(1).find((m) => !m.gap.includes("\n")) ??
+    (obj.members.length < 2 ? b.looks.get(pathKey(path)) : undefined);
+  const only = obj.members.length === 1 ? obj.members[0] : undefined;
   const sep =
-    last && !last.gap.includes("\n") && (obj.members.length > 1 || last.gap !== "")
-      ? last.gap
-      : style.sep;
-  // a value the file holds on one line (a short object among multi-line ones) stays on one line
-  const own = member ? oneLineStyle(text, member.valueStart, member.valueEnd, style) : null;
-  const printed = print(
-    value,
-    memberIndent,
-    own ?? {
+    later && !later.gap.includes("\n")
+      ? later.gap
+      : only && only.gap !== "" && !only.gap.includes("\n")
+        ? only.gap
+        : style.sep;
+  return {
+    multiLine,
+    eol,
+    indent,
+    colon,
+    sep,
+    print: {
       eol: multiLine ? eol : null,
       unit: style.unit || "  ",
       // inside a value on several lines, JSON's own ": "; on one line, the file's colon
@@ -489,29 +566,40 @@ function setMember(
       sep,
       pad: "",
     },
-  );
-
-  if (member) return { text: splice(text, member.valueStart, member.valueEnd, printed) };
-  const entry = `${JSON.stringify(key)}${colon}${printed}`;
-  if (!last) {
-    const close = multiLine ? `${eol}${lineIndent(text, obj.open)}` : "";
-    return {
-      text: splice(
-        text,
-        obj.open + 1,
-        obj.close,
-        `${multiLine ? eol + memberIndent : ""}${entry}${close}`,
-      ),
-    };
-  }
-  return {
-    text: splice(
-      text,
-      last.valueEnd,
-      last.valueEnd,
-      `,${multiLine ? eol + memberIndent : sep}${entry}`,
-    ),
   };
+}
+
+/**
+ * Puts a member at `index` among `obj`'s members (`index` = their count: last); `entry` gives its
+ * text (key, colon and value) for the layout of the member it stands next to: a new line at the
+ * members' indent, or on one line the object's own separator (else the file's).
+ */
+function addMember(
+  text: string,
+  b: Batch,
+  path: JsonPath,
+  obj: ObjectSpan,
+  index: number,
+  entry: (layout: MemberLayout) => string,
+): Edited | { problem: string } {
+  const { members } = obj;
+  const n = members.length;
+  if (index > n) return { problem: `No place ${index} among ${n} members` };
+  const layout = memberLayout(text, b, path, obj, members[Math.min(index, n - 1)]);
+  const printed = entry(layout);
+  const sep = layout.multiLine ? layout.eol + layout.indent : layout.sep;
+  const first = members[0];
+  if (!first) {
+    const close = layout.multiLine ? `${layout.eol}${lineIndent(text, obj.open)}` : "";
+    const open = layout.multiLine ? layout.eol + layout.indent : "";
+    return spliced(text, obj.open + 1, obj.close, `${open}${printed}${close}`);
+  }
+  if (index < n) {
+    const at = (members[index] as Member).keyStart;
+    return spliced(text, at, at, `${printed},${sep}`);
+  }
+  const end = (members[n - 1] as Member).valueEnd;
+  return spliced(text, end, end, `,${sep}${printed}`);
 }
 
 /** The indent an item stands at: its own line's when it starts one, else the line it is on. */
@@ -532,36 +620,35 @@ function itemStyle(text: string, item: Item, indent: string, style: Style): Prin
 
 function replaceElement(
   text: string,
-  rootOpen: number,
-  style: Style,
+  b: Batch,
   path: JsonPath,
   index: number,
   value: unknown,
-): EditResult {
-  const arr = arrayAt(text, rootOpen, path);
+): Edited | { problem: string } {
+  const arr = arrayAt(text, b, path);
   if ("problem" in arr) return arr;
   const item = arr.items[index];
   if (!item) return { problem: `No item ${index} at ${where(path)}` };
   const indent = itemIndent(text, item);
-  const printed = print(value, indent, itemStyle(text, item, indent, style));
-  return { text: splice(text, item.start, item.end, printed) };
+  const printed = print(value, indent, itemStyle(text, item, indent, b.style));
+  return spliced(text, item.start, item.end, printed);
 }
 
 /**
  * Puts an item at `index` of the array at `path` (`index` = its length: last). `render` gives its
  * text for the indent its first line starts at and the style of its neighbours. The separator is
- * the array's own: the gap between two of its items, else one learned from its only item, else
- * (an empty array) the file's style.
+ * the array's own: the gap between two of its items (as they were before the batch took items
+ * out), else one learned from its only item, else (an empty array) the file's style.
  */
 function insertElement(
   text: string,
-  rootOpen: number,
-  style: Style,
+  b: Batch,
   path: JsonPath,
   index: number,
   render: (indent: string, p: Print) => string,
-): EditResult {
-  const arr = arrayAt(text, rootOpen, path);
+): Edited | { problem: string } {
+  const { style } = b;
+  const arr = arrayAt(text, b, path);
   if ("problem" in arr) return arr;
   const { items } = arr;
   const n = items.length;
@@ -570,77 +657,86 @@ function insertElement(
     const multi = text.slice(arr.open + 1, arr.close).includes("\n") || style.unit !== "";
     if (!multi) {
       const p = { eol: null, unit: "", colon: style.colon, sep: style.sep, pad: "" };
-      return { text: splice(text, arr.open + 1, arr.close, render("", p)) };
+      return spliced(text, arr.open + 1, arr.close, render("", p));
     }
     const outer = lineIndent(text, arr.open);
     const indent = outer + (style.unit || "  ");
     const p = { eol: style.eol, unit: style.unit || "  ", colon: ": ", sep: style.sep, pad: "" };
     const body = `${style.eol}${indent}${render(indent, p)}${style.eol}${outer}`;
-    return { text: splice(text, arr.open + 1, arr.close, body) };
+    return spliced(text, arr.open + 1, arr.close, body);
   }
   const model = items[Math.min(index, n - 1)] as Item;
   const indent = itemIndent(text, model);
   const printed = render(indent, itemStyle(text, model, indent, style));
+  const look = n >= 2 ? null : b.looks.get(pathKey(path));
   let gap: string;
   if (n >= 2) gap = (items[Math.min(Math.max(index, 1), n - 1)] as Item).gap;
+  else if (look) gap = look.gap;
   else {
     const g = (items[0] as Item).gap;
     gap = g.includes("\n") ? (g.includes("\r\n") ? "\r\n" : "\n") + indent : style.sep;
   }
   // what stands before a comma, as the array writes it (" ," in a hand-spaced one)
-  const tail = n >= 2 ? (items[Math.min(Math.max(index - 1, 0), n - 2)] as Item).tail : "";
+  const tail =
+    n >= 2 ? (items[Math.min(Math.max(index - 1, 0), n - 2)] as Item).tail : (look?.tail ?? "");
   if (index < n) {
     const at = (items[index] as Item).start;
-    return { text: splice(text, at, at, `${printed}${tail},${gap}`) };
+    return spliced(text, at, at, `${printed}${tail},${gap}`);
   }
   const end = (items[n - 1] as Item).end;
-  return { text: splice(text, end, end, `${tail},${gap}${printed}`) };
+  return spliced(text, end, end, `${tail},${gap}${printed}`);
 }
 
 /** Takes the item at `index` out of the array at `path`, with the separator before it. */
 function removeElement(
   text: string,
-  rootOpen: number,
+  b: Batch,
   path: JsonPath,
   index: number,
-): { text: string; item: string } | { problem: string } {
-  const arr = arrayAt(text, rootOpen, path);
+): (Edited & { item: string }) | { problem: string } {
+  const arr = arrayAt(text, b, path);
   if ("problem" in arr) return arr;
   const { items } = arr;
   const item = items[index];
   if (!item) return { problem: `No item ${index} at ${where(path)}` };
+  const key = pathKey(path);
+  if (items.length >= 2 && !b.looks.has(key))
+    b.looks.set(key, { gap: (items[1] as Item).gap, tail: (items[0] as Item).tail });
   const raw = text.slice(item.start, item.end);
   const prev = items[index - 1];
   const next = items[index + 1];
-  if (prev) return { text: splice(text, prev.end, item.end, ""), item: raw };
-  if (next) return { text: splice(text, item.start, next.start, ""), item: raw };
-  return { text: splice(text, arr.open + 1, arr.close, ""), item: raw };
+  if (prev) return { ...spliced(text, prev.end, item.end, ""), item: raw };
+  if (next) return { ...spliced(text, item.start, next.start, ""), item: raw };
+  return { ...spliced(text, arr.open + 1, arr.close, ""), item: raw };
 }
 
 /**
  * Applies `edits` in order, each to the text the one before made, and leaves every byte no edit
  * names as it was. The text must be one JSON object (a leading BOM is kept); a value written must
  * be plain JSON. Refuses rather than writes when an edit's place isn't there, or an object on its
- * way has a key twice.
+ * way has a key twice. `parsedAsObject`: the caller has parsed the text as one JSON object (the
+ * text diff has). `reuseSpans: false` scans every edit's path from the top (for tests).
  */
 export function applyJsonEdits(
   text: string,
   edits: readonly JsonEdit[],
-  opts: { parsedAsObject?: boolean } = {},
+  opts: { parsedAsObject?: boolean; reuseSpans?: boolean } = {},
 ): EditResult {
   try {
-    return applyAll(text, edits, opts.parsedAsObject === true);
+    return applyAll(text, edits, opts.parsedAsObject === true, opts.reuseSpans !== false);
   } catch (e) {
     // a value too deep for the printer, or a scanner bug: refuse rather than write
     return { problem: `Couldn't edit the JSON (${e instanceof Error ? e.message : String(e)})` };
-  } finally {
-    activeCache = undefined;
   }
 }
 
-/** `checked`: the caller has parsed `text` as one JSON object already (the text diff has). */
-function applyAll(text: string, edits: readonly JsonEdit[], checked: boolean): EditResult {
-  const start = text.startsWith("\uFEFF") ? 1 : 0;
+function applyAll(
+  text: string,
+  edits: readonly JsonEdit[],
+  checked: boolean,
+  reuse: boolean,
+): EditResult {
+  const start = text.startsWith("﻿") ? 1 : 0;
   if (!checked) {
     let parsed: unknown;
     try {
@@ -656,34 +752,71 @@ function applyAll(text: string, edits: readonly JsonEdit[], checked: boolean): E
   const root = scanObject(text, rootOpen);
   const dup = duplicateKey(root);
   if (dup !== undefined) return { problem: `The key "${dup}" is in the file twice` };
-  const style = fileStyle(text, root);
-  const cut = new Map<number, string>();
-  const cache: SpanCache = new Map();
-  activeCache = cache;
+  const b: Batch = {
+    rootOpen,
+    style: fileStyle(text, root),
+    spans: reuse ? new Map() : null,
+    looks: new Map(),
+  };
+  const items = new Map<number, string>();
+  const members = new Map<number, string>();
   let out = text;
   for (const e of edits) {
-    lastSplice = null;
     if ((e.op === "set" || e.op === "insert") && e.value !== undefined && !isPlainJson(e.value))
       return { problem: "The value is not plain JSON" };
-    let r: EditResult;
-    if (e.op === "set") r = setMember(out, rootOpen, style, e.path, e.value);
-    else if (e.op === "insert") {
-      if (e.value === undefined) return { problem: "No value to insert" };
-      const v = e.value;
-      r = insertElement(out, rootOpen, style, e.path, e.index, (indent, p) => print(v, indent, p));
-    } else if (e.op === "paste") {
-      const raw = cut.get(e.slot);
-      if (raw === undefined) return { problem: `Nothing was cut for slot ${e.slot}` };
-      r = insertElement(out, rootOpen, style, e.path, e.index, () => raw);
-    } else {
-      const removed = removeElement(out, rootOpen, e.path, e.index);
-      if ("problem" in removed) return removed;
-      if (e.op === "cut") cut.set(e.slot, removed.item);
-      r = removed;
+    let r: Edited | { problem: string };
+    // the array whose items' indexes the edit changes
+    let array: JsonPath | null = null;
+    switch (e.op) {
+      case "set":
+        r = setMember(out, b, e.path, e.value, e.index);
+        break;
+      case "insert": {
+        if (e.value === undefined) return { problem: "No value to insert" };
+        const v = e.value;
+        r = insertElement(out, b, e.path, e.index, (indent, p) => print(v, indent, p));
+        array = e.path;
+        break;
+      }
+      case "paste": {
+        const raw = items.get(e.slot);
+        if (raw === undefined) return { problem: `Nothing was cut for slot ${e.slot}` };
+        r = insertElement(out, b, e.path, e.index, () => raw);
+        array = e.path;
+        break;
+      }
+      case "remove":
+      case "cut": {
+        const removed = removeElement(out, b, e.path, e.index);
+        if ("problem" in removed) return removed;
+        if (e.op === "cut") items.set(e.slot, removed.item);
+        r = removed;
+        array = e.path;
+        break;
+      }
+      case "cutMember": {
+        const obj = objectAt(out, b, e.path.slice(0, -1));
+        if ("problem" in obj) return obj;
+        const m = obj.members.find((x) => x.key === e.path.at(-1));
+        if (!m) return { problem: `No member at ${where(e.path)}` };
+        members.set(e.slot, out.slice(m.keyStart, m.valueEnd));
+        r = takeMember(out, b, e.path.slice(0, -1), obj, m);
+        break;
+      }
+      case "pasteMember": {
+        const raw = members.get(e.slot);
+        if (raw === undefined) return { problem: `Nothing was cut for slot ${e.slot}` };
+        const obj = objectAt(out, b, e.path.slice(0, -1));
+        if ("problem" in obj) return obj;
+        if (obj.members.some((x) => x.key === e.path.at(-1)))
+          return { problem: `The key ${where(e.path)} is there already` };
+        r = addMember(out, b, e.path.slice(0, -1), obj, e.index, () => raw);
+        break;
+      }
     }
     if ("problem" in r) return r;
     out = r.text;
-    if (lastSplice) moveSpans(cache, lastSplice, e.op === "set" ? null : e.path);
+    if (r.at) moveSpans(b, r.at, array);
   }
   return { text: out };
 }

@@ -1,7 +1,7 @@
 import { z } from "zod";
-import { assetUses } from "../asset-uses.js";
+import { assetUses, holdsText } from "../asset-uses.js";
 import { assetsIn } from "./add-asset.js";
-import { idField, isKeyed, isObj, type Place, tracksOf } from "./clips.js";
+import { idField, isObj, type Place, tracksOf } from "./clips.js";
 import type { OperationContext } from "./context.js";
 import { documentResultProblem } from "./rules.js";
 import type { Operation, ProjectDoc } from "./types.js";
@@ -11,15 +11,12 @@ export interface RemoveAssetPayload {
   asset: string;
 }
 
-/** Every value a prop takes: its static value, or the value of each key. */
-const valuesOf = (v: unknown): unknown[] => (isKeyed(v) ? v.keyframes.map((k) => k.value) : [v]);
-
 /**
  * The first clip that uses the asset: an audio clip's sound, or a prop (or modifier prop) that
  * holds its id where its definition has an asset (the value itself, a key, a list item or an
  * object member, as validation finds them: `assetUses`). A prop whose definition Kinetic can't
- * see (a project component without a table) counts when it or one of its keys is the id: it may
- * be an asset prop.
+ * see (a project component without a table) counts when the id is anywhere inside it: any of its
+ * values may be an asset.
  */
 function userOf(doc: ProjectDoc, id: string, ctx: OperationContext): string | undefined {
   for (const t of tracksOf(doc))
@@ -33,7 +30,7 @@ function userOf(doc: ProjectDoc, id: string, ctx: OperationContext): string | un
         isObj(props) &&
         Object.entries(props).some(([name, v]) => {
           const def = defAtPlace(c, place(name), ctx);
-          if (def === undefined) return valuesOf(v).includes(id);
+          if (def === undefined) return holdsText(v, id);
           return assetUses(def, v, []).some((u) => u.id === id);
         });
       if (uses(c.props, (name) => ({ in: "props", name }))) return String(c.id);
