@@ -6,6 +6,8 @@
      "Part of #N" for an issue this PR only moves forward. -->
 Closes #
 Part of #
+Plan: <!-- the plan task, e.g. docs/superpowers/plans/2026-12-03-m3-editing.md Task 14 -->
+Decision: <!-- an ADR (docs/decisions/NNNN-*.md or an adr issue), or "none" -->
 
 ## Checklist
 - [ ] `npm run check` is green (the full check, integration tests included)
