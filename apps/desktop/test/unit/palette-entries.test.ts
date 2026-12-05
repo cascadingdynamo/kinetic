@@ -426,6 +426,13 @@ describe("today's sources as providers", () => {
     return found[0] as ListedEntry;
   };
 
+  it("no entry, Restart Kinetic included, says restart", () => {
+    // "Nothing in the palette ever shows a restart badge or restart wording."
+    // Restart Kinetic runs from the restart prompt and the status bar's badge only.
+    const words = listEntries().map((e) => `${e.title} ${e.does()} ${e.tip ?? ""}`);
+    expect(words.filter((w) => /restart/i.test(w))).toEqual([]);
+  });
+
   it("Interface Size shows its value, 100%, and no restart words anywhere", () => {
     const e = one("Interface Size");
     expect(e).toMatchObject({

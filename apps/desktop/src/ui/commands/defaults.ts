@@ -113,6 +113,8 @@ export function registerDefaultCommands(): () => void {
       },
       category: "Settings",
       menu: false,
+      // "Nothing in the palette ever shows a restart badge or restart wording."
+      palette: false,
       // something couldn't be saved first: nothing restarted, nothing lost (main's diagnostics
       // log says why), and it is said
       run: () => restartKinetic().catch(sayRestartFailed),
