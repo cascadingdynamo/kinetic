@@ -14,7 +14,8 @@ import type { ProjectDoc } from "./types.js";
 /**
  * Why the change from `before` to `after` touches a clip of a track that is locked in `before`,
  * or null: the track's clips must be exactly as they were (spec §6: lock blocks every operation
- * on the track's clips; a clip moved onto it or off it counts, and so does removing the track).
+ * on the track's clips; a clip moved onto it or off it counts, and so does removing the track
+ * while it has clips).
  * The track's own members (its name, the lock itself) and its place may change.
  */
 export function trackLockProblem(before: ProjectDoc, after: ProjectDoc): string | null {
@@ -26,7 +27,9 @@ export function trackLockProblem(before: ProjectDoc, after: ProjectDoc): string 
   for (const t of before.tracks) {
     if (!isObj(t) || t.locked !== true || typeof t.id !== "string") continue;
     const a = now.get(t.id);
-    if (!isObj(a) || !sameDocument(t.clips, a.clips)) return lockedProblem(t as Track);
+    // a locked track with no clips may go: no clip under the lock changes (the undo of addTrack)
+    const empty = !Array.isArray(t.clips) || t.clips.length === 0;
+    if (!isObj(a) ? !empty : !sameDocument(t.clips, a.clips)) return lockedProblem(t as Track);
   }
   return null;
 }

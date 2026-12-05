@@ -530,25 +530,6 @@ describeOperation(restoreValue, {
       problem: /"__proto__" can't be a name/,
     },
     {
-      name: "a prop a built-in component doesn't declare",
-      doc,
-      components: null,
-      payload: { clip: "r1", path: ["props", "glow"], value: 1, index: 0 },
-      problem: /"Rect" has no prop "glow"/,
-    },
-    {
-      name: "a prop a project component doesn't declare (table present)",
-      doc,
-      payload: { clip: "c1", path: ["props", "title"], value: "Hi", index: 0 },
-      problem: /"Box" has no prop "title"/,
-    },
-    {
-      name: "a prop a modifier doesn't declare",
-      doc,
-      payload: { clip: "c2", path: ["modifiers", "m1", "props", "glow"], value: 1, index: 0 },
-      problem: /"Shadow" has no prop "glow"/,
-    },
-    {
       name: "an index past the end of the values beside it",
       doc,
       payload: { clip: "c2", path: ["props", "size"], value: 3, index: 2 },

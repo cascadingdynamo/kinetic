@@ -8,7 +8,6 @@ import {
   locateValue,
   pathField,
   restoreCall,
-  undeclaredProblem,
   type ValueAt,
   valueResultProblem,
   writeValue,
@@ -28,10 +27,12 @@ export interface RestoreValuePayload {
 
 /**
  * Internal (the undo of every value operation): puts one value back exactly as it was, at its
- * place among its neighbours, or takes it out. It refuses a name the value's definition doesn't
- * declare when that definition is known, and an index past the values beside it; it checks no
- * value against its definition, so an undo still works without a component table. The inverse
- * puts back what it replaced.
+ * place among its neighbours, or takes it out. Putting a value back, it refuses an index past the
+ * values beside it. It checks no name or value against the definition: the undo must work
+ * without a component table, and after the component dropped the prop (an undo, then its redo,
+ * of a value whose prop is gone puts back what the file held; the checks flag the unknown prop).
+ * The firm "declared props only" rule is setProp's, for every caller outside the history. The
+ * inverse puts back what it replaced.
  */
 export const restoreValue: Operation<RestoreValuePayload> = {
   type: "restoreValue",
@@ -44,13 +45,14 @@ export const restoreValue: Operation<RestoreValuePayload> = {
     container: z.literal(false).optional(),
   }) as z.ZodType<RestoreValuePayload>,
 
-  validate(doc, p, ctx) {
+  validate(doc, p) {
     const v = locateValue(doc, p.clip, p.path);
     if (typeof v === "string") return v;
-    const undeclared = undeclaredProblem(doc, v, ctx);
-    if (undeclared) return undeclared;
-    const index = indexBesideProblem(v, p.index);
-    if (index) return index;
+    // taking a value out doesn't use the index
+    if (p.value !== undefined) {
+      const index = indexBesideProblem(v, p.index);
+      if (index) return index;
+    }
     if (p.container === false && p.path[0] !== "transform")
       return "container: false is only for a transform value";
     if (p.value !== undefined && !isPlainJson(p.value)) return "The value is not plain JSON";

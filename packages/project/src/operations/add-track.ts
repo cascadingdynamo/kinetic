@@ -34,6 +34,9 @@ export const addTrack: Operation<AddTrackPayload> = {
       if (takenIds(doc).has(t.id)) return `The id "${t.id}" is already used in this project`;
     }
     if (t.clips !== undefined && !Array.isArray(t.clips)) return "A track's clips must be a list";
+    // its undo would remove clips under a lock, which the lock rule refuses
+    if (t.locked === true && Array.isArray(t.clips) && t.clips.length > 0)
+      return "A new track can't be locked with clips on it. Add it unlocked, then lock it.";
     const n = doc.tracks.length;
     if (p.index !== undefined && p.index > n)
       return `index ${p.index} is past the end of the tracks (${n} tracks)`;

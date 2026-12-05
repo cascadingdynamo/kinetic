@@ -175,20 +175,6 @@ export function valueDef(
   return d;
 }
 
-/**
- * Why the value's name is not one its definition declares, when Kinetic can see the definition
- * (a built-in component, the transform, a known modifier, a project component with a table), or
- * null. Without a definition to check against it is null, so an undo still works without a table.
- */
-export function undeclaredProblem(
-  doc: ProjectDoc,
-  v: ValueAt,
-  ctx: OperationContext,
-): string | null {
-  const d = lookupDef(doc, v, ctx);
-  return "undeclared" in d ? d.undeclared : null;
-}
-
 /** Why `index` is past the end of the values beside `v` (it can go at most after the last), or null. */
 export function indexBesideProblem(v: ValueAt, index: number): string | null {
   const others = Object.keys(v.container ?? {}).filter((k) => k !== v.name).length;

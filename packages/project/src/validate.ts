@@ -9,6 +9,7 @@ import {
   TRANSFORM_KEYS,
 } from "@kinetic/engine";
 import type { z } from "zod";
+import { assetUses } from "./asset-uses.js";
 import { migrate } from "./migrate.js";
 import { hasErrors, type Problem, type ProblemCode } from "./problems.js";
 import { type Modifier, type Project, projectSchema } from "./schema.js";
@@ -360,25 +361,16 @@ export function validateProject(
         reportZod(r.error, path, clipId, isKeyframed(value as never));
         continue;
       }
-      if (pd.kind !== "asset") continue;
-      // A keyframed asset names one asset per keyframe; check each where it is written.
-      const uses: [unknown, Path][] = isKeyframed(value as never)
-        ? (value as { keyframes: { value: unknown }[] }).keyframes.map((k, i) => [
-            k.value,
-            [...path, "keyframes", i, "value"],
-          ])
-        : [[value, path]];
-      for (const [name, at] of uses) {
-        if (typeof name !== "string" || name === "") continue;
-        const asset = assetById.get(name);
-        const want = pd.meta.assetKind;
-        if (!asset) add("error", "unknown-asset", `Unknown asset "${name}"`, at, clipId);
+      for (const use of assetUses(pd, value, path)) {
+        const asset = assetById.get(use.id);
+        const want = use.def.meta.assetKind;
+        if (!asset) add("error", "unknown-asset", `Unknown asset "${use.id}"`, use.path, clipId);
         else if (want && asset.type !== want)
           add(
             "error",
             "asset-kind-mismatch",
-            `Asset "${name}" is ${asset.type}, expected ${want}`,
-            at,
+            `Asset "${use.id}" is ${asset.type}, expected ${want}`,
+            use.path,
             clipId,
           );
       }

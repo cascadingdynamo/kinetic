@@ -76,15 +76,23 @@ export function applyOperation(
     const inverse = op.invert(doc, payload, next);
     // hard rule 3: a change is made only if its undo would be accepted on the new document
     const undo = undoProblem(next, inverse, ctx);
-    if (undo !== null)
-      return {
-        kind: "undo-impossible",
-        problem: `This change couldn't be undone: ${undo.charAt(0).toLowerCase()}${undo.slice(1)}, so Kinetic can't write it back. Fix it in project.json.`,
-      };
+    if (undo !== null) return undoImpossible(undo);
     return { doc: next, inverse };
   } catch (e) {
     return { problem: `${call.type} failed: ${e instanceof Error ? e.message : String(e)}` };
   }
+}
+
+/**
+ * The refusal of a change whose undo would be refused for `reason`: a clause is joined into one
+ * sentence; a reason that is already whole sentences stands as written.
+ */
+function undoImpossible(reason: string): OperationProblem {
+  const r = `${reason.charAt(0).toLowerCase()}${reason.slice(1)}`;
+  const problem = /[.!?]$/.test(reason)
+    ? `This change couldn't be undone: ${r} Kinetic can't write it back, so fix it in project.json.`
+    : `This change couldn't be undone: ${r}, so Kinetic can't write it back. Fix it in project.json.`;
+  return { kind: "undo-impossible", problem };
 }
 
 /**

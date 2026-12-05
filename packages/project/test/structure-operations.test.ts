@@ -4,10 +4,11 @@
  * setModifierEnabled and their internal undo restoreMembers, each through the operation kit
  * (apply, refuse, undo byte for byte).
  */
-import { expect } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   addModifier,
   addTrack,
+  applyOperation,
   moveModifier,
   type ProjectDoc,
   removeModifier,
@@ -20,7 +21,7 @@ import {
   setTrackMeta,
 } from "../src/index.js";
 import { editingDoc as doc } from "./fixtures.js";
-import { describeOperation } from "./operation-kit.js";
+import { describeOperation, testContext } from "./operation-kit.js";
 
 type Obj = Record<string, unknown>;
 
@@ -539,4 +540,53 @@ describeOperation(restoreMembers, {
       problem: /fps/,
     },
   ],
+});
+
+describe("track flags and locks (Task 16 review)", () => {
+  it("setTrackMeta takes hidden: false on an audio track and muted: false on a visual one", () => {
+    const ctx = testContext();
+    for (const payload of [
+      { track: "a3", hidden: false },
+      { track: "t1", muted: false },
+    ])
+      expect(applyOperation(doc(), { type: "setTrackMeta", payload }, ctx)).not.toHaveProperty(
+        "problem",
+      );
+  });
+
+  it("a stray hidden flag on an audio track can't be taken out by Kinetic: its undo would put the error back", () => {
+    const d = doc();
+    trackIn(d, "a3").hidden = true;
+    const r = applyOperation(
+      d,
+      { type: "setTrackMeta", payload: { track: "a3", hidden: false } },
+      testContext(),
+    );
+    expect(r).toMatchObject({
+      kind: "undo-impossible",
+      problem: /Only a visual track can be hidden|only a visual track can be hidden/,
+    });
+  });
+
+  it("addTrack takes a new locked track without clips, and its undo removes it", () => {
+    const track = { name: "Locked new", kind: "visual", locked: true };
+    const r = applyOperation(doc(), { type: "addTrack", payload: { track } }, testContext());
+    if ("problem" in r) throw new Error(r.problem);
+    const u = applyOperation(r.doc, r.inverse, testContext());
+    if ("problem" in u) throw new Error(u.problem);
+    expect(u.doc).toEqual(doc());
+  });
+
+  it("addTrack refuses a new locked track with clips, with a plain reason (its undo would change them)", () => {
+    const track = {
+      name: "Locked new",
+      kind: "visual",
+      locked: true,
+      clips: [{ id: "q1", component: "Box", from: 0, duration: 5, props: {} }],
+    };
+    const r = applyOperation(doc(), { type: "addTrack", payload: { track } }, testContext());
+    expect(r).toEqual({
+      problem: "A new track can't be locked with clips on it. Add it unlocked, then lock it.",
+    });
+  });
 });
