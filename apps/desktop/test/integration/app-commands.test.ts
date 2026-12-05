@@ -330,6 +330,39 @@ describe("commands", () => {
     expect(labels).toEqual(["Kinetic", "File", "View", "Playback", "Layout", "Window", "Help"]);
   });
 
+  it("Command Palette moves to the top, above Settings.", async () => {
+    app = await launchApp({ size: [1280, 800] });
+    // keyboard: focus the Kinetic title, Enter opens its menu
+    await app.ui("document.querySelector('.k-menubar-btn').focus()");
+    press(app, "Enter");
+    await until(app, "!!document.querySelector('[role=menu][aria-label=Kinetic]')");
+    const labels = (await app.ui(
+      "[...document.querySelectorAll('[role=menu] .k-menu-label')].map(l => l.textContent)",
+    )) as string[];
+    expect(labels.slice(0, 2)).toEqual(["Command Palette", "Settings"]);
+    press(app, "Escape");
+    await until(app, "!document.querySelector('[role=menu]')");
+    await app.ui(
+      "[...document.querySelectorAll('.k-menubar-btn')].find(b => b.textContent === 'View').click()",
+    );
+    await until(app, "!!document.querySelector('[role=menu][aria-label=View]')");
+    expect(
+      await app.ui(
+        "[...document.querySelectorAll('[role=menu] .k-menu-label')].some(l => l.textContent === 'Command Palette')",
+      ),
+    ).toBe(false);
+    press(app, "Escape");
+    await until(app, "!document.querySelector('[role=menu]')");
+    press(app, "?", ["shift"]);
+    await until(app, SHORTCUTS);
+    // the shortcut list shows Ctrl+K under Settings
+    expect(
+      await app.ui(
+        "(() => { const s = [...document.querySelectorAll('[data-shortcut-list] section')].find(x => x.querySelector('h3')?.textContent === 'Settings'); return [...(s?.querySelectorAll('li') ?? [])].map(li => li.textContent); })()",
+      ),
+    ).toEqual(expect.arrayContaining([expect.stringContaining("Command Palette")]));
+  });
+
   it("with no project open, Layout's Save Layout Preset… is greyed and Help has no Sandbox Guide where the sandbox is on (#174)", async () => {
     // Owner (#174): "on open project screen, a lot of options under layout and window can
     // probably be disabled. i can click save layout currently for example without a project open"

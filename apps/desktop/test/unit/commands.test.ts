@@ -465,7 +465,7 @@ describe("palette-only commands (owner, Task 11 re-review)", () => {
       expect(inMenus).not.toContain("app.settings.export");
       expect(inMenus).not.toContain("app.settings.import");
       // Settings itself is in the Kinetic menu (the "Settings" category), not in File
-      expect(menuCommands("Settings").map((x) => x.id)).toEqual(["app.settings"]);
+      expect(menuCommands("Settings").map((x) => x.id)).toEqual(["app.palette", "app.settings"]);
       expect(menuCommands("File").map((x) => x.id)).not.toContain("app.settings");
       const found = searchCommands("Settings").map((c) => c.id);
       expect(found).toEqual(expect.arrayContaining(["app.settings.export", "app.settings.import"]));

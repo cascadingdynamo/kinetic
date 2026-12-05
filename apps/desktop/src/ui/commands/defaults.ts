@@ -45,7 +45,8 @@ export function registerDefaultCommands(): () => void {
       get title() {
         return t("command.app.palette");
       },
-      category: "View",
+      // heads the Kinetic menu, above Settings (owner)
+      category: "Settings",
       shortcut: "Ctrl+K",
       // "Command Palette is hidden from its own list."
       palette: false,

@@ -6,7 +6,7 @@ export const menus = {
   "menu.kinetic": {
     text: "Kinetic",
     slot: "menu",
-    note: "Name of the first menu of the menu bar: the app's own items (Settings today). On macOS this is the system's app menu. The product name; usually not translated.",
+    note: "Name of the first menu of the menu bar: the app's own items (Command Palette and Settings). On macOS this is the system's app menu. The product name; usually not translated.",
   },
   "menu.file": {
     text: "File",
@@ -21,7 +21,7 @@ export const menus = {
   "menu.view": {
     text: "View",
     slot: "menu",
-    note: "Menu bar menu with what the window shows (the command palette).",
+    note: "Menu bar menu with what the window shows (the Preview's zoom, safe areas and similar).",
   },
   "menu.playback": {
     text: "Playback",
@@ -46,13 +46,13 @@ export const menus = {
   "command.group.settings": {
     text: "Settings",
     slot: "title",
-    note: "Group name in the command palette and the keyboard shortcut list for Settings, Export Settings…, Import Settings… and one entry per setting. In the menu bar these sit in the Kinetic menu.",
+    note: "Group name in the command palette and the keyboard shortcut list for Command Palette, Settings, Export Settings…, Import Settings… and one entry per setting. In the menu bar these sit in the Kinetic menu.",
   },
   // Built-in commands: menu items and palette entries (commands/defaults.ts, commands/project.ts)
   "command.app.palette": {
     text: "Command Palette",
     slot: "menu",
-    note: "View menu item and command (Ctrl+K): opens the command palette, a search over every command.",
+    note: "Kinetic menu item and command (Ctrl+K), above Settings: opens the command palette, a search over every command. In the shortcut list it sits in the Settings group.",
   },
   "command.app.shortcuts": {
     text: "Keyboard Shortcuts",
@@ -154,7 +154,7 @@ export const menus = {
   "values.editing": {
     text: "{title}, editing",
     slot: "aria",
-    note: "Accessible name of the field where a command asks for a value: the command palette's field where it asks, or the value's own field (such as the frame number under the Preview) opened by the command. {title} is the command's name without its ellipsis (Go to Frame). Screen readers hear the same words in both places.",
+    note: "Accessible name of the field where a command asks for a value: the command palette's ask stage (its field), or the value's own field (such as the frame number under the Preview) opened by the command. {title} is the command's name without its ellipsis (Go to Frame). Screen readers hear the same words in both places.",
   },
   "shortcuts.title": {
     text: "Keyboard Shortcuts",
