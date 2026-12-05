@@ -24,6 +24,8 @@ export interface Member {
   valueEnd: number;
   /** The text between the previous comma (or the opening brace) and this key. */
   gap: string;
+  /** The text between this value and the comma after it ("" for the last member). */
+  tail: string;
 }
 
 export interface ObjectSpan {
@@ -104,6 +106,7 @@ function scanObject(text: string, open: number, stopAt?: string): ObjectSpan {
     if (text[i] !== ":") throw new Error("expected a colon");
     const valueStart = skipWs(text, i + 1);
     const valueEnd = skipValue(text, valueStart);
+    i = skipWs(text, valueEnd);
     members.push({
       key,
       keyStart,
@@ -111,8 +114,8 @@ function scanObject(text: string, open: number, stopAt?: string): ObjectSpan {
       valueStart,
       valueEnd,
       gap: text.slice(gapStart, keyStart),
+      tail: text[i] === "," ? text.slice(valueEnd, i) : "",
     });
-    i = skipWs(text, valueEnd);
     // a partial scan: `close` is not known, and not needed by the caller
     if (key === stopAt) return { open, close: -1, members };
     if (text[i] === "}") return { open, close: i, members };
@@ -314,7 +317,9 @@ export type JsonEdit =
   | { op: "cut"; path: JsonPath; index: number; slot: number }
   | { op: "paste"; path: JsonPath; index: number; slot: number }
   | { op: "cutMember"; path: JsonPath; slot: number }
-  | { op: "pasteMember"; path: JsonPath; index: number; slot: number };
+  | { op: "pasteMember"; path: JsonPath; index: number; slot: number }
+  /** The array's items put in a new order: item `j` becomes the one that was at `order[j]`. */
+  | { op: "reorder"; path: JsonPath; order: readonly number[] };
 
 type Span = { start: number; end: number };
 
@@ -336,15 +341,32 @@ const spliced = (text: string, from: number, to: number, s: string): Edited => (
  *   again. An object's span is kept only after its keys were checked for duplicates; an array's
  *   items are kept all at once, from one scan. Null: every edit scans from the top (the tests
  *   compare both).
- * - `looks`: an array's separator and the text before its commas (an object's separator), as it
- *   was before the batch took items (members) out of it, so one put back into a list of one (a
- *   swap) is spaced like the list was.
+ * - `looks`: an array's (an object's) separator and the text before its commas, as it was before
+ *   the batch took items (members) out of it, so one put back into a list of one (a swap) is
+ *   spaced like the list was; and for one the batch emptied, the text before its first item and
+ *   after its last (and an object's colon), so one put back into it stands where it stood.
  */
 interface Batch {
   rootOpen: number;
   style: Style;
   spans: Map<string, Span> | null;
-  looks: Map<string, { gap: string; tail: string }>;
+  looks: Map<string, Look>;
+}
+
+/** How a list or object was spaced before the batch took items or members out (`Batch.looks`). */
+interface Look {
+  gap: string;
+  tail: string;
+  /** Set when the batch emptied it: the text after its opening bracket and before its first
+      item, the text after its last item, and an object's colon. */
+  emptied?: { open: string; close: string; colon?: string };
+}
+
+/** Notes how a list or object looked before its last item went (`Look.emptied`). */
+function noteEmptied(b: Batch, key: string, emptied: NonNullable<Look["emptied"]>): void {
+  const look = b.looks.get(key);
+  if (look?.emptied) return;
+  b.looks.set(key, { gap: look?.gap ?? emptied.open, tail: look?.tail ?? "", emptied });
 }
 
 const pathKey = (path: JsonPath): string => JSON.stringify(path);
@@ -493,13 +515,20 @@ function takeMember(
   member: Member,
 ): Edited {
   const key = pathKey(path);
-  const second = obj.members[1];
-  if (second && !b.looks.has(key)) b.looks.set(key, { gap: second.gap, tail: "" });
+  const [first, second] = obj.members;
+  if (first && second && !b.looks.has(key)) b.looks.set(key, { gap: second.gap, tail: first.tail });
   const i = obj.members.indexOf(member);
   const prev = obj.members[i - 1];
   const next = obj.members[i + 1];
   if (prev) return spliced(text, prev.valueEnd, member.valueEnd, "");
   if (next) return spliced(text, member.keyStart, next.keyStart, "");
+  // the only member: the object becomes {} (an undo of adding to {} gives {} back), and how it
+  // looked is kept for a member put back in this batch
+  noteEmptied(b, key, {
+    open: member.gap,
+    close: text.slice(member.valueEnd, obj.close),
+    colon: text.slice(member.keyEnd, member.valueStart),
+  });
   return spliced(text, obj.open + 1, obj.close, "");
 }
 
@@ -535,11 +564,23 @@ function memberLayout(
     }
     colon = cleanColon(text.slice(model.keyEnd, model.valueStart)) ?? style.colon;
   } else {
-    // an empty object: on several lines if it already spans lines, or if the file is indented
-    multiLine =
-      text.slice(obj.open + 1, obj.close).includes("\n") ||
-      (obj.open !== b.rootOpen && style.unit !== "");
-    if (multiLine) indent = lineIndent(text, obj.open) + (style.unit || "  ");
+    const emptied = b.looks.get(pathKey(path))?.emptied;
+    if (emptied) {
+      // emptied in this batch: laid out as its last member was
+      const nl = emptied.open.lastIndexOf("\n");
+      multiLine = nl >= 0;
+      if (multiLine) {
+        eol = emptied.open.includes("\r\n") ? "\r\n" : "\n";
+        indent = indentOnly(emptied.open.slice(nl + 1));
+      }
+      colon = cleanColon(emptied.colon ?? "") ?? style.colon;
+    } else {
+      // an empty object: on several lines if it already spans lines, or if the file is indented
+      multiLine =
+        text.slice(obj.open + 1, obj.close).includes("\n") ||
+        (obj.open !== b.rootOpen && style.unit !== "");
+      if (multiLine) indent = lineIndent(text, obj.open) + (style.unit || "  ");
+    }
   }
   // between members on one line: this object's own spacing (a gap after a comma), else the file's
   const later =
@@ -589,17 +630,25 @@ function addMember(
   const printed = entry(layout);
   const sep = layout.multiLine ? layout.eol + layout.indent : layout.sep;
   const first = members[0];
+  const emptied = first ? undefined : b.looks.get(pathKey(path))?.emptied;
+  if (emptied)
+    return spliced(text, obj.open + 1, obj.close, `${emptied.open}${printed}${emptied.close}`);
   if (!first) {
     const close = layout.multiLine ? `${layout.eol}${lineIndent(text, obj.open)}` : "";
     const open = layout.multiLine ? layout.eol + layout.indent : "";
     return spliced(text, obj.open + 1, obj.close, `${open}${printed}${close}`);
   }
+  // what stands before a comma, as the object writes it (" ," in a hand-spaced one)
+  const tail =
+    n >= 2
+      ? (members[Math.min(Math.max(index - 1, 0), n - 2)] as Member).tail
+      : (b.looks.get(pathKey(path))?.tail ?? "");
   if (index < n) {
     const at = (members[index] as Member).keyStart;
-    return spliced(text, at, at, `${printed},${sep}`);
+    return spliced(text, at, at, `${printed}${tail},${sep}`);
   }
   const end = (members[n - 1] as Member).valueEnd;
-  return spliced(text, end, end, `,${sep}${printed}`);
+  return spliced(text, end, end, `${tail},${sep}${printed}`);
 }
 
 /** The indent an item stands at: its own line's when it starts one, else the line it is on. */
@@ -653,6 +702,19 @@ function insertElement(
   const { items } = arr;
   const n = items.length;
   if (index > n) return { problem: `No place ${index} in a list of ${n} at ${where(path)}` };
+  const emptied = n === 0 ? b.looks.get(pathKey(path))?.emptied : undefined;
+  if (emptied) {
+    // emptied in this batch: the item stands where its last item stood
+    const nl = emptied.open.lastIndexOf("\n");
+    const indent = nl >= 0 ? indentOnly(emptied.open.slice(nl + 1)) : "";
+    const eol = emptied.open.includes("\r\n") ? "\r\n" : "\n";
+    const p =
+      nl >= 0
+        ? { eol, unit: style.unit || "  ", colon: ": ", sep: style.sep, pad: "" }
+        : { eol: null, unit: "", colon: style.colon, sep: style.sep, pad: "" };
+    const body = `${emptied.open}${render(indent, p)}${emptied.close}`;
+    return spliced(text, arr.open + 1, arr.close, body);
+  }
   if (n === 0) {
     const multi = text.slice(arr.open + 1, arr.close).includes("\n") || style.unit !== "";
     if (!multi) {
@@ -687,6 +749,33 @@ function insertElement(
   return spliced(text, end, end, `${tail},${gap}${printed}`);
 }
 
+/**
+ * Puts the items of the array at `path` in a new order (`order[j]`: the old index of the item now
+ * at `j`), each as its own bytes, with one scan of the array: the text between the items (commas,
+ * spacing, line breaks) stays where it was, so a list reordered keeps its layout.
+ */
+function reorderElements(
+  text: string,
+  b: Batch,
+  path: JsonPath,
+  order: readonly number[],
+): Edited | { problem: string } {
+  const arr = arrayAt(text, b, path);
+  if ("problem" in arr) return arr;
+  const { items } = arr;
+  const n = items.length;
+  if (order.length !== n || new Set(order).size !== n || order.some((i) => !items[i]))
+    return { problem: `The new order of ${where(path)} doesn't name each item once` };
+  if (n === 0) return { text, at: null };
+  let s = "";
+  for (let j = 0; j < n; j++) {
+    const it = items[order[j] as number] as Item;
+    s += text.slice(it.start, it.end);
+    if (j < n - 1) s += text.slice((items[j] as Item).end, (items[j + 1] as Item).start);
+  }
+  return spliced(text, (items[0] as Item).start, (items[n - 1] as Item).end, s);
+}
+
 /** Takes the item at `index` out of the array at `path`, with the separator before it. */
 function removeElement(
   text: string,
@@ -707,6 +796,9 @@ function removeElement(
   const next = items[index + 1];
   if (prev) return { ...spliced(text, prev.end, item.end, ""), item: raw };
   if (next) return { ...spliced(text, item.start, next.start, ""), item: raw };
+  // the only item: the list becomes [] (an undo of adding to [] gives [] back), and how it looked
+  // is kept for an item put back in this batch
+  noteEmptied(b, key, { open: item.gap, close: text.slice(item.end, arr.close) });
   return { ...spliced(text, arr.open + 1, arr.close, ""), item: raw };
 }
 
@@ -778,6 +870,10 @@ function applyAll(
         array = e.path;
         break;
       }
+      case "reorder":
+        r = reorderElements(out, b, e.path, e.order);
+        array = e.path;
+        break;
       case "paste": {
         const raw = items.get(e.slot);
         if (raw === undefined) return { problem: `Nothing was cut for slot ${e.slot}` };

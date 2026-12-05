@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { findClip, idField, isObj, noClip, type Obj } from "./clips.js";
 import { restoreMembersCall, withMembers } from "./members.js";
-import { documentResultProblem } from "./rules.js";
+import { outsideClipsResultProblem } from "./rules.js";
 import type { Operation, ProjectDoc } from "./types.js";
 
 export interface MuteCheckPayload {
@@ -55,7 +55,7 @@ export const muteCheck: Operation<MuteCheckPayload> = {
   },
 
   check(before, _p, after, ctx) {
-    return documentResultProblem(before, after, ctx);
+    return outsideClipsResultProblem(before, after, ctx);
   },
 
   invert(before) {

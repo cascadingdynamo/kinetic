@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { isObj, type Obj, takenIds } from "./clips.js";
 import { freshId } from "./context.js";
-import { documentResultProblem } from "./rules.js";
+import { newIdsResultProblem } from "./rules.js";
 import type { Operation, ProjectDoc } from "./types.js";
 import { copyOf } from "./values.js";
 
@@ -50,7 +50,7 @@ export const addAsset: Operation<AddAssetPayload> = {
   },
 
   check(before, _p, after, ctx) {
-    return documentResultProblem(before, after, ctx);
+    return newIdsResultProblem(before, after, ctx);
   },
 
   invert(before, p, after) {

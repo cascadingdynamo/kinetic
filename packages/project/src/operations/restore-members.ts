@@ -12,7 +12,7 @@ import {
   targetOf,
   withMembers,
 } from "./members.js";
-import { documentResultProblem } from "./rules.js";
+import { membersResultProblem } from "./rules.js";
 import type { Operation } from "./types.js";
 import { copyOf } from "./values.js";
 
@@ -104,8 +104,13 @@ export const restoreMembers: Operation<RestoreMembersPayload> = {
     );
   },
 
-  check(before, _p, after, ctx) {
-    return documentResultProblem(before, after, ctx);
+  check(before, p, after, ctx) {
+    return membersResultProblem(
+      before,
+      after,
+      p.restore.map((r) => r.target),
+      ctx,
+    );
   },
 
   invert(before, p) {

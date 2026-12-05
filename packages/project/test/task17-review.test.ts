@@ -215,3 +215,52 @@ describe("removeAsset and a prop without a table", () => {
     });
   });
 });
+
+describe("Task 17 review, round 3: a list with many changed items", () => {
+  it("replaceClips nudging 65 of 100 clips reprints none of the 35 others (p4)", () => {
+    const clips = Array.from(
+      { length: 100 },
+      (_, i) =>
+        `      { "id": "c${i}", "component": "Rect", "from": ${i * 20}, "duration": 15, "props": { "w": 100.0 } }`,
+    );
+    const text = `{\n  "schemaVersion": 2,\n  "settings": { "width": 1920, "height": 1080, "fps": 30, "durationFrames": 3000, "background": "#000000" },\n  "assets": [],\n  "tracks": [ { "id": "t0", "name": "A", "kind": "visual", "clips": [\n${clips.join(",\n")}\n  ] } ]\n}\n`;
+    const doc = parse(text) as { tracks: { clips: Obj[] }[] };
+    const put = (doc.tracks[0]?.clips ?? [])
+      .slice(0, 65)
+      .map((c, i) => ({ track: "t0", index: i, clip: { ...c, from: (c.from as number) + 1 } }));
+    const r = applyOperationToText(
+      text,
+      { type: "replaceClips", payload: { remove: [], put } },
+      createOperationContext(null),
+    );
+    if ("problem" in r) throw new Error(r.problem);
+    expect(untouchedByteProblems(text, r.text)).toEqual([]);
+    expect(r.text.match(/"w": 100\.0/g)).toHaveLength(100);
+  });
+});
+
+describe("Task 17 review, round 3: an object's own spacing", () => {
+  it("members swapped in a hand-spaced object keep the text before the comma", () => {
+    expect(
+      written(`{"o":{"a":1 , "b":2}}`, (d) => {
+        d.o = { b: 2, a: 1 };
+      }),
+    ).toBe(`{"o":{"b":2 , "a":1}}`);
+  });
+
+  it("an inline object whose only member is replaced stays inline, spaced as it was", () => {
+    expect(
+      written(`{\n  "solo": { "z" : 1e0 },\n  "k": 1\n}`, (d) => {
+        d.solo = { y: 1 };
+      }),
+    ).toBe(`{\n  "solo": { "y" : 1 },\n  "k": 1\n}`);
+  });
+
+  it("a list whose only item is replaced keeps its brackets' layout", () => {
+    expect(
+      written(`{"l": [\n    {"id":"a"}\n  ]}`, (d) => {
+        d.l = [{ id: "b" }];
+      }),
+    ).toBe(`{"l": [\n    {\n      "id": "b"\n    }\n  ]}`);
+  });
+});

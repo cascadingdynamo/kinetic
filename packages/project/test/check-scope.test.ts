@@ -5,10 +5,11 @@
  * calls with the same reasons and give the same documents and undos.
  */
 import { readdirSync, readFileSync } from "node:fs";
-import { BUILTIN_COMPONENTS } from "@kinetic/engine";
+import { BUILTIN_COMPONENTS, type ComponentRegistry, defineComponent, p } from "@kinetic/engine";
 import { describe, expect, it } from "vitest";
 import {
   applyOperation,
+  createOperationContext,
   type OperationCall,
   type OperationContext,
   type ProjectDoc,
@@ -122,4 +123,62 @@ describe("the targeted check gives the whole-document check's answers", () => {
     it(`random and invalid edits on ${name}`, () => {
       compare(doc as ProjectDoc, 7);
     });
+});
+
+describe("a keyframe id the whole-document check counts, the targeted check counts too", () => {
+  const Mine = defineComponent<unknown>({ name: "Mine", props: { v: p.number() }, draw: () => {} });
+  const table = new Map([["Mine", Mine]]) as ComponentRegistry;
+  /** Clip X (untouched by every call) holds key "kdup" in a list with a non-object item. */
+  const start = (): ProjectDoc => ({
+    schemaVersion: 2,
+    settings: { width: 100, height: 100, fps: 30, durationFrames: 300, background: "#000000" },
+    assets: [],
+    tracks: [
+      {
+        id: "t1",
+        name: "T",
+        kind: "visual",
+        clips: [
+          {
+            id: "X",
+            component: "Mine",
+            from: 0,
+            duration: 10,
+            props: { v: { keyframes: [{ id: "kdup", frame: 0, value: 1 }, 7] } },
+          },
+          { id: "A", component: "Rect", from: 20, duration: 10, props: {} },
+        ],
+      },
+    ],
+  });
+  const kv = { keyframes: [{ id: "kdup", frame: 20, value: 5 }] };
+  const calls: [string, OperationCall][] = [
+    [
+      "restoreValue",
+      { type: "restoreValue", payload: { clip: "A", path: ["props", "w"], value: kv, index: 0 } },
+    ],
+    ["setProp", { type: "setProp", payload: { clip: "A", path: ["props", "w"], value: kv } }],
+    [
+      "addClip",
+      {
+        type: "addClip",
+        payload: {
+          track: "t1",
+          clip: { id: "B", component: "Rect", from: 40, duration: 5, props: { w: kv } },
+        },
+      },
+    ],
+  ];
+  for (const [name, call] of calls)
+    for (const components of [table, null])
+      it(`${name} with ${components ? "a" : "no"} component table`, () => {
+        const ctx = (scope: "touched" | "document"): OperationContext => ({
+          ...createOperationContext(components),
+          checkScope: scope,
+        });
+        const a = applyOperation(start(), call, ctx("touched"));
+        const b = applyOperation(start(), call, ctx("document"));
+        expect(a).toEqual(b);
+        expect(a).toHaveProperty("problem");
+      });
 });

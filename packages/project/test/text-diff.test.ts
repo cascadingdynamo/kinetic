@@ -122,15 +122,35 @@ describe("reordering by id", () => {
 
   it("keeps the most items in place: one move is one cut and one paste", () => {
     const ids = ["a", "b", "c", "d", "e"].map((id) => ({ id }));
-    const edits = diffDocuments({ xs: ids }, { xs: [ids[4], ...ids.slice(0, 4)] });
-    expect(edits.map((e) => e.op)).toEqual(["cut", "paste"]);
+    const edits = diffDocuments({ xs: ids }, { xs: [ids[4], ...ids.slice(0, 3)] });
+    expect(edits.map((e) => e.op)).toEqual(["cut", "remove", "paste"]);
   });
 
-  it("replaces an array whole past MAX_EDITS_PER_VALUE edits", () => {
+  it("the same items in a new order: one reorder edit, then each item's own edits", () => {
+    const ids = ["a", "b", "c"].map((id) => ({ id, v: 0 }));
+    const edits = diffDocuments({ xs: ids }, { xs: [{ id: "c", v: 1 }, ids[0], ids[1]] });
+    expect(edits).toEqual([
+      { op: "reorder", path: ["xs"], order: [2, 0, 1] },
+      { op: "set", path: ["xs", 0, "v"], value: 1 },
+    ]);
+  });
+
+  it("never replaces a list with ids whole: only its changed items are edited, however many", () => {
+    const a = Array.from({ length: 100 }, (_, i) => ({ id: `x${i}`, v: 0 }));
+    const b = a.map((x, i) => (i < MAX_EDITS_PER_VALUE + 1 ? { ...x, v: 1 } : x));
+    const edits = diffDocuments({ xs: a }, { xs: b });
+    expect(edits).toHaveLength(MAX_EDITS_PER_VALUE + 1);
+    expect(edits.every((e) => e.op === "set" && e.path[2] === "v")).toBe(true);
+  });
+
+  it("replaces an object or a list without ids whole past MAX_EDITS_PER_VALUE changes", () => {
     const n = MAX_EDITS_PER_VALUE + 1;
-    const a = Array.from({ length: n }, (_, i) => ({ id: `x${i}`, v: 0 }));
-    const b = a.map((x) => ({ ...x, v: 1 }));
-    expect(diffDocuments({ xs: a }, { xs: b })).toEqual([{ op: "set", path: ["xs"], value: b }]);
+    const o = Object.fromEntries(Array.from({ length: n }, (_, i) => [`k${i}`, 0]));
+    const o2 = Object.fromEntries(Object.keys(o).map((k) => [k, 1]));
+    expect(diffDocuments({ o }, { o: o2 })).toEqual([{ op: "set", path: ["o"], value: o2 }]);
+    const xs = Array.from({ length: n }, () => 0);
+    const ys = xs.map(() => 1);
+    expect(diffDocuments({ xs }, { xs: ys })).toEqual([{ op: "set", path: ["xs"], value: ys }]);
   });
 });
 

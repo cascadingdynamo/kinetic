@@ -6,6 +6,7 @@
  */
 import { BUILTIN_COMPONENTS, type PropDef } from "@kinetic/engine";
 import { z } from "zod";
+import { eachKeyframeId } from "../keyframe-ids.js";
 import type { Problem } from "../problems.js";
 import { audioClipSchema, visualClipSchema } from "../schema.js";
 import { validateProject } from "../validate.js";
@@ -213,23 +214,29 @@ export function clipRulesProblem(
       }
       let keyProblem: string | null = null;
       const mine = typeof c.id === "string" && clips.has(c.id);
-      eachKeyed(c, (v) => {
-        let prev = Number.NEGATIVE_INFINITY;
-        for (const k of v.keyframes) {
-          if (typeof k.id === "string" && k.id !== "") {
-            if (keyIds.has(k.id)) keyProblem ??= `The keyframe id "${k.id}" is already used`;
-            keyIds.add(k.id);
-          } else if (mine) keyProblem ??= `A key of clip "${String(c.id)}" has no id`;
-          if (!mine) continue;
-          const f = k.frame;
-          if (typeof f !== "number" || !Number.isInteger(f))
-            keyProblem ??= `A key of clip "${String(c.id)}" is not at a whole frame`;
-          else if (f < 0) keyProblem ??= `A key of clip "${String(c.id)}" would be before frame 0`;
-          else if (f <= prev)
-            keyProblem ??= `The keys of clip "${String(c.id)}" are not in frame order`;
-          if (typeof f === "number") prev = f;
-        }
-      });
+      // the ids validation counts, by the same walk (an audio clip holds no keys)
+      if (t.kind !== "audio")
+        eachKeyframeId(c, (id) => {
+          if (typeof id !== "string" || id === "") return;
+          if (keyIds.has(id)) keyProblem ??= `The keyframe id "${id}" is already used`;
+          keyIds.add(id);
+        });
+      if (mine)
+        eachKeyed(c, (v) => {
+          let prev = Number.NEGATIVE_INFINITY;
+          for (const k of v.keyframes) {
+            if (typeof k.id !== "string" || k.id === "")
+              keyProblem ??= `A key of clip "${String(c.id)}" has no id`;
+            const f = k.frame;
+            if (typeof f !== "number" || !Number.isInteger(f))
+              keyProblem ??= `A key of clip "${String(c.id)}" is not at a whole frame`;
+            else if (f < 0)
+              keyProblem ??= `A key of clip "${String(c.id)}" would be before frame 0`;
+            else if (f <= prev)
+              keyProblem ??= `The keys of clip "${String(c.id)}" are not in frame order`;
+            if (typeof f === "number") prev = f;
+          }
+        });
       if (keyProblem) return keyProblem;
       if (!mine) continue;
       const r = (t.kind === "visual" ? visualClipSchema : audioClipSchema).safeParse(c);
@@ -318,7 +325,7 @@ function problemClip(doc: ProjectDoc, x: Problem): string | undefined {
  * across the project, overlap on a track) are `clipRulesProblem`'s, which runs first over the
  * whole document.
  */
-function withOnlyClips(doc: ProjectDoc, clips: ReadonlySet<string>): ProjectDoc {
+export function withOnlyClips(doc: ProjectDoc, clips: ReadonlySet<string>): ProjectDoc {
   if (!Array.isArray(doc.tracks)) return doc;
   return {
     ...doc,

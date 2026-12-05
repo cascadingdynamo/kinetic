@@ -3,7 +3,7 @@ import { assetUses, holdsText } from "../asset-uses.js";
 import { assetsIn } from "./add-asset.js";
 import { idField, isObj, type Place, tracksOf } from "./clips.js";
 import type { OperationContext } from "./context.js";
-import { documentResultProblem } from "./rules.js";
+import { outsideClipsResultProblem } from "./rules.js";
 import type { Operation, ProjectDoc } from "./types.js";
 import { defAtPlace } from "./values.js";
 
@@ -64,7 +64,7 @@ export const removeAsset: Operation<RemoveAssetPayload> = {
   },
 
   check(before, _p, after, ctx) {
-    return documentResultProblem(before, after, ctx);
+    return outsideClipsResultProblem(before, after, ctx);
   },
 
   invert(before, p) {

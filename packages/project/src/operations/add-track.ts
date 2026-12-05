@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { isObj, type Obj, takenIds } from "./clips.js";
 import { freshId } from "./context.js";
-import { documentResultProblem } from "./rules.js";
+import { newIdsResultProblem } from "./rules.js";
 import type { Operation, ProjectDoc } from "./types.js";
 import { copyOf } from "./values.js";
 
@@ -52,8 +52,17 @@ export const addTrack: Operation<AddTrackPayload> = {
     return { ...doc, tracks };
   },
 
-  check(before, _p, after, ctx) {
-    return documentResultProblem(before, after, ctx);
+  check(before, p, after, ctx) {
+    const added = tracksIn(after)[placeOf(before, p)];
+    const track = isObj(added) ? added : {};
+    const clips = Array.isArray(track.clips) ? track.clips : [];
+    return newIdsResultProblem(
+      before,
+      after,
+      ctx,
+      new Set(clips.map((c) => String(isObj(c) ? c.id : ""))),
+      new Set([String(track.id)]),
+    );
   },
 
   invert(before, p, after) {

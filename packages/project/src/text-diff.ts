@@ -17,11 +17,13 @@ import { sameDocument } from "./operations/self-check.js";
 type Obj = Record<string, unknown>;
 
 /**
- * A value whose own members or items changed in more than this many places (each moved, added,
- * taken out or edited inside) is replaced by one edit of the whole value: it is mostly new, and
- * the edits stay few. The count is per value, never the edits nested below it, so many small
- * changes spread over a project (every clip of three tracks moved by a frame) keep every
- * untouched byte.
+ * An object, or a list without ids, whose own members or items changed in more than this many
+ * places (each moved, added, taken out or edited inside) is replaced by one edit of the whole
+ * value: it is mostly new, and the edits stay few. The count is per value, never the edits nested
+ * below it, so many small changes spread over a project (every clip of three tracks moved by a
+ * frame) keep every untouched byte. A list with ids (tracks, clips, keys, modifiers, assets) is
+ * never replaced whole for this: its unchanged items keep their bytes however many others
+ * changed.
  */
 export const MAX_EDITS_PER_VALUE = 64;
 
@@ -37,7 +39,8 @@ interface Slots {
   incoming: Map<string, Map<string, { slot: number; was: Obj }>>;
 }
 
-/** A value's edits, and how many of its own members or items they change. */
+/** A value's edits, and how many of its own members or items they change (0 for a list with
+    ids: never capped). */
 type Diff = { edits: JsonEdit[]; places: number };
 
 /**
@@ -265,8 +268,10 @@ function without(x: Obj, id: string, left: Map<string, Set<string>>): Obj {
 }
 
 /**
- * Items matched by id. The items kept in place are a longest run already in the new order; the
- * rest of the items both sides hold are cut and pasted at their new place as their own text.
+ * Items matched by id. When the same items only changed order, one `reorder` edit puts each at
+ * its place as its own text. Otherwise the items kept in place are a longest run already in the
+ * new order; the rest of the items both sides hold are cut and pasted at their new place as
+ * their own text.
  * The edits run in an order where each index is right when it runs: items moving between the
  * items' own lists first (`crossMoves`), then removes and cuts from the end, then the kept items'
  * own edits (at their place among the kept), then inserts and pastes from the start (each item
@@ -289,8 +294,27 @@ function diffById(
   const kept = new Set(common.filter((_, i) => run.has(i)));
   const cross = crossMoves(a, b, aIds, bAt, path, slots);
 
+  // a list whose items only changed order: one edit puts them in place, each as its own bytes,
+  // then each item's own edits at its new place (cutting and pasting each would scan the list
+  // twice per item: a whole file for the tracks)
+  if (
+    !cross &&
+    !incoming &&
+    kept.size < aIds.length &&
+    aIds.length === bIds.length &&
+    common.length === aIds.length
+  ) {
+    const out: JsonEdit[] = [
+      { op: "reorder", path, order: bIds.map((id) => aAt.get(id) as number) },
+    ];
+    for (let j = 0; j < bIds.length; j++) {
+      const id = bIds[j] as string;
+      const x = a[aAt.get(id) as number];
+      if (!sameDocument(x, b[j])) out.push(...changeAt(x, b[j], [...path, j], slots));
+    }
+    return { edits: out, places: 0 };
+  }
   const out: JsonEdit[] = cross ? [...cross.cuts] : [];
-  let places = 0;
   const before = (id: string): Obj => {
     const x = a[aAt.get(id) as number] as Obj;
     return cross ? without(x, id, cross.left) : x;
@@ -316,15 +340,12 @@ function diffById(
       const slot = slots.next++;
       slotOf.set(id, slot);
       out.push({ op: "cut", path, index: i, slot });
-    } else continue;
-    places++;
+    }
   }
   let k = 0;
   for (const id of aIds) {
     if (!kept.has(id)) continue;
-    const e = editsOf(id, [...path, k]);
-    if (e.length > 0) places++;
-    out.push(...e);
+    out.push(...editsOf(id, [...path, k]));
     k++;
   }
   const arrived: string[] = [];
@@ -337,10 +358,8 @@ function diffById(
     else if (from) {
       out.push({ op: "paste", path, index: j, slot: from.slot });
       arrived.push(id);
-      places++;
     } else {
       out.push({ op: "insert", path, index: j, value: b[j] });
-      places++;
     }
   }
   for (const [id] of slotOf) out.push(...editsOf(id, [...path, bAt.get(id) as number]));
@@ -349,7 +368,8 @@ function diffById(
     const was = incoming?.get(id)?.was as Obj;
     if (!sameDocument(was, b[j])) out.push(...changeAt(was, b[j], [...path, j], slots));
   }
-  return { edits: out, places };
+  // a list with ids is edited item by item however many changed: unchanged items stay as written
+  return { edits: out, places: 0 };
 }
 
 /** The edits that turn the document `a` into `b`, in the order they must run. */

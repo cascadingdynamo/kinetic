@@ -7,8 +7,16 @@
 import { assetPathProblem } from "../asset-path.js";
 import { validateProject } from "../validate.js";
 import { cachedCheck } from "./check-cache.js";
-import { isObj, lockedProblem, registryOf, type Track } from "./clips.js";
+import {
+  clipResultProblem,
+  isObj,
+  lockedProblem,
+  registryOf,
+  type Track,
+  withOnlyClips,
+} from "./clips.js";
 import type { OperationContext } from "./context.js";
+import type { Target } from "./members.js";
 import { sameDocument } from "./self-check.js";
 import type { ProjectDoc } from "./types.js";
 
@@ -83,4 +91,67 @@ export function documentResultProblem(
   if (!added) return null;
   const where = added.path.join(".");
   return `${added.message}${where ? ` (at ${where})` : ""}`;
+}
+
+const NO_CLIPS: ReadonlySet<string> = new Set();
+
+/**
+ * The check for a change outside the clips (a track's own members, assets, settings, muted
+ * checks): what `documentResultProblem` says with every clip left out, so its cost doesn't grow
+ * with the clips (spec §4 budgets). Such a change can't give a clip an error (removing an asset a
+ * clip uses is refused before); `ctx.checkScope: "document"` checks the whole document (the
+ * equivalence test compares the two).
+ */
+export function outsideClipsResultProblem(
+  before: ProjectDoc,
+  after: ProjectDoc,
+  ctx: OperationContext,
+): string | null {
+  if (ctx.checkScope === "document") return documentResultProblem(before, after, ctx);
+  return documentResultProblem(
+    withOnlyClips(before, NO_CLIPS),
+    withOnlyClips(after, NO_CLIPS),
+    ctx,
+  );
+}
+
+/**
+ * The check for a change to members of `targets` (`restoreMembers`, the undo of the meta
+ * operations): clips and modifiers are checked as a clip change of those clips; tracks, the
+ * settings and the project (its muted checks) as a change outside the clips.
+ */
+export function membersResultProblem(
+  before: ProjectDoc,
+  after: ProjectDoc,
+  targets: readonly Target[],
+  ctx: OperationContext,
+): string | null {
+  const clips = new Set<string>();
+  let outside = false;
+  for (const t of targets) {
+    if (typeof t !== "string" && "clip" in t) clips.add(t.clip);
+    else outside = true;
+  }
+  return (
+    (outside ? outsideClipsResultProblem(before, after, ctx) : null) ??
+    (clips.size > 0 ? clipResultProblem(before, after, clips, NO_CLIPS, ctx) : null)
+  );
+}
+
+/**
+ * The check for a change that adds ids outside the clips (an asset, a track and its clips): the
+ * id rules over the whole project (`clipRulesProblem`), the new track's clips as a clip change,
+ * then the rest as `outsideClipsResultProblem`.
+ */
+export function newIdsResultProblem(
+  before: ProjectDoc,
+  after: ProjectDoc,
+  ctx: OperationContext,
+  clips: ReadonlySet<string> = NO_CLIPS,
+  tracks: ReadonlySet<string> = NO_CLIPS,
+): string | null {
+  return (
+    clipResultProblem(before, after, clips, tracks, ctx) ??
+    outsideClipsResultProblem(before, after, ctx)
+  );
 }

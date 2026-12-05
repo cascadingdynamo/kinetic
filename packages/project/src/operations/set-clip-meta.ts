@@ -1,8 +1,8 @@
 import { z } from "zod";
 import { CLIP_LABELS, type ClipLabel } from "../schema.js";
-import { findClip, idField, noClip } from "./clips.js";
+import { clipResultProblem, findClip, idField, noClip } from "./clips.js";
 import { applyMembers, type MemberChange, restoreMembersCall } from "./members.js";
-import { documentResultProblem } from "./rules.js";
+
 import type { Operation } from "./types.js";
 
 export interface SetClipMetaPayload {
@@ -49,8 +49,8 @@ export const setClipMeta: Operation<SetClipMetaPayload> = {
     return applyMembers(doc, [{ target: { clip: p.clip }, changes: changes(p) }]);
   },
 
-  check(before, _p, after, ctx) {
-    return documentResultProblem(before, after, ctx);
+  check(before, p, after, ctx) {
+    return clipResultProblem(before, after, new Set([p.clip]), new Set(), ctx);
   },
 
   invert(before, p) {

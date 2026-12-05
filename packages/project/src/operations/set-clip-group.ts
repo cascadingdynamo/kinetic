@@ -1,7 +1,7 @@
 import { z } from "zod";
-import { findClip, idField, noClip } from "./clips.js";
+import { clipResultProblem, findClip, idField, noClip } from "./clips.js";
 import { applyMembers, restoreMembersCall } from "./members.js";
-import { documentResultProblem } from "./rules.js";
+
 import type { Operation } from "./types.js";
 
 export interface SetClipGroupPayload {
@@ -44,8 +44,8 @@ export const setClipGroup: Operation<SetClipGroupPayload> = {
     );
   },
 
-  check(before, _p, after, ctx) {
-    return documentResultProblem(before, after, ctx);
+  check(before, p, after, ctx) {
+    return clipResultProblem(before, after, new Set(p.clips), new Set(), ctx);
   },
 
   invert(before, p) {

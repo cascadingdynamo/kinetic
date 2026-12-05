@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { findTrack, idField, noTrack } from "./clips.js";
 import { applyMembers, type MemberChange, restoreMembersCall } from "./members.js";
-import { documentResultProblem } from "./rules.js";
+import { outsideClipsResultProblem } from "./rules.js";
 import type { Operation } from "./types.js";
 
 export interface SetTrackMetaPayload {
@@ -57,7 +57,7 @@ export const setTrackMeta: Operation<SetTrackMetaPayload> = {
   },
 
   check(before, _p, after, ctx) {
-    return documentResultProblem(before, after, ctx);
+    return outsideClipsResultProblem(before, after, ctx);
   },
 
   invert(before, p) {

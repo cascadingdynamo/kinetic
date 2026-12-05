@@ -10,6 +10,7 @@ import {
 } from "@kinetic/engine";
 import type { z } from "zod";
 import { assetUses } from "./asset-uses.js";
+import { eachKeyframeId } from "./keyframe-ids.js";
 import { migrate } from "./migrate.js";
 import { hasErrors, type Problem, type ProblemCode } from "./problems.js";
 import { type Modifier, type Project, projectSchema } from "./schema.js";
@@ -172,6 +173,7 @@ export function validateProject(
         transform?: Record<string, unknown>;
         modifiers?: Modifier[];
       };
+      checkKeyframeIds(vc, cp, c.id);
       checkTransform(vc.transform, [...cp, "transform"], c.id);
       checkProps(vc, cp, c.id);
       checkModifiers(vc.modifiers, [...cp, "modifiers"], c.id);
@@ -203,17 +205,14 @@ export function validateProject(
   });
 
   /**
-   * Keyframe rules the value schema can't see: frames strictly increase, and (format v2) every
-   * keyframe has an id (a non-empty string) that no other keyframe in the project has. This is
-   * the one place ids are checked: the value schemas accept any id, and don't cover every value.
+   * Format v2: every keyframe has an id (a non-empty string) that no other keyframe in the project
+   * has. This is the one place ids are checked (the value schemas accept any id, and don't cover
+   * every value); the keys are found by the walk the operations' id rule uses too
+   * (`eachKeyframeId`), so both count the same ids.
    */
-  function checkKeyframes(value: unknown, path: Path, clipId: string): void {
-    if (!isKeyframed(value as never)) return;
-    const kfs = (value as { keyframes: unknown[] }).keyframes;
-    kfs.forEach((kf, i) => {
-      if (typeof kf !== "object" || kf === null) return;
-      const kid = (kf as { id?: unknown }).id;
-      const idPath = [...path, "keyframes", i, "id"];
+  function checkKeyframeIds(clip: Record<string, unknown>, cp: Path, clipId: string): void {
+    eachKeyframeId(clip, (kid, rel) => {
+      const idPath = [...cp, ...rel];
       if (kid === undefined) {
         add("error", "invalid-prop", 'Keyframe has no "id"', idPath, clipId);
       } else if (typeof kid !== "string" || kid === "") {
@@ -224,6 +223,12 @@ export function validateProject(
         keyframeIds.add(kid);
       }
     });
+  }
+
+  /** The keyframe rule the value schema can't see: frames strictly increase. */
+  function checkKeyframes(value: unknown, path: Path, clipId: string): void {
+    if (!isKeyframed(value as never)) return;
+    const kfs = (value as { keyframes: unknown[] }).keyframes;
     let prev = Number.NEGATIVE_INFINITY;
     kfs.forEach((kf, i) => {
       const frame = (kf as { frame?: unknown } | null)?.frame;
