@@ -17,6 +17,7 @@ import {
 } from "./clips.js";
 import { freshId, type OperationContext } from "./context.js";
 import type { Operation } from "./types.js";
+import { defAtPlace } from "./values.js";
 
 export interface SplitClipPayload {
   clip: string;
@@ -26,12 +27,12 @@ export interface SplitClipPayload {
 
 type Interp = "number" | "int" | "color" | "discrete";
 
-/** How a keyframed value in this place is resolved between keys, if known. */
+/**
+ * How a keyframed value in this place is resolved between keys, if known (the definition as the
+ * value operations find it: built-ins first, then the table; modifier props from the registry).
+ */
 function interpOf(clip: Obj, at: Place, ctx: OperationContext): Interp | undefined {
-  if (at.in === "transform") return "number";
-  // modifier props: their types aren't known here yet, so their keys are kept across the cut
-  if (at.in === "modifier") return undefined;
-  const def = ctx.components?.get(String(clip.component))?.props[at.name];
+  const def = defAtPlace(clip, at, ctx);
   const interp = def ? PROP_KIND_TRAITS[def.kind]?.interp : undefined;
   return interp === "none" ? undefined : interp;
 }

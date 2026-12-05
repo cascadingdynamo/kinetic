@@ -530,6 +530,84 @@ describe("splitClip keeps the motion", () => {
     expect(new Set(all).size).toBe(all.length);
   });
 
+  it("splits a built-in's value by the built-in, whatever a same-named project component says", () => {
+    const d = minimal();
+    d.tracks = [
+      {
+        id: "t1",
+        name: "Main",
+        kind: "visual",
+        clips: [
+          {
+            id: "r1",
+            component: "Rect",
+            from: 0,
+            duration: 100,
+            props: { fill: { keyframes: [kf("ka", 0, "#000000"), kf("kb", 99, "#ff8800")] } },
+          },
+        ],
+      },
+    ];
+    const ProjectRect = defineComponent<unknown>({
+      name: "Rect",
+      props: { fill: p.number() },
+      draw: () => {},
+    });
+    const split = (components: Parameters<typeof testContext>[0]) => {
+      const r = applyOperation(
+        d,
+        { type: "splitClip", payload: { clip: "r1", at: 40 } },
+        testContext(components),
+      );
+      if ("problem" in r) throw new Error(r.problem);
+      return r.doc;
+    };
+    const plain = split(registry);
+    const shadowed = split(new Map([...registry, ["Rect", ProjectRect]]));
+    expect(shadowed).toEqual(plain);
+    // a colour can't take an exact key at the cut: each half keeps the far key
+    expect(keys((trackOf(shadowed, 0).clips[0] as { props: Obj }).props.fill)).toEqual([
+      kf("ka", 0, "#000000"),
+      kf("kb", 99, "#ff8800"),
+    ]);
+  });
+
+  it("adds an exact key at the cut for a built-in's and a modifier's linear number", () => {
+    const d = minimal();
+    d.tracks = [
+      {
+        id: "t1",
+        name: "Main",
+        kind: "visual",
+        clips: [
+          {
+            id: "r1",
+            component: "Rect",
+            from: 0,
+            duration: 100,
+            props: { w: { keyframes: [kf("ka", 0, 0), kf("kb", 100, 100)] } },
+            modifiers: [
+              {
+                id: "m1",
+                type: "Shadow",
+                props: { x: { keyframes: [kf("kc", 0, 0), kf("kd", 100, 50)] } },
+              },
+            ],
+          },
+        ],
+      },
+    ];
+    const r = applyOperation(
+      d,
+      { type: "splitClip", payload: { clip: "r1", at: 40 } },
+      testContext(null),
+    );
+    if ("problem" in r) throw new Error(r.problem);
+    const [first] = trackOf(r.doc, 0).clips as { props: Obj; modifiers: { props: Obj }[] }[];
+    expect(keys(first?.props.w).at(-1)).toMatchObject({ frame: 40, value: 40 });
+    expect(keys(first?.modifiers[0]?.props.x).at(-1)).toMatchObject({ frame: 40, value: 20 });
+  });
+
   it("works without a component table (keeps the key across the cut instead)", () => {
     const d = minimal();
     d.tracks = [
