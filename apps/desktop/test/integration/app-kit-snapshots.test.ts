@@ -16,6 +16,7 @@ import { fileURLToPath } from "node:url";
 import pixelmatch from "pixelmatch";
 import { PNG } from "pngjs";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { expectSamePx } from "../helpers/same-px.js";
 import {
   type AppHarness,
   EXAMPLE_PROJECT,
@@ -281,10 +282,10 @@ describe("Menu row in the real window", () => {
       const first = rows[0] as (typeof rows)[0];
       for (const r of rows) {
         // every title starts at the same x, every slot of the keys too, down the list
-        expect(r.title).toBe(first.title);
-        expect(r.slots).toEqual(first.slots);
+        expectSamePx(r.title, first.title, "title x");
+        expectSamePx(r.slots, first.slots, "slot x");
         // flush right: the keys end where the row's padding starts, on every row
-        expect(r.keysEnd).toBe(first.keysEnd);
+        expectSamePx(r.keysEnd, first.keysEnd, "keys end");
       }
     }
     // the one long key ("Page Down"): its slot widens to fit it, the keys stay flush right, and
@@ -295,10 +296,14 @@ describe("Menu row in the real window", () => {
       (typeof wide)[0],
       (typeof wide)[0],
     ];
-    expect(w.keysEnd).toBe(base.keysEnd);
+    expectSamePx(w.keysEnd, base.keysEnd, "keys end");
     const extra = (base.slots[3] as number) - (w.slots[3] as number);
     expect(extra).toBeGreaterThan(0);
-    expect(w.slots.map((x) => x + extra)).toEqual(base.slots);
+    expectSamePx(
+      w.slots.map((x) => x + extra),
+      base.slots,
+      "slot x",
+    );
     // never truncated: each cap shows whole, inside its slot, in both lists
     const caps =
       (await app.ui(`[...document.querySelectorAll("[data-kit-menurows] .k-kbd--cap")].map((c) => {
@@ -321,7 +326,7 @@ describe("Menu row in the real window", () => {
       app.ui(
         `${rowOf(title)}.querySelector("[data-slot=key] .k-kbd").getBoundingClientRect().left`,
       );
-    expect(await key("Full Screen")).toBe(await key("Refresh Checks"));
+    expectSamePx(await key("Full Screen"), await key("Refresh Checks"), "key cap x");
     expect(
       await app.ui(
         `[...${rowOf("Full Screen")}.querySelectorAll("[data-slot]")].map((s) => s.getBoundingClientRect().width > 0)`,
@@ -564,7 +569,7 @@ describe("InlineNumber field in the real window", () => {
     await shows(0, "-1234567890");
     const wide = await rect(0, ".k-inline-num-box");
     // the right edge holds, the box grew to the left, and its minus sign shows
-    expect(wide[0] + wide[2]).toBe(box[0] + box[2]);
+    expectSamePx(wide[0] + wide[2], box[0] + box[2], "right edge");
     expect(wide[2]).toBeGreaterThan(box[2]);
     expect(await app.ui(`${input(0)}.scrollWidth <= ${input(0)}.clientWidth`)).toBe(true);
     expect(await rect(0, ".k-inline-num-name")).toEqual(name);

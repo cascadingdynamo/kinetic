@@ -17,6 +17,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { expectSamePx } from "../helpers/same-px.js";
 import {
   ANIMATIONS_DONE,
   type AppHarness,
@@ -114,7 +115,7 @@ describe("checks", () => {
       number,
       number,
     ];
-    expect(widths[0]).toBe(widths[1]);
+    expectSamePx(widths[0], widths[1], "button vs row width");
     await a.ui(`document.querySelector('${row}').focus({ focusVisible: true })`);
     await vi.waitFor(
       async () =>
