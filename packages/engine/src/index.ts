@@ -39,6 +39,7 @@ export {
 export { BUILTIN_MODIFIERS, getModifier, modifierTypes } from "./modifiers/registry.js";
 export {
   defaultProps,
+  easingSchema,
   KEYFRAME_KEYS,
   KEYFRAMES_KEYS,
   PROP_KIND_TRAITS,

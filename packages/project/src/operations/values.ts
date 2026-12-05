@@ -1,0 +1,250 @@
+/**
+ * Shared parts of the value operations (spec §4.1: setProp, setKeyframe, removeKeyframe,
+ * setAnimated and their undo, restoreValue): finding a value by its path in a clip, the prop
+ * definition that says what it may hold, and writing it back with every other object shared.
+ *
+ * A path is `["props", name]` (a component prop), `["transform", key]` or
+ * `["modifiers", id, "props", name]` (a modifier's prop). Component props are looked up in the
+ * built-ins first, then in the context's component table; modifier props in the context's
+ * modifier registry; transform values are numbers.
+ */
+import {
+  BUILTIN_COMPONENTS,
+  defaultTransform,
+  easingSchema,
+  PROP_KIND_TRAITS,
+  type PropDef,
+  p,
+  TRANSFORM_KEYS,
+  type TransformKey,
+} from "@kinetic/engine";
+import { z } from "zod";
+import { isPlainJson } from "../plain-json.js";
+import {
+  type ClipAt,
+  clipResultProblem,
+  findClip,
+  isKeyed,
+  isObj,
+  lockedProblem,
+  noClip,
+  type Obj,
+  withClips,
+} from "./clips.js";
+import type { OperationContext } from "./context.js";
+import type { OperationCall, ProjectDoc } from "./types.js";
+
+const PATH_SHAPE =
+  'path must be ["props", name], ["transform", key] or ["modifiers", id, "props", name]';
+
+function isValuePath(path: readonly string[]): boolean {
+  if (path.length === 2) return path[0] === "props" || path[0] === "transform";
+  return path.length === 4 && path[0] === "modifiers" && path[2] === "props";
+}
+
+/** A value's path in a payload. */
+export const pathField = z
+  .array(z.string().min(1, { error: PATH_SHAPE }), { error: PATH_SHAPE })
+  .refine(isValuePath, { error: PATH_SHAPE });
+
+/** Where a value is: its clip, the object that holds it (absent: a clip without a transform). */
+export interface ValueAt {
+  at: ClipAt;
+  path: string[];
+  /** The value's name in messages: `"size"`, `"transform.x"`, `"Shadow.blur"`. */
+  label: string;
+  container: Obj | undefined;
+  name: string;
+  /** Whether the container has it (else the default applies). */
+  has: boolean;
+  value: unknown;
+  /** For a modifier prop: the modifier. */
+  modifier?: Obj;
+}
+
+/** Finds the value at `path` in the clip, or the reason it can't be changed. */
+export function locateValue(doc: ProjectDoc, clipId: string, path: string[]): ValueAt | string {
+  const at = findClip(doc, clipId);
+  if (!at) return noClip(clipId);
+  const locked = lockedProblem(at.track);
+  if (locked) return locked;
+  if (at.track.kind !== "visual")
+    return `Clip "${clipId}" is an audio clip: it has no props, transform or modifiers`;
+  if (!isValuePath(path)) return `The ${PATH_SHAPE}`;
+  const c = at.clip;
+  let container: Obj | undefined;
+  let label: string;
+  let modifier: Obj | undefined;
+  const name = path[path.length - 1] as string;
+  if (path[0] === "props") {
+    if (!isObj(c.props)) return `Clip "${clipId}" has no props object`;
+    container = c.props;
+    label = `"${name}"`;
+  } else if (path[0] === "transform") {
+    if (!(TRANSFORM_KEYS as readonly string[]).includes(name))
+      return `"${name}" is not a transform value (${TRANSFORM_KEYS.join(", ")})`;
+    if (c.transform !== undefined && !isObj(c.transform))
+      return `Clip "${clipId}" has a transform that is not an object`;
+    container = c.transform as Obj | undefined;
+    label = `"transform.${name}"`;
+  } else {
+    const id = path[1];
+    const mods = Array.isArray(c.modifiers) ? c.modifiers : [];
+    modifier = mods.find((m): m is Obj => isObj(m) && m.id === id);
+    if (!modifier) return `Clip "${clipId}" has no modifier "${id}"`;
+    if (!isObj(modifier.props)) return `Modifier "${id}" has no props object`;
+    container = modifier.props;
+    label = `"${String(modifier.type)}.${name}"`;
+  }
+  const has = container !== undefined && Object.hasOwn(container, name);
+  return {
+    at,
+    path,
+    label,
+    container,
+    name,
+    has,
+    value: has ? container?.[name] : undefined,
+    ...(modifier ? { modifier } : {}),
+  };
+}
+
+const TRANSFORM_DEF = p.number();
+
+/**
+ * What the value may hold, and its value when the clip doesn't set it, or the reason it isn't
+ * known: a prop the component doesn't declare (the firm half of the AI-uses-props rule, §13), a
+ * project component's prop without a component table, a modifier type the registry doesn't have.
+ */
+export function valueDef(
+  doc: ProjectDoc,
+  v: ValueAt,
+  ctx: OperationContext,
+): { def: PropDef; fallback: unknown } | string {
+  if (v.path[0] === "transform") {
+    const s = isObj(doc.settings) ? doc.settings : {};
+    const t = defaultTransform(Number(s.width), Number(s.height));
+    return { def: TRANSFORM_DEF, fallback: t[v.name as TransformKey] };
+  }
+  if (v.modifier) {
+    const type = String(v.modifier.type);
+    const md = ctx.modifiers.get(type);
+    if (!md) return `Kinetic doesn't know the modifier "${type}"`;
+    if (!Object.hasOwn(md.props, v.name)) return `Modifier "${type}" has no prop "${v.name}"`;
+    const def = md.props[v.name] as PropDef;
+    return { def, fallback: def.default };
+  }
+  const component = String(v.at.clip.component);
+  // a built-in wins over a project component of the same name, as in main's checks
+  const builtin = BUILTIN_COMPONENTS.get(component);
+  if (!builtin && ctx.components === null)
+    return `Kinetic can't check the props of "${component}" because the project's components didn't compile. Fix the component errors, then try again.`;
+  const known = builtin ?? ctx.components?.get(component);
+  if (!known) return `Kinetic doesn't know the component "${component}"`;
+  if (!Object.hasOwn(known.props, v.name))
+    return `Component "${component}" has no prop "${v.name}". Add the prop to the component first.`;
+  const def = known.props[v.name] as PropDef;
+  return { def, fallback: def.default };
+}
+
+/** How the engine resolves this value between keys. */
+export function interpOf(def: PropDef): "number" | "int" | "color" | "discrete" {
+  const i = PROP_KIND_TRAITS[def.kind]?.interp ?? "none";
+  return i === "none" ? "discrete" : i;
+}
+
+/** Why `value` can't be a static value of `def` (named `label`), or null. */
+export function staticValueProblem(def: PropDef, label: string, value: unknown): string | null {
+  if (value === undefined) return `A value for ${label} is needed`;
+  if (!isPlainJson(value)) return `The value for ${label} is not plain JSON`;
+  const r = def.schema.safeParse(value);
+  if (r.success) return null;
+  return `The value for ${label} is refused: ${r.error.issues[0]?.message ?? "wrong type"}`;
+}
+
+/** Why `easing` is not a keyframe easing (null removes one), or null. */
+export function easingProblem(easing: unknown): string | null {
+  if (easing === undefined || easing === null || easingSchema.safeParse(easing).success)
+    return null;
+  return "The easing must be an easing name (linear, hold, easeInQuad, …) or { cubicBezier: [x1, y1, x2, y2] }";
+}
+
+/** A copy of a plain JSON value. */
+export const copyOf = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
+
+/**
+ * The document with the value at `v` set to `next` (undefined: taken out). A value the container
+ * has stays where it is unless `index` is given; a new one goes at `index`, or last. A transform
+ * left empty by taking a value out goes too when `dropEmpty`. A clip without a transform gets one,
+ * last.
+ */
+export function writeValue(
+  doc: ProjectDoc,
+  v: ValueAt,
+  next: unknown,
+  o: { index?: number; dropEmpty?: boolean } = {},
+): ProjectDoc {
+  // entries, not assignment: an own "__proto__" key stays data
+  const entries = Object.entries(v.container ?? {});
+  const i = entries.findIndex(([k]) => k === v.name);
+  if (next === undefined) {
+    if (i >= 0) entries.splice(i, 1);
+  } else if (i >= 0 && o.index === undefined) {
+    entries[i] = [v.name, next];
+  } else {
+    if (i >= 0) entries.splice(i, 1);
+    const at = Math.max(0, Math.min(o.index ?? entries.length, entries.length));
+    entries.splice(at, 0, [v.name, next]);
+  }
+  const container = Object.fromEntries(entries);
+  const clip: Obj = { ...v.at.clip };
+  if (v.path[0] === "props") clip.props = container;
+  else if (v.path[0] === "transform") {
+    if (entries.length === 0 && o.dropEmpty) delete clip.transform;
+    else clip.transform = container;
+  } else
+    clip.modifiers = (clip.modifiers as unknown[]).map((m) =>
+      m === v.modifier ? { ...(m as Obj), props: container } : m,
+    );
+  const clips = [...v.at.track.clips];
+  clips[v.at.ci] = clip;
+  return withClips(doc, new Map([[v.at.ti, clips]]));
+}
+
+/** The keyframes of an animated value (a copy of the array; the keys are shared). */
+export const keysOf = (v: ValueAt): Obj[] =>
+  isKeyed(v.value) ? [...(v.value.keyframes as Obj[])] : [];
+
+/** The call that puts the value at `path` back exactly as it is in `doc` (`restoreValue`). */
+export function restoreCall(doc: ProjectDoc, clipId: string, path: string[]): OperationCall {
+  const at = findClip(doc, clipId);
+  const c = at?.clip;
+  let container: unknown;
+  if (path[0] === "props") container = c?.props;
+  else if (path[0] === "transform") container = c?.transform;
+  else {
+    const m = (Array.isArray(c?.modifiers) ? c.modifiers : []).find(
+      (x) => isObj(x) && x.id === path[1],
+    );
+    container = isObj(m) ? m.props : undefined;
+  }
+  const name = path[path.length - 1] as string;
+  const keys = isObj(container) ? Object.keys(container) : [];
+  const index = Math.max(0, keys.indexOf(name));
+  const payload: Obj = { clip: clipId, path: [...path] };
+  if (isObj(container) && Object.hasOwn(container, name)) payload.value = container[name];
+  payload.index = index;
+  if (!isObj(container)) payload.container = false;
+  return { type: "restoreValue", payload };
+}
+
+/** The check every value operation runs on its result: the clip rules and no new errors. */
+export function valueResultProblem(
+  before: ProjectDoc,
+  after: ProjectDoc,
+  clipId: string,
+  ctx: OperationContext,
+): string | null {
+  const at = findClip(after, clipId);
+  return clipResultProblem(before, after, new Set([clipId]), new Set([at?.track.id ?? ""]), ctx);
+}

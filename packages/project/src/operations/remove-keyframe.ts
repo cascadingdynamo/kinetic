@@ -1,0 +1,59 @@
+import { z } from "zod";
+import { idField, type Obj } from "./clips.js";
+import type { Operation } from "./types.js";
+import {
+  keysOf,
+  locateValue,
+  pathField,
+  restoreCall,
+  type ValueAt,
+  valueResultProblem,
+  writeValue,
+} from "./values.js";
+
+export interface RemoveKeyframePayload {
+  clip: string;
+  /** `["props", name]`, `["transform", key]` or `["modifiers", id, "props", name]`. */
+  path: string[];
+  /** The key to take out, by id. */
+  key: string;
+}
+
+/**
+ * Takes one key out of an animated value. The last key is refused: the value is made static
+ * instead (`setAnimated`). Needs no component table (it only takes a key out). The inverse puts
+ * the whole value back exactly (`restoreValue`).
+ */
+export const removeKeyframe: Operation<RemoveKeyframePayload> = {
+  type: "removeKeyframe",
+  schema: z.object({
+    clip: idField,
+    path: pathField,
+    key: idField,
+  }) as z.ZodType<RemoveKeyframePayload>,
+
+  validate(doc, p) {
+    const v = locateValue(doc, p.clip, p.path);
+    if (typeof v === "string") return v;
+    const keys = keysOf(v);
+    if (keys.length === 0) return `${v.label} is not animated`;
+    if (!keys.some((k) => k.id === p.key)) return `${v.label} has no key "${p.key}"`;
+    if (keys.length === 1)
+      return `That is the only key of ${v.label}. Make the value static instead (setAnimated with animated false).`;
+    return null;
+  },
+
+  apply(doc, p) {
+    const v = locateValue(doc, p.clip, p.path) as ValueAt;
+    const keys = keysOf(v).filter((k) => k.id !== p.key);
+    return writeValue(doc, v, { ...(v.value as Obj), keyframes: keys });
+  },
+
+  check(before, p, after, ctx) {
+    return valueResultProblem(before, after, p.clip, ctx);
+  },
+
+  invert(before, p) {
+    return restoreCall(before, p.clip, p.path);
+  },
+};

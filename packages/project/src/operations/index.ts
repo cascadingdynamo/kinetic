@@ -9,7 +9,11 @@ export { createOperationContext, type IdPrefix, type OperationContext } from "./
 export { type MoveClipPayload, moveClip } from "./move-clip.js";
 export { getOperation, operationTypes, registerOperation } from "./registry.js";
 export { type RemoveClipPayload, removeClip } from "./remove-clip.js";
+export { type RemoveKeyframePayload, removeKeyframe } from "./remove-keyframe.js";
 export { type ReplaceClipsPayload, replaceClips } from "./replace-clips.js";
+export { type RestoreValuePayload, restoreValue } from "./restore-value.js";
+export { type SetAnimatedPayload, setAnimated } from "./set-animated.js";
+export { type SetKeyframePayload, setKeyframe } from "./set-keyframe.js";
 export {
   isSettingId,
   MAX_PREF_BYTES,
@@ -17,6 +21,7 @@ export {
   type SetProjectPrefPayload,
   setProjectPref,
 } from "./set-project-pref.js";
+export { type SetPropPayload, setProp } from "./set-prop.js";
 export { type SplitClipPayload, splitClip } from "./split-clip.js";
 export { type TrimClipPayload, trimClip } from "./trim-clip.js";
 export type { Operation, OperationCall, ProjectDoc } from "./types.js";

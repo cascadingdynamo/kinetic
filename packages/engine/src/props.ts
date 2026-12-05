@@ -169,7 +169,8 @@ export const p = {
   },
 };
 
-const easingSchema = z.union([
+/** A keyframe's `easing`: a name from `EASING_NAMES`, or `{ cubicBezier: [x1, y1, x2, y2] }`. */
+export const easingSchema = z.union([
   z.enum(EASING_NAMES as unknown as [string, ...string[]]),
   z.strictObject({
     cubicBezier: z.tuple([
