@@ -134,3 +134,20 @@
 .k-settings-row:not(:hover, :focus-within) .k-settings-reset {
   visibility: hidden;
 }
+
+/* The Video section's editable rows: quiet number boxes (the kit's InlineNumber), Size's two with
+   × between them, all of fixed width, so a value never moves anything. */
+.k-settings-facts {
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+}
+.k-settings-size {
+  display: flex;
+  align-items: center;
+  gap: var(--k-space-1);
+  min-width: 0;
+}
+.k-settings-by {
+  color: var(--k-dim);
+}

@@ -77,7 +77,7 @@ export {
   type VerifyKind,
 } from "./types.js";
 export { type UnmuteCheckPayload, unmuteCheck } from "./unmute-check.js";
-export { type UpdateSettingsPayload, updateSettings } from "./update-settings.js";
+export { FPS_RANGE, type UpdateSettingsPayload, updateSettings } from "./update-settings.js";
 
 /**
  * Runs one operation on a parsed document: checks the payload's shape, then `validate`, then

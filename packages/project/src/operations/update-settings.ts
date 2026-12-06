@@ -14,6 +14,9 @@ export interface UpdateSettingsPayload {
 
 const NAMES = ["width", "height", "fps", "durationFrames", "background"] as const;
 
+/** The frame rates a project may have: whole numbers from `min` to `max`. */
+export const FPS_RANGE = Object.freeze({ min: 1, max: 240 });
+
 /** A whole number from `min` (to `max`), refused with `message` otherwise. */
 const whole = (message: string, min: number, max = Number.MAX_SAFE_INTEGER) =>
   z
@@ -57,7 +60,11 @@ export const updateSettings: Operation<UpdateSettingsPayload> = {
   schema: z.object({
     width: whole("width must be a whole number of pixels (1 or more)", 1),
     height: whole("height must be a whole number of pixels (1 or more)", 1),
-    fps: whole("fps must be a whole number from 1 to 240", 1, 240),
+    fps: whole(
+      `fps must be a whole number from ${FPS_RANGE.min} to ${FPS_RANGE.max}`,
+      FPS_RANGE.min,
+      FPS_RANGE.max,
+    ),
     durationFrames: whole("durationFrames must be a whole number of frames (1 or more)", 1),
     background: z
       .string({ error: "background must be a colour such as #000000" })

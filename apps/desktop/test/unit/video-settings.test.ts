@@ -1,0 +1,196 @@
+/**
+ * Editable Video settings (#107, plan Task 23 Part 1): the Settings dialog's Size and Frame Rate
+ * rows change project.json's `settings` with `updateSettings` through the shared history. One
+ * edit is one entry, which Undo takes back: a typed value, a run of arrow steps (merged), a
+ * whole scrub (a gesture). A cancelled scrub writes nothing.
+ */
+import {
+  applyBatchToText,
+  createOperationContext,
+  type OperationCall,
+  seededContext,
+} from "@kinetic/project";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ProjectBatchMeta, ProjectPayload } from "../../src/shared/bridge.js";
+
+type History = typeof import("../../src/ui/history.js");
+type Store = typeof import("../../src/ui/store.js");
+type Video = typeof import("../../src/ui/settings/video.js");
+
+let file: string;
+let writes: number;
+let h: History;
+let store: Store;
+let video: Video;
+let batches: OperationCall[][];
+
+async function main(batch: OperationCall[], meta: ProjectBatchMeta) {
+  batches.push(batch);
+  const r = applyBatchToText(
+    file,
+    batch,
+    seededContext(createOperationContext(null), meta.ids ?? []),
+  );
+  if ("problem" in r) return { problem: { key: "project.write.refused" }, reason: r.problem };
+  file = r.text;
+  writes++;
+  return {
+    inverse: r.inverse,
+    touched: r.touched,
+    write: writes,
+    exact: { before: `h${writes - 1}`, after: `h${writes}` },
+  };
+}
+
+const doc = () => ({
+  schemaVersion: 3,
+  settings: { width: 1920, height: 1080, fps: 30, durationFrames: 300, background: "#000000" },
+  assets: [],
+  tracks: [],
+});
+const payload = (over: Partial<ProjectPayload> = {}): ProjectPayload => ({
+  dir: "/p",
+  name: "p",
+  load: { project: JSON.parse(file), componentCode: "", assets: [] },
+  problems: [],
+  changed: ["project.json"],
+  reason: "open",
+  prefs: {},
+  writes,
+  ...over,
+});
+const shown = () =>
+  (store.useStore.getState().project?.load.project as { settings: Record<string, unknown> })
+    ?.settings ?? {};
+const onDisk = () => (JSON.parse(file) as { settings: Record<string, unknown> }).settings;
+
+beforeEach(async () => {
+  file = `${JSON.stringify(doc(), null, 2)}\n`;
+  writes = 0;
+  batches = [];
+  vi.stubGlobal("window", {
+    kinetic: {
+      project: { applyBatch: vi.fn(main) },
+      output: { append: vi.fn(async () => {}) },
+    },
+  });
+  vi.resetModules();
+  h = await import("../../src/ui/history.js");
+  store = await import("../../src/ui/store.js");
+  video = await import("../../src/ui/settings/video.js");
+  h.gatePayload(payload({ writes: 0 }), (p) => store.useStore.getState().applyPayload(p));
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+describe("a typed or stepped value", () => {
+  it("is one updateSettings entry that Undo takes back", async () => {
+    expect(await video.setVideoValue("width", 1280)).toBe(true);
+    expect(batches).toEqual([[{ type: "updateSettings", payload: { width: 1280 } }]]);
+    expect(onDisk().width).toBe(1280);
+    expect(shown().width).toBe(1280);
+    expect(h.historyEntries()).toHaveLength(1);
+    expect(h.historyEntries()[0]?.track).toBe("you");
+    await h.undo();
+    expect(onDisk().width).toBe(1920);
+    expect(shown().width).toBe(1920);
+  });
+
+  it("each of size and frame rate is its own setting", async () => {
+    await video.setVideoValue("height", 720);
+    await video.setVideoValue("fps", 60);
+    expect(batches.map((b) => b[0]?.payload)).toEqual([{ height: 720 }, { fps: 60 }]);
+    expect(h.historyEntries()).toHaveLength(2);
+  });
+
+  it("arrow steps in a quick run join one entry", async () => {
+    await video.setVideoValue("fps", 31);
+    await video.setVideoValue("fps", 32);
+    await video.setVideoValue("fps", 33);
+    expect(h.historyEntries()).toHaveLength(1);
+    await h.undo();
+    expect(onDisk().fps).toBe(30);
+  });
+
+  it("the same value again writes nothing", async () => {
+    await video.setVideoValue("width", 1920);
+    expect(batches).toEqual([]);
+    expect(h.historyEntries()).toHaveLength(0);
+  });
+
+  it("a size is always written whole and even, within the size bounds", async () => {
+    await video.setVideoValue("width", 1281);
+    expect(onDisk().width).toBe(1282);
+    await video.setVideoValue("height", 3);
+    expect(onDisk().height).toBe(16);
+    await video.setVideoValue("height", 99999);
+    expect(onDisk().height).toBe(7680);
+    await video.setVideoValue("fps", 999);
+    expect(onDisk().fps).toBe(240);
+  });
+});
+
+describe("a scrub", () => {
+  it("shows each move, writes once at the end, and is one entry", async () => {
+    const s = video.startVideoScrub("width");
+    s.move(1930);
+    s.move(1940);
+    expect(shown().width).toBe(1940);
+    expect(batches).toEqual([]);
+    expect(await s.end(true)).toBe(true);
+    expect(batches).toEqual([[{ type: "updateSettings", payload: { width: 1940 } }]]);
+    expect(h.historyEntries()).toHaveLength(1);
+    await h.undo();
+    expect(onDisk().width).toBe(1920);
+  });
+
+  it("cancelled (Esc, a lost pointer) writes nothing and shows the value from before", async () => {
+    const s = video.startVideoScrub("fps");
+    s.move(40);
+    expect(shown().fps).toBe(40);
+    await s.end(false);
+    expect(shown().fps).toBe(30);
+    expect(batches).toEqual([]);
+    expect(h.historyEntries()).toHaveLength(0);
+  });
+
+  it("that ends where it started writes nothing", async () => {
+    const s = video.startVideoScrub("fps");
+    s.move(40);
+    s.move(30);
+    await s.end(true);
+    expect(batches).toEqual([]);
+    expect(h.historyEntries()).toHaveLength(0);
+  });
+});
+
+describe("the rows", () => {
+  const html = () =>
+    renderToStaticMarkup(
+      createElement(video.VideoRows, {
+        facts: video.videoFacts(store.useStore.getState().project, "frames"),
+      }),
+    );
+
+  it("Size and Frame Rate are number fields; Duration and Background stay read-only", () => {
+    const out = html();
+    // size: two compact fields (Width, Height) named by their row; fps: one
+    expect(out.match(/role="spinbutton"/g)).toHaveLength(3);
+    // the boxes' names are their accessible names only (the row's label is the one shown)
+    expect(out).toMatch(/class="k-inline-num-name k-visually-hidden"[^>]*>Width</);
+    expect(out).toMatch(/class="k-inline-num-name k-visually-hidden"[^>]*>Height</);
+    expect(out).toMatch(/class="k-inline-num-name k-visually-hidden"[^>]*>Frame Rate</);
+    expect(out.match(/data-readonly/g)).toHaveLength(2);
+    // the editable rows say where a change goes: the project's undo history
+    expect(out.match(/data-badge="history"/g)).toHaveLength(2);
+  });
+
+  it("no project open: no rows", () => {
+    store.useStore.getState().closeProject();
+    expect(html()).toBe("");
+  });
+});

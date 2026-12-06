@@ -123,11 +123,6 @@ export const settingsDialog = {
     slot: "emptyTitle",
     note: "Shown in the Settings dialog's pane when the search finds nothing on the shown tab.",
   },
-  "settings.dialog.section.locked": {
-    text: "Set in project.json",
-    slot: "status",
-    note: "Tooltip and accessible description of the lock badge beside the Video section: its values are shown but can only be changed in the project's file project.json for now. project.json is a file name: don't translate it.",
-  },
   "settings.row.reset": {
     text: "Reset to Default ({value})",
     slot: "aria",
@@ -298,15 +293,50 @@ export const settingsDialog = {
     slot: "label",
     note: "Settings dialog, Project tab, Video section: row label of the video's background color.",
   },
+  "settings.video.width": {
+    text: "Width",
+    slot: "label",
+    note: "Settings dialog, Project tab, Video section: accessible name of the first number box in the Size row, the video's width in pixels (not shown: the row's label Size is).",
+  },
+  "settings.video.height": {
+    text: "Height",
+    slot: "label",
+    note: "Settings dialog, Project tab, Video section: accessible name of the second number box in the Size row, the video's height in pixels (not shown: the row's label Size is).",
+  },
+  "settings.video.unit.px": {
+    text: "px",
+    slot: "label",
+    note: "Unit after the video's width and after its height in the Size row of the Video section: pixels. The owner chose px as the unit: keep it.",
+  },
+  "settings.video.unit.fps": {
+    text: "fps",
+    slot: "label",
+    note: "Unit after the number box in the Frame Rate row of the Video section: frames per second.",
+  },
+  "settings.video.size.error": {
+    text: "Not a size.",
+    slot: "errorWhat",
+    note: "Error tip under a number box of the Size row (Video section) when the typed text is not a number of pixels.",
+  },
+  "settings.video.fps.error": {
+    text: "Not a frame rate.",
+    slot: "errorWhat",
+    note: "Error tip under the Frame Rate box (Video section) when the typed text is not a number of frames per second.",
+  },
+  "settings.video.error.fix": {
+    text: "Type a whole number from {min} to {max}.",
+    slot: "errorFix",
+    note: "Second half of the error tip under a Size or Frame Rate box (Video section): {min} and {max} are the smallest and largest value it takes (16 and 7680 pixels, 1 and 240 fps).",
+  },
   "settings.video.size.value": {
     text: "{width} × {height}",
     slot: "status",
-    note: "The video's size, read-only in the Video section: {width} and {height} in pixels (1080 × 1920).",
+    note: "The video's size in words, which Settings search finds in the Video section: {width} and {height} in pixels (1080 × 1920).",
   },
   "settings.video.fps.value": {
     text: "{fps, number} fps",
     slot: "status",
-    note: "The video's frame rate, read-only in the Video section: {fps} frames per second.",
+    note: "The video's frame rate in words, which Settings search finds in the Video section: {fps} frames per second.",
   },
   "settings.video.duration.value": {
     text: "{frames, plural, one {# frame} other {# frames}} ({time})",

@@ -234,14 +234,40 @@ function ResetButton({
 export const FOCUSABLE =
   ".k-settings-control :is(input, select, button[role=switch], [role=radio][tabindex='0'])";
 
-/** A read-only row (the Video section until M3): the label and a value, the same grid. */
-export function ReadOnlyRow({ label, children }: { label: Text<"label">; children: ReactNode }) {
+/**
+ * A row of the Project tab's Video section (project.json's `settings`, not registry settings):
+ * the label, then a value (read-only, `data-readonly`) or controls. An editable one shows the history badge, as a project setting's row does: its
+ * change is an operation that Ctrl+Z takes back. The same grid, every slot there.
+ */
+export function FactRow({
+  label,
+  editable = false,
+  children,
+}: {
+  label: Text<"label">;
+  editable?: boolean;
+  children: ReactNode;
+}) {
   const id = useId();
   return (
-    <div className="k-settings-row" data-readonly>
+    <div className="k-settings-row" data-readonly={editable ? undefined : true}>
       <RowLabel id={id} text={label} description="" />
-      <div className="k-settings-control k-settings-value">{children}</div>
-      <span className="k-settings-states" />
+      <div
+        className={
+          editable ? "k-settings-control k-settings-facts" : "k-settings-control k-settings-value"
+        }
+      >
+        {children}
+      </div>
+      <span className="k-settings-states">
+        <BadgeSlotOf words={null} icon={<RestartIcon />} name="restart" />
+        <BadgeSlotOf
+          words={editable ? t("settings.row.history") : null}
+          icon={<HistoryIcon />}
+          name="history"
+        />
+        <BadgeSlotOf words={null} icon={<ExtensionIcon />} name="extension" />
+      </span>
       <span className="k-settings-reset" />
     </div>
   );

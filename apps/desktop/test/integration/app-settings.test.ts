@@ -243,12 +243,16 @@ describe.each(SIZES)("settings dialog at %i×%i", (w, h) => {
     const { frame: project } = (await app.ui(LAYOUT)) as Layout;
     for (const k of ["dialog", "head", "bar", "nav", "pane", "said", "done"])
       expect(project[k], k).toBe(appLayout.frame[k]);
+    // Video: size (two boxes) and frame rate edited in place, duration and background shown
+    const boxes = (await app.ui(
+      "[...document.querySelectorAll('[data-settings] .k-settings-pane [role=spinbutton]')].map(e => e.value)",
+    )) as string[];
+    expect(boxes.map(Number).every((n) => Number.isInteger(n) && n > 0)).toBe(true);
+    expect(boxes).toHaveLength(3);
     const video = (await app.ui(
       "[...document.querySelectorAll('[data-settings] .k-settings-value')].map(e => e.textContent)",
     )) as string[];
-    expect(video[0]).toMatch(/^\d+ × \d+$/);
-    expect(video[1]).toMatch(/^\d+ fps$/);
-    expect(video[2]).toMatch(/^\d+ frames \(/);
+    expect(video[0]).toMatch(/^\d+ frames \(/);
     await shot(app, `project-${w}`);
     await clickOn(app, ".k-dialog-head [role=radio][data-value=app]");
     await until(app, "document.querySelector('[data-settings]')?.dataset.tab === 'app'");
@@ -1371,9 +1375,12 @@ describe("settings search (plan Task 17)", () => {
       await clickOn(a, SEARCH_INPUT);
       await typeEach(a, "fps");
       await until(a, `JSON.stringify(${GROUPS}) === '["video"]'`);
+      // the Frame Rate row, with its box
       expect(
-        await a.ui("[...document.querySelectorAll('.k-settings-pane [data-readonly]')].length"),
-      ).toBe(1);
+        await a.ui(
+          "[...document.querySelectorAll('.k-settings-pane .k-settings-row')].map(r => r.querySelectorAll('[role=spinbutton]').length)",
+        ),
+      ).toEqual([1]);
       // an empty field: Escape closes the dialog
       press(a, "Escape");
       await until(a, `document.querySelector('${SEARCH_INPUT}').value === ''`);

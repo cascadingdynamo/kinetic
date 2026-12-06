@@ -1,0 +1,269 @@
+/**
+ * The Project tab's Video section (#107): project.json's `settings` (size, frame rate, duration,
+ * background), which are not registry settings: they have no default to reset to, never travel
+ * in an export, and live in project.json, not prefs. Size and Frame Rate are edited here; each
+ * change is an `updateSettings` operation through the shared history (`ui/history.ts`), so it
+ * is one entry that Ctrl+Z takes back: a typed value, a quick run of arrow steps (merged), or a
+ * whole scrub (a gesture, written once at its end; cancelled, nothing). Duration and Background
+ * are shown read-only (Duration follows the timeline's end, Background gets the colour field).
+ *
+ * The fields are the kit's InlineNumber in its compact form (the field picked in Window 1: a
+ * quiet box, click to type, drag to scrub), named by their row: the row's label is the name a
+ * reader sees, so each box keeps its name only as its accessible name. Every box holds its room
+ * for its widest value, so nothing moves while a value changes.
+ */
+import { FPS_RANGE, type OperationCall } from "@kinetic/project";
+import { useRef } from "react";
+import { t, type UiText, userText } from "../../shared/strings/index.js";
+import { evenSize, SIZE_MAX, SIZE_MIN } from "../../shared/templates/sizes.js";
+import { formatTime, type TimeFormat } from "../../shared/time-format.js";
+import {
+  applyBatch,
+  beginGesture,
+  cancelGesture,
+  commitGesture,
+  previewGesture,
+} from "../history.js";
+import { InlineNumber } from "../look/kit/InlineNumber.js";
+import { parseNumber } from "../look/kit/NumberField.js";
+import type { Text } from "../look/kit/text.js";
+import { useStore } from "../store.js";
+import { FactRow } from "./SettingRow.js";
+import { matchesWords, parseQuery, textsOf } from "./search.js";
+
+/** A video setting edited in the Video section. */
+export type VideoValue = "width" | "height" | "fps";
+
+const BOUNDS: Record<VideoValue, { min: number; max: number }> = {
+  width: { min: SIZE_MIN, max: SIZE_MAX },
+  height: { min: SIZE_MIN, max: SIZE_MAX },
+  fps: FPS_RANGE,
+};
+
+/**
+ * What `n` is written as: a size as a new project's Custom size is (whole, even, in
+ * SIZE_MIN–SIZE_MAX: H.264 needs even sizes), a frame rate whole, in the range `updateSettings`
+ * takes.
+ */
+export function videoValueOf(name: VideoValue, n: number): number {
+  if (name !== "fps") return evenSize(n);
+  return Math.min(FPS_RANGE.max, Math.max(FPS_RANGE.min, Math.round(n)));
+}
+
+type Project = ReturnType<typeof useStore.getState>["project"];
+
+/** The setting's value in the shown document, or undefined (no project, not a number). */
+function valueIn(project: Project, name: VideoValue): number | undefined {
+  const settings = (project?.load.project as { settings?: Record<string, unknown> } | undefined)
+    ?.settings;
+  const v = settings?.[name];
+  return typeof v === "number" ? v : undefined;
+}
+
+const callOf = (name: VideoValue, v: number): OperationCall => ({
+  type: "updateSettings",
+  payload: { [name]: v },
+});
+
+/**
+ * Sets one video setting from a typed value or an arrow step: one `updateSettings` through the
+ * history, by you. Steps on the same setting within the history's merge window join one entry.
+ * The value it already has writes nothing. Resolves false when main refused it (the history says
+ * why and shows the value from before).
+ */
+export function setVideoValue(name: VideoValue, n: number): Promise<boolean> {
+  const v = videoValueOf(name, n);
+  if (valueIn(useStore.getState().project, name) === v) return Promise.resolve(true);
+  return applyBatch([callOf(name, v)], { by: "you", merge: `settings.video.${name}` });
+}
+
+/** A scrub of one video setting: each move shown at once, written once when it ends. */
+export interface VideoScrub {
+  move(n: number): void;
+  /** Kept: one write and one entry (none when it ends where it started). Not kept: nothing is
+      written and the value from before shows again. */
+  end(kept: boolean): Promise<boolean>;
+}
+
+/** Starts a scrub of `name` (a gesture of the history: its moves show without writing). */
+export function startVideoScrub(name: VideoValue): VideoScrub {
+  const id = beginGesture();
+  const from = valueIn(useStore.getState().project, name);
+  let last = from;
+  return {
+    move(n) {
+      last = videoValueOf(name, n);
+      previewGesture(id, last === from ? [] : [callOf(name, last)]);
+    },
+    async end(kept) {
+      if (kept && last !== from) return commitGesture(id, { by: "you" });
+      cancelGesture(id);
+      return kept;
+    },
+  };
+}
+
+/** One of the project's video facts: its label key, its label, its value in words (what search
+    finds) and, for Size and Frame Rate, what edits it. */
+export interface VideoFact {
+  id: string;
+  titleKey: string;
+  label: UiText<"label">;
+  value: string;
+  /** A colour swatch before the value (the background). */
+  swatch?: string;
+  edit?: "size" | "fps";
+}
+
+/** The project's video facts; none without a project. */
+export function videoFacts(project: Project, format: TimeFormat): VideoFact[] {
+  const settings = (project?.load.project as { settings?: Record<string, unknown> } | undefined)
+    ?.settings;
+  if (!project || !settings) return [];
+  const num = (k: string) => (typeof settings[k] === "number" ? (settings[k] as number) : 0);
+  const background = typeof settings.background === "string" ? settings.background : "";
+  return [
+    {
+      id: "size",
+      titleKey: "settings.video.size.title",
+      label: t("settings.video.size.title"),
+      value: t("settings.video.size.value", {
+        // sizes read as 1920 × 1080, never with a thousands separator
+        width: String(num("width")),
+        height: String(num("height")),
+      }),
+      edit: "size",
+    },
+    {
+      id: "fps",
+      titleKey: "settings.video.fps.title",
+      label: t("settings.video.fps.title"),
+      value: t("settings.video.fps.value", { fps: project.fps }),
+      edit: "fps",
+    },
+    {
+      id: "duration",
+      titleKey: "settings.video.duration.title",
+      label: t("settings.video.duration.title"),
+      // in frames as the time format, the time would only repeat the count
+      value:
+        format === "frames"
+          ? t("settings.video.duration.alone", { frames: project.durationFrames })
+          : t("settings.video.duration.value", {
+              frames: project.durationFrames,
+              time: formatTime(project.durationFrames, project.fps, format),
+            }),
+    },
+    {
+      id: "background",
+      titleKey: "settings.video.background.title",
+      label: t("settings.video.background.title"),
+      value: userText(background),
+      swatch: background,
+    },
+  ];
+}
+
+/** A video fact is found by its label (shown and English) and its value in words; no filter
+    finds it (none is a registry setting: never "changed", never applied after a restart, never
+    an extension's). */
+export function factMatches(query: string, fact: VideoFact): boolean {
+  const q = parseQuery(query);
+  if (q.changed || q.restart || q.owners.length > 0) return false;
+  return matchesWords(q.words, [fact.label, ...textsOf(fact.titleKey), fact.value]);
+}
+
+/** One video setting's box: the value in the shown document, edited through the history. */
+function VideoNumber({
+  name,
+  label,
+  unit,
+  error,
+}: {
+  name: VideoValue;
+  label: Text<"label">;
+  unit?: Text<"label">;
+  error: Text<"errorWhat">;
+}) {
+  const value = useStore((s) => valueIn(s.project, name)) ?? 0;
+  const scrub = useRef<VideoScrub | null>(null);
+  const { min, max } = BOUNDS[name];
+  return (
+    <InlineNumber
+      name={label}
+      compact
+      unit={unit}
+      value={value}
+      min={min}
+      max={max}
+      // a size steps by 2, so it stays even
+      step={name === "fps" ? 1 : 2}
+      scrub
+      parse={(text) => {
+        const n = parseNumber(text);
+        return n === undefined ? undefined : videoValueOf(name, n);
+      }}
+      error={{ what: error, fix: t("settings.video.error.fix", { min, max }) }}
+      onGestureStart={() => {
+        scrub.current = startVideoScrub(name);
+      }}
+      onCommit={(n) => {
+        if (scrub.current) scrub.current.move(n);
+        else void setVideoValue(name, n);
+      }}
+      onGestureEnd={(kept) => {
+        const s = scrub.current;
+        scrub.current = null;
+        void s?.end(kept);
+      }}
+    />
+  );
+}
+
+/** The Video section's rows: Size and Frame Rate editable, Duration and Background read-only. */
+export function VideoRows({ facts }: { facts: readonly VideoFact[] }) {
+  return (
+    <>
+      {facts.map((f) =>
+        f.edit === "size" ? (
+          <FactRow key={f.id} label={f.label} editable>
+            {/* no group of its own: the boxes' names (Width, Height) say what each is */}
+            <div className="k-settings-size">
+              <VideoNumber
+                name="width"
+                label={t("settings.video.width")}
+                unit={t("settings.video.unit.px")}
+                error={t("settings.video.size.error")}
+              />
+              <span className="k-settings-by" aria-hidden="true">
+                ×
+              </span>
+              <VideoNumber
+                name="height"
+                label={t("settings.video.height")}
+                unit={t("settings.video.unit.px")}
+                error={t("settings.video.size.error")}
+              />
+            </div>
+          </FactRow>
+        ) : f.edit === "fps" ? (
+          <FactRow key={f.id} label={f.label} editable>
+            <VideoNumber
+              name="fps"
+              label={f.label}
+              unit={t("settings.video.unit.fps")}
+              error={t("settings.video.fps.error")}
+            />
+          </FactRow>
+        ) : (
+          <FactRow key={f.id} label={f.label}>
+            {f.swatch !== undefined && (
+              <span className="k-settings-swatch" style={{ backgroundColor: f.swatch }} />
+            )}
+            {f.value}
+          </FactRow>
+        ),
+      )}
+    </>
+  );
+}

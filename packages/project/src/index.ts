@@ -56,6 +56,7 @@ export {
   createOperationContext,
   exampleProject,
   type FieldSchema,
+  FPS_RANGE,
   getOperation,
   type IdPrefix,
   isRefusal,
