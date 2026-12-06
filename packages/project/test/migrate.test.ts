@@ -181,6 +181,7 @@ describe("v1 keys that v2 gives a meaning", () => {
       project: ["checks"],
       track: ["locked", "hidden", "muted"],
       clip: ["name", "label", "enabled", "group", "modifiers"],
+      audioClip: ["name", "label", "enabled", "group", "modifiers"],
     });
   });
 
@@ -545,7 +546,51 @@ describe("v2 to v3: clip content time (ADR 0014)", () => {
       project: [],
       track: [],
       clip: ["offset", "contentLength", "seed"],
+      audioClip: ["offset"],
     });
+  });
+
+  it("an audio clip's seed and contentLength mean nothing in v3: kept as they are, no warning", () => {
+    const v2 = {
+      ...minimal(),
+      schemaVersion: 2,
+      assets: [{ id: "snd", type: "audio", path: "a.wav" }],
+      tracks: [
+        {
+          id: "a1",
+          name: "Sound",
+          kind: "audio",
+          clips: [
+            {
+              id: "s1",
+              asset: "snd",
+              from: 0,
+              duration: 30,
+              seed: "x",
+              contentLength: 5,
+              offset: 2,
+            },
+          ],
+        },
+      ],
+    };
+    const r = migrate(v2);
+    if (!("json" in r)) throw new Error("expected json");
+    expect(clipOf(r.json, 0, 0)).toEqual({
+      id: "s1",
+      asset: "snd",
+      from: 0,
+      duration: 30,
+      seed: "x",
+      contentLength: 5,
+      v2_offset: 2,
+    });
+    expect(r.problems.map((x) => x.path.join("."))).toEqual(["tracks.0.clips.0.offset"]);
+    // the text upgrade does the same
+    const m = migrateText(`${JSON.stringify(v2, null, 2)}\n`);
+    if ("problem" in m) throw new Error(m.problem.message);
+    expect(JSON.parse(m.text)).toEqual(r.json);
+    expect(m.problems).toEqual(r.problems);
   });
 
   it("changes only the version of a v2 file without those keys: old files gain nothing", () => {
@@ -593,6 +638,28 @@ describe("v2 to v3: clip content time (ADR 0014)", () => {
     if (!("json" in mem)) throw new Error("expected json");
     expect(JSON.parse(r.text)).toEqual(mem.json);
     expect(r.problems).toEqual(mem.problems);
+  });
+
+  /**
+   * A v2 file the shipped app wrote (review M3): Kinetic v0.19.2's own code, not a hand-made
+   * one. Made with that release's packages (`git archive v0.19.2 packages examples/hello-short`,
+   * run with tsx): its `migrateText` upgraded the shipped example (format 1) on its first change,
+   * a `setProjectPref` of an extension's project setting, written by its `applyOperationToText`,
+   * as the app's first edit of an old project wrote it. (v0.8.0 read format 1 only, so it can't
+   * have written one; v0.19.2 is the last release on format 2.)
+   */
+  it("a v2 file the shipped app wrote gains only the version", () => {
+    const shipped = readFileSync(
+      new URL("./fixtures/v2/hello-short-v0.19.2.json", import.meta.url),
+      "utf8",
+    );
+    const m = migrateText(shipped);
+    if ("problem" in m) throw new Error(m.problem.message);
+    expect([m.fromVersion, m.problems]).toEqual([2, []]);
+    expect(m.text).toBe(shipped.replace('"schemaVersion": 2', '"schemaVersion": 3'));
+    const mem = migrate(JSON.parse(shipped));
+    if (!("json" in mem)) throw new Error("expected json");
+    expect(JSON.parse(m.text)).toEqual(mem.json);
   });
 
   it("the upgraded sample validates with no errors and draws what format 2 drew", () => {

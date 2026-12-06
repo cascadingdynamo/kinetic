@@ -5,7 +5,11 @@
  */
 import { BUILTIN_MODIFIERS, contentTime, resolveFrame } from "@kinetic/engine";
 import { describe, expect, it } from "vitest";
-import { type Problem, validateProject } from "../src/index.js";
+import { exampleProject, type Problem, validateProject } from "../src/index.js";
+import {
+  migrate as v0192Migrate,
+  readOnlyOf as v0192ReadOnlyOf,
+} from "./fixtures/v0192-read-only.js";
 import { clip, minimal, registry } from "./fixtures.js";
 
 type Json = Record<string, unknown>;
@@ -106,5 +110,23 @@ describe("format v3: clip content time", () => {
     const j = withMembers({ offset: 12, seed: "title" });
     const item = resolveFrame(j as never, registry, 10).items[0];
     expect(item).toMatchObject({ seed: "title", time: { frame: 10, clipFrame: 12 } });
+  });
+});
+
+describe("the shipped app and a format 3 file (review M5)", () => {
+  it("v0.19.2 opens it read-only: a newer version, every change refused", () => {
+    const v3 = exampleProject();
+    expect(v3.schemaVersion).toBe(3);
+    const r = v0192Migrate(v3);
+    expect("problem" in r && r.problem).toMatchObject({
+      code: "newer-version",
+      message:
+        "schemaVersion 3 is newer than this app reads (version 2). Update Kinetic to edit this project.",
+    });
+    expect(v0192ReadOnlyOf(v3)).toBe("newer-version");
+    // the frozen reader is the real old behaviour: it still reads format 2
+    const v2 = { ...v3, schemaVersion: 2 };
+    expect(v0192Migrate(v2)).toMatchObject({ fromVersion: 2 });
+    expect(v0192ReadOnlyOf(v2)).toBeUndefined();
   });
 });

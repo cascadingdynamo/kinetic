@@ -33,17 +33,27 @@ export const V1_COLLIDING_KEYS = {
   project: ["checks"],
   track: ["locked", "hidden", "muted"],
   clip: ["name", "label", "enabled", "group", "modifiers"],
+  audioClip: ["name", "label", "enabled", "group", "modifiers"],
 } as const;
 
 /**
  * Keys a v2 file could hold as unknown members on a clip that v3 gives a meaning (content time,
- * ADR 0014). The upgrade moves each aside (`v2_<key>`), as for v1.
+ * ADR 0014). The upgrade moves each aside (`v2_<key>`), as for v1. By the clip's kind (its
+ * track's): an audio clip has only `offset`, so its `seed` and `contentLength` stay as they were,
+ * unknown members, with no warning.
  */
 export const V2_COLLIDING_KEYS = {
   project: [],
   track: [],
   clip: ["offset", "contentLength", "seed"],
+  audioClip: ["offset"],
 } as const;
+
+/** The colliding keys of a clip on a track of `kind` (its `kind` member, as read). */
+const clipKeys = (
+  colliding: typeof V1_COLLIDING_KEYS | typeof V2_COLLIDING_KEYS,
+  kind: unknown,
+): readonly string[] => (kind === "audio" ? colliding.audioClip : colliding.clip);
 
 /** Where a colliding v1 key moves: `v1_<key>`, or `v1_<key>_2`, `_3`, ... when that is taken. */
 export function renamedV1Key(key: string, taken: ReadonlySet<string>): string {
@@ -170,11 +180,11 @@ function renamingLevel(from: 1 | 2, problems: Problem[]): ColliderLevel {
 function v2ToV3(doc: unknown, problems: Problem[]): unknown {
   if (!isObj(doc)) return doc;
   const level = renamingLevel(2, problems);
-  const clip = (c: unknown, path: Problem["path"]): unknown =>
+  const clip = (c: unknown, path: Problem["path"], kind: unknown): unknown =>
     isObj(c)
       ? level(
           c,
-          V2_COLLIDING_KEYS.clip,
+          clipKeys(V2_COLLIDING_KEYS, kind),
           path,
           (_k, v) => v,
           typeof c.id === "string" ? c.id : undefined,
@@ -184,7 +194,7 @@ function v2ToV3(doc: unknown, problems: Problem[]): unknown {
     isObj(t)
       ? level(t, V2_COLLIDING_KEYS.track, ["tracks", ti], (k, v) =>
           k === "clips" && Array.isArray(v)
-            ? v.map((c: unknown, ci) => clip(c, ["tracks", ti, "clips", ci]))
+            ? v.map((c: unknown, ci) => clip(c, ["tracks", ti, "clips", ci], t.kind))
             : v,
         )
       : t;
@@ -214,11 +224,11 @@ function v1ToV2(doc: Obj, newId: () => string, problems: Problem[]): Obj {
   const values = (o: unknown): unknown => (isObj(o) ? rebuild(o, (k, v) => [k, withIds(v)]) : o);
 
   const level = renamingLevel(1, problems);
-  const clip = (c: unknown, path: Problem["path"]): unknown =>
+  const clip = (c: unknown, path: Problem["path"], kind: unknown): unknown =>
     isObj(c)
       ? level(
           c,
-          V1_COLLIDING_KEYS.clip,
+          clipKeys(V1_COLLIDING_KEYS, kind),
           path,
           (k, v) => (k === "props" || k === "transform" ? values(v) : v),
           typeof c.id === "string" ? c.id : undefined,
@@ -228,7 +238,7 @@ function v1ToV2(doc: Obj, newId: () => string, problems: Problem[]): Obj {
     isObj(t)
       ? level(t, V1_COLLIDING_KEYS.track, ["tracks", ti], (k, v) =>
           k === "clips" && Array.isArray(v)
-            ? v.map((c: unknown, ci) => clip(c, ["tracks", ti, "clips", ci]))
+            ? v.map((c: unknown, ci) => clip(c, ["tracks", ti, "clips", ci], t.kind))
             : v,
         )
       : t;
@@ -354,15 +364,21 @@ function stepText(text: string, from: 1 | 2, newId: () => string): string {
       }
     }
   };
-  const clip = (c: ObjectSpan): void =>
-    level(c, colliding.clip, (k, m) => {
+  const clip = (c: ObjectSpan, kind: unknown): void =>
+    level(c, clipKeys(colliding, kind), (k, m) => {
       if (from === 1 && (k === "props" || k === "transform") && isAt(m, "{")) {
         for (const [, v] of parsedMembers(doc.objectAt(m.valueStart))) withIds(v);
       }
     });
+  /** The value of `o`'s `key` as JSON.parse reads it (the last copy), or undefined. */
+  const memberValue = (o: ObjectSpan, key: string): unknown => {
+    const m = parsedMembers(o).find(([k]) => k === key)?.[1];
+    return m ? JSON.parse(text.slice(m.valueStart, m.valueEnd)) : undefined;
+  };
   const track = (t: ObjectSpan): void =>
     level(t, colliding.track, (k, m) => {
-      if (k === "clips" && isAt(m, "[")) for (const c of objects(m)) clip(c);
+      if (k === "clips" && isAt(m, "["))
+        for (const c of objects(m)) clip(c, memberValue(t, "kind"));
     });
   level(doc.root, colliding.project, (k, m) => {
     if (k === "schemaVersion") {
