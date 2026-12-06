@@ -101,7 +101,10 @@ describe("the UI code", () => {
     const file = join(UI, "commands", "defaults.ts");
     const text = readFileSync(file, "utf8");
     expect(findPlatformChecks(text)).toEqual([]);
-    const broken = text.replace('machineFacts().sandbox === "off"', 'process.platform === "linux"');
+    const broken = text.replace(
+      'requires: ["sandbox:off"],',
+      'when: () => process.platform === "linux",',
+    );
     expect(broken).not.toBe(text);
     expect(findPlatformChecks(broken).map((f) => f.text)).toEqual(["process.platform"]);
   });

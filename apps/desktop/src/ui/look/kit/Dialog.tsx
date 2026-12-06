@@ -9,9 +9,12 @@
  * The rest of a keystroke under way when it opens or closes (its keypress, repeats, keyup) does
  * not act in it or on the opener (`keystroke.ts`): a dialog opened by Enter is not also answered by
  * that Enter, and the Enter that closes it does not click the button the focus returns to.
- * `lightDismiss` (the quick value box) also closes on a press outside the sheet. `bare` (the
- * quick value box too) has no header: no title bar and no close X; `title` is then its accessible
+ * `lightDismiss` (the command palette) also closes on a press outside the sheet. `bare` (the
+ * command palette too) has no header: no title bar and no close X; `title` is then its accessible
  * name only, and Esc or a light dismiss close it.
+ * `place="top"` (the palette) anchors the sheet's top edge under the menu bar
+ * (`--k-palette-top`): it grows and shrinks downward with what it shows, and never reaches past the
+ * window's bottom less `--k-palette-bottom`, so what it holds must shrink to fit a short window.
  * `size="settings"` is one fixed width and height (`--k-dialog-settings-w`, `-h`), clamped to the
  * window, whatever it shows, with a body that has no padding of its own (the caller lays it out
  * and scrolls inside it): switching what it shows never resizes it. `actions` go in the header,
@@ -40,14 +43,16 @@ export interface DialogProps {
   inline?: boolean;
   /** "settings": one fixed size from tokens, clamped to the window; the body has no padding. */
   size?: "settings";
+  /** "top": the top edge stays under the menu bar and the sheet grows downward (the palette). */
+  place?: "top";
   /** Controls in the header, after the title and before the close X. */
   actions?: ReactNode;
   /**
-   * Light dismiss (the quick value box): a press outside the sheet closes it, as Esc does, and a
+   * Light dismiss (the command palette): a press outside the sheet closes it, as Esc does, and a
    * press on the sheet outside a text field leaves the focus in the field.
    */
   lightDismiss?: boolean;
-  /** No header (title bar, close X): the title only names it. The quick value box. */
+  /** No header (title bar, close X): the title only names it. The command palette. */
   bare?: boolean;
   /** The id of the element that describes the dialog (its sentence), for a screen reader. */
   describedBy?: string;
@@ -110,6 +115,7 @@ export function Dialog({
   footerWrap,
   inline = false,
   size,
+  place,
   actions,
   lightDismiss = false,
   bare = false,
@@ -175,6 +181,7 @@ export function Dialog({
         "k-dialog",
         wide && "k-dialog--wide",
         size && `k-dialog--${size}`,
+        place && `k-dialog--${place}`,
         inline && "k-dialog--inline",
       ]
         .filter(Boolean)

@@ -37,7 +37,13 @@ import { t, type UiText, userText } from "../../../shared/strings/index.js";
 import { type Command, getCommands, registerCommand, runCommand } from "../../commands/registry.js";
 import { sendDiag } from "../../diagnostics.js";
 import { appendOutput } from "../../output/log.js";
-import { appFits, type ZoneApp, zoneApps } from "../../safe-zones/apps.js";
+import {
+  appFits,
+  type ZoneApp,
+  type ZoneChoice,
+  zoneApps,
+  zoneChoice,
+} from "../../safe-zones/apps.js";
 import { subscribeZoneSets, zoneSetFile, zoneSets } from "../../safe-zones/library.js";
 import { saveSetting } from "../../settings/feedback.js";
 import { getValue, SettingRefused, setValue, subscribeSettings } from "../../settings/registry.js";
@@ -58,6 +64,11 @@ export function currentZoneApps(): ZoneApp[] {
 export function chosenZoneApp(apps: readonly ZoneApp[] = currentZoneApps()): ZoneApp | null {
   const id = s().view.safeZones.set;
   return apps.find((a) => a.id === id) ?? null;
+}
+
+/** What shows as chosen now (`zoneChoice`): the palette's checks read what the chooser shows. */
+function shownChoice(): ZoneChoice {
+  return zoneChoice(currentZoneApps(), s().view.safeZones, videoSize());
 }
 
 /** A choice that no longer exists (its file is gone) or doesn't fit the video becomes None. */
@@ -179,9 +190,15 @@ function libraryCommands(): Command[] {
       get title() {
         return t("command.safeZones.set", { set: userText(a.name) });
       },
+      get does() {
+        return t("command.safeZones.set.does", { set: userText(a.name) });
+      },
       category: "View",
       menu: false,
+      needsProject: true,
       when: () => hasProject() && appFits(a, videoSize()),
+      // one of: the palette checks the chosen set
+      checked: () => shownChoice().app?.id === a.id,
       run: () => chooseSafeZones(a.id),
     });
     if (a.user && a.viewers.length > 1)
@@ -191,16 +208,22 @@ function libraryCommands(): Command[] {
           get title() {
             return t("command.safeZones.viewer", { viewer: userText(v.name) });
           },
+          get does() {
+            return t("command.safeZones.viewer.does", { viewer: userText(v.name) });
+          },
           category: "View",
           menu: false,
-          when: () => hasProject() && s().view.safeZones.set === a.id,
+          needsProject: true,
+          // with its set's row: shown while that set is the one shown (it fits the video)
+          when: () => hasProject() && shownChoice().app?.id === a.id,
+          checked: () => shownChoice().viewer?.id === v.id,
           run: () => s().setSafeZones({ viewer: v.id }),
         });
   }
   return out;
 }
 
-const chosen = () => hasProject() && chosenZoneApp() !== null;
+const chosen = () => hasProject() && shownChoice().app !== null;
 
 /**
  * Runs a chooser item's command. The chooser's list is frozen while it is open, so a set whose
@@ -219,8 +242,15 @@ export function registerSafeZoneCommands(): () => void {
       get title() {
         return t("command.safeZones.set", { set: t("safeZones.none") });
       },
+      get does() {
+        return t("command.safeZones.none.does");
+      },
       category: "View",
       menu: false,
+      needsProject: true,
+      // hidden with the sets on the start screen (the one-of rows come and go together)
+      when: hasProject,
+      checked: () => shownChoice().app === null,
       run: () => chooseSafeZones(null),
     },
     {
@@ -230,7 +260,10 @@ export function registerSafeZoneCommands(): () => void {
       },
       category: "View",
       menu: false,
+      needsProject: true,
       when: chosen,
+      // the menu's check: the crop marks of this session's view
+      checked: () => s().view.safeZones.crop,
       run: () => s().setSafeZones({ crop: !s().view.safeZones.crop }),
     },
     {
@@ -240,7 +273,10 @@ export function registerSafeZoneCommands(): () => void {
       },
       category: "View",
       menu: false,
+      needsProject: true,
       when: chosen,
+      // the menu's check: the user setting
+      checked: () => getValue(SAFE_ZONES_SHOW_OPTIONAL_ID) === true,
       run: async () => {
         await toggleSafeZonesShowOptional();
       },
@@ -249,6 +285,10 @@ export function registerSafeZoneCommands(): () => void {
       id: CMD.showFolder,
       get title() {
         return t("command.safeZones.showFolder");
+      },
+      opens: true,
+      get does() {
+        return t("command.safeZones.showFolder.does");
       },
       category: "View",
       menu: false,

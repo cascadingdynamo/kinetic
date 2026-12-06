@@ -1,67 +1,8 @@
 /*
- * The command palette and the shortcut list. Only their own classes live here; the kit's
- * components (Dialog, Kbd, TextField) are styled in look/kit.css and never restyled here.
+ * The shortcut list. Only its own classes live here; the kit's components (Dialog, Kbd) are
+ * styled in look/kit.css and never restyled here. The palette's are in palette/palette.css.
  */
 
-.k-palette {
-  display: flex;
-  flex-direction: column;
-  gap: var(--k-space-3);
-}
-.k-palette-list {
-  display: flex;
-  flex-direction: column;
-  max-height: calc(8 * var(--k-control-h));
-  overflow: auto;
-}
-.k-palette-item {
-  display: flex;
-  align-items: center;
-  gap: var(--k-space-3);
-  flex: none;
-  height: var(--k-control-h);
-  padding: 0 var(--k-space-2);
-  border-radius: var(--k-radius-sm);
-  cursor: pointer;
-}
-.k-palette-item--active {
-  background: var(--k-press);
-}
-.k-palette-title {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-/* What tells a command from a look-alike (a setting's section): one line, cut, dim. */
-.k-palette-detail {
-  flex: none;
-  max-width: var(--k-palette-detail-w);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--k-dim);
-  font-size: var(--k-text-xs);
-}
-/* an on/off command that is on ("Full Screen"), the menus' check; off: nothing, the title keeps its room */
-.k-palette-check {
-  display: inline-flex;
-  flex: none;
-}
-.k-palette-cat {
-  /* dim, not faint: faint is under 4.5:1 on the highlighted row (panel-2 under --k-press) */
-  color: var(--k-dim);
-  font-size: var(--k-text-xs);
-}
-.k-palette-kbd {
-  min-width: var(--k-space-6);
-  text-align: right;
-}
-.k-palette-empty {
-  margin: 0;
-  color: var(--k-dim);
-}
 .k-keylist {
   display: flex;
   flex-direction: column;

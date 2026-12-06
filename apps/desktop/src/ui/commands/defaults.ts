@@ -3,13 +3,13 @@
 import { t } from "../../shared/strings/index.js";
 import { canRedo, canUndo, redo, setConflictChooser, undo } from "../history.js";
 import { confirm } from "../look/kit/confirm.js";
-import { machineFacts } from "../machine-facts.js";
-import { registerSettingCommands } from "../settings/palette.js";
+import { registerCommandEntries } from "../palette/commands-provider.js";
+import { registerSettingCommands, registerSettingEntries } from "../settings/palette.js";
 import { restartKinetic, sayRestartFailed } from "../settings/restart.js";
 import { exportSettingsToFile, importSettingsFromFile } from "../settings/transfer.js";
 import { useStore } from "../store.js";
 import { openSettings, setOverlay, toggleOverlay } from "./overlays.js";
-import { type Command, registerCommand } from "./registry.js";
+import { type Command, commandStatesChanged, registerCommand } from "./registry.js";
 
 /**
  * Whether the window fills the screen, as last asked of main: the Full Screen item's check. Asked
@@ -23,7 +23,9 @@ const RESIZE_SETTLE_MS = 150;
 export const isFullScreen = (): boolean => fullScreen;
 async function refreshFullScreen(): Promise<void> {
   try {
+    const was = fullScreen;
     fullScreen = await window.kinetic.window.isFullScreen();
+    if (fullScreen !== was) commandStatesChanged();
   } catch {
     // keep the last answer
   }
@@ -44,8 +46,11 @@ export function registerDefaultCommands(): () => void {
       get title() {
         return t("command.app.palette");
       },
-      category: "View",
+      // heads the Kinetic menu, above Settings (owner)
+      category: "Settings",
       shortcut: "Ctrl+K",
+      // "Command Palette is hidden from its own list."
+      palette: false,
       run: () => toggleOverlay("palette"),
     },
     {
@@ -53,8 +58,12 @@ export function registerDefaultCommands(): () => void {
       get title() {
         return t("command.app.shortcuts");
       },
+      get does() {
+        return t("command.app.shortcuts.does");
+      },
       category: "Help",
       shortcut: "?",
+      opens: true,
       run: () => setOverlay("shortcuts"),
     },
     {
@@ -77,9 +86,12 @@ export function registerDefaultCommands(): () => void {
       get title() {
         return t("command.help.sandboxGuide");
       },
+      get does() {
+        return t("command.help.sandboxGuide.does");
+      },
       category: "Help",
-      // #174 moves this to `requires: ["sandbox:off"]` (hidden where it can't apply, ADR 0012)
-      when: () => machineFacts().sandbox === "off",
+      // only where the sandbox is off: hidden everywhere else, for the whole run (ADR 0012)
+      requires: ["sandbox:off"],
       run: () => window.kinetic.help.openSandboxGuide(),
     },
     {
@@ -87,9 +99,13 @@ export function registerDefaultCommands(): () => void {
       get title() {
         return t("command.app.settings");
       },
+      get does() {
+        return t("command.app.settings.does");
+      },
       // the Kinetic menu (the "Settings" category), apart from File's project items (owner)
       category: "Settings",
       shortcut: "Ctrl+,",
+      opens: true,
       run: () => openSettings(),
     },
     {
@@ -102,6 +118,8 @@ export function registerDefaultCommands(): () => void {
       },
       category: "Settings",
       menu: false,
+      // "Nothing in the palette ever shows a restart badge or restart wording."
+      palette: false,
       // something couldn't be saved first: nothing restarted, nothing lost (main's diagnostics
       // log says why), and it is said
       run: () => restartKinetic().catch(sayRestartFailed),
@@ -114,8 +132,12 @@ export function registerDefaultCommands(): () => void {
       get title() {
         return t("command.app.settings.export");
       },
+      get does() {
+        return t("command.app.settings.export.does");
+      },
       category: "Settings",
       menu: false,
+      opens: true,
       run: exportSettingsToFile,
     },
     {
@@ -123,8 +145,12 @@ export function registerDefaultCommands(): () => void {
       get title() {
         return t("command.app.settings.import");
       },
+      get does() {
+        return t("command.app.settings.import.does");
+      },
       category: "Settings",
       menu: false,
+      opens: true,
       run: importSettingsFromFile,
     },
     {
@@ -135,8 +161,12 @@ export function registerDefaultCommands(): () => void {
       get title() {
         return t("command.app.undo");
       },
+      get does() {
+        return t("command.app.undo.does");
+      },
       category: "Edit",
       shortcut: "Ctrl+Z",
+      needsProject: true,
       // your own changes only: agents' and other programs' are the other track (below)
       when: () => canUndo("you"),
       run: () => undo("you"),
@@ -146,10 +176,14 @@ export function registerDefaultCommands(): () => void {
       get title() {
         return t("command.app.redo");
       },
+      get does() {
+        return t("command.app.redo.does");
+      },
       category: "Edit",
       shortcut: "Ctrl+Shift+Z",
       // the Windows convention, harmless elsewhere
       altShortcuts: ["Ctrl+Y"],
+      needsProject: true,
       when: () => canRedo("you"),
       run: () => redo("you"),
     },
@@ -159,8 +193,12 @@ export function registerDefaultCommands(): () => void {
       get title() {
         return t("command.history.undoOthers");
       },
+      get does() {
+        return t("command.history.undoOthers.does");
+      },
       category: "Edit",
       shortcut: "Ctrl+Alt+Z",
+      needsProject: true,
       when: () => canUndo("others"),
       run: () => undo("others"),
     },
@@ -169,8 +207,12 @@ export function registerDefaultCommands(): () => void {
       get title() {
         return t("command.history.redoOthers");
       },
+      get does() {
+        return t("command.history.redoOthers.does");
+      },
       category: "Edit",
       shortcut: "Ctrl+Alt+Shift+Z",
+      needsProject: true,
       when: () => canRedo("others"),
       run: () => redo("others"),
     },
@@ -187,13 +229,13 @@ export function registerDefaultCommands(): () => void {
       }),
     ),
   );
-  // one palette entry per setting (Settings group), following the registry
-  offs.push(
-    registerSettingCommands({
-      category: "Settings",
-      projectOpen: () => useStore.getState().project !== null,
-    }),
-  );
+  // the palette lists every command through its commands provider (ui/palette/)
+  offs.push(registerCommandEntries());
+  // one command per setting (Settings group), following the registry, drawn in the palette by
+  // the settings provider with the setting's value
+  const projectOpen = () => useStore.getState().project !== null;
+  offs.push(registerSettingCommands({ category: "Settings", projectOpen }));
+  offs.push(registerSettingEntries({ projectOpen }));
   return () => {
     win?.removeEventListener?.("resize", onResize);
     clearTimeout(settle);

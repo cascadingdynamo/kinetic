@@ -8,8 +8,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../src/ui/diagnostics.js", () => ({ sendDiag: vi.fn() }));
 
-import { getValueBox, setOverlay } from "../../src/ui/commands/overlays.js";
-import { runCommand } from "../../src/ui/commands/registry.js";
+import { setOverlay } from "../../src/ui/commands/overlays.js";
+import { getCommands, isAvailable, runCommand } from "../../src/ui/commands/registry.js";
 import { setOnScreenQuery } from "../../src/ui/panels/on-screen.js";
 import { registerPlaybackCommands } from "../../src/ui/panels/preview/commands.js";
 import { FRAME_TYPE, frameType, PLAYHEAD } from "../../src/ui/panels/preview/frame-kind.js";
@@ -22,6 +22,10 @@ import {
   type ValueRequestInit,
 } from "../../src/ui/values/index.js";
 import type { LoadPayload } from "../../src/worker/protocol.js";
+import { standInOverlays } from "./overlay-stand-ins.js";
+
+// the overlays opened here, without the shell's startup
+standInOverlays();
 
 const st = () => useStore.getState();
 const undo: (() => void)[] = [];
@@ -76,10 +80,10 @@ describe("the playhead kind", () => {
   it("is the playhead with a project open; there is nothing to ask for without one", () => {
     const apply = vi.fn();
     expect(requestValue(PLAYHEAD, { title: "Go to Frame…" as never, apply })).toBe("none");
-    expect(getValueBox()).toBe(null);
+    expect(getValueRequest()).toBe(null);
     openProject();
     st().setFrame(30);
-    expect(requestValue(PLAYHEAD, { title: "Go to Frame…" as never, apply })).toBe("box");
+    expect(requestValue(PLAYHEAD, { title: "Go to Frame…" as never, apply })).toBe("ask");
     expect(getValueRequest()?.type.id).toBe(FRAME_TYPE);
     expect(getValueRequest()?.kind.current()).toBe(30);
   });
@@ -99,7 +103,7 @@ describe("the playhead kind", () => {
 });
 
 describe("G (playback.goTo)", () => {
-  it("Preview not on screen: pauses, then opens the box titled with the command; its apply goes there", async () => {
+  it("Preview not on screen: pauses, then the palette asks, titled with the command; its apply goes there", async () => {
     openProject();
     useStore.setState((s) => ({ playback: { ...s.playback, playing: true } }));
     await runCommand("playback.goTo");
@@ -111,7 +115,7 @@ describe("G (playback.goTo)", () => {
     expect(st().playback.frame).toBe(45);
   });
 
-  it("Preview on screen with its frame number mounted: opens it in place, no box", async () => {
+  it("Preview on screen with its frame number mounted: opens it in place, the palette asks nothing", async () => {
     openProject();
     const opened: ValueRequestInit<number>[] = [];
     undo.push(
@@ -120,13 +124,30 @@ describe("G (playback.goTo)", () => {
     onScreen.add("preview");
     await runCommand("playback.goTo");
     expect(opened).toHaveLength(1);
-    expect(getValueBox()).toBe(null);
+    expect(getValueRequest()).toBe(null);
     opened[0]?.apply(12);
     expect(st().playback.frame).toBe(12);
   });
 
+  it("run from the palette, asks in the palette even with the Preview's frame number on screen", async () => {
+    openProject();
+    const open = vi.fn();
+    undo.push(registerValueHost<number>(PLAYHEAD, { panelId: "preview", open }));
+    onScreen.add("preview");
+    await runCommand("playback.goTo", { via: "palette" });
+    expect(open).not.toHaveBeenCalled();
+    expect(getValueRequest()?.kind.id).toBe(PLAYHEAD);
+  });
+
+  it("the playhead is an app value: G stays available with the Preview off screen", () => {
+    openProject();
+    const g = getCommands().find((c) => c.id === "playback.goTo");
+    expect(g?.asks).toBe(PLAYHEAD);
+    expect(g && isAvailable(g)).toBe(true);
+  });
+
   it("is unavailable without a project", async () => {
     await runCommand("playback.goTo");
-    expect(getValueBox()).toBe(null);
+    expect(getValueRequest()).toBe(null);
   });
 });

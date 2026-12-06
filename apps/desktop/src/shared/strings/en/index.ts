@@ -4,6 +4,7 @@ import { errorsAndWrites } from "./errors-and-writes.js";
 import { layout } from "./layout.js";
 import { menus } from "./menus.js";
 import { outputChecks } from "./output-checks.js";
+import { palette } from "./palette.js";
 import { preview } from "./preview.js";
 import { safeZones } from "./safe-zones.js";
 import { settingsDialog } from "./settings-dialog.js";
@@ -26,6 +27,7 @@ export const areas = {
   "safe-zones": safeZones,
   layout: layout,
   "output-checks": outputChecks,
+  palette: palette,
 } as const;
 
 /**
@@ -45,4 +47,5 @@ export const en = {
   ...safeZones,
   ...layout,
   ...outputChecks,
+  ...palette,
 } as const;

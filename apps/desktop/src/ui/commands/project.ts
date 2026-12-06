@@ -1,6 +1,11 @@
-/** The project commands: open, open recent, close, show the folder, retry a failed save. */
+/**
+ * The project commands: open, open recent, close, show the folder, retry a failed save. The
+ * palette draws the recent ones through the recent projects provider (it claims
+ * `file.openRecent.*`), registered and removed with them.
+ */
 import { t, userText } from "../../shared/strings/index.js";
 import { retrySave, unsavedCount } from "../history.js";
+import { registerCommandFamily } from "../palette/commands-provider.js";
 import {
   chooseAndOpenProject,
   closeProject,
@@ -22,8 +27,12 @@ export function registerProjectCommands(): () => void {
       get title() {
         return t("command.file.open");
       },
+      get does() {
+        return t("command.file.open.does");
+      },
       category: "File",
       shortcut: "Ctrl+O",
+      opens: true,
       run: chooseAndOpenProject,
     },
     {
@@ -31,7 +40,12 @@ export function registerProjectCommands(): () => void {
       get title() {
         return t("command.file.close");
       },
+      get does() {
+        return t("command.file.close.does");
+      },
       category: "File",
+      needsProject: true,
+      // hidden, not dimmed, on the start screen: there is nothing to close or show
       when: isOpen,
       run: closeProject,
     },
@@ -40,19 +54,28 @@ export function registerProjectCommands(): () => void {
       get title() {
         return t("command.file.revealFolder");
       },
+      get does() {
+        return t("command.file.revealFolder.does");
+      },
       category: "File",
+      needsProject: true,
+      opens: true,
       when: isOpen,
       run: () => window.kinetic.project.revealFolder(),
     },
     {
       // plan Task 20: writes the changes a disk error kept unsaved (the status bar's badge runs
-      // it too). TODO(main merge): `needsProject: true` once this branch has it; `when` covers it.
+      // it too)
       id: "project.retrySave",
       get title() {
         return t("command.project.retrySave");
       },
+      get does() {
+        return t("command.project.retrySave.does");
+      },
       category: "File",
-      when: () => isOpen() && unsavedCount() > 0,
+      needsProject: true,
+      when: () => unsavedCount() > 0,
       run: async () => void (await retrySave()),
     },
   ];
@@ -60,25 +83,46 @@ export function registerProjectCommands(): () => void {
 
   // One command per recent project, named for its folder; rebuilt when the list changes.
   let recentOffs: (() => void)[] = [];
+  /** Each recent command's folder, for its palette entry's id. */
+  const folders = new Map<string, string>();
   const syncRecent = () => {
     for (const off of recentOffs) off();
+    folders.clear();
     recentOffs = getRecent()
       .slice(0, MAX_RECENT)
-      .map((dir, i) =>
-        registerCommand({
-          id: `file.openRecent.${i + 1}`,
+      .map((dir, i) => {
+        const id = `file.openRecent.${i + 1}`;
+        folders.set(id, dir);
+        return registerCommand({
+          id,
           get title() {
             return t("command.file.openRecent", { project: userText(folderName(dir)) });
           },
           category: "File",
           run: async () => void (await openProjectFolder(dir)),
-        }),
-      );
+        });
+      });
   };
   syncRecent();
   const offList = subscribeRecent(syncRecent);
+  const offEntries = registerCommandFamily({
+    id: "recent",
+    prefix: "file.openRecent.",
+    // id by the folder, so the row keeps its id when the list reorders
+    entry: (c) => {
+      const dir = folders.get(c.id) ?? "";
+      return {
+        id: `project:${dir}`,
+        kind: "project",
+        gutter: { icon: "folder" },
+        opens: true,
+        does: () => t("palette.does.project", { project: userText(folderName(dir)) }),
+      };
+    },
+  });
 
   return () => {
+    offEntries();
     offList();
     for (const off of recentOffs) off();
     for (const off of offs) off();

@@ -26,12 +26,12 @@ export const errorsAndWrites = {
   "preview.frame.formats": {
     text: "Type a frame or a time like {example}.",
     slot: "description",
-    note: "Shown under the field of the quick box where Go to Frame asks for a frame (the Preview is not on screen). {example} is an example time in the user's time format (2.33s or 00:00:02:10), the same as in the error.",
+    note: "Shown under the field of the command palette where Go to Frame asks for a frame (picked in the palette, or G with the Preview not on screen). {example} is an example time in the user's time format (2.33s or 00:00:02:10), the same as in the error.",
   },
   "preview.frame.range": {
     text: "of {last}",
     slot: "label",
-    note: "Shown dim at the end of the quick box's frame field, after the typed frame: 120 … of 449. {last} is the project's last frame number.",
+    note: "Shown dim at the end of the command palette's frame field, after the typed frame: 120 … of 449. {last} is the project's last frame number.",
   },
   "preview.frame.invalid.fix": {
     text: "Type {first}–{last}, or a time like {example}.",

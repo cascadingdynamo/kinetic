@@ -44,7 +44,7 @@ type TipPlace = {
   inside: boolean;
   clippers: string[];
 };
-/** The kit Tooltip's gap under its control (Tooltip.tsx, GAP). */
+/** The kit Tooltip's gap under its control (use-anchored.ts, GAP). */
 const TIP_GAP = 6;
 function expectTipUnder(t: TipPlace | null, text: string): void {
   expect(t).not.toBeNull();
@@ -579,12 +579,9 @@ describe("palette contrast", () => {
   it("every palette row's text meets 4.5:1 on its row, the highlighted one included", async () => {
     app = await launchApp({ size: [1280, 800] });
     press(app, "K", ["control"]);
-    await app.waitFor(
-      "!!document.querySelector('[data-palette] .k-palette-item--active .k-palette-cat')",
-      {
-        label: "the palette with a highlighted row",
-      },
-    );
+    await app.waitFor("!!document.querySelector('[data-palette] .k-menu-row--active')", {
+      label: "the palette with a highlighted row",
+    });
     // Composites each text's colour over every background from the window down to it, as drawn.
     const rows = (await app.ui(`(() => {
       const c = document.createElement('canvas'); c.width = c.height = 1;
@@ -597,14 +594,19 @@ describe("palette contrast", () => {
       const ratio = (p, q) => { const [x, y] = [lum(p), lum(q)].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05); };
       const bgs = (e) => { const out = []; for (let n = e; n; n = n.parentElement) {
         const b = getComputedStyle(n).backgroundColor; if (b !== 'rgba(0, 0, 0, 0)') out.unshift(b); } return out; };
-      return [...document.querySelectorAll('[data-palette] .k-palette-item')].slice(0, 4).flatMap(item =>
-        [...item.querySelectorAll('.k-palette-title, .k-palette-cat')].map(t => {
+      // the rows that can be picked (a dimmed, unavailable row is exempt, WCAG 1.4.3), their
+      // section headers, the key caps and the dim marks
+      const items = [...document.querySelectorAll('[data-palette] .k-menu-row:not(.k-menu-row--dimmed), [data-palette] .k-palette-head')];
+      return items.slice(0, 8).flatMap(item =>
+        [...(item.matches('.k-palette-head') ? [item] : item.querySelectorAll('.k-menu-row-name, .k-menu-row-value, .k-menu-row-source, .k-kbd'))].map(t => {
           const under = bgs(t);
-          return { text: t.className + (item.classList.contains('k-palette-item--active') ? ' (highlighted)' : ''),
+          return { text: t.className + (item.classList.contains('k-menu-row--active') ? ' (highlighted)' : ''),
             ratio: Math.round(ratio(px([...under, getComputedStyle(t).color]), px(under)) * 100) / 100 };
         }));
     })()`)) as { text: string; ratio: number }[];
-    expect(rows.some((r) => r.text.includes("k-palette-cat (highlighted)"))).toBe(true);
+    expect(rows.some((r) => r.text.includes("k-menu-row-name (highlighted)"))).toBe(true);
+    expect(rows.some((r) => r.text.includes("k-palette-head"))).toBe(true);
+    expect(rows.some((r) => r.text.includes("k-kbd"))).toBe(true);
     expect(rows.filter((r) => !(r.ratio >= 4.5))).toEqual([]);
   });
 });

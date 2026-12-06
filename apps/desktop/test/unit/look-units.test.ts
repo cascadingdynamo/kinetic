@@ -42,8 +42,8 @@ const OPT_OUTS: Record<string, OptOut> = {
     "the pan offset is measured pointer geometry, snapped to device pixels",
   'look/kit/Menu.tsx: style={inline ? undefined : (pos ?? { left: at.x, top: at.y, visibility: "hidden" })}':
     "a menu opens at the pointer or its opener: measured pixel placement",
-  'look/kit/Tooltip.tsx: pos ? { left: pos.left, top: pos.top } : { left: 0, top: 0, visibility: "hidden" }':
-    "a tooltip is placed beside its anchor's measured box",
+  "look/kit/cue.ts: ring.style.cssText = `left:${x}px;top:${y}px;width:${el.offsetWidth}px;height:${el.offsetHeight}px`;":
+    "measured geometry: the cue's ring is placed over the control it was drawn for",
   "shell/StatusBar.tsx: style={this.lastWidth === undefined ? undefined : { inlineSize: this.lastWidth }}":
     "a crashed status item keeps the measured width it had, so the bar does not shift",
 };
@@ -224,7 +224,8 @@ describe("look units", () => {
   it("lists the opt-outs (with their reasons)", () => {
     // 1 CSS (container queries cannot read custom properties) and 8 measured-geometry sites in TS
     // (the hidden twins' placement went with the twins, Task 10; a narrow strip's tab cap, #93;
-    // the kit Viewport's pan offset, M3 Task 11)
+    // the kit Viewport's pan offset, M3 Task 11; the cue ring's box, palette Task 10; a floating tip's style is use-anchored.ts's
+    // anchoredStyle now, which the scan does not flag)
     expect(Object.keys(OPT_OUTS)).toHaveLength(9);
     expect(OPT_OUTS["panels/preview/preview.css: @container (max-width: 460px) {"]).toBe(
       "container query conditions cannot read custom properties",

@@ -1,10 +1,13 @@
 /* The layout's commands: presets, reset, Focus Mode (Ctrl+B), Move Tab Left / Right (Ctrl+Shift+Page Up /
    Page Down: the focused group's shown tab one place; Ctrl+K only) and one "Show <panel>" per registered panel.
    They show in the Layout and Window menus and in Ctrl+K. Saved presets get a command each;
-   the set is rebuilt whenever the saved presets change. */
+   the set is rebuilt whenever the saved presets change. The palette draws the Show commands
+   through the panels provider and the presets through the layouts provider (each claims its
+   family), registered and removed with the commands. */
 import { t, type UiText, userText } from "../../shared/strings/index.js";
 import { type Command, registerCommand } from "../commands/registry.js";
-import { getPanels, subscribePanels } from "../panels/registry.js";
+import { registerCommandFamily } from "../palette/commands-provider.js";
+import { getPanel, getPanels, panelName, subscribePanels } from "../panels/registry.js";
 import { layout } from "./api.js";
 import { BUILT_IN_PRESETS, type BuiltInPreset, isBuiltInPreset } from "./presets.js";
 
@@ -35,6 +38,7 @@ export function registerLayoutCommands(deps: LayoutCommandDeps): () => void {
           return presetTitle(name);
         },
         category: "Layout",
+        needsProject: true,
         run: () => {
           layout.applyPreset(name);
         },
@@ -46,6 +50,7 @@ export function registerLayoutCommands(deps: LayoutCommandDeps): () => void {
         return t("command.layout.focusMode");
       },
       category: "Layout",
+      needsProject: true,
       shortcut: "Ctrl+B",
       checked: () => layout.inFocusMode(),
       run: () => layout.toggleFocus(),
@@ -55,7 +60,12 @@ export function registerLayoutCommands(deps: LayoutCommandDeps): () => void {
       get title() {
         return t("command.layout.savePreset");
       },
+      get does() {
+        return t("command.layout.savePreset.does");
+      },
       category: "Layout",
+      needsProject: true,
+      opens: true,
       run: deps.savePreset,
     },
     {
@@ -63,7 +73,12 @@ export function registerLayoutCommands(deps: LayoutCommandDeps): () => void {
       get title() {
         return t("command.layout.movePanel");
       },
+      opens: true,
+      get does() {
+        return t("command.layout.movePanel.does");
+      },
       category: "Layout",
+      needsProject: true,
       when: () => layout.openPanels().length > 1 && !layout.hasMaximized(),
       run: () => layout.openMoveChooser(),
     },
@@ -72,7 +87,11 @@ export function registerLayoutCommands(deps: LayoutCommandDeps): () => void {
       get title() {
         return t("command.layout.moveTabLeft");
       },
+      get does() {
+        return t("command.layout.moveTabLeft.does");
+      },
       category: "Layout",
+      needsProject: true,
       // Ctrl+K only: the owner keeps the menus short (#87)
       menu: false,
       shortcut: "Ctrl+Shift+PageUp",
@@ -84,7 +103,11 @@ export function registerLayoutCommands(deps: LayoutCommandDeps): () => void {
       get title() {
         return t("command.layout.moveTabRight");
       },
+      get does() {
+        return t("command.layout.moveTabRight.does");
+      },
       category: "Layout",
+      needsProject: true,
       // Ctrl+K only: the owner keeps the menus short (#87)
       menu: false,
       shortcut: "Ctrl+Shift+PageDown",
@@ -96,7 +119,11 @@ export function registerLayoutCommands(deps: LayoutCommandDeps): () => void {
       get title() {
         return t("command.layout.reset");
       },
+      get does() {
+        return t("command.layout.reset.does");
+      },
       category: "Layout",
+      needsProject: true,
       run: () => layout.reset(),
     },
   ];
@@ -112,6 +139,7 @@ export function registerLayoutCommands(deps: LayoutCommandDeps): () => void {
           return t("command.window.show", { panel: userText(p.title) });
         },
         category: "Window",
+        needsProject: true,
         run: () => layout.showPanel(p.id),
       }),
     );
@@ -129,6 +157,7 @@ export function registerLayoutCommands(deps: LayoutCommandDeps): () => void {
           return presetTitle(p.name);
         },
         category: "Layout",
+        needsProject: true,
         run: () => {
           if (!layout.applyPreset(p.name))
             deps.notify(t("layout.preset.unusable", { name: userText(p.name) }));
@@ -139,7 +168,35 @@ export function registerLayoutCommands(deps: LayoutCommandDeps): () => void {
   syncUser();
   const offPresets = layout.onPresetsChange(syncUser);
 
+  const offEntries = [
+    registerCommandFamily({
+      id: "panels",
+      prefix: "window.show.",
+      entry: (_, panel) => ({
+        id: `panel:${panel}`,
+        kind: "panel",
+        gutter: { icon: "panel" },
+        opens: true,
+        does: () => t("palette.does.panel", { panel: panelName(getPanel(panel)?.title ?? panel) }),
+      }),
+    }),
+    registerCommandFamily({
+      id: "layouts",
+      prefix: "layout.preset.",
+      entry: (_, name) => ({
+        id: `layout:${name}`,
+        kind: "layout",
+        gutter: { icon: "layout" },
+        does: () =>
+          t("palette.does.layout", {
+            preset: isBuiltInPreset(name) ? builtInName(name) : userText(name),
+          }),
+      }),
+    }),
+  ];
+
   return () => {
+    for (const off of offEntries) off();
     offPresets();
     offPanels();
     for (const off of [...offs, ...showOffs, ...userOffs]) off();

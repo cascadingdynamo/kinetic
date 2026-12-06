@@ -113,6 +113,30 @@ export function appViewers(app: ZoneApp, viewer: string | null): AppViewer[] {
   return v ? [v] : [];
 }
 
+/** What shows as chosen (`zoneChoice`). */
+export interface ZoneChoice {
+  /** The chosen entry; null (None) when nothing is chosen, it is gone or it doesn't fit. */
+  app: ZoneApp | null;
+  /** A user entry's viewer: the chosen one, else the first (the one drawn). Null for a built-in
+      app, which draws every viewer. */
+  viewer: AppViewer | null;
+}
+
+/**
+ * What shows as chosen, from the view state: one reading for the drawing, the chooser, its
+ * toolbar button and the palette's checks, so none of them disagrees with another. A set that is
+ * gone or doesn't fit the video shows as None (it stays in the state and comes back when it fits).
+ */
+export function zoneChoice(
+  apps: readonly ZoneApp[],
+  state: { set: string | null; viewer: string | null },
+  video: { width: number; height: number },
+): ZoneChoice {
+  const app = apps.find((a) => a.id === state.set);
+  if (!app || !appFits(app, video)) return { app: null, viewer: null };
+  return { app, viewer: app.user ? (appViewers(app, state.viewer)[0] ?? null) : null };
+}
+
 /** The viewers as core's worst case takes them: each set without the omitted regions (and
     without its optional ones when those are off), with its phones. */
 export function viewersToDraw(

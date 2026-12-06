@@ -5,22 +5,18 @@
  */
 import { type ReactNode, useEffect, useState } from "react";
 import { t, userText } from "../../shared/strings/index.js";
-import { useOverlay } from "../commands/overlays.js";
-import { Palette } from "../commands/Palette.js";
-import { ShortcutList } from "../commands/ShortcutList.js";
 import { layout } from "../layout/api.js";
 import { KitShowcase, KitStatus } from "../look/KitShowcase.js";
 import { focusTopDialog } from "../look/kit/Dialog.js";
 import { setFocusFallback } from "../look/kit/focus-modality.js";
 import { StatusItem } from "../look/kit/StatusItem.js";
 import { useStore } from "../store.js";
-import { QuickValue } from "../values/QuickValue.js";
 import { CrashDialog } from "./CrashDialog.js";
 import { Dock } from "./Dock.js";
 import { FileDropOverlay } from "./FileDropOverlay.js";
 import { focusMain } from "./focus-main.js";
+import { Overlays } from "./Overlays.js";
 import { PlaybackStatus, VideoSizeStatus } from "./PlaybackStatus.js";
-import { SettingsDialog } from "./SettingsDialog.js";
 import { StartScreen } from "./StartScreen.js";
 import { StatusBar } from "./StatusBar.js";
 import { startShell } from "./start.js";
@@ -37,7 +33,6 @@ export function App({ menuBar, children }: AppProps) {
   const toast = useStore((s) => s.toast);
   const dismiss = useStore((s) => s.dismissToast);
   const kit = useHash() === "#kit";
-  const overlay = useOverlay();
   const project = useStore((s) => s.project);
 
   // The setup, with the project connection (the smoke "shell mounted" signal) last.
@@ -89,10 +84,8 @@ export function App({ menuBar, children }: AppProps) {
           </StatusItem>
         }
       />
-      <Palette open={overlay === "palette"} />
-      <QuickValue />
-      <ShortcutList open={overlay === "shortcuts"} />
-      <SettingsDialog open={overlay === "settings"} />
+      {/* the command overlays: every one registered (commands/overlay-registry.ts) */}
+      <Overlays />
       <CrashDialog />
       <FileDropOverlay />
       <Toasts toasts={toasts} onDismiss={dismiss} />

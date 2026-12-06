@@ -4,12 +4,21 @@
  * - A **value type** says what a value is and how it is typed: parse, format and the kit field's
  *   options (`frame` now; later number, text, colour). Types are shared: many kinds use `frame`.
  * - A **value kind** says what a value means (`playhead`, `inPoint`, `clipStart`), which type it
- *   is, and its one **home**: the panel whose field commands edit in place. While that panel is
- *   not on screen the quick value box asks instead (the palette's place, the same field).
+ *   is, its one **home** (the panel whose field commands edit in place) and its **scope**: `app`
+ *   (where you are looking, such as the playhead) or `project` (project and element values).
  *
- * Which of the two answers depends only on whether the home's panel is on screen, never on focus
- * or click history, and nothing ever opens, reveals or re-tabs a panel.
- * Design: docs/superpowers/specs/2026-12-03-value-homes-design.md.
+ * Where a request is answered (`requestValue`, the palette-asks design's resolution steps):
+ * 1. a command run from the palette (`runVia`) asking for an app value: the palette asks, even
+ *    with its home on screen (the eyes are on the palette);
+ * 2. its home's panel on screen: the home field edits it in place;
+ * 3. an app value: the palette opens in its ask stage (replacing its list if it is open);
+ * 4. a project value whose home is off screen: nothing; a command that `asks` for it is
+ *    unavailable then (dimmed with "Needs the {panel} panel on screen", its key does nothing).
+ *
+ * This depends only on how the command was run and whether the home's panel is on screen, never
+ * on focus or click history, and nothing ever opens, reveals or re-tabs a panel.
+ * Design: docs/superpowers/specs/2026-12-03-value-homes-design.md and
+ * docs/superpowers/specs/2026-12-04-palette-asks-design.md.
  *
  * Ownership: a built-in kind has a bare id (`playhead`) and a built-in panel as home, and is
  * defined only through `defineBuiltInValueKind` (core code). Any other kind is `<owner>.<name>`
@@ -19,13 +28,23 @@
  * `owner` itself (never take it from the caller), and check that a host's panel belongs to the
  * caller. Likewise a type defined from the API must get an `<owner>.` id.
  *
- * Following the value: the open quick box re-reads `current()` whenever the app store changes,
+ * Following the value: the open ask re-reads `current()` whenever the app store changes,
  * which only works for kinds whose value lives in that store (every kind today). When kinds can
- * come from the extension API, `ValueKind` must gain `subscribe` and the box must follow the
+ * come from the extension API, `ValueKind` must gain `subscribe` and the ask must follow the
  * value through it instead of the store.
  */
 import { useMemo } from "react";
-import { getValueBox, openValueBox, setOverlay, useValueBox } from "../commands/overlays.js";
+import {
+  type AskRequest,
+  getOverlay,
+  getPaletteListPlace,
+  getPaletteStage,
+  openPaletteAsk,
+  type PaletteStage,
+  setOverlay,
+  usePaletteStage,
+} from "../commands/overlays.js";
+import { needsPanelReason, runVia, setAskCheck } from "../commands/registry.js";
 import { reportListener } from "../listeners.js";
 import type { InlineNumberProps } from "../look/kit/InlineNumber.js";
 import type { Text } from "../look/kit/text.js";
@@ -41,7 +60,7 @@ export type NumberValueField = Pick<InlineNumberProps, "min" | "max" | "chars"> 
 };
 
 /** How a value of type T is edited: its bounds and error words (numbers: the options of a home's
-    `InlineNumber`). The home and the quick box both take them from the type, so both read,
+    `InlineNumber`). The home and the palette's ask both take them from the type, so both read,
     bound and refuse alike. */
 export type ValueField<T> = T extends number ? NumberValueField : never;
 
@@ -51,16 +70,24 @@ export interface ValueType<T> {
   /** Read when the field opens: bounds may follow the project (the last frame). */
   field(): ValueField<T>;
   format(v: T): string;
-  /** What the field takes, in a few words, under the quick box's field ("Type a frame, a time
+  /** What the field takes, in a few words, under the palette's ask field ("Type a frame, a time
       like 0:02.10, or seconds like 2s"); the error takes its place on bad input. */
   hint(): Text<"description">;
-  /** Its range, said quietly at the quick box field's end ("of 449"); none for an open range. */
+  /** Its range, said quietly at the ask field's end ("of 449"); none for an open range. */
   range?(): Text<"label">;
   /** Reads typed text. Not a value: `{ ok: false }`, and the field shows its `error`. */
   parse(text: string): { ok: true; value: T } | { ok: false };
 }
 
-/** What a value means: its type, its one home, and its value now. */
+/**
+ * Whose value it is: `app` (app state, such as where you are looking: the playhead) is asked in the
+ * palette when its home is off screen; `project` (project and element values) only in its home.
+ * (Settings use the word scope for user/machine/project-local; that is another module's.)
+ */
+export type ValueScope = "app" | "project";
+const SCOPES: readonly string[] = ["app", "project"] satisfies ValueScope[];
+
+/** What a value means: its type, its one home, its scope, and its value now. */
 export interface ValueKind<T> {
   id: string;
   owner: string;
@@ -68,11 +95,13 @@ export interface ValueKind<T> {
   home: string;
   /** The id of its value type. */
   type: string;
+  /** Required, so every kind decides on purpose (`ValueScope`). */
+  scope: ValueScope;
   /** The value now; null when there is none to edit (no project open). */
   current(): T | null;
 }
 
-/** What a command asks for: its own title and what to do with the value. The home and the box
+/** What a command asks for: its own title and what to do with the value. The home and the ask
     both get it, so either applies the same way and announces "<title>, editing". */
 export interface ValueRequestInit<T> {
   title: Text<"menu" | "title">;
@@ -86,7 +115,7 @@ export interface ValueHost<T> {
   open(req: ValueRequestInit<T>): void;
 }
 
-/** The open quick box's request, for the box. */
+/** The value the palette's ask stage is asking for, for the field that asks. */
 export interface ValueRequest<T = unknown> extends ValueRequestInit<T> {
   kind: ValueKind<T>;
   type: ValueType<T>;
@@ -104,7 +133,7 @@ const isBuiltInId = (id: string) => !id.includes(".");
 /**
  * The parse an `InlineNumber` (or any kit field) takes: the value, or undefined when the type
  * does not read the text (the field then shows the type's `field().error`). The home and the
- * quick box both use this one adapter.
+ * palette's ask both use this one adapter.
  */
 export function fieldParse<T>(type: ValueType<T>): (text: string) => T | undefined {
   return (text) => {
@@ -115,7 +144,7 @@ export function fieldParse<T>(type: ValueType<T>): (text: string) => T | undefin
 
 /**
  * Defines a value type; returns a function that removes it, and with it every kind of that type
- * (their hosts and their open box too). Core code (see the file comment).
+ * (their hosts and an open ask for them too). Core code (see the file comment).
  */
 export function defineValueType<T>(type: ValueType<T>): () => void {
   if (types.has(type.id)) throw new Error(`Value type "${type.id}" is already defined`);
@@ -127,15 +156,18 @@ export function defineValueType<T>(type: ValueType<T>): () => void {
   };
 }
 
-/** Removes `kind` (if it is still the one defined), its hosts and its open box. */
+/** Removes `kind` (if it is still the one defined), its hosts and an open ask for it. */
 function removeKind(kind: ValueKind<Any>): void {
   if (kinds.get(kind.id) !== kind) return;
   kinds.delete(kind.id);
   hosts.delete(kind.id);
-  if (getValueBox()?.kindId === kind.id) setOverlay(null);
+  const st = getPaletteStage();
+  if (st.stage === "ask" && st.ask.values.some((v) => v.kindId === kind.id)) setOverlay(null);
 }
 
 function add(kind: ValueKind<Any>): () => void {
+  if (!SCOPES.includes(kind.scope as string))
+    throw new Error(`Value kind "${kind.id}" needs a scope: "app" or "project"`);
   if (kinds.has(kind.id)) throw new Error(`Value kind "${kind.id}" is already defined`);
   if (!types.has(kind.type))
     throw new Error(`Value kind "${kind.id}": no value type "${kind.type}"`);
@@ -145,7 +177,7 @@ function add(kind: ValueKind<Any>): () => void {
 
 /**
  * Defines an extension's (or any non-built-in) kind of value: `id` and `home` both start with
- * `<owner>.`. Returns a function that removes it (with its hosts, and its box if open). A bare id
+ * `<owner>.`. Returns a function that removes it (with its hosts, and an open ask for it). A bare id
  * is a built-in's: refused here.
  */
 export function defineValueKind<T>(kind: ValueKind<T>): () => void {
@@ -192,30 +224,68 @@ export function registerValueHost<T>(kindId: string, host: ValueHost<T>): () => 
   };
 }
 
+/** Whether the home of `kind` answers now: its newest host, when its panel is on screen. */
+function homeOnScreen<T>(kind: ValueKind<T>): ValueHost<T> | undefined {
+  const host = hosts.get(kind.id)?.at(-1) as ValueHost<T> | undefined;
+  return host && isOnScreen(host.panelId) ? host : undefined;
+}
+
 /**
- * Asks for a value of `kindId` for a command:
- * - "home": its home field is on screen and opened in place with `req`;
- * - "box": the quick value box opened with `req` (no home on screen, or its host failed to open);
- * - "none": there is no value to edit now (no project), or its type is gone; nothing opened.
- * The on-screen state is read once. A request while the box is open replaces that box's request.
+ * Asks for a value of `kindId` for a command (resolution steps 1-4, see the top):
+ * - "home": its home field is on screen and opened in place with `req` (an open overlay, the
+ *   palette's list say, closes first: the eyes go to the home);
+ * - "ask": the palette asks for it in its ask stage, replacing the overlay that was open (its
+ *   list too: never a second sheet). Back returns to the palette's list only when one of its rows
+ *   ran the command (`runFromPaletteList`);
+ * - "none": nothing opened: there is no value to edit now (no project), its type is gone, or it
+ *   is a project value whose home is off screen (or whose host failed to open), or an open
+ *   question holds the overlay that is open (nothing opens behind or in place of it).
+ * The on-screen state is read at most once. A request while the palette asks replaces that ask.
  */
-export function requestValue<T>(kindId: string, req: ValueRequestInit<T>): "home" | "box" | "none" {
+export function requestValue<T>(kindId: string, req: ValueRequestInit<T>): "home" | "ask" | "none" {
   const kind = kinds.get(kindId) as ValueKind<T> | undefined;
   if (!kind) throw new Error(`No value kind "${kindId}"`);
   // Removing a type removes its kinds, so this only guards against a type gone some other way.
   if (!types.has(kind.type) || currentOf(kind) === null) return "none";
-  const host = hosts.get(kindId)?.at(-1) as ValueHost<T> | undefined;
-  if (host && isOnScreen(host.panelId)) {
+  const fromPalette = runVia() === "palette";
+  const host = fromPalette && kind.scope === "app" ? undefined : homeOnScreen(kind);
+  if (host) {
     try {
+      // Closed first: the overlay store's update renders before the host's own state change, so
+      // the modal sheet is gone when the home field takes the keyboard (pinned by app-values'
+      // "an agent's request while the palette lists, Preview on screen").
+      if (getOverlay() !== null) setOverlay(null);
+      // an open question held its overlay: the home never opens behind that modal
+      if (getOverlay() !== null) return "none";
       host.open(req);
       return "home";
     } catch (e) {
       reportListener(host.open, `open of the "${kindId}" home`, e);
     }
   }
-  openValueBox({ kindId, title: req.title, apply: (v) => req.apply(v as T) });
-  return "box";
+  if (kind.scope !== "app") return "none";
+  const ask: AskRequest = {
+    title: req.title,
+    values: [{ kindId, apply: (v) => req.apply(v as T) }],
+    at: 0,
+  };
+  return openPaletteAsk(ask, fromPalette ? getPaletteListPlace() : null) ? "ask" : "none";
 }
+
+/**
+ * The ask check (`setAskCheck` in the command registry): a command that asks for a project value
+ * can run only while that value's home is on screen; it says which panel it needs. An app value
+ * can always be asked for (the palette asks). An unknown kind passes: the command's own
+ * `requestValue` then reports it.
+ */
+function askable(kindId: string): Text<"description"> | boolean {
+  const kind = kinds.get(kindId);
+  if (!kind || kind.scope === "app") return true;
+  if (homeOnScreen(kind)) return true;
+  return needsPanelReason(kind.home) ?? false;
+}
+// installed when value homes load (the command registry imports nothing from here)
+setAskCheck(askable);
 
 /** The kind's value now; null when there is none, or when its `current` throws (reported once). */
 export function currentOf<T>(kind: ValueKind<T>): T | null {
@@ -227,25 +297,38 @@ export function currentOf<T>(kind: ValueKind<T>): T | null {
   }
 }
 
-function resolve(box: ReturnType<typeof getValueBox>): ValueRequest | null {
-  const kind = box ? kinds.get(box.kindId) : undefined;
+/** The value the palette asks for in `st`, with its kind and type; null in the list stage. */
+function resolve(st: PaletteStage): ValueRequest | null {
+  if (st.stage !== "ask") return null;
+  const value = st.ask.values[st.ask.at];
+  const kind = value ? kinds.get(value.kindId) : undefined;
   const type = kind ? types.get(kind.type) : undefined;
-  return box && kind && type ? { kind, type, title: box.title, apply: box.apply } : null;
+  return value && kind && type ? { kind, type, title: st.ask.title, apply: value.apply } : null;
 }
 
-/** Whether `req` is still the open box's request (a newer one replaces it, closing ends it). */
+/** Whether `req` is still what the palette asks for (a newer request replaces it, closing ends
+    it). */
 export function isOpenRequest(req: ValueRequest): boolean {
-  const box = getValueBox();
-  return box !== null && box.kindId === req.kind.id && box.apply === req.apply;
+  const now = resolve(getPaletteStage());
+  return now !== null && now.kind.id === req.kind.id && now.apply === req.apply;
 }
 
-/** The quick box's request while it is open, else null. */
+/**
+ * Whether the palette is in its ask stage with nothing it can ask for (its value's kind or type
+ * gone, or never defined): the palette closes such an ask rather than show an empty sheet.
+ */
+export function isDeadAsk(): boolean {
+  const st = getPaletteStage();
+  return st.stage === "ask" && resolve(st) === null;
+}
+
+/** What the palette asks for while it asks, else null. */
 export function getValueRequest(): ValueRequest | null {
-  return resolve(getValueBox());
+  return resolve(getPaletteStage());
 }
 
-/** The quick box's request while it is open, else null: the box renders from this. */
+/** What the palette asks for while it asks, else null: the asking field renders from this. */
 export function useValueRequest(): ValueRequest | null {
-  const box = useValueBox();
-  return useMemo(() => resolve(box), [box]);
+  const st = usePaletteStage();
+  return useMemo(() => resolve(st), [st]);
 }
