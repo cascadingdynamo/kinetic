@@ -6,7 +6,7 @@
  * what the files hold.
  */
 import { randomBytes } from "node:crypto";
-import { readlinkSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { constants, readlinkSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import * as fsp from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 
@@ -310,6 +310,76 @@ export async function renameWithRetry(
     if (wait === undefined) throw last ?? new TargetChanged();
     await new Promise((r) => setTimeout(r, wait));
   }
+}
+
+/** The step of `replaceIfUnchanged` that failed: `check`, the file's mode or write permission;
+    `checkFolder`, the folder's (the temp file goes there); `write`, the temp file; `read`, the
+    last look at the file; `rename`, the temp file over it. */
+export type ReplaceStep = "check" | "checkFolder" | "write" | "read" | "rename";
+
+/**
+ * Replaces `file` with `next` atomically (a temp file beside it, flushed, with the file's mode,
+ * renamed over it, the folder synced), unless its bytes are no longer `before` (another program
+ * saved it): then nothing is written and the answer is "changed". The file is read once more just
+ * before the rename, and before each retry of a busy rename, so an editor that saved meanwhile
+ * wins and is never written over. `first` runs once the file is known to be writable, before
+ * anything is written (the project's upgrade backup); a refusal from it writes nothing. A failed
+ * step answers `failed(step, error)`; the temp file is removed. Project writes and code files
+ * both go through it.
+ */
+export async function replaceIfUnchanged<R>(
+  file: string,
+  before: Buffer,
+  next: Uint8Array,
+  io: FileIo,
+  failed: (step: ReplaceStep, e: unknown) => R,
+  first?: () => Promise<R | null>,
+): Promise<"written" | "changed" | R> {
+  let mode: number;
+  try {
+    mode = (await io.stat(file)).mode & 0o777;
+    await io.access(file, constants.W_OK);
+  } catch (e) {
+    return failed("check", e);
+  }
+  try {
+    // the temp file goes beside it: a folder Kinetic can't write in is read-only too
+    await io.access(dirname(file), constants.W_OK);
+  } catch (e) {
+    return failed("checkFolder", e);
+  }
+  const stop = await first?.();
+  if (stop) return stop;
+  // unique per write, so two writes never share a temp file
+  const tmp = `${file}.${process.pid}.${(++tmpCount).toString(36)}${randomBytes(4).toString("hex")}.tmp`;
+  let step: ReplaceStep = "write";
+  try {
+    await io.writeFile(tmp, next);
+    await io.chmod(tmp, mode).catch(() => {});
+    // the last look: an editor that saved meanwhile wins
+    step = "read";
+    const now = await io.readFile(file);
+    if (!now.equals(before)) {
+      await io.rm(tmp);
+      return "changed";
+    }
+    step = "rename";
+    // a busy file is tried again; before each retry the file is read once more, so an editor
+    // that held it while saving wins as above and is never written over
+    await renameWithRetry(io, tmp, file, async () => {
+      try {
+        return (await io.readFile(file)).equals(before) ? "same" : "changed";
+      } catch {
+        return "unknown";
+      }
+    });
+  } catch (e) {
+    await io.rm(tmp).catch(() => {});
+    if (e instanceof TargetChanged) return "changed";
+    return failed(step, e);
+  }
+  await syncFolder(dirname(file));
+  return "written";
 }
 
 /** Flushes a folder's entries (the rename) to the disk. POSIX only; best effort. */
