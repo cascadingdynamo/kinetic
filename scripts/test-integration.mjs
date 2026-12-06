@@ -584,12 +584,13 @@ export const OUTSIDE_LOSS = "the page's renderer was ended from outside the test
 /**
  * The notes of one attempt (scripts/test/run-notes.mjs): `run`, the run's end as vitest reported
  * it ({ reason, unhandled, failed, errors: each failed file's error messages }; null when it never
- * got there), and the messages of the
- * global setup teardowns that failed. Pure.
+ * got there), the messages of the global setup teardowns that failed, and `done`: whether the
+ * last teardown ran (every teardown ended cleanly). Pure.
  */
 export function runNotes(text) {
   let run = null;
   const teardown = [];
+  let done = false;
   for (const line of String(text ?? "").split("\n")) {
     let note;
     try {
@@ -605,22 +606,31 @@ export function runNotes(text) {
         errors: note.errors ?? {},
       };
     else if (note?.kind === "teardown") teardown.push(String(note.message));
+    else if (note?.kind === "teardown-done") done = true;
   }
-  return { run, teardown };
+  return { run, teardown, done };
 }
 
 /**
  * The files a failed run runs again once (#217): only when its notes explain the whole failure
  * and every failed file lost a test app's renderer to a kill from outside (the out-of-memory
  * killer), so a retry never hides a failure the code caused. Unexplained, and so never retried:
- * no note of the run's end, a run cut short, an unhandled error, a global setup's teardown that
- * failed, and a failed file holding any error other than the loss (`OUTSIDE_LOSS`: a real failure
- * before the loss, such as a flaky assertion, must surface). Else null. Pure.
+ * an exit code other than 1, no note of the run's end, a run cut short, an unhandled error, a
+ * global setup's teardown that failed or no note that the last teardown ran (any teardown that
+ * threw, through failTeardown or not), and a failed file holding any error other than the loss
+ * (`OUTSIDE_LOSS`: a real failure before the loss, such as a flaky assertion, must surface).
+ * Else null. Pure.
+ *
+ * The one gap left: vitest closes its worker pool after the teardowns, and an error there also
+ * ends the run with 1 and leaves every note in place. It is rare (a worker that will not end),
+ * and the second attempt runs in a fresh vitest with its own pool.
  */
 export function oomRetry({ code, lost, notes }) {
   const run = notes?.run;
-  if (code === 0 || !run || run.reason !== "failed") return null;
-  if (run.unhandled > 0 || notes.teardown.length > 0) return null;
+  // vitest ends a run whose tests failed with 1; any other code (a crash, a signal) can't tell
+  if (code !== 1 || !run || run.reason !== "failed") return null;
+  // every teardown must have ended cleanly (the teardown-done note; scripts/test/teardown-done.ts)
+  if (!notes.done || run.unhandled > 0 || notes.teardown.length > 0) return null;
   if (!Array.isArray(run.failed) || run.failed.length === 0) return null;
   const outside = new Set(lost);
   // a file reruns only when every error in it is the loss: a real failure before it surfaces

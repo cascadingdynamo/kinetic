@@ -4,12 +4,13 @@
  * setup's teardown that failed. The runner retries a file the out-of-memory killer hit only when
  * these explain the whole failure (#217 review, C1).
  */
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { failTeardown, RUN_NOTES_VAR } from "./run-notes.mjs";
 import RunNotesReporter from "./run-notes-reporter.js";
+import teardownDone from "./teardown-done.js";
 
 let dir = "";
 let file = "";
@@ -85,23 +86,22 @@ describe("a global setup's teardown that fails", () => {
     expect(lines()).toEqual([{ kind: "teardown", message: "tests left 1 temp folder" }]);
   });
 
-  it("every global setup's teardown fails only through failTeardown (a guard)", () => {
+  it("every project lists the teardown-done setup first, so its teardown runs last (a guard)", () => {
+    // vitest runs a project's teardowns in reverse and stops at the first that throws: the note
+    // of the one listed first is there only when every other teardown ended cleanly (N1)
     const config = readFileSync(join(import.meta.dirname, "..", "..", "vitest.config.ts"), "utf8");
-    const setups = new Set(
-      [...config.matchAll(/globalSetup:\s*\[([^\]]*)\]/g)].flatMap((m) =>
-        [...(m[1] ?? "").matchAll(/"([^"]+)"/g)].map((f) => f[1] as string),
-      ),
+    const lists = [...config.matchAll(/globalSetup:\s*\[([^\]]*)\]/g)].map((m) =>
+      [...(m[1] ?? "").matchAll(/"([^"]+)"/g)].map((f) => f[1] as string),
     );
-    expect(setups.size).toBeGreaterThan(0);
-    for (const f of setups) {
-      const src = readFileSync(join(import.meta.dirname, "..", "..", f), "utf8");
-      // the teardown: the function a setup returns
-      const teardowns = [...src.matchAll(/return \(\) => \{([\s\S]*?)\n {2}\};/g)].map(
-        (m) => m[1] ?? "",
-      );
-      expect(teardowns.length, `${f} returns a teardown`).toBeGreaterThan(0);
-      for (const body of teardowns)
-        expect(body, `${f}: a teardown throws only through failTeardown`).not.toMatch(/\bthrow\b/);
-    }
+    const projects = [...config.matchAll(/\bname: "([^"]+)"/g)].length;
+    expect(lists).toHaveLength(projects);
+    for (const list of lists) expect(list[0]).toBe("scripts/test/teardown-done.ts");
+  });
+
+  it("the teardown-done setup notes that every teardown ended", () => {
+    const teardown = teardownDone();
+    expect(existsSync(file)).toBe(false); // nothing at the start
+    teardown();
+    expect(lines()).toEqual([{ kind: "teardown-done" }]);
   });
 });
