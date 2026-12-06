@@ -183,8 +183,10 @@ let pending: Pending[] = [];
 /** A payload read after a write whose answer hasn't come: delivered once it has. */
 let held: { p: ProjectPayload; deliver: (p: ProjectPayload) => void } | undefined;
 /** The gesture in progress: its calls so far, and the ids its first preview made (each preview
-    and its commit make the same ones). */
-let gesture: { id: GestureId; calls: OperationCall[]; ids: string[] } | undefined;
+    and its commit make the same ones), and its owner's word for an end it didn't ask for. */
+let gesture:
+  | { id: GestureId; calls: OperationCall[]; ids: string[]; onCancel?: (() => void) | undefined }
+  | undefined;
 let nextGesture = 1;
 
 /** A change the page shows that main couldn't write (a disk error), oldest first: its batch stays
@@ -441,10 +443,7 @@ function insert(e: Entry): void {
  * showed was made on the document before the save.
  */
 export function recordOutside(c: ProjectOutsideChange): void {
-  if (gesture) {
-    gesture = undefined;
-    show();
-  }
+  endGestureFirst();
   latestWrite = Math.max(latestWrite, c.write);
   clock = Math.max(clock, c.write);
   if (c.touched.length > 0) {
@@ -473,6 +472,7 @@ export function recordOutside(c: ProjectOutsideChange): void {
  * Resolves false when it was refused. With `gesture`, it ends that gesture.
  */
 export function applyBatch(calls: OperationCall[], o: BatchOptions): Promise<boolean> {
+  if (gesture && gesture.id !== o.gesture) endGestureFirst();
   // the gesture's ids go with its commit, so the write makes the ids the preview showed
   const ids = o.gesture !== undefined && gesture?.id === o.gesture ? gesture.ids : [];
   if (o.gesture !== undefined && gesture?.id === o.gesture) gesture = undefined;
@@ -620,6 +620,7 @@ export function retrySave(): Promise<boolean> {
     document as main has it. In its turn, so a Retry already on its way lands first (what it
     wrote is an entry, never dropped from the screen). */
 export function discardUnsaved(): Promise<void> {
+  endGestureFirst();
   return enqueue(async () => {
     undoneKept = [];
     if (unsaved.length === 0) return;
@@ -650,10 +651,25 @@ export function applyOp(call: OperationCall, by: ChangeBy): Promise<boolean> {
 
 // ---- gestures ----
 
-/** Starts a gesture: its moves show in the store only (`previewGesture`). */
-export function beginGesture(): GestureId {
-  gesture = { id: nextGesture++, calls: [], ids: [] };
+/**
+ * Starts a gesture: its moves show in the store only (`previewGesture`). Any other change while
+ * it lasts (another batch, an undo or redo, an outside save, the project closing) ends it first
+ * with nothing written: its preview was made on the document from before that change, so its
+ * commit would write a stale call (a move of a clip a key just deleted). `onCancel` tells the
+ * owner (a drag) so it stops too; the gesture's own commit and cancel don't call it.
+ */
+export function beginGesture(o: { onCancel?: () => void } = {}): GestureId {
+  gesture = { id: nextGesture++, calls: [], ids: [], onCancel: o.onCancel };
   return gesture.id;
+}
+
+/** Ends the gesture in progress, if any, with nothing written, and tells its owner. */
+function endGestureFirst(): void {
+  const g = gesture;
+  if (!g) return;
+  gesture = undefined;
+  show();
+  g.onCancel?.();
 }
 
 /** Shows `calls` (the whole gesture so far, from its start) without writing anything. */
@@ -774,6 +790,7 @@ const redoableKept = (track: Track) => {
     change (a disk error kept it, never written) is taken back on the page alone: no write, so it
     works while the disk still fails; its Redo puts it back, kept. */
 export function undo(track: Track = "you"): Promise<void> {
+  endGestureFirst();
   return enqueueFlip(async () => {
     const k = undoableKept(track);
     if (k) {
@@ -793,6 +810,7 @@ export function undo(track: Track = "you"): Promise<void> {
 
 /** Undoes the entry's track back to it, that entry included, as one write. */
 export function undoTo(entryId: number): Promise<void> {
+  endGestureFirst();
   return enqueueFlip(async () => {
     if (!(await saveUnsaved(era, { say: true, ask: true }))) return;
     const target = entries.find((e) => e.id === entryId && e.undoneSeq === undefined);
@@ -805,6 +823,7 @@ export function undoTo(entryId: number): Promise<void> {
 /** Makes the last undone change on `track` again. A refused redo stays, so it can be tried again;
     one whose values the other track changed since it was undone is refused with a toast. */
 export function redo(track: Track = "you"): Promise<void> {
+  endGestureFirst();
   return enqueueFlip(async () => {
     const mine = era;
     const k = redoableKept(track);
@@ -912,9 +931,11 @@ export function clearHistory(): void {
   unsavedCode = "";
   base = undefined;
   held = undefined;
+  const g = gesture;
   gesture = undefined;
   components = null;
   changed();
+  g?.onCancel?.();
 }
 
 /** Calls `fn` when Undo or Redo becomes possible or impossible; returns the unsubscribe function. */
