@@ -27,7 +27,7 @@
 import { createHook } from "node:async_hooks";
 import { vi } from "vitest";
 import { type FileIo, ioOf } from "../../../src/main/atomic-file.js";
-import { UNIT_STEP_BOUND_MS } from "../../helpers/test-timeouts.js";
+import { UNIT_STEP_BOUND_MS, UNIT_WAIT_CAP_MS } from "../../helpers/test-timeouts.js";
 
 /**
  * Real time a settle waits with no file step ending (a hung step fails the test, not this loop):
@@ -36,6 +36,12 @@ import { UNIT_STEP_BOUND_MS } from "../../helpers/test-timeouts.js";
  * `drain`) fails naming the step before the runner's unnamed timeout.
  */
 export const STEP_WAIT_MS = UNIT_STEP_BOUND_MS;
+/**
+ * Real time one settle takes at most in all, progress or not (`UNIT_WAIT_CAP_MS`): with the step
+ * bound restarting on each step that ends, a hang after seconds of progress would otherwise
+ * reach the runner's timeout first.
+ */
+export const SETTLE_CAP_MS = UNIT_WAIT_CAP_MS;
 /** The most fake time one step moves, when no timer is due sooner. */
 export const MAX_STEP_MS = 1000;
 /** Real ticks that let the promise chains a step started (or ended) run on. */
@@ -107,7 +113,16 @@ export interface FakeTimeIo {
 
 export function fakeTimeIo(
   inner: Partial<FileIo> = {},
-  { stepWaitMs = STEP_WAIT_MS }: { stepWaitMs?: number } = {},
+  {
+    stepWaitMs = STEP_WAIT_MS,
+    settleCapMs = SETTLE_CAP_MS,
+    now = nowMs,
+  }: {
+    stepWaitMs?: number;
+    settleCapMs?: number;
+    /** The real clock the bounds read (a test of the bounds passes its own). */
+    now?: () => number;
+  } = {},
 ): FakeTimeIo {
   trackFileRequests();
   const base = ioOf(inner);
@@ -190,8 +205,10 @@ export function fakeTimeIo(
   /** Until a whole window of `TICKS` ends with nothing in flight: a step one ends can start another. */
   async function settle(): Promise<void> {
     // a no-progress bound: it starts again whenever a step or a file request ends, so only a
-    // step that hangs (nothing ends for stepWaitMs) fails, however much work a settle has
-    let start = nowMs();
+    // step that hangs (nothing ends for stepWaitMs) fails, however much work a settle has; and
+    // the whole settle is capped, so the named failure still comes before the runner's timeout
+    const begun = now();
+    let start = begun;
     let ended = stepsEnded + requestsEnded;
     for (;;) {
       for (let i = 0; i < TICKS; i++) await realTick();
@@ -199,16 +216,20 @@ export function fakeTimeIo(
       while (inFlight()) {
         if (stepsEnded + requestsEnded !== ended) {
           ended = stepsEnded + requestsEnded;
-          start = nowMs();
+          start = now();
         }
-        // timing-budget: a hang bound (STEP_WAIT_MS with no step ending), not a speed claim
-        if (nowMs() - start >= stepWaitMs) {
+        const t = now();
+        // timing-budget: hang bounds (no step ending; the whole settle), not speed claims
+        const stalled = t - start >= stepWaitMs;
+        if (stalled || t - begun >= settleCapMs) {
           const steps =
             running.size > heldSteps.size
               ? [...running].filter(([id]) => !heldSteps.has(id)).map(([, n]) => n)
               : [...fileRequests.values()];
           throw new Error(
-            `file step ${steps.join(", ")} still running after ${stepWaitMs} ms with no step ending`,
+            stalled
+              ? `file step ${steps.join(", ")} still running after ${stepWaitMs} ms with no step ending`
+              : `file step ${steps.join(", ")} still running after ${settleCapMs} ms of settling in all`,
           );
         }
         await realTick();

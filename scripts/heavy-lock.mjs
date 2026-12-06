@@ -428,10 +428,12 @@ export function holderNeeded(holder, priorityText, openPrs = null) {
 /**
  * The waiting jobs a holder lets through at a unit boundary, in queue order: every one that can
  * take a turn, or, when other work needs the holder (`holderNeeded`), only those that rank
- * above it. `order` is the queue from orderWaiters (and markYielding). Pure.
+ * above it. `order` is the queue from orderWaiters (and markYielding); `availableMb`, the memory
+ * available now, lets a waiter marked as waiting for memory through once its need fits (as
+ * `eligible`). Pure.
  */
-export function giveWayTo(holder, order, priorityText, openPrs = null) {
-  const waiting = eligible(order).filter((w) => w.pid !== holder.pid);
+export function giveWayTo(holder, order, priorityText, openPrs = null, availableMb = null) {
+  const waiting = eligible(order, availableMb).filter((w) => w.pid !== holder.pid);
   if (!holderNeeded(holder, priorityText, openPrs)) return waiting;
   const names = parsePriority(priorityText);
   return waiting.filter((w) => outranks(w, holder, names, openPrs));
@@ -1499,7 +1501,7 @@ export async function acquireHeavyLock({
       }
       const { priority, openPrs } = orderInputs(env);
       const order = markYielding(orderWaiters(readWaiters(lock), priority, openPrs), process.pid);
-      const to = giveWayTo(ranked(), order, priority, openPrs);
+      const to = giveWayTo(ranked(), order, priority, openPrs, memoryNow(env).available);
       return to.length === 0 ? { action: "go" } : { action: "giveWay", to };
     },
     /**
@@ -1570,10 +1572,11 @@ export async function acquireHeavyLock({
 }
 
 // ---- Memory (#217) ----
-// Every heavy job waits for memory before it starts, in the queue (waitTurn): below what it
-// needs, the system's out-of-memory killer (earlyoom on the dev machine) ends the process with
-// the highest oom_score, a Chromium renderer of some test app, and that test fails for nothing in
-// the code (#197, #212). The figures are measured, not guessed: docs/guide/parallel-work.md,
+// An integration run waits for memory before it starts, in the queue (waitTurn), and opens only
+// as many test apps at once as fit (workerCap): below what it needs, the system's out-of-memory
+// killer (earlyoom on the dev machine) ends the process with the highest oom_score, a Chromium
+// renderer of some test app, and that test fails for nothing in the code (#197, #212). Other jobs
+// only warn, and Windows (no such killer) neither waits nor caps. The figures are measured, not guessed: docs/guide/parallel-work.md,
 // "Memory".
 
 /**

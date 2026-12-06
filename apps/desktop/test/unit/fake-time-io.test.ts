@@ -184,16 +184,57 @@ describe("fakeTimeIo", () => {
     await expect(t.settle()).rejects.toThrow(/writeFile/);
   });
 
+  // The bounds read a clock the test owns: each step "takes" 30 ms of it, and nothing else
+  // moves it, so what is checked is counted, not timed.
+  const testClock = () => {
+    let ms = 0;
+    return { now: () => ms, pass: (d: number) => (ms += d) };
+  };
   it("the wait is a no-progress bound: a chain of steps longer than it in all still settles", async () => {
-    // each write takes 30 ms of real time; one starts the next; 6 of them run past the 50 ms
-    // bound in all, but one always ends within it, so nothing hangs
-    const t = fakeTimeIo({ writeFile: () => realWait(30) }, { stepWaitMs: 50 });
+    const clock = testClock();
+    let ran = 0;
+    // each write passes 30 ms of the clock; one starts the next; 6 of them take 180 ms in all,
+    // past the 50 ms bound, but one always ends within it
+    const t = fakeTimeIo(
+      {
+        writeFile: async () => {
+          ran++;
+          clock.pass(30);
+        },
+      },
+      { stepWaitMs: 50, settleCapMs: 1000, now: clock.now },
+    );
     let left = 6;
     const next = (): Promise<void> =>
       t.io.writeFile("/x", "d").then(() => (--left > 0 ? next() : undefined));
     void next();
     await t.settle();
-    expect(left).toBe(0);
+    expect(ran).toBe(6);
+  });
+
+  it("a hang after steady progress fails by name at the settle's cap", async () => {
+    const clock = testClock();
+    let ran = 0;
+    // 10 steps of 30 ms each (300 ms in all) then one that never ends; the clock moves 1 ms a
+    // look meanwhile, so the cap (400 ms) ends it before the 200 ms step bound could
+    const t = fakeTimeIo(
+      {
+        writeFile: async () => {
+          ran++;
+          clock.pass(30);
+        },
+        rename: () => new Promise(() => {}),
+      },
+      { stepWaitMs: 200, settleCapMs: 400, now: () => clock.pass(1) },
+    );
+    let left = 10;
+    const next = (): Promise<void> =>
+      left-- > 0 ? t.io.writeFile("/x", "d").then(next) : t.io.rename("/x", "/y");
+    void next();
+    await expect(t.settle()).rejects.toThrow(
+      "file step rename still running after 400 ms of settling in all",
+    );
+    expect(ran).toBe(10);
   });
 
   it("hold stops a step at its gate: it stays in flight while timers fire, then finishes on release", async () => {

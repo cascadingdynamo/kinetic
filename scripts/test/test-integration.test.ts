@@ -55,6 +55,11 @@ describe("capWorkers: a run opens as many test apps at once as the memory fits (
     expect(at(0, ["--maxWorkers=3"]).extra).toEqual(["--maxWorkers=3"]);
     expect(at(0, ["a.test.ts"], { env: { KINETIC_MIN_MEM_MB: "0" } }).line).toBeNull();
   });
+  it("on Windows (no out-of-memory killer) only says memory is short, never caps", () => {
+    const r = at(1000 + MEMORY_MB.run + 2 * MEMORY_MB.app, ["a.test.ts"], { platform: "win32" });
+    expect(r.extra).toEqual(["a.test.ts"]);
+    expect(r.line).toMatch(/opens them all/);
+  });
 });
 
 describe("runFileCount: how many test files a run opens apps for (#217)", () => {

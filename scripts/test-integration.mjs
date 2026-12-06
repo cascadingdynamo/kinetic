@@ -459,13 +459,21 @@ async function prepareRun(kind, key, hold, files) {
  * most as many test apps at once as fit, so a run on short memory runs fewer files at once
  * instead of losing apps to the out-of-memory killer. { extra, line }: `line` says the cap when
  * it is below vitest's own. Unchanged when the arguments set workers already, in CI (the lock's
- * mode `skip`), or with the check off. Pure.
+ * mode `skip`), or with the check off; on Windows too (no out-of-memory killer ends an app
+ * there: short memory pages instead), where `line` only says memory is short. Pure.
  */
 export function capWorkers(extra, { mode, availableMb, totalMb, defaultWorkers, env, platform }) {
   if (mode === "skip" || extra.some((a) => /^--max-?[wW]orkers\b/.test(a)))
     return { extra, line: null };
   const cap = workerCap({ availableMb, totalMb, defaultWorkers, env, platform });
   if (cap === null || cap >= defaultWorkers) return { extra, line: null };
+  if (platform === "win32")
+    return {
+      extra,
+      line:
+        `memory: ${availableMb} MB available, enough for ${cap} of ${defaultWorkers} test apps ` +
+        "at once; the run opens them all (Windows pages rather than ending an app)",
+    };
   return {
     extra: [...extra, `--maxWorkers=${cap}`],
     line:

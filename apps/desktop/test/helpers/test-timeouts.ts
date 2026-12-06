@@ -24,6 +24,14 @@ export const UNIT_HOOK_TIMEOUT_MS = 10_000;
 export const UNIT_STEP_BOUND_MS = Math.min(UNIT_TIMEOUT_MS, UNIT_HOOK_TIMEOUT_MS) / 2;
 
 /**
+ * The longest real time one wait of a test helper may take in all, however much progress it
+ * sees (fakeTimeIo's settle restarts its step bound on every step that ends): four fifths of the
+ * smaller bound, so a hang that follows a long run of progress still fails by name before the
+ * runner's unnamed timeout.
+ */
+export const UNIT_WAIT_CAP_MS = (Math.min(UNIT_TIMEOUT_MS, UNIT_HOOK_TIMEOUT_MS) * 4) / 5;
+
+/**
  * An integration test's and hook's bound: each launches Electron and renders or encodes real
  * frames. Tests compare their own named waits to these (they must end first), never to a copy
  * of the number.

@@ -46,20 +46,26 @@ export function jsonMarker<T = Record<string, unknown>>(marker: string): T {
  * wait early is a cause that makes the event impossible: `giveUp` (called after each failed
  * check) returns why, and the wait then fails by name, with the check's last error. When the test
  * ends first (its timeout), the polling stops there and the test's failure says what the check
- * last threw, rather than a bare timeout and a loop left polling into the next test.
+ * last threw, rather than a bare timeout and a loop left polling into the next test. `onEnd`
+ * registers that stop (vitest's `onTestFinished`; a test of this passes its own).
  */
 export async function waitUntil<T>(
   check: () => T,
   {
     interval = 20,
     giveUp,
-  }: { interval?: number; giveUp?: (() => string | undefined) | undefined } = {},
+    onEnd = onTestFinished,
+  }: {
+    interval?: number;
+    giveUp?: (() => string | undefined) | undefined;
+    onEnd?: (stop: () => void) => void;
+  } = {},
 ): Promise<T> {
   let waiting = true;
   let last: unknown;
   let ended = false;
   try {
-    onTestFinished(() => {
+    onEnd(() => {
       ended = true;
       if (waiting)
         throw new Error(`waitUntil: the test ended while waiting (last check: ${String(last)})`);

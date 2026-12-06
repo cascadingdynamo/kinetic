@@ -20,21 +20,36 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
 describe("reading a marker (#158, #164)", () => {
   // A wait the test outlives stops at the test's end and fails the test with the check's last
   // error. it.fails: that failure is the point (the hook's error is the test's).
-  let checks = 0;
-  let stopped: Promise<unknown> | undefined;
   it.fails("waitUntil fails the test that ended while it waited, naming the last check", async () => {
-    stopped = waitUntil(() => {
-      checks++;
+    void waitUntil(() => {
       throw new Error("not yet");
-    }).catch((e: unknown) => e);
-    await new Promise((r) => setTimeout(r, 50));
+    }).catch(() => {});
+    await new Promise((r) => setTimeout(r, 0));
   });
-  it("and stops polling there", async () => {
-    const error = await stopped;
-    expect(String(error)).toMatch(/the test ended while waiting \(last check: Error: not yet\)/);
-    const seen = checks;
-    await new Promise((r) => setTimeout(r, 60));
-    expect(checks).toBe(seen);
+  it("waitUntil stops polling at the test's end, naming the last check", async () => {
+    vi.useFakeTimers();
+    try {
+      let checks = 0;
+      let stop = () => {};
+      const waiting = waitUntil(
+        () => {
+          checks++;
+          throw new Error("not yet");
+        },
+        { interval: 20, onEnd: (s) => (stop = s) },
+      ).catch((e: unknown) => e);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(checks).toBeGreaterThan(1);
+      // the test's end: its hook fails it, naming the last check
+      expect(stop).toThrow(/the test ended while waiting \(last check: Error: not yet\)/);
+      await vi.advanceTimersByTimeAsync(20);
+      expect(String(await waiting)).toMatch(/the test ended while waiting/);
+      const seen = checks;
+      await vi.advanceTimersByTimeAsync(200);
+      expect(checks).toBe(seen);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("markerPid refuses anything but a whole pid", () => {
