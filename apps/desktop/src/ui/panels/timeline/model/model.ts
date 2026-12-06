@@ -1,7 +1,9 @@
 /**
  * The Timeline's model of a project document: its tracks in order, each track's clips sorted by
  * start with an index for windowing, each clip's keys with the row of the value they key, and
- * every clip edge and key sorted by frame for snapping. Built once per document change. Windowing,
+ * every clip edge and key sorted by frame for snapping. Built once per document change, and only
+ * for what changed (`updateTimeline`: a track or clip object the edit didn't copy keeps its box;
+ * a one-clip edit in 5000 clips fits the edit's 16 ms, where a full build doesn't). Windowing,
  * hit-testing and snapping are sub-linear in the number of clips; a drag's legality (edits.ts)
  * is linear in the clips of the track it lands on: a drag reads them once, at pointer-down
  * (`prepareMove`, half a frame at 5000 clips on one track), and each pointer move after that is
@@ -132,71 +134,169 @@ function keysOf(clip: Obj, from: number, end: number): Pick<ClipBox, "rows" | "k
 
 const byFrame = (a: Mark, b: Mark) => a.frame - b.frame;
 
-/** The model of `doc` (a project.json document; anything else gives an empty model). */
-export function buildTimeline(doc: unknown): TimelineModel {
-  const tracks: TrackBox[] = [];
-  const clips = new Map<string, ClipBox>();
+/** What a track's build leaves for the next build: its marks, and whether it read every clip. */
+interface Built {
+  /** Its clips' edges and keys, by frame (ties in document order). */
+  readonly edges: readonly Mark[];
+  readonly keys: readonly Mark[];
+  /** Its clips in document order, the order a build adds them to the model's map. */
+  readonly read: readonly ClipBox[];
+  readonly unread: number;
+  /** Whether a clip was left out because an earlier track used its id. */
+  readonly shadowed: boolean;
+}
+
+/** Each box's build, for `updateTimeline` (a box is never changed once built). */
+const builtOf = new WeakMap<TrackBox, Built>();
+/** The box built for a clip object, reused while it sits on a track at the same index. */
+const boxOf = new WeakMap<object, ClipBox>();
+
+/** Runs each by frame, as one list by frame; a tie keeps the earlier run's mark first. */
+function mergeRuns(runs: readonly (readonly Mark[])[]): readonly Mark[] {
+  if (runs.length === 0) return [];
+  if (runs.length === 1) return runs[0] as readonly Mark[];
+  const mid = runs.length >> 1;
+  const a = mergeRuns(runs.slice(0, mid));
+  const b = mergeRuns(runs.slice(mid));
+  const out = new Array<Mark>(a.length + b.length);
+  let i = 0;
+  let j = 0;
+  let k = 0;
+  while (i < a.length && j < b.length)
+    out[k++] = (b[j] as Mark).frame < (a[i] as Mark).frame ? (b[j++] as Mark) : (a[i++] as Mark);
+  while (i < a.length) out[k++] = a[i++] as Mark;
+  while (j < b.length) out[k++] = b[j++] as Mark;
+  return out;
+}
+
+/** Track `t` (document place `place`) as box `index`; `clips` holds the earlier tracks' clips. */
+function buildTrack(
+  t: Obj & { id: string; clips: unknown[]; kind: "visual" | "audio" },
+  place: number,
+  index: number,
+  clips: Map<string, ClipBox>,
+): TrackBox {
+  const hidden: ClipSpan[] = [];
   const edges: Mark[] = [];
   const keys: Mark[] = [];
+  const read: ClipBox[] = [];
   let unread = 0;
+  let shadowed = false;
+  for (const c of t.clips) {
+    // an unchanged clip object gives the same box (documents are never changed in place)
+    const had = isObj(c) ? boxOf.get(c) : undefined;
+    if (had && had.track === index && !clips.has(had.id)) {
+      clips.set(had.id, had);
+      read.push(had);
+      edges.push({ frame: had.from, clip: had.id }, { frame: had.end, clip: had.id });
+      for (const key of had.keys) keys.push({ frame: key.frame, clip: had.id, key: key.id });
+      continue;
+    }
+    if (
+      !isObj(c) ||
+      typeof c.id !== "string" ||
+      clips.has(c.id) ||
+      !isWhole(c.from, 0) ||
+      !isWhole(c.duration, 1)
+    ) {
+      unread++;
+      if (isObj(c) && typeof c.id === "string" && clips.has(c.id)) shadowed = true;
+      // the operations read a neighbour's frames with Number(): one that gives a span counts,
+      // widened to whole frames so a drag's spot stays whole (hard rule 1)
+      const from = isObj(c) ? Number(c.from) : Number.NaN;
+      const end = isObj(c) ? from + Number(c.duration) : Number.NaN;
+      if (end > from)
+        hidden.push({
+          id: isObj(c) ? String(c.id) : "",
+          from: Math.floor(from),
+          end: Math.ceil(end),
+        });
+      continue;
+    }
+    const end = c.from + c.duration;
+    const k =
+      t.kind === "visual" ? keysOf(c, c.from, end) : { rows: [], keys: [] as KeyMark[], lead: 0 };
+    const box: ClipBox = { id: c.id, track: index, from: c.from, end, ...k };
+    clips.set(c.id, box);
+    boxOf.set(c, box);
+    read.push(box);
+    edges.push({ frame: c.from, clip: c.id }, { frame: end, clip: c.id });
+    for (const key of k.keys) keys.push({ frame: key.frame, clip: c.id, key: key.id });
+  }
+  const boxes = [...read].sort((a, b) => a.from - b.from || a.end - b.end);
+  const reach: number[] = [];
+  let far = 0;
+  for (const b of boxes) {
+    far = Math.max(far, b.end);
+    reach.push(far);
+  }
+  const box: TrackBox = {
+    id: t.id,
+    kind: t.kind,
+    locked: t.locked === true,
+    index,
+    place,
+    clips: boxes,
+    hidden,
+    reach,
+  };
+  builtOf.set(box, {
+    edges: edges.sort(byFrame),
+    keys: keys.sort(byFrame),
+    read,
+    unread,
+    shadowed,
+  });
+  return box;
+}
+
+/**
+ * The model of `doc`, reusing what `prev` (the model of `prevDoc`) built for a track whose
+ * object the document still holds at the same place (an operation copies only the tracks it
+ * changes): one edit rebuilds the tracks it touched, not the project. The result is what
+ * `buildTimeline(doc)` gives (a property test). Documents are never changed in place; a track
+ * is rebuilt when its index moved, when an earlier track used one of its ids, or when one of
+ * its clips was left out for an id an earlier track used.
+ */
+export function updateTimeline(
+  prev: TimelineModel | null,
+  prevDoc: unknown,
+  doc: unknown,
+): TimelineModel {
+  const was = prev && isObj(prevDoc) && Array.isArray(prevDoc.tracks) ? prevDoc.tracks : [];
+  const old = new Map<number, TrackBox>();
+  for (const t of prev?.tracks ?? []) old.set(t.place, t);
+  const tracks: TrackBox[] = [];
+  const clips = new Map<string, ClipBox>();
   const raw = isObj(doc) && Array.isArray(doc.tracks) ? doc.tracks : [];
   for (const [place, t] of raw.entries()) {
     if (!isObj(t) || typeof t.id !== "string" || !Array.isArray(t.clips)) continue;
     if (t.kind !== "visual" && t.kind !== "audio") continue;
     const index = tracks.length;
-    const boxes: ClipBox[] = [];
-    const hidden: ClipSpan[] = [];
-    for (const c of t.clips) {
-      if (
-        !isObj(c) ||
-        typeof c.id !== "string" ||
-        clips.has(c.id) ||
-        !isWhole(c.from, 0) ||
-        !isWhole(c.duration, 1)
-      ) {
-        unread++;
-        // the operations read a neighbour's frames with Number(): one that gives a span counts,
-        // widened to whole frames so a drag's spot stays whole (hard rule 1)
-        const from = isObj(c) ? Number(c.from) : Number.NaN;
-        const end = isObj(c) ? from + Number(c.duration) : Number.NaN;
-        if (end > from)
-          hidden.push({
-            id: isObj(c) ? String(c.id) : "",
-            from: Math.floor(from),
-            end: Math.ceil(end),
-          });
-        continue;
-      }
-      const end = c.from + c.duration;
-      const k =
-        t.kind === "visual" ? keysOf(c, c.from, end) : { rows: [], keys: [] as KeyMark[], lead: 0 };
-      const box: ClipBox = { id: c.id, track: index, from: c.from, end, ...k };
-      boxes.push(box);
-      clips.set(c.id, box);
-      edges.push({ frame: c.from, clip: c.id }, { frame: end, clip: c.id });
-      for (const key of k.keys) keys.push({ frame: key.frame, clip: c.id, key: key.id });
-    }
-    boxes.sort((a, b) => a.from - b.from || a.end - b.end);
-    const reach: number[] = [];
-    let far = 0;
-    for (const b of boxes) {
-      far = Math.max(far, b.end);
-      reach.push(far);
-    }
-    tracks.push({
-      id: t.id,
-      kind: t.kind,
-      locked: t.locked === true,
-      index,
-      place,
-      clips: boxes,
-      hidden,
-      reach,
-    });
+    const reuse = was[place] === t ? old.get(place) : undefined;
+    const built = reuse && builtOf.get(reuse);
+    if (
+      reuse &&
+      built &&
+      reuse.index === index &&
+      !built.shadowed &&
+      built.read.every((c) => !clips.has(c.id))
+    ) {
+      for (const c of built.read) clips.set(c.id, c);
+      tracks.push(reuse);
+    } else tracks.push(buildTrack(t as Parameters<typeof buildTrack>[0], place, index, clips));
   }
-  edges.sort(byFrame);
-  keys.sort(byFrame);
+  // each track's marks are by frame: merged in track order, as a stable sort of all of them
+  const all = tracks.map((t) => builtOf.get(t) as Built);
+  const edges = mergeRuns(all.map((b) => b.edges));
+  const keys = mergeRuns(all.map((b) => b.keys));
+  const unread = all.reduce((n, b) => n + b.unread, 0);
   return { tracks, clips, edges, keys, unread };
+}
+
+/** The model of `doc` (a project.json document; anything else gives an empty model). */
+export function buildTimeline(doc: unknown): TimelineModel {
+  return updateTimeline(null, null, doc);
 }
 
 /** Counts the clips a query looks at (the windowing test's operation budget). */

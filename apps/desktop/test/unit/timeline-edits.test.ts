@@ -27,7 +27,11 @@ import {
 import { frameAtX, frameUnderX } from "../../src/ui/panels/timeline/model/frames.js";
 import { hitTest } from "../../src/ui/panels/timeline/model/hit-test.js";
 import { layoutLanes } from "../../src/ui/panels/timeline/model/lanes.js";
-import { buildTimeline, type TimelineModel } from "../../src/ui/panels/timeline/model/model.js";
+import {
+  buildTimeline,
+  type TimelineModel,
+  updateTimeline,
+} from "../../src/ui/panels/timeline/model/model.js";
 import { selectionAfterClick } from "../../src/ui/panels/timeline/model/select.js";
 import {
   rulerGrid,
@@ -606,3 +610,124 @@ describe("whole frames everywhere, and never a refusal (property)", () => {
     }
   });
 });
+
+describe("incremental rebuild", () => {
+  it("keeps the boxes of tracks an edit didn't touch, and rebuilds the one it did", () => {
+    const before = timelineDoc();
+    const prev = buildTimeline(before);
+    const after = applied(before, nudgeCall(prev, "d", 5));
+    const next = updateTimeline(prev, before, after);
+    expect(next).toEqual(buildTimeline(after));
+    expect(next.tracks[0]).toBe(prev.tracks[0]);
+    expect(next.tracks[1]).not.toBe(prev.tracks[1]);
+    expect(next.clips.get("a")).toBe(prev.clips.get("a"));
+  });
+
+  it("gives what a full build gives, after any sequence of edits (property)", () => {
+    const r = rng(1403);
+    type Tracks = Record<string, unknown>[];
+    // raw changes the operations never make, but a file or another tool can
+    const rawEdits: ((doc: ProjectDoc) => ProjectDoc)[] = [
+      // a clip that reuses an earlier track's clip id, on a later track
+      (doc) => {
+        const ts = [...(doc.tracks as Tracks)];
+        const ids = ts.flatMap((t) => (t.clips as { id: string }[]).map((c) => c.id));
+        const at = Math.floor(r() * ts.length);
+        const t = ts[at];
+        if (!t) return doc;
+        const id = ids[Math.floor(r() * ids.length)] ?? "x";
+        ts[at] = {
+          ...t,
+          clips: [
+            ...(t.clips as unknown[]),
+            { id, component: "Rect", from: 900, duration: 5, props: {} },
+          ],
+        };
+        return { ...doc, tracks: ts };
+      },
+      // a track of a kind the Timeline can't read, put in anywhere
+      (doc) => {
+        const ts = [...(doc.tracks as Tracks)];
+        ts.splice(Math.floor(r() * (ts.length + 1)), 0, {
+          id: `odd${r()}`,
+          kind: "video",
+          clips: [],
+        });
+        return { ...doc, tracks: ts };
+      },
+      // a track taken out
+      (doc) => ({ ...doc, tracks: (doc.tracks as Tracks).filter(() => r() < 0.8) }),
+      // an unreadable clip added
+      (doc) => {
+        const ts = [...(doc.tracks as Tracks)];
+        const at = Math.floor(r() * ts.length);
+        const t = ts[at];
+        if (t)
+          ts[at] = {
+            ...t,
+            clips: [...(t.clips as unknown[]), { id: "bad", from: 1.5, duration: 3 }],
+          };
+        return { ...doc, tracks: ts };
+      },
+    ];
+    let steps = 0;
+    for (let d = 0; d < 30; d++) {
+      let doc = randomDoc(r);
+      let model = buildTimeline(doc);
+      for (let i = 0; i < 30; i++) {
+        const ids = [...model.clips.keys()];
+        const id = ids[Math.floor(r() * ids.length)];
+        let next = doc;
+        if (r() < 0.25 || !id)
+          next = (rawEdits[Math.floor(r() * rawEdits.length)] as (d: ProjectDoc) => ProjectDoc)(
+            doc,
+          );
+        else {
+          const f = Math.floor(r() * 300);
+          const pick = Math.floor(r() * 5);
+          const fellows = ids.filter(() => r() < 0.2);
+          const calls =
+            pick === 0
+              ? [nudgeCall(model, id, Math.floor((r() - 0.5) * 60), fellows)]
+              : pick === 1
+                ? [
+                    moveDrag(
+                      model,
+                      {
+                        clip: id,
+                        from: f,
+                        lane: Math.floor(r() * model.tracks.length),
+                        with: fellows,
+                      },
+                      off,
+                    )?.call,
+                  ]
+                : pick === 2
+                  ? [splitCall(model, id, f)]
+                  : pick === 3
+                    ? trimToCalls(model, [id, ...fellows], r() < 0.5 ? "start" : "end", f)
+                    : [trimDrag(model, { clip: id, edge: "end", frame: f }, off)?.call];
+          const real = calls.filter((c): c is OperationCall => !!c);
+          if (real.length === 0) continue;
+          const got = applyBatch(doc, real, ctx());
+          if (!("doc" in got)) continue;
+          next = got.doc;
+        }
+        const updated = updateTimeline(model, doc, next);
+        // a cold build: a copy shares no clip object with what the model has seen
+        const full = buildTimeline(structuredClone(next));
+        if (JSON.stringify(summary(updated)) !== JSON.stringify(summary(full)))
+          expect(summary(updated), `document ${d}, step ${i}`).toEqual(summary(full));
+        doc = next;
+        model = updated;
+        steps++;
+      }
+    }
+    expect(steps).toBeGreaterThan(300);
+  });
+});
+
+/** A model as plain data, Maps in order, for comparing two of them. */
+function summary(mm: TimelineModel) {
+  return { ...mm, clips: [...mm.clips.entries()] };
+}

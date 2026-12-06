@@ -7,12 +7,17 @@
  * budget it is held to. That windowing is sub-linear is a counted claim, in
  * timeline-geometry.test.ts; a drag's legality is linear in its track, so it has a one-track row.
  */
+import { applyOperation, createOperationContext } from "@kinetic/project";
 import { describe, expect, it } from "vitest";
 import { moveDrag, prepareMove } from "../../src/ui/panels/timeline/model/edits.js";
 import { visibleFrames } from "../../src/ui/panels/timeline/model/frames.js";
 import { hitTest } from "../../src/ui/panels/timeline/model/hit-test.js";
 import { lanesInY, layoutLanes } from "../../src/ui/panels/timeline/model/lanes.js";
-import { buildTimeline, visibleClips } from "../../src/ui/panels/timeline/model/model.js";
+import {
+  buildTimeline,
+  updateTimeline,
+  visibleClips,
+} from "../../src/ui/panels/timeline/model/model.js";
 import { RELATIVE_COST_HANG_MS, relativeCost } from "./helpers/relative-time.js";
 import { bigProject } from "./helpers/timeline-doc.js";
 
@@ -43,8 +48,9 @@ describe("Timeline model budgets", { timeout: RELATIVE_COST_HANG_MS }, () => {
         : `${n} clips: building the model grows no worse than linearly (${n / 500}× the 500-clip budget)`;
     it(buildTitle, () => {
       expect(m.clips.size).toBe(n);
+      // a copy: the model reuses a clip's box while its object is unchanged, and this is the cold build
       const cost = relativeCost(
-        () => doc,
+        () => structuredClone(doc),
         (d) => buildTimeline(d),
       );
       console.log(`timeline build ${n}  ${cost.toFixed(3)} (budget ${buildBudget.toFixed(2)})`);
@@ -74,6 +80,28 @@ describe("Timeline model budgets", { timeout: RELATIVE_COST_HANG_MS }, () => {
       expect(cost).toBeLessThan(MOVE_BUDGET_LOOPS);
     });
   }
+
+  it("5000 clips on five tracks: a one-clip edit's model update fits the edit's 16 ms", () => {
+    const before = bigProject(5, 1000);
+    const prev = buildTimeline(before);
+    let n = 0;
+    const cost = relativeCost(
+      () => {
+        const r = applyOperation(
+          before,
+          { type: "moveClip", payload: { clip: "c2_500", from: 20_000 + 20 * n++ } },
+          createOperationContext(null),
+        );
+        if (!("doc" in r)) throw new Error("the edit was refused");
+        return r.doc;
+      },
+      (after) => updateTimeline(prev, before, after),
+    );
+    console.log(
+      `timeline update 5×1000 ${cost.toFixed(4)} (budget ${STORE_BUDGET_LOOPS.toFixed(3)})`,
+    );
+    expect(cost).toBeLessThan(STORE_BUDGET_LOOPS);
+  });
 
   it("5000 clips on one track: a drag's pointer-down reads the track within half a frame", () => {
     // the cold part of a drag, once per drag (prepareMove): a copy of the model has no rule yet
