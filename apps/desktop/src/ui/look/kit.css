@@ -1682,7 +1682,7 @@ textarea {
   background: var(--k-tlclip-bg);
   color: var(--k-text);
   text-align: left;
-  /* visible: a diamond on the clip's last frame shows whole (the name clips itself) */
+  /* visible: the selected ring and the name clip themselves; the diamonds sit inside (scene.ts) */
   overflow: visible;
   cursor: default;
 }

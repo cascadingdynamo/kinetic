@@ -31,6 +31,9 @@ export const TIMELINE_DIMS: LaneDims = { laneHeight: 34, rowHeight: 20, keyRow: 
 export const OVERSCAN_PX = 64;
 /** The narrowest a clip is drawn. */
 export const MIN_CLIP_PX = 2;
+/** Half a diamond (`--k-icon-xs`): a diamond's centre stays this far inside its clip, so one on a
+    clip's first or last frame shows whole and doesn't meet the next clip's. */
+export const KEY_HALF_PX = 6;
 
 export interface DrawnKey {
   readonly frame: number;
@@ -135,7 +138,10 @@ export function timelineScene(o: SceneInput): Scene {
       if (keys.at(-1)?.frame === k.frame) continue;
       const kx = frameX(view, k.frame) - x;
       if (kx < 0 || kx > w) continue;
-      keys.push({ frame: k.frame, x: kx });
+      // inside the clip (a clip narrower than a diamond: its middle)
+      const inside =
+        w < 2 * KEY_HALF_PX ? w / 2 : Math.min(Math.max(kx, KEY_HALF_PX), w - KEY_HALF_PX);
+      keys.push({ frame: k.frame, x: inside });
     }
     const t = model.tracks[c.track];
     clips.push({

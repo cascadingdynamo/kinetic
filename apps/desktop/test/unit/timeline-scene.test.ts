@@ -8,7 +8,12 @@ import { describe, expect, it } from "vitest";
 import type { View } from "../../src/ui/look/kit/viewport-math.js";
 import { layoutLanes } from "../../src/ui/panels/timeline/model/lanes.js";
 import { buildTimeline } from "../../src/ui/panels/timeline/model/model.js";
-import { OVERSCAN_PX, TIMELINE_DIMS, timelineScene } from "../../src/ui/panels/timeline/scene.js";
+import {
+  KEY_HALF_PX,
+  OVERSCAN_PX,
+  TIMELINE_DIMS,
+  timelineScene,
+} from "../../src/ui/panels/timeline/scene.js";
 import { bigProject, timelineDoc } from "./helpers/timeline-doc.js";
 
 const view = (scale: number, x = 0): View => ({ scale, offset: { x, y: 0 } });
@@ -54,9 +59,19 @@ describe("the Timeline's scene", () => {
     const b = s.clips.find((c) => c.id === "b");
     // keys at 60 and 75 on x, 75 on w, the Shadow's at 80: one diamond per frame in the clip row
     expect(b?.keys).toEqual([
-      { frame: 60, x: 0 },
+      { frame: 60, x: KEY_HALF_PX },
       { frame: 75, x: 60 },
       { frame: 80, x: 80 },
+    ]);
+  });
+
+  it("keeps a clip's diamonds inside it, so touching clips' first and last ones don't meet", () => {
+    // 4 px a frame: c0_1 (20–35) at x = 80, 60 wide; keys on its first frame (20) and last (34)
+    const s = sceneOf(bigProject(1, 3), { view: view(4, 0), width: 400, height: 100 });
+    const c = s.clips.find((x) => x.id === "c0_1");
+    expect(c?.keys).toEqual([
+      { frame: 20, x: KEY_HALF_PX },
+      { frame: 34, x: 60 - KEY_HALF_PX },
     ]);
   });
 
@@ -117,7 +132,7 @@ describe("the Timeline's scene", () => {
     expect(c?.keys).toEqual([]);
     // from x = 50: its key at 20 is at its left, the one at 34 (x = 1450) is cut off
     const right = sceneOf(doc, { view: view(100, -1950), width: 400, height: 100 });
-    expect(right.clips.find((x) => x.id === "c0_1")?.keys).toEqual([{ frame: 20, x: 0 }]);
+    expect(right.clips.find((x) => x.id === "c0_1")?.keys).toEqual([{ frame: 20, x: KEY_HALF_PX }]);
   });
 
   it("gives a clip under a pixel wide room to be seen and hit", () => {
