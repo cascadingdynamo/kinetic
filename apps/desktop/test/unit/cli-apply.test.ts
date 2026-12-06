@@ -138,8 +138,54 @@ describe("applyCalls", () => {
     const doc = JSON.parse(readFileSync(file(), "utf8"));
     const box = doc.tracks[1].clips[1];
     expect([box.from, box.name, doc.tracks.at(-1).id]).toEqual([150, "Accent", "overlay"]);
-    // no temp file left beside it
-    expect(readdirSync(dir)).toEqual(["project.json"]);
+    // no temp file left beside it; the snapshot of the project as it was is in .kinetic
+    expect(readdirSync(dir).sort()).toEqual([".kinetic", "project.json"]);
+  });
+
+  it("takes a snapshot of the project as it was before every write, and names it", async () => {
+    const move = (from: number) => [{ type: "moveClip", payload: { clip: "box", from } }];
+    const first = await applyCalls(dir, move(150), ctx());
+    if (!first.ok || !first.snapshot || !("path" in first.snapshot)) throw new Error("no snapshot");
+    expect(first.snapshot.path).toMatch(/^\.kinetic\/snapshots\/\d{6,}-/);
+    expect(readFileSync(join(dir, first.snapshot.path, "project.json"), "utf8")).toBe(TEXT);
+    const after = readFileSync(file(), "utf8");
+    // the next write: a new snapshot (the newest no longer holds the file), not 10 minutes later
+    const second = await applyCalls(dir, move(160), ctx());
+    if (!second.ok || !second.snapshot || !("path" in second.snapshot)) throw new Error("none");
+    expect(second.snapshot.path).not.toBe(first.snapshot.path);
+    expect(readFileSync(join(dir, second.snapshot.path, "project.json"), "utf8")).toBe(after);
+    expect(readdirSync(join(dir, ".kinetic", "snapshots"))).toHaveLength(2);
+    // a batch that changes nothing writes nothing and takes no snapshot
+    const none = await applyCalls(dir, move(160), ctx());
+    expect(none).toEqual({ ok: true, written: false, changed: [] });
+    expect(readdirSync(join(dir, ".kinetic", "snapshots"))).toHaveLength(2);
+  });
+
+  it("the newest snapshot already holding the file is named, not copied again", async () => {
+    const move = [{ type: "moveClip", payload: { clip: "box", from: 150 } }];
+    const one = await applyCalls(dir, move, ctx());
+    if (!one.ok) throw new Error("refused");
+    // another program puts the file back as it was: the newest snapshot holds exactly that
+    writeFileSync(file(), TEXT);
+    const again = await applyCalls(dir, move, ctx());
+    if (!again.ok) throw new Error("refused");
+    expect(again.snapshot).toEqual(one.snapshot);
+    expect(readdirSync(join(dir, ".kinetic", "snapshots"))).toHaveLength(1);
+  });
+
+  it("a snapshot that can't be taken never stops the write: its reason is the answer", async () => {
+    writeFileSync(join(dir, ".kinetic"), "a file, not a folder");
+    const r = await applyCalls(
+      dir,
+      [{ type: "moveClip", payload: { clip: "box", from: 150 } }],
+      ctx(),
+    );
+    expect(r).toMatchObject({
+      ok: true,
+      written: true,
+      snapshot: { notTaken: expect.any(String) },
+    });
+    expect(JSON.parse(readFileSync(file(), "utf8")).tracks[1].clips[1].from).toBe(150);
   });
 
   it("a refusal names the call and writes nothing", async () => {
@@ -240,6 +286,27 @@ describe("the text output", () => {
     ).toBe("Applied 3 changes to p/project.json.");
     expect(formatApplied("p/project.json", 1, { ok: true, written: false, changed: [] })).toBe(
       "Nothing to change: p/project.json already is as the batch asks.",
+    );
+    const changed = [{ path: [] }];
+    expect(
+      formatApplied("p/project.json", 1, {
+        ok: true,
+        written: true,
+        changed,
+        snapshot: { path: ".kinetic/snapshots/000003-x" },
+      }),
+    ).toBe(
+      "Applied 1 change to p/project.json.\nThe project as it was is in .kinetic/snapshots/000003-x.",
+    );
+    expect(
+      formatApplied("p/project.json", 1, {
+        ok: true,
+        written: true,
+        changed,
+        snapshot: { notTaken: ".kinetic is a file, not a folder" },
+      }),
+    ).toBe(
+      "Applied 1 change to p/project.json.\nSnapshot not taken: .kinetic is a file, not a folder",
     );
   });
 });

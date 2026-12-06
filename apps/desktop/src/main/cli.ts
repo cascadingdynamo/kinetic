@@ -372,6 +372,8 @@ class Cli {
           applied: total,
           written: r.written,
           changed: r.changed,
+          // where to restore from: the project as it was before this write (or why there is none)
+          snapshot: r.snapshot ?? null,
         }),
       );
     else await out(formatApplied(join(pos.dir as string, "project.json"), total, r));

@@ -238,6 +238,10 @@ describe("apply", () => {
     expect([doc.schemaVersion, chart.duration, chart.props.barGrowFrames]).toEqual([3, 210, 20]);
     // the version 1 file was backed up before its upgrade, as the app does
     expect(readFileSync(join(dir, "project.json.backup")).equals(before)).toBe(true);
+    // and a snapshot of the project as it was, named for an agent to restore from
+    const snap = (json(r) as { snapshot: { path: string } }).snapshot.path;
+    expect(snap).toMatch(/^\.kinetic\/snapshots\//);
+    expect(readFileSync(join(dir, snap, "project.json")).equals(before)).toBe(true);
   });
 
   it("a refusal names the call, where and why, shows what is accepted, and writes nothing", async () => {

@@ -10,6 +10,13 @@
  * call's shape was wrong, what would be accepted (`example`, the operation's documented example).
  * Nothing is written then. A project open in the app sees the write as another program's save:
  * one entry in its history, which Undo takes back.
+ *
+ * Every write is undoable without the app too (hard rule 3): just before it, `applyCalls` takes a
+ * snapshot of the project as it was (`ProjectSnapshots`, as the app's writes do), with no
+ * 10-minute spacing: none is added when the newest one on disk (by its number) already holds
+ * these files, so a run of batches costs one copy per change. The result names it, so an agent
+ * can say where to restore from; a snapshot that can't be taken never stops the write (its reason
+ * is reported instead).
  */
 import {
   getOperation,
@@ -19,8 +26,15 @@ import {
   type Touched,
 } from "@kinetic/project";
 import type { FileIo } from "./keyed-file.js";
+import { LOCAL_DIR, ProjectLocalPrefs } from "./project-local.js";
 import { applyProjectBatch } from "./project-write.js";
 import { projectPrefProblem } from "./settings.js";
+import {
+  ProjectSnapshots,
+  SNAPSHOTS_DIR,
+  type SnapshotResult,
+  snapshotsKeptOf,
+} from "./snapshots.js";
 
 export interface ApplyRefusal {
   /** The refused call's place in the batch, from 0; null when the batch or the file is at fault. */
@@ -35,8 +49,12 @@ export interface ApplyRefusal {
   code?: string;
 }
 
+/** The snapshot taken just before a write: its folder in the project (`.kinetic/snapshots/<name>`),
+    or why none could be taken. Absent when nothing was written. */
+export type ApplySnapshot = { path: string } | { notTaken: string };
+
 export type ApplyResult =
-  | { ok: true; written: boolean; changed: Touched[] }
+  | { ok: true; written: boolean; changed: Touched[]; snapshot?: ApplySnapshot }
   | { ok: false; refusal: ApplyRefusal };
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
@@ -134,8 +152,25 @@ export async function applyCalls(
   ctx: OperationContext,
   io: Partial<FileIo> = {},
 ): Promise<ApplyResult> {
-  const r = await applyProjectBatch(dir, calls, io, projectPrefProblem, undefined, ctx);
-  if (!("problem" in r)) return { ok: true, written: r.exact !== undefined, changed: r.touched };
+  const { prefs } = await ProjectLocalPrefs.load(dir, io);
+  const snapshots = new ProjectSnapshots(dir, { io, kept: () => snapshotsKeptOf(prefs.values()) });
+  let taken: SnapshotResult | undefined;
+  const r = await applyProjectBatch(dir, calls, io, projectPrefProblem, undefined, ctx, undefined, {
+    // every write, not every 10 minutes: the CLI has no history to undo with
+    beforeWrite: async (w) => {
+      taken = await snapshots.take(w.upgrade ? "upgrade" : "edit", w.bytes);
+    },
+  });
+  if (!("problem" in r)) {
+    const written = r.exact !== undefined;
+    const snapshot: ApplySnapshot | undefined =
+      !written || taken === undefined
+        ? undefined
+        : taken.ok
+          ? { path: [LOCAL_DIR, SNAPSHOTS_DIR, taken.name].join("/") }
+          : { notTaken: taken.reason };
+    return { ok: true, written, changed: r.touched, ...(snapshot ? { snapshot } : {}) };
+  }
   // which call: the batch names it; a batch of one is that call, unless the file is at fault
   const callFault = r.at !== undefined || (calls.length === 1 && isCallProblem(r.problem.key));
   const index = r.at?.index ?? (callFault ? 0 : null);
@@ -172,5 +207,9 @@ export function formatApplied(
   r: Extract<ApplyResult, { ok: true }>,
 ): string {
   if (!r.written) return `Nothing to change: ${file} already is as the batch asks.`;
-  return `Applied ${total} change${total === 1 ? "" : "s"} to ${file}.`;
+  const applied = `Applied ${total} change${total === 1 ? "" : "s"} to ${file}.`;
+  if (!r.snapshot) return applied;
+  return "path" in r.snapshot
+    ? `${applied}\nThe project as it was is in ${r.snapshot.path}.`
+    : `${applied}\nSnapshot not taken: ${r.snapshot.notTaken}`;
 }
