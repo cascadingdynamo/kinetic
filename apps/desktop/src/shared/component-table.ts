@@ -6,7 +6,7 @@
  * data comes from component code, so anything this can't read leaves the component out, as if it
  * weren't declared, rather than guessing.
  */
-import { type PropDef, p } from "@kinetic/engine";
+import { isUnitWord, type PropDef, type PropMeta, p } from "@kinetic/engine";
 import type { OperationContext, Problem } from "@kinetic/project";
 import {
   type ComponentInfo,
@@ -81,7 +81,20 @@ function propDef(i: PropInfo, depth: number): PropDef | undefined {
     default:
       return undefined;
   }
-  return { ...d, animatable, default: i.default };
+  return { ...d, animatable, default: i.default, meta: { ...d.meta, ...words(i, d.kind) } };
+}
+
+const text = (v: unknown): string | undefined =>
+  typeof v === "string" && v.trim() !== "" ? v : undefined;
+
+/** The prop's words, where they are what the engine would accept; others are left out. */
+function words(i: PropInfo, kind: PropDef["kind"]): PropMeta {
+  const numeric = kind === "number" || kind === "int";
+  return defined({
+    title: text(i.title),
+    description: text(i.description),
+    unit: numeric && isUnitWord(i.unit) ? i.unit : undefined,
+  });
 }
 
 /** The table from the worker's description; components it can't read are left out. */

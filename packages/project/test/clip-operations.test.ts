@@ -973,6 +973,7 @@ describe("a project component never shadows a built-in in the checks", () => {
 describe("modifier props are checked with the context's modifier registry", () => {
   const Glow = defineModifier<unknown>({
     type: "Glow",
+    summary: "Glows.",
     props: { strength: p.number({ min: 0 }) },
     apply: () => {},
   });

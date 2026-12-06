@@ -38,6 +38,11 @@ export {
 } from "./layers.js";
 export { FIT_TO_CLIPS, type LengthSetting, lastClipEnd, projectLength } from "./length.js";
 export {
+  componentMetadataProblems,
+  modifierMetadataProblems,
+  propMetadataProblems,
+} from "./metadata.js";
+export {
   type ApplyFn,
   defineModifier,
   type MarginFn,
@@ -56,6 +61,7 @@ export {
   type PropKind,
   type PropMeta,
   type PropValueSchemaOptions,
+  type PropWords,
   p,
   propDefProblem,
   propValueSchema,
@@ -87,3 +93,10 @@ export {
   type Transform,
   type TransformKey,
 } from "./transform.js";
+export {
+  isUnitWord,
+  measuresTimeInSeconds,
+  namesUnit,
+  UNIT_WORDS,
+  type UnitWord,
+} from "./units.js";

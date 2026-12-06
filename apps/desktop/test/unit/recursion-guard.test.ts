@@ -68,6 +68,8 @@ const ALLOWED: Record<string, string> = {
     "a component's prop definitions, written in code, not JSON",
   "packages/engine/src/props.ts: stripping":
     "a component's prop definitions, checked by checkPropDef",
+  "packages/engine/src/metadata.ts: walk":
+    "a component's or modifier's prop definitions, written in code, not JSON",
   "packages/project/src/parse.ts: value":
     "only after JSON.parse failed, to find where; an overflow there is caught and gives no position",
   "packages/project/src/validate.ts: emit": "zod's issues, nested as deep as the project schema",

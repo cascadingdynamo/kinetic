@@ -270,7 +270,12 @@ describe("format v2", () => {
 
   it("knows the modifiers of the registry it is given, not a fixed list", () => {
     const j = full();
-    const Glow = defineModifier({ type: "Glow", props: { r: p.number() }, apply: () => {} });
+    const Glow = defineModifier({
+      type: "Glow",
+      summary: "Glows.",
+      props: { r: p.number() },
+      apply: () => {},
+    });
     visualClip(j).modifiers = [
       { id: "m1", type: "Glow", props: { r: 2 } },
       { id: "m2", type: "Shadow", props: {} },
