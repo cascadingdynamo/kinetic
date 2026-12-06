@@ -19,7 +19,7 @@
  * - While the keyboard is in the control, the label's tip shows (the description, or the whole
  *   label when it is cut), so a keyboard user sees what a pointer user sees on hover.
  */
-import { type ReactNode, useId, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useId, useLayoutEffect, useRef, useState } from "react";
 import { hasRowReset, ownerOf } from "../../shared/settings/define.js";
 import type { AnySettingDef } from "../../shared/settings/types.js";
 import { t, type UiText, userText } from "../../shared/strings/index.js";
@@ -235,16 +235,61 @@ export const FOCUSABLE =
   ".k-settings-control :is(input, select, button[role=switch], [role=radio][tabindex='0'])";
 
 /**
+ * Whether a row's controls go below its label: when they are wider than the control column at
+ * their natural width (FactRow holds them in a `width: max-content` box, see settings.css). The
+ * column's width comes from the row's grid tracks, which are the same either way, so going below
+ * never changes the answer. Measured at the first layout, when the row or the controls change
+ * size (a resized window, Interface Size) and when the fonts finish loading.
+ */
+function useBelowLabel(
+  row: RefObject<HTMLElement | null>,
+  control: RefObject<HTMLElement | null>,
+  on: boolean,
+): boolean {
+  const [below, setBelow] = useState(false);
+  const measure = useRef(() => {});
+  measure.current = () => {
+    const r = row.current;
+    const c = control.current?.firstElementChild;
+    if (!on || !r || !c) return setBelow(false);
+    const column = Number.parseFloat(getComputedStyle(r).gridTemplateColumns.split(" ")[1] ?? "");
+    const need = c.getBoundingClientRect().width;
+    const now = Number.isFinite(column) && need > column + 0.5;
+    setBelow((was) => (was === now ? was : now));
+  };
+  useLayoutEffect(() => {
+    measure.current();
+    const r = row.current;
+    const c = control.current?.firstElementChild;
+    if (!on || !r || !c) return;
+    const again = () => measure.current();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(again);
+    observer?.observe(r);
+    observer?.observe(c);
+    const fonts = typeof document === "undefined" ? undefined : document.fonts;
+    fonts?.addEventListener("loadingdone", again);
+    return () => {
+      observer?.disconnect();
+      fonts?.removeEventListener("loadingdone", again);
+    };
+  }, [on, row, control]);
+  return below;
+}
+
+/**
  * A row of the Project tab's Video section (project.json's `settings`, not registry settings):
  * the label, then a value (read-only, `data-readonly`) or controls. An editable one shows the
  * history badge, as a project setting's row does: its change is an operation that Ctrl+Z takes
- * back. The same grid, every slot there.
+ * back. The same grid, every slot there. `belowWhenNarrow`: controls that must show whole (a
+ * select as wide as its longest choice) go below the label, across the label and control
+ * columns, while the control column is too narrow for them; what they show never decides it.
  */
 export function FactRow({
   label,
   labelId,
   description = "",
   editable = false,
+  belowWhenNarrow = false,
   children,
 }: {
   label: Text<"label">;
@@ -253,19 +298,28 @@ export function FactRow({
   /** One sentence: the label's tooltip (the Length row's rule). */
   description?: Text<"description"> | NoText;
   editable?: boolean;
+  belowWhenNarrow?: boolean;
   children: ReactNode;
 }) {
   const own = useId();
   const id = labelId ?? own;
+  const row = useRef<HTMLDivElement>(null);
+  const control = useRef<HTMLDivElement>(null);
+  const below = useBelowLabel(row, control, belowWhenNarrow);
   return (
-    <div className="k-settings-row" data-readonly={editable ? undefined : true}>
+    <div
+      ref={row}
+      className={below ? "k-settings-row k-settings-row--below" : "k-settings-row"}
+      data-readonly={editable ? undefined : true}
+    >
       <RowLabel id={id} text={label} description={description} />
       <div
+        ref={control}
         className={
           editable ? "k-settings-control k-settings-facts" : "k-settings-control k-settings-value"
         }
       >
-        {children}
+        {belowWhenNarrow ? <div className="k-settings-natural">{children}</div> : children}
       </div>
       <span className="k-settings-states">
         <BadgeSlotOf words={null} icon={<RestartIcon />} name="restart" />

@@ -1153,6 +1153,16 @@ textarea {
   background: var(--k-raised);
   color: var(--k-text);
 }
+/* Select width="content": as wide as its longest choice, at most its container. */
+.k-field--content {
+  flex: none;
+  width: max-content;
+  max-width: 100%;
+}
+.k-field--content .k-select {
+  width: max-content;
+  max-width: 100%;
+}
 
 /* ---------- InlineNumber (look/kit/InlineNumber.tsx) ---------- */
 

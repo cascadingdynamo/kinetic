@@ -29,7 +29,7 @@ import {
 } from "../history.js";
 import { type CommitVia, InlineNumber } from "../look/kit/InlineNumber.js";
 import { parseNumber } from "../look/kit/NumberField.js";
-import { SegmentedControl } from "../look/kit/SegmentedControl.js";
+import { Select } from "../look/kit/Select.js";
 import type { Text } from "../look/kit/text.js";
 import { useStore } from "../store.js";
 import { FactRow } from "./SettingRow.js";
@@ -307,8 +307,9 @@ export function parseLength(text: string, fps: number, format: TimeFormat): numb
 }
 
 /**
- * The Length row (#273): the two ways as one choice, then the time box. While the length matches
- * the final clip the box is greyed and shows that length; a set length is edited in it (typed,
+ * The Length row (#273): the two ways as one choice (a select as wide as its longest choice, so
+ * neither is ever cut and a change moves nothing), then the time box. While the length matches
+ * the final clip the box is grayed and shows that length; a set length is edited in it (typed,
  * stepped by a frame, or scrubbed). The box keeps its place either way, so nothing moves.
  */
 function LengthControl({ label, labelId }: { label: Text<"label">; labelId: string }) {
@@ -329,14 +330,14 @@ function LengthControl({ label, labelId }: { label: Text<"label">; labelId: stri
   const max = LENGTH_MAX_SECONDS * fps;
   return (
     <div className="k-settings-length">
-      <SegmentedControl
-        label={label as unknown as Text<"aria">}
+      <Select
+        label={label}
         labelledBy={labelId}
+        width="content"
         value={mode}
-        whenCut="select"
         options={[
-          { value: "fit", title: t("settings.video.length.fit") },
-          { value: "set", title: t("settings.video.length.set") },
+          { value: "fit", label: t("settings.video.length.fit") },
+          { value: "set", label: t("settings.video.length.set") },
         ]}
         onChange={(m) => void setLengthMode(m)}
       />
@@ -376,6 +377,7 @@ function LengthRow({ label }: { label: Text<"label"> }) {
       labelId={labelId}
       description={t("settings.video.length.description")}
       editable
+      belowWhenNarrow
     >
       <LengthControl label={label} labelId={labelId} />
     </FactRow>

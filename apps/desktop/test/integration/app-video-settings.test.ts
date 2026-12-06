@@ -23,7 +23,7 @@ afterEach(async () => {
 });
 
 /** A copy of hello-short, opened in a fresh window, with Settings open on its Project tab. */
-async function openVideo(): Promise<{ file: string; a: AppHarness }> {
+async function openVideo(zoom = 1): Promise<{ file: string; a: AppHarness }> {
   const dir = mkdtempSync(join(tmpdir(), "kinetic-video-"));
   temps.push(dir);
   const proj = join(dir, "hello-short");
@@ -34,6 +34,13 @@ async function openVideo(): Promise<{ file: string; a: AppHarness }> {
   writeFileSync(file, up.text);
   const a = await launchApp({ size: [1280, 800] });
   app = a;
+  if (zoom !== 1) {
+    const base = (await a.ui("window.devicePixelRatio")) as number;
+    await a.ui(`window.kinetic.window.setZoom(${zoom})`);
+    await a.waitFor(`Math.abs(window.devicePixelRatio / ${base} - ${zoom}) < 0.05`, {
+      label: "the interface size applied",
+    });
+  }
   await a.ui(`window.kinetic.project.open(${JSON.stringify(proj)}).then(() => 0)`);
   await a.waitFor("!!window.__kineticPreview.store.getState().project", {
     label: "the project opened",
@@ -83,6 +90,25 @@ async function closeAndUndo(a: AppHarness) {
   press(a, "Z", ["control"]);
   await a.whenSettled();
 }
+
+/**
+ * The Length choice shows whole: as wide as its longest choice (a copy at its natural width
+ * says how wide that is), and the choice and the box stay left of the row's badge slots.
+ */
+const LENGTH_WHOLE = `(() => {
+  const s = document.querySelector('.k-settings-pane .k-settings-length select');
+  const copy = s.cloneNode(true);
+  copy.style.width = 'max-content';
+  copy.style.position = 'absolute';
+  document.body.append(copy);
+  const natural = copy.getBoundingClientRect().width;
+  copy.remove();
+  const row = s.closest('.k-settings-row');
+  const end = row.querySelector('.k-settings-states').getBoundingClientRect().left;
+  const box = row.querySelector('.k-inline-num-box').getBoundingClientRect();
+  const r = s.getBoundingClientRect();
+  return { whole: r.width + 0.5 >= natural, inRow: r.right <= end + 0.5 && box.right <= end + 0.5 };
+})()`;
 
 /** The project's length at `fps`, rescaled from `s` as a frame rate change does (#107). */
 const lengthAt = (s: Record<string, unknown>, fps: number) =>
@@ -199,4 +225,25 @@ describe("Video settings in Settings", () => {
     await closeAndUndo(a);
     expect(settingsIn(file)).toEqual(before);
   });
+
+  it.each([1, 2])(
+    "at Interface Size %dx the Length choice shows whole, and a change moves nothing",
+    async (zoom) => {
+      const { a } = await openVideo(zoom);
+      await a.whenSettled();
+      expect(await a.ui(LENGTH_WHOLE)).toEqual({ whole: true, inRow: true });
+      const rows = await a.ui(ROWS);
+      await a.ui(`document.querySelector('.k-settings-pane .k-settings-length select').focus()`);
+      press(a, "Up");
+      await a.whenSettled();
+      expect(
+        await a.ui(
+          "window.__kineticPreview.store.getState().project.load.project.settings.durationFrames",
+        ),
+      ).toBe("fit");
+      expect(await a.ui(ROWS)).toEqual(rows);
+      expect(await a.ui(LENGTH_WHOLE)).toEqual({ whole: true, inRow: true });
+      await shot(a, `length-${zoom}x`);
+    },
+  );
 });
