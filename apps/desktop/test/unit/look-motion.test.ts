@@ -30,6 +30,8 @@ const TOKENS = join(UI_DIR, "look", "tokens.css");
 
 /** Every `*_MS` constant in src/ui is a timer: what it waits for. None of them is motion. */
 const TIMERS: Record<string, string> = {
+  APPLIES_TO_BUDGET_MS:
+    "how long one Inspector section's appliesTo may run before it counts as slow (three in a row turn it off)",
   HOVER_DELAY_MS: "how long the pointer rests on a control before its tooltip opens",
   DROP_HOLD_MS: "how long playback holds a dropped frame before it shows a new one",
   TOAST_MS: "how long a toast stays before it dismisses itself",

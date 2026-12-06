@@ -371,7 +371,9 @@ export interface ApiInspectorSection {
   title: ApiText;
   /**
    * Whether it shows for this selection: a pure function of its two arguments (both frozen), true
-   * or false, called often. A throw or anything else counts as false.
+   * or false, called often. A throw or anything else counts as false. It may only read: any API
+   * call that changes something throws inside it. Over 16 ms three calls in a row turns the
+   * section off until the app restarts.
    */
   appliesTo(selection: ApiSelection, project: ProjectSnapshot | null): boolean;
   /** Gets the API object it was registered through and the selection it shows. */

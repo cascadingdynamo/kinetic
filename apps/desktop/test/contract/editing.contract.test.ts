@@ -734,6 +734,104 @@ describe("api.registerInspectorSection", () => {
     expect(applies("ext.vague")).toBe(false);
   });
 
+  it("appliesTo can't change anything: edits, registrations, toasts and settings are refused", async () => {
+    open();
+    const api = apiWithTitle();
+    offs.push(
+      api.registerStrings("en", {
+        "ext.change.nudge": { text: "Nudge Clip", slot: "menu", note: "History entry." },
+      }),
+    );
+    const outcomes: Promise<string>[] = [];
+    const attempt = (what: string, fn: () => unknown) => {
+      try {
+        outcomes.push(
+          Promise.resolve(fn()).then(
+            () => `${what}: allowed`,
+            (e: Error) => `${what}: ${e.message}`,
+          ),
+        );
+      } catch (e) {
+        outcomes.push(Promise.resolve(`${what}: ${(e as Error).message}`));
+      }
+    };
+    offs.push(
+      api.registerInspectorSection(
+        section(api, {
+          appliesTo: () => {
+            attempt("edit", () => api.project.applyOperations([move("box", 200)], label()));
+            attempt("toast", () => api.toast(api.t("ext.section.title")));
+            attempt("register", () =>
+              api.registerInspectorSection(section(api, { id: "ext.other" })),
+            );
+            attempt("setting", () => api.settings.set("ext.a.b", 1));
+            attempt("copy", () => api.copyText("x"));
+            attempt("command", () => api.runCommand("ext.none"));
+            // reading is fine
+            api.project.get();
+            api.words.prop("Rect", ["w"]);
+            return true;
+          },
+        }),
+      ),
+    );
+    const s = inspectorSections().find((x) => x.id === "ext.size");
+    expect(s?.appliesTo(getProjectSelection())).toBe(true);
+    const lines = await Promise.all(outcomes);
+    expect(lines).toHaveLength(6);
+    for (const line of lines) expect(line).toMatch(/appliesTo must not change anything/);
+    expect(asked).toEqual([]);
+    expect(inspectorSections().some((x) => x.id === "ext.other")).toBe(false);
+  });
+
+  it("a section whose appliesTo is slow again and again is turned off, reported once", () => {
+    open();
+    const api = apiWithTitle();
+    let t = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => t);
+    let calls = 0;
+    offs.push(
+      api.registerInspectorSection(
+        section(api, {
+          appliesTo: () => {
+            calls++;
+            t += 50; // each call takes 50 ms
+            return true;
+          },
+        }),
+      ),
+    );
+    const s = inspectorSections().find((x) => x.id === "ext.size");
+    const sel = getProjectSelection();
+    expect(s?.appliesTo(sel)).toBe(true);
+    expect(s?.appliesTo(sel)).toBe(true);
+    expect(s?.appliesTo(sel)).toBe(false); // the third slow call in a row turns it off
+    expect(s?.appliesTo(sel)).toBe(false);
+    expect(calls).toBe(3); // never asked again
+    vi.restoreAllMocks();
+  });
+
+  it("an occasional slow call doesn't turn it off", () => {
+    open();
+    const api = apiWithTitle();
+    let t = 0;
+    let n = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => t);
+    offs.push(
+      api.registerInspectorSection(
+        section(api, {
+          appliesTo: () => {
+            t += ++n % 2 === 0 ? 50 : 1;
+            return true;
+          },
+        }),
+      ),
+    );
+    const s = inspectorSections().find((x) => x.id === "ext.size");
+    for (let i = 0; i < 10; i++) expect(s?.appliesTo(getProjectSelection())).toBe(true);
+    vi.restoreAllMocks();
+  });
+
   it("is removed when its extension stops", () => {
     const ext: ExtensionModule = {
       id: "sections",

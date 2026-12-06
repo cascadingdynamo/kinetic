@@ -841,6 +841,47 @@ function appFacts(facts: MachineFacts): KineticApi["app"] {
  * An API object plus a way to undo everything registered (and subscribed) through it. `name` is
  * the extension's name as shown (`nameOf`): its commands carry it as their `source`.
  */
+/** Inside an `appliesTo` (any section's): nothing may change anything then (review I4). */
+let inPredicate = 0;
+
+function notInPredicate(): void {
+  if (inPredicate > 0)
+    throw new Error(
+      "appliesTo must not change anything: it is asked as often as the Inspector draws. Read only, and return true or false",
+    );
+}
+
+/** Runs an `appliesTo`: a host callback (never the user's action) that may only read. */
+function asPredicate<T>(fn: () => T): T {
+  inPredicate++;
+  try {
+    return asCallback(fn);
+  } finally {
+    inPredicate--;
+  }
+}
+
+/**
+ * How long one `appliesTo` call may take (ms), and how many slow calls in a row turn its section
+ * off for the session. It runs on the UI thread and can't be stopped midway (true preemption needs
+ * the extension isolation of #16), so a section that keeps freezing the UI stops being asked.
+ */
+export const APPLIES_TO_BUDGET_MS = 16;
+export const SLOW_IN_A_ROW = 3;
+
+interface Budget {
+  slow: number;
+  off: boolean;
+}
+
+/** Counts a call that took `ms`; true when it just turned the section off. */
+function overBudget(b: Budget, ms: number): boolean {
+  b.slow = ms > APPLIES_TO_BUDGET_MS ? b.slow + 1 : 0;
+  if (b.off || b.slow < SLOW_IN_A_ROW) return false;
+  b.off = true;
+  return true;
+}
+
 function buildApi(owner: string, deps: HostDeps, name?: string): { api: KineticApi; undo(): void } {
   listenForUserInput();
   if (typeof owner !== "string" || !OWNER.test(owner) || owner === KINETIC)
@@ -862,8 +903,13 @@ function buildApi(owner: string, deps: HostDeps, name?: string): { api: KineticA
       await). From then on nothing it asks for stays: a registration throws, and a subscription
       is removed at once. */
   let disposed = false;
-  const running = () => {
+  const alive = () => {
     if (disposed) throw new Error(`"${owner}" has stopped; it can't register or save anything`);
+  };
+  /** Alive, and not inside an `appliesTo`: anything that changes something calls it. */
+  const running = () => {
+    alive();
+    notInPredicate();
   };
   const track = (off: Unregister): Unregister => {
     if (disposed) {
@@ -999,6 +1045,7 @@ function buildApi(owner: string, deps: HostDeps, name?: string): { api: KineticA
       if (inspectorSections().filter((x) => x.owner === owner).length >= MAX_INSPECTOR_SECTIONS)
         throw new Error(`An extension has at most ${MAX_INSPECTOR_SECTIONS} Inspector sections`);
       const predicate = appliesTo as ApiInspectorSection["appliesTo"];
+      const budget: Budget = { slow: 0, off: false };
       return track(
         registerRuntimeInspectorSection({
           id,
@@ -1009,8 +1056,10 @@ function buildApi(owner: string, deps: HostDeps, name?: string): { api: KineticA
           api,
           // the predicate sees frozen copies only, and a throw or a non-boolean is false
           appliesTo(sel) {
+            if (budget.off) return false;
+            const started = performance.now();
             try {
-              const v: unknown = asCallback(() =>
+              const v: unknown = asPredicate(() =>
                 predicate(
                   sel === getProjectSelection()
                     ? currentSelection()
@@ -1018,6 +1067,13 @@ function buildApi(owner: string, deps: HostDeps, name?: string): { api: KineticA
                   currentSnapshot(),
                 ),
               );
+              if (overBudget(budget, performance.now() - started))
+                reportListener(
+                  predicate,
+                  `appliesTo of Inspector section "${id}"`,
+                  `slow ${SLOW_IN_A_ROW} times in a row (over ${APPLIES_TO_BUDGET_MS} ms each): the section is off until the app restarts`,
+                );
+              if (budget.off) return false;
               if (typeof v === "boolean") return v;
               reportListener(
                 predicate,
@@ -1049,7 +1105,10 @@ function buildApi(owner: string, deps: HostDeps, name?: string): { api: KineticA
       const shown = checkedText("A toast's text", text);
       useStore.getState().toast(shown as ApiText, tone);
     },
-    copyText: (text) => deps.copyText(text),
+    copyText: (text) => {
+      notInPredicate();
+      return deps.copyText(text);
+    },
     registerCheckSource(source) {
       running();
       // the registry reads the id again and again: give it one that can't change
