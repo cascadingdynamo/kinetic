@@ -286,7 +286,7 @@ describe.skipIf(!realExtraWindows())("Settings in its own window (#120)", () => 
     await vi.waitFor(async () => expect(await own(probe)).toBe(""), { timeout: INPUT_WAIT_MS });
   });
 
-  it("its title is in the app's language (R7)", async () => {
+  it("its title is in the app's language, and follows a change while it is open (R7, review M2)", async () => {
     const fixtures = join(dirname(fileURLToPath(import.meta.url)), "../fixtures/locales");
     const locales = mkdtempSync(join(tmpdir(), "kinetic-locales-"));
     temps.push(locales);
@@ -304,6 +304,15 @@ describe.skipIf(!realExtraWindows())("Settings in its own window (#120)", () => 
     app = await launchApp({ size: [900, 650], userDataDir: dir, localesDir: locales });
     const s = await openSettingsWindow(app);
     expect(await s.title()).toBe("Einstellungen");
+    // the language changed while it is open: the page loads it again (as at start), and the
+    // window's title follows (windows/mount.ts, onLocaleChange)
+    await app.ui(
+      `window.__kineticTest.settings.setValue("kinetic.appearance.language", "en").then(() => 0)`,
+    );
+    await app.ui("window.__kineticTest.loadLanguage().then(() => 0)");
+    await vi.waitFor(async () => expect(await s.title()).toBe("Settings"), {
+      timeout: INPUT_WAIT_MS,
+    });
   });
 
   it("a restart-needing change, then the window gone without its close: main asks, once (R8)", async () => {

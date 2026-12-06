@@ -102,8 +102,11 @@ exposeForTests("__kineticTest", {
       while the ending runs. */
   onEnding,
   confirmEdit,
-  /** Opens the Settings dialog on a target, as "Open settings" on the editor warning does. */
+  /** Opens the Settings window on a target, as "Open settings" on the editor warning does. */
   openSettings,
+  /** Loads the stored language again, as the page does at start: a test of what follows a
+      language change while a window is open (R7). */
+  loadLanguage: () => loadLanguage(),
   /** New Project: open it as File → New Project… will, and add a template to this page's
       registry (an `<owner>.<name>` id; main does not know it, so Create refuses it);
       `addTemplates(n)` adds `test.t1`… to the page's and main's registries (Create works). */
