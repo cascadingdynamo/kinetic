@@ -20,6 +20,7 @@
  * element; and no string holds a class the kit writes in its markup (`kitClasses()`).
  */
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   checkOptOuts,
@@ -40,6 +41,7 @@ import {
   selectedClasses,
   selectors,
   stripComments,
+  UI_DIR,
   uiSources,
 } from "./look-scan.js";
 
@@ -659,7 +661,18 @@ export function interactiveFindings(file: string, src: string): string[] {
  * that only exists once pieces are joined (`"k-" + "btn"`) is reported on the joined line.
  */
 export function kitClassFindings(file: string, src: string, kit: Set<string>): string[] {
-  const isKit = (name: string): boolean => kit.has(name) || kit.has(name.split("--")[0] as string);
+  return classLineFindings(
+    file,
+    src,
+    (name) => kit.has(name) || kit.has(name.split("--")[0] as string),
+  );
+}
+
+/**
+ * The lines that write a `k-*` class name `flagged` picks, as `kitClassFindings` reads them: a
+ * name as written on its own line, one that exists only once pieces are joined on the joined line.
+ */
+function classLineFindings(file: string, src: string, isKit: (name: string) => boolean): string[] {
   const TOKEN = /(?<![\w-])k-[a-z0-9][\w-]*/gi;
   const count = new Map<string, number>();
   const found: string[] = [];
@@ -815,6 +828,90 @@ const INTERACTIVE_OPT_OUTS: Record<string, OptOut> = {
     "the command palette is one combobox widget; becomes a kit ListBox if a second list needs it",
 };
 const KIT_CLASS_OPT_OUTS: Record<string, OptOut> = {};
+
+/**
+ * Which stylesheet selects each class outside the kit (its owner; "each class is styled by one
+ * stylesheet" keeps it one), by the class as written and by its base (`k-x--y` is `k-x`'s).
+ */
+function classOwners(): Map<string, string> {
+  const owners = new Map<string, string>();
+  for (const f of outsideKit("css"))
+    for (const c of selectedClasses(read(f))) owners.set(c, rel(f));
+  return owners;
+}
+
+/** The stylesheets a script imports, as paths under `ui/`. */
+export function importedStylesheets(file: string, src: string): Set<string> {
+  const out = new Set<string>();
+  const dir = file.split("/").slice(0, -1);
+  for (const m of stripComments(src, "ts").matchAll(
+    /\bimport\s*(?:[^"';]*?\bfrom\s*)?["']([^"']+\.css)["']/g,
+  )) {
+    const parts = [...dir];
+    for (const p of (m[1] as string).split("/")) {
+      if (p === "..") parts.pop();
+      else if (p !== ".") parts.push(p);
+    }
+    out.add(parts.join("/"));
+  }
+  return out;
+}
+
+/**
+ * #258 (after #204): the lines of `file` (a path under `ui/`) that write a class whose owner
+ * stylesheet (`owners`) is neither in the script's own folder nor one it imports. A class lives
+ * with its owner: a script that writes another folder's class borrows a look that can change
+ * under it.
+ */
+export function foreignClassFindings(
+  file: string,
+  src: string,
+  owners: Map<string, string>,
+): string[] {
+  const folder = file.split("/").slice(0, -1).join("/");
+  const imported = importedStylesheets(file, src);
+  return classLineFindings(join(UI_DIR, file), src, (name) => {
+    const owner = owners.get(name) ?? owners.get(name.split("--")[0] as string);
+    if (owner === undefined) return false;
+    return owner.split("/").slice(0, -1).join("/") !== folder && !imported.has(owner);
+  });
+}
+
+/** Opt-outs: a class that is truly another folder's contract. Reason required; stale ones fail. */
+const FOREIGN_CLASS_OPT_OUTS: Record<string, OptOut> = {
+  'commands/ShortcutList.tsx: <p className="k-palette-empty">{t("shortcuts.none")}</p>':
+    "#204: ShortcutList shows the kit's EmptyState instead (b729e672 on fix/bug-batch-215-206-204); this entry goes stale once that is merged",
+  'output/OutputPanel.tsx: <div className="k-panel k-output" data-panel-body="output" ref={root}>':
+    "moved in this branch (#258): the panel frame",
+  'panels/Checks.tsx: <div className="k-panel" data-panel-body="checks">':
+    "moved in this branch (#258): the panel frame",
+  'panels/Checks.tsx: <div className="k-panel k-checks" data-panel-body="checks">':
+    "moved in this branch (#258): the panel frame",
+  'panels/Placeholder.tsx: <div className="k-panel" data-placeholder={id}>':
+    "moved in this branch (#258): the panel frame",
+  'panels/preview/PreviewPanel.tsx: <div className="k-panel k-preview-away" data-panel-away="preview" />':
+    "moved in this branch (#258): the panel frame",
+  'panels/preview/PreviewPanel.tsx: className={full ? "k-panel k-preview k-preview--full" : "k-panel k-preview"}':
+    "moved in this branch (#258): the panel frame",
+  'panels/preview/PreviewPanel.tsx: <div className="k-panel" data-panel-body="preview">':
+    "moved in this branch (#258): the panel frame",
+  'shell/Dock.tsx: <div ref={ref} className="k-dock-host" data-dock />':
+    "moved in this branch (#258): the dock host",
+  'shell/SettingsDialog.tsx: className="k-settings-group"':
+    "moved in this branch (#258): the Settings dialog",
+  'shell/SettingsDialog.tsx: <h3 id={`${paneId}-group-${s.id}`} className="k-settings-group-title">':
+    "moved in this branch (#258): the Settings dialog",
+  'shell/SettingsDialog.tsx: className="k-settings"':
+    "moved in this branch (#258): the Settings dialog",
+  'shell/SettingsDialog.tsx: <div className="k-settings-main">':
+    "moved in this branch (#258): the Settings dialog",
+  'shell/SettingsDialog.tsx: <div className="k-settings-nav">':
+    "moved in this branch (#258): the Settings dialog",
+  'shell/SettingsDialog.tsx: className="k-settings-pane"':
+    "moved in this branch (#258): the Settings dialog",
+  'shell/SettingsDialog.tsx: <span className="k-settings-swatch" style={{ backgroundColor: f.swatch }} />':
+    "moved in this branch (#258): the Settings dialog",
+};
 
 const KIT_CSS_OPT_OUTS: Record<string, OptOut> = {
   "layout/layout.css: body.k-dragging, body.k-dragging *":
@@ -1294,6 +1391,37 @@ describe("kit classes in markup", () => {
     for (const t of ["button", "span", "path", "label", "option", "hr", "circle"])
       expect(tags.has(t), t).toBe(true);
     for (const t of ["canvas", "video", "pre", "dd"]) expect(tags.has(t), t).toBe(false);
+  });
+
+  it("a script writes only classes its own folder's stylesheets, or one it imports, select (#258)", () => {
+    const owners = classOwners();
+    const found = outsideKit("script").flatMap((f) =>
+      foreignClassFindings(rel(f), read(f), owners),
+    );
+    const { unlisted, stale, noReason } = checkOptOuts(found, FOREIGN_CLASS_OPT_OUTS);
+    expect(unlisted).toEqual([]);
+    expect(stale).toEqual([]);
+    expect(noReason).toEqual([]);
+  });
+
+  it("the stylesheet-owner guard reads folders, imports and modifiers", () => {
+    const owners = new Map([
+      ["k-panel", "layout/layout.css"],
+      ["k-out", "output/output.css"],
+    ]);
+    const f = (file: string, src: string) => foreignClassFindings(file, src, owners);
+    expect(f("panels/A.tsx", '<div className="k-panel" />')).toEqual([
+      'panels/A.tsx: <div className="k-panel" />',
+    ]);
+    expect(f("panels/A.tsx", 'const c = "k-panel--wide";')).toHaveLength(1);
+    expect(f("panels/A.tsx", 'const c = "k-pa" + "nel";')).toHaveLength(1);
+    // its own folder, a stylesheet it imports, a class nobody styles, a look-alike
+    expect(f("layout/B.tsx", '<div className="k-panel" />')).toEqual([]);
+    expect(
+      f("panels/A.tsx", 'import "../layout/layout.css";\n<div className="k-panel" />'),
+    ).toEqual([]);
+    expect(f("panels/A.tsx", '<div className="k-mine k-panelish" />')).toEqual([]);
+    expect(f("output/deep/C.tsx", '<i className="k-out" />')).toHaveLength(1);
   });
 
   it("each class is styled by one stylesheet", () => {
