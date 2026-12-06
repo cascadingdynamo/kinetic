@@ -81,9 +81,20 @@ describe("the run-notes reporter", () => {
 });
 
 describe("a global setup's teardown that fails", () => {
-  it("is noted for the runner, then thrown as before", () => {
-    expect(() => failTeardown("tests left 1 temp folder")).toThrow("tests left 1 temp folder");
-    expect(lines()).toEqual([{ kind: "teardown", message: "tests left 1 temp folder" }]);
+  it("is noted for the runner, and thrown by the teardown that runs last, so the teardowns between still run (N2)", () => {
+    const last = teardownDone();
+    // global-setup's dist check fails first: tmp-guard's teardown after it must still run
+    expect(() => failTeardown("apps/desktop/dist changed during the run")).not.toThrow();
+    expect(() => failTeardown("tests left 1 temp folder")).not.toThrow();
+    expect(last).toThrow(/dist changed during the run\n[\s\S]*tests left 1 temp folder/);
+    // noted, and no note that every teardown ended cleanly
+    expect(lines()).toEqual([
+      { kind: "teardown", message: "apps/desktop/dist changed during the run" },
+      { kind: "teardown", message: "tests left 1 temp folder" },
+    ]);
+    // thrown once: the next run starts clean
+    teardownDone()();
+    expect(lines().at(-1)).toEqual({ kind: "teardown-done" });
   });
 
   it("every project lists the teardown-done setup first, so its teardown runs last (a guard)", () => {
