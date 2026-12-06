@@ -211,6 +211,9 @@ describe("the hidden wait (#182)", () => {
     const ended = makeEndRun({
       boundMs,
       hiddenBoundMs: hiddenWaitBoundMs(0, "win32"),
+      // the deadlines read this clock (fake time moves only the timers): the steps before the
+      // writes take no time here
+      now: () => 0,
       stopAgents: async () => {},
       savePage: async () => true,
       finishWrites: ({ strict, boundMs: ms, lateAfterMs }) =>
