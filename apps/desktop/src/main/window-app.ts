@@ -506,14 +506,11 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   // the close button is the quit: the ending runs while the page can still save (lettingGo: the
   // quit's own close after the ending passes)
   let quitting = false;
-  /** The quit's ending saw every write land. */
-  let quitWritten = false;
   holdQuitForWrites(
     app,
-    async () => {
+    () => {
       quitEnding = true;
-      quitWritten = await endRun();
-      return quitWritten;
+      return endRun();
     },
     {
       // a question holding the window's close cancels the quit: then nothing is ended
@@ -529,12 +526,12 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
       },
       // a launch turned the ending back: the app runs on, as after a question
       turnedBack: () => later.turnedBack(),
-      exiting: () => {
-        endRun.aboutToExit();
-        // every write landed, so nothing of this run can undo a new one's: a launch in its last
-        // milliseconds starts its own instance instead of being lost (a system quit keeps it)
-        if (quitWritten && !systemQuitting()) app.releaseSingleInstanceLock();
-      },
+      // The single-instance lock is kept until the process exits: after this, Chromium still
+      // runs its whole shutdown on the profile (Local State, Preferences, the GPU and code
+      // caches), so a launch let in now would start a second browser on the same profile
+      // (on Windows: cache access-denied errors, Preferences overwritten). A launch in these
+      // last milliseconds is logged and lost instead (later-launch.ts).
+      exiting: () => endRun.aboutToExit(),
     },
   );
   holdWindowClose(window, {

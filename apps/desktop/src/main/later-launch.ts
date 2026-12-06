@@ -8,7 +8,10 @@
  * then. The user asked for Kinetic, so Kinetic stays. Once the app will exit whatever comes (the
  * point of no return, `aboutToExit`: the moment before a quit lets go, a restart's relaunch, the
  * test driver's and the smoke check's exit, a system quit), a launch can't turn it back; it is
- * logged and not opened. That window is a few milliseconds for a user's quit.
+ * logged and not opened. That window is a few milliseconds for a user's quit. The lock isn't let
+ * go early to save it: Chromium still shuts down on the profile after that point, and a second
+ * browser on the same profile clashes with it (on Windows, cache access-denied errors and
+ * Preferences overwritten).
  *
  * Why not start the new launch beside the ending one (release the lock when the window hides):
  * the settings stores write whole files from memory with no lock between processes, so the old
