@@ -29,6 +29,14 @@ export const DEFAULT_FRAME_TIMEOUT_MS = 3000;
 /** Same limit as the render host's stall guard. */
 export const DEFAULT_STALL_TIMEOUT_MS = 30000;
 
+/**
+ * The watchdog's hold, which the integration tests set (window.__kineticPreview, test hooks
+ * only): while `until` is set, a watchdog that fires waits for it before it stops the worker. A
+ * test then checks what happens while a draw() hangs by events, not by racing the 3 s timer on a
+ * loaded machine. Unset (always, outside tests) it changes nothing.
+ */
+export const watchdogHold: { until: Promise<void> | null } = { until: null };
+
 export interface PreviewFrame {
   /** The caller owns it: `close()` it once it has been shown, or its memory stays held. */
   bitmap: ImageBitmap;
@@ -252,10 +260,13 @@ export class PreviewWorker {
       case "drawing":
         clearTimeout(this.timer);
         this.drawing = true;
-        this.timer = setTimeout(
-          () => this.restart(m.clipId, m.component, m.frame),
-          this.frameTimeoutMs,
-        );
+        this.timer = setTimeout(() => {
+          const stop = () => this.restart(m.clipId, m.component, m.frame);
+          const held = watchdogHold.until;
+          if (!held) stop();
+          // still frozen on that clip once the hold ends (nothing else ends a hung draw())
+          else void held.then(() => !this.disposed && this.drawing && stop());
+        }, this.frameTimeoutMs);
         return;
       case "drew":
         this.drawing = false;

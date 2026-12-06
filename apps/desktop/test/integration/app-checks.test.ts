@@ -346,6 +346,11 @@ describe("checks", () => {
     // project that had simply ended (playback stops at its last frame) read as "playback stopped".
     await a.ui(`${STORE}.setLoop(true)`);
     expect(await a.ui(`${STORE}.playback.loop`)).toBe(true);
+    // The watchdog waits for the test (its hold) once it fires: the checks below run while
+    // draw() hangs whatever the load, rather than racing the watchdog's 3 s timer.
+    await a.ui(
+      "window.__kineticPreview.watchdogHold.until = new Promise((r) => { window.__releaseWatchdog = r; }), 0",
+    );
     press(a, "Space");
     await vi.waitFor(async () => expect(await a.ui(`${STORE}.playback.playing`)).toBe(true), {
       timeout: INPUT_WAIT_MS,
@@ -358,11 +363,10 @@ describe("checks", () => {
     expect(await a.ui(`${STORE}.clipErrors.length`)).toBe(0); // still hanging, not yet stopped
     // The UI thread never runs component code (spec: rendering runs in a worker), so it keeps
     // running tasks while draw() hangs. Counted, not timed (#121): the page runs five tasks,
-    // 100 ms apart, and notes for each whether the clip had been stopped yet. All five run, and
-    // the first runs while the hang is live. Were draw() on the UI thread, the page could run
-    // nothing until the hang ended (the watchdog's own timer is a task on that thread too), so
-    // this call would never answer. Neither a latency bound in ms nor "all five before the
-    // watchdog" is asked: load delays tasks and the watchdog's 3 s timer alike, so either would
+    // 100 ms apart, and notes for each whether the clip had been stopped yet. All five run
+    // while the hang is live: the watchdog is held, so none can see the clip stopped, whatever
+    // the load. Were draw() on the UI thread, the page could run nothing until the hang ended,
+    // so this call would never answer. No latency bound in ms: load delays tasks, so it would
     // judge the machine, not the code.
     const stopped = (await a.ui(`(async () => {
       const seen = [];
@@ -373,8 +377,14 @@ describe("checks", () => {
       }
       return seen;
     })()`)) as boolean[];
-    expect(stopped).toHaveLength(5);
-    expect(stopped[0], "the first task ran while draw() still hung").toBe(false);
+    expect(stopped, "all five tasks ran while draw() still hung").toEqual([
+      false,
+      false,
+      false,
+      false,
+      false,
+    ]);
+    await a.ui("window.__kineticPreview.watchdogHold.until = null, window.__releaseWatchdog(), 0");
 
     // The watchdog stops the clip: an error row appears, the picture shows the placeholder.
     await vi.waitFor(
