@@ -203,12 +203,15 @@ interface Answer {
 
 /** The open question: it keeps its own box. */
 function Question({
+  depth,
   options,
   optionLabel,
   open,
   onAnswer,
   onClosed,
 }: {
+  /** Its depth (`question-queue.ts`): its action's questions go over it. */
+  depth: number;
   options: ConfirmOptions;
   optionLabel: Text<"label"> | undefined;
   open: boolean;
@@ -223,7 +226,7 @@ function Question({
     if (!run) return onAnswer({ yes: true, ticked, says: [] });
     try {
       // a question the action asks is shown over this one, never queued behind it
-      const says = await queue.duringAction(() =>
+      const says = await queue.duringAction(depth, () =>
         settledAnswer({ run, afterwards }, ticked, setPhase),
       );
       onAnswer({ yes: true, ticked, says });
@@ -274,7 +277,14 @@ async function show(
   });
   const answer = await new Promise<Answer>((resolve) => {
     r.render(
-      <Question key={key} options={options} optionLabel={optionLabel} open onAnswer={resolve} />,
+      <Question
+        key={key}
+        depth={depth}
+        options={options}
+        optionLabel={optionLabel}
+        open
+        onAnswer={resolve}
+      />,
     );
   });
   release();
@@ -282,6 +292,7 @@ async function show(
     r.render(
       <Question
         key={key}
+        depth={depth}
         options={options}
         optionLabel={optionLabel}
         open={false}

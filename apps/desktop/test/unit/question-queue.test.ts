@@ -49,7 +49,7 @@ describe("the question queue", () => {
     const outer = q.enqueue(async (depth) => {
       order.push(`outer shown at ${depth}`);
       // the user chose the action: it runs with the outer question open and busy
-      return q.duringAction(async () => {
+      return q.duringAction(depth, async () => {
         const inner = await q.enqueue(async (d) => {
           order.push(`inner shown at ${d}`);
           return "yes";
@@ -66,10 +66,10 @@ describe("the question queue", () => {
     const q = createQuestionQueue();
     const order: string[] = [];
     let later: Promise<void> = Promise.resolve();
-    const outer = q.enqueue(() =>
-      q.duringAction(async () => {
+    const outer = q.enqueue((d0) =>
+      q.duringAction(d0, async () => {
         await q.enqueue((d1) =>
-          q.duringAction(async () => {
+          q.duringAction(d1, async () => {
             await q.enqueue(async (d2) => {
               order.push(`deepest at ${d2} (its parent at ${d1})`);
             });
@@ -89,12 +89,29 @@ describe("the question queue", () => {
 
   it("a failed action still lets the next question through", async () => {
     const q = createQuestionQueue();
-    const failed = q.enqueue(() =>
-      q.duringAction(async () => {
+    const failed = q.enqueue((d) =>
+      q.duringAction(d, async () => {
         throw new Error("boom");
       }),
     );
     await expect(failed).rejects.toThrow("boom");
+    expect(await within(q.enqueue(async (d) => d))).toBe(0);
+  });
+
+  it("the depth comes from the asking question: two actions on one depth put the next one over them, not two (review)", async () => {
+    const q = createQuestionQueue();
+    let release: () => void = () => {};
+    const held = new Promise<void>((r) => {
+      release = r;
+    });
+    // an earlier depth-0 question's action still settling, while another's asks
+    const earlier = q.duringAction(0, () => held);
+    const asked = q.duringAction(0, () => q.enqueue(async (d) => d));
+    expect(await within(asked)).toBe(1);
+    release();
+    await earlier;
+    // a deeper question's action: one over it
+    expect(await within(q.duringAction(2, () => q.enqueue(async (d) => d)))).toBe(3);
     expect(await within(q.enqueue(async (d) => d))).toBe(0);
   });
 });
