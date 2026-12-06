@@ -202,6 +202,9 @@ describe("withWriteLock", () => {
       startOf: () => undefined,
       bootId: () => undefined,
       waitMs: 60_000,
+      // a poll a second: the property is the same (a beat every 2 s, never 5 s unchanged), in 60
+      // polls, not 2400 (at 25 ms, a loaded machine took past the test's 5 s)
+      pollMs: 1_000,
       ...c,
     });
     await expect(r).rejects.toThrow(WriteLocked);
@@ -225,6 +228,7 @@ describe("withWriteLock", () => {
       bootId: () => "boot-1",
       uptime: () => 600,
       waitMs: 30_000,
+      pollMs: 1_000, // as above: 30 polls, not 1200
       ...c,
     });
     await expect(r).rejects.toThrow(WriteLocked);
