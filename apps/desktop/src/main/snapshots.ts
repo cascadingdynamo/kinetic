@@ -212,12 +212,9 @@ export class ProjectSnapshots {
       const files: Files = new Map([
         ["project.json", bytes ?? (await this.io.readFile(join(this.projectDir, "project.json")))],
       ]);
-      await this.readText(join(this.projectDir, "components"), "components", files);
-      const size = [...files.values()].reduce((n, b) => n + b.length, 0);
-      if (files.size > MAX_SNAPSHOT_FILES || size > MAX_SNAPSHOT_BYTES)
-        throw new TooBig(
-          `the project's components are too many or too large to copy (${files.size} files, ${Math.ceil(size / 1024 / 1024)} MB; at most ${MAX_SNAPSHOT_FILES} files and ${MAX_SNAPSHOT_BYTES / 1024 / 1024} MB)`,
-        );
+      // counted while reading: past the cap nothing more is read (a huge folder costs no more)
+      const tally = { bytes: (files.get("project.json") as Buffer).length };
+      await this.readText(join(this.projectDir, "components"), "components", files, tally);
       const newest = (await listSnapshots(this.projectDir, this.io)).at(-1);
       if (newest !== undefined && sameFiles(files, await this.readSnapshot(newest)))
         return { ok: true, name: newest };
@@ -277,17 +274,32 @@ export class ProjectSnapshots {
     }
   }
 
-  /** Reads the text files under `from` (links never followed) into `files`, as `<as>/<path>`. */
-  private async readText(from: string, as: string, files: Files): Promise<void> {
+  /** Reads the text files under `from` (links never followed) into `files`, as `<as>/<path>`,
+      adding their bytes to `tally`. Rejects with `TooBig` before reading a file that would pass
+      `MAX_SNAPSHOT_FILES` or `MAX_SNAPSHOT_BYTES` (by its size on disk). */
+  private async readText(
+    from: string,
+    as: string,
+    files: Files,
+    tally: { bytes: number },
+  ): Promise<void> {
     if ((await kindOf(this.io, from)) !== "dir") return;
     for (const name of (await this.io.readdir(from)).sort()) {
       const src = join(from, name);
       const kind = await kindOf(this.io, src);
-      if (kind === "dir") await this.readText(src, `${as}/${name}`, files);
+      if (kind === "dir") await this.readText(src, `${as}/${name}`, files, tally);
       else if (kind === "file") {
-        if ((await this.io.lstat(src)).size > MAX_TEXT_BYTES) continue;
+        const size = (await this.io.lstat(src)).size;
+        if (size > MAX_TEXT_BYTES) continue;
+        if (files.size + 1 > MAX_SNAPSHOT_FILES || tally.bytes + size > MAX_SNAPSHOT_BYTES)
+          throw new TooBig(
+            `the project's components are too many or too large to copy (at most ${MAX_SNAPSHOT_FILES} files and ${MAX_SNAPSHOT_BYTES / 1024 / 1024} MB)`,
+          );
         const data = await this.io.readFile(src);
-        if (isText(data)) files.set(`${as}/${name}`, data);
+        if (!isText(data)) continue;
+        files.set(`${as}/${name}`, data);
+        // as the check counted it (a file that grew since its size was read counts as it is now)
+        tally.bytes += Math.max(size, data.length);
       }
     }
   }

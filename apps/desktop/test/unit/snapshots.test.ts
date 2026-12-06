@@ -21,9 +21,12 @@ import {
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
+import { ioOf } from "../../src/main/atomic-file.js";
 import {
   listSnapshots,
+  MAX_SNAPSHOT_BYTES,
   MAX_SNAPSHOT_FILES,
+  MAX_TEXT_BYTES,
   ProjectSnapshots,
   SNAPSHOT_EVERY_MS,
   type SnapshotSeam,
@@ -385,6 +388,52 @@ describe("a snapshot that can't be taken never stops an edit", () => {
     });
     expect(failures).toHaveLength(1);
     expect(await listSnapshots(dir)).toEqual([]);
+  });
+
+  it("the cap is counted while reading: past it, no more files are read", async () => {
+    const dir = project();
+    mkdirSync(join(dir, "components", "many"));
+    for (let i = 0; i < MAX_SNAPSHOT_FILES + 200; i++)
+      writeFileSync(join(dir, "components", "many", `f${i}.ts`), "x");
+    let reads = 0;
+    const { s } = snapshots(dir, {
+      io: {
+        readFile: async (path: string) => {
+          reads++;
+          return readFileSync(path);
+        },
+      },
+    });
+    expect(await s.take("open")).toMatchObject({ ok: false });
+    // project.json and the components up to one past the cap, never all of them
+    expect(reads).toBeLessThanOrEqual(MAX_SNAPSHOT_FILES + 2);
+  });
+
+  it("…and by size: a file that would pass the byte cap is never read", async () => {
+    const dir = project();
+    for (let i = 0; i < 20; i++) writeFileSync(join(dir, "components", `big${i}.ts`), "x");
+    let reads = 0;
+    const real = ioOf();
+    const { s } = snapshots(dir, {
+      io: {
+        // each component says it is 4 MB (the most a text file may be): 17 pass 64 MB
+        lstat: async (path: string) => {
+          const st = await real.lstat(path);
+          return path.endsWith(".ts")
+            ? Object.assign(Object.create(st), { size: MAX_TEXT_BYTES, isFile: () => true })
+            : st;
+        },
+        readFile: async (path: string) => {
+          reads++;
+          return readFileSync(path);
+        },
+      },
+    });
+    expect(await s.take("open")).toEqual({
+      ok: false,
+      reason: expect.stringContaining("too many or too large to copy"),
+    });
+    expect(reads).toBeLessThanOrEqual(1 + MAX_SNAPSHOT_BYTES / MAX_TEXT_BYTES);
   });
 
   it("a failure waits its 10 minutes like a snapshot: one line, not one per edit", async () => {
