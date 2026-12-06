@@ -430,6 +430,31 @@ startWindowApp({
   // A shown window gets keyboard focus from the OS; the hidden off-screen one has to ask for it,
   // or the page never has focus and :focus / :focus-visible never match.
   app.window.focus();
+  // KINETIC_TEST_FOCUS_LOG=<file>: every window's focus and blur, and who asked a window for the
+  // focus (with the caller), for a focus race (flaky means bug: find who takes the focus)
+  const focusLog = process.env.KINETIC_TEST_FOCUS_LOG;
+  if (focusLog) {
+    const name = (w: BrowserWindow) =>
+      w === app.window
+        ? "main"
+        : (app.windows.keys().find((k) => app.windows.byKey(k) === w) ?? `#${w.id}`);
+    const note = (s: string) => appendFileSync(focusLog, `${Date.now()} ${process.pid} ${s}\n`);
+    const caller = () =>
+      (new Error().stack ?? "")
+        .split("\n")
+        .slice(3, 7)
+        .map((l) => l.trim())
+        .join(" < ");
+    electronApp.on("browser-window-focus", (_e, w) => note(`focus ${name(w)}`));
+    electronApp.on("browser-window-blur", (_e, w) => note(`blur ${name(w)}`));
+    for (const m of ["focus", "show", "moveTop", "restore"] as const) {
+      const was = BrowserWindow.prototype[m];
+      BrowserWindow.prototype[m] = function (this: BrowserWindow) {
+        note(`${m}() ${name(this)} < ${caller()}`);
+        return was.call(this);
+      };
+    }
+  }
   // How long an odd answer from the page waits for Electron to report why (see pageBound).
   const LOSS_GRACE_MS = 2000;
   // Page loss, for pageBound: counted for the whole run, so a step that ends after a crash or a

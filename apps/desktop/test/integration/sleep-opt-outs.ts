@@ -89,6 +89,12 @@ export const WAIT_LOOPS: Record<string, SleepOptOut> = {
       "meanwhile; bounded by SET_BOUNDS_WAIT_MS.",
     lines: ["await new Promise((r) => setTimeout(r, 10));"],
   },
+  "apps/desktop/test/integration/own-display.ts": {
+    reason:
+      "start: polls the file's own kwin's socket until it takes a connection (kwin says nothing " +
+      "when it is ready, as in the runner); ends when the compositor exits, bounded by START_MS.",
+    lines: ["await new Promise((r) => setTimeout(r, 50));"],
+  },
   "apps/desktop/test/integration/render-host.test.ts": {
     reason:
       "waitForLog and waitForReports poll files main writes (the session log, crash reports); " +

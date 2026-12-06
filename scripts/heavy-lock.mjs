@@ -1585,8 +1585,9 @@ export async function acquireHeavyLock({
  * one-file run, sampled every 2 s). The one place these numbers live.
  */
 export const MEMORY_MB = {
-  /** One Electron test app at its peak: main, GPU, utility and renderer processes. */
-  app: 340,
+  /** One Electron test app at its peak: main, GPU, utility and renderer processes (340), and its
+      test file's own display (a kwin of its own, about 80: own-display.ts; 2026-12-06). */
+  app: 420,
   /** The rest of an integration run: vitest and its workers, the build, the virtual display. */
   run: 380,
   /** The most test apps a run has open at once (vitest's workers, and one quitting). */

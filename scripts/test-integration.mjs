@@ -126,8 +126,13 @@ export function runnerMarks(realDisplay = false) {
   return { KINETIC_TEST_RUNNER: "1", ...(realDisplay ? { KINETIC_VDISPLAY_REAL: "1" } : {}) };
 }
 
-/** Env for the test run on the private Wayland socket: no path back to the real display. */
-export function kwinEnv(env, socket) {
+/**
+ * Env for the test run on the private Wayland socket: no path back to the real display. `kwin`:
+ * the compositor's path, with which each test file starts a private display of its own for its
+ * apps (apps/desktop/test/integration/own-display.ts: files running at once never share a window
+ * manager, so one app's window can't take the system's focus from another's).
+ */
+export function kwinEnv(env, socket, kwin) {
   const { DISPLAY: _d, ...rest } = env;
   const { WAYLAND_SOCKET: _s, ...clean } = rest;
   return {
@@ -135,8 +140,31 @@ export function kwinEnv(env, socket) {
     WAYLAND_DISPLAY: socket,
     ELECTRON_OZONE_PLATFORM_HINT: "wayland",
     KINETIC_VDISPLAY_ACTIVE: "1",
+    ...ownDisplayMarks("kwin", kwin),
   };
 }
+
+/** Env for the test run under xvfb-run; `xvfb`: the Xvfb server's path, for each test file's own
+    display (as `kwinEnv`), or null (then every app shares xvfb-run's). */
+export function xvfbEnv(env, xvfb) {
+  const { WAYLAND_DISPLAY: _w, ...rest } = env;
+  return {
+    ...rest,
+    KINETIC_VDISPLAY_ACTIVE: "1",
+    ELECTRON_OZONE_PLATFORM_HINT: "x11",
+    ...ownDisplayMarks("xvfb", xvfb),
+  };
+}
+
+/** What a test file needs to start a private display of its own (own-display.ts). */
+const ownDisplayMarks = (kind, tool) =>
+  tool
+    ? {
+        KINETIC_VDISPLAY_KIND: kind,
+        KINETIC_VDISPLAY_TOOL: tool,
+        KINETIC_VDISPLAY_SIZE: `${WIDTH}x${HEIGHT}`,
+      }
+    : {};
 
 function vitestArgs(extra) {
   const require = createRequire(import.meta.url);
@@ -637,7 +665,7 @@ async function runKwin(lock, kwin, extra) {
   // Its own process group, so a later run can kill vitest and Electron together if we are killed.
   vitestRun = spawnGuarded(lock, process.execPath, vitestArgs(extra), {
     stdio: "inherit",
-    env: { ...kwinEnv(process.env, socket), ...runnerMarks() },
+    env: { ...kwinEnv(process.env, socket, kwin), ...runnerMarks() },
     detached: true,
   });
   child = vitestRun.child;
@@ -654,7 +682,6 @@ async function runKwin(lock, kwin, extra) {
 
 function runXvfb(lock, xvfb, extra) {
   console.error(`tests run on a virtual X display (xvfb-run -s "${XVFB_SERVER_ARGS}")`);
-  const { WAYLAND_DISPLAY: _w, ...env } = process.env;
   // If Xvfb cannot start, xvfb-run prints why and exits non-zero, so the run fails.
   const run = spawnGuarded(
     lock,
@@ -662,12 +689,7 @@ function runXvfb(lock, xvfb, extra) {
     ["-a", "-s", XVFB_SERVER_ARGS, process.execPath, ...vitestArgs(extra)],
     {
       stdio: "inherit",
-      env: {
-        ...env,
-        KINETIC_VDISPLAY_ACTIVE: "1",
-        ELECTRON_OZONE_PLATFORM_HINT: "x11",
-        ...runnerMarks(),
-      },
+      env: { ...xvfbEnv(process.env, findOnPath("Xvfb")), ...runnerMarks() },
     },
   );
   run.child.on("error", (e) => {
