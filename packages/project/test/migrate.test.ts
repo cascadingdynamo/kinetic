@@ -690,3 +690,17 @@ describe("v2 to v3: clip content time (ADR 0014)", () => {
     expect(JSON.parse(t.text)).toEqual(r.json);
   });
 });
+
+describe("migrateText keeps a hand-written -0 (#264 review)", () => {
+  it("an upgrade from format 1 or 2 writes -0 as the file held it, and checks it exactly", () => {
+    for (const schemaVersion of [1, 2]) {
+      const text = `{"schemaVersion": ${schemaVersion}, "tracks": [{"id": "t", "clips": [{"id": "c", "props": {"x": -0, "a": {"keyframes": [{"frame": 0, "value": -0}]}}}]}]}`;
+      const r = migrateText(text, counter());
+      if ("problem" in r) throw new Error(r.problem.message);
+      expect(r.text.match(/-0\b/g)).toHaveLength(2);
+      const clipOf = (t: string) => JSON.parse(t).tracks[0].clips[0];
+      expect(Object.is(clipOf(r.text).props.x, -0)).toBe(true);
+      expect(Object.is(clipOf(r.text).props.a.keyframes[0].value, -0)).toBe(true);
+    }
+  });
+});

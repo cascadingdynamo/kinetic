@@ -8,7 +8,9 @@
  * firstDifference and isPlainJson in the shared walks are loops) or a gate.
  *
  * The scan reads source as text (TypeScript 7 has no JS API): a function, arrow or method
- * declaration and the lines indented under it, then a call of its own name there.
+ * declaration and the lines indented under it, then a call of its own name there, or the name
+ * passed on as a callback (`.map(walk)`, `.flatMap(ids)`). It does not see mutual recursion (two
+ * functions calling each other): a walk split that way needs the same care and a reviewer's eye.
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
@@ -25,6 +27,9 @@ const GATED = (what: string) => `after a depth gate: ${what}`;
 /** Calls another function of the same name (an import, a closure) or retries later (a frame, a
     promise): no recursion at all. */
 const NOT_RECURSION = "not recursion: another function of the same name, or a later retry";
+
+/** Hands itself to an event source to add or remove it (`removeListener(x, listener)`). */
+const LISTENER = "not recursion: a listener adding or removing itself";
 
 /** `<file>: <name>` → why recursing there can't overflow on user JSON. */
 const ALLOWED: Record<string, string> = {
@@ -78,6 +83,31 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/ui/look/kit/Menu.tsx: countEntries": "the app's own menus",
   "apps/desktop/src/ui/look/kit/Menu.tsx: flat": "the app's own menus",
   "apps/desktop/src/shared/safe-zones/builtins.ts: deepFreeze": "built-in constants",
+  "apps/desktop/src/ui/layout/validate.ts: walk": GATED(
+    "a saved layout (settings and state: checkPlainJson, parseJsonText)",
+  ),
+  "apps/desktop/src/ui/layout/api.ts: any": GATED("a layout validateLayout passed"),
+  "apps/desktop/src/ui/layout/dock-tree.ts: clone": GATED(
+    "the dock tree built from a checked layout",
+  ),
+  "apps/desktop/src/ui/layout/dock-tree.ts: leavesOf": GATED(
+    "the dock tree built from a checked layout",
+  ),
+  "apps/desktop/src/ui/layout/dock-tree.ts: shape": GATED(
+    "the dock tree built from a checked layout",
+  ),
+  "apps/desktop/src/ui/layout/presets.ts: ids": "the built-in presets' dock trees, made in code",
+  "apps/desktop/src/ui/layout/seams.ts: visit": GATED("the dock tree built from a checked layout"),
+  "apps/desktop/src/ui/layout/seams.ts: sigOf": GATED("the dock tree built from a checked layout"),
+  "packages/project/src/operations/about.ts: typesOf":
+    "an operation's payload schema, written in code",
+  "apps/desktop/src/main/smoke.ts: listener": LISTENER,
+  "apps/desktop/src/ui/extension-api/host.ts: un": LISTENER,
+  "apps/desktop/src/ui/layout/dockview-adapter.ts: done": LISTENER,
+  "apps/desktop/src/ui/shell/Dock.tsx: check": LISTENER,
+  "apps/desktop/src/ui/layout/keep-scroll.ts: again": NOT_RECURSION,
+  "apps/desktop/src/ui/panels/preview/playback.ts: tick": NOT_RECURSION,
+  "apps/desktop/src/ui/settled.ts: tick": NOT_RECURSION,
   "packages/engine/src/sandbox.ts: SandboxDate": NOT_RECURSION,
   "apps/desktop/src/main/project-session.ts: onWatchError": NOT_RECURSION,
   "apps/desktop/src/ui/extension-api/host.ts: registerCheckSource": NOT_RECURSION,
@@ -141,8 +171,10 @@ function selfCalling(): string[] {
             end++;
           }
           const body = [line.slice(m[0].length), ...lines.slice(i + 1, end)].join("\n");
+          const n = name.replace("$", "\\$");
+          // a call of its own name, or the name handed on as a callback (`.map(walk)`)
           const call = new RegExp(
-            `(?:^|[^\\w$.#])${name.replace("$", "\\$")}\\s*\\(|this\\.#?${name}\\s*\\(`,
+            `(?:^|[^\\w$.#])${n}\\s*\\(|this\\.#?${n}\\s*\\(|[(,]\\s*${n}\\s*[),]`,
           );
           if (call.test(body)) out.add(`${relative(REPO, file).split(sep).join("/")}: ${name}`);
           break;

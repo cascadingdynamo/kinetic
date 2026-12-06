@@ -19,8 +19,11 @@ import { getOperation, type OperationCall } from "@kinetic/project";
 /** Enough for a long session of edits; each is a 64-character hash. */
 const LIMIT = 100_000;
 
-/** JSON with every object's keys sorted, so the same call hashes the same however it was built. */
+/** JSON with every object's keys sorted, so the same call hashes the same however it was built.
+    -0 is written "-0" (JSON.stringify writes 0): an undo putting back a -0 the file held is
+    another call than one putting back 0 (#264). */
 function canonical(v: unknown): string {
+  if (Object.is(v, -0)) return "-0";
   if (Array.isArray(v)) return `[${v.map(canonical).join(",")}]`;
   if (typeof v === "object" && v !== null) {
     const o = v as Record<string, unknown>;

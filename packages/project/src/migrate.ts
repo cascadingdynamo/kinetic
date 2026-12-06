@@ -1,4 +1,5 @@
 import { type Member, type ObjectSpan, readJsonText, type TextEdit } from "./json-edit.js";
+import { sameDocument } from "./operations/self-check.js";
 import { parseProjectText } from "./parse.js";
 import type { Problem } from "./problems.js";
 import { CURRENT_SCHEMA_VERSION } from "./schema.js";
@@ -303,7 +304,8 @@ export function migrateText(
     return refuse(e instanceof Error ? e.message : String(e));
   }
   const check = parseProjectText(out);
-  if ("problem" in check || JSON.stringify(check.json) !== JSON.stringify(mem.json)) {
+  // exactly, -0 and key order included (JSON text would call -0 and 0 the same)
+  if ("problem" in check || !sameDocument(check.json, mem.json)) {
     return refuse("the edited text does not match the upgrade");
   }
   return { text: out, fromVersion: mem.fromVersion, problems: mem.problems };
