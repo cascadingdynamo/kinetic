@@ -41,6 +41,7 @@ import {
   RestartIcon,
   SafeZonesIcon,
   SearchIcon,
+  SelectionIcon,
   SettingsIcon,
   ShieldAlertIcon,
   StepBackIcon,
@@ -80,6 +81,7 @@ import { Select } from "./kit/Select.js";
 import { Slider } from "./kit/Slider.js";
 import { StatusItem } from "./kit/StatusItem.js";
 import { TextField } from "./kit/TextField.js";
+import { TimelineClip } from "./kit/TimelineClip.js";
 import { Toast, type ToastAction, ToastStack } from "./kit/Toast.js";
 import { Toggle } from "./kit/Toggle.js";
 import { Tooltip } from "./kit/Tooltip.js";
@@ -774,6 +776,35 @@ export function KitShowcase({
               ticks="auto"
               label={u("Playhead")}
             />
+            <div className="k-kit-tlclips" data-kit-tlclips>
+              <TimelineClip
+                id="title"
+                name={u("Title card")}
+                label={u("Title card")}
+                x={0}
+                w={150}
+                y={0}
+                selected
+                enabled
+                keys={[
+                  { frame: 0, x: 8, now: false },
+                  { frame: 12, x: 56, now: true },
+                ]}
+                onSelect={() => {}}
+              />
+              <TimelineClip
+                id="logo"
+                name={u("Logo reveal with a long name")}
+                label={u("Logo reveal with a long name")}
+                x={160}
+                w={110}
+                y={0}
+                selected={false}
+                enabled={false}
+                keys={[]}
+                onSelect={() => {}}
+              />
+            </div>
           </div>
           <ViewportDemo />
         </div>
@@ -1064,6 +1095,9 @@ export function KitShowcase({
           </Tile>
           <Tile name="LockIcon">
             <LockIcon />
+          </Tile>
+          <Tile name="SelectionIcon">
+            <SelectionIcon />
           </Tile>
           <Tile name="UnsavedIcon">
             <UnsavedIcon />

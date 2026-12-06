@@ -62,6 +62,31 @@ describe("the model", () => {
       ["c", 100, 110],
     ]);
   });
+  it("names each track and clip as the Timeline shows it, with a clip's colour label and on/off", () => {
+    expect(m.tracks.map((t) => t.name)).toEqual(["Main", "Over", "Sound", "Held"]);
+    const doc = timelineDoc();
+    const main = (doc.tracks as unknown[])[0] as { clips: Record<string, unknown>[] };
+    Object.assign(main.clips[0] as object, { name: "Title card", label: "teal", enabled: false });
+    Object.assign(main.clips[1] as object, { label: "mauve" });
+    const n = buildTimeline(doc);
+    // its own name first, then what it shows: the component, or the audio clip's asset
+    expect(["a", "b", "s"].map((id) => n.clips.get(id)?.name)).toEqual([
+      "Title card",
+      "Rect",
+      "snd",
+    ]);
+    // a label outside the list is no label (Live Checks names it), absent enabled is on
+    expect(["a", "b", "c"].map((id) => n.clips.get(id)?.label)).toEqual([
+      "teal",
+      undefined,
+      undefined,
+    ]);
+    expect(["a", "b"].map((id) => n.clips.get(id)?.enabled)).toEqual([false, true]);
+    // a track with no usable name shows its id
+    const bare = timelineDoc();
+    ((bare.tracks as unknown[])[1] as Record<string, unknown>).name = "";
+    expect(buildTimeline(bare).tracks[1]?.name).toBe("over");
+  });
   it("gives a clip its keys inside it, by frame, each on its value's row", () => {
     const b = m.clips.get("b");
     expect(b?.rows).toEqual([
@@ -130,6 +155,14 @@ describe("lanes", () => {
     expect(keyY(main, dims)).toBe(20);
     expect(keyY(main, dims, 0)).toBe(50);
     expect(keyY(main, dims, 2)).toBe(90);
+  });
+  it("puts the clip row's diamonds where the density draws them (under the name)", () => {
+    const l = layoutLanes(m, { ...dims, keyRow: 30 });
+    const over = l.lanes[1];
+    if (!over) throw new Error("lane");
+    expect(keyY(over, { ...dims, keyRow: 30 })).toBe(70);
+    // a value row is unchanged by it
+    expect(keyY(over, { ...dims, keyRow: 30 }, 0)).toBe(90);
   });
   it("finds the lane at y and the lanes a band of y shows", () => {
     const l = layoutLanes(m, dims);

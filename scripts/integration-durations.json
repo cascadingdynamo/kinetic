@@ -34,6 +34,7 @@
     "app-shell.test.ts": 257,
     "app-space-rule.test.ts": 104,
     "app-tab-overflow.test.ts": 337,
+    "app-timeline.test.ts": 60,
     "app-values.test.ts": 316,
     "app-video-settings.test.ts": 40,
     "bounds.test.ts": 30,

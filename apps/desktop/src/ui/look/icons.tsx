@@ -322,6 +322,15 @@ export function LockIcon({ size }: IconProps) {
   );
 }
 
+/** Selected (the Timeline's count of selected clips): a box drawn in corners, as a marquee. */
+export function SelectionIcon({ size }: IconProps) {
+  return (
+    <Svg size={size}>
+      <path d="M2.5 2.5h4M9.5 2.5h4v4M13.5 9.5v4h-4M6.5 13.5h-4v-4M2.5 6.5v-4" />
+    </Svg>
+  );
+}
+
 /** Not saved: a floppy disk (the status bar's unsaved changes, in the "bad" tone). */
 export function UnsavedIcon({ size }: IconProps) {
   return (

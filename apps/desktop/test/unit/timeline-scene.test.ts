@@ -1,0 +1,125 @@
+/**
+ * What the Timeline panel draws (plan Task 27, `ui/panels/timeline/scene.ts`): every clip's box
+ * and diamonds in pixels for a view, only the clips and lanes on screen (windowing), the
+ * selection and the playhead's keys. The components only place what this gives.
+ */
+import { describe, expect, it } from "vitest";
+import type { View } from "../../src/ui/look/kit/viewport-math.js";
+import { layoutLanes } from "../../src/ui/panels/timeline/model/lanes.js";
+import { buildTimeline } from "../../src/ui/panels/timeline/model/model.js";
+import { OVERSCAN_PX, TIMELINE_DIMS, timelineScene } from "../../src/ui/panels/timeline/scene.js";
+import { bigProject, timelineDoc } from "./helpers/timeline-doc.js";
+
+const view = (scale: number, x = 0): View => ({ scale, offset: { x, y: 0 } });
+const NONE: ReadonlySet<string> = new Set();
+
+function sceneOf(
+  doc: unknown,
+  o: { view: View; width: number; height: number; scrollTop?: number; playhead?: number },
+  selected = NONE,
+) {
+  const model = buildTimeline(doc);
+  return timelineScene({
+    model,
+    layout: layoutLanes(model, TIMELINE_DIMS),
+    view: o.view,
+    width: o.width,
+    scrollTop: o.scrollTop ?? 0,
+    viewHeight: o.height,
+    playhead: o.playhead ?? 0,
+    selected,
+  });
+}
+
+describe("the Timeline's scene", () => {
+  it("puts each clip at its frames' x and width for the scale, on its lane", () => {
+    const s = sceneOf(timelineDoc(), { view: view(4, 10), width: 2000, height: 600 });
+    const b = s.clips.find((c) => c.id === "b");
+    expect(b).toMatchObject({ x: 250, w: 120, top: 0, name: "Rect", selected: false });
+    const d = s.clips.find((c) => c.id === "d");
+    expect(d).toMatchObject({ x: 170, w: 40, top: TIMELINE_DIMS.laneHeight });
+    // a lane per track, stacked at the lane height
+    expect(s.lanes.map((l) => [l.id, l.y, l.name])).toEqual([
+      ["main", 0, "Main"],
+      ["over", 34, "Over"],
+      ["sound", 68, "Sound"],
+      ["held", 102, "Held"],
+    ]);
+    expect(s.lanes[3]?.locked).toBe(true);
+    expect(s.height).toBe(4 * 34);
+  });
+
+  it("draws a clip's diamonds from its own left, the one at the playhead marked", () => {
+    const s = sceneOf(timelineDoc(), { view: view(4, 10), width: 2000, height: 600, playhead: 75 });
+    const b = s.clips.find((c) => c.id === "b");
+    // keys at 60 and 75 on x, 75 on w, the Shadow's at 80: one diamond per frame in the clip row
+    expect(b?.keys).toEqual([
+      { frame: 60, x: 0, now: false },
+      { frame: 75, x: 60, now: true },
+      { frame: 80, x: 80, now: false },
+    ]);
+  });
+
+  it("places the playhead's line at its frame's x", () => {
+    const s = sceneOf(timelineDoc(), { view: view(4, 10), width: 2000, height: 600, playhead: 75 });
+    expect(s.playheadX).toBe(310);
+  });
+
+  it("marks the selected clips", () => {
+    const s = sceneOf(
+      timelineDoc(),
+      { view: view(4), width: 2000, height: 600 },
+      new Set(["a", "d"]),
+    );
+    expect(s.clips.filter((c) => c.selected).map((c) => c.id)).toEqual(["a", "d"]);
+  });
+
+  it("windows a 500-clip project: only the clips and lanes on screen, every one of them", () => {
+    const doc = bigProject(10, 50); // 10 tracks of 50 clips, 15 frames every 20
+    // 2 px a frame, scrolled to frame 300; 4 lanes high, scrolled down 3 lanes
+    const v = view(2, -600);
+    const s = sceneOf(doc, { view: v, width: 400, height: 4 * 34, scrollTop: 3 * 34 });
+    const model = buildTimeline(doc);
+    // what a brute force over all 500 says is on screen, with the overscan around it
+    const want = [...model.clips.values()]
+      .filter((c) => {
+        const x0 = -600 + c.from * 2;
+        const x1 = -600 + c.end * 2;
+        const y0 = c.track * 34;
+        return (
+          x1 > -OVERSCAN_PX &&
+          x0 < 400 + OVERSCAN_PX &&
+          y0 + 34 > 3 * 34 - OVERSCAN_PX &&
+          y0 < 7 * 34 + OVERSCAN_PX
+        );
+      })
+      .map((c) => c.id)
+      .sort();
+    expect(s.clips.map((c) => c.id).sort()).toEqual(want);
+    // 8 lanes of 14: under a quarter of the project
+    expect(s.clips.length).toBeLessThan(125);
+    expect(s.lanes.length).toBeLessThan(10);
+    expect(s.height).toBe(10 * 34);
+  });
+
+  it("cuts a clip far wider than the box to the box and a margin, its diamonds with it", () => {
+    const doc = bigProject(1, 3);
+    // 100 px a frame: clip 1 (20..35) runs from x = -100 to 1400 in a 400 px box
+    const cut = sceneOf(doc, { view: view(100, -2100), width: 400, height: 100 });
+    const c = cut.clips.find((x) => x.id === "c0_1");
+    expect(c?.x).toBe(-OVERSCAN_PX);
+    expect((c?.x ?? 0) + (c?.w ?? 0)).toBe(400 + OVERSCAN_PX);
+    // its keys (20 and 34) are both off what is drawn
+    expect(c?.keys).toEqual([]);
+    // from x = 50: its key at 20 is at its left, the one at 34 (x = 1450) is cut off
+    const right = sceneOf(doc, { view: view(100, -1950), width: 400, height: 100 });
+    expect(right.clips.find((x) => x.id === "c0_1")?.keys).toEqual([
+      { frame: 20, x: 0, now: false },
+    ]);
+  });
+
+  it("gives a clip under a pixel wide room to be seen and hit", () => {
+    const s = sceneOf(bigProject(1, 3), { view: view(0.01), width: 400, height: 100 });
+    for (const c of s.clips) expect(c.w).toBeGreaterThanOrEqual(2);
+  });
+});

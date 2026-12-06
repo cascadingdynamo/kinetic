@@ -18,7 +18,7 @@
  * takes up its frames where the operations would count it (`TrackBox.hidden`), so a drag's legal
  * spot agrees with the refusal, and `unread` counts the clips left out.
  */
-import { type ClipSpan, eachKeyframeId } from "@kinetic/project";
+import { CLIP_LABELS, type ClipLabel, type ClipSpan, eachKeyframeId } from "@kinetic/project";
 import type { FrameRange } from "./frames.js";
 
 type Obj = Record<string, unknown>;
@@ -36,6 +36,12 @@ export interface KeyMark {
 
 export interface ClipBox {
   readonly id: string;
+  /** What its label shows: its own name, else its component (an audio clip: its asset's id). */
+  readonly name: string;
+  /** Its colour label, when it has one from the list (any other value is Live Checks'). */
+  readonly label?: ClipLabel;
+  /** Off (`enabled: false`): neither drawn nor heard; the Timeline shows it dimmed. */
+  readonly enabled: boolean;
   /** Its track's index in `TimelineModel.tracks`. */
   readonly track: number;
   readonly from: number;
@@ -59,6 +65,8 @@ export interface ClipBox {
 
 export interface TrackBox {
   readonly id: string;
+  /** Its name, or its id when it has none to show. */
+  readonly name: string;
   readonly kind: "visual" | "audio";
   readonly locked: boolean;
   readonly index: number;
@@ -136,6 +144,14 @@ function keysOf(clip: Obj, from: number, end: number): Pick<ClipBox, "rows" | "k
 }
 
 const byFrame = (a: Mark, b: Mark) => a.frame - b.frame;
+
+const LABELS: ReadonlySet<unknown> = new Set(CLIP_LABELS);
+const labelOf = (v: unknown): boolean => LABELS.has(v);
+const text = (v: unknown): string | undefined =>
+  typeof v === "string" && v.trim() !== "" ? v : undefined;
+/** A clip's shown name: its own, else its component or (an audio clip) its asset's id. */
+const nameOf = (c: Obj): string =>
+  text(c.name) ?? text(c.component) ?? text(c.asset) ?? String(c.id);
 
 /** What a track's build leaves for the next build: its marks, and whether it read every clip. */
 interface Built {
@@ -219,7 +235,16 @@ function buildTrack(
     const end = c.from + c.duration;
     const k =
       t.kind === "visual" ? keysOf(c, c.from, end) : { rows: [], keys: [] as KeyMark[], lead: 0 };
-    const box: ClipBox = { id: c.id, track: index, from: c.from, end, ...k };
+    const box: ClipBox = {
+      id: c.id,
+      name: nameOf(c),
+      ...(labelOf(c.label) ? { label: c.label as ClipLabel } : {}),
+      enabled: c.enabled !== false,
+      track: index,
+      from: c.from,
+      end,
+      ...k,
+    };
     clips.set(c.id, box);
     boxOf.set(c, box);
     read.push(box);
@@ -235,6 +260,7 @@ function buildTrack(
   }
   const box: TrackBox = {
     id: t.id,
+    name: typeof t.name === "string" && t.name.trim() !== "" ? t.name : t.id,
     kind: t.kind,
     locked: t.locked === true,
     index,

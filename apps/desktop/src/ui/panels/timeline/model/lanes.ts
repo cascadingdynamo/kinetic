@@ -11,6 +11,9 @@ export interface LaneDims {
   laneHeight: number;
   /** One value row's height in an expanded clip, in pixels. */
   rowHeight: number;
+  /** The clip row's diamonds' centre, from the lane's top (the density's: under the name).
+      Without it, the clip row's middle. */
+  keyRow?: number;
 }
 
 export interface Lane {
@@ -79,10 +82,10 @@ export function lanesInY(
 }
 
 /**
- * The y of a key's diamond centre in `lane`: the clip row's middle, or with `row` (an expanded
+ * The y of a key's diamond centre in `lane`: the clip row's (`dims.keyRow`, else its middle), or with `row` (an expanded
  * clip's value row, its index in the clip's `rows`) that row's middle.
  */
 export function keyY(lane: Lane, dims: LaneDims, row?: number): number {
-  if (row === undefined) return lane.y + dims.laneHeight / 2;
+  if (row === undefined) return lane.y + (dims.keyRow ?? dims.laneHeight / 2);
   return lane.y + dims.laneHeight + row * dims.rowHeight + dims.rowHeight / 2;
 }

@@ -64,6 +64,7 @@ import {
   registerValueHost,
   type ValueRequestInit,
 } from "../../values/index.js";
+import { usePlayheadScrub } from "../playhead-scrub.js";
 import { useVideoSize } from "./format.js";
 import { frameType, PLAYHEAD } from "./frame-kind.js";
 import { usePreviewUi } from "./playback.js";
@@ -144,7 +145,6 @@ export function ScrubBar() {
   const frame = useStore((s) => s.playback.frame);
   const project = useStore((s) => s.project);
   const format = useTimeFormat();
-  const resume = useRef(false);
   const box = useRef<HTMLDivElement>(null);
   // The setting can turn the ruler off while it has the keyboard: the focus goes to the shell's
   // fallback (the active panel) instead of the page itself.
@@ -155,6 +155,7 @@ export function ScrubBar() {
     };
   }, []);
   const fps = project?.fps ?? 30;
+  const scrub = usePlayheadScrub(fps, format);
   return (
     <div className="k-transport-scrub" data-scrub ref={box}>
       <Scrubber
@@ -164,27 +165,7 @@ export function ScrubBar() {
         format={format}
         ticks="auto"
         label={t("preview.playhead")}
-        valueText={(f) =>
-          format === "frames"
-            ? t("preview.playhead.value.alone", { frame: f })
-            : t("preview.playhead.value", { frame: f, time: userText(formatTime(f, fps, format)) })
-        }
-        onChange={(f) => {
-          // a key on the focused ruler steps as the step commands do: playback pauses first
-          // (a drag has paused it already, and carries on at the end)
-          const s = useStore.getState();
-          if (s.playback.playing) s.pause();
-          s.setFrame(f);
-        }}
-        onGestureStart={() => {
-          const s = useStore.getState();
-          resume.current = s.playback.playing;
-          if (s.playback.playing) s.pause();
-        }}
-        onGestureEnd={() => {
-          if (resume.current) useStore.getState().play();
-          resume.current = false;
-        }}
+        {...scrub}
       />
     </div>
   );

@@ -10,6 +10,7 @@ import { preview } from "./preview.js";
 import { safeZones } from "./safe-zones.js";
 import { settingsDialog } from "./settings-dialog.js";
 import { startCrash } from "./start-crash.js";
+import { timeline } from "./timeline.js";
 import { transferExtensions } from "./transfer-extensions.js";
 
 /**
@@ -30,6 +31,7 @@ export const areas = {
   "output-checks": outputChecks,
   "new-project": newProject,
   palette: palette,
+  timeline: timeline,
 } as const;
 
 /**
@@ -51,4 +53,5 @@ export const en = {
   ...outputChecks,
   ...newProject,
   ...palette,
+  ...timeline,
 } as const;
