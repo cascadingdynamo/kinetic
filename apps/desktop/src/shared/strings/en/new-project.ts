@@ -123,9 +123,9 @@ export const newProject = {
     note: "Error line under the New Project dialog's Name field: the name is one Windows keeps for devices (CON, NUL, COM1…), even with an extension, so no folder can have it.",
   },
   "newProject.error.tooLong": {
-    text: "A name can have at most 100 characters.",
+    text: "A name can have at most 100 characters, fewer with emoji or Asian text.",
     slot: "errorWhat",
-    note: "Error line under the New Project dialog's Name field when the name is longer than 100 characters.",
+    note: "Error line under the New Project dialog's Name field when the name is too long for a folder name: over 100 characters, or over the 255 bytes a folder name may take (an emoji takes 4 bytes, a Chinese, Japanese, Korean, Hindi or Thai character 3).",
   },
   "newProject.error.taken": {
     text: "A folder with this name already exists.",
