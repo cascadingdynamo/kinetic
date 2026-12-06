@@ -132,7 +132,7 @@ export interface BridgeServices {
 /** What the `windows:*` calls ask of the window host. */
 export type WindowHostCalls = Pick<
   WindowHost,
-  "prepare" | "close" | "focus" | "setKeepOnTop" | "displays"
+  "prepare" | "close" | "closeHeard" | "focus" | "setKeepOnTop" | "displays"
 >;
 
 /**
@@ -228,6 +228,7 @@ const CHANNELS = [
   "window:setCloseHeld",
   "windows:prepare",
   "windows:close",
+  "windows:closeHeard",
   "windows:focus",
   "windows:setKeepOnTop",
   "windows:displays",
@@ -421,6 +422,9 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   });
   ipcMain.handle("windows:close", (e, key: unknown) => {
     hostFor(e, "windows:close").close(keyOf(key, "windows:close"));
+  });
+  ipcMain.handle("windows:closeHeard", (e, key: unknown) => {
+    hostFor(e, "windows:closeHeard").closeHeard(keyOf(key, "windows:closeHeard"));
   });
   ipcMain.handle("windows:focus", (e, key: unknown) => {
     hostFor(e, "windows:focus").focus(keyOf(key, "windows:focus"));

@@ -240,6 +240,9 @@ export interface KineticBridge {
     prepare(spec: WindowSpec): Promise<void>;
     /** Closes the window (the page's answer to `onCloseRequested`, or its own close). */
     close(key: string): Promise<void>;
+    /** Says the page heard a close request for `key` and decides it (a question, a dock back).
+        A request left unheard for 2 s lets the next X close the window. */
+    closeHeard(key: string): Promise<void>;
     /** Brings the window forward (restored if minimised) and gives it the focus. */
     focus(key: string): Promise<void>;
     /** Keeps the window above others, or not (runtime state, never saved). */

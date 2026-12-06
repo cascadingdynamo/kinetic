@@ -45,6 +45,7 @@ const call = (channel: string, e: unknown, ...args: unknown[]) => {
 const host = {
   prepare: vi.fn(),
   close: vi.fn(),
+  closeHeard: vi.fn(),
   focus: vi.fn(),
   setKeepOnTop: vi.fn(),
   displays: vi.fn(() => [
@@ -132,6 +133,8 @@ describe("the other windows calls", () => {
     await call("windows:close", ui, "settings");
     await call("windows:focus", ui, "panel:1");
     await call("windows:setKeepOnTop", ui, "panel:1", true);
+    await call("windows:closeHeard", ui, "panel:1");
+    expect(host.closeHeard).toHaveBeenCalledWith("panel:1");
     expect(host.close).toHaveBeenCalledWith("settings");
     expect(host.focus).toHaveBeenCalledWith("panel:1");
     expect(host.setKeepOnTop).toHaveBeenCalledWith("panel:1", true);
@@ -143,6 +146,7 @@ describe("the other windows calls", () => {
     await expect(call("windows:setKeepOnTop", ui, "panel:1", "yes")).rejects.toThrow();
     for (const [ch, ...args] of [
       ["windows:close", "settings"],
+      ["windows:closeHeard", "settings"],
       ["windows:focus", "settings"],
       ["windows:setKeepOnTop", "settings", true],
       ["windows:displays"],

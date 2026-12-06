@@ -91,6 +91,7 @@ const bridge: KineticBridge = {
   windows: {
     prepare: (spec) => ipcRenderer.invoke("windows:prepare", spec),
     close: (key) => ipcRenderer.invoke("windows:close", key),
+    closeHeard: (key) => ipcRenderer.invoke("windows:closeHeard", key),
     focus: (key) => ipcRenderer.invoke("windows:focus", key),
     setKeepOnTop: (key, on) => ipcRenderer.invoke("windows:setKeepOnTop", key, on),
     displays: () => ipcRenderer.invoke("windows:displays"),

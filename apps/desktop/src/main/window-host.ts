@@ -12,7 +12,7 @@
  */
 import type { Rect } from "../shared/state-schema.js";
 import { WINDOW_KEY, type WindowDisplay, type WindowSpec } from "../shared/windows.js";
-import { holdExtraWindowClose } from "./close-hold.js";
+import { closeHeld, holdExtraWindowClose } from "./close-hold.js";
 import { type EndingEntry, endingWindow } from "./ending-window.js";
 import { WINDOW_BACKGROUND } from "./window-background.js";
 import {
@@ -32,6 +32,10 @@ export const WINDOW_URL = "kinetic-ui://app/window.html";
 
 /** How long after a window's last move or resize its place is saved. */
 export const PLACE_DEBOUNCE_MS = 300;
+
+/** How long the page has to say it heard a close request (`closeHeard`): an X after that, with
+    the request still unheard, closes the window (the page is hung, or knows no such window). */
+export const CLOSE_ANSWER_MS = 2000;
 
 // biome-ignore lint/suspicious/noExplicitAny: Electron's listeners take many shapes
 type Listener = (...a: any[]) => void;
@@ -113,6 +117,8 @@ export interface WindowHostDeps {
   savePlace(key: string, place: SavedPlace): void;
   /** The app's quit is closing every window (after its ending): nothing is asked. */
   quitting(): boolean;
+  /** The clock (ms) for close requests the page leaves unheard; `Date.now` when not given. */
+  now?: () => number;
 }
 
 export interface WindowHost {
@@ -128,6 +134,8 @@ export interface WindowHost {
   setKeepOnTop(key: string, on: boolean): void;
   /** The page closes a window (its answer to `closeRequested`, or its own close). */
   close(key: string): void;
+  /** The page heard the close request of `key`: what it means is the page's from now on. */
+  closeHeard(key: string): void;
   /** Every extra window goes at once (the page that drew them is gone or reloading). */
   closeAll(): void;
   /** The ending: every window's place saved and held, then every window hidden. */
@@ -186,6 +194,9 @@ export function createWindowHost(deps: WindowHostDeps): WindowHost {
   const live = new Map<string, Live>();
   /** Keys the page closed itself: their close passes. */
   const letGo = new Set<string>();
+  /** Close requests sent to the page and not heard yet: when the first was sent. */
+  const unheard = new Map<string, number>();
+  const now = deps.now ?? Date.now;
   let mainPlace = NO_PLACE;
   /** The ending has hidden every window: a window made meanwhile waits to be shown. */
   let hiddenForEnding = false;
@@ -304,12 +315,25 @@ export function createWindowHost(deps: WindowHostDeps): WindowHost {
       holdExtraWindowClose(win, {
         key,
         page,
-        passes: () => letGo.has(key) || deps.quitting(),
-        requested: () => send("windows:closeRequested", key),
+        passes: () => {
+          if (letGo.has(key)) return true;
+          // the quit's own close, unless a question holds it (the quit is then cancelled)
+          if (deps.quitting()) return !closeHeld(win as never);
+          // the page never heard the last request: it can't close this window, so the X does
+          const asked = unheard.get(key);
+          return (
+            asked !== undefined && now() - asked >= CLOSE_ANSWER_MS && !closeHeld(win as never)
+          );
+        },
+        requested: () => {
+          if (!unheard.has(key)) unheard.set(key, now());
+          send("windows:closeRequested", key);
+        },
       });
       win.on("closed", () => {
         if (live.get(key)?.win === win) live.delete(key);
         letGo.delete(key);
+        unheard.delete(key);
         waitingToShow.delete(win);
       });
       if (place.maximized) win.maximize();
@@ -340,6 +364,10 @@ export function createWindowHost(deps: WindowHostDeps): WindowHost {
       if (!l || l.win.isDestroyed()) return;
       letGo.add(key);
       l.win.close();
+    },
+
+    closeHeard(key) {
+      unheard.delete(key);
     },
 
     closeAll,

@@ -5,6 +5,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { setCloseHeld } from "../../src/main/close-hold.js";
 import {
+  CLOSE_ANSWER_MS,
   createWindowHost,
   type HostWindowLike,
   WINDOW_URL,
@@ -335,6 +336,52 @@ describe("closing", () => {
       expect(main.webContents.send).toHaveBeenCalledWith("window:closeBlocked", "settings");
       expect(main.webContents.send).toHaveBeenCalledWith("window:closeBlocked", "panel:1");
       expect(main.webContents.send).not.toHaveBeenCalledWith("windows:closeRequested", "settings");
+    } finally {
+      setCloseHeld(main.webContents as never, false);
+    }
+  });
+
+  it("a close request the page never answers: a second X 2 s later closes the window", () => {
+    let t = 1000;
+    const { host, open, main } = setup({ now: () => t });
+    host.prepare(SPEC);
+    const child = open("settings");
+    expect(child.tryClose()).toBe(true);
+    // asked again sooner (a double click, a slow page): still the page's
+    t += CLOSE_ANSWER_MS - 1;
+    expect(child.tryClose()).toBe(true);
+    expect(main.webContents.send).toHaveBeenCalledTimes(2);
+    t += 1;
+    expect(child.tryClose()).toBe(false);
+    expect(child.destroyed).toBe(true);
+    expect(host.keys()).toEqual([]);
+  });
+
+  it("a request the page heard stays the page's decision (a question it opened, say)", () => {
+    let t = 1000;
+    const { host, open } = setup({ now: () => t });
+    host.prepare(SPEC);
+    const child = open("settings");
+    expect(child.tryClose()).toBe(true);
+    host.closeHeard("settings");
+    t += CLOSE_ANSWER_MS * 10;
+    expect(child.tryClose()).toBe(true);
+    // the next request is timed from itself: heard again, still held
+    host.closeHeard("settings");
+    t += CLOSE_ANSWER_MS * 10;
+    expect(child.tryClose()).toBe(true);
+    expect(child.destroyed).toBe(false);
+  });
+
+  it("the app's quit holds a child's close while a question holds (a quit then cancelled)", () => {
+    const { host, open, main, quit } = setup();
+    host.prepare(SPEC);
+    const child = open("settings");
+    quit();
+    setCloseHeld(main.webContents as never, true);
+    try {
+      expect(child.tryClose()).toBe(true);
+      expect(child.destroyed).toBe(false);
     } finally {
       setCloseHeld(main.webContents as never, false);
     }
