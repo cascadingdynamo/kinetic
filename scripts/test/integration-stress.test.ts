@@ -82,10 +82,15 @@ describe("parseArgs", () => {
     expect(stressEstimateMs(parseArgs(["--estimate", "50"], { cpus: 2 }), none)).toBe(50 * MIN);
   });
 
-  it("passes the GPU delay to each run only when asked for", () => {
+  it("passes the GPU delay to each run only when asked for, and turns the out-of-memory rerun off", () => {
     const env = { PATH: "/bin" };
-    expect(runEnv(env, { gpuDelay: 0 })).toBe(env);
-    expect(runEnv(env, { gpuDelay: 12 })).toEqual({ PATH: "/bin", KINETIC_TEST_GPU_DELAY_S: "12" });
+    // a stress run counts every failure: no out-of-memory rerun inside it (#217 review, I3)
+    expect(runEnv(env, { gpuDelay: 0 })).toEqual({ PATH: "/bin", KINETIC_OOM_RERUN: "0" });
+    expect(runEnv(env, { gpuDelay: 12 })).toEqual({
+      PATH: "/bin",
+      KINETIC_OOM_RERUN: "0",
+      KINETIC_TEST_GPU_DELAY_S: "12",
+    });
     expect(() => parseArgs(["--gpu-delay", "-1"], { cpus: 4, platform: "linux" })).toThrow(
       /--gpu-delay/,
     );

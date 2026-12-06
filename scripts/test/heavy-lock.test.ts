@@ -672,6 +672,32 @@ describe("the memory a job needs (#217)", () => {
     expect(lines[0]).toMatch(/^waiting for memory: 1000 MB available, x needs 4000 MB/);
     expect(lines[1]).toMatch(/^still waiting for memory, 40 s so far/);
   });
+  it("stops at once, with no further pause, once `stop` says so (a signal during the wait)", async () => {
+    let pauses = 0;
+    let stopped = false;
+    const r = await waitForMemory({
+      need,
+      what: "x",
+      memory: () => ({ available: 1000, total: 10_000 }),
+      biggest: () => [],
+      log: () => {},
+      stop: () => stopped,
+      maxWaitS: 600,
+      ...(() => {
+        const c = clock();
+        return {
+          now: c.now,
+          pause: async (ms: number) => {
+            await c.pause(ms);
+            pauses++;
+            stopped = true;
+          },
+        };
+      })(),
+    });
+    expect(r).toMatchObject({ ok: false, stopped: true });
+    expect(pauses).toBe(1);
+  });
   it("alone: gives up after the longest wait with a message naming the override; never with 0", async () => {
     const r = await waitForMemory({
       need,
