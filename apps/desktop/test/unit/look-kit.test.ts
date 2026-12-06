@@ -881,22 +881,6 @@ export function foreignClassFindings(
 const FOREIGN_CLASS_OPT_OUTS: Record<string, OptOut> = {
   'commands/ShortcutList.tsx: <p className="k-palette-empty">{t("shortcuts.none")}</p>':
     "#204: ShortcutList shows the kit's EmptyState instead (b729e672 on fix/bug-batch-215-206-204); this entry goes stale once that is merged",
-  'output/OutputPanel.tsx: <div className="k-panel k-output" data-panel-body="output" ref={root}>':
-    "moved in this branch (#258): the panel frame",
-  'panels/Checks.tsx: <div className="k-panel" data-panel-body="checks">':
-    "moved in this branch (#258): the panel frame",
-  'panels/Checks.tsx: <div className="k-panel k-checks" data-panel-body="checks">':
-    "moved in this branch (#258): the panel frame",
-  'panels/Placeholder.tsx: <div className="k-panel" data-placeholder={id}>':
-    "moved in this branch (#258): the panel frame",
-  'panels/preview/PreviewPanel.tsx: <div className="k-panel k-preview-away" data-panel-away="preview" />':
-    "moved in this branch (#258): the panel frame",
-  'panels/preview/PreviewPanel.tsx: className={full ? "k-panel k-preview k-preview--full" : "k-panel k-preview"}':
-    "moved in this branch (#258): the panel frame",
-  'panels/preview/PreviewPanel.tsx: <div className="k-panel" data-panel-body="preview">':
-    "moved in this branch (#258): the panel frame",
-  'shell/Dock.tsx: <div ref={ref} className="k-dock-host" data-dock />':
-    "moved in this branch (#258): the dock host",
 };
 
 const KIT_CSS_OPT_OUTS: Record<string, OptOut> = {

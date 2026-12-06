@@ -4,6 +4,7 @@
  * grouped under their clip id. A row with a place in a file is a button: it opens that file at
  * that line in the editor. Severity is a badge (icon shape and colour); the word is for screen readers.
  */
+import "./panel.css";
 import "./checks.css";
 import { useSyncExternalStore } from "react";
 import { t, type UiText, userText } from "../../shared/strings/index.js";

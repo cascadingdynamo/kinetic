@@ -3,6 +3,7 @@
  * default layout already looks like the finished app. Each says plainly when it arrives (E14: the
  * title alone; the panel's name already says what will be there).
  */
+import "./panel.css";
 import { t } from "../../shared/strings/index.js";
 import { EmptyState } from "../look/kit/EmptyState.js";
 

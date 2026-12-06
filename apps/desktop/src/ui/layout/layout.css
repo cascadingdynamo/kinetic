@@ -249,11 +249,6 @@ body.k-dragging .k-dockview .dv-sash {
   outline: var(--k-focus);
   outline-offset: calc(var(--k-focus-offset) * -1);
 }
-.k-panel {
-  height: 100%;
-  overflow: auto;
-  background: var(--k-panel);
-}
 
 /* Dockview fades a strip's scrollbar over a fixed 1 s; ours follows the motion tokens, so it is
    instant under reduced motion like everything else. */
@@ -273,16 +268,6 @@ body.k-dragging .k-dockview .dv-sash {
   from {
     opacity: 0;
   }
-}
-
-/* The dock fills the shell's dock area, a gutter in from its edges (Dockview puts its gap only
-   between groups). The dock's size is this box's content box (Dock.size()). */
-.k-dock-host {
-  position: absolute;
-  inset: 0;
-  box-sizing: border-box;
-  padding: var(--k-dock-gap);
-  background: var(--k-bg);
 }
 
 /* ===== Panel drag (drag.ts, Overlay.tsx) ===== */
