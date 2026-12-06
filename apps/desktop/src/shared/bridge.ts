@@ -112,9 +112,11 @@ export interface KineticBridge {
      * Ends this run through the session's one ending (`endRun`, strict: agents stopped, the
      * page's own saves, settings, the window, the layout state, the project's local prefs, the
      * log, the clean-exit mark), then starts Kinetic again, which reopens the open project
-     * (main/restart.ts). Rejects, still running, if anything couldn't be saved.
+     * (main/restart.ts). Rejects, still running, if anything couldn't be saved. Answers
+     * "cancelled", still running, when a launch turned the restart back (#147): nothing failed,
+     * and the launch's folder opens.
      */
-    restart(): Promise<void>;
+    restart(): Promise<"cancelled" | undefined>;
     /**
      * Main's ending (a quit, a closed window, a restart) asks the page to save what it holds:
      * `save` runs (ui/shell/app-ending.ts `saveForEnding`) and its answer goes back

@@ -12,6 +12,7 @@ import {
   exitAfterEnd,
   holdQuitForWrites,
   makeEndRun,
+  TurnedBack,
 } from "../../src/main/end-run.js";
 import { flushBoundMs } from "../../src/main/store-flush.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
@@ -267,8 +268,17 @@ describe("makeEndRun turns back (#147)", () => {
     const restart = endRun({ strict: true });
     await started;
     endRun.turnBack();
-    await expect(restart).rejects.toThrow("settings not all saved at the end");
+    // a TurnedBack, not a failure to save: the restart answers it as cancelled (no notice)
+    await expect(restart).rejects.toBeInstanceOf(TurnedBack);
     expect(resumed).toHaveBeenCalledTimes(1);
+  });
+
+  it("a strict ending that fails without a turn back still throws a plain failure", async () => {
+    const s = steps();
+    const endRun = makeEndRun({ ...s, finishWrites: async () => false });
+    const restart = endRun({ strict: true });
+    await expect(restart).rejects.toThrow("settings not all saved at the end");
+    await expect(restart).rejects.not.toBeInstanceOf(TurnedBack);
   });
 
   it("a turn back with no ending running does nothing; the next ending isn't turned back by it", async () => {

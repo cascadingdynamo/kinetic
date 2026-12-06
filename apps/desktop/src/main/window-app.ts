@@ -27,6 +27,7 @@ import {
   exitAfterEnd,
   holdQuitForWrites,
   makeEndRun,
+  TurnedBack,
 } from "./end-run.js";
 import { endingWindow } from "./ending-window.js";
 import {
@@ -262,7 +263,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     // it); a launch that came meanwhile turns the restart back (#147): the app runs on
     settle: async () => {
       await writesDone();
-      if (later.turnedBack()) throw new Error("a launch came during the restart");
+      if (later.turnedBack()) throw new TurnedBack();
     },
     relaunch: () => {
       endRun.aboutToExit();
@@ -286,7 +287,13 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
       writesDone = open.writesDone;
       try {
         await restart();
+        return undefined;
       } catch (e) {
+        // a launch turned it back (#147): nothing failed; the app runs on, the folder opens
+        if (e instanceof TurnedBack) {
+          diagnostics.log("info", "Restart: a launch turned it back, so the app keeps running");
+          return "cancelled";
+        }
         diagnostics.log("warn", "Restart: couldn't save first, so the app keeps running", {
           error: String(e),
         });
@@ -385,7 +392,18 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
    */
   /** What the last ending said went wrong (the test driver reports it with a failed quit). */
   const endingNotes: string[] = [];
+  /** The ending a launch turned back (#147): its writes go on in the background of a running
+      app, so what they say is no quit's. */
+  let endingTurnedBack = false;
   const endingLog = (message: string, data?: Record<string, unknown>) => {
+    if (endingTurnedBack) {
+      diagnostics.log(
+        "warn",
+        `${message.replace(/ at quit$/, "")}, after an ending a launch turned back`,
+        data,
+      );
+      return;
+    }
     endingNotes.push(data ? `${message} ${JSON.stringify(data)}` : message);
     diagnostics.log("warn", message, data);
   };
@@ -444,9 +462,14 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     hiddenBoundMs: () =>
       systemQuitting()
         ? undefined
-        : hiddenWaitBoundMs(slowMs, process.platform, o.hiddenWaitBaseMs),
+        : hiddenWaitBoundMs(
+            slowMs,
+            process.platform,
+            o.testHooks === true ? o.hiddenWaitBaseMs : undefined,
+          ),
     // first of all: a create that finishes from here on remembers and opens nothing
     hideWindow: endingWork.hideWindow(() => {
+      endingTurnedBack = false;
       failedBefore = settings.failedWrites();
       duringEnding.hide();
     }),
@@ -467,6 +490,9 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   });
   // a launch during any ending turns it back (#147): the window shows at once, the waits end
   turnBack = () => {
+    endingTurnedBack = true;
+    // a create that finishes from now on opens its project (not only once the ending is over)
+    creates.reopen();
     duringEnding.runOn();
     ending.turnBack();
   };
@@ -480,11 +506,14 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   // the close button is the quit: the ending runs while the page can still save (lettingGo: the
   // quit's own close after the ending passes)
   let quitting = false;
+  /** The quit's ending saw every write land. */
+  let quitWritten = false;
   holdQuitForWrites(
     app,
-    () => {
+    async () => {
       quitEnding = true;
-      return endRun();
+      quitWritten = await endRun();
+      return quitWritten;
     },
     {
       // a question holding the window's close cancels the quit: then nothing is ended
@@ -500,7 +529,12 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
       },
       // a launch turned the ending back: the app runs on, as after a question
       turnedBack: () => later.turnedBack(),
-      exiting: () => endRun.aboutToExit(),
+      exiting: () => {
+        endRun.aboutToExit();
+        // every write landed, so nothing of this run can undo a new one's: a launch in its last
+        // milliseconds starts its own instance instead of being lost (a system quit keeps it)
+        if (quitWritten && !systemQuitting()) app.releaseSingleInstanceLock();
+      },
     },
   );
   holdWindowClose(window, {

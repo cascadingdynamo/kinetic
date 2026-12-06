@@ -314,6 +314,21 @@ describe("the restart question and the Restart Kinetic Afterwards box", () => {
     ]);
   });
 
+  it("a restart a launch turned back (#147) closes the question quietly: nothing said, nothing failed", async () => {
+    toasts.length = 0;
+    await rt.setValue(RUNS, 30);
+    appRestart.mockResolvedValueOnce("cancelled");
+    const say = await r.restartAfterwards([RUNS])?.run(() => {});
+    expect(say).toBeUndefined();
+    expect(toasts).toEqual([]);
+    // the Restart Now question's run resolves too (false: nothing done), so the question closes
+    appRestart.mockResolvedValueOnce("cancelled");
+    r.showRestartPrompt();
+    const run = (asked.at(-1) as { run: (h: () => void) => Promise<unknown> }).run;
+    await expect(run(() => {})).resolves.toBe(false);
+    expect(toasts).toEqual([]);
+  });
+
   it("closing Settings asks once about what now waits, in one question", async () => {
     await rt.setValue(RUNS, 30);
     r.promptAfterSettings([]);

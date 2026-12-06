@@ -111,4 +111,40 @@ describe("the ending's hidden window", () => {
     expect(saved.lastNewProjectParent).toBe("/held/at/quit");
     expect(await a.ui("1 + 1")).toBe(2);
   });
+
+  it("a launch during a restart's ending turns it back: no failure said, the window back with its folder open (#147)", async () => {
+    const dir = newProfileDir();
+    dirs.push(dir);
+    const a = await launchApp({ size: [1280, 800], mode: "shown", userDataDir: dir });
+    app = a;
+    await a.whenSettled();
+    // the user settings file's write stalls (state.json, which the restart's start writes, doesn't)
+    await a.holdWrites(true, "settings.json");
+    await a.ui('void window.kinetic.settings.set("user", "kinetic.output.runsKept", 21)');
+    await a.ui("window.kinetic.state.get()");
+    // Restart Now, as the page asks it: its answer is kept for the test
+    await a.ui(
+      "void window.kinetic.app.restart().then((v) => { window.__restartAnswer = String(v); }, (e) => { window.__restartAnswer = 'failed: ' + e; })",
+    );
+    // its ending has started (the window hides first) and waits on the held write
+    await expect.poll(async () => (await a.windowShown()).hides, { timeout: OPEN_WAIT_MS }).toBe(1);
+    const folder = join(repoRoot, "examples", "hello-short");
+    await a.launchArrives(folder);
+    // answered as cancelled, not as a failure to save: nothing is said
+    await expect
+      .poll(async () => await a.ui("window.__restartAnswer ?? null"), { timeout: OPEN_WAIT_MS })
+      .toBe("cancelled");
+    expect(await a.windowShown()).toEqual({ visible: true, hides: 1 });
+    await expect.poll(async () => await a.folders(), { timeout: OPEN_WAIT_MS }).toContain(folder);
+    expect(await a.restarts()).toEqual([]);
+    expect(await a.ui("window.__kineticTest.toasts()")).toEqual([]);
+    // the held write lands, and what the turned-back ending's writes said is no quit's
+    await a.holdWrites(false);
+    await a.whenSettled();
+    expect((await a.endingNotes()).join("\n")).not.toContain("still running at quit");
+    const saved = JSON.parse(readFileSync(join(dir, "settings.json"), "utf8")) as {
+      values?: Record<string, unknown>;
+    };
+    expect(saved.values?.["kinetic.output.runsKept"]).toBe(21);
+  });
 });

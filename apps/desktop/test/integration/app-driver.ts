@@ -4,7 +4,7 @@
  * evaluate JS in the UI window, send real input events and capture its pixels.
  */
 import { appendFileSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import {
   clipboard,
   app as electronApp,
@@ -44,7 +44,8 @@ type Cmd =
   | { id: number; cmd: "nativeMenu" }
   | { id: number; cmd: "desktopName" }
   | { id: number; cmd: "slowIoMs" }
-  | { id: number; cmd: "holdWrites"; on: boolean }
+  | { id: number; cmd: "holdWrites"; on: boolean; file?: string }
+  | { id: number; cmd: "launchArrives"; folder?: string }
   | { id: number; cmd: "endingNotes" }
   | {
       id: number;
@@ -117,8 +118,9 @@ const delayOpen = !!folder && openDelayMs > 0;
 
 const folders: string[] = [];
 
-/** `holdWrites`: while set, each settings file write waits at this gate, as on a stalled disk. */
-let writesHeld: { released: Promise<void>; release: () => void } | undefined;
+/** `holdWrites`: while set, each settings file write (or only those of `file`) waits at this
+    gate, as on a stalled disk. */
+let writesHeld: { released: Promise<void>; release: () => void; file?: string } | undefined;
 
 /**
  * "Restart now" in place of a real relaunch, which the test would lose: each step as it ran, and,
@@ -306,7 +308,10 @@ startWindowApp({
   ioSeam: (io) => ({
     ...io,
     writeFile: async (path, data) => {
-      await writesHeld?.released;
+      // a store writes a temporary file beside its own (`<name>.<pid>.<n>.tmp`), then renames it
+      const held = writesHeld;
+      if (held && (held.file === undefined || basename(path).startsWith(`${held.file}.`)))
+        await held.released;
       return await io.writeFile(path, data);
     },
   }),
@@ -601,7 +606,7 @@ startWindowApp({
         if (c.on && !writesHeld) {
           let release: () => void = () => {};
           const released = new Promise<void>((r) => (release = r));
-          writesHeld = { released, release };
+          writesHeld = { released, release, ...(c.file !== undefined ? { file: c.file } : {}) };
         } else if (!c.on) {
           writesHeld?.release();
           writesHeld = undefined;
@@ -609,6 +614,17 @@ startWindowApp({
         return { ok: true };
       case "endingNotes":
         return app.endingNotes();
+      // a second launch's hand-over as main hears it (the event a real one sends, at a moment the
+      // test picks: app-shell and app-ending-window send real ones)
+      case "launchArrives":
+        electronApp.emit(
+          "second-instance",
+          { preventDefault() {} },
+          [],
+          process.cwd(),
+          c.folder !== undefined ? { folder: c.folder } : null,
+        );
+        return { ok: true };
       case "slowIoMs":
         return app.slowIoMs;
       case "desktopName":

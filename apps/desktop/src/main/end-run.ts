@@ -51,6 +51,18 @@ export interface EndRunSteps {
   aboutToExit?: () => void;
 }
 
+/**
+ * A strict ending (a restart) that a launch turned back (#147): not a failure to save, so the
+ * restart answers it as cancelled (no "couldn't save" notice) and the app runs on with the
+ * launch's folder open.
+ */
+export class TurnedBack extends Error {
+  constructor() {
+    super("a launch turned the ending back");
+    this.name = "TurnedBack";
+  }
+}
+
 /** Ends the run; true once the page's saves and every settings write landed. `strict`: throws
     when one didn't (or, for a restart, a change is held in memory alone). */
 export type EndRunCall = (o?: { strict?: boolean }) => Promise<boolean>;
@@ -91,6 +103,8 @@ export function makeEndRun(steps: EndRunSteps): EndRun {
         strict: boolean;
         quitJoined: boolean;
         resumedOnce?: boolean;
+        /** A launch turned it back (`turnBack`). */
+        turned?: boolean;
         /** Resolves when the ending turns back (`turnBack`). */
         back: Promise<"back">;
         turnBack: () => void;
@@ -108,16 +122,19 @@ export function makeEndRun(steps: EndRunSteps): EndRun {
       // (the app exits, never turned back, `quitJoined`).
       else run.quitJoined = true;
     } else {
-      let turnBack: () => void = () => {};
+      let backNow: () => void = () => {};
       const back = new Promise<"back">((r) => {
-        turnBack = () => r("back");
+        backNow = () => r("back");
       });
       const started: NonNullable<typeof current> = {
         done: Promise.resolve(true),
         strict,
         quitJoined: !strict,
         back,
-        turnBack,
+        turnBack: () => {
+          started.turned = true;
+          backNow();
+        },
       };
       /** `p`, or false once the ending turns back. */
       const unlessBack = async (p: Promise<boolean>) => (await Promise.race([p, back])) === true;
@@ -162,7 +179,7 @@ export function makeEndRun(steps: EndRunSteps): EndRun {
         run.resumedOnce = true;
         steps.resumed?.();
       }
-      throw new Error("settings not all saved at the end");
+      throw run.turned === true ? new TurnedBack() : new Error("settings not all saved at the end");
     }
     return written;
   };
