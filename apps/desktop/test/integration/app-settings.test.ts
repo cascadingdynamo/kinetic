@@ -7,6 +7,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
+import { snapshotName } from "../../src/main/snapshots.js";
+import { copyExample, removeExampleCopy } from "../helpers/example.js";
 import {
   ANIMATIONS_DONE,
   type AppHarness,
@@ -1714,5 +1716,80 @@ describe("the cue on a setting", () => {
     expect(got?.scrolled, `the pane scrolled (${got?.room})`).toBeGreaterThan(0);
     for (const d of [got?.dx, got?.dy, got?.dw, got?.dh])
       expect(Math.abs(d ?? 99)).toBeLessThanOrEqual(1);
+  });
+});
+
+describe("a question inside an action (Task 21 review)", () => {
+  const KEPT = "kinetic.project.snapshotsKept";
+  /** The open questions' titles, bottom first (each host holds one). */
+  const TITLES = `[...document.querySelectorAll('[data-confirm-host] dialog[open] h2')].map(e => e.textContent)`;
+  /** Answers the top question with its action button. */
+  async function actOnTop(a: AppHarness) {
+    await a.waitFor(ANIMATIONS_DONE, { label: "the question finished opening" });
+    await a.ui(`(() => {
+      const top = [...document.querySelectorAll('[data-confirm-host] dialog[open]')].at(-1);
+      top?.querySelector('[data-confirm-ok]')?.setAttribute('data-test-top-ok', '');
+      return 0;
+    })()`);
+    await click(a, "[data-test-top-ok]");
+  }
+
+  it("Reset All with a guarded setting asks the guard's question over it and completes", async () => {
+    const proj = copyExample();
+    try {
+      app = await launchApp({ size: [1280, 800], folder: proj });
+      const k = "window.__kineticTest.settings";
+      // raising Snapshots Kept asks nothing; then the project has more snapshots than the default
+      await app.ui(`${k}.setValue("${KEPT}", 40).then(() => 0)`);
+      await until(app, `${k}.getValue("${KEPT}") === 40`);
+      const snaps = join(proj, ".kinetic", "snapshots");
+      const now = Date.now();
+      for (let n = 100; n < 135; n++)
+        mkdirSync(join(snaps, snapshotName(n, now)), { recursive: true });
+      await until(app, "window.kinetic.project.snapshotCount().then(n => n > 30)");
+      await openDialog(app);
+      await click(app, ".k-dialog-head [role=radio][data-value=project]");
+      await until(app, "document.querySelector('[data-settings]')?.dataset.tab === 'project'");
+      await pickMore(app, "Reset All");
+      await until(app, `${TITLES}.length === 1`);
+      await actOnTop(app);
+      // the reset asks Snapshots Kept's guard: shown over the busy Reset All, not queued behind it
+      await until(app, `${TITLES}.length === 2`);
+      expect(await app.ui(TITLES)).toEqual(["Reset all settings?", "Delete old snapshots?"]);
+      await actOnTop(app);
+      await until(app, NOT_ASKING);
+      await until(app, `${k}.getValue("${KEPT}") === 30`);
+      // Settings is still open and usable: Done closes it
+      expect(await app.ui(DIALOG)).toBe(true);
+      await click(app, "[data-settings-done]");
+      await until(app, `!${DIALOG}`);
+    } finally {
+      await app?.quit();
+      app = undefined;
+      removeExampleCopy(proj);
+    }
+  });
+
+  it("a confirm asked inside another's action is answered, and the first one finishes", async () => {
+    app = await launchApp({ size: [1280, 800] });
+    await app.ui(`(() => {
+      const k = window.__kineticTest;
+      window.__nested = [];
+      k.confirm({
+        title: "Outer?", action: "Go", busy: "Going",
+        run: async () => {
+          window.__nested.push(await k.confirm({ title: "Inner?", action: "Yes" }));
+          return true;
+        },
+      }).then((v) => window.__nested.push(v));
+      return 0;
+    })()`);
+    await until(app, `${TITLES}.length === 1`);
+    await actOnTop(app);
+    await until(app, `${TITLES}.length === 2`);
+    await actOnTop(app);
+    await until(app, "window.__nested.length === 2");
+    expect(await app.ui("window.__nested")).toEqual([true, true]);
+    await until(app, NOT_ASKING);
   });
 });
