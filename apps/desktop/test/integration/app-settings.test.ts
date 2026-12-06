@@ -243,16 +243,16 @@ describe.each(SIZES)("settings dialog at %i×%i", (w, h) => {
     const { frame: project } = (await app.ui(LAYOUT)) as Layout;
     for (const k of ["dialog", "head", "bar", "nav", "pane", "said", "done"])
       expect(project[k], k).toBe(appLayout.frame[k]);
-    // Video: size (two boxes) and frame rate edited in place, duration and background shown
+    // Video: size (two boxes), frame rate and length edited in place, background shown
     const boxes = (await app.ui(
       "[...document.querySelectorAll('[data-settings] .k-settings-pane [role=spinbutton]')].map(e => e.value)",
     )) as string[];
     expect(boxes.map(Number).every((n) => Number.isInteger(n) && n > 0)).toBe(true);
-    expect(boxes).toHaveLength(3);
+    expect(boxes).toHaveLength(4);
     const video = (await app.ui(
       "[...document.querySelectorAll('[data-settings] .k-settings-value')].map(e => e.textContent)",
     )) as string[];
-    expect(video[0]).toMatch(/^\d+ frames \(/);
+    expect(video[0]).toMatch(/^#[0-9a-f]{6}/i);
     await shot(app, `project-${w}`);
     await clickOn(app, ".k-dialog-head [role=radio][data-value=app]");
     await until(app, "document.querySelector('[data-settings]')?.dataset.tab === 'app'");
