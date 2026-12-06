@@ -75,6 +75,18 @@ function prefsOf(doc: ProjectDoc): Prefs | undefined {
  */
 export const setProjectPref: Operation<SetProjectPrefPayload> = {
   type: "setProjectPref",
+  about: {
+    summary:
+      "Sets one project setting kept in project.json's prefs (an extension's or a Kinetic project setting), or removes it. Undo puts the old value back.",
+    fields: {
+      id: "The setting id, <owner>.<section>.<name> (like myplugin.view.zoom).",
+      value: "Its new value, plain JSON. Left out: the setting is removed.",
+    },
+    example: { id: "myplugin.view.zoom", value: 2 },
+    refusals: [
+      { when: "the id is not <owner>.<section>.<name>", payload: { id: "zoom", value: 2 } },
+    ],
+  },
   schema: z.object({
     id: z.string(),
     value: z.unknown().optional(),

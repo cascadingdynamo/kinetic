@@ -6,6 +6,7 @@ import { getOperation } from "./registry.js";
 import { assetPathsProblem, trackLockProblem } from "./rules.js";
 import type { Operation, OperationCall, ProjectDoc } from "./types.js";
 
+export { aboutProblems, type FieldSchema, payloadFields } from "./about.js";
 export { type AddAssetPayload, addAsset } from "./add-asset.js";
 export { type AddClipPayload, addClip } from "./add-clip.js";
 export { type AddModifierPayload, addModifier } from "./add-modifier.js";
@@ -17,6 +18,7 @@ export {
   recordingContext,
   seededContext,
 } from "./context.js";
+export { exampleProject } from "./example-project.js";
 export { type MoveClipPayload, moveClip } from "./move-clip.js";
 export { type MoveModifierPayload, moveModifier } from "./move-modifier.js";
 export { type MuteCheckPayload, muteCheck } from "./mute-check.js";
@@ -52,7 +54,13 @@ export { type SetPropPayload, setProp } from "./set-prop.js";
 export { type SetTrackMetaPayload, setTrackMeta } from "./set-track-meta.js";
 export { type SplitClipPayload, splitClip } from "./split-clip.js";
 export { type TrimClipPayload, trimClip } from "./trim-clip.js";
-export type { Operation, OperationCall, ProjectDoc } from "./types.js";
+export type {
+  Operation,
+  OperationAbout,
+  OperationCall,
+  OperationRefusal,
+  ProjectDoc,
+} from "./types.js";
 export { type UnmuteCheckPayload, unmuteCheck } from "./unmute-check.js";
 export { type UpdateSettingsPayload, updateSettings } from "./update-settings.js";
 
@@ -78,10 +86,13 @@ function applyOnce(
     const op = getOperation(call.type);
     if (!op) return { problem: `Unknown operation "${call.type}"` };
     const parsed = op.schema.safeParse(call.payload);
-    if (!parsed.success)
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0];
+      const where = issue && issue.path.length > 0 ? `${issue.path.map(String).join(".")}: ` : "";
       return {
-        problem: `Bad ${call.type} payload: ${parsed.error.issues[0]?.message ?? "wrong shape"}`,
+        problem: `Bad ${call.type} payload: ${where}${issue?.message ?? "wrong shape"}`,
       };
+    }
     const payload = parsed.data;
     const reason = op.validate(doc, payload, ctx);
     if (reason !== null) return { problem: reason };
@@ -137,7 +148,11 @@ function batchOnce(
     const r = applyOperation(current, call, ctx);
     if ("problem" in r) {
       if (calls.length === 1) return r;
-      return { ...r, problem: `Change ${i + 1} of ${calls.length} (${call.type}): ${r.problem}` };
+      return {
+        ...r,
+        problem: `Change ${i + 1} of ${calls.length} (${call.type}): ${r.problem}`,
+        at: { index: i, reason: r.problem },
+      };
     }
     current = r.doc;
     inverse.unshift(r.inverse);
@@ -157,6 +172,8 @@ const isObject = (v: unknown): v is Record<string, unknown> =>
 export interface OperationProblem {
   problem: string;
   kind?: "undo-impossible";
+  /** In a batch of more than one call: which call was refused (from 0) and its own reason. */
+  at?: { index: number; reason: string };
 }
 
 /**

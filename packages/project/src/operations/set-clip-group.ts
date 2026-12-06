@@ -16,6 +16,18 @@ export interface SetClipGroupPayload {
  */
 export const setClipGroup: Operation<SetClipGroupPayload> = {
   type: "setClipGroup",
+  about: {
+    summary:
+      "Puts clips in one group (they select and move together), or takes them out of their group. Undo puts each back.",
+    fields: {
+      clips: "The ids of the clips, each once.",
+      group: "The group id they share; null takes them out of their group.",
+    },
+    example: { clips: ["title", "box"], group: "intro" },
+    refusals: [
+      { when: "a clip is named twice", payload: { clips: ["box", "box"], group: "intro" } },
+    ],
+  },
   schema: z.object({
     clips: z.array(idField).min(1, { error: "Give at least one clip" }),
     group: z

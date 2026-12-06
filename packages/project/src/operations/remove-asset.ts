@@ -48,6 +48,15 @@ function userOf(doc: ProjectDoc, id: string, ctx: OperationContext): string | un
 /** Removes an asset no clip uses. The inverse adds it back as it was, at its place. */
 export const removeAsset: Operation<RemoveAssetPayload> = {
   type: "removeAsset",
+  about: {
+    summary: "Removes an asset nothing uses (the file stays). Undo puts it back.",
+    fields: { asset: "The id of the asset." },
+    example: { asset: "inter" },
+    refusals: [
+      { when: "a clip uses the asset", payload: { asset: "music" } },
+      { when: "there is no such asset", payload: { asset: "nope" } },
+    ],
+  },
   schema: z.object({ asset: idField }) as z.ZodType<RemoveAssetPayload>,
 
   validate(doc, p, ctx) {

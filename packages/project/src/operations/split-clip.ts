@@ -119,6 +119,16 @@ function halves(clip: Obj, cut: number, ctx: OperationContext, taken: Set<string
  */
 export const splitClip: Operation<SplitClipPayload> = {
   type: "splitClip",
+  about: {
+    summary:
+      "Cuts a clip in two at a frame. The second half is a new clip (new ids) right after the first; both halves draw the same frames as before. Undo joins them back.",
+    fields: {
+      clip: "The id of the clip to split.",
+      at: "The first frame of the second half, in project frames: inside the clip, after its first frame.",
+    },
+    example: { clip: "title", at: 45 },
+    refusals: [{ when: "the frame is not inside the clip", payload: { clip: "title", at: 0 } }],
+  },
   schema: z.object({ clip: idField, at: frameField("at") }) as z.ZodType<SplitClipPayload>,
 
   validate(doc, p) {

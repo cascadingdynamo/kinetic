@@ -13,6 +13,22 @@ export interface MoveModifierPayload {
 /** Moves a modifier to another place in its clip's list. The inverse moves it back. */
 export const moveModifier: Operation<MoveModifierPayload> = {
   type: "moveModifier",
+  about: {
+    summary:
+      "Moves a modifier to another place in its clip's list (they apply in order). Undo moves it back.",
+    fields: {
+      clip: "The id of the clip.",
+      modifier: "The id of the modifier.",
+      index: "Its new place in the clip's modifiers, from 0.",
+    },
+    example: { clip: "title", modifier: "blur", index: 0 },
+    refusals: [
+      {
+        when: "the place is past the end of the list",
+        payload: { clip: "title", modifier: "blur", index: 5 },
+      },
+    ],
+  },
   schema: z.object({
     clip: idField,
     modifier: idField,

@@ -1,5 +1,6 @@
 import type { Easing } from "@kinetic/engine";
 import { z } from "zod";
+import { VALUE_PATH_ABOUT } from "./about.js";
 import { frameField, idField, type Obj, takenIds } from "./clips.js";
 import { freshId } from "./context.js";
 import type { Operation } from "./types.js";
@@ -39,6 +40,36 @@ export interface SetKeyframePayload {
  */
 export const setKeyframe: Operation<SetKeyframePayload> = {
   type: "setKeyframe",
+  about: {
+    summary:
+      "Adds a key to a keyframed value, or changes one key (by id): its frame, value or easing. Undo puts the keys back as they were.",
+    fields: {
+      clip: "The id of the clip.",
+      path: VALUE_PATH_ABOUT,
+      key: "The id of the key to change. Left out: a new key.",
+      frame: "The key's frame, in project frames (like the clip's from).",
+      value: "The value at that key, of the prop's kind.",
+      easing:
+        "The easing of the segment leaving the key: a name (linear, hold, easeInQuad, easeOutCubic, …) or { cubicBezier: [x1, y1, x2, y2] }; null: none. Left out: a new key has none, a changed key keeps its own.",
+    },
+    example: {
+      clip: "title",
+      path: ["props", "size"],
+      frame: 60,
+      value: 80,
+      easing: "easeOutCubic",
+    },
+    refusals: [
+      {
+        when: "the value is not keyframed yet (setAnimated first)",
+        payload: { clip: "box", path: ["props", "fill"], frame: 130, value: "#ffffff" },
+      },
+      {
+        when: "another key is already at that frame",
+        payload: { clip: "title", path: ["props", "size"], frame: 30, value: 80 },
+      },
+    ],
+  },
   schema: z.object({
     clip: idField,
     path: pathField,

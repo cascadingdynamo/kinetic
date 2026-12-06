@@ -1,5 +1,12 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import {
+  getOperation,
+  type Operation,
+  operationTypes,
+  publicOperationTypes,
+  runAbout,
+} from "@kinetic/project";
 import { describe, expect, it } from "vitest";
 import { FACT_NAMES, FACT_PROFILES } from "../../../apps/desktop/src/shared/machine-facts.ts";
 import { CORE_SETTINGS } from "../../../apps/desktop/src/shared/settings/core.ts";
@@ -12,6 +19,7 @@ import {
   machineFactsMarkdown,
   writeGenerated,
 } from "../generate.ts";
+import { operationsMarkdown } from "../operations-doc.ts";
 import { tempRepo } from "./helpers.ts";
 
 const gen = [{ out: "docs/generated/fake.md", generate: async () => "# Fake\n" }];
@@ -145,5 +153,34 @@ describe("machine facts doc", () => {
     ]);
     expect(md).toContain("| Command | `help.sandboxGuide` | `sandbox:off` | ubuntu-based |");
     expect(md).not.toContain("Nothing declares");
+  });
+});
+
+describe("operations.md", () => {
+  it("is registered", () => {
+    expect(generators.map((g) => g.out)).toContain("docs/generated/operations.md");
+  });
+
+  it("lists every public operation with its fields, an example and its real refusal reasons", () => {
+    const text = operationsMarkdown();
+    for (const type of publicOperationTypes()) {
+      const op = getOperation(type) as Operation<unknown>;
+      const at = text.indexOf(`\n## ${type}\n`);
+      expect(at, type).toBeGreaterThan(-1);
+      const next = text.indexOf("\n## ", at + 1);
+      const section = text.slice(at, next < 0 ? undefined : next);
+      for (const field of Object.keys(op.about?.fields ?? {}))
+        expect(section, `${type}.${field}`).toContain(`| \`${field}\` |`);
+      expect(section).toContain(JSON.stringify({ type, payload: op.about?.example }));
+      for (const r of runAbout(op).refusals) expect(section).toContain(`\`${r.reason}\``);
+    }
+  });
+
+  it("never documents an internal operation, but names them as refused", () => {
+    const text = operationsMarkdown();
+    for (const type of operationTypes().filter((t) => !publicOperationTypes().includes(t))) {
+      expect(text).not.toContain(`\n## ${type}\n`);
+      expect(text).toContain(`\`${type}\``);
+    }
   });
 });

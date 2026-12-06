@@ -1,5 +1,6 @@
 import { type Animatable, resolveAnimatable } from "@kinetic/engine";
 import { z } from "zod";
+import { VALUE_PATH_ABOUT } from "./about.js";
 import { frameField, idField, isKeyed, takenIds } from "./clips.js";
 import { freshId } from "./context.js";
 import type { Operation } from "./types.js";
@@ -34,6 +35,28 @@ export interface SetAnimatedPayload {
  */
 export const setAnimated: Operation<SetAnimatedPayload> = {
   type: "setAnimated",
+  about: {
+    summary:
+      "Makes a value keyframed (one key, at the frame given, with the value it has) or static again (the value drawn at that frame). Undo puts it back.",
+    fields: {
+      clip: "The id of the clip.",
+      path: VALUE_PATH_ABOUT,
+      animated: "true: make it keyframed; false: make it static.",
+      frame:
+        "The playhead, in project frames: where the single key goes, or which frame's value the static value keeps.",
+    },
+    example: { clip: "box", path: ["props", "fill"], animated: true, frame: 120 },
+    refusals: [
+      {
+        when: "the prop can't be keyframed",
+        payload: { clip: "title", path: ["props", "text"], animated: true, frame: 0 },
+      },
+      {
+        when: "it is already keyframed",
+        payload: { clip: "title", path: ["props", "size"], animated: true, frame: 0 },
+      },
+    ],
+  },
   schema: z.object({
     clip: idField,
     path: pathField,

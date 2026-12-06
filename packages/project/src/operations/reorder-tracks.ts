@@ -13,6 +13,13 @@ const idsOf = (doc: ProjectDoc): unknown[] =>
 /** Puts the tracks in a new layer order; their clips stay as they are. The inverse puts the old order back. */
 export const reorderTracks: Operation<ReorderTracksPayload> = {
   type: "reorderTracks",
+  about: {
+    summary:
+      "Puts the tracks in a new layer order (the first is drawn at the bottom). Undo puts the old order back.",
+    fields: { order: "Every track id once, in the new order." },
+    example: { order: ["background", "locked", "main", "audio"] },
+    refusals: [{ when: "a track is missing from the order", payload: { order: ["main"] } }],
+  },
   schema: z.object({ order: z.array(idField) }) as z.ZodType<ReorderTracksPayload>,
 
   validate(doc, p) {

@@ -49,6 +49,23 @@ function moved(clip: Obj, from: number): Obj {
  */
 export const moveClip: Operation<MoveClipPayload> = {
   type: "moveClip",
+  about: {
+    summary:
+      "Moves a clip in time, to another track of the same kind, or both. Its keys move with it. Undo moves it back.",
+    fields: {
+      clip: "The id of the clip to move.",
+      from: "Its new first frame (a whole number of frames, 0 or more).",
+      track: "The id of the track to move it to. Default: its own track.",
+      index:
+        "Its place in the target track's clips, from 0. Default: where it was on its own track, in start order on another.",
+    },
+    example: { clip: "box", from: 150 },
+    refusals: [
+      { when: "neither from nor track is given", payload: { clip: "box" } },
+      { when: "it would overlap another clip", payload: { clip: "box", from: 60 } },
+      { when: "from is not a whole number of frames", payload: { clip: "box", from: 1.5 } },
+    ],
+  },
   schema: z.object({
     clip: idField,
     from: frameField("from").optional(),

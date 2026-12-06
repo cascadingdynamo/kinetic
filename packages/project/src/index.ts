@@ -29,6 +29,7 @@ export {
   type AddClipPayload,
   type AddModifierPayload,
   type AddTrackPayload,
+  aboutProblems,
   addAsset,
   addClip,
   addModifier,
@@ -38,6 +39,8 @@ export {
   applyOperation,
   applyOperationToText,
   createOperationContext,
+  exampleProject,
+  type FieldSchema,
   getOperation,
   type IdPrefix,
   isSettingId,
@@ -50,11 +53,14 @@ export {
   moveModifier,
   muteCheck,
   type Operation,
+  type OperationAbout,
   type OperationCall,
   type OperationContext,
   type OperationProblem,
+  type OperationRefusal,
   operationTypes,
   type ProjectDoc,
+  payloadFields,
   publicOperationTypes,
   type RemoveAssetPayload,
   type RemoveClipPayload,
@@ -104,6 +110,7 @@ export {
   unmuteCheck,
   updateSettings,
 } from "./operations/index.js";
+export { type AboutRun, runAbout } from "./operations/run-about.js";
 export { parseProjectText } from "./parse.js";
 export { isPlainJson } from "./plain-json.js";
 export { hasErrors, type Problem, type ProblemCode } from "./problems.js";

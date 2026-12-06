@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { VALUE_PATH_ABOUT } from "./about.js";
 import { idField, type Obj } from "./clips.js";
 import type { Operation } from "./types.js";
 import {
@@ -26,6 +27,21 @@ export interface RemoveKeyframePayload {
  */
 export const removeKeyframe: Operation<RemoveKeyframePayload> = {
   type: "removeKeyframe",
+  about: {
+    summary: "Removes one key of a keyframed value. Undo puts it back.",
+    fields: {
+      clip: "The id of the clip.",
+      path: VALUE_PATH_ABOUT,
+      key: "The id of the key to remove.",
+    },
+    example: { clip: "title", path: ["props", "size"], key: "k_out" },
+    refusals: [
+      {
+        when: "the value has no key with that id",
+        payload: { clip: "title", path: ["props", "size"], key: "nope" },
+      },
+    ],
+  },
   schema: z.object({
     clip: idField,
     path: pathField,

@@ -20,6 +20,26 @@ const placeOf = (doc: ProjectDoc, p: AddAssetPayload): number => p.index ?? asse
 /** Adds an asset (an image, font or audio file in the project folder). The inverse removes it. */
 export const addAsset: Operation<AddAssetPayload> = {
   type: "addAsset",
+  about: {
+    summary:
+      "Adds an asset (an image, font or audio file in the project folder) for clips to use. Without an id it gets a new one. Undo removes it.",
+    fields: {
+      asset:
+        'The asset as project.json holds it: type ("image", "font" or "audio") and path, relative to the project folder with "/" between folders.',
+      index: "Its place in the assets, from 0. Default: last.",
+    },
+    example: { asset: { type: "image", path: "images/photo.png" } },
+    refusals: [
+      {
+        when: "the path is not relative to the project folder",
+        payload: { asset: { type: "image", path: "/home/me/photo.png" } },
+      },
+      {
+        when: "the type is not image, font or audio",
+        payload: { asset: { type: "video", path: "clips/a.mp4" } },
+      },
+    ],
+  },
   schema: z.object({
     asset: z.record(z.string(), z.unknown()),
     index: z.number().int().min(0).optional(),

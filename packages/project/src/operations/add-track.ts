@@ -19,6 +19,22 @@ const placeOf = (doc: ProjectDoc, p: AddTrackPayload): number => p.index ?? trac
 /** Adds a track. The inverse removes it. */
 export const addTrack: Operation<AddTrackPayload> = {
   type: "addTrack",
+  about: {
+    summary: "Adds a track. Without an id it gets a new one (in the result). Undo removes it.",
+    fields: {
+      track:
+        'The track as project.json holds it: name and kind ("visual" or "audio") at least, and clips (default: none).',
+      index:
+        "Its place in the tracks, from 0: the first is drawn at the bottom. Default: last, on top.",
+    },
+    example: { track: { name: "Overlay", kind: "visual" } },
+    refusals: [
+      {
+        when: "the kind is not visual or audio",
+        payload: { track: { name: "Video", kind: "video" } },
+      },
+    ],
+  },
   schema: z.object({
     track: z.record(z.string(), z.unknown()),
     index: z.number().int().min(0).optional(),

@@ -5,11 +5,24 @@
  * Expected failures (usage errors, project problems, an unwritable output file) are reported and
  * exit 1 or 2. Anything else is a crash: a crash report is written and the exit code is 70.
  */
-import { writeFile } from "node:fs/promises";
-import { isAbsolute, resolve } from "node:path";
+import { readFile, writeFile } from "node:fs/promises";
+import { isAbsolute, join, resolve } from "node:path";
 import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS, type ClipError } from "@kinetic/engine";
-import { hasErrors, type Problem, type Project, validateProject } from "@kinetic/project";
+import {
+  createOperationContext,
+  hasErrors,
+  type Problem,
+  type Project,
+  validateProject,
+} from "@kinetic/project";
 import { type Diagnostics, diagnosticsDir } from "../diagnostics/index.js";
+import {
+  type ApplyRefusal,
+  applyCalls,
+  formatApplied,
+  formatRefusal,
+  readBatch,
+} from "./cli-apply.js";
 import {
   commandHelp,
   EXIT,
@@ -328,6 +341,43 @@ class Cli {
     return code;
   }
 
+  async apply(pos: Record<string, string>, o: Options): Promise<number> {
+    const batchFile = userPath(pos.batch as string);
+    let text: string;
+    try {
+      text = await readFile(batchFile, "utf8");
+    } catch (e) {
+      throw new CommandError(`cannot read ${batchFile}: ${(e as Error).message}`);
+    }
+    const base = { problems: [], clipErrors: [] };
+    const read = readBatch(text);
+    const total = "calls" in read ? read.calls.length : read.total;
+    const refused = async (refusal: ApplyRefusal) => {
+      if (o.json) await out(JSON.stringify({ ok: false, ...base, refused: refusal }));
+      else await err(formatRefusal(refusal, total));
+      return EXIT.problems;
+    };
+    if ("refusal" in read) return refused(read.refusal);
+    // the operations see the project's own components' props, as the app's do: from a load in the
+    // render worker (none when they don't build: an operation that needs them says so)
+    const { loaded } = await this.inspectProject(pos.dir as string);
+    const table = this.host?.componentTable(loaded.dir) ?? null;
+    const r = await applyCalls(loaded.dir, read.calls, createOperationContext(table));
+    if (!r.ok) return refused(r.refusal);
+    if (o.json)
+      await out(
+        JSON.stringify({
+          ok: true,
+          ...base,
+          applied: total,
+          written: r.written,
+          changed: r.changed,
+        }),
+      );
+    else await out(formatApplied(join(pos.dir as string, "project.json"), total, r));
+    return EXIT.ok;
+  }
+
   async diagnostics(pos: Record<string, string>, o: Options): Promise<number> {
     const base = { ok: true, problems: [], clipErrors: [] };
     switch (pos.action) {
@@ -410,6 +460,8 @@ export async function runCli(argv: string[], diag: Diagnostics): Promise<number>
         return await cli.renderFrame(pos, o);
       case "export":
         return await cli.export(pos, o);
+      case "apply":
+        return await cli.apply(pos, o);
       case "diagnostics":
         return await cli.diagnostics(pos, o);
       default: {

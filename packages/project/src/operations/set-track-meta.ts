@@ -32,6 +32,22 @@ const flag = (name: string) => z.boolean({ error: `${name} must be true or false
  */
 export const setTrackMeta: Operation<SetTrackMetaPayload> = {
   type: "setTrackMeta",
+  about: {
+    summary:
+      "Renames a track, or sets its locked, hidden (visual tracks) or muted (audio tracks) flag. A locked track's clips can't be changed. Undo puts them back.",
+    fields: {
+      track: "The id of the track.",
+      name: "Its new name.",
+      locked: "true: its clips can't be changed; false: they can.",
+      hidden: "Visual tracks only: true: not drawn in the Preview or the export.",
+      muted: "Audio tracks only: true: not heard in the Preview or the export.",
+    },
+    example: { track: "main", name: "Titles" },
+    refusals: [
+      { when: "an audio track is hidden", payload: { track: "audio", hidden: true } },
+      { when: "nothing to change is given", payload: { track: "main" } },
+    ],
+  },
   schema: z.object({
     track: idField,
     name: z.string({ error: "name must be text" }).optional(),

@@ -15,6 +15,14 @@ export interface RemoveModifierPayload {
  */
 export const removeModifier: Operation<RemoveModifierPayload> = {
   type: "removeModifier",
+  about: {
+    summary: "Removes a modifier from a clip. Undo puts it back at its place.",
+    fields: { clip: "The id of the clip.", modifier: "The id of the modifier." },
+    example: { clip: "title", modifier: "blur" },
+    refusals: [
+      { when: "the clip has no such modifier", payload: { clip: "title", modifier: "nope" } },
+    ],
+  },
   schema: z.object({ clip: idField, modifier: idField }) as z.ZodType<RemoveModifierPayload>,
 
   validate(doc, p) {

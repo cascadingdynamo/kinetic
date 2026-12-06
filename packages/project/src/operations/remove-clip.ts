@@ -9,6 +9,15 @@ export interface RemoveClipPayload {
 /** Removes a clip. The inverse adds it back as it was, at the same place. */
 export const removeClip: Operation<RemoveClipPayload> = {
   type: "removeClip",
+  about: {
+    summary: "Removes a clip. Undo puts it back, at the same place, with the same ids.",
+    fields: { clip: "The id of the clip to remove." },
+    example: { clip: "box" },
+    refusals: [
+      { when: "there is no such clip", payload: { clip: "nope" } },
+      { when: "the clip is on a locked track", payload: { clip: "mark" } },
+    ],
+  },
   schema: z.object({ clip: idField }) as z.ZodType<RemoveClipPayload>,
 
   validate(doc, p) {

@@ -29,14 +29,43 @@ export interface OperationCall {
  * clips stay as they are, and a new or changed asset path is relative to the project folder.
  * `outsideChange`: only for a change the user made outside Kinetic (an outside edit, a snapshot
  * restore), which those rules can't stop: the file is already what the user made it.
+ *
+ * `about`: how an agent or a person learns the operation (issue #210). Every public operation has
+ * one (`registerOperation` refuses one without it); the generated operations doc and the CLI's
+ * refusals are made from it, and a guard runs its example and refusals on `exampleProject()`.
  */
 export interface Operation<P> {
   type: string;
   schema: z.ZodType<P>;
   internal?: boolean;
+  about?: OperationAbout<P>;
   outsideChange?: boolean;
   validate(doc: ProjectDoc, payload: P, ctx: OperationContext): string | null;
   apply(doc: ProjectDoc, payload: P, ctx: OperationContext): ProjectDoc;
   check?(before: ProjectDoc, payload: P, after: ProjectDoc, ctx: OperationContext): string | null;
   invert(before: ProjectDoc, payload: P, after: ProjectDoc): OperationCall;
+}
+
+/**
+ * The single description of a public operation (issue #210, "descriptions as for a new hire").
+ *
+ * - `summary`: what it does and what its undo does, in a sentence or two.
+ * - `fields`: every payload member, described; a number names its unit (frames, pixels, a place
+ *   in a list). The type makes a missing member a compile error; a guard also checks the members
+ *   against the schema.
+ * - `example`: a payload accepted on `exampleProject()` (a guard runs it).
+ * - `refusals`: at least one payload refused on `exampleProject()`, with when that happens; the
+ *   doc prints the reason the operation really gives, so it can't drift.
+ */
+export interface OperationAbout<P> {
+  summary: string;
+  fields: { [K in keyof Required<P>]: string };
+  example: P;
+  refusals: readonly OperationRefusal[];
+}
+
+export interface OperationRefusal {
+  /** When the operation is refused, as a clause ("the clip would overlap another"). */
+  when: string;
+  payload: unknown;
 }

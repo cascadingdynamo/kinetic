@@ -12,6 +12,15 @@ export interface RemoveTrackPayload {
  */
 export const removeTrack: Operation<RemoveTrackPayload> = {
   type: "removeTrack",
+  about: {
+    summary: "Removes a track with its clips. Undo puts it back.",
+    fields: { track: "The id of the track to remove." },
+    example: { track: "audio" },
+    refusals: [
+      { when: "the track is locked", payload: { track: "locked" } },
+      { when: "there is no such track", payload: { track: "nope" } },
+    ],
+  },
   schema: z.object({ track: idField }) as z.ZodType<RemoveTrackPayload>,
 
   validate(doc, p) {

@@ -37,6 +37,21 @@ const placeOf = (doc: ProjectDoc, p: AddModifierPayload): number => {
  */
 export const addModifier: Operation<AddModifierPayload> = {
   type: "addModifier",
+  about: {
+    summary:
+      "Adds a modifier (an effect such as Blur or Shadow) to a visual clip. Modifiers apply in list order. Without an id it gets a new one. Undo removes it.",
+    fields: {
+      clip: "The id of the clip.",
+      modifier:
+        "The modifier as project.json holds it: type at least (see the modifiers reference), and props (default: {}).",
+      index: "Its place in the clip's modifiers, from 0. Default: last.",
+    },
+    example: { clip: "box", modifier: { type: "Blur", props: { radius: 4 } } },
+    refusals: [
+      { when: "the type is unknown", payload: { clip: "box", modifier: { type: "Glow" } } },
+      { when: "the clip is an audio clip", payload: { clip: "song", modifier: { type: "Blur" } } },
+    ],
+  },
   schema: z.object({
     clip: idField,
     modifier: z.record(z.string(), z.unknown()),

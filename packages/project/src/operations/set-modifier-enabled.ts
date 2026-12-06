@@ -13,6 +13,21 @@ export interface SetModifierEnabledPayload {
 /** Turns a modifier on or off (#71). The inverse puts the old member back exactly (`restoreMembers`). */
 export const setModifierEnabled: Operation<SetModifierEnabledPayload> = {
   type: "setModifierEnabled",
+  about: {
+    summary: "Turns a modifier off or on again. Undo puts it back.",
+    fields: {
+      clip: "The id of the clip.",
+      modifier: "The id of the modifier.",
+      enabled: "false turns it off; true turns it on.",
+    },
+    example: { clip: "title", modifier: "shadow", enabled: false },
+    refusals: [
+      {
+        when: "the clip has no such modifier",
+        payload: { clip: "title", modifier: "nope", enabled: false },
+      },
+    ],
+  },
   schema: z.object({
     clip: idField,
     modifier: idField,

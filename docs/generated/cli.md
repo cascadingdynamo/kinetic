@@ -106,6 +106,33 @@ An export that was killed outright (SIGKILL, Task Manager) leaves `<out>.partial
 | 143 | stopped by SIGTERM; no file was written |
 | 129 | stopped by SIGHUP (terminal or console window closed); no file was written |
 
+## apply
+
+```
+kinetic apply <dir> <batch.json> [--json]
+```
+
+Change a project: run a batch of operations on project.json, all or nothing.
+
+The batch file is a JSON list of operation calls, each `{ "type": <operation>, "payload": { ... } }`, run in order; every operation, its payload and its refusals are in the [operations reference](operations.md). A refused call refuses the whole batch and nothing is written: the message names the call (`Change 2 of 3 (moveClip)`), where in the file (`[1].payload.from`), why, and, for a payload of the wrong shape, an example that is accepted. Internal operations (the app's own undo steps) are refused.
+
+The write is the one the app makes: project.json is read fresh, only the changed values are rewritten (every other byte stays), a version 1 file is upgraded with a `project.json.backup` first, and a file with errors is never written. A project open in the app takes the change as one entry in its history, which Undo takes back. Run `validate` afterwards to check the project as a render sees it.
+
+JSON fields: `applied` (how many calls), `written` (false when the batch changed nothing), `changed` (the values it changed: a clip by its id and the path inside it, anything else by its path, so a new clip's id is there), or `refused`: `index` (from 0), `type`, `at`, `reason`, `example` and, for a disk error, `code`.
+
+| Argument | Required | Meaning |
+|---|---|---|
+| `<dir>` | yes | The project folder (holds project.json). |
+| `<batch>` | yes | The batch file: a JSON list of operation calls. |
+| `--json` | no | Print machine-readable JSON on stdout instead of text. |
+
+| Exit code | Meaning |
+|---|---|
+| 0 | applied, or nothing to change |
+| 1 | refused: nothing was written |
+| 2 | usage error |
+| 70 | unexpected crash (a crash report was written) |
+
 ## diagnostics
 
 ```

@@ -16,7 +16,7 @@ import { fileURLToPath } from "node:url";
 import { ALL_FORMATS, BufferSource, Input } from "mediabunny";
 import { PNG } from "pngjs";
 import { afterAll, describe, expect, it } from "vitest";
-import { buildOnce, removeTestDir } from "./electron-harness.js";
+import { buildOnce, type CliRun, removeTestDir, runCli } from "./electron-harness.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const desktopDir = join(here, "..", "..");
@@ -26,12 +26,7 @@ const fixtures = join(here, "..", "fixtures");
 const tmpRoot = mkdtempSync(join(tmpdir(), "kinetic-cli-"));
 const diagDir = join(tmpRoot, "diagnostics");
 
-interface Run {
-  code: number | null;
-  stdout: string;
-  stderr: string;
-  ms: number;
-}
+type Run = CliRun;
 
 function cli(...args: string[]): Promise<Run> {
   return cliWith({ KINETIC_DIAGNOSTICS_DIR: diagDir }, ...args);
@@ -39,27 +34,7 @@ function cli(...args: string[]): Promise<Run> {
 
 /** Runs the CLI with extra environment variables (`undefined` removes one). */
 function cliWith(env: Record<string, string | undefined>, ...args: string[]): Promise<Run> {
-  buildOnce();
-  const electron = createRequire(import.meta.url)("electron") as unknown as string;
-  const started = Date.now();
-  const child = spawn(electron, [join(desktopDir, "dist", "main.cjs"), ...args], {
-    cwd: tmpRoot,
-    stdio: ["ignore", "pipe", "pipe"],
-    env: Object.fromEntries(
-      Object.entries({ ...process.env, ...env }).filter(([, v]) => v !== undefined),
-    ),
-  });
-  let stdout = "";
-  let stderr = "";
-  child.stdout.on("data", (d: Buffer) => {
-    stdout += d.toString();
-  });
-  child.stderr.on("data", (d: Buffer) => {
-    stderr += d.toString();
-  });
-  return new Promise((resolve) => {
-    child.on("close", (code) => resolve({ code, stdout, stderr, ms: Date.now() - started }));
-  });
+  return runCli(args, { cwd: tmpRoot, env });
 }
 
 /** The single JSON document a non-export command prints with --json. */
@@ -200,6 +175,104 @@ describe("inspect", () => {
       expect(slam[k]?.kind, k).toBe("select");
     expect(out.components.BarChart?.props.growEasing?.kind).toBe("select");
     expect(out.components.Text?.source).toBe("builtin");
+  });
+});
+
+describe("apply", () => {
+  /** A copy of the example (format 1, so the first change upgrades it), never its .kinetic. */
+  function copy(name: string): string {
+    const dir = join(tmpRoot, name);
+    cpSync(example, dir, { recursive: true, filter: (src) => !src.includes(".kinetic") });
+    return dir;
+  }
+  function batch(name: string, calls: unknown): string {
+    const file = join(tmpRoot, `${name}.json`);
+    writeFileSync(file, JSON.stringify(calls));
+    return file;
+  }
+
+  it("applies a batch atomically, with the project's own components' props", async () => {
+    const dir = copy("apply-ok");
+    const before = readFileSync(join(dir, "project.json"));
+    // a prop of the project's own BarChart: the operation checks it against the component table
+    const refused = await cli(
+      "apply",
+      dir,
+      batch("apply-int", [
+        { type: "trimClip", payload: { clip: "chart", edge: "end", frame: 300 } },
+        {
+          type: "setProp",
+          payload: { clip: "chart", path: ["props", "barGrowFrames"], value: 1.5 },
+        },
+      ]),
+      "--json",
+    );
+    expect(refused.code, refused.stderr).toBe(1);
+    expect(json(refused)).toMatchObject({
+      ok: false,
+      refused: { index: 1, type: "setProp", at: "[1]" },
+    });
+    expect(readFileSync(join(dir, "project.json")).equals(before)).toBe(true);
+
+    const r = await cli(
+      "apply",
+      dir,
+      batch("apply-two", [
+        { type: "trimClip", payload: { clip: "chart", edge: "end", frame: 300 } },
+        {
+          type: "setProp",
+          payload: { clip: "chart", path: ["props", "barGrowFrames"], value: 20 },
+        },
+      ]),
+      "--json",
+    );
+    expect(r.code, r.stderr).toBe(0);
+    expect(json(r)).toMatchObject({ ok: true, applied: 2, written: true });
+    const doc = JSON.parse(readFileSync(join(dir, "project.json"), "utf8"));
+    const chart = doc.tracks
+      .flatMap((t: { clips: object[] }) => t.clips)
+      .find((c: { id: string }) => c.id === "chart");
+    expect([doc.schemaVersion, chart.duration, chart.props.barGrowFrames]).toEqual([2, 210, 20]);
+    // the version 1 file was backed up before its upgrade, as the app does
+    expect(readFileSync(join(dir, "project.json.backup")).equals(before)).toBe(true);
+  });
+
+  it("a refusal names the call, where and why, shows what is accepted, and writes nothing", async () => {
+    const dir = copy("apply-refused");
+    const before = readFileSync(join(dir, "project.json"));
+    const r = await cli(
+      "apply",
+      dir,
+      batch("apply-bad", [
+        { type: "trimClip", payload: { clip: "chart", edge: "end", frame: 300 } },
+        { type: "moveClip", payload: { clip: "chart", from: "soon" } },
+      ]),
+    );
+    expect(r.code).toBe(1);
+    expect(r.stderr).toContain("Change 2 of 2 (moveClip) at [1].payload.from: from must be");
+    expect(r.stderr).toContain('Accepted, for example: {"type":"moveClip"');
+    expect(r.stderr).toContain("Nothing was written.");
+    expect(r.stderr).not.toMatch(/\n\s+at /);
+    expect(readFileSync(join(dir, "project.json")).equals(before)).toBe(true);
+  });
+
+  it("refuses an internal operation", async () => {
+    const dir = copy("apply-internal");
+    const r = await cli(
+      "apply",
+      dir,
+      batch("apply-internal", [{ type: "replaceDocument", payload: { doc: {} } }]),
+      "--json",
+    );
+    expect(r.code).toBe(1);
+    expect(json(r)).toMatchObject({
+      ok: false,
+      refused: {
+        index: 0,
+        type: "replaceDocument",
+        reason: expect.stringContaining("internal to Kinetic"),
+      },
+    });
   });
 });
 

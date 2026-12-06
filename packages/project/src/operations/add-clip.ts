@@ -32,6 +32,34 @@ function placeOf(doc: ProjectDoc, p: AddClipPayload): number {
 /** Adds a clip to a track. The inverse removes it. */
 export const addClip: Operation<AddClipPayload> = {
   type: "addClip",
+  about: {
+    summary:
+      "Adds a clip to a track. Missing ids (the clip's, its keys', its modifiers') are made up and the new clip's id is in the result. Undo removes it.",
+    fields: {
+      track:
+        "The id of the track to add it to (visual for a component clip, audio for an audio clip).",
+      clip: "The clip as project.json holds it: component (or asset for audio), from and duration in frames, props, and optionally transform, modifiers, name, label.",
+      index: "Its place in the track's clips, from 0. Default: in order of start frame.",
+    },
+    example: {
+      track: "main",
+      clip: { component: "Rect", from: 200, duration: 30, props: { fill: "#3366ff" } },
+    },
+    refusals: [
+      {
+        when: "it would overlap another clip on the track",
+        payload: { track: "main", clip: { component: "Rect", from: 100, duration: 30, props: {} } },
+      },
+      {
+        when: "the track is locked",
+        payload: { track: "locked", clip: { component: "Rect", from: 0, duration: 30, props: {} } },
+      },
+      {
+        when: "the track doesn't exist",
+        payload: { track: "nope", clip: { component: "Rect", from: 0, duration: 30, props: {} } },
+      },
+    ],
+  },
   schema: z.object({
     track: idField,
     clip: z.record(z.string(), z.unknown()),

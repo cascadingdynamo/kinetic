@@ -86,7 +86,13 @@ export interface ExactBytes {
  * the system's error code when the disk refused (plan Task 20): the problem is then one the page
  * keeps the change for (`keepsChange`), and Output names the code.
  */
-export type ProjectWriteRefusal = { problem: ProjectWriteProblem; reason: string; code?: string };
+export type ProjectWriteRefusal = {
+  problem: ProjectWriteProblem;
+  reason: string;
+  code?: string;
+  /** In a batch of more than one call: which call was refused (from 0) and its own reason. */
+  at?: { index: number; reason: string };
+};
 
 export type ProjectWriteResult =
   /** `exact` is absent when the change changed nothing, so nothing was written. */
@@ -514,9 +520,13 @@ async function applyNow(
     if (!("text" in base)) return base;
     const r = applyBatchToText(base.text, calls, ctx);
     if ("problem" in r) {
+      const at = r.at ? { at: r.at } : {};
       if (r.kind === "undo-impossible")
-        return refuse({ key: "project.write.undoImpossible", id: prefIdOf(calls) }, r.problem);
-      return refuse({ key: "project.write.refused" }, r.problem);
+        return {
+          ...refuse({ key: "project.write.undoImpossible", id: prefIdOf(calls) }, r.problem),
+          ...at,
+        };
+      return { ...refuse({ key: "project.write.refused" }, r.problem), ...at };
     }
     let undo: string | null = null;
     try {

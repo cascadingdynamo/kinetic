@@ -10,6 +10,7 @@ The hub for every doc. A doc that is not linked from here (or from [README.md](.
 - [plugins.md](plugins.md): planned plugins: every plugin idea, what is plugin and what is core, and what each waits on.
 - [generated/components.md](generated/components.md): props of every built-in component (generated).
 - [generated/cli.md](generated/cli.md): every CLI command, its options and exit codes (generated).
+- [generated/operations.md](generated/operations.md): every operation (a kind of edit) `kinetic apply` runs: its payload, an example and its refusals (generated).
 - [generated/settings.md](generated/settings.md): every setting, its scope, type, default and agent access (generated).
 - [generated/machine-facts.md](generated/machine-facts.md): what differs by OS and install: the machine facts, the machines tested, and what declares `requires` (generated).
 - [guide/](guide/): topic guides, one file per topic, added as the app grows.

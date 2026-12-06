@@ -32,6 +32,22 @@ export const isEntry = (m: unknown, check: string, clip: string): boolean =>
  */
 export const muteCheck: Operation<MuteCheckPayload> = {
   type: "muteCheck",
+  about: {
+    summary:
+      "Mutes one Live Checks result for one clip, with the reason (agents read it). Undo unmutes it.",
+    fields: {
+      check: "The id of the check (as Live Checks names it, like offscreen).",
+      clip: "The id of the clip.",
+      reason: "Why it is fine, in the user's words.",
+    },
+    example: { check: "offscreen", clip: "title", reason: "it flies in" },
+    refusals: [
+      {
+        when: "it is already muted for that clip",
+        payload: { check: "offscreen", clip: "box", reason: "again" },
+      },
+    ],
+  },
   schema: z.object({
     check: z.string().min(1, { error: "check must be a check id" }),
     clip: idField,

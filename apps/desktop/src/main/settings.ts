@@ -433,3 +433,19 @@ export function clampBounds(
   const y = Math.min(Math.max(b.y, target.y), target.y + target.height - height);
   return { ...b, x, y, width, height };
 }
+
+/**
+ * Why a `setProjectPref` call (a change, or the undo of one) can't be written, or null: a core
+ * project setting's value must pass its own schema, and an id its shape, as `settings:set` checks.
+ * Any other call: null. The app's writes (ipc.ts) and `kinetic apply` both check with it.
+ */
+export function projectPrefProblem(call: { type: string; payload: unknown }): string | null {
+  const p = call.payload as { id?: unknown; value?: unknown } | null;
+  if (call.type !== "setProjectPref" || typeof p?.id !== "string") return null;
+  try {
+    checkScopedWrite("project", p.id, "value" in p ? { value: p.value } : undefined);
+    return null;
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err);
+  }
+}

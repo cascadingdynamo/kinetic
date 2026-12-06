@@ -46,6 +46,45 @@ export function buildOnce(): void {
   built = true;
 }
 
+/** One run of the CLI (`electron dist/main.cjs <command> ...`, as the `kinetic` command runs it). */
+export interface CliRun {
+  code: number | null;
+  stdout: string;
+  stderr: string;
+  ms: number;
+}
+
+/**
+ * Runs the real CLI in `cwd` with extra environment variables (`undefined` removes one); resolves
+ * when it exits, with its output.
+ */
+export function runCli(
+  args: string[],
+  o: { cwd: string; env?: Record<string, string | undefined> },
+): Promise<CliRun> {
+  buildOnce();
+  const electron = createRequire(import.meta.url)("electron") as unknown as string;
+  const started = Date.now();
+  const child = spawn(electron, [join(desktopDir, "dist", "main.cjs"), ...args], {
+    cwd: o.cwd,
+    stdio: ["ignore", "pipe", "pipe"],
+    env: Object.fromEntries(
+      Object.entries({ ...process.env, ...o.env }).filter(([, v]) => v !== undefined),
+    ),
+  });
+  let stdout = "";
+  let stderr = "";
+  child.stdout?.on("data", (d: Buffer) => {
+    stdout += d.toString();
+  });
+  child.stderr?.on("data", (d: Buffer) => {
+    stderr += d.toString();
+  });
+  return new Promise((resolve) => {
+    child.on("close", (code) => resolve({ code, stdout, stderr, ms: Date.now() - started }));
+  });
+}
+
 /**
  * When Electron's stderr says it could not reach a display, the display variables it was given,
  * so a recurrence of the Xvfb reset race is read in one step; otherwise "".

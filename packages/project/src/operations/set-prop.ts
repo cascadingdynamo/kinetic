@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { VALUE_PATH_ABOUT } from "./about.js";
 import { idField, isKeyed } from "./clips.js";
 import type { Operation } from "./types.js";
 import {
@@ -31,6 +32,27 @@ export interface SetPropPayload {
  */
 export const setProp: Operation<SetPropPayload> = {
   type: "setProp",
+  about: {
+    summary:
+      "Sets the static value of a prop, a transform key or a modifier prop of a clip. A keyframed value is changed with setKeyframe instead. Undo puts the old value back.",
+    fields: {
+      clip: "The id of the clip.",
+      path: VALUE_PATH_ABOUT,
+      value:
+        "The new value, of the prop's kind (a number, text, #RRGGBB colour, option, asset id, …; see the components reference).",
+    },
+    example: { clip: "box", path: ["props", "fill"], value: "#00ff88" },
+    refusals: [
+      {
+        when: "the value is keyframed",
+        payload: { clip: "title", path: ["props", "size"], value: 50 },
+      },
+      {
+        when: "the value is not of the prop's kind",
+        payload: { clip: "box", path: ["props", "fill"], value: "red" },
+      },
+    ],
+  },
   schema: z.object({
     clip: idField,
     path: pathField,

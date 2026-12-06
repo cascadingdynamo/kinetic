@@ -16,6 +16,14 @@ export interface UnmuteCheckPayload {
  */
 export const unmuteCheck: Operation<UnmuteCheckPayload> = {
   type: "unmuteCheck",
+  about: {
+    summary: "Unmutes a Live Checks result for a clip. Undo mutes it again with its reason.",
+    fields: { check: "The id of the check.", clip: "The id of the clip." },
+    example: { check: "offscreen", clip: "box" },
+    refusals: [
+      { when: "it isn't muted for that clip", payload: { check: "offscreen", clip: "title" } },
+    ],
+  },
   schema: z.object({
     check: z.string().min(1, { error: "check must be a check id" }),
     clip: idField,

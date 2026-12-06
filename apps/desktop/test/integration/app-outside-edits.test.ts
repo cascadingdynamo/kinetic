@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { migrateText } from "@kinetic/project";
 import { afterEach, describe, expect, it } from "vitest";
 import { type AppHarness, EXAMPLE_PROJECT, launchApp } from "./app-harness.js";
-import { removeTestDir } from "./electron-harness.js";
+import { removeTestDir, runCli } from "./electron-harness.js";
 
 let app: AppHarness | undefined;
 const temps: string[] = [];
@@ -103,6 +103,39 @@ describe("outside edits", () => {
     const prefs = JSON.parse(readFileSync(file, "utf8")).prefs;
     expect(prefs[OWN]).toBe(ROUNDS - 1);
     for (const [i, k] of keys.entries()) expect(prefs[k]).toBe(i);
+  });
+
+  it("kinetic apply with the project open is one outside entry, which Undo takes back", async () => {
+    const { file, original, a } = await openCopy();
+    await a.whenSettled();
+    const dir = mkdtempSync(join(tmpdir(), "kinetic-apply-"));
+    temps.push(dir);
+    const batch = join(dir, "batch.json");
+    writeFileSync(
+      batch,
+      JSON.stringify([
+        { type: "setClipMeta", payload: { clip: "chart", name: "Chart" } },
+        { type: "setProjectPref", payload: { id: "test.cli.applied", value: 1 } },
+      ]),
+    );
+    const r = await runCli(["apply", join(file, ".."), batch, "--json"], {
+      cwd: dir,
+      env: { KINETIC_DIAGNOSTICS_DIR: join(dir, "diagnostics") },
+    });
+    expect(r.code, r.stderr).toBe(0);
+    await a.waitFor(`${ENTRIES}.some((e) => e.by === "outside")`, {
+      label: "the outside entry",
+      timeoutMs: 30_000,
+    });
+    await a.whenSettled();
+    const theirs = ((await a.ui(ENTRIES)) as Seen[]).filter((e) => e.by === "outside");
+    expect(theirs).toHaveLength(1);
+    expect(theirs[0]?.touched.map((t) => t.path.join(".")).sort()).toEqual(
+      ["name", "prefs.test.cli.applied"].sort(),
+    );
+    await a.ui("window.__kineticTest.history.undo('others')");
+    await a.whenSettled();
+    expect(readFileSync(file).equals(original)).toBe(true);
   });
 
   it("undo of an outside save puts back the bytes from before", async () => {

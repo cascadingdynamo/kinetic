@@ -70,6 +70,7 @@ import {
   MAX_CORE_VALUE_BYTES,
   MAX_ID_LENGTH,
   MAX_STATE_PATCH_BYTES,
+  projectPrefProblem,
   type SettingsService,
 } from "./settings.js";
 import {
@@ -802,9 +803,8 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     if (asked) throw new Error(`project:applyBatch: ${asked}`);
     // a core project setting's value must pass its own schema, as settings:set checks
     for (const op of calls) {
-      const pref = op.payload as { id?: unknown; value?: unknown } | null;
-      if (op.type === "setProjectPref" && typeof pref?.id === "string")
-        checkScopedWrite("project", pref.id, "value" in pref ? { value: pref.value } : undefined);
+      const problem = projectPrefProblem(op);
+      if (problem !== null) throw new Error(problem);
     }
     // the open the call was asked in, not just its folder: after a close and an open of the same
     // folder the page has a new, empty history, so a change still queued from before would be
@@ -822,16 +822,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
         dir,
         calls,
         services.io ?? {},
-        (inverse) => {
-          const p = inverse.payload as { id?: unknown; value?: unknown } | null;
-          if (inverse.type !== "setProjectPref" || typeof p?.id !== "string") return null;
-          try {
-            checkScopedWrite("project", p.id, "value" in p ? { value: p.value } : undefined);
-            return null;
-          } catch (err) {
-            return err instanceof Error ? err.message : String(err);
-          }
-        },
+        projectPrefProblem,
         // bytes to put back verbatim only with the very undo batch main issued them with
         issued.exactFor(calls, meta.exact),
         // the ids the page made, so main writes the clip the page shows

@@ -30,6 +30,19 @@ function changes(p: SetClipMetaPayload): MemberChange[] {
  */
 export const setClipMeta: Operation<SetClipMetaPayload> = {
   type: "setClipMeta",
+  about: {
+    summary:
+      "Sets a clip's name, colour label or enabled flag (a disabled clip is not drawn). Undo puts them back.",
+    fields: {
+      clip: "The id of the clip.",
+      name: "The name shown on the timeline; null takes it out.",
+      label:
+        "A colour label: red, orange, yellow, green, teal, blue, purple, pink or gray; null takes it out.",
+      enabled: "false disables the clip; true enables it again.",
+    },
+    example: { clip: "box", name: "Accent", label: "orange" },
+    refusals: [{ when: "nothing to change is given", payload: { clip: "box" } }],
+  },
   schema: z.object({
     clip: idField,
     name: z.string({ error: "name must be text, or null to take it out" }).nullable().optional(),

@@ -32,6 +32,23 @@ function trimmed(clip: Obj, p: TrimClipPayload): Obj {
  */
 export const trimClip: Operation<TrimClipPayload> = {
   type: "trimClip",
+  about: {
+    summary:
+      "Moves one edge of a clip: its start (the end stays) or its end (the start stays). Keys stay where they are. Undo puts the edge back.",
+    fields: {
+      clip: "The id of the clip to trim.",
+      edge: '"start" or "end".',
+      frame:
+        "Where that edge goes, in project frames: the new first frame, or the frame just after the new last one.",
+    },
+    example: { clip: "title", edge: "end", frame: 60 },
+    refusals: [
+      {
+        when: "the clip would be shorter than 1 frame",
+        payload: { clip: "title", edge: "start", frame: 90 },
+      },
+    ],
+  },
   schema: z.object({
     clip: idField,
     edge: z.enum(["start", "end"]),

@@ -1,3 +1,4 @@
+import { aboutProblems } from "./about.js";
 import { addAsset } from "./add-asset.js";
 import { addClip } from "./add-clip.js";
 import { addModifier } from "./add-modifier.js";
@@ -64,9 +65,14 @@ const operations = new Map<string, Operation<unknown>>(
   ].map((op) => [op.type, op as Operation<unknown>]),
 );
 
-/** Adds a kind of edit. Throws if its type is taken. */
+/**
+ * Adds a kind of edit. Throws if its type is taken, or if it is public and not fully described
+ * (`aboutProblems`: agents learn it from its `about`, issue #210).
+ */
 export function registerOperation<P>(op: Operation<P>): void {
   if (operations.has(op.type)) throw new Error(`An operation "${op.type}" is already registered`);
+  const gaps = aboutProblems(op as Operation<unknown>);
+  if (gaps.length > 0) throw new Error(gaps.join("; "));
   operations.set(op.type, op as Operation<unknown>);
 }
 

@@ -127,6 +127,7 @@ describe("the undo-impossible reason", () => {
   it("reads cleanly when the undo's reason is a full sentence", () => {
     registerOperation<{ n: number }>({
       type: "testUndoRefused",
+      internal: true,
       schema: z.object({ n: z.number() }) as z.ZodType<{ n: number }>,
       validate: (_d, q) =>
         q.n === 2 ? 'Track "X" is locked. Unlock it to change its clips.' : null,

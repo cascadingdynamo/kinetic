@@ -1,0 +1,176 @@
+/**
+ * `kinetic apply` (plan Task 22): the first writer agents use. A batch file is a JSON list of
+ * operation calls; `readBatch` checks each call before anything is read from the project (a known
+ * type, a public one, a payload of the right shape, a project setting's value), and `applyCalls`
+ * writes the batch through the app's own write path (`applyProjectBatch`: the per-file lock, the
+ * version 1 upgrade and its backup, the disk-error mapping), all or nothing.
+ *
+ * Every refusal (`ApplyRefusal`) says which call (`index`, from 0, and `type`), where in the batch
+ * file (`at`, like `[2].payload.from`), why (`reason`, one plain sentence, no stack), and, when the
+ * call's shape was wrong, what would be accepted (`example`, the operation's documented example).
+ * Nothing is written then. A project open in the app sees the write as another program's save:
+ * one entry in its history, which Undo takes back.
+ */
+import {
+  getOperation,
+  type OperationCall,
+  type OperationContext,
+  publicOperationTypes,
+  type Touched,
+} from "@kinetic/project";
+import type { FileIo } from "./keyed-file.js";
+import { applyProjectBatch } from "./project-write.js";
+import { projectPrefProblem } from "./settings.js";
+
+export interface ApplyRefusal {
+  /** The refused call's place in the batch, from 0; null when the batch or the file is at fault. */
+  index: number | null;
+  type: string | null;
+  /** Where in the batch file: `[1]`, `[1].payload.from`; empty when it is not one call's fault. */
+  at: string;
+  reason: string;
+  /** What would be accepted: the operation's example call, or a whole batch. */
+  example?: OperationCall | OperationCall[];
+  /** The system's error code when the disk refused the write (ENOSPC, EACCES, …). */
+  code?: string;
+}
+
+export type ApplyResult =
+  | { ok: true; written: boolean; changed: Touched[] }
+  | { ok: false; refusal: ApplyRefusal };
+
+const isObject = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** The example call of the operation `type` (documented in its `about`). */
+function exampleOf(type: string): OperationCall | undefined {
+  const about = getOperation(type)?.about;
+  return about ? { type, payload: about.example } : undefined;
+}
+
+/** A batch that would be accepted, for a batch file of the wrong shape. */
+const BATCH_EXAMPLE = (): OperationCall[] => [exampleOf("moveClip") as OperationCall];
+
+const pathText = (path: readonly PropertyKey[]) =>
+  path.map((k) => (typeof k === "number" ? `[${k}]` : `.${String(k)}`)).join("");
+
+const whole = (reason: string): { refusal: ApplyRefusal; total: number } => ({
+  refusal: { index: null, type: null, at: "", reason, example: BATCH_EXAMPLE() },
+  total: 0,
+});
+
+/**
+ * The calls of a batch file's text, or the refusal of the first call that can't run: an unknown
+ * or internal type, a payload of the wrong shape (named at its member), a project setting's bad
+ * value, with how many calls the batch has (`total`, 0 when it is no list). The calls are checked
+ * against the document later, by `applyCalls`.
+ */
+export function readBatch(
+  text: string,
+): { calls: OperationCall[] } | { refusal: ApplyRefusal; total: number } {
+  let data: unknown;
+  try {
+    data = JSON.parse(text.startsWith("﻿") ? text.slice(1) : text);
+  } catch (e) {
+    return whole(`The batch file is not valid JSON: ${(e as Error).message}`);
+  }
+  if (!Array.isArray(data))
+    return whole(
+      'The batch file must be a JSON list of calls, each { "type": <operation>, "payload": { … } }',
+    );
+  if (data.length === 0) return whole("The batch file has no calls: nothing to apply");
+  const pub = publicOperationTypes();
+  const calls: OperationCall[] = [];
+  for (const [index, item] of data.entries()) {
+    const type = isObject(item) && typeof item.type === "string" ? item.type : null;
+    const refuse = (at: string, reason: string, example = type ? exampleOf(type) : undefined) => ({
+      refusal: { index, type, at: `[${index}]${at}`, reason, ...(example ? { example } : {}) },
+      total: data.length,
+    });
+    if (!isObject(item) || type === null)
+      return refuse(
+        ".type",
+        'Each call is an object with a "type" (the operation) and a "payload"',
+        BATCH_EXAMPLE()[0],
+      );
+    const op = getOperation(type);
+    if (!op)
+      return refuse(
+        ".type",
+        `There is no operation "${type}". Use one of: ${pub.join(", ")} (docs/generated/operations.md)`,
+        BATCH_EXAMPLE()[0],
+      );
+    if (op.internal === true)
+      return refuse(
+        ".type",
+        `"${type}" is internal to Kinetic (its own undo steps and outside edits): kinetic apply can't run it. Use the public operations: ${pub.join(", ")}`,
+      );
+    if (!isObject(item.payload))
+      return refuse(".payload", `The call has no payload object: give "payload": { … }`);
+    const parsed = op.schema.safeParse(item.payload);
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0];
+      return refuse(
+        `.payload${pathText(issue?.path ?? [])}`,
+        issue?.message ?? `The payload is not a ${type} payload`,
+      );
+    }
+    const call = { type, payload: item.payload };
+    const pref = projectPrefProblem(call);
+    if (pref !== null) return refuse(".payload", pref);
+    calls.push(call);
+  }
+  return { calls };
+}
+
+/**
+ * Writes `calls` to `<dir>/project.json` as one batch through the app's write path, with the
+ * app's checks on each undo (a project setting's value). `ctx`: the component table (from the
+ * render host) and new ids. All or nothing: a refusal writes nothing.
+ */
+export async function applyCalls(
+  dir: string,
+  calls: readonly OperationCall[],
+  ctx: OperationContext,
+  io: Partial<FileIo> = {},
+): Promise<ApplyResult> {
+  const r = await applyProjectBatch(dir, calls, io, projectPrefProblem, undefined, ctx);
+  if (!("problem" in r)) return { ok: true, written: r.exact !== undefined, changed: r.touched };
+  // which call: the batch names it; a batch of one is that call, unless the file is at fault
+  const callFault = r.at !== undefined || (calls.length === 1 && isCallProblem(r.problem.key));
+  const index = r.at?.index ?? (callFault ? 0 : null);
+  return {
+    ok: false,
+    refusal: {
+      index,
+      type: index === null ? null : (calls[index]?.type ?? null),
+      at: index === null ? "" : `[${index}]`,
+      reason: r.at?.reason ?? r.reason,
+      ...(r.code ? { code: r.code } : {}),
+    },
+  };
+}
+
+/** Problems that are a call's own fault (refused or not undoable), not the file's or the disk's. */
+const isCallProblem = (key: string) =>
+  key === "project.write.refused" || key === "project.write.undoImpossible";
+
+/** A refusal as text (stderr): the call and where, why, what would be accepted, nothing written. */
+export function formatRefusal(r: ApplyRefusal, total: number): string {
+  const call = r.index === null ? "" : `Change ${r.index + 1} of ${total} (${r.type})`;
+  const where = call === "" ? "" : `${call}${r.at.includes(".") ? ` at ${r.at}` : ""}: `;
+  const lines = [`${where}${r.reason}${r.code ? ` (${r.code})` : ""}`];
+  if (r.example) lines.push(`Accepted, for example: ${JSON.stringify(r.example)}`);
+  lines.push("Nothing was written.");
+  return lines.join("\n");
+}
+
+/** A batch applied, as text (stdout). */
+export function formatApplied(
+  file: string,
+  total: number,
+  r: Extract<ApplyResult, { ok: true }>,
+): string {
+  if (!r.written) return `Nothing to change: ${file} already is as the batch asks.`;
+  return `Applied ${total} change${total === 1 ? "" : "s"} to ${file}.`;
+}

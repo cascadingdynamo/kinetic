@@ -35,6 +35,22 @@ const changes = (p: UpdateSettingsPayload): MemberChange[] =>
  */
 export const updateSettings: Operation<UpdateSettingsPayload> = {
   type: "updateSettings",
+  about: {
+    summary:
+      "Changes the project's size, frame rate, length or background. Clips keep their frames. Undo puts the old settings back.",
+    fields: {
+      width: "The frame width in pixels.",
+      height: "The frame height in pixels.",
+      fps: "Frames per second, a whole number from 1 to 240.",
+      durationFrames: "The project's length in frames.",
+      background: "The background colour, #RRGGBB.",
+    },
+    example: { durationFrames: 360 },
+    refusals: [
+      { when: "fps is not a whole number from 1 to 240", payload: { fps: 29.97 } },
+      { when: "nothing to change is given", payload: {} },
+    ],
+  },
   schema: z.object({
     width: whole("width must be a whole number of pixels (1 or more)", 1),
     height: whole("height must be a whole number of pixels (1 or more)", 1),
