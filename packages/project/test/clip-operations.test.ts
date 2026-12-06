@@ -461,8 +461,14 @@ describeOperation(splitClip, {
       check: (after) => {
         const [a, b] = trackOf(after, 0).clips as Obj[];
         expect(a).toEqual({ ...clipIn(doc(), "c1"), duration: 10, contentLength: 30 });
-        expect(b).toMatchObject({ from: 10, duration: 20, offset: 10, seed: "c1" });
-        expect(b && "contentLength" in b).toBe(false);
+        // both halves store the content length: an end trim of either can't change it
+        expect(b).toMatchObject({
+          from: 10,
+          duration: 20,
+          offset: 10,
+          contentLength: 30,
+          seed: "c1",
+        });
       },
     },
     {

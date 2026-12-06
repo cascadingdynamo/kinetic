@@ -85,10 +85,10 @@ function splitKeys(
 }
 
 /**
- * The content time of the halves (ADR 0014): the first keeps its `offset` and gets the clip's
- * content length; the second starts that much further into the content, with the clip's seed and
- * its `contentLength` member as it was (absent stays absent: its default, offset + duration, is
- * the clip's content length already). An audio clip has only `offset`.
+ * The content time of the halves (ADR 0014): both store the clip's content length (its
+ * `contentLength`, else offset + duration), so a later end trim of either half changes nothing it
+ * draws; the first keeps its `offset`, the second starts that much further into the content, with
+ * the clip's seed. An audio clip has only `offset`.
  */
 function contentOfHalves(
   clip: Obj,
@@ -103,9 +103,15 @@ function contentOfHalves(
   if (!visual) return [first, secondHalf];
   const length =
     clip.contentLength === undefined ? offset + Number(clip.duration) : Number(clip.contentLength);
+  // both halves store it: the second's own default (offset + duration) would follow its end, so
+  // a later end trim of it would change what it draws
   return [
     { ...first, contentLength: length },
-    { ...secondHalf, seed: clip.seed === undefined ? String(clip.id) : clip.seed },
+    {
+      ...secondHalf,
+      contentLength: length,
+      seed: clip.seed === undefined ? String(clip.id) : clip.seed,
+    },
   ];
 }
 
@@ -157,7 +163,7 @@ export const splitClip: Operation<SplitClipPayload> = {
   type: "splitClip",
   about: {
     summary:
-      "Cuts a clip in two at a frame. The second half is a new clip (new ids) right after the first; both halves draw the same frames as before, keyframed and code-drawn alike: both keep the clip's `contentLength`, and the second half gets an `offset` further into the content and the clip's `seed`. Undo joins them back.",
+      "Cuts a clip in two at a frame. The second half is a new clip (new ids) right after the first; both halves draw the same frames as before, keyframed and code-drawn alike: both store the clip's content length (`contentLength`, so trimming either half's end later changes nothing it draws), and the second half gets an `offset` further into the content and the clip's `seed`. Undo joins them back.",
     fields: {
       clip: "The id of the clip to split.",
       at: "The first frame of the second half, in project frames: inside the clip, after its first frame.",

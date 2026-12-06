@@ -212,6 +212,43 @@ describe("clip content time survives split and trim", () => {
     expectSameFrames(doc, after, range(30, 150));
   });
 
+  it("an end trim of a split half changes nothing either half draws (review I1)", () => {
+    // Noise 30..150, split at 90, the second half's end trimmed to 130: the frames left are the
+    // whole clip's, progress included
+    const doc = withNoise();
+    const split = run(doc, [{ type: "splitClip", payload: { clip: "noise", at: 90 } }]);
+    const tracks = split.tracks as { clips: { id: string }[] }[];
+    const second = tracks.at(-1)?.clips[1]?.id as string;
+    const trimmed = run(split, [
+      { type: "trimClip", payload: { clip: second, edge: "end", frame: 130 } },
+    ]);
+    expectSameFrames(doc, trimmed, range(30, 130));
+    // and the first half's end
+    const firstTrimmed = run(split, [
+      { type: "trimClip", payload: { clip: "noise", edge: "end", frame: 70 } },
+    ]);
+    expectSameFrames(doc, firstTrimmed, [...range(30, 70), ...range(90, 150)]);
+  });
+
+  it("trim then split draws as split then trim, for a clip that stores its length", () => {
+    // an unsplit clip with no stored length: an end trim moves its content's end (ADR 0014), so
+    // the two orders can only agree once the length is stored
+    const doc = withNoise();
+    const noise = (doc.tracks as { clips: Record<string, unknown>[] }[]).at(-1)?.clips[0];
+    if (noise) noise.contentLength = 120;
+    const trimThenSplit = run(doc, [
+      { type: "trimClip", payload: { clip: "noise", edge: "end", frame: 130 } },
+      { type: "splitClip", payload: { clip: "noise", at: 90 } },
+    ]);
+    const split = run(doc, [{ type: "splitClip", payload: { clip: "noise", at: 90 } }]);
+    const second = (split.tracks as { clips: { id: string }[] }[]).at(-1)?.clips[1]?.id as string;
+    const splitThenTrim = run(split, [
+      { type: "trimClip", payload: { clip: second, edge: "end", frame: 130 } },
+    ]);
+    expectSameFrames(trimThenSplit, splitThenTrim, range(30, 130));
+    expectSameFrames(doc, splitThenTrim, range(30, 130));
+  });
+
   it("a trim at the start keeps what the rest of the clip draws, and trimming back gives it all back", () => {
     for (const [doc, clip, from, to, cut] of [
       [example, "title", 0, 90, 15],
