@@ -38,6 +38,7 @@ import type {
   ProjectPayload,
 } from "../shared/bridge.js";
 import { CHANGE_BY } from "../shared/change-by.js";
+import { NO_PROJECT_REFUSAL } from "../shared/code-files.js";
 import { type Notice, sameNotice } from "../shared/notices.js";
 import { type OutputEntry, parseOutputEntry } from "../shared/output-entry.js";
 import { ipcMessage, isProjectError, ProjectError } from "../shared/project-error.js";
@@ -1018,12 +1019,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   // ---- code files (plan Task 48A) ----
   // The open project's files under components/ only (code-files.ts), for the app's own window;
   // every refusal is a `Refusal` with a `code.*` code, never a throw (a throw: not the window).
-  const noProject = {
-    refusal: {
-      code: "code.noProject",
-      message: "No project is open, so there are no code files. Open a project first.",
-    },
-  };
+  const noProject = { refusal: NO_PROJECT_REFUSAL };
   ipcMain.handle("code:list", async (e) => {
     requireUi(e, "code:list");
     return session ? listCodeFiles(session.dir, services.io ?? REAL_IO) : [];

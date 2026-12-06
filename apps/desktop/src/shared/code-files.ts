@@ -71,6 +71,12 @@ export interface CodeApplied {
 
 export type CodeAnswer = CodeApplied | { refusal: Refusal };
 
+/** No project is open (or the one a change was asked in closed before it ran). */
+export const NO_PROJECT_REFUSAL: Refusal = {
+  code: "code.noProject",
+  message: "No project is open, so there are no code files. Open a project first.",
+};
+
 const EXAMPLE = "components/Title.ts";
 /** Characters Windows doesn't allow in a name (and `:`, a drive or a stream), and controls. */
 // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what it finds

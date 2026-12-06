@@ -1,0 +1,239 @@
+/**
+ * Code entries in the history (plan Task 48A): each write, create, rename and delete of a code
+ * file is one entry on its author's track, undone and redone through main's code files service,
+ * in one order with the project's own entries. The bridge runs the real service
+ * (`main/code-files.ts`) on a temp project folder; project changes run the real
+ * `applyBatchToText` on an in-memory project.json, as history.test.ts does.
+ */
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import {
+  applyBatchToText,
+  createOperationContext,
+  type OperationCall,
+  seededContext,
+} from "@kinetic/project";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { applyCodeChange as mainApply } from "../../src/main/code-files.js";
+import type { ProjectBatchMeta } from "../../src/shared/bridge.js";
+import type { CodeChange } from "../../src/shared/code-files.js";
+import { realTempDir } from "../helpers/real-temp-dir.js";
+
+type History = typeof import("../../src/ui/history.js");
+type Store = typeof import("../../src/ui/store.js");
+
+const hash = (s: string) => createHash("sha256").update(s).digest("hex");
+const START = '{\n  "schemaVersion": 2,\n  "settings": {}\n}\n';
+let file: string;
+let writes: number;
+let dir: string;
+let h: History;
+let store: Store;
+let output: string[];
+
+const set = (value: unknown): OperationCall => ({
+  type: "setProjectPref",
+  payload: { id: "test.prefs.a", value },
+});
+const pref = () =>
+  (JSON.parse(file) as { prefs?: Record<string, unknown> }).prefs?.["test.prefs.a"];
+const code = (rel: string) => {
+  const p = join(dir, ...rel.split("/"));
+  return existsSync(p) ? readFileSync(p, "utf8") : undefined;
+};
+const write = (rel: string, from: string, text: string): CodeChange => ({
+  kind: "write",
+  file: rel,
+  text,
+  expect: hash(from),
+});
+
+async function main(batch: OperationCall[], meta: ProjectBatchMeta) {
+  const r = applyBatchToText(
+    file,
+    batch,
+    seededContext(createOperationContext(null), meta.ids ?? []),
+  );
+  if ("problem" in r) return { problem: { key: "project.write.refused" }, reason: r.problem };
+  if (r.touched.length === 0) return { inverse: r.inverse, touched: [] };
+  file = r.text;
+  writes++;
+  return { inverse: r.inverse, touched: r.touched, write: writes };
+}
+
+beforeEach(async () => {
+  file = START;
+  writes = 0;
+  output = [];
+  dir = realTempDir("kinetic-history-code-");
+  mkdirSync(join(dir, "components"));
+  writeFileSync(join(dir, "components", "A.ts"), "a1\n");
+  vi.stubGlobal("window", {
+    kinetic: {
+      project: { applyBatch: vi.fn(main) },
+      code: { apply: vi.fn((c: CodeChange) => mainApply(dir, c)) },
+      output: {
+        append: vi.fn(async (e: { text: string }) => {
+          output.push(e.text);
+        }),
+      },
+    },
+  });
+  vi.resetModules();
+  h = await import("../../src/ui/history.js");
+  store = await import("../../src/ui/store.js");
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+describe("code entries", () => {
+  it("a write is one entry on your track; Undo and Redo go through the code files", async () => {
+    const r = await h.applyCodeChange(write("components/A.ts", "a1\n", "a2\n"), { by: "you" });
+    expect(r).toMatchObject({ hash: hash("a2\n") });
+    expect(code("components/A.ts")).toBe("a2\n");
+    expect(h.historyEntries()).toHaveLength(1);
+    expect(h.historyEntries()[0]).toMatchObject({
+      by: "you",
+      track: "you",
+      target: { file: "components/A.ts" },
+      touched: [{ file: "components/A.ts" }],
+    });
+    await h.undo();
+    expect(code("components/A.ts")).toBe("a1\n");
+    expect(h.canRedo()).toBe(true);
+    await h.redo();
+    expect(code("components/A.ts")).toBe("a2\n");
+    expect(h.canUndo()).toBe(true);
+  });
+
+  it("create, rename and delete are one entry each, each undoable", async () => {
+    await h.applyCodeChange(
+      { kind: "create", file: "components/B.ts", text: "b\n" },
+      { by: "you" },
+    );
+    await h.applyCodeChange(
+      { kind: "rename", file: "components/B.ts", to: "components/C.ts", expect: hash("b\n") },
+      { by: "you" },
+    );
+    await h.applyCodeChange(
+      { kind: "delete", file: "components/A.ts", expect: hash("a1\n") },
+      { by: "you" },
+    );
+    expect(h.historyEntries()).toHaveLength(3);
+    expect([code("components/A.ts"), code("components/B.ts"), code("components/C.ts")]).toEqual([
+      undefined,
+      undefined,
+      "b\n",
+    ]);
+    await h.undo(); // the delete
+    expect(code("components/A.ts")).toBe("a1\n");
+    await h.undo(); // the rename
+    expect([code("components/B.ts"), code("components/C.ts")]).toEqual(["b\n", undefined]);
+    await h.undo(); // the create
+    expect(code("components/B.ts")).toBeUndefined();
+    expect(h.canUndo()).toBe(false);
+    await h.redo();
+    await h.redo();
+    await h.redo();
+    expect([code("components/A.ts"), code("components/B.ts"), code("components/C.ts")]).toEqual([
+      undefined,
+      undefined,
+      "b\n",
+    ]);
+  });
+
+  it("a change that changes nothing, or is refused, makes no entry", async () => {
+    expect(
+      await h.applyCodeChange(write("components/A.ts", "a1\n", "a1\n"), { by: "you" }),
+    ).toMatchObject({ touched: [] });
+    const r = await h.applyCodeChange(write("components/A.ts", "stale\n", "x\n"), { by: "you" });
+    expect(r).toMatchObject({ refusal: { code: "code.changed" } });
+    expect(h.historyEntries()).toHaveLength(0);
+  });
+
+  it("an Undo over a file changed since is refused with one toast; the entry stays", async () => {
+    await h.applyCodeChange(write("components/A.ts", "a1\n", "a2\n"), { by: "you" });
+    writeFileSync(join(dir, "components", "A.ts"), "theirs\n");
+    await h.undo();
+    expect(code("components/A.ts")).toBe("theirs\n");
+    expect(store.useStore.getState().toasts.map((t) => t.tone)).toEqual(["bad"]);
+    expect(output.some((l) => l.includes("changed on disk"))).toBe(true);
+    expect(h.canUndo()).toBe(true);
+    expect(h.canRedo()).toBe(false);
+  });
+
+  it("an agent's code change is on the others track: Ctrl+Z leaves it", async () => {
+    await h.applyCodeChange(write("components/A.ts", "a1\n", "agent\n"), { by: "agent:helper" });
+    expect(h.historyEntries()[0]).toMatchObject({ track: "others", by: "agent:helper" });
+    expect(h.canUndo()).toBe(false);
+    await h.undo();
+    expect(code("components/A.ts")).toBe("agent\n");
+    await h.undo("others");
+    expect(code("components/A.ts")).toBe("a1\n");
+  });
+
+  it("code and project entries share one order for Undo and Redo", async () => {
+    await h.applyOp(set(1), "you");
+    await h.applyCodeChange(write("components/A.ts", "a1\n", "a2\n"), { by: "you" });
+    await h.applyOp(set(2), "you");
+    await h.applyCodeChange(write("components/A.ts", "a2\n", "a3\n"), { by: "you" });
+    const state = () => [pref(), code("components/A.ts")];
+    await h.undo();
+    expect(state()).toEqual([2, "a2\n"]);
+    await h.undo();
+    expect(state()).toEqual([1, "a2\n"]);
+    await h.undo();
+    expect(state()).toEqual([1, "a1\n"]);
+    // Redo walks back in the order undone: the code write first, then the pref
+    await h.redo();
+    expect(state()).toEqual([1, "a2\n"]);
+    await h.redo();
+    expect(state()).toEqual([2, "a2\n"]);
+    await h.redo();
+    expect(state()).toEqual([2, "a3\n"]);
+  });
+
+  it("Undo back to an entry takes code and project entries back, newest first", async () => {
+    await h.applyOp(set(1), "you");
+    await h.applyCodeChange(write("components/A.ts", "a1\n", "a2\n"), { by: "you" });
+    await h.applyOp(set(2), "you");
+    await h.applyCodeChange(
+      { kind: "create", file: "components/B.ts", text: "b\n" },
+      { by: "you" },
+    );
+    const second = h.historyEntries()[1];
+    await h.undoTo(second?.id ?? -1);
+    expect([pref(), code("components/A.ts"), code("components/B.ts")]).toEqual([
+      1,
+      "a1\n",
+      undefined,
+    ]);
+    expect(h.historyEntries().filter((e) => e.undoneSeq === undefined)).toHaveLength(1);
+  });
+
+  it("tells listeners of each code change written: the change, its undo and its redo", async () => {
+    const seen: string[] = [];
+    h.onCodeApplied((c) => seen.push(`${c.kind} ${c.file}`));
+    await h.applyCodeChange(
+      { kind: "create", file: "components/B.ts", text: "b\n" },
+      { by: "you" },
+    );
+    await h.undo();
+    await h.redo();
+    expect(seen).toEqual([
+      "create components/B.ts",
+      "delete components/B.ts",
+      "create components/B.ts",
+    ]);
+  });
+
+  it("a change answered after the project closed makes no entry", async () => {
+    const asked = h.applyCodeChange(write("components/A.ts", "a1\n", "a2\n"), { by: "you" });
+    h.clearHistory();
+    await asked;
+    expect(h.historyEntries()).toHaveLength(0);
+  });
+});

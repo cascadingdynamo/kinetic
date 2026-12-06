@@ -36,6 +36,14 @@
  * (the entry stays). The app's ending writes them (`saveUnsavedForEnding`) or fails, so a restart
  * stops; a quit or close asks first (shell/unsaved-ending.ts).
  *
+ * **Code files** (plan Task 48A): a write, create, rename or delete of a file under `components/`
+ * (`applyCodeChange`) is one entry too, on its author's track, `target: { file }`, touching that
+ * file. Main's code files service makes it and answers the change that undoes it; Undo and Redo
+ * run those changes, and main refuses one over a file changed since (its hash), with one toast.
+ * Code entries take their place among the project's writes (`codeSeq`), so Ctrl+Z walks both in
+ * the order they were made. (Other programs' saves of code files, and the question when the
+ * other track changed the same file, come with plan Task 26.)
+ *
  * Changes run one at a time, in the order asked. A batch that changes nothing makes no entry. The
  * history lasts while the project is open (`clearHistory` on open and close).
  */
@@ -58,6 +66,7 @@ import type {
   ProjectOutsideChange,
   ProjectPayload,
 } from "../shared/bridge.js";
+import { type CodeAnswer, type CodeChange, NO_PROJECT_REFUSAL } from "../shared/code-files.js";
 import type { ComponentTable } from "../shared/component-table.js";
 import {
   keepsChange,
@@ -105,7 +114,11 @@ export interface Entry {
   /** Another process saved it (another program, or an agent's `kinetic apply`): its undo puts the
       document from before back whole. */
   saved?: true;
-  target: "project";
+  /** project.json, or a code file (a rename: its new name). */
+  target: "project" | { file: string };
+  /** A code entry's change (main's code files service): while done, the change that undoes it;
+      while undone, the one that redoes it. Its `calls` and `inverse` are empty. */
+  code?: CodeChange;
   /** The values it changed (main's answer): what conflicts are told by. */
   touched: Touched[];
   exact?: Exact;
@@ -164,6 +177,7 @@ let latestWrite = 0;
 let queue: Promise<unknown> = Promise.resolve();
 const listeners = new Set<() => void>();
 const appliedListeners = new Set<(call: OperationCall) => void>();
+const codeListeners = new Set<(change: CodeChange) => void>();
 let chooser: ConflictChooser = async () => false;
 /** The props the open project's components declare (the Preview's worker), as main has them. */
 let components: ComponentTable | null = null;
@@ -676,6 +690,130 @@ export function cancelGesture(id: GestureId): void {
   show();
 }
 
+// ---- code files ----
+
+/** Steps between two of main's write numbers a code entry may take (`codeSeq`). */
+const CODE_STEPS = 2 ** 20;
+let codeStep = 0;
+let codeStepAt = -1;
+
+/**
+ * An order for a code entry, or its undo or redo, among the writes: after main's newest number
+ * (`clock`), before its next one. Main numbers only project.json's writes (the payload filter
+ * counts them), so code changes take fractions in between.
+ */
+function codeSeq(): number {
+  if (codeStepAt !== clock) {
+    codeStepAt = clock;
+    codeStep = 0;
+  }
+  codeStep = Math.min(codeStep + 1, CODE_STEPS - 1);
+  return clock + codeStep / CODE_STEPS;
+}
+
+/** The file a code change names last (a rename's new name). */
+const fileOf = (c: CodeChange): string => (c.kind === "rename" ? c.to : c.file);
+
+const NO_PROJECT: CodeAnswer = { refusal: NO_PROJECT_REFUSAL };
+
+/**
+ * Makes one change to the code files through main (`window.kinetic.code.apply`), in turn with the
+ * project's changes, and records it as one entry on `by`'s track (none when it changed nothing).
+ * Gives main's answer; a refusal is the caller's to show (the editor knows the file it is about).
+ */
+export function applyCodeChange(
+  change: CodeChange,
+  o: { by: ChangeBy; label?: StringKey },
+): Promise<CodeAnswer> {
+  const mine = era;
+  return enqueue(async () => {
+    if (mine !== era) return NO_PROJECT;
+    const r = await window.kinetic.code.apply(change);
+    if ("refusal" in r || mine !== era) return r;
+    if (r.touched.length > 0) {
+      const track = trackOf(o.by);
+      // a new change on a track ends that track's redo
+      entries = entries.filter((e) => e.track !== track || e.undoneSeq === undefined);
+      undoneKept = undoneKept.filter((k) => trackOf(k.o.by) !== track);
+      insert({
+        id: nextId++,
+        calls: [],
+        inverse: [],
+        by: o.by,
+        track,
+        ...(o.label ? { label: o.label } : {}),
+        target: { file: fileOf(change) },
+        code: r.undo,
+        touched: r.touched,
+        at: Date.now(),
+        seq: codeSeq(),
+      });
+      notifyAll(codeListeners, "history code", change);
+      changed();
+    }
+    return r;
+  });
+}
+
+/** Undoes or redoes a code entry: runs its change through main. False when main refused (one
+    toast, the cause in Output; the entry stays as it was). */
+async function flipCode(e: Entry, step: "undo" | "redo", mine: number): Promise<boolean> {
+  const change = e.code;
+  if (!change) return false;
+  const r = await window.kinetic.code.apply(change);
+  if (mine !== era) return false;
+  if ("refusal" in r) {
+    appendOutput({
+      level: "warn",
+      source: "Code",
+      text: `${step === "undo" ? "Undo" : "Redo"} not done (${r.refusal.code}): ${r.refusal.message}`,
+    });
+    const file = fileOf(change);
+    const text =
+      step === "undo"
+        ? t("history.code.undoFailed", { file })
+        : t("history.code.redoFailed", { file });
+    useStore.getState().toast(text, "bad");
+    return false;
+  }
+  e.code = r.undo;
+  if (step === "undo") e.undoneSeq = codeSeq();
+  else {
+    delete e.undoneSeq;
+    e.seq = codeSeq();
+  }
+  delete e.undoneWith;
+  notifyAll(codeListeners, "history code", change);
+  changed();
+  return true;
+}
+
+/** Undoes `chosen` (entries of `track`, code and project mixed), newest first: each run of
+    project entries as one write (`undoEntries`), each code entry alone. Stops at the first that
+    isn't undone. */
+async function undoMixed(track: Track, chosen: Entry[], mine: number): Promise<void> {
+  const order = [...chosen].sort((a, b) => b.seq - a.seq);
+  while (order.length > 0 && mine === era) {
+    const first = order[0] as Entry;
+    if (first.code) {
+      order.shift();
+      if (!(await flipCode(first, "undo", mine))) return;
+      continue;
+    }
+    const n = order.findIndex((e) => e.code !== undefined);
+    const run = order.splice(0, n < 0 ? order.length : n);
+    await undoEntries(track, run, mine);
+    if (run.some((e) => e.undoneSeq === undefined)) return;
+  }
+}
+
+/** Calls `fn` with each code change main has just written (a change, an undo or a redo): the
+    editor shows the file's new text in place. */
+export function onCodeApplied(fn: (change: CodeChange) => void): Unregister {
+  codeListeners.add(fn);
+  return () => codeListeners.delete(fn);
+}
+
 // ---- undo and redo ----
 
 const undoStack = (track: Track) =>
@@ -787,7 +925,8 @@ export function undo(track: Track = "you"): Promise<void> {
     // the unsaved changes first: an undo comes after them on disk too
     if (!(await saveUnsaved(era, { say: true, ask: true }))) return;
     const top = undoStack(track).at(-1);
-    if (top) await undoEntries(track, [top], era);
+    if (top?.code) await flipCode(top, "undo", era);
+    else if (top) await undoEntries(track, [top], era);
   });
 }
 
@@ -798,7 +937,8 @@ export function undoTo(entryId: number): Promise<void> {
     const target = entries.find((e) => e.id === entryId && e.undoneSeq === undefined);
     if (!target) return;
     const chosen = undoStack(target.track).filter((e) => e.seq >= target.seq);
-    await undoEntries(target.track, chosen, era);
+    if (chosen.some((e) => e.code)) await undoMixed(target.track, chosen, era);
+    else await undoEntries(target.track, chosen, era);
   });
 }
 
@@ -850,6 +990,10 @@ export function redo(track: Track = "you"): Promise<void> {
     );
     if (since) {
       useStore.getState().toast(t("history.redo.changedSince"), "bad");
+      return;
+    }
+    if (e.code) {
+      await flipCode(e, "redo", mine);
       return;
     }
     const w = await write(
