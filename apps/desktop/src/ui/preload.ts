@@ -101,6 +101,12 @@ const bridge: KineticBridge = {
     create: (req) => ipcRenderer.invoke("project:create", req),
     chooseParent: (start) => ipcRenderer.invoke("project:chooseParent", start),
     close: () => ipcRenderer.invoke("project:close"),
+    ...(testHooksFromArgv(process.argv)
+      ? {
+          testRegisterTemplates: (defs: unknown) =>
+            ipcRenderer.invoke("project:testRegisterTemplates", defs),
+        }
+      : {}),
     onPayload(cb) {
       const on = (_e: unknown, p: ProjectPayload) => cb(p);
       ipcRenderer.on("project:payload", on);

@@ -279,7 +279,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     packaged: app.isPackaged,
     // Tests never open a file manager (it could appear on the owner's desktop): the folder is
     // still made, so a test can see it.
-    ...(o.testHooks ? { openFolder: async () => "" } : {}),
+    ...(o.testHooks ? { openFolder: async () => "", testHooks: true } : {}),
   });
   const bridge = handlers;
   settings.onSaveFailed = (e) => {

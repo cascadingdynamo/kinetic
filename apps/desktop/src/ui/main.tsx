@@ -22,6 +22,7 @@ import { Button } from "./look/kit/Button.js";
 import { closeHeld, onHeldChange } from "./look/kit/close-guard.js";
 import { confirm, confirmEdit } from "./look/kit/confirm.js";
 import { Dialog, focusTopDialog } from "./look/kit/Dialog.js";
+import { addTemplates } from "./new-project/test-templates.js";
 import { listOutput } from "./output/log.js";
 import { startPage } from "./page-start.js";
 import { zoneChooserWait } from "./panels/preview/Transport.js";
@@ -77,7 +78,10 @@ exposeForTests("__kineticTest", {
   commands: commandTestDoor,
   /** Registered panels (id, and the reason when one opts out of the tab-switch scroll test). */
   panels: () =>
-    getPanels().map((p) => ({ id: p.id, scrollCheckOptOut: p.scrollCheckOptOut ?? null })),
+    getPanels().map((p) => ({
+      id: p.id,
+      scrollCheckOptOut: p.scrollCheckOptOut ?? null,
+    })),
   api: createKineticApi("test", {
     copyText: (text) => window.kinetic.clipboard.writeText(text),
     // page scripts register test panels and commands with plain titles
@@ -94,8 +98,13 @@ exposeForTests("__kineticTest", {
   /** Opens the Settings dialog on a target, as "Open settings" on the editor warning does. */
   openSettings,
   /** New Project: open it as File → New Project… will, and add a template to this page's
-      registry (an `<owner>.<name>` id; main does not know it, so Create refuses it). */
-  newProject: { open: () => setOverlay("newProject"), registerTemplate },
+      registry (an `<owner>.<name>` id; main does not know it, so Create refuses it);
+      `addTemplates(n)` adds `test.t1`… to the page's and main's registries (Create works). */
+  newProject: {
+    open: () => setOverlay("newProject"),
+    registerTemplate,
+    addTemplates,
+  },
   /** For a test panel's component (or tab badge), written in page script: React's createElement
       and useSyncExternalStore, and kit parts; and the focus fallback's topmost dialog, for a test
       on dialogs built in the page. */

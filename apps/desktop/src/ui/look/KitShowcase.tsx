@@ -877,7 +877,7 @@ export function KitShowcase({
           <Toast text={u("Title.tsx failed to build")} tone="bad" onDismiss={() => {}} />
         </ToastStack>
         {/* A radio group of cards in a fixed-height scrolling grid: 30 cards (two and a half rows
-            shown, cut names ending in an ellipsis) and 2 cards (one row). In this column so the
+            shown, cut names ending in an ellipsis), 2 cards (one row) and none (the search found nothing). In this column so the
             page keeps its height (the ConfirmDialog shot scrolls to the page's end); the heading
             is the column's first child, so the block fits beside the left column. */}
         <div className="k-kit-col k-kit-cardpickers">
@@ -909,6 +909,14 @@ export function KitShowcase({
             value={template}
             onChange={setTemplate}
             rowsFor={TWO_CARDS.length}
+          />
+          <CardPicker
+            label={u("No match")}
+            items={[]}
+            value="blank"
+            onChange={setTemplate}
+            rowsFor={TWO_CARDS.length}
+            empty={u("No templates match")}
           />
         </div>
       </section>

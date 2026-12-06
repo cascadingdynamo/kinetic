@@ -4,16 +4,28 @@
  * that leaves the list hands the focus on; Create with a name error goes to the name field and
  * makes nothing. Set KINETIC_NEWPROJECT_SHOTS=<folder> to also save the look page's screenshots
  * (2 and 30 templates, a focused card chosen and not, the name taken, at 1280x800 and 2259x1271).
- * Task 8 of the plan adds the end-to-end runs (create, open, Recent, the remembered folder).
+ * And end to end: Create makes and opens a project, the picker at 2 and 30 templates (generated
+ * ones, in the page's and main's registries), the remembered folder, a registry change while open.
  */
-import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { expectSamePx } from "../helpers/same-px.js";
 import {
   ANIMATIONS_DONE,
   type AppHarness,
+  INPUT_WAIT_MS,
   launchApp,
+  newProfileDir,
+  OPEN_WAIT_MS,
   press,
   tabInto,
   typeText,
@@ -33,10 +45,34 @@ afterAll(() => {
 });
 
 let app: AppHarness | undefined;
+/** Folders a test made for itself (its own Documents, a profile, a read-only parent). */
+const temps: string[] = [];
 afterEach(async () => {
   await app?.quit();
   app = undefined;
+  process.env.KINETIC_TEST_DOCUMENTS = docs;
+  for (const d of temps.splice(0)) removeTestDir(d);
 });
+
+/** A Documents folder of the test's own: the next launch uses it (afterEach puts the shared one back). */
+function ownDocs(): string {
+  const d = mkdtempSync(join(tmpdir(), "kinetic-newproject-own-"));
+  temps.push(d);
+  process.env.KINETIC_TEST_DOCUMENTS = d;
+  return d;
+}
+
+/** Runs `fn` with the app's file steps slowed (a launch inside it is slow), then puts the setting back. */
+async function withSlowIo<T>(ms: number, fn: () => Promise<T>): Promise<T> {
+  const before = process.env.KINETIC_SLOW_IO;
+  process.env.KINETIC_SLOW_IO = String(Math.max(ms, Number(before ?? 0)));
+  try {
+    return await fn();
+  } finally {
+    if (before === undefined) delete process.env.KINETIC_SLOW_IO;
+    else process.env.KINETIC_SLOW_IO = before;
+  }
+}
 
 /** Template names as long and short as real ones (the kit showcase's sample). */
 const NAMES = [
@@ -99,12 +135,57 @@ async function openDialog(a: AppHarness): Promise<void> {
   await a.waitFor(ANIMATIONS_DONE, { label: "the dialog has risen in" });
 }
 
-async function start(size: [number, number] = [1280, 800], templates = 0): Promise<AppHarness> {
-  app = await launchApp({ size });
+async function start(
+  size: [number, number] = [1280, 800],
+  templates = 0,
+  o: { userDataDir?: string; generated?: number } = {},
+): Promise<AppHarness> {
+  app = await launchApp({ size, ...(o.userDataDir ? { userDataDir: o.userDataDir } : {}) });
   await app.waitFor("!!window.__kineticTest?.newProject", { label: "test hooks" });
   if (templates > 0) await app.ui(ADD_TEMPLATES(templates));
+  if (o.generated) await addGenerated(app, o.generated);
   await openDialog(app);
   return app;
+}
+
+/** Adds `test.t1`… to the page's registry and main's (Create can make them). */
+const addGenerated = (a: AppHarness, n: number) =>
+  a.ui(`window.__kineticTest.newProject.addTemplates(${n}).then(() => true)`);
+
+/** Clicks the middle of `selector` as a pointer would, after checking that is what it reaches. */
+async function clickOn(a: AppHarness, selector: string): Promise<void> {
+  const at = (await a.ui(`(() => {
+    const e = document.querySelector(${JSON.stringify(selector)});
+    if (!e) return null;
+    const r = e.getBoundingClientRect();
+    const x = r.x + r.width / 2, y = r.y + r.height / 2;
+    return { x, y, hit: e.contains(document.elementFromPoint(x, y)) };
+  })()`)) as { x: number; y: number; hit: boolean } | null;
+  if (!at) throw new Error(`nothing to click: ${selector}`);
+  if (!at.hit) throw new Error(`something covers ${selector}`);
+  const zoom = await a.zoom();
+  const [x, y] = [at.x * zoom, at.y * zoom];
+  a.input({ type: "mouseMove", x, y });
+  a.input({ type: "mouseDown", x, y, button: "left", clickCount: 1 });
+  a.input({ type: "mouseUp", x, y, button: "left", clickCount: 1 });
+}
+
+const NO_START = "!document.querySelector('[data-start-screen]')";
+const NAME_FIELD = `${DIALOG}.querySelector('[data-np-name] input')`;
+const readProject = (dir: string) =>
+  JSON.parse(readFileSync(join(dir, "project.json"), "utf8")) as {
+    schemaVersion: number;
+    settings: { width: number; height: number; fps: number };
+  };
+
+/** Waits until the project `name` is open: the start screen gone and the title says so. */
+async function opened(a: AppHarness, name: string, copies = 0): Promise<void> {
+  // a template that copies files (about 3 file steps each) takes that many slow-disk steps longer
+  const timeoutMs = OPEN_WAIT_MS + copies * 3 * (await a.slowIoMs());
+  await a.waitFor(`!${DIALOG} && ${NO_START}`, { label: `${name} is open`, timeoutMs });
+  await vi.waitFor(async () => expect(await a.title()).toBe(`${name} – Kinetic`), {
+    timeout: INPUT_WAIT_MS,
+  });
 }
 
 /** Where every part of the dialog is (rounded page px): what must not move. */
@@ -254,11 +335,14 @@ describe("New Project: keys and focus", () => {
       `${DIALOG}.querySelector('[role=radio][aria-checked=true]')?.dataset.id === 'test.t5'`,
       { label: "t5 chosen" },
     );
-    // a query that shows t1 to t5 (they share a first word) and nothing after
+    // a query that shows several cards, t5 not first among them (Example comes before it)
     await a.ui(`${DIALOG}.querySelector('[data-np-search] input').focus(), true`);
     await a.ui(SET_FIELD("[data-np-search] input", "e"));
     await a.waitFor(`${DIALOG}.querySelectorAll('[role=radio]').length >= 2`, { label: "shown" });
     const first = await a.ui(`${DIALOG}.querySelector('[role=radio]').dataset.id`);
+    expect(
+      await a.ui(`[...${DIALOG}.querySelectorAll('[role=radio]')].map((e) => e.dataset.id)`),
+    ).toContain("test.t5");
     expect(first).not.toBe("test.t5");
     press(a, "Down");
     await a.waitFor("document.activeElement?.getAttribute('role') === 'radio'", {
@@ -379,13 +463,7 @@ describe.skipIf(!shots).each([
 
 describe("New Project: while it creates", () => {
   it("holds the dialog (Ctrl+, leaves it open) and a double click makes one project", async () => {
-    process.env.KINETIC_SLOW_IO = "150";
-    let a: AppHarness;
-    try {
-      a = await start();
-    } finally {
-      delete process.env.KINETIC_SLOW_IO;
-    }
+    const a = await withSlowIo(150, () => start());
     await a.ui(SET_FIELD("[data-np-name] input", "Held"));
     await a.ui(
       "(() => { const b = document.querySelector('[data-np-create]'); b.click(); b.click(); return true; })()",
@@ -403,5 +481,271 @@ describe("New Project: while it creates", () => {
     expect(readdirSync(join(docs, "Kinetic")).filter((n) => n.startsWith("Held"))).toEqual([
       "Held",
     ]);
+  });
+});
+
+/* ===== End to end: make a project from the dialog and open it ===== */
+
+const CARDS = `[...${DIALOG}.querySelectorAll('[role=radio]')]`;
+const CARD_IDS = `${CARDS}.map((e) => e.dataset.id)`;
+const CHOSEN = `${DIALOG}.querySelector('[role=radio][aria-checked=true]')?.dataset.id`;
+const BOX = `${DIALOG}.querySelector('.k-cardpicker')`;
+const SEARCH = `${DIALOG}.querySelector('[data-np-search] input')`;
+const stateOf = (a: AppHarness) =>
+  a.ui("window.kinetic.state.get()") as Promise<{
+    recent: string[];
+    lastNewProjectParent?: string;
+  }>;
+
+describe("New Project: make and open", () => {
+  it("Ctrl+N on the start screen: Blank, Untitled, Documents/Kinetic; Create opens a v2 1920x1080 project", async () => {
+    const own = ownDocs();
+    app = await launchApp({ size: [1280, 800] });
+    const a = app;
+    await a.waitFor("!!document.querySelector('[data-start-screen]')", { label: "start screen" });
+    press(a, "n", ["control"]);
+    await a.waitFor(OPEN, { label: "Ctrl+N opened the dialog" });
+    await a.waitFor(ANIMATIONS_DONE, { label: "the dialog has risen in" });
+    expect(await a.ui(CHOSEN)).toBe("blank");
+    expect(await a.ui(`${NAME_FIELD}.value`)).toBe("Untitled");
+    expect(await a.ui(`${DIALOG}.querySelector('[data-np-folder] input').value`)).toBe(
+      join(own, "Kinetic"),
+    );
+    await clickOn(a, "[data-np-create]");
+    await opened(a, "Untitled");
+    const dir = join(own, "Kinetic", "Untitled");
+    await a.whenSettled();
+    expect((await stateOf(a)).recent[0]).toBe(dir);
+    const project = readProject(dir);
+    expect(project.schemaVersion).toBe(2);
+    expect(project.settings).toMatchObject({ width: 1920, height: 1080, fps: 30 });
+  });
+
+  it("Example at 1080 x 1080 opens and renders a first frame at that size", async () => {
+    const own = ownDocs();
+    const a = await start();
+    await clickOn(a, "[data-id=example]");
+    await a.waitFor(`${CHOSEN} === 'example'`, { label: "Example chosen" });
+    await a.ui(`(() => {
+      const s = ${DIALOG}.querySelector('[data-np-size] select');
+      const i = [...s.options].find((o) => o.textContent.startsWith('1080 × 1080'));
+      s.value = i.value;
+      s.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    })()`);
+    await a.waitFor(`${NAME_FIELD}.value === 'Example'`, { label: "named Example" });
+    await clickOn(a, "[data-np-create]");
+    await opened(a, "Example", 20);
+    await a.whenSettled();
+    expect(readProject(join(own, "Kinetic", "Example")).settings).toMatchObject({
+      width: 1080,
+      height: 1080,
+    });
+    await a.waitFor("!!window.__kineticPreview.load()", { label: "the project is loaded" });
+    expect(
+      await a.ui(`(async () => {
+        const { PreviewWorker, load } = window.__kineticPreview;
+        const pw = new PreviewWorker({});
+        await pw.load(load());
+        const { bitmap } = await pw.frame(0);
+        const size = [bitmap.width, bitmap.height];
+        pw.dispose();
+        return size;
+      })()`),
+    ).toEqual([1080, 1080]);
+  });
+
+  it("with Untitled taken the name is Untitled 2; typing Untitled shows the error and the dialog keeps its size", async () => {
+    const own = ownDocs();
+    const a = await start();
+    await clickOn(a, "[data-np-create]");
+    await opened(a, "Untitled");
+    await a.ui("window.__kineticTest.newProject.open(), true");
+    await a.waitFor(OPEN, { label: "the dialog is open again" });
+    await a.waitFor(ANIMATIONS_DONE, { label: "the dialog has risen in" });
+    await a.waitFor(`${NAME_FIELD}.value === 'Untitled 2'`, { label: "the next free name" });
+    const before = await frame(a);
+    await a.ui(SET_FIELD("[data-np-name] input", "Untitled"));
+    await a.waitFor(
+      `${DIALOG}.querySelector('[data-np-name]').textContent.includes('A folder with this name already exists.')`,
+      { label: "the taken error" },
+    );
+    expect(await frame(a)).toEqual(before);
+    expect(readdirSync(join(own, "Kinetic"))).toEqual(["Untitled"]);
+  });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    // Windows ignores a folder's read-only mode for the files inside it, and root ignores it everywhere
+    "a read-only parent: Create fails in the dialog and leaves no folder",
+    async () => {
+      ownDocs();
+      const ro = mkdtempSync(join(tmpdir(), "kinetic-newproject-ro-"));
+      temps.push(ro);
+      const a = await start();
+      await a.ui(`${DIALOG}.querySelector('[data-np-folder] input').focus(), true`);
+      await a.ui(SET_FIELD("[data-np-folder] input", ro));
+      press(a, "Enter");
+      await a.whenSettled();
+      chmodSync(ro, 0o555);
+      try {
+        await clickOn(a, "[data-np-create]");
+        await a.waitFor(
+          `${DIALOG}.querySelector('.k-dialogfoot-said')?.textContent.includes("Couldn't make the project's folder.")`,
+          { label: "the failure shows in the dialog" },
+        );
+        expect(await a.ui(OPEN)).toBe(true);
+        expect(readdirSync(ro)).toEqual([]);
+      } finally {
+        chmodSync(ro, 0o755);
+      }
+    },
+  );
+
+  it("two Enters on Create make one project", async () => {
+    const own = ownDocs();
+    const a = await withSlowIo(150, () => start());
+    await a.ui(`${DIALOG}.querySelector('[data-np-create]').focus(), true`);
+    press(a, "Enter");
+    press(a, "Enter");
+    await opened(a, "Untitled");
+    await a.whenSettled();
+    expect(readdirSync(join(own, "Kinetic"))).toEqual(["Untitled"]);
+  });
+
+  it("remembers the folder: the next dialog and the next launch show it", async () => {
+    ownDocs();
+    const chosen = mkdtempSync(join(tmpdir(), "kinetic-newproject-chosen-"));
+    temps.push(chosen);
+    const userDataDir = newProfileDir();
+    temps.push(userDataDir);
+    const a = await start([1280, 800], 0, { userDataDir });
+    await a.ui(`${DIALOG}.querySelector('[data-np-folder] input').focus(), true`);
+    await a.ui(SET_FIELD("[data-np-folder] input", chosen));
+    press(a, "Enter");
+    await a.whenSettled();
+    await clickOn(a, "[data-np-create]");
+    await opened(a, "Untitled");
+    await a.whenSettled();
+    expect((await stateOf(a)).lastNewProjectParent).toBe(chosen);
+    press(a, "n", ["control"]);
+    await a.waitFor(OPEN, { label: "Ctrl+N opened the dialog again" });
+    await a.waitFor(ANIMATIONS_DONE, { label: "the dialog has risen in" });
+    expect(await a.ui(`${DIALOG}.querySelector('[data-np-folder] input').value`)).toBe(chosen);
+    await a.quit();
+    app = undefined;
+    const b = await launchApp({ size: [1280, 800], userDataDir });
+    app = b;
+    await b.waitFor("!!window.__kineticTest?.newProject", { label: "test hooks" });
+    await openDialog(b);
+    expect(await b.ui(`${DIALOG}.querySelector('[data-np-folder] input').value`)).toBe(chosen);
+  });
+});
+
+describe("New Project: the picker scales", () => {
+  it("2 templates: one row, no search, the header row one control tall", async () => {
+    const a = await start();
+    expect(await a.ui(CARD_IDS)).toEqual(["blank", "example"]);
+    expect(
+      await a.ui(`new Set(${CARDS}.map((e) => Math.round(e.getBoundingClientRect().top))).size`),
+    ).toBe(1);
+    expect(await a.ui(`!${SEARCH}`)).toBe(true);
+    const heights = (await a.ui(`[
+      ${DIALOG}.querySelector('.k-headrow').getBoundingClientRect().height,
+      ${DIALOG}.querySelector('[data-np-create]').getBoundingClientRect().height,
+    ]`)) as [number, number];
+    expectSamePx(heights[0], heights[1], "header row vs one control");
+  });
+
+  it("30 templates: 2.5 rows that scroll, search shown, and the dialog never changes size", async () => {
+    const a = await start([1280, 800], 0, { generated: 28 });
+    expect(await a.ui(`${CARDS}.length`)).toBe(30);
+    expect(await a.ui(`!!${SEARCH}`)).toBe(true);
+    const m = (await a.ui(`(() => {
+      const box = ${BOX}, cards = ${CARDS};
+      const top = (e) => e.getBoundingClientRect().top;
+      const h = cards[0].getBoundingClientRect().height;
+      const gap = top(cards[3]) - top(cards[0]) - h;
+      return { client: box.clientHeight, scroll: box.scrollHeight, rows: (box.clientHeight - 2 * gap) / h };
+    })()`)) as {
+      client: number;
+      scroll: number;
+      rows: number;
+    };
+    expectSamePx(m.rows, 2.5, "rows shown");
+    expect(m.scroll).toBeGreaterThan(m.client);
+    const before = await frame(a);
+    await a.ui(`${SEARCH}.focus(), true`);
+    typeText(a, "t1");
+    await a.waitFor(`${CARDS}.length > 0 && ${CARDS}.length < 30`, { label: "fewer cards" });
+    expect(await frame(a)).toEqual(before);
+    await a.ui(SET_FIELD("[data-np-search] input", ""));
+    await a.waitFor(`${CARDS}.length === 30`, { label: "all cards again" });
+    expect(await frame(a)).toEqual(before);
+    await a.ui(`(() => { const b = ${BOX}; b.scrollTop = b.scrollHeight; return true; })()`);
+    await a.waitFor(`${BOX}.scrollTop > 0`, { label: "scrolled to the end" });
+    expect(await frame(a)).toEqual(before);
+    await a.ui(SET_FIELD("[data-np-search] input", "zzz"));
+    await a.waitFor(`${CARDS}.length === 0`, { label: "empty" });
+    expect(await frame(a)).toEqual(before);
+  });
+
+  it("30 templates: Down x9 reaches row 10 in view; Right wraps to the next row; End then Create makes t28", async () => {
+    const own = ownDocs();
+    const a = await start([1280, 800], 0, { generated: 28 });
+    const ids = (await a.ui(CARD_IDS)) as string[];
+    await a.ui(`${DIALOG}.querySelector('[data-id=blank]').focus(), true`);
+    for (let row = 1; row <= 9; row++) {
+      press(a, "Down");
+      await a.waitFor(`${CHOSEN} === ${JSON.stringify(ids[row * 3])}`, { label: `row ${row + 1}` });
+    }
+    expect(
+      await a.ui(`(() => {
+        const b = ${BOX}.getBoundingClientRect(), c = document.activeElement.getBoundingClientRect();
+        return document.activeElement.dataset.id === ${JSON.stringify(ids[27])} && c.top >= b.top - 0.5 && c.bottom <= b.bottom + 0.5;
+      })()`),
+    ).toBe(true);
+    // the end of a row goes on to the next row's first card
+    await a.ui(`${DIALOG}.querySelector('[data-id="${ids[2]}"]').focus(), true`);
+    press(a, "Right");
+    await a.waitFor(`${CHOSEN} === ${JSON.stringify(ids[3])}`, { label: "next row, first card" });
+    press(a, "End");
+    await a.waitFor(`${CHOSEN} === 'test.t28'`, { label: "End chose the last card" });
+    await clickOn(a, "[data-np-create]");
+    await opened(a, "Template 28");
+    await a.whenSettled();
+    expect(readProject(join(own, "Kinetic", "Template 28")).settings).toMatchObject({
+      width: 1080,
+      height: 1350,
+    });
+  });
+
+  it("30 templates: Down in the search goes to the first card shown; Enter after typing t2 chooses it and the choice sticks", async () => {
+    const a = await start([1280, 800], 0, { generated: 28 });
+    await a.ui(`${SEARCH}.focus(), true`);
+    typeText(a, "t2");
+    await a.waitFor(`${CARDS}.length > 0 && ${CARDS}.length < 30`, { label: "filtered" });
+    press(a, "Down");
+    await a.waitFor("document.activeElement?.getAttribute('role') === 'radio'", {
+      label: "Down went to a card",
+    });
+    expect(await a.ui("document.activeElement.dataset.id")).toBe("test.t2");
+    await a.ui(`${SEARCH}.focus(), true`);
+    press(a, "Enter");
+    await a.waitFor(`${CHOSEN} === 'test.t2'`, { label: "Enter chose the first shown" });
+    await a.ui(SET_FIELD("[data-np-search] input", ""));
+    await a.waitFor(`${CARDS}.length === 30`, { label: "all cards again" });
+    expect(await a.ui(CHOSEN)).toBe("test.t2");
+  });
+
+  it("a template added while the dialog is open adds a card and moves nothing (the search field waits for the next opening)", async () => {
+    const a = await start([1280, 800], 0, { generated: 4 });
+    expect(await a.ui(`${CARDS}.length`)).toBe(6);
+    expect(await a.ui(`!${SEARCH}`)).toBe(true);
+    const before = await frame(a);
+    await addGenerated(a, 1);
+    await a.waitFor(`${CARDS}.length === 7`, { label: "the new card shows" });
+    await a.settle();
+    expect(await a.ui(`!${SEARCH}`)).toBe(true);
+    expect(await frame(a)).toEqual(before);
   });
 });

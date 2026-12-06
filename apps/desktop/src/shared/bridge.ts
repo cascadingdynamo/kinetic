@@ -19,7 +19,7 @@ import type {
   SettingsFileProblem,
 } from "./settings-transfer.js";
 import type { AppState } from "./state-schema.js";
-import type { CreateResult, NewProjectRequest } from "./templates/index.js";
+import type { CreateResult, NewProjectRequest, TemplateDef } from "./templates/index.js";
 
 /** What main sends the UI when a project opens, reloads or disappears. */
 /** project.json's bytes before and after a write, as SHA-256 hex (main keeps the bytes). */
@@ -261,6 +261,11 @@ export interface KineticBridge {
     chooseParent(start: string): Promise<string | null>;
     /** Closes the open project (the next launch starts at the start screen). */
     close(): Promise<void>;
+    /**
+     * Test hooks only (absent otherwise): registers these templates in main's registry too, so
+     * Create finds templates a test added to the page's registry. Ids are `<owner>.<name>`.
+     */
+    testRegisterTemplates?(defs: TemplateDef[]): Promise<void>;
     /** Calls `cb` for each project payload; returns the unsubscribe function. */
     onPayload(cb: (p: ProjectPayload) => void): () => void;
     /** Calls `cb` with the failure when a project opened by the app itself (launch folder,

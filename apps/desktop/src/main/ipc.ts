@@ -30,7 +30,11 @@ import { SANDBOX_GUIDE_URL } from "../shared/sandbox.js";
 import { coreSetting } from "../shared/settings/core.js";
 import { schemaOf } from "../shared/settings/define.js";
 import { type AppState, StateSchema } from "../shared/state-schema.js";
-import { registerBuiltInTemplates } from "../shared/templates/index.js";
+import {
+  registerBuiltInTemplates,
+  registerTemplate,
+  type TemplateDef,
+} from "../shared/templates/index.js";
 import { type FileIo, REAL_IO } from "./atomic-file.js";
 import { setCloseHeld } from "./close-hold.js";
 import { findClipSource, openInEditor } from "./editor.js";
@@ -84,6 +88,8 @@ export interface BridgeServices {
   /** The safe-zone library folder (`<userData>/library/safe-zones`); read-only. Without it the
       library is empty. */
   safeZonesDir?: string | undefined;
+  /** Tests only (`testHooks` on): `project:testRegisterTemplates` adds templates to main's registry. */
+  testHooks?: boolean | undefined;
   /** Opens a folder in the file manager (default `shell.openPath`; tests replace it). */
   openFolder?: ((dir: string) => Promise<string>) | undefined;
   /** The user and machine values as loaded at the app's start (`settings:atStart`); without
@@ -522,7 +528,13 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       if (message === MISSING) await forgetRecent(dir);
       if (!isProjectError(e)) return { ok: false, message, dir };
       const cause = e instanceof ProjectError ? e.openCause : undefined;
-      return { ok: false, message, project: true, dir, ...(cause ? { cause } : {}) };
+      return {
+        ok: false,
+        message,
+        project: true,
+        dir,
+        ...(cause ? { cause } : {}),
+      };
     }
     if (!payload) return { ok: false, message: "Couldn't open this project", dir };
     if (!payload.load) {
@@ -643,6 +655,13 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     });
     return { parent: chosen, taken: [...taken] };
   });
+  if (services.testHooks === true) {
+    ipcMain.handle("project:testRegisterTemplates", (e, defs: unknown) => {
+      requireUi(e, "project:testRegisterTemplates");
+      if (!Array.isArray(defs)) throw new Error("project:testRegisterTemplates expects a list");
+      for (const def of defs) registerTemplate(def as TemplateDef);
+    });
+  }
   ipcMain.handle("project:create", async (e, raw: unknown) => {
     requireUi(e, "project:create");
     const req = readNewProjectRequest(raw);
@@ -778,7 +797,10 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
         op,
         services.io ?? {},
         (inverse) => {
-          const p = inverse.payload as { id?: unknown; value?: unknown } | null;
+          const p = inverse.payload as {
+            id?: unknown;
+            value?: unknown;
+          } | null;
           if (inverse.type !== "setProjectPref" || typeof p?.id !== "string") return null;
           try {
             checkScopedWrite("project", p.id, "value" in p ? { value: p.value } : undefined);
