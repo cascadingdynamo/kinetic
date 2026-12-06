@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { isPlainJson } from "../plain-json.js";
 import { idField } from "./clips.js";
+import { isReason } from "./refusal.js";
 import type { Operation } from "./types.js";
 import {
   copyOf,
@@ -47,7 +48,7 @@ export const restoreValue: Operation<RestoreValuePayload> = {
 
   validate(doc, p) {
     const v = locateValue(doc, p.clip, p.path);
-    if (typeof v === "string") return v;
+    if (isReason(v)) return v;
     // taking a value out doesn't use the index
     if (p.value !== undefined) {
       const index = indexBesideProblem(v, p.index);

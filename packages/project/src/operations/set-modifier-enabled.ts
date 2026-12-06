@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { idField } from "./clips.js";
 import { applyMembers, findModifier, restoreMembersCall } from "./members.js";
+import { isReason } from "./refusal.js";
 import type { Operation } from "./types.js";
 
 export interface SetModifierEnabledPayload {
@@ -36,7 +37,7 @@ export const setModifierEnabled: Operation<SetModifierEnabledPayload> = {
 
   validate(doc, p) {
     const m = findModifier(doc, p.clip, p.modifier);
-    return typeof m === "string" ? m : null;
+    return isReason(m) ? m : null;
   },
 
   apply(doc, p) {

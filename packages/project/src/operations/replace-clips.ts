@@ -68,10 +68,10 @@ export const replaceClips: Operation<ReplaceClipsPayload> = {
   }) as z.ZodType<ReplaceClipsPayload>,
 
   validate(doc, p) {
-    for (const id of p.remove) if (!findClip(doc, id)) return noClip(id);
+    for (const id of p.remove) if (!findClip(doc, id)) return noClip(doc, id, "remove");
     for (const x of p.put) {
       if (typeof x.clip.id !== "string" || x.clip.id === "") return "Each clip put needs an id";
-      if (!findTrack(doc, x.track)) return noTrack(x.track);
+      if (!findTrack(doc, x.track)) return noTrack(doc, x.track, "put");
     }
     const ids = idsOf(p);
     for (const [ti, list] of putsByTrack(doc, p)) {

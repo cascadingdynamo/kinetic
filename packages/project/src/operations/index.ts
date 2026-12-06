@@ -2,6 +2,7 @@ import { writeDocumentChange } from "../text-diff.js";
 import { type Touched, touchedValues } from "../touched.js";
 import { withCheckCache } from "./check-cache.js";
 import type { OperationContext } from "./context.js";
+import { asRefusal, type Reason, type Refusal, reasonText, schemaRefusal } from "./refusal.js";
 import { getOperation } from "./registry.js";
 import { assetPathsProblem, trackLockProblem } from "./rules.js";
 import type { Operation, OperationCall, ProjectDoc } from "./types.js";
@@ -22,6 +23,14 @@ export { exampleProject } from "./example-project.js";
 export { type MoveClipPayload, moveClip } from "./move-clip.js";
 export { type MoveModifierPayload, moveModifier } from "./move-modifier.js";
 export { type MuteCheckPayload, muteCheck } from "./mute-check.js";
+export {
+  asRefusal,
+  isRefusal,
+  type Reason,
+  type Refusal,
+  reasonText,
+  schemaRefusal,
+} from "./refusal.js";
 export {
   getOperation,
   operationTypes,
@@ -84,41 +93,56 @@ function applyOnce(
 ): { doc: ProjectDoc; inverse: OperationCall } | OperationProblem {
   try {
     const op = getOperation(call.type);
-    if (!op) return { problem: `Unknown operation "${call.type}"` };
+    if (!op)
+      return refused({
+        code: "operation.unknown",
+        message: `There is no operation "${call.type}"`,
+      });
     const parsed = op.schema.safeParse(call.payload);
     if (!parsed.success) {
-      const issue = parsed.error.issues[0];
-      const where = issue && issue.path.length > 0 ? `${issue.path.map(String).join(".")}: ` : "";
-      return {
-        problem: `Bad ${call.type} payload: ${where}${issue?.message ?? "wrong shape"}`,
-      };
+      const r = schemaRefusal(call.type, parsed.error);
+      const example = op.about?.example;
+      return refused(
+        example === undefined ? r : { ...r, accepted: { type: call.type, payload: example } },
+      );
     }
     const payload = parsed.data;
     const reason = op.validate(doc, payload, ctx);
-    if (reason !== null) return { problem: reason };
+    if (reason !== null) return refused(asRefusal(call.type, reason));
     const next = op.apply(doc, payload, ctx);
     const broken = resultProblem(op, doc, payload, next, ctx);
-    if (broken !== null) return { problem: broken };
+    if (broken !== null) return refused(asRefusal(call.type, broken));
     const inverse = op.invert(doc, payload, next);
     // hard rule 3: a change is made only if its undo would be accepted on the new document
     const undo = undoProblem(next, inverse, ctx);
-    if (undo !== null) return undoImpossible(undo);
+    if (undo !== null) return undoImpossible(call.type, undo);
     return { doc: next, inverse };
   } catch (e) {
-    return { problem: `${call.type} failed: ${e instanceof Error ? e.message : String(e)}` };
+    // the message only: a stack never reaches an agent
+    return refused({
+      code: `${call.type}.failed`,
+      message: `${call.type} failed: ${e instanceof Error ? e.message : String(e)}`,
+    });
   }
 }
+
+/** The problem of a refusal: its message as the plain text, and the refusal itself. */
+const refused = (refusal: Refusal): OperationProblem => ({ problem: refusal.message, refusal });
 
 /**
  * The refusal of a change whose undo would be refused for `reason`: a clause is joined into one
  * sentence; a reason that is already whole sentences stands as written.
  */
-function undoImpossible(reason: string): OperationProblem {
+function undoImpossible(type: string, reason: string): OperationProblem {
   const r = `${reason.charAt(0).toLowerCase()}${reason.slice(1)}`;
   const problem = /[.!?]$/.test(reason)
     ? `This change couldn't be undone: ${r} Kinetic can't write it back, so fix it in project.json.`
     : `This change couldn't be undone: ${r}, so Kinetic can't write it back. Fix it in project.json.`;
-  return { kind: "undo-impossible", problem };
+  return {
+    kind: "undo-impossible",
+    problem,
+    refusal: { code: `${type}.undoImpossible`, message: problem },
+  };
 }
 
 /**
@@ -160,17 +184,23 @@ function batchOnce(
   return { doc: current, inverse };
 }
 
+const textProblem = (code: string, message: string): OperationProblem => refused({ code, message });
+
 const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
 /**
- * Why an operation was refused, in plain English for the log. `kind: "undo-impossible"`: the
+ * Why an operation was refused, in plain English for the log, and as a `Refusal` for agents. `kind: "undo-impossible"`: the
  * change itself is fine, but its undo would be refused (hard rule 3), for example removing a
  * hand-written pref whose value Kinetic can't write back; the reason names it and says to fix it
  * in project.json. Every other refusal has no kind.
  */
 export interface OperationProblem {
+  /** The refusal's message (in a batch of more than one call, prefixed with which call). */
   problem: string;
+  /** The refusal itself (refusal.ts): its code, message, field and what would be accepted. In a
+      batch, the refused call's own. */
+  refusal: Refusal;
   kind?: "undo-impossible";
   /** In a batch of more than one call: which call was refused (from 0) and its own reason. */
   at?: { index: number; reason: string };
@@ -187,7 +217,7 @@ function resultProblem(
   payload: unknown,
   after: ProjectDoc,
   ctx: OperationContext,
-): string | null {
+): Reason {
   const shared = op.outsideChange
     ? null
     : (trackLockProblem(before, after) ?? assetPathsProblem(before, after));
@@ -204,10 +234,11 @@ function undoProblem(doc: ProjectDoc, call: OperationCall, ctx: OperationContext
   const parsed = op.schema.safeParse(call.payload);
   if (!parsed.success) return parsed.error.issues[0]?.message ?? "wrong shape";
   const reason = op.validate(doc, parsed.data, ctx);
-  if (reason !== null) return reason;
+  if (reason !== null) return reasonText(reason);
   try {
     const next = op.apply(doc, parsed.data, ctx);
-    return resultProblem(op, doc, parsed.data, next, ctx);
+    const broken = resultProblem(op, doc, parsed.data, next, ctx);
+    return broken === null ? null : reasonText(broken);
   } catch (e) {
     return e instanceof Error ? e.message : String(e);
   }
@@ -232,14 +263,14 @@ export function applyOperationToText(
   try {
     doc = JSON.parse(src);
   } catch {
-    return { problem: "project.json is not valid JSON" };
+    return textProblem("project.notJson", "project.json is not valid JSON");
   }
-  if (!isObject(doc)) return { problem: "project.json is not a JSON object" };
+  if (!isObject(doc)) return textProblem("project.notObject", "project.json is not a JSON object");
   const r = applyOperation(doc, call, ctx);
   if ("problem" in r) return r;
 
   const w = writeDocumentChange(text, doc, r.doc);
-  if ("problem" in w) return w;
+  if ("problem" in w) return textProblem("project.writeFailed", w.problem);
   return { text: w.text, inverse: r.inverse };
 }
 
@@ -259,14 +290,14 @@ export function applyBatchToText(
   try {
     doc = JSON.parse(src);
   } catch {
-    return { problem: "project.json is not valid JSON" };
+    return textProblem("project.notJson", "project.json is not valid JSON");
   }
-  if (!isObject(doc)) return { problem: "project.json is not a JSON object" };
+  if (!isObject(doc)) return textProblem("project.notObject", "project.json is not a JSON object");
   const r = applyBatch(doc, calls, ctx);
   if ("problem" in r) return r;
   const touched = touchedValues(doc, r.doc);
   if (touched.length === 0) return { text, inverse: r.inverse, touched };
   const w = writeDocumentChange(text, doc, r.doc);
-  if ("problem" in w) return w;
+  if ("problem" in w) return textProblem("project.writeFailed", w.problem);
   return { text: w.text, inverse: r.inverse, touched };
 }

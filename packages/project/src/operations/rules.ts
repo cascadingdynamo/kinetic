@@ -17,6 +17,7 @@ import {
 } from "./clips.js";
 import type { OperationContext } from "./context.js";
 import type { Target } from "./members.js";
+import type { Reason, Refusal } from "./refusal.js";
 import { sameDocument } from "./self-check.js";
 import type { ProjectDoc } from "./types.js";
 
@@ -27,7 +28,7 @@ import type { ProjectDoc } from "./types.js";
  * while it has clips).
  * The track's own members (its name, the lock itself) and its place may change.
  */
-export function trackLockProblem(before: ProjectDoc, after: ProjectDoc): string | null {
+export function trackLockProblem(before: ProjectDoc, after: ProjectDoc): Refusal | null {
   if (!Array.isArray(before.tracks)) return null;
   const now = new Map<string, unknown>();
   if (Array.isArray(after.tracks))
@@ -48,7 +49,7 @@ export function trackLockProblem(before: ProjectDoc, after: ProjectDoc): string 
  * whose path differs from the same id's path before) and is not a safe relative path, or null. A
  * path the file already held is left alone: an edit elsewhere never refuses over it.
  */
-export function assetPathsProblem(before: ProjectDoc, after: ProjectDoc): string | null {
+export function assetPathsProblem(before: ProjectDoc, after: ProjectDoc): Refusal | null {
   if (!Array.isArray(after.assets)) return null;
   const had = new Map<unknown, unknown>();
   if (Array.isArray(before.assets))
@@ -57,7 +58,7 @@ export function assetPathsProblem(before: ProjectDoc, after: ProjectDoc): string
     if (!isObj(a) || typeof a.path !== "string") continue;
     if (had.has(a.id) && had.get(a.id) === a.path) continue;
     const problem = assetPathProblem(a.path);
-    if (problem !== null) return problem;
+    if (problem !== null) return { code: "asset.badPath", message: problem, field: "path" };
   }
   return null;
 }
@@ -125,7 +126,7 @@ export function membersResultProblem(
   after: ProjectDoc,
   targets: readonly Target[],
   ctx: OperationContext,
-): string | null {
+): Reason {
   const clips = new Set<string>();
   let outside = false;
   for (const t of targets) {
@@ -149,7 +150,7 @@ export function newIdsResultProblem(
   ctx: OperationContext,
   clips: ReadonlySet<string> = NO_CLIPS,
   tracks: ReadonlySet<string> = NO_CLIPS,
-): string | null {
+): Reason {
   return (
     clipResultProblem(before, after, clips, tracks, ctx) ??
     outsideClipsResultProblem(before, after, ctx)

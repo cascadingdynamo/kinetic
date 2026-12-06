@@ -103,7 +103,7 @@ describe("asset ids inside list and object props", () => {
         { type: "removeAsset", payload: { asset: id } },
         galCtx(),
       );
-      expect(r).toEqual({
+      expect(r).toMatchObject({
         problem: `Asset "${id}" is used by clip "g1". Change or remove that clip first.`,
       });
     });
@@ -139,8 +139,9 @@ describe("the undo-impossible reason", () => {
       { type: "testUndoRefused", payload: { n: 1 } },
       testContext(),
     );
-    expect(r).toEqual({
+    expect(r).toMatchObject({
       kind: "undo-impossible",
+      refusal: { code: "testUndoRefused.undoImpossible" },
       problem:
         "This change couldn't be undone: track \"X\" is locked. Unlock it to change its clips. Kinetic can't write it back, so fix it in project.json.",
     });

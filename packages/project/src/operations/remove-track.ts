@@ -24,7 +24,7 @@ export const removeTrack: Operation<RemoveTrackPayload> = {
   schema: z.object({ track: idField }) as z.ZodType<RemoveTrackPayload>,
 
   validate(doc, p) {
-    return findTrack(doc, p.track) ? null : noTrack(p.track);
+    return findTrack(doc, p.track) ? null : noTrack(doc, p.track);
   },
 
   apply(doc, p) {

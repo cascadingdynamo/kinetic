@@ -12,6 +12,7 @@ import { audioClipSchema, visualClipSchema } from "../schema.js";
 import { validateProject } from "../validate.js";
 import { cachedCheck } from "./check-cache.js";
 import type { OperationContext } from "./context.js";
+import { closest, type Reason, type Refusal, schemaRefusal } from "./refusal.js";
 import type { ProjectDoc } from "./types.js";
 
 export type Obj = Record<string, unknown>;
@@ -76,17 +77,93 @@ export function findClip(doc: ProjectDoc, id: string): ClipAt | undefined {
   return undefined;
 }
 
-export const noTrack = (id: string) => `There is no track "${id}"`;
-export const noClip = (id: string) => `There is no clip "${id}"`;
-
 const trackName = (t: Track): string =>
   typeof t.name === "string" && t.name !== "" ? t.name : t.id;
 
-/** The reason when `t` is locked, or null (`trackLockProblem` gives it for every operation). */
-export function lockedProblem(t: Track): string | null {
+/**
+ * The refusal for a clip id `doc` doesn't hold: it names the clips there are, by track (the
+ * closest few to `id` when there are many), so an agent can pick the right one without reading
+ * the project. `field`: the payload member that named it.
+ */
+export function noClip(doc: ProjectDoc, id: string, field = "clip"): Refusal {
+  const all = tracksOf(doc).flatMap((t) =>
+    t.clips.filter(isObj).flatMap((c) => (typeof c.id === "string" ? [c.id] : [])),
+  );
+  const keep = closest(all, id);
+  const groups = tracksOf(doc)
+    .map((t) => ({
+      t,
+      ids: t.clips
+        .filter(isObj)
+        .flatMap((c) => (typeof c.id === "string" && keep.has(c.id) ? [c.id] : [])),
+    }))
+    .filter((g) => g.ids.length > 0);
+  const list =
+    groups.length === 0
+      ? "The project has no clips."
+      : `Clips ${groups.map((g) => `on track ${trackName(g.t)}: ${g.ids.join(", ")}`).join("; ")}.`;
+  return {
+    code: "clip.notFound",
+    message: `There is no clip "${id}". ${list}`,
+    field,
+    accepted: groups.flatMap((g) => g.ids),
+  };
+}
+
+/** The refusal for a track id `doc` doesn't hold: it names the tracks there are (id and name). */
+export function noTrack(doc: ProjectDoc, id: string, field = "track"): Refusal {
+  const all = tracksOf(doc);
+  const keep = closest(
+    all.map((t) => t.id),
+    id,
+  );
+  const shown = all.filter((t) => keep.has(t.id));
+  const named = (t: Track) => (trackName(t) === t.id ? t.id : `${t.id} (${trackName(t)})`);
+  return {
+    code: "track.notFound",
+    message: `There is no track "${id}". ${
+      shown.length === 0 ? "The project has no tracks." : `Tracks: ${shown.map(named).join(", ")}.`
+    }`,
+    field,
+    accepted: shown.map((t) => t.id),
+  };
+}
+
+/** The refusal when `t` is locked, or null (`trackLockProblem` gives it for every operation). */
+export function lockedProblem(t: Track): Refusal | null {
   return t.locked === true
-    ? `Track "${trackName(t)}" is locked. Unlock it to change its clips.`
+    ? {
+        code: "track.locked",
+        message: `Track "${trackName(t)}" is locked. Unlock it to change its clips.`,
+      }
     : null;
+}
+
+/**
+ * The start nearest to `wanted` where a clip `duration` long fits among `others` (spans of the
+ * track's other clips, `end` exclusive), never before 0; an earlier one wins a tie.
+ */
+export function nearestFreeStart(
+  others: readonly { from: number; end: number }[],
+  duration: number,
+  wanted: number,
+): number {
+  const spans = [...others].sort((a, b) => a.from - b.from);
+  let best = Number.NaN;
+  const consider = (lo: number, hi: number) => {
+    // a clip may start anywhere in lo..hi (hi: last start that still fits)
+    if (hi < lo) return;
+    const at = Math.min(Math.max(wanted, lo), hi);
+    if (Number.isNaN(best) || Math.abs(at - wanted) < Math.abs(best - wanted)) best = at;
+    else if (Math.abs(at - wanted) === Math.abs(best - wanted) && at < best) best = at;
+  };
+  let free = 0;
+  for (const s of spans) {
+    consider(free, s.from - duration);
+    free = Math.max(free, s.end);
+  }
+  consider(free, Number.MAX_SAFE_INTEGER);
+  return best;
 }
 
 /** The document with the clips of the tracks at the given indices replaced. */
@@ -174,11 +251,9 @@ export function takenIds(doc: ProjectDoc): Set<string> {
   return out;
 }
 
-/** A zod issue in plain words, with where it is. */
+/** The zod issues in plain words, each with where it is once (`schemaRefusal`'s wording). */
 function issueText(err: z.ZodError): string {
-  const i = err.issues[0];
-  if (!i) return "has the wrong shape";
-  return i.path.length > 0 ? `${i.path.join(".")}: ${i.message}` : i.message;
+  return schemaRefusal("clip", err).message.replace(/^Bad clip payload: /, "");
 }
 
 /**
@@ -190,7 +265,7 @@ export function clipRulesProblem(
   doc: ProjectDoc,
   clips: ReadonlySet<string>,
   tracks: ReadonlySet<string>,
-): string | null {
+): Reason {
   const ids = new Set<string>();
   const keyIds = new Set<string>();
   const taken = (id: string) => `The id "${id}" is already used in this project`;
@@ -269,7 +344,14 @@ export function clipRulesProblem(
       const b = byStart[i];
       if (a && b && b.from < a.end) {
         const [moved, other] = clips.has(b.id) ? [b, a] : [a, b];
-        return `Clip "${moved.id}" would overlap clip "${other.id}" on track "${trackName(t)}"`;
+        const rest = byStart.filter((x) => x !== moved);
+        const free = nearestFreeStart(rest, moved.end - moved.from, moved.from);
+        return {
+          code: "clip.overlap",
+          message: `Clip "${moved.id}" would overlap clip "${other.id}" on track "${trackName(t)}". The nearest free start is frame ${free}.`,
+          field: "from",
+          accepted: free,
+        };
       }
     }
   }
@@ -398,7 +480,7 @@ export function clipResultProblem(
   tracks: ReadonlySet<string>,
   ctx: OperationContext,
   sources: ReadonlySet<string> = clips,
-): string | null {
+): Reason {
   const rules = clipRulesProblem(after, clips, tracks);
   if (rules) return rules;
   const now = clipErrors(after, clips, ctx);

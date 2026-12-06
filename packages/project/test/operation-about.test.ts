@@ -107,7 +107,9 @@ describe("refusals say where", () => {
       { type: "moveClip", payload: { clip: "box", from: "soon" } },
       ctx(),
     );
-    expect(r).toMatchObject({ problem: expect.stringMatching(/^Bad moveClip payload: from: /) });
+    expect(r).toMatchObject({
+      problem: "Bad moveClip payload: from must be a whole number of frames (0 or more)",
+    });
   });
 
   it("a batch's refusal carries the index of the call and its own reason", () => {
@@ -119,9 +121,9 @@ describe("refusals say where", () => {
       ],
       ctx(),
     );
-    expect(r).toEqual({
-      problem: 'Change 2 of 2 (removeClip): There is no clip "nope"',
-      at: { index: 1, reason: 'There is no clip "nope"' },
+    expect(r).toMatchObject({
+      problem: expect.stringMatching(/^Change 2 of 2 \(removeClip\): There is no clip "nope"\. /),
+      at: { index: 1, reason: expect.stringMatching(/^There is no clip "nope"\. Clips on /) },
     });
   });
 });

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { idField } from "./clips.js";
 import { applyMembers, findModifier, restoreMembersCall } from "./members.js";
+import { isReason, type Refusal } from "./refusal.js";
 import type { Operation } from "./types.js";
 
 export interface RemoveModifierPayload {
@@ -27,13 +28,13 @@ export const removeModifier: Operation<RemoveModifierPayload> = {
 
   validate(doc, p) {
     const m = findModifier(doc, p.clip, p.modifier);
-    return typeof m === "string" ? m : null;
+    return isReason(m) ? m : null;
   },
 
   apply(doc, p) {
     const m = findModifier(doc, p.clip, p.modifier) as Exclude<
       ReturnType<typeof findModifier>,
-      string
+      Refusal
     >;
     const list = m.list.filter((_, i) => i !== m.mi);
     return applyMembers(doc, [
@@ -47,7 +48,7 @@ export const removeModifier: Operation<RemoveModifierPayload> = {
   invert(before, p) {
     const m = findModifier(before, p.clip, p.modifier) as Exclude<
       ReturnType<typeof findModifier>,
-      string
+      Refusal
     >;
     if (m.list.length === 1)
       return restoreMembersCall(before, [{ target: { clip: p.clip }, names: ["modifiers"] }]);

@@ -59,7 +59,7 @@ export const setTrackMeta: Operation<SetTrackMetaPayload> = {
   validate(doc, p) {
     if (changes(p).length === 0) return "Give the track a name, locked, hidden or muted to change";
     const found = findTrack(doc, p.track);
-    if (!found) return noTrack(p.track);
+    if (!found) return noTrack(doc, p.track);
     // false only takes a stray flag out, which any track may lose
     if (p.hidden === true && found.track.kind !== "visual")
       return "Only a visual track can be hidden; this is an audio track";

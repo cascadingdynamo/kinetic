@@ -17,6 +17,7 @@ import {
   type Obj,
   withClips,
 } from "./clips.js";
+import { isReason, type Refusal, reasonText } from "./refusal.js";
 import type { OperationCall, ProjectDoc } from "./types.js";
 
 export type Target =
@@ -37,7 +38,7 @@ export const targetField: z.ZodType<Target> = z.union([
 export type TargetKind = "clip" | "modifier" | "track" | "settings" | "project";
 
 export const kindOf = (t: Target): TargetKind =>
-  typeof t === "string" ? t : "modifier" in t ? "modifier" : "clip" in t ? "clip" : "track";
+  isReason(t) ? t : "modifier" in t ? "modifier" : "clip" in t ? "clip" : "track";
 
 /** A modifier of a clip, or the reason it isn't there. */
 export function findModifier(
@@ -46,12 +47,22 @@ export function findModifier(
   id: string,
 ):
   | { at: NonNullable<ReturnType<typeof findClip>>; list: Obj[]; mi: number; modifier: Obj }
-  | string {
+  | Refusal {
   const at = findClip(doc, clipId);
-  if (!at) return noClip(clipId);
+  if (!at) return noClip(doc, clipId);
   const list = Array.isArray(at.clip.modifiers) ? (at.clip.modifiers as Obj[]) : [];
   const mi = list.findIndex((m) => isObj(m) && m.id === id);
-  if (mi < 0) return `Clip "${clipId}" has no modifier "${id}"`;
+  if (mi < 0) {
+    const ids = list.flatMap((m) => (isObj(m) && typeof m.id === "string" ? [m.id] : []));
+    return {
+      code: "modifier.notFound",
+      message: `Clip "${clipId}" has no modifier "${id}". ${
+        ids.length === 0 ? "It has no modifiers." : `Its modifiers: ${ids.join(", ")}.`
+      }`,
+      field: "modifier",
+      accepted: ids,
+    };
+  }
   return { at, list, mi, modifier: list[mi] as Obj };
 }
 
@@ -59,7 +70,7 @@ export function findModifier(
 export function targetOf(
   doc: ProjectDoc,
   t: Target,
-): { obj: Obj; write(next: Obj): ProjectDoc } | string {
+): { obj: Obj; write(next: Obj): ProjectDoc } | string | Refusal {
   if (t === "project") return { obj: doc, write: (next) => next };
   if (t === "settings") {
     if (!isObj(doc.settings)) return "settings in project.json is not an object";
@@ -67,7 +78,7 @@ export function targetOf(
   }
   if ("track" in t) {
     const found = findTrack(doc, t.track);
-    if (!found) return noTrack(t.track);
+    if (!found) return noTrack(doc, t.track);
     return {
       obj: found.track,
       write: (next) => ({
@@ -83,7 +94,7 @@ export function targetOf(
   };
   if ("modifier" in t) {
     const m = findModifier(doc, t.clip, t.modifier);
-    if (typeof m === "string") return m;
+    if (isReason(m)) return m;
     return {
       obj: m.modifier,
       write: (next) =>
@@ -91,7 +102,7 @@ export function targetOf(
     };
   }
   const at = findClip(doc, t.clip);
-  if (!at) return noClip(t.clip);
+  if (!at) return noClip(doc, t.clip);
   return { obj: at.clip, write: (next) => clipAt(next, at) };
 }
 
@@ -129,7 +140,7 @@ export function applyMembers(
   let out = doc;
   for (const { target, changes } of parts) {
     const t = targetOf(out, target);
-    if (typeof t === "string") throw new Error(t);
+    if (isReason(t)) throw new Error(reasonText(t));
     out = t.write(withMembers(t.obj, changes));
   }
   return out;
@@ -163,7 +174,7 @@ export function restoreMembersCall(
     payload: {
       restore: parts.map(({ target, names }) => {
         const t = targetOf(doc, target);
-        return { target, members: membersNow(typeof t === "string" ? undefined : t.obj, names) };
+        return { target, members: membersNow(isReason(t) ? undefined : t.obj, names) };
       }),
     },
   };

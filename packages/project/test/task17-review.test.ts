@@ -210,7 +210,7 @@ describe("removeAsset and a prop without a table", () => {
       { type: "removeAsset", payload: { asset: "pic" } },
       createOperationContext(new Map()),
     );
-    expect(r).toEqual({
+    expect(r).toMatchObject({
       problem: 'Asset "pic" is used by clip "u1". Change or remove that clip first.',
     });
   });

@@ -1,10 +1,12 @@
 import { z } from "zod";
 import { VALUE_PATH_ABOUT } from "./about.js";
 import { idField, type Obj } from "./clips.js";
+import { isReason } from "./refusal.js";
 import type { Operation } from "./types.js";
 import {
   keysOf,
   locateValue,
+  noKey,
   pathField,
   restoreCall,
   type ValueAt,
@@ -50,10 +52,10 @@ export const removeKeyframe: Operation<RemoveKeyframePayload> = {
 
   validate(doc, p) {
     const v = locateValue(doc, p.clip, p.path);
-    if (typeof v === "string") return v;
+    if (isReason(v)) return v;
     const keys = keysOf(v);
     if (keys.length === 0) return `${v.label} is not animated`;
-    if (!keys.some((k) => k.id === p.key)) return `${v.label} has no key "${p.key}"`;
+    if (!keys.some((k) => k.id === p.key)) return noKey(v.label, p.key, keys);
     if (keys.length === 1)
       return `That is the only key of ${v.label}. Make the value static instead (setAnimated with animated false).`;
     return null;

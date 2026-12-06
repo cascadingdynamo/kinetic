@@ -11,6 +11,7 @@ import {
 } from "./clips.js";
 import { freshId } from "./context.js";
 import { applyMembers, restoreMembersCall } from "./members.js";
+import { notFound } from "./refusal.js";
 import type { Operation, ProjectDoc } from "./types.js";
 import { copyOf } from "./values.js";
 
@@ -60,11 +61,20 @@ export const addModifier: Operation<AddModifierPayload> = {
 
   validate(doc, p, ctx) {
     const at = findClip(doc, p.clip);
-    if (!at) return noClip(p.clip);
+    if (!at) return noClip(doc, p.clip);
     if (at.track.kind !== "visual") return `Clip "${p.clip}" is an audio clip: it has no modifiers`;
     const m = p.modifier;
     if (typeof m.type !== "string" || !ctx.modifiers.get(m.type))
-      return `Kinetic doesn't know the modifier "${String(m.type)}"`;
+      return notFound(
+        "modifier.unknownType",
+        "modifier type",
+        String(m.type),
+        [...ctx.modifiers.keys()],
+        {
+          field: "modifier.type",
+          subject: `Kinetic doesn't know the modifier "${String(m.type)}".`,
+        },
+      );
     if (m.id !== undefined) {
       if (typeof m.id !== "string" || m.id === "")
         return "A modifier id must be a non-empty string";

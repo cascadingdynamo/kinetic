@@ -97,7 +97,7 @@ export const trimClip: Operation<TrimClipPayload> = {
 
   validate(doc, p) {
     const at = findClip(doc, p.clip);
-    if (!at) return noClip(p.clip);
+    if (!at) return noClip(doc, p.clip);
     if (Number(trimmed(at.clip, p, isVisual(at.track)).duration) < 1)
       return "A clip must be at least 1 frame long";
     return null;

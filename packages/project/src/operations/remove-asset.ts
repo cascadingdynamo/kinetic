@@ -3,6 +3,7 @@ import { assetUses, holdsText } from "../asset-uses.js";
 import { assetsIn } from "./add-asset.js";
 import { idField, isObj, type Place, tracksOf } from "./clips.js";
 import type { OperationContext } from "./context.js";
+import { notFound } from "./refusal.js";
 import { outsideClipsResultProblem } from "./rules.js";
 import type { Operation, ProjectDoc } from "./types.js";
 import { defAtPlace } from "./values.js";
@@ -61,7 +62,13 @@ export const removeAsset: Operation<RemoveAssetPayload> = {
 
   validate(doc, p, ctx) {
     if (!assetsIn(doc).some((a) => isObj(a) && a.id === p.asset))
-      return `There is no asset "${p.asset}"`;
+      return notFound(
+        "asset.notFound",
+        "asset",
+        p.asset,
+        assetsIn(doc).flatMap((a) => (isObj(a) && typeof a.id === "string" ? [a.id] : [])),
+        { field: "asset" },
+      );
     const user = userOf(doc, p.asset, ctx);
     if (user !== undefined)
       return `Asset "${p.asset}" is used by clip "${user}". Change or remove that clip first.`;

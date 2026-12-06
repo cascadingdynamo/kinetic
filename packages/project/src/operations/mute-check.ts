@@ -57,7 +57,7 @@ export const muteCheck: Operation<MuteCheckPayload> = {
   validate(doc, p) {
     const m = mutedOf(doc);
     if (typeof m === "string") return m;
-    if (!findClip(doc, p.clip)) return noClip(p.clip);
+    if (!findClip(doc, p.clip)) return noClip(doc, p.clip);
     if (m.muted.some((x) => isEntry(x, p.check, p.clip)))
       return `Check "${p.check}" is already muted for clip "${p.clip}"`;
     return null;

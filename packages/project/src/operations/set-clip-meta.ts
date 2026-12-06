@@ -55,7 +55,7 @@ export const setClipMeta: Operation<SetClipMetaPayload> = {
 
   validate(doc, p) {
     if (changes(p).length === 0) return "Give the clip a name, label or enabled to change";
-    return findClip(doc, p.clip) ? null : noClip(p.clip);
+    return findClip(doc, p.clip) ? null : noClip(doc, p.clip);
   },
 
   apply(doc, p) {

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { VALUE_PATH_ABOUT } from "./about.js";
 import { frameField, idField, isKeyed, takenIds } from "./clips.js";
 import { freshId } from "./context.js";
+import { isReason } from "./refusal.js";
 import type { Operation } from "./types.js";
 import {
   copyOf,
@@ -66,7 +67,7 @@ export const setAnimated: Operation<SetAnimatedPayload> = {
 
   validate(doc, p, ctx) {
     const v = locateValue(doc, p.clip, p.path);
-    if (typeof v === "string") return v;
+    if (isReason(v)) return v;
     const d = valueDef(doc, v, ctx);
     if (typeof d === "string") return d;
     if (p.animated) {

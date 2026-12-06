@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { VALUE_PATH_ABOUT } from "./about.js";
 import { idField, isKeyed } from "./clips.js";
+import { isReason } from "./refusal.js";
 import type { Operation } from "./types.js";
 import {
   copyOf,
@@ -61,7 +62,7 @@ export const setProp: Operation<SetPropPayload> = {
 
   validate(doc, p, ctx) {
     const v = locateValue(doc, p.clip, p.path);
-    if (typeof v === "string") return v;
+    if (isReason(v)) return v;
     const d = valueDef(doc, v, ctx);
     if (typeof d === "string") return d;
     if (isKeyed(p.value))

@@ -1,0 +1,123 @@
+/**
+ * One refusal shape for every agent-facing surface (Task 47): `kinetic apply` now, the extension
+ * API and MCP later. A refused operation gives a `Refusal`:
+ *
+ * - `code`: stable, dotted, never translated (`clip.notFound`, `moveClip.badPayload`,
+ *   `<type>.refused` for a plain reason); the UI may translate by code later.
+ * - `message`: plain English for an agent, one or two sentences, no stack: what is wrong, the
+ *   thing or field it is about, and what would work.
+ * - `field`: the payload member at fault (`from`, `put.0.clip.from`), when there is one.
+ * - `accepted`: what would be accepted there (the candidates, the nearest free frame, an example
+ *   call), when the operation knows it.
+ *
+ * `validate` and `check` may still answer a plain string: `asRefusal` wraps it as
+ * `<type>.refused`. The shared helpers below give the full shape, so every operation that uses
+ * them inherits it.
+ */
+import type { z } from "zod";
+
+export interface Refusal {
+  code: string;
+  message: string;
+  field?: string;
+  accepted?: unknown;
+}
+
+/** What `validate` and `check` answer: null (fine), a plain reason, or a full refusal. */
+export type Reason = string | Refusal | null;
+
+export const isRefusal = (r: unknown): r is Refusal =>
+  typeof r === "object" &&
+  r !== null &&
+  typeof (r as Refusal).code === "string" &&
+  typeof (r as Refusal).message === "string";
+
+/** True for a reason (a plain string or a refusal), as helpers that find a thing answer when
+    they can't. */
+export const isReason = (r: unknown): r is string | Refusal =>
+  typeof r === "string" || isRefusal(r);
+
+/** A reason as a refusal: a plain string becomes `<type>.refused`. */
+export function asRefusal(type: string, r: string | Refusal): Refusal {
+  return typeof r === "string" ? { code: `${type}.refused`, message: r } : r;
+}
+
+/** The text of a reason (a refusal's message). */
+export const reasonText = (r: string | Refusal): string => (typeof r === "string" ? r : r.message);
+
+/**
+ * A payload of the wrong shape: every issue, each named by where it is once (a message that
+ * already starts with the member's name gets the whole path in its place: `put.0.from is bad`,
+ * never `put.0.from: from is bad`). `field`: the first issue's place.
+ */
+export function schemaRefusal(type: string, err: z.ZodError): Refusal {
+  const parts = err.issues.map((i) => {
+    const path = i.path.map(String);
+    const where = path.join(".");
+    const last = path.at(-1);
+    if (where === "") return i.message;
+    if (last !== undefined && i.message.startsWith(`${last} `))
+      return `${where}${i.message.slice(last.length)}`;
+    return `${where}: ${i.message}`;
+  });
+  const first = err.issues[0]?.path.map(String).join(".");
+  return {
+    code: `${type}.badPayload`,
+    message: `Bad ${type} payload: ${parts.length > 0 ? parts.join("; ") : "wrong shape"}`,
+    ...(first ? { field: first } : {}),
+  };
+}
+
+/** How far apart two names are (edits), for listing the closest candidates first. */
+export function editDistance(a: string, b: string): number {
+  const x = a.toLowerCase();
+  const y = b.toLowerCase();
+  let prev = Array.from({ length: y.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= x.length; i++) {
+    const row = [i];
+    for (let j = 1; j <= y.length; j++)
+      row[j] = Math.min(
+        (prev[j] as number) + 1,
+        (row[j - 1] as number) + 1,
+        (prev[j - 1] as number) + (x[i - 1] === y[j - 1] ? 0 : 1),
+      );
+    prev = row;
+  }
+  return prev[y.length] as number;
+}
+
+/**
+ * The refusal for a name that isn't there (`what`: "key", "asset", "modifier type"...): the
+ * message names what there is instead (the closest few), `accepted` holds them.
+ */
+export function notFound(
+  code: string,
+  what: string,
+  id: string,
+  names: readonly string[],
+  o: { field: string; owner?: string; plural?: string; subject?: string },
+): Refusal {
+  const keep = closest(names, id);
+  const shown = names.filter((n) => keep.has(n));
+  const plural = o.plural ?? `${what}s`;
+  const subject =
+    o.subject ?? (o.owner ? `${o.owner} has no ${what} "${id}".` : `There is no ${what} "${id}".`);
+  const list =
+    shown.length === 0
+      ? `There are no ${plural}.`
+      : `${plural.charAt(0).toUpperCase()}${plural.slice(1)}: ${shown.join(", ")}.`;
+  return { code, message: `${subject} ${list}`, field: o.field, accepted: shown };
+}
+
+/** At most this many candidates are named in a refusal (the closest to the name asked). */
+export const MAX_CANDIDATES = 8;
+
+/** The `MAX_CANDIDATES` names closest to `wanted`, in their own order. */
+export function closest(names: readonly string[], wanted: string): Set<string> {
+  if (names.length <= MAX_CANDIDATES) return new Set(names);
+  const ranked = names
+    .map((n, i) => ({ n, i, d: editDistance(n, wanted) }))
+    .sort((a, b) => a.d - b.d || a.i - b.i)
+    .slice(0, MAX_CANDIDATES);
+  return new Set(ranked.map((r) => r.n));
+}

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { idField } from "./clips.js";
 import { applyMembers, findModifier } from "./members.js";
+import { isReason, type Refusal } from "./refusal.js";
 import type { Operation } from "./types.js";
 
 export interface MoveModifierPayload {
@@ -37,7 +38,7 @@ export const moveModifier: Operation<MoveModifierPayload> = {
 
   validate(doc, p) {
     const m = findModifier(doc, p.clip, p.modifier);
-    if (typeof m === "string") return m;
+    if (isReason(m)) return m;
     const last = m.list.length - 1;
     if (p.index > last)
       return `index ${p.index} is past the end of the modifiers of clip "${p.clip}" (${m.list.length})`;
@@ -47,7 +48,7 @@ export const moveModifier: Operation<MoveModifierPayload> = {
   apply(doc, p) {
     const m = findModifier(doc, p.clip, p.modifier) as Exclude<
       ReturnType<typeof findModifier>,
-      string
+      Refusal
     >;
     const list = m.list.filter((_, i) => i !== m.mi);
     list.splice(p.index, 0, m.modifier);
@@ -59,7 +60,7 @@ export const moveModifier: Operation<MoveModifierPayload> = {
   invert(before, p) {
     const m = findModifier(before, p.clip, p.modifier) as Exclude<
       ReturnType<typeof findModifier>,
-      string
+      Refusal
     >;
     return { type: "moveModifier", payload: { clip: p.clip, modifier: p.modifier, index: m.mi } };
   },

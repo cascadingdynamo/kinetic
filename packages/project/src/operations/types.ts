@@ -1,5 +1,6 @@
 import type { z } from "zod";
 import type { OperationContext } from "./context.js";
+import type { Reason } from "./refusal.js";
 
 /** A parsed `project.json`: whatever the file holds, unknown members included. */
 export type ProjectDoc = Record<string, unknown>;
@@ -12,7 +13,7 @@ export interface OperationCall {
 
 /**
  * One kind of edit (CLAUDE.md, "Edit operation"): `schema` checks the payload's shape, `validate`
- * checks it against the document (a reason, or null), `apply` returns a new document and never
+ * checks it against the document (a reason, or null: a plain string or a `Refusal`, refusal.ts), `apply` returns a new document and never
  * changes the one it is given, and `invert` gives the call that undoes it, from the document
  * before and the one `apply` made (so ids `apply` took from `ctx.newId` are known to the undo).
  * Running the inverse must give back the document before exactly, and the inverse of that undo
@@ -40,9 +41,9 @@ export interface Operation<P> {
   internal?: boolean;
   about?: OperationAbout<P>;
   outsideChange?: boolean;
-  validate(doc: ProjectDoc, payload: P, ctx: OperationContext): string | null;
+  validate(doc: ProjectDoc, payload: P, ctx: OperationContext): Reason;
   apply(doc: ProjectDoc, payload: P, ctx: OperationContext): ProjectDoc;
-  check?(before: ProjectDoc, payload: P, after: ProjectDoc, ctx: OperationContext): string | null;
+  check?(before: ProjectDoc, payload: P, after: ProjectDoc, ctx: OperationContext): Reason;
   invert(before: ProjectDoc, payload: P, after: ProjectDoc): OperationCall;
 }
 

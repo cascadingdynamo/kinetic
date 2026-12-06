@@ -551,7 +551,7 @@ describe("the firm half of the AI-uses-props rule (§13)", () => {
       { type: "setProp", payload: { clip: "c1", path: ["props", "title"], value: "Hi" } },
       testContext(),
     );
-    expect(r).toEqual({
+    expect(r).toMatchObject({
       problem: 'Component "Box" has no prop "title". Add the prop to the component first.',
     });
   });
@@ -578,7 +578,7 @@ describe("without a component table", () => {
       { type: "setProp", payload: { clip: "c1", path: ["props", "size"], value: 80 } },
       testContext(null),
     );
-    expect(r).toEqual({
+    expect(r).toMatchObject({
       problem:
         "Kinetic can't check the props of \"Box\" because the project's components didn't compile. Fix the component errors, then try again.",
     });

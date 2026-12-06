@@ -197,9 +197,9 @@ Example:
 
 Refused, for example, when:
 
-- it would overlap another clip on the track: `{"track":"main","clip":{"component":"Rect","from":100,"duration":30,"props":{}}}` gives `Clip "c_new1" would overlap clip "box" on track "Main"`
+- it would overlap another clip on the track: `{"track":"main","clip":{"component":"Rect","from":100,"duration":30,"props":{}}}` gives `Clip "c_new1" would overlap clip "box" on track "Main". The nearest free start is frame 90.`
 - the track is locked: `{"track":"locked","clip":{"component":"Rect","from":0,"duration":30,"props":{}}}` gives `Track "Locked" is locked. Unlock it to change its clips.`
-- the track doesn't exist: `{"track":"nope","clip":{"component":"Rect","from":0,"duration":30,"props":{}}}` gives `There is no track "nope"`
+- the track doesn't exist: `{"track":"nope","clip":{"component":"Rect","from":0,"duration":30,"props":{}}}` gives `There is no track "nope". Tracks: background (Background), main (Main), locked (Locked), audio (Music).`
 
 ## removeClip
 
@@ -217,7 +217,7 @@ Example:
 
 Refused, for example, when:
 
-- there is no such clip: `{"clip":"nope"}` gives `There is no clip "nope"`
+- there is no such clip: `{"clip":"nope"}` gives `There is no clip "nope". Clips on track Background: bg; on track Main: title, box; on track Locked: mark; on track Music: song.`
 - the clip is on a locked track: `{"clip":"mark"}` gives `Track "Locked" is locked. Unlock it to change its clips.`
 
 ## moveClip
@@ -240,8 +240,8 @@ Example:
 Refused, for example, when:
 
 - neither from nor track is given: `{"clip":"box"}` gives `Give the clip a new start (from), a new track, or both`
-- it would overlap another clip: `{"clip":"box","from":60}` gives `Clip "box" would overlap clip "title" on track "Main"`
-- from is not a whole number of frames: `{"clip":"box","from":1.5}` gives `Bad moveClip payload: from: from must be a whole number of frames (0 or more)`
+- it would overlap another clip: `{"clip":"box","from":60}` gives `Clip "box" would overlap clip "title" on track "Main". The nearest free start is frame 90.`
+- from is not a whole number of frames: `{"clip":"box","from":1.5}` gives `Bad moveClip payload: from must be a whole number of frames (0 or more)`
 
 ## trimClip
 
@@ -345,7 +345,7 @@ Example:
 
 Refused, for example, when:
 
-- the value has no key with that id: `{"clip":"title","path":["props","size"],"key":"nope"}` gives `"size" has no key "nope"`
+- the value has no key with that id: `{"clip":"title","path":["props","size"],"key":"nope"}` gives `"size" has no key "nope". Its keys: k_in, k_out.`
 
 ## setAnimated
 
@@ -445,7 +445,7 @@ Example:
 Refused, for example, when:
 
 - the track is locked: `{"track":"locked"}` gives `Track "Locked" is locked. Unlock it to change its clips.`
-- there is no such track: `{"track":"nope"}` gives `There is no track "nope"`
+- there is no such track: `{"track":"nope"}` gives `There is no track "nope". Tracks: background (Background), main (Main), locked (Locked), audio (Music).`
 
 ## reorderTracks
 
@@ -506,7 +506,7 @@ Example:
 
 Refused, for example, when:
 
-- the type is unknown: `{"clip":"box","modifier":{"type":"Glow"}}` gives `Kinetic doesn't know the modifier "Glow"`
+- the type is unknown: `{"clip":"box","modifier":{"type":"Glow"}}` gives `Kinetic doesn't know the modifier "Glow". Modifier types: Blur, Shadow.`
 - the clip is an audio clip: `{"clip":"song","modifier":{"type":"Blur"}}` gives `Clip "song" is an audio clip: it has no modifiers`
 
 ## removeModifier
@@ -526,7 +526,7 @@ Example:
 
 Refused, for example, when:
 
-- the clip has no such modifier: `{"clip":"title","modifier":"nope"}` gives `Clip "title" has no modifier "nope"`
+- the clip has no such modifier: `{"clip":"title","modifier":"nope"}` gives `Clip "title" has no modifier "nope". Its modifiers: shadow, blur.`
 
 ## moveModifier
 
@@ -566,7 +566,7 @@ Example:
 
 Refused, for example, when:
 
-- the clip has no such modifier: `{"clip":"title","modifier":"nope","enabled":false}` gives `Clip "title" has no modifier "nope"`
+- the clip has no such modifier: `{"clip":"title","modifier":"nope","enabled":false}` gives `Clip "title" has no modifier "nope". Its modifiers: shadow, blur.`
 
 ## addAsset
 
@@ -605,7 +605,7 @@ Example:
 Refused, for example, when:
 
 - a clip uses the asset: `{"asset":"music"}` gives `Asset "music" is used by clip "song". Change or remove that clip first.`
-- there is no such asset: `{"asset":"nope"}` gives `There is no asset "nope"`
+- there is no such asset: `{"asset":"nope"}` gives `There is no asset "nope". Assets: logo, music, inter.`
 
 ## updateSettings
 
@@ -627,7 +627,7 @@ Example:
 
 Refused, for example, when:
 
-- fps is not a whole number from 1 to 240: `{"fps":29.97}` gives `Bad updateSettings payload: fps: fps must be a whole number from 1 to 240`
+- fps is not a whole number from 1 to 240: `{"fps":29.97}` gives `Bad updateSettings payload: fps must be a whole number from 1 to 240`
 - nothing to change is given: `{}` gives `Give at least one setting to change (width, height, fps, durationFrames, background)`
 
 ## muteCheck

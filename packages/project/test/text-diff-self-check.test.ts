@@ -34,14 +34,14 @@ describe("the self-check after every write", () => {
 
   it("refuses a write that reads back as another document", () => {
     mode.break = "value";
-    expect(applyOperationToText(start, call, testContext())).toEqual({
+    expect(applyOperationToText(start, call, testContext())).toMatchObject({
       problem: "The edit didn't give the expected file; nothing was written",
     });
   });
 
   it("refuses a write that isn't valid JSON", () => {
     mode.break = "syntax";
-    expect(applyOperationToText(start, call, testContext())).toEqual({
+    expect(applyOperationToText(start, call, testContext())).toMatchObject({
       problem: "The edit didn't give valid JSON; nothing was written",
     });
   });

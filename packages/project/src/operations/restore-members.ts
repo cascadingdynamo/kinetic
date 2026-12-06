@@ -12,6 +12,7 @@ import {
   targetOf,
   withMembers,
 } from "./members.js";
+import { isReason } from "./refusal.js";
 import { membersResultProblem } from "./rules.js";
 import type { Operation } from "./types.js";
 import { copyOf } from "./values.js";
@@ -73,7 +74,7 @@ export const restoreMembers: Operation<RestoreMembersPayload> = {
       if (seen.has(key)) return `The target ${key} is named twice`;
       seen.add(key);
       const t = targetOf(doc, part.target);
-      if (typeof t === "string") return t;
+      if (isReason(t)) return t;
       const kind = kindOf(part.target);
       let obj = t.obj;
       for (const m of part.members) {

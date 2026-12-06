@@ -32,6 +32,7 @@ import {
   withClips,
 } from "./clips.js";
 import type { OperationContext } from "./context.js";
+import { notFound, type Reason, type Refusal } from "./refusal.js";
 import type { OperationCall, ProjectDoc } from "./types.js";
 
 const PATH_SHAPE =
@@ -71,9 +72,13 @@ export interface ValueAt {
 }
 
 /** Finds the value at `path` in the clip, or the reason it can't be changed. */
-export function locateValue(doc: ProjectDoc, clipId: string, path: string[]): ValueAt | string {
+export function locateValue(
+  doc: ProjectDoc,
+  clipId: string,
+  path: string[],
+): ValueAt | string | Refusal {
   const at = findClip(doc, clipId);
-  if (!at) return noClip(clipId);
+  if (!at) return noClip(doc, clipId);
   if (at.track.kind !== "visual")
     return `Clip "${clipId}" is an audio clip: it has no props, transform or modifiers`;
   if (!isValuePath(path)) return `The ${PATH_SHAPE}`;
@@ -294,13 +299,24 @@ export function restoreCall(doc: ProjectDoc, clipId: string, path: string[]): Op
   return { type: "restoreValue", payload };
 }
 
+/** The refusal for a key id the value doesn't have: it names the keys it has. */
+export function noKey(label: string, id: string, keys: readonly Obj[]): Refusal {
+  return notFound(
+    "key.notFound",
+    "key",
+    id,
+    keys.flatMap((k) => (typeof k.id === "string" ? [k.id] : [])),
+    { field: "key", owner: label, plural: "its keys" },
+  );
+}
+
 /** The check every value operation runs on its result: the clip rules and no new errors. */
 export function valueResultProblem(
   before: ProjectDoc,
   after: ProjectDoc,
   clipId: string,
   ctx: OperationContext,
-): string | null {
+): Reason {
   const at = findClip(after, clipId);
   return clipResultProblem(before, after, new Set([clipId]), new Set([at?.track.id ?? ""]), ctx);
 }

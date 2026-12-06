@@ -585,7 +585,7 @@ describe("track flags and locks (Task 16 review)", () => {
       clips: [{ id: "q1", component: "Box", from: 0, duration: 5, props: {} }],
     };
     const r = applyOperation(doc(), { type: "addTrack", payload: { track } }, testContext());
-    expect(r).toEqual({
+    expect(r).toMatchObject({
       problem: "A new track can't be locked with clips on it. Add it unlocked, then lock it.",
     });
   });

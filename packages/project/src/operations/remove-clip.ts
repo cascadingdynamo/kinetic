@@ -21,7 +21,7 @@ export const removeClip: Operation<RemoveClipPayload> = {
   schema: z.object({ clip: idField }) as z.ZodType<RemoveClipPayload>,
 
   validate(doc, p) {
-    return findClip(doc, p.clip) ? null : noClip(p.clip);
+    return findClip(doc, p.clip) ? null : noClip(doc, p.clip);
   },
 
   apply(doc, p) {

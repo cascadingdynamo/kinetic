@@ -41,7 +41,7 @@ export const setClipGroup: Operation<SetClipGroupPayload> = {
     for (const id of p.clips) {
       if (seen.has(id)) return `Clip "${id}" is named twice`;
       seen.add(id);
-      if (!findClip(doc, id)) return noClip(id);
+      if (!findClip(doc, id)) return noClip(doc, id, "clips");
     }
     return null;
   },

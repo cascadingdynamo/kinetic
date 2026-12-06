@@ -392,7 +392,9 @@ describe("a locked track", () => {
   for (const [type, payload] of Object.entries(LOCKED_CALLS)) {
     it(`refuses ${type} on its clips, with the lock as the reason`, () => {
       const r = applyOperation(doc(), { type, payload }, testContext());
-      expect(r).toEqual({ problem: 'Track "Locked" is locked. Unlock it to change its clips.' });
+      expect(r).toMatchObject({
+        problem: 'Track "Locked" is locked. Unlock it to change its clips.',
+      });
     });
   }
 
@@ -402,7 +404,9 @@ describe("a locked track", () => {
       { type: "moveClip", payload: { clip: "c1", track: "t2", from: 40 } },
       testContext(),
     );
-    expect(r).toEqual({ problem: 'Track "Locked" is locked. Unlock it to change its clips.' });
+    expect(r).toMatchObject({
+      problem: 'Track "Locked" is locked. Unlock it to change its clips.',
+    });
   });
 
   it("still takes a lock toggle, a new name, a new place, and a muted check for its clip", () => {
