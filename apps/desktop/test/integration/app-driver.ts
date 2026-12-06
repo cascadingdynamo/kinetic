@@ -777,6 +777,8 @@ startWindowApp({
         return await pageBound("reload", c.timeoutMs, false, async () => {
           const loaded = new Promise<void>((r) => wc.once("did-finish-load", () => r()));
           const mounted = mountedAfter(mounts);
+          // as the app's own reloads: the page's extra windows go first (window-host.ts)
+          app.windows.closeAll();
           wc.reload();
           await loaded;
           // The new page starts without keyboard focus in the hidden off-screen window (a shown

@@ -362,24 +362,27 @@ describe("closing", () => {
     expect(host.handleOpen(urlOf("later"), "later")).toEqual({ action: "deny" });
   });
 
-  it("the main page reloading or its renderer going closes every child", () => {
-    for (const ev of ["reload", "gone"] as const) {
+  it("a new main page (a committed navigation) or its renderer going closes every child", () => {
+    for (const ev of ["navigated", "gone"] as const) {
       const { host, open, main } = setup();
       host.prepare(SPEC);
       const child = open("settings");
-      if (ev === "reload")
-        main.webContents.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false });
+      if (ev === "navigated")
+        main.webContents.emit("did-navigate", {}, "kinetic-ui://app/index.html");
       else main.webContents.emit("render-process-gone", {}, { reason: "crashed" });
       expect(child.destroyed).toBe(true);
     }
   });
 
-  it("a same-document navigation of the main page closes nothing", () => {
+  it("a navigation of the main page that starts but never commits (main cancels it) closes nothing", () => {
     const { host, open, main } = setup();
     host.prepare(SPEC);
     const child = open("settings");
+    main.webContents.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false });
     main.webContents.emit("did-start-navigation", { isMainFrame: true, isSameDocument: true });
+    main.webContents.emit("did-start-loading");
     expect(child.destroyed).toBe(false);
+    expect(host.keys()).toEqual(["settings"]);
   });
 });
 

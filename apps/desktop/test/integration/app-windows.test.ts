@@ -145,6 +145,30 @@ describe("extra windows", () => {
     expect(await app.windows()).toEqual(["test.one"]);
   });
 
+  it("a navigation main cancels (a script's, a link's) closes nothing and keeps a held close held", async () => {
+    app = await launchApp({ size: [800, 600] });
+    await open(app, "test.one");
+    await app.ui("window.kinetic.window.setCloseHeld(true)");
+    // both start a navigation of the main page, which main's will-navigate cancels
+    await app.ui(`(() => {
+      location.href = "kinetic-ui://app/index.html?x";
+      const a = document.createElement("a");
+      a.href = "kinetic-ui://app/index.html?y";
+      document.body.append(a);
+      a.click();
+      a.remove();
+      return true;
+    })()`);
+    await app.whenSettled();
+    expect(await app.windows()).toEqual(["test.one"]);
+    expect(await app.allWindows()).toBe(2);
+    // the page that drew it is the same page: the window is still its, and so is the hold
+    expect(await app.win("test.one").ui("document.readyState")).toBe("complete");
+    expect(await app.win("test.one").closeWindow()).toBe(true);
+    await app.waitFor(`${W}.closeBlocked.includes("test.one")`);
+    await app.ui("window.kinetic.window.setCloseHeld(false)");
+  });
+
   it("a page reload closes its windows", async () => {
     app = await launchApp({ size: [800, 600] });
     await open(app, "test.one");

@@ -122,7 +122,8 @@ export function holdWindowClose(
   // Windows logoff and shutdown: the system ends the process right after this event, so a
   // question must not hold anything up
   win.on("session-end", beginSystemQuit);
-  // a new page or a dead one holds nothing
-  wc.on("did-start-loading", () => held.delete(wc));
+  // a new page or a dead one holds nothing: a navigation that commits, not one that starts (main
+  // cancels the page's own navigations in will-navigate, after they start loading)
+  wc.on("did-navigate", () => held.delete(wc));
   wc.on("render-process-gone", () => held.delete(wc));
 }

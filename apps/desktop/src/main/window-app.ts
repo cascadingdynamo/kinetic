@@ -431,7 +431,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   windowHost = host;
   // Not did-finish-load: a page can load and still fail to start the UI.
   readyWhenShellMounts(ipcMain, window.webContents, smoke);
-  recoverFromRendererCrash(window, userData, diagnostics, handlers);
+  recoverFromRendererCrash(window, userData, diagnostics, handlers, () => host.closeAll());
   // The main window's place: saved 300 ms after it moves (its x/y too, see hasSaved above).
   const saveBounds = trackPlace(window, {
     save: (p) => {
@@ -686,6 +686,8 @@ function recoverFromRendererCrash(
   userData: string,
   diagnostics: { log(level: "error", msg: string, data?: Record<string, unknown>): void },
   handlers: BridgeHandlers,
+  /** Closes the dead page's extra windows (the host's `closeAll`), before the reload. */
+  closeWindows: () => void,
 ): void {
   let reloads = 0;
   win.webContents.on("render-process-gone", (_e, details) => {
@@ -695,6 +697,7 @@ function recoverFromRendererCrash(
     if (win.isDestroyed() || reloads >= MAX_RELOADS) return;
     reloads++;
     handlers.queueNotice(RESTARTED);
+    closeWindows();
     win.webContents.reload();
   });
 }

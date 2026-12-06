@@ -398,10 +398,12 @@ export function createWindowHost(deps: WindowHostDeps): WindowHost {
     wc.on("did-create-window", (child: HostWindowLike, d: { frameName: string }) =>
       host.adopt(d.frameName, child),
     );
-    // every extra window belongs to the page that drew it: a reload or a dead renderer takes them
-    wc.on("did-start-navigation", (d: { isMainFrame?: boolean; isSameDocument?: boolean }) => {
-      if (d.isMainFrame && !d.isSameDocument) closeAll();
-    });
+    // every extra window belongs to the page that drew it: a new page or a dead renderer takes
+    // them. A new page is one that committed (did-navigate: main frame, a new document), never
+    // one that only started: main cancels the page's own navigations (a dropped link, a script's
+    // location change) in will-navigate, after they start. The app's own reloads close them
+    // first as well (closeAll), so none waits for the commit.
+    wc.on("did-navigate", closeAll);
     wc.on("render-process-gone", closeAll);
   }
   return host;

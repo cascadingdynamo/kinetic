@@ -112,6 +112,24 @@ describe("holding the window's close", () => {
     expect(win.focus).toHaveBeenCalled();
     expect(wc.send).toHaveBeenCalledWith("window:closeBlocked", "main");
   });
+  it("a hold ends with a new page (a committed navigation) or a dead one, not a navigation main cancels", () => {
+    const { win, wc, close } = fakeWindow();
+    holdWindowClose(win as never);
+    const fire = (ev: string) => {
+      for (const [name, fn] of wc.on.mock.calls as [string, () => void][]) if (name === ev) fn();
+    };
+    setCloseHeld(wc as never, true);
+    // a dropped link or a script's location change starts loading; main's will-navigate stops it
+    fire("did-start-loading");
+    fire("did-start-navigation");
+    expect(close()).toBe(true);
+    fire("did-navigate");
+    expect(close()).toBe(false);
+    setCloseHeld(wc as never, true);
+    fire("render-process-gone");
+    expect(close()).toBe(false);
+  });
+
   it("an unheld close ends the app through its quit (the one ending, with the page still there); the quit's own close passes", () => {
     const { win, wc, close } = fakeWindow();
     let quitting = false;
