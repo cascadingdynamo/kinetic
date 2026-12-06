@@ -6,7 +6,7 @@
  * can take it back. The project session and the file write are faked; the handlers are real.
  */
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -48,6 +48,8 @@ vi.mock("../../src/main/project-session.js", () => {
       tellOutside = (c) => o.onOutside?.({ ...(c as object), write: ++s.writes });
       return s;
     }
+    /** project.json as the open read it (a test's own bytes, so they differ from the file). */
+    readonly openedBytes = Buffer.from('{ "schemaVersion": 2, "read": "at open" }');
     noteWrite() {
       return ++this.writes;
     }
@@ -177,6 +179,8 @@ beforeEach(async () => {
   openFolder = (dir, o) => h.openFolder(dir, o);
 });
 afterEach(async () => {
+  // a snapshot still running writes into the folder removed below
+  await snapshotsTaken();
   dispose();
   await whenBackupsWritten();
   rmSync(home, { recursive: true, force: true });
@@ -343,6 +347,18 @@ describe("main hands out the undo calls (#205)", () => {
     // asked after: nothing it hasn't heard of
     await write([restore], { by: "you", step: "undo", heard: 2 });
     expect(options.at(-1)).toMatchObject({ flip: true, unheard: [] });
+  });
+
+  it("a Retry of a kept change is given them too: never written over a save the page hasn't heard of", async () => {
+    expect(await call("project:open", project)).toEqual({ ok: true });
+    const touched = [{ path: ["prefs", "a.b.c"] }];
+    tellOutside({ inverse: [], touched }); // write 1
+    answers.push({ problem: { key: "project.write.changedOutside" }, reason: "theirs" });
+    await write([set(1)], { by: "you", step: "change", retry: true, heard: 0 });
+    expect(options.at(-1)).toMatchObject({ flip: true, unheard: touched });
+    // an ordinary change is never refused so
+    await write([set(2)], { by: "you", step: "change", heard: 0 });
+    expect(options.at(-1)).toMatchObject({ flip: false });
   });
 
   it("heard must be a write number", async () => {
@@ -537,8 +553,8 @@ describe("snapshots of the open project (plan Task 21)", () => {
 
   it("opening a project takes one; the newest N are kept, as its .kinetic/prefs.json says", async () => {
     writeFileSync(join(project, "project.json"), '{ "schemaVersion": 2 }');
-    mkdirSync(join(project, ".kinetic", "snapshots", snapshotName(1000)), { recursive: true });
-    mkdirSync(join(project, ".kinetic", "snapshots", snapshotName(2000)));
+    mkdirSync(join(project, ".kinetic", "snapshots", snapshotName(1, 1000)), { recursive: true });
+    mkdirSync(join(project, ".kinetic", "snapshots", snapshotName(2, 2000)));
     writeFileSync(
       join(project, ".kinetic", "prefs.json"),
       JSON.stringify({ version: 2, values: { "kinetic.project.snapshotsKept": 2 } }),
@@ -547,8 +563,20 @@ describe("snapshots of the open project (plan Task 21)", () => {
     await snapshotsTaken();
     const names = await listSnapshots(project);
     expect(names).toHaveLength(2);
-    expect(names[0]).toBe(snapshotName(2000));
+    expect(names[0]).toBe(snapshotName(2, 2000));
+    // what the Snapshots Kept guard asks before a lower count deletes some
+    expect(await call("project:snapshotCount")).toBe(2);
     expect(outputLines()).toEqual([]);
+  });
+
+  it("the open snapshot holds project.json as the open read it, not as it is later", async () => {
+    writeFileSync(join(project, "project.json"), '{ "schemaVersion": 2, "saved": "after" }');
+    expect(await call("project:open", project)).toEqual({ ok: true });
+    await snapshotsTaken();
+    const [name] = await listSnapshots(project);
+    expect(
+      readFileSync(join(project, ".kinetic", "snapshots", name as string, "project.json"), "utf8"),
+    ).toBe('{ "schemaVersion": 2, "read": "at open" }');
   });
 
   it("each write gets the open project's snapshot step", async () => {
@@ -561,6 +589,8 @@ describe("snapshots of the open project (plan Task 21)", () => {
     await options[0]?.beforeWrite?.({ bytes: Buffer.from("v1 bytes"), upgrade: true });
     writes[0]?.finish();
     expect(await edit).toMatchObject({ write: 1 });
+    // taken beside the write, never inside its lock
+    await snapshotsTaken();
     expect(await listSnapshots(project)).toHaveLength(2);
   });
 
@@ -581,6 +611,7 @@ describe("snapshots of the open project (plan Task 21)", () => {
     await options[0]?.beforeWrite?.({ bytes: Buffer.from("{}"), upgrade: true });
     writes[0]?.finish();
     expect(await edit).toMatchObject({ write: 1 });
+    await snapshotsTaken();
     expect(outputLines()).toHaveLength(2);
   });
 });

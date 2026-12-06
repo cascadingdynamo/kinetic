@@ -310,7 +310,7 @@ describe("the core settings", () => {
       ["kinetic.output.reportIncludeSystem", "user", "boolean", true, "live", "ask"],
       ["kinetic.preview.safeZones.showOptional", "user", "boolean", true, "live", "allowed"],
       ["kinetic.preview.safeZones.lastSet", "project-local", "json", null, "live", "allowed"],
-      ["kinetic.project.snapshotsKept", "project-local", "number", 30, "live", "allowed"],
+      ["kinetic.project.snapshotsKept", "project-local", "number", 30, "live", "ask"],
       ["kinetic.preview.scrubBar.show", "user", "boolean", false, "live", "allowed"],
     ]);
     expect(uiScale.kind).toEqual({ type: "number", min: 0.8, max: 2, step: 0.01, unit: "%" });

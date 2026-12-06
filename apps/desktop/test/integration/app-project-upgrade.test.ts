@@ -5,18 +5,13 @@
  * off, and every change refused with the notice's words. Each project is a copy of hello-short
  * in a temp folder.
  */
-import { cpSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { migrateText } from "@kinetic/project";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { copyExample } from "../helpers/example.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
-import {
-  type AppHarness,
-  EXAMPLE_PROJECT,
-  INPUT_WAIT_MS,
-  launchApp,
-  press,
-} from "./app-harness.js";
+import { type AppHarness, INPUT_WAIT_MS, launchApp, press } from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
 
 let app: AppHarness | undefined;
@@ -41,8 +36,7 @@ async function openCopy(
   const dir = realTempDir("kinetic-upgrade-");
   temps.push(dir);
   const proj = join(dir, "hello-short");
-  // never the example's own .kinetic (tests that open it in place take snapshots there)
-  cpSync(EXAMPLE_PROJECT, proj, { recursive: true, filter: (src) => !src.includes(".kinetic") });
+  copyExample(proj);
   const file = join(proj, "project.json");
   writeFileSync(file, edit(readFileSync(file, "utf8")));
   const original = readFileSync(file, "utf8");

@@ -5,6 +5,9 @@
  * - `confirm({ title, body?, action, variant? })` answers true (the action's button) or false
  *   (Cancel, Escape, the X). For anything that is not an undoable edit (Reset All, an import,
  *   files, snapshots). It has no `askSetting`: it always asks (a type test pins that).
+ * - `ask({ title, body?, action, cancel })` answers "action", "cancel" (the safe button) or
+ *   "dismiss" (Escape, the X): for a question whose safe button is itself a choice ("Keep
+ *   Theirs"), where closing it must mean "not now".
  * - `confirmEdit({ ..., edit, askSetting? })`: the confirmed thing is an edit that goes through
  *   the undo history, so Ctrl+Z takes it back. `edit` is the history's own `OperationCall`, which
  *   `confirmEdit` applies with `applyOp` when confirmed: nothing else can be passed, so an edit
@@ -185,6 +188,8 @@ function host(): Root {
     the action's error. */
 interface Answer {
   yes: boolean;
+  /** Closed by Escape or the X, not by a button. */
+  dismissed?: boolean;
   ticked: boolean;
   says: SayStep[];
   error?: unknown;
@@ -239,6 +244,7 @@ function Question({
       }
       onConfirm={() => void confirmed()}
       onCancel={() => onAnswer({ yes: false, ticked: false, says: [] })}
+      onDismiss={() => onAnswer({ yes: false, ticked: false, says: [], dismissed: true })}
     />
   );
 }
@@ -300,6 +306,19 @@ export function confirm(options: ConfirmOptions): Promise<boolean> {
     if (error !== undefined) throw error;
     sayAll(says);
     return yes;
+  });
+}
+
+/** Asks `options.title` telling the safe button ("cancel") from closing the question ("dismiss":
+    Escape, the X), for a question whose safe button is itself a choice. */
+export function ask(
+  options: Omit<ConfirmOptions, "run" | "busy" | "afterwards">,
+): Promise<"action" | "cancel" | "dismiss"> {
+  return queued(async () => {
+    const { yes, dismissed } = await show(options);
+    if (yes) return "action";
+    if (dismissed) return "dismiss";
+    return "cancel";
   });
 }
 

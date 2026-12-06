@@ -23,6 +23,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   listSnapshots,
+  MAX_SNAPSHOT_FILES,
   ProjectSnapshots,
   SNAPSHOT_EVERY_MS,
   type SnapshotSeam,
@@ -32,9 +33,9 @@ import {
 import { CORE_SECTIONS, CORE_SETTINGS, SNAPSHOTS_KEPT_ID } from "../../src/shared/settings/core.js";
 import { resolveValue } from "../../src/shared/settings/define.js";
 import { en } from "../../src/shared/strings/index.js";
+import { copyExample } from "../helpers/example.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
 
-const EXAMPLE = join(dirname(fileURLToPath(import.meta.url)), "../../../../examples/hello-short");
 const T0 = Date.UTC(2026, 11, 5, 9, 0, 0, 0);
 const MIN = 60_000;
 
@@ -47,17 +48,22 @@ afterEach(() => {
 function project(): string {
   const dir = realTempDir("kinetic-snapshots-");
   dirs.push(dir);
-  // never the example's own .kinetic (opening it in place, as other tests do, takes snapshots)
-  cpSync(EXAMPLE, dir, { recursive: true, filter: (src) => !src.includes(".kinetic") });
+  copyExample(dir);
   return dir;
 }
 
-/** Snapshots on `dir` with a clock the test moves, kept `kept`, failures collected. */
-function snapshots(dir: string, o: { kept?: number; io?: SnapshotSeam["io"] } = {}) {
-  const clock = { now: T0 };
+/** Snapshots on `dir` with a clock the test moves (`now`; `skew` sets the wall clock off it, as a
+    dual boot does, while the time that passes stays `now`), kept `kept`, failures collected. */
+function snapshots(
+  dir: string,
+  o: { kept?: number; io?: SnapshotSeam["io"]; alive?: (pid: number) => boolean } = {},
+) {
+  const clock = { now: T0, skew: 0 };
   const failures: string[] = [];
   const s = new ProjectSnapshots(dir, {
-    now: () => clock.now,
+    now: () => clock.now + clock.skew,
+    elapsed: () => clock.now,
+    ...(o.alive ? { alive: o.alive } : {}),
     kept: () => o.kept ?? 30,
     onFailure: (reason) => failures.push(reason),
     ...(o.io ? { io: o.io } : {}),
@@ -80,8 +86,8 @@ describe("taking a snapshot", () => {
     writeFileSync(join(dir, "components", "thumb.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0]));
     const { s, failures } = snapshots(dir);
     const r = await s.take("open");
-    expect(r).toEqual({ ok: true, name: snapshotName(T0) });
-    const at = join(snapDir(dir), snapshotName(T0));
+    expect(r).toEqual({ ok: true, name: snapshotName(1, T0) });
+    const at = join(snapDir(dir), snapshotName(1, T0));
     expect(readFileSync(join(at, "project.json"))).toEqual(bytesOf(dir));
     for (const f of ["BarChart.ts", "TitleSlam.ts", "lib/easing.ts"])
       expect(readFileSync(join(at, "components", f))).toEqual(
@@ -93,13 +99,13 @@ describe("taking a snapshot", () => {
     // .kinetic stays out of the user's version control
     expect(readFileSync(join(dir, ".kinetic", ".gitignore"), "utf8")).toBe("*\n");
     // nothing half-made is left beside it
-    expect(readdirSync(snapDir(dir))).toEqual([snapshotName(T0)]);
+    expect(readdirSync(snapDir(dir))).toEqual([snapshotName(1, T0)]);
     expect(failures).toEqual([]);
   });
 
-  it("names a snapshot by its time, in an order that sorts, safe on every OS", () => {
-    expect(snapshotName(T0)).toBe("2026-12-05T09-00-00-000Z");
-    expect(snapshotName(T0 + 61_001)).toBe("2026-12-05T09-01-01-001Z");
+  it("names a snapshot by its number, then its time: in the order taken, safe on every OS", () => {
+    expect(snapshotName(1, T0)).toBe("000001-2026-12-05T09-00-00-000Z");
+    expect(snapshotName(42, T0 + 61_001)).toBe("000042-2026-12-05T09-01-01-001Z");
   });
 
   it("two in the same millisecond both stay", async () => {
@@ -107,8 +113,8 @@ describe("taking a snapshot", () => {
     const { s } = snapshots(dir);
     await s.take("open");
     const second = await s.take("edit", saved(dir, 1));
-    expect(second).toEqual({ ok: true, name: `${snapshotName(T0)}-2` });
-    expect(await listSnapshots(dir)).toEqual([snapshotName(T0), `${snapshotName(T0)}-2`]);
+    expect(second).toEqual({ ok: true, name: snapshotName(2, T0) });
+    expect(await listSnapshots(dir)).toEqual([snapshotName(1, T0), snapshotName(2, T0)]);
   });
 
   it("one the newest already holds isn't taken again: opening an unchanged project keeps older ones", async () => {
@@ -120,16 +126,16 @@ describe("taking a snapshot", () => {
     await s.take("open");
     for (const at of [2, 3, 4]) {
       clock.now = T0 + at * MIN;
-      expect(await s.take("open")).toEqual({ ok: true, name: snapshotName(T0 + MIN) });
+      expect(await s.take("open")).toEqual({ ok: true, name: snapshotName(2, T0 + MIN) });
     }
-    expect(await listSnapshots(dir)).toEqual([snapshotName(T0), snapshotName(T0 + MIN)]);
+    expect(await listSnapshots(dir)).toEqual([snapshotName(1, T0), snapshotName(2, T0 + MIN)]);
     // a component changed: a new one
     writeFileSync(join(dir, "components", "lib", "easing.ts"), "export const e = 2;\n");
     clock.now = T0 + 5 * MIN;
-    expect(await s.take("open")).toEqual({ ok: true, name: snapshotName(T0 + 5 * MIN) });
+    expect(await s.take("open")).toEqual({ ok: true, name: snapshotName(3, T0 + 5 * MIN) });
   });
 
-  it("two windows finishing one in the same millisecond: the second takes the next name", async () => {
+  it("two windows finishing one at once: the second takes the next number", async () => {
     const dir = project();
     let first = true;
     const { s } = snapshots(dir, {
@@ -145,9 +151,25 @@ describe("taking a snapshot", () => {
         },
       },
     });
-    expect(await s.take("open")).toEqual({ ok: true, name: `${snapshotName(T0)}-2` });
-    expect(await listSnapshots(dir)).toEqual([snapshotName(T0), `${snapshotName(T0)}-2`]);
-    expect(readFileSync(join(snapDir(dir), snapshotName(T0), "project.json"), "utf8")).toBe("{}");
+    expect(await s.take("open")).toEqual({ ok: true, name: snapshotName(2, T0) });
+    expect(await listSnapshots(dir)).toEqual([snapshotName(1, T0), snapshotName(2, T0)]);
+    expect(readFileSync(join(snapDir(dir), snapshotName(1, T0), "project.json"), "utf8")).toBe(
+      "{}",
+    );
+  });
+
+  it("a busy rename (Windows: an antivirus holding the new files) is tried again", async () => {
+    const dir = project();
+    let busy = 2;
+    const { s } = snapshots(dir, {
+      io: {
+        rename: async (from, to) => {
+          if (busy-- > 0) throw Object.assign(new Error("busy"), { code: "EACCES" });
+          renameSync(from, to);
+        },
+      },
+    });
+    expect(await s.take("open")).toEqual({ ok: true, name: snapshotName(1, T0) });
   });
 
   it("a project without components/ is a snapshot of project.json alone", async () => {
@@ -155,7 +177,7 @@ describe("taking a snapshot", () => {
     rmSync(join(dir, "components"), { recursive: true });
     const { s } = snapshots(dir);
     expect(await s.take("open")).toMatchObject({ ok: true });
-    expect(readdirSync(join(snapDir(dir), snapshotName(T0)))).toEqual(["project.json"]);
+    expect(readdirSync(join(snapDir(dir), snapshotName(1, T0)))).toEqual(["project.json"]);
   });
 
   it("never follows a link out of components/", async () => {
@@ -167,7 +189,7 @@ describe("taking a snapshot", () => {
     symlinkSync(outside, join(dir, "components", "linkedDir"), "dir");
     const { s } = snapshots(dir);
     expect(await s.take("open")).toMatchObject({ ok: true });
-    const comps = readdirSync(join(snapDir(dir), snapshotName(T0), "components")).sort();
+    const comps = readdirSync(join(snapDir(dir), snapshotName(1, T0), "components")).sort();
     expect(comps).toEqual(["BarChart.ts", "TitleSlam.ts", "lib"]);
   });
 });
@@ -187,7 +209,7 @@ describe("when snapshots are taken", () => {
     await edit(SNAPSHOT_EVERY_MS - 1);
     expect(await listSnapshots(dir)).toHaveLength(1);
     await edit(SNAPSHOT_EVERY_MS);
-    expect(await listSnapshots(dir)).toEqual([snapshotName(T0), snapshotName(T0 + 10 * MIN)]);
+    expect(await listSnapshots(dir)).toEqual([snapshotName(1, T0), snapshotName(2, T0 + 10 * MIN)]);
     await edit(15 * MIN);
     await edit(19 * MIN);
     expect(await listSnapshots(dir)).toHaveLength(2);
@@ -211,7 +233,7 @@ describe("when snapshots are taken", () => {
     clock.now = T0 + 10 * MIN;
     await s.beforeWrite({ bytes: before, upgrade: false });
     writeFileSync(join(dir, "project.json"), "{}");
-    const at = join(snapDir(dir), snapshotName(T0 + 10 * MIN));
+    const at = join(snapDir(dir), snapshotName(2, T0 + 10 * MIN));
     expect(readFileSync(join(at, "project.json"))).toEqual(before);
   });
 
@@ -225,8 +247,8 @@ describe("when snapshots are taken", () => {
     clock.now = T0 + 1 * MIN;
     await s.beforeWrite({ bytes: v1, upgrade: true });
     const names = await listSnapshots(dir);
-    expect(names).toEqual([snapshotName(T0), snapshotName(T0 + MIN)]);
-    expect(readFileSync(join(snapDir(dir), snapshotName(T0 + MIN), "project.json"))).toEqual(v1);
+    expect(names).toEqual([snapshotName(1, T0), snapshotName(2, T0 + MIN)]);
+    expect(readFileSync(join(snapDir(dir), snapshotName(2, T0 + MIN), "project.json"))).toEqual(v1);
     // the same upgrade tried again (refused the first time): the newest already holds it
     clock.now = T0 + 2 * MIN;
     await s.beforeWrite({ bytes: v1, upgrade: true });
@@ -245,24 +267,57 @@ describe("the newest N are kept", () => {
       saved(dir, i);
       expect(await s.take("open")).toMatchObject({ ok: true });
     }
-    expect(await listSnapshots(dir)).toEqual([2, 3, 4].map((i) => snapshotName(T0 + i * MIN)));
+    expect(await listSnapshots(dir)).toEqual(
+      [2, 3, 4].map((i) => snapshotName(i + 1, T0 + i * MIN)),
+    );
     expect(existsSync(join(snapDir(dir), "my notes"))).toBe(true);
   });
 
-  it("a snapshot left half made (the app ended mid-copy) is cleared", async () => {
+  it("a snapshot left half made by a run that ended is cleared, whatever the clock says", async () => {
     const dir = project();
-    const half = join(snapDir(dir), `.partial-${snapshotName(T0 - 60 * MIN)}-123`);
+    const DEAD = 2147483646;
+    const half = join(snapDir(dir), `.partial-${DEAD}-0123abcd`);
     mkdirSync(join(half, "components"), { recursive: true });
     writeFileSync(join(half, "project.json"), "{");
-    // one started a minute ago may be another window's, still being written: left alone
-    const recent = join(snapDir(dir), `.partial-${snapshotName(T0 - MIN)}-456`);
-    mkdirSync(recent);
-    const { s } = snapshots(dir);
-    await s.take("open");
-    expect(readdirSync(snapDir(dir)).sort()).toEqual(
-      [snapshotName(T0), `.partial-${snapshotName(T0 - MIN)}-456`].sort(),
-    );
+    // one of a running process may be another window's copy, still being written: left alone,
+    // however old the clock makes it look
+    const running = join(snapDir(dir), `.partial-${process.pid}-4567cdef`);
+    mkdirSync(running);
+    for (const skew of [-7 * 60 * MIN, 7 * 60 * MIN]) {
+      const { s, clock } = snapshots(dir, { alive: (pid) => pid !== DEAD });
+      clock.skew = skew;
+      saved(dir, skew);
+      await s.take("open");
+      expect(existsSync(half)).toBe(false);
+      expect(existsSync(running)).toBe(true);
+    }
   });
+
+  for (const [when, skew] of [
+    ["7 hours behind", -7 * 60 * MIN],
+    ["7 hours ahead", 7 * 60 * MIN],
+  ] as const)
+    it(`with the clock ${when} (a dual boot), the new snapshot is the newest and is kept`, async () => {
+      const dir = project();
+      const { s, clock } = snapshots(dir, { kept: 2 });
+      await s.take("open");
+      clock.now = T0 + MIN;
+      saved(dir, 1);
+      await s.take("open");
+      // the clock jumps; the next snapshot is still the newest, kept, with the bytes it took
+      clock.now = T0 + 2 * MIN;
+      clock.skew = skew;
+      const bytes = saved(dir, 2);
+      const r = await s.take("open");
+      expect(r).toEqual({ ok: true, name: snapshotName(3, T0 + 2 * MIN + skew) });
+      const names = await listSnapshots(dir);
+      expect(names).toEqual([snapshotName(2, T0 + MIN), snapshotName(3, T0 + 2 * MIN + skew)]);
+      expect(readFileSync(join(snapDir(dir), names[1] as string, "project.json"))).toEqual(bytes);
+      // and edits still take one every 10 minutes: the spacing is time passed, not the clock
+      clock.now = T0 + 12 * MIN;
+      await s.beforeWrite({ bytes: saved(dir, 3), upgrade: false });
+      expect((await listSnapshots(dir)).at(-1)).toBe(snapshotName(4, T0 + 12 * MIN + skew));
+    });
 
   it("pruning never follows a link that looks like a snapshot", async () => {
     const dir = project();
@@ -270,11 +325,11 @@ describe("the newest N are kept", () => {
     dirs.push(outside);
     writeFileSync(join(outside, "keep.txt"), "mine");
     mkdirSync(snapDir(dir), { recursive: true });
-    symlinkSync(outside, join(snapDir(dir), snapshotName(T0 - 60 * MIN)), "dir");
+    symlinkSync(outside, join(snapDir(dir), snapshotName(1, T0 - 60 * MIN)), "dir");
     const { s } = snapshots(dir, { kept: 1 });
     await s.take("open");
     expect(readFileSync(join(outside, "keep.txt"), "utf8")).toBe("mine");
-    expect(await listSnapshots(dir)).toEqual([snapshotName(T0)]);
+    expect(await listSnapshots(dir)).toEqual([snapshotName(2, T0)]);
   });
 });
 
@@ -316,6 +371,20 @@ describe("a snapshot that can't be taken never stops an edit", () => {
     await expect(s.beforeWrite({ bytes: bytesOf(dir), upgrade: false })).resolves.toBeUndefined();
     expect(failures).toEqual([expect.stringContaining("the disk is full")]);
     expect(readdirSync(snapDir(dir))).toEqual([]);
+  });
+
+  it("components too many to copy: none taken, one line saying so", async () => {
+    const dir = project();
+    mkdirSync(join(dir, "components", "many"));
+    for (let i = 0; i < MAX_SNAPSHOT_FILES; i++)
+      writeFileSync(join(dir, "components", "many", `f${i}.ts`), "x");
+    const { s, failures } = snapshots(dir);
+    expect(await s.take("open")).toEqual({
+      ok: false,
+      reason: expect.stringContaining("too many or too large to copy"),
+    });
+    expect(failures).toHaveLength(1);
+    expect(await listSnapshots(dir)).toEqual([]);
   });
 
   it("a failure waits its 10 minutes like a snapshot: one line, not one per edit", async () => {

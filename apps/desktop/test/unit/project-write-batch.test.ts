@@ -10,12 +10,10 @@ import { migrateText, type OperationCall } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ioOf } from "../../src/main/atomic-file.js";
 import { applyProjectBatch } from "../../src/main/project-write.js";
+import { EXAMPLE_SOURCE } from "../helpers/example.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
 
-const example = join(
-  dirname(fileURLToPath(import.meta.url)),
-  "../../../../examples/hello-short/project.json",
-);
+const example = join(EXAMPLE_SOURCE, "project.json");
 const SAMPLE = (() => {
   const m = migrateText(readFileSync(example, "utf8"));
   if ("problem" in m) throw new Error(m.problem.message);

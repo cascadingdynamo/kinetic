@@ -170,6 +170,21 @@ export const appSettings = {
     slot: "label",
     note: "Settings row label (Project tab): how many snapshots of this project are kept on this computer; older ones are deleted.",
   },
+  "settings.project.snapshotsKept.lower.title": {
+    text: "Delete old snapshots?",
+    slot: "confirm",
+    note: "Question when the user lowers Snapshots Kept below how many snapshots the project has; the line under it says how many go.",
+  },
+  "settings.project.snapshotsKept.lower.body": {
+    text: "{count, plural, one {The oldest snapshot of this project is deleted with the next snapshot.} other {The # oldest snapshots of this project are deleted with the next snapshot.}}",
+    slot: "description",
+    note: "Line under 'Delete N snapshots?'. Snapshots are copies of the project kept on this computer; the oldest go when the next one is taken.",
+  },
+  "settings.project.snapshotsKept.lower.action": {
+    text: "Delete Snapshots",
+    slot: "button",
+    note: "Danger button of 'Delete N snapshots?': keeps the lower Snapshots Kept value. Next to Cancel, which keeps the old value.",
+  },
   "settings.output.runSizeMb.title": {
     text: "Run Size Limit",
     slot: "label",

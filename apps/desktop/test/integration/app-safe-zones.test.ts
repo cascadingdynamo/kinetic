@@ -5,10 +5,11 @@
  * Show Safe Zones Folder, and no content shift. At 1280×800 and 2259×1271. Each test opens its
  * own copy of hello-short, so a remembered set never leaks into another test or the repo.
  */
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { copyExample } from "../helpers/example.js";
 import {
   ANIMATIONS_DONE,
   type AppHarness,
@@ -73,7 +74,7 @@ function projectCopy(name = "hello-short"): string {
   const dir = mkdtempSync(join(tmpdir(), "kinetic-zones-"));
   dirs.push(dir);
   const proj = join(dir, name);
-  cpSync(EXAMPLE_PROJECT, proj, { recursive: true });
+  copyExample(proj);
   return proj;
 }
 

@@ -16,12 +16,15 @@ import { fileURLToPath } from "node:url";
 import { ALL_FORMATS, BufferSource, Input } from "mediabunny";
 import { PNG } from "pngjs";
 import { afterAll, describe, expect, it } from "vitest";
+import { copyExample, EXAMPLE_SOURCE } from "../helpers/example.js";
 import { buildOnce, type CliRun, removeTestDir, runCli } from "./electron-harness.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const desktopDir = join(here, "..", "..");
 const repoRoot = join(desktopDir, "..", "..");
-const example = join(repoRoot, "examples", "hello-short");
+/** Read-only commands (validate, inspect, export) read the example as it ships; a write gets a
+    copy (`copyExample`). */
+const example = EXAMPLE_SOURCE;
 const fixtures = join(here, "..", "fixtures");
 const tmpRoot = mkdtempSync(join(tmpdir(), "kinetic-cli-"));
 const diagDir = join(tmpRoot, "diagnostics");
@@ -182,7 +185,7 @@ describe("apply", () => {
   /** A copy of the example (format 1, so the first change upgrades it), never its .kinetic. */
   function copy(name: string): string {
     const dir = join(tmpRoot, name);
-    cpSync(example, dir, { recursive: true, filter: (src) => !src.includes(".kinetic") });
+    copyExample(dir);
     return dir;
   }
   function batch(name: string, calls: unknown): string {
@@ -401,7 +404,7 @@ describe("the documented commands", () => {
       "cli",
       "--",
       "validate",
-      "examples/hello-short",
+      EXAMPLE_SOURCE,
       "--json",
     ]);
     expect(r.code, r.stderr).toBe(0);

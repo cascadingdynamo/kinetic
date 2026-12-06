@@ -1,15 +1,16 @@
 /** Contract: api.project.get and api.project.subscribe. */
 
 import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ProjectPayload } from "../../src/shared/bridge.js";
 import { userText } from "../../src/shared/strings/index.js";
 import { createKineticApi } from "../../src/ui/extension-api/host.js";
 import type { Unregister } from "../../src/ui/extension-api/index.js";
 import { useStore } from "../../src/ui/store.js";
+import { EXAMPLE_SOURCE } from "../helpers/example.js";
 
-const example = resolve(import.meta.dirname, "../../../../examples/hello-short/project.json");
+const example = join(EXAMPLE_SOURCE, "project.json");
 const helloShort: unknown = JSON.parse(readFileSync(example, "utf8"));
 
 function payload(project: unknown, name = "hello-short"): ProjectPayload {

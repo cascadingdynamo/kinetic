@@ -5,12 +5,13 @@
  * only what that program changed, and nothing is lost. Run under load by
  * `test:integration:stress` (the reloads then land anywhere among the writes).
  */
-import { cpSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { migrateText } from "@kinetic/project";
 import { afterEach, describe, expect, it } from "vitest";
-import { type AppHarness, EXAMPLE_PROJECT, launchApp } from "./app-harness.js";
+import { copyExample } from "../helpers/example.js";
+import { type AppHarness, launchApp } from "./app-harness.js";
 import { removeTestDir, runCli } from "./electron-harness.js";
 
 let app: AppHarness | undefined;
@@ -34,7 +35,7 @@ async function openCopy(): Promise<{
   const dir = mkdtempSync(join(tmpdir(), "kinetic-outside-"));
   temps.push(dir);
   const proj = join(dir, "hello-short");
-  cpSync(EXAMPLE_PROJECT, proj, { recursive: true });
+  copyExample(proj);
   const file = join(proj, "project.json");
   const v2 = migrateText(readFileSync(file, "utf8"));
   if ("problem" in v2) throw new Error(v2.problem.message);

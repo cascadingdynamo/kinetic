@@ -51,6 +51,9 @@ export interface ToastItem {
   text: Text<"toast">;
   tone?: ToastTone;
   actions?: ToastAction[];
+  /** What event it says (a write problem's key, say), for code that asks whether it is up:
+      never matched by its words, which a translation or a reword changes. */
+  key?: string;
 }
 
 export interface StoreState {
@@ -87,7 +90,7 @@ export interface StoreState {
   setSafeZones(patch: Partial<SafeZonesView>): void;
   setClipErrors(e: ClipError[]): void;
   setDropping(b: boolean): void;
-  toast(text: Text<"toast">, tone?: ToastTone, actions?: ToastAction[]): void;
+  toast(text: Text<"toast">, tone?: ToastTone, actions?: ToastAction[], key?: string): void;
   dismissToast(id: number): void;
   stopAndReturn(): void;
 }
@@ -294,12 +297,18 @@ export const useStore = create<StoreState>()((set, get) => ({
     set((s) => ({ playback: { ...s.playback, dropping } }));
   },
 
-  toast(text, tone, actions) {
+  toast(text, tone, actions, key) {
     set((s) => ({
       // The same words again replace the old toast (a burst of saves shows one, not a stack).
       toasts: [
         ...s.toasts.filter((t) => t.text !== text || t.actions),
-        { id: nextToastId++, text, ...(tone ? { tone } : {}), ...(actions ? { actions } : {}) },
+        {
+          id: nextToastId++,
+          text,
+          ...(tone ? { tone } : {}),
+          ...(actions ? { actions } : {}),
+          ...(key ? { key } : {}),
+        },
       ],
     }));
   },

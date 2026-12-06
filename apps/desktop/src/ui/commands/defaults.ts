@@ -2,7 +2,7 @@
 
 import { t } from "../../shared/strings/index.js";
 import { type Conflict, canRedo, canUndo, redo, setConflictChooser, undo } from "../history.js";
-import { confirm } from "../look/kit/confirm.js";
+import { ask, type confirm } from "../look/kit/confirm.js";
 import { registerCommandEntries } from "../palette/commands-provider.js";
 import { registerSettingCommands, registerSettingEntries } from "../settings/palette.js";
 import { restartKinetic, sayRestartFailed } from "../settings/restart.js";
@@ -24,13 +24,16 @@ let fullScreen = false;
  * (Save Mine, Keep Theirs).
  */
 export function conflictQuestion(c: Conflict): Parameters<typeof confirm>[0] {
-  if (c.kind === "retry")
+  if (c.kind === "retry") {
+    // the kept change is the user's, or an agent's (the others' track): never "mine" then
+    const agent = c.track !== "you";
     return {
       title: t("history.conflict.retry.title"),
-      body: t("history.conflict.retry.body"),
-      action: t("history.conflict.retry.action"),
+      body: agent ? t("history.conflict.retry.body.agent") : t("history.conflict.retry.body"),
+      action: agent ? t("history.conflict.retry.action.agent") : t("history.conflict.retry.action"),
       cancel: t("history.conflict.retry.leave"),
     };
+  }
   return {
     title: t("history.conflict.title"),
     body: c.track === "you" ? t("history.conflict.body.you") : t("history.conflict.body.others"),
@@ -240,7 +243,12 @@ export function registerDefaultCommands(): () => void {
   ];
   const offs = defs.map(registerCommand);
   // Undo asks before it takes back the other track's later change to the same values
-  offs.push(setConflictChooser((c) => confirm(conflictQuestion(c))));
+  offs.push(
+    setConflictChooser(async (c) => {
+      const a = await ask(conflictQuestion(c));
+      return a === "action" ? true : a === "dismiss" ? "dismissed" : false;
+    }),
+  );
   // the palette lists every command through its commands provider (ui/palette/)
   offs.push(registerCommandEntries());
   // one command per setting (Settings group), following the registry, drawn in the palette by

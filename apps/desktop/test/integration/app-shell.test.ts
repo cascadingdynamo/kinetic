@@ -4,11 +4,18 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type AppHarness, INPUT_WAIT_MS, launchApp, newProfileDir } from "./app-harness.js";
+import { EXAMPLE_SOURCE } from "../helpers/example.js";
+import {
+  type AppHarness,
+  EXAMPLE_PROJECT,
+  INPUT_WAIT_MS,
+  launchApp,
+  newProfileDir,
+} from "./app-harness.js";
 import { buildOnce, removeTestDir } from "./electron-harness.js";
 
 const desktopDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
-const repoRoot = join(desktopDir, "..", "..");
+const _repoRoot = join(desktopDir, "..", "..");
 
 let app: AppHarness | undefined;
 afterEach(async () => {
@@ -125,7 +132,7 @@ describe("single instance", () => {
     const a = await launchApp({ size: [1280, 800] });
     try {
       const electron = createRequire(import.meta.url)("electron") as unknown as string;
-      const folder = join(repoRoot, "examples", "hello-short");
+      const folder = EXAMPLE_PROJECT;
       const started = Date.now();
       const code = await new Promise<number | null>((resolve) => {
         const c = spawn(electron, [join(desktopDir, "dist", "main.cjs"), folder], {
@@ -160,7 +167,7 @@ describe("entry point", () => {
         });
         c.on("exit", (code) => resolve({ code, stdout }));
       });
-    const r = await run(["validate", join(repoRoot, "examples", "hello-short"), "--json"]);
+    const r = await run(["validate", EXAMPLE_SOURCE, "--json"]);
     expect(r.code).toBe(0);
     expect(() => JSON.parse(r.stdout)).not.toThrow();
   });

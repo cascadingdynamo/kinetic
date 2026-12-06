@@ -52,4 +52,4 @@ No settings yet.
 
 | Setting | Id | Scope | Type | Default | Applies | Row reset | Agent |
 |---|---|---|---|---|---|---|---|
-| Snapshots Kept | `kinetic.project.snapshotsKept` | project-local | number, 1–200, step 1 | 30 | live |  | allowed |
+| Snapshots Kept | `kinetic.project.snapshotsKept` | project-local | number, 1–200, step 1 | 30 | live |  | ask |

@@ -242,6 +242,30 @@ describe("a disk error keeps the change unsaved", () => {
     },
   );
 
+  it("a code-less failure on Retry is no dead end: kept, one toast, and the next Retry writes it and what waited behind it", async () => {
+    failing = { key: "project.write.diskFull", code: "ENOSPC" };
+    await h.applyBatch([set("test.prefs.a", 1)], { by: "you" });
+    failing = undefined;
+    const bridge = window.kinetic.project as unknown as { applyBatch: typeof main };
+    const real = bridge.applyBatch;
+    bridge.applyBatch = vi.fn(async () => ({
+      problem: { key: "project.write.failed" },
+      reason: "odd",
+    })) as never;
+    const before = toasts().length;
+    expect(await h.retrySave()).toBe(false);
+    expect(toasts().length - before).toBe(1);
+    expect(h.unsavedCount()).toBe(1);
+    bridge.applyBatch = real;
+    // a new edit waits behind it, untried (never a write per edit while one is kept)
+    expect(await h.applyBatch([set("test.prefs.b", 2)], { by: "you" })).toBe(true);
+    expect(h.unsavedCount()).toBe(2);
+    expect(await h.retrySave()).toBe(true);
+    expect(h.unsavedCount()).toBe(0);
+    expect(prefs()).toEqual({ "test.prefs.a": 1, "test.prefs.b": 2 });
+    expect(h.historyEntries()).toHaveLength(2);
+  });
+
   it("an undo that hits a disk error is refused as before: nothing kept, the entry stays", async () => {
     await h.applyBatch([set("test.prefs.a", 1)], { by: "you" });
     failing = { key: "project.write.diskFull", code: "ENOSPC" };
@@ -396,6 +420,48 @@ describe("kept changes and the history (Task 20 review, fix round 1)", () => {
     expect(h.unsavedCount()).toBe(0);
   });
 
+  /** A kept change of `by` (a=1), then another program's save of a=5, told to the page. */
+  async function keptUnderTheirs(by: "you" | "ai" = "you") {
+    failing = { key: "project.write.readOnly", code: "EACCES" };
+    await h.applyBatch([set("test.prefs.a", 1)], { by });
+    failing = undefined;
+    file = file.replace('"tracks"', '"prefs": { "test.prefs.a": 5 },\n  "tracks"');
+    writes++;
+    h.recordOutside({
+      write: writes,
+      inverse: [{ type: "replaceDocument", payload: { document: DOC } }],
+      touched: [{ path: ["prefs", "test.prefs.a"] }],
+      exact: { before: "a".repeat(64), after: "b".repeat(64) },
+    });
+  }
+
+  it("closing the question (Escape, the X) keeps the change kept and unsaved; the next Retry asks again", async () => {
+    let asks = 0;
+    h.setConflictChooser(async () => {
+      asks++;
+      return "dismissed";
+    });
+    await keptUnderTheirs();
+    expect(await h.retrySave()).toBe(false);
+    expect(h.unsavedCount()).toBe(1);
+    expect(shownPrefs()).toEqual({ "test.prefs.a": 1 });
+    expect(prefs()).toEqual({ "test.prefs.a": 5 });
+    expect(await h.retrySave()).toBe(false);
+    expect(asks).toBe(2);
+  });
+
+  it("Keep Theirs drops the kept change as an Undo would: Redo puts it back, kept", async () => {
+    h.setConflictChooser(async () => false);
+    await keptUnderTheirs();
+    expect(await h.retrySave()).toBe(true);
+    expect(h.unsavedCount()).toBe(0);
+    expect(prefs()).toEqual({ "test.prefs.a": 5 });
+    expect(h.canRedo("you")).toBe(true);
+    await h.redo("you");
+    expect(h.unsavedCount()).toBe(1);
+    expect(shownPrefs()).toEqual({ "test.prefs.a": 1 });
+  });
+
   it("…and saving mine writes it over theirs", async () => {
     h.setConflictChooser(async () => true);
     failing = { key: "project.write.readOnly", code: "EACCES" };
@@ -435,6 +501,18 @@ describe("kept changes and the history (Task 20 review, fix round 1)", () => {
     expect(prefs()).toEqual({ "test.prefs.a": 5 });
   });
 
+  it("a Retry tells main it is one, so a save the page hasn't heard of is never written over", async () => {
+    const bridge = window.kinetic.project as unknown as {
+      applyBatch: ReturnType<typeof vi.fn>;
+    };
+    failing = { key: "project.write.readOnly", code: "EACCES" };
+    await h.applyBatch([set("test.prefs.a", 1)], { by: "you" });
+    failing = undefined;
+    await h.retrySave();
+    const metas = bridge.applyBatch.mock.calls.map((c) => (c[1] as ProjectBatchMeta).retry);
+    expect(metas).toEqual([undefined, true]);
+  });
+
   it("every write tells main the last write number the page has heard", async () => {
     const bridge = window.kinetic.project as unknown as {
       applyBatch: ReturnType<typeof vi.fn>;
@@ -463,6 +541,13 @@ describe("the conflict question's words", () => {
     expect(conflictQuestion({ kind: "retry", track: "you", others: [] })).toMatchObject({
       title: "Save over their change?",
       action: "Save Mine",
+      cancel: "Keep Theirs",
+    });
+    // an agent's kept change is not "mine"
+    expect(conflictQuestion({ kind: "retry", track: "others", others: [] })).toMatchObject({
+      title: "Save over their change?",
+      body: expect.stringContaining("the agent’s change"),
+      action: "Save Agent’s",
       cancel: "Keep Theirs",
     });
   });

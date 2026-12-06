@@ -8,11 +8,12 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PNG } from "pngjs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { EXAMPLE_SOURCE } from "../helpers/example.js";
 import { type Driver, startDriver } from "./electron-harness.js";
 import { inkRect } from "./png-measure.js";
 
-const here = dirname(fileURLToPath(import.meta.url));
-const example = join(here, "..", "..", "..", "..", "examples", "hello-short");
+const _here = dirname(fileURLToPath(import.meta.url));
+const example = EXAMPLE_SOURCE;
 
 interface Rendered {
   png: string;

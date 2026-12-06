@@ -120,9 +120,23 @@ describe("window title", () => {
 
   it("a gone folder a failed write already said is one toast, not two (Task 20 review)", () => {
     push(payload({ reason: "open" }));
-    useStore.getState().toast(projectWriteText({ key: "project.write.gone" }), "bad");
+    useStore
+      .getState()
+      .toast(
+        projectWriteText({ key: "project.write.gone" }),
+        "bad",
+        undefined,
+        "project.write.gone",
+      );
     push(payload({ reason: "gone", load: null }));
     expect(useStore.getState().toasts).toHaveLength(1);
+  });
+
+  it("…matched by the toast's key, never its words: another toast with the same words is not it", () => {
+    push(payload({ reason: "open" }));
+    useStore.getState().toast(projectWriteText({ key: "project.write.gone" }), "bad");
+    push(payload({ reason: "gone", load: null }));
+    expect(useStore.getState().toasts).toHaveLength(2);
   });
 
   it("says Read-Only while the open project is from a newer Kinetic, and not after", () => {

@@ -6,18 +6,13 @@
  *
  * KINETIC_TASK20_SHOTS=<folder> saves the window before and after the failed save (for review).
  */
-import { chmodSync, cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { migrateText } from "@kinetic/project";
 import { afterEach, describe, expect, it } from "vitest";
-import {
-  ANIMATIONS_DONE,
-  type AppHarness,
-  EXAMPLE_PROJECT,
-  launchApp,
-  press,
-} from "./app-harness.js";
+import { copyExample } from "../helpers/example.js";
+import { ANIMATIONS_DONE, type AppHarness, launchApp, press } from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
 
 let app: AppHarness | undefined;
@@ -41,8 +36,7 @@ async function openCopy(
   const dir = mkdtempSync(join(tmpdir(), "kinetic-disk-errors-"));
   temps.push(dir);
   const proj = join(dir, "hello-short");
-  // never the example's own .kinetic (tests that open it in place take snapshots there)
-  cpSync(EXAMPLE_PROJECT, proj, { recursive: true, filter: (src) => !src.includes(".kinetic") });
+  copyExample(proj);
   const file = join(proj, "project.json");
   const v2 = migrateText(readFileSync(file, "utf8"));
   if ("problem" in v2) throw new Error(v2.problem.message);

@@ -6,7 +6,6 @@
 import { useSyncExternalStore } from "react";
 import type { OpenFailure, ProjectPayload } from "../shared/bridge.js";
 import { type OpenCause, ProjectError } from "../shared/project-error.js";
-import { projectWriteText } from "../shared/project-write.js";
 import { t, type UiText, userText } from "../shared/strings/index.js";
 import { reportFailure } from "./command-errors.js";
 import { sendDiag } from "./diagnostics.js";
@@ -299,10 +298,7 @@ export function connectProject(): () => void {
     const said = reloadToast(p);
     // a gone folder a failed write already said (its toast is up) is one event: one toast
     const saidByWrite =
-      p.reason === "gone" &&
-      useStore
-        .getState()
-        .toasts.some((x) => x.text === projectWriteText({ key: "project.write.gone" }));
+      p.reason === "gone" && useStore.getState().toasts.some((x) => x.key === "project.write.gone");
     if (said && !saidByWrite) useStore.getState().toast(said.text, said.tone);
     void refreshRecent();
   }

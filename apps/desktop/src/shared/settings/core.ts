@@ -229,7 +229,8 @@ export const CORE_SETTINGS: AnySettingDef[] = [
     // read at each snapshot (main/snapshots.ts)
     applies: "live",
     appliesIn: "main",
-    agent: "allowed",
+    // lowering it deletes snapshots: an agent asks (and the page's guard asks the user)
+    agent: "ask",
     since: SINCE,
   }),
   defineSetting({

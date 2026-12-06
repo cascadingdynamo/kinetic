@@ -7,7 +7,6 @@
 import { execFileSync } from "node:child_process";
 import {
   chmodSync,
-  cpSync,
   lstatSync,
   mkdirSync,
   readdirSync,
@@ -37,12 +36,10 @@ import {
 } from "../../src/main/project-write.js";
 import { checkScopedWrite } from "../../src/main/settings.js";
 import { defineSetting } from "../../src/shared/settings/define.js";
+import { copyExample, EXAMPLE_SOURCE } from "../helpers/example.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
 
-const example = join(
-  dirname(fileURLToPath(import.meta.url)),
-  "../../../../examples/hello-short/project.json",
-);
+const example = join(EXAMPLE_SOURCE, "project.json");
 /** The example as it ships: a version 1 file. */
 const V1 = readFileSync(example, "utf8");
 /** The example upgraded: what most tests start from, so only the operation changes the file. */
@@ -598,7 +595,7 @@ function upgradedV1(): string {
 describe("a version 1 project is upgraded on its first change, after a backup", () => {
   it("opening a v1 project writes nothing (bytes and modified time unchanged, no backup)", async () => {
     const proj = join(dir, "hello-short");
-    cpSync(dirname(example), proj, { recursive: true });
+    copyExample(proj);
     const pj = join(proj, "project.json");
     const before = statSync(pj).mtimeMs;
     for (let i = 0; i < 2; i++) await buildLoadPayload(await loadProjectFolder(proj));
@@ -609,7 +606,7 @@ describe("a version 1 project is upgraded on its first change, after a backup", 
 
   it("the keyframe ids the page is sent are the same at every read and are the ones written", async () => {
     const proj = join(dir, "hello-short");
-    cpSync(dirname(example), proj, { recursive: true });
+    copyExample(proj);
     const first = await buildLoadPayload(await loadProjectFolder(proj));
     const again = await buildLoadPayload(await loadProjectFolder(proj));
     const seen = keyframeIds(first?.project);
@@ -806,7 +803,7 @@ describe("a project from a newer version is read-only", () => {
 
   it("its load payload says so; a current or v1 project's doesn't", async () => {
     const proj = join(dir, "hello-short");
-    cpSync(dirname(example), proj, { recursive: true });
+    copyExample(proj);
     const v1 = await buildLoadPayload(await loadProjectFolder(proj));
     expect(v1?.readOnly).toBeUndefined();
     writeFileSync(join(proj, "project.json"), V3);
@@ -888,6 +885,46 @@ describe("the snapshot before a write (plan Task 21)", () => {
     );
     expect(noop).toMatchObject({ touched: [] });
     expect(seen).toEqual([]);
+  });
+
+  it.skipIf(noChmod)("a read-only project.json: refused before any snapshot", async () => {
+    writeFileSync(file(), SAMPLE);
+    chmodSync(file(), 0o444);
+    const seen: Seen[] = [];
+    const r = await applyProjectBatch(
+      dir,
+      [set("test.prefs.flag", true)],
+      {},
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      watching(seen),
+    );
+    expect(r).toMatchObject({ problem: { key: "project.write.readOnly" } });
+    expect(seen).toEqual([]);
+  });
+
+  it("a backup that fails: refused, and no snapshot is taken", async () => {
+    writeFileSync(file(), V1);
+    const seen: Seen[] = [];
+    const r = await applyProjectBatch(
+      dir,
+      [set("test.prefs.flag", true)],
+      ioOf({
+        writeNew: async () => {
+          throw new Error("odd");
+        },
+      }),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      watching(seen),
+    );
+    expect(r).toMatchObject({ problem: { key: "project.write.backupFailed" } });
+    expect(seen).toEqual([]);
+    expect(read()).toBe(V1);
   });
 
   it("a snapshot that fails never stops the change", async () => {

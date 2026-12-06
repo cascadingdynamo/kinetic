@@ -79,7 +79,7 @@ import {
   SettingsTransfer,
   writeExportFile,
 } from "./settings-transfer.js";
-import { ProjectSnapshots, snapshotsKeptOf } from "./snapshots.js";
+import { listSnapshots, ProjectSnapshots, snapshotsKeptOf } from "./snapshots.js";
 
 export interface BridgeServices {
   settings: SettingsService;
@@ -219,6 +219,7 @@ const CHANNELS = [
   "project:locateClip",
   "project:applyBatch",
   "project:localPrefs",
+  "project:snapshotCount",
   "project:setLocalPref",
   "diagnostics:lastSession",
   "diagnostics:dismissLastSession",
@@ -623,14 +624,19 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     if (loaded.notice) notifyUi(loaded.notice); // one toast
     localNow = loaded.prefs;
     local = Promise.resolve(loaded.prefs);
-    snapshots = new ProjectSnapshots(next.dir, {
+    const snaps: ProjectSnapshots = new ProjectSnapshots(next.dir, {
       ...(services.io ? { io: services.io } : {}),
       ...(services.now ? { now: services.now } : {}),
       kept: () => snapshotsKeptOf(loaded.prefs.values()),
-      onFailure: snapshotFailed,
+      // a snapshot still running when its project closed says nothing about the open one
+      onFailure: (reason, why) => {
+        if (snapshots === snaps) snapshotFailed(reason, why);
+      },
     });
-    // never waited for: the project is open whether or not it can be taken
-    void snapshots.take("open");
+    snapshots = snaps;
+    // never waited for: the project is open whether or not it can be taken; of the bytes the
+    // open read, so a save just after the open is not in the open's snapshot
+    void snapshots.take("open", next.openedBytes ?? undefined);
     lastPayload = payload;
     wc.send("project:payload", {
       ...payload,
@@ -831,7 +837,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
         s.writeWatch(),
         // an undo or redo never writes over such a save unasked (the page asks again)
         {
-          flip: meta.step === "undo" || meta.step === "redo",
+          flip: meta.step === "undo" || meta.step === "redo" || meta.retry === true,
           // other programs' saves the page hadn't heard of when it asked: the session's reload
           // may have read them before this write, so its own read finds nothing new
           unheard:
@@ -839,7 +845,15 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
               ? []
               : outsideSaves.filter((o) => o.write > (meta.heard ?? 0)).flatMap((o) => o.touched),
           // a snapshot first when one is due (every 10 minutes, before a migration write)
-          ...(snaps ? { beforeWrite: (w) => snaps.beforeWrite(w) } : {}),
+          // never waited for inside the write's lock: the snapshot holds the bytes it is given
+          // (a slow copy must not hold up this write or the next)
+          ...(snaps
+            ? {
+                beforeWrite: async (w) => {
+                  void snaps.beforeWrite(w);
+                },
+              }
+            : {}),
         },
       );
       if ("problem" in r) {
@@ -902,6 +916,9 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     if (!local) return {};
     return { ...(await local).values() };
   });
+  ipcMain.handle("project:snapshotCount", async () =>
+    session ? (await listSnapshots(session.dir, services.io ?? {})).length : 0,
+  );
   ipcMain.handle("project:setLocalPref", async (e, id: unknown, value: unknown) => {
     requireUi(e, "project:setLocalPref");
     refuseWhileRestarting("project:setLocalPref");
@@ -998,6 +1015,7 @@ function batchMetaOf(v: unknown): ProjectBatchMeta {
     ids?: unknown;
     authors?: unknown;
     heard?: unknown;
+    retry?: unknown;
   } | null;
   if (typeof m?.by !== "string" || !BY.test(m.by))
     throw new Error("project:applyBatch: by must name who made the change");
@@ -1022,6 +1040,8 @@ function batchMetaOf(v: unknown): ProjectBatchMeta {
     (typeof m.heard !== "number" || !Number.isSafeInteger(m.heard) || m.heard < 0)
   )
     throw new Error("project:applyBatch: heard must be a write number");
+  if (m.retry !== undefined && typeof m.retry !== "boolean")
+    throw new Error("project:applyBatch: retry must be true or false");
   const exact = exactOf(m.exact);
   return {
     by: m.by as ProjectBatchMeta["by"],
@@ -1030,6 +1050,7 @@ function batchMetaOf(v: unknown): ProjectBatchMeta {
     ...(m.ids ? { ids: m.ids as string[] } : {}),
     ...(m.authors ? { authors: m.authors as ProjectBatchMeta["by"][] } : {}),
     ...(m.heard !== undefined ? { heard: m.heard as number } : {}),
+    ...(m.retry === true ? { retry: true } : {}),
   };
 }
 

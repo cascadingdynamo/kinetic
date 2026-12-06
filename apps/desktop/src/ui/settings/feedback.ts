@@ -17,6 +17,7 @@ import { projectWriteParts, projectWriteProblemOf } from "../../shared/project-w
 import type { AnySettingDef } from "../../shared/settings/types.js";
 import { t, type UiText } from "../../shared/strings/index.js";
 import { useStore } from "../store.js";
+import { SettingDeclined } from "./guards.js";
 import { getValue, isChanged, resetValue, setValue, storedValue } from "./registry.js";
 import { keyText } from "./text.js";
 
@@ -119,7 +120,8 @@ export async function saveSetting(def: AnySettingDef, value: unknown): Promise<b
     await setValue(def.id, value);
     return true;
   } catch (e) {
-    reportSaveFailed(def, e);
+    // declined by its guard's question (Cancel): the value stays, nothing failed
+    if (!(e instanceof SettingDeclined)) reportSaveFailed(def, e);
     return false;
   }
 }
@@ -134,7 +136,7 @@ export async function resetSetting(
     await resetValue(def.id);
     return true;
   } catch (e) {
-    report(def, e);
+    if (!(e instanceof SettingDeclined)) report(def, e);
     return false;
   }
 }

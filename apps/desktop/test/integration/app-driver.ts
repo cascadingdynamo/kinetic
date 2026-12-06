@@ -485,6 +485,9 @@ startWindowApp({
         await mainWork.idle(c.timeoutMs);
         return { started: mainWork.started(), labels: mainWork.labelsSince(c.since) };
       case "capture":
+        // what the page shows now, top layer included (a modal dialog, a popover): two frames
+        // drawn first, so the picture is never the frame from before the dialog opened
+        await framesDrawn(wc);
         return (await wc.capturePage(c.rect)).toPNG().toString("base64");
       case "resize":
         app.window.setSize(c.width, c.height);
@@ -652,3 +655,15 @@ startWindowApp({
     send({ ready: true, pids: appPids() });
   });
 });
+
+/** Resolves once the page has drawn two frames since the call (at most ~1 s: a page that draws
+    none, hidden or gone, is captured as it is). */
+async function framesDrawn(wc: Electron.WebContents): Promise<void> {
+  try {
+    await wc.executeJavaScript(
+      "new Promise((done) => { AbortSignal.timeout(1000).addEventListener('abort', () => done(0)); requestAnimationFrame(() => requestAnimationFrame(() => done(0))); })",
+    );
+  } catch {
+    // no page to wait for: capture what there is
+  }
+}

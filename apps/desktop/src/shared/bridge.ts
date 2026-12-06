@@ -36,6 +36,10 @@ export interface ProjectBatchMeta {
   by: ProjectChangeBy;
   /** Whether it is a change, or the undo or redo of one (for crash reports). */
   step?: "change" | "undo" | "redo";
+  /** A kept change written by Retry Save (or before an Undo, Redo or the next change): as an
+      undo, refused (`changedOutside`) when it would write over another program's save the page
+      hadn't heard of, so the page hears it first and asks. */
+  retry?: boolean;
   /** From an earlier answer: undo byte for byte while project.json is as that write left it. */
   exact?: ProjectWriteExact;
   /** The ids the page made running the batch on its own copy, in order: main's write makes the
@@ -341,6 +345,8 @@ export interface KineticBridge {
     publishComponents(dir: string, components: Record<string, ComponentInfo> | null): void;
     /** The open project's project-local prefs (`.kinetic/prefs.json`), as stored; {} when none. */
     localPrefs(): Promise<Record<string, unknown>>;
+    /** How many snapshots the open project has (0 with none open). */
+    snapshotCount(): Promise<number>;
     /** Stores one project-local pref (undefined removes it) and gives every value now stored.
         Rejects, storing nothing, when no project is open, the id or value is refused (as for
         `settings.set`), or the file can't be written (the message is a strings key). */

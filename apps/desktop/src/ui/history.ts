@@ -135,8 +135,10 @@ export interface Conflict {
   others: readonly Entry[];
 }
 
-/** Answers true to undo both (or write the kept change over theirs), false to leave them. */
-export type ConflictChooser = (c: Conflict) => Promise<boolean>;
+/** Answers true to undo both (or write the kept change over theirs), false to leave them (Keep
+    Both; Keep Theirs, which takes the kept change back as an Undo would), "dismissed" when the
+    question was closed unanswered (nothing changes; a kept change stays kept). */
+export type ConflictChooser = (c: Conflict) => Promise<boolean | "dismissed">;
 
 export type GestureId = number;
 
@@ -208,6 +210,11 @@ const isDoc = (v: unknown): v is ProjectDoc =>
 /** The open project's folder is gone (a reload said so; Live Checks shows it). */
 const folderGone = (): boolean =>
   allProblems(useStore.getState()).some((p) => p.code === "project-folder-gone");
+
+/** A write's problem, as its one toast, keyed by the problem (`project.ts` asks by key whether
+    a gone folder was said already). */
+const sayWriteProblem = (p: ProjectWriteProblem): void =>
+  useStore.getState().toast(projectWriteText(p), "bad", undefined, p.key);
 
 /** Runs `job` after every change asked for before it. */
 function enqueue<T>(job: () => Promise<T>): Promise<T> {
@@ -350,7 +357,7 @@ async function write(
       return { kept: r.problem };
     }
     if (mine === era) settle(p, false);
-    useStore.getState().toast(projectWriteText(r.problem), "bad");
+    sayWriteProblem(r.problem);
     return null;
   }
   if (mine !== era) return r;
@@ -485,8 +492,7 @@ export function applyBatch(calls: OperationCall[], o: BatchOptions): Promise<boo
       // the project became unsaved: the one toast for it (the badge and title show the state),
       // unless the folder is gone and the reload already said so (one toast for one event)
       keep(u);
-      if (!(w.kept.key === "project.write.gone" && folderGone()))
-        useStore.getState().toast(projectWriteText(w.kept), "bad");
+      if (!(w.kept.key === "project.write.gone" && folderGone())) sayWriteProblem(w.kept);
       return true;
     }
     if (w.touched.length > 0) {
@@ -524,7 +530,8 @@ const keptTouched = (u: Unsaved): Touched[] =>
  * for itself (a bad value) is dropped, with its own toast; a refusal about the file (it has errors
  * now, it changed on every try) keeps them all, as a disk error does. A kept change another
  * program's later save changed the same values of asks first (`ask`: the conflict question; Keep
- * Theirs drops it); without `ask` (the ending) it stays unsaved.
+ * Theirs takes it back as Undo would, so Redo can put it back; closing the question leaves it
+ * kept); without `ask` (the ending) it stays unsaved.
  */
 async function saveUnsaved(mine: number, o: { say: boolean; ask: boolean }): Promise<boolean> {
   while (mine === era) {
@@ -540,18 +547,23 @@ async function saveUnsaved(mine: number, o: { say: boolean; ask: boolean }): Pro
     );
     if (theirs.length > 0) {
       if (!o.ask) return false;
-      const write = await chooser({ kind: "retry", track: trackOf(u.o.by), others: theirs });
+      const answer = await chooser({ kind: "retry", track: trackOf(u.o.by), others: theirs });
       if (mine !== era || unsaved[0] !== u) return false;
-      if (!write) {
+      // closed unanswered: it stays kept and unsaved, and the next Retry asks again
+      if (answer === "dismissed") return false;
+      if (answer !== true) {
+        // Keep Theirs: taken back as an Undo takes a kept change back, so Redo can put it back
         unsaved.shift();
         settle(u.shown, false);
+        undoneKept.push({ ...u, undoneAt: clock });
         changed();
         continue;
       }
     }
     const w = await write(
       u.calls,
-      { by: u.o.by, step: "change" },
+      // a retry: main refuses it over a save this page hasn't heard of (it is told, then asked)
+      { by: u.o.by, step: "change", retry: true },
       mine,
       u.shown,
       u.shown.ids,
@@ -559,7 +571,7 @@ async function saveUnsaved(mine: number, o: { say: boolean; ask: boolean }): Pro
     );
     if (mine !== era) return false;
     if (w && "kept" in w) {
-      if (o.say) useStore.getState().toast(projectWriteText(w.kept), "bad");
+      if (o.say) sayWriteProblem(w.kept);
       return false;
     }
     unsaved.shift();
@@ -677,7 +689,7 @@ async function undoEntries(track: Track, chosen: Entry[], mine: number): Promise
   let all = closure(chosen);
   for (;;) {
     const others = all.filter((e) => !chosen.includes(e));
-    if (others.length > 0 && !(await chooser({ track, others }))) return;
+    if (others.length > 0 && (await chooser({ track, others })) !== true) return;
     if (mine !== era || all.some((e) => !entries.includes(e) || e.undoneSeq !== undefined)) return;
     // a change recorded while the question was open (an outside save) would be taken back
     // unasked: ask again, naming it too

@@ -206,8 +206,13 @@ export class ProjectSession {
     });
   }
 
+  /** project.json's bytes as the open read them (null when it couldn't be read): the open's
+      snapshot holds these, never a later read. */
+  openedBytes: Buffer | null = null;
+
   private start(loaded: LoadedProject, send: (p: ProjectPayload) => void): void {
     this.send = send;
+    this.openedBytes = loaded.bytes ?? null;
     if (loaded.bytes && isGoodProject(loaded.bytes)) this.known = loaded.bytes;
     this.remember(loaded);
     const err = this.startWatcher();

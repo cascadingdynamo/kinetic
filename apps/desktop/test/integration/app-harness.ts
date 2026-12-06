@@ -5,9 +5,10 @@
  */
 import { appendFileSync, mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import type { KeyboardInputEvent, MouseInputEvent, MouseWheelInputEvent } from "electron";
+import { afterAll } from "vitest";
+import { copyExample, removeExampleCopy } from "../helpers/example.js";
 import { startDriver, withNotes } from "./electron-harness.js";
 import { inputOrder } from "./input-order.js";
 import { charOf, type KeyModifier, keyFor } from "./key-chars.js";
@@ -26,16 +27,11 @@ export function newProfileDir(): string {
   return mkdtempSync(join(parent, "profile-"));
 }
 
-/** A project folder to open at launch, for tests that need the editor (not the start screen). */
-export const EXAMPLE_PROJECT = join(
-  dirname(fileURLToPath(import.meta.url)),
-  "..",
-  "..",
-  "..",
-  "..",
-  "examples",
-  "hello-short",
-);
+/** A project folder to open at launch, for tests that need the editor (not the start screen):
+    this test file's own copy of the example (`copyExample`), never the repo's, removed after the
+    file. A test that changes it makes its own copy. */
+export const EXAMPLE_PROJECT = copyExample();
+afterAll(() => removeExampleCopy(EXAMPLE_PROJECT));
 
 export type AppInput = MouseInputEvent | MouseWheelInputEvent | KeyboardInputEvent;
 

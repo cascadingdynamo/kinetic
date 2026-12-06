@@ -14,18 +14,28 @@
  * One the newest snapshot already holds exactly is not taken again, so opening an unchanged
  * project many times never pushes the older, different ones out.
  *
- * A snapshot is made in a `.partial-…` folder, then renamed to its time (the next free `-N` when
- * another window took that name first), so a half-made copy is never listed; one left by a run
- * that ended mid-copy is removed once it is an hour old (a younger one may be another window's
- * copy in progress). A snapshot that can't be taken never stops anything: `take` and `beforeWrite`
- * never reject; the reason goes to `onFailure` (main shows it as one Output line), and the next
- * try waits its 10 minutes like a snapshot, so a broken folder gives one line, not one per edit.
+ * **Order is a number, never the clock.** A snapshot's name starts with its number, one more than
+ * the highest there (`000042-<UTC time>`; the time is for people reading the folder). The owner's
+ * machines switch between Windows and Linux, whose clocks can differ by hours: ordered by time, a
+ * new snapshot taken with the clock behind would sort oldest and be pruned at once. The 10-minute
+ * spacing counts time passed (`elapsed`, a monotonic clock), not the wall clock, for the same
+ * reason.
+ *
+ * A snapshot is made in a `.partial-<pid>-<random>` folder, then renamed to its name (the next
+ * number when another window took that one first), so a half-made copy is never listed; one left
+ * by a run that ended mid-copy is removed once its process is gone (a running one may be another
+ * window's copy in progress), never judged by a clock. A snapshot that can't be taken never stops
+ * anything: `take` and `beforeWrite` never reject; the reason goes to `onFailure` (main shows it as
+ * one Output line), and the next try waits its 10 minutes like a snapshot, so a broken folder
+ * gives one line, not one per edit. Components too many or too large to copy (`MAX_SNAPSHOT_FILES`,
+ * `MAX_SNAPSHOT_BYTES`) are such a failure.
  */
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { CORE_SETTINGS, SNAPSHOTS_KEPT_ID } from "../shared/settings/core.js";
 import { resolveValue } from "../shared/settings/define.js";
-import { type FileIo, ioOf } from "./atomic-file.js";
+import { type FileIo, ioOf, renameWithRetry, TargetChanged } from "./atomic-file.js";
+import { pidAlive } from "./export-partial.js";
 import { reasonOf } from "./keyed-file.js";
 import {
   ensureLocalFolder,
@@ -41,15 +51,23 @@ export const SNAPSHOT_EVERY_MS = 10 * 60 * 1000;
 export const SNAPSHOTS_DIR = "snapshots";
 /** A file of components/ larger than this is left out (no component is this big as text). */
 export const MAX_TEXT_BYTES = 4 * 1024 * 1024;
+/** A snapshot holds at most this many files and bytes in all; a project past them gets none (one
+    Output line), rather than filling the disk with copies. */
+export const MAX_SNAPSHOT_FILES = 2000;
+export const MAX_SNAPSHOT_BYTES = 64 * 1024 * 1024;
 
 const PARTIAL = ".partial-";
-/** A snapshot's folder name: its UTC time, `-2`, `-3`, … when one already has that time. */
-const NAME = /^\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-\d{3}Z(-\d+)?$/;
+/** A snapshot's folder name: its number (6 digits or more), then its UTC time. */
+const NAME = /^(\d{6,})-\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-\d{3}Z$/;
 
-/** The folder name of a snapshot taken at `ms`: the UTC time, sortable, with no `:` (Windows). */
-export function snapshotName(ms: number): string {
-  return new Date(ms).toISOString().replace(/[:.]/g, "-");
+/** The folder name of the snapshot numbered `n`, taken at `ms`: the number, then the UTC time
+    with no `:` (Windows). */
+export function snapshotName(n: number, ms: number): string {
+  return `${String(n).padStart(6, "0")}-${new Date(ms).toISOString().replace(/[:.]/g, "-")}`;
 }
+
+/** A snapshot name's number (NaN for any other name). */
+const numberOf = (name: string): number => Number(NAME.exec(name)?.[1] ?? Number.NaN);
 
 const KEPT = CORE_SETTINGS.find((d) => d.id === SNAPSHOTS_KEPT_ID);
 
@@ -59,17 +77,8 @@ export function snapshotsKeptOf(values: Readonly<Record<string, unknown>>): numb
   return resolveValue(KEPT, values[SNAPSHOTS_KEPT_ID], SNAPSHOTS_KEPT_ID in values).value as number;
 }
 
-/** Sorts names oldest first: by time, then by their `-N`. */
-function byAge(a: string, b: string): number {
-  const [ta, na] = splitName(a);
-  const [tb, nb] = splitName(b);
-  return ta < tb ? -1 : ta > tb ? 1 : na - nb;
-}
-function splitName(name: string): [string, number] {
-  const i = name.indexOf("Z");
-  const n = name.slice(i + 2);
-  return [name.slice(0, i + 1), n === "" ? 1 : Number(n)];
-}
+/** Sorts names oldest first: by their number (never by the time in them). */
+const byAge = (a: string, b: string): number => numberOf(a) - numberOf(b);
 
 /** The snapshots of the project in `projectDir`, oldest first (none when there is no folder). */
 export async function listSnapshots(
@@ -95,7 +104,12 @@ export type SnapshotResult = { ok: true; name: string } | { ok: false; reason: s
 /** What the snapshots work through: the file steps and the clock (tests give their own). */
 export interface SnapshotSeam {
   io?: Partial<FileIo>;
+  /** The wall clock, for the time in a name only. */
   now?: () => number;
+  /** Time passed, in ms (monotonic): the 10-minute spacing. Default: `performance.now`. */
+  elapsed?: () => number;
+  /** Whether a process is running: a half-made copy of one that isn't is removed. */
+  alive?: (pid: number) => boolean;
 }
 
 export interface SnapshotOptions extends SnapshotSeam {
@@ -134,13 +148,11 @@ const raced = (e: unknown) => {
   return code === "ENOENT" || code === "EEXIST" || code === "ENOTEMPTY" || code === "EPERM";
 };
 
-/** A half-made snapshot this old is from a run that ended mid-copy (another window's copy in
-    progress is never this old). */
-const PARTIAL_STALE_MS = 60 * 60 * 1000;
-
 export class ProjectSnapshots {
   private readonly io: FileIo;
   private readonly now: () => number;
+  private readonly elapsed: () => number;
+  private readonly alive: (pid: number) => boolean;
   private readonly local: string;
   private readonly folder: string;
   /** When the last snapshot was tried (taken, the same as the newest, or failed); none yet:
@@ -155,6 +167,8 @@ export class ProjectSnapshots {
   ) {
     this.io = ioOf(o.io);
     this.now = o.now ?? Date.now;
+    this.elapsed = o.elapsed ?? (() => performance.now());
+    this.alive = o.alive ?? pidAlive;
     this.local = join(projectDir, LOCAL_DIR);
     this.folder = join(this.local, SNAPSHOTS_DIR);
   }
@@ -166,7 +180,7 @@ export class ProjectSnapshots {
    * rejects.
    */
   take(why: SnapshotWhy, bytes?: Buffer): Promise<SnapshotResult> {
-    this.lastTry = this.now();
+    this.lastTry = this.elapsed();
     const run = this.queue.then(() => this.takeNow(why, bytes));
     this.queue = run.catch(() => {});
     return run;
@@ -178,7 +192,7 @@ export class ProjectSnapshots {
    * minutes old. Resolves once it is taken (or failed, or not due). Never rejects.
    */
   async beforeWrite(w: { bytes: Buffer; upgrade: boolean }): Promise<void> {
-    if (!w.upgrade && this.now() - this.lastTry < SNAPSHOT_EVERY_MS) return;
+    if (!w.upgrade && this.elapsed() - this.lastTry < SNAPSHOT_EVERY_MS) return;
     await this.take(w.upgrade ? "upgrade" : "edit", w.bytes);
   }
 
@@ -188,8 +202,8 @@ export class ProjectSnapshots {
   }
 
   private async takeNow(why: SnapshotWhy, bytes: Buffer | undefined): Promise<SnapshotResult> {
-    const base = snapshotName(this.now());
-    const partial = join(this.folder, `${PARTIAL}${base}-${randomBytes(4).toString("hex")}`);
+    const at = this.now();
+    const partial = join(this.folder, `${PARTIAL}${process.pid}-${randomBytes(4).toString("hex")}`);
     let made = false;
     let name: string;
     try {
@@ -199,6 +213,11 @@ export class ProjectSnapshots {
         ["project.json", bytes ?? (await this.io.readFile(join(this.projectDir, "project.json")))],
       ]);
       await this.readText(join(this.projectDir, "components"), "components", files);
+      const size = [...files.values()].reduce((n, b) => n + b.length, 0);
+      if (files.size > MAX_SNAPSHOT_FILES || size > MAX_SNAPSHOT_BYTES)
+        throw new TooBig(
+          `the project's components are too many or too large to copy (${files.size} files, ${Math.ceil(size / 1024 / 1024)} MB; at most ${MAX_SNAPSHOT_FILES} files and ${MAX_SNAPSHOT_BYTES / 1024 / 1024} MB)`,
+        );
       const newest = (await listSnapshots(this.projectDir, this.io)).at(-1);
       if (newest !== undefined && sameFiles(files, await this.readSnapshot(newest)))
         return { ok: true, name: newest };
@@ -212,14 +231,14 @@ export class ProjectSnapshots {
         }
         await this.io.writeNew(join(partial, ...parts), data);
       }
-      name = await this.publish(partial, base);
+      name = await this.publish(partial, at);
       made = false;
     } catch (e) {
       if (made) await this.removeTree(partial).catch(() => {});
       return this.failed(e, why);
     }
     try {
-      await this.prune();
+      await this.prune(name);
     } catch (e) {
       // the snapshot is there; only older ones stay for now (the next one tries again)
       this.failed(e, "prune");
@@ -228,7 +247,7 @@ export class ProjectSnapshots {
   }
 
   private failed(e: unknown, why: SnapshotWhy | "prune"): { ok: false; reason: string } {
-    const reason = e instanceof NotAFolder ? e.message : reasonOf(e);
+    const reason = e instanceof NotAFolder || e instanceof TooBig ? e.message : reasonOf(e);
     try {
       this.o.onFailure?.(reason, why);
     } catch {
@@ -237,23 +256,23 @@ export class ProjectSnapshots {
     return { ok: false, reason };
   }
 
-  /** Renames the finished `partial` to `base`, or `base-2`, `base-3`, … when that time is taken
-      (also by another window that got there first). Returns the name. */
-  private async publish(partial: string, base: string): Promise<string> {
+  /** Renames the finished `partial` to the next number's name (one more than the highest there,
+      also when another window got there first). A busy rename (Windows: an antivirus or the
+      indexer holding the new files) is tried again as project writes are. Returns the name. */
+  private async publish(partial: string, at: number): Promise<string> {
     for (let tries = 0; ; tries++) {
-      const taken = new Set(await this.io.readdir(this.folder));
-      let name = base;
-      for (let n = 2; taken.has(name); n++) name = `${base}-${n}`;
+      const numbers = (await this.io.readdir(this.folder)).map(numberOf).filter(Number.isFinite);
+      const name = snapshotName(Math.max(0, ...numbers) + 1, at);
+      const to = join(this.folder, name);
       try {
-        await this.io.rename(partial, join(this.folder, name));
+        // another window that takes the name meanwhile stops the retries: the next number
+        await renameWithRetry(this.io, partial, to, async () =>
+          (await kindOf(this.io, to)) === "missing" ? "same" : "changed",
+        );
         return name;
       } catch (e) {
-        if (
-          tries >= 4 ||
-          !raced(e) ||
-          (await kindOf(this.io, join(this.folder, name))) === "missing"
-        )
-          throw e;
+        if (e instanceof TargetChanged && tries < 4) continue;
+        if (tries >= 4 || !raced(e) || (await kindOf(this.io, to)) === "missing") throw e;
       }
     }
   }
@@ -294,16 +313,16 @@ export class ProjectSnapshots {
     return files;
   }
 
-  /** Removes the snapshots past the newest N, and half-made ones a run that ended left. */
-  private async prune(): Promise<void> {
+  /** Removes the snapshots past the newest N (never `taken`, the one just made), and half-made
+      ones whose process is gone. */
+  private async prune(taken: string): Promise<void> {
     const names = await this.io.readdir(this.folder);
     const kept = Math.max(1, Math.floor(this.o.kept()));
     const snaps = names.filter((n) => NAME.test(n)).sort(byAge);
-    const old = snaps.slice(0, Math.max(0, snaps.length - kept));
+    const old = snaps.slice(0, Math.max(0, snaps.length - kept)).filter((n) => n !== taken);
     const stale = names.filter((n) => {
-      if (!n.startsWith(PARTIAL)) return false;
-      const at = timeOfName(n.slice(PARTIAL.length));
-      return at !== undefined && this.now() - at >= PARTIAL_STALE_MS;
+      const pid = /^\.partial-(\d+)-/.exec(n)?.[1];
+      return pid !== undefined && !this.alive(Number(pid));
     });
     for (const n of [...old, ...stale]) await this.removeTree(join(this.folder, n));
   }
@@ -326,10 +345,5 @@ export class ProjectSnapshots {
   }
 }
 
-/** The time a snapshot name (or a partial's, past its prefix) starts with; undefined if none. */
-function timeOfName(name: string): number | undefined {
-  const m = /^(\d{4}-\d\d-\d\d)T(\d\d)-(\d\d)-(\d\d)-(\d{3})Z/.exec(name);
-  if (!m) return undefined;
-  const t = Date.parse(`${m[1]}T${m[2]}:${m[3]}:${m[4]}.${m[5]}Z`);
-  return Number.isNaN(t) ? undefined : t;
-}
+/** The components are too many or too large for a snapshot (its message is the reason). */
+class TooBig extends Error {}

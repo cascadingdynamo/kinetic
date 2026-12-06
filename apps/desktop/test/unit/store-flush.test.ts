@@ -45,6 +45,9 @@ describe("flushStores", () => {
     const traced = traceIo(stuck);
     const service = new SettingsService(await SettingsStores.load(dir, traced.io));
     void service.state.update({ lastProject: "/p/a" });
+    // the stuck write started before the bound's clock does (under load the steps before it can
+    // take longer than the bound, and the log then named nothing running)
+    await vi.waitFor(() => expect(traced.running().some((r) => r.step === "writeFile")).toBe(true));
     const log = vi.fn();
     expect(await flushStores([() => service.whenWritten()], log, 50, traced.running)).toBe(false);
     const data = log.mock.calls[0]?.[1] as {

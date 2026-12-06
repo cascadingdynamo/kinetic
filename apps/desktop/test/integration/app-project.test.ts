@@ -9,11 +9,18 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ANIMATIONS_DONE, type AppHarness, INPUT_WAIT_MS, launchApp } from "./app-harness.js";
+import {
+  ANIMATIONS_DONE,
+  type AppHarness,
+  EXAMPLE_PROJECT,
+  INPUT_WAIT_MS,
+  launchApp,
+} from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
 
 const desktopDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
-const example = join(desktopDir, "..", "..", "examples", "hello-short");
+/** This file's copy of the example (the app writes .kinetic/ into what it opens). */
+const example = EXAMPLE_PROJECT;
 
 let app: AppHarness | undefined;
 const temps: string[] = [];

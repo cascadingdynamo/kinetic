@@ -5,12 +5,13 @@
  * a copy of hello-short in a temp folder, upgraded to format 2 first so that only the prefs change
  * (the upgrade on a first change is app-project-upgrade.test.ts).
  */
-import { cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { migrateText } from "@kinetic/project";
 import { afterEach, describe, expect, it } from "vitest";
-import { type AppHarness, EXAMPLE_PROJECT, launchApp, press } from "./app-harness.js";
+import { copyExample } from "../helpers/example.js";
+import { type AppHarness, launchApp, press } from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
 
 let app: AppHarness | undefined;
@@ -45,7 +46,7 @@ async function openCopy(): Promise<{ file: string; original: string; a: AppHarne
   const dir = mkdtempSync(join(tmpdir(), "kinetic-prefs-"));
   temps.push(dir);
   const proj = join(dir, "hello-short");
-  cpSync(EXAMPLE_PROJECT, proj, { recursive: true });
+  copyExample(proj);
   const file = join(proj, "project.json");
   const v2 = migrateText(readFileSync(file, "utf8"));
   if ("problem" in v2) throw new Error(v2.problem.message);

@@ -313,6 +313,16 @@ export const errorsAndWrites = {
     slot: "description",
     note: "Line under 'Save over their change?'. 'This change' is the user's or an agent's change that a disk error kept unsaved; 'another program' is an editor or tool that saved project.json meanwhile.",
   },
+  "history.conflict.retry.body.agent": {
+    text: "Another program changed the same values while the agent’s change waited to be saved. Saving it now replaces theirs.",
+    slot: "description",
+    note: "Line under 'Save over their change?' when the waiting change is an AI agent's, not the user's: a disk error kept it unsaved, and an editor or tool saved project.json meanwhile.",
+  },
+  "history.conflict.retry.action.agent": {
+    text: "Save Agent’s",
+    slot: "button",
+    note: "Button of 'Save over their change?' when the waiting change is an AI agent's: writes the agent's change over the other program's values. Next to 'Keep Theirs'.",
+  },
   "history.conflict.retry.action": {
     text: "Save Mine",
     slot: "button",
@@ -321,7 +331,7 @@ export const errorsAndWrites = {
   "history.conflict.retry.leave": {
     text: "Keep Theirs",
     slot: "button",
-    note: "Cancel button of 'Save over their change?': the waiting change is dropped and the other program's values stay.",
+    note: "Cancel button of 'Save over their change?': the waiting change is taken back (Redo can put it back) and the other program's values stay.",
   },
   "history.conflict.leave": {
     text: "Keep Both",
