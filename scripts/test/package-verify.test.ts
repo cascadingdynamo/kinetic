@@ -143,6 +143,9 @@ const LICENCES = [
   "LICENSES.chromium.html",
 ];
 
+/** The Example template's project file, which `extraResources` puts under the app's resources. */
+const EXAMPLE = "resources/templates/example/project.json";
+
 /** An installed app folder: resources/app.asar plus the unpacked esbuild binary. */
 function appTree(root: string, t: AppTree) {
   put(
@@ -157,6 +160,7 @@ function appTree(root: string, t: AppTree) {
   put(root, `resources/app.asar.unpacked/node_modules/@esbuild/${t.esbuild}/${bin}`);
   for (const e of t.extra ?? []) put(root, e);
   for (const l of LICENCES) if (!(t.without ?? []).includes(l)) put(root, l);
+  if (!(t.without ?? []).includes(EXAMPLE)) put(root, EXAMPLE);
 }
 
 interface Fake {
@@ -420,6 +424,21 @@ describe.skipIf(process.platform !== "linux")("verify", () => {
     },
     60_000,
   );
+
+  it("requires the Example template's folder in every package", async () => {
+    const problems = await check(
+      fakeOut({
+        win: { ...GOOD.win, without: [EXAMPLE] },
+        appImage: { ...GOOD.appImage, without: [EXAMPLE] },
+        deb: { ...GOOD.deb, without: [EXAMPLE] },
+      }),
+    );
+    expect(problems).toEqual([
+      "Kinetic-1.2.3-windows-x64-setup.exe: no resources/templates/example/project.json",
+      "Kinetic-1.2.3-linux-x64.AppImage: no resources/templates/example/project.json",
+      "kinetic_1.2.3_amd64.deb: no resources/templates/example/project.json",
+    ]);
+  }, 60_000);
 
   it("requires the licence files in the unpacked trees electron-builder leaves", async () => {
     const out = fakeOut();

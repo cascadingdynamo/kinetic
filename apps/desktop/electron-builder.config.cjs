@@ -41,6 +41,17 @@ module.exports = {
     { from: "LICENSE", to: "LICENSE" },
     { from: "THIRD_PARTY_NOTICES.md", to: "THIRD_PARTY_NOTICES.md" },
   ],
+  // Folders the app copies from (resource templates, ADR 0013): `to` is the template's `path`
+  // under `resources/`, `from` its DEV_RESOURCE_PATHS entry (apps/desktop/src/main/templates/
+  // resource-dir.ts; a unit test keeps them equal). The filter leaves out what creating a project
+  // skips anyway (make-resource.ts): the cache folder and project.json backups.
+  extraResources: [
+    {
+      from: "examples/hello-short",
+      to: "templates/example",
+      filter: ["**/*", "!.kinetic/**", "!project.json.backup*"],
+    },
+  ],
   // The static AppImage runtime: no libfuse2 needed on the user's machine.
   toolsets: { appimage: "1.0.3" },
   linux: {

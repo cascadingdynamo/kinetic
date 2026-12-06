@@ -184,6 +184,13 @@ describe("giveWayTo (who a holder lets through at a unit boundary)", () => {
     );
     expect(giveWayTo(h, q, prio, null)).toEqual([]);
   });
+  it("to a job marked waiting for memory only once its need fits the memory available now", () => {
+    const h = w(1, "mid");
+    const q = orderWaiters([w(2, "low", { memWait: { haveMb: 100, needMb: 2000 } })], prio, null);
+    expect(giveWayTo(h, q, prio, null)).toEqual([]);
+    expect(giveWayTo(h, q, prio, null, 1000)).toEqual([]);
+    expect(giveWayTo(h, q, prio, null, 2500).map((x: { pid: number }) => x.pid)).toEqual([2]);
+  });
   it("nothing waiting: nothing to give way to", () => {
     expect(giveWayTo(w(1, "mid"), [], prio, null)).toEqual([]);
   });
@@ -477,7 +484,8 @@ writeFileSync(
 const ISOLATED = {
   KINETIC_HEAVY_LOCK_FILE: LOCK,
   KINETIC_HEAVY_LOCK_PRIORITY: join(dir, "priority"),
-  XDG_CACHE_HOME: CACHE_HOME,
+  XDG_CACHE_HOME: CACHE_HOME, // the memory wait has its own tests; these must not wait on the machine's memory
+  KINETIC_MIN_MEM_MB: "0",
 };
 const baseEnv = () => {
   const env: Record<string, string | undefined> = { ...process.env, ...ISOLATED };

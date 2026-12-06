@@ -65,7 +65,9 @@ describe.each([
   it("animation frames run in tests", async () => {
     const a = await start();
     const n = await a.ui(
-      "new Promise(r=>{let n=0;const t=performance.now();const f=()=>{n++;if(n<=10&&performance.now()-t<5000)requestAnimationFrame(f);else r(n)};requestAnimationFrame(f)})",
+      // Counts frames, no clock (#121): a page whose frames never run never answers, and the
+      // test's own timeout ends it.
+      "new Promise(r=>{let n=0;const f=()=>{n++;if(n<=10)requestAnimationFrame(f);else r(n)};requestAnimationFrame(f)})",
     );
     expect(n).toBeGreaterThan(10);
   });
@@ -133,7 +135,6 @@ describe("single instance", () => {
     try {
       const electron = createRequire(import.meta.url)("electron") as unknown as string;
       const folder = EXAMPLE_PROJECT;
-      const started = Date.now();
       const code = await new Promise<number | null>((resolve) => {
         const c = spawn(electron, [join(desktopDir, "dist", "main.cjs"), folder], {
           stdio: "ignore",
@@ -141,8 +142,9 @@ describe("single instance", () => {
         });
         c.on("exit", resolve);
       });
+      // It exits by itself, code 0 (a second instance that stayed open would end only at the
+      // test's timeout). No bound in ms (#121): how long Electron takes to start is the machine.
       expect(code).toBe(0);
-      expect(Date.now() - started).toBeLessThan(15000);
       await vi.waitFor(async () => expect(await a.folders()).toEqual([folder]), {
         timeout: INPUT_WAIT_MS,
       });

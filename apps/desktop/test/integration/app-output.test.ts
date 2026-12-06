@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   type AppHarness,
+  clickOn,
   EXAMPLE_PROJECT,
   INPUT_WAIT_MS,
   launchApp,
@@ -188,12 +189,7 @@ describe("the Output item in the status bar", () => {
   /** Clicks the Output item with the mouse: Output is open, docked, shown, with the keyboard in its
       log (a pointer-started move: no focus ring). */
   async function clickOpens(a: AppHarness) {
-    const [x, y] =
-      (await a.ui(`(() => { const r = ${STATUS}.querySelector('button').getBoundingClientRect();
-      return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)]; })()`)) as number[];
-    a.input({ type: "mouseMove", x: x as number, y: y as number });
-    a.input({ type: "mouseDown", x: x as number, y: y as number, button: "left", clickCount: 1 });
-    a.input({ type: "mouseUp", x: x as number, y: y as number, button: "left", clickCount: 1 });
+    await clickOn(a, { js: `${STATUS}.querySelector('button')` });
     await a.waitFor(`!!${LOG} && document.activeElement === ${LOG}`, {
       label: "Output is shown with the keyboard in its log",
     });

@@ -9,10 +9,10 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 // @ts-expect-error plain .mjs script
 import { procState } from "../heavy-lock.mjs";
-import { waitForMarker, writeMarker } from "./marker.js";
+import { waitForMarker, waitUntil, writeMarker } from "./marker.js";
 import { alive, childrenOf, cmdline, killSeen, type Seen, see } from "./procs.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -124,12 +124,26 @@ function startOwner(argv: string[], env: Record<string, string | undefined>) {
   const owner = spawn(process.execPath, argv, { env, stdio: ["ignore", "ignore", "ignore"] });
   owners.push(owner);
   const exited = new Promise((r) => owner.on("exit", r));
-  return { owner, exited };
+  /** Why a wait for something the owner does is hopeless: it has ended (else undefined). */
+  const ended = () =>
+    owner.exitCode !== null || owner.signalCode !== null
+      ? `the owner ended (${owner.exitCode ?? owner.signalCode}) before it got there`
+      : undefined;
+  return { owner, exited, ended };
 }
+
+/** Waits until the owner is stopped (`KINETIC_TEST_STOP_BEFORE_GUARD` stopped it), or it ends. */
+const stopped = (o: { owner: ChildProcess; ended: () => string | undefined }) =>
+  waitUntil(
+    () => {
+      if (procState(o.owner.pid) !== "T") throw new Error("not stopped yet");
+    },
+    { giveUp: o.ended },
+  );
 
 /** The next job takes the lock `name` and runs: it is free (nothing of the killed job holds it). */
 async function lockIsFree(name: string) {
-  const env = ownerEnv(name, { KINETIC_HEAVY_LOCK_WAIT_S: "30" });
+  const env = ownerEnv(name, { KINETIC_HEAVY_LOCK_WAIT_S: "0" });
   const next = spawn(
     process.execPath,
     [LOCK_CLI, process.execPath, "-e", writeMarker(marker("next"))],
@@ -151,7 +165,11 @@ async function killAndCheck(
   strays.push(...started.map(see));
   o.owner.kill("SIGKILL");
   await o.exited;
-  await vi.waitFor(() => expect(started.filter(alive)).toEqual([]), { timeout: 20_000 });
+  // the owner's cleanup ends them (SIGTERM, then SIGKILL after a grace): wait for that, not for a time
+  await waitUntil(() => {
+    const left = started.filter(alive);
+    if (left.length > 0) throw new Error(`still running: ${left.join(", ")}`);
+  });
   await lockIsFree(lock);
 }
 
@@ -176,7 +194,7 @@ describe.runIf(linux)("in-process lock owners (POSIX: process groups, signals, /
         [RUNNER, "no-such-test"],
         ownerEnv("xvfb", { KINETIC_VDISPLAY: "xvfb" }),
       );
-      const xvfb = await waitForMarker(marker("xvfb"));
+      const xvfb = await waitForMarker(marker("xvfb"), undefined, o.ended);
       await killAndCheck(o, [xvfb], "xvfb");
     });
 
@@ -185,7 +203,7 @@ describe.runIf(linux)("in-process lock owners (POSIX: process groups, signals, /
         [RUNNER, "no-such-test"],
         ownerEnv("xvfb-gate", { KINETIC_VDISPLAY: "xvfb", KINETIC_TEST_STOP_BEFORE_GUARD: "1" }),
       );
-      await vi.waitFor(() => expect(procState(o.owner.pid)).toBe("T"), { timeout: 20_000 });
+      await stopped(o);
       const gate = childrenOf(o.owner.pid as number).filter((p) => cmdline(p).includes("xvfb-run"));
       expect(gate).toHaveLength(1);
       await killAndCheck(o, gate, "xvfb-gate");
@@ -199,8 +217,8 @@ describe.runIf(linux)("in-process lock owners (POSIX: process groups, signals, /
           [RUNNER, "no-such-test"],
           ownerEnv("kwin-gate", { KINETIC_TEST_STOP_BEFORE_GUARD: "2" }),
         );
-        const kwin = await waitForMarker(marker("kwin"));
-        await vi.waitFor(() => expect(procState(o.owner.pid)).toBe("T"), { timeout: 20_000 });
+        const kwin = await waitForMarker(marker("kwin"), undefined, o.ended);
+        await stopped(o);
         const gate = childrenOf(o.owner.pid as number).filter((p) => cmdline(p).includes("vitest"));
         expect(gate).toHaveLength(1);
         // still the gate's shell: vitest itself has not started
@@ -216,7 +234,7 @@ describe.runIf(linux)("in-process lock owners (POSIX: process groups, signals, /
       });
       env.PATH = `${badKwinBin}:${env.PATH}`;
       const o = startOwner([RUNNER, "no-such-test"], env);
-      await vi.waitFor(() => expect(procState(o.owner.pid)).toBe("T"), { timeout: 20_000 });
+      await stopped(o);
       const gate = childrenOf(o.owner.pid as number).filter((p) => cmdline(p).includes("vitest"));
       expect(gate).toHaveLength(1);
       expect(cmdline(gate[0] as number)).toMatch(/^\/bin\/sh -c /);
@@ -228,7 +246,7 @@ describe.runIf(linux)("in-process lock owners (POSIX: process groups, signals, /
         [RUNNER, "no-such-test"],
         ownerEnv("direct-gate", { KINETIC_VDISPLAY: "0", KINETIC_TEST_STOP_BEFORE_GUARD: "1" }),
       );
-      await vi.waitFor(() => expect(procState(o.owner.pid)).toBe("T"), { timeout: 20_000 });
+      await stopped(o);
       const gate = childrenOf(o.owner.pid as number).filter((p) => cmdline(p).includes("vitest"));
       expect(gate).toHaveLength(1);
       expect(cmdline(gate[0] as number)).toMatch(/^\/bin\/sh -c /);
@@ -241,7 +259,7 @@ describe.runIf(linux)("in-process lock owners (POSIX: process groups, signals, /
 
     it("SIGKILLed during a run: the run dies before the lock is free", async () => {
       const o = startOwner(args, ownerEnv("stress", { KINETIC_STRESS_COMMAND: stressCmd }));
-      const run = await waitForMarker(marker("stress-cmd"));
+      const run = await waitForMarker(marker("stress-cmd"), undefined, o.ended);
       await killAndCheck(o, [run], "stress");
     });
 
@@ -253,7 +271,7 @@ describe.runIf(linux)("in-process lock owners (POSIX: process groups, signals, /
           KINETIC_TEST_STOP_BEFORE_GUARD: "1",
         }),
       );
-      await vi.waitFor(() => expect(procState(o.owner.pid)).toBe("T"), { timeout: 20_000 });
+      await stopped(o);
       const gate = childrenOf(o.owner.pid as number).filter((p) => cmdline(p).includes(stressCmd));
       expect(gate).toHaveLength(1);
       await killAndCheck(o, gate, "stress-gate");

@@ -168,6 +168,7 @@
   --k-radius-lg: 10px; /* dialogs and other floating sheets */
   --k-radius-full: 999px; /* pills: toggle tracks, scrollbar thumbs */
   --k-radius-dock: 2px; /* a dock group's corners */
+  --k-radius-cardpicker-frame: 2px; /* the shape drawn on a CardPicker card: a small frame */
   --k-control-h: 28px; /* buttons, fields, selects */
   --k-control-h-sm: 22px; /* compact buttons and icon buttons in toolbars */
   --k-bar-h: 32px; /* menu bar */
@@ -203,6 +204,8 @@
   --k-dialog-w-wide: 720px; /* a dialog made for reading (the crash report) */
   --k-dialog-settings-w: 760px; /* the Settings dialog: one fixed size whatever it shows */
   --k-dialog-settings-h: 520px;
+  --k-newproject-num-w: 72px; /* New Project's Custom width and height fields */
+  --k-headrow-search-w: 200px; /* a HeaderRow's search beside a label (New Project's templates) */
   /* the kit Menu row (the palette's rows): fixed slots, so titles and keys line up down a list */
   --k-menu-row-gutter: 16px; /* the left gutter: a check or the kind icon */
   --k-menu-row-value-w: 96px; /* the value slot after the title: one width whatever the value */
@@ -233,6 +236,11 @@
   /* the least the Settings dialog's section list and label column narrow to in a small window */
   --k-settings-nav-w-narrow: 128px;
   --k-settings-label-w-narrow: 96px;
+  /* the kit CardPicker (New Project's templates): one card size at any count */
+  --k-cardpicker-card-h: 92px; /* a card: its shape over its name */
+  --k-cardpicker-thumb-h: 48px; /* the room a card's shape is drawn in */
+  --k-cardpicker-thumb-long: 40px; /* the long side of a card's shape */
+  --k-cardpicker-name-w: 120px; /* a card's name (a longer name ends in …) */
   --k-field-error-h: 16px; /* a field's reserved error line (TextField reserveError) */
   --k-badge-icon-slot-w: 20px; /* one icon-only badge slot (BadgeGroup slots="icon") */
   --k-toast-min-w: 240px;

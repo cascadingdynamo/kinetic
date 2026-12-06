@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ANIMATIONS_DONE,
   type AppHarness,
+  clickOn,
   EXAMPLE_PROJECT,
   INPUT_WAIT_MS,
   launchApp,
@@ -152,14 +153,14 @@ describe("look", () => {
 
   it("tooltips show the shortcut", async () => {
     app = await launchApp({ size: [1280, 800] });
-    // Focus the last menu bar button, then Tab moves on to the start screen's "Open Project…"
+    // Focus the last menu bar button, then Tab moves on to the start screen's "New Project…"
     // button, as a keyboard user would.
     await app.ui("[...document.querySelectorAll('.k-menubar-btn')].at(-1).focus()");
     press(app, "Tab");
     await vi.waitFor(
       async () =>
         expect(await app?.ui("document.querySelector('[role=tooltip]')?.textContent")).toBe(
-          "Open Project… (Ctrl+O)",
+          "New Project… (Ctrl+N)",
         ),
       { timeout: INPUT_WAIT_MS },
     );
@@ -169,7 +170,7 @@ describe("look", () => {
     );
     expectTipUnder(
       (await app.ui(TIP_PLACE("document.activeElement"))) as TipPlace | null,
-      "Open Project… (Ctrl+O)",
+      "New Project… (Ctrl+N)",
     );
   });
 });
@@ -486,10 +487,9 @@ describe("kit behaviour", () => {
     await a.settle();
     expect((await segments(a, "scope")).map((s) => s.focused)).toEqual([true, false]);
     // hovering the disabled segment shows why
-    const at = await pointAt(
-      a,
-      "document.querySelectorAll('[data-kit-seg=scope] [role=radio]')[1]",
-    );
+    const SECOND_SCOPE_SEGMENT =
+      "document.querySelectorAll('[data-kit-seg=scope] [role=radio]')[1]";
+    const at = await pointAt(a, SECOND_SCOPE_SEGMENT);
     a.input({ type: "mouseMove", ...at });
     await vi.waitFor(
       async () =>
@@ -504,8 +504,7 @@ describe("kit behaviour", () => {
         return (b.getAttribute('aria-describedby') ?? '').split(' ').map(id => document.getElementById(id)?.textContent).join(); })()`),
     ).toBe("Open a project to change its settings.");
     // a click on it changes nothing
-    a.input({ type: "mouseDown", ...at, button: "left", clickCount: 1 });
-    a.input({ type: "mouseUp", ...at, button: "left", clickCount: 1 });
+    await clickOn(a, { js: SECOND_SCOPE_SEGMENT });
     await a.settle();
     expect((await segments(a, "scope")).map((s) => s.checked)).toEqual(["true", "false"]);
   });
@@ -523,10 +522,7 @@ describe("kit behaviour", () => {
       }>;
     const before = await read();
     expect(before).toMatchObject({ checked: "true", check: true });
-    const at = await pointAt(a, ITEM);
-    a.input({ type: "mouseMove", ...at });
-    a.input({ type: "mouseDown", ...at, button: "left", clickCount: 1 });
-    a.input({ type: "mouseUp", ...at, button: "left", clickCount: 1 });
+    await clickOn(a, { js: ITEM });
     await vi.waitFor(async () => expect((await read()).checked).toBe("false"), {
       timeout: INPUT_WAIT_MS,
     });
@@ -637,26 +633,12 @@ describe("menu highlight", () => {
     writeFileSync(join(dir, name), await a.capture());
   };
 
+  const FILE_BUTTON =
+    "[...document.querySelectorAll('.k-menubar-btn')].find((b) => b.textContent === 'File')";
+
   it("opened by click: focus moves into the menu, nothing is selected until hover", async () => {
     const a = await open();
-    const c =
-      (await a.ui(`(() => { const r = [...document.querySelectorAll('.k-menubar-btn')].find((b) => b.textContent === 'File').getBoundingClientRect();
-      return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)]; })()`)) as number[];
-    a.input({ type: "mouseMove", x: c[0] as number, y: c[1] as number });
-    a.input({
-      type: "mouseDown",
-      x: c[0] as number,
-      y: c[1] as number,
-      button: "left",
-      clickCount: 1,
-    });
-    a.input({
-      type: "mouseUp",
-      x: c[0] as number,
-      y: c[1] as number,
-      button: "left",
-      clickCount: 1,
-    });
+    await clickOn(a, { js: FILE_BUTTON });
     await vi.waitFor(
       async () => expect(await a.ui("document.activeElement?.getAttribute('role')")).toBe("menu"),
       { timeout: INPUT_WAIT_MS },
@@ -675,13 +657,7 @@ describe("menu highlight", () => {
   });
 
   const clickFile = async (a: AppHarness) => {
-    const c =
-      (await a.ui(`(() => { const r = [...document.querySelectorAll('.k-menubar-btn')].find((b) => b.textContent === 'File').getBoundingClientRect();
-      return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)]; })()`)) as number[];
-    const [x, y] = [c[0] as number, c[1] as number];
-    a.input({ type: "mouseMove", x, y });
-    a.input({ type: "mouseDown", x, y, button: "left", clickCount: 1 });
-    a.input({ type: "mouseUp", x, y, button: "left", clickCount: 1 });
+    await clickOn(a, { js: FILE_BUTTON });
     await vi.waitFor(
       async () => expect(await a.ui("document.activeElement?.getAttribute('role')")).toBe("menu"),
       { timeout: INPUT_WAIT_MS },
@@ -1128,8 +1104,7 @@ describe.each([
     expect(boxes((await a.ui(MEASURE)) as Tab[])).toEqual(boxes(rest));
 
     // show it with a click
-    a.input({ type: "mouseDown", x: x as number, y: y as number, button: "left", clickCount: 1 });
-    a.input({ type: "mouseUp", x: x as number, y: y as number, button: "left", clickCount: 1 });
+    await clickOn(a, { js: tabOf });
     await a.waitFor(`${tabOf}.classList.contains('dv-active-tab')`, { label: "the tab is shown" });
     await a.settle();
     expect(boxes((await a.ui(MEASURE)) as Tab[])).toEqual(boxes(rest));
@@ -1438,13 +1413,7 @@ describe.each([
   it("a mouse click on a tab leaves the focus where it was", async () => {
     const a = await start();
     await a.ui("document.querySelector('.k-menubar-btn').focus()");
-    const c =
-      (await a.ui(`(() => { const r = [...document.querySelectorAll('[data-dock] .dv-tab')].at(-1).getBoundingClientRect();
-      return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)]; })()`)) as number[];
-    const [x, y] = [c[0] as number, c[1] as number];
-    a.input({ type: "mouseMove", x, y });
-    a.input({ type: "mouseDown", x, y, button: "left", clickCount: 1 });
-    a.input({ type: "mouseUp", x, y, button: "left", clickCount: 1 });
+    await clickOn(a, { js: "[...document.querySelectorAll('[data-dock] .dv-tab')].at(-1)" });
     await a.settle();
     expect(await a.ui("document.activeElement?.classList.contains('k-menubar-btn')")).toBe(true);
   });
@@ -1497,27 +1466,7 @@ describe.skipIf(!shots)("look review screenshots", () => {
       await app.ui("window.__kineticTest.api.runCommand('test.fail').then(() => 0)");
     await app.settle();
     await save(app, "status-counts.png");
-    const at = async (sel: string) =>
-      (await app?.ui(`(() => { const r = document.querySelector('${sel}').getBoundingClientRect();
-        return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)]; })()`)) as number[];
-    const click = async (sel: string) => {
-      const [x, y] = await at(sel);
-      app?.input({ type: "mouseMove", x: x as number, y: y as number });
-      app?.input({
-        type: "mouseDown",
-        x: x as number,
-        y: y as number,
-        button: "left",
-        clickCount: 1,
-      });
-      app?.input({
-        type: "mouseUp",
-        x: x as number,
-        y: y as number,
-        button: "left",
-        clickCount: 1,
-      });
-    };
+    const click = (sel: string) => (app ? clickOn(app, sel) : Promise.resolve());
     await click("[data-status=checks] button");
     await app.waitFor(
       "!!document.activeElement?.closest('.k-panel-host')?.querySelector('[data-panel-body=checks]')",

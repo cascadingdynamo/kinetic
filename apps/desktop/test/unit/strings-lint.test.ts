@@ -242,6 +242,8 @@ describe("ellipsis and periods", () => {
 
 describe("buttons", () => {
   it("rejects OK, Yes and Submit", () => {
+    expect(rules("button", "New Project…")).toEqual([]);
+    expect(rules("button", "New Thing…")).toEqual(["button-verb"]);
     expect(rules("button", "OK")).toEqual(["button-verb"]);
     expect(rules("button", "Yes")).toEqual(["button-verb"]);
     expect(rules("button", "Submit")).toEqual(["button-verb"]);

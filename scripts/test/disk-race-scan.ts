@@ -70,6 +70,7 @@ const STORES = [
   "crash-marker",
   "output-log",
   "export-partial",
+  "templates/create-project",
 ];
 const FS_MODULES = new Set(["fs", "node:fs", "fs/promises", "node:fs/promises"]);
 const STORE_SPEC = new RegExp(`/src/main/(${STORES.join("|")})(\\.js)?$`);

@@ -1,6 +1,6 @@
 /* biome-ignore-all lint/suspicious/noTemplateCurlyInString: the fixtures hold template syntax as plain text */
 /**
- * No unit test times itself against a fixed wall-clock limit (issue #160): such a test fails
+ * No unit or integration test times itself against a fixed wall-clock limit (issues #160, #121): such a test fails
  * whenever the machine is busy. A complexity claim counts operations, a latency budget is
  * measured against a calibration loop in the same process, and a file wait uses fake time.
  * A comparison that must stay carries `// timing-budget: <reason>`. Rules in
@@ -187,6 +187,33 @@ describe("scanTimingBudgets", () => {
     expect(found(s)).toEqual([4, 8, 13, 17]);
   });
 
+  it("ignores the clock in template text (in-page code), not in its ${} code", () => {
+    const s = src(
+      "const t0 = performance.now();",
+      "await a.ui(`const s = performance.now(); while (performance.now() - s < 50) {}`);",
+      "await a.ui(`${performance.now() - t0 > 9 ? 1 : 0}`);", // 3
+      "const PAGE = `(() => { const w = performance.now(); return w > 1; })()`;",
+    );
+    expect(found(s)).toEqual([3]);
+  });
+
+  it("a value set from a callback's clock, or from a method given a time, is not a time", () => {
+    const s = src(
+      "function cli() {",
+      "  const started = Date.now();",
+      "  return new Promise((resolve) => { resolve({ ms: Date.now() - started }); });",
+      "}",
+      "const out = await cli();",
+      "expect(out.length).toBeGreaterThan(1);",
+      "const left = () => deadline - Date.now();",
+      "const page = await d.page(left());",
+      "expect(page.busy).toBeGreaterThan(0);",
+      "const wait = Math.max(1, left());",
+      "expect(wait).toBeGreaterThan(0);", // 11
+    );
+    expect(found(s)).toEqual([11]);
+  });
+
   it("ignores the clock in strings and comments (fixtures, in-page code)", () => {
     const s = src(
       "const fixture = 'expect(Date.now() - t0).toBeLessThan(9);';",
@@ -198,9 +225,11 @@ describe("scanTimingBudgets", () => {
 });
 
 describe("isTimedFile", () => {
-  it("covers the unit and contract tests and their helpers, not the integration tests", () => {
+  it("covers the unit, contract and integration tests and their helpers (#121)", () => {
     for (const f of [
       "apps/desktop/test/unit/a.test.ts",
+      "apps/desktop/test/integration/app-crash.test.ts",
+      "apps/desktop/test/integration/app-harness.ts",
       "apps/desktop/test/unit/helpers/fake-time-io.ts",
       "apps/desktop/test/contract/settings.contract.test.ts",
       "apps/desktop/test/helpers/real-temp-dir.ts",
@@ -209,11 +238,7 @@ describe("isTimedFile", () => {
       "scripts/docs/test/generate.test.ts",
     ])
       expect(isTimedFile(f), f).toBe(true);
-    for (const f of [
-      "apps/desktop/test/integration/app-crash.test.ts",
-      "apps/desktop/src/main/settings.ts",
-      "scripts/heavy-lock.mjs",
-    ])
+    for (const f of ["apps/desktop/src/main/settings.ts", "scripts/heavy-lock.mjs"])
       expect(isTimedFile(f), f).toBe(false);
   });
 });

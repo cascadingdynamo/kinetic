@@ -103,11 +103,6 @@ export const settingsDialog = {
     slot: "placeholder",
     note: "Placeholder of the Settings dialog's search field. It finds settings by their names and words; @changed, @restart and @ext:<name> filter them (not translated).",
   },
-  "settings.search.clear": {
-    text: "Clear Search",
-    slot: "aria",
-    note: "Accessible name of the X inside the Settings dialog's search field: empties it, so the sections show again.",
-  },
   "settings.search.results": {
     text: "Search Results",
     slot: "aria",

@@ -19,6 +19,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { expectSamePx } from "../helpers/same-px.js";
 import {
   type AppHarness,
+  clickOn,
   EXAMPLE_PROJECT,
   INPUT_WAIT_MS,
   type KeyModifier,
@@ -101,12 +102,98 @@ const APP_TOASTS =
 const COMPACT_TEXT = "The Compact layout fits this window better";
 const ONLY_COMPACT_TOAST = `(() => { const t = ${APP_TOASTS}; return t.length === 1 && t[0] === "${COMPACT_TEXT}"; })()`;
 
-async function shot(name: string, ctx: { skip: (why: string) => never }): Promise<Buffer> {
+type Rect = { x: number; y: number; width: number; height: number };
+
+/**
+ * How a shot frames the showcase. `section`: the selector of one section, shot alone (scrolled
+ * to the top of the showcase, cropped to what of it shows, plus the floating tips of its own
+ * fields); else the whole window. `keepFocus`: the shot is of a focused control and its tooltip
+ * (kit-focus), so focus and that tooltip stay.
+ */
+type Frame = { section?: string; keepFocus?: boolean };
+
+/**
+ * Settles the showcase before a shot, the same way for every shot, so nothing an earlier test
+ * left (a focused control and its tooltip, an open popover, a held tip of a field scrolled out of
+ * the frame) and nothing still moving gets into it (#198: kit-confirm once caught another
+ * section's "Not a color" tip and started mid-page). Blurs the focus (unless `keepFocus`), parks
+ * the pointer, closes open popovers, scrolls the section to the top, waits until no tooltip is
+ * open (unless `keepFocus`) and every visible floating tip belongs to a field in the frame, then
+ * waits for stillness. Resolves the rectangle to capture, or undefined for the whole window.
+ */
+async function settleShowcase({ section, keepFocus = false }: Frame): Promise<Rect | undefined> {
+  app.input({ type: "mouseMove", x: SIZE[0] + 200, y: SIZE[1] + 200 });
+  await app.ui(`(() => {
+    ${keepFocus ? "" : "document.activeElement?.blur();"}
+    for (const p of document.querySelectorAll(":popover-open")) p.hidePopover();
+    ${section ? `document.querySelector(${JSON.stringify(section)}).scrollIntoView({ block: "start" });` : ""}
+    return true;
+  })()`);
+  if (section) await layoutSettled(app, section);
+  // A floating tip in the frame must be one of the frame's own: a field's error tip whose field
+  // is in the frame (aria-describedby names the tip), or, for kit-focus, the focused control's
+  // tooltip. Anything else is left over from elsewhere and would be captured.
+  const strays = `(() => {
+    const sec = ${section ? `document.querySelector(${JSON.stringify(section)})` : "null"};
+    const frame = (sec ?? document.documentElement).getBoundingClientRect();
+    const meets = (r) => r.width > 0 && r.height > 0 && r.right > frame.left && r.left < frame.right && r.bottom > frame.top && r.top < frame.bottom;
+    const out = [];
+    for (const tip of document.querySelectorAll(".k-tip, [role=tooltip]")) {
+      if (getComputedStyle(tip).visibility !== "visible" || !meets(tip.getBoundingClientRect())) continue;
+      if (tip.getAttribute("role") === "tooltip") {
+        if (${keepFocus} && document.activeElement?.closest(".k-tip-anchor")) continue;
+        out.push("tooltip: " + tip.textContent);
+        continue;
+      }
+      const field = tip.id ? document.querySelector("[aria-describedby~='" + tip.id + "']") : null;
+      const own = field && (sec ? sec.contains(field) : true) && meets(field.getBoundingClientRect());
+      if (!own) out.push("tip: " + tip.textContent);
+    }
+    return out;
+  })()`;
+  await vi.waitFor(
+    async () =>
+      expect(await app.ui(strays), "floating tips from outside the shot's frame").toEqual([]),
+    {
+      timeout: INPUT_WAIT_MS,
+      interval: 20,
+    },
+  );
+  await settle();
+  if (!section) return undefined;
+  // the section where it shows (inside the showcase's scroll area, which a last section may not
+  // fill), with its own fields' tips, inside the window; whole pixels
+  return (await app.ui(`(() => {
+    const sec = document.querySelector(${JSON.stringify(section)});
+    const kit = sec.closest(".k-kit");
+    const k = kit.getBoundingClientRect();
+    const r = sec.getBoundingClientRect();
+    let left = Math.max(r.left, k.left + kit.clientLeft), top = Math.max(r.top, k.top + kit.clientTop);
+    let right = Math.min(r.right, k.left + kit.clientLeft + kit.clientWidth);
+    let bottom = Math.min(r.bottom, k.top + kit.clientTop + kit.clientHeight);
+    for (const tip of document.querySelectorAll(".k-tip")) {
+      const field = tip.id ? document.querySelector("[aria-describedby~='" + tip.id + "']") : null;
+      if (!field || !sec.contains(field) || getComputedStyle(tip).visibility !== "visible") continue;
+      const t = tip.getBoundingClientRect();
+      left = Math.min(left, t.left); top = Math.min(top, t.top);
+      right = Math.max(right, t.right); bottom = Math.max(bottom, t.bottom);
+    }
+    left = Math.max(0, Math.floor(left)); top = Math.max(0, Math.floor(top));
+    right = Math.min(innerWidth, Math.ceil(right)); bottom = Math.min(innerHeight, Math.ceil(bottom));
+    return { x: left, y: top, width: right - left, height: bottom - top };
+  })()`)) as Rect;
+}
+
+async function shot(
+  name: string,
+  ctx: { skip: (why: string) => never },
+  frame: Frame = {},
+): Promise<Buffer> {
   await app.waitFor(ONLY_COMPACT_TOAST, {
     label: "the toast stack holds only the showcase sample toast",
   });
-  await settle();
-  const png = await app.capture();
+  const rect = await settleShowcase(frame);
+  const png = await app.capture(rect);
   const result = compareShot(name, png, baselines, { update, soft });
   results.push(result);
   mkdirSync(join(root, "out"), { recursive: true });
@@ -218,30 +305,42 @@ describe("kit snapshots", () => {
     expect(presses).toBe(titles + 1);
     expect(await app.ui("document.activeElement?.getAttribute('aria-label')")).toBe("Play");
     await layoutSettled(app, "[role=tooltip]");
-    await shot("kit-focus", ctx);
+    await shot("kit-focus", ctx, { keepFocus: true });
   });
 
   it("kit-menu-rows matches its baseline", async (ctx) => {
-    // the Menu rows sit below the first 1600 pixels: scroll them to the top, nothing focused
-    await app.ui(`(() => {
-      document.activeElement?.blur();
-      document.querySelector("[data-kit-menurows]")?.scrollIntoView({ block: "start" });
-      return true;
-    })()`);
-    await layoutSettled(app, "[data-kit-menurows]");
-    await shot("kit-menu-rows", ctx);
+    // the Menu rows sit below the first 1600 pixels: shot alone (settleShowcase)
+    await shot("kit-menu-rows", ctx, { section: "[data-kit-menurows]" });
   });
 
   it("kit-confirm matches its baseline", async (ctx) => {
-    // the ConfirmDialog section sits below the first 1600 pixels: scroll it to the top, with
-    // nothing focused (the focus ring and tooltip of the shot before are gone)
+    // the ConfirmDialog section sits below the first 1600 pixels: shot alone (settleShowcase)
+    await shot("kit-confirm", ctx, { section: '[aria-label="ConfirmDialog"]' });
+  });
+
+  it("a tip left floating over a section by a field outside it fails the settle step, not the shot (#198)", async () => {
+    // as in #198: an error tip whose field is elsewhere on the page, floating over the section
+    const section = '[aria-label="ConfirmDialog"]';
     await app.ui(`(() => {
-      document.activeElement?.blur();
-      document.querySelector('[aria-label="ConfirmDialog"]')?.scrollIntoView({ block: "start" });
+      const r = document.querySelector('${section}').getBoundingClientRect();
+      const tip = document.createElement("span");
+      tip.id = "stray-tip";
+      tip.className = "k-tip";
+      tip.textContent = "Not a color.";
+      tip.style.cssText = "position: fixed; left: " + (r.left + 150) + "px; top: " + (r.top + 80) + "px";
+      document.body.append(tip);
+      document.querySelector("[data-kit-menurows]").setAttribute("aria-describedby", "stray-tip");
       return true;
     })()`);
-    await layoutSettled(app, '[aria-label="ConfirmDialog"]');
-    await shot("kit-confirm", ctx);
+    try {
+      await expect(settleShowcase({ section })).rejects.toThrow(/tip: Not a color\./);
+    } finally {
+      await app.ui(`(() => {
+        document.getElementById("stray-tip")?.remove();
+        document.querySelector("[data-kit-menurows]").removeAttribute("aria-describedby");
+        return true;
+      })()`);
+    }
   });
 });
 
@@ -508,11 +607,8 @@ describe("InlineNumber field in the real window", () => {
   type Mod = Extract<KeyModifier, "shift" | "control">;
   const key = (keyCode: string, modifiers: Mod[] = []) => press(app, keyCode, modifiers);
   const type = (text: string) => typeText(app, text);
-  const click = ([x, y]: [number, number]) => {
-    app.input({ type: "mouseMove", x, y });
-    app.input({ type: "mouseDown", x, y, button: "left", clickCount: 1 });
-    app.input({ type: "mouseUp", x, y, button: "left", clickCount: 1 });
-  };
+  const clickBox = (i: number) =>
+    clickOn(app, { js: `document.querySelector(${part(i, ".k-inline-num-box")})` });
   /** Presses at `from`, moves right by `dx` in 4 px moves holding `modifiers`, releases. */
   const scrubBy = async ([x, y]: [number, number], dx: number, modifiers: Mod[] = []) => {
     app.press([x, y]);
@@ -537,7 +633,7 @@ describe("InlineNumber field in the real window", () => {
   it("a click on the box types: Enter keeps, the focus goes back, the width holds", async () => {
     await set(0, "640");
     const before = await rect(0, ".k-inline-num-box");
-    click(await centre(0, ".k-inline-num-box"));
+    await clickBox(0);
     await vi.waitFor(async () => expect(await typing(0)).toBe(true), { timeout: INPUT_WAIT_MS });
     // the value is selected, so typing replaces it
     expect(await app.ui(`${input(0)}.selectionEnd - ${input(0)}.selectionStart`)).toBe(3);
@@ -566,7 +662,7 @@ describe("InlineNumber field in the real window", () => {
       app.ui(`getComputedStyle(document.querySelector(${part(0, ".k-inline-num-box")})).zIndex`);
     // at rest and within its room, the box is not raised over its neighbours
     expect(await zIndex()).toBe("auto");
-    click(await centre(0, ".k-inline-num-box"));
+    await clickBox(0);
     await vi.waitFor(async () => expect(await typing(0)).toBe(true), { timeout: INPUT_WAIT_MS });
     type("-1234567890");
     await app.waitFor(`${input(0)}.value === "-1234567890"`, { label: "typed" });
@@ -592,7 +688,7 @@ describe("InlineNumber field in the real window", () => {
 
   it("Esc while typing puts the value back, and the click away after it keeps nothing", async () => {
     await set(0, "640");
-    click(await centre(0, ".k-inline-num-box"));
+    await clickBox(0);
     await vi.waitFor(async () => expect(await typing(0)).toBe(true), { timeout: INPUT_WAIT_MS });
     type("5");
     await shows(0, "5"); // the keys are queued input: wait for them, not for the next read
@@ -657,13 +753,13 @@ describe("InlineNumber field in the real window", () => {
     const heldTips = (await app.ui(
       "document.querySelectorAll('.k-inline-num-error').length",
     )) as number;
-    click(await centre(0, ".k-inline-num-box"));
+    await clickBox(0);
     await vi.waitFor(async () => expect(await typing(0)).toBe(true), { timeout: INPUT_WAIT_MS });
     type("5");
     await scrubBy(await centre(0, ".k-inline-num-name"), 40);
     expect(await value(0)).toBe("15");
     // an entry that is not a value is dropped, with no error on the way
-    click(await centre(0, ".k-inline-num-box"));
+    await clickBox(0);
     await vi.waitFor(async () => expect(await typing(0)).toBe(true), { timeout: INPUT_WAIT_MS });
     type("abc");
     await scrubBy(await centre(0, ".k-inline-num-name"), 40);
@@ -713,7 +809,7 @@ describe("InlineNumber field in the real window", () => {
 
   it("the mixed field shows a dash; typing sets one value", async () => {
     expect(await value(2)).toBe("–");
-    click(await centre(2, ".k-inline-num-box"));
+    await clickBox(2);
     await vi.waitFor(async () => expect(await typing(2)).toBe(true), { timeout: INPUT_WAIT_MS });
     expect(await value(2)).toBe("");
     type("1.5");
@@ -752,7 +848,7 @@ describe("InlineNumber field in the real window", () => {
 
   it("a disabled field takes no focus, no typing and no scrub", async () => {
     expect(await app.ui(`${input(3)}.disabled`)).toBe(true);
-    click(await centre(3, ".k-inline-num-box"));
+    await clickBox(3);
     await scrubBy(await centre(3, ".k-inline-num-name"), 40);
     expect(await typing(3)).toBe(false);
     expect(await value(3)).toBe("0");

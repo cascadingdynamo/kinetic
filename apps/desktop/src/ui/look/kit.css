@@ -770,6 +770,73 @@ textarea {
   flex-wrap: wrap;
 }
 
+/* DialogFoot: the dialog's own feedback at the left, in a slot always held one control tall, so a
+   message never moves the actions at the right (Settings, New Project). */
+.k-dialogfoot {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: var(--k-space-3);
+  min-width: 0;
+}
+.k-dialogfoot-said {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: var(--k-space-2);
+  min-width: 0;
+  min-height: var(--k-control-h);
+}
+.k-dialogfoot-actions {
+  display: flex;
+  flex: none;
+  gap: var(--k-space-2);
+}
+
+/* HeaderRow: one control tall whatever it holds: the label, the search (filling the row or one
+   width) and the ⋯ menu's spot at the end, held empty while there is no menu. */
+.k-headrow {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--k-space-2);
+  min-height: var(--k-control-h);
+}
+.k-headrow--bar {
+  padding: var(--k-space-2) var(--k-space-3) var(--k-space-2) var(--k-space-4);
+  border-bottom: var(--k-line-w) solid var(--k-line);
+}
+.k-headrow-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--k-dim);
+  font-size: var(--k-text-sm);
+}
+.k-headrow-search {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.k-headrow-search--fixed {
+  flex: none;
+  width: var(--k-headrow-search-w);
+}
+.k-headrow-more {
+  display: flex;
+  flex: none;
+  min-width: var(--k-control-h);
+  height: var(--k-control-h);
+}
+
+/* SearchField: its clear X has a place always kept. */
+.k-searchfield-clear {
+  display: flex;
+  width: var(--k-control-h-sm);
+  height: var(--k-control-h-sm);
+}
+
 /* ---------- RowButton ---------- */
 
 /* Zero specificity: the list that owns the row sets its padding, gap and alignment in its own class. */
@@ -1744,6 +1811,110 @@ textarea {
   text-overflow: ellipsis;
 }
 
+/* ---------- CardPicker ---------- */
+
+/* A box as tall as the rows the full list needs (at most 2.5, set by the component through
+   --k-cardpicker-rows and -gaps), scrolling inside; its scrollbar's room is always held, so a
+   longer list or a filter never moves the cards sideways. Columns come from CARD_COLUMNS through
+   --k-cardpicker-cols; every card is one size. */
+.k-cardpicker {
+  height: calc(
+    var(--k-cardpicker-rows) *
+    var(--k-cardpicker-card-h) +
+    var(--k-cardpicker-gaps) *
+    var(--k-space-2)
+  );
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+}
+.k-cardpicker-grid {
+  display: grid;
+  grid-template-columns: repeat(var(--k-cardpicker-cols), minmax(0, 1fr));
+  grid-auto-rows: var(--k-cardpicker-card-h);
+  gap: var(--k-space-2);
+}
+.k-cardpicker-grid > .k-tip-anchor {
+  display: grid;
+  min-width: 0;
+}
+.k-cardpicker-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--k-space-1);
+  min-width: 0;
+  padding: var(--k-space-2);
+  border: var(--k-line-w) solid var(--k-line);
+  border-radius: var(--k-radius);
+  background: var(--k-panel);
+  color: var(--k-dim);
+  cursor: pointer;
+  transition:
+    background-color var(--k-dur-fast) var(--k-ease),
+    border-color var(--k-dur-fast) var(--k-ease),
+    color var(--k-dur-fast) var(--k-ease);
+}
+.k-cardpicker-card:hover {
+  border-color: var(--k-line-strong);
+  color: var(--k-text);
+}
+/* the SegmentedControl's chosen look: the accent tint ringed in --k-dim (3:1, WCAG 1.4.11) */
+.k-cardpicker-card[aria-checked="true"] {
+  border-color: transparent;
+  background: var(--k-accent-fill);
+  box-shadow: var(--k-shadow-seg-chosen);
+  color: var(--k-text);
+  cursor: default;
+}
+/* drawn inside the card: the scrolling box would clip a ring outside it */
+.k-cardpicker-card:focus-visible {
+  outline: var(--k-focus);
+  outline-offset: calc(var(--k-focus-offset) * -1);
+}
+.k-cardpicker-thumb {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 100%;
+  height: var(--k-cardpicker-thumb-h);
+}
+/* the item's shape: its long side --k-cardpicker-thumb-long, the other at its aspect */
+.k-cardpicker-frame {
+  display: block;
+  width: calc(var(--k-cardpicker-thumb-long) * var(--k-cardpicker-fw));
+  height: calc(var(--k-cardpicker-thumb-long) * var(--k-cardpicker-fh));
+  overflow: hidden;
+  border: var(--k-line-w) solid var(--k-line-strong);
+  border-radius: var(--k-radius-cardpicker-frame);
+  background: var(--k-bg);
+}
+.k-cardpicker-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.k-cardpicker-name {
+  display: block;
+  width: min(var(--k-cardpicker-name-w), 100%);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  text-align: center;
+  font-size: var(--k-text-md);
+  font-weight: 500;
+}
+/* nothing shown (a search that matches nothing): one faint line in the middle of the same box */
+.k-cardpicker-empty {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  margin: 0;
+  color: var(--k-faint);
+  font-size: var(--k-text-sm);
+}
+
 /* ---------- Toggle ---------- */
 
 .k-toggle {
@@ -2167,6 +2338,14 @@ button.k-status-item:hover {
   flex-direction: column;
   align-items: flex-start;
   gap: var(--k-space-2);
+}
+/* the showcase's CardPickers, the side column's width; the two samples apart, so their boxes read
+   as two (the column has room under it: the page keeps its height) */
+.k-kit-cardpickers {
+  align-items: stretch;
+}
+.k-kit-cardpickers > .k-cardpicker + .k-cardpicker {
+  margin-top: var(--k-space-4);
 }
 .k-kit-menu {
   align-self: flex-start;

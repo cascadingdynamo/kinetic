@@ -12,6 +12,7 @@ import { copyExample } from "../helpers/example.js";
 import {
   ANIMATIONS_DONE,
   type AppHarness,
+  clickOn,
   EXAMPLE_PROJECT,
   launchApp,
   newProfileDir,
@@ -34,14 +35,14 @@ afterEach(async () => {
 /** Opens the restart question from the badge and waits until it has finished opening. */
 async function promptFromBadge(a: AppHarness) {
   const shown = a.expectChange(PROMPT);
-  await click(a, "[data-status=restart] button");
+  await clickOn(a, "[data-status=restart] button");
   await shown;
   await a.waitFor(ANIMATIONS_DONE, { label: "the open animation finished" });
 }
 
 async function restartFromBadge(a: AppHarness) {
   await promptFromBadge(a);
-  await click(a, "[data-confirm-ok]");
+  await clickOn(a, "[data-confirm-ok]");
 }
 
 const RUNS = "kinetic.output.runsKept";
@@ -54,20 +55,6 @@ const PROMPT = "!!document.querySelector('[data-confirm-host] dialog[open]')";
 const PROMPT_TEXT = "document.querySelector('[data-confirm-host] .k-confirm-text')?.textContent";
 const BADGE = "document.querySelector('[data-status=restart] button')";
 const OPEN_DIALOGS = "document.querySelectorAll('dialog[open]').length";
-
-/** Clicks the middle of `selector` as a pointer would (window coordinates: zoomed). */
-async function click(a: AppHarness, selector: string) {
-  const css = (await a.ui(`(() => {
-    const r = document.querySelector(${JSON.stringify(selector)})?.getBoundingClientRect();
-    return r ? [r.x + r.width / 2, r.y + r.height / 2] : null;
-  })()`)) as [number, number] | null;
-  if (!css) throw new Error(`nothing to click: ${selector}`);
-  const zoom = await a.zoom();
-  const [x, y] = [css[0] * zoom, css[1] * zoom];
-  a.input({ type: "mouseMove", x, y });
-  a.input({ type: "mouseDown", x, y, button: "left", clickCount: 1 });
-  a.input({ type: "mouseUp", x, y, button: "left", clickCount: 1 });
-}
 
 async function openSettings(a: AppHarness) {
   const open = a.expectChange(DIALOG);
@@ -91,11 +78,11 @@ const set = (a: AppHarness, id: string, value: unknown) =>
 
 /** Types `text` over the number field of a setting's row and presses Enter (it saves on Enter). */
 async function typeNumber(a: AppHarness, section: string, id: string, text: string) {
-  await click(a, `[data-settings] .k-seclist-item[data-value=${section}]`);
+  await clickOn(a, `[data-settings] .k-seclist-item[data-value=${section}]`);
   await a.waitFor(`document.querySelector('.k-settings-pane')?.dataset.section === '${section}'`, {
     label: `the ${section} section is shown`,
   });
-  await click(a, `[data-settings] [data-setting="${id}"] input[type=text]`);
+  await clickOn(a, `[data-settings] [data-setting="${id}"] input[type=text]`);
   press(a, "A", ["control"]);
   for (const ch of text) press(a, ch);
   press(a, "Enter");
@@ -136,7 +123,7 @@ describe("the restart prompt and badge", () => {
     expect(await app.ui(RECTS)).toBe(before);
 
     const gone = app.expectChange(`!${PROMPT}`);
-    await click(app, "[data-confirm-cancel]");
+    await clickOn(app, "[data-confirm-cancel]");
     await gone;
     await app.whenSettled();
     // no second prompt
@@ -209,7 +196,7 @@ describe("the restart prompt and badge", () => {
     expect(await app.ui(PROMPT_TEXT)).toContain(
       "Kinetic saves hello-short, then closes and opens it again. Undo history starts fresh.",
     );
-    await click(app, "[data-confirm-ok]");
+    await clickOn(app, "[data-confirm-ok]");
     // the restart is one call to main, which whenSettled waits for
     await app.whenSettled();
     // until the app exits (here the exit is only recorded), the prompt stays, busy
@@ -354,7 +341,7 @@ describe("Restart Kinetic Afterwards on the import and Reset All questions", () 
 
   /** Picks the Settings ⋯ menu item that starts with `words`, and waits for the question. */
   async function ask(a: AppHarness, words: string) {
-    await click(a, "[data-settings-more]");
+    await clickOn(a, "[data-settings-more]");
     await a.waitFor("!!document.querySelector('[role=menu] [role=menuitem]')", {
       label: "the ⋯ menu",
     });
@@ -365,7 +352,7 @@ describe("Restart Kinetic Afterwards on the import and Reset All questions", () 
       item?.setAttribute('data-test-pick', '');
       return 0;
     })()`);
-    await click(a, "[data-test-pick]");
+    await clickOn(a, "[data-test-pick]");
     await a.waitFor(ASKING, { label: "the question" });
     await a.waitFor(ANIMATIONS_DONE, { label: "the question finished opening" });
   }
@@ -377,11 +364,11 @@ describe("Restart Kinetic Afterwards on the import and Reset All questions", () 
     await ask(app, "Import Settings");
     expect(await boxLabel(app)).toBe("Restart Kinetic Afterwards");
     expect(await app.ui(`document.querySelector(${JSON.stringify(BOX)}).checked`)).toBe(false);
-    await click(app, BOX);
+    await clickOn(app, BOX);
     await app.waitFor(`document.querySelector(${JSON.stringify(BOX)}).checked`, {
       label: "the box is ticked",
     });
-    await click(app, "[data-confirm-ok]");
+    await clickOn(app, "[data-confirm-ok]");
     await app.whenSettled();
     // the restart ended (relaunch and exit), or it failed and said why
     const FAILED = "Couldn't save before restarting, so Kinetic is still running";
@@ -412,7 +399,7 @@ describe("Restart Kinetic Afterwards on the import and Reset All questions", () 
     await ask(app, "Reset All");
     expect(await boxLabel(app)).toBe("Restart Kinetic Afterwards");
     const closed = app.expectChange(NOT_ASKING);
-    await click(app, "[data-confirm-ok]");
+    await clickOn(app, "[data-confirm-ok]");
     await closed;
     await app.whenSettled();
     expect(await app.ui(`window.__kineticTest.settings.getValue("${RUNS}")`)).toBe(10);
@@ -431,12 +418,12 @@ describe("Restart Kinetic Afterwards on the import and Reset All questions", () 
     await ask(app, "Import Settings");
     expect(await boxLabel(app)).toBe(null);
     let closed = app.expectChange(NOT_ASKING);
-    await click(app, "[data-confirm-cancel]");
+    await clickOn(app, "[data-confirm-cancel]");
     await closed;
     await ask(app, "Reset All");
     expect(await boxLabel(app)).toBe(null);
     closed = app.expectChange(NOT_ASKING);
-    await click(app, "[data-confirm-cancel]");
+    await clickOn(app, "[data-confirm-cancel]");
     await closed;
   });
 
@@ -466,11 +453,11 @@ describe("Restart Kinetic Afterwards on the import and Reset All questions", () 
       })()`);
     const idle = JSON.parse((await look()) as string);
     expect(idle[2]).toEqual(["Import"]);
-    await click(app, BOX);
+    await clickOn(app, BOX);
     await app.waitFor(`document.querySelector(${JSON.stringify(BOX)}).checked`, {
       label: "the box is ticked",
     });
-    await click(app, "[data-confirm-ok]");
+    await clickOn(app, "[data-confirm-ok]");
     await app.waitFor("document.querySelector('[data-confirm-ok]').disabled", { label: "busy" });
     const running = JSON.parse((await look()) as string);
     await app.ui("(window.__finishRun(), 0)");
@@ -512,7 +499,7 @@ describe("Restart Kinetic Afterwards on the import and Reset All questions", () 
       reasons: ["activeModalDialog"],
     });
     const closed = app.expectChange(NOT_ASKING);
-    await click(app, "[data-confirm-ok]");
+    await clickOn(app, "[data-confirm-ok]");
     await closed;
     await app.waitFor("window.__saidWhile.length > 0", { label: "the footer said it" });
     expect(await app.ui("window.__saidWhile[0]")).toBe(false);

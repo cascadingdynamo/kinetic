@@ -20,6 +20,7 @@ import type {
   SettingsFileProblem,
 } from "./settings-transfer.js";
 import type { AppState } from "./state-schema.js";
+import type { CreateResult, NewProjectRequest, TemplateDef } from "./templates/index.js";
 
 /** What main sends the UI when a project opens, reloads or disappears. */
 /** project.json's bytes before and after a write, as SHA-256 hex (main keeps the bytes). */
@@ -274,7 +275,7 @@ export interface KineticBridge {
     /** Sets the window title (the title bar and task switcher). */
     setTitle(title: string): Promise<void>;
     /** Tells main whether a question is open in the page: while true, main holds the window's
-        close (the OS's close, Ctrl+Q) and sends `onCloseBlocked` instead. */
+        close (the OS's close) and sends `onCloseBlocked` instead. */
     setCloseHeld(held: boolean, unsaved?: number): Promise<void>;
     /** Calls `cb` when main held a close of the window; returns the unsubscribe function. */
     onCloseBlocked(cb: () => void): () => void;
@@ -298,8 +299,28 @@ export interface KineticBridge {
     /** Shows the folder picker; the chosen folder, or null when cancelled. */
     openDialog(): Promise<string | null>;
     open(dir: string): Promise<OpenResult>;
+    /**
+     * Where New Project starts: `parent` as given, else the folder the last new project was made
+     * in, else Documents/Kinetic; and the names already in it (`taken`, files and folders), so
+     * the dialog can pick a free one.
+     */
+    newDefaults(parent?: string): Promise<{ parent: string; taken: string[] }>;
+    /**
+     * Makes a project from a template and opens it. On success the folder is remembered as the
+     * next default and the project is open (Recent and the payload follow) when this resolves; an
+     * open that fails comes back as `reason: "openFailed"` with the open's own `failure`. `message` is
+     * for Output only.
+     */
+    create(req: NewProjectRequest): Promise<CreateResult>;
+    /** The system folder picker (with a New Folder button) starting at `start`; null when cancelled. */
+    chooseParent(start: string): Promise<string | null>;
     /** Closes the open project (the next launch starts at the start screen). */
     close(): Promise<void>;
+    /**
+     * Test hooks only (absent otherwise): registers these templates in main's registry too, so
+     * Create finds templates a test added to the page's registry. Ids are `<owner>.<name>`.
+     */
+    testRegisterTemplates?(defs: TemplateDef[]): Promise<void>;
     /** Calls `cb` for each project payload; returns the unsubscribe function. */
     onPayload(cb: (p: ProjectPayload) => void): () => void;
     /** Calls `cb` with each save of project.json by another program (`ProjectOutsideChange`). */

@@ -196,6 +196,7 @@ export async function processesGone(pids: number[], boundMs: number): Promise<vo
   for (;;) {
     const left = pids.filter((p) => p !== process.pid && running(p));
     if (left.length === 0) return;
+    // timing-budget: a hang bound, named (processes still running after the quit)
     if (Date.now() > deadline) {
       throw new Error(`processes ${left.join(", ")} still ran ${boundMs}ms after the app quit`);
     }

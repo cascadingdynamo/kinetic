@@ -3,7 +3,7 @@
  * Starts the real window app off-screen and answers JSON commands over Node IPC, so tests
  * evaluate JS in the UI window, send real input events and capture its pixels.
  */
-import { readFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   clipboard,
@@ -21,6 +21,7 @@ import { UI_URL } from "../../src/main/ui-window.js";
 import { startWindowApp } from "../../src/main/window-app.js";
 import { BARRIER_INPUT, barrierIds } from "../../src/ui/test-hooks.js";
 import { trackMainWork, workTracker } from "./main-settled.js";
+import { rendererLoss } from "./renderer-loss.js";
 
 type AppInput = MouseInputEvent | MouseWheelInputEvent | KeyboardInputEvent;
 
@@ -52,10 +53,45 @@ type Cmd =
   | { id: number; cmd: "reducedMotion"; on: boolean }
   | { id: number; cmd: "axNode"; selector: string }
   | { id: number; cmd: "crashRenderer" }
+  | { id: number; cmd: "rendererPid" }
   | { id: number; cmd: "reload"; timeoutMs: number }
   | { id: number; cmd: "quit" };
 
 const send = (m: unknown) => process.send?.(m);
+/** The commands that act on the page the test built (refused once it is gone: see outsideLoss). */
+const PAGE_STEPS = new Set<Cmd["cmd"]>([
+  "eval",
+  "barrier",
+  "handled",
+  "capture",
+  "dragFiles",
+  "reducedMotion",
+  "axNode",
+  "reload",
+]);
+/** Available memory now, in MB (Linux; null elsewhere or unreadable). */
+const availableMb = (): number | null => {
+  try {
+    const kb = /^MemAvailable:\s+(\d+) kB/m.exec(readFileSync("/proc/meminfo", "utf8"))?.[1];
+    return kb ? Math.round(Number(kb) / 1024) : null;
+  } catch {
+    return null;
+  }
+};
+/**
+ * Notes a renderer loss the test did not cause for the integration runner's summary (one JSON
+ * line in KINETIC_RENDERER_LOSSES, which the runner sets; #217). Never fails the step itself.
+ */
+const noteLoss = (reason: string, exitCode: number): void => {
+  const file = process.env.KINETIC_RENDERER_LOSSES;
+  if (!file) return;
+  try {
+    appendFileSync(
+      file,
+      `${JSON.stringify({ file: process.env.KINETIC_TEST_FILE || undefined, reason, exitCode, availableMb: availableMb() })}\n`,
+    );
+  } catch {}
+};
 /** Attaches the DevTools protocol to the window's page once, for the commands that use it. */
 const attachDebugger = (wc: Electron.WebContents) => {
   if (!wc.debugger.isAttached()) wc.debugger.attach("1.3");
@@ -319,11 +355,25 @@ startWindowApp({
   wc.on("did-start-navigation", (d) => {
     if (d.isMainFrame && !d.isSameDocument) navigations++;
   });
+  // Renderer losses the test asked for (`crashRenderer`) not yet seen; any other loss is one the
+  // test did not cause: a kill from outside (on the dev machine, earlyoom ending the renderer
+  // under memory pressure from the whole machine, #197), noted for the run's summary, or the
+  // renderer crashing by itself, named as a crash. The app's crash recovery then reloads the page, so the test's page
+  // state is gone and every later page step fails with this, rather than as Electron's "Render
+  // frame was disposed" or as a later wait that never comes true on the new page.
+  let ownKills = 0;
+  let outsideLoss: string | undefined;
   // first in line: the app's own crash recovery reloads from its listener, and that navigation
   // must find the crash already counted
   wc.prependListener("render-process-gone", (_e, d) => {
     gone++;
     goneReason = d.reason;
+    if (ownKills > 0) ownKills--;
+    else {
+      const loss = rendererLoss(d.reason, d.exitCode, availableMb());
+      outsideLoss ??= loss.message;
+      if (loss.outside) noteLoss(d.reason, d.exitCode);
+    }
   });
   /** An error that says the page itself went (crashed, navigated, failed to load). */
   const pageLost = (message: string) => Object.assign(new Error(message), { pageLost: true });
@@ -335,20 +385,23 @@ startWindowApp({
    */
   const pageBound = <T>(
     what: string,
-    boundMs: number,
+    boundMs: number | null,
     navigation: boolean,
     step: () => Promise<T>,
     valid: (v: T) => boolean = () => true,
+    isLoss: (e: Error) => boolean = () => true,
   ): Promise<T> =>
     new Promise<T>((resolve, reject) => {
       const nav0 = navigations;
       const gone0 = gone;
       const lost = () =>
-        gone !== gone0 || wc.isCrashed()
-          ? pageLost(`${what}: the page's renderer is gone (${goneReason || "crashed"})`)
-          : navigation && navigations !== nav0
-            ? pageLost(`${what}: the page navigated away (a reload or a load) before it finished`)
-            : null;
+        gone !== gone0 && outsideLoss
+          ? pageLost(`${what}: ${outsideLoss}`)
+          : gone !== gone0 || wc.isCrashed()
+            ? pageLost(`${what}: the page's renderer is gone (${goneReason || "crashed"})`)
+            : navigation && navigations !== nav0
+              ? pageLost(`${what}: the page navigated away (a reload or a load) before it finished`)
+              : null;
       let done = false;
       let grace: ReturnType<typeof setTimeout> | undefined;
       /** Ends the step once: false if it has already ended. */
@@ -379,9 +432,12 @@ startWindowApp({
         if (isMainFrame) fail(pageLost(`${what}: the page failed to load (${code} ${desc})`));
       };
       // the bound: fails the step (a timer that rejects, not a sleep)
-      const timer = setTimeout(() => {
-        if (!done) fail(new Error(`${what}: no answer from the page in ${boundMs}ms`));
-      }, boundMs);
+      const timer =
+        boundMs === null
+          ? undefined
+          : setTimeout(() => {
+              if (!done) fail(new Error(`${what}: no answer from the page in ${boundMs}ms`));
+            }, boundMs);
       // after the counters' own listeners (added first), so lost() sees the event counted
       wc.on("render-process-gone", onLost);
       wc.on("did-start-navigation", onLost);
@@ -403,7 +459,12 @@ startWindowApp({
       step().then(
         (v) =>
           ended(valid(v) ? null : new Error(`${what}: the page answered ${JSON.stringify(v)}`), v),
-        (err: unknown) => ended(err instanceof Error ? err : new Error(String(err))),
+        (err: unknown) => {
+          const e = err instanceof Error ? err : new Error(String(err));
+          // the page's own error (a script that throws) is the answer: no wait for a loss report
+          if (isLoss(e)) ended(e);
+          else fail(lost() ?? e);
+        },
       );
     });
   // One barrier at a time; each waits for its own marker by number (see barrierIds), so a marker
@@ -460,9 +521,20 @@ startWindowApp({
       throw e;
     });
   const handle = async (c: Cmd): Promise<unknown> => {
+    // the page the test built is gone (see outsideLoss): no page step can go on from it
+    if (outsideLoss && PAGE_STEPS.has(c.cmd)) throw pageLost(`${c.cmd}: ${outsideLoss}`);
     switch (c.cmd) {
       case "eval":
-        return await wc.executeJavaScript(c.js);
+        // in pageBound with no bound of its own (some evals are page waits with theirs): a crash
+        // or an outside kill fails it by name, not as Electron's "Render frame was disposed"
+        return await pageBound(
+          "eval",
+          null,
+          false,
+          () => wc.executeJavaScript(c.js) as Promise<unknown>,
+          () => true,
+          (e) => /^Render frame was disposed/.test(e.message),
+        );
       case "input":
         wc.sendInputEvent(c.ev);
         return { ok: true };
@@ -587,9 +659,12 @@ startWindowApp({
       }
       case "crashRenderer":
         // Killed from outside, as the OS or an out-of-memory killer would; forcefullyCrashRenderer
-        // hangs here without ever reporting the process gone.
+        // hangs here without ever reporting the process gone. Counted as the test's own loss.
+        ownKills++;
         process.kill(wc.getOSProcessId(), "SIGKILL");
         return { ok: true };
+      case "rendererPid":
+        return wc.getOSProcessId();
       case "quit":
         throw new Error("quit is answered by the app's quit itself");
     }

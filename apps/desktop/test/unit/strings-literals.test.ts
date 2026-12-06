@@ -101,6 +101,8 @@ const OPT_OUTS: Record<string, OptOut> = {
   },
   'layout/targets.ts: const key = `${sh}|${[...groups].sort().join(",")}`;': TREE_SIGNATURE,
   'look/kit/Button.tsx: .join(" ");': CLASS_LIST,
+  'look/kit/HeaderRow.tsx: <div className={["k-headrow", bar && "k-headrow--bar", className].filter(Boolean).join(" ")}>':
+    CLASS_LIST,
   'look/kit/IconButton.tsx: .join(" ");': CLASS_LIST,
   'look/kit/EmptyState.tsx: .join(" ");': CLASS_LIST,
   'look/kit/Notice.tsx: .join(" ");': CLASS_LIST,
@@ -136,6 +138,8 @@ const OPT_OUTS: Record<string, OptOut> = {
   'palette/keys.ts: return e.ctrlKey && e.key.toLowerCase() === "k";': KEY_MATCH,
   'commands/registry.ts: const q = query.toLowerCase().replace(/\\s+/g, "");': SEARCH,
   "commands/registry.ts: const t = text.toLowerCase();": SEARCH,
+  'new-project/new-project-state.ts: return s.normalize("NFD").replace(/\\p{M}/gu, "").toLowerCase().trim();':
+    "case- and accent-blind matching for the template search, not words",
   'look/motion.ts: return Math.round(Number(m[1]) * (m[2]?.toLowerCase() === "s" ? 1000 : 1));':
     "reads a CSS time unit (s or ms), not words",
   'command-errors.ts: .join("\\n");':

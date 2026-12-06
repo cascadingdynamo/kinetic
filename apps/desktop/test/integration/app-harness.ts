@@ -5,9 +5,10 @@
  */
 import { appendFileSync, mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { KeyboardInputEvent, MouseInputEvent, MouseWheelInputEvent } from "electron";
-import { afterAll } from "vitest";
+import { afterAll, expect } from "vitest";
 import { copyExample, removeExampleCopy } from "../helpers/example.js";
 import { startDriver, withNotes } from "./electron-harness.js";
 import { inputOrder } from "./input-order.js";
@@ -60,6 +61,65 @@ export function typeText(a: Pick<AppHarness, "input">, text: string): void {
   for (const ch of text) {
     const { keyCode, shift } = keyFor(ch);
     press(a, keyCode, shift ? ["shift"] : []);
+  }
+}
+
+/** What `clickOn` clicks: a CSS selector, or `{ js }` for an expression that gives the element. */
+export type ClickTarget = string | { js: string };
+
+/**
+ * A real mouse click at the centre of an element, checked first: the element is scrolled into
+ * view when its centre is outside the page (the Windows CI runner's 1024x768 screen shrinks the
+ * window, and a control below the fold took the click nowhere, which failed later as "the focus is
+ * not on the checkbox", #152), then `elementFromPoint` at the centre must give the element or
+ * something inside it. When it does not, this fails at the click, naming what is there instead.
+ * The page's coordinates are zoomed by Interface Size; the events take window coordinates, so the
+ * point is multiplied by the zoom. Sends mouseMove, then press and release (`clickCount` presses
+ * for a double click). Only sends input, as `input` does: `settle()` before reading its effect.
+ * Every real-window test clicks an element through this; a click at a place that is no element's
+ * centre (a drag, a backdrop, a point measured in a band) needs a `// raw-click: <reason>` line
+ * above (a unit test checks).
+ */
+export async function clickOn(
+  a: Pick<AppHarness, "ui" | "zoom" | "input">,
+  target: ClickTarget,
+  opts: { button?: "left" | "right" | "middle"; clickCount?: number } = {},
+): Promise<void> {
+  const { button = "left", clickCount = 1 } = opts;
+  const el =
+    typeof target === "string"
+      ? `document.querySelector(${JSON.stringify(target)})`
+      : `(${target.js})`;
+  const name = typeof target === "string" ? target : target.js;
+  const m = (await a.ui(`(async () => {
+    const el = ${el};
+    if (!el) return { problem: "there is no such element" };
+    const centre = () => { const r = el.getBoundingClientRect();
+      return { r, x: r.x + r.width / 2, y: r.y + r.height / 2 }; };
+    let c = centre();
+    if (c.x < 0 || c.y < 0 || c.x >= innerWidth || c.y >= innerHeight) {
+      el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+      // the mouse is hit-tested against the scroll position the compositor has drawn, which
+      // trails the script's scroll by a frame: wait for two frames, then measure
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      c = centre();
+    }
+    if (c.r.width === 0 || c.r.height === 0)
+      return { problem: "it has no size (" + c.r.width + "x" + c.r.height + ")" };
+    const at = document.elementFromPoint(c.x, c.y);
+    if (at !== el && !el.contains(at))
+      return { problem: "a click at its centre (" + Math.round(c.x) + ", " + Math.round(c.y) +
+        ") would land on " + (at ? at.outerHTML.slice(0, 100) : "nothing") + ", not on it" };
+    return { x: c.x, y: c.y };
+  })()`)) as { problem: string } | { x: number; y: number };
+  if ("problem" in m) throw new Error(`clickOn(${name}): ${m.problem}`);
+  const zoom = await a.zoom();
+  const x = Math.round(m.x * zoom);
+  const y = Math.round(m.y * zoom);
+  a.input({ type: "mouseMove", x, y });
+  for (let n = 1; n <= clickCount; n++) {
+    a.input({ type: "mouseDown", x, y, button, clickCount: n });
+    a.input({ type: "mouseUp", x, y, button, clickCount: n });
   }
 }
 
@@ -279,6 +339,9 @@ export interface AppHarness {
   reload(): Promise<void>;
   /** Makes the UI window's renderer process crash. */
   crashRenderer(): Promise<void>;
+  /** The UI window's renderer process id, for a test that ends it from outside the app (as the
+      out-of-memory killer does), unlike `crashRenderer`, which the driver knows about. */
+  rendererPid(): Promise<number>;
   /** Sends the app a signal (SIGTERM as at logout) and waits for it to exit. */
   signal(sig: NodeJS.Signals): Promise<void>;
   /** Closes the window with no question open, as its close button does, and waits for the app
@@ -362,6 +425,8 @@ export async function launchApp(o: {
     env: {
       // golden shots must not move with the latest git tag (the status bar shows the version)
       KINETIC_TEST_APP_VERSION: "0.0.0-test",
+      // which file a renderer loss the test did not cause is noted under (app-driver.ts)
+      KINETIC_TEST_FILE: basename(expect.getState().testPath ?? ""),
       KINETIC_USER_DATA: userDataDir,
       ...(o.diagnosticsDir ? { KINETIC_DIAGNOSTICS_DIR: o.diagnosticsDir } : {}),
       KINETIC_WINDOW_SIZE: JSON.stringify({ width: o.size[0], height: o.size[1] }),
@@ -416,6 +481,7 @@ export async function launchApp(o: {
     const deadline = Date.now() + timeoutMs;
     for (;;) {
       if (await order.read(js)) return;
+      // timing-budget: a hang bound, named (waitFor's timeoutMs), not a speed claim
       if (Date.now() > deadline) {
         throw new Error(`waitFor(${label}): still false after ${timeoutMs}ms`);
       }
@@ -523,6 +589,9 @@ export async function launchApp(o: {
     async crashRenderer() {
       await driver.call({ cmd: "crashRenderer" });
     },
+    async rendererPid() {
+      return await driver.call<number>({ cmd: "rendererPid" });
+    },
     async signal(sig) {
       await driver.signal(sig);
     },
@@ -554,6 +623,7 @@ export async function launchApp(o: {
       });
       firstFrameMs = Date.now() - started;
       // a slow start passes, but stays visible: it is the #77 stall coming back
+      // timing-budget: a note in the output, never a failure
       if (firstFrameMs > INPUT_WAIT_MS) {
         (o.log ?? reportSlowStart)(
           `launch: first frame ${firstFrameMs} ms after start (over INPUT_WAIT_MS ${INPUT_WAIT_MS} ms; a cold GPU process, see FIRST_FRAME_WAIT_MS)`,

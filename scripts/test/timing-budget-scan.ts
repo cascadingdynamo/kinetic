@@ -9,8 +9,9 @@
  *   (apps/desktop/test/unit/helpers/relative-time.ts), so it follows the machine's speed;
  * - a wait for files uses fake time (`fakeTimeIo`) or `whenSettled`, not a real timeout.
  *
- * The scan works on the source with comments removed and string contents masked, so a fixture
- * string or in-page code is not seen. It reports, at the line where each starts:
+ * The scan works on the source with comments removed and the text of every string masked,
+ * template literals' too (their `${…}` code stays), so a fixture string or in-page code is not
+ * seen. It reports, at the line where each starts:
  * 1. an `expect(<x>)` followed by `.toBeLessThan(`, `.toBeGreaterThan(` or their `OrEqual`
  *    forms, where `<x>` reads the clock;
  * 2. a relational comparison (`<`, `<=`, `>`, `>=`, spaced as the formatter writes it) one of
@@ -23,7 +24,10 @@
  * file's own whose returned value reads one, whatever its parameters (`const nowMs = () => …`,
  * `function timeIt(f) { const t = performance.now(); f(); return performance.now() - t; }`);
  * or when it names a value set from one (`const t0 = …`, `t0 = …`, an object member `all: …`).
- * Found to a fixed point.
+ * Found to a fixed point. What a value or a return is set from leaves out the bodies of the
+ * callbacks in it (`new Promise((res) => { … Date.now() … })` is a promise, not a time) and the
+ * arguments of method calls on other objects (`d.page(left())`: what a method returns for a
+ * time it was given is not a time; calls on `Math` and the clocks stay).
  *
  * Not reported: a comparison whose every clock is faked where it runs. A `vi.useFakeTimers(…)`
  * call covers the innermost `describe`/`it`/`test` block around it (the whole file when it is
@@ -46,7 +50,7 @@
  * catches a hang, a ratio against a calibration loop) is marked `// timing-budget: <reason>`
  * on its line or the line before.
  */
-import { maskStrings, matchClose, stripComments } from "./sleep-scan.js";
+import { maskAllStrings, matchClose, stripComments } from "./sleep-scan.js";
 
 type Kind = "Date" | "performance" | "hrtime";
 const KINDS: readonly Kind[] = ["Date", "performance", "hrtime"];
@@ -55,11 +59,14 @@ const COMPARE = /^\s*\.\s*toBe(?:LessThan|GreaterThan)(?:OrEqual)?\s*\(/;
 const NEW_DATE = /\bnew\s+Date\s*\(\s*\)\s*\.\s*(?:getTime|valueOf)\s*\(/;
 const HRTIME = /\bprocess\s*\.\s*hrtime\b/;
 
-/** Unit and contract tests, their helpers, and the scripts' tests: what `npm test` runs. */
+/**
+ * Unit, contract and integration tests, their helpers, and the scripts' tests (#121: an
+ * integration test's wall-clock bound fails on a busy machine as a unit test's does).
+ */
 export function isTimedFile(file: string): boolean {
   if (!/\.(ts|tsx|mts|mjs)$/.test(file)) return false;
   return (
-    /^apps\/desktop\/test\/(unit|contract|helpers)\//.test(file) ||
+    /^apps\/desktop\/test\/(unit|contract|helpers|integration)\//.test(file) ||
     /^packages\/[^/]+\/test\//.test(file) ||
     /^scripts\/(?:[^/]+\/)*test\//.test(file)
   );
@@ -136,11 +143,48 @@ function functionAt(s: string, from: number): Omit<Fn, "name"> | undefined {
   return { params, returns: [rhsOf(s, at)] };
 }
 
+/**
+ * `expr` with the bodies of the function literals in it blanked: a clock read inside a callback
+ * (`new Promise((res) => { … res({ ms: Date.now() - t }) })`) is not the expression's value.
+ */
+function withoutBodies(expr: string): string {
+  let out = expr;
+  for (const m of expr.matchAll(/=>\s*\{|\bfunction\b[^{;]*\{/g)) {
+    const open = (m.index ?? 0) + m[0].length - 1;
+    const close = matchClose(out, open);
+    if (close < 0) continue;
+    out =
+      out.slice(0, open + 1) + out.slice(open + 1, close).replace(/[^\n]/g, " ") + out.slice(close);
+  }
+  return out;
+}
+
+/**
+ * `expr` with the arguments of method calls on other objects blanked (`d.page(left())`): what a
+ * method returns for a time it was given is not a time. Calls on the clocks and on `Math` stay.
+ */
+function withoutMethodArgs(expr: string): string {
+  let out = expr;
+  for (const m of expr.matchAll(/(?<![\w$.])([A-Za-z_$][\w$]*)\s*\.\s*[A-Za-z_$][\w$]*\s*\(/g)) {
+    if (/^(?:Math|performance|Date|process)$/.test(m[1] as string)) continue;
+    const open = (m.index ?? 0) + m[0].length - 1;
+    const close = matchClose(out, open);
+    if (close < 0) continue;
+    out =
+      out.slice(0, open + 1) + out.slice(open + 1, close).replace(/[^\n]/g, " ") + out.slice(close);
+  }
+  return out;
+}
+
+/** What a value or a return is set from, as far as the clock goes (see the two above). */
+const valueText = (expr: string) => withoutMethodArgs(withoutBodies(expr));
+
 /** The `return <expr>` expressions between `open` and `close`. */
 function returnsIn(s: string, open: number, close: number): string[] {
   const out: string[] = [];
   const body = s.slice(open, close < 0 ? s.length : close);
-  for (const m of body.matchAll(/\breturn\b/g)) out.push(rhsOf(s, open + (m.index ?? 0) + 6));
+  for (const m of body.matchAll(/\breturn\b/g))
+    out.push(valueText(rhsOf(s, open + (m.index ?? 0) + 6)));
   return out;
 }
 
@@ -167,7 +211,7 @@ function clocksOf(masked: string): Clocks {
     const fn = functionAt(masked, at);
     if (fn) fns.push({ name, ...fn });
     else {
-      const rhs = rhsOf(masked, at);
+      const rhs = valueText(rhsOf(masked, at));
       assigned.push({ name, rhs });
       values.push({ name, rhs });
     }
@@ -377,7 +421,7 @@ function lineAt(starts: number[], index: number): number {
 
 /** The 1-based lines of unmarked wall-clock comparisons in `src`, in order, each once. */
 export function scanTimingBudgets(src: string): number[] {
-  const masked = maskStrings(src);
+  const masked = maskAllStrings(src);
   const clocks = clocksOf(masked);
   const faked = fakeClocks(masked, stripComments(src));
   const at: number[] = [];

@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   ANIMATIONS_DONE,
   type AppHarness,
+  clickOn,
   EXAMPLE_PROJECT,
   launchApp,
   newProfileDir,
@@ -46,20 +47,6 @@ const stop = async (a: AppHarness) => {
   await a.quit();
 };
 
-/** Clicks a control as a pointer would (the page's coordinates are zoomed by Interface Size). */
-async function click(a: AppHarness, selector: string) {
-  const css = (await a.ui(`(() => {
-    const r = document.querySelector(${JSON.stringify(selector)})?.getBoundingClientRect();
-    return r ? [r.x + r.width / 2, r.y + r.height / 2] : null;
-  })()`)) as [number, number] | null;
-  if (!css) throw new Error(`nothing to click: ${selector}`);
-  const zoom = await a.zoom();
-  const at = { x: css[0] * zoom, y: css[1] * zoom };
-  a.input({ type: "mouseMove", ...at });
-  a.input({ type: "mouseDown", ...at, button: "left", clickCount: 1 });
-  a.input({ type: "mouseUp", ...at, button: "left", clickCount: 1 });
-}
-
 /** The rect of each panel's tab and of the dock itself. */
 const RECTS = `(() => {
   const r = (e) => { const b = e.getBoundingClientRect(); return [b.x, b.y, b.width, b.height].map(Math.round); };
@@ -85,12 +72,7 @@ const MENU_BOX = `(() => {
 
 /** Right-clicks the Live Checks tab and returns the tab menu's labels and measures, then closes it. */
 async function tabMenu(a: AppHarness): Promise<{ labels: string[]; box: unknown }> {
-  const [x, y] = (await a.ui(`(() => {
-    const r = document.querySelector('[data-dock] .k-tab[data-panel="checks"]').getBoundingClientRect();
-    return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)];
-  })()`)) as [number, number];
-  a.input({ type: "mouseDown", x, y, button: "right", clickCount: 1 });
-  a.input({ type: "mouseUp", x, y, button: "right", clickCount: 1 });
+  await clickOn(a, '[data-dock] .k-tab[data-panel="checks"]', { button: "right" });
   await a.waitFor("!!document.querySelector('[role=menu] [role^=menuitem]')");
   await a.waitFor(ANIMATIONS_DONE, { label: "the menu finished opening" });
   const labels = (await a.ui(MENU_LABELS)) as string[];
@@ -112,7 +94,7 @@ describe("English (UK)", () => {
     press(first, ",", ["control"]);
     await first.waitFor("!!document.querySelector('[data-settings]')");
     await first.waitFor(ANIMATIONS_DONE, { label: "the open animation finished" });
-    await click(first, "[data-settings] .k-seclist-item[data-value=appearance]");
+    await clickOn(first, "[data-settings] .k-seclist-item[data-value=appearance]");
     const row = `[data-settings] [data-setting="${LANGUAGE}"]`;
     const select = `${row} select`;
     await first.waitFor(`!!document.querySelector('${select}')`);

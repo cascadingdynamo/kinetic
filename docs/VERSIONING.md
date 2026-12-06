@@ -23,6 +23,8 @@ If a merge contains only "no release" commits, nothing is released. The first re
 
 The commit-msg hook checks every commit locally, and CI checks every pull request.
 
+Dependabot (`.github/dependabot.yml`) opens at most a few grouped update PRs a month and follows these labels: an app dependency is `fix(deps)` (it ships to users, so a patch release), a dev tool is `chore(deps-dev)` and a GitHub Actions update is `ci(deps)` (no release). Electron major versions are left out; we take those on purpose, tested on Windows and Linux. Its PRs go through the same review and checks as any other, except three it can't meet: the doc-touch and roadmap checks (it can't add trailers, and its PR bodies quote upstream "Fixes #N") and the release-preview comment (its token is read-only).
+
 The extension API has its own version, `KINETIC_API_VERSION`, separate from the app version; the contract suite enforces that a change to its surface bumps it.
 
 ## Preview

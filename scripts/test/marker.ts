@@ -6,7 +6,7 @@
  * never taken for a value; and a test waits for it rather than reading it after a fixed time.
  */
 import { readFileSync } from "node:fs";
-import { vi } from "vitest";
+import { onTestFinished } from "vitest";
 
 /**
  * Code for a helper process that writes `value` (a JS expression, evaluated there; its pid by
@@ -38,14 +38,67 @@ export function jsonMarker<T = Record<string, unknown>>(marker: string): T {
   return value as T;
 }
 
-/** How long a test waits for a helper's marker: a helper process starting on a loaded machine. */
-export const MARKER_WAIT_MS = 15_000;
+/**
+ * Waits until `check` stops throwing and gives what it returned, polling every `interval` ms.
+ * It has no time bound of its own: how long a helper process takes to start, write its marker or
+ * reach a state depends on the machine's load, so a fixed number here fails on a busy one and
+ * says nothing about the code. The test's own timeout is the one hang bound. What can end the
+ * wait early is a cause that makes the event impossible: `giveUp` (called after each failed
+ * check) returns why, and the wait then fails by name, with the check's last error. When the test
+ * ends first (its timeout), the polling stops there and the test's failure says what the check
+ * last threw, rather than a bare timeout and a loop left polling into the next test. `onEnd`
+ * registers that stop (vitest's `onTestFinished`; a test of this passes its own).
+ */
+export async function waitUntil<T>(
+  check: () => T,
+  {
+    interval = 20,
+    giveUp,
+    onEnd = onTestFinished,
+  }: {
+    interval?: number;
+    giveUp?: (() => string | undefined) | undefined;
+    onEnd?: (stop: () => void) => void;
+  } = {},
+): Promise<T> {
+  let waiting = true;
+  let last: unknown;
+  let ended = false;
+  try {
+    onEnd(() => {
+      ended = true;
+      if (waiting)
+        throw new Error(`waitUntil: the test ended while waiting (last check: ${String(last)})`);
+    });
+  } catch {
+    // outside a test (a helper process): nothing ends it but the check or giveUp
+  }
+  try {
+    for (;;) {
+      try {
+        return check();
+      } catch (e) {
+        last = e;
+        const why = giveUp?.();
+        if (why) throw new Error(`${why} (last check: ${String(e)})`);
+      }
+      if (ended)
+        throw new Error(`waitUntil: the test ended while waiting (last check: ${String(last)})`);
+      await new Promise<void>((r) => setTimeout(r, interval));
+    }
+  } finally {
+    waiting = false;
+  }
+}
 
-/** Waits until `marker` reads as a value (`read` stops throwing), and returns that value. */
+/**
+ * Waits until `marker` reads as a value (`read` stops throwing), and returns that value; see
+ * `waitUntil` for what bounds it. `giveUp` as there (a writer that has already exited).
+ */
 export function waitForMarker<T = number>(
   marker: string,
   read: (marker: string) => T = markerPid as (marker: string) => T,
-  timeout = MARKER_WAIT_MS,
+  giveUp?: () => string | undefined,
 ): Promise<T> {
-  return vi.waitFor(() => read(marker), { timeout, interval: 20 });
+  return waitUntil(() => read(marker), { giveUp });
 }

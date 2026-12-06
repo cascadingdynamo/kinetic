@@ -83,6 +83,7 @@ describe("what Enter does, in words (#132)", () => {
       .map((c) => c.id);
     for (const id of dotted) expect(all.find((c) => c.id === id)?.opens, id).toBe(true);
     for (const id of [
+      "file.new",
       "file.open",
       "file.revealFolder",
       "app.shortcuts",

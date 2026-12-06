@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { KeyedFile } from "../../src/main/keyed-file.js";
 import { StateStore } from "../../src/main/state.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
-import { fakeTimeIo } from "./helpers/fake-time-io.js";
+import { fakeTimeIo, type Gate } from "./helpers/fake-time-io.js";
 
 let dir: string;
 beforeEach(() => {
@@ -21,51 +21,40 @@ afterEach(() => {
 });
 
 /**
- * An io whose writes of `name`'s temp files are counted, and held while `held` is set. `started`
- * (made by `hold`) resolves when a write reaches the hold: the signal to wait on, since the steps
- * before it run on the threadpool and take as long as the disk takes.
+ * An io whose writes of `name`'s temp files are counted once they go through, and held at a gate
+ * (`hold`) until `release`: the steps before the gate run on the threadpool and take as long as
+ * the disk takes, so a test waits for the gate's `reached`, never for a tick or a time.
  */
 function gatedIo(name: string) {
   const g = {
     writes: 0,
-    held: undefined as Promise<void> | undefined,
-    started: Promise.resolve(),
-    release: () => {},
     fail: false,
+    gate: undefined as Gate | undefined,
     hold() {
-      let reached = () => {};
-      g.started = new Promise<void>((r) => {
-        reached = r;
-      });
-      g.held = new Promise<void>((r) => {
-        g.release = () => {
-          g.held = undefined;
-          r();
-        };
-      });
-      g.reach = reached;
+      g.gate = t.hold("writeFile");
     },
-    reach: () => {},
+    release() {
+      g.gate?.release();
+    },
   };
   const t = fakeTimeIo({
     writeFile: async (path, data) => {
       const { writeFile } = await import("node:fs/promises");
       if (path.startsWith(join(dir, `${name}.`)) && path.endsWith(".tmp")) {
         g.writes++;
-        if (g.held) g.reach();
-        await g.held;
         if (g.fail) throw Object.assign(new Error("disk full"), { code: "ENOSPC" });
       }
       await writeFile(path, data);
     },
   });
-  return { g, io: t.io, busy: () => t.busy() };
+  return { g, io: t.io, settle: () => t.settle() };
 }
 
-/** Waits until the held write has started: the first write of the batch, and only it. */
-async function heldWriteStarted(g: { started: Promise<void>; writes: number }) {
-  await g.started;
-  expect(g.writes).toBe(1);
+/** Waits until the first write of the batch is held at the gate, and only it: none has gone through. */
+async function heldWriteStarted(g: { gate?: Gate | undefined; writes: number }) {
+  await g.gate?.reached;
+  expect(g.gate?.waiting()).toBe(1);
+  expect(g.writes).toBe(0);
 }
 
 const onDisk = (name: string) => JSON.parse(readFileSync(join(dir, name), "utf8"));
@@ -116,7 +105,7 @@ describe("StateStore.update", () => {
   });
 
   it("whenWritten waits for the write in flight and the folded one", async () => {
-    const { g, io } = gatedIo("state.json");
+    const { g, io, settle } = gatedIo("state.json");
     const { store } = await StateStore.load(dir, io);
     g.hold();
     void store.update({ lastProject: "/p/0" });
@@ -126,7 +115,7 @@ describe("StateStore.update", () => {
     const waiting = store.whenWritten().then(() => {
       written = true;
     });
-    await new Promise<void>((r) => setImmediate(r));
+    await settle();
     expect(written).toBe(false);
     g.release();
     await waiting;

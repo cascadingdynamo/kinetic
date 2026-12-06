@@ -31,7 +31,7 @@ import {
 } from "../../src/ui/settings/registry.js";
 import { rowBadges, SettingRow } from "../../src/ui/settings/SettingRow.js";
 import { controlKind, valueText, visibleSections } from "../../src/ui/settings/text.js";
-import { nextSaid, openView, tabView } from "../../src/ui/shell/SettingsDialog.js";
+import { nextSaid, openView, SettingsDialog, tabView } from "../../src/ui/shell/SettingsDialog.js";
 import { useStore } from "../../src/ui/store.js";
 
 const UI_SCALE = coreSetting("kinetic.appearance.uiScale", "number");
@@ -431,6 +431,26 @@ describe("a setting with no row reset (the language)", () => {
     expect(row).toContain("| none |");
     expect(md.split("\n").find((l) => l.includes("`kinetic.appearance.uiScale`"))).not.toContain(
       "| none |",
+    );
+  });
+});
+
+describe("the dialog's layout comes from the kit (shared with New Project)", () => {
+  const html = () => renderToStaticMarkup(createElement(SettingsDialog, { open: true }));
+
+  it("the footer is the kit's DialogFoot: the feedback slot, then Done", () => {
+    expect(html()).toMatch(
+      /<footer class="k-dialog-foot"><div class="k-dialogfoot"><div class="k-dialogfoot-said k-settings-said">.*<\/div><div class="k-dialogfoot-actions"><button[^>]*data-settings-done/,
+    );
+  });
+
+  it("the line under the header is the kit's HeaderRow: the search filling it, then ⋯", () => {
+    const out = html();
+    expect(out).toMatch(
+      /<div class="k-headrow k-headrow--bar k-settings-bar"><div class="k-headrow-search"><div class="k-searchfield k-settings-search" data-settings-search="true">/,
+    );
+    expect(out).toMatch(
+      /<span class="k-headrow-more"><span class="k-tip-anchor"><button[^>]*data-settings-more/,
     );
   });
 });

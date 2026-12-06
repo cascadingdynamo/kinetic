@@ -5,12 +5,53 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
 // @ts-expect-error plain .mjs script
 import { procState } from "../heavy-lock.mjs";
-import { jsonMarker, markerCode, markerPid, waitForMarker, writeMarker } from "./marker.js";
+import {
+  jsonMarker,
+  markerCode,
+  markerPid,
+  waitForMarker,
+  waitUntil,
+  writeMarker,
+} from "./marker.js";
 
 const dir = mkdtempSync(join(tmpdir(), "kinetic-marker-test-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 describe("reading a marker (#158, #164)", () => {
+  // A wait the test outlives stops at the test's end and fails the test with the check's last
+  // error. it.fails: that failure is the point (the hook's error is the test's).
+  it.fails("waitUntil fails the test that ended while it waited, naming the last check", async () => {
+    void waitUntil(() => {
+      throw new Error("not yet");
+    }).catch(() => {});
+    await new Promise((r) => setTimeout(r, 0));
+  });
+  it("waitUntil stops polling at the test's end, naming the last check", async () => {
+    vi.useFakeTimers();
+    try {
+      let checks = 0;
+      let stop = () => {};
+      const waiting = waitUntil(
+        () => {
+          checks++;
+          throw new Error("not yet");
+        },
+        { interval: 20, onEnd: (s) => (stop = s) },
+      ).catch((e: unknown) => e);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(checks).toBeGreaterThan(1);
+      // the test's end: its hook fails it, naming the last check
+      expect(stop).toThrow(/the test ended while waiting \(last check: Error: not yet\)/);
+      await vi.advanceTimersByTimeAsync(20);
+      expect(String(await waiting)).toMatch(/the test ended while waiting/);
+      const seen = checks;
+      await vi.advanceTimersByTimeAsync(200);
+      expect(checks).toBe(seen);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("markerPid refuses anything but a whole pid", () => {
     const m = join(dir, "pid");
     for (const bad of ["", "12x", "0", "-3", " 12", "1.5"]) {
