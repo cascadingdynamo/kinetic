@@ -19,7 +19,7 @@ import type { ProjectBatchMeta, ProjectPayload } from "../../src/shared/bridge.j
 import { componentTable } from "../../src/shared/component-table.js";
 import { replaceSelection } from "../../src/shared/selection.js";
 import { setLocale } from "../../src/shared/strings/index.js";
-import { runCommand } from "../../src/ui/commands/registry.js";
+import { runBy, runCommand } from "../../src/ui/commands/registry.js";
 import {
   activateExtensions,
   createKineticApi,
@@ -536,6 +536,31 @@ describe("whose track an extension's batch is on (the user started it, or not)",
     );
     await runCommand("ext.nudge", { by: "agent:helper" });
     expect(trackOfLast()).toBe("others");
+  });
+
+  it("a command an agent's run starts through api.runCommand is still the agent's (30C fix check M3)", async () => {
+    open();
+    const api = apiWithLabel();
+    const seen: (string | undefined)[] = [];
+    offs.push(
+      api.registerCommand({
+        id: "ext.outer",
+        title: api.t("ext.change.nudge"),
+        category: "View",
+        run: () => api.runCommand("ext.inner"),
+      }),
+      api.registerCommand({
+        id: "ext.inner",
+        title: api.t("ext.change.nudge"),
+        category: "View",
+        run: () => {
+          seen.push(runBy());
+        },
+      }),
+    );
+    await runCommand("ext.outer", { by: "agent:helper" });
+    // the agent's name, not the extension's: the History and MCP name who asked
+    expect(seen).toEqual(["agent:helper"]);
   });
 
   it("a command that hasn't settled stops being the user's once they press elsewhere", async () => {

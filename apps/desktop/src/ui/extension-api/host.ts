@@ -1058,10 +1058,11 @@ function buildApi(owner: string, deps: HostDeps, name?: string): { api: KineticA
     },
     runCommand: (id) => {
       running();
-      // a command run on the extension's own (not in an action the user started) isn't theirs
+      // a command run on the extension's own (not in an action the user started) isn't theirs;
+      // in the synchronous part of an agent's run it stays the agent's
       return startedByUser(owner, runBy)
         ? runCommand(id)
-        : runCommand(id, { by: `extension:${owner}` });
+        : runCommand(id, { by: runBy() ?? `extension:${owner}` });
     },
     project: {
       get: currentSnapshot,
