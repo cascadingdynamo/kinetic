@@ -175,6 +175,14 @@ export const OPEN_WAIT_MS = 20_000;
  */
 export const FIRST_FRAME_WAIT_MS = 30_000;
 
+/**
+ * How long a test may wait for an off-screen page to paint a given amount of frames (#260's
+ * regression test: 1.5 GB of them). Frame rates differ a lot by machine: about 40 a second on
+ * the dev machine, perhaps under 10 on a 2-core CI runner with software drawing. 45 s leaves room
+ * for that inside a test's 60 s timeout; it only decides how long a real failure takes to report.
+ */
+export const FRAMES_WAIT_MS = 45_000;
+
 /** Writes a slow-start line to stderr, and to the GitHub step summary when there is one. */
 function reportSlowStart(line: string): void {
   process.stderr.write(`${line}\n`);
@@ -229,6 +237,15 @@ export interface WaitOptions {
 
 /** A key held through a drag's moves (see `moveHeld`). */
 export type HeldModifier = "shift" | "control" | "meta";
+
+/** What `frames()` gives: off-screen frames painted, their bytes, main's memory (MB) now and at
+    its peak since the launch. */
+export interface FrameStats {
+  painted: number;
+  bytes: number;
+  mainMb: number;
+  peakMainMb: number;
+}
 
 export interface AppHarness {
   /**
@@ -353,9 +370,9 @@ export interface AppHarness {
   /** The UI window's renderer process id, for a test that ends it from outside the app (as the
       out-of-memory killer does), unlike `crashRenderer`, which the driver knows about. */
   rendererPid(): Promise<number>;
-  /** The off-screen frames painted so far, and the main process's peak memory while they were
-      (#260: dead frames must not pile up there). */
-  frames(): Promise<{ painted: number; peakMainMb: number }>;
+  /** The off-screen frames painted so far and their bytes, and the main process's memory now and
+      at its peak while they were (#260: dead frames must not pile up there). */
+  frames(): Promise<FrameStats>;
   /** Sends the app a signal (SIGTERM as at logout) and waits for it to exit. */
   signal(sig: NodeJS.Signals): Promise<void>;
   /** Closes the window with no question open, as its close button does, and waits for the app
@@ -613,7 +630,7 @@ export async function launchApp(o: {
       return await driver.call<number>({ cmd: "rendererPid" });
     },
     async frames() {
-      return await driver.call<{ painted: number; peakMainMb: number }>({ cmd: "frames" });
+      return await driver.call<FrameStats>({ cmd: "frames" });
     },
     async signal(sig) {
       await driver.signal(sig);

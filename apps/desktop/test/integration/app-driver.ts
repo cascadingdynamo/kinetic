@@ -187,6 +187,7 @@ const FRAME_COLLECT_BYTES = 128 * 1024 * 1024;
 v8.setFlagsFromString("--expose-gc");
 const collect = vm.runInNewContext("gc") as () => void;
 let framesPainted = 0;
+let paintedBytes = 0;
 let frameBytes = 0;
 let peakMainMb = 0;
 electronApp.on("web-contents-created", (_e, wc) => {
@@ -194,6 +195,7 @@ electronApp.on("web-contents-created", (_e, wc) => {
   wc.on("paint", (_ev, _dirty, image) => {
     framesPainted++;
     const { width, height } = image.getSize();
+    paintedBytes += width * height * 4;
     frameBytes += width * height * 4;
     if (frameBytes >= FRAME_COLLECT_BYTES) {
       frameBytes = 0;
@@ -734,7 +736,12 @@ startWindowApp({
       case "rendererPid":
         return wc.getOSProcessId();
       case "frames":
-        return { painted: framesPainted, peakMainMb };
+        return {
+          painted: framesPainted,
+          bytes: paintedBytes,
+          mainMb: Math.round(process.memoryUsage.rss() / 1048576),
+          peakMainMb,
+        };
       case "quit":
         throw new Error("quit is answered by the app's quit itself");
     }

@@ -14,6 +14,7 @@ import {
   clickOn,
   EXAMPLE_PROJECT,
   FIRST_FRAME_WAIT_MS,
+  FRAMES_WAIT_MS,
   INPUT_WAIT_MS,
   launchApp,
   OPEN_WAIT_MS,
@@ -90,19 +91,24 @@ describe("off-screen frames (#260)", () => {
       d.animate([{ opacity: 0.1 }, { opacity: 0.2 }], { duration: 500, iterations: Infinity });
       return true;
     })()`);
-    const start = (await app.frames()).painted;
-    // 600 frames: 6.6 GB of images, many times what a test app may hold
+    const start = await app.frames();
+    // 1.5 GB of frames (about 135 at this size): three times the growth that failed before the
+    // fix, by bytes painted, not frames or time, so a slow machine only takes longer
+    const enough = 1.5 * 1024 ** 3;
     await vi.waitFor(
       async () => {
-        const painted = (await app?.frames())?.painted ?? 0;
-        if (painted - start < 600) throw new Error(`${painted - start} of 600 frames painted`);
+        const bytes = (await app?.frames())?.bytes ?? 0;
+        if (bytes - start.bytes < enough)
+          throw new Error(`${Math.round((bytes - start.bytes) / 1048576)} MB of frames painted`);
       },
-      // about 15 s at 40 frames a second; the harness's bound for frames
-      { timeout: FIRST_FRAME_WAIT_MS, interval: 250 },
+      { timeout: FRAMES_WAIT_MS, interval: 250 },
     );
     const { peakMainMb } = await app.frames();
-    // the main process is about 250 MB at this size; one collection's worth of frames on top
-    expect(peakMainMb).toBeLessThan(500);
+    // main's growth over where it was when the painting started, the same measure on every OS
+    // (Windows reads the working set, Linux the resident set, from different baselines): at most
+    // one collection's 128 MB of frames, and room for what else main does. Measured on Linux:
+    // 65 MB with the collection, 306 to 360 MB without it.
+    expect(peakMainMb - start.mainMb).toBeLessThan(200);
   });
 });
 
