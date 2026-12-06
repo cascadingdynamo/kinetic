@@ -131,7 +131,9 @@ describe("changeResult", () => {
       const r = resultOf([call]);
       const kind = op.about?.verify.kind;
       expect(r.applied, type).toBe(1);
-      // the scope may lower the operation's kind (a rename under "frames" is none), never raise it
+      // the examples stay within their about's kind; the scope may lower it (a rename under
+      // "frames" is none) and, for a frames operation that changes the settings or the layers'
+      // order, raise it to project (none of the examples do)
       const rank: Record<string, number> = { none: 0, read: 1, frames: 2, project: 3 };
       expect(rank[r.verify.kind], type).toBeLessThanOrEqual(rank[kind ?? "project"] ?? 3);
       if (r.verify.kind === "frames") expect(r.verify.ranges.length, type).toBeGreaterThan(0);

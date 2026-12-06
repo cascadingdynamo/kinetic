@@ -88,7 +88,11 @@ function warningsOf(doc: ProjectDoc, ctx: OperationContext): string[] {
     .map((p) => (p.clipId !== undefined ? `Clip "${p.clipId}": ${p.message}` : p.message));
 }
 
-/** How to check the change, from the calls' kinds and where it can show. */
+/**
+ * How to check the change, from the calls' kinds and where it can show. The scope narrows a
+ * "frames" kind (to its ranges, to "read" or "none") and can also raise it to "project", when a
+ * frames operation turned out to change the settings or the layers' order.
+ */
 export function verifyOf(
   before: ProjectDoc,
   after: ProjectDoc,
@@ -103,6 +107,7 @@ export function verifyOf(
   }, "none");
   if (most === "none" || most === "read" || most === "project") return { kind: most };
   const scope = touchedScope(before, after, touched);
+  // raised: what changed shows on every frame
   if (scope.project) return { kind: "project" };
   if (scope.ranges.length > 0) return { kind: "frames", ranges: scope.ranges };
   return { kind: scope.read ? "read" : "none" };

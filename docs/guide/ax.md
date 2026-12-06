@@ -18,7 +18,7 @@ Inside Kinetic, time is whole frames (hard rule 1), and every operation takes fr
 
 ## Checking a change
 
-Every operation says how to check its result (`about.verify`), and `ChangeResult.verify` narrows it to the change's scope (`packages/project/src/frame-ranges.ts`):
+Every operation says how to check its result (`about.verify`), and `ChangeResult.verify` fits it to the change's scope (`packages/project/src/frame-ranges.ts`): it narrows "frames" to the ranges touched, and raises it to "project" when the change reached the settings or the layers' order:
 
 | `verify.kind` | Meaning | What to do |
 |---|---|---|
