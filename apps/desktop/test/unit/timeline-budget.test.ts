@@ -3,8 +3,9 @@
  * model runs once per document change, inside the edit's 16 ms; a drag's pointer move (what is
  * visible, what is under the pointer, where the move snaps and lands) runs every frame and must
  * leave the frame almost all of its time for drawing, so it gets a tenth of it. Measured against
- * the calibration loop (helpers/relative-time.ts, issue #160); each run logs its figure. That the
- * queries are sub-linear is a counted claim, in timeline-geometry.test.ts (windowing).
+ * the calibration loop (helpers/relative-time.ts, issue #160); each run logs its figure and the
+ * budget it is held to. That windowing is sub-linear is a counted claim, in
+ * timeline-geometry.test.ts; a drag's legality is linear in its track, so it has a one-track row.
  */
 import { describe, expect, it } from "vitest";
 import { moveDrag } from "../../src/ui/panels/timeline/model/edits.js";
@@ -31,17 +32,21 @@ describe("Timeline model budgets", { timeout: RELATIVE_COST_HANG_MS }, () => {
     const m = buildTimeline(doc);
     const lanes = layoutLanes(m, dims);
 
-    it(`${n} clips: building the model fits an edit's 16 ms`, () => {
+    // the spec's project (500 clips) fits an edit's 16 ms; ten times its clips is held to ten
+    // times that, a guard that building grows no worse than linearly, not a claim it fits a frame
+    const buildBudget = STORE_BUDGET_LOOPS * (n / 500);
+    const buildTitle =
+      n === 500
+        ? `${n} clips: building the model fits an edit's 16 ms`
+        : `${n} clips: building the model grows no worse than linearly (${n / 500}× the 500-clip budget)`;
+    it(buildTitle, () => {
       expect(m.clips.size).toBe(n);
       const cost = relativeCost(
         () => doc,
         (d) => buildTimeline(d),
       );
-      console.log(
-        `timeline build ${n}  ${cost.toFixed(3)} (budget ${STORE_BUDGET_LOOPS.toFixed(2)})`,
-      );
-      // 5000 clips is ten times the spec's project: it gets ten times the budget
-      expect(cost).toBeLessThan(STORE_BUDGET_LOOPS * (n / 500));
+      console.log(`timeline build ${n}  ${cost.toFixed(3)} (budget ${buildBudget.toFixed(2)})`);
+      expect(cost).toBeLessThan(buildBudget);
     });
 
     it(`${n} clips: a drag's pointer move takes a tenth of a 60 fps frame`, () => {
@@ -67,4 +72,16 @@ describe("Timeline model budgets", { timeout: RELATIVE_COST_HANG_MS }, () => {
       expect(cost).toBeLessThan(MOVE_BUDGET_LOOPS);
     });
   }
+
+  it("5000 clips on one track: a drag's pointer move still takes a tenth of a frame", () => {
+    // the worst case for a drag's legality, which is linear in the track it lands on
+    const m = buildTimeline(bigProject(1, 5000));
+    let x = 0;
+    const cost = relativeCost(
+      () => (x = (x + 37) % 1280),
+      (px) => moveDrag(m, { clip: "c0_2500", from: (px - view.offset.x) / 3, lane: 0 }, snap)?.from,
+    );
+    console.log(`timeline move 1×5000 ${cost.toFixed(4)} (budget ${MOVE_BUDGET_LOOPS.toFixed(3)})`);
+    expect(cost).toBeLessThan(MOVE_BUDGET_LOOPS);
+  });
 });

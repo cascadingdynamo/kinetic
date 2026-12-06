@@ -1,9 +1,10 @@
 /**
  * The Timeline's model of a project document: its tracks in order, each track's clips sorted by
  * start with an index for windowing, each clip's keys with the row of the value they key, and
- * every clip edge and key sorted by frame for snapping. Built once per document change; every
- * query on it (what is visible, what is under the pointer, where a drag snaps) is sub-linear in
- * the number of clips, so a 5000-clip project drags as a 50-clip one does.
+ * every clip edge and key sorted by frame for snapping. Built once per document change. Windowing,
+ * hit-testing and snapping are sub-linear in the number of clips; a drag's legality (edits.ts)
+ * is linear in the clips of the track it lands on, still well inside a pointer move's budget at
+ * 5000 clips on one track (timeline-budget.test.ts).
  *
  * It reads a document as the operations do: what it can't read (a clip without an id or with a
  * fractional frame, a track of an unknown kind) is left out, never thrown over.
