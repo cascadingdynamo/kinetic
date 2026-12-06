@@ -16,7 +16,7 @@
 import { nearestFreeStart, type OperationCall, splitRange, trimRoom } from "@kinetic/project";
 import { wholeFrame } from "./frames.js";
 import type { ClipBox, TimelineModel, TrackBox } from "./model.js";
-import { type SnapContext, type SnapTarget, snapFrame, snapSpan } from "./snap.js";
+import { type SnapContext, type Snapped, type SnapTarget, snapFrame, snapSpan } from "./snap.js";
 
 /** The clip and its track, when it may be edited (it exists and its track isn't locked). */
 function editable(m: TimelineModel, id: string): { c: ClipBox; t: TrackBox } | null {
@@ -41,6 +41,14 @@ function moveCall(c: ClipBox, own: TrackBox, onto: TrackBox, from: number): Oper
   };
 }
 
+/**
+ * The snap target a preview names: only where the edit landed on it. A snapped spot that was
+ * taken lands elsewhere (the nearest legal one), and a guide drawn at the target would then say
+ * something the clip doesn't do.
+ */
+const landedOn = (snapped: Snapped, landed: number): SnapTarget | null =>
+  landed === snapped.frame ? snapped.to : null;
+
 export interface MovePreview {
   /** The track it lands on. */
   track: string;
@@ -48,6 +56,7 @@ export interface MovePreview {
   from: number;
   /** The start the pointer asks for (after snapping). */
   wanted: number;
+  /** What it snapped to, only when it landed there (null when the snapped spot was taken). */
   to: SnapTarget | null;
   call: OperationCall | null;
 }
@@ -72,7 +81,7 @@ export function moveDrag(
     track: onto.id,
     from,
     wanted: snapped.frame,
-    to: snapped.to,
+    to: landedOn(snapped, from),
     call: moveCall(c, t, onto, from),
   };
 }
@@ -81,6 +90,7 @@ export interface TrimPreview {
   /** Where the edge lands: the nearest frame to `wanted` that fits. */
   frame: number;
   wanted: number;
+  /** What it snapped to, only when the edge landed there (null when the room stopped it). */
   to: SnapTarget | null;
   call: OperationCall | null;
 }
@@ -110,7 +120,8 @@ export function trimDrag(
   const at = editable(m, d.clip);
   if (!at) return null;
   const snapped = snapFrame(m, d.frame, s);
-  return { ...trimTo(at.c, at.t, d.edge, snapped.frame), wanted: snapped.frame, to: snapped.to };
+  const trim = trimTo(at.c, at.t, d.edge, snapped.frame);
+  return { ...trim, wanted: snapped.frame, to: landedOn(snapped, trim.frame) };
 }
 
 /** The call that splits a clip at `frame` (the second half's first frame), or null outside it. */

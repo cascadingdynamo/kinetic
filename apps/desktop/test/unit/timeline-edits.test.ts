@@ -128,6 +128,11 @@ describe("move", () => {
       to: { kind: "edge", frame: 90 },
     });
   });
+  it("names no snap target when the snapped spot was taken and the clip landed elsewhere", () => {
+    // the playhead at 20 pulls b's start there, but a holds 0–30: b lands at 30, not on it
+    const d = moveDrag(m, { clip: "b", from: 21, lane: 0 }, { ...on, playhead: 20 });
+    expect(d).toMatchObject({ wanted: 20, from: 30, to: null });
+  });
   it("gives no call when nothing changes, and nothing for a locked clip or an unknown one", () => {
     expect(moveDrag(m, { clip: "a", from: 0.3, lane: 0 }, off)?.call).toBeNull();
     expect(moveDrag(m, { clip: "e", from: 150, lane: 3 }, off)).toBeNull();
@@ -157,6 +162,11 @@ describe("trim", () => {
       frame: 100,
       to: { kind: "edge", clip: "c" },
     });
+  });
+  it("names no snap target when the edge couldn't reach it", () => {
+    // the playhead at 102 wins the tie with c's start (100), but c stops b's end at 100
+    const d = trimDrag(m, { clip: "b", edge: "end", frame: 101 }, { ...on, playhead: 102 });
+    expect(d).toMatchObject({ wanted: 102, frame: 100, to: null });
   });
   it("lengthening at the start makes the animation start earlier (ADR 0014)", () => {
     const doc = timelineDoc();
