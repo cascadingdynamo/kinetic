@@ -518,8 +518,9 @@ export interface KineticApi {
      * edits. The history records it as made by `extension:<owner>` and names it by `label`, a
      * strings key of the owner's (a `menu` slot, no placeholders). It is on the user's track
      * (Ctrl+Z) only when the user started it: in one of the owner's commands the user ran (until
-     * its promise settles or the user presses something outside the owner's UI; never a run an
-     * agent asked for), or
+     * its promise settles or the user presses something outside the owner's UI; never in the
+     * synchronous part of a run an agent asked for: after its first await that run is judged as
+     * any other edit is, by the owner's open runs and the last press), or
      * right after a click or key press in the owner's own panel, status item or section (the
      * browser's user activation, about 5 s); never from activation, `appliesTo` or a `subscribe`
      * callback. Otherwise it is on the others track. Work the user starts that takes longer (an

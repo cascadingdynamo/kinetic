@@ -1,6 +1,6 @@
 # 0015: Clip sources: what a clip's content is, on paper
 
-Status: proposed (2026-12-06, plan Task 46, release 6). Docs only; no code yet. Gate: approved before Task 31 (Inspector) and the MCP tool design (#210).
+Status: accepted (owner, 2026-12-06; proposed the same day, plan Task 46, release 6). Docs only; no code yet. Gate: approved before Task 31 (Inspector) and the MCP tool design (#210); the owner's answers to the open questions are below.
 
 ## Context
 CLAUDE.md names a "clip source interface" as the extension point for new kinds of clip content (footage, AI-made clips, nesting), but nothing said what it is. Today every visual clip is a component clip: `resolveFrame` (`packages/engine/src/resolve.ts`) looks up `clip.component`, resolves its props, and `renderFrame` calls the component's synchronous `draw`; bounds come from `ComponentDef.bounds` (ADR 0010); the render worker loads every declared asset before a job (`apps/desktop/src/worker/render-worker.ts`), and validation finds asset ids through `assetUses` (`packages/project/src/asset-uses.ts`). The Inspector (Task 31) and the MCP tools (#210) are about to be built against clips, and each would otherwise ask the component directly, which makes a second source a rewrite of both.
@@ -34,7 +34,13 @@ CLAUDE.md names a "clip source interface" as the extension point for new kinds o
 - Writing `fields`, `about` and `assets` as pure code costs each source a little up front, so that agents can work with a clip kind without opening the app.
 - The registry, the `type` member and the format bump are deferred: until a second source exists they would be untested code.
 
-## Open questions (for the owner)
+## Owner decisions (2026-12-06, Window 3 look page, D1–D3)
+1. **Audio clips (D1 = A):** audio stays its own track kind, not a clip source. Nothing migrates; audio has no picture, so most of the interface would not apply. They share the engine's time mapping, as above.
+2. **Nest storage (D2 = C):** decided when Nest is planned. The ADR leaves room for either answer (the clips inside the Nest clip, or a named composition several Nests point to).
+3. **Before plugins (D3 = A):** no. Only Kinetic's own clip sources until the plugin format exists, so the interface stays free to change while it is new. A project brings components from its folder, not clip sources.
+
+The questions as they were asked:
+
 1. **Audio clips:** confirm they stay their own track kind and not a clip source (CLAUDE.md said "component clips and audio clips are the first two").
 2. **Nest storage:** are a Nest's clips stored inside the clip, or as a named composition in the project that several Nest clips can point to (reuse, like a precomp)? Only matters when Nest is planned.
 3. **Before plugins:** should a project be able to bring its own clip source from its folder (as it brings components) before the plugin format exists, or do new sources come only from Kinetic until then?
