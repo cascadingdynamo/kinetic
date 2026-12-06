@@ -1,7 +1,8 @@
 /**
- * Extra windows in the real app (ADR 0016, plan Task 2): the page prepares a window with main and
- * opens it (the test hook `__kineticWindows.openBlank`, until the window registry lands), and
- * main's window host decides what it may be, where it goes and what its close means.
+ * Extra windows in the real app (ADR 0016, plan Tasks 2 and 3): the page's window registry opens
+ * a window of a kind (test kinds through the hook `__kineticWindows`), dresses it as the main
+ * document and mounts the kind in it; main's window host decides what the window may be, where
+ * it goes and what its close means.
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -27,12 +28,9 @@ afterEach(async () => {
 });
 
 const W = "window.__kineticWindows";
-const open = async (a: AppHarness, key: string, o: Record<string, unknown> = {}) =>
-  expect(
-    await a.ui(
-      `${W}.openBlank(${JSON.stringify(key)}, ${JSON.stringify({ ...o, loadMs: OPEN_WAIT_MS })})`,
-    ),
-  ).toBe(true);
+/** Opens an empty test window with this key, through the window registry (test kinds). */
+const open = async (a: AppHarness, key: string, o: { remember?: "state"; held?: true } = {}) =>
+  expect(await a.ui(`${W}.openBlank(${JSON.stringify(key)}, ${JSON.stringify(o)})`)).toBe(true);
 
 // tests that need an extra window's layout or pixels skip where extra windows are off-screen
 // (Electron 45 gives them a 0x0 viewport: extra-windows.ts)
@@ -52,9 +50,15 @@ describe("extra windows", () => {
       const d = document.createElement("div");
       d.id = "block";
       d.style.cssText = "width:100px;height:100px;background:#ff0000";
-      document.body.append(d);
+      document.body.prepend(d);
       return true;
     })()`);
+      // drawn: two of the window's own frames after the change
+      await app
+        .win("test.one")
+        .ui(
+          "new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))",
+        );
       // what is drawn there is the page's: the block is at the window's top left, red
       expect(
         await app.win("test.one").ui(`(() => {
@@ -127,9 +131,9 @@ describe("extra windows", () => {
     expect(await w.own("typeof window.kinetic")).toBe("undefined");
   });
 
-  it("its X asks the page and the window stays until the page closes it", async () => {
+  it("its X asks the page; a kind with its own answer keeps it until the page closes it", async () => {
     app = await launchApp({ size: [800, 600] });
-    await open(app, "test.one");
+    await open(app, "test.one", { held: true });
     expect(await app.win("test.one").closeWindow()).toBe(true);
     await app.waitFor(`${W}.closeRequests.includes("test.one")`);
     expect(await app.windows()).toEqual(["test.one"]);
@@ -248,12 +252,11 @@ describe("extra windows", () => {
         await open(app, key, { remember: "state" });
         const w = app.win(key);
         await w.setBounds(b);
-        // Wayland: the compositor's first configure of a new window can land after this resize
-        // and put the opening size back. A user's resize comes later, so set it again until it holds.
+        // openBlank resolves once the window has drawn, so the compositor's first configure is
+        // done (Wayland); a resize may still take a moment to land, so wait until it holds
         await vi.waitFor(
           async () => {
             const now = await w.bounds();
-            if (now.width !== b.width || now.height !== b.height) await w.setBounds(b);
             expect(now).toMatchObject({ width: b.width, height: b.height });
           },
           { timeout: INPUT_WAIT_MS },
@@ -280,4 +283,107 @@ describe("extra windows", () => {
       }
     },
   );
+});
+
+describe("the window registry", () => {
+  const attrs = (w: ReturnType<AppHarness["win"]>) =>
+    w.ui(
+      "[document.documentElement.lang, document.documentElement.dir, document.documentElement.dataset.theme ?? null]",
+    );
+
+  it("a single kind opened twice gives one window, named by its kind's title", async () => {
+    app = await launchApp({ size: [800, 600] });
+    await app.ui(`${W}.registerKind({ id: "test.solo", single: true, title: "Solo window" })`);
+    expect(await app.ui(`Promise.all([${W}.open("test.solo"), ${W}.open("test.solo")])`)).toEqual([
+      "test.solo",
+      "test.solo",
+    ]);
+    expect(await app.ui(`${W}.open("test.solo")`)).toBe("test.solo");
+    expect(await app.windows()).toEqual(["test.solo"]);
+    expect(await app.allWindows()).toBe(2);
+    expect(await app.win("test.solo").ui("document.title")).toBe("Solo window");
+    await vi.waitFor(async () => expect(await app?.win("test.solo").title()).toBe("Solo window"), {
+      timeout: INPUT_WAIT_MS,
+    });
+  });
+
+  it("it carries the main document's lang, dir and theme attributes, and keeps them in step", async () => {
+    app = await launchApp({ size: [800, 600] });
+    await app.ui(`(() => {
+      document.documentElement.dir = "ltr";
+      document.documentElement.dataset.theme = "test-theme";
+      return true;
+    })()`);
+    await open(app, "test.one");
+    const w = app.win("test.one");
+    expect(await attrs(w)).toEqual(["en", "ltr", "test-theme"]);
+    await app.ui(`(() => {
+      document.documentElement.lang = "de";
+      delete document.documentElement.dataset.theme;
+      return true;
+    })()`);
+    await vi.waitFor(async () => expect(await attrs(w)).toEqual(["de", "ltr", null]), {
+      timeout: INPUT_WAIT_MS,
+    });
+  });
+
+  it("it has the main window's stylesheets, loaded and applied", async () => {
+    app = await launchApp({ size: [800, 600] });
+    await open(app, "test.one");
+    const w = app.win("test.one");
+    const sheets = "document.styleSheets.length";
+    expect(await app.ui(sheets)).toBeGreaterThan(0);
+    expect(await w.ui(sheets)).toBe(await app.ui(sheets));
+    // the kit's body look reaches it: the same background as the main window's
+    const bg = "window.getComputedStyle(document.body).backgroundColor";
+    expect(await w.ui(bg)).toBe(await app.ui(bg));
+    expect(await w.ui(`document.querySelector(".k-window")?.dataset.chrome`)).toBe("tool");
+  });
+
+  it("it zooms with the main window when Interface Size changes after it opened", async () => {
+    app = await launchApp({ size: [800, 600] });
+    await open(app, "test.one");
+    await app.ui("window.kinetic.window.setZoom(1.25)");
+    await vi.waitFor(async () => expect(await app?.win("test.one").zoom()).toBe(1.25), {
+      timeout: INPUT_WAIT_MS,
+    });
+    expect(await app.zoom()).toBe(1.25);
+  });
+
+  it("the X of a kind with no answer of its own closes it", async () => {
+    app = await launchApp({ size: [800, 600] });
+    await open(app, "test.one");
+    // main stops the OS's close and asks the page, which closes it
+    expect(await app.win("test.one").closeWindow()).toBe(true);
+    await vi.waitFor(async () => expect(await app?.windows()).toEqual([]), {
+      timeout: INPUT_WAIT_MS,
+    });
+    expect(await app.ui(`${W}.keys()`)).toEqual([]);
+    expect(await app.allWindows()).toBe(1);
+  });
+
+  it("removing a kind closes its windows without asking it", async () => {
+    app = await launchApp({ size: [800, 600] });
+    await app.ui(`${W}.registerKind({ id: "test.gone", held: true })`);
+    await app.ui(`${W}.open("test.gone")`);
+    await app.ui(`${W}.open("test.gone")`);
+    expect(await app.windows()).toEqual(["test.gone:1", "test.gone:2"]);
+    await app.ui(`${W}.unregisterKind("test.gone")`);
+    await vi.waitFor(async () => expect(await app?.windows()).toEqual([]), {
+      timeout: INPUT_WAIT_MS,
+    });
+    expect(await app.ui(`${W}.keys()`)).toEqual([]);
+    expect(await app.ui(`${W}.closeRequests.length`)).toBe(0);
+  });
+
+  it.skipIf(!realExtraWindows())("the current window follows the focus", async () => {
+    app = await launchApp({ size: [800, 600] });
+    expect(await app.ui(`${W}.current()`)).toBe("main");
+    await open(app, "test.one");
+    // input focuses the window first, as the user's click would
+    // raw-key: a lone Shift sent to the extra window (press() drives the main window's page)
+    await app.win("test.one").input({ type: "keyDown", keyCode: "Shift" });
+    await app.win("test.one").input({ type: "keyUp", keyCode: "Shift" });
+    await app.waitFor(`${W}.current() === "test.one"`);
+  });
 });

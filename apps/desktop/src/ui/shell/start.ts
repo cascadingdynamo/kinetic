@@ -15,6 +15,7 @@ import { watchChecksForOutput } from "../output/events.js";
 import { startPlayback } from "../panels/preview/playback.js";
 import { connectProject } from "../project.js";
 import { takeLanguageNotice } from "../settings/language.js";
+import { startWindows } from "../windows/index.js";
 import { coreFailure } from "./core.js";
 
 /** Runs the setup, the project connection last; returns the cleanup for the effect. */
@@ -27,6 +28,8 @@ export function startShell(toast: (text: UiText<"toast">, tone: "warn") => void)
   const offErrors = installCommandErrorReporter();
   const offOutputEvents = watchChecksForOutput();
   const offKeys = installKeyHandler(window);
+  // the user's close of an extra window (its X, Alt+F4) asks its kind what it means
+  const offWindows = startWindows();
   // What went wrong at start (a settings file reset, say): one toast per notice, each once. The
   // page's own language notice comes first.
   const language = takeLanguageNotice();
@@ -46,6 +49,7 @@ export function startShell(toast: (text: UiText<"toast">, tone: "warn") => void)
     offConnect();
     offNotice();
     offKeys();
+    offWindows();
     offErrors();
     offOutputEvents();
     offPlayback();

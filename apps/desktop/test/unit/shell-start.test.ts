@@ -48,6 +48,9 @@ vi.mock("../../src/ui/checks/builtin-sources.js", () => ({
 vi.mock("../../src/ui/extension-api/host.js", () => ({
   createKineticApi: (owner: string) => ({ owner }),
 }));
+vi.mock("../../src/ui/windows/index.js", () => ({
+  startWindows: step("startWindows"),
+}));
 vi.mock("../../src/ui/project.js", () => ({
   connectProject: step("connectProject"),
 }));
@@ -92,6 +95,7 @@ describe("shell start", () => {
         "settings.notice",
         "settings.onNotice",
         "installKeyHandler",
+        "startWindows",
       ]),
     );
   });
@@ -99,6 +103,7 @@ describe("shell start", () => {
   it.each([
     "startPlayback",
     "installKeyHandler",
+    "startWindows",
     "watchChecksForOutput",
     "settings.notice",
     "settings.onNotice",
@@ -123,6 +128,7 @@ describe("shell start", () => {
     stop();
     expect(calls[0]).toBe("off connectProject");
     expect(calls).toContain("off startPlayback");
+    expect(calls).toContain("off startWindows");
     // Kinetic's own commands, check sources and status items (core.ts) and the default commands
     // (Undo, Redo...) live for the page: main.tsx registers them before any extension starts, so
     // an extension can't take their ids or keys

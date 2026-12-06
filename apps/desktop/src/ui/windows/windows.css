@@ -1,0 +1,15 @@
+/*
+ * An extra window's frame (ADR 0016): it fills the window, and its content lays out below
+ * whatever chrome the window gets later. Neutral on purpose: the look of a tool window's title
+ * area comes with the owner's look picks. The body's own look is kit.css's, as in the main window.
+ */
+.k-window-root,
+.k-window {
+  height: 100%;
+}
+
+.k-window {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}

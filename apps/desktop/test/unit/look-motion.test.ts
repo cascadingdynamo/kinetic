@@ -33,6 +33,8 @@ const TIMERS: Record<string, string> = {
   HOVER_DELAY_MS: "how long the pointer rests on a control before its tooltip opens",
   DROP_HOLD_MS: "how long playback holds a dropped frame before it shows a new one",
   TOAST_MS: "how long a toast stays before it dismisses itself",
+  WINDOW_LOAD_MS: "how long an extra window's page may take to load before its open fails",
+  CLOSED_CHECK_MS: "how often a loading extra window is checked for having closed",
   RESIZE_SETTLE_MS:
     "how long the window must stop resizing before Full Screen's check is asked of main again",
   AUTOSAVE_MS: "how long after the last edit before the project is saved",

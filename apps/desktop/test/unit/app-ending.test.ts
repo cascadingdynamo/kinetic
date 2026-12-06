@@ -59,7 +59,30 @@ describe("saveForEnding", () => {
     expect(save).not.toHaveBeenCalled();
   });
 
+  it("settles pending input first (each window's focused field blurs), then saves", async () => {
+    const calls: string[] = [];
+    m.onEndingInput(() => void calls.push("blur windows"));
+    m.onEnding(async () => void calls.push("settings saved"));
+    expect(await m.saveForEnding()).toBe(true);
+    expect(calls).toEqual(["blur windows", "settings saved"]);
+  });
+
+  it("an input step that throws is reported and the saves still run", async () => {
+    const save = vi.fn(async () => {});
+    const off = m.onEndingInput(() => {
+      throw new Error("gone");
+    });
+    m.onEnding(save);
+    expect(await m.saveForEnding()).toBe(true);
+    expect(save).toHaveBeenCalled();
+    expect(logged()).toEqual(["Ending: settling pending input failed"]);
+    off();
+    send.mockClear();
+    await m.saveForEnding();
+    expect(logged()).toEqual([]);
+  });
+
   it("has no ending of its own: main runs it (endRun), the page only answers", () => {
-    expect(Object.keys(m).sort()).toEqual(["onEnding", "saveForEnding"]);
+    expect(Object.keys(m).sort()).toEqual(["onEnding", "onEndingInput", "saveForEnding"]);
   });
 });

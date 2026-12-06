@@ -191,78 +191,127 @@ export function barrierIds(): { next(page: { page: string; markers: number }): n
   };
 }
 
-/** What `openBlank` asks of main for a test window (defaults: a 400x300 window remembered nowhere). */
-export interface BlankWindowOptions {
+/** The window registry's front door (ui/windows/index.ts), passed in by main.tsx: this file
+    imports no app module, since the test input hooks import it before any app listener. */
+export interface WindowsDoor {
+  registerWindowKind(k: {
+    id: string;
+    title: (props: { title?: string }) => never;
+    component: () => null;
+    single?: true;
+    keepOnTop?: true;
+    chrome: "tool" | "bare";
+    size: {
+      default: { width: number; height: number };
+      min: { width: number; height: number };
+    };
+    remember: "state" | "page" | "none";
+    onCloseRequest?: (key: string) => void;
+  }): () => void;
+  openWindow(
+    kindId: string,
+    o?: { key?: string; props?: { title?: string } },
+  ): Promise<{ key: string; win: Window }>;
+  closeWindow(key: string): Promise<void>;
+  getWindow(key: string): { win: Window } | undefined;
+  listWindows(): readonly { key: string }[];
+  currentWindowKey(): string;
+  keepOnTop(key: string): boolean;
+  setKeepOnTop(key: string, on: boolean): void;
+}
+
+/** A test kind as `registerKind` takes it (an empty window titled by `title`). */
+export interface TestKindOptions {
+  id: string;
+  title?: string;
+  single?: boolean;
+  keepOnTop?: boolean;
   remember?: "state" | "page" | "none";
   size?: { width: number; height: number };
-  /** How long its page may take to load before `openBlank` fails, naming the window: the
-      harness's open bound (OPEN_WAIT_MS). Without it, `openBlank` waits for the load alone. */
-  loadMs?: number;
+  /** Its close is the page's: the X is recorded and the window stays. */
+  held?: boolean;
 }
 
 /**
- * The extra-window test handles (`window.__kineticWindows`, ADR 0016), until the window registry
- * (plan Task 3) opens real ones: `openBlank(key)` prepares a window with main and opens it as the
- * registry will (`window.open` of the empty window page), resolving once its page has loaded;
- * `get(key)` is its `Window`, which the harness's `a.win(key).ui` runs against; what main told
- * the page about the windows (close requests, held closes, places) is recorded.
+ * The extra-window test handles (`window.__kineticWindows`, ADR 0016), on the window registry:
+ * `registerKind` adds an empty test kind; `openBlank(key, o)` opens one of the built-in test
+ * kinds (`test.blank`, `test.remembered`, `test.held`) with that key, titled by it; `get(key)`
+ * is a window's `Window`, which the harness's `a.win(key).ui` runs against; what main told the
+ * page about the windows (close requests, held closes, places) is recorded.
  */
-export function installWindowsTestHook(target: Window = window): void {
+export function installWindowsTestHook(door: WindowsDoor, target: Window = window): void {
   const bridge = target.kinetic;
   if (bridge?.app?.testHooks !== true || !bridge.windows) return;
-  const opened = new Map<string, Window>();
   const closeRequests: string[] = [];
   const closeBlocked: string[] = [];
   const places: { key: string; place: unknown }[] = [];
   bridge.windows.onCloseRequested((key) => closeRequests.push(key));
   bridge.window.onCloseBlocked((key) => closeBlocked.push(key));
   bridge.windows.onPlaceChanged((key, place) => places.push({ key, place }));
+  const kinds = new Map<string, () => void>();
+  const registerKind = (o: TestKindOptions): boolean => {
+    const size = o.size ?? { width: 400, height: 300 };
+    kinds.set(
+      o.id,
+      door.registerWindowKind({
+        id: o.id,
+        // a test's own words, not a strings key
+        title: (p) => (p.title ?? o.title ?? o.id) as never,
+        component: () => null,
+        ...(o.single ? { single: true as const } : {}),
+        ...(o.keepOnTop ? { keepOnTop: true as const } : {}),
+        chrome: "tool",
+        size: { default: size, min: { width: 200, height: 200 } },
+        remember: o.remember ?? "none",
+        ...(o.held ? { onCloseRequest: () => {} } : {}),
+      }),
+    );
+    return true;
+  };
+  registerKind({ id: "test.blank" });
+  registerKind({ id: "test.remembered", remember: "state" });
+  registerKind({ id: "test.held", held: true });
   exposeForTests(
     "__kineticWindows",
     {
-      async openBlank(key: string, o: BlankWindowOptions = {}): Promise<boolean> {
-        const size = o.size ?? { width: 400, height: 300 };
-        await bridge.windows.prepare({
-          key,
-          title: key,
-          size,
-          min: { width: 200, height: 200 },
-          remember: o.remember ?? "none",
+      registerKind,
+      unregisterKind(id: string): boolean {
+        kinds.get(id)?.();
+        return kinds.delete(id);
+      },
+      async open(kindId: string, o: { key?: string; title?: string } = {}): Promise<string> {
+        const ref = await door.openWindow(kindId, {
+          ...(o.key ? { key: o.key } : {}),
+          ...(o.title ? { props: { title: o.title } } : {}),
         });
-        const w = target.open(`kinetic-ui://app/window.html#${key}`, key);
-        if (!w) return false;
-        opened.set(key, w);
-        // the first document is the initial about:blank; the window page replaces it
-        await new Promise<void>((resolve, reject) => {
-          const ready = () =>
-            w.location.pathname === "/window.html" && w.document.readyState === "complete";
-          if (ready()) {
-            resolve();
-            return;
-          }
-          // a hang bound, named: a window main destroyed or never loaded fails here, not later
-          const loadMs = o.loadMs;
-          const timer =
-            loadMs === undefined
-              ? undefined
-              : target.setTimeout(
-                  () =>
-                    reject(new Error(`openBlank(${key}): its page did not load in ${loadMs} ms`)),
-                  loadMs,
-                );
-          w.addEventListener(
-            "load",
-            () => {
-              if (timer !== undefined) target.clearTimeout(timer);
-              resolve();
-            },
-            { once: true },
-          );
-        });
+        return ref.key;
+      },
+      /** Opens an empty test window with this key (titled by it); resolves once it has drawn. */
+      async openBlank(
+        key: string,
+        o: { remember?: "state" | "none"; held?: boolean } = {},
+      ): Promise<boolean> {
+        const kind = o.held
+          ? "test.held"
+          : o.remember === "state"
+            ? "test.remembered"
+            : "test.blank";
+        const ref = await door.openWindow(kind, { key, props: { title: key } });
+        // opened means drawn: two of its frames. A Wayland compositor configures a window before
+        // its first frame is shown, so a size a test sets after this is not undone by that
+        // first configure (it was, when the test resized a window not drawn yet)
+        await new Promise<void>((resolve) =>
+          ref.win.requestAnimationFrame(() => ref.win.requestAnimationFrame(() => resolve())),
+        );
         return true;
       },
-      get: (key: string) => opened.get(key),
-      close: (key: string) => bridge.windows.close(key),
+      get: (key: string) => door.getWindow(key)?.win,
+      keys: () => door.listWindows().map((w) => w.key),
+      current: () => door.currentWindowKey(),
+      keepOnTop: (key: string) => door.keepOnTop(key),
+      setKeepOnTop: (key: string, on: boolean) => door.setKeepOnTop(key, on),
+      /** The page's own close (no onCloseRequest). */
+      close: (key: string) => door.closeWindow(key),
       closeRequests,
       closeBlocked,
       places,

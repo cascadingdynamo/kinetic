@@ -44,6 +44,7 @@ import { exposeSmokeTexts } from "./smoke-texts.js";
 import { useStore } from "./store.js";
 import { exposeForTests, installWindowsTestHook } from "./test-hooks.js";
 import { defineValueKind, defineValueType, requestValue } from "./values/index.js";
+import * as windowsDoor from "./windows/index.js";
 
 // The window's own errors go to main (proc "ui"); main writes the report.
 installUiDiagnostics(window);
@@ -51,8 +52,8 @@ installUiDiagnostics(window);
 window.kinetic.app.onEnding(saveForEnding);
 // What the release smoke check reads: the shown text of the keys it names.
 exposeSmokeTexts(window);
-// The extra windows' test handles (test hooks only), until the window registry lands.
-installWindowsTestHook(window);
+// The extra windows' test handles (test hooks only): test kinds on the window registry.
+installWindowsTestHook(windowsDoor as never);
 
 // A handle for the integration tests (and devtools): the preview worker, the loaded project and
 // the store.

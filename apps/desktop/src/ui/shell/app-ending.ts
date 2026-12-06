@@ -6,10 +6,21 @@
  * writes not handed to main yet) runs at once. A step hands its saves to main and doesn't wait
  * for main's disk: main's writes step does (#182), so a slow disk never makes the page late. A
  * step that fails makes the answer false: a restart then stops (nothing is lost), a quit goes on.
+ * Before the steps, pending input settles (`onEndingInput`): the window layer blurs the focused
+ * field of every extra window, so a field that commits on blur commits first (ADR 0016).
  */
 import { sendDiag } from "../diagnostics.js";
 
 const steps = new Set<() => Promise<void>>();
+const inputSteps = new Set<() => void>();
+
+/** Adds a step that settles pending input before the saves run (synchronous); returns its removal. */
+export function onEndingInput(step: () => void): () => void {
+  inputSteps.add(step);
+  return () => {
+    inputSteps.delete(step);
+  };
+}
 
 /** Adds a save step (what the page holds); returns its removal. */
 export function onEnding(step: () => Promise<void>): () => void {
@@ -21,21 +32,32 @@ export function onEnding(step: () => Promise<void>): () => void {
 
 /** Runs every save step; true once all have saved, false (reported) when one failed. */
 export async function saveForEnding(): Promise<boolean> {
+  for (const step of [...inputSteps]) {
+    try {
+      step();
+    } catch (error) {
+      warn("Ending: settling pending input failed", error);
+    }
+  }
   const results = await Promise.allSettled([...steps].map((step) => step()));
   let saved = true;
   for (const r of results)
     if (r.status === "rejected") {
       saved = false;
-      sendDiag({
-        type: "log",
-        payload: {
-          t: new Date().toISOString(),
-          level: "warn",
-          proc: "ui",
-          msg: "Ending: a page save failed",
-          data: { error: String(r.reason) },
-        },
-      });
+      warn("Ending: a page save failed", r.reason);
     }
   return saved;
+}
+
+function warn(msg: string, error: unknown): void {
+  sendDiag({
+    type: "log",
+    payload: {
+      t: new Date().toISOString(),
+      level: "warn",
+      proc: "ui",
+      msg,
+      data: { error: String(error) },
+    },
+  });
 }
