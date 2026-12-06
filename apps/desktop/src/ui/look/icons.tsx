@@ -312,6 +312,36 @@ export function HistoryIcon({ size }: IconProps) {
   );
 }
 
+/** Made by you (a History row): a person. */
+export function PersonIcon({ size }: IconProps) {
+  return (
+    <Svg size={size}>
+      <circle cx="8" cy="5.5" r="2.5" />
+      <path d="M3 13.5c.8-2.6 2.7-4 5-4s4.2 1.4 5 4" />
+    </Svg>
+  );
+}
+
+/** Made by an AI agent (a History row, Undo Others' Change): a four-point spark. */
+export function AgentIcon({ size }: IconProps) {
+  return (
+    <Svg size={size}>
+      <path d="M8 2.25 9.5 6.5l4.25 1.5L9.5 9.5 8 13.75 6.5 9.5 2.25 8 6.5 6.5z" />
+    </Svg>
+  );
+}
+
+/** Saved by another program (a History row): a file with an arrow coming in. */
+export function OutsideIcon({ size }: IconProps) {
+  return (
+    <Svg size={size}>
+      <path d="M4 1.5h5l3 3v10H4z" />
+      <path d="M9 1.5v3h3" />
+      <path d="M6 10.5h3.5M8 9l1.5 1.5L8 12" />
+    </Svg>
+  );
+}
+
 /** Not editable here: a padlock. */
 export function LockIcon({ size }: IconProps) {
   return (

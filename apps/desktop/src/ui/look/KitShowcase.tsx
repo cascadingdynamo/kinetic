@@ -14,6 +14,7 @@ import {
 } from "react";
 import { t, userText } from "../../shared/strings/index.js";
 import {
+  AgentIcon,
   AlertIcon,
   CheckIcon,
   ChevronDownIcon,
@@ -34,8 +35,10 @@ import {
   LoopIcon,
   MoreIcon,
   OpensIcon,
+  OutsideIcon,
   PanelIcon,
   PauseIcon,
+  PersonIcon,
   PlayIcon,
   ResetIcon,
   RestartIcon,
@@ -1057,6 +1060,15 @@ export function KitShowcase({
           </Tile>
           <Tile name="HistoryIcon">
             <HistoryIcon />
+          </Tile>
+          <Tile name="PersonIcon">
+            <PersonIcon />
+          </Tile>
+          <Tile name="AgentIcon">
+            <AgentIcon />
+          </Tile>
+          <Tile name="OutsideIcon">
+            <OutsideIcon />
           </Tile>
           <Tile name="LockIcon">
             <LockIcon />

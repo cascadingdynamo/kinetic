@@ -11,6 +11,7 @@
     "app-english-uk.test.ts": 23,
     "app-go-to-frame.test.ts": 256,
     "app-harness.test.ts": 374,
+    "app-history.test.ts": 40,
     "app-kit-snapshots.test.ts": 4,
     "app-layout-large.test.ts": 859,
     "app-layout-small.test.ts": 872,

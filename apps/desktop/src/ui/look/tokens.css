@@ -231,6 +231,11 @@
   --k-palette-bottom: var(
     --k-space-5
   ); /* the least room the palette leaves under it in a short window */
+  /* the History panel's rows: a two-lane rail (you on the left, others on the right), its dot,
+     and the time column (`ch` is read at the row's own text size: "12:04 PM" fits) */
+  --k-history-rail-w: 28px;
+  --k-history-dot: 7px;
+  --k-history-time-w: 8ch;
   --k-settings-nav-w: 184px; /* the Settings dialog's section list */
   --k-settings-label-w: 140px; /* a settings row's label column (a longer label ends in …) */
   /* the least the Settings dialog's section list and label column narrow to in a small window */
