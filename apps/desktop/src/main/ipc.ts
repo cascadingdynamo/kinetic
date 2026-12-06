@@ -669,7 +669,17 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     const opened = await openProject(made.dir, e.sender);
     return opened.ok
       ? { ok: true as const, dir: made.dir }
-      : { ok: false as const, reason: "io" as const, message: opened.message };
+      : {
+          ok: false as const,
+          reason: "openFailed" as const,
+          message: opened.message,
+          failure: {
+            message: opened.message,
+            ...(opened.project ? { project: opened.project } : {}),
+            ...(opened.dir ? { dir: opened.dir } : {}),
+            ...(opened.cause ? { cause: opened.cause } : {}),
+          },
+        };
   });
   ipcMain.handle("project:chooseParent", async (e, start: unknown) => {
     requireUi(e, "project:chooseParent");

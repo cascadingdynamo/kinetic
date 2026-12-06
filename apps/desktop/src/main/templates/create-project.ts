@@ -41,14 +41,29 @@ export type { CreateResult, NewProjectRequest };
 const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 const codeOf = (e: unknown): string | undefined => (e as NodeJS.ErrnoException)?.code;
 
-/** The names in `parent` (folders and files), to pick a free name; empty when it doesn't exist. */
+/**
+ * The names in `parent` (files and folders) a new project can't use, to pick a free name; empty
+ * when it doesn't exist. An empty folder is not in it: `createProject` uses one.
+ */
 export async function takenNames(parent: string, io: FileIo): Promise<Set<string>> {
+  let names: string[];
   try {
-    return new Set(await io.readdir(parent));
+    names = await io.readdir(parent);
   } catch (e) {
     if (codeOf(e) === "ENOENT" || codeOf(e) === "ENOTDIR") return new Set();
     throw e;
   }
+  const taken = new Set<string>();
+  for (const name of names) {
+    try {
+      const path = join(parent, name);
+      if ((await io.lstat(path)).isDirectory() && (await io.readdir(path)).length === 0) continue;
+    } catch {
+      // unreadable: treated as taken
+    }
+    taken.add(name);
+  }
+  return taken;
 }
 
 export async function createProject(
@@ -56,8 +71,10 @@ export async function createProject(
   o: CreateOptions,
 ): Promise<CreateResult> {
   const { io } = o;
-  const refuse = (reason: Exclude<CreateResult, { ok: true }>["reason"], message: string) =>
-    ({ ok: false, reason, message }) as const;
+  const refuse = (
+    reason: Exclude<Extract<CreateResult, { ok: false }>["reason"], "openFailed">,
+    message: string,
+  ) => ({ ok: false, reason, message }) as const;
 
   // the request, before any disk step
   // (the page's call is checked first by `readNewProjectRequest`; this is the second line)

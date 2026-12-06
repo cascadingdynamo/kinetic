@@ -22,6 +22,7 @@ import { t, type UiText, userText } from "../../shared/strings/index.js";
 import {
   type CreateResult,
   listTemplates,
+  type NewProjectRequest,
   SEARCH_AFTER,
   SIZE_MAX,
   SIZE_MIN,
@@ -35,6 +36,7 @@ import { setOverlay } from "../commands/overlays.js";
 import { ErrorIcon, FolderIcon } from "../look/icons.js";
 import { Button } from "../look/kit/Button.js";
 import { CardPicker, type CardPickerItem } from "../look/kit/CardPicker.js";
+import { holdClose } from "../look/kit/close-guard.js";
 import { Dialog } from "../look/kit/Dialog.js";
 import { DialogFoot } from "../look/kit/DialogFoot.js";
 import { HeaderRow } from "../look/kit/HeaderRow.js";
@@ -46,8 +48,10 @@ import { Select } from "../look/kit/Select.js";
 import { TextField } from "../look/kit/TextField.js";
 import { Announce, VisuallyHidden } from "../look/kit/VisuallyHidden.js";
 import { appendOutput } from "../output/log.js";
+import { failOpenRequest } from "../project.js";
 import { sizeText } from "../size-text.js";
 import {
+  afterTaken,
   chooseTemplate,
   initialForm,
   type NewProjectForm,
@@ -82,6 +86,12 @@ export function NewProjectDialog({ open }: { open: boolean }) {
   const nameBox = useRef<HTMLDivElement>(null);
   // the folder asked about last: an older answer is dropped
   const asked = useRef(0);
+  // the folder whose names the form holds: asking again about it would change nothing
+  const known = useRef("");
+  // which opening of the dialog this is (a create that outlives it leaves the new one alone)
+  const opening = useRef(0);
+  // a create is running (the render's `busy` can lag a press behind: this cannot)
+  const running = useRef(false);
 
   // Each opening asks main where to start (the last folder used, the names in it), then shows
   // the form filled: the dialog opens whole, never filling in under the user.
@@ -91,11 +101,14 @@ export function NewProjectDialog({ open }: { open: boolean }) {
       return;
     }
     const n = ++asked.current;
+    opening.current++;
     setFailed(null);
-    setBusy(false);
+    // a create still pending keeps the dialog busy: it is held, so this is only a re-run of the effect
+    if (!running.current) setBusy(false);
     void window.kinetic.project.newDefaults().then(
       (d) => {
         if (n !== asked.current) return;
+        known.current = d.parent;
         const all = listTemplates();
         setOpened({ form: initialForm(all, d), count: all.length });
       },
@@ -112,49 +125,79 @@ export function NewProjectDialog({ open }: { open: boolean }) {
     setOpened((o) => (o ? { ...o, form: f(o.form) } : o));
   const defOf = (id: string): TemplateDef | undefined => templates.find((d) => d.id === id);
   const close = () => {
-    if (!busy) setOverlay(null);
+    if (!running.current) setOverlay(null);
   };
 
   const nameInput = () => nameBox.current?.querySelector<HTMLInputElement>("input");
   const create = async () => {
-    if (busy || !form) return;
-    const press = pressCreate(form);
+    if (running.current || !form) return;
+    let press = pressCreate(form);
     if ("fixName" in press) {
       nameInput()?.focus();
       return;
     }
+    running.current = true;
+    const mine = opening.current;
     setBusy(true);
     setFailed(null);
-    let result: CreateResult;
+    // while it runs nothing else may replace or close the dialog (Ctrl+, Ctrl+O Ctrl+N, the
+    // window's close): the same hold a question takes
+    const release = holdClose(() => {
+      document.querySelector<HTMLElement>("[data-np-create]")?.focus();
+    });
     try {
-      result = await window.kinetic.project.create(press.send);
-    } catch (error) {
-      result = { ok: false, reason: "io", message: String(error) };
-    }
-    setBusy(false);
-    if (result.ok) {
-      setOverlay(null);
-      return;
-    }
-    reportFailed(result.message);
-    if (result.reason === "taken") {
-      // main found the name taken after all: it joins the names the form knows
-      const name = press.send.name;
-      update((f) => ({ ...f, taken: new Set([...f.taken, name]) }));
-      nameInput()?.focus();
-    } else {
-      setFailed(result.reason);
-      setFailures((n) => n + 1);
+      let result = await send(press.send);
+      if (!result.ok && result.reason === "taken" && !form.nameTyped) {
+        // a name the user did not type: take the next free one, once
+        const next = afterTaken(form, press.send.name);
+        const again = pressCreate(next);
+        if (mine === opening.current) update(() => next);
+        if ("send" in again) {
+          press = again;
+          result = await send(again.send);
+        }
+      }
+      release();
+      if (mine !== opening.current) return;
+      if (result.ok) {
+        setOverlay(null);
+        return;
+      }
+      reportFailed(result.message);
+      if (result.reason === "openFailed") {
+        // made, but it would not open: the open's own failure speaks, as for any failed open
+        setOverlay(null);
+        failOpenRequest(result.failure);
+      } else if (result.reason === "taken") {
+        // main found the name taken after all: it joins the names the form knows
+        const name = press.send.name;
+        update((f) => ({ ...f, taken: new Set([...f.taken, name]) }));
+        nameInput()?.focus();
+      } else {
+        setFailed(result.reason);
+        setFailures((n) => n + 1);
+      }
+    } finally {
+      release();
+      running.current = false;
+      setBusy(false);
     }
   };
 
-  // Another folder: main says which names it holds; a name not typed becomes free there.
-  const askFolder = (parent: string) => {
+  // Another folder: main says which names it holds; a name not typed becomes free there. The
+  // answer applies only while the field still holds that folder (typing goes on while it is
+  // asked), and a folder already known is not asked again.
+  const askFolder = (parent: string, chosen = false) => {
+    if (chosen) update((f) => ({ ...f, parent }));
+    else if (parent === known.current) return;
     const n = ++asked.current;
     void window.kinetic.project.newDefaults(parent).then(
       (d) => {
         if (n !== asked.current) return;
-        update((f) => setParent(f, d.parent, d.taken, defOf(f.templateId)));
+        known.current = d.parent;
+        update((f) =>
+          f.parent === d.parent ? setParent(f, d.parent, d.taken, defOf(f.templateId)) : f,
+        );
       },
       () => {},
     );
@@ -230,7 +273,7 @@ function NewProjectBody({
   templates: readonly TemplateDef[];
   update: (f: (form: NewProjectForm) => NewProjectForm) => void;
   onCreate: () => void;
-  onFolder: (parent: string) => void;
+  onFolder: (parent: string, chosen?: boolean) => void;
   defOf: (id: string) => TemplateDef | undefined;
 }) {
   const startId = useId();
@@ -248,8 +291,9 @@ function NewProjectBody({
     const def = defOf(id);
     if (def) update((f) => chooseTemplate(f, def));
   };
-  const firstCard = () =>
-    picker.current?.querySelector<HTMLElement>("[role=radio][tabindex='0']") ?? null;
+  // Down from the search lands on the first card shown, not on the picker's Tab stop (the chosen one)
+  const firstShown = (id: string) =>
+    picker.current?.querySelector<HTMLElement>(`[role=radio][data-id="${CSS.escape(id)}"]`) ?? null;
   const size = sizeOf(form);
   const custom = "custom" in form.size;
   const error = nameError(form);
@@ -272,7 +316,9 @@ function NewProjectBody({
                     data-np-search
                     onKeyDown={(e) => {
                       if (e.key !== "ArrowDown" || e.altKey || e.ctrlKey || e.metaKey) return;
-                      const card = firstCard();
+                      const first = shown[0];
+                      if (!first) return;
+                      const card = firstShown(first.id);
                       if (!card) return;
                       e.preventDefault();
                       card.focus({ preventScroll: true });
@@ -378,7 +424,7 @@ function NewProjectBody({
               onClick={() => {
                 void window.kinetic.project.chooseParent(form.parent).then(
                   (dir) => {
-                    if (dir !== null) onFolder(dir);
+                    if (dir !== null) onFolder(dir, true);
                   },
                   () => {},
                 );
@@ -396,6 +442,15 @@ function NewProjectBody({
       </Announce>
     </>
   );
+}
+
+/** The create call; a call that throws is an `io` failure. */
+async function send(req: NewProjectRequest): Promise<CreateResult> {
+  try {
+    return await window.kinetic.project.create(req);
+  } catch (error) {
+    return { ok: false, reason: "io", message: String(error) };
+  }
 }
 
 /** A create (or the defaults it needs) that failed: the raw reason goes to Output, in English. */

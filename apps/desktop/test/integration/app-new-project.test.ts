@@ -245,6 +245,33 @@ describe("New Project: keys and focus", () => {
     expect(await a.ui(FOCUSED_CARD)).toEqual({ id: "test.t2", stop: true, checked: "true" });
   });
 
+  it("Down from the search lands on the first card shown, not on the chosen card's Tab stop", async () => {
+    const a = await start([1280, 800], 30);
+    await a.ui(
+      `(() => { ${DIALOG}.querySelector('[data-id="test.t5"]').click(); return true; })()`,
+    );
+    await a.waitFor(
+      `${DIALOG}.querySelector('[role=radio][aria-checked=true]')?.dataset.id === 'test.t5'`,
+      { label: "t5 chosen" },
+    );
+    // a query that shows t1 to t5 (they share a first word) and nothing after
+    await a.ui(`${DIALOG}.querySelector('[data-np-search] input').focus(), true`);
+    await a.ui(SET_FIELD("[data-np-search] input", "e"));
+    await a.waitFor(`${DIALOG}.querySelectorAll('[role=radio]').length >= 2`, { label: "shown" });
+    const first = await a.ui(`${DIALOG}.querySelector('[role=radio]').dataset.id`);
+    expect(first).not.toBe("test.t5");
+    press(a, "Down");
+    await a.waitFor("document.activeElement?.getAttribute('role') === 'radio'", {
+      label: "Down went to a card",
+    });
+    expect(await a.ui("document.activeElement.dataset.id")).toBe(first);
+    press(a, "Enter");
+    await a.waitFor(
+      `${DIALOG}.querySelector('[role=radio][aria-checked=true]')?.dataset.id === ${JSON.stringify(first)}`,
+      { label: "Enter chose the first shown" },
+    );
+  });
+
   it("a focused card that a search hides hands the focus to the first card shown", async () => {
     const a = await start([1280, 800], 28);
     // keyboard focus on the chosen card (Blank)
@@ -264,6 +291,7 @@ describe("New Project: keys and focus", () => {
 
   it("Create with a taken name goes to the name field and makes nothing", async () => {
     mkdirSync(join(docs, "Kinetic", "Untitled"), { recursive: true });
+    writeFileSync(join(docs, "Kinetic", "Untitled", "project.json"), "{}");
     const a = await start();
     expect(await a.ui(`${DIALOG}.querySelector('[data-np-name] input').value`)).toBe("Untitled 2");
     await a.ui(SET_FIELD("[data-np-name] input", "untitled"));
@@ -302,6 +330,7 @@ describe.skipIf(!shots).each([
 
   it("captures 2 templates, a focused chosen card, and the name taken", async () => {
     mkdirSync(join(docs, "Kinetic", "Untitled"), { recursive: true });
+    writeFileSync(join(docs, "Kinetic", "Untitled", "project.json"), "{}");
     const a = await start([width, height]);
     await save(a, "two");
     // keyboard focus on the chosen card: Shift+Tab from the size list lands on it
@@ -345,5 +374,34 @@ describe.skipIf(!shots).each([
     await app.ui("window.__kineticTest.openSettings({}), true");
     await app.waitFor("!!document.querySelector('[data-settings]')", { label: "Settings open" });
     await save(app, "settings");
+  });
+});
+
+describe("New Project: while it creates", () => {
+  it("holds the dialog (Ctrl+, leaves it open) and a double click makes one project", async () => {
+    process.env.KINETIC_SLOW_IO = "150";
+    let a: AppHarness;
+    try {
+      a = await start();
+    } finally {
+      delete process.env.KINETIC_SLOW_IO;
+    }
+    await a.ui(SET_FIELD("[data-np-name] input", "Held"));
+    await a.ui(
+      "(() => { const b = document.querySelector('[data-np-create]'); b.click(); b.click(); return true; })()",
+    );
+    // the create is slow: the settings shortcut can't replace the dialog under it
+    press(a, ",", ["control"]);
+    press(a, "n", ["control"]);
+    await a.settle();
+    expect(await a.ui(OPEN)).toBe(true);
+    expect(await a.ui("!!document.querySelector('[data-start-screen]')")).toBe(true);
+    await a.waitFor(`!${DIALOG}`, { label: "the dialog closed once the project opened" });
+    await a.waitFor("!document.querySelector('[data-start-screen]')", {
+      label: "the project is open",
+    });
+    expect(readdirSync(join(docs, "Kinetic")).filter((n) => n.startsWith("Held"))).toEqual([
+      "Held",
+    ]);
   });
 });

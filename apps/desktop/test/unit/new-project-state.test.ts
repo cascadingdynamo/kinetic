@@ -10,6 +10,7 @@ import { t } from "../../src/shared/strings/index.js";
 import { BUILTIN_TEMPLATES } from "../../src/shared/templates/builtins.js";
 import { listTemplates, SIZE_PRESETS, type TemplateDef } from "../../src/shared/templates/index.js";
 import {
+  afterTaken,
   chooseTemplate,
   initialForm,
   nameError,
@@ -185,5 +186,19 @@ describe("the renderer's startup", () => {
     const { registerBuiltInTemplates } = await import("../../src/shared/templates/index.js");
     registerBuiltInTemplates();
     expect(listTemplates().map((d) => d.id)).toEqual(["blank", "example"]);
+  });
+});
+
+describe("a name main found taken after all", () => {
+  it("an untyped name moves on to the next free one", () => {
+    const f = afterTaken(start(), "Untitled");
+    expect(f.name).toBe("Untitled 2");
+    expect(f.taken.has("Untitled")).toBe(true);
+  });
+
+  it("a typed name stays, and is now known taken", () => {
+    const f = afterTaken(setName(start(), "Mine"), "Mine");
+    expect(f.name).toBe("Mine");
+    expect(nameError(f)).not.toBeNull();
   });
 });

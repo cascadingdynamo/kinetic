@@ -1,4 +1,5 @@
 /** The shape of a template entry (ADR 0013); the registry checks and holds them. */
+import type { OpenCause } from "../project-error.js";
 import type { StringKey } from "../strings/index.js";
 
 /**
@@ -39,11 +40,24 @@ export interface NewProjectRequest {
   parent: string;
 }
 
-/** `message` is the raw error text, for Output only; the dialog's words come from `reason`. */
+/** What an open that failed says (the shape of the bridge's `OpenFailure`, without its `ok`). */
+export interface OpenFailureOf {
+  message: string;
+  project?: true;
+  dir?: string;
+  cause?: OpenCause;
+}
+
+/**
+ * `message` is the raw error text, for Output only; the dialog's words come from `reason`.
+ * `openFailed`: the project was made but would not open; `failure` is the open's own failure, said
+ * by the same route as any failed open.
+ */
 export type CreateResult =
   | { ok: true; dir: string }
   | {
       ok: false;
       reason: "taken" | "badName" | "badSize" | "noTemplate" | "io";
       message: string;
-    };
+    }
+  | { ok: false; reason: "openFailed"; message: string; failure: OpenFailureOf };

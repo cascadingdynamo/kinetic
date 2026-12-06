@@ -3,7 +3,7 @@
  * template registry, `project:newDefaults` precedence, `project:create` (stores the folder,
  * opens the project, refuses a window that isn't the UI) and `project:chooseParent`.
  */
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -135,12 +135,14 @@ describe("project:newDefaults", () => {
   it("the given parent wins, with its taken names", async () => {
     const given = join(docs, "Given");
     mkdirSync(join(given, "Film"), { recursive: true });
+    writeFileSync(join(given, "Film", "project.json"), "{}");
     await service.state.update({ lastNewProjectParent: join(docs, "Last") });
     expect(await call("project:newDefaults", given)).toEqual({ parent: given, taken: ["Film"] });
   });
   it("else the last parent used", async () => {
     const last = join(docs, "Last");
     mkdirSync(join(last, "A"), { recursive: true });
+    writeFileSync(join(last, "A", "project.json"), "{}");
     await service.state.update({ lastNewProjectParent: last });
     expect(await call("project:newDefaults")).toEqual({ parent: last, taken: ["A"] });
   });
@@ -172,10 +174,14 @@ describe("project:create", () => {
     expect(opened).toEqual([]);
     expect(service.state.get().lastNewProjectParent).toBeUndefined();
   });
-  it("an open that fails comes back as io, the folder stays", async () => {
+  it("an open that fails comes back as openFailed with the open's own failure, the folder stays", async () => {
     openFails = true;
     const r = await call("project:create", req());
-    expect(r).toMatchObject({ ok: false, reason: "io" });
+    expect(r).toMatchObject({
+      ok: false,
+      reason: "openFailed",
+      failure: { message: "can't open that" },
+    });
     expect(existsSync(join(docs, "Kinetic", "Film", "project.json"))).toBe(true);
   });
   it("throws, never guesses a relative path, when the wiring gave no resource root", async () => {

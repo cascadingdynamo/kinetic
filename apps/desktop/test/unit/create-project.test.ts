@@ -394,8 +394,16 @@ describe("createProject: the build marker and the stale sweep (Task 3 fix round 
 describe("takenNames", () => {
   it("lists the folder and file names in the parent", async () => {
     mkdirSync(join(parent, "Untitled"));
+    writeFileSync(join(parent, "Untitled", "project.json"), "{}");
     writeFileSync(join(parent, "notes.txt"), "");
     expect(await takenNames(parent, REAL_IO)).toEqual(new Set(["Untitled", "notes.txt"]));
+  });
+
+  it("leaves out an empty folder (a create uses it), keeps a folder with something in it", async () => {
+    mkdirSync(join(parent, "Empty"));
+    mkdirSync(join(parent, "Full"));
+    writeFileSync(join(parent, "Full", "a.txt"), "");
+    expect(await takenNames(parent, REAL_IO)).toEqual(new Set(["Full"]));
   });
 
   it("gives an empty set for a parent that doesn't exist", async () => {

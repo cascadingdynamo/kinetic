@@ -166,10 +166,20 @@ export function pressCreate(
   return error ? { fixName: error } : { send: requestOf(f) };
 }
 
+/**
+ * Main found `name` taken after all (it appeared since the folder was read): it joins the names
+ * the form knows, and a name the user did not type moves on to the next free one.
+ */
+export function afterTaken(f: NewProjectForm, name: string): NewProjectForm {
+  const taken = new Set([...f.taken, name]);
+  return { ...f, taken, name: f.nameTyped ? f.name : freeName(f.name, taken) };
+}
+
 type FailReason = Extract<CreateResult, { ok: false }>["reason"];
 
-/** Why a create failed, but a taken name (that one goes under the name field). */
-export type OtherReason = Exclude<FailReason, "taken">;
+/** Why a create failed, but a taken name (that one goes under the name field) and a project that
+    made but would not open (the open's own failure speaks). */
+export type OtherReason = Exclude<FailReason, "taken" | "openFailed">;
 
 /** The words for each reason a create failed, but a taken name. */
 const REASONS: Record<OtherReason, () => ErrorWords> = {
