@@ -311,6 +311,41 @@ describe("the restart prompt and badge", () => {
     },
   );
 
+  it.skipIf(!realExtraWindows() || process.platform === "win32" || process.getuid?.() === 0)(
+    "Restart Now on Settings' close that fails keeps Settings open, its footer saying so; no toast (review I2)",
+    async () => {
+      const profile = newProfileDir();
+      temps.push(profile);
+      app = await launchApp({ size: [1280, 800], userDataDir: profile });
+      const s = await openSettingsWindow(app);
+      await typeNumber(app, s, "output", RUNS, "20");
+      await app.whenSettled();
+      // the settings folder can't be written any more: the restart's save fails
+      chmodSync(profile, 0o555);
+      try {
+        await closeSettings(app, s);
+        expect(await s.ui(PROMPT)).toBe(true);
+        await clickOn(s, "[data-confirm-ok]");
+        await s.waitFor(
+          "document.querySelector('[data-settings-said]')?.textContent?.startsWith(\"Couldn't save before restarting\")",
+          { label: "the footer says the restart failed" },
+        );
+        await app.whenSettled();
+        // still open, the one notice in its footer
+        expect(await app.ui(SETTINGS_OPEN)).toBe(true);
+        expect(await s.ui(PROMPT)).toBe(false);
+        expect(await app.ui("window.__kineticTest.toasts()")).toEqual([]);
+        expect(await app.restarts()).toEqual([]);
+      } finally {
+        chmodSync(profile, 0o755);
+      }
+      // the next close asks again
+      await closeSettings(app, s);
+      expect(await s.ui(PROMPT)).toBe(true);
+      await later(app, s);
+    },
+  );
+
   it("an edit sent while main saves for the restart is written before the exit", async () => {
     const dir = mkdtempSync(join(tmpdir(), "kinetic-restart-"));
     temps.push(dir);

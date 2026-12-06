@@ -51,10 +51,17 @@ function open(): void {
   void openWindow(SETTINGS_WINDOW).catch(report);
 }
 
-/** The user's close: asks in Settings when a restart now waits that didn't before, then closes. */
+/** The user's close: asks in Settings when a restart now waits that didn't before, then closes.
+    A Restart Now that failed keeps the window open, its footer saying so (review I2): a close
+    then would take the only notice with it. */
 async function closeRequested(key: string): Promise<void> {
   asked = true;
-  await runInWindow(key, () => promptAfterSettings(waitingAtOpen));
+  const said = await runInWindow(key, () => promptAfterSettings(waitingAtOpen));
+  if (said === "failed") {
+    // the next close asks again
+    asked = false;
+    return;
+  }
   await closeWindow(key);
 }
 
