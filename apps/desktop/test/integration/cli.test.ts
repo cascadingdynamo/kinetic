@@ -530,18 +530,17 @@ describe.skipIf(process.platform === "win32")("export interrupted", () => {
 describe.skipIf(process.platform === "win32")("apply interrupted", () => {
   const codes = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 } as const;
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
-    it(`on ${signal} a write already started ends whole, then it exits ${codes[signal]}`, async () => {
+    it(`on ${signal} while waiting for another Kinetic's write it stops at once, writing nothing, and exits ${codes[signal]}`, async () => {
       buildOnce();
       const dir = join(tmpRoot, `apply-stop-${signal}`);
       copyExample(dir);
       const before = readFileSync(join(dir, "project.json"), "utf8");
-      // this test holds the write lock as another Kinetic would: apply waits inside its write
+      // this test holds the write lock as another Kinetic would: apply waits for it
       const local = join(dir, ".kinetic");
       mkdirSync(local, { recursive: true });
       rmSync(join(local, ".gitignore"), { force: true });
       const lock = join(local, "write.lock");
-      const started = Date.now() - process.uptime() * 1000;
-      writeFileSync(lock, JSON.stringify({ pid: process.pid, started, token: "test" }));
+      writeFileSync(lock, JSON.stringify({ pid: process.pid, token: "test" }));
       const file = join(tmpRoot, `apply-stop-${signal}.json`);
       writeFileSync(
         file,
@@ -569,17 +568,12 @@ describe.skipIf(process.platform === "win32")("apply interrupted", () => {
       // by the folder's change event, not a poll; the test's own time limit bounds it)
       await inTheWrite;
       child.kill(signal);
-      // the stop never cuts the write: once the lock is free it lands, whole
-      rmSync(lock);
+      // the stop ends the wait (review fix round 3): the lock is still held, and apply exits
       const code = await exited;
       expect(code, stderr).toBe(codes[signal]);
-      expect(stderr).toContain(`apply stopped by ${signal}; the batch was written whole`);
-      const doc = JSON.parse(readFileSync(join(dir, "project.json"), "utf8"));
-      const chart = doc.tracks
-        .flatMap((t: { clips: { id: string; from: number; duration: number }[] }) => t.clips)
-        .find((c: { id: string }) => c.id === "chart");
-      expect(chart.from + chart.duration).toBe(300);
-      expect(readFileSync(join(dir, "project.json"), "utf8")).not.toBe(before);
+      expect(stderr).toContain(`apply stopped by ${signal}; nothing was written`);
+      expect(readFileSync(join(dir, "project.json"), "utf8")).toBe(before);
+      rmSync(lock);
     }, 90_000);
   }
 });

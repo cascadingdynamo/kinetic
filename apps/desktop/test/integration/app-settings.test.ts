@@ -1713,6 +1713,8 @@ describe("a question inside an action (Task 21 review)", () => {
   async function actOnTop(a: AppHarness) {
     await a.waitFor(ANIMATIONS_DONE, { label: "the question finished opening" });
     await a.ui(`(() => {
+      // the mark on a question answered before goes first: only the top one has it
+      for (const e of document.querySelectorAll('[data-test-top-ok]')) e.removeAttribute('data-test-top-ok');
       const top = [...document.querySelectorAll('[data-confirm-host] dialog[open]')].at(-1);
       top?.querySelector('[data-confirm-ok]')?.setAttribute('data-test-top-ok', '');
       return 0;

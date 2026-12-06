@@ -7,6 +7,7 @@
  * And end to end: Create makes and opens a project, the picker at 2 and 30 templates (generated
  * ones, in the page's and main's registries), the remembered folder, a registry change while open.
  */
+
 import {
   chmodSync,
   mkdirSync,
@@ -17,6 +18,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { CURRENT_SCHEMA_VERSION } from "@kinetic/project";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { expectSamePx } from "../helpers/same-px.js";
 import {
@@ -500,7 +502,7 @@ describe("New Project: make and open", () => {
     await a.whenSettled();
     expect((await stateOf(a)).recent[0]).toBe(dir);
     const project = readProject(dir);
-    expect(project.schemaVersion).toBe(2);
+    expect(project.schemaVersion).toBe(CURRENT_SCHEMA_VERSION);
     expect(project.settings).toMatchObject({ width: 1920, height: 1080, fps: 30 });
   });
 

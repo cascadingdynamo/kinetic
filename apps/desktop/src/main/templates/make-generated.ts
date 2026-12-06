@@ -8,7 +8,7 @@ import type { Made } from "./make-resource.js";
 /** A Blank project's length in frames (5 s at 30 fps). */
 const BLANK_FRAMES = 150;
 
-/** The text of a Blank project at `width` × `height`: one empty visual track, format v2. */
+/** The text of a Blank project at `width` × `height`: one empty visual track, the current format. */
 export function blankProjectText(width: number, height: number): string {
   const project: Project = {
     schemaVersion: CURRENT_SCHEMA_VERSION,

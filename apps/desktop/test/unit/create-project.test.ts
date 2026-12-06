@@ -185,7 +185,7 @@ describe("createProject: Review fixes (Task 2)", () => {
 });
 
 describe("createProject: Example", () => {
-  it("copies the folder, at the requested size and format v2, without local state or backups", async () => {
+  it("copies the folder, at the requested size and the current format, without local state or backups", async () => {
     const r = await createProject(example(), opts());
     expect(r.ok).toBe(true);
     const dir = join(parent, "Example");
@@ -203,7 +203,7 @@ describe("createProject: Example", () => {
     expect(leftovers(parent)).toEqual([]);
   });
 
-  it("writes project.json once, already at the requested size and format v2", async () => {
+  it("writes project.json once, already at the requested size and the current format", async () => {
     const { io, calls } = recording();
     const r = await createProject(example(), opts(io));
     expect(r.ok).toBe(true);
