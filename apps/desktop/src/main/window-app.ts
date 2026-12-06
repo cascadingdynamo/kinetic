@@ -65,7 +65,7 @@ import {
   PLACE_DEBOUNCE_MS,
   type WindowHost,
 } from "./window-host.js";
-import { placeOf, trackPlace } from "./window-place.js";
+import { placeBook, placeOf, trackPlace } from "./window-place.js";
 
 export interface WindowAppOptions {
   /** Project folder from the command line. */
@@ -404,6 +404,15 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
         exit: (c) => app.exit(c),
       }),
   });
+  // the remember:"state" windows' places: one map, written whole (two saves in a tick both keep)
+  const places = placeBook({
+    initial: settings.state.get().windows,
+    write: (windows) => {
+      void settings.state.update({ windows }).catch((e: unknown) => {
+        diagnostics.log("warn", "Could not save a window's place", { error: String(e) });
+      });
+    },
+  });
   // the extra windows: made before the crash recovery, so a dead page's windows go before its reload
   const host = createWindowHost({
     main: () => (window.isDestroyed() ? undefined : (window as unknown as HostWindowLike)),
@@ -418,14 +427,8 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     displays,
     primaryId: () => screen.getPrimaryDisplay().id,
     displayOf: (r) => screen.getDisplayMatching(r).id,
-    savedPlace: (key) => settings.state.get().windows?.[key],
-    savePlace: (key, place) => {
-      void settings.state
-        .update({ windows: { ...settings.state.get().windows, [key]: place } })
-        .catch((e: unknown) => {
-          diagnostics.log("warn", "Could not save a window's place", { error: String(e) });
-        });
-    },
+    savedPlace: (key) => places.get(key),
+    savePlace: (key, place) => places.save(key, place),
     quitting: () => quitting,
   });
   windowHost = host;
@@ -617,9 +620,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
         const extra = host.statePlacesNow();
         return {
           ...(now ? { window: { ...now, maximized: now.maximized ?? false } } : {}),
-          ...(Object.keys(extra).length > 0
-            ? { windows: { ...settings.state.get().windows, ...extra } }
-            : {}),
+          ...(Object.keys(extra).length > 0 ? { windows: { ...places.all(), ...extra } } : {}),
         };
       });
     },

@@ -226,39 +226,49 @@ describe("extra windows", () => {
     for (const ms of took) expect(ms).toBeLessThan(400);
   });
 
-  it("a remember:state window comes back where it was on the next launch (same profile)", async () => {
+  it("remember:state windows come back where they were on the next launch (same profile)", async () => {
     const profile = newProfileDir();
     profiles.push(profile);
     app = await launchApp({ size: [800, 600], userDataDir: profile });
-    await open(app, "test.place", { remember: "state" });
     const system = (await app.ui("window.kinetic.app.facts.windowPlace")) === "system";
-    const w = app.win("test.place");
-    const to = { x: 40, y: 50, width: 520, height: 410 };
-    await w.setBounds(to);
-    // Wayland: the compositor's first configure of a new window can land after this resize and
-    // put the opening size back. A user's resize comes later, so set it again until it holds.
-    await vi.waitFor(
-      async () => {
-        const b = await w.bounds();
-        if (b.width !== 520 || b.height !== 410) await w.setBounds(to);
-        expect(b).toMatchObject({ width: 520, height: 410 });
-      },
-      { timeout: INPUT_WAIT_MS },
-    );
+    // two windows: the ending saves every place in one go, and none may be lost
+    const to = {
+      "test.place": { x: 40, y: 50, width: 520, height: 410 },
+      "test.place2": { x: 90, y: 70, width: 460, height: 380 },
+    };
+    for (const [key, b] of Object.entries(to)) {
+      await open(app, key, { remember: "state" });
+      const w = app.win(key);
+      await w.setBounds(b);
+      // Wayland: the compositor's first configure of a new window can land after this resize
+      // and put the opening size back. A user's resize comes later, so set it again until it holds.
+      await vi.waitFor(
+        async () => {
+          const now = await w.bounds();
+          if (now.width !== b.width || now.height !== b.height) await w.setBounds(b);
+          expect(now).toMatchObject({ width: b.width, height: b.height });
+        },
+        { timeout: INPUT_WAIT_MS },
+      );
+    }
     // the ending saves every window's place; read it once the app has quit
     await app.quit();
     const saved = (
       JSON.parse(readFileSync(join(profile, "state.json"), "utf8")) as {
         windows?: Record<string, { width: number; height: number; x?: number }>;
       }
-    ).windows?.["test.place"];
-    expect(saved).toMatchObject({ width: 520, height: 410 });
-    // Wayland: no position is ever saved
-    if (system) expect(saved?.x).toBeUndefined();
+    ).windows;
+    for (const [key, b] of Object.entries(to)) {
+      expect(saved?.[key], key).toMatchObject({ width: b.width, height: b.height });
+      // Wayland: no position is ever saved
+      if (system) expect(saved?.[key]?.x).toBeUndefined();
+    }
     app = await launchApp({ size: [800, 600], userDataDir: profile });
-    await open(app, "test.place", { remember: "state" });
-    const back = await app.win("test.place").bounds();
-    expect(back).toMatchObject({ width: 520, height: 410 });
-    if (!system) expect(back).toMatchObject({ x: 40, y: 50 });
+    for (const [key, b] of Object.entries(to)) {
+      await open(app, key, { remember: "state" });
+      const back = await app.win(key).bounds();
+      expect(back, key).toMatchObject({ width: b.width, height: b.height });
+      if (!system) expect(back, key).toMatchObject({ x: b.x, y: b.y });
+    }
   });
 });

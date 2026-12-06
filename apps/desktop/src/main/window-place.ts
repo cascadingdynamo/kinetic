@@ -129,3 +129,32 @@ export function trackPlace(
     },
   };
 }
+
+/**
+ * The `remember: "state"` windows' places, kept by main in one map: seeded from state.json at
+ * start, changed at once on every save, and written whole each time (`write`). A save never builds
+ * on the store's `get()`, which changes only once a write has finished, so two windows saved in
+ * one tick (every ending saves them all together) both keep their place.
+ */
+export function placeBook(o: {
+  initial: Record<string, SavedPlace> | undefined;
+  write(all: Record<string, SavedPlace>): void;
+}): {
+  get(key: string): SavedPlace | undefined;
+  save(key: string, place: SavedPlace): void;
+  all(): Record<string, SavedPlace>;
+} {
+  const places = new Map(Object.entries(o.initial ?? {}));
+  const all = () => Object.fromEntries([...places].map(([k, p]) => [k, { ...p }]));
+  return {
+    get: (key) => {
+      const p = places.get(key);
+      return p ? { ...p } : undefined;
+    },
+    save(key, place) {
+      places.set(key, { ...place });
+      o.write(all());
+    },
+    all,
+  };
+}
