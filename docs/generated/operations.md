@@ -697,7 +697,7 @@ Refused, for example, when:
 
 ## updateSettings
 
-Changes the project's size, frame rate, length or background. A new frame rate keeps the timing: every clip (a locked track's too), offset, key and the length are rescaled to whole frames (each start and end rounded half up, so no clips overlap). Undo puts the old settings and frames back.
+Changes the project's size, frame rate, length or background. A new frame rate keeps the timing: every clip (a locked track's too), offset, key, the length and each component or modifier prop whose unit is frames are rescaled to whole frames (each start and end rounded half up, so no clips overlap). Undo puts the old settings and frames back.
 
 When to use it: To change the project's size, frame rate, length or background. For other project options use setProjectPref.
 
@@ -707,7 +707,7 @@ To check the result (verify `project`): Every frame can change: render across th
 |---|---|---|---|
 | `width` | whole number 1 or more | no | The frame width in pixels. |
 | `height` | whole number 1 or more | no | The frame height in pixels. |
-| `fps` | whole number 1 to 240 | no | Frames per second, a whole number from 1 to 240. Every frame value is rescaled so the timing stays the same. |
+| `fps` | whole number 1 to 240 | no | Frames per second, a whole number from 1 to 240. Every frame value is rescaled so the timing stays the same, props whose unit is "frames" included. |
 | `durationFrames` | text or whole number 1 or more | no | The project's length: a whole number of frames (1 or more), or "fit" to end where the latest clip ends on any track (it follows the clips; an empty project is 0 frames long). |
 | `background` | text | no | The background colour, #RRGGBB. |
 

@@ -11,7 +11,16 @@
  * to one frame, refuse the change: the refusal names a rate that surely works, the old rate over
  * the shortest clip or key gap (at that rate each is 1 frame or more, and so at every rate above).
  * The project's length is a point from 0, at least 1 frame.
+ *
+ * A component's or modifier's own props that count frames (#269) are rescaled too, when the prop
+ * tables are given: a prop whose metadata unit is "frames" (`p.int({ unit: "frames" })`), its
+ * keyed values included. Each value is a point from the clip's start, rounded half up and kept in
+ * the prop's range (a 1-frame minimum stays 1 frame). A prop the clip leaves out gets its default,
+ * rescaled, written into the clip, so its timing holds too. A number with another unit, or none,
+ * is left as it is: Kinetic can't know it counts frames. Only a clip's top-level props and its
+ * modifiers' are read; a component whose props aren't known (they failed to compile) is left.
  */
+import type { ModifierRegistry, PropDef } from "@kinetic/engine";
 import type { z } from "zod";
 import { FRAME_MARKS } from "./frame-marks.js";
 import type { Refusal } from "./operations/refusal.js";
@@ -101,6 +110,78 @@ interface Findings {
 
 const roundHalfUp = (x: number) => Math.floor(x + 0.5);
 
+/** The prop definitions a frame rate change reads to find props that count frames (#269). */
+export interface PropTables {
+  /** The props each component declares; null when they aren't known (a failed compile). */
+  components: ReadonlyMap<string, { props: Record<string, PropDef> }> | null;
+  modifiers: ModifierRegistry;
+}
+
+/** Whether a prop counts frames: a number whose metadata unit is "frames". */
+const countsFrames = (d: PropDef) =>
+  (d.kind === "int" || d.kind === "number") && d.meta.unit === "frames";
+
+/**
+ * `props` with each prop that counts frames rescaled by `at` and kept in its range, keyed values
+ * too; a left-out one gets its rescaled default when that differs. `props` itself when nothing
+ * changes.
+ */
+function scaledProps(props: Obj, defs: Record<string, PropDef>, at: (f: number) => number): Obj {
+  let out: Obj | undefined;
+  for (const [name, d] of Object.entries(defs)) {
+    if (!countsFrames(d)) continue;
+    const fit = (v: unknown) => {
+      if (typeof v !== "number" || !Number.isFinite(v)) return v;
+      const low = Math.max(at(v), d.meta.min ?? Number.NEGATIVE_INFINITY);
+      return Math.min(low, d.meta.max ?? Number.POSITIVE_INFINITY);
+    };
+    const v = props[name];
+    let next: unknown;
+    if (v === undefined) {
+      const was = d.default;
+      next = typeof was === "number" && fit(was) !== was ? fit(was) : undefined;
+    } else if (isObj(v) && Array.isArray(v.keyframes))
+      next = {
+        ...v,
+        keyframes: v.keyframes.map((k) =>
+          isObj(k) && "value" in k ? { ...k, value: fit(k.value) } : k,
+        ),
+      };
+    else next = fit(v);
+    if (next === undefined || next === v) continue;
+    out ??= { ...props };
+    out[name] = next;
+  }
+  return out ?? props;
+}
+
+/** `doc` with the props that count frames of every clip and its modifiers rescaled (#269). */
+function rescaleProps(doc: ProjectDoc, at: (f: number) => number, tables: PropTables): ProjectDoc {
+  if (!Array.isArray(doc.tracks)) return doc;
+  const clip = (c: unknown): unknown => {
+    if (!isObj(c) || typeof c.component !== "string") return c;
+    const out: Obj = { ...c };
+    const defs = tables.components?.get(c.component)?.props;
+    if (defs && isObj(c.props)) out.props = scaledProps(c.props, defs, at);
+    if (Array.isArray(c.modifiers))
+      out.modifiers = c.modifiers.map((m) => {
+        const md =
+          isObj(m) && typeof m.type === "string" ? tables.modifiers.get(m.type) : undefined;
+        if (!md || !isObj(m)) return m;
+        const had = isObj(m.props) ? m.props : {};
+        const now = scaledProps(had, md.props, at);
+        return now === had ? m : { ...m, props: now };
+      });
+    return out;
+  };
+  return {
+    ...doc,
+    tracks: doc.tracks.map((t) =>
+      isObj(t) && Array.isArray(t.clips) ? { ...t, clips: t.clips.map(clip) } : t,
+    ),
+  };
+}
+
 /**
  * `doc` with every frame value rescaled from `fromFps` to `toFps` (the frame rate itself is left:
  * the caller sets it), or why not (a `Refusal` naming a rate that works).
@@ -110,6 +191,7 @@ export function rescaleFrames(
   fromFps: number,
   toFps: number,
   schema: z.ZodType = projectSchema,
+  tables?: PropTables,
 ): { doc: ProjectDoc } | { problem: Refusal } {
   const at = (f: number) => roundHalfUp((f * toFps) / fromFps);
   const found: Findings = { shortest: Number.POSITIVE_INFINITY };
@@ -173,7 +255,8 @@ export function rescaleFrames(
     return out;
   };
 
-  const next = walk(doc, schema) as ProjectDoc;
+  const walked = walk(doc, schema) as ProjectDoc;
+  const next = tables ? rescaleProps(walked, at, tables) : walked;
   // the project's length: a point from 0, at least 1 frame
   if (isObj(next.settings) && next.settings.durationFrames === 0)
     next.settings = { ...next.settings, durationFrames: 1 };

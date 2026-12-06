@@ -155,6 +155,15 @@ describe("Video settings in Settings", () => {
     // a new frame rate keeps the timing: the length is rescaled with it (#107)
     const fps = after.fps as number;
     expect(after).toEqual({ ...before, fps, durationFrames: lengthAt(before, fps) });
+    // so are the title's own props that count frames (#269): its exit keeps its length in seconds
+    const title = (
+      JSON.parse(readFileSync(file, "utf8")) as {
+        tracks: { clips: { id: string; props: Record<string, unknown> }[] }[];
+      }
+    ).tracks
+      .flatMap((t) => t.clips)
+      .find((c) => c.id === "title");
+    expect(title?.props.exitFrames).toBe(Math.floor((14 * fps) / (before.fps as number) + 0.5));
     expect(await a.ui(ROWS)).toEqual(rows);
     await closeAndUndo(a);
     expect(settingsIn(file)).toEqual(before);

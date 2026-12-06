@@ -1,7 +1,9 @@
 import { FIT_TO_CLIPS, type LengthSetting, p as props } from "@kinetic/engine";
 import { z } from "zod";
 import { rescaleFrames } from "../frame-values.js";
-import { tracksOf } from "./clips.js";
+import { projectSchema } from "../schema.js";
+import { registryOf, tracksOf } from "./clips.js";
+import type { OperationContext } from "./context.js";
 import { applyMembers, type MemberChange, restoreMembersCall } from "./members.js";
 import { restoreTimingCall } from "./restore-timing.js";
 import { documentResultProblem, outsideClipsResultProblem } from "./rules.js";
@@ -44,10 +46,13 @@ function rateChange(doc: ProjectDoc, p: UpdateSettingsPayload): number | undefin
     : undefined;
 }
 
-/** `doc` with every frame value rescaled for `p`'s frame rate (none without a rate change). */
-function rescaled(doc: ProjectDoc, p: UpdateSettingsPayload) {
+/** `doc` with every frame value rescaled for `p`'s frame rate (none without a rate change), the
+    props that count frames included (#269: found in the context's prop tables). */
+function rescaled(doc: ProjectDoc, p: UpdateSettingsPayload, ctx: OperationContext) {
   const from = rateChange(doc, p);
-  return from === undefined || p.fps === undefined ? { doc } : rescaleFrames(doc, from, p.fps);
+  if (from === undefined || p.fps === undefined) return { doc };
+  const tables = { components: registryOf(ctx), modifiers: ctx.modifiers };
+  return rescaleFrames(doc, from, p.fps, projectSchema, tables);
 }
 
 /**
@@ -60,20 +65,21 @@ function rescaled(doc: ProjectDoc, p: UpdateSettingsPayload) {
  * would meet, naming a rate that works), and a length given with it is kept as given. The inverse
  * puts the old values back exactly (`restoreMembers`, or `restoreTiming` after a rescale). A
  * locked track's clips are rescaled too (`rescalesTiming`): their time in seconds stays the same.
+ * So are the props that count frames (#269, `rescaleFrames`' prop tables, from the context).
  */
 export const updateSettings: Operation<UpdateSettingsPayload> = {
   type: "updateSettings",
   rescalesTiming: true,
   about: {
     summary:
-      "Changes the project's size, frame rate, length or background. A new frame rate keeps the timing: every clip (a locked track's too), offset, key and the length are rescaled to whole frames (each start and end rounded half up, so no clips overlap). Undo puts the old settings and frames back.",
+      "Changes the project's size, frame rate, length or background. A new frame rate keeps the timing: every clip (a locked track's too), offset, key, the length and each component or modifier prop whose unit is frames are rescaled to whole frames (each start and end rounded half up, so no clips overlap). Undo puts the old settings and frames back.",
     whenToUse:
       "To change the project's size, frame rate, length or background. For other project options use setProjectPref.",
     verify: { kind: "project", why: "Every frame can change: render across the project." },
     fields: {
       width: "The frame width in pixels.",
       height: "The frame height in pixels.",
-      fps: "Frames per second, a whole number from 1 to 240. Every frame value is rescaled so the timing stays the same.",
+      fps: 'Frames per second, a whole number from 1 to 240. Every frame value is rescaled so the timing stays the same, props whose unit is "frames" included.',
       durationFrames:
         'The project\'s length: a whole number of frames (1 or more), or "fit" to end where the latest clip ends on any track (it follows the clips; an empty project is 0 frames long).',
       background: "The background colour, #RRGGBB.",
@@ -109,17 +115,17 @@ export const updateSettings: Operation<UpdateSettingsPayload> = {
       .optional(),
   }) as z.ZodType<UpdateSettingsPayload>,
 
-  validate(doc, p) {
+  validate(doc, p, ctx) {
     if (changes(p).length === 0) return `Give at least one setting to change (${NAMES.join(", ")})`;
     const s = doc.settings;
     if (typeof s !== "object" || s === null || Array.isArray(s))
       return "settings in project.json is not an object";
-    const r = rescaled(doc, p);
+    const r = rescaled(doc, p, ctx);
     return "problem" in r ? r.problem : null;
   },
 
-  apply(doc, p) {
-    const r = rescaled(doc, p);
+  apply(doc, p, ctx) {
+    const r = rescaled(doc, p, ctx);
     if ("problem" in r) throw new Error(r.problem.message);
     return applyMembers(r.doc, [{ target: "settings", changes: changes(p) }]);
   },

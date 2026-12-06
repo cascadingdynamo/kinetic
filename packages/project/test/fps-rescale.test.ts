@@ -7,11 +7,13 @@
  * make a clip 0 frames long, or put two keys of one value on the same frame, is refused, naming
  * a frame rate that surely works. One operation (one Undo step), whose undo is exact.
  */
+import { BUILTIN_MODIFIERS, defineModifier, type PropDef, p } from "@kinetic/engine";
 import { describe, expect, it } from "vitest";
 import {
   applyOperation,
   FRAME_FIELD_PATHS,
   frameFields,
+  type OperationContext,
   type ProjectDoc,
   projectSchema,
   rescaleFrames,
@@ -278,4 +280,115 @@ describeOperation(restoreTiming, {
       problem: /zz/,
     },
   ],
+});
+
+/**
+ * Component and modifier props that count frames (#269): a prop whose unit is "frames" (its
+ * metadata, `p.int({ unit: "frames" })`) is rescaled with the clips, in the same one change: each
+ * value rounded half up and kept in the prop's range; keyframed values too. A prop the clip
+ * leaves out gets its default, rescaled, so its timing holds. A number with another unit, or none
+ * declared, is left as it is.
+ */
+describe("updateSettings and props that count frames (#269)", () => {
+  const SLAM = {
+    props: {
+      exitFrames: p.int({ unit: "frames", min: 1, default: 14, animatable: false }),
+      startFrame: p.int({ unit: "frames", min: 0, default: 5 }),
+      size: p.number({ unit: "pixels", default: 10 }),
+      count: p.int({ default: 3 }),
+    },
+  };
+  const PULSE = defineModifier({
+    type: "Pulse",
+    summary: "Pulses the clip.",
+    props: { periodFrames: p.int({ unit: "frames", min: 1, default: 10 }) },
+    apply: () => {},
+  });
+  // operations read only a component's props (OperationContext's `components`)
+  const ctx = (
+    components: ReadonlyMap<string, { props: Record<string, PropDef> }> | null,
+  ): OperationContext => ({
+    ...testContext(),
+    components,
+    modifiers: new Map([...BUILTIN_MODIFIERS, ["Pulse", PULSE]]),
+  });
+  const withSlam = () => new Map([["Slam", SLAM]]);
+
+  function slams(): ProjectDoc {
+    const d = minimal();
+    d.tracks = [
+      {
+        id: "t1",
+        name: "Main",
+        kind: "visual",
+        clips: [
+          clip("c1", 0, 30, {
+            component: "Slam",
+            props: {
+              exitFrames: 14,
+              startFrame: { keyframes: [kf("k1", 0, 4), kf("k2", 10, 9)] },
+              size: 10,
+              count: 3,
+            },
+            modifiers: [{ id: "m1", type: "Pulse", props: { periodFrames: 6 } }],
+          }),
+          clip("c2", 30, 30, { component: "Slam", props: {} }),
+        ],
+      },
+    ];
+    return d;
+  }
+  const propsOf = (d: ProjectDoc, id: string) => clipsOf(d)[id]?.props as Obj;
+
+  it("30 to 60 fps doubles them, keys included, and undo puts every value back", () => {
+    const before = slams();
+    const r = applyOperation(
+      before,
+      { type: "updateSettings", payload: { fps: 60 } },
+      ctx(withSlam()),
+    );
+    if ("problem" in r) throw new Error(r.problem);
+    expect(propsOf(r.doc, "c1")).toEqual({
+      exitFrames: 28,
+      startFrame: { keyframes: [kf("k1", 0, 8), kf("k2", 20, 18)] },
+      size: 10,
+      count: 3,
+    });
+    expect(((clipsOf(r.doc).c1?.modifiers ?? []) as Obj[])[0]?.props).toEqual({ periodFrames: 12 });
+    // left out: the default, rescaled, so the clip keeps its timing
+    expect(propsOf(r.doc, "c2")).toEqual({ exitFrames: 28, startFrame: 10 });
+    const back = applyOperation(r.doc, r.inverse, ctx(withSlam()));
+    if ("problem" in back) throw new Error(back.problem);
+    expect(back.doc).toEqual(before);
+  });
+
+  it("rounds half up and keeps each value in its prop's range", () => {
+    const d = slams();
+    (clipsOf(d).c1?.props as Obj).exitFrames = 1;
+    const r = applyOperation(d, { type: "updateSettings", payload: { fps: 10 } }, ctx(withSlam()));
+    if ("problem" in r) throw new Error(r.problem);
+    // 1 frame at 30 fps is a third of a frame at 10: the prop's min, 1
+    expect(propsOf(r.doc, "c1").exitFrames).toBe(1);
+    // 14 * 10 / 30 = 4.67 rounds to 5
+    expect(propsOf(r.doc, "c2").exitFrames).toBe(5);
+  });
+
+  it("without the component's props (they failed to compile) its props are left as they are", () => {
+    const r = applyOperation(slams(), { type: "updateSettings", payload: { fps: 60 } }, ctx(null));
+    if ("problem" in r) throw new Error(r.problem);
+    expect(propsOf(r.doc, "c1").exitFrames).toBe(14);
+    expect(propsOf(r.doc, "c2")).toEqual({});
+    // the modifier registry is always there
+    expect(((clipsOf(r.doc).c1?.modifiers ?? []) as Obj[])[0]?.props).toEqual({ periodFrames: 12 });
+  });
+
+  it("the same rate changes no prop", () => {
+    const r = applyOperation(
+      slams(),
+      { type: "updateSettings", payload: { fps: 30 } },
+      ctx(withSlam()),
+    );
+    if ("problem" in r) throw new Error(r.problem);
+    expect(clipsOf(r.doc)).toEqual(clipsOf(slams()));
+  });
 });
