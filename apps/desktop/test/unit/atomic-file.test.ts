@@ -17,6 +17,7 @@ import {
   numberedName,
   REAL_IO,
   slowIo,
+  unlinkWithRetry,
   writeTextAtomic,
 } from "../../src/main/atomic-file.js";
 
@@ -214,5 +215,47 @@ describe("REAL_IO.rmdir", () => {
     const rmdir = vi.fn(async () => {});
     await slowIo(ioOf({ rmdir }), 1).rmdir("/d");
     expect(rmdir).toHaveBeenCalledWith("/d");
+  });
+});
+
+describe("unlinkWithRetry", () => {
+  const withPlatform = async <T>(platform: string, fn: () => Promise<T>): Promise<T> => {
+    const was = Object.getOwnPropertyDescriptor(process, "platform") as PropertyDescriptor;
+    Object.defineProperty(process, "platform", { value: platform });
+    try {
+      return await fn();
+    } finally {
+      Object.defineProperty(process, "platform", was);
+    }
+  };
+  const refusing = (code: string, times = Number.POSITIVE_INFINITY) => {
+    let n = 0;
+    const unlink = vi.fn(async () => {
+      if (n++ < times) throw Object.assign(new Error(code), { code });
+    });
+    return unlink;
+  };
+
+  it.each(["EACCES", "EPERM"])(
+    "off Windows %s means not allowed: it fails at once, with no wait (48A re-review N5)",
+    async (code) => {
+      const unlink = refusing(code);
+      await withPlatform("linux", async () => {
+        await expect(unlinkWithRetry(ioOf({}), "/x/y", unlink)).rejects.toThrow(code);
+      });
+      expect(unlink).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each(["EACCES", "EPERM"])("on Windows %s is a scanner's hold: tried again", async (code) => {
+    const unlink = refusing(code, 2);
+    await withPlatform("win32", () => unlinkWithRetry(ioOf({}), "/x/y", unlink));
+    expect(unlink).toHaveBeenCalledTimes(3);
+  });
+
+  it("EBUSY is tried again everywhere", async () => {
+    const unlink = refusing("EBUSY", 1);
+    await withPlatform("linux", () => unlinkWithRetry(ioOf({}), "/x/y", unlink));
+    expect(unlink).toHaveBeenCalledTimes(2);
   });
 });

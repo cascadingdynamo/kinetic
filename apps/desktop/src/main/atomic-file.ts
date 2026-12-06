@@ -289,7 +289,9 @@ const BUSY = new Set(["EPERM", "EBUSY", "EACCES"]);
     or the indexer can hold a freshly written file. Project writes use the same retry. */
 export const RENAME_RETRY_MS = [50, 100, 200, 400, 600, 700];
 
-/** Unlinks `path`, trying again for about 2 s while Windows reports it busy (as `renameWithRetry`). */
+/** Unlinks `path`, trying again for about 2 s while it is busy (as `renameWithRetry`): EBUSY, and
+    on Windows also EACCES and EPERM (a scanner's hold). Elsewhere those mean "not allowed" and
+    fail at once. */
 export async function unlinkWithRetry(
   io: FileIo,
   path: string,
@@ -301,7 +303,9 @@ export async function unlinkWithRetry(
       return;
     } catch (e) {
       const wait = RENAME_RETRY_MS[attempt];
-      if (wait === undefined || !BUSY.has((e as NodeJS.ErrnoException).code ?? "")) throw e;
+      const code = (e as NodeJS.ErrnoException).code ?? "";
+      const busy = process.platform === "win32" ? BUSY.has(code) : code === "EBUSY";
+      if (wait === undefined || !busy) throw e;
       await new Promise((r) => setTimeout(r, wait));
     }
   }
