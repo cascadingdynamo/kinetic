@@ -158,6 +158,63 @@ describe("move", () => {
   });
 });
 
+describe("moving a selection", () => {
+  it("moves the selected clips as one: a fellow is no obstacle", () => {
+    // b alone, to 75, would run into c (100): it stops at 70; with c it moves the whole 15
+    expect(moveDrag(m, { clip: "b", from: 75, lane: 0 }, off)?.from).toBe(70);
+    const d = moveDrag(m, { clip: "b", from: 75, lane: 0, with: ["c", "b"] }, off);
+    expect(d).toMatchObject({ from: 75, by: 15, tracks: 0, refused: null });
+    expect(d?.call).toEqual({ type: "moveClips", payload: { clips: ["b", "c"], by: 15 } });
+    const after = applied(timelineDoc(), d?.call ?? null);
+    expect([clipIn(after, "b")?.from, clipIn(after, "c")?.from]).toEqual([75, 115]);
+  });
+  it("shows the nearest move that fits them all: the refusal's own", () => {
+    // a and b by 25 would put b over c (100–110): by 10 fits, or by 50
+    const d = moveDrag(m, { clip: "b", from: 85, lane: 0, with: ["a"] }, off);
+    expect(d).toMatchObject({ wanted: 85, from: 70, by: 10 });
+    expect(d?.by).toBe(refusalOf({ type: "moveClips", payload: { clips: ["b", "a"], by: 25 } }));
+  });
+  it("moves them across tracks together", () => {
+    const d = moveDrag(m, { clip: "b", from: 60, lane: 1, with: ["a"] }, off);
+    expect(d).toMatchObject({ track: "over", by: 0, tracks: 1, refused: null });
+    const after = applied(timelineDoc(), d?.call ?? null);
+    const over = (after.tracks as { id: string; clips: { id: string }[] }[])[1];
+    expect(over?.clips.map((c) => c.id)).toEqual(["a", "d", "b"]);
+  });
+  it("gives nothing when no clip moves, and nothing when one of them can't be edited", () => {
+    expect(moveDrag(m, { clip: "b", from: 60.2, lane: 0, with: ["a"] }, off)?.call).toBeNull();
+    expect(moveDrag(m, { clip: "b", from: 70, lane: 0, with: ["e"] }, off)).toBeNull();
+    expect(moveDrag(m, { clip: "b", from: 70, lane: 0, with: ["zz"] }, off)).toBeNull();
+  });
+});
+
+describe("a lane that refuses the clips", () => {
+  it("says why, and the clips stay on their own tracks", () => {
+    expect(moveDrag(m, { clip: "d", from: 60, lane: 2 }, off)).toMatchObject({
+      track: "over",
+      tracks: 0,
+      refused: { track: "sound", why: "kind" },
+    });
+    expect(moveDrag(m, { clip: "d", from: 60, lane: 3 }, off)?.refused).toEqual({
+      track: "held",
+      why: "locked",
+    });
+    expect(moveDrag(m, { clip: "d", from: 60, lane: 1 }, off)?.refused).toBeNull();
+  });
+  it("names the lane under the pointer when a fellow's track would refuse", () => {
+    // b to over (allowed), so d (on over) would go to sound: another kind
+    expect(moveDrag(m, { clip: "b", from: 60, lane: 1, with: ["d"] }, off)).toMatchObject({
+      track: "main",
+      refused: { track: "over", why: "kind" },
+    });
+    // d up to main is fine, but b, already on main, would go above the first track
+    expect(moveDrag(m, { clip: "d", from: 40, lane: 0, with: ["b"] }, off)?.refused).toEqual({
+      track: "main",
+      why: "none",
+    });
+  });
+});
+
 describe("trim", () => {
   it("stops an edge at the neighbour, as the refusal says", () => {
     const end = trimDrag(m, { clip: "b", edge: "end", frame: 105 }, off);
@@ -422,7 +479,8 @@ describe("whole frames everywhere (property)", () => {
           span.to?.frame,
           "frame" in hit ? hit.frame : undefined,
         ];
-        const move = moveDrag(mm, { clip: id, from: raw, lane }, c);
+        const fellows = r() < 0.3 ? ids.filter(() => r() < 0.3) : [];
+        const move = moveDrag(mm, { clip: id, from: raw, lane, with: fellows }, c);
         out.push(move?.from, move?.wanted, move?.to?.frame, ...frameOf(move?.call));
         const trim = trimDrag(mm, { clip: id, edge, frame: raw }, c);
         out.push(trim?.frame, trim?.wanted, trim?.to?.frame, ...frameOf(trim?.call));

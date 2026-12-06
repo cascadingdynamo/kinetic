@@ -147,6 +147,7 @@ export {
   type ClipSpan,
   type FrameRoom,
   type MoveGroup,
+  moveRule,
   nearestFreeDelta,
   nearestFreeStart,
   splitRange,

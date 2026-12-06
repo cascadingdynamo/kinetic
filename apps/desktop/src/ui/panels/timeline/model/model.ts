@@ -50,6 +50,11 @@ export interface TrackBox {
   readonly kind: "visual" | "audio";
   readonly locked: boolean;
   readonly index: number;
+  /**
+   * Its place in the document's tracks (moveClips's `tracks` counts these). The same as `index`
+   * unless a track before it couldn't be read.
+   */
+  readonly place: number;
   /** Its clips by start. */
   readonly clips: readonly ClipBox[];
   /**
@@ -126,7 +131,7 @@ export function buildTimeline(doc: unknown): TimelineModel {
   const keys: Mark[] = [];
   let unread = 0;
   const raw = isObj(doc) && Array.isArray(doc.tracks) ? doc.tracks : [];
-  for (const t of raw) {
+  for (const [place, t] of raw.entries()) {
     if (!isObj(t) || typeof t.id !== "string" || !Array.isArray(t.clips)) continue;
     if (t.kind !== "visual" && t.kind !== "audio") continue;
     const index = tracks.length;
@@ -173,6 +178,7 @@ export function buildTimeline(doc: unknown): TimelineModel {
       kind: t.kind,
       locked: t.locked === true,
       index,
+      place,
       clips: boxes,
       hidden,
       reach,

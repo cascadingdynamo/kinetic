@@ -89,14 +89,21 @@ interface Obstacles {
 }
 
 function obstaclesOf(others: readonly { from: number; end: number }[]): Obstacles {
-  const sorted = [...others].sort((a, b) => a.from - b.from);
-  const reach: number[] = [];
+  // a track's clips usually come in start order already (the Timeline's model keeps them so)
+  let sorted = true;
+  for (let i = 1; i < others.length && sorted; i++)
+    sorted = (others[i - 1] as { from: number }).from <= (others[i] as { from: number }).from;
+  const list = sorted ? others : [...others].sort((a, b) => a.from - b.from);
+  const from = new Array<number>(list.length);
+  const reach = new Array<number>(list.length);
   let far = Number.NEGATIVE_INFINITY;
-  for (const o of sorted) {
+  for (let i = 0; i < list.length; i++) {
+    const o = list[i] as { from: number; end: number };
     far = Math.max(far, o.end);
-    reach.push(far);
+    from[i] = o.from;
+    reach[i] = far;
   }
-  return { from: sorted.map((o) => o.from), reach };
+  return { from, reach };
 }
 
 /** The first index in a list that never goes down whose value passes `ok` (length: none). */
@@ -118,6 +125,15 @@ function firstWhere(list: readonly number[], ok: (v: number) => boolean): number
  * clip's group gives what `nearestFreeStart` gives, less its start.
  */
 export function nearestFreeDelta(groups: readonly MoveGroup[], wanted: number): number {
+  return moveRule(groups)(wanted);
+}
+
+/**
+ * `nearestFreeDelta` for one group, its tracks read once: the function gives the delta for any
+ * `wanted` in a time that grows with the moved clips, not the tracks' (a drag asks it on every
+ * pointer move).
+ */
+export function moveRule(groups: readonly MoveGroup[]): (wanted: number) => number {
   let floor = Number.NEGATIVE_INFINITY;
   for (const g of groups) for (const s of g.moved) floor = Math.max(floor, -s.from);
   const tracks = groups.map((g) => ({ moved: g.moved, obs: obstaclesOf(g.others) }));
@@ -152,8 +168,10 @@ export function nearestFreeDelta(groups: readonly MoveGroup[], wanted: number): 
       d = next;
     }
   };
-  const right = sweep(Math.max(wanted, floor), 1);
-  const left = wanted < floor ? Number.NaN : sweep(wanted, -1);
-  const best = Number.isNaN(left) || wanted - left > right - wanted ? right : left;
-  return best === 0 ? 0 : best; // no minus zero (a start of 0 less 0)
+  return (wanted) => {
+    const right = sweep(Math.max(wanted, floor), 1);
+    const left = wanted < floor ? Number.NaN : sweep(wanted, -1);
+    const best = Number.isNaN(left) || wanted - left > right - wanted ? right : left;
+    return best === 0 ? 0 : best; // no minus zero (a start of 0 less 0)
+  };
 }

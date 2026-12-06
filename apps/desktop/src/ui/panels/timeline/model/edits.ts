@@ -8,12 +8,20 @@
  * nearest legal spot instead, by the operations' own rule (`nearestFreeStart`, `trimRoom` and
  * `splitRange` in @kinetic/project, which their refusals name), so the spot is the one an agent's
  * refused call would be told to use. A locked track's clips can't be edited (the lock rule) and
- * a clip never moves onto a locked track or one of another kind (it stays on its own).
+ * a clip never moves onto a locked track or one of another kind (it stays on its own, and the
+ * preview says why, for the UI to show). A selection moves as one (moveClips).
  *
  * A start trim's content time (ADR 0014) is the operation's: trimming earlier first shows the
  * content the clip's `offset` hides, then the animation moves with the edge.
  */
-import { nearestFreeStart, type OperationCall, splitRange, trimRoom } from "@kinetic/project";
+import {
+  type MoveGroup,
+  moveRule,
+  nearestFreeStart,
+  type OperationCall,
+  splitRange,
+  trimRoom,
+} from "@kinetic/project";
 import { wholeFrame } from "./frames.js";
 import type { ClipBox, TimelineModel, TrackBox } from "./model.js";
 import { type SnapContext, type Snapped, type SnapTarget, snapFrame, snapSpan } from "./snap.js";
@@ -55,8 +63,19 @@ function moveCall(c: ClipBox, own: TrackBox, onto: TrackBox, from: number): Oper
 const landedOn = (snapped: Snapped, landed: number): SnapTarget | null =>
   landed === snapped.frame ? snapped.to : null;
 
+/**
+ * Why the lane under a drag refuses the clips: a clip would land on a track of another kind
+ * (`kind`), on a locked one (`locked`), or where there is no track it can be on (`none`: past the
+ * first or last track, for a clip of the group above or below the one grabbed). `track` is the
+ * lane under the pointer, the one the UI marks.
+ */
+export interface LaneRefusal {
+  track: string;
+  why: "kind" | "locked" | "none";
+}
+
 export interface MovePreview {
-  /** The track it lands on. */
+  /** The track the grabbed clip lands on. */
   track: string;
   /** Its start there: the nearest legal start to `wanted`. */
   from: number;
@@ -64,31 +83,120 @@ export interface MovePreview {
   wanted: number;
   /** What it snapped to, only when it landed there (null when the snapped spot was taken). */
   to: SnapTarget | null;
+  /** How many frames every moved clip moves. */
+  by: number;
+  /** How many places in the track order every moved clip moves (0 when the lane refused). */
+  tracks: number;
+  /** Set when the lane under the pointer refuses the clips: they stay on their own tracks. */
+  refused: LaneRefusal | null;
   call: OperationCall | null;
+}
+
+type At = { c: ClipBox; t: TrackBox };
+
+/** The track at `place` in the document's tracks, if the model holds it. */
+const atPlace = (m: TimelineModel, place: number): TrackBox | undefined =>
+  m.tracks.find((t) => t.place === place);
+
+/** Why moving every clip of `group` `step` places refuses, or null when every clip may go. */
+function laneRefusal(m: TimelineModel, group: readonly At[], step: number, lane: TrackBox) {
+  for (const g of group) {
+    const to = atPlace(m, g.t.place + step);
+    const why = !to ? "none" : to.kind !== g.t.kind ? "kind" : to.locked ? "locked" : null;
+    if (why) return { track: lane.id, why } as LaneRefusal;
+  }
+  return null;
+}
+
+/**
+ * The placement rule for a group moved `step` places (`moveRule`), kept per model: a drag asks
+ * it on every pointer move with the same clips, so the tracks are read once per drag, not per
+ * move (a 5000-clip track would cost a filter and a copy each time).
+ */
+const rules = new WeakMap<TimelineModel, Map<string, (wanted: number) => number>>();
+function ruleFor(m: TimelineModel, group: readonly At[], step: number): (wanted: number) => number {
+  let mine = rules.get(m);
+  if (!mine) {
+    mine = new Map();
+    rules.set(m, mine);
+  }
+  const key = JSON.stringify([step, ...group.map((g) => g.c.id)]);
+  let rule = mine.get(key);
+  if (!rule) {
+    rule = moveRule(groupsOf(m, group, step));
+    mine.set(key, rule);
+  }
+  return rule;
+}
+
+/** The group as the placement rule takes it: per track landed on, its movers and its others. */
+function groupsOf(m: TimelineModel, group: readonly At[], step: number): MoveGroup[] {
+  const moving = new Set(group.map((g) => g.c));
+  const out = new Map<TrackBox, { moved: ClipBox[]; others: { from: number; end: number }[] }>();
+  for (const g of group) {
+    const to = atPlace(m, g.t.place + step) as TrackBox;
+    let x = out.get(to);
+    if (!x) {
+      const stay = to.clips.filter((o) => !moving.has(o));
+      x = { moved: [], others: to.hidden.length > 0 ? [...stay, ...to.hidden] : stay };
+      out.set(to, x);
+    }
+    x.moved.push(g.c);
+  }
+  return [...out.values()];
 }
 
 /**
  * A clip dragged to start at `from` (the fractional frame under the pointer, less where the
- * clip was grabbed) over lane `lane`. Null for a clip that can't be edited.
+ * clip was grabbed) over lane `lane`, with the other selected clips `with` moving along by the
+ * same frames and tracks. The grabbed clip snaps; then every moved clip lands by one move that
+ * fits them all (`nearestFreeDelta`, moveClips's own rule), the ones moved together never in
+ * each other's way. Over a lane that refuses any of them (`refused`) they stay on their tracks.
+ * One clip gives moveClip's call, several moveClips's. Null when any of them can't be edited.
  */
 export function moveDrag(
   m: TimelineModel,
-  d: { clip: string; from: number; lane: number },
+  d: { clip: string; from: number; lane: number; with?: readonly string[] },
   s: SnapContext,
 ): MovePreview | null {
   const at = editable(m, d.clip);
   if (!at) return null;
+  const group: At[] = [at];
+  const ids = new Set([at.c.id]);
+  for (const id of d.with ?? []) {
+    if (ids.has(id)) continue;
+    const x = editable(m, id);
+    if (!x) return null;
+    group.push(x);
+    ids.add(id);
+  }
   const { c, t } = at;
   const lane = m.tracks[d.lane];
-  const onto = mayGoOnto(t, lane) ? lane : t;
-  const snapped = snapSpan(m, d.from, c.end - c.from, s, new Set([c.id]));
-  const from = nearestFreeStart(othersOn(onto, c), c.end - c.from, snapped.frame);
+  const asked = lane && lane !== t ? lane.place - t.place : 0;
+  const refused = lane && asked !== 0 ? laneRefusal(m, group, asked, lane) : null;
+  const step = refused ? 0 : asked;
+  const snapped = snapSpan(m, d.from, c.end - c.from, s, ids);
+  const by = ruleFor(m, group, step)(snapped.frame - c.from);
+  const from = c.from + by;
+  const onto = atPlace(m, t.place + step) as TrackBox;
+  let call: OperationCall | null = moveCall(c, t, onto, from);
+  if (group.length > 1)
+    call =
+      by === 0 && step === 0
+        ? null
+        : {
+            type: "moveClips",
+            payload: { clips: [...ids], by, ...(step !== 0 ? { tracks: step } : {}) },
+          };
   return {
     track: onto.id,
     from,
     wanted: snapped.frame,
     to: landedOn(snapped, from),
-    call: moveCall(c, t, onto, from),
+    by,
+    tracks: step,
+    refused,
+    call,
   };
 }
 
