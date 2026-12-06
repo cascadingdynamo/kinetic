@@ -5,7 +5,7 @@ import * as fsp from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { UNIT_HOOK_TIMEOUT_MS, UNIT_TIMEOUT_MS } from "../helpers/unit-timeouts.js";
+import { UNIT_HOOK_TIMEOUT_MS, UNIT_TIMEOUT_MS } from "../helpers/test-timeouts.js";
 import { fakeTimeIo, MAX_STEP_MS, STEP_WAIT_MS } from "./helpers/fake-time-io.js";
 
 const realSetTimeout = setTimeout;
@@ -184,6 +184,18 @@ describe("fakeTimeIo", () => {
     await expect(t.settle()).rejects.toThrow(/writeFile/);
   });
 
+  it("the wait is a no-progress bound: a chain of steps longer than it in all still settles", async () => {
+    // each write takes 30 ms of real time; one starts the next; 6 of them run past the 50 ms
+    // bound in all, but one always ends within it, so nothing hangs
+    const t = fakeTimeIo({ writeFile: () => realWait(30) }, { stepWaitMs: 50 });
+    let left = 6;
+    const next = (): Promise<void> =>
+      t.io.writeFile("/x", "d").then(() => (--left > 0 ? next() : undefined));
+    void next();
+    await t.settle();
+    expect(left).toBe(0);
+  });
+
   it("hold stops a step at its gate: it stays in flight while timers fire, then finishes on release", async () => {
     const t = fakeTimeIo({ rename: async () => {} });
     const gate = t.hold("rename");
@@ -282,6 +294,13 @@ describe("fakeTimeIo", () => {
     setTimeout(() => {}, 120_000);
     await expect(t.drain(() => never, 5000)).rejects.toThrow(
       "drain: the app's work had not ended after 5000 ms of fake time",
+    );
+  });
+
+  it("drain fails with the app's own error when its wait rejects", async () => {
+    const t = fakeTimeIo();
+    await expect(t.drain(() => Promise.reject(new Error("flush failed")))).rejects.toThrow(
+      "drain: the app's work ended with an error: flush failed",
     );
   });
 

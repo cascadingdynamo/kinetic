@@ -27,13 +27,13 @@
 import { createHook } from "node:async_hooks";
 import { vi } from "vitest";
 import { type FileIo, ioOf } from "../../../src/main/atomic-file.js";
-import { UNIT_STEP_BOUND_MS } from "../../helpers/unit-timeouts.js";
+import { UNIT_STEP_BOUND_MS } from "../../helpers/test-timeouts.js";
 
 /**
- * Real time a settle waits at most for file work (a hung step fails the test, not this loop):
- * the unit step bound, half the smaller of a test's and a hook's bound, so a step hung in a test
- * body or in a hook (a teardown's `drain`) fails naming the step before the runner's unnamed
- * timeout.
+ * Real time a settle waits with no file step ending (a hung step fails the test, not this loop):
+ * the unit step bound, half the smaller of a test's and a hook's bound (from the same file the
+ * vitest config reads them from), so a step hung in a test body or in a hook (a teardown's
+ * `drain`) fails naming the step before the runner's unnamed timeout.
  */
 export const STEP_WAIT_MS = UNIT_STEP_BOUND_MS;
 /** The most fake time one step moves, when no timer is due sooner. */
@@ -51,6 +51,8 @@ const nowMs = () => Number(process.hrtime.bigint() / 1_000_000n);
  * the first `fakeTimeIo()` on: the hook slows every promise a little, so only tests that use it pay.
  */
 const fileRequests = new Map<number, string>();
+/** File requests ended so far: progress, for settle's no-progress bound. */
+let requestsEnded = 0;
 let tracking = false;
 function trackFileRequests(): void {
   if (tracking) return;
@@ -60,7 +62,7 @@ function trackFileRequests(): void {
       if (type.startsWith("FSREQ") || type === "FILEHANDLECLOSEREQ") fileRequests.set(id, type);
     },
     destroy(id) {
-      fileRequests.delete(id);
+      if (fileRequests.delete(id)) requestsEnded++;
     },
   }).enable();
 }
@@ -110,6 +112,8 @@ export function fakeTimeIo(
   trackFileRequests();
   const base = ioOf(inner);
   const running = new Map<symbol, string>();
+  /** Steps of this io ended so far: progress, for settle's no-progress bound. */
+  let stepsEnded = 0;
   /** The steps of `running` waiting at a gate: they wait for the test, not for the disk. */
   const heldSteps = new Map<symbol, string>();
   const gates = new Map<string, { opened: Promise<void>; arrive: () => void; open: () => void }>();
@@ -131,6 +135,7 @@ export function fakeTimeIo(
       } finally {
         heldSteps.delete(id);
         running.delete(id);
+        stepsEnded++;
       }
     };
   const io: FileIo = {
@@ -184,18 +189,27 @@ export function fakeTimeIo(
 
   /** Until a whole window of `TICKS` ends with nothing in flight: a step one ends can start another. */
   async function settle(): Promise<void> {
-    const start = nowMs();
+    // a no-progress bound: it starts again whenever a step or a file request ends, so only a
+    // step that hangs (nothing ends for stepWaitMs) fails, however much work a settle has
+    let start = nowMs();
+    let ended = stepsEnded + requestsEnded;
     for (;;) {
       for (let i = 0; i < TICKS; i++) await realTick();
       if (!inFlight()) return;
       while (inFlight()) {
-        // timing-budget: a hang bound (STEP_WAIT_MS for file work), not a speed claim
+        if (stepsEnded + requestsEnded !== ended) {
+          ended = stepsEnded + requestsEnded;
+          start = nowMs();
+        }
+        // timing-budget: a hang bound (STEP_WAIT_MS with no step ending), not a speed claim
         if (nowMs() - start >= stepWaitMs) {
           const steps =
             running.size > heldSteps.size
               ? [...running].filter(([id]) => !heldSteps.has(id)).map(([, n]) => n)
               : [...fileRequests.values()];
-          throw new Error(`file step ${steps.join(", ")} still running after ${stepWaitMs} ms`);
+          throw new Error(
+            `file step ${steps.join(", ")} still running after ${stepWaitMs} ms with no step ending`,
+          );
         }
         await realTick();
       }
@@ -288,11 +302,21 @@ export function fakeTimeIo(
     try {
       for (;;) {
         let ended = false;
+        let failed: { error: unknown } | undefined;
         const end = () => {
           ended = true;
         };
-        void quiet().then(end, end);
+        void quiet().then(end, (error: unknown) => {
+          failed = { error };
+          end();
+        });
         await settle();
+        // the app's own wait failed: that is the test's failure, not an end of the work
+        if (failed)
+          throw new Error(
+            `drain: the app's work ended with an error: ${failed.error instanceof Error ? failed.error.message : String(failed.error)}`,
+            { cause: failed.error },
+          );
         // ended with the clock still: nothing a timer of the last step started is left running
         if (ended) return;
         if (over)

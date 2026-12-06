@@ -1,8 +1,10 @@
 import { defineConfig } from "vitest/config";
 import {
+  INTEGRATION_HOOK_TIMEOUT_MS,
+  INTEGRATION_TIMEOUT_MS,
   UNIT_HOOK_TIMEOUT_MS,
   UNIT_TIMEOUT_MS,
-} from "./apps/desktop/test/helpers/unit-timeouts.ts";
+} from "./apps/desktop/test/helpers/test-timeouts.ts";
 import DurationSequencer from "./scripts/test/duration-sequencer.ts";
 
 export default defineConfig({
@@ -17,7 +19,7 @@ export default defineConfig({
           name: "unit",
           // every run gets its own temp folder; a test that leaves anything there fails the run
           globalSetup: ["scripts/test/tmp-guard.ts"],
-          // why these bounds, and why they live in their own file: unit-timeouts.ts
+          // why these bounds, and why they live in their own file: test-timeouts.ts
           testTimeout: UNIT_TIMEOUT_MS,
           hookTimeout: UNIT_HOOK_TIMEOUT_MS,
           include: [
@@ -33,7 +35,7 @@ export default defineConfig({
           // The extension API's promises, one file per area (see src/ui/extension-api/index.ts).
           name: "contract",
           globalSetup: ["scripts/test/tmp-guard.ts"],
-          // why these bounds, and why they live in their own file: unit-timeouts.ts
+          // why these bounds, and why they live in their own file: test-timeouts.ts
           testTimeout: UNIT_TIMEOUT_MS,
           hookTimeout: UNIT_HOOK_TIMEOUT_MS,
           include: ["apps/desktop/test/contract/**/*.contract.test.ts"],
@@ -56,8 +58,8 @@ export default defineConfig({
             "apps/desktop/test/integration/global-setup.ts",
           ],
           // these tests launch Electron and render/encode real frames
-          testTimeout: 60000,
-          hookTimeout: 60000,
+          testTimeout: INTEGRATION_TIMEOUT_MS,
+          hookTimeout: INTEGRATION_HOOK_TIMEOUT_MS,
         },
       },
     ],

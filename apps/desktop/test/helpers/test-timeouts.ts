@@ -1,6 +1,6 @@
 /**
- * The unit and contract projects' time bounds, set in `vitest.config.ts` from here, so a test
- * helper can keep its own hang bound below them: its named failure ("file step rename still
+ * The test projects' time bounds (unit, contract, integration), set in `vitest.config.ts` from
+ * here, so a test helper can keep its own hang bound below them: its named failure ("file step rename still
  * running") must end the test before the runner's unnamed "Hook timed out" (fakeTimeIo's
  * `STEP_WAIT_MS`, which is `UNIT_STEP_BOUND_MS`).
  */
@@ -22,3 +22,11 @@ export const UNIT_HOOK_TIMEOUT_MS = 10_000;
  * (10 s) fails naming the step, with room to spare, before the runner's unnamed timeout.
  */
 export const UNIT_STEP_BOUND_MS = Math.min(UNIT_TIMEOUT_MS, UNIT_HOOK_TIMEOUT_MS) / 2;
+
+/**
+ * An integration test's and hook's bound: each launches Electron and renders or encodes real
+ * frames. Tests compare their own named waits to these (they must end first), never to a copy
+ * of the number.
+ */
+export const INTEGRATION_TIMEOUT_MS = 60_000;
+export const INTEGRATION_HOOK_TIMEOUT_MS = 60_000;

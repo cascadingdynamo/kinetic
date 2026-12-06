@@ -8,6 +8,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { INTEGRATION_HOOK_TIMEOUT_MS } from "../helpers/test-timeouts.js";
 import {
   type AppHarness,
   clickOn,
@@ -314,10 +315,10 @@ describe("app harness", () => {
         `^launch: no first frame \\(the page gets ${INPUT_WAIT_MS}ms to handle the barrier's marker, then ${FIRST_FRAME_WAIT_MS}ms to draw\\): .*settle: no answer from the page in ${INPUT_WAIT_MS + FIRST_FRAME_WAIT_MS + 2000}ms`,
       ),
     );
-    // Those bounds end before vitest's hookTimeout for integration tests (vitest.config.ts), so a
-    // launch in a hook fails by name. Checked on the bounds, not the clock (#121): how long the
-    // launch took before its barrier is the machine's load.
-    expect(INPUT_WAIT_MS + FIRST_FRAME_WAIT_MS + 2000).toBeLessThan(60_000);
+    // Those bounds end before vitest's hookTimeout for integration tests (test-timeouts.ts, which
+    // vitest.config.ts reads), so a launch in a hook fails by name. Checked on the bounds, not
+    // the clock (#121): how long the launch took before its barrier is the machine's load.
+    expect(INPUT_WAIT_MS + FIRST_FRAME_WAIT_MS + 2000).toBeLessThan(INTEGRATION_HOOK_TIMEOUT_MS);
     expect(lines).toEqual([]);
   }, 90_000);
 
