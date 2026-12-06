@@ -351,8 +351,20 @@ export function confirm(options: ConfirmOptions): Promise<boolean> {
   const at = uiWindowKey();
   // what the answer says is said where the asking ran (review I1)
   const back = carryWindow();
+  // the action and its follow-up run in the asking window too: what they start and say later
+  // carries it (Reset All's Undo in Settings' footer, review I3)
+  const { run, afterwards } = options;
+  const carried: ConfirmOptions = run
+    ? {
+        ...options,
+        run: (handedOff: HandedOff) => back(() => run(handedOff)),
+        ...(afterwards
+          ? { afterwards: { ...afterwards, run: (h: HandedOff) => back(() => afterwards.run(h)) } }
+          : {}),
+      }
+    : options;
   return queued(async () => {
-    const { yes, error, says } = await show(at, options, options.afterwards?.label);
+    const { yes, error, says } = await show(at, carried, afterwards?.label);
     if (error !== undefined) throw error;
     back(() => sayAll(says));
     return yes;

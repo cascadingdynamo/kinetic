@@ -8,14 +8,25 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 const roots: { el: unknown }[] = [];
 /** The questions shown and not answered yet: each one's answer. */
 const open: ((a: { yes: boolean; ticked: boolean; says: never[] }) => void)[] = [];
+/** The options each question was shown with. */
+const shown: { run?: (h: () => void) => Promise<unknown> }[] = [];
 vi.mock("react-dom/client", () => ({
   createRoot: (el: unknown) => {
     roots.push({ el });
     return {
       // an open question waits for its answer; a closing one has closed at once
       render: (q: {
-        props: { open: boolean; onAnswer: (typeof open)[number]; onClosed?: () => void };
-      }) => (q.props.open ? open.push(q.props.onAnswer) : q.props.onClosed?.()),
+        props: {
+          open: boolean;
+          onAnswer: (typeof open)[number];
+          onClosed?: () => void;
+          options: (typeof shown)[number];
+        };
+      }) => {
+        if (!q.props.open) return q.props.onClosed?.();
+        shown.push(q.props.options);
+        open.push(q.props.onAnswer);
+      },
       unmount: () => {},
     };
   },
@@ -23,7 +34,12 @@ vi.mock("react-dom/client", () => ({
 
 import { heldIn } from "../../src/ui/look/kit/close-guard.js";
 import { confirm } from "../../src/ui/look/kit/confirm.js";
-import { MAIN_WINDOW, setWindowScope } from "../../src/ui/window-scope.js";
+import {
+  MAIN_WINDOW,
+  runInWindow,
+  runningInWindow,
+  setWindowScope,
+} from "../../src/ui/window-scope.js";
 
 function fakeDocument(name: string) {
   const appended: unknown[] = [];
@@ -77,5 +93,34 @@ describe("a question asked from another window", () => {
     await vi.waitFor(() => expect(roots).toHaveLength(before + 1));
     expect(main.appended).toHaveLength(1);
     expect(heldIn()).toBe(MAIN_WINDOW);
+  });
+
+  // review I3: Reset All's reset runs inside its question; what it says later goes to Settings
+  it("the action runs in the window that asked, though the click that chose it ran nowhere", async () => {
+    const settings = fakeDocument("settings");
+    off = setWindowScope({
+      current: () => "settings",
+      kindOf: (k) => k,
+      documentOf: () => settings as unknown as Document,
+      drawsUi: () => true,
+      focus: () => {},
+    });
+    let ranIn: string | undefined = "none";
+    const before = shown.length;
+    void runInWindow("settings", () =>
+      confirm({
+        title: "t" as never,
+        action: "a" as never,
+        busy: "b" as never,
+        run: async () => {
+          ranIn = runningInWindow();
+          return true;
+        },
+      }),
+    );
+    await vi.waitFor(() => expect(shown).toHaveLength(before + 1));
+    // the dialog runs it from its button's click: no window is running then
+    await shown[before]?.run?.(() => {});
+    expect(ranIn).toBe("settings");
   });
 });
