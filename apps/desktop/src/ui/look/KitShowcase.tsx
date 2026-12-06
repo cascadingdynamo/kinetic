@@ -82,6 +82,7 @@ import { Slider } from "./kit/Slider.js";
 import { StatusItem } from "./kit/StatusItem.js";
 import { TextField } from "./kit/TextField.js";
 import { TimelineClip } from "./kit/TimelineClip.js";
+import { TimelineLane } from "./kit/TimelineLane.js";
 import { Toast, type ToastAction, ToastStack } from "./kit/Toast.js";
 import { Toggle } from "./kit/Toggle.js";
 import { Tooltip } from "./kit/Tooltip.js";
@@ -777,6 +778,8 @@ export function KitShowcase({
               label={u("Playhead")}
             />
             <div className="k-kit-tlclips" data-kit-tlclips>
+              <TimelineLane y={0} />
+              <TimelineLane y={34} refused />
               <TimelineClip
                 id="title"
                 name={u("Title card")}

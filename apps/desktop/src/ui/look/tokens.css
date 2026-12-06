@@ -271,6 +271,7 @@
   --k-tl-slot: 20px; /* a header's toggle slot (hide, solo, lock), kept while empty */
   --k-tlclip-inset: 3px; /* a clip's box inside its lane, top and bottom */
   --k-tlclip-pad: 6px; /* the clip's name from its left edge */
+  --k-tlclip-edge: 6px; /* an edge's grab zone (the Timeline's EDGE_PX): the resize cursor shows there */
   --k-tlclip-name-w: 88px; /* the clip's name label (a longer name ends in …) */
   --k-tlclip-name-top: 2px; /* the name's line from the clip's top */
   --k-tlclip-name-line: 13px;

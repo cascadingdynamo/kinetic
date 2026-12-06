@@ -1686,6 +1686,22 @@ textarea {
   overflow: visible;
   cursor: default;
 }
+/* the edges: the trim cursor where a press grabs an edge (the lanes' hit-test decides) */
+.k-tlclip-body::before,
+.k-tlclip-body::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: var(--k-tlclip-edge);
+  cursor: ew-resize;
+}
+.k-tlclip-body::before {
+  left: 0;
+}
+.k-tlclip-body::after {
+  right: 0;
+}
 .k-tlclip-body:hover {
   background: var(--k-tlclip-bg-hover);
 }
@@ -1729,6 +1745,22 @@ textarea {
 }
 .k-tlclip-key--now {
   color: var(--k-accent);
+}
+
+/* ---------- TimelineLane (look/kit/TimelineLane.tsx) ---------- */
+.k-tllane {
+  position: absolute;
+  top: calc(var(--k-tllane-y) * var(--k-geom-px));
+  left: 0;
+  right: 0;
+  box-sizing: border-box;
+  height: var(--k-tl-lane-h);
+  border-bottom: var(--k-line-w) solid var(--k-line);
+  background: var(--k-bg);
+}
+/* refuses what is dragged over it (another kind of track, a locked one) */
+.k-tllane--refused {
+  background: var(--k-bad-fill);
 }
 
 /* ---------- Viewport (look/kit/Viewport.tsx) ---------- */
@@ -2354,11 +2386,10 @@ button.k-status-item:hover {
   margin: 0 var(--k-space-2);
   background: var(--k-line);
 }
-/* two TimelineClips on one lane's height */
+/* two lanes, two TimelineClips on the first; the second refuses a drag */
 .k-kit-tlclips {
   position: relative;
-  height: var(--k-tl-lane-h);
-  background: var(--k-bg);
+  height: calc(var(--k-tl-lane-h) * 2);
 }
 .k-kit-scrubbers {
   display: grid;

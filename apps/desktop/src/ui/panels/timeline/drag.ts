@@ -1,0 +1,86 @@
+/**
+ * A Timeline drag, step by step (plan Task 28; look pick T3 A): from where the pointer is, the
+ * one call the drag would write (the edit geometry's, `model/edits.ts`) and what the panel shows
+ * while it lasts. The clip jumps to the nearest legal spot (the call, previewed in the store), an
+ * outline stays under the pointer (`ghost`: where it asked to go), a snap is an accent line
+ * through the tracks (`snapX`), and a lane that refuses the clips is marked (`refused`).
+ *
+ * A drag reads the model it started on: the store shows each step's preview, and the clips'
+ * own places must not move under the pointer while it lasts.
+ */
+import type { OperationCall } from "@kinetic/project";
+import type { View } from "../../look/kit/viewport-math.js";
+import { type LaneRefusal, moveDrag, prepareMove, trimDrag } from "./model/edits.js";
+import { framesPx, frameX, rawFrameAtX } from "./model/frames.js";
+import type { Hit } from "./model/hit-test.js";
+import { type LaneLayout, laneAtY } from "./model/lanes.js";
+import type { TimelineModel } from "./model/model.js";
+import type { SnapContext } from "./model/snap.js";
+
+export interface Drag {
+  readonly m: TimelineModel;
+  readonly layout: LaneLayout;
+  readonly clip: string;
+  /** "start" or "end" for a trim; none for a move. */
+  readonly edge?: "start" | "end";
+  /** A move: the frames between the clip's start and the pointer when it was grabbed. */
+  readonly grab: number;
+  /** The other selected clips, moving along. */
+  readonly with: readonly string[];
+}
+
+export interface DragStep {
+  call: OperationCall | null;
+  /** A move: the outline where the pointer asks the clip to go, in the lanes' box. */
+  ghost: { x: number; w: number; y: number } | null;
+  /** The snap's line, when the edit landed on what it snapped to. */
+  snapX: number | null;
+  refused: LaneRefusal | null;
+}
+
+/** A drag from a press on a clip (a move) or an edge (a trim); null for anything else. */
+export function startDrag(
+  m: TimelineModel,
+  layout: LaneLayout,
+  hit: Hit,
+  with_: readonly string[],
+): Drag | null {
+  if (hit.kind === "edge") return { m, layout, clip: hit.clip, edge: hit.edge, grab: 0, with: [] };
+  if (hit.kind !== "clip") return null;
+  const c = m.clips.get(hit.clip);
+  if (!c) return null;
+  const others = with_.filter((id) => id !== hit.clip);
+  prepareMove(m, { clip: hit.clip, with: others });
+  return { m, layout, clip: hit.clip, grab: hit.frame - c.from, with: others };
+}
+
+/** The drag with the pointer at `p` (in the lanes' box). */
+export function dragStep(
+  d: Drag,
+  p: { x: number; y: number },
+  view: View,
+  s: SnapContext,
+): DragStep {
+  const raw = rawFrameAtX(view, p.x);
+  const snapX = (to: { frame: number } | null) => (to ? frameX(view, to.frame) : null);
+  if (d.edge) {
+    const t = trimDrag(d.m, { clip: d.clip, edge: d.edge, frame: raw }, s);
+    return { call: t?.call ?? null, ghost: null, snapX: snapX(t?.to ?? null), refused: null };
+  }
+  const c = d.m.clips.get(d.clip);
+  if (!c) return { call: null, ghost: null, snapX: null, refused: null };
+  const last = d.layout.lanes.length - 1;
+  const lane = laneAtY(d.layout, p.y) ?? (p.y < 0 ? 0 : last);
+  const from = raw - d.grab;
+  const move = moveDrag(d.m, { clip: d.clip, from, lane, with: d.with }, s);
+  return {
+    call: move?.call ?? null,
+    ghost: {
+      x: frameX(view, from),
+      w: framesPx(view, c.end - c.from),
+      y: d.layout.lanes[lane]?.y ?? 0,
+    },
+    snapX: snapX(move?.to ?? null),
+    refused: move?.refused ?? null,
+  };
+}

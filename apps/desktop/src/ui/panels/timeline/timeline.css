@@ -90,22 +90,35 @@
 .k-tl-lanes {
   min-width: 0;
 }
-.k-tl-lane {
-  position: absolute;
-  top: calc(var(--k-tl-y) * var(--k-geom-px));
-  left: 0;
-  right: 0;
-  box-sizing: border-box;
-  height: var(--k-tl-lane-h);
-  border-bottom: var(--k-line-w) solid var(--k-line);
-  background: var(--k-bg);
-}
 .k-tl-playhead {
   position: absolute;
   top: 0;
   bottom: 0;
   left: calc(var(--k-tl-x) * var(--k-geom-px));
   width: var(--k-line-w-strong);
+  translate: -50% 0;
+  background: var(--k-accent);
+  pointer-events: none;
+}
+/* T3 A: where the pointer asks the dragged clip to go (the clip itself jumps to the legal spot) */
+.k-tl-ghost {
+  position: absolute;
+  top: calc(var(--k-tl-y) * var(--k-geom-px) + var(--k-tlclip-inset));
+  left: calc(var(--k-tl-x) * var(--k-geom-px));
+  width: calc(var(--k-tl-w) * var(--k-geom-px));
+  height: calc(var(--k-tl-lane-h) - var(--k-tlclip-inset) * 2);
+  box-sizing: border-box;
+  border: var(--k-line-w) dashed var(--k-dim);
+  border-radius: var(--k-radius-sm);
+  pointer-events: none;
+}
+/* the snap: an accent line through the tracks at the frame the edit landed on */
+.k-tl-snap {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--k-tl-x) * var(--k-geom-px));
+  width: var(--k-line-w);
   translate: -50% 0;
   background: var(--k-accent);
   pointer-events: none;

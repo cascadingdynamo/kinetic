@@ -1,6 +1,7 @@
 /**
- * The Timeline panel (plan Task 27; look picks T1 A to T4 A, 2026-12-06): a track header column
- * and a time area under one ruler. Read-only here; Task 28 adds the edits.
+ * The Timeline panel (plan Tasks 27 and 28; look picks T1 A to T4 A, 2026-12-06): a track header
+ * column and a time area under one ruler, where a press selects and a drag moves or trims
+ * (`use-lanes-pointer.ts`); the keyboard twins are commands (`commands.ts`).
  *
  * - The header column has a fixed width; each track's name sits in a fixed-width label with an
  *   ellipsis (the full name in its tooltip), then three held slots for the hide, solo and lock
@@ -23,7 +24,6 @@ import "./timeline.css";
 import {
   type CSSProperties,
   memo,
-  type PointerEvent as ReactPointerEvent,
   useCallback,
   useLayoutEffect,
   useMemo,
@@ -37,6 +37,7 @@ import { Badge, BadgeSlot } from "../../look/kit/Badge.js";
 import { EmptyState } from "../../look/kit/EmptyState.js";
 import { Scrubber } from "../../look/kit/Scrubber.js";
 import { TimelineClip } from "../../look/kit/TimelineClip.js";
+import { TimelineLane } from "../../look/kit/TimelineLane.js";
 import { Tooltip } from "../../look/kit/Tooltip.js";
 import { useViewport, Viewport } from "../../look/kit/Viewport.js";
 import { Announce, VisuallyHidden } from "../../look/kit/VisuallyHidden.js";
@@ -47,10 +48,10 @@ import { useStore } from "../../store.js";
 import { usePlayheadScrub } from "../playhead-scrub.js";
 import { clipLabel } from "./clip-label.js";
 import { frameX } from "./model/frames.js";
-import { hitTest } from "./model/hit-test.js";
 import { layoutLanes } from "./model/lanes.js";
 import { selectionAfterClick } from "./model/select.js";
 import { type DrawnClip, type DrawnLane, TIMELINE_DIMS, timelineScene } from "./scene.js";
+import { useLanesPointer } from "./use-lanes-pointer.js";
 import { useTimelineModel } from "./use-model.js";
 import { setTimelineViewport } from "./viewport-handle.js";
 
@@ -58,9 +59,6 @@ import { setTimelineViewport } from "./viewport-handle.js";
     a whole hour of 60 fps in 2000 px), in to 64 px a frame. */
 const MIN_PPF = 2000 / (60 * 60 * 60);
 const MAX_PPF = 64;
-/** A clip edge's grab zone, and how far from a diamond's centre still hits it (pixels). */
-const EDGE_PX = 6;
-const KEY_PX = 6;
 
 export function TimelinePanel() {
   const project = useStore((s) => s.project);
@@ -170,31 +168,9 @@ function TimelineBody() {
     );
   }, []);
 
-  const onLanesDown = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0) return;
-    {
-      // no focus on a press: Space after a click still plays (the owner's Space rule); a clip
-      // the keyboard focused earlier lets go of it too, or Space would go to that clip
-      e.preventDefault();
-      const had = document.activeElement;
-      if (had instanceof HTMLElement && e.currentTarget.contains(had)) had.blur();
-      const r = e.currentTarget.getBoundingClientRect();
-      const hit = hitTest(
-        model,
-        layout,
-        TIMELINE_DIMS,
-        view,
-        { x: e.clientX - r.left, y: e.clientY - r.top },
-        { edgePx: EDGE_PX, keyPx: KEY_PX },
-      );
-      setProjectSelection(
-        selectionAfterClick(getProjectSelection(), hit, {
-          shift: e.shiftKey,
-          ctrl: e.ctrlKey || e.metaKey,
-        }),
-      );
-    }
-  };
+  // a press selects; a press that moves drags (a move or a trim), written once at release
+  const lanesPointer = useLanesPointer({ model, layout, view, frames, fps });
+  const show = lanesPointer.show;
 
   const count = selection.clips.length;
   const empty = model.tracks.length === 0;
@@ -228,15 +204,36 @@ function TimelineBody() {
             className="k-tl-lanes"
             placed
             label={t("timeline.clips")}
-            onPress={onLanesDown}
+            onPress={lanesPointer.onPress}
           >
             {scene.lanes.map((l) => (
-              <div key={l.id} className="k-tl-lane" style={{ "--k-tl-y": l.y } as CSSProperties} />
+              <TimelineLane key={l.id} y={l.y} refused={show.refused === l.id} />
             ))}
             {scene.clips.map((c) => (
               <Clip key={c.id} clip={c} fps={fps} format={format} onSelect={onClipKey} />
             ))}
             <PlayheadLine view={view} />
+            {/* T3 A: an outline where the pointer asks the clip to go, the snap as a line */}
+            {show.ghost && (
+              <span
+                className="k-tl-ghost"
+                aria-hidden="true"
+                style={
+                  {
+                    "--k-tl-x": show.ghost.x,
+                    "--k-tl-w": show.ghost.w,
+                    "--k-tl-y": show.ghost.y,
+                  } as CSSProperties
+                }
+              />
+            )}
+            {show.snapX !== null && (
+              <span
+                className="k-tl-snap"
+                aria-hidden="true"
+                style={{ "--k-tl-x": show.snapX } as CSSProperties}
+              />
+            )}
           </Viewport>
         </div>
         {empty && (
