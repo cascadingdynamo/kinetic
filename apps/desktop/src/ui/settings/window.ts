@@ -28,6 +28,9 @@ export { SETTINGS_WINDOW } from "./window-key.js";
 let waitingAtOpen: readonly AnySettingDef[] = [];
 /** True once the user's close has asked (or found nothing to ask). */
 let asked = false;
+/** The user's close is asking in Settings now: a window gone meanwhile takes the question with
+    it (the kit's confirm cancels a question whose window went), so main asks instead (M8). */
+let askingInSettings = false;
 
 function report(error: unknown): void {
   sendDiag({
@@ -58,7 +61,13 @@ function open(): void {
     then would take the only notice with it. */
 async function closeRequested(key: string): Promise<void> {
   asked = true;
-  const said = await runInWindow(key, () => promptAfterSettings(waitingAtOpen));
+  askingInSettings = true;
+  let said: Awaited<ReturnType<typeof promptAfterSettings>>;
+  try {
+    said = await runInWindow(key, () => promptAfterSettings(waitingAtOpen));
+  } finally {
+    askingInSettings = false;
+  }
   if (said === "failed") {
     // the next close asks again
     asked = false;
@@ -84,8 +93,9 @@ export function registerSettingsWindow(): () => void {
   const offClosed = onWindowClosed((key) => {
     if (key !== SETTINGS_WINDOW) return;
     clearSettingsUndo();
-    // closed without the user's close asking (main's backstop, its page gone): main asks
-    if (!asked && !isEnding())
+    // closed without the user's close asking (main's backstop, its page gone), or while it
+    // asked (the question went with the window): main asks
+    if ((!asked || askingInSettings) && !isEnding())
       void runInWindow(MAIN_WINDOW, () => promptAfterSettings(waitingAtOpen)).catch(report);
     asked = true;
   });

@@ -335,6 +335,29 @@ describe.skipIf(!realExtraWindows())("Settings in its own window (#120)", () => 
     expect(await app.ui(PROMPT)).toBe(false);
   });
 
+  it("the window gone while its close question asks: main asks instead, once (review M8)", async () => {
+    app = await launchApp({ size: [900, 650] });
+    const s = await openSettingsWindow(app);
+    await app.ui(
+      `window.__kineticTest.settings.setValue(${JSON.stringify(RUNS)}, 20).then(() => 0)`,
+    );
+    await app.whenSettled();
+    // the user's close: the question asks in Settings (P2 A)
+    expect(await s.closeWindow()).toBe(true);
+    await s.waitFor(PROMPT, { label: "Settings asks to restart" });
+    // then the window goes under it (main's backstop, its page lost): the question goes with it
+    await s.destroy();
+    await app.waitFor(SETTINGS_CLOSED, { label: "Settings gone" });
+    await app.waitFor(PROMPT, { label: "main asks to restart" });
+    expect(
+      await app.ui("document.querySelectorAll('[data-confirm-host] dialog[open]').length"),
+    ).toBe(1);
+    press(app, "Escape"); // Later
+    await app.waitFor(`!${PROMPT}`, { label: "the question closed" });
+    await app.whenSettled();
+    expect(await app.ui(PROMPT)).toBe(false);
+  });
+
   it("Export run from main's palette while Settings is open says so in main, not in Settings' footer (review I1, I7)", async () => {
     const out = mkdtempSync(join(tmpdir(), "kinetic-export-"));
     temps.push(out);
