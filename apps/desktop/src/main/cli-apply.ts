@@ -202,7 +202,7 @@ export async function applyCalls(
   let snapped: Buffer | undefined;
   const ioAll = ioOf(io);
   const read = await ioAll.readFile(join(dir, "project.json")).catch(() => undefined);
-  const plan = read === undefined ? null : plannedWrite(read, calls, ctx);
+  const plan = read === undefined ? null : plannedWrite(read, calls, ctx, projectPrefProblem);
   if (read !== undefined && plan !== null) {
     taken = await snapshots.take(plan.upgrade ? "upgrade" : "edit", read);
     snapped = read;

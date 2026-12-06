@@ -448,6 +448,9 @@ export function plannedWrite(
   bytes: Buffer,
   calls: readonly OperationCall[],
   ctx: OperationContext,
+  /** The write's own undo check (`applyProjectBatch`'s `checkInverse`): a change it refuses is
+      refused here too. */
+  checkInverse?: InverseCheck,
 ): { upgrade: boolean } | null {
   let text: string;
   try {
@@ -460,6 +463,11 @@ export function plannedWrite(
   if (!("text" in base)) return null;
   const r = applyBatchToText(base.text, calls, { ...ctx, newId: createOperationContext().newId });
   if ("problem" in r || r.touched.length === 0) return null;
+  try {
+    if (r.inverse.some((inv) => (checkInverse?.(inv) ?? null) !== null)) return null;
+  } catch {
+    return null; // the write refuses a broken check too
+  }
   return { upgrade: base.upgrade };
 }
 

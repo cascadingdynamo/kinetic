@@ -233,6 +233,22 @@ describe("applyCalls", () => {
     expect(readFileSync(file(), "utf8")).toBe(TEXT);
   });
 
+  it("a change whose undo the app would refuse plans no write: no snapshot, no .kinetic (review)", async () => {
+    // a hand-edited stored value the setting doesn't accept: setting it can't be undone
+    const doc = JSON.parse(TEXT);
+    doc.prefs = { ...doc.prefs, "kinetic.project.snapshotsKept": "lots" };
+    const text = `${JSON.stringify(doc, null, 2)}\n`;
+    writeFileSync(file(), text);
+    const r = await applyCalls(
+      dir,
+      [{ type: "setProjectPref", payload: { id: "kinetic.project.snapshotsKept", value: 10 } }],
+      ctx(),
+    );
+    expect(r.ok).toBe(false);
+    expect(readFileSync(file(), "utf8")).toBe(text);
+    expect(readdirSync(dir)).toEqual(["project.json"]);
+  });
+
   it("the newest snapshot already holding the file is named, not copied again", async () => {
     const move = [{ type: "moveClip", payload: { clip: "box", from: 150 } }];
     const one = await applyCalls(dir, move, ctx());
