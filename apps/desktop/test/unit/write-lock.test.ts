@@ -27,6 +27,9 @@ const OTHER = { pid: 4242, token: "theirs" };
 function lease(onPoll: (mono: number) => void = () => {}) {
   let mono = 0;
   const c = {
+    // a poll every 200 fake ms (not POLL_MS): a minute's wait is 300 polls of real file reads,
+    // not 2,400, so a loaded machine can't push a test past its time limit
+    pollMs: 200,
     offset: 0,
     now: () => Date.now() + c.offset,
     monotonic: () => mono,
