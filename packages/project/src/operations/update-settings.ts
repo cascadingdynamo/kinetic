@@ -2,7 +2,7 @@ import { FIT_TO_CLIPS, type LengthSetting, p as props } from "@kinetic/engine";
 import { z } from "zod";
 import { rescaleFrames } from "../frame-values.js";
 import { projectSchema } from "../schema.js";
-import { registryOf, tracksOf } from "./clips.js";
+import { registryOf } from "./clips.js";
 import type { OperationContext } from "./context.js";
 import { applyMembers, type MemberChange, restoreMembersCall } from "./members.js";
 import { restoreTimingCall } from "./restore-timing.js";
@@ -136,12 +136,9 @@ export const updateSettings: Operation<UpdateSettingsPayload> = {
       : documentResultProblem(before, after, ctx);
   },
 
-  invert(before, p) {
-    if (rateChange(before, p) !== undefined)
-      return restoreTimingCall(
-        before,
-        tracksOf(before).map((t) => t.id),
-      );
+  invert(before, p, after) {
+    // a rescale is put back value by value, so a later change to another value stays (r3 C1)
+    if (rateChange(before, p) !== undefined) return restoreTimingCall(before, after);
     return restoreMembersCall(before, [
       { target: "settings", names: changes(p).map((c) => c.name) },
     ]);

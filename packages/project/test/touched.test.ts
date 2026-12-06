@@ -8,7 +8,9 @@ import {
   applyBatch,
   applyOperation,
   createOperationContext,
+  getOperation,
   type OperationCall,
+  operationTypes,
   type ProjectDoc,
   type Touched,
   touchedValues,
@@ -157,6 +159,47 @@ describe("touchedValues over random edits", () => {
 });
 
 describe("undoReach: what undo calls put back whole (Task 18 fix round 1)", () => {
+  // review r3 C1: an internal restore with no reach let an fps change's undo take back another
+  // track's later work without asking. Every internal operation is here, with what it puts back
+  const INTERNAL_REACH: Record<string, { payload: unknown; reach: unknown[] }> = {
+    replaceDocument: { payload: { doc: {} }, reach: [{ path: [] }] },
+    restoreValue: {
+      payload: { clip: "X", path: ["props", "w"], value: 1, index: 0 },
+      reach: [{ clip: "X", path: ["props", "w"] }],
+    },
+    replaceClips: { payload: { remove: ["X"], put: [] }, reach: [{ clip: "X", path: [] }] },
+    restoreMembers: {
+      payload: {
+        restore: [{ target: "settings", members: [{ name: "fps", value: 30, index: 0 }] }],
+      },
+      reach: [{ path: ["settings", "fps"] }],
+    },
+    restorePref: {
+      payload: { id: "acme.a.b", value: 1, index: 0 },
+      reach: [{ path: ["prefs", "acme.a.b"] }],
+    },
+    restoreTiming: {
+      payload: {
+        values: [
+          { path: ["settings", "fps"], value: 30 },
+          { clip: "X", path: ["from"] },
+        ],
+      },
+      reach: [{ path: ["settings", "fps"] }, { clip: "X", path: ["from"] }],
+    },
+    restoreAsset: {
+      payload: { assets: [{ asset: { id: "logo", type: "image", path: "a.png" }, index: 0 }] },
+      reach: [{ path: ["assets", "logo"] }],
+    },
+  };
+
+  it("every internal operation reaches what it puts back (a guard: a new one needs a case)", () => {
+    const internal = operationTypes().filter((t) => getOperation(t)?.internal === true);
+    expect(internal.sort()).toEqual(Object.keys(INTERNAL_REACH).sort());
+    for (const [type, { payload, reach }] of Object.entries(INTERNAL_REACH))
+      expect(undoReach([{ type, payload }]), type).toEqual(reach);
+  });
+
   it("a restored pref reaches its pref, as a set one does (#261)", () => {
     expect(
       undoReach([{ type: "restorePref", payload: { id: "acme.a.b", value: 1, index: 0 } }]),

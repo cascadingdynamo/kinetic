@@ -167,6 +167,18 @@ function diffTracks(a: Obj[], b: Obj[], ia: string[], ib: string[], out: Out): v
  * key order included (a no-op).
  */
 export function touchedValues(before: ProjectDoc, after: ProjectDoc): Touched[] {
+  const out = changedValues(before, after);
+  return out.length > MAX_TOUCHED ? [{ path: [] }] : out;
+}
+
+/**
+ * Every value that differs from `before` to `after`, named as `touchedValues` names them, with no
+ * cap: what a value-by-value undo puts back (`restoreTimingCall`).
+ */
+export function changedValues(
+  before: ProjectDoc,
+  after: ProjectDoc,
+): Exclude<Touched, { file: string }>[] {
   if (before === after) return [];
   const out: Out = [];
   const ta = before.tracks;
@@ -187,7 +199,7 @@ export function touchedValues(before: ProjectDoc, after: ProjectDoc): Touched[] 
   } else {
     diffObject(before, after, [], undefined, out);
   }
-  return out.length > MAX_TOUCHED ? [{ path: [] }] : out;
+  return out;
 }
 
 const isFile = (t: Touched): t is { file: string } => "file" in t;
@@ -213,7 +225,8 @@ export function touchesOverlap(a: readonly Touched[], b: readonly Touched[]): bo
 /**
  * What running `calls` (an entry's undo, or while undone its redo) puts back whole, beyond the
  * values it names leaf by leaf: a restored value at its path (`restoreValue` writes the whole
- * value there, every key of an animated prop or every member of an object), each clip a
+ * value there, every key of an animated prop or every member of an object), each value a
+ * frame rate change's undo puts back (`restoreTiming`), each asset `restoreAsset` puts back, each clip a
  * `replaceClips` takes out or puts in, each member a `restoreMembers` puts back, a pref, and the
  * whole project for a whole document (`replaceDocument`). A later change to anything here is
  * taken back by running them, so the history asks first (plan Task 18, fix round 1). Calls of
@@ -250,6 +263,22 @@ export function undoReach(calls: readonly { type: string; payload: unknown }[]):
               out.push({ ...at, path: [...at.path, m.name] });
         }
         break;
+      case "restoreTiming":
+        for (const v of Array.isArray(p.values) ? p.values : [])
+          if (isObj(v) && Array.isArray(v.path))
+            out.push(
+              typeof v.clip === "string"
+                ? { clip: v.clip, path: v.path.map(String) }
+                : { path: v.path.map(String) },
+            );
+        break;
+      case "restoreAsset": {
+        const ids = new Set<string>();
+        for (const a of Array.isArray(p.assets) ? p.assets : [])
+          if (isObj(a) && isObj(a.asset) && typeof a.asset.id === "string") ids.add(a.asset.id);
+        for (const id of ids) out.push({ path: ["assets", id] });
+        break;
+      }
       case "setProjectPref":
       case "restorePref":
         if (typeof p.id === "string") out.push({ path: ["prefs", p.id] });

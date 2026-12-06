@@ -10,6 +10,7 @@
 import { BUILTIN_MODIFIERS, defineModifier, type PropDef, p } from "@kinetic/engine";
 import { describe, expect, it } from "vitest";
 import {
+  applyBatch,
   applyOperation,
   FRAME_FIELD_PATHS,
   frameFields,
@@ -19,6 +20,9 @@ import {
   rescaleFrames,
   restoreTiming,
   restoreTimingCall,
+  touchedValues,
+  touchesOverlap,
+  undoReach,
   updateSettings,
 } from "../src/index.js";
 import { clip, kf, minimal } from "./fixtures.js";
@@ -266,20 +270,103 @@ function at60(): ProjectDoc {
 describeOperation(restoreTiming, {
   applies: [
     {
-      name: "the settings and every clip back as they were at 30 fps",
+      name: "each value the rescale changed back as it was at 30 fps",
       doc: at60,
-      payload: restoreTimingCall(timed(), ["t1", "a1"]).payload,
+      payload: restoreTimingCall(timed(), at60()).payload,
       check: (after) => expect(after).toEqual(timed()),
     },
   ],
   refuses: [
     {
-      name: "an unknown track",
+      name: "a clip that is gone",
       doc: at60,
-      payload: { settings: timed().settings, tracks: [{ track: "zz", clips: [] }] },
+      payload: { values: [{ clip: "zz", path: ["from"], value: 1 }] },
       problem: /zz/,
     },
   ],
+});
+
+/**
+ * The undo of a frame rate change puts back only the values the rescale changed (review r3 C1):
+ * a later change to another value (a clip added on another track, the background) stays. Its undo
+ * reach names those same values, so the history asks only when a later change touched one.
+ */
+describe("the undo of a frame rate change, value by value", () => {
+  const withEmptyTrack = (): ProjectDoc => {
+    const d = timed();
+    (d.tracks as Obj[]).push({ id: "t2", name: "Over", kind: "visual", clips: [] });
+    return d;
+  };
+
+  it("keeps a clip added on another track and a new background since", () => {
+    const before = withEmptyTrack();
+    const ctx = testContext();
+    const r = applyOperation(before, { type: "updateSettings", payload: { fps: 24 } }, ctx);
+    if ("problem" in r) throw new Error(r.problem);
+    const later = applyBatch(
+      r.doc,
+      [
+        {
+          type: "addClip",
+          payload: {
+            track: "t2",
+            clip: { id: "new", component: "Box", from: 0, duration: 10, props: {} },
+          },
+        },
+        { type: "updateSettings", payload: { background: "#ff0000" } },
+      ],
+      ctx,
+    );
+    if ("problem" in later) throw new Error(later.problem);
+    // nothing the later change touched is in the undo's reach: the history doesn't ask
+    const reach = [...touchedValues(before, r.doc), ...undoReach([r.inverse])];
+    expect(touchesOverlap(reach, touchedValues(r.doc, later.doc))).toBe(false);
+    const back = applyOperation(later.doc, r.inverse, ctx);
+    if ("problem" in back) throw new Error(back.problem);
+    expect((back.doc.settings as Obj).fps).toBe(30);
+    expect((back.doc.settings as Obj).background).toBe("#ff0000");
+    expect(clipsOf(back.doc).new).toBeDefined();
+    const { new: _added, ...rest } = clipsOf(back.doc);
+    expect(rest).toEqual(clipsOf(before));
+  });
+
+  it("reaches each value it puts back: a later move of a rescaled clip makes the history ask", () => {
+    const before = withEmptyTrack();
+    const ctx = testContext();
+    const r = applyOperation(before, { type: "updateSettings", payload: { fps: 24 } }, ctx);
+    if ("problem" in r) throw new Error(r.problem);
+    expect(undoReach([r.inverse])).toContainEqual({ clip: "c1", path: ["duration"] });
+    expect(undoReach([r.inverse])).toContainEqual({ path: ["settings", "fps"] });
+    const moved = applyOperation(
+      r.doc,
+      { type: "moveClip", payload: { clip: "c2", from: 100 } },
+      ctx,
+    );
+    if ("problem" in moved) throw new Error(moved.problem);
+    expect(touchesOverlap(undoReach([r.inverse]), touchedValues(r.doc, moved.doc))).toBe(true);
+  });
+
+  it("its redo is value by value too", () => {
+    const before = withEmptyTrack();
+    const ctx = testContext();
+    const r = applyOperation(before, { type: "updateSettings", payload: { fps: 24 } }, ctx);
+    if ("problem" in r) throw new Error(r.problem);
+    const undone = applyOperation(r.doc, r.inverse, ctx);
+    if ("problem" in undone) throw new Error(undone.problem);
+    expect(undone.inverse.type).toBe("restoreTiming");
+    const later = applyOperation(
+      undone.doc,
+      { type: "updateSettings", payload: { background: "#00ff00" } },
+      ctx,
+    );
+    if ("problem" in later) throw new Error(later.problem);
+    const redone = applyOperation(later.doc, undone.inverse, ctx);
+    if ("problem" in redone) throw new Error(redone.problem);
+    expect(redone.doc).toEqual({
+      ...r.doc,
+      settings: { ...(r.doc.settings as Obj), background: "#00ff00" },
+    });
+  });
 });
 
 /**

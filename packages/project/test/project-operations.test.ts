@@ -475,7 +475,7 @@ const LOCKED_CALLS: Record<string, unknown> = {
   restoreMembers: {
     restore: [{ target: { clip: "c3" }, members: [{ name: "name", value: "x", index: 0 }] }],
   },
-  restoreTiming: { settings: doc().settings, tracks: [{ track: "t2", clips: [] }] },
+  restoreTiming: { values: [{ clip: "c3", path: ["from"], value: 1 }] },
 };
 
 /** Operations that change a locked track's clips on purpose: a frame rate change keeps every clip

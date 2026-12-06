@@ -104,10 +104,13 @@ export function randomCall(doc: ProjectDoc, rnd: () => number, n: number): Opera
       return t ? { type: "removeTrack", payload: { track: t.id } } : null;
     }
     case 10:
-      return {
-        type: "updateSettings",
-        payload: { background: `#${int(0, 0xffffff).toString(16).padStart(6, "0")}` },
-      };
+      // a new frame rate rescales every frame value (#107): its undo must keep others' work
+      return rnd() < 0.5
+        ? { type: "updateSettings", payload: { fps: pick([24, 25, 50, 60]) } }
+        : {
+            type: "updateSettings",
+            payload: { background: `#${int(0, 0xffffff).toString(16).padStart(6, "0")}` },
+          };
     case 11:
       return v
         ? {
