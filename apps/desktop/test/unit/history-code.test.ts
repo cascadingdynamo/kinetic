@@ -335,4 +335,62 @@ describe("code entries", () => {
     await h.undo();
     expect(pref()).toBeUndefined();
   });
+
+  it("a save on bytes another program wrote is its own entry: Undo stops at their text (48A re-review N1)", async () => {
+    await h.applyCodeChange(write("components/A.ts", "a1\n", "a2\n"), { by: "you" });
+    writeFileSync(join(dir, "components", "A.ts"), "OUTSIDE\n");
+    await h.applyCodeChange(write("components/A.ts", "OUTSIDE\n", "OUTSIDE me\n"), { by: "you" });
+    expect(h.historyEntries()).toHaveLength(2);
+    await h.undo();
+    expect(code("components/A.ts")).toBe("OUTSIDE\n");
+  });
+
+  it("an Undo refused because the name is taken now goes stale too: Undo isn't pinned (48A re-review N2)", async () => {
+    await h.applyOp(set(1), "you");
+    await h.applyCodeChange(
+      { kind: "rename", file: "components/A.ts", to: "components/B.ts", expect: hash("a1\n") },
+      { by: "you" },
+    );
+    writeFileSync(join(dir, "components", "A.ts"), "racer\n");
+    await h.undo(); // refused: A.ts exists
+    expect(h.historyEntries().find((e) => typeof e.target === "object")).toMatchObject({
+      stale: true,
+    });
+    await h.undo(); // the project entry below
+    expect(pref()).toBeUndefined();
+    expect(code("components/A.ts")).toBe("racer\n");
+    expect(code("components/B.ts")).toBe("a1\n");
+  });
+
+  it.each([
+    "code.diskFull",
+    "code.readOnly",
+    "code.unreadable",
+    "code.busy",
+    "code.ioFailed",
+    "code.noProject",
+  ])("an Undo refused for a passing cause (%s) keeps the entry, to try again", async (refused) => {
+    await h.applyCodeChange(write("components/A.ts", "a1\n", "a2\n"), { by: "you" });
+    const apply = window.kinetic.code.apply as ReturnType<typeof vi.fn>;
+    apply.mockImplementationOnce(async () => ({ refusal: { code: refused, message: "no" } }));
+    await h.undo();
+    const e = h.historyEntries()[0];
+    expect(e?.stale).toBeUndefined();
+    expect(h.canUndo()).toBe(true);
+    await h.undo();
+    expect(code("components/A.ts")).toBe("a1\n");
+  });
+
+  it("the cap's Output line says one change or several in real words (48A re-review N6)", async () => {
+    h.setCodeHistoryCap(30);
+    const big = (c: string) => `${c.repeat(10)}\n`; // 22 bytes held
+    for (const f of ["A", "B", "C"]) writeFileSync(join(dir, "components", `${f}.ts`), big(f));
+    await h.applyCodeChange(write("components/A.ts", big("A"), "x\n"), { by: "you" });
+    await h.applyCodeChange(write("components/B.ts", big("B"), "x\n"), { by: "agent:x" });
+    expect(output.at(-1)).toMatch(/^1 older code change can no longer be undone/);
+    h.setCodeHistoryCap(1);
+    await h.applyCodeChange(write("components/C.ts", big("C"), "x\n"), { by: "you" });
+    expect(output.filter((l) => l.includes("(s)"))).toEqual([]);
+    expect(output.some((l) => /^2 older code changes can no longer be undone/.test(l))).toBe(true);
+  });
 });

@@ -790,8 +790,8 @@ export function applyCodeChange(
 /**
  * The entry a save of `change` joins, or undefined: the track's newest entry is a write of the
  * same file by the same author, its last save within `CODE_MERGE_GAP_MS` and its first within
- * `CODE_MERGE_SPAN_MS`, nothing written since (main's writes, any other entry, an undo) and
- * nothing to redo. Merged across anything else, one Undo would take that back too.
+ * `CODE_MERGE_SPAN_MS`, the save made on the very bytes the last one left, nothing written since
+ * (main's writes, any other entry, an undo) and nothing to redo. Merged across anything else, one Undo would take that back too.
  */
 function joinable(change: CodeChange, track: Track, by: ChangeBy, now: number): Entry | undefined {
   if (change.kind !== "write") return undefined;
@@ -801,6 +801,9 @@ function joinable(change: CodeChange, track: Track, by: ChangeBy, now: number): 
     last.code.kind !== "write" ||
     typeof last.target !== "object" ||
     last.target.file !== change.file ||
+    // the save goes on from exactly the bytes the last one left: not from another program's
+    // save, which makes no entry (until Task 26) and a merged Undo would take back unasked
+    last.code.expect !== change.expect ||
     last.by !== by ||
     now - last.at > CODE_MERGE_GAP_MS ||
     now - (last.startedAt ?? last.at) > CODE_MERGE_SPAN_MS ||
@@ -838,7 +841,10 @@ function capCodeHistory(): void {
   appendOutput({
     level: "info",
     source: "Code",
-    text: `${dropped} older code change(s) can no longer be undone: the history keeps at most ${codeHistoryCap / 1024 / 1024} MiB of code text.`,
+    text: t("history.code.capped", {
+      count: dropped,
+      mib: Math.round(codeHistoryCap / 1024 / 1024),
+    }),
   });
 }
 
@@ -848,9 +854,21 @@ function goStale(e: Entry): void {
   e.stale = true;
 }
 
+/** Refusals that pass with time (a full or busy disk, a read-only folder, no project open): the
+    entry stays, to try again. Any other refusal is about the files as they are now (changed,
+    gone, a name taken, a link): the entry can't be undone any more and goes stale. */
+const PASSING_REFUSALS: ReadonlySet<string> = new Set([
+  "code.diskFull",
+  "code.readOnly",
+  "code.unreadable",
+  "code.busy",
+  "code.ioFailed",
+  "code.noProject",
+]);
+
 /** Undoes or redoes a code entry: runs its change through main. False when main refused (one
-    toast, the cause in Output). Refused because the file changed since or is gone, the entry goes
-    stale, so the next Undo goes past it; any other refusal (a disk error) leaves it as it was. */
+    toast, the cause in Output). A refusal that passes with time (`PASSING_REFUSALS`) leaves the
+    entry as it was; any other makes it stale, so the next Undo goes past it. */
 async function flipCode(e: Entry, step: "undo" | "redo", mine: number): Promise<boolean> {
   const change = e.code;
   if (!change) return false;
@@ -863,7 +881,7 @@ async function flipCode(e: Entry, step: "undo" | "redo", mine: number): Promise<
       text: `${step === "undo" ? "Undo" : "Redo"} not done (${r.refusal.code}): ${r.refusal.message}`,
     });
     const file = fileOf(change);
-    const gone = r.refusal.code === "code.changed" || r.refusal.code === "code.missing";
+    const gone = !PASSING_REFUSALS.has(r.refusal.code);
     if (gone) goStale(e);
     const text = gone
       ? step === "undo"
