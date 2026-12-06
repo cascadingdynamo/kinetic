@@ -22,7 +22,7 @@ import { isUiScript, KEY_SHAPE, keyCalls, textLiterals, UI_DIR, uiFiles } from "
 const UNUSED_OK: Record<string, string> = Object.fromEntries(
   [...Object.keys(engineComponents), ...Object.keys(engineModifiers)].map((k) => [
     k,
-    "a built-in's words, generated from the engine; the Inspector (M3 Task 31) shows them",
+    "a built-in's words, generated from the engine: read by key only in ui/prop-words.ts (keys built by shared/strings/engine-words.ts); until the Inspector (M3 Task 31) shows them, nothing on screen uses them",
   ]),
 );
 

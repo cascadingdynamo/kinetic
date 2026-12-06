@@ -40,9 +40,13 @@
  * history lasts while the project is open (`clearHistory` on open and close).
  */
 import {
+  type ChangeResult,
+  changeResult,
   createOperationContext,
   type OperationCall,
+  type OperationProblem,
   type ProjectDoc,
+  type Refusal,
   recordingContext,
   applyBatch as runOnDoc,
   seededContext,
@@ -176,6 +180,10 @@ interface Pending {
       it, main decides). */
   before: ProjectDoc | undefined;
   after: ProjectDoc | undefined;
+  /** Why the page's own run refused it (`after` absent), when it could run it at all. */
+  problem?: OperationProblem;
+  /** Main refused it (not a disk error kept unsaved): its problem and English reason. */
+  refused?: { problem: ProjectWriteProblem; reason?: string };
 }
 /** The document main has, as far as the page knows (the last payload, plus each answered write). */
 let base: ProjectDoc | undefined;
@@ -301,6 +309,7 @@ function runOptimistic(calls: OperationCall[], ids: readonly string[] = []): Pen
     ids: rec.ids,
     before,
     after: r && !("problem" in r) ? r.doc : undefined,
+    ...(r && "problem" in r ? { problem: r } : {}),
   };
   pending.push(p);
   show();
@@ -369,6 +378,7 @@ async function write(
       return { kept: r.problem };
     }
     if (mine === era) settle(p, false);
+    p.refused = { problem: r.problem, ...(r.reason !== undefined ? { reason: r.reason } : {}) };
     sayWriteProblem(r.problem);
     return null;
   }
@@ -468,17 +478,69 @@ export function recordOutside(c: ProjectOutsideChange): void {
   deliverHeld();
 }
 
+/** What a batch came to (`runBatch`): done, with the page's run of it and what main says it
+    touched (none: nothing changed; undefined: kept unsaved, or the page couldn't run it), or
+    refused (`refusal` absent: the change was asked after a project closed). */
+type Outcome =
+  | { ok: true; shown?: Pending; touched?: Touched[] }
+  | { ok: false; refusal?: BatchRefusal };
+
+/** A refusal of a batch: the operation's own (with `index`, which call, from 0, in a batch of
+    several), or main's (`code` its problem's key). */
+export type BatchRefusal = Refusal & { index?: number };
+
+/** What `applyBatchResult` answers: the shared `ChangeResult`, or the refusal. */
+export type BatchResult = { ok: true; result: ChangeResult } | { ok: false; refusal: BatchRefusal };
+
 /**
  * Applies a batch, all or nothing, as one write and one entry (none when it changes nothing).
  * Resolves false when it was refused. With `gesture`, it ends that gesture.
  */
-export function applyBatch(calls: OperationCall[], o: BatchOptions): Promise<boolean> {
+export async function applyBatch(calls: OperationCall[], o: BatchOptions): Promise<boolean> {
+  return (await runBatch(calls, o, false)).ok;
+}
+
+/**
+ * `applyBatch` for a caller that wants the agent-facing shapes (the extension API, ax.md): the
+ * shared `ChangeResult`, or the `Refusal`. A change the page's own run refuses is refused here,
+ * without asking main and without a toast (the caller handles it); main's refusals still toast,
+ * as they are about the file or the disk. A change the disk kept unsaved answers its result.
+ */
+export async function applyBatchResult(
+  calls: OperationCall[],
+  o: Omit<BatchOptions, "gesture">,
+): Promise<BatchResult> {
+  const r = await runBatch(calls, o, true);
+  if (!r.ok) return { ok: false, refusal: r.refusal ?? NO_PROJECT };
+  const before = r.shown?.before;
+  const after = r.shown?.after;
+  if (!before || !after) return { ok: false, refusal: NO_PROJECT };
+  return { ok: true, result: changeResult(before, after, calls, ctx(), r.touched) };
+}
+
+const NO_PROJECT: BatchRefusal = {
+  code: "project.none",
+  message: "No project is open, so nothing was changed",
+};
+
+/** The refusal of a batch the page's own run refused. */
+function pageRefusal(p: OperationProblem): BatchRefusal {
+  return {
+    ...p.refusal,
+    message: p.problem,
+    ...(p.at !== undefined ? { index: p.at.index } : {}),
+  };
+}
+
+/** `strict`: refuse a change the page's own run refuses (or can't run: no document yet) without
+    asking main, as `applyBatchResult` does. */
+function runBatch(calls: OperationCall[], o: BatchOptions, strict: boolean): Promise<Outcome> {
   // the gesture's ids go with its commit, so the write makes the ids the preview showed
   const ids = o.gesture !== undefined && gesture?.id === o.gesture ? gesture.ids : [];
   if (o.gesture !== undefined && gesture?.id === o.gesture) gesture = undefined;
   if (calls.length === 0) {
     show();
-    return Promise.resolve(true);
+    return Promise.resolve({ ok: true });
   }
   const at = Date.now();
   const mine = era;
@@ -486,9 +548,13 @@ export function applyBatch(calls: OperationCall[], o: BatchOptions): Promise<boo
   // never shows the document from before the drag between its last preview and its commit
   // (behind an undo or redo still queued, whose effect isn't known yet, it shows in turn)
   const early = flipsQueued === 0 ? runOptimistic(calls, ids) : undefined;
-  return enqueue(async () => {
-    if (mine !== era) return false;
+  return enqueue(async (): Promise<Outcome> => {
+    if (mine !== era) return { ok: false };
     const shown = early ?? runOptimistic(calls, ids);
+    if (strict && !shown.after) {
+      settle(shown, false);
+      return { ok: false, refusal: shown.problem ? pageRefusal(shown.problem) : NO_PROJECT };
+    }
     const u: Unsaved = { calls, o, at, seq: clock, shown };
     // a new change on a track ends that track's redo: the kept changes Undo took back too
     const track = trackOf(o.by);
@@ -498,23 +564,36 @@ export function applyBatch(calls: OperationCall[], o: BatchOptions): Promise<boo
     // on every edit)
     if (unsaved.length > 0) {
       keep(u);
-      return true;
+      return { ok: true, shown };
     }
     const w = await write(calls, { by: o.by, step: "change" }, mine, shown, ids, keepsChange);
-    if (!w) return false;
-    if (mine !== era) return true;
+    if (!w) {
+      const refused = shown.refused;
+      return {
+        ok: false,
+        ...(refused
+          ? {
+              refusal: {
+                code: refused.problem.key,
+                message: refused.reason ?? `The change wasn't saved (${refused.problem.key})`,
+              },
+            }
+          : {}),
+      };
+    }
+    if (mine !== era) return { ok: true };
     if ("kept" in w) {
       // the project became unsaved: the one toast for it (the badge and title show the state),
       // unless the folder is gone and the reload already said so (one toast for one event)
       keep(u);
       if (!(w.kept.key === "project.write.gone" && folderGone())) sayWriteProblem(w.kept);
-      return true;
+      return { ok: true, shown };
     }
     if (w.touched.length > 0) {
       record(calls, w, o, at);
       changed();
     }
-    return true;
+    return { ok: true, shown, touched: w.touched };
   });
 }
 

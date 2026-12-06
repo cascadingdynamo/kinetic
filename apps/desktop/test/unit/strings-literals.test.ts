@@ -81,6 +81,14 @@ const OPT_OUTS: Record<string, OptOut> = {
     EXTENSION_ERROR,
   "extension-api/host.ts: if (!english) return t(key as StringKey, vals) as string as ApiText;":
     "an extension's own key, known only at run time (api.t checks its owner prefix); Kinetic's strings hold the in-tree extensions' keys",
+  'history.ts: message: "No project is open, so nothing was changed",':
+    "a Refusal's message: English for the extension or agent that asked (ax.md), never shown to the user",
+  "history.ts: message: refused.reason ?? `The change wasn't saved (${refused.problem.key})`,":
+    "a Refusal's message: English for the extension or agent that asked (ax.md); the user sees main's problem as its own toast",
+  'prop-words.ts: title: word("title") ?? nameOf(path),':
+    "the prop's name from the code, the last fallback when no words are declared (as ax.md says the Inspector shows)",
+  "prop-words.ts: return Object.hasOwn(en, key) ? (t(key as StringKey) as string) : english;":
+    "a built-in's words key, built only by shared/strings/engine-words.ts (the generator's builder too), read only when Kinetic has it",
   "smoke-texts.ts: out[key] = t(key as StringKey);":
     "the release smoke check names the keys at run time and reads their shown text; not shown to anyone",
   'look/kit/Menu.tsx: .join(" ");': CLASS_LIST,

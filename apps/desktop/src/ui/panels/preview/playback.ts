@@ -18,6 +18,7 @@ import type { LoadPayload } from "../../../worker/protocol.js";
 import { setPageComponents } from "../../history.js";
 import { layout } from "../../layout/index.js";
 import { isSuperseded, PreviewWorker } from "../../preview/worker-client.js";
+import { setPageComponentInfo } from "../../prop-words.js";
 import { type StoreState, useStore } from "../../store.js";
 import { isDropping, nextFrame, rawFrame } from "./clock.js";
 
@@ -171,6 +172,8 @@ function sync(s: StoreState, prev: StoreState): void {
 function publishComponents(dir: string, components: Record<string, ComponentInfo> | null): void {
   // the page runs each change on its own copy first, with the same table (ui/history.ts)
   setPageComponents(components ? componentTable(components) : null);
+  // and the Inspector's words (which are built in, which the project's own)
+  setPageComponentInfo(components);
   if (typeof window === "undefined") return;
   window.kinetic?.project?.publishComponents(dir, components);
 }

@@ -7,9 +7,20 @@
  *
  * Keys: `components.<Name>.<prop>.title` (label) and `.description` (tooltip), object fields by
  * path (`<prop>.<field>`, a list's item object `<prop>.item.<field>`); `modifiers.<Type>.summary`
- * (description) and `modifiers.<Type>.<prop>.title|description`.
+ * (description) and `modifiers.<Type>.<prop>.title|description`. They are derived only in
+ * `apps/desktop/src/shared/strings/engine-words.ts`, which the app reads them with too.
+ *
+ * A generated area deleted or broken by hand (so the strings, and with them this script's own
+ * imports, no longer load): `git checkout` the file to get the last good one back, then run
+ * `npm run docs:gen` to write it fresh.
  */
 import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS, type PropDef } from "@kinetic/engine";
+import {
+  LIST_ITEM,
+  modifierSummaryKey,
+  propWordKey,
+  type WordsOwner,
+} from "../../apps/desktop/src/shared/strings/engine-words.ts";
 
 interface Entry {
   key: string;
@@ -18,29 +29,29 @@ interface Entry {
   note: string;
 }
 
-function propEntries(prefix: string, owner: string, props: Record<string, PropDef>): Entry[] {
+function propEntries(of: WordsOwner, owner: string, props: Record<string, PropDef>): Entry[] {
   const out: Entry[] = [];
-  const walk = (path: string, d: PropDef): void => {
-    const what = `the ${path} prop of the built-in ${owner}`;
+  const walk = (path: string[], d: PropDef): void => {
+    const what = `the ${path.join(".")} prop of the built-in ${owner}`;
     if (d.meta.title)
       out.push({
-        key: `${prefix}.${path}.title`,
+        key: propWordKey(of, path, "title"),
         text: d.meta.title,
         slot: "label",
         note: `Inspector field label: ${what}.`,
       });
     if (d.meta.description)
       out.push({
-        key: `${prefix}.${path}.description`,
+        key: propWordKey(of, path, "description"),
         text: d.meta.description,
         slot: "tooltip",
         note: `Inspector tooltip: what ${what} does.`,
       });
     const shape = d.kind === "list" ? d.item?.shape : d.shape;
-    const base = d.kind === "list" ? `${path}.item` : path;
-    if (shape) for (const [k, sub] of Object.entries(shape)) walk(`${base}.${k}`, sub);
+    const base = d.kind === "list" ? [...path, LIST_ITEM] : path;
+    if (shape) for (const [k, sub] of Object.entries(shape)) walk([...base, k], sub);
   };
-  for (const [k, d] of Object.entries(props)) walk(k, d);
+  for (const [k, d] of Object.entries(props)) walk([k], d);
   return out;
 }
 
@@ -48,17 +59,17 @@ function entries(kind: "components" | "modifiers"): Entry[] {
   if (kind === "components")
     return [...BUILTIN_COMPONENTS.values()]
       .sort((a, b) => a.name.localeCompare(b.name))
-      .flatMap((c) => propEntries(`components.${c.name}`, `${c.name} component`, c.props));
+      .flatMap((c) => propEntries({ component: c.name }, `${c.name} component`, c.props));
   return [...BUILTIN_MODIFIERS.values()]
     .sort((a, b) => a.type.localeCompare(b.type))
     .flatMap((m) => [
       {
-        key: `modifiers.${m.type}.summary`,
+        key: modifierSummaryKey(m.type),
         text: m.summary,
         slot: "description" as const,
         note: `What the built-in ${m.type} modifier does: its Inspector tooltip.`,
       },
-      ...propEntries(`modifiers.${m.type}`, `${m.type} modifier`, m.props),
+      ...propEntries({ modifier: m.type }, `${m.type} modifier`, m.props),
     ]);
 }
 
