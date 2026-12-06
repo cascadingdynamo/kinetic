@@ -47,6 +47,8 @@ export function operationRecord(
  */
 export function outsideRecord(
   touched: readonly ({ clip?: string; path: readonly string[] } | { file: string })[],
+  /** The agent that wrote it from another process (`kinetic apply`), else another program. */
+  by = "outside",
 ): { op: string; ids: string[]; by: string; step: OperationStep } {
   const ids: string[] = [];
   for (const t of touched) {
@@ -55,5 +57,5 @@ export function outsideRecord(
     else if (t.path[0] === "tracks" && t.path[1] !== undefined && t.path[1] !== "#order")
       ids.push(t.path[1]);
   }
-  return { op: "outsideSave", ids: [...new Set(ids)].slice(0, 20), by: "outside", step: "change" };
+  return { op: "outsideSave", ids: [...new Set(ids)].slice(0, 20), by, step: "change" };
 }

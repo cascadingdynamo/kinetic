@@ -29,6 +29,8 @@ import {
   publicOperationTypes,
   type Touched,
 } from "@kinetic/project";
+import { agentBy, DEFAULT_AGENT } from "../shared/change-by.js";
+import { noteAgentWrite } from "./agent-write.js";
 import { ioOf } from "./atomic-file.js";
 import type { FileIo } from "./keyed-file.js";
 import { LOCAL_DIR, ProjectLocalPrefs } from "./project-local.js";
@@ -192,7 +194,11 @@ export async function applyCalls(
   io: Partial<FileIo> = {},
   /** Ends a wait for another Kinetic's write (Ctrl+C): rejects with its reason, writing nothing. */
   signal?: AbortSignal,
+  /** Who writes (`--as`, default `DEFAULT_AGENT`) and the batch's label: noted beside the write
+      (agent-write.ts), so a project open in the app records it as that agent's change. */
+  o: { agent?: string; label?: string } = {},
 ): Promise<ApplyResult> {
+  const by = agentBy(o.agent ?? DEFAULT_AGENT) ?? `agent:${DEFAULT_AGENT}`;
   const { prefs } = await ProjectLocalPrefs.load(dir, io);
   const snapshots = new ProjectSnapshots(dir, { io, kept: () => snapshotsKeptOf(prefs.values()) });
   // every write, not every 10 minutes: the CLI has no history to undo with. The snapshot is taken
@@ -211,6 +217,8 @@ export async function applyCalls(
     // the write's own read, under the lock: another program saved in between, so the snapshot
     // taken is not the project just before this write; take that one now
     beforeWrite: async (w) => {
+      // the note first: it must be there before the rename, and a failure only loses the name
+      await noteAgentWrite(dir, w.next, by, o.label, io).catch(() => {});
       if (snapped !== undefined && w.bytes.equals(snapped)) return;
       taken = await snapshots.take(w.upgrade ? "upgrade" : "edit", w.bytes);
     },

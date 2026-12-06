@@ -71,15 +71,18 @@ import { allProblems, useStore } from "./store.js";
 
 export type Unregister = () => void;
 
-/** Who made a change (spec §4.3): you, an agent, an extension (by its owner id, an action you
-    started) or another program. */
+/** Who made a change (spec §4.3): you, an agent by its name (`agent:<name>`), an extension (by its
+    owner id, an action you started) or another program (shared/change-by.ts). */
 export type ChangeBy = ProjectChangeBy;
+
+/** The agent's name in `by` (the History's tooltip shows it), or undefined. */
+export { agentOf } from "../shared/change-by.js";
 
 /** Your changes and the extension actions you start, or agents' and other programs'. */
 export type Track = "you" | "others";
 
 export const trackOf = (by: ChangeBy): Track =>
-  by === "ai" || by === "outside" ? "others" : "you";
+  by === "outside" || by.startsWith("agent:") ? "others" : "you";
 
 /** The file's bytes before and after a write, as main hashed them (`ProjectWriteExact`). */
 type Exact = { before: string; after: string };
@@ -97,6 +100,11 @@ export interface Entry {
   by: ChangeBy;
   track: Track;
   label?: StringKey;
+  /** An agent's own words for its change (a `kinetic apply` batch's label), shown as written. */
+  title?: string;
+  /** Another process saved it (another program, or an agent's `kinetic apply`): its undo puts the
+      document from before back whole. */
+  saved?: true;
   target: "project";
   /** The values it changed (main's answer): what conflicts are told by. */
   touched: Touched[];
@@ -428,7 +436,8 @@ function insert(e: Entry): void {
 
 /**
  * Records another program's save of project.json (main's `project:outside`): one `outside` entry
- * on `others`, at main's number for it. A gesture in progress ends with nothing written: what it
+ * on `others`, at main's number for it; an agent's write from another process (`kinetic apply`)
+ * is its own entry there instead, by `agent:<name>` with its label. A gesture in progress ends with nothing written: what it
  * showed was made on the document before the save.
  */
 export function recordOutside(c: ProjectOutsideChange): void {
@@ -444,7 +453,9 @@ export function recordOutside(c: ProjectOutsideChange): void {
       id: nextId++,
       calls: [],
       inverse: c.inverse,
-      by: "outside",
+      by: c.by ?? "outside",
+      ...(c.label ? { title: c.label } : {}),
+      saved: true,
       track: "others",
       target: "project",
       touched: c.touched,
@@ -547,7 +558,7 @@ async function saveUnsaved(mine: number, o: { say: boolean; ask: boolean }): Pro
     const mineTouched = keptTouched(u);
     const theirs = entries.filter(
       (e) =>
-        e.by === "outside" &&
+        e.saved === true &&
         e.undoneSeq === undefined &&
         e.seq > u.seq &&
         touchesOverlap(mineTouched, e.touched),

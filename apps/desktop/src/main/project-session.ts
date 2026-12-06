@@ -20,6 +20,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import type { Problem } from "@kinetic/project";
 import type { ProjectPayload } from "../shared/bridge.js";
 import { ProjectError } from "../shared/project-error.js";
+import { agentWriteOf } from "./agent-write.js";
 import { type FileIo, ioOf } from "./atomic-file.js";
 import { buildLoadPayload } from "./load-payload.js";
 import { type BundleComponents, type LoadedProject, loadProjectFolder } from "./project-folder.js";
@@ -368,14 +369,19 @@ export class ProjectSession {
    * not the bytes kept. A valid one becomes the bytes kept and, when it changed a value, one
    * numbered outside change; an invalid one changes nothing here (the reload reports it).
    */
-  private observe(bytes: Buffer): OutsideChange | null {
+  private async observe(bytes: Buffer): Promise<OutsideChange | null> {
     if (this.closed || this.gone || this.known?.equals(bytes)) return null;
     if (!isGoodProject(bytes)) return null;
+    // an agent's write from another process (`kinetic apply`) is told as its change
+    const agent = await agentWriteOf(this.dir, bytes, this.io);
+    // still under the writes' lock: nothing else read or wrote meanwhile, but the session may
+    // have closed
+    if (this.closed || this.gone || this.known?.equals(bytes)) return null;
     const was = this.known;
     this.known = bytes;
     const change = was && outsideChangeOf(was, bytes);
     if (!change) return null;
-    const told = { ...change, write: ++this.writes };
+    const told = { ...change, write: ++this.writes, ...(agent ?? {}) };
     this.onOutside(told);
     return told;
   }
@@ -389,7 +395,7 @@ export class ProjectSession {
       } catch {
         // the load reports it
       }
-      if (bytes) this.observe(bytes);
+      if (bytes) await this.observe(bytes);
       return { bytes, writes: this.writes };
     });
   }
@@ -401,8 +407,8 @@ export class ProjectSession {
    */
   writeWatch(): WriteWatch {
     return {
-      read: (bytes) => {
-        const told = this.observe(bytes);
+      read: async (bytes) => {
+        const told = await this.observe(bytes);
         // a reload reads after this one's numbers, even if the watch misses the save
         if (told && !this.closed && !this.gone) {
           this.changed.add("project.json");

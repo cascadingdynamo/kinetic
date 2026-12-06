@@ -29,8 +29,9 @@ export interface ProjectWriteExact {
   after: string;
 }
 
-/** Who asked for a change to the project (spec §4.3): the history's `ChangeBy`. */
-export type ProjectChangeBy = "you" | "ai" | "outside" | `extension:${string}`;
+/** Who asked for a change to the project (spec §4.3): the history's `ChangeBy` (change-by.ts):
+    you, an agent by its name, another program, or an extension by its owner id. */
+export type ProjectChangeBy = "you" | "outside" | `agent:${string}` | `extension:${string}`;
 
 /** What a batch carries besides its calls (`project.applyBatch`). */
 export interface ProjectBatchMeta {
@@ -76,6 +77,11 @@ export interface ProjectOutsideChange {
   inverse: OperationCall[];
   touched: Touched[];
   exact: ProjectWriteExact;
+  /** The agent whose write it was (`kinetic apply`, which notes its writes, agent-write.ts);
+      absent for another program's save. */
+  by?: `agent:${string}`;
+  /** The agent's own words for the change (a batch's `label`). */
+  label?: string;
 }
 
 export interface ProjectPayload {

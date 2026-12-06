@@ -308,7 +308,9 @@ describe("main hands out the undo calls (#205)", () => {
       /internal operation/,
     );
     await expect(
-      call("project:applyBatch", [{ type: "replaceDocument", payload: { doc: {} } }], { by: "ai" }),
+      call("project:applyBatch", [{ type: "replaceDocument", payload: { doc: {} } }], {
+        by: "agent:test",
+      }),
     ).rejects.toThrow(/internal operation/);
     expect(writes).toHaveLength(0);
   });
@@ -424,12 +426,12 @@ describe("what a write answers and records", () => {
     const r = call(
       "project:applyBatch",
       [{ type: "setProp", payload: { clip: "c1", path: ["props", "text"], value: "private" } }],
-      { by: "ai", step: "change" },
+      { by: "agent:test", step: "change" },
     );
     await writeStarted(1);
     writes[0]?.finish();
     await r;
-    expect(recorded).toEqual([{ op: "setProp", ids: ["c1"], by: "ai", step: "change" }]);
+    expect(recorded).toEqual([{ op: "setProp", ids: ["c1"], by: "agent:test", step: "change" }]);
   });
 
   it("a batch that changed nothing has no write number and records nothing", async () => {

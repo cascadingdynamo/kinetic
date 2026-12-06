@@ -180,7 +180,7 @@ describe("a disk error keeps the change unsaved", () => {
     h.gatePayload(payload(), (p) => store.useStore.getState().applyPayload(p));
     await h.applyBatch([set("test.prefs.a", 1)], { by: "you" });
     failing = { key: "project.write.diskFull", code: "ENOSPC" };
-    await h.applyBatch([set("test.prefs.b", 2)], { by: "ai" });
+    await h.applyBatch([set("test.prefs.b", 2)], { by: "agent:test" });
     const first = toasts()[0]?.id;
     await h.undo();
     expect(shownPrefs()).toEqual({ "test.prefs.z": 0, "test.prefs.a": 1, "test.prefs.b": 2 });
@@ -387,7 +387,7 @@ describe("kept changes and the history (Task 20 review, fix round 1)", () => {
     await h.applyBatch([set("test.prefs.x", 1)], { by: "you" });
     await h.undo();
     failing = { key: "project.write.readOnly", code: "EACCES" };
-    await h.applyBatch([set("test.prefs.y", 2)], { by: "ai" });
+    await h.applyBatch([set("test.prefs.y", 2)], { by: "agent:test" });
     expect(h.canRedo("you")).toBe(true);
     expect(h.canRedo("others")).toBe(false);
   });
@@ -421,7 +421,7 @@ describe("kept changes and the history (Task 20 review, fix round 1)", () => {
   });
 
   /** A kept change of `by` (a=1), then another program's save of a=5, told to the page. */
-  async function keptUnderTheirs(by: "you" | "ai" = "you") {
+  async function keptUnderTheirs(by: "you" | "agent:test" = "you") {
     failing = { key: "project.write.readOnly", code: "EACCES" };
     await h.applyBatch([set("test.prefs.a", 1)], { by });
     failing = undefined;
@@ -652,7 +652,7 @@ describe("Undo of a kept change (controller ruling)", () => {
   it("Undo isn't offered when all it could do is try the failing save first", async () => {
     await h.applyBatch([set("test.prefs.a", 1)], { by: "you" });
     failing = { key: "project.write.readOnly", code: "EACCES" };
-    await h.applyBatch([set("test.prefs.b", 2)], { by: "ai" });
+    await h.applyBatch([set("test.prefs.b", 2)], { by: "agent:test" });
     // your a is written, but the agents' b is kept after it: Undo would save b first, which fails
     expect(h.canUndo("you")).toBe(false);
     // the agents' own kept change: taken back on the page, no save needed
@@ -681,7 +681,7 @@ describe("Undo of a kept change (controller ruling)", () => {
   it("the other track's kept change after it: Undo saves first, as before (the order on disk stays)", async () => {
     failing = { key: "project.write.readOnly", code: "EACCES" };
     await h.applyBatch([set("test.prefs.a", 1)], { by: "you" });
-    await h.applyBatch([set("test.prefs.b", 2)], { by: "ai" });
+    await h.applyBatch([set("test.prefs.b", 2)], { by: "agent:test" });
     expect(h.canUndo("others")).toBe(true);
     await h.undo("you");
     expect(h.unsavedCount()).toBe(2);

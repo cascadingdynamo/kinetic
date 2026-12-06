@@ -37,6 +37,7 @@ import type {
   ProjectOutsideChange,
   ProjectPayload,
 } from "../shared/bridge.js";
+import { CHANGE_BY } from "../shared/change-by.js";
 import { type Notice, sameNotice } from "../shared/notices.js";
 import { type OutputEntry, parseOutputEntry } from "../shared/output-entry.js";
 import { ipcMessage, isProjectError, ProjectError } from "../shared/project-error.js";
@@ -564,13 +565,15 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     if (outsideSaves.length > MAX_OUTSIDE_KEPT) outsideSaves.shift();
     const exact = outsideExact(c);
     issued.remember(c.inverse, exact);
-    services.diagnostics?.recordOperation(outsideRecord(c.touched));
+    services.diagnostics?.recordOperation(outsideRecord(c.touched, c.by));
     if (wc.isDestroyed()) return;
     const change: ProjectOutsideChange = {
       write: c.write,
       inverse: c.inverse,
       touched: c.touched,
       exact,
+      ...(c.by ? { by: c.by } : {}),
+      ...(c.label ? { label: c.label } : {}),
     };
     wc.send("project:outside", change);
   }
@@ -1103,7 +1106,7 @@ const MAX_BATCH_CALLS = 10_000;
 const MAX_BATCH_BYTES = 32 * 1024 * 1024;
 /** At most this many ids the page made for one batch. */
 const MAX_BATCH_IDS = 10_000;
-const BY = /^(you|ai|outside|extension:[A-Za-z0-9_.-]{1,64})$/;
+const BY = CHANGE_BY;
 
 /** The calls of a batch, checked: a non-empty list of `{ type, payload }` with plain JSON. */
 function batchOf(v: unknown): OperationCall[] {

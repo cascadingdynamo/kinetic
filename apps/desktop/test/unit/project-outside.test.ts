@@ -11,7 +11,9 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createOperationContext, migrateText, type OperationCall } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { noteAgentWrite } from "../../src/main/agent-write.js";
 import type { FileIo } from "../../src/main/atomic-file.js";
+import { applyCalls } from "../../src/main/cli-apply.js";
 import type { BundleComponents } from "../../src/main/project-folder.js";
 import { ProjectSession } from "../../src/main/project-session.js";
 import {
@@ -152,6 +154,52 @@ describe("an undo that finds an outside save (Task 19 fix round 1)", () => {
     expect(changes).toHaveLength(1);
     expect(JSON.parse(readFileSync(file, "utf8")).prefs?.["test.own.n"]).toBeUndefined();
     void original;
+  });
+});
+
+describe("an agent's write from another process (Task 47)", () => {
+  it("kinetic apply's write is told as its agent's change, with the batch's label", async () => {
+    const { dir, got, changes } = await openCopy();
+    const r = await applyCalls(dir, [pref(3)], createOperationContext(), io, undefined, {
+      agent: "Claude",
+      label: "Make it pop",
+    });
+    expect(r).toMatchObject({ ok: true, written: true });
+    fw.emit(dir, "project.json");
+    await until("the reload", () => reloads(got).length === 1);
+    expect(changes).toHaveLength(1);
+    expect(changes[0]).toMatchObject({ by: "agent:Claude", label: "Make it pop" });
+  });
+
+  it("without a name it is told as kinetic apply's", async () => {
+    const { dir, got, changes } = await openCopy();
+    await applyCalls(dir, [pref(4)], createOperationContext(), io);
+    fw.emit(dir, "project.json");
+    await until("the reload", () => reloads(got).length === 1);
+    expect(changes[0]).toMatchObject({ by: "agent:kinetic apply" });
+    expect(changes[0]).not.toHaveProperty("label");
+  });
+
+  it("a later save by another program is not the agent's, though its note is still there", async () => {
+    const { dir, got, changes, original } = await openCopy();
+    await applyCalls(dir, [pref(5)], createOperationContext(), io, undefined, { agent: "Claude" });
+    fw.emit(dir, "project.json");
+    await until("the agent's reload", () => reloads(got).length === 1);
+    saveOutside(dir, withSize(readFileSync(join(dir, "project.json"), "utf8"), 222));
+    await until("the outside reload", () => reloads(got).length === 2);
+    expect(changes.map((c) => c.by ?? "outside")).toEqual(["agent:Claude", "outside"]);
+    void original;
+  });
+
+  it("a note for other bytes, or a broken note, names no agent", async () => {
+    const { dir, got, changes, original } = await openCopy();
+    await noteAgentWrite(dir, Buffer.from("other bytes"), "agent:Claude", undefined, io);
+    saveOutside(dir, withSize(original.toString("utf8"), 111));
+    await until("the reload", () => reloads(got).length === 1);
+    writeFileSync(join(dir, ".kinetic", "agent-write.json"), "{ nope");
+    saveOutside(dir, withSize(original.toString("utf8"), 112));
+    await until("the second reload", () => reloads(got).length === 2);
+    expect(changes.map((c) => c.by)).toEqual([undefined, undefined]);
   });
 });
 

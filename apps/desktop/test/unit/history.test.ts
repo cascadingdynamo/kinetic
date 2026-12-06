@@ -354,7 +354,7 @@ describe("two tracks", () => {
   beforeEach(open);
 
   it("Ctrl+Z never undoes an ai or outside entry", async () => {
-    await h.applyBatch([setW("c1", 5)], { by: "ai" });
+    await h.applyBatch([setW("c1", 5)], { by: "agent:test" });
     await h.applyBatch([setW("c2", 6)], { by: "outside" });
     expect(h.canUndo("you")).toBe(false);
     await h.undo();
@@ -367,7 +367,7 @@ describe("two tracks", () => {
 
   it("undo on one track keeps the other track's later change to another value", async () => {
     await h.applyBatch([setW("c1", 5)], { by: "you" });
-    await h.applyBatch([setW("c2", 9)], { by: "ai" });
+    await h.applyBatch([setW("c2", 9)], { by: "agent:test" });
     const asked = vi.fn(async () => true);
     h.setConflictChooser(asked);
     await h.undo("you");
@@ -379,13 +379,16 @@ describe("two tracks", () => {
 
   it("undo asks when the other track changed the same value since", async () => {
     await h.applyBatch([setW("c1", 5)], { by: "you" });
-    await h.applyBatch([setW("c1", 9)], { by: "ai" });
+    await h.applyBatch([setW("c1", 9)], { by: "agent:test" });
     const asked = vi.fn(async () => false);
     h.setConflictChooser(asked);
     // leave it: nothing changes
     await h.undo("you");
     expect(asked).toHaveBeenCalledWith(
-      expect.objectContaining({ track: "you", others: [expect.objectContaining({ by: "ai" })] }),
+      expect.objectContaining({
+        track: "you",
+        others: [expect.objectContaining({ by: "agent:test" })],
+      }),
     );
     expect(clip(disk(), "c1").props.w).toBe(9);
     expect(writes).toBe(2);
@@ -407,7 +410,7 @@ describe("two tracks", () => {
   it("redo is refused with a toast when the other track changed the same value since the undo", async () => {
     await h.applyBatch([setW("c1", 5)], { by: "you" });
     await h.undo("you");
-    await h.applyBatch([setW("c1", 7)], { by: "ai" });
+    await h.applyBatch([setW("c1", 7)], { by: "agent:test" });
     await h.redo("you");
     expect(clip(disk(), "c1").props.w).toBe(7);
     expect(store.useStore.getState().toasts.at(-1)?.tone).toBe("bad");
@@ -418,7 +421,7 @@ describe("two tracks", () => {
     await h.applyBatch([setW("c1", 5)], { by: "you" });
     const first = h.historyEntries()[0];
     await h.applyBatch([setW("c2", 6)], { by: "you" });
-    await h.applyBatch([move("c1", 40)], { by: "ai" });
+    await h.applyBatch([move("c1", 40)], { by: "agent:test" });
     await h.undoTo(first?.id ?? 0);
     expect(writes).toBe(4);
     expect(clip(disk(), "c1").props.w).toBe(1);
@@ -479,7 +482,10 @@ describe("the payload filter (any project data)", () => {
 
 describe("outside edits (plan Task 19)", () => {
   /** Another program saves `next` (a document): main's outside change, as ipc.ts sends it. */
-  function outside(next: (doc: Record<string, unknown>) => void) {
+  function outside(
+    next: (doc: Record<string, unknown>) => void,
+    agent: { by?: `agent:${string}`; label?: string } = {},
+  ) {
     const before = JSON.parse(file) as Record<string, unknown>;
     const doc = JSON.parse(file) as Record<string, unknown>;
     next(doc);
@@ -496,6 +502,7 @@ describe("outside edits (plan Task 19)", () => {
       inverse: [{ type: "replaceDocument", payload: { doc: before } }],
       touched: r.touched,
       exact: { before: `h${writes - 1}`, after: `h${writes}` },
+      ...agent,
     });
     return before;
   }
@@ -518,6 +525,19 @@ describe("outside edits (plan Task 19)", () => {
     });
     expect(JSON.parse(file)).toEqual(was);
     expect(h.canRedo("others")).toBe(true);
+  });
+
+  it("an agent's write from another process is its entry on others, named, and undoes the same way (Task 47)", async () => {
+    const was = outside(setPref("test.prefs.o", 1), { by: "agent:Claude", label: "Make it pop" });
+    expect(h.historyEntries().map((e) => [e.by, e.track, e.title])).toEqual([
+      ["agent:Claude", "others", "Make it pop"],
+    ]);
+    expect(h.trackOf("agent:Claude")).toBe("others");
+    expect(h.agentOf("agent:Claude")).toBe("Claude");
+    expect(h.agentOf("outside")).toBeUndefined();
+    await h.undo("others");
+    expect(calls).toEqual([{ type: "replaceDocument", payload: { doc: was } }]);
+    expect(metas.at(-1)).toMatchObject({ by: "agent:Claude", step: "undo" });
   });
 
   it("outside save mid-gesture cancels the gesture and records one outside entry", async () => {
@@ -549,7 +569,7 @@ describe("outside edits (plan Task 19)", () => {
 
   it("an outside save landing while Undo asks: it asks again, naming the save too (fix round 1)", async () => {
     await h.applyOp(set("test.prefs.n", 1), "you");
-    await h.applyOp(set("test.prefs.n", 2), "ai");
+    await h.applyOp(set("test.prefs.n", 2), "agent:test");
     const asked: string[][] = [];
     h.setConflictChooser(async (c) => {
       asked.push(c.others.map((e) => e.by));
@@ -558,7 +578,7 @@ describe("outside edits (plan Task 19)", () => {
       return true;
     });
     await h.undo("you");
-    expect(asked).toEqual([["ai"], ["ai", "outside"]]);
+    expect(asked).toEqual([["agent:test"], ["agent:test", "outside"]]);
     // Undo Both on the second question: all three taken back, as one write
     expect(prefs()).toBeUndefined();
   });
@@ -636,7 +656,7 @@ describe("what an undo writes decides its conflicts (fix round 1)", () => {
       };
     });
     await h.applyBatch([key("k1", 50)], { by: "you" });
-    await h.applyBatch([key("k2", 70)], { by: "ai" });
+    await h.applyBatch([key("k2", 70)], { by: "agent:test" });
     const asked = ask();
     await h.undo("you");
     expect(asked).toHaveBeenCalledTimes(1);
@@ -658,7 +678,7 @@ describe("what an undo writes decides its conflicts (fix round 1)", () => {
           payload: { track: tid, clip: { component: "Rect", from: 0, duration: 5, props: {} } },
         },
       ],
-      { by: "ai" },
+      { by: "agent:test" },
     );
     const asked = ask();
     await h.undo("you");
@@ -676,7 +696,7 @@ describe("what an undo writes decides its conflicts (fix round 1)", () => {
           payload: { track: "t1", clip: { component: "Rect", from: 50, duration: 5, props: {} } },
         },
       ],
-      { by: "ai" },
+      { by: "agent:test" },
     );
     await h.redo("you");
     expect(disk().tracks.find((t) => t.id === "t1")?.clips).toHaveLength(3);
@@ -690,7 +710,7 @@ describe("what an undo writes decides its conflicts (fix round 1)", () => {
     await h.applyBatch(
       [{ type: "setProp", payload: { clip: "c1", path: ["props", "h"], value: 9 } }],
       {
-        by: "ai",
+        by: "agent:test",
       },
     );
     const asked = ask();
@@ -717,7 +737,7 @@ describe("what an undo writes decides its conflicts (fix round 1)", () => {
       payload: { clip: "c1", path: ["props", "o"], value: v },
     });
     await h.applyBatch([o({ a: 2, b: 1 })], { by: "you" });
-    await h.applyBatch([o({ a: 2, b: 5 })], { by: "ai" });
+    await h.applyBatch([o({ a: 2, b: 5 })], { by: "agent:test" });
     const asked = ask();
     await h.undo("you");
     expect(asked).toHaveBeenCalledTimes(1);
@@ -726,9 +746,9 @@ describe("what an undo writes decides its conflicts (fix round 1)", () => {
 
   it("a nudge, the agent's change of the same value, a nudge: no merge, and Ctrl+Z asks at the first", async () => {
     await h.applyBatch([move("c1", 1)], { by: "you", merge: "c1.from" });
-    await h.applyBatch([move("c1", 5)], { by: "ai" });
+    await h.applyBatch([move("c1", 5)], { by: "agent:test" });
     await h.applyBatch([move("c1", 6)], { by: "you", merge: "c1.from" });
-    expect(h.historyEntries().map((e) => e.by)).toEqual(["you", "ai", "you"]);
+    expect(h.historyEntries().map((e) => e.by)).toEqual(["you", "agent:test", "you"]);
     await h.undo("you");
     expect(clip(disk(), "c1").from).toBe(5);
     const asked = ask();
@@ -758,10 +778,14 @@ describe("what an undo writes decides its conflicts (fix round 1)", () => {
 
   it("an undo of both tracks records both authors for crash reports", async () => {
     await h.applyBatch([setW("c1", 5)], { by: "you" });
-    await h.applyBatch([setW("c1", 9)], { by: "ai" });
+    await h.applyBatch([setW("c1", 9)], { by: "agent:test" });
     h.setConflictChooser(async () => true);
     await h.undo("you");
-    expect(metas.at(-1)).toMatchObject({ by: "ai", step: "undo", authors: ["ai", "you"] });
+    expect(metas.at(-1)).toMatchObject({
+      by: "agent:test",
+      step: "undo",
+      authors: ["agent:test", "you"],
+    });
   });
 });
 

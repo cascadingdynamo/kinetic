@@ -125,7 +125,7 @@ export type ProjectBatchResult =
 export interface WriteWatch {
   /** Gives the values another program's save found here touched (it was told as one outside
       change), or null. */
-  read(bytes: Buffer): readonly Touched[] | null;
+  read(bytes: Buffer): Promise<readonly Touched[] | null>;
   wrote(bytes: Buffer): number;
 }
 
@@ -139,6 +139,9 @@ export interface OutsideChange {
   after: Buffer;
   inverse: OperationCall[];
   touched: Touched[];
+  /** The agent that noted it wrote these bytes (`kinetic apply`, agent-write.ts), and its label. */
+  by?: `agent:${string}`;
+  label?: string;
 }
 
 /** The document in `bytes` as the page has it (an older file upgraded in memory), or null when
@@ -412,9 +415,10 @@ export async function whileNoWrite<T>(
  * refused as `undoImpossible` (hard rule 3): main's own checks, such as a core setting's schema,
  * run on every call, so an undo that would fail them must stop the change first.
  */
-/** Called just before a change is written, with the bytes of project.json it was made on and
-    whether the write upgrades a file in an older format. Rejecting changes nothing. */
-export type BeforeWrite = (w: { bytes: Buffer; upgrade: boolean }) => Promise<void>;
+/** Called just before a change is written, with the bytes of project.json it was made on, the
+    bytes about to be written (`next`) and whether the write upgrades a file in an older format.
+    Rejecting changes nothing. */
+export type BeforeWrite = (w: { bytes: Buffer; next: Buffer; upgrade: boolean }) => Promise<void>;
 
 export type InverseCheck = (inverse: OperationCall) => string | null;
 
@@ -579,7 +583,7 @@ async function applyNow(
     try {
       bytes = await io.readFile(file);
       // another program's edit since the last look is told before this write's own
-      theirs.push(...(watch?.read(bytes) ?? []));
+      theirs.push(...((await watch?.read(bytes)) ?? []));
       text = UTF8.decode(bytes);
     } catch (e) {
       if (e instanceof TypeError)
@@ -651,7 +655,7 @@ async function applyNow(
           return refuse({ key: "project.write.backupFailed" }, `${doing}: ${reasonOf(e)}`);
         }
       }
-      await beforeWrite?.({ bytes, upgrade: base.upgrade }).catch(() => {});
+      await beforeWrite?.({ bytes, next, upgrade: base.upgrade }).catch(() => {});
       return null;
     };
     const written = await replaceIfUnchanged(file, bytes, next, io, first);
