@@ -152,6 +152,7 @@ export { type AboutRun, runAbout } from "./operations/run-about.js";
 export { valuePathProblem } from "./operations/values.js";
 export { parseProjectText } from "./parse.js";
 export { isPlainJson, isWritableJson } from "./plain-json.js";
+export { problemKey, stablePath } from "./problem-place.js";
 export { hasErrors, type Problem, type ProblemCode } from "./problems.js";
 export {
   type Asset,

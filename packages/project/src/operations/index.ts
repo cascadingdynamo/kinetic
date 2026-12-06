@@ -1,12 +1,13 @@
 import { MAX_JSON_DEPTH, MAX_PAYLOAD_DEPTH, tooDeepAt, tooDeepProblem } from "@kinetic/engine";
 import { holdsUnwritableNumber } from "../plain-json.js";
+import { problemKey } from "../problem-place.js";
 import { writeDocumentChange } from "../text-diff.js";
 import { type Touched, touchedValues } from "../touched.js";
 import { withCheckCache } from "./check-cache.js";
 import type { OperationContext } from "./context.js";
 import { asRefusal, type Reason, type Refusal, reasonText, schemaRefusal } from "./refusal.js";
 import { getOperation } from "./registry.js";
-import { assetPathsProblem, trackLockProblem } from "./rules.js";
+import { assetPathsProblem, errorsOf, trackLockProblem } from "./rules.js";
 import { firstDifference } from "./self-check.js";
 import type { Operation, OperationCall, ProjectDoc } from "./types.js";
 
@@ -180,8 +181,10 @@ export function applyBatch(
 ): { doc: ProjectDoc; inverse: OperationCall[] } | OperationProblem {
   return withCheckCache(() => {
     const r = batchOnce(doc, calls, ctx);
-    if (!("problem" in r) || o.returnsTo === undefined) return r;
-    return givesBack(doc, calls, ctx, o.returnsTo) ?? r;
+    if (!("problem" in r)) return r;
+    if (o.returnsTo !== undefined) return givesBack(doc, calls, ctx, o.returnsTo) ?? r;
+    if (o.judgedBy !== undefined) return bringsBack(doc, calls, ctx, o.judgedBy) ?? r;
+    return r;
   });
 }
 
@@ -195,6 +198,15 @@ export interface ApplyBatchOptions {
    * when its own rules refuse it: what it gives back is what the file held, broken or not (#259).
    */
   returnsTo?: ProjectDoc;
+  /**
+   * The document from before the change being undone (or, for a redo, the one it returns to),
+   * when the file has moved on since so `returnsTo` can't be given: main's kept bytes of it, and
+   * only with the very undo calls it issued with them, as `returnsTo`. A batch its own rules
+   * refuse may still add back exactly the errors this document had (by code and stable place,
+   * `problemKey`), nothing new; the shared rules (a lock, an asset path, the depth) still hold
+   * (review r3 R-I2).
+   */
+  judgedBy?: ProjectDoc;
 }
 
 /**
@@ -225,6 +237,43 @@ function givesBack(
     return null;
   }
   return firstDifference(current, returnsTo) === null ? { doc: current, inverse } : null;
+}
+
+/**
+ * The batch run plainly (each call's shape, `apply`, the shared rules and its own undo check)
+ * when every error its result has was in `doc` or in `judgedBy`, by code and stable place, with
+ * its undo calls; else null (`ApplyBatchOptions.judgedBy`).
+ */
+function bringsBack(
+  doc: ProjectDoc,
+  calls: readonly OperationCall[],
+  ctx: OperationContext,
+  judgedBy: ProjectDoc,
+): { doc: ProjectDoc; inverse: OperationCall[] } | null {
+  let current = doc;
+  const inverse: OperationCall[] = [];
+  try {
+    for (const call of calls) {
+      const op = getOperation(call.type);
+      const parsed = op?.schema.safeParse(call.payload);
+      if (!op || !parsed?.success) return null;
+      const next = op.apply(current, parsed.data, ctx);
+      if (sharedProblem(op, current, next) !== null) return null;
+      const inv = op.invert(current, parsed.data, next);
+      if (undoProblem(current, next, inv, ctx) !== null) return null;
+      current = next;
+      inverse.unshift(inv);
+    }
+  } catch {
+    return null;
+  }
+  const had = new Set(
+    [doc, judgedBy].flatMap((d) => errorsOf(d, ctx).map((p) => problemKey(d, p))),
+  );
+  const result = current;
+  return errorsOf(result, ctx).every((p) => had.has(problemKey(result, p)))
+    ? { doc: result, inverse }
+    : null;
 }
 
 function batchOnce(
@@ -295,20 +344,31 @@ function resultProblem(
   after: ProjectDoc,
   ctx: OperationContext,
 ): Reason {
-  const rateChanged = op.rescalesTiming === true && fpsOf(before) !== fpsOf(after);
-  const shared = op.outsideChange
-    ? null
-    : ((rateChanged ? null : trackLockProblem(before, after)) ??
-      (op.putsBackAssets ? null : assetPathsProblem(before, after)));
-  // what it writes must load again (#263: parseProjectText refuses a file nested deeper)
   return (
-    shared ??
+    sharedRulesProblem(op, before, after) ??
     op.check?.(before, payload, after, ctx) ??
-    (tooDeepAt(after, MAX_JSON_DEPTH) === null
-      ? null
-      : `the project would be nested too deep (over ${MAX_JSON_DEPTH} levels)`)
+    depthProblem(after)
   );
 }
+
+/** The shared rules of `resultProblem`, without the operation's own `check`. */
+function sharedRulesProblem(op: Operation<unknown>, before: ProjectDoc, after: ProjectDoc): Reason {
+  const rateChanged = op.rescalesTiming === true && fpsOf(before) !== fpsOf(after);
+  return op.outsideChange
+    ? null
+    : ((rateChanged ? null : trackLockProblem(before, after)) ??
+        (op.putsBackAssets ? null : assetPathsProblem(before, after)));
+}
+
+/** What it writes must load again (#263: parseProjectText refuses a file nested deeper). */
+const depthProblem = (after: ProjectDoc): string | null =>
+  tooDeepAt(after, MAX_JSON_DEPTH) === null
+    ? null
+    : `the project would be nested too deep (over ${MAX_JSON_DEPTH} levels)`;
+
+/** Every shared rule and the depth, never the operation's own `check` (`bringsBack`). */
+const sharedProblem = (op: Operation<unknown>, before: ProjectDoc, after: ProjectDoc): Reason =>
+  sharedRulesProblem(op, before, after) ?? depthProblem(after);
 
 /**
  * Why `call`, the undo of the change from `before` to `after`, couldn't undo it, or null (hard

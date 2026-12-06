@@ -175,6 +175,62 @@ describe("applyProjectOperation", () => {
     expect(read()).toBe(text);
   });
 
+  /**
+   * A non-exact undo (the file moved on since) is judged against the entry's own document from
+   * before, which main keeps by hash: it may add back exactly the errors that document had (by
+   * code and stable place), nothing new (review r3 R-I2, controller ruling).
+   */
+  describe("the undo of a change written to a file with errors, after another edit (R-I2)", () => {
+    const bg = (text: string, to: string) =>
+      text.replace(/"background": "[^"]*"/, `"background": "${to}"`);
+
+    it("is written: the broken clip back, the other edit kept, no other new error", async () => {
+      const text = broken({ cap1: -5, cap3: -7 });
+      writeFileSync(file(), text);
+      const r = await applyProjectOperation(dir, { type: "removeClip", payload: { clip: "cap1" } });
+      if (!("inverse" in r)) throw new Error(r.reason);
+      // another program's edit to another value
+      writeFileSync(file(), bg(read(), "#0b0821"));
+      const u = await applyProjectOperation(dir, r.inverse, {}, undefined, r.exact);
+      if (!("inverse" in u)) throw new Error(u.reason);
+      expect(read()).toBe(bg(text, "#0b0821"));
+      expect(errorsOn(read())).toEqual(errorsOn(text));
+    });
+
+    it("after another Kinetic write (a pref) too", async () => {
+      const text = broken({ cap1: -5, cap3: -7 });
+      writeFileSync(file(), text);
+      const r = await applyProjectOperation(dir, { type: "removeClip", payload: { clip: "cap1" } });
+      if (!("inverse" in r)) throw new Error(r.reason);
+      const p = await applyProjectOperation(dir, set("test.prefs.flag", true));
+      if (!("inverse" in p)) throw new Error(p.reason);
+      const u = await applyProjectOperation(dir, r.inverse, {}, undefined, r.exact);
+      if (!("inverse" in u)) throw new Error(u.reason);
+      expect(JSON.parse(read()).prefs).toEqual({ "test.prefs.flag": true });
+      expect(errorsOn(read())).toEqual(errorsOn(text));
+    });
+
+    it("the shared rules still hold: a track locked since refuses it", async () => {
+      const text = broken({ cap1: -5 });
+      writeFileSync(file(), text);
+      const r = await applyProjectOperation(dir, { type: "removeClip", payload: { clip: "cap1" } });
+      if (!("inverse" in r)) throw new Error(r.reason);
+      const home = (
+        JSON.parse(text) as { tracks: { id: string; clips: { id: string }[] }[] }
+      ).tracks.find((t) => t.clips.some((c) => c.id === "cap1"));
+      if (!home) throw new Error("no track");
+      const l = await applyProjectOperation(dir, {
+        type: "setTrackMeta",
+        payload: { track: home.id, locked: true },
+      });
+      if (!("inverse" in l)) throw new Error(l.reason);
+      const locked = read();
+      const u = await applyProjectOperation(dir, r.inverse, {}, undefined, r.exact);
+      expect("inverse" in u).toBe(false);
+      expect(read()).toBe(locked);
+    });
+  });
+
   it("refuses a change that adds an error, naming it, and leaves the file as it was", async () => {
     const text = broken({ cap1: -5 });
     writeFileSync(file(), text);

@@ -54,6 +54,7 @@ import {
   type ProjectDoc,
   parseProjectText,
   prefCallOf,
+  problemKey,
   type Refusal,
   type Touched,
   touchedValues,
@@ -267,43 +268,20 @@ function errorsOf(json: unknown): Problem[] {
   );
 }
 
-const idOf = (item: unknown): string | undefined =>
-  isObject(item) && typeof item.id === "string" ? item.id : undefined;
-
-/** A list item's place: `#id`, or `@n` for the n-th item with no id. */
-function itemPlace(list: readonly unknown[], index: number): string {
-  const id = idOf(list[index]);
-  if (id !== undefined) return `#${id}`;
-  if (index < 0 || index >= list.length) return String(index);
-  return `@${list.slice(0, index).filter((i) => idOf(i) === undefined).length}`;
-}
-
-/**
- * Where a problem is, in a form a change elsewhere doesn't move: each list index whose item has
- * an id is that id (`tracks.#main.clips.#cap3.from`), so removing an earlier clip leaves the
- * place of a later clip's error as it was. An item with no id (a hand-written clip missing one)
- * is its place among the list's items with no id (`clips.@0`), which removing an item that has
- * one doesn't move either.
- */
-function stablePath(doc: unknown, path: readonly (string | number)[]): string {
-  const out: string[] = [];
-  let at: unknown = doc;
-  for (const step of path) {
-    out.push(Array.isArray(at) && typeof step === "number" ? itemPlace(at, step) : String(step));
-    at = isObject(at) || Array.isArray(at) ? (at as Record<string, unknown>)[step] : undefined;
-  }
-  return out.join(".");
-}
-
 /**
  * The first validation error `after` has that `before` didn't, by its kind (code) and its place
- * (`stablePath`), or undefined: a write may keep the errors a file already has, never add one
- * (owner, 2026-12-06, #259). So removing or fixing a hand-written broken item is written.
+ * (`problemKey`), or undefined: a write may keep the errors a file already has, never add one
+ * (owner, 2026-12-06, #259). So removing or fixing a hand-written broken item is written. An undo
+ * after the file moved on may also add back the errors of the document it undoes to (`alsoHad`,
+ * main's kept bytes of the entry's document from before; review r3 R-I2).
  */
-function addedError(before: unknown, after: unknown): Problem | undefined {
-  const key = (doc: unknown, p: Problem) => `${p.code}\0${stablePath(doc, p.path)}`;
-  const had = new Set(errorsOf(before).map((p) => key(before, p)));
-  return errorsOf(after).find((p) => !had.has(key(after, p)));
+function addedError(before: unknown, after: unknown, alsoHad?: unknown): Problem | undefined {
+  const had = new Set(
+    [before, ...(alsoHad === undefined ? [] : [alsoHad])].flatMap((d) =>
+      errorsOf(d).map((p) => problemKey(d, p)),
+    ),
+  );
+  return errorsOf(after).find((p) => !had.has(problemKey(after, p)));
 }
 
 /**
@@ -598,6 +576,9 @@ function changeOf(
   /** The document an undo returns to (main's kept bytes of it): an undo that gives it back
       exactly is accepted even where its own rules refuse what it puts back (#259). */
   returnsTo?: ProjectDoc,
+  /** Without `returnsTo` (the file moved on since): the document the undo returns to, kept by
+      main; the undo may add back exactly the errors it had, nothing new (review r3 R-I2). */
+  judgedBy?: ProjectDoc,
 ):
   | {
       base: { text: string; upgrade: boolean };
@@ -608,7 +589,12 @@ function changeOf(
   if (refusal) return refusal;
   const base = baseText(text);
   if (!("text" in base)) return base;
-  const r = applyBatchToText(base.text, calls, ctx, returnsTo ? { returnsTo } : {});
+  const r = applyBatchToText(
+    base.text,
+    calls,
+    ctx,
+    returnsTo ? { returnsTo } : judgedBy ? { judgedBy } : {},
+  );
   if ("problem" in r) {
     const at = r.at ? { at: r.at } : {};
     const key: ProjectWriteProblem =
@@ -622,7 +608,9 @@ function changeOf(
   // an undo that gives back exactly the document it returns to adds nothing: the file had it
   const exactBack = returnsTo !== undefined && isDeepStrictEqual(r.after, returnsTo);
   const added =
-    exactBack || "problem" in was || "problem" in now ? undefined : addedError(was.json, now.json);
+    exactBack || "problem" in was || "problem" in now
+      ? undefined
+      : addedError(was.json, now.json, returnsTo === undefined ? judgedBy : undefined);
   if (added) {
     const reason = `This change adds an error to project.json: ${added.message} (at ${added.path.join(".") || "the top"})`;
     return {
@@ -778,10 +766,18 @@ async function applyNow(
       return diskRefusal(e, "Couldn't read project.json", true);
     }
     // the file is still as the change being undone left it: its bytes from before, verbatim
-    const verbatim =
-      exact !== undefined && hashOf(bytes) === exact.after ? byHash.get(exact.before) : undefined;
-    // and the document they hold is the one this undo returns to: it is judged against it (#259)
-    const planned = changeOf(text, calls, ctx, checkInverse, keptDocument(verbatim));
+    const kept = exact === undefined ? undefined : byHash.get(exact.before);
+    const verbatim = kept !== undefined && hashOf(bytes) === exact?.after ? kept : undefined;
+    // and the document they hold is the one this undo returns to: it is judged against it (#259);
+    // once the file moved on, the undo may still add back exactly that document's errors (R-I2)
+    const planned = changeOf(
+      text,
+      calls,
+      ctx,
+      checkInverse,
+      keptDocument(verbatim),
+      verbatim === undefined ? keptDocument(kept) : undefined,
+    );
     if ("problem" in planned) return planned;
     const { base, r } = planned;
     // an undo or redo that would write over a save the page hasn't heard of yet: refused, so the
