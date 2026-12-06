@@ -721,7 +721,7 @@ Refused, for example, when:
 
 - fps is not a whole number from 1 to 240: `{"fps":29.97}` gives `Bad updateSettings payload: fps must be a whole number from 1 to 240`
 - nothing to change is given: `{}` gives `Give at least one setting to change (width, height, fps, durationFrames, background)`
-- the new frame rate would make a clip 0 frames long or put two keys of one value on one frame (the refusal names a rate that works): `{"fps":1}` gives `At 1 fps two keys of the Text clip at frame 0 would be on the same frame. Use 3 fps or more, or move the keys apart first.`
+- the new frame rate would make a clip 0 frames long, put two keys of one value on one frame, or push a prop counted in frames past its maximum (the refusal names a rate that works): `{"fps":1}` gives `At 1 fps two keys of the Text clip at frame 0 would be on the same frame. Use 3 fps or more, or move the keys apart first.`
 
 ## muteCheck
 

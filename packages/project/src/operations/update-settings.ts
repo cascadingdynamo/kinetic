@@ -61,8 +61,8 @@ function rescaled(doc: ProjectDoc, p: UpdateSettingsPayload, ctx: OperationConte
  * and a new frame rate leaves it "fit"). A set length that ends before a clip is allowed (a check
  * flags the clip). A new frame rate keeps
  * the timing in seconds: every frame value is rescaled (`rescaleFrames`: each start and end
- * rounded half up, so no clips overlap; refused when a clip would be 0 frames long or two keys
- * would meet, naming a rate that works), and a length given with it is kept as given. The inverse
+ * rounded half up, so no clips overlap; refused when a clip would be 0 frames long, two keys
+ * would meet or a prop counted in frames would pass its maximum, naming a rate that works), and a length given with it is kept as given. The inverse
  * puts the old values back exactly (`restoreMembers`, or `restoreTiming` after a rescale). A
  * locked track's clips are rescaled too (`rescalesTiming`): their time in seconds stays the same.
  * So are the props that count frames (#269, `rescaleFrames`' prop tables, from the context).
@@ -89,7 +89,7 @@ export const updateSettings: Operation<UpdateSettingsPayload> = {
       { when: "fps is not a whole number from 1 to 240", payload: { fps: 29.97 } },
       { when: "nothing to change is given", payload: {} },
       {
-        when: "the new frame rate would make a clip 0 frames long or put two keys of one value on one frame (the refusal names a rate that works)",
+        when: "the new frame rate would make a clip 0 frames long, put two keys of one value on one frame, or push a prop counted in frames past its maximum (the refusal names a rate that works)",
         payload: { fps: 1 },
       },
     ],

@@ -555,6 +555,61 @@ describe("updateSettings and props that count frames (#269)", () => {
     expect(((clipsOf(r.doc).c1?.modifiers ?? []) as Obj[])[0]?.props).toEqual({ periodFrames: 12 });
   });
 
+  /**
+   * Review r3 R-m1: a value kept at its prop's maximum would silently change its timing (80 of
+   * max 100 at 30 fps is 160 at 60, kept at 100: 1.67 s instead of 2.67 s). The change is refused
+   * as a clip too short is, naming the clip and the prop, and the highest rate that fits.
+   */
+  describe("a frames prop that would pass its maximum refuses the change (r3 R-m1)", () => {
+    const FX = {
+      props: { exitFrames: p.int({ unit: "frames", min: 1, max: 100, default: 14 }) },
+    };
+    const fx = (value: unknown): ProjectDoc => {
+      const d = minimal();
+      d.tracks = [
+        {
+          id: "t1",
+          name: "Main",
+          kind: "visual",
+          clips: [clip("c1", 0, 30, { component: "Fx", name: "Fx", props: { exitFrames: value } })],
+        },
+      ];
+      return d;
+    };
+    const fxCtx = () => ctx(new Map([["Fx", FX]]));
+
+    it("names the clip, the prop and a rate that fits", () => {
+      const r = applyOperation(fx(80), { type: "updateSettings", payload: { fps: 60 } }, fxCtx());
+      expect(r).toMatchObject({
+        refusal: {
+          code: "updateSettings.propPastMax",
+          field: "fps",
+          // 80 at 30 fps fits up to 37 fps (98.7 frames, 99)
+          accepted: { type: "updateSettings", payload: { fps: 37 } },
+        },
+      });
+      expect("problem" in r && r.problem).toBe(
+        'At 60 fps exitFrames of the clip "Fx" would need 160 frames, past its maximum of 100. Use 37 fps or less, or lower exitFrames first.',
+      );
+    });
+
+    it("a keyed value too", () => {
+      const keyed = { keyframes: [kf("k1", 0, 10), kf("k2", 10, 90)] };
+      const r = applyOperation(
+        fx(keyed),
+        { type: "updateSettings", payload: { fps: 60 } },
+        fxCtx(),
+      );
+      expect("refusal" in r && r.refusal.code).toBe("updateSettings.propPastMax");
+    });
+
+    it("the rate it names works", () => {
+      const r = applyOperation(fx(80), { type: "updateSettings", payload: { fps: 37 } }, fxCtx());
+      if ("problem" in r) throw new Error(r.problem);
+      expect(propsOf(r.doc, "c1").exitFrames).toBe(99);
+    });
+  });
+
   it("the same rate changes no prop", () => {
     const r = applyOperation(
       slams(),
