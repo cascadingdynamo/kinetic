@@ -52,6 +52,9 @@ export const moveClip: Operation<MoveClipPayload> = {
   about: {
     summary:
       "Moves a clip in time, to another track of the same kind, or both. Its keys move with it. Undo moves it back.",
+    whenToUse:
+      "To change when a clip starts or which track it is on, keeping its length. To change its length use trimClip.",
+    verify: { kind: "frames", why: "Render the frames it left and the frames it covers now." },
     fields: {
       clip: "The id of the clip to move.",
       from: "Its new first frame (a whole number of frames, 0 or more).",

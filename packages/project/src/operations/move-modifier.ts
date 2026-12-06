@@ -17,6 +17,9 @@ export const moveModifier: Operation<MoveModifierPayload> = {
   about: {
     summary:
       "Moves a modifier to another place in its clip's list (they apply in order). Undo moves it back.",
+    whenToUse:
+      "To change the order its clip's effects apply in. To turn one off use setModifierEnabled.",
+    verify: { kind: "frames", why: "Render the frames of the clip." },
     fields: {
       clip: "The id of the clip.",
       modifier: "The id of the modifier.",
@@ -41,7 +44,7 @@ export const moveModifier: Operation<MoveModifierPayload> = {
     if (isReason(m)) return m;
     const last = m.list.length - 1;
     if (p.index > last)
-      return `index ${p.index} is past the end of the modifiers of clip "${p.clip}" (${m.list.length})`;
+      return `index ${p.index} is past the end of the modifiers of clip "${p.clip}": use 0 to ${m.list.length - 1}`;
     return null;
   },
 

@@ -79,15 +79,56 @@ describe("registerOperation enforces the about", () => {
       type: "testBadAbout",
       about: {
         summary: "Does a thing.",
+        whenToUse: "To do the thing.",
+        verify: { kind: "none", why: "Nothing is drawn differently." },
         fields: { n: "How many." },
         example: { n: "one" } as unknown as { n: number },
         refusals: [],
       },
     } as Operation<unknown>);
     expect(probs).toEqual([
-      'Operation "testBadAbout": the description of "n" doesn\'t name its unit (frames, pixels or a place in a list)',
+      'Operation "testBadAbout": the description of "n" doesn\'t name its unit (one of: frames, pixels, degrees, fraction 0–1, percent, place, frames per second)',
       'Operation "testBadAbout": the example doesn\'t match the payload schema',
       'Operation "testBadAbout": no refusals: show at least one payload it refuses and when',
+    ]);
+  });
+
+  const about = (o: object) =>
+    aboutProblems({
+      ...base,
+      type: "testAbout",
+      about: {
+        summary: "Does a thing.",
+        whenToUse: "To do the thing. For the other thing use otherThing.",
+        verify: { kind: "frames", why: "Render the frames it touched." },
+        fields: { n: "How many frames." },
+        example: { n: 1 },
+        refusals: [{ when: "never", payload: { n: "x" } }],
+        ...o,
+      },
+    } as Operation<unknown>);
+
+  it("refuses an about without whenToUse or verify (Task 47)", () => {
+    expect(about({})).toEqual([]);
+    expect(about({ whenToUse: " " })).toEqual([
+      'Operation "testAbout": whenToUse is empty: say when to use it, and name the sibling operation to use otherwise',
+    ]);
+    expect(about({ verify: undefined })).toEqual([
+      'Operation "testAbout": no verify: say how to check its result ({ kind: none | frames | project | read, why })',
+    ]);
+    expect(about({ verify: { kind: "look", why: "x" } })).toEqual([
+      'Operation "testAbout": verify.kind "look" is not one of none, frames, project, read',
+    ]);
+    expect(about({ verify: { kind: "none", why: "" } })).toEqual([
+      'Operation "testAbout": verify.why is empty: say in a sentence how to check the result',
+    ]);
+  });
+
+  it("takes the fixed unit words and refuses seconds for time", () => {
+    for (const unit of ["degrees", "a fraction 0–1", "percent", "frames per second"])
+      expect(about({ fields: { n: `How much, in ${unit}.` } }), unit).toEqual([]);
+    expect(about({ fields: { n: "How long, in seconds." } })).toEqual([
+      'Operation "testAbout": the description of "n" measures time in seconds: Kinetic\'s time is whole frames',
     ]);
   });
 

@@ -78,6 +78,9 @@ export const setProjectPref: Operation<SetProjectPrefPayload> = {
   about: {
     summary:
       "Sets one project setting kept in project.json's prefs (an extension's or a Kinetic project setting), or removes it. Undo puts the old value back.",
+    whenToUse:
+      "To store a project-level option of Kinetic's or an extension's. For the project's size, frame rate, length or background use updateSettings.",
+    verify: { kind: "none", why: "A pref draws nothing: nothing to render." },
     fields: {
       id: "The setting id, <owner>.<section>.<name> (like myplugin.view.zoom).",
       value: "Its new value, plain JSON. Left out: the setting is removed.",
@@ -93,7 +96,8 @@ export const setProjectPref: Operation<SetProjectPrefPayload> = {
   }) as z.ZodType<SetProjectPrefPayload>,
 
   validate(doc, { id, value }) {
-    if (!isSettingId(id)) return `The pref id "${id}" is not <owner>.<section>.<name>`;
+    if (!isSettingId(id))
+      return `The pref id "${id}" is not <owner>.<section>.<name>, like "myext.view.zoom"`;
     if (doc.prefs !== undefined && !isObject(doc.prefs))
       return "prefs in project.json is not an object";
     if (value === undefined) return null;

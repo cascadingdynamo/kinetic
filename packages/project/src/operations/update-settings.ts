@@ -38,6 +38,9 @@ export const updateSettings: Operation<UpdateSettingsPayload> = {
   about: {
     summary:
       "Changes the project's size, frame rate, length or background. Clips keep their frames. Undo puts the old settings back.",
+    whenToUse:
+      "To change the project's size, frame rate, length or background. For other project options use setProjectPref.",
+    verify: { kind: "project", why: "Every frame can change: render across the project." },
     fields: {
       width: "The frame width in pixels.",
       height: "The frame height in pixels.",

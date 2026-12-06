@@ -164,6 +164,12 @@ export const splitClip: Operation<SplitClipPayload> = {
   about: {
     summary:
       "Cuts a clip in two at a frame. The second half is a new clip (new ids) right after the first; both halves draw the same frames as before, keyframed and code-drawn alike: both store the clip's content length (`contentLength`, so trimming either half's end later changes nothing it draws), and the second half gets an `offset` further into the content and the clip's `seed`. Undo joins them back.",
+    whenToUse:
+      "To cut a clip in two at a frame, so each half can be changed on its own. To shorten a clip use trimClip.",
+    verify: {
+      kind: "frames",
+      why: "Both halves draw what the clip drew: render the frames around the cut.",
+    },
     fields: {
       clip: "The id of the clip to split.",
       at: "The first frame of the second half, in project frames: inside the clip, after its first frame.",

@@ -16,6 +16,12 @@ export const reorderTracks: Operation<ReorderTracksPayload> = {
   about: {
     summary:
       "Puts the tracks in a new layer order (the first is drawn at the bottom). Undo puts the old order back.",
+    whenToUse:
+      "To change which track draws on top of which. To move one clip to another track use moveClip.",
+    verify: {
+      kind: "project",
+      why: "Layer order can change any frame where clips overlap: render across the project.",
+    },
     fields: { order: "Every track id once, in the new order." },
     example: { order: ["background", "locked", "main", "audio"] },
     refusals: [{ when: "a track is missing from the order", payload: { order: ["main"] } }],

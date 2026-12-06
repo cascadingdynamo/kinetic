@@ -31,6 +31,9 @@ export const removeKeyframe: Operation<RemoveKeyframePayload> = {
   type: "removeKeyframe",
   about: {
     summary: "Removes one key of a keyframed value. Undo puts it back.",
+    whenToUse:
+      "To remove one key of a keyframed value. To remove every key and keep one value use setAnimated with animated false.",
+    verify: { kind: "frames", why: "Render the frames of the clip around the key." },
     fields: {
       clip: "The id of the clip.",
       path: VALUE_PATH_ABOUT,

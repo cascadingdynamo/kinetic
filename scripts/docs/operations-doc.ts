@@ -48,7 +48,12 @@ function opSection(op: Operation<unknown>): string[] {
   const { properties, required } = payloadFields(op);
   const fields = about.fields as Record<string, string>;
   const run = runAbout(op);
-  const lines = [`## ${op.type}\n`, `${about.summary}\n`];
+  const lines = [
+    `## ${op.type}\n`,
+    `${about.summary}\n`,
+    `When to use it: ${about.whenToUse}\n`,
+    `To check the result (verify \`${about.verify.kind}\`): ${about.verify.why}\n`,
+  ];
   const keys = Object.keys(properties);
   if (keys.length > 0)
     lines.push(

@@ -18,10 +18,16 @@ export const unmuteCheck: Operation<UnmuteCheckPayload> = {
   type: "unmuteCheck",
   about: {
     summary: "Unmutes a Live Checks result for a clip. Undo mutes it again with its reason.",
+    whenToUse: "To show a Live Checks result again that muteCheck silenced for a clip.",
+    verify: { kind: "none", why: "A check draws nothing differently: nothing to render." },
     fields: { check: "The id of the check.", clip: "The id of the clip." },
     example: { check: "offscreen", clip: "box" },
     refusals: [
-      { when: "it isn't muted for that clip", payload: { check: "offscreen", clip: "title" } },
+      {
+        when: "it isn't muted for that clip",
+        payload: { check: "offscreen", clip: "title" },
+        exceptions: { fix: "nothing to fix: the check already shows for that clip" },
+      },
     ],
   },
   schema: z.object({

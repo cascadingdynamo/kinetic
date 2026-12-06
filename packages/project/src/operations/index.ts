@@ -7,7 +7,7 @@ import { getOperation } from "./registry.js";
 import { assetPathsProblem, trackLockProblem } from "./rules.js";
 import type { Operation, OperationCall, ProjectDoc } from "./types.js";
 
-export { aboutProblems, type FieldSchema, payloadFields } from "./about.js";
+export { aboutProblems, type FieldSchema, payloadFields, UNIT_WORDS } from "./about.js";
 export { type AddAssetPayload, addAsset } from "./add-asset.js";
 export { type AddClipPayload, addClip } from "./add-clip.js";
 export { type AddModifierPayload, addModifier } from "./add-modifier.js";
@@ -26,9 +26,13 @@ export { type MuteCheckPayload, muteCheck } from "./mute-check.js";
 export {
   asRefusal,
   isRefusal,
+  MAX_REFUSAL_LENGTH,
+  REFUSAL_RULES,
   type Reason,
   type Refusal,
+  type RefusalRule,
   reasonText,
+  refusalLint,
   schemaRefusal,
 } from "./refusal.js";
 export {
@@ -63,12 +67,14 @@ export { type SetPropPayload, setProp } from "./set-prop.js";
 export { type SetTrackMetaPayload, setTrackMeta } from "./set-track-meta.js";
 export { type SplitClipPayload, splitClip } from "./split-clip.js";
 export { type TrimClipPayload, trimClip } from "./trim-clip.js";
-export type {
-  Operation,
-  OperationAbout,
-  OperationCall,
-  OperationRefusal,
-  ProjectDoc,
+export {
+  type Operation,
+  type OperationAbout,
+  type OperationCall,
+  type OperationRefusal,
+  type ProjectDoc,
+  VERIFY_KINDS,
+  type VerifyKind,
 } from "./types.js";
 export { type UnmuteCheckPayload, unmuteCheck } from "./unmute-check.js";
 export { type UpdateSettingsPayload, updateSettings } from "./update-settings.js";

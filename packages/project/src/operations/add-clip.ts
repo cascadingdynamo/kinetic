@@ -35,6 +35,9 @@ export const addClip: Operation<AddClipPayload> = {
   about: {
     summary:
       "Adds a clip to a track. Missing ids (the clip's, its keys', its modifiers') are made up and the new clip's id is in the result. Undo removes it.",
+    whenToUse:
+      "To put a new element on a track. To cut an existing clip in two use splitClip; to bring one back use undo.",
+    verify: { kind: "frames", why: "Render the frames the new clip covers." },
     fields: {
       track:
         "The id of the track to add it to (visual for a component clip, audio for an audio clip).",

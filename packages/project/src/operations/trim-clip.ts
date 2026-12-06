@@ -75,6 +75,9 @@ export const trimClip: Operation<TrimClipPayload> = {
   about: {
     summary:
       "Moves one edge of a clip: its start (the end stays) or its end (the start stays). Keys stay where they are, and the clip keeps drawing the same thing at the frames it still covers: a start trim later moves the clip's `offset` (content frames skipped at its start) with it. A start trim earlier first shows the content the `offset` hides; past the content's first frame the animation moves with the edge (`offset` 0, and a stored `contentLength` grows by the rest). Undo puts the clip back as it was.",
+    whenToUse:
+      "To move one edge of a clip, keeping the other where it is. To move the whole clip use moveClip; to cut it in two use splitClip.",
+    verify: { kind: "frames", why: "Render the frames the clip covered and covers now." },
     fields: {
       clip: "The id of the clip to trim.",
       edge: '"start" or "end".',

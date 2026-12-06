@@ -23,6 +23,12 @@ export const addAsset: Operation<AddAssetPayload> = {
   about: {
     summary:
       "Adds an asset (an image, font or audio file in the project folder) for clips to use. Without an id it gets a new one. Undo removes it.",
+    whenToUse:
+      "To make a file in the project folder usable by clips (an image or font in a prop, a sound in an audio clip). Then use it with setProp or addClip.",
+    verify: {
+      kind: "read",
+      why: "An asset draws nothing until a clip uses it: read the project back to check it is listed.",
+    },
     fields: {
       asset:
         'The asset as project.json holds it: type ("image", "font" or "audio") and path, relative to the project folder with "/" between folders.',

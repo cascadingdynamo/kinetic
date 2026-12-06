@@ -11,6 +11,8 @@ export const removeClip: Operation<RemoveClipPayload> = {
   type: "removeClip",
   about: {
     summary: "Removes a clip. Undo puts it back, at the same place, with the same ids.",
+    whenToUse: "To take a clip out. To hide it but keep it use setClipMeta with enabled false.",
+    verify: { kind: "frames", why: "Render the frames the clip covered." },
     fields: { clip: "The id of the clip to remove." },
     example: { clip: "box" },
     refusals: [

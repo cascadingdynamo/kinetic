@@ -16,6 +16,9 @@ export const setModifierEnabled: Operation<SetModifierEnabledPayload> = {
   type: "setModifierEnabled",
   about: {
     summary: "Turns a modifier off or on again. Undo puts it back.",
+    whenToUse:
+      "To turn an effect off or on again and keep its settings. To remove it use removeModifier.",
+    verify: { kind: "frames", why: "Render the frames of the clip." },
     fields: {
       clip: "The id of the clip.",
       modifier: "The id of the modifier.",

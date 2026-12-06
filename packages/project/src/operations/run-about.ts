@@ -2,13 +2,21 @@ import { BUILTIN_COMPONENTS } from "@kinetic/engine";
 import { createOperationContext, type OperationContext } from "./context.js";
 import { exampleProject } from "./example-project.js";
 import { applyOperation } from "./index.js";
+import type { Refusal } from "./refusal.js";
 import type { Operation } from "./types.js";
 
 /** What `about` gives when run (`runAbout`): whether the example was accepted, and each refusal
     with the reason the operation gave (null: it was accepted, which a guard fails). */
 export interface AboutRun {
   example: { ok: true } | { ok: false; reason: string };
-  refusals: { when: string; payload: unknown; reason: string | null; kind?: string }[];
+  refusals: {
+    when: string;
+    payload: unknown;
+    reason: string | null;
+    kind?: string;
+    /** The refusal as agents get it (null reason: none). */
+    refusal?: Refusal;
+  }[];
 }
 
 /**
@@ -34,6 +42,7 @@ export function runAbout(op: Operation<unknown>): AboutRun {
         payload: r.payload,
         reason: "problem" in got ? got.problem : null,
         ...("problem" in got && got.kind ? { kind: got.kind } : {}),
+        ...("problem" in got ? { refusal: got.refusal } : {}),
       };
     }),
   };

@@ -19,6 +19,9 @@ export const setClipGroup: Operation<SetClipGroupPayload> = {
   about: {
     summary:
       "Puts clips in one group (they select and move together), or takes them out of their group. Undo puts each back.",
+    whenToUse:
+      "To make clips select and move together in the app, or to ungroup them. It changes no drawing; to move clips use moveClip.",
+    verify: { kind: "none", why: "Groups change no frame: nothing to render." },
     fields: {
       clips: "The ids of the clips, each once.",
       group: "The group id they share; null takes them out of their group.",
@@ -39,7 +42,7 @@ export const setClipGroup: Operation<SetClipGroupPayload> = {
   validate(doc, p) {
     const seen = new Set<string>();
     for (const id of p.clips) {
-      if (seen.has(id)) return `Clip "${id}" is named twice`;
+      if (seen.has(id)) return `Clip "${id}" is named twice: name each clip once`;
       seen.add(id);
       if (!findClip(doc, id)) return noClip(doc, id, "clips");
     }

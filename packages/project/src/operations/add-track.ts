@@ -21,6 +21,12 @@ export const addTrack: Operation<AddTrackPayload> = {
   type: "addTrack",
   about: {
     summary: "Adds a track. Without an id it gets a new one (in the result). Undo removes it.",
+    whenToUse:
+      "To add a layer for clips. To rename it or set its flags later use setTrackMeta; to change the layer order use reorderTracks.",
+    verify: {
+      kind: "frames",
+      why: "An empty track draws nothing: read the project back; with clips, render their frames.",
+    },
     fields: {
       track:
         'The track as project.json holds it: name and kind ("visual" or "audio") at least, and clips (default: none).',

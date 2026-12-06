@@ -1,6 +1,6 @@
 import type { z } from "zod";
 import type { OperationContext } from "./context.js";
-import type { Reason } from "./refusal.js";
+import type { Reason, RefusalRule } from "./refusal.js";
 
 /** A parsed `project.json`: whatever the file holds, unknown members included. */
 export type ProjectDoc = Record<string, unknown>;
@@ -51,8 +51,13 @@ export interface Operation<P> {
  * The single description of a public operation (issue #210, "descriptions as for a new hire").
  *
  * - `summary`: what it does and what its undo does, in a sentence or two.
- * - `fields`: every payload member, described; a number names its unit (frames, pixels, a place
- *   in a list). The type makes a missing member a compile error; a guard also checks the members
+ * - `whenToUse`: when to pick it, naming the sibling operation to use otherwise where one exists
+ *   (setProp vs setKeyframe, moveClip vs trimClip).
+ * - `verify`: how to check the result (`VerifyKind`), with a sentence: what `ChangeResult.verify`
+ *   starts from.
+ * - `fields`: every payload member, described; a number names its unit from a fixed list
+ *   (`UNIT_WORDS`: frames, pixels, degrees, fraction 0–1, percent, place, frames per second);
+ *   time is never in seconds. The type makes a missing member a compile error; a guard also checks the members
  *   against the schema.
  * - `example`: a payload accepted on `exampleProject()` (a guard runs it).
  * - `refusals`: at least one payload refused on `exampleProject()`, with when that happens; the
@@ -60,6 +65,8 @@ export interface Operation<P> {
  */
 export interface OperationAbout<P> {
   summary: string;
+  whenToUse: string;
+  verify: { kind: VerifyKind; why: string };
   fields: { [K in keyof Required<P>]: string };
   example: P;
   refusals: readonly OperationRefusal[];
@@ -69,4 +76,17 @@ export interface OperationRefusal {
   /** When the operation is refused, as a clause ("the clip would overlap another"). */
   when: string;
   payload: unknown;
+  /** Default refusal rules this refusal is excused from (`refusalLint`), each with its written
+      reason; counted by the lint's test, so the list only shrinks. */
+  exceptions?: Partial<Record<RefusalRule, string>>;
 }
+
+/**
+ * How to check an operation's result (Task 47): `none` (a name, a label, a setting that draws
+ * nothing), `frames` (render the frames it touched: `ChangeResult.verify` names the ranges),
+ * `project` (render across the project: size, frame rate, layer order), `read` (read the project
+ * back: an asset added, nothing drawn yet).
+ */
+export type VerifyKind = "none" | "frames" | "project" | "read";
+
+export const VERIFY_KINDS: readonly VerifyKind[] = ["none", "frames", "project", "read"];

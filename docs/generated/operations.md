@@ -164,6 +164,10 @@ Every example and refusal below runs on this project (a check proves each exampl
 
 Sets one project setting kept in project.json's prefs (an extension's or a Kinetic project setting), or removes it. Undo puts the old value back.
 
+When to use it: To store a project-level option of Kinetic's or an extension's. For the project's size, frame rate, length or background use updateSettings.
+
+To check the result (verify `none`): A pref draws nothing: nothing to render.
+
 | Field | Type | Required | Meaning |
 |---|---|---|---|
 | `id` | text | yes | The setting id, <owner>.<section>.<name> (like myplugin.view.zoom). |
@@ -177,11 +181,15 @@ Example:
 
 Refused, for example, when:
 
-- the id is not <owner>.<section>.<name>: `{"id":"zoom","value":2}` gives `The pref id "zoom" is not <owner>.<section>.<name>`
+- the id is not <owner>.<section>.<name>: `{"id":"zoom","value":2}` gives `The pref id "zoom" is not <owner>.<section>.<name>, like "myext.view.zoom"`
 
 ## addClip
 
 Adds a clip to a track. Missing ids (the clip's, its keys', its modifiers') are made up and the new clip's id is in the result. Undo removes it.
+
+When to use it: To put a new element on a track. To cut an existing clip in two use splitClip; to bring one back use undo.
+
+To check the result (verify `frames`): Render the frames the new clip covers.
 
 | Field | Type | Required | Meaning |
 |---|---|---|---|
@@ -205,6 +213,10 @@ Refused, for example, when:
 
 Removes a clip. Undo puts it back, at the same place, with the same ids.
 
+When to use it: To take a clip out. To hide it but keep it use setClipMeta with enabled false.
+
+To check the result (verify `frames`): Render the frames the clip covered.
+
 | Field | Type | Required | Meaning |
 |---|---|---|---|
 | `clip` | text | yes | The id of the clip to remove. |
@@ -223,6 +235,10 @@ Refused, for example, when:
 ## moveClip
 
 Moves a clip in time, to another track of the same kind, or both. Its keys move with it. Undo moves it back.
+
+When to use it: To change when a clip starts or which track it is on, keeping its length. To change its length use trimClip.
+
+To check the result (verify `frames`): Render the frames it left and the frames it covers now.
 
 | Field | Type | Required | Meaning |
 |---|---|---|---|
@@ -247,6 +263,10 @@ Refused, for example, when:
 
 Moves one edge of a clip: its start (the end stays) or its end (the start stays). Keys stay where they are, and the clip keeps drawing the same thing at the frames it still covers: a start trim later moves the clip's `offset` (content frames skipped at its start) with it. A start trim earlier first shows the content the `offset` hides; past the content's first frame the animation moves with the edge (`offset` 0, and a stored `contentLength` grows by the rest). Undo puts the clip back as it was.
 
+When to use it: To move one edge of a clip, keeping the other where it is. To move the whole clip use moveClip; to cut it in two use splitClip.
+
+To check the result (verify `frames`): Render the frames the clip covered and covers now.
+
 | Field | Type | Required | Meaning |
 |---|---|---|---|
 | `clip` | text | yes | The id of the clip to trim. |
@@ -267,6 +287,10 @@ Refused, for example, when:
 
 Cuts a clip in two at a frame. The second half is a new clip (new ids) right after the first; both halves draw the same frames as before, keyframed and code-drawn alike: both store the clip's content length (`contentLength`, so trimming either half's end later changes nothing it draws), and the second half gets an `offset` further into the content and the clip's `seed`. Undo joins them back.
 
+When to use it: To cut a clip in two at a frame, so each half can be changed on its own. To shorten a clip use trimClip.
+
+To check the result (verify `frames`): Both halves draw what the clip drew: render the frames around the cut.
+
 | Field | Type | Required | Meaning |
 |---|---|---|---|
 | `clip` | text | yes | The id of the clip to split. |
@@ -285,6 +309,10 @@ Refused, for example, when:
 ## setProp
 
 Sets the static value of a prop, a transform key or a modifier prop of a clip. A keyframed value is changed with setKeyframe instead. Undo puts the old value back.
+
+When to use it: To set a value that doesn't change over time. For a keyframed value use setKeyframe; to switch between the two use setAnimated.
+
+To check the result (verify `frames`): Render the frames of the clip.
 
 | Field | Type | Required | Meaning |
 |---|---|---|---|
@@ -306,6 +334,10 @@ Refused, for example, when:
 ## setKeyframe
 
 Adds a key to a keyframed value, or changes one key (by id): its frame, value or easing. Undo puts the keys back as they were.
+
+When to use it: To add a key to a keyframed value or change one (its frame, value or easing). For a static value use setProp; to start keyframing use setAnimated.
+
+To check the result (verify `frames`): Render the frames of the clip around the key.
 
 | Field | Type | Required | Meaning |
 |---|---|---|---|
@@ -331,6 +363,10 @@ Refused, for example, when:
 
 Removes one key of a keyframed value. Undo puts it back.
 
+When to use it: To remove one key of a keyframed value. To remove every key and keep one value use setAnimated with animated false.
+
+To check the result (verify `frames`): Render the frames of the clip around the key.
+
 | Field | Type | Required | Meaning |
 |---|---|---|---|
 | `clip` | text | yes | The id of the clip. |
@@ -351,6 +387,10 @@ Refused, for example, when:
 
 Makes a value keyframed (one key, at the frame given, with the value it has) or static again (the value drawn at that frame). Undo puts it back.
 
+When to use it: To turn keyframing on for one value (it gets one key) or off again (it keeps one value). To change a key use setKeyframe; a static value, setProp.
+
+To check the result (verify `frames`): Render the frames of the clip.
+
 | Field | Type | Required | Meaning |
 |---|---|---|---|
 | `clip` | text | yes | The id of the clip. |
@@ -366,12 +406,16 @@ Example:
 
 Refused, for example, when:
 
-- the prop can't be keyframed: `{"clip":"title","path":["props","text"],"animated":true,"frame":0}` gives `"text" can't be animated`
-- it is already keyframed: `{"clip":"title","path":["props","size"],"animated":true,"frame":0}` gives `"size" is already animated`
+- the prop can't be keyframed: `{"clip":"title","path":["props","text"],"animated":true,"frame":0}` gives `"text" can't be animated: set its value with setProp`
+- it is already keyframed: `{"clip":"title","path":["props","size"],"animated":true,"frame":0}` gives `"size" is already animated: change its keys with setKeyframe`
 
 ## setClipMeta
 
 Sets a clip's name, colour label or enabled flag (a disabled clip is not drawn). Undo puts them back.
+
+When to use it: To rename a clip, give it a colour label, or turn it off without removing it (enabled false). To remove it use removeClip.
+
+To check the result (verify `frames`): A name or label draws nothing; turning a clip on or off changes the frames it covers: render those.
 
 | Field | Type | Required | Meaning |
 |---|---|---|---|
@@ -394,6 +438,10 @@ Refused, for example, when:
 
 Puts clips in one group (they select and move together), or takes them out of their group. Undo puts each back.
 
+When to use it: To make clips select and move together in the app, or to ungroup them. It changes no drawing; to move clips use moveClip.
+
+To check the result (verify `none`): Groups change no frame: nothing to render.
+
 | Field | Type | Required | Meaning |
 |---|---|---|---|
 | `clips` | list of text | yes | The ids of the clips, each once. |
@@ -407,11 +455,15 @@ Example:
 
 Refused, for example, when:
 
-- a clip is named twice: `{"clips":["box","box"],"group":"intro"}` gives `Clip "box" is named twice`
+- a clip is named twice: `{"clips":["box","box"],"group":"intro"}` gives `Clip "box" is named twice: name each clip once`
 
 ## addTrack
 
 Adds a track. Without an id it gets a new one (in the result). Undo removes it.
+
+When to use it: To add a layer for clips. To rename it or set its flags later use setTrackMeta; to change the layer order use reorderTracks.
+
+To check the result (verify `frames`): An empty track draws nothing: read the project back; with clips, render their frames.
 
 | Field | Type | Required | Meaning |
 |---|---|---|---|
@@ -432,6 +484,10 @@ Refused, for example, when:
 
 Removes a track with its clips. Undo puts it back.
 
+When to use it: To remove a track and every clip on it. To hide it but keep it use setTrackMeta with hidden.
+
+To check the result (verify `frames`): Render the frames its clips covered.
+
 | Field | Type | Required | Meaning |
 |---|---|---|---|
 | `track` | text | yes | The id of the track to remove. |
@@ -451,6 +507,10 @@ Refused, for example, when:
 
 Puts the tracks in a new layer order (the first is drawn at the bottom). Undo puts the old order back.
 
+When to use it: To change which track draws on top of which. To move one clip to another track use moveClip.
+
+To check the result (verify `project`): Layer order can change any frame where clips overlap: render across the project.
+
 | Field | Type | Required | Meaning |
 |---|---|---|---|
 | `order` | list of text | yes | Every track id once, in the new order. |
@@ -468,6 +528,10 @@ Refused, for example, when:
 ## setTrackMeta
 
 Renames a track, or sets its locked, hidden (visual tracks) or muted (audio tracks) flag. A locked track's clips can't be changed. Undo puts them back.
+
+When to use it: To rename a track or set its locked, hidden or muted flag. To change the layer order use reorderTracks.
+
+To check the result (verify `frames`): A name or a lock draws nothing; hiding a track changes the frames of its clips: render those.
 
 | Field | Type | Required | Meaning |
 |---|---|---|---|
@@ -492,6 +556,10 @@ Refused, for example, when:
 
 Adds a modifier (an effect such as Blur or Shadow) to a visual clip. Modifiers apply in list order. Without an id it gets a new one. Undo removes it.
 
+When to use it: To add an effect (Blur, Shadow…) to a visual clip. To turn one off and on use setModifierEnabled; to change its settings use setProp with a modifiers path.
+
+To check the result (verify `frames`): Render the frames of the clip it was added to.
+
 | Field | Type | Required | Meaning |
 |---|---|---|---|
 | `clip` | text | yes | The id of the clip. |
@@ -507,11 +575,15 @@ Example:
 Refused, for example, when:
 
 - the type is unknown: `{"clip":"box","modifier":{"type":"Glow"}}` gives `Kinetic doesn't know the modifier "Glow". Modifier types: Blur, Shadow.`
-- the clip is an audio clip: `{"clip":"song","modifier":{"type":"Blur"}}` gives `Clip "song" is an audio clip: it has no modifiers`
+- the clip is an audio clip: `{"clip":"song","modifier":{"type":"Blur"}}` gives `Clip "song" is an audio clip: only visual clips have modifiers`
 
 ## removeModifier
 
 Removes a modifier from a clip. Undo puts it back at its place.
+
+When to use it: To take an effect off a clip for good. To turn it off and keep it use setModifierEnabled.
+
+To check the result (verify `frames`): Render the frames of the clip.
 
 | Field | Type | Required | Meaning |
 |---|---|---|---|
@@ -532,6 +604,10 @@ Refused, for example, when:
 
 Moves a modifier to another place in its clip's list (they apply in order). Undo moves it back.
 
+When to use it: To change the order its clip's effects apply in. To turn one off use setModifierEnabled.
+
+To check the result (verify `frames`): Render the frames of the clip.
+
 | Field | Type | Required | Meaning |
 |---|---|---|---|
 | `clip` | text | yes | The id of the clip. |
@@ -546,11 +622,15 @@ Example:
 
 Refused, for example, when:
 
-- the place is past the end of the list: `{"clip":"title","modifier":"blur","index":5}` gives `index 5 is past the end of the modifiers of clip "title" (2)`
+- the place is past the end of the list: `{"clip":"title","modifier":"blur","index":5}` gives `index 5 is past the end of the modifiers of clip "title": use 0 to 1`
 
 ## setModifierEnabled
 
 Turns a modifier off or on again. Undo puts it back.
+
+When to use it: To turn an effect off or on again and keep its settings. To remove it use removeModifier.
+
+To check the result (verify `frames`): Render the frames of the clip.
 
 | Field | Type | Required | Meaning |
 |---|---|---|---|
@@ -572,6 +652,10 @@ Refused, for example, when:
 
 Adds an asset (an image, font or audio file in the project folder) for clips to use. Without an id it gets a new one. Undo removes it.
 
+When to use it: To make a file in the project folder usable by clips (an image or font in a prop, a sound in an audio clip). Then use it with setProp or addClip.
+
+To check the result (verify `read`): An asset draws nothing until a clip uses it: read the project back to check it is listed.
+
 | Field | Type | Required | Meaning |
 |---|---|---|---|
 | `asset` | object | yes | The asset as project.json holds it: type ("image", "font" or "audio") and path, relative to the project folder with "/" between folders. |
@@ -592,6 +676,10 @@ Refused, for example, when:
 
 Removes an asset nothing uses (the file stays). Undo puts it back.
 
+When to use it: To drop an asset no clip uses any more. If a clip still uses it, change or remove that clip first (setProp, removeClip).
+
+To check the result (verify `read`): Nothing used it, so no frame changes: read the project back to check it is gone.
+
 | Field | Type | Required | Meaning |
 |---|---|---|---|
 | `asset` | text | yes | The id of the asset. |
@@ -610,6 +698,10 @@ Refused, for example, when:
 ## updateSettings
 
 Changes the project's size, frame rate, length or background. Clips keep their frames. Undo puts the old settings back.
+
+When to use it: To change the project's size, frame rate, length or background. For other project options use setProjectPref.
+
+To check the result (verify `project`): Every frame can change: render across the project.
 
 | Field | Type | Required | Meaning |
 |---|---|---|---|
@@ -634,6 +726,10 @@ Refused, for example, when:
 
 Mutes one Live Checks result for one clip, with the reason (agents read it). Undo unmutes it.
 
+When to use it: To silence one Live Checks result for one clip when it is intended, saying why. unmuteCheck takes it back.
+
+To check the result (verify `none`): A muted check draws nothing differently: nothing to render.
+
 | Field | Type | Required | Meaning |
 |---|---|---|---|
 | `check` | text | yes | The id of the check (as Live Checks names it, like offscreen). |
@@ -648,11 +744,15 @@ Example:
 
 Refused, for example, when:
 
-- it is already muted for that clip: `{"check":"offscreen","clip":"box","reason":"again"}` gives `Check "offscreen" is already muted for clip "box"`
+- it is already muted for that clip: `{"check":"offscreen","clip":"box","reason":"again"}` gives `Check "offscreen" is already muted for clip "box": unmuteCheck it first to give a new reason`
 
 ## unmuteCheck
 
 Unmutes a Live Checks result for a clip. Undo mutes it again with its reason.
+
+When to use it: To show a Live Checks result again that muteCheck silenced for a clip.
+
+To check the result (verify `none`): A check draws nothing differently: nothing to render.
 
 | Field | Type | Required | Meaning |
 |---|---|---|---|

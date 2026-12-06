@@ -35,6 +35,9 @@ export const muteCheck: Operation<MuteCheckPayload> = {
   about: {
     summary:
       "Mutes one Live Checks result for one clip, with the reason (agents read it). Undo unmutes it.",
+    whenToUse:
+      "To silence one Live Checks result for one clip when it is intended, saying why. unmuteCheck takes it back.",
+    verify: { kind: "none", why: "A muted check draws nothing differently: nothing to render." },
     fields: {
       check: "The id of the check (as Live Checks names it, like offscreen).",
       clip: "The id of the clip.",
@@ -59,7 +62,7 @@ export const muteCheck: Operation<MuteCheckPayload> = {
     if (typeof m === "string") return m;
     if (!findClip(doc, p.clip)) return noClip(doc, p.clip);
     if (m.muted.some((x) => isEntry(x, p.check, p.clip)))
-      return `Check "${p.check}" is already muted for clip "${p.clip}"`;
+      return `Check "${p.check}" is already muted for clip "${p.clip}": unmuteCheck it first to give a new reason`;
     return null;
   },
 

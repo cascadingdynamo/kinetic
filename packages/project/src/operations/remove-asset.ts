@@ -51,6 +51,12 @@ export const removeAsset: Operation<RemoveAssetPayload> = {
   type: "removeAsset",
   about: {
     summary: "Removes an asset nothing uses (the file stays). Undo puts it back.",
+    whenToUse:
+      "To drop an asset no clip uses any more. If a clip still uses it, change or remove that clip first (setProp, removeClip).",
+    verify: {
+      kind: "read",
+      why: "Nothing used it, so no frame changes: read the project back to check it is gone.",
+    },
     fields: { asset: "The id of the asset." },
     example: { asset: "inter" },
     refusals: [

@@ -14,6 +14,9 @@ export const removeTrack: Operation<RemoveTrackPayload> = {
   type: "removeTrack",
   about: {
     summary: "Removes a track with its clips. Undo puts it back.",
+    whenToUse:
+      "To remove a track and every clip on it. To hide it but keep it use setTrackMeta with hidden.",
+    verify: { kind: "frames", why: "Render the frames its clips covered." },
     fields: { track: "The id of the track to remove." },
     example: { track: "audio" },
     refusals: [

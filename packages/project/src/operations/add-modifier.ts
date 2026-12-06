@@ -41,6 +41,9 @@ export const addModifier: Operation<AddModifierPayload> = {
   about: {
     summary:
       "Adds a modifier (an effect such as Blur or Shadow) to a visual clip. Modifiers apply in list order. Without an id it gets a new one. Undo removes it.",
+    whenToUse:
+      "To add an effect (Blur, Shadow…) to a visual clip. To turn one off and on use setModifierEnabled; to change its settings use setProp with a modifiers path.",
+    verify: { kind: "frames", why: "Render the frames of the clip it was added to." },
     fields: {
       clip: "The id of the clip.",
       modifier:
@@ -62,7 +65,8 @@ export const addModifier: Operation<AddModifierPayload> = {
   validate(doc, p, ctx) {
     const at = findClip(doc, p.clip);
     if (!at) return noClip(doc, p.clip);
-    if (at.track.kind !== "visual") return `Clip "${p.clip}" is an audio clip: it has no modifiers`;
+    if (at.track.kind !== "visual")
+      return `Clip "${p.clip}" is an audio clip: only visual clips have modifiers`;
     const m = p.modifier;
     if (typeof m.type !== "string" || !ctx.modifiers.get(m.type))
       return notFound(
@@ -85,7 +89,7 @@ export const addModifier: Operation<AddModifierPayload> = {
       return `Clip "${p.clip}" has modifiers that are not a list`;
     const n = listOf(at.clip).length;
     if (p.index !== undefined && p.index > n)
-      return `index ${p.index} is past the end of the modifiers of clip "${p.clip}" (${n})`;
+      return `index ${p.index} is past the end of the modifiers of clip "${p.clip}": use 0 to ${n}`;
     return null;
   },
 

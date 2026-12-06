@@ -39,6 +39,9 @@ export const setAnimated: Operation<SetAnimatedPayload> = {
   about: {
     summary:
       "Makes a value keyframed (one key, at the frame given, with the value it has) or static again (the value drawn at that frame). Undo puts it back.",
+    whenToUse:
+      "To turn keyframing on for one value (it gets one key) or off again (it keeps one value). To change a key use setKeyframe; a static value, setProp.",
+    verify: { kind: "frames", why: "Render the frames of the clip." },
     fields: {
       clip: "The id of the clip.",
       path: VALUE_PATH_ABOUT,
@@ -71,8 +74,9 @@ export const setAnimated: Operation<SetAnimatedPayload> = {
     const d = valueDef(doc, v, ctx);
     if (typeof d === "string") return d;
     if (p.animated) {
-      if (isKeyed(v.value)) return `${v.label} is already animated`;
-      if (!d.def.animatable) return `${v.label} can't be animated`;
+      if (isKeyed(v.value))
+        return `${v.label} is already animated: change its keys with setKeyframe`;
+      if (!d.def.animatable) return `${v.label} can't be animated: set its value with setProp`;
     } else if (!isKeyed(v.value)) return `${v.label} is not animated`;
     return null;
   },

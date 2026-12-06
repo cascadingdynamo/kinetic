@@ -33,6 +33,12 @@ export const setClipMeta: Operation<SetClipMetaPayload> = {
   about: {
     summary:
       "Sets a clip's name, colour label or enabled flag (a disabled clip is not drawn). Undo puts them back.",
+    whenToUse:
+      "To rename a clip, give it a colour label, or turn it off without removing it (enabled false). To remove it use removeClip.",
+    verify: {
+      kind: "frames",
+      why: "A name or label draws nothing; turning a clip on or off changes the frames it covers: render those.",
+    },
     fields: {
       clip: "The id of the clip.",
       name: "The name shown on the timeline; null takes it out.",

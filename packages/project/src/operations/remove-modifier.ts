@@ -18,6 +18,9 @@ export const removeModifier: Operation<RemoveModifierPayload> = {
   type: "removeModifier",
   about: {
     summary: "Removes a modifier from a clip. Undo puts it back at its place.",
+    whenToUse:
+      "To take an effect off a clip for good. To turn it off and keep it use setModifierEnabled.",
+    verify: { kind: "frames", why: "Render the frames of the clip." },
     fields: { clip: "The id of the clip.", modifier: "The id of the modifier." },
     example: { clip: "title", modifier: "blur" },
     refusals: [

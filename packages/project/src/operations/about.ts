@@ -5,7 +5,7 @@
  * refusals on `exampleProject()`, for the generated doc and its guard test.
  */
 import { z } from "zod";
-import type { Operation } from "./types.js";
+import { type Operation, VERIFY_KINDS } from "./types.js";
 
 /** A JSON schema node as zod writes it (only what the doc and the checks read). */
 export interface FieldSchema {
@@ -36,9 +36,22 @@ const typesOf = (f: FieldSchema): string[] => [
   ...(f.anyOf ?? []).flatMap(typesOf),
 ];
 
-/** A number member's description names its unit: frames, pixels, frames per second, or a place
-    in a list. */
-const UNIT = /\bframes?\b|\bpixels?\b|\bplace\b/i;
+/** The words a number member's description may name its unit with (Task 47): one fixed list, so
+    agents meet the same units everywhere. Time is whole frames (hard rule 1). */
+export const UNIT_WORDS = [
+  "frames",
+  "pixels",
+  "degrees",
+  "fraction 0–1",
+  "percent",
+  "place",
+  "frames per second",
+] as const;
+
+const UNIT = /\bframes?\b|\bpixels?\b|\bdegrees?\b|\bfraction 0[–-]1\b|\bpercent\b|\bplace\b/i;
+/** Seconds as a unit of time ("frames per second" is a rate, "the second half" an ordinal). */
+const SECONDS = /\bseconds\b|\bsecs?\b|\b\d+(\.\d+)? ?second\b|\bin second\b/i;
+const SECONDS_OK = /\bper second\b/gi;
 
 /**
  * Why `op`'s `about` doesn't describe it fully, one reason per gap; none for an internal
@@ -55,6 +68,18 @@ export function aboutProblems(op: Operation<unknown>): string[] {
     ];
   const out: string[] = [];
   if (a.summary.trim() === "") out.push(`${name}: the summary is empty`);
+  if (typeof a.whenToUse !== "string" || a.whenToUse.trim() === "")
+    out.push(
+      `${name}: whenToUse is empty: say when to use it, and name the sibling operation to use otherwise`,
+    );
+  if (!a.verify)
+    out.push(
+      `${name}: no verify: say how to check its result ({ kind: ${VERIFY_KINDS.join(" | ")}, why })`,
+    );
+  else if (!VERIFY_KINDS.includes(a.verify.kind))
+    out.push(`${name}: verify.kind "${a.verify.kind}" is not one of ${VERIFY_KINDS.join(", ")}`);
+  else if (typeof a.verify.why !== "string" || a.verify.why.trim() === "")
+    out.push(`${name}: verify.why is empty: say in a sentence how to check the result`);
   let props: Record<string, FieldSchema> = {};
   try {
     props = payloadFields(op).properties;
@@ -66,12 +91,16 @@ export function aboutProblems(op: Operation<unknown>): string[] {
     const d = fields[key];
     if (typeof d !== "string" || d.trim() === "")
       out.push(`${name}: the payload member "${key}" has no description`);
+    else if (SECONDS.test(d.replace(SECONDS_OK, "")))
+      out.push(
+        `${name}: the description of "${key}" measures time in seconds: Kinetic's time is whole frames`,
+      );
     else if (
       typesOf(props[key] as FieldSchema).some((t) => t === "integer" || t === "number") &&
       !UNIT.test(d)
     )
       out.push(
-        `${name}: the description of "${key}" doesn't name its unit (frames, pixels or a place in a list)`,
+        `${name}: the description of "${key}" doesn't name its unit (one of: ${UNIT_WORDS.join(", ")})`,
       );
   }
   for (const key of Object.keys(fields))

@@ -109,6 +109,44 @@ export function notFound(
   return { code, message: `${subject} ${list}`, field: o.field, accepted: shown };
 }
 
+/** The default rules of the refusal lint (owner: exceptions allowed, each with a written and
+    counted reason on the documented refusal). */
+export const REFUSAL_RULES = ["length", "names", "fix"] as const;
+export type RefusalRule = (typeof REFUSAL_RULES)[number];
+
+/** About how long a refusal may be: an agent reads every word of it. */
+export const MAX_REFUSAL_LENGTH = 200;
+
+const STACK = /\n\s+at |\bat .+\(.+:\d+:\d+\)/;
+const CODE = /^[a-z][A-Za-z0-9]*(\.[a-z][A-Za-z0-9]*)+$/;
+/** A message that says what would work: a candidate list, a range, or an instruction. */
+const FIX =
+  /\b(use|give|change|unlock|remove|animate|make|add|move|set|split|name each|instead|first|must|only|expected|one of|like|at least|at most|between|inside|nearest|fix)\b|\d+ to \d+/i;
+
+/**
+ * The refusal lint (Task 47). `hard`: what no refusal may do (no code, a stack trace), each in
+ * words. `defaults`: the default rules it breaks (`REFUSAL_RULES`): longer than
+ * `MAX_REFUSAL_LENGTH`, names neither a quoted thing nor a field (`fields`: the payload's
+ * members), says nothing of what would work (no `accepted`, no instruction or range).
+ */
+export function refusalLint(
+  r: Refusal,
+  fields: readonly string[],
+): { hard: string[]; defaults: RefusalRule[] } {
+  const hard: string[] = [];
+  if (!CODE.test(r.code)) hard.push("it has no code");
+  if (STACK.test(r.message)) hard.push("it shows a stack trace");
+  const defaults: RefusalRule[] = [];
+  if (r.message.length > MAX_REFUSAL_LENGTH) defaults.push("length");
+  const names =
+    r.field !== undefined ||
+    /"[^"]+"/.test(r.message) ||
+    fields.some((f) => new RegExp(`\\b${f}\\b`).test(r.message));
+  if (!names) defaults.push("names");
+  if (r.accepted === undefined && !FIX.test(r.message)) defaults.push("fix");
+  return { hard, defaults };
+}
+
 /** At most this many candidates are named in a refusal (the closest to the name asked). */
 export const MAX_CANDIDATES = 8;
 
