@@ -2,7 +2,7 @@
  * The close guard: while a question (`confirm`, `confirmEdit`) is open, whatever opened it cannot
  * close: an overlay (Settings: Escape, its X, a click outside and Ctrl+, all end in
  * `setOverlay(null)`), a panel (its close button or close command) or the window itself (the
- * OS's close, Ctrl+Q). The question registers a hold; whoever is about to close asks
+ * OS's close). The question registers a hold; whoever is about to close asks
  * `closeHeld()` first and stops if it is true. A held close never cancels or answers the question:
  * it brings the question forward (the focus goes to it), with no animation.
  *
@@ -15,18 +15,33 @@
  * main while a hold is open (`onHeldChange`) so main holds the window's close too and sends the
  * page back a "close blocked" (`closeHeld()` again).
  */
-const holds: (() => void)[] = [];
+interface Hold {
+  focus: () => void;
+  /** Main holds the window's own close too (a question's hold); false for a hold that must never
+      trap the window (see `holdClose`). */
+  window: boolean;
+}
+const holds: Hold[] = [];
 const watchers = new Set<(held: boolean) => void>();
+const windowHolds = () => holds.filter((h) => h.window).length;
 
-/** Registers a hold: `focus` brings its question forward. Returns the release. */
-export function holdClose(focus: () => void): () => void {
-  holds.push(focus);
-  if (holds.length === 1) for (const w of watchers) w(true);
+/**
+ * Registers a hold: `focus` brings its question forward. Returns the release. A hold covers the
+ * app's overlays, panels and shortcuts, and the window's own close too unless `window: false`:
+ * a hold on work whose end is not in the page's hands (a create waiting on main) must not be able
+ * to cancel the window's close and the quit for ever when main never answers; the close then runs
+ * the one ending as usual.
+ */
+export function holdClose(focus: () => void, o: { window?: boolean } = {}): () => void {
+  const hold: Hold = { focus, window: o.window !== false };
+  const before = windowHolds();
+  holds.push(hold);
+  if (before === 0 && hold.window) for (const w of watchers) w(true);
   return () => {
-    const i = holds.indexOf(focus);
+    const i = holds.indexOf(hold);
     if (i < 0) return;
     holds.splice(i, 1);
-    if (holds.length === 0) for (const w of watchers) w(false);
+    if (hold.window && windowHolds() === 0) for (const w of watchers) w(false);
   };
 }
 
@@ -34,7 +49,7 @@ export function holdClose(focus: () => void): () => void {
 export function closeHeld(): boolean {
   const top = holds.at(-1);
   if (!top) return false;
-  top();
+  top.focus();
   return true;
 }
 
@@ -43,7 +58,7 @@ export function modalOpen(): boolean {
   return holds.length > 0;
 }
 
-/** Calls `fn` when the first hold opens (true) and the last one ends (false). */
+/** Calls `fn` when the first hold on the window's close opens (true) and the last one ends (false). */
 export function onHeldChange(fn: (held: boolean) => void): () => void {
   watchers.add(fn);
   return () => watchers.delete(fn);

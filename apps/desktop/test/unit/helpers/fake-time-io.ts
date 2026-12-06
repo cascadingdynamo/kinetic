@@ -168,7 +168,9 @@ export function fakeTimeIo(
     lstat: counted("lstat"),
     mkdir: counted("mkdir"),
     readdir: counted("readdir"),
+    firstEntry: counted("firstEntry"),
     readlink: counted("readlink"),
+    rmdir: counted("rmdir"),
   };
 
   const inFlight = () => running.size > heldSteps.size || fileRequests.size > 0;

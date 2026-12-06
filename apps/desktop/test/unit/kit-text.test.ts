@@ -117,6 +117,16 @@ const SLOTS: Record<string, [prop: string, type: string][]> = {
     ["disabledReason", 'Text<"tooltip">'],
   ],
   "BadgeGroup.tsx": [["label", 'Text<"status">']],
+  "CardPicker.tsx": [
+    ["label", 'Text<"label">'],
+    ["name", 'Text<"label">'],
+    ["empty", 'Text<"emptyTitle">'],
+  ],
+  "HeaderRow.tsx": [["label", 'Text<"label">']],
+  "SearchField.tsx": [
+    ["label", 'Text<"aria">'],
+    ["placeholder", 'Text<"placeholder">'],
+  ],
   "SectionList.tsx": [
     ["label", 'Text<"aria">'],
     ["title", 'Text<"title">'],

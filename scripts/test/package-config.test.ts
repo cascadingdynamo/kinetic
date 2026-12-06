@@ -1,8 +1,13 @@
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { DEV_RESOURCE_PATHS } from "../../apps/desktop/src/main/templates/resource-dir.js";
+import {
+  listTemplates,
+  registerBuiltInTemplates,
+} from "../../apps/desktop/src/shared/templates/registry.js";
 // @ts-expect-error plain .mjs script
 import * as stager from "../package/stage.mjs";
 
@@ -33,6 +38,7 @@ const config = createRequire(import.meta.url)("../../apps/desktop/electron-build
   publish?: { provider: string; owner: string; repo: string; releaseType?: string };
   extraFiles?: { from: string; to: string }[];
   files?: string[];
+  extraResources?: { from: string; to: string; filter?: string[] }[];
 };
 
 describe("electron-builder config", () => {
@@ -96,6 +102,30 @@ describe("electron-builder config", () => {
       { from: "LICENSE", to: "LICENSE" },
       { from: "THIRD_PARTY_NOTICES.md", to: "THIRD_PARTY_NOTICES.md" },
     ]);
+  });
+});
+
+describe("electron-builder config: template resources", () => {
+  registerBuiltInTemplates();
+  const resources = listTemplates().flatMap((t) =>
+    t.source.kind === "resource" ? [{ id: t.id, path: t.source.path }] : [],
+  );
+  const root = join(import.meta.dirname, "../..");
+
+  it("has a resource template to check", () => {
+    expect(resources.length).toBeGreaterThan(0);
+  });
+
+  it.each(resources)("ships the $id template's folder at its path", ({ path }) => {
+    const entry = (config.extraResources ?? []).find((e) => e.to === path);
+    expect(entry, `no extraResources entry with to "${path}"`).toBeDefined();
+    expect(entry?.from).toBe(DEV_RESOURCE_PATHS[path]);
+    expect(existsSync(join(root, ...(entry?.from ?? "").split("/"), "project.json"))).toBe(true);
+  });
+
+  it.each(resources)("leaves out what creating a project skips for $id", ({ path }) => {
+    const filter = (config.extraResources ?? []).find((e) => e.to === path)?.filter;
+    expect(filter).toEqual(["**/*", "!.kinetic/**", "!project.json.backup*"]);
   });
 });
 

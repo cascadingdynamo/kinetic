@@ -40,28 +40,22 @@ import { registerOverlay } from "../commands/overlay-registry.js";
 import { getSettingsTarget, setOverlay } from "../commands/overlays.js";
 import { runCommand } from "../commands/registry.js";
 import { sendDiag } from "../diagnostics.js";
-import {
-  AlertIcon,
-  CheckIcon,
-  CloseIcon,
-  ErrorIcon,
-  LockIcon,
-  MoreIcon,
-  SearchIcon,
-} from "../look/icons.js";
+import { AlertIcon, CheckIcon, ErrorIcon, LockIcon, MoreIcon, SearchIcon } from "../look/icons.js";
 import { Button } from "../look/kit/Button.js";
 import { modalOpen } from "../look/kit/close-guard.js";
 import { confirm } from "../look/kit/confirm.js";
 import { cueFocus } from "../look/kit/cue.js";
 import { Dialog } from "../look/kit/Dialog.js";
+import { DialogFoot } from "../look/kit/DialogFoot.js";
 import { EmptyState } from "../look/kit/EmptyState.js";
+import { HeaderRow } from "../look/kit/HeaderRow.js";
 import { IconButton } from "../look/kit/IconButton.js";
 import { Menu } from "../look/kit/Menu.js";
 import { Notice } from "../look/kit/Notice.js";
+import { SearchField } from "../look/kit/SearchField.js";
 import { SectionList, type SectionListItem, sectionTabId } from "../look/kit/SectionList.js";
 import { SegmentedControl } from "../look/kit/SegmentedControl.js";
-import { TextField } from "../look/kit/TextField.js";
-import { Announce, VisuallyHidden } from "../look/kit/VisuallyHidden.js";
+import { Announce } from "../look/kit/VisuallyHidden.js";
 import {
   type Feedback,
   resetSayLater,
@@ -98,7 +92,9 @@ subscribeSettings(() => {
 });
 /** Re-renders on any change of a setting, a section or a value (the section counts). */
 function useSettingsVersion(): number {
-  return useSyncExternalStore(subscribeSettings, () => version);
+  const read = () => version;
+  // the server snapshot: the dialog's markup is checked by rendering it to a string (unit tests)
+  return useSyncExternalStore(subscribeSettings, read, read);
 }
 
 /** Every setting's value in use, as one string, to tell whether anything changed. */
@@ -237,12 +233,14 @@ export function SettingsDialog({ open }: { open: boolean }) {
         />
       }
       footer={
-        <div className="k-settings-foot">
-          <FooterSaid said={said} onUndone={() => setSaid((s) => ({ ...s, f: null }))} />
+        <DialogFoot
+          said={<FooterSaid said={said} onUndone={() => setSaid((s) => ({ ...s, f: null }))} />}
+          saidProps={{ className: "k-settings-said", "data-settings-said": said.f?.kind }}
+        >
           <Button variant="primary" onClick={close} data-autofocus data-settings-done>
             {t("settings.dialog.done")}
           </Button>
-        </div>
+        </DialogFoot>
       }
     >
       <SettingsBody
@@ -360,13 +358,27 @@ function SettingsBody({
       data-tab={tab}
       data-searching={searching || undefined}
     >
-      <div className="k-settings-bar">
-        <SearchField query={query} onQuery={onQuery} inputRef={searchRef} />
-        <MoreMenu
-          section={current && { title: keyText(current.section.title), rows: current.rows }}
-          rows={allRows}
-        />
-      </div>
+      <HeaderRow
+        bar
+        className="k-settings-bar"
+        search={
+          <SearchField
+            label={t("settings.search.label")}
+            placeholder={t("settings.search.placeholder")}
+            query={query}
+            onQuery={onQuery}
+            inputRef={searchRef}
+            className="k-settings-search"
+            data-settings-search
+          />
+        }
+        more={
+          <MoreMenu
+            section={current && { title: keyText(current.section.title), rows: current.rows }}
+            rows={allRows}
+          />
+        }
+      />
       <div className="k-settings-main">
         <div className="k-settings-nav">
           {current && (
@@ -394,74 +406,6 @@ function SettingsBody({
         </div>
       </div>
       <Announce>{searching ? t("settings.search.found", { count: total }) : ""}</Announce>
-    </div>
-  );
-}
-
-/**
- * The search field, on the line under the header, left of ⋯. Escape in it empties a query (the
- * next Escape closes the dialog); its X does the same for the pointer. The X's place is always
- * there, so the text never moves when it comes.
- */
-function SearchField({
-  query,
-  onQuery,
-  inputRef,
-}: {
-  query: string;
-  onQuery: (query: string) => void;
-  inputRef: RefObject<HTMLInputElement | null>;
-}) {
-  const labelId = useId();
-  const box = useRef<HTMLDivElement>(null);
-  // the kit field owns its input: reach it once mounted, for Ctrl+F
-  useLayoutEffect(() => {
-    inputRef.current = box.current?.querySelector("input") ?? null;
-    return () => {
-      inputRef.current = null;
-    };
-  }, [inputRef]);
-  return (
-    // biome-ignore lint/a11y/noStaticElementInteractions: it hears Escape from the field it holds
-    <div
-      ref={box}
-      className="k-settings-search"
-      data-settings-search
-      onKeyDown={(e) => {
-        if (e.key !== "Escape" || query === "" || e.defaultPrevented) return;
-        e.preventDefault();
-        e.stopPropagation();
-        onQuery("");
-      }}
-    >
-      <VisuallyHidden id={labelId}>{t("settings.search.label")}</VisuallyHidden>
-      <TextField
-        label={t("settings.search.label")}
-        labelledBy={labelId}
-        value={query}
-        onChange={onQuery}
-        placeholder={t("settings.search.placeholder")}
-        search
-        maxLength={200}
-        start={<SearchIcon size="sm" />}
-        end={
-          <span className="k-settings-search-clear">
-            {query !== "" && (
-              <IconButton
-                size="sm"
-                icon={<CloseIcon size="sm" />}
-                label={t("settings.search.clear")}
-                tooltip={false}
-                data-settings-search-clear
-                onClick={() => {
-                  onQuery("");
-                  inputRef.current?.focus();
-                }}
-              />
-            )}
-          </span>
-        }
-      />
     </div>
   );
 }
@@ -604,7 +548,7 @@ export function nextSaid(prev: Said | null, f: Feedback): Said {
 }
 
 /**
- * The footer's feedback slot, always there (so Done never moves): a reset with Undo, something
+ * What the footer's feedback slot holds (the kit DialogFoot's, always there, so Done never moves): a reset with Undo, something
  * done (an export, an import with its Undo), or a failure, one at a time (the newest replaces the
  * one before). Said once to a screen reader (politely, a failure at once); Undo gives the focus to
  * Done, since the button goes.
@@ -622,7 +566,7 @@ function FooterSaid({ said, onUndone }: { said: Said; onUndone: () => void }) {
   };
   const words = f?.kind === "reset" || f?.kind === "done" ? f.text : "";
   return (
-    <div className="k-settings-said" data-settings-said={f?.kind}>
+    <>
       {(f?.kind === "reset" || f?.kind === "done") && (
         <Notice
           tone={f.kind === "done" ? f.tone : "info"}
@@ -654,7 +598,7 @@ function FooterSaid({ said, onUndone }: { said: Said; onUndone: () => void }) {
       <Announce urgent nth={said.urgent}>
         {f?.kind === "failed" ? t("app.error.toast", { what: f.error.what, fix: f.error.fix }) : ""}
       </Announce>
-    </div>
+    </>
   );
 }
 

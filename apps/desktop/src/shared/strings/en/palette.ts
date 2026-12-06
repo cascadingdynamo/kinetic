@@ -72,6 +72,11 @@ export const palette = {
     slot: "description",
     note: "The line under the command palette's list: what Enter does on Sandbox Guide (shown only while Chromium's sandbox is off); the guide opens.",
   },
+  "command.file.new.does": {
+    text: "Opens a dialog to name and create a new project",
+    slot: "description",
+    note: "The line under the command palette's list: what Enter does on New Project… (the New Project dialog opens).",
+  },
   "command.file.open.does": {
     text: "Asks for a project folder in the folder picker",
     slot: "description",

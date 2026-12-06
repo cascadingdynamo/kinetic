@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import { closeHeld, holdClose, onHeldChange } from "../../src/ui/look/kit/close-guard.js";
+import {
+  closeHeld,
+  holdClose,
+  modalOpen,
+  onHeldChange,
+} from "../../src/ui/look/kit/close-guard.js";
 import { standInOverlays } from "./overlay-stand-ins.js";
 
 // the overlays opened here, without the shell's startup
@@ -30,6 +35,32 @@ describe("the close guard", () => {
     rb();
     expect(closeHeld()).toBe(true);
     ra();
+    expect(seen).toEqual([true, false]);
+    off();
+  });
+});
+
+describe("a hold that leaves the window free", () => {
+  it("covers overlays and shortcuts, but main is never told: the window's close is not held", () => {
+    const seen: boolean[] = [];
+    const off = onHeldChange((h) => seen.push(h));
+    const release = holdClose(vi.fn(), { window: false });
+    expect(closeHeld()).toBe(true);
+    expect(modalOpen()).toBe(true);
+    expect(seen).toEqual([]);
+    release();
+    expect(modalOpen()).toBe(false);
+    expect(seen).toEqual([]);
+    off();
+  });
+  it("a question's hold still holds the window, with or without a free hold beside it", () => {
+    const seen: boolean[] = [];
+    const off = onHeldChange((h) => seen.push(h));
+    const free = holdClose(vi.fn(), { window: false });
+    const question = holdClose(vi.fn());
+    free();
+    expect(seen).toEqual([true]);
+    question();
     expect(seen).toEqual([true, false]);
     off();
   });

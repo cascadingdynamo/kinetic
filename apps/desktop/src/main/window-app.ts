@@ -57,6 +57,9 @@ import { DEFAULT_EXPORT_NAME } from "./settings-transfer.js";
 import { installSmokeHook, readyWhenShellMounts, smokeExit, smokeKeysFromEnv } from "./smoke.js";
 import { startApp } from "./start.js";
 import { finishQuitWrites, flushBoundMs, hiddenWaitBoundMs, LOG_SLICE_MS } from "./store-flush.js";
+import { CreatesInFlight, endingCreates } from "./templates/creates-in-flight.js";
+import { resourceRoot } from "./templates/resource-dir.js";
+import { sweepStaleBuilds } from "./templates/stale-builds.js";
 import { createUiWindow } from "./ui-window.js";
 
 export interface WindowAppOptions {
@@ -150,6 +153,9 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     later.arrived(typeof folder === "string" ? folder : undefined);
   });
   await app.whenReady();
+  // Tests only: a Documents folder of their own, so New Project never touches the real one.
+  const testDocuments = process.env.KINETIC_TEST_DOCUMENTS;
+  if (o.testHooks === true && testDocuments) app.setPath("documents", testDocuments);
   // The app draws its own menu bar; Electron's default native one (File Edit View Window Help)
   // would show a second bar above it. Copy and paste keys still work without it on Linux.
   Menu.setApplicationMenu(null);
@@ -258,7 +264,11 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
       if (!quitEnding) runOn();
     },
   });
+  // New Project creates under way: the ending waits for them briefly, then removes their build
+  // folders (templates/creates-in-flight.ts)
+  const creates = new CreatesInFlight();
   handlers = registerBridgeHandlers({
+    creates,
     settings,
     settingsAtStart,
     restart: async (open) => {
@@ -290,11 +300,25 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
       app.isPackaged,
     ),
     safeZonesDir: safeZonesDir(userData),
+    documentsDir: app.getPath("documents"),
+    resourceRoot: resourceRoot({
+      isPackaged: app.isPackaged,
+      resourcesPath: process.resourcesPath,
+      repoRoot: join(dirname(fileURLToPath(import.meta.url)), "..", "..", ".."),
+    }),
+    packaged: app.isPackaged,
     // Tests never open a file manager (it could appear on the owner's desktop): the folder is
     // still made, so a test can see it.
-    ...(o.testHooks ? { openFolder: async () => "" } : {}),
+    ...(o.testHooks ? { openFolder: async () => "", testHooks: true } : {}),
   });
   const bridge = handlers;
+  // build folders a crash left in the folder New Project used last (older than an hour)
+  const lastParent = settings.state.get().lastNewProjectParent;
+  if (lastParent) {
+    void sweepStaleBuilds(lastParent, io, Date.now(), (m) => diagnostics.log("warn", m)).catch(
+      () => {},
+    );
+  }
   settings.onSaveFailed = (e) => {
     diagnostics.log("warn", "Could not save settings", { error: String(e) });
     bridge.notify(SAVE_FAILED);
@@ -356,6 +380,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   };
   // the ending's one deadline (store-flush.ts): the page's saves and the writes share it
   const endingBoundMs = flushBoundMs(slowMs);
+  const endingWork = endingCreates(creates, io, endingLog);
   const finishWrites = ({
     strict,
     boundMs,
@@ -367,7 +392,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   }) =>
     finishQuitWrites({
       saveBounds: () => saveBounds.saveNow(),
-      waits: [() => settings.whenWritten(), whenPrefsWritten],
+      waits: [() => settings.whenWritten(), whenPrefsWritten, () => endingWork.writes(boundMs)],
       log: endingLog,
       boundMs,
       ...(lateAfterMs !== undefined ? { lateAfterMs } : {}),
@@ -386,6 +411,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   // on after all
   const duringEnding = endingWindow(window, saveBounds);
   const runOn = () => {
+    creates.reopen();
     markRunning(userData);
     duringEnding.runOn();
     later.runOn();
@@ -394,7 +420,8 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     boundMs: endingBoundMs,
     // a quit's writes wait on with the window hidden (#182)
     hiddenBoundMs: hiddenWaitBoundMs(slowMs),
-    hideWindow: () => duringEnding.hide(),
+    // first of all: a create that finishes from here on remembers and opens nothing
+    hideWindow: endingWork.hideWindow(() => duringEnding.hide()),
     // M3's agent work stops here first; nothing runs yet
     stopAgents: async () => {},
     // the page saves what it holds (its layout autosave, its unanswered settings writes)

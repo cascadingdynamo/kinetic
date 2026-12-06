@@ -762,6 +762,8 @@ export const TEXT_KEYS = [
   // a `confirm({ title, body, action })` question's words
   "body",
   "action",
+  // a template's starting name (`apps/desktop/src/shared/templates/`): a strings key
+  "defaultName",
 ];
 const OBJECT_TEXT_KEYS = [
   ...TEXT_PROPS.filter((p) => p !== "alt" && p !== "content"),

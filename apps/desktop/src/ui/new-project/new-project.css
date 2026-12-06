@@ -1,0 +1,42 @@
+/* The New Project dialog (new-project/NewProjectDialog.tsx): only what is its own. The layout it
+   shares with Settings is the kit's (HeaderRow, DialogFoot, the fields' reserved error lines). */
+
+/* "Start From" and its search over the cards, close to them. */
+.k-newproject-start {
+  display: flex;
+  flex-direction: column;
+  gap: var(--k-space-2);
+}
+
+/* The size row: the list with its label above, Custom's fields (their room always held) and the
+   frame rate, all on the list's line. */
+.k-newproject-size {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--k-space-2);
+}
+.k-newproject-sizelist {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.k-newproject-custom {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--k-space-1);
+}
+.k-newproject-num {
+  width: var(--k-newproject-num-w);
+}
+.k-newproject-off {
+  visibility: hidden;
+}
+.k-newproject-by,
+.k-newproject-fps {
+  display: flex;
+  flex: none;
+  align-items: center;
+  min-height: var(--k-control-h);
+  color: var(--k-faint);
+  font-size: var(--k-text-sm);
+}

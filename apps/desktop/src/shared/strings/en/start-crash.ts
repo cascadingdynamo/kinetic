@@ -34,10 +34,15 @@ export const startCrash = {
     slot: "description",
     note: "Start screen, under the heading. project.json is a file name: never translated.",
   },
+  "start.new": {
+    text: "New Project…",
+    slot: "button",
+    note: "Start screen's main button (Ctrl+N): opens the dialog that makes a new project from a template. Same words as the File menu command.",
+  },
   "start.open": {
     text: "Open Project…",
     slot: "button",
-    note: "Start screen's main button (Ctrl+O), and the button under 'No project open' in the Preview: asks for a project folder, then opens it.",
+    note: "Start screen's second button (Ctrl+O), and the button under 'No project open' in the Preview: asks for a project folder, then opens it.",
   },
   "start.recent": {
     text: "Recent",

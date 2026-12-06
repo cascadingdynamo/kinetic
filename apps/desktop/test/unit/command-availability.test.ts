@@ -60,6 +60,7 @@ const TABLE: Readonly<Record<string, Row>> = {
   "app.redo": needs,
   "settings.open.*": free, // Project-tab settings are hidden by their when without a project
   // File (commands/project.ts)
+  "file.new": free, // the start screen's main button
   "file.open": free,
   "file.close": needs,
   "file.revealFolder": needs,

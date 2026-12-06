@@ -419,7 +419,7 @@ describe("holdQuitForWrites", () => {
       holdQuitForWrites(app, makeEndRun({ ...s, markClean: () => markCleanExit(dir) }), {
         closeHeld: () => held,
       });
-      app.quit(); // Ctrl+Q with a question open: the close guard cancels it
+      app.quit(); // a quit with a question open: the close guard cancels it
       expect(app.closes).toBe(1);
       expect(app.quits).toBe(0);
       expect(s.order).toEqual([]); // no agents stopped, no writes, no log

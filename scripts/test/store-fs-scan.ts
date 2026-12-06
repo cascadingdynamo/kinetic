@@ -22,6 +22,11 @@ export const STORE_MODULES = [
   "settings",
   "state",
   "project-local",
+  // new projects from templates (ADR 0013)
+  "templates/create-project",
+  "templates/make-generated",
+  "templates/make-resource",
+  "templates/resource-dir",
 ];
 
 /** The declarations that may call fs directly, by module. */
