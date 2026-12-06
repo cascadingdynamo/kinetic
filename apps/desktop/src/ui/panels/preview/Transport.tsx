@@ -26,7 +26,7 @@ import {
   type TimeFormat,
   timeChars,
 } from "../../../shared/time-format.js";
-import { CommandButton as RegistryButton } from "../../commands/CommandButton.js";
+import { CommandButton } from "../../commands/CommandButton.js";
 import { formatShortcut } from "../../commands/keys.js";
 import { commandName, getCommands, runCommand } from "../../commands/registry.js";
 import {
@@ -106,8 +106,8 @@ const zonesBeforeOpen = (): { read: Promise<void>; waitMs: number } =>
 const keepFocus = (e: { preventDefault(): void }) => e.preventDefault();
 
 /** A transport button: the registry's button, found by its last id part (`data-transport`). */
-function CommandButton(p: ComponentProps<typeof RegistryButton>) {
-  return <RegistryButton {...p} data-transport={p.id.split(".").pop()} />;
+function TransportButton(p: ComponentProps<typeof CommandButton>) {
+  return <CommandButton {...p} data-transport={p.id.split(".").pop()} />;
 }
 
 /** A zoom as the language writes a percentage ("100%", "100 %"): a number, shown as is. */
@@ -398,19 +398,19 @@ export function Transport({ fitScale }: { fitScale: number }) {
           {playing && speed !== 1 && <span className="k-transport-speed">{speed}×</span>}
         </div>
         <div className="k-transport-controls">
-          <CommandButton id="playback.start" icon={<ToStartIcon />} />
-          <CommandButton id="playback.stepBack" icon={<StepBackIcon />} />
-          <CommandButton
+          <TransportButton id="playback.start" icon={<ToStartIcon />} />
+          <TransportButton id="playback.stepBack" icon={<StepBackIcon />} />
+          <TransportButton
             id="playback.toggle"
             icon={playing ? <PauseIcon size="lg" /> : <PlayIcon size="lg" />}
             label={playing ? t("preview.pause") : t("preview.play")}
             size="lg"
           />
-          <CommandButton id="playback.stepForward" icon={<StepForwardIcon />} />
-          <CommandButton id="playback.end" icon={<ToEndIcon />} />
+          <TransportButton id="playback.stepForward" icon={<StepForwardIcon />} />
+          <TransportButton id="playback.end" icon={<ToEndIcon />} />
         </div>
         <div className="k-transport-tools">
-          <CommandButton id="playback.loop" icon={<LoopIcon />} pressed={loop} />
+          <TransportButton id="playback.loop" icon={<LoopIcon />} pressed={loop} />
           <MenuButton
             label={t("preview.safeZones")}
             caption={chosenApp ? userText(chosenApp.name) : t("preview.safeZones.noneValue")}
@@ -428,7 +428,7 @@ export function Transport({ fitScale }: { fitScale: number }) {
             items={zoomItems}
             text={zoom === "fit" ? t("preview.zoom.fitValue") : percent(zoomPct / 100)}
           />
-          <CommandButton
+          <TransportButton
             id="view.previewFullscreen"
             icon={full ? <CollapseIcon /> : <ExpandIcon />}
             label={
