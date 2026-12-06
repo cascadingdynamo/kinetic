@@ -118,7 +118,7 @@ describe("sections and rows", () => {
   it("the Project tab always shows Video (read-only facts), then sections with rows", () => {
     expect(
       tabView("project", listSections("project"), listSettings()).map((v) => v.section.id),
-    ).toEqual(["video"]);
+    ).toEqual(["video", "snapshots"]);
     const app = tabView("app", listSections("app"), listSettings());
     expect(app.find((v) => v.section.id === "appearance")?.rows.map((d) => d.id)).toEqual([
       UI_SCALE.id,

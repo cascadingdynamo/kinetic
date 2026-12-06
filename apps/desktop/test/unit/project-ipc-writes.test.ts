@@ -5,11 +5,13 @@
  * new open (the page cleared it), so it is refused as "no project", never written where no Undo
  * can take it back. The project session and the file write are faked; the handlers are real.
  */
-import { mkdtempSync, rmSync } from "node:fs";
+
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { whenBackupsWritten } from "../../src/main/keyed-file.js";
+import { listSnapshots, snapshotName } from "../../src/main/snapshots.js";
 
 type Handler = (e: unknown, ...args: unknown[]) => unknown;
 const handlers = new Map<string, Handler>();
@@ -68,6 +70,8 @@ const contexts: { newId(p: string): string }[] = [];
 const batches: unknown[][] = [];
 /** The exact bytes' hashes each write was given (its third argument after the calls). */
 const exacts: unknown[] = [];
+/** Each write's options (its eighth argument: flip, beforeWrite). */
+const options: { beforeWrite?: (w: { bytes: Buffer; upgrade: boolean }) => Promise<void> }[] = [];
 /** What the next writes answer (default: one pref undo, one value touched, written). */
 const answers: unknown[] = [];
 const EXACT = { before: "a".repeat(64), after: "b".repeat(64) };
@@ -81,6 +85,7 @@ vi.mock("../../src/main/project-write.js", () => ({
         const ctx = rest[3] as { components?: unknown; newId(p: string): string };
         const watch = rest[4] as { wrote(b: Buffer): number } | undefined;
         exacts.push(rest[2]);
+        options.push((rest[5] ?? {}) as (typeof options)[number]);
         tables.push(ctx?.components);
         contexts.push(ctx);
         batches.push(calls);
@@ -108,6 +113,8 @@ const { SettingsService, SettingsStores } = await import("../../src/main/setting
 let home: string;
 let project: string;
 let dispose: () => void;
+/** Resolves once the snapshots asked for so far have ended. */
+let snapshotsTaken: () => Promise<void>;
 /** What the restart service did, in order; `restartSave` is its save (set per test). */
 const steps: string[] = [];
 let restartSave: (open: { writesDone: () => Promise<void> }) => Promise<void> = async () => {};
@@ -141,6 +148,7 @@ beforeEach(async () => {
   contexts.length = 0;
   batches.length = 0;
   exacts.length = 0;
+  options.length = 0;
   answers.length = 0;
   recorded.length = 0;
   steps.length = 0;
@@ -159,6 +167,7 @@ beforeEach(async () => {
     diagnostics: { log: () => {}, recordOperation: (op: unknown) => recorded.push(op) } as never,
   });
   dispose = () => h.dispose();
+  snapshotsTaken = () => h.whenSnapshotsTaken();
 });
 afterEach(async () => {
   dispose();
@@ -486,5 +495,58 @@ describe("issued writes only (#205, Task 18 fix round 1)", () => {
     await expect(call("project:applyBatch", [restore], { by: "you" })).rejects.toThrow(
       /internal operation/,
     );
+  });
+});
+
+describe("snapshots of the open project (plan Task 21)", () => {
+  const outputLines = () => sent.filter((m) => m.channel === "output:line").map((m) => m.data);
+
+  it("opening a project takes one; the newest N are kept, as its .kinetic/prefs.json says", async () => {
+    writeFileSync(join(project, "project.json"), '{ "schemaVersion": 2 }');
+    mkdirSync(join(project, ".kinetic", "snapshots", snapshotName(1000)), { recursive: true });
+    mkdirSync(join(project, ".kinetic", "snapshots", snapshotName(2000)));
+    writeFileSync(
+      join(project, ".kinetic", "prefs.json"),
+      JSON.stringify({ version: 2, values: { "kinetic.project.snapshotsKept": 2 } }),
+    );
+    expect(await call("project:open", project)).toEqual({ ok: true });
+    await snapshotsTaken();
+    const names = await listSnapshots(project);
+    expect(names).toHaveLength(2);
+    expect(names[0]).toBe(snapshotName(2000));
+    expect(outputLines()).toEqual([]);
+  });
+
+  it("each write gets the open project's snapshot step", async () => {
+    writeFileSync(join(project, "project.json"), '{ "schemaVersion": 1 }');
+    expect(await call("project:open", project)).toEqual({ ok: true });
+    await snapshotsTaken();
+    const edit = call("project:applyBatch", [set(1)], { by: "you" });
+    await writeStarted(1);
+    // a migration write: the writer hands it the bytes it read
+    await options[0]?.beforeWrite?.({ bytes: Buffer.from("v1 bytes"), upgrade: true });
+    writes[0]?.finish();
+    expect(await edit).toMatchObject({ write: 1 });
+    expect(await listSnapshots(project)).toHaveLength(2);
+  });
+
+  it("one that can't be taken is one Output line; the change is still written", async () => {
+    writeFileSync(join(project, "project.json"), '{ "schemaVersion": 2 }');
+    writeFileSync(join(project, ".kinetic"), "a file in the way");
+    expect(await call("project:open", project)).toEqual({ ok: true });
+    await snapshotsTaken();
+    expect(outputLines()).toEqual([
+      {
+        level: "warn",
+        source: "Project",
+        text: "Snapshot not taken: .kinetic is a file, not a folder",
+      },
+    ]);
+    const edit = call("project:applyBatch", [set(1)], { by: "you" });
+    await writeStarted(1);
+    await options[0]?.beforeWrite?.({ bytes: Buffer.from("{}"), upgrade: true });
+    writes[0]?.finish();
+    expect(await edit).toMatchObject({ write: 1 });
+    expect(outputLines()).toHaveLength(2);
   });
 });

@@ -41,7 +41,8 @@ async function openCopy(
   const dir = realTempDir("kinetic-upgrade-");
   temps.push(dir);
   const proj = join(dir, "hello-short");
-  cpSync(EXAMPLE_PROJECT, proj, { recursive: true });
+  // never the example's own .kinetic (tests that open it in place take snapshots there)
+  cpSync(EXAMPLE_PROJECT, proj, { recursive: true, filter: (src) => !src.includes(".kinetic") });
   const file = join(proj, "project.json");
   writeFileSync(file, edit(readFileSync(file, "utf8")));
   const original = readFileSync(file, "utf8");
@@ -108,6 +109,19 @@ describe("an old project is upgraded on its first change", () => {
     );
     await a.whenSettled(); // the write is on disk before it is read
     expect(readFileSync(join(proj, "project.json.backup"), "utf8")).toBe(original);
+    // the snapshot taken on open holds the version 1 file and the components (plan Task 21); the
+    // one before the upgrade would hold the same, so the newest stands for it
+    const snaps = join(proj, ".kinetic", "snapshots");
+    const names = readdirSync(snaps);
+    expect(names).toHaveLength(1);
+    const snap = join(snaps, names[0] ?? "");
+    expect(readFileSync(join(snap, "project.json"), "utf8")).toBe(original);
+    expect(readdirSync(join(snap, "components")).sort()).toEqual([
+      "BarChart.ts",
+      "TitleSlam.ts",
+      "lib",
+    ]);
+    expect(readdirSync(snap).sort()).toEqual(["components", "project.json"]);
     const changed = readFileSync(file, "utf8");
     expect(JSON.parse(changed).prefs).toEqual({ [FLAG]: true });
     expect(JSON.parse(changed).schemaVersion).toBe(2);

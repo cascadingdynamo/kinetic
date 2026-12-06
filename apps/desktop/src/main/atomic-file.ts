@@ -48,6 +48,8 @@ export interface FileIo {
   readdir(path: string): Promise<string[]>;
   /** Where a symlink points, as stored (rejects when `path` isn't one). */
   readlink(path: string): Promise<string>;
+  /** Removes an empty folder (rejects when it isn't one, or isn't empty). */
+  rmdir(path: string): Promise<void>;
 }
 
 /** Writes `data` and flushes it to the disk, so a power cut after the rename can't leave an empty file. */
@@ -93,6 +95,7 @@ export const REAL_IO: FileIo = {
   },
   readdir: (path) => fsp.readdir(path),
   readlink: (path) => fsp.readlink(path),
+  rmdir: (path) => fsp.rmdir(path),
 };
 
 /** `io` with the real operation for each one a test left out. */
@@ -130,6 +133,7 @@ export function slowIo(io: FileIo, ms: number): FileIo {
     mkdir: slow("mkdir"),
     readdir: slow("readdir"),
     readlink: slow("readlink"),
+    rmdir: slow("rmdir"),
   };
 }
 

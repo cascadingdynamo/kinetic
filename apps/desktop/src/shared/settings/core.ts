@@ -12,6 +12,7 @@ export const CORE_SECTIONS: SectionDef[] = [
   { id: "preview", title: "settings.section.preview", tab: "app", order: 35 },
   { id: "output", title: "settings.section.output", tab: "app", order: 40 },
   { id: "video", title: "settings.section.video", tab: "project", order: 10 },
+  { id: "snapshots", title: "settings.section.snapshots", tab: "project", order: 20 },
 ];
 
 const SINCE = "0.7.0";
@@ -22,6 +23,9 @@ export const PALETTE_ROWS_ID = "kinetic.appearance.paletteRows";
 export const SAFE_ZONES_SHOW_OPTIONAL_ID = "kinetic.preview.safeZones.showOptional";
 /** The Safe Zones chooser's set, remembered per project (project-local). */
 export const SAFE_ZONES_LAST_SET_ID = "kinetic.preview.safeZones.lastSet";
+
+/** Snapshots Kept: how many snapshots of a project main keeps in its `.kinetic` (project-local). */
+export const SNAPSHOTS_KEPT_ID = "kinetic.project.snapshotsKept";
 
 /** Show Time Ruler: the scrub bar above the Preview's transport (user, off by default). */
 export const SCRUB_BAR_ID = "kinetic.preview.scrubBar.show";
@@ -211,6 +215,20 @@ export const CORE_SETTINGS: AnySettingDef[] = [
     schema: LastSetSchema,
     title: "settings.preview.safeZones.lastSet.title",
     applies: "live",
+    agent: "allowed",
+    since: SINCE,
+  }),
+  defineSetting({
+    id: SNAPSHOTS_KEPT_ID,
+    section: "snapshots",
+    scope: "project-local",
+    kind: { type: "number", min: 1, max: 200, step: 1 },
+    default: 30,
+    title: "settings.project.snapshotsKept.title",
+    keywords: ["backup", "history", "restore"],
+    // read at each snapshot (main/snapshots.ts)
+    applies: "live",
+    appliesIn: "main",
     agent: "allowed",
     since: SINCE,
   }),

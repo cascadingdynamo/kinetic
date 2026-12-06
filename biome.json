@@ -9,7 +9,7 @@
       "!.superpowers",
       "!.claude",
       "!**/*.md",
-      "!.kinetic",
+      "!**/.kinetic",
       "!scripts/arch-fixtures",
       "!spikes",
       "!apps/desktop/test/fixtures",

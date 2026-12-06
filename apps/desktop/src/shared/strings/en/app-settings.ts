@@ -33,6 +33,11 @@ export const appSettings = {
     slot: "title",
     note: "Settings dialog, Project tab: section with the project's video settings (size, fps, length).",
   },
+  "settings.section.snapshots": {
+    text: "Snapshots",
+    slot: "title",
+    note: "Settings dialog, Project tab: section about the copies of the project Kinetic keeps in its .kinetic folder (taken when the project opens and every 10 minutes while editing).",
+  },
   // Core settings
   "settings.appearance.uiScale.title": {
     text: "Interface Size",
@@ -159,6 +164,11 @@ export const appSettings = {
     text: "Runs Kept",
     slot: "label",
     note: "Settings row label: how many past app runs keep their Output log file.",
+  },
+  "settings.project.snapshotsKept.title": {
+    text: "Snapshots Kept",
+    slot: "label",
+    note: "Settings row label (Project tab): how many snapshots of this project are kept on this computer; older ones are deleted.",
   },
   "settings.output.runSizeMb.title": {
     text: "Run Size Limit",

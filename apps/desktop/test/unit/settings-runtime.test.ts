@@ -71,7 +71,7 @@ describe("the settings runtime", () => {
     expect(rt.listSections("app").map((s) => s.id)).toEqual(
       CORE_SECTIONS.filter((s) => s.tab === "app").map((s) => s.id),
     );
-    expect(rt.listSections("project").map((s) => s.id)).toEqual(["video"]);
+    expect(rt.listSections("project").map((s) => s.id)).toEqual(["video", "snapshots"]);
     expect(rt.listSections()).toHaveLength(CORE_SECTIONS.length);
   });
 

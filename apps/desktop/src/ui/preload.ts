@@ -79,6 +79,11 @@ const bridge: KineticBridge = {
   },
   output: {
     append: (entry) => ipcRenderer.invoke("output:append", entry),
+    onLine(cb) {
+      const on = (_e: unknown, line: unknown) => cb(line);
+      ipcRenderer.on("output:line", on);
+      return () => ipcRenderer.off("output:line", on);
+    },
   },
   window: {
     setZoom: (factor) => ipcRenderer.invoke("window:setZoom", factor),

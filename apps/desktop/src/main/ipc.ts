@@ -73,6 +73,7 @@ import {
   SettingsTransfer,
   writeExportFile,
 } from "./settings-transfer.js";
+import { ProjectSnapshots, snapshotsKeptOf } from "./snapshots.js";
 
 export interface BridgeServices {
   settings: SettingsService;
@@ -117,6 +118,8 @@ export interface BridgeServices {
     | undefined;
   /** The file-I/O seam the project writer uses (the real one, or the slow-disk mode's). */
   io?: FileIo | undefined;
+  /** The clock the snapshots are timed by (`snapshots.ts`); `Date.now` when left out. */
+  now?: (() => number) | undefined;
 }
 
 /** The two file pickers of settings export and import: a path, or null when cancelled. */
@@ -174,6 +177,8 @@ export interface BridgeHandlers {
    * waiting writes couldn't be saved (a restart then stops).
    */
   flushProjectPrefs(): boolean;
+  /** Resolves once every snapshot of the open project asked for so far has ended (tests). */
+  whenSnapshotsTaken(): Promise<void>;
   dispose(): void;
 }
 
@@ -487,6 +492,8 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   let local: Promise<ProjectLocalPrefs> | undefined;
   /** `local` once it has loaded, for the synchronous session-end flush. */
   let localNow: ProjectLocalPrefs | undefined;
+  /** The open project's snapshots (plan Task 21): one on open, then before writes when due. */
+  let snapshots: ProjectSnapshots | undefined;
   /** Project writes run one at a time, each reading the file the last one left. */
   let projectWrites: Promise<unknown> = Promise.resolve();
   let lastPayload: ProjectPayload | undefined;
@@ -599,6 +606,14 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     if (loaded.notice) notifyUi(loaded.notice); // one toast
     localNow = loaded.prefs;
     local = Promise.resolve(loaded.prefs);
+    snapshots = new ProjectSnapshots(next.dir, {
+      ...(services.io ? { io: services.io } : {}),
+      ...(services.now ? { now: services.now } : {}),
+      kept: () => snapshotsKeptOf(loaded.prefs.values()),
+      onFailure: snapshotFailed,
+    });
+    // never waited for: the project is open whether or not it can be taken
+    void snapshots.take("open");
     lastPayload = payload;
     wc.send("project:payload", {
       ...payload,
@@ -616,6 +631,21 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
         });
       });
     return { ok: true };
+  }
+
+  /** A snapshot that couldn't be taken: one Output line (and the log); nothing stops. */
+  function snapshotFailed(reason: string, why: string): void {
+    services.diagnostics?.log("warn", "A snapshot wasn't taken", { why, reason });
+    const wc = uiContents();
+    if (wc && !wc.isDestroyed())
+      wc.send("output:line", {
+        level: "warn",
+        source: "Project",
+        text:
+          why === "prune"
+            ? `Old snapshots not removed: ${reason}`
+            : `Snapshot not taken: ${reason}`,
+      });
   }
 
   const uiContents = (): WebContents | undefined => {
@@ -694,6 +724,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     components.open(undefined);
     local = undefined;
     localNow = undefined;
+    snapshots = undefined;
     lastPayload = undefined;
     await services.settings.state.update({ lastProject: undefined }).catch(() => {});
   });
@@ -762,6 +793,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     // folder the page has a new, empty history, so a change still queued from before would be
     // written where no Undo can take it back (hard rule 3)
     const opened = session;
+    const snaps = snapshots;
     const run = projectWrites.then(async () => {
       const s = session;
       if (!opened || s !== opened) return { problem: { key: "project.write.noProject" as const } };
@@ -790,7 +822,11 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
         // another program's save it finds is told first; ours is numbered as it is written
         s.writeWatch(),
         // an undo or redo never writes over such a save unasked (the page asks again)
-        { flip: meta.step === "undo" || meta.step === "redo" },
+        {
+          flip: meta.step === "undo" || meta.step === "redo",
+          // a snapshot first when one is due (every 10 minutes, before a migration write)
+          ...(snaps ? { beforeWrite: (w) => snaps.beforeWrite(w) } : {}),
+        },
       );
       if ("problem" in r) {
         services.diagnostics?.log("warn", "A project change wasn't saved", {
@@ -892,6 +928,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       if (!listening) pending = { dir, restore };
       else void runRequest(dir, restore);
     },
+    whenSnapshotsTaken: () => snapshots?.whenIdle() ?? Promise.resolve(),
     dispose() {
       offChanged();
       offNotice();

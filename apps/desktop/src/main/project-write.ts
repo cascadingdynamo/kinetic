@@ -393,6 +393,10 @@ export async function whileNoWrite<T>(
  * refused as `undoImpossible` (hard rule 3): main's own checks, such as a core setting's schema,
  * run on every call, so an undo that would fail them must stop the change first.
  */
+/** Called just before a change is written, with the bytes of project.json it was made on and
+    whether the write upgrades a version 1 file. Rejecting changes nothing. */
+export type BeforeWrite = (w: { bytes: Buffer; upgrade: boolean }) => Promise<void>;
+
 export type InverseCheck = (inverse: OperationCall) => string | null;
 
 /**
@@ -432,6 +436,10 @@ export async function applyProjectBatch(
     /** An undo or redo: refused (`changedOutside`) when another program's save found by this
         write touched what it would write, so the page records that save and asks again. */
     flip?: boolean;
+    /** Runs once the change is known to be written, just before the write (after the upgrade's
+        backup), with the bytes read: the snapshot (`snapshots.ts`). A failure in it never stops
+        the change. */
+    beforeWrite?: BeforeWrite;
   } = {},
 ): Promise<ProjectBatchResult> {
   const io = ioOf(ioPart);
@@ -444,7 +452,18 @@ export async function applyProjectBatch(
     } catch {
       // missing (or a dangling link): the read below says so
     }
-    return applyNow(file, named, calls, io, checkInverse, exact, ctx, watch, o.flip === true);
+    return applyNow(
+      file,
+      named,
+      calls,
+      io,
+      checkInverse,
+      exact,
+      ctx,
+      watch,
+      o.flip === true,
+      o.beforeWrite,
+    );
   });
 }
 
@@ -458,6 +477,7 @@ async function applyNow(
   ctx: OperationContext,
   watch: WriteWatch | undefined,
   flip: boolean,
+  beforeWrite: BeforeWrite | undefined,
 ): Promise<ProjectBatchResult> {
   /** What other programs' saves this write found touched. */
   const theirs: Touched[] = [];
@@ -519,21 +539,23 @@ async function applyNow(
     const verbatim =
       exact !== undefined && hashOf(bytes) === exact.after ? byHash.get(exact.before) : undefined;
     const next = verbatim ?? Buffer.from(r.text, "utf8");
-    // the backup is made after every check, just before the write (one copy per bytes)
-    const backup = base.upgrade
-      ? async (): Promise<ProjectWriteRefusal | null> => {
-          try {
-            await backupBeforeUpgrade(named, io, bytes);
-            return null;
-          } catch (e) {
-            return refuse(
-              { key: "project.write.backupFailed" },
-              `Couldn't back up project.json before upgrading it to format 2: ${reasonOf(e)}`,
-            );
-          }
+    // the backup is made after every check, just before the write (one copy per bytes); then
+    // the snapshot, which never stops the change
+    const first = async (): Promise<ProjectWriteRefusal | null> => {
+      if (base.upgrade) {
+        try {
+          await backupBeforeUpgrade(named, io, bytes);
+        } catch (e) {
+          return refuse(
+            { key: "project.write.backupFailed" },
+            `Couldn't back up project.json before upgrading it to format 2: ${reasonOf(e)}`,
+          );
         }
-      : undefined;
-    const written = await replaceIfUnchanged(file, bytes, next, io, backup);
+      }
+      await beforeWrite?.({ bytes, upgrade: base.upgrade }).catch(() => {});
+      return null;
+    };
+    const written = await replaceIfUnchanged(file, bytes, next, io, first);
     if (written === "written")
       return {
         inverse: r.inverse,

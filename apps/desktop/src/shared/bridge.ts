@@ -254,6 +254,9 @@ export interface KineticBridge {
     /** Sends one Output entry to main, which saves it to this run's file. Rejects a malformed
         entry; long text is cut (text 4 KB, detail 16 KB). */
     append(entry: OutputEntry): Promise<void>;
+    /** Lines main adds to Output (a snapshot that wasn't taken); the page checks each
+        (`parseOutputLine`) and appends it. Returns the unsubscribe. */
+    onLine(cb: (line: unknown) => void): () => void;
   };
   window: {
     /** Sets the interface size (zoom factor, 0.8 to 2). Rejects other values. */

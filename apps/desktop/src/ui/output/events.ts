@@ -6,6 +6,7 @@
  * Live Checks badge shows it while it lasts. A clip error's does: it is gone from Live Checks once
  * the frame moves on, so Output is where it stays.
  */
+import { parseOutputLine } from "../../shared/output-entry.js";
 import { listChecks, subscribeChecks } from "../checks/registry.js";
 import { appendOutput } from "./log.js";
 
@@ -34,4 +35,14 @@ export function watchChecksForOutput(): () => void {
   };
   check();
   return subscribeChecks(check);
+}
+
+/** Appends the lines main sends (a snapshot that wasn't taken); one that isn't a line is dropped. */
+export function watchMainForOutput(): () => void {
+  return (
+    window.kinetic.output.onLine?.((v) => {
+      const line = parseOutputLine(v);
+      if (line) appendOutput(line);
+    }) ?? (() => {})
+  );
 }

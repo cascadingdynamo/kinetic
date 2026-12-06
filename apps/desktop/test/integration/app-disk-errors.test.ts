@@ -29,15 +29,19 @@ const noChmod = process.platform !== "win32" && process.getuid?.() === 0;
 const SHOTS = process.env.KINETIC_TASK20_SHOTS;
 
 /** A copy of hello-short in format 2, opened in a fresh window; its project.json path. */
-async function openCopy(): Promise<{ file: string; a: AppHarness }> {
+async function openCopy(
+  prepare: (proj: string) => void = () => {},
+): Promise<{ file: string; a: AppHarness }> {
   const dir = mkdtempSync(join(tmpdir(), "kinetic-disk-errors-"));
   temps.push(dir);
   const proj = join(dir, "hello-short");
-  cpSync(EXAMPLE_PROJECT, proj, { recursive: true });
+  // never the example's own .kinetic (tests that open it in place take snapshots there)
+  cpSync(EXAMPLE_PROJECT, proj, { recursive: true, filter: (src) => !src.includes(".kinetic") });
   const file = join(proj, "project.json");
   const v2 = migrateText(readFileSync(file, "utf8"));
   if ("problem" in v2) throw new Error(v2.problem.message);
   writeFileSync(file, v2.text);
+  prepare(proj);
   app = await launchApp({ size: [1280, 800] });
   await app.ui(`window.kinetic.project.open(${JSON.stringify(proj)}).then(() => 0)`);
   await app.waitFor("!!window.__kineticPreview.store.getState().project", {
@@ -124,4 +128,25 @@ describe("disk errors keep the edit", () => {
       expect(readFileSync(file).equals(before)).toBe(true);
     },
   );
+});
+
+describe("a snapshot that can't be taken (plan Task 21)", () => {
+  it("is one Output line; the edit is still saved", async () => {
+    // a file where the project's .kinetic folder would go
+    const { file, a } = await openCopy((proj) =>
+      writeFileSync(join(proj, ".kinetic"), "in the way"),
+    );
+    const line = "Snapshot not taken: .kinetic is a file, not a folder";
+    await a.waitFor(`window.__kineticTest.output().includes(${JSON.stringify(line)})`, {
+      label: "the snapshot's Output line",
+    });
+    expect(await a.ui(EDIT)).toBe(true);
+    await a.whenSettled();
+    expect(JSON.parse(readFileSync(file, "utf8")).prefs).toEqual({ "test.disk.n": 7 });
+    expect(await a.ui(UNSAVED)).toBe(0);
+    expect(await a.ui(TOASTS)).toEqual([]);
+    expect(
+      ((await a.ui("window.__kineticTest.output()")) as string[]).filter((t) => t === line),
+    ).toHaveLength(1);
+  });
 });

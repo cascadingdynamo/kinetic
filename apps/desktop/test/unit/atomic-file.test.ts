@@ -48,6 +48,7 @@ describe("slowIo", () => {
       mkdir: vi.fn(async () => {}),
       readdir: vi.fn(async () => ["x"]),
       readlink: vi.fn(async () => "t"),
+      rmdir: vi.fn(async () => {}),
     };
     const io = slowIo(inner, 10);
     expect(await io.realpath("/p")).toBe("/real");
@@ -128,6 +129,9 @@ describe("slowIo", () => {
       async readlink() {
         this.bump();
         return "";
+      }
+      async rmdir() {
+        this.bump();
       }
     }
     const inner = new Counting();

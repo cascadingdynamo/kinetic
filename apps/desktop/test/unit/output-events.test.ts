@@ -1,7 +1,7 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { registerCheckSource } from "../../src/ui/checks/registry.js";
 import type { KineticApi } from "../../src/ui/extension-api/index.js";
-import { watchChecksForOutput } from "../../src/ui/output/events.js";
+import { watchChecksForOutput, watchMainForOutput } from "../../src/ui/output/events.js";
 import { appendOutput, clearOutput, listOutput, unseenErrors } from "../../src/ui/output/log.js";
 
 type P = Parameters<KineticApi["registerCheckSource"]>[0];
@@ -87,5 +87,34 @@ describe("the Output badge counts only what Live Checks doesn't show (I6)", () =
     expect(unseenErrors()).toBe(1);
     off();
     s.off();
+  });
+});
+
+describe("Output lines from main (a snapshot that wasn't taken)", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("appends each line main sends; drops anything that isn't one", () => {
+    let send: (v: unknown) => void = () => {};
+    let off = 0;
+    vi.stubGlobal("window", {
+      kinetic: {
+        output: {
+          append: async () => {},
+          onLine: (cb: (v: unknown) => void) => {
+            send = cb;
+            return () => off++;
+          },
+        },
+      },
+    });
+    const stop = watchMainForOutput();
+    send({ level: "warn", source: "Project", text: "Snapshot not taken: the disk is full" });
+    send({ level: "loud", source: "Project", text: "x" });
+    send("text");
+    expect(listOutput().map((e) => [e.level, e.source, e.text])).toEqual([
+      ["warn", "Project", "Snapshot not taken: the disk is full"],
+    ]);
+    stop();
+    expect(off).toBe(1);
   });
 });

@@ -27,6 +27,7 @@ import { buildLoadPayload } from "../../src/main/load-payload.js";
 import { loadProjectFolder } from "../../src/main/project-folder.js";
 import { keyframeIdsFor } from "../../src/main/project-upgrade.js";
 import {
+  applyProjectBatch,
   applyProjectOperation,
   backupBeforeUpgrade,
   forgetProjectBytes,
@@ -778,5 +779,98 @@ describe("a project from a newer version is read-only", () => {
     const v3 = await buildLoadPayload(await loadProjectFolder(proj));
     expect(v3?.readOnly).toBe("newer-version");
     expect((v3?.project as { schemaVersion?: number } | undefined)?.schemaVersion).toBe(3);
+  });
+});
+
+describe("the snapshot before a write (plan Task 21)", () => {
+  type Seen = { bytes: string; upgrade: boolean; onDisk: string };
+  /** A `beforeWrite` that records what it was given and what project.json held then. */
+  const watching = (seen: Seen[], o: { fails?: boolean } = {}) => ({
+    beforeWrite: async (w: { bytes: Buffer; upgrade: boolean }) => {
+      seen.push({ bytes: w.bytes.toString("utf8"), upgrade: w.upgrade, onDisk: read() });
+      if (o.fails) throw new Error("the snapshot broke");
+    },
+  });
+
+  it("a migration write: told it upgrades, with the version 1 bytes, before anything is written", async () => {
+    writeFileSync(file(), V1);
+    const seen: Seen[] = [];
+    const r = await applyProjectBatch(
+      dir,
+      [set("test.prefs.flag", true)],
+      {},
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      watching(seen),
+    );
+    expect("inverse" in r).toBe(true);
+    expect(seen).toEqual([{ bytes: V1, upgrade: true, onDisk: V1 }]);
+    // and the backup is there too, as before
+    expect(readFileSync(join(dir, "project.json.backup"), "utf8")).toBe(V1);
+  });
+
+  it("an ordinary change: told it doesn't upgrade, with the bytes it changes", async () => {
+    writeFileSync(file(), SAMPLE);
+    const seen: Seen[] = [];
+    await applyProjectBatch(
+      dir,
+      [set("test.prefs.flag", true)],
+      {},
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      watching(seen),
+    );
+    expect(seen).toEqual([{ bytes: SAMPLE, upgrade: false, onDisk: SAMPLE }]);
+  });
+
+  it("a refused change, or one that changes nothing, writes nothing and takes no snapshot", async () => {
+    writeFileSync(file(), SAMPLE);
+    const seen: Seen[] = [];
+    const bad = { type: "setProjectPref", payload: { id: "no" } };
+    const refused = await applyProjectBatch(
+      dir,
+      [bad],
+      {},
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      watching(seen),
+    );
+    expect("problem" in refused).toBe(true);
+    const noop = await applyProjectBatch(
+      dir,
+      [set("test.prefs.flag")],
+      {},
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      watching(seen),
+    );
+    expect(noop).toMatchObject({ touched: [] });
+    expect(seen).toEqual([]);
+  });
+
+  it("a snapshot that fails never stops the change", async () => {
+    writeFileSync(file(), SAMPLE);
+    const seen: Seen[] = [];
+    const r = await applyProjectBatch(
+      dir,
+      [set("test.prefs.flag", true)],
+      {},
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      watching(seen, { fails: true }),
+    );
+    expect("inverse" in r).toBe(true);
+    expect(seen).toHaveLength(1);
+    expect(JSON.parse(read()).prefs).toEqual({ "test.prefs.flag": true });
   });
 });
