@@ -15,6 +15,7 @@ import {
   type FileIo,
   ioOf,
   numberedName,
+  parseJsonText,
   placeAtFree,
   REAL_IO,
   slowIo,
@@ -316,5 +317,16 @@ describe("placeAtFree", () => {
       expect(names(dir)).toEqual(["from.json"]);
       expect(readFileSync(from, "utf8")).toBe("mine");
     });
+  });
+});
+
+describe("parseJsonText", () => {
+  it("refuses a file nested far too deep as unreadable, never overflowing (#263)", () => {
+    const n = 100_000;
+    expect(() => parseJsonText(`{"a": ${"[".repeat(n)}${"]".repeat(n)}}`)).toThrow(
+      /^The file is nested too deep \(over 1000 levels\) \(at a\.0\./,
+    );
+    expect(() => parseJsonText(`{"a": ${"[".repeat(n)}${"]".repeat(n)}}`)).toThrow(SyntaxError);
+    expect(parseJsonText('\uFEFF{"a": [[1]]}')).toEqual({ a: [[1]] });
   });
 });

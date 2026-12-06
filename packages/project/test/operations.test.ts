@@ -508,15 +508,18 @@ describe("values that are expensive or odd", () => {
     expect(problem(applyOperation(minimal(), set("acme.a.b", x)))).toMatch(/64 KiB/);
     // The size check has no cache of its own (a shared array is counted each time it would be
     // written), so it reads one element per node until the 64 KiB node bound stops it (65 544
-    // now), instead of walking all 2^23 paths: at most one read per node, and one more per level.
+    // now), instead of walking all 2^23 paths: at most one read per node, and one more per level;
+    // the payload's depth check before it (#263) reads each array's two elements once.
     expect(reads).toBeGreaterThan(MAX_PREF_BYTES);
-    expect(reads).toBeLessThanOrEqual(MAX_PREF_BYTES + 22);
+    expect(reads).toBeLessThanOrEqual(MAX_PREF_BYTES + 22 + 2 * 22);
   });
 
-  it("writes a pref in a file nested 10 000 levels deep elsewhere", () => {
+  it("refuses a file nested 10 000 levels deep plainly, as loading it does (#263)", () => {
     const start = `{"schemaVersion": 1, "tracks": ${"[".repeat(10000)}${"]".repeat(10000)}}\n`;
-    const out = text(applyOperationToText(start, set("acme.a.b", 1)));
-    expect(out).toBe(start.replace("}\n", ', "prefs": {"acme.a.b": 1}}\n'));
+    expect(applyOperationToText(start, set("acme.a.b", 1))).toMatchObject({
+      refusal: { code: "project.tooDeep" },
+      problem: expect.stringMatching(/^project\.json is nested too deep \(over 1000 levels\)/),
+    });
   });
 
   it("replaces a pref's object whole when many of its keys change: no whole-file parse per key", () => {

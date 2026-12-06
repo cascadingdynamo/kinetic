@@ -147,6 +147,15 @@ describe("crash reports", () => {
     await expect(d.readReport("../logs")).rejects.toThrow(/not found/);
   });
 
+  it("a report.json nested far too deep reads as not found, never overflowing (#263)", async () => {
+    const d = init();
+    const id = basename(await d.reportCrash({ kind: "exception", proc: "cli", message: "a" }));
+    const n = 100_000;
+    const file = join(dir, "crashes", id, "report.json");
+    writeFileSync(file, `{"id":"x","extra":${"[".repeat(n)}${"]".repeat(n)}}`);
+    await expect(d.readReport(id)).rejects.toThrow(/not found/);
+  });
+
   it("a throwing sink never breaks reporting; a good sink gets the report", async () => {
     const d = init();
     let got: unknown;

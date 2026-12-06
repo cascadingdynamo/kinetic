@@ -1,3 +1,4 @@
+import { MAX_JSON_DEPTH, MAX_PAYLOAD_DEPTH, tooDeepAt, tooDeepProblem } from "@kinetic/engine";
 import { holdsUnwritableNumber } from "../plain-json.js";
 import { writeDocumentChange } from "../text-diff.js";
 import { type Touched, touchedValues } from "../touched.js";
@@ -109,6 +110,9 @@ function applyOnce(
         code: "operation.unknown",
         message: `There is no operation "${call.type}"`,
       });
+    // a payload nested too deep would overflow the walks after it (#263)
+    const deep = tooDeepProblem(call.payload, "The payload", MAX_PAYLOAD_DEPTH);
+    if (deep !== null) return refused({ code: `${call.type}.tooDeep`, message: deep });
     const parsed = op.schema.safeParse(call.payload);
     if (!parsed.success) {
       const r = schemaRefusal(call.type, parsed.error);
@@ -281,7 +285,14 @@ function resultProblem(
     ? null
     : (trackLockProblem(before, after) ??
       (op.putsBackAssets ? null : assetPathsProblem(before, after)));
-  return shared ?? op.check?.(before, payload, after, ctx) ?? null;
+  // what it writes must load again (#263: parseProjectText refuses a file nested deeper)
+  return (
+    shared ??
+    op.check?.(before, payload, after, ctx) ??
+    (tooDeepAt(after, MAX_JSON_DEPTH) === null
+      ? null
+      : `the project would be nested too deep (over ${MAX_JSON_DEPTH} levels)`)
+  );
 }
 
 /**
@@ -343,6 +354,8 @@ export function applyOperationToText(
     return textProblem("project.notJson", "project.json is not valid JSON");
   }
   if (!isObject(doc)) return textProblem("project.notObject", "project.json is not a JSON object");
+  const deep = tooDeepProblem(doc, "project.json", MAX_JSON_DEPTH);
+  if (deep !== null) return textProblem("project.tooDeep", deep);
   const r = applyOperation(doc, call, ctx);
   if ("problem" in r) return r;
 
@@ -380,6 +393,8 @@ export function applyBatchToText(
     return textProblem("project.notJson", "project.json is not valid JSON");
   }
   if (!isObject(doc)) return textProblem("project.notObject", "project.json is not a JSON object");
+  const deep = tooDeepProblem(doc, "project.json", MAX_JSON_DEPTH);
+  if (deep !== null) return textProblem("project.tooDeep", deep);
   const r = applyBatch(doc, calls, ctx, o);
   if ("problem" in r) return r;
   const touched = touchedValues(doc, r.doc);

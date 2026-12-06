@@ -9,6 +9,7 @@ import { randomBytes } from "node:crypto";
 import { readlinkSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import * as fsp from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
+import { MAX_JSON_DEPTH, tooDeepProblem } from "@kinetic/engine";
 
 /**
  * The one seam for the app's file work: the settings stores, the migration and the project
@@ -212,7 +213,12 @@ const RECENT_STEPS = 16;
     ignored. Throws on text that isn't JSON. Every reader of the settings files uses it. */
 export function parseJsonText(text: string | Uint8Array): unknown {
   const s = typeof text === "string" ? text : Buffer.from(text).toString("utf8");
-  return JSON.parse(s.startsWith("\uFEFF") ? s.slice(1) : s);
+  const json: unknown = JSON.parse(s.startsWith("\uFEFF") ? s.slice(1) : s);
+  // a file nested too deep is unreadable like one that isn't JSON (#263): the walks after this
+  // (checks, migrations, structured cloning to the page) would overflow on it
+  const deep = tooDeepProblem(json, "The file", MAX_JSON_DEPTH);
+  if (deep !== null) throw new SyntaxError(deep);
+  return json;
 }
 
 /**

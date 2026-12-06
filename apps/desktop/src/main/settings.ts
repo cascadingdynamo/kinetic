@@ -4,6 +4,7 @@
  * is migrated first, once (`settings-migrate.ts`). Loading never stops the app.
  */
 
+import { MAX_PAYLOAD_DEPTH, tooDeepProblem } from "@kinetic/engine";
 import { isPlainJson, prefCallOf } from "@kinetic/project";
 import { type Notice, sameNotice } from "../shared/notices.js";
 import { CORE_SETTINGS, LANGUAGE_ID } from "../shared/settings/core.js";
@@ -143,6 +144,9 @@ const SCOPES: readonly FileScope[] = ["user", "machine"];
  * save-failed notice).
  */
 export function checkPlainJson(value: unknown, cap: number, what: string): void {
+  // first, so a value nested too deep gets that reason (#263), not "must be plain JSON"
+  const deep = tooDeepProblem(value, `${what}: the value`, MAX_PAYLOAD_DEPTH);
+  if (deep !== null) throw new Error(deep);
   if (!isPlainJson(value)) throw new Error(`${what}: the value must be plain JSON`);
   const json = JSON.stringify(value);
   if (Buffer.byteLength(json, "utf8") > cap)

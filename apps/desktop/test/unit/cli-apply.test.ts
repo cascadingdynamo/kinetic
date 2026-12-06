@@ -166,6 +166,32 @@ describe("readBatch: the labelled envelope (Task 47)", () => {
 });
 
 describe("applyCalls", () => {
+  it("refuses a batch nested far too deep plainly, writing nothing (#263)", async () => {
+    const n = 100_000;
+    const deep = `${"[".repeat(n)}${"]".repeat(n)}`;
+    expect(
+      readBatch(`[{"type":"setProjectPref","payload":{"id":"acme.a.b","value":${deep}}}]`),
+    ).toMatchObject({
+      refusal: {
+        index: 0,
+        message: expect.stringMatching(/^acme\.a\.b: the value is nested too deep/),
+      },
+    });
+    const batch = readBatch(
+      `[{"type":"setProp","payload":{"clip":"box","path":["props","x"],"value":${deep}}}]`,
+    );
+    if (!("calls" in batch)) throw new Error(batch.refusal.message);
+    const r = await applyCalls(dir, batch.calls, ctx());
+    expect(r).toMatchObject({
+      ok: false,
+      refusal: {
+        code: "setProp.tooDeep",
+        message: expect.stringMatching(/^The payload is nested too deep/),
+      },
+    });
+    expect(readFileSync(file(), "utf8")).toBe(TEXT);
+  });
+
   it("gives the ChangeResult of the write: what changed, what it made, how to check it", async () => {
     const r = await applyCalls(
       dir,

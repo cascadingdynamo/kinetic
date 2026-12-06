@@ -1,14 +1,17 @@
+import { MAX_PAYLOAD_DEPTH } from "@kinetic/engine";
+
 /**
  * True when `v` comes back from JSON unchanged (`JSON.parse(JSON.stringify(v))` deep-equal): null,
  * booleans, strings, finite numbers other than -0 (JSON writes it as 0), arrays without holes, and
  * objects whose prototype is Object's (or null) with string keys only, all the way down, no
- * cycles. Everything else is refused: undefined, NaN, Infinity, BigInt, functions, symbols, Date,
+ * cycles, nested at most `MAX_PAYLOAD_DEPTH` levels (#263: deeper would overflow the walks after
+ * it). Everything else is refused: undefined, NaN, Infinity, BigInt, functions, symbols, Date,
  * Map, class instances. Main checks every settings and state write with it (`checkPlainJson`),
- * and the page checks before it sends (`setValue`), so the two never disagree; `setProjectPref`
- * and the minimal JSON edit use it too. It lives here so the app and the project share one rule.
+ * and the page checks before it sends (`setValue`), so the two never disagree. It lives here so
+ * the app and the project share one rule.
  */
 export function isPlainJson(v: unknown): boolean {
-  return plain(v, new Set(), new WeakSet(), false);
+  return plain(v, false);
 }
 
 /**
@@ -18,40 +21,53 @@ export function isPlainJson(v: unknown): boolean {
  * `isPlainJson`.
  */
 export function isWritableJson(v: unknown): boolean {
-  return plain(v, new Set(), new WeakSet(), true);
+  return plain(v, true);
 }
 
 /**
- * `path` holds the objects above `v` (a cycle); `ok` the objects already found plain, so a shared
- * object is checked once and a value built from shared references takes linear time.
+ * The walk behind both: a loop, not recursion, so it never overflows however deep `v` goes. An
+ * object found plain is remembered, so a shared one is checked once and a value built from
+ * shared references takes linear time. `zero`: -0 counts.
  */
-function plain(v: unknown, path: Set<object>, ok: WeakSet<object>, zero: boolean): boolean {
-  if (v === null || typeof v === "string" || typeof v === "boolean") return true;
-  if (typeof v === "number") return Number.isFinite(v) && (zero || !Object.is(v, -0));
-  if (typeof v !== "object") return false;
-  if (ok.has(v)) return true;
-  // a cycle: JSON.stringify throws on it
-  if (path.has(v)) return false;
-  path.add(v);
-  try {
-    let good: boolean;
-    if (Array.isArray(v)) {
-      good = true;
-      for (let i = 0; i < v.length && good; i++)
-        if (!(i in v) || !plain(v[i], path, ok, zero)) good = false;
-      good &&= Object.keys(v).length === v.length && Object.getOwnPropertySymbols(v).length === 0;
-    } else {
-      const proto = Object.getPrototypeOf(v);
-      good =
-        (proto === Object.prototype || proto === null) &&
-        Object.getOwnPropertySymbols(v).length === 0 &&
-        Object.values(v).every((x) => plain(x, path, ok, zero));
+function plain(v: unknown, zero: boolean): boolean {
+  /** Objects found plain. */
+  const ok = new WeakSet<object>();
+  /** The objects above the one being checked: met again, it is a cycle (JSON.stringify throws). */
+  const above = new Set<object>();
+  const stack: { v: unknown; depth: number; done?: true }[] = [{ v, depth: 0 }];
+  while (stack.length > 0) {
+    const f = stack.pop() as { v: unknown; depth: number; done?: true };
+    const x = f.v;
+    if (f.done) {
+      // every member was plain (any other answer returned already)
+      above.delete(x as object);
+      ok.add(x as object);
+      continue;
     }
-    if (good) ok.add(v);
-    return good;
-  } finally {
-    path.delete(v);
+    if (x === null || typeof x === "string" || typeof x === "boolean") continue;
+    if (typeof x === "number") {
+      if (!Number.isFinite(x) || (!zero && Object.is(x, -0))) return false;
+      continue;
+    }
+    if (typeof x !== "object") return false;
+    if (ok.has(x)) continue;
+    if (above.has(x) || f.depth >= MAX_PAYLOAD_DEPTH) return false;
+    if (Object.getOwnPropertySymbols(x).length > 0) return false;
+    let members: unknown[];
+    if (Array.isArray(x)) {
+      if (Object.keys(x).length !== x.length) return false;
+      for (let i = 0; i < x.length; i++) if (!(i in x)) return false;
+      members = x;
+    } else {
+      const proto = Object.getPrototypeOf(x);
+      if (proto !== Object.prototype && proto !== null) return false;
+      members = Object.values(x);
+    }
+    above.add(x);
+    stack.push({ v: x, depth: f.depth, done: true });
+    for (let i = members.length - 1; i >= 0; i--) stack.push({ v: members[i], depth: f.depth + 1 });
   }
+  return true;
 }
 
 /**

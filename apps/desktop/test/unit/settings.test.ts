@@ -26,6 +26,7 @@ import {
 } from "../../src/main/keyed-file.js";
 import {
   addRecent,
+  checkPlainJson,
   clampBounds,
   SettingsService,
   SettingsStores,
@@ -1134,4 +1135,15 @@ describe("a settings file that can't be read", () => {
     },
     10_000,
   );
+});
+
+describe("checkPlainJson", () => {
+  it("refuses a value nested far too deep with that reason, never overflowing (#263)", () => {
+    const n = 100_000;
+    const deep = JSON.parse(`${'{"a":'.repeat(n)}1${"}".repeat(n)}`) as unknown;
+    expect(() => checkPlainJson(deep, 1 << 30, "acme.a.b")).toThrow(
+      /^acme\.a\.b: the value is nested too deep \(over 1016 levels\) \(at a\.a/,
+    );
+    expect(() => checkPlainJson({ a: [1] }, 1024, "acme.a.b")).not.toThrow();
+  });
 });

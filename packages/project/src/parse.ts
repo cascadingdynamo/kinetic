@@ -1,3 +1,4 @@
+import { MAX_JSON_DEPTH, tooDeepProblem } from "@kinetic/engine";
 import type { Problem } from "./problems.js";
 
 /**
@@ -123,15 +124,18 @@ function findJsonErrorOffset(text: string): number {
 
 /**
  * Parses project text. A leading UTF-8 BOM is ignored. On a syntax error the problem carries a
- * 1-based line and column; the column counts UTF-16 code units (so an emoji counts as 2).
+ * 1-based line and column; the column counts UTF-16 code units (so an emoji counts as 2). A file
+ * nested deeper than `MAX_JSON_DEPTH` is refused here (`json-too-deep`, #263), so nothing after
+ * it (the checks, the writer, an undo) can overflow the stack walking it.
  */
 export function parseProjectText(
   text: string,
   file?: string,
 ): { json: unknown } | { problem: Problem } {
   const src = text.startsWith("﻿") ? text.slice(1) : text;
+  let json: unknown;
   try {
-    return { json: JSON.parse(src) as unknown };
+    json = JSON.parse(src) as unknown;
   } catch (e) {
     const raw = e instanceof Error ? e.message : String(e);
     const offset = findJsonErrorOffset(src);
@@ -156,4 +160,9 @@ export function parseProjectText(
     if (file !== undefined) problem.file = file;
     return { problem };
   }
+  const deep = tooDeepProblem(json, "project.json", MAX_JSON_DEPTH);
+  if (deep === null) return { json };
+  const problem: Problem = { severity: "error", code: "json-too-deep", message: deep, path: [] };
+  if (file !== undefined) problem.file = file;
+  return { problem };
 }
