@@ -132,7 +132,7 @@ export interface BridgeServices {
 /** What the `windows:*` calls ask of the window host. */
 export type WindowHostCalls = Pick<
   WindowHost,
-  "prepare" | "close" | "closeHeard" | "focus" | "setKeepOnTop" | "displays"
+  "prepare" | "close" | "closeHeard" | "focus" | "setKeepOnTop" | "displays" | "setZoom"
 >;
 
 /**
@@ -382,6 +382,8 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       throw new Error("window:setZoom expects a number from 0.8 to 2");
     }
     e.sender.setZoomFactor(factor);
+    // zoom is per origin: every window's page zooms, so each window's minimum follows (I6)
+    services.windows?.()?.setZoom(factor);
   });
   // a question is open in the page: the window's close is held (main/close-hold.ts)
   ipcMain.handle("window:setCloseHeld", (e, held: unknown) => {

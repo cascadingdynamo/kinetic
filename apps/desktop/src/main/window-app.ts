@@ -433,6 +433,8 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     quitting: () => quitting,
   });
   windowHost = host;
+  // the zoom main gave the page at start (later changes come through window:setZoom)
+  host.setZoom(settings.value(UI_SCALE));
   // every new webContents of the page's session (a window the page opens) is locked down as it
   // is made, before Electron says which window it is (window-host.ts, lockDown)
   lockDownNewContents(app, window.webContents, host);

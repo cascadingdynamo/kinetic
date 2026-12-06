@@ -69,6 +69,7 @@ export interface HostWindowLike extends PlaceWindow {
   close(): void;
   destroy(): void;
   setAlwaysOnTop(on: boolean): void;
+  setMinimumSize(width: number, height: number): void;
 }
 
 /** What the open handler answers (Electron's `WindowOpenHandlerResponse`, the parts used). */
@@ -154,6 +155,12 @@ export interface WindowHost {
   hideAll(): void;
   /** The app runs on after all: what `hideAll` hid comes back. */
   showAll(): void;
+  /**
+   * Interface Size changed (the page's zoom, per origin: every window's): each window's minimum
+   * size is the kind's minimum page area at that zoom, so its layout keeps the room it was made
+   * for (review I6); the open ones follow.
+   */
+  setZoom(factor: number): void;
   /** The main window's place tracker, for the ending's save and hold. */
   setMainPlace(t: Pick<PlaceTracker, "saveNow" | "hold">): void;
   /** Every window's waiting place save, run now (the ending's writes step). */
@@ -233,6 +240,8 @@ export function createWindowHost(deps: WindowHostDeps): WindowHost {
   /** Allowed by the open handler, not yet made: the place it opens at, and when it was allowed. */
   const opening = new Map<string, { spec: WindowSpec; place: Partial<SavedPlace>; at: number }>();
   const live = new Map<string, Live>();
+  /** The page's zoom (Interface Size): window minimums are page areas at that zoom. */
+  let zoom = 1;
   /** Keys the page closed itself: their close passes. */
   const letGo = new Set<string>();
   /** Close requests sent to the page and not heard yet: when the first was sent. */
@@ -309,8 +318,8 @@ export function createWindowHost(deps: WindowHostDeps): WindowHost {
         ...CHILD_LOOK,
         width: place.width ?? spec.size.width,
         height: place.height ?? spec.size.height,
-        minWidth: spec.min.width,
-        minHeight: spec.min.height,
+        minWidth: Math.round(spec.min.width * zoom),
+        minHeight: Math.round(spec.min.height * zoom),
         // a default size is the page area; a saved place is the whole window (as the main one)
         ...(place.width === undefined ? { useContentSize: true } : {}),
         ...(place.x !== undefined && place.y !== undefined ? { x: place.x, y: place.y } : {}),
@@ -434,6 +443,16 @@ export function createWindowHost(deps: WindowHostDeps): WindowHost {
     },
 
     closeAll,
+
+    setZoom(factor) {
+      zoom = factor;
+      for (const l of live.values())
+        if (!l.win.isDestroyed())
+          l.win.setMinimumSize(
+            Math.round(l.spec.min.width * zoom),
+            Math.round(l.spec.min.height * zoom),
+          );
+    },
 
     hideAll() {
       hiddenForEnding = true;

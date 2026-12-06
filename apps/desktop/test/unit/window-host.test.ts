@@ -75,6 +75,10 @@ function fakeWindow(contents = fakeContents()) {
     setAlwaysOnTop: vi.fn((on: boolean) => {
       w.onTop = on;
     }),
+    min: [0, 0] as [number, number],
+    setMinimumSize: vi.fn((width: number, height: number) => {
+      w.min = [width, height];
+    }),
     isAlwaysOnTop: () => w.onTop,
     on(ev: string, fn: Handler) {
       on[ev] = [...(on[ev] ?? []), fn];
@@ -173,6 +177,22 @@ describe("handleOpen: only prepared windows, from the main window's page", () =>
       expect(host.handleOpen(url, "settings"), url).toEqual({ action: "deny" });
     // the window's name must be its key too
     expect(host.handleOpen(urlOf("settings"), "other")).toEqual({ action: "deny" });
+  });
+
+  it("a window's minimum size follows Interface Size: its page keeps the same room (review I6)", () => {
+    const { host, open } = setup();
+    host.setZoom(2);
+    host.prepare(SPEC);
+    const r = host.handleOpen(urlOf("settings"), "settings");
+    expect(r.action === "allow" && r.overrideBrowserWindowOptions).toMatchObject({
+      minWidth: 960,
+      minHeight: 720,
+    });
+    host.prepare({ ...SPEC, key: "panel:1" });
+    const w = open("panel:1");
+    // changed while open: the open ones follow
+    host.setZoom(1.5);
+    expect(w.min).toEqual([720, 540]);
   });
 
   it("allows a prepared key once: hidden until placed, no preload, our session and sandbox", () => {

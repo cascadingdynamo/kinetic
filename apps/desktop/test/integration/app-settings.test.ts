@@ -23,6 +23,8 @@ import {
 import { removeTestDir } from "./electron-harness.js";
 import { realExtraWindows } from "./extra-windows.js";
 import {
+  grownToMinimum,
+  NO_OVERFLOW,
   openSettingsOn,
   openSettingsWindow,
   SETTINGS_CLOSED,
@@ -188,23 +190,6 @@ const FRAME_FITS = `(() => {
   return 'ok';
 })()`;
 
-/** True when nothing in Settings sticks out sideways (no cut-off control, no side scroll). */
-const NO_OVERFLOW = `(() => {
-  const d = document.querySelector('[data-settings]');
-  const pane = d.querySelector('.k-settings-pane');
-  if (pane.scrollWidth > pane.clientWidth) return 'pane scrolls sideways';
-  const box = pane.getBoundingClientRect();
-  for (const e of pane.querySelectorAll('.k-settings-row > *')) {
-    const b = e.getBoundingClientRect();
-    if (b.right > box.right + 0.5 || b.left < box.left - 0.5) return 'outside: ' + e.className;
-  }
-  // no text runs out of its box unclipped (a cut title ends in an ellipsis instead)
-  for (const e of pane.querySelectorAll('*'))
-    if (e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).overflowX === 'visible')
-      return 'text overflows: ' + e.className;
-  return 'ok';
-})()`;
-
 inWindow.each(SIZES)("Settings' window at %i×%i", (w, h) => {
   it("Interface Size 150% applies live and persists; Reset brings 100%, its Undo in the footer restores 150%", async () => {
     app = await launchApp({ size: [1280, 800] });
@@ -221,6 +206,8 @@ inWindow.each(SIZES)("Settings' window at %i×%i", (w, h) => {
     await until(app, `window.devicePixelRatio / ${base} > 1.45`);
     await until(app, `${stored("user", UI_SCALE)}.then(v => v === 1.5)`);
     await until(s, `!!document.querySelector('${row(UI_SCALE)} [data-reset]')`);
+    // a window smaller than the minimum at 150% grows to it (review I6)
+    await grownToMinimum(s, 1.5);
     await s.waitFor(ANIMATIONS_DONE, { label: "animations finished" });
     // at 150% everything still fits the window: nothing sticks out, nothing covers the footer
     expect(await s.ui(NO_OVERFLOW)).toBe("ok");
@@ -1067,23 +1054,22 @@ inWindow("Settings", () => {
     const fixtures = join(dirname(fileURLToPath(import.meta.url)), "../fixtures/locales");
     const locales = mkdtempSync(join(tmpdir(), "kinetic-locales-"));
     const xx = JSON.parse(readFileSync(join(fixtures, "xx.json"), "utf8"));
-    const APP_TAB = "Einstellungen des Programms";
+    const APP_TAB = "Einstellungen des Programms und aller seiner Erweiterungen und Fenster";
     writeFileSync(
       join(locales, "xx.json"),
       JSON.stringify({
         ...xx,
         "settings.dialog.tab.app": APP_TAB,
-        "settings.dialog.tab.project": "Einstellungen des Projekts",
+        "settings.dialog.tab.project":
+          "Einstellungen des geöffneten Projekts und seiner Kompositionen",
       }),
     );
     const dir = newProfileDir();
     writeFileSync(
       join(dir, "settings.json"),
-      // at Interface Size 200% a narrow Settings window is narrower still in page pixels
-      JSON.stringify({
-        version: 2,
-        values: { "kinetic.appearance.language": "xx", [UI_SCALE]: 2 },
-      }),
+      // titles long enough to be cut at the window's minimum (its minimum is in page pixels at
+      // any Interface Size, review I6)
+      JSON.stringify({ version: 2, values: { "kinetic.appearance.language": "xx" } }),
     );
     try {
       app = await launchApp({ size: [1280, 800], userDataDir: dir, localesDir: locales });
@@ -1691,9 +1677,10 @@ inWindow("the cue on a setting", () => {
   });
 
   it("a setting low in a scrolled section: the ring sits over the control's own focus box (within 1 px)", async () => {
-    // a short Settings window at Interface Size 150%, so the Output section has to scroll to
-    // bring its last setting into view. The palette sends it there while it is open: a reopened
-    // window's late first configure (kwin under load) can put its opening size back.
+    // Settings at its smallest at Interface Size 150%, with an extension's section too long for
+    // it (no built-in one is: the minimum is in page pixels, review I6), so the section has to
+    // scroll to bring its last setting into view. The palette sends it there while it is open: a
+    // reopened window's late first configure (kwin under load) can put its opening size back.
     const dir = newProfileDir();
     writeFileSync(
       join(dir, "settings.json"),
@@ -1703,12 +1690,22 @@ inWindow("the cue on a setting", () => {
       app = await launchApp({ size: [1280, 800], userDataDir: dir });
       await app.reducedMotion(false);
       const short = await openSettingsWindow(app);
-      await sizeSettings(short, 760, 420);
-      expect(await short.bounds()).toMatchObject({ width: 760, height: 420 });
-      const id = "kinetic.output.reportIncludeSystem";
+      // its smallest at 150% (560×420 page px: the minimum scales with Interface Size, I6)
+      await sizeSettings(short, 840, 630);
+      await app.ui(`(() => { const api = window.__kineticTest.api;
+        const strings = { "test.long.title": { text: "Long", slot: "title", note: "A settings section." } };
+        for (let i = 1; i <= 12; i++)
+          strings["test.long.r" + i + ".title"] = { text: "Long Row " + i, slot: "label", note: "A settings row." };
+        api.registerStrings("en", strings);
+        api.registerSettingsSection({ id: "test.long", title: "test.long.title", tab: "app" });
+        for (let i = 1; i <= 12; i++)
+          api.registerSetting({ id: "test.long.r" + i, section: "test.long", scope: "user",
+            kind: { type: "boolean" }, default: false, title: "test.long.r" + i + ".title" });
+        return 0; })()`);
+      const id = "test.long.r12";
       press(app, "K", ["control"]);
       await until(app, "!!document.querySelector('[data-palette] input')");
-      typeText(app, "include system info");
+      typeText(app, "long row 12");
       await until(
         app,
         "document.querySelector('[data-palette] .k-menu-row--active .k-menu-row-name')?.textContent?.length > 0",

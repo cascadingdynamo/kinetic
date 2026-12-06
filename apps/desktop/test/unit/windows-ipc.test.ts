@@ -48,6 +48,7 @@ const host = {
   closeHeard: vi.fn(),
   focus: vi.fn(),
   setKeepOnTop: vi.fn(),
+  setZoom: vi.fn(),
   displays: vi.fn(() => [
     {
       id: 1,

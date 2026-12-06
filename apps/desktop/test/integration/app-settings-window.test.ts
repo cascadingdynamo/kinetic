@@ -26,6 +26,7 @@ import {
 import { removeTestDir } from "./electron-harness.js";
 import { realExtraWindows } from "./extra-windows.js";
 import {
+  NO_OVERFLOW,
   openSettingsOn,
   openSettingsWindow,
   SETTINGS_CLOSED,
@@ -327,6 +328,33 @@ describe.skipIf(!realExtraWindows())("Settings in its own window (#120)", () => 
     await a.waitFor(`${value(FLAG)} === false`, { label: "Ctrl+Z in the pop-out undid the edit" });
     press(w, "Y", ["control"]);
     await a.waitFor(`${value(FLAG)} === true`, { label: "Ctrl+Y in the pop-out redid it" });
+  });
+
+  it("at 200% Interface Size the window's minimum doubles with it, and Settings fits there (review I6)", async () => {
+    app = await launchApp({ size: [1280, 800] });
+    await app.ui(
+      'window.__kineticTest.settings.setValue("kinetic.appearance.uiScale", 2).then(() => 0)',
+    );
+    await app.waitFor("window.devicePixelRatio >= 1.95", { label: "main zoomed to 200%" });
+    const s = await openSettingsWindow(app);
+    // asked for less than its minimum: it keeps the minimum page area (560×420) at 200%
+    await s.setBounds({ ...(await s.bounds()), width: 400, height: 300 });
+    await s.settle();
+    const b = await s.bounds();
+    expect(b.width).toBeGreaterThanOrEqual(1120);
+    expect(b.height).toBeGreaterThanOrEqual(840);
+    expect(await s.ui("window.innerWidth >= 559 && window.innerHeight >= 419")).toBe(true);
+    expect(await s.ui(NO_OVERFLOW)).toBe("ok");
+    // and back at 100% the minimum is the page area's again
+    await app.ui(
+      'window.__kineticTest.settings.setValue("kinetic.appearance.uiScale", 1).then(() => 0)',
+    );
+    await s.waitFor("window.devicePixelRatio < 1.05", { label: "Settings back at 100%" });
+    await s.setBounds({ ...(await s.bounds()), width: 400, height: 300 });
+    await s.settle();
+    const small = await s.bounds();
+    expect(small.width).toBeLessThan(1000);
+    expect(await s.ui(NO_OVERFLOW)).toBe("ok");
   });
 });
 
