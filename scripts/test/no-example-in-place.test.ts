@@ -6,7 +6,8 @@
  * writes, `EXAMPLE_SOURCE` only for read-only reads (a CLI validate, a golden render). This scan
  * refuses a path to `examples/` built by hand, a copy made without the helper, the source handed
  * to the app, and the source handed to a writer outside the app: the `apply` command (its call
- * may span lines) and `applyCalls` / `applyProjectBatch` / `applyProjectOperation`. A test may
+ * may span lines), `applyCalls` / `applyProjectBatch` / `applyProjectOperation`, and the writers
+ * of `.kinetic/`: `ProjectSnapshots`, `withWriteLock` and `ProjectLocalPrefs`. A test may
  * name the source `example` for short, and nothing else, so the scan can follow it.
  */
 import { readdirSync, readFileSync } from "node:fs";
@@ -38,6 +39,10 @@ const WRITERS: { re: RegExp; why: string }[] = [
   {
     re: /\b(?:applyCalls|applyProjectBatch|applyProjectOperation)\(\s*(?:EXAMPLE_SOURCE|example)\b/g,
     why: "a project writer writes into the source",
+  },
+  {
+    re: /\b(?:new\s+ProjectSnapshots\(|withWriteLock\(|ProjectLocalPrefs\.load\()\s*(?:EXAMPLE_SOURCE|example)\b/g,
+    why: "a .kinetic writer (snapshots, the write lock, local prefs) writes into the source",
   },
 ];
 
@@ -75,6 +80,11 @@ describe("tests reach the example only through its helper", () => {
     expect(exampleMisuses('cli("apply", EXAMPLE_SOURCE, b)')).toHaveLength(1);
     expect(exampleMisuses("await applyCalls(EXAMPLE_SOURCE, calls, ctx)")).toHaveLength(1);
     expect(exampleMisuses("applyProjectBatch(\n  example, calls)")).toHaveLength(1);
+    // the writers of .kinetic: snapshots, the write lock, local prefs
+    expect(exampleMisuses("new ProjectSnapshots(EXAMPLE_SOURCE, { io })")).toHaveLength(1);
+    expect(exampleMisuses("await withWriteLock(\n  example, fn)")).toHaveLength(1);
+    expect(exampleMisuses("await ProjectLocalPrefs.load(example)")).toHaveLength(1);
+    expect(exampleMisuses("await ProjectLocalPrefs.load(dir)")).toEqual([]);
     // an alias the scan couldn't follow; `example` it can
     expect(exampleMisuses("const src = EXAMPLE_SOURCE;")).toHaveLength(1);
     expect(exampleMisuses("const example = EXAMPLE_SOURCE;")).toEqual([]);
