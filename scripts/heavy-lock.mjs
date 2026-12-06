@@ -498,11 +498,17 @@ export function liveWaiters(records, d = { alive: pidAlive, start: procStart, st
 }
 
 /**
- * The waiters that can take a turn now (not stopped, not waiting after giving way, not waiting
- * for memory: a job that needs less may go first), in order.
+ * The waiters that can take a turn now, in order: not stopped, not waiting after giving way, and
+ * not waiting for memory it still lacks (one marked `memWait` is eligible again once its need
+ * fits in `availableMb`, so the order holds; until then a job that needs less may go first).
  */
-export const eligible = (order) =>
-  order.filter((w) => !w.stopped && !w.yielding && !waitsForMemory(w));
+export const eligible = (order, availableMb = null) =>
+  order.filter(
+    (w) =>
+      !w.stopped &&
+      !w.yielding &&
+      (!waitsForMemory(w) || (availableMb !== null && w.memWait.needMb <= availableMb)),
+  );
 
 /** With no live holder for this long, every eligible waiter tries too (backstop). */
 export const NO_HOLDER_BACKSTOP_MS = 10_000;
@@ -513,8 +519,8 @@ export const NO_HOLDER_BACKSTOP_MS = 10_000;
  * eligible one does (those ahead are stuck in a way the queue cannot see; flock still lets
  * only one in). Pure.
  */
-export function turnToTry(order, pid, noHolderMs) {
-  const i = eligible(order).findIndex((w) => w.pid === pid);
+export function turnToTry(order, pid, noHolderMs, availableMb = null) {
+  const i = eligible(order, availableMb).findIndex((w) => w.pid === pid);
   return i === 0 || (i > 0 && noHolderMs >= NO_HOLDER_BACKSTOP_MS);
 }
 
@@ -825,7 +831,10 @@ function currentBranch(env) {
 }
 
 /** `--queue` output: the holder, then each waiter in order (checkout, kind, how long). */
-export function queueLines({ holder, waiters, openPrs = null }, now = Date.now()) {
+export function queueLines(
+  { holder, waiters, openPrs = null, availableMb = null },
+  now = Date.now(),
+) {
   const rows = [];
   if (holder) {
     const since = Date.parse(holder.since);
@@ -837,26 +846,29 @@ export function queueLines({ holder, waiters, openPrs = null }, now = Date.now()
       Number.isFinite(since) ? `for ${duration(now - since)}` : "",
     ]);
   }
-  const ready = eligible(waiters);
-  const memory = waiters.filter((w) => waitsForMemory(w) && !w.stopped && !w.yielding);
+  // a memory waiter shows the memory available now (`availableMb`), not what it last saw
+  const ready = eligible(waiters, availableMb);
+  const memory = waiters.filter(
+    (w) => waitsForMemory(w) && !w.stopped && !w.yielding && !ready.includes(w),
+  );
   const yielding = waiters.filter((w) => w.yielding && !w.stopped);
   const stopped = waiters.filter((w) => w.stopped);
   for (const [i, w] of [...ready, ...memory, ...yielding, ...stopped].entries()) {
-    const mem = waitsForMemory(w)
-      ? `, for memory: ${w.memWait.haveMb} MB available, needs ${w.memWait.needMb} MB`
+    const waitingFor = memory.includes(w)
+      ? `, for memory: ${availableMb ?? w.memWait.haveMb} MB available, needs ${w.memWait.needMb} MB`
       : "";
     rows.push([
       w.stopped
         ? "stopped"
         : w.yielding
           ? "gave way"
-          : mem
+          : waitingFor
             ? "memory"
             : placeText(i).replace(/ in line$/, ""),
       String(w.checkout),
       String(w.kind),
       inPrGroup(w, openPrs) ? "PR" : "",
-      `waiting ${duration(now - w.since)}${mem}`,
+      `waiting ${duration(now - w.since)}${waitingFor}`,
     ]);
   }
   if (rows.length === 0) return ["no heavy job is running or waiting"];
@@ -878,10 +890,10 @@ const minutes = (ms) => `${Math.round(ms / MIN_MS)} min`;
  * reasons, each extension's reason, and its progress. Pure.
  */
 export function statusLines(
-  { holder, extendEntries = [], waiters, openPrs = null, priority = "" },
+  { holder, extendEntries = [], waiters, openPrs = null, priority = "", availableMb = null },
   now,
 ) {
-  const lines = queueLines({ holder, waiters, openPrs }, now);
+  const lines = queueLines({ holder, waiters, openPrs, availableMb }, now);
   if (!holder) return lines;
   const name = typeof holder.checkout === "string" ? basename(holder.checkout) : "?";
   const branch = typeof holder.branch === "string" && holder.branch ? ` (${holder.branch})` : "";
@@ -1116,50 +1128,70 @@ async function waitTurn({
     let memSince = null;
     let memReport = 0;
     let memHave = 0;
+    /** Short of memory on its turn: marks this job in the queue and says so (every reportMs). */
+    const noteShort = (have) => {
+      const now = Date.now();
+      memHave = have;
+      if (memSince === null || now - memReport >= reportMs) {
+        queue.mark({ haveMb: have, needMb: need.needMb });
+        log(
+          memoryWaitLine({
+            haveMb: have,
+            need,
+            what,
+            elapsedMs: memSince === null ? 0 : now - t0,
+            biggest: biggestProcesses(),
+          }),
+        );
+        memSince ??= now;
+        memReport = now;
+      }
+    };
     for (;;) {
-      // this job's own memory mark does not take it out of its own turn: it looks again
-      const order = queue
-        .order()
-        .map((w) => (w.pid === process.pid && w.memWait ? { ...w, memWait: undefined } : w));
-      if (readHolder(lock)) holderSeen = Date.now();
-      // the place among those who can take a turn (a stopped waiter is passed over); none
-      // while this job waits for the jobs it gave way to
-      const found = eligible(order).findIndex((w) => w.pid === process.pid);
-      const place = found < 0 ? undefined : found;
-      let waited = false;
-      let myTurn = turnToTry(order, process.pid, Date.now() - holderSeen);
-      // its turn: first the memory it needs (#217); short of it, it stays marked in the queue
-      // (passed over, so a job that needs less goes first) and says what it waits for
-      const have = myTurn && need && need.needMb > 0 ? memory().available : null;
-      if (have !== null && have < need.needMb) {
-        myTurn = false;
-        const now = Date.now();
-        memHave = have;
-        if (memSince === null || now - memReport >= reportMs) {
-          queue.mark({ haveMb: memHave, needMb: need.needMb });
-          log(
-            memoryWaitLine({
-              haveMb: memHave,
-              need,
-              what,
-              elapsedMs: memSince === null ? 0 : now - t0,
-              biggest: biggestProcesses(),
-            }),
-          );
-          memSince ??= now;
-          memReport = now;
-        }
-      } else if (memSince !== null) {
+      const holderNow = readHolder(lock);
+      if (holderNow) holderSeen = Date.now();
+      const availNow = memory().available;
+      const needMb = need?.needMb ?? 0;
+      // Memory is judged only with no live holder: a running job's use is what is missing now,
+      // and this job waits for it in its place. A marked job that fits again, or sees a holder,
+      // drops its mark (#217).
+      if (memSince !== null && (holderNow || availNow >= needMb)) {
         queue.mark(null);
         memSince = null;
         lastPlace = null; // back in line: say so again
+      }
+      // this job's own mark does not take it out of its own turn: it looks again
+      const order = queue
+        .order()
+        .map((w) => (w.pid === process.pid && w.memWait ? { ...w, memWait: undefined } : w));
+      // the place among those who can take a turn (a stopped waiter is passed over); none
+      // while this job waits for the jobs it gave way to
+      const found = eligible(order, availNow).findIndex((w) => w.pid === process.pid);
+      const place = found < 0 ? undefined : found;
+      let waited = false;
+      let myTurn = turnToTry(order, process.pid, Date.now() - holderSeen, availNow);
+      // its turn with no holder but not the memory it needs: it stays marked in the queue
+      // (passed over until its need fits, so a job that needs less goes first) and says so
+      if (!holderNow && needMb > 0 && availNow < needMb && (myTurn || memSince !== null)) {
+        myTurn = false;
+        noteShort(availNow);
       }
       if (myTurn) {
         waited = true;
         holder.stdin.write("try\n");
         const line = await next();
-        if (line === "locked") return;
-        if (line !== "busy") {
+        if (line === "locked") {
+          // the lock came free during the try (the holder just ended): judge memory now, and
+          // short of it, let the lock go again and wait marked
+          const have = needMb > 0 ? memory().available : null;
+          if (have === null || have >= needMb) return;
+          holder.stdin.write("unlock\n");
+          if ((await next()) !== "unlocked") {
+            const why = await exited;
+            throw new Error(`could not let the lock ${lock} go (${why?.message ?? `exit ${why}`})`);
+          }
+          noteShort(have);
+        } else if (line !== "busy") {
           const why = await exited;
           throw new Error(`could not take the lock ${lock} (${why?.message ?? `exit ${why}`})`);
         }
@@ -1983,7 +2015,10 @@ if (isMain(import.meta.url)) {
     process.exit(2);
   }
   if (parsed.mode === "queue" || parsed.mode === "status") {
-    const q = readQueue(process.env, { prune: parsed.mode === "queue" });
+    const q = {
+      ...readQueue(process.env, { prune: parsed.mode === "queue" }),
+      availableMb: memoryNow().available,
+    };
     const lines =
       parsed.mode === "queue"
         ? queueLines(q)

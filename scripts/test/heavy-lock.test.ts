@@ -453,6 +453,24 @@ describe("the memory a job needs (#217)", () => {
     // a malformed mark does not count
     expect(eligible([w(1, { memWait: { haveMb: "x" } })])).toHaveLength(1);
   });
+  it("a memory waiter is eligible again, in its place, once its need fits what is available", () => {
+    const w = (pid: number, needMb?: number) => ({
+      pid,
+      checkout: "c",
+      kind: "suite",
+      since: pid,
+      ...(needMb ? { memWait: { haveMb: 1000, needMb } } : {}),
+    });
+    const order = [w(1, 4800), w(2, 3000), w(3)];
+    const pids = (avail: number) => eligible(order, avail).map((x: { pid: number }) => x.pid);
+    expect(pids(1000)).toEqual([3]);
+    expect(pids(3000)).toEqual([2, 3]);
+    expect(pids(5000)).toEqual([1, 2, 3]);
+    // only the first eligible one tries: the order holds once memory is back
+    expect(turnToTry(order, 1, 0, 5000)).toBe(true);
+    expect(turnToTry(order, 2, 0, 5000)).toBe(false);
+    expect(turnToTry(order, 3, 0, 5000)).toBe(false);
+  });
   it("--queue and status show a memory waiter, with available against needed", () => {
     const lines = queueLines(
       {
@@ -473,6 +491,16 @@ describe("the memory a job needs (#217)", () => {
     expect(lines[0]).toMatch(/^1st\s+b\s+commit\s+waiting 1 min 0 s$/);
     expect(lines[1]).toMatch(
       /^memory\s+a\s+suite\s+waiting 1 min 0 s, for memory: 1900 MB available, needs 4800 MB$/,
+    );
+    // status reads memory now, not what the waiter last wrote; one that fits again is in line
+    const waiters = [
+      { pid: 1, checkout: "a", kind: "suite", since: 0, memWait: { haveMb: 1900, needMb: 4800 } },
+    ];
+    expect(queueLines({ holder: null, waiters, availableMb: 2500 }, 0)[0]).toMatch(
+      /for memory: 2500 MB available, needs 4800 MB$/,
+    );
+    expect(queueLines({ holder: null, waiters, availableMb: 5000 }, 0)[0]).toMatch(
+      /^1st\s+a\s+suite\s+waiting 0 s$/,
     );
   });
   it("the wait line says what it waits for, available against needed, and what uses the most", () => {
@@ -644,6 +672,67 @@ describe("the lock waits for memory in the queue (#217)", () => {
       expect(await a.exited).toBe(0);
     },
     30_000,
+  );
+  it.skipIf(process.platform !== "linux")(
+    "with a live holder, waiters do not judge memory; once it ends they keep their order",
+    async () => {
+      const fake = meminfo(1000);
+      const lock = join(dir, "memory-h.lock");
+      const env = (name: string) => ({
+        KINETIC_HEAVY_LOCK_FILE: lock,
+        KINETIC_TEST_MEMINFO: fake,
+        KINETIC_MIN_MEM_MB: name === "mem-h" ? "0" : "5000",
+        KINETIC_HEAVY_LOCK_REPORT_S: "1",
+      });
+      const h = contender("mem-h", env("mem-h"));
+      await vi.waitFor(() => expect(existsSync(h.marker)).toBe(true), { timeout: 10_000 });
+      const b = contender("mem-b2", env("mem-b2"));
+      await vi.waitFor(() => expect(b.err()).toMatch(/waiting for another Kinetic test run/), {
+        timeout: 10_000,
+      });
+      const c = contender("mem-c2", env("mem-c2"));
+      await vi.waitFor(() => expect(c.err()).toMatch(/waiting for another Kinetic test run/), {
+        timeout: 10_000,
+      });
+      // the holder runs: neither waiter says or marks anything about memory
+      const statusNow = () =>
+        execFileSync(process.execPath, [HELPER, "status"], {
+          env: {
+            ...process.env,
+            ...ISOLATED,
+            KINETIC_HEAVY_LOCK_FILE: lock,
+            KINETIC_TEST_MEMINFO: fake,
+          },
+          encoding: "utf8",
+        });
+      expect(b.err() + c.err()).not.toMatch(/waiting for memory/);
+      expect(statusNow()).not.toMatch(/^memory\s/m);
+      // the holder ends: both are short of memory, say so and are marked
+      end(h.child);
+      expect(await h.exited).toBe(0);
+      await vi.waitFor(
+        () => {
+          expect(b.err(), `b: ${b.err()}\nc: ${c.err()}`).toMatch(
+            /waiting for memory: 1000 MB available/,
+          );
+          expect(c.err(), `b: ${b.err()}\nc: ${c.err()}`).toMatch(
+            /waiting for memory: 1000 MB available/,
+          );
+        },
+        { timeout: 10_000 },
+      );
+      expect(statusNow()).toMatch(/^memory\s.*\n^memory\s/m);
+      // memory frees: the first in line goes first; the second waits for it as a holder
+      meminfo(6000);
+      await vi.waitFor(() => expect(existsSync(b.marker)).toBe(true), { timeout: 10_000 });
+      expect(existsSync(c.marker)).toBe(false);
+      end(b.child);
+      expect(await b.exited).toBe(0);
+      await vi.waitFor(() => expect(existsSync(c.marker)).toBe(true), { timeout: 10_000 });
+      end(c.child);
+      expect(await c.exited).toBe(0);
+    },
+    40_000,
   );
   it.skipIf(process.platform !== "linux")(
     "gives up after the longest wait, naming memory, and runs nothing",
