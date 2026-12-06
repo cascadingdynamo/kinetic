@@ -39,6 +39,9 @@ import { defineSetting } from "../../src/shared/settings/define.js";
 import { copyExample, EXAMPLE_SOURCE } from "../helpers/example.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
 
+/** The files beside project.json, but for `.kinetic` (the write lock's folder, `write-lock.ts`). */
+const besideIt = () => readdirSync(dir).filter((n) => n !== ".kinetic");
+
 const example = join(EXAMPLE_SOURCE, "project.json");
 /** The example as it ships: a version 1 file. */
 const V1 = readFileSync(example, "utf8");
@@ -189,7 +192,7 @@ describe("applyProjectOperation", () => {
     });
     expect(r).toMatchObject({ problem: { key: "project.write.diskFull" }, code: "ENOSPC" });
     expect(read()).toBe(SAMPLE);
-    expect(readdirSync(dir)).toEqual(["project.json"]);
+    expect(besideIt()).toEqual(["project.json"]);
   });
 
   it("retries a rename Windows reports busy, then writes", async () => {
@@ -261,7 +264,7 @@ describe("applyProjectOperation", () => {
     );
     expect(r).toMatchObject({ problem: { key: "project.write.failed" } });
     expect(removed).toHaveLength(1);
-    expect(readdirSync(dir)).toEqual(["project.json"]);
+    expect(besideIt()).toEqual(["project.json"]);
   });
 
   it.skipIf(noChmod)("refuses a read-only project.json and leaves it alone", async () => {
@@ -303,7 +306,7 @@ describe("applyProjectOperation", () => {
     const r = await applyProjectOperation(dir, set("test.prefs.flag", true), failing(step, code));
     expect(r).toMatchObject({ problem: { key }, code });
     expect(read()).toBe(SAMPLE);
-    expect(readdirSync(dir)).toEqual(["project.json"]);
+    expect(besideIt()).toEqual(["project.json"]);
   });
 
   it("a rename that stays busy through every retry is busy, nothing written", async () => {
@@ -322,7 +325,7 @@ describe("applyProjectOperation", () => {
     expect(r).toMatchObject({ problem: { key: "project.write.busy" }, code: "EBUSY" });
     expect(tries).toBeGreaterThan(1);
     expect(read()).toBe(SAMPLE);
-    expect(readdirSync(dir)).toEqual(["project.json"]);
+    expect(besideIt()).toEqual(["project.json"]);
   });
 
   it("an editor saving while the rename is retried: the retry stops and the change runs on its text (fix round 1)", async () => {
@@ -669,11 +672,11 @@ describe("a version 1 project is upgraded on its first change, after a backup", 
       expect(r).toMatchObject({ problem: { key: "project.write.ioFailed" }, code: "EIO" });
     }
     expect(read()).toBe(V1);
-    expect(readdirSync(dir).sort()).toEqual(["project.json", "project.json.backup"]);
+    expect(besideIt().sort()).toEqual(["project.json", "project.json.backup"]);
     expect(readFileSync(join(dir, "project.json.backup"), "utf8")).toBe(V1);
     // and the change that then works uses that backup too
     await applyProjectOperation(dir, set("test.prefs.flag", true));
-    expect(readdirSync(dir).sort()).toEqual(["project.json", "project.json.backup"]);
+    expect(besideIt().sort()).toEqual(["project.json", "project.json.backup"]);
   });
 
   it.skipIf(process.platform === "win32")(
@@ -744,7 +747,7 @@ describe("a version 1 project is upgraded on its first change, after a backup", 
     });
     expect(read()).toBe(V1);
     expect(statSync(file()).mtimeMs).toBe(before);
-    expect(readdirSync(dir)).toEqual(["project.json"]);
+    expect(besideIt()).toEqual(["project.json"]);
   });
 
   it("a backup that fails with no system code is backupFailed, not kept", async () => {
@@ -785,7 +788,7 @@ describe("a version 1 project is upgraded on its first change, after a backup", 
     chmodSync(file(), 0o444);
     const r = await applyProjectOperation(dir, set("test.prefs.flag", true));
     expect(r).toMatchObject({ problem: { key: "project.write.readOnly" } });
-    expect(readdirSync(dir)).toEqual(["project.json"]);
+    expect(besideIt()).toEqual(["project.json"]);
   });
 });
 
@@ -803,7 +806,7 @@ describe("a project from a newer version is read-only", () => {
       });
     }
     expect(read()).toBe(NEWER);
-    expect(readdirSync(dir)).toEqual(["project.json"]);
+    expect(besideIt()).toEqual(["project.json"]);
   });
 
   it("its load payload says so; a current or v1 project's doesn't", async () => {

@@ -48,6 +48,7 @@ describe("an upgrade that can't be written", () => {
       reason: expect.stringContaining("Couldn't write the upgrade to format 2"),
     });
     expect(readFileSync(join(dir, "project.json"), "utf8")).toBe(V1);
-    expect(readdirSync(dir)).toEqual(["project.json"]);
+    // `.kinetic` holds the write lock
+    expect(readdirSync(dir).filter((n) => n !== ".kinetic")).toEqual(["project.json"]);
   });
 });

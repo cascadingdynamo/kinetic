@@ -24,6 +24,8 @@ export type ProjectWriteProblem =
   | { key: "project.write.readOnlyDisk" }
   /** Another program holds the file, through every retry (EBUSY). */
   | { key: "project.write.busy" }
+  /** Another Kinetic (a window, `kinetic apply`) held the project's write lock through the wait. */
+  | { key: "project.write.locked" }
   /** project.json or the project folder is gone (ENOENT, ENOTDIR): a USB stick pulled out. */
   | { key: "project.write.gone" }
   /** Any other error the system named (EIO, say): the code is in Output. */
@@ -62,6 +64,7 @@ const KEYS = new Set<string>([
   "project.write.diskFull",
   "project.write.readOnlyDisk",
   "project.write.busy",
+  "project.write.locked",
   "project.write.gone",
   "project.write.ioFailed",
   "project.write.failed",
@@ -82,6 +85,7 @@ const KEPT = new Set<ProjectWriteProblem["key"]>([
   "project.write.diskFull",
   "project.write.readOnlyDisk",
   "project.write.busy",
+  "project.write.locked",
   "project.write.gone",
   "project.write.ioFailed",
 ]);
@@ -118,6 +122,8 @@ export function projectWriteParts(p: ProjectWriteProblem): {
       };
     case "project.write.busy":
       return { what: t("project.write.busy.what"), fix: t("project.write.busy.fix") };
+    case "project.write.locked":
+      return { what: t("project.write.locked.what"), fix: t("project.write.locked.fix") };
     case "project.write.gone":
       return { what: t("project.write.gone.what"), fix: t("project.write.gone.fix") };
     case "project.write.ioFailed":

@@ -111,6 +111,16 @@ export const errorsAndWrites = {
     slot: "errorFix",
     note: "Follows 'Couldn't save project.json: …' (another program holds it). The change stays on screen, marked unsaved, and is written on the next change or with the command Retry Save (its menu name, keep it the same).",
   },
+  "project.write.locked.what": {
+    text: "Couldn't save project.json: another Kinetic is writing it.",
+    slot: "errorWhat",
+    note: "Error toast, first sentence: a change couldn't be written to the project's file project.json because another Kinetic (a second window, or the kinetic command line run by an agent) kept writing the same project for several seconds. project.json and Kinetic are names: keep them as they are.",
+  },
+  "project.write.locked.fix": {
+    text: "Changes are kept: choose “Retry Save” once it has finished.",
+    slot: "errorFix",
+    note: "Follows 'Couldn't save project.json: another Kinetic is writing it.' The change stays on screen, marked unsaved, and is written on the next change or with the command Retry Save (its menu name, keep it the same).",
+  },
   "project.write.gone.what": {
     text: "Couldn't save project.json: it or its folder is missing.",
     slot: "errorWhat",

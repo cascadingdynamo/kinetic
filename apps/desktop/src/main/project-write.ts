@@ -9,8 +9,10 @@
  * while Windows reports the file busy, the file read again before each retry: an editor that held
  * it while saving wins as below). Just before the rename the file is read again: if another
  * program saved it meanwhile, the operation runs again on the new text, so an outside edit is not
- * written over; after `ATTEMPTS` tries the change is refused. (An edit saved in the instant
- * between that read and the rename can still be lost: no portable file lock closes that gap.) A symlinked project.json is written
+ * written over; after `ATTEMPTS` tries the change is refused. (An edit another program saved in
+ * the instant between that read and the rename can still be lost: no portable file lock closes
+ * that gap. Between two Kinetics it is closed: each write holds `.kinetic/write.lock` from its
+ * read through its rename, `write-lock.ts`, and one held too long refuses as `locked`.) A symlinked project.json is written
  * through to its target (the link stays), the file keeps its mode, and a read-only file is refused.
  * The watcher's reload follows as for any edit.
  *
@@ -70,6 +72,7 @@ import {
   readOnlyOf,
   upgradeForReading,
 } from "./project-upgrade.js";
+import { WriteLocked, type WriteLockSeam, withWriteLock } from "./write-lock.js";
 
 let tmpCount = 0;
 
@@ -460,6 +463,8 @@ export async function applyProjectBatch(
         backup), with the bytes read: the snapshot (`snapshots.ts`). A failure in it never stops
         the change. */
     beforeWrite?: BeforeWrite;
+    /** The write lock's seam (`write-lock.ts`), for tests. */
+    lock?: WriteLockSeam;
   } = {},
 ): Promise<ProjectBatchResult> {
   const io = ioOf(ioPart);
@@ -472,19 +477,31 @@ export async function applyProjectBatch(
     } catch {
       // missing (or a dangling link): the read below says so
     }
-    return applyNow(
-      file,
-      named,
-      calls,
-      io,
-      checkInverse,
-      exact,
-      ctx,
-      watch,
-      o.flip === true,
-      o.beforeWrite,
-      o.unheard ?? [],
-    );
+    // another Kinetic (the app, `kinetic apply`) writing this project waits for this one, from
+    // the read through the rename (`write-lock.ts`)
+    try {
+      return await withWriteLock(
+        dir,
+        () =>
+          applyNow(
+            file,
+            named,
+            calls,
+            io,
+            checkInverse,
+            exact,
+            ctx,
+            watch,
+            o.flip === true,
+            o.beforeWrite,
+            o.unheard ?? [],
+          ),
+        { io, ...o.lock },
+      );
+    } catch (e) {
+      if (e instanceof WriteLocked) return refuse({ key: "project.write.locked" }, e.message);
+      throw e;
+    }
   });
 }
 
