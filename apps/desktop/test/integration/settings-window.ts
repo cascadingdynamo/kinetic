@@ -19,6 +19,11 @@ export async function settingsWindow(
   o: { animations?: false } = {},
 ): Promise<WindowDriver> {
   await a.waitFor(SETTINGS_OPEN, { label: "Settings' window open" });
+  // open is done once it has the focus: the system gives a new window the focus when it maps it,
+  // later than the open under load (review M9), and keys and focus reads before then go wrong
+  await a.waitFor('window.__kineticWindows.current() === "settings"', {
+    label: "Settings' window has the focus",
+  });
   const s = a.win("settings");
   await s.waitFor(SETTINGS_SHOWN, { label: "Settings drawn" });
   if (o.animations !== false)

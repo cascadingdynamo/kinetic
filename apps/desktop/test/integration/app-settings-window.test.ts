@@ -158,7 +158,7 @@ describe.skipIf(!realExtraWindows())("Settings in its own window (#120)", () => 
       },
     );
     // in main: the project's edit, never the setting
-    await a.ui("window.focus(), 0");
+    await a.focusMain();
     press(a, "Z", ["control"]);
     await a.waitFor(`${value(FLAG)} === false`, { label: "main's Ctrl+Z undid the edit" });
     await a.whenSettled();
@@ -175,7 +175,7 @@ describe.skipIf(!realExtraWindows())("Settings in its own window (#120)", () => 
     await a.whenSettled(); // written before it is read
     expect(JSON.parse(readFileSync(file, "utf8")).prefs).toEqual({ [FLAG]: true });
     // one history: main's Ctrl+Z takes it back, and the Project tab shows that at once
-    await a.ui("window.focus(), 0");
+    await a.focusMain();
     press(a, "Z", ["control"]);
     await a.waitFor(`${value(FLAG)} === false`, { label: "main's Ctrl+Z undid it" });
     await s.waitFor(
@@ -295,7 +295,7 @@ describe.skipIf(!realExtraWindows())("Settings in its own window (#120)", () => 
     app = await launchApp({ size: [1280, 800], settingsFile: join(out, "kinetic-settings.json") });
     const s = await openSettingsWindow(app);
     // back to main, as a click on it would; its palette runs the export
-    await app.ui("window.focus(), 0");
+    await app.focusMain();
     await app.waitFor(`${W}.current() === "main"`, { label: "main is current" });
     press(app, "K", ["control"]);
     await app.waitFor("!!document.querySelector('[data-palette] input')");

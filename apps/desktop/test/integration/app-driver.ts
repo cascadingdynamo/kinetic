@@ -59,6 +59,7 @@ type Cmd =
   | { id: number; cmd: "reducedMotion"; on: boolean }
   | { id: number; cmd: "axNode"; selector: string }
   | { id: number; cmd: "crashRenderer" }
+  | { id: number; cmd: "focusMain" }
   | { id: number; cmd: "rendererPid" }
   | { id: number; cmd: "reload"; timeoutMs: number }
   | { id: number; cmd: "windows" }
@@ -822,6 +823,15 @@ startWindowApp({
           return { ok: true };
         });
       }
+      case "focusMain":
+        // Main gains the focus, as Alt+Tab or a click gives it. The test's main window is
+        // off-screen: its page keeps the focus it was given at launch whatever window the system
+        // focuses after, so it never hears a focus event of its own; it is sent the one the
+        // system sends a shown window (the window layer's current window follows it, open.ts).
+        app.window.focus();
+        wc.focus();
+        await wc.executeJavaScript("window.dispatchEvent(new FocusEvent('focus')), 0");
+        return { ok: true };
       case "crashRenderer":
         // Killed from outside, as the OS or an out-of-memory killer would; forcefullyCrashRenderer
         // hangs here without ever reporting the process gone. Counted as the test's own loss.

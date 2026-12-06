@@ -399,6 +399,9 @@ export interface AppHarness {
   ): Promise<void>;
   /** Reloads the UI window's page (from main) and returns once the new page has loaded. */
   reload(): Promise<void>;
+  /** The main window gains the focus, as Alt+Tab or a click on it gives it (from an extra
+      window: main's page then hears focus and is the current window). */
+  focusMain(): Promise<void>;
   /** Makes the UI window's renderer process crash. */
   crashRenderer(): Promise<void>;
   /** The UI window's renderer process id, for a test that ends it from outside the app (as the
@@ -662,6 +665,9 @@ export async function launchApp(o: {
     },
     async reload() {
       await driver.call({ cmd: "reload", timeoutMs: OPEN_WAIT_MS });
+    },
+    async focusMain() {
+      await driver.call({ cmd: "focusMain" });
     },
     async crashRenderer() {
       await driver.call({ cmd: "crashRenderer" });

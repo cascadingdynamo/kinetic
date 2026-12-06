@@ -346,7 +346,11 @@ describe("the restart prompt and badge", () => {
         // still open, the one notice in its footer
         expect(await app.ui(SETTINGS_OPEN)).toBe(true);
         expect(await s.ui(PROMPT)).toBe(false);
-        expect(await app.ui("window.__kineticTest.toasts()")).toEqual([]);
+        // the restart's failure is said once, there (main's own once-a-session "couldn't save
+        // settings" toast for the failed write is another event, as on main's restart path)
+        expect(await app.ui("window.__kineticTest.toasts()")).not.toContainEqual(
+          expect.stringMatching(/^Couldn't save before restarting/),
+        );
         expect(await app.restarts()).toEqual([]);
       } finally {
         chmodSync(profile, 0o755);
