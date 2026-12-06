@@ -27,6 +27,19 @@ export type HostWindow = Window & typeof globalThis;
 /** The page's own window (the main one), where there is one. */
 const pageWindow = (): HostWindow => window;
 
+/**
+ * The main window, on purpose: for what is the main window's own and never moves (the dock's drag,
+ * the app-wide trackers started at load, the main window's key handler). Everything shown in a
+ * window asks its element instead (`hostWindow`).
+ */
+export function mainWindow(): HostWindow {
+  return pageWindow();
+}
+/** The main window's document, on purpose (see `mainWindow`). */
+export function mainDocument(): Document {
+  return globalThis.document;
+}
+
 /** The document `node` is in (a document is its own); the main window's when there is none. */
 export function hostDocument(node: Node | null | undefined): Document {
   if (node) {

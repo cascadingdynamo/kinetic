@@ -211,7 +211,6 @@ export function Scrubber({
     if (part === "head") move(e.clientX);
     abort.current = wireScrub({
       target: e.currentTarget,
-      keys: window,
       scrub,
       pointerId: e.pointerId,
     });

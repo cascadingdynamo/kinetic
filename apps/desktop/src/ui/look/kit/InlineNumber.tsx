@@ -528,7 +528,6 @@ function InlineNumberField(props: InlineNumberFieldProps) {
     );
     abortScrub.current = wireScrub({
       target: e.currentTarget,
-      keys: window,
       scrub: g,
       onClick,
       pointerId: e.pointerId,

@@ -13,8 +13,14 @@
  *   `Document`: a node made in another window's document has that window's prototypes, so the
  *   main realm's class says no; tell it by the node (`isHTMLElement`, `isElement`, `isNode`) or
  *   by its own window's class (`x instanceof hostWindow(x).HTMLInputElement`).
+ * - the page's `window` or `document` handed on as a value (`keys: window`, `listen(document, f)`,
+ *   `(doc = document)`), `globalThis.document`/`globalThis.window` and `self.`;
+ * - a bare `addEventListener(`, `removeEventListener(`, `dispatchEvent(`, `getSelection(`,
+ *   `devicePixelRatio` or `visualViewport` (the global object's: the main window's);
+ * - `instanceof KeyboardEvent` (any `…Event`): an event from another window is of its realm.
  * "Bare" means not a member of something else: `win.requestAnimationFrame(` and `el.ownerDocument`
- * are fine. A read through an alias (`const d = document`, `globalThis.document`) is left to review.
+ * are fine. A read through a local alias (`const w = win; w.x`) is left to review. Where the main
+ * window is meant, say so: `mainWindow()`/`mainDocument()` (host-window.ts).
  * The main window's own shell (`main.tsx`, `shell/App.tsx`) and the window layer (`ui/windows/`) are
  * exempt; other lines not yet moved are listed in apps/desktop/test/main-document-opt-outs.ts.
  */
@@ -22,6 +28,7 @@ import { maskAllStrings, stripComments } from "./sleep-scan.js";
 
 /** Files and folders (ending `/`) that are the main window's own or the window layer. */
 export const MAIN_DOCUMENT_FREE = [
+  "apps/desktop/src/ui/look/kit/host-window.ts",
   "apps/desktop/src/ui/main.tsx",
   "apps/desktop/src/ui/shell/App.tsx",
   "apps/desktop/src/ui/windows/",
@@ -60,6 +67,35 @@ const RULES: { re: RegExp; text: (m: RegExpMatchArray) => string }[] = [
     re: /\bnew\s+(ResizeObserver|IntersectionObserver)\s*\(/g,
     text: (m) => `new ${m[1]}(`,
   },
+  // the page's window or document handed on as a value: `keys: window`, `listen(document, f)`,
+  // `(doc = document)`, `"x" in window` (`typeof window` asks whether there is one: not a use)
+  {
+    re: new RegExp(
+      `(?<!typeof\\s+)${BARE}(window|document)(?=\\s*(?:[,)\\]};=]|\\?\\?)|[ \\t]*$)`,
+      "gm",
+    ),
+    text: (m) => m[1] as string,
+  },
+  // the global object's own listeners and reads: the main window's
+  {
+    re: new RegExp(
+      `${BARE}(addEventListener|removeEventListener|dispatchEvent|getSelection)\\s*\\(`,
+      "g",
+    ),
+    text: (m) => `${m[1]}(`,
+  },
+  {
+    re: new RegExp(`${BARE}(devicePixelRatio|visualViewport)\\b`, "g"),
+    text: (m) => m[1] as string,
+  },
+  // an event from another window is that window's realm too
+  { re: /\binstanceof\s+(\w*Event)\b/g, text: (m) => `instanceof ${m[1]}` },
+  // the same globals by another name
+  {
+    re: new RegExp(`${BARE}globalThis\\s*\\??\\.\\s*(document|window)\\b`, "g"),
+    text: (m) => `globalThis.${m[1]}`,
+  },
+  { re: new RegExp(`${BARE}self\\s*\\??\\.`, "g"), text: () => "self." },
 ];
 
 const exempt = (file: string) =>

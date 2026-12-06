@@ -67,6 +67,38 @@ describe("scanMainDocument: each rule, at its line", () => {
       "if (t instanceof HTMLInputElement) f();",
       "if (t instanceof hostWindow(t).HTMLInputElement) f();",
     ],
+    // the page's window or document handed on as a value (review T1)
+    ["window", "wireScrub({ keys: window, move });", "wireScrub({ keys: hostWindow(el), move });"],
+    ["document", 'listen(document, "keydown", f);', 'listen(hostDocument(el), "keydown", f);'],
+    ["document", "function f(doc = document) {}", "function f(doc = hostDocument(null)) {}"],
+    ["window", 'const has = "focus" in window;', 'const has = "focus" in mainWindow();'],
+    ["window", "const w = window ?? null;", "const w = win ?? null;"],
+    ["window", "const w = window", "const w = mainWindow()"],
+    ["addEventListener(", 'addEventListener("keydown", f);', 'win.addEventListener("keydown", f);'],
+    [
+      "removeEventListener(",
+      'removeEventListener("keydown", f);',
+      'win.removeEventListener("keydown", f);',
+    ],
+    [
+      "getSelection(",
+      "const sel = getSelection();",
+      "const sel = hostDocument(el).getSelection();",
+    ],
+    ["devicePixelRatio", "const r = devicePixelRatio;", "const r = win.devicePixelRatio;"],
+    ["visualViewport", "const v = visualViewport;", "const v = win.visualViewport;"],
+    [
+      "instanceof KeyboardEvent",
+      "if (e instanceof KeyboardEvent) f();",
+      'if (typeof (e as KeyboardEvent).key === "string") f();',
+    ],
+    [
+      "globalThis.document",
+      "const d = globalThis.document.body;",
+      "const d = hostDocument(null).body;",
+    ],
+    ["globalThis.window", "const w = globalThis.window;", "const w = mainWindow();"],
+    ["self.", "self.requestAnimationFrame(f);", "win.requestAnimationFrame(f);"],
   ];
   for (const [rule, bad, good] of rules) {
     it(`${rule} is found at its line, and the own-window form is clean`, () => {
@@ -95,7 +127,7 @@ describe("scanMainDocument: each rule, at its line", () => {
       "/* document.body */",
       'run("window.show.checks");',
       "const k = `window.show.${id}`;",
-      "if (typeof window !== 'undefined') trackKeystrokes(window);",
+      "if (typeof window !== 'undefined') trackKeystrokes(mainWindow());",
       "const doc = el.ownerDocument; doc.body.append(x);",
       "const myWindow = 1; myDocument.x = 2; win.requestAnimationFrame(f);",
       "const t = `${document.title}`;", // 8

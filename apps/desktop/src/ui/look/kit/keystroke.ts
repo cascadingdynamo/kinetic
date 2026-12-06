@@ -17,6 +17,8 @@
  * last resort, but nothing relies on it now that the openers cancel their keydowns.
  */
 
+import { mainWindow } from "./host-window.js";
+
 /** The keys held now, by `code` (the key's place, the same in all three events). */
 const held = new Set<string>();
 /** The keys whose rest is dropped, until each one's keyup. */
@@ -92,4 +94,5 @@ export function endHeldKeystrokes(): void {
 }
 
 // the main window's own; WindowFrame starts it in each extra window
-if (typeof window !== "undefined" && "addEventListener" in window) trackKeystrokes(window);
+if (typeof window !== "undefined" && "addEventListener" in mainWindow())
+  trackKeystrokes(mainWindow());

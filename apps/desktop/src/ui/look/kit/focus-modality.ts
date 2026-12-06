@@ -7,7 +7,7 @@
  * gives back (`restoreFocus`, when an editor, dialog or menu closes) keeps how that element was
  * reached before, so a control reached with the mouse still lets Space play.
  */
-import { hostDocument, isHTMLElement } from "./host-window.js";
+import { hostDocument, isHTMLElement, mainWindow } from "./host-window.js";
 
 export type Modality = "keyboard" | "pointer";
 
@@ -155,4 +155,5 @@ export function isParkedFocus(el: unknown): boolean {
 }
 
 // the main window's own; WindowFrame starts it in each extra window
-if (typeof window !== "undefined" && "addEventListener" in window) trackFocusModality(window);
+if (typeof window !== "undefined" && "addEventListener" in mainWindow())
+  trackFocusModality(mainWindow());

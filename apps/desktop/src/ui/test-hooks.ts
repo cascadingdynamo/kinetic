@@ -1,5 +1,7 @@
 /** Test handles on `window`: only the integration driver, or KINETIC_TEST_HOOKS=1, turns them on. */
+
 import type { UiText } from "../shared/strings/index.js";
+import { mainWindow } from "./look/kit/host-window.js";
 
 type HookName =
   | "__kineticCompactHint"
@@ -216,7 +218,7 @@ export interface TestKindOptions {
  * is a window's `Window`, which the harness's `a.win(key).ui` runs against; what main told the
  * page about the windows (close requests, held closes, places) is recorded.
  */
-export function installWindowsTestHook(door: WindowsDoor, target: Window = window): void {
+export function installWindowsTestHook(door: WindowsDoor, target: Window = mainWindow()): void {
   const bridge = target.kinetic;
   if (bridge?.app?.testHooks !== true || !bridge.windows) return;
   const closeRequests: string[] = [];

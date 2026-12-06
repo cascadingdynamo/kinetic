@@ -7,10 +7,12 @@
  * that throws stops the signal too, either way failing the smoke run. An extension that fails to
  * start does not: it is reported and the shell carries on.
  */
+
 import { noticeText } from "../../shared/notices.js";
 import type { UiText } from "../../shared/strings/index.js";
 import { installCommandErrorReporter } from "../command-errors.js";
 import { installKeyHandler } from "../commands/registry.js";
+import { mainWindow } from "../look/kit/host-window.js";
 import { watchChecksForOutput } from "../output/events.js";
 import { startPlayback } from "../panels/preview/playback.js";
 import { connectProject } from "../project.js";
@@ -27,7 +29,7 @@ export function startShell(toast: (text: UiText<"toast">, tone: "warn") => void)
   const offPlayback = startPlayback();
   const offErrors = installCommandErrorReporter();
   const offOutputEvents = watchChecksForOutput();
-  const offKeys = installKeyHandler(window);
+  const offKeys = installKeyHandler(mainWindow());
   // the user's close of an extra window (its X, Alt+F4) asks its kind what it means
   const offWindows = startWindows();
   // What went wrong at start (a settings file reset, say): one toast per notice, each once. The

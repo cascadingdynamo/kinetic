@@ -2,6 +2,7 @@
 
 import { t } from "../../shared/strings/index.js";
 import { canRedo, canUndo, redo, undo } from "../history.js";
+import { mainWindow } from "../look/kit/host-window.js";
 import { registerCommandEntries } from "../palette/commands-provider.js";
 import { registerSettingCommands, registerSettingEntries } from "../settings/palette.js";
 import { restartKinetic, sayRestartFailed } from "../settings/restart.js";
@@ -37,7 +38,7 @@ export function registerDefaultCommands(): () => void {
     clearTimeout(settle);
     settle = setTimeout(() => void refreshFullScreen(), RESIZE_SETTLE_MS);
   };
-  const win = typeof window === "undefined" ? undefined : window;
+  const win = typeof window === "undefined" ? undefined : mainWindow();
   win?.addEventListener?.("resize", onResize);
   const defs: Command[] = [
     {

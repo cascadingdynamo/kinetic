@@ -96,8 +96,8 @@ describe("the UI code", () => {
     const text = readFileSync(file, "utf8");
     expect(findWindowOpens(text)).toEqual([]);
     const broken = text.replace(
-      "const offKeys = installKeyHandler(window);",
-      'const offKeys = installKeyHandler(window); window.open("x", "y");',
+      "const offKeys = installKeyHandler(mainWindow());",
+      'const offKeys = installKeyHandler(mainWindow()); window.open("x", "y");',
     );
     expect(broken).not.toBe(text);
     expect(findWindowOpens(broken).map((f) => f.text)).toEqual(["window.open("]);

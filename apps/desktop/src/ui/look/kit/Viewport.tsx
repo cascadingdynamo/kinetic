@@ -284,7 +284,6 @@ export function useViewport(o: ViewportOptions): ViewportApi {
     setPanning(true);
     abort.current = wireScrub({
       target: e.currentTarget,
-      keys: window,
       pointerId: e.pointerId,
       scrub: {
         started: true,
