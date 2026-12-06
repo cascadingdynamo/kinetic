@@ -42,6 +42,14 @@
   /* the room below the last lane is the lanes' too: a click there clears the selection */
   min-height: 100%;
 }
+/* "No tracks", over the empty lanes (never after them, which would add a scroll) */
+.k-tl-empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
 /* the header column's divider, a column of its own in both rows */
 .k-tl-divider {
   background: var(--k-line);

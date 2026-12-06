@@ -56,14 +56,14 @@ const BIG = {
   })),
 };
 
-async function openTimeline(dir: string): Promise<AppHarness> {
+async function openTimeline(dir: string, clips = true): Promise<AppHarness> {
   const a = await launchApp({ size: [1280, 800], folder: dir });
   apps.push(a);
   await vi.waitFor(async () => expect(await a.ui(`!!${STORE}.project`)).toBe(true), {
     timeout: OPEN_WAIT_MS,
   });
   await a.ui("window.__kineticTest.api.runCommand('window.show.timeline').then(() => 0)");
-  await a.waitFor(`!!document.querySelector('${TL} [data-clip]')`);
+  await a.waitFor(`!!document.querySelector('${TL} ${clips ? "[data-clip]" : ".k-tl-body"}')`);
   await a.settle();
   return a;
 }
@@ -162,6 +162,20 @@ describe("the Timeline panel", () => {
     );
     const after = await Promise.all(parts.map((p) => a.ui(rectOf(p))));
     expect(after).toEqual(before);
+  });
+
+  it("says a project has no tracks where it shows, with nothing to scroll", async () => {
+    const a = await openTimeline(project({ ...BIG, tracks: [] }), false);
+    await a.waitFor(`!!document.querySelector('${TL} .k-empty')`);
+    const body = (await a.ui(rectOf(`${TL} .k-tl-body`))) as Box;
+    const msg = (await a.ui(rectOf(`${TL} .k-empty`))) as Box;
+    expect(msg.y).toBeGreaterThanOrEqual(body.y);
+    expect(msg.y + msg.h).toBeLessThanOrEqual(body.y + body.h);
+    expect(
+      await a.ui(
+        `(() => { const b = document.querySelector('${TL} .k-tl-body'); return b.scrollHeight <= b.clientHeight })()`,
+      ),
+    ).toBe(true);
   });
 
   it("draws only what shows of a 500-clip project, and the rest as it scrolls into view", async () => {

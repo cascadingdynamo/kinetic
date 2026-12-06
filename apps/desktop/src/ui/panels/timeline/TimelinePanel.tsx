@@ -230,7 +230,12 @@ function TimelineBody() {
             />
           </Viewport>
         </div>
-        {empty && <EmptyState title={t("timeline.noTracks")} />}
+        {empty && (
+          // over the lanes, not after them: it shows where the tracks would be, with no scroll
+          <div className="k-tl-empty">
+            <EmptyState title={t("timeline.noTracks")} />
+          </div>
+        )}
       </div>
     </div>
   );
