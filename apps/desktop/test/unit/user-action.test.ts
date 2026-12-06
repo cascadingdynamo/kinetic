@@ -98,6 +98,22 @@ describe("startedByUser", () => {
     expect(startedByUser("a")).toBe(false);
   });
 
+  it("a held key's auto-repeat is no new press: it neither ends a run nor moves the last press (M1)", () => {
+    let release!: () => void;
+    const run = commandRun("a", () => new Promise<void>((r) => (release = r)));
+    noteUserInput({ isTrusted: true, target: inside("data-panel-host", "a.panel") });
+    void run();
+    // the shortcut's key, still held, repeats after the run began, wherever focus is
+    noteUserInput({
+      isTrusted: true,
+      target: null,
+      timeStamp: performance.now() + 1,
+      repeat: true,
+    });
+    expect(startedByUser("a")).toBe(true);
+    release();
+  });
+
   it("the press that ran a command doesn't end it, though it is noted after the run began", () => {
     const pressedAt = performance.now();
     let seen: boolean | undefined;

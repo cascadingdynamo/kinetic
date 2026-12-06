@@ -56,14 +56,19 @@ export function ownerOfTarget(target: unknown): string | null {
  * Records where a trusted pointer or key press landed (exported for tests), and ends every
  * command run of another owner that started before the press (`timeStamp`, the event's time on the
  * `performance.now()` clock): the user moved on. A run the same press started (a shortcut's handler
- * may run before this listener) has a later start, so it stays.
+ * may run before this listener) has a later start, so it stays. A held key's auto-repeat is no
+ * new press and is ignored.
  */
 export function noteUserInput(e: {
   isTrusted: boolean;
   target: unknown;
   timeStamp?: number;
+  /** A held key's auto-repeat (`KeyboardEvent.repeat`). */
+  repeat?: boolean;
 }): void {
-  if (!e.isTrusted) return;
+  // an auto-repeat is the same press still held (often the shortcut that ran the command),
+  // not the user moving on
+  if (!e.isTrusted || e.repeat === true) return;
   lastInputOwner = ownerOfTarget(e.target);
   // no time (a test's plain object): after every run so far
   const at = typeof e.timeStamp === "number" ? e.timeStamp : Number.POSITIVE_INFINITY;
