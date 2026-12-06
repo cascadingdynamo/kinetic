@@ -38,6 +38,7 @@ describe("a question asked from another window", () => {
       current: () => "settings",
       kindOf: (k) => k,
       documentOf: (k) => (k === MAIN_WINDOW ? main : settings) as unknown as Document,
+      drawsUi: () => true,
       focus: () => {},
     });
     void confirm({ title: "t" as never, action: "a" as never });

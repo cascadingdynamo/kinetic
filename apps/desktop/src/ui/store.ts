@@ -10,7 +10,7 @@ import { t } from "../shared/strings/index.js";
 import type { LoadPayload } from "../worker/protocol.js";
 import type { ToastAction, ToastTone } from "./look/kit/Toast.js";
 import type { Text } from "./look/kit/text.js";
-import { currentWindowKey, onWindowClosed } from "./window-scope.js";
+import { onWindowClosed, uiWindowKey } from "./window-scope.js";
 
 export type Speed = 1 | 2 | 4 | -1 | -2 | -4;
 /**
@@ -279,7 +279,8 @@ export const useStore = create<StoreState>()((set, get) => ({
   },
 
   toast(text, tone, actions) {
-    const at = currentWindowKey();
+    // a bare window (the clean preview) draws no toasts: they show in main then
+    const at = uiWindowKey();
     set((s) => ({
       // The same words again in the same window replace the old toast (a burst of saves shows
       // one, not a stack).

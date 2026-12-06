@@ -16,6 +16,8 @@ import {
   type WindowLayer,
 } from "./open.js";
 
+import { getWindowKind } from "./registry.js";
+
 export { registerWindowKind, type WindowKind } from "./registry.js";
 export type { AppWindowRef, OpenWindowOptions };
 export { MAIN_WINDOW };
@@ -38,6 +40,10 @@ function windows(): WindowLayer {
       current: () => made.currentWindowKey(),
       kindOf: (key) => (key === MAIN_WINDOW ? MAIN_WINDOW : made.getWindow(key)?.kind),
       documentOf: (key) => (key === MAIN_WINDOW ? document : made.getWindow(key)?.win.document),
+      drawsUi: (key) => {
+        const open = made.getWindow(key);
+        return open !== undefined && getWindowKind(open.kind)?.chrome === "tool";
+      },
       focus: (key) => made.focusWindow(key),
     });
     layer = made;

@@ -278,6 +278,7 @@ describe("commands per window (plan Task 5)", () => {
       current: () => current,
       kindOf: (k) => (k === MAIN_WINDOW ? MAIN_WINDOW : k.split(":")[0]),
       documentOf: () => undefined,
+      drawsUi: () => true,
       focus: () => {},
     });
   };

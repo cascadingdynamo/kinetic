@@ -21,6 +21,9 @@ export interface WindowScope {
   kindOf(key: string): string | undefined;
   /** An open window's document; undefined when it is not open. */
   documentOf(key: string): Document | undefined;
+  /** Whether an open window draws the app's own UI (toasts, overlays, questions): the main
+      window and every `"tool"` window; not a `"bare"` one (the clean preview), nor a closed one. */
+  drawsUi(key: string): boolean;
   /** Brings a window forward and gives it the focus. */
   focus(key: string): void;
 }
@@ -29,6 +32,7 @@ const MAIN_ONLY: WindowScope = {
   current: () => MAIN_WINDOW,
   kindOf: (key) => (key === MAIN_WINDOW ? MAIN_WINDOW : undefined),
   documentOf: (key) => (key === MAIN_WINDOW ? mainDocument() : undefined),
+  drawsUi: (key) => key === MAIN_WINDOW,
   focus: () => {},
 };
 let scope: WindowScope = MAIN_ONLY;
@@ -50,6 +54,25 @@ export function setWindowScope(s: WindowScope): () => void {
  */
 export function currentWindowKey(): string {
   return running ?? scope.current();
+}
+
+/**
+ * The window the app's own UI shows in now: the current window when it draws UI, else the main
+ * window (review F1). A toast, an overlay, an ask or a question raised while the clean preview is
+ * current goes to main: never to a window that draws none of them.
+ */
+export function uiWindowKey(): string {
+  return uiWindowOf(currentWindowKey());
+}
+
+/** `key` when that window draws the app's UI, else the main window. */
+export function uiWindowOf(key: string): string {
+  return key === MAIN_WINDOW || scope.drawsUi(key) ? key : MAIN_WINDOW;
+}
+
+/** Whether the window `key` draws the app's UI (see `WindowScope.drawsUi`). */
+export function drawsUi(key: string): boolean {
+  return key === MAIN_WINDOW || scope.drawsUi(key);
 }
 
 /** Runs `fn` with `key` as the current window (a shortcut pressed in that window). */

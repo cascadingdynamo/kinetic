@@ -15,7 +15,13 @@ import { applies } from "../machine-facts.js";
 import { isOnScreen, subscribeOnScreen } from "../panels/on-screen.js";
 import { getPanel, panelName } from "../panels/registry.js";
 import { useStore } from "../store.js";
-import { currentWindowKey, MAIN_WINDOW, runInWindow, windowKindOf } from "../window-scope.js";
+import {
+  currentWindowKey,
+  drawsUi,
+  MAIN_WINDOW,
+  runInWindow,
+  windowKindOf,
+} from "../window-scope.js";
 import { canonicalShortcut, eventToShortcut } from "./keys.js";
 
 /**
@@ -224,7 +230,9 @@ function scopesMeet(a: Command, b: Command): boolean {
 /** Whether `c` runs in the window `windowKey` (its kind is one of `c.windows`). */
 export function runsInWindow(c: Pick<Command, "windows">, windowKey: string): boolean {
   const scope = scopeOf(c);
-  if (scope === "any") return true;
+  // a bare window (the clean preview) runs only what names its kind: it draws nothing the app's
+  // own commands open (review F1)
+  if (scope === "any") return drawsUi(windowKey);
   const kind = windowKey === MAIN_WINDOW ? MAIN_WINDOW : windowKindOf(windowKey);
   return kind !== undefined && scope.includes(kind);
 }

@@ -10,7 +10,7 @@ import { useSyncExternalStore } from "react";
 import type { Tab } from "../../shared/settings/types.js";
 import { closeHeld } from "../look/kit/close-guard.js";
 import type { Text } from "../look/kit/text.js";
-import { currentWindowKey, MAIN_WINDOW, onWindowClosed } from "../window-scope.js";
+import { MAIN_WINDOW, onWindowClosed, uiWindowKey } from "../window-scope.js";
 import { isOverlay, type OverlayId, subscribeOverlays } from "./overlay-registry.js";
 
 /** The open overlay's id, or null. The ids are those overlays declare (`OverlayIds`). */
@@ -66,8 +66,9 @@ const subscribe = (l: () => void) => {
 const notify = () => {
   for (const l of [...listeners]) l();
 };
-/** Where an overlay call acts: the window named, else the current one. */
-const where = (o?: { in?: string }) => o?.in ?? currentWindowKey();
+/** Where an overlay call acts: the window named, else the current one (main while a bare window
+    is current: it draws no overlays). */
+const where = (o?: { in?: string }) => o?.in ?? uiWindowKey();
 // an overlay removed while open (an extension stopped, a test's dispose) is closed everywhere
 subscribeOverlays(() => {
   let gone = false;
@@ -102,7 +103,7 @@ export function toggleOverlay(o: Exclude<Overlay, null>, opts?: { in?: string })
   setOverlay(getOverlay(where(opts)) === o ? null : o, opts);
 }
 /** A window's open overlay (the current window's unless named), outside React. */
-export function getOverlay(windowKey: string = currentWindowKey()): Overlay {
+export function getOverlay(windowKey: string = uiWindowKey()): Overlay {
   return open.get(windowKey)?.overlay ?? null;
 }
 /** The open overlay of the window `windowKey`. */
@@ -119,7 +120,7 @@ export function useOverlay(windowKey: string): Overlay {
  */
 export function openPaletteAsk(ask: AskRequest, back: PaletteListPlace | null): boolean {
   if (!isOverlay("palette")) throw new Error('No overlay "palette"');
-  const key = currentWindowKey();
+  const key = uiWindowKey();
   const now = getOverlay(key);
   // an open question holds its overlay (as in `setOverlay`): nothing asks in its place
   if (now !== null && now !== "palette" && closeHeld()) return false;
@@ -131,14 +132,14 @@ export function openPaletteAsk(ask: AskRequest, back: PaletteListPlace | null): 
  * Back from the ask stage (Backspace on its empty field, a click on its chip): the list it came
  * from, as it was, or a fresh list when it opened straight into the ask. Nothing while it lists.
  */
-export function paletteBack(windowKey: string = currentWindowKey()): void {
+export function paletteBack(windowKey: string = uiWindowKey()): void {
   const o = open.get(windowKey);
   if (o?.overlay !== "palette" || o.stage.stage !== "ask") return;
   open.set(windowKey, { overlay: "palette", stage: { stage: "list", at: o.stage.back } });
   notify();
 }
 /** A window's palette stage (a fresh list while its palette is closed), outside React. */
-export function getPaletteStage(windowKey: string = currentWindowKey()): PaletteStage {
+export function getPaletteStage(windowKey: string = uiWindowKey()): PaletteStage {
   const o = open.get(windowKey);
   return o?.overlay === "palette" ? o.stage : LIST;
 }

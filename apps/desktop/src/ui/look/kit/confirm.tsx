@@ -40,12 +40,7 @@ import { applyOp, type ChangeBy } from "../../history.js";
 import { saveSetting } from "../../settings/feedback.js";
 import { getValue } from "../../settings/registry.js";
 import { beginWork } from "../../settled.js";
-import {
-  currentWindowKey,
-  focusAppWindow,
-  onWindowClosed,
-  windowDocument,
-} from "../../window-scope.js";
+import { focusAppWindow, onWindowClosed, uiWindowKey, windowDocument } from "../../window-scope.js";
 import { ConfirmDialog, type ConfirmDialogProps } from "./ConfirmDialog.js";
 import { holdClose } from "./close-guard.js";
 import { hostDocument } from "./host-window.js";
@@ -344,7 +339,7 @@ function queued<T>(run: () => Promise<T>): Promise<T> {
 
 /** Asks `options.title`; resolves true when the action is chosen, false for anything else. */
 export function confirm(options: ConfirmOptions): Promise<boolean> {
-  const at = currentWindowKey();
+  const at = uiWindowKey();
   return queued(async () => {
     const { yes, error, says } = await show(at, options, options.afterwards?.label);
     if (error !== undefined) throw error;
@@ -358,7 +353,7 @@ export function confirm(options: ConfirmOptions): Promise<boolean> {
     can't gate something else. */
 export function confirmEdit(options: ConfirmEditOptions): Promise<void> {
   const { edit, by = "you", askSetting: def, ...question } = options;
-  const at = currentWindowKey();
+  const at = uiWindowKey();
   return queued(async () => {
     if (def !== undefined && getValue(def.id) === false) {
       await applyOp(edit, by);

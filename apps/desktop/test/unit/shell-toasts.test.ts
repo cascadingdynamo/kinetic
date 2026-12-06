@@ -118,6 +118,7 @@ describe("a toast stays in its window (plan Task 5)", () => {
       current: () => current,
       kindOf: (k) => k,
       documentOf: () => undefined,
+      drawsUi: () => true,
       focus: () => {},
     });
     useStore.setState({ toasts: [] });

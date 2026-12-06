@@ -95,6 +95,7 @@ describe("which window a question holds from (plan Task 5)", () => {
       current: () => current,
       kindOf: (k) => k,
       documentOf: () => undefined,
+      drawsUi: () => true,
       focus: () => {},
     });
     const seen = vi.fn();

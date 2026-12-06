@@ -24,6 +24,7 @@ const offScope = (() => {
         current: () => current,
         kindOf: (k) => (k === MAIN_WINDOW ? MAIN_WINDOW : k.split(":")[0]),
         documentOf: () => undefined,
+        drawsUi: () => true,
         focus: () => {},
       });
     },

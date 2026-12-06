@@ -16,7 +16,7 @@
  * main while a hold is open (`onHeldChange`) so main holds the window's close too and sends the
  * page back a "close blocked" (`closeHeld()` again).
  */
-import { currentWindowKey } from "../../window-scope.js";
+import { uiWindowKey } from "../../window-scope.js";
 
 interface Hold {
   focus: () => void;
@@ -45,7 +45,7 @@ export function holdClose(
   focus: () => void,
   o: { window?: boolean; in?: string } = {},
 ): () => void {
-  const hold: Hold = { focus, in: o.in ?? currentWindowKey(), window: o.window !== false };
+  const hold: Hold = { focus, in: o.in ?? uiWindowKey(), window: o.window !== false };
   const before = windowHolds();
   holds.push(hold);
   if (before === 0 && hold.window) for (const w of watchers) w(true);
