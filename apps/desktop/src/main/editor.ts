@@ -9,6 +9,7 @@ import { spawn } from "node:child_process";
 import { lstatSync, readFileSync, statSync } from "node:fs";
 import { access, constants, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { basename, delimiter, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { CODE_EXTENSIONS } from "../shared/code-files.js";
 import { CodedError } from "../shared/coded-error.js";
 import {
   EditorLaunchError,
@@ -123,18 +124,7 @@ export async function resolveInProject(dir: string, file: string): Promise<strin
 }
 
 /** Files Kinetic will hand to an editor: code and text only (never launchers or scripts). */
-const OPENABLE = new Set([
-  ".ts",
-  ".tsx",
-  ".js",
-  ".jsx",
-  ".mjs",
-  ".cjs",
-  ".json",
-  ".css",
-  ".txt",
-  ".md",
-]);
+const OPENABLE = new Set(CODE_EXTENSIONS);
 export const NOT_OPENABLE = "Kinetic only opens code and text files from a project.";
 /** Output's words (English) when a file should open in an editor but none is set and none was found. */
 export const NO_EDITOR = "Choose an editor in Settings to open files.";

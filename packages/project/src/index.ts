@@ -70,6 +70,7 @@ export {
   moveClip,
   moveModifier,
   muteCheck,
+  notFound,
   type Operation,
   type OperationAbout,
   type OperationCall,

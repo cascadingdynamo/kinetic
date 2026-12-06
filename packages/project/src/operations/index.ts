@@ -27,6 +27,7 @@ export {
   asRefusal,
   isRefusal,
   MAX_REFUSAL_LENGTH,
+  notFound,
   REFUSAL_RULES,
   type Reason,
   type Refusal,
