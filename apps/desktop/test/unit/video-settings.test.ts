@@ -223,21 +223,64 @@ describe("the rows", () => {
       }),
     );
 
-  it("Size and Frame Rate are number fields; Duration and Background stay read-only", () => {
+  it("Size, Frame Rate and Length are editable; Background stays read-only", () => {
     const out = html();
-    // size: two compact fields (Width, Height) named by their row; fps: one
-    expect(out.match(/role="spinbutton"/g)).toHaveLength(3);
+    // size: two compact fields (Width, Height) named by their row; fps: one; length: one
+    expect(out.match(/role="spinbutton"/g)).toHaveLength(4);
     // the boxes' names are their accessible names only (the row's label is the one shown)
     expect(out).toMatch(/class="k-inline-num-name k-visually-hidden"[^>]*>Width</);
     expect(out).toMatch(/class="k-inline-num-name k-visually-hidden"[^>]*>Height</);
     expect(out).toMatch(/class="k-inline-num-name k-visually-hidden"[^>]*>Frame Rate</);
-    expect(out.match(/data-readonly/g)).toHaveLength(2);
+    expect(out.match(/data-readonly/g)).toHaveLength(1);
     // the editable rows say where a change goes: the project's undo history
-    expect(out.match(/data-badge="history"/g)).toHaveLength(2);
+    expect(out.match(/data-badge="history"/g)).toHaveLength(3);
+    // Length: the two choices, the set one chosen, and the time box beside them
+    expect(out).toContain("Match Length to Final Clip");
+    expect(out).toContain("Set a Length");
   });
 
   it("no project open: no rows", () => {
     store.useStore.getState().closeProject();
     expect(html()).toBe("");
+  });
+});
+
+describe("the length (#273)", () => {
+  it("Match length to final clip is one entry; Undo puts the set length back", async () => {
+    expect(await video.setLengthMode("fit")).toBe(true);
+    expect(batches).toEqual([[{ type: "updateSettings", payload: { durationFrames: "fit" } }]]);
+    expect(onDisk().durationFrames).toBe("fit");
+    // no clips: 0 frames long
+    expect(store.useStore.getState().project?.length).toBe(0);
+    await h.undo();
+    expect(onDisk().durationFrames).toBe(300);
+  });
+
+  it("Set a length starts from the length it has now (at least 1 frame)", async () => {
+    await video.setLengthMode("fit");
+    await video.setLengthMode("set");
+    expect(onDisk().durationFrames).toBe(1);
+    expect(h.historyEntries()).toHaveLength(2);
+  });
+
+  it("the time box sets a length in frames, one entry; the same mode again writes nothing", async () => {
+    await video.setVideoValue("durationFrames", 450);
+    expect(onDisk().durationFrames).toBe(450);
+    await video.setLengthMode("set");
+    expect(h.historyEntries()).toHaveLength(1);
+  });
+
+  it("the mode follows the document: set, then matching the final clip", async () => {
+    expect(video.lengthModeIn(store.useStore.getState().project)).toBe("set");
+    await video.setLengthMode("fit");
+    expect(video.lengthModeIn(store.useStore.getState().project)).toBe("fit");
+  });
+
+  it("a typed length: a bare number is the box's unit; any time is read", () => {
+    expect(video.parseLength("12.5", 30, "seconds")).toBe(375);
+    expect(video.parseLength("300", 30, "frames")).toBe(300);
+    expect(video.parseLength("2s", 30, "frames")).toBe(60);
+    expect(video.parseLength("0:01.15", 30, "seconds")).toBe(45);
+    expect(video.parseLength("long", 30, "seconds")).toBeUndefined();
   });
 });

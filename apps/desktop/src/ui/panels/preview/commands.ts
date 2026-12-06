@@ -6,7 +6,7 @@ import { t } from "../../../shared/strings/index.js";
 import { type Command, registerCommand } from "../../commands/registry.js";
 import type { Text } from "../../look/kit/text.js";
 import { NOTCH_ZOOM } from "../../look/kit/viewport-math.js";
-import { useStore } from "../../store.js";
+import { canPlay, useStore } from "../../store.js";
 import { requestValue } from "../../values/index.js";
 import { defineFrameValues, PLAYHEAD } from "./frame-kind.js";
 import { getPreviewUi, setPreviewFull } from "./playback.js";
@@ -14,7 +14,7 @@ import { registerSafeZoneCommands } from "./safe-zones.js";
 import { type PreviewViewport, previewViewport } from "./viewport-handle.js";
 
 const s = () => useStore.getState();
-const last = () => Math.max(0, (s().project?.durationFrames ?? 1) - 1);
+const last = () => Math.max(0, (s().project?.length ?? 1) - 1);
 
 /** Steps by `by` frames; stepping pauses playback first, as in other editors. */
 function step(by: number): void {
@@ -48,6 +48,8 @@ export function registerPlaybackCommands(): () => void {
       },
       category: "Playback",
       shortcut: "Space",
+      // a project 0 frames long (no clips, its length matching the final clip) has nothing to play
+      unavailable: () => (s().project && !canPlay(s()) ? t("preview.play.empty") : undefined),
       run: togglePlayback,
     },
     {

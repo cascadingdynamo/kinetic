@@ -93,7 +93,7 @@ function loads(dir: string) {
   if ("problem" in parsed) throw new Error(parsed.problem.message);
   return parsed.json as {
     schemaVersion: number;
-    settings: { width: number; height: number; fps: number; durationFrames: number };
+    settings: { width: number; height: number; fps: number; durationFrames: number | "fit" };
     tracks: { kind: string; clips: unknown[] }[];
   };
 }
@@ -122,7 +122,12 @@ describe("createProject: Blank", () => {
     const v = validateProject(json, BUILTIN_COMPONENTS, BUILTIN_MODIFIERS);
     expect(hasErrors(v.problems)).toBe(false);
     expect(json.schemaVersion).toBe(CURRENT_SCHEMA_VERSION);
-    expect(json.settings).toMatchObject({ width: 1280, height: 720, fps: 30, durationFrames: 150 });
+    expect(json.settings).toMatchObject({
+      width: 1280,
+      height: 720,
+      fps: 30,
+      durationFrames: "fit",
+    });
     expect(json.tracks).toEqual([expect.objectContaining({ kind: "visual", clips: [] })]);
     expect(leftovers(parent)).toEqual([]);
   });

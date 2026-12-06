@@ -36,6 +36,7 @@ export {
   type LayerPool,
   type PooledLayer,
 } from "./layers.js";
+export { FIT_TO_CLIPS, type LengthSetting, lastClipEnd, projectLength } from "./length.js";
 export {
   type ApplyFn,
   defineModifier,

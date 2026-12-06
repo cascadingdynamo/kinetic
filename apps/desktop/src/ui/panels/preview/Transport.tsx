@@ -26,7 +26,12 @@ import {
   timeChars,
 } from "../../../shared/time-format.js";
 import { formatShortcut } from "../../commands/keys.js";
-import { commandName, getCommands, runCommand } from "../../commands/registry.js";
+import {
+  commandName,
+  getCommands,
+  runCommand,
+  unavailableReason,
+} from "../../commands/registry.js";
 import {
   CollapseIcon,
   ExpandIcon,
@@ -121,10 +126,13 @@ function CommandButton({
   size?: "sm" | "md" | "lg";
 }) {
   const c = getCommands().find((x) => x.id === id);
+  // greyed with its reason when it can't run now (Play with no clips: "Add a clip to play")
+  const reason = c ? unavailableReason(c) : undefined;
   return (
     <IconButton
       icon={icon}
       label={label ?? (c ? commandName(c) : userText(id))}
+      {...(reason === undefined ? {} : { disabledReason: reason })}
       {...(c?.shortcut ? { shortcut: formatShortcut(c.shortcut) } : {})}
       {...(pressed === undefined ? {} : { pressed })}
       {...(size === undefined ? {} : { size })}
@@ -158,7 +166,7 @@ export function ScrubBar() {
   return (
     <div className="k-transport-scrub" data-scrub ref={box}>
       <Scrubber
-        frames={project?.durationFrames ?? 1}
+        frames={Math.max(project?.length ?? 1, 1)}
         value={frame}
         fps={fps}
         format={format}
@@ -390,7 +398,7 @@ export function Transport({ fitScale }: { fitScale: number }) {
   const { width, height } = useVideoSize();
   const format = useTimeFormat();
   const fps = project?.fps ?? 30;
-  const last = Math.max(0, (project?.durationFrames ?? 1) - 1);
+  const last = Math.max(0, (project?.length ?? 1) - 1);
 
   const dpr = window.devicePixelRatio || 1;
   const zoomPct = Math.round((zoom === "fit" ? fitScale * dpr : zoom) * 100);

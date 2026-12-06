@@ -1,4 +1,4 @@
-import { p as props } from "@kinetic/engine";
+import { FIT_TO_CLIPS, type LengthSetting, p as props } from "@kinetic/engine";
 import { z } from "zod";
 import { rescaleFrames } from "../frame-values.js";
 import { tracksOf } from "./clips.js";
@@ -11,7 +11,8 @@ export interface UpdateSettingsPayload {
   width?: number;
   height?: number;
   fps?: number;
-  durationFrames?: number;
+  /** A set length in frames, or "fit" (Match length to final clip). */
+  durationFrames?: LengthSetting;
   background?: string;
 }
 
@@ -51,7 +52,9 @@ function rescaled(doc: ProjectDoc, p: UpdateSettingsPayload) {
 
 /**
  * Changes the video settings (#107): size, fps, duration and background, each only when given.
- * A duration that ends before a clip is allowed (a check flags the clip). A new frame rate keeps
+ * The duration is a set length or "fit" (#273: it matches the final clip, so it follows the clips
+ * and a new frame rate leaves it "fit"). A set length that ends before a clip is allowed (a check
+ * flags the clip). A new frame rate keeps
  * the timing in seconds: every frame value is rescaled (`rescaleFrames`: each start and end
  * rounded half up, so no clips overlap; refused when a clip would be 0 frames long or two keys
  * would meet, naming a rate that works), and a length given with it is kept as given. The inverse
@@ -69,7 +72,8 @@ export const updateSettings: Operation<UpdateSettingsPayload> = {
       width: "The frame width in pixels.",
       height: "The frame height in pixels.",
       fps: "Frames per second, a whole number from 1 to 240. Every frame value is rescaled so the timing stays the same.",
-      durationFrames: "The project's length in frames.",
+      durationFrames:
+        'The project\'s length: a whole number of frames (1 or more), or "fit" to end where the latest clip ends on any track (it follows the clips; an empty project is 0 frames long).',
       background: "The background colour, #RRGGBB.",
     },
     example: { durationFrames: 360 },
@@ -90,7 +94,11 @@ export const updateSettings: Operation<UpdateSettingsPayload> = {
       FPS_RANGE.min,
       FPS_RANGE.max,
     ),
-    durationFrames: whole("durationFrames must be a whole number of frames (1 or more)", 1),
+    durationFrames: z
+      .union([z.literal(FIT_TO_CLIPS), z.number().int().min(1)], {
+        error: 'durationFrames must be a whole number of frames (1 or more) or "fit"',
+      })
+      .optional(),
     background: z
       .string({ error: "background must be a colour such as #000000" })
       .refine((v) => colour.safeParse(v).success, {

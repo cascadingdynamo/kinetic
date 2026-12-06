@@ -242,17 +242,24 @@ export const FOCUSABLE =
  */
 export function FactRow({
   label,
+  labelId,
+  description = "",
   editable = false,
   children,
 }: {
   label: Text<"label">;
+  /** The label's id, for a control it names (`labelledBy`). */
+  labelId?: string;
+  /** One sentence: the label's tooltip (the Length row's rule). */
+  description?: Text<"description"> | NoText;
   editable?: boolean;
   children: ReactNode;
 }) {
-  const id = useId();
+  const own = useId();
+  const id = labelId ?? own;
   return (
     <div className="k-settings-row" data-readonly={editable ? undefined : true}>
-      <RowLabel id={id} text={label} description="" />
+      <RowLabel id={id} text={label} description={description} />
       <div
         className={
           editable ? "k-settings-control k-settings-facts" : "k-settings-control k-settings-value"

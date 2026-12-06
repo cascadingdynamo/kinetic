@@ -92,7 +92,7 @@ describe("store", () => {
     s().applyPayload(payload());
     s().setFrame(90);
     s().applyPayload(payload({ reason: "reload" }, 50));
-    expect(s().project?.durationFrames).toBe(50);
+    expect(s().project?.length).toBe(50);
     expect(s().project?.fps).toBe(30);
     expect(s().playback.frame).toBe(49);
   });
@@ -160,7 +160,7 @@ describe("store", () => {
     s().applyPayload(payload());
     const broken = { project: {}, componentCode: "", assets: [] };
     s().applyPayload(payload({ load: broken, reason: "reload" }));
-    expect(s().project?.durationFrames).toBe(100);
+    expect(s().project?.length).toBe(100);
     expect(s().problems.map((p) => p.code)).toEqual(["schema"]);
     // E17: what failed, then what to do
     expect(s().problems[0]?.message).toBe(
@@ -198,5 +198,35 @@ describe("the Preview's view: zoom and pan", () => {
     useStore.getState().setCenter({ x: 100, y: 200 });
     useStore.getState().setZoom("fit");
     expect(useStore.getState().view).toMatchObject({ zoom: "fit", center: null });
+  });
+});
+
+describe("the project's length (#273)", () => {
+  const fit = (clips: { from: number; duration: number }[]): ProjectPayload => ({
+    ...payload(),
+    load: {
+      project: { settings: { fps: 30, durationFrames: "fit" }, tracks: [{ clips }] },
+      componentCode: "",
+      assets: [],
+    },
+  });
+  it("matching the final clip: the end of the last clip, and it follows the clips", () => {
+    s().applyPayload(fit([{ from: 0, duration: 40 }]));
+    expect(s().project?.length).toBe(40);
+    s().showDocument({
+      settings: { fps: 30, durationFrames: "fit" },
+      tracks: [{ clips: [{ from: 10, duration: 50 }] }],
+    });
+    expect(s().project?.length).toBe(60);
+  });
+  it("no clips: length 0, frame 0, and Play does nothing", () => {
+    s().applyPayload(fit([]));
+    expect(s().project?.length).toBe(0);
+    s().setFrame(12);
+    expect(s().playback.frame).toBe(0);
+    s().play();
+    s().togglePlay();
+    s().shuttle(1);
+    expect(s().playback.playing).toBe(false);
   });
 });

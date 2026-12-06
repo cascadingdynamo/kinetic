@@ -708,7 +708,7 @@ To check the result (verify `project`): Every frame can change: render across th
 | `width` | whole number 1 or more | no | The frame width in pixels. |
 | `height` | whole number 1 or more | no | The frame height in pixels. |
 | `fps` | whole number 1 to 240 | no | Frames per second, a whole number from 1 to 240. Every frame value is rescaled so the timing stays the same. |
-| `durationFrames` | whole number 1 or more | no | The project's length in frames. |
+| `durationFrames` | text or whole number 1 or more | no | The project's length: a whole number of frames (1 or more), or "fit" to end where the latest clip ends on any track (it follows the clips; an empty project is 0 frames long). |
 | `background` | text | no | The background colour, #RRGGBB. |
 
 Example:

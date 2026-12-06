@@ -23,6 +23,7 @@
     "app-panel-scroll.test.ts": 3,
     "app-playback.test.ts": 186,
     "app-preview-render.test.ts": 22,
+    "app-project-length.test.ts": 40,
     "app-project-prefs.test.ts": 38,
     "app-project-upgrade.test.ts": 33,
     "app-project.test.ts": 204,

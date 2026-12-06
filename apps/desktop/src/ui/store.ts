@@ -3,7 +3,7 @@
  * read) and `showDocument` (the history's optimistic view, `ui/history.ts`: a change shows at
  * once, before main has written it; a refusal shows the document before it again).
  */
-import type { ClipError } from "@kinetic/engine";
+import { type ClipError, FIT_TO_CLIPS, projectLength } from "@kinetic/engine";
 import type { Problem } from "@kinetic/project";
 import { create } from "zustand";
 import type { ProjectPayload } from "../shared/bridge.js";
@@ -34,7 +34,9 @@ export interface ProjectState {
   name: string;
   load: LoadPayload;
   fps: number;
-  durationFrames: number;
+  /** The project's length in frames, from the engine's `projectLength` (#273): 0 for a project
+      whose length matches its final clip and that has no clips (nothing to play). */
+  length: number;
 }
 
 export interface PlaybackState {
@@ -114,8 +116,8 @@ function clamp(n: number, duration: number): number {
   return Math.max(0, Math.min(Math.max(0, duration - 1), Math.round(n)));
 }
 
-/** fps and duration from a loaded project's settings, or null when they are missing or invalid. */
-function readSettings(load: LoadPayload): { fps: number; durationFrames: number } | null {
+/** fps and length from a loaded project, or null when its settings are missing or invalid. */
+function readSettings(load: LoadPayload): { fps: number; length: number } | null {
   const project: unknown = load.project;
   const settings =
     typeof project === "object" && project !== null && "settings" in project
@@ -125,8 +127,9 @@ function readSettings(load: LoadPayload): { fps: number; durationFrames: number 
   const fps = "fps" in settings ? settings.fps : null;
   const durationFrames = "durationFrames" in settings ? settings.durationFrames : null;
   if (typeof fps !== "number" || !(fps > 0)) return null;
-  if (!Number.isInteger(durationFrames) || (durationFrames as number) < 1) return null;
-  return { fps, durationFrames: durationFrames as number };
+  const set = Number.isInteger(durationFrames) && (durationFrames as number) >= 1;
+  if (!set && durationFrames !== FIT_TO_CLIPS) return null;
+  return { fps, length: projectLength(project) };
 }
 
 const INITIAL_PLAYBACK: PlaybackState = {
@@ -164,6 +167,10 @@ export function allProblems(s: Pick<StoreState, "problems" | "workerProblems">):
   return all;
 }
 
+/** Whether there is anything to play: an open project longer than 0 frames (#273). The Play
+    button, Space and the Play commands all ask this. */
+export const canPlay = (s: Pick<StoreState, "project">): boolean => (s.project?.length ?? 0) > 0;
+
 export const useStore = create<StoreState>()((set, get) => ({
   project: null,
   problems: [],
@@ -178,16 +185,16 @@ export const useStore = create<StoreState>()((set, get) => ({
     const load = p.load;
     const settings = load ? readSettings(load) : null;
     if (load && settings) {
-      const { fps, durationFrames } = settings;
+      const { fps, length } = settings;
       set((s) => ({
-        project: { dir: p.dir, name: p.name, load, fps, durationFrames },
+        project: { dir: p.dir, name: p.name, load, fps, length },
         problems: p.problems,
         workerProblems: [],
         clipErrors: [],
         playback:
           p.reason === "open"
             ? { ...INITIAL_PLAYBACK, loop: s.playback.loop }
-            : { ...s.playback, frame: clamp(s.playback.frame, durationFrames) },
+            : { ...s.playback, frame: clamp(s.playback.frame, length) },
         selection:
           p.reason === "open" ? EMPTY_SELECTION : pruneSelection(s.selection, load.project),
         // a newly opened project shows its own remembered set (safe-zones.ts fills it at once)
@@ -225,9 +232,9 @@ export const useStore = create<StoreState>()((set, get) => ({
         ...project,
         load,
         fps: settings.fps,
-        durationFrames: settings.durationFrames,
+        length: settings.length,
       },
-      playback: { ...s.playback, frame: clamp(s.playback.frame, settings.durationFrames) },
+      playback: { ...s.playback, frame: clamp(s.playback.frame, settings.length) },
       selection: pruneSelection(s.selection, doc),
     }));
   },
@@ -250,11 +257,13 @@ export const useStore = create<StoreState>()((set, get) => ({
 
   setFrame(n) {
     set((s) => ({
-      playback: { ...s.playback, frame: clamp(n, s.project?.durationFrames ?? 1) },
+      playback: { ...s.playback, frame: clamp(n, s.project?.length ?? 1) },
     }));
   },
 
   play() {
+    // a project 0 frames long has nothing to play (#273)
+    if (!canPlay(get())) return;
     set((s) =>
       s.playback.playing
         ? s
@@ -270,6 +279,7 @@ export const useStore = create<StoreState>()((set, get) => ({
   },
   shuttle(dir) {
     if (dir === 0) return get().pause();
+    if (!canPlay(get())) return;
     set((s) => {
       const { playing, speed, frame } = s.playback;
       let next: Speed;

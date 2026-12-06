@@ -41,7 +41,7 @@ A command that needs more input before it acts ends in one ellipsis character (�
 
 ## Numbers and units
 - Time is frames (hard rule 1). Say "Frame 120", "240 frames"; a timecode or a duration in seconds comes second, never instead. "Frames 0–239 (10:00 at 24 fps)".
-- Numerals always, never words. "fps" lower case after a space: "24 fps". Sizes: "1920 × 1080 px" (the owner chose this form, 2026-12-05: px, then a comma and the ratio, "9:16 Vertical" in Title Case). Percent without a space in English: "100%"; the number formatter decides per language.
+- Numerals always, never words. "fps" lower case after a space: "24 fps". Units stay lower case in Title Case too (fps, px, ms, s, fr: the lint's `UNITS`). Sizes: "1920 × 1080 px" (the owner chose this form, 2026-12-05: px, then a comma and the ratio, "9:16 Vertical" in Title Case). Percent without a space in English: "100%"; the number formatter decides per language.
 - Ranges use an en dash (–) with no spaces: "0–239".
 
 ## Placeholders and plurals

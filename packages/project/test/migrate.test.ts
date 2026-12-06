@@ -6,6 +6,7 @@ import {
   defineComponent,
   type PropDef,
   p,
+  projectLength,
   type ResolvableProject,
   resolveFrame,
 } from "@kinetic/engine";
@@ -384,7 +385,7 @@ describe("migrateText: v1 to current as minimal text edits", () => {
         const before = asV1EngineSaw(parse(text)) as ResolvableProject;
         const after = parse(migrated(text).text) as ResolvableProject;
         const reg = stubRegistry(before);
-        const last = before.settings.durationFrames - 1;
+        const last = projectLength(before) - 1;
         for (const f of [0, Math.floor(last / 2), last]) {
           expect(resolveFrame(after, reg, f)).toEqual(resolveFrame(before, reg, f));
         }

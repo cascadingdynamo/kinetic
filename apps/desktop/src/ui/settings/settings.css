@@ -148,6 +148,17 @@
   gap: var(--k-space-1);
   min-width: 0;
 }
+/* Length (#273): the choice takes the room left, the time box keeps its own width */
+.k-settings-length {
+  display: flex;
+  align-items: center;
+  gap: var(--k-space-2);
+  min-width: 0;
+}
+.k-settings-length > :first-child {
+  flex: 1 1 auto;
+  min-width: 0;
+}
 .k-settings-by {
   color: var(--k-dim);
 }

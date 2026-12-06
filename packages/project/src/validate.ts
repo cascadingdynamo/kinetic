@@ -90,7 +90,9 @@ export function validateProject(
   const keyframeIds = new Set<string>();
   const groups = new Map<string, { path: Path; clipId: string }[]>();
   const clipIds = new Set<string>();
+  // only a set length can end before a clip (one that matches the final clip never does)
   const { durationFrames } = project.settings;
+  const setLength = typeof durationFrames === "number" ? durationFrames : undefined;
 
   // H.264 export needs even sizes; the preview still works, so this is only a warning.
   for (const key of ["width", "height"] as const) {
@@ -137,11 +139,11 @@ export function validateProject(
 
     t.clips.forEach((c, ci) => {
       const cp: Path = ["tracks", ti, "clips", ci];
-      if (c.from + c.duration > durationFrames) {
+      if (setLength !== undefined && c.from + c.duration > setLength) {
         add(
           "warning",
           "clip-out-of-range",
-          `Clip "${c.id}" ends at frame ${c.from + c.duration}, past the project end (${durationFrames})`,
+          `Clip "${c.id}" ends at frame ${c.from + c.duration}, past the project end (${setLength})`,
           cp,
           c.id,
         );

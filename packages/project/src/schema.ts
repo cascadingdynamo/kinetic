@@ -1,4 +1,10 @@
-import { type Animatable, p, type TransformKey } from "@kinetic/engine";
+import {
+  type Animatable,
+  FIT_TO_CLIPS,
+  type LengthSetting,
+  p,
+  type TransformKey,
+} from "@kinetic/engine";
 import { z } from "zod";
 import { framed } from "./frame-marks.js";
 
@@ -30,7 +36,12 @@ const settingsSchema = z.looseObject({
   width: z.number().int().min(1),
   height: z.number().int().min(1),
   fps: z.number().int().min(1).max(240),
-  durationFrames: framed(z.number().int().min(1), { kind: "point" }),
+  // a set length in frames (rescaled with the frame rate), or "fit": Match length to final clip
+  // (#273; read it only with the engine's `projectLength`)
+  durationFrames: z.union([
+    z.literal(FIT_TO_CLIPS),
+    framed(z.number().int().min(1), { kind: "point" }),
+  ]),
   background: p.color().schema,
 });
 
@@ -139,7 +150,8 @@ export interface Settings {
   width: number;
   height: number;
   fps: number;
-  durationFrames: number;
+  /** A set length in frames, or "fit" (Match length to final clip): `projectLength` reads it. */
+  durationFrames: LengthSetting;
   background: string;
 }
 

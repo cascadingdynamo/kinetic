@@ -40,7 +40,7 @@ async function openVideo(): Promise<{ file: string; a: AppHarness }> {
   });
   await a.ui("window.__kineticTest.openSettings({ tab: 'project' })");
   await a.waitFor(
-    "document.querySelectorAll('[data-settings] .k-settings-pane [role=spinbutton]').length === 3",
+    "document.querySelectorAll('[data-settings] .k-settings-pane [role=spinbutton]').length === 4",
     { label: "the Video section's boxes showed" },
   );
   await a.waitFor(ANIMATIONS_DONE, { label: "the dialog finished opening" });
@@ -169,5 +169,34 @@ describe("Video settings in Settings", () => {
     await closeAndUndo(a);
     const fps = (before.fps as number) + 1;
     expect(settingsIn(file)).toEqual({ ...before, fps, durationFrames: lengthAt(before, fps) });
+  });
+
+  it("Length: Match Length to Final Clip is one entry; the box greys in place; one Ctrl+Z takes it back (#273)", async () => {
+    const { file, a } = await openVideo();
+    await a.whenSettled();
+    const before = settingsIn(file);
+    const rows = await a.ui(ROWS);
+    // the two choices are segments, or a select where their titles would be cut (this window)
+    const radio = `.k-settings-pane .k-settings-length [role=radio][data-value="fit"]`;
+    if (await a.ui(`!!document.querySelector('${radio}')`)) await clickOn(a, radio);
+    else {
+      await a.ui(`document.querySelector('.k-settings-pane .k-settings-length select').focus()`);
+      press(a, "Up");
+    }
+    await a.whenSettled();
+    expect(settingsIn(file)).toEqual({ ...before, durationFrames: "fit" });
+    // hello-short's last clip ends where its set length did not: the store follows the clips
+    const end = (await a.ui(`(() => {
+      const d = window.__kineticPreview.store.getState().project.load.project;
+      return Math.max(...d.tracks.flatMap((t) => t.clips.map((c) => c.from + c.duration)));
+    })()`)) as number;
+    expect(await a.ui("window.__kineticPreview.store.getState().project.length")).toBe(end);
+    expect(
+      await a.ui(`document.querySelector('.k-settings-pane .k-settings-length input').disabled`),
+    ).toBe(true);
+    expect(await a.ui(ROWS)).toEqual(rows);
+    await shot(a, "length-fit");
+    await closeAndUndo(a);
+    expect(settingsIn(file)).toEqual(before);
   });
 });
