@@ -155,6 +155,26 @@ describe("Settings' undo", () => {
     expect(writes).toEqual(["a=1"]);
   });
 
+  it("Ctrl+Z right after a change, its write still landing, undoes that change (it waits for it)", async () => {
+    fake();
+    held.set("a", 2);
+    recordSettingChange({ id: "a", before: { value: 1 }, after: { value: 2 } });
+    let land!: () => void;
+    const landed = new Promise<void>((r) => {
+      land = r;
+    });
+    const write = recordAction(["b"], async () => {
+      await landed;
+      held.set("b", 5);
+    });
+    const undo = undoSetting();
+    land();
+    await write;
+    await undo;
+    expect(writes).toEqual(["b reset"]);
+    expect(held.get("a")).toBe(2);
+  });
+
   it("a write still in flight when the window closes is not recorded", async () => {
     fake();
     let land!: () => void;

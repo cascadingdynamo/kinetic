@@ -11,6 +11,7 @@
  * - An undo writes `before` back, a value or nothing stored (a reset): a project setting's undo is
  *   one more project edit, so main's Ctrl+Z keeps working on the one history. An entry with its
  *   own way back (an import: main's restore) uses that instead and can't be redone.
+ * - An undo or redo waits for the actions still writing: their entries come first.
  * - The list lives as long as the window (`clearSettingsUndo` when it opens and closes): a write
  *   still in flight then is not recorded. A project closing or another one opening drops the
  *   entries that changed a project setting: undoing one would change another project.
@@ -18,6 +19,7 @@
  * A text field keeps its own Ctrl+Z (the key handler leaves text entry alone).
  */
 import { useStore } from "../store.js";
+import { carryWindow } from "../window-scope.js";
 import { getValue, listSettings, resetValue, setValue, storedValue } from "./registry.js";
 
 /** What a setting held: its stored value, or undefined for nothing stored (the default). */
@@ -54,6 +56,9 @@ let done: SettingsUndoEntry[] = [];
 let undone: SettingsUndoEntry[] = [];
 /** The window's life: a write that started in an earlier one is not recorded. */
 let life = 0;
+/** Actions whose writes haven't landed yet: an undo or redo waits for them, so a Ctrl+Z pressed
+    right after a change (its value already shown) undoes that change, not the one before. */
+const inFlight = new Set<Promise<unknown>>();
 const listeners = new Set<() => void>();
 const changed = () => {
   for (const l of [...listeners]) l();
@@ -97,7 +102,14 @@ export async function recordAction<T>(
 ): Promise<T> {
   const at = life;
   const before = snapshot(ids);
-  const answer = await write();
+  const landed = write();
+  inFlight.add(landed);
+  let answer: T;
+  try {
+    answer = await landed;
+  } finally {
+    inFlight.delete(landed);
+  }
   if (at !== life || (o.ok && !o.ok(answer))) return answer;
   const changes = ids
     .map((id) => ({ id, before: before.get(id), after: snapOf(id) }))
@@ -143,6 +155,9 @@ export interface Skipped {
  * is tried. A write that fails keeps the entry where it was.
  */
 async function step(dir: "undo" | "redo"): Promise<Skipped> {
+  // what an entry's own way back says goes where the undo ran, after this wait too
+  const back = carryWindow();
+  await Promise.allSettled([...inFlight]);
   const skipped: string[] = [];
   for (;;) {
     const from = dir === "undo" ? done : undone;
@@ -156,7 +171,7 @@ async function step(dir: "undo" | "redo"): Promise<Skipped> {
       changed();
       continue;
     }
-    if (dir === "undo" && e.undo) await e.undo();
+    if (dir === "undo" && e.undo) await back(() => e.undo?.());
     else for (const c of live) await write(c.id, dir === "undo" ? c.before : c.after);
     from.pop();
     const kept: SettingsUndoEntry = { ...e, changes: live };
