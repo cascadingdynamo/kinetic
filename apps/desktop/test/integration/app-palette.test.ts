@@ -24,6 +24,7 @@ const until = (a: AppHarness, js: string) => a.waitFor(js);
 /** Two animation frames: any late close or focus move has happened. */
 const frames = (a: AppHarness) =>
   a.ui("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(0))))");
+const OPTIONS_COUNT = "document.querySelectorAll('[data-palette] [role=option]').length";
 const PALETTE = "!!document.querySelector('[data-palette]')";
 const SETTINGS = "!!document.querySelector('[data-settings]')";
 const SHORTCUTS = "!!document.querySelector('[data-shortcut-list]')";
@@ -141,6 +142,44 @@ describe("palette → another overlay", () => {
     await app.ui(`window.kinetic.project.open(${example}).then(() => 0)`);
     await until(app, `${TITLES}.some((t) => t.includes('Save Layout Preset'))`);
     expect(await app.ui(PALETTE)).toBe(true);
+  });
+
+  it("project rows coming and going keep the highlight on its entry, the box where it is and the row in view (#174)", async () => {
+    app = await launchApp({ size: [1280, 800] });
+    press(app, "K", ["control"]);
+    await until(app, "!!document.querySelector('[data-palette] input')");
+    await app.waitFor(ANIMATIONS_DONE, { label: "the open animation finished" });
+    await frames(app);
+    const STORE = "window.__kineticPreview.store.getState()";
+    const BOX = "JSON.stringify(document.querySelector('[data-palette]').getBoundingClientRect())";
+    const LIST = "document.querySelector('[data-palette] [role=listbox]')";
+    const ROW_ACTIVE = "document.querySelector('[data-palette] .k-menu-row--active')";
+    // the highlighted row is fully inside the list's scrolling box
+    const IN_VIEW = `(() => { const r = ${ROW_ACTIVE}.getBoundingClientRect(); const l = ${LIST}.getBoundingClientRect(); return r.top >= l.top - 0.5 && r.bottom <= l.bottom + 0.5; })()`;
+    // a row that is not project-only: the list starts with the Settings group
+    for (let i = 0; i < 3; i++) press(app, "Down");
+    await frames(app);
+    const name = await app.ui(ACTIVE);
+    const box = await app.ui(BOX);
+    expect(await app.ui(IN_VIEW)).toBe(true);
+    // a project opens while the palette is open: rows appear
+    const rowsBefore = (await app.ui(OPTIONS_COUNT)) as number;
+    await app.ui(`window.kinetic.project.open(${JSON.stringify(EXAMPLE_PROJECT)}).then(() => 0)`);
+    await until(app, `${OPTIONS_COUNT} > ${rowsBefore}`);
+    await frames(app);
+    expect(await app.ui(ACTIVE)).toBe(name);
+    expect(await app.ui(BOX)).toBe(box);
+    expect(await app.ui(IN_VIEW)).toBe(true);
+    // the project closes: the rows go again, the same things hold
+    await app.ui(`${STORE}.closeProject(); 0`);
+    await until(
+      app,
+      "![...document.querySelectorAll('[data-palette] .k-menu-row-name')].some((n) => n.textContent === 'Save Layout Preset…')",
+    );
+    await frames(app);
+    expect(await app.ui(ACTIVE)).toBe(name);
+    expect(await app.ui(BOX)).toBe(box);
+    expect(await app.ui(IN_VIEW)).toBe(true);
   });
 
   it("with a project open: saving a layout from the palette activates nothing and leaves the keyboard on the page", async () => {
