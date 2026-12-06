@@ -23,7 +23,12 @@ afterEach(async () => {
 });
 
 /** A copy of hello-short, opened in a fresh window, with Settings open on its Project tab. */
-async function openVideo(zoom = 1): Promise<{ file: string; a: AppHarness }> {
+async function openVideo(
+  zoom = 1,
+  size: [number, number] = [1280, 800],
+  /** A style sheet put in the page before the dialog opens. */
+  css = "",
+): Promise<{ file: string; a: AppHarness }> {
   const dir = mkdtempSync(join(tmpdir(), "kinetic-video-"));
   temps.push(dir);
   const proj = join(dir, "hello-short");
@@ -32,7 +37,7 @@ async function openVideo(zoom = 1): Promise<{ file: string; a: AppHarness }> {
   const up = migrateText(readFileSync(file, "utf8"));
   if ("problem" in up) throw new Error(up.problem.message);
   writeFileSync(file, up.text);
-  const a = await launchApp({ size: [1280, 800] });
+  const a = await launchApp({ size });
   app = a;
   if (zoom !== 1) {
     const base = (await a.ui("window.devicePixelRatio")) as number;
@@ -45,6 +50,13 @@ async function openVideo(zoom = 1): Promise<{ file: string; a: AppHarness }> {
   await a.waitFor("!!window.__kineticPreview.store.getState().project", {
     label: "the project opened",
   });
+  if (css !== "")
+    await a.ui(`(() => {
+      const s = document.createElement("style");
+      s.textContent = ${JSON.stringify(css)};
+      document.head.append(s);
+      return 0;
+    })()`);
   await a.ui("window.__kineticTest.openSettings({ tab: 'project' })");
   await a.waitFor(
     "document.querySelectorAll('[data-settings] .k-settings-pane [role=spinbutton]').length === 4",
@@ -107,7 +119,13 @@ const LENGTH_WHOLE = `(() => {
   const end = row.querySelector('.k-settings-states').getBoundingClientRect().left;
   const box = row.querySelector('.k-inline-num-box').getBoundingClientRect();
   const r = s.getBoundingClientRect();
-  return { whole: r.width + 0.5 >= natural, inRow: r.right <= end + 0.5 && box.right <= end + 0.5 };
+  // the label's line, then the controls' own line, from the label's left edge
+  const label = row.querySelector('.k-settings-label').getBoundingClientRect();
+  return {
+    whole: r.width + 0.5 >= natural,
+    inRow: r.right <= end + 0.5 && box.right <= end + 0.5,
+    below: r.top >= label.bottom - 0.5 && Math.abs(r.left - label.left) < 1,
+  };
 })()`;
 
 /** The project's length at `fps`, rescaled from `s` as a frame rate change does (#107). */
@@ -235,12 +253,18 @@ describe("Video settings in Settings", () => {
     expect(settingsIn(file)).toEqual(before);
   });
 
-  it.each([1, 2])(
-    "at Interface Size %dx the Length choice shows whole, and a change moves nothing",
-    async (zoom) => {
-      const { a } = await openVideo(zoom);
+  // the owner, 2026-12-06: the choice and the box always sit on their own line below the label,
+  // at every width and Interface Size (a switch when they don't fit would itself move the row)
+  it.each([
+    [1, [1280, 800]],
+    [2, [1280, 800]],
+    [1, [2259, 1271]],
+  ] as [number, [number, number]][])(
+    "at Interface Size %dx in a %j window the Length choice shows whole below its label, and a change moves nothing",
+    async (zoom, size) => {
+      const { a } = await openVideo(zoom, size);
       await a.whenSettled();
-      expect(await a.ui(LENGTH_WHOLE)).toEqual({ whole: true, inRow: true });
+      expect(await a.ui(LENGTH_WHOLE)).toEqual({ whole: true, inRow: true, below: true });
       const rows = await a.ui(ROWS);
       await a.ui(`document.querySelector('.k-settings-pane .k-settings-length select').focus()`);
       press(a, "Up");
@@ -251,8 +275,19 @@ describe("Video settings in Settings", () => {
         ),
       ).toBe("fit");
       expect(await a.ui(ROWS)).toEqual(rows);
-      expect(await a.ui(LENGTH_WHOLE)).toEqual({ whole: true, inRow: true });
-      await shot(a, `length-${zoom}x`);
+      expect(await a.ui(LENGTH_WHOLE)).toEqual({ whole: true, inRow: true, below: true });
+      await shot(a, `length-${zoom}x-${size[0]}`);
     },
   );
+
+  it("the Length choice stays below its label even where its column has room for it", async () => {
+    // a control column far wider than the choice and the box need: fitting never decides it
+    const { a } = await openVideo(
+      1,
+      [1280, 800],
+      ".k-settings-pane .k-settings-row { grid-template-columns: 120px 1200px 60px 30px !important; }",
+    );
+    await a.whenSettled();
+    expect(await a.ui(LENGTH_WHOLE)).toMatchObject({ whole: true, below: true });
+  });
 });

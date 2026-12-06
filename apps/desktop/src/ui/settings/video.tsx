@@ -377,7 +377,7 @@ function LengthRow({ label }: { label: Text<"label"> }) {
       labelId={labelId}
       description={t("settings.video.length.description")}
       editable
-      belowWhenNarrow
+      below
     >
       <LengthControl label={label} labelId={labelId} />
     </FactRow>
