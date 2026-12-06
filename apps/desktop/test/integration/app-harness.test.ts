@@ -53,14 +53,14 @@ const STALL_MARKER = `(() => {
   return true; })()`;
 const STALLED = "window.__stalled === true";
 
-/** Settles, and gives back how it failed (null if it did not) and how long it took. */
+/** Settles, and gives back how it failed (null if it did not). What ended it is in the message
+    (a crash, a reload, or the bound's "no answer from the page"), so no test times it (#121). */
 async function settleOutcome(a: AppHarness) {
-  const t = Date.now();
   const error = await a.settle().then(
     () => null,
     (e: unknown) => (e instanceof Error ? e.message : String(e)),
   );
-  return { error, ms: Date.now() - t };
+  return { error };
 }
 
 describe("slowDiskMismatch: the slow-disk canary every launch runs", () => {
@@ -299,7 +299,6 @@ describe("app harness", () => {
 
   it("a page that never answers the launch's barrier fails the launch by name, before the test runner's timeout", async () => {
     const lines: string[] = [];
-    const t = Date.now();
     const error = await launchApp({
       size: [1280, 800],
       beforeFirstFrame: STALL_MARKER,
@@ -308,14 +307,16 @@ describe("app harness", () => {
       () => "launched",
       (e: unknown) => (e instanceof Error ? e.message : String(e)),
     );
-    const ms = Date.now() - t;
     // the message names the launch, the real bounds, and the step's own failure
     expect(error).toMatch(
       new RegExp(
         `^launch: no first frame \\(the page gets ${INPUT_WAIT_MS}ms to handle the barrier's marker, then ${FIRST_FRAME_WAIT_MS}ms to draw\\): .*settle: no answer from the page in ${INPUT_WAIT_MS + FIRST_FRAME_WAIT_MS + 2000}ms`,
       ),
     );
-    expect(ms).toBeLessThan(60_000); // vitest's testTimeout and hookTimeout
+    // Those bounds end before vitest's hookTimeout for integration tests (vitest.config.ts), so a
+    // launch in a hook fails by name. Checked on the bounds, not the clock (#121): how long the
+    // launch took before its barrier is the machine's load.
+    expect(INPUT_WAIT_MS + FIRST_FRAME_WAIT_MS + 2000).toBeLessThan(60_000);
     expect(lines).toEqual([]);
   }, 90_000);
 
@@ -451,9 +452,9 @@ describe("app harness", () => {
           ),
         ),
       ]);
-      const after = Date.now();
+      // and the page it returned answers and draws: settle fails by name if it does not (#121:
+      // not timed; settle's own bounds decide, as everywhere else)
       await app.settle();
-      expect(Date.now() - after).toBeLessThan(INPUT_WAIT_MS);
     },
   );
 
@@ -463,9 +464,9 @@ describe("app harness", () => {
     const outcome = settleOutcome(a);
     await a.waitFor(STALLED, { label: "the barrier is waiting in the page" });
     await a.crashRenderer();
-    const { error, ms } = await outcome;
+    const { error } = await outcome;
+    // the crash ended it, not the bound (that one says "no answer from the page")
     expect(error).toMatch(/settle: the page's renderer is gone \(\w+\)/);
-    expect(ms).toBeLessThan(INPUT_WAIT_MS); // the crash ended it, not a bound
     // the app's crash recovery reloads the page; the barrier chain is not wedged
     await a.waitFor("!!window.__kineticTest?.input", {
       timeoutMs: OPEN_WAIT_MS,
@@ -480,9 +481,8 @@ describe("app harness", () => {
     const outcome = settleOutcome(a);
     await a.waitFor(STALLED, { label: "the barrier is waiting in the page" });
     await a.reload();
-    const { error, ms } = await outcome;
+    const { error } = await outcome;
     expect(error).toMatch(/settle: the page navigated away/);
-    expect(ms).toBeLessThan(INPUT_WAIT_MS);
     await a.settle();
   });
 

@@ -332,7 +332,7 @@ describe("checks", () => {
     });
   });
 
-  it("hanging draw() in playback: clip shows placeholder, playback continues, UI responds within 200 ms", async () => {
+  it("hanging draw() in playback: clip shows placeholder, playback continues, the UI thread keeps running", async () => {
     const { a } = await open("hang");
     await vi.waitFor(
       async () =>
@@ -356,22 +356,25 @@ describe("checks", () => {
       label: "playback reached the hanging clip",
     });
     expect(await a.ui(`${STORE}.clipErrors.length`)).toBe(0); // still hanging, not yet stopped
-    // Measured in the page, on its own clock: the UI thread runs a task five times, 100 ms apart.
-    // A round trip from the test would also time the test runner and Electron's main process,
-    // which an oversubscribed CPU can stall for a second while the page itself stays responsive.
-    const slowest = await a.ui(`(async () => {
-      let worst = 0;
+    // The UI thread never runs component code (spec: rendering runs in a worker), so it keeps
+    // running tasks while draw() hangs. Counted, not timed (#121): the page runs five tasks,
+    // 100 ms apart, and notes for each whether the clip had been stopped yet. All five run, and
+    // the first runs while the hang is live. Were draw() on the UI thread, the page could run
+    // nothing until the hang ended (the watchdog's own timer is a task on that thread too), so
+    // this call would never answer. Neither a latency bound in ms nor "all five before the
+    // watchdog" is asked: load delays tasks and the watchdog's 3 s timer alike, so either would
+    // judge the machine, not the code.
+    const stopped = (await a.ui(`(async () => {
+      const seen = [];
       for (let i = 0; i < 5; i++) {
-        const t = performance.now();
         await new Promise((r) => setTimeout(r, 0));
-        worst = Math.max(worst, performance.now() - t);
+        seen.push(${STORE}.clipErrors.length > 0);
         await new Promise((r) => setTimeout(r, 100));
       }
-      return worst;
-    })()`);
-    expect(slowest).toBeLessThan(200);
-    // the hang was still live while it was timed
-    expect(await a.ui(`${STORE}.clipErrors.length`)).toBe(0);
+      return seen;
+    })()`)) as boolean[];
+    expect(stopped).toHaveLength(5);
+    expect(stopped[0], "the first task ran while draw() still hung").toBe(false);
 
     // The watchdog stops the clip: an error row appears, the picture shows the placeholder.
     await vi.waitFor(
