@@ -37,7 +37,10 @@ export interface WindowKind<P = object> {
   /** Where its place is kept: main's state.json, the page's layout, or nowhere. */
   remember: "state" | "page" | "none";
   /** The user's own close (its X, Alt+F4, a command): what it means for this kind. Without it the
-      window closes. Never called for the ending, a page reload, a crash or a removed kind. */
+      window closes. Never called for the ending, a page reload, a crash or a removed kind.
+      Main hears the request once this settles; until then (and with no question open) an X 2 s
+      or more after the first closes the window without asking again, so it must close the
+      window, open a question, or settle soon. An X while it is still answering is not passed. */
   onCloseRequest?: (key: string) => void | Promise<void>;
 }
 

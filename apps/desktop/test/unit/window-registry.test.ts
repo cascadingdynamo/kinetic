@@ -304,6 +304,34 @@ describe("closing", () => {
     expect(s.unmounted).toEqual(["acme.asks:1"]);
   });
 
+  it("main hears the close request only once the kind's answer has settled (I2a)", async () => {
+    const s = setup();
+    let answer = () => {};
+    const asked = vi.fn(
+      () =>
+        new Promise<void>((r) => {
+          answer = r;
+        }),
+    );
+    reg.registerWindowKind(kind("acme.asks", { onCloseRequest: asked }));
+    s.layer.start();
+    await s.layer.openWindow("acme.asks");
+    s.requestClose("acme.asks:1");
+    await settle();
+    // still answering (a kind that never settles leaves main's backstop on)
+    expect(s.bridge.closeHeard).not.toHaveBeenCalled();
+    // a second X while it answers is not passed to the kind again
+    s.requestClose("acme.asks:1");
+    await settle();
+    expect(asked).toHaveBeenCalledTimes(1);
+    answer();
+    await settle();
+    expect(s.bridge.closeHeard).toHaveBeenCalledWith("acme.asks:1");
+    s.requestClose("acme.asks:1");
+    await settle();
+    expect(asked).toHaveBeenCalledTimes(2);
+  });
+
   it("the user's close runs the kind's onCloseRequest, or closes it when the kind has none", async () => {
     const s = setup();
     const asked: string[] = [];

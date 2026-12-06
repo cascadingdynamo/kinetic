@@ -119,6 +119,8 @@ interface Entry {
 export function createWindowLayer(deps: WindowLayerDeps): WindowLayer {
   const live = new Map<string, Entry>();
   const pending = new Map<string, Promise<AppWindowRef>>();
+  /** Windows whose kind is answering a close request now. */
+  const asking = new Set<string>();
   const onTop = new Set<string>();
   const counters = new Map<string, number>();
   const listeners = new Set<() => void>();
@@ -145,6 +147,7 @@ export function createWindowLayer(deps: WindowLayerDeps): WindowLayer {
     if (!e) return;
     live.delete(key);
     onTop.delete(key);
+    asking.delete(key);
     for (const off of e.offs) off();
     if (current === key) current = MAIN_WINDOW;
     try {
@@ -313,15 +316,22 @@ export function createWindowLayer(deps: WindowLayerDeps): WindowLayer {
         await closeWindow(key);
         return;
       }
-      // heard: main leaves the close to the page from now on (a question it opens, say)
-      void deps.bridge.closeHeard(key).catch(report);
+      // an X while the kind still answers the last one is not passed on again
+      if (asking.has(key)) return;
+      asking.add(key);
       try {
         await ask(key);
       } catch (error) {
         // a kind that can't answer must not leave a window nobody can close
         report(error);
         await closeWindow(key);
+      } finally {
+        asking.delete(key);
       }
+      // heard once answered: until then main's backstop stays on, so a kind that never settles
+      // (and opens no question) can't leave a window nobody can close; a question holds the
+      // close meanwhile (close-guard)
+      if (live.has(key)) void deps.bridge.closeHeard(key).catch(report);
     },
     start() {
       return deps.bridge.onCloseRequested(
