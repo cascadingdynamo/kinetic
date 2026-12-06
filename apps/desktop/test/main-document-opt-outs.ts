@@ -33,7 +33,6 @@ const PREVIEW =
 const PLAYBACK =
   "the playback loop runs on the main window's frames until plan Task 10 moves the clock onto " +
   "a window that is drawing (ADR 0016, answer 5).";
-const SETTINGS = "Settings moves into its own window in plan Task 6; its dialog goes then.";
 const SHELL =
   "the main window's own shell (the dock's compact hint and preset field, the file drop over " +
   "it, its status bar): drawn only in the main window.";
@@ -259,11 +258,6 @@ export const MAIN_DOCUMENT_OPT_OUTS: MainDocumentOptOut[] = [
     file: `${UI}/panels/preview/playback.ts`,
     line: "raf = requestAnimationFrame(tick);",
     reason: PLAYBACK,
-  },
-  {
-    file: `${UI}/settings/SettingRow.tsx`,
-    line: "const at = document.activeElement;",
-    reason: SETTINGS,
   },
   {
     file: `${UI}/shell/Dock.tsx`,
