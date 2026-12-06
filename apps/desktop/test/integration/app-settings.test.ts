@@ -58,17 +58,15 @@ async function answer(a: Page, how: "action" | "cancel") {
 /** Main is dimmed while Settings asks (P3 A: the blocked layer, read in main). */
 const BLOCKED = "!!document.querySelector('[data-blocked]')";
 
-/** Picks the ⋯ menu item that starts with `words`. */
+/** Picks the ⋯ menu item that starts with `words`, once it is enabled (a change just made can
+    reach the menu a frame later) and the menu has finished opening (a click measured while it
+    moves can miss). */
 async function pickMore(a: Page, words: string) {
   await clickOn(a, "[data-settings-more]");
-  await until(a, "!!document.querySelector('[role=menu] [role=menuitem]')");
-  await a.ui(`(() => {
-    const item = [...document.querySelectorAll('[role=menu] [role=menuitem]')].find(
-      (e) => e.textContent.startsWith(${JSON.stringify(words)}),
-    );
-    item?.setAttribute('data-test-pick', '');
-    return 0;
-  })()`);
+  const item = `[...document.querySelectorAll('[role=menu] [role=menuitem]')].find((e) => e.textContent.startsWith(${JSON.stringify(words)}))`;
+  await until(a, `!!${item} && ${item}.getAttribute('aria-disabled') !== 'true'`);
+  await a.waitFor(ANIMATIONS_DONE, { label: "the menu finished opening" });
+  await a.ui(`(${item}.setAttribute('data-test-pick', ''), 0)`);
   await clickOn(a, "[data-test-pick]");
 }
 
