@@ -205,6 +205,7 @@ function TimelineBody() {
                 x={c.x}
                 w={c.w}
                 y={c.top}
+                nameX={c.nameX}
                 selected={c.selected}
                 enabled={c.enabled}
                 keys={c.keys}

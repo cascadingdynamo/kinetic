@@ -1702,9 +1702,9 @@ textarea {
 .k-tlclip-name {
   position: absolute;
   top: var(--k-tlclip-name-top);
-  left: var(--k-tlclip-pad);
+  left: calc(var(--k-tlclip-pad) + var(--k-tlclip-name-x, 0) * var(--k-geom-px));
   width: var(--k-tlclip-name-w);
-  max-width: calc(100% - var(--k-tlclip-pad));
+  max-width: calc(100% - var(--k-tlclip-pad) - var(--k-tlclip-name-x, 0) * var(--k-geom-px));
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

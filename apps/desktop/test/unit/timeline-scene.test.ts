@@ -65,6 +65,15 @@ describe("the Timeline's scene", () => {
     expect(s.playheadX).toBe(310);
   });
 
+  it("keeps a clip's name in view when the clip starts left of it", () => {
+    // 4 px a frame from x = -100: b (60–90) starts at x = 140, in view; a (0–30) at -100
+    const s = sceneOf(timelineDoc(), { view: view(4, -100), width: 2000, height: 600 });
+    const a = s.clips.find((c) => c.id === "a");
+    expect(a?.nameX).toBe(-(a?.x ?? 0));
+    expect((a?.x ?? 0) + (a?.nameX ?? 0)).toBe(0);
+    expect(s.clips.find((c) => c.id === "b")?.nameX).toBe(0);
+  });
+
   it("marks the selected clips", () => {
     const s = sceneOf(
       timelineDoc(),

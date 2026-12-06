@@ -38,6 +38,9 @@ export interface TimelineClipProps {
   x: number;
   w: number;
   y: number;
+  /** How far right of the clip's left edge the name sits (0: at its start), in pixels: a clip
+      that starts left of the view keeps its name in view. */
+  nameX?: number;
   selected: boolean;
   enabled: boolean;
   keys: readonly TimelineClipKey[];
@@ -52,6 +55,7 @@ export function TimelineClip({
   x,
   w,
   y,
+  nameX = 0,
   selected,
   enabled,
   keys,
@@ -62,7 +66,14 @@ export function TimelineClip({
     <div
       className={cls}
       data-clip={id}
-      style={{ "--k-tlclip-x": x, "--k-tlclip-w": w, "--k-tlclip-y": y } as CSSProperties}
+      style={
+        {
+          "--k-tlclip-x": x,
+          "--k-tlclip-w": w,
+          "--k-tlclip-y": y,
+          "--k-tlclip-name-x": nameX,
+        } as CSSProperties
+      }
     >
       <Tooltip title={name}>
         <button

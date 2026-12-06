@@ -9,8 +9,9 @@
  * the clips (`visibleClips`), so a 500-clip project draws a screenful, not 500.
  *
  * A clip far wider than the box is cut to the box and the margin (a 1000× zoom would otherwise
- * ask for a box of millions of pixels), so its name stays at the left of what shows; one under
- * MIN_CLIP_PX wide is drawn that wide, to be seen and hit.
+ * ask for a box of millions of pixels); one under MIN_CLIP_PX wide is drawn that wide, to be seen
+ * and hit. A clip that starts left of the view keeps its name at the view's left edge (`nameX`),
+ * so a zoomed-in Timeline still says what each clip is.
  */
 import type { ClipLabel } from "@kinetic/project";
 import type { View } from "../../look/kit/viewport-math.js";
@@ -50,6 +51,8 @@ export interface DrawnClip {
   readonly w: number;
   /** Its lane's top, in the lanes' full height. */
   readonly top: number;
+  /** How far right of its left edge its name sits: 0, or as far as the view's left edge. */
+  readonly nameX: number;
   /** Its clip row's diamonds, one per frame that has keys, inside what is drawn. */
   readonly keys: readonly DrawnKey[];
 }
@@ -145,6 +148,7 @@ export function timelineScene(o: SceneInput): Scene {
       x,
       w,
       top: layout.lanes[c.track]?.y ?? 0,
+      nameX: Math.max(0, -x),
       keys,
     });
   }
