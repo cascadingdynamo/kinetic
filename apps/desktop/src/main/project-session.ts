@@ -20,7 +20,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import type { Problem } from "@kinetic/project";
 import type { ProjectPayload } from "../shared/bridge.js";
 import { ProjectError } from "../shared/project-error.js";
-import { agentWriteOf } from "./agent-write.js";
+import { agentOfChange, readAgentNote } from "./agent-write.js";
 import { type FileIo, ioOf } from "./atomic-file.js";
 import { buildLoadPayload } from "./load-payload.js";
 import { type BundleComponents, type LoadedProject, loadProjectFolder } from "./project-folder.js";
@@ -369,18 +369,26 @@ export class ProjectSession {
    * not the bytes kept. A valid one becomes the bytes kept and, when it changed a value, one
    * numbered outside change; an invalid one changes nothing here (the reload reports it).
    */
+  /** The id of the last agent note looked at (agent-write.ts): a note names one change. */
+  private usedNote: string | undefined;
+
   private async observe(bytes: Buffer): Promise<OutsideChange | null> {
     if (this.closed || this.gone || this.known?.equals(bytes)) return null;
     if (!isGoodProject(bytes)) return null;
     // an agent's write from another process (`kinetic apply`) is told as its change
-    const agent = await agentWriteOf(this.dir, bytes, this.io);
+    const note = await readAgentNote(this.dir, this.io);
     // still under the writes' lock: nothing else read or wrote meanwhile, but the session may
     // have closed
     if (this.closed || this.gone || this.known?.equals(bytes)) return null;
     const was = this.known;
     this.known = bytes;
+    // a note names one change, once: from the bytes kept to the agent's (the first read only
+    // marks the note there as used)
+    const fresh = note !== null && note.id !== this.usedNote ? note : null;
+    if (note) this.usedNote = note.id;
     const change = was && outsideChangeOf(was, bytes);
     if (!change) return null;
+    const agent = agentOfChange(fresh, was, bytes);
     const told = { ...change, write: ++this.writes, ...(agent ?? {}) };
     this.onOutside(told);
     return told;

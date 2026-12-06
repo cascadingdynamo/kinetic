@@ -291,7 +291,7 @@ export async function applyCalls(
     // taken is not the project just before this write; take that one now
     beforeWrite: async (w) => {
       // the note first: it must be there before the rename, and a failure only loses the name
-      await noteAgentWrite(dir, w.next, by, o.label, io).catch(() => {});
+      await noteAgentWrite(dir, { before: w.bytes, next: w.next }, by, o.label, io).catch(() => {});
       if (snapped !== undefined && w.bytes.equals(snapped)) return;
       taken = await snapshots.take(w.upgrade ? "upgrade" : "edit", w.bytes);
     },

@@ -193,13 +193,55 @@ describe("an agent's write from another process (Task 47)", () => {
 
   it("a note for other bytes, or a broken note, names no agent", async () => {
     const { dir, got, changes, original } = await openCopy();
-    await noteAgentWrite(dir, Buffer.from("other bytes"), "agent:Claude", undefined, io);
+    await noteAgentWrite(
+      dir,
+      { before: original, next: Buffer.from("other bytes") },
+      "agent:Claude",
+      undefined,
+      io,
+    );
     saveOutside(dir, withSize(original.toString("utf8"), 111));
     await until("the reload", () => reloads(got).length === 1);
     writeFileSync(join(dir, ".kinetic", "agent-write.json"), "{ nope");
     saveOutside(dir, withSize(original.toString("utf8"), 112));
     await until("the second reload", () => reloads(got).length === 2);
     expect(changes.map((c) => c.by)).toEqual([undefined, undefined]);
+  });
+});
+
+describe("an agent's note names only the change it made (Task 47 fix round 1)", () => {
+  it("another program's save the watch hadn't told, then the agent's write: all outside", async () => {
+    const { dir, got, changes, original } = await openCopy();
+    // E saves (no watch event yet), then the agent writes over E's save
+    writeFileSync(join(dir, "project.json"), withSize(original.toString("utf8"), 333));
+    await applyCalls(dir, [pref(6)], createOperationContext(), io, undefined, { agent: "B" });
+    fw.emit(dir, "project.json");
+    await until("the reload", () => reloads(got).length === 1);
+    expect(changes).toHaveLength(1);
+    expect(changes[0]?.by).toBeUndefined();
+  });
+
+  it("two agents back to back before the watch hears: outside, not the second agent's", async () => {
+    const { dir, got, changes } = await openCopy();
+    await applyCalls(dir, [pref(7)], createOperationContext(), io, undefined, { agent: "A" });
+    await applyCalls(dir, [pref(8)], createOperationContext(), io, undefined, { agent: "B" });
+    fw.emit(dir, "project.json");
+    await until("the reload", () => reloads(got).length === 1);
+    expect(changes.map((c) => c.by)).toEqual([undefined]);
+  });
+
+  it("a note is used once: the same state restored later is another program's", async () => {
+    const { dir, got, changes, original } = await openCopy();
+    await applyCalls(dir, [pref(9)], createOperationContext(), io, undefined, { agent: "A" });
+    const agentBytes = readFileSync(join(dir, "project.json"));
+    fw.emit(dir, "project.json");
+    await until("the agent's reload", () => reloads(got).length === 1);
+    // a checkout puts the file back as it was, then restores the agent's state
+    saveOutside(dir, original);
+    await until("the second reload", () => reloads(got).length === 2);
+    saveOutside(dir, agentBytes);
+    await until("the third reload", () => reloads(got).length === 3);
+    expect(changes.map((c) => c.by)).toEqual(["agent:A", undefined, undefined]);
   });
 });
 
