@@ -4,8 +4,8 @@
  * extra window copies the main document's and keeps them in step (`ui/windows/mount.ts`). The
  * real windows: test/integration/app-english-uk.test.ts.
  */
-import { afterEach, describe, expect, it } from "vitest";
-import { setLocale } from "../../src/shared/strings/index.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { onLocaleChange, setLocale } from "../../src/shared/strings/index.js";
 import { localeDirection } from "../../src/shared/strings/languages.js";
 import { followPageLanguage } from "../../src/ui/page-language.js";
 
@@ -36,5 +36,27 @@ describe("the page's language (#255)", () => {
     stop();
     setLocale("fr", {});
     expect(html.lang).toBe("en");
+  });
+
+  // review M4: one listener that throws stops neither the others nor setLocale
+  it("a listener that throws stops neither the others nor setLocale", async () => {
+    const thrown: unknown[] = [];
+    const onError = (e: unknown) => thrown.push(e);
+    process.on("uncaughtException", onError);
+    const broken = onLocaleChange(() => {
+      throw new Error("broken listener");
+    });
+    const heard = vi.fn();
+    const fine = onLocaleChange(heard);
+    try {
+      expect(() => setLocale("en-GB", {})).not.toThrow();
+      expect(heard).toHaveBeenCalledWith("en-GB");
+      await new Promise((r) => setTimeout(r, 0));
+      expect(thrown).toHaveLength(1);
+    } finally {
+      broken();
+      fine();
+      process.off("uncaughtException", onError);
+    }
   });
 });

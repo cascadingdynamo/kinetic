@@ -25,7 +25,17 @@ export function setLocale(code: string, next: Partial<Record<string, string>> | 
   }
   table = next === null || canonical === undefined ? null : next;
   locale = table === null ? "en" : (canonical as string);
-  for (const fn of [...localeListeners]) fn(locale);
+  // each listener on its own: one that throws stops neither the rest nor setLocale (it is
+  // rethrown on its own, so it is still reported)
+  for (const fn of [...localeListeners]) {
+    try {
+      fn(locale);
+    } catch (error) {
+      queueMicrotask(() => {
+        throw error;
+      });
+    }
+  }
 }
 
 const localeListeners = new Set<(code: string) => void>();
