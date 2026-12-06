@@ -73,7 +73,7 @@ export const CLI_COMMANDS: CliCommand[] = [
     usage: "inspect <dir> [--json]",
     summary: "Summarize a project: settings, tracks, clips and every component's props.",
     notes: [
-      "Clips are listed with `from` and `to` in frames (`to` is exclusive) and in seconds. Components include the built-ins and the project's own, each prop with its kind, default, limits and whether it can be keyframed. This is the summary an AI agent reads before editing a project. JSON fields: `settings`, `tracks`, `components`.",
+      "Clips are listed with `from` and `to` in frames (`to` is exclusive) and in seconds. Components include the built-ins and the project's own, each prop with its kind, unit, default, limits, whether it can be keyframed, and its title and description when the component gives them (JSON: `components.<Name>.props.<prop>` has `title`, `description` and `unit`; text mode prints the unit after the kind). This is the summary an AI agent reads before editing a project. JSON fields: `settings`, `tracks`, `components`.",
     ],
     positionals: [DIR],
     options: [JSON_OPTION],
