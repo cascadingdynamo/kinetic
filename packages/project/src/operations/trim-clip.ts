@@ -19,6 +19,9 @@ export interface TrimClipPayload {
   frame: number;
 }
 
+/** Whether a clip's track draws (its clips have a content length; ADR 0014). */
+const isVisual = (track: { kind?: unknown }): boolean => track.kind !== "audio";
+
 /** A clip's content offset (ADR 0014): its `offset`, absent meaning 0. */
 export const offsetOf = (clip: Obj): number =>
   clip.offset === undefined ? 0 : Number(clip.offset);
@@ -42,7 +45,7 @@ export function withOffset(clip: Obj, value: number): Obj {
  * `offset` is 0 and the content is that much longer: a stored `contentLength` grows by it, an
  * unstored one follows `offset + duration` already.
  */
-function trimmed(clip: Obj, p: TrimClipPayload): Obj {
+function trimmed(clip: Obj, p: TrimClipPayload, visual: boolean): Obj {
   const from = Number(clip.from);
   const end = from + Number(clip.duration);
   if (p.edge === "end") return { ...clip, duration: p.frame - from };
@@ -50,8 +53,10 @@ function trimmed(clip: Obj, p: TrimClipPayload): Obj {
   const offset = offsetOf(clip) + p.frame - from;
   if (offset >= 0) return withOffset(moved, offset);
   // earlier than the content's first frame by -offset: the content's start moves with the edge
+  // only a visual clip has a content length; an audio clip's member of that name (left from
+  // format 2) means nothing and stays as it is
   const grown =
-    clip.contentLength === undefined
+    !visual || clip.contentLength === undefined
       ? moved
       : { ...moved, contentLength: Number(clip.contentLength) - offset };
   return withOffset(grown, 0);
@@ -93,14 +98,15 @@ export const trimClip: Operation<TrimClipPayload> = {
   validate(doc, p) {
     const at = findClip(doc, p.clip);
     if (!at) return noClip(p.clip);
-    if (Number(trimmed(at.clip, p).duration) < 1) return "A clip must be at least 1 frame long";
+    if (Number(trimmed(at.clip, p, isVisual(at.track)).duration) < 1)
+      return "A clip must be at least 1 frame long";
     return null;
   },
 
   apply(doc, p) {
     const at = findClip(doc, p.clip) as NonNullable<ReturnType<typeof findClip>>;
     const clips = [...at.track.clips];
-    clips[at.ci] = trimmed(at.clip, p);
+    clips[at.ci] = trimmed(at.clip, p, isVisual(at.track));
     return withClips(doc, new Map([[at.ti, clips]]));
   },
 
@@ -115,7 +121,7 @@ export const trimClip: Operation<TrimClipPayload> = {
     const frame = p.edge === "start" ? from : from + Number(at.clip.duration);
     const back: TrimClipPayload = { clip: p.clip, edge: p.edge, frame };
     const now = findClip(after, p.clip);
-    if (now && sameDocument(trimmed(now.clip, back), at.clip)) {
+    if (now && sameDocument(trimmed(now.clip, back, isVisual(now.track)), at.clip)) {
       return { type: "trimClip", payload: back };
     }
     return {

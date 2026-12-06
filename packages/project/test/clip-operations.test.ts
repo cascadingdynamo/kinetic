@@ -392,6 +392,27 @@ describeOperation(trimClip, {
       },
     },
     {
+      name: "an audio clip's leftover contentLength (format 2) is left as it is (review)",
+      doc: () => {
+        const d = withContent();
+        const a3 = (d.tracks as { clips: Obj[] }[])[2] as { clips: Obj[] };
+        a3.clips = [
+          { id: "s1", asset: "snd", from: 20, duration: 40, offset: 5, contentLength: "mine" },
+        ];
+        return d;
+      },
+      payload: { clip: "s1", edge: "start", frame: 0 },
+      check: (after) => {
+        const c = clipIn(after, "s1");
+        expect([c.from, c.duration, "offset" in c, c.contentLength]).toEqual([
+          0,
+          60,
+          false,
+          "mine",
+        ]);
+      },
+    },
+    {
       name: "the start back to the content's first frame takes the offset out",
       doc: withContent,
       payload: { clip: "c2", edge: "start", frame: 40 },
