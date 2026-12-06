@@ -135,8 +135,10 @@ describe("stressNeedMb (#217)", () => {
     // a whole suite as well: each run caps its test apps at what fits
     expect(stressNeedMb(opts([], null), { totalMb, env, platform: "linux" })).toBe(one + 1000);
     expect(stressNeedMb(opts([], null), { totalMb, env, platform: "win32" })).toBe(one);
-    expect(stressNeedMb(opts([], 2.5), { totalMb, env })).toBe(2560);
-    expect(stressNeedMb(opts([], 0), { totalMb, env })).toBe(0);
+    for (const platform of ["linux", "win32"]) {
+      expect(stressNeedMb(opts([], 2.5), { totalMb, env, platform })).toBe(2560);
+      expect(stressNeedMb(opts([], 0), { totalMb, env, platform })).toBe(0);
+    }
   });
 });
 

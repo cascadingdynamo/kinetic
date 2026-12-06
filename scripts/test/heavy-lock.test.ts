@@ -427,14 +427,23 @@ describe("the memory a job needs (#217)", () => {
     // files not known: as much as a full suite, never less
     expect(jobMemoryMb("files")).toBe(jobMemoryMb("suite"));
   });
-  it("adds the room the OOM killer keeps (10% of memory) to the job's peak", () => {
-    expect(memoryNeed({ jobMb: 3000, totalMb: 14798, env: {} })).toEqual({
-      needMb: 3000 + 1480,
-      jobMb: 3000,
-      reserveMb: 1480,
-      set: false,
-    });
-  });
+  // Every memory function takes the platform as an input: these cases name theirs, so the
+  // suite holds on any OS (Windows keeps no room for an OOM killer it does not have).
+  const PLATFORMS = [
+    ["linux", 1480],
+    ["win32", 0],
+  ] as const;
+  it.each(PLATFORMS)(
+    "adds the room the OOM killer keeps (10%%) to the job's peak (%s)",
+    (platform, room) => {
+      expect(memoryNeed({ jobMb: 3000, totalMb: 14798, env: {}, platform })).toEqual({
+        needMb: 3000 + room,
+        jobMb: 3000,
+        reserveMb: room,
+        set: false,
+      });
+    },
+  );
   it("keeps no room on Windows, which has no out-of-memory killer", () => {
     expect(memoryNeed({ jobMb: 3000, totalMb: 14798, env: {}, platform: "win32" }).needMb).toBe(
       3000,
@@ -451,11 +460,20 @@ describe("the memory a job needs (#217)", () => {
     expect(
       memoryShortLine({
         haveMb: 900,
-        need: memoryNeed({ jobMb: 800, totalMb: 10_000, env: {} }),
+        need: memoryNeed({ jobMb: 800, totalMb: 10_000, env: {}, platform: "linux" }),
         what: "a commit check",
       }),
     ).toBe(
       "memory is short: 900 MB available, a commit check needs 1800 MB; going on without waiting",
+    );
+    expect(
+      memoryShortLine({
+        haveMb: 700,
+        need: memoryNeed({ jobMb: 800, totalMb: 10_000, env: {}, platform: "win32" }),
+        what: "a commit check",
+      }),
+    ).toBe(
+      "memory is short: 700 MB available, a commit check needs 800 MB; going on without waiting",
     );
   });
   it("caps a run's test apps at what fits the memory available, at least 1, at most vitest's", () => {
@@ -471,7 +489,12 @@ describe("the memory a job needs (#217)", () => {
   });
   it("KINETIC_MIN_MEM_MB sets the whole need outright; 0 turns the check off", () => {
     const at = (v: string) =>
-      memoryNeed({ jobMb: 3000, totalMb: 14798, env: { KINETIC_MIN_MEM_MB: v } });
+      memoryNeed({
+        jobMb: 3000,
+        totalMb: 14798,
+        env: { KINETIC_MIN_MEM_MB: v },
+        platform: "linux",
+      });
     expect(at("1000").needMb).toBe(1000);
     expect(at("0").needMb).toBe(0);
     expect(() => at("lots")).toThrow(/KINETIC_MIN_MEM_MB/);
@@ -541,23 +564,26 @@ describe("the memory a job needs (#217)", () => {
       /^1st\s+a\s+suite\s+waiting 0 s$/,
     );
   });
-  it("the wait line says what it waits for, available against needed, and what uses the most", () => {
-    const need = memoryNeed({ jobMb: 3000, totalMb: 14798, env: {} });
-    const line = memoryWaitLine({
-      haveMb: 2100,
-      need,
-      what: "a full integration run",
-      biggest: [{ pid: 7, name: "tsserver", mb: 1210 }],
-    });
-    expect(line).toBe(
-      "waiting for memory: 2100 MB available, a full integration run needs 4480 MB (3000 for " +
-        "the job, 1480 kept free for the out-of-memory killer); using the most: tsserver " +
-        "(pid 7) 1210 MB",
-    );
-    expect(memoryWaitLine({ haveMb: 2100, need, what: "x", elapsedMs: 61_000 })).toMatch(
-      /^still waiting for memory, 1 min 1 s so far: 2100 MB available/,
-    );
-  });
+  it.each(PLATFORMS)(
+    "the wait line says what it waits for, available against needed, and what uses the most (%s)",
+    (platform, room) => {
+      const need = memoryNeed({ jobMb: 3000, totalMb: 14798, env: {}, platform });
+      const line = memoryWaitLine({
+        haveMb: 2100,
+        need,
+        what: "a full integration run",
+        biggest: [{ pid: 7, name: "tsserver", mb: 1210 }],
+      });
+      expect(line).toBe(
+        `waiting for memory: 2100 MB available, a full integration run needs ${3000 + room} MB ` +
+          `(3000 for the job, ${room} kept free for the out-of-memory killer); using the most: ` +
+          "tsserver (pid 7) 1210 MB",
+      );
+      expect(memoryWaitLine({ haveMb: 2100, need, what: "x", elapsedMs: 61_000 })).toMatch(
+        /^still waiting for memory, 1 min 1 s so far: 2100 MB available/,
+      );
+    },
+  );
   it("status says what is available against what each kind of job needs", () => {
     const line = memoryStatusLine({ available: 3000, total: 10_000 }, {}, "linux", 7);
     expect(line).toContain("memory: 3000 MB available of 10000 MB");
@@ -569,8 +595,19 @@ describe("the memory a job needs (#217)", () => {
       `opens ${Math.floor((2000 - MEMORY_MB.run) / MEMORY_MB.app)} of 7 test apps at once now`,
     );
     expect(line).toContain(`a commit check warns below ${MEMORY_MB.commit + 1000} MB`);
+    // Windows: no room kept, so a run only warns below its own need
+    const win = memoryStatusLine({ available: 3000, total: 10_000 }, {}, "win32", 7);
+    expect(win).toContain(
+      `an integration run warns below ${jobMemoryMb("files", { files: 1 })} MB`,
+    );
+    expect(win).toContain(`a commit check warns below ${MEMORY_MB.commit} MB`);
     expect(
-      memoryStatusLine({ available: 2100, total: 10_000 }, { KINETIC_MIN_MEM_MB: "900" }),
+      memoryStatusLine(
+        { available: 2100, total: 10_000 },
+        { KINETIC_MIN_MEM_MB: "900" },
+        "linux",
+        7,
+      ),
     ).toBe("memory: 2100 MB available; every job needs 900 MB (KINETIC_MIN_MEM_MB)");
   });
   it("names the processes using the most memory, from a proc folder", () => {
