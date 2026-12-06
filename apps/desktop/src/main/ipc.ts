@@ -787,8 +787,10 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
         services.diagnostics?.log("warn", "A project change wasn't saved", {
           types: calls.map((c) => c.type),
           reason: r.reason,
+          ...(r.code ? { code: r.code } : {}),
         });
-        return { problem: r.problem, reason: r.reason };
+        // a disk error's code goes with it: the page keeps the change and Output names the code
+        return { problem: r.problem, reason: r.reason, ...(r.code ? { code: r.code } : {}) };
       }
       // an open (or close) during the write: its undo belongs to no history now (#205), so it is
       // never issued to the project open after it

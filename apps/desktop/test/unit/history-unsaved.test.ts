@@ -1,0 +1,270 @@
+/**
+ * Disk errors keep the edit (plan Task 20, spec §4.2): main's write fails with a disk error
+ * (ENOSPC, EACCES, EROFS, EBUSY after its retries, a vanished folder), the change stays on screen
+ * and is marked unsaved; the next change or Retry writes it first, then the new one. One toast
+ * when the project becomes unsaved (and when a Retry the user asked for fails), an Output line
+ * with the code for every failed write. The bridge is faked by the real `applyBatchToText` on an
+ * in-memory project.json, failing with the code the test sets.
+ */
+import { applyBatchToText, createOperationContext, type OperationCall } from "@kinetic/project";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ProjectBatchMeta, ProjectPayload } from "../../src/shared/bridge.js";
+import type { OutputEntry } from "../../src/shared/output-entry.js";
+import { keepsChange, type ProjectWriteProblem } from "../../src/shared/project-write.js";
+
+type History = typeof import("../../src/ui/history.js");
+type Store = typeof import("../../src/ui/store.js");
+type Out = typeof import("../../src/ui/output/log.js");
+
+const DOC = { schemaVersion: 2, settings: { fps: 30, durationFrames: 10 }, tracks: [], assets: [] };
+let file: string;
+let writes: number;
+/** The disk error every write fails with, or none. */
+let failing: { key: ProjectWriteProblem["key"]; code: string } | undefined;
+let asked: OperationCall[][];
+let h: History;
+let store: Store;
+let out: Out;
+
+const set = (id: string, value: unknown): OperationCall => ({
+  type: "setProjectPref",
+  payload: { id, value },
+});
+const prefs = () => (JSON.parse(file) as { prefs?: Record<string, unknown> }).prefs;
+const shownPrefs = () =>
+  (
+    store.useStore.getState().project?.load.project as
+      | { prefs?: Record<string, unknown> }
+      | undefined
+  )?.prefs;
+const toasts = () => store.useStore.getState().toasts;
+const outputLines = () => out.listOutput().map((e: OutputEntry) => e.text);
+
+async function main(batch: OperationCall[], _meta: ProjectBatchMeta) {
+  asked.push(batch);
+  if (failing)
+    return {
+      problem: { key: failing.key },
+      reason: `Couldn't write project.json: ${failing.code} for the test`,
+      code: failing.code,
+    };
+  const r = applyBatchToText(file, batch, createOperationContext());
+  if ("problem" in r) return { problem: { key: "project.write.refused" }, reason: r.problem };
+  if (r.touched.length === 0) return { inverse: r.inverse, touched: [] };
+  file = r.text;
+  writes++;
+  return { inverse: r.inverse, touched: r.touched, write: writes };
+}
+
+const payload = (over: Partial<ProjectPayload> = {}): ProjectPayload => ({
+  dir: "/p",
+  name: "p",
+  load: { project: JSON.parse(file), componentCode: "", assets: [] },
+  problems: [],
+  changed: ["project.json"],
+  reason: "reload",
+  writes,
+  ...over,
+});
+
+beforeEach(async () => {
+  file = `${JSON.stringify(DOC, null, 2)}\n`;
+  writes = 0;
+  failing = undefined;
+  asked = [];
+  vi.stubGlobal("window", {
+    kinetic: {
+      project: { applyBatch: vi.fn(main) },
+      output: { append: vi.fn(async () => {}) },
+    },
+  });
+  vi.resetModules();
+  h = await import("../../src/ui/history.js");
+  store = await import("../../src/ui/store.js");
+  out = await import("../../src/ui/output/log.js");
+  h.gatePayload(payload({ reason: "open", writes: 0 }), (p) =>
+    store.useStore.getState().applyPayload(p),
+  );
+});
+afterEach(() => vi.unstubAllGlobals());
+
+const CODES = [
+  ["project.write.diskFull", "ENOSPC", "Couldn't save project.json: the disk is full."],
+  ["project.write.readOnly", "EACCES", "Couldn't save project.json: it's read-only."],
+  ["project.write.readOnlyDisk", "EROFS", "Couldn't save project.json: the disk is read-only."],
+  ["project.write.busy", "EBUSY", "Couldn't save project.json: another program is using it."],
+  ["project.write.gone", "ENOENT", "Couldn't save project.json: it or its folder is missing."],
+  ["project.write.ioFailed", "EIO", "Couldn't save project.json."],
+] as const;
+
+describe("a disk error keeps the change unsaved", () => {
+  it.each(CODES)("%s (%s): toast, Output line with the code, unsaved", async (key, code, what) => {
+    failing = { key, code };
+    expect(await h.applyBatch([set("test.prefs.a", 1)], { by: "you" })).toBe(true);
+    // still on screen, not on disk, no entry yet (main gave no undo)
+    expect(shownPrefs()).toEqual({ "test.prefs.a": 1 });
+    expect(prefs()).toBeUndefined();
+    expect(h.unsavedCount()).toBe(1);
+    expect(h.canUndo()).toBe(false);
+    expect(toasts()).toHaveLength(1);
+    expect(toasts()[0]?.tone).toBe("bad");
+    expect(toasts()[0]?.text.startsWith(what)).toBe(true);
+    expect(toasts()[0]?.text).toContain("“Retry Save”");
+    expect(outputLines()).toContainEqual(expect.stringContaining(`(${code})`));
+    expect(keepsChange({ key } as ProjectWriteProblem)).toBe(true);
+  });
+
+  it("the next change writes both, in order, and both become entries", async () => {
+    failing = { key: "project.write.diskFull", code: "ENOSPC" };
+    await h.applyBatch([set("test.prefs.a", 1)], { by: "you" });
+    failing = undefined;
+    await h.applyBatch([set("test.prefs.b", 2)], { by: "you" });
+    expect(prefs()).toEqual({ "test.prefs.a": 1, "test.prefs.b": 2 });
+    expect(asked.slice(1)).toEqual([[set("test.prefs.a", 1)], [set("test.prefs.b", 2)]]);
+    expect(h.unsavedCount()).toBe(0);
+    expect(h.historyEntries()).toHaveLength(2);
+    await h.undo();
+    expect(prefs()).toEqual({ "test.prefs.a": 1 });
+  });
+
+  it("while it still fails, a later change joins the unsaved ones untried, with no second toast", async () => {
+    failing = { key: "project.write.readOnly", code: "EACCES" };
+    await h.applyBatch([set("test.prefs.a", 1)], { by: "you" });
+    await h.applyBatch([set("test.prefs.b", 2)], { by: "you" });
+    expect(h.unsavedCount()).toBe(2);
+    expect(shownPrefs()).toEqual({ "test.prefs.a": 1, "test.prefs.b": 2 });
+    // the first was tried again; the second waits behind it, so the order on disk stays
+    expect(asked).toEqual([[set("test.prefs.a", 1)], [set("test.prefs.a", 1)]]);
+    expect(toasts()).toHaveLength(1);
+  });
+
+  it("Retry writes them all; a Retry that fails says so again", async () => {
+    failing = { key: "project.write.diskFull", code: "ENOSPC" };
+    await h.applyBatch([set("test.prefs.a", 1)], { by: "you" });
+    const first = toasts()[0]?.id;
+    expect(await h.retrySave()).toBe(false);
+    // raised again (the same words replace the old toast)
+    expect(toasts()).toHaveLength(1);
+    expect(toasts()[0]?.id).not.toBe(first);
+    failing = undefined;
+    expect(await h.retrySave()).toBe(true);
+    expect(prefs()).toEqual({ "test.prefs.a": 1 });
+    expect(h.unsavedCount()).toBe(0);
+    expect(h.canUndo()).toBe(true);
+    // nothing unsaved: Retry has nothing to do
+    expect(await h.retrySave()).toBe(true);
+    expect(asked).toHaveLength(3);
+  });
+
+  it("a reload while unsaved keeps the change on what it read", async () => {
+    failing = { key: "project.write.diskFull", code: "ENOSPC" };
+    await h.applyBatch([set("test.prefs.a", 1)], { by: "you" });
+    // another program's save lands meanwhile
+    file = file.replace('"tracks"', '"prefs": { "test.prefs.x": 9 },\n  "tracks"');
+    h.gatePayload(payload(), (p) => store.useStore.getState().applyPayload(p));
+    expect(shownPrefs()).toEqual({ "test.prefs.x": 9, "test.prefs.a": 1 });
+    failing = undefined;
+    await h.retrySave();
+    expect(prefs()).toEqual({ "test.prefs.x": 9, "test.prefs.a": 1 });
+  });
+
+  it("Undo while unsaved saves first; while that fails it does nothing and says why", async () => {
+    await h.applyBatch([set("test.prefs.a", 1)], { by: "you" });
+    failing = { key: "project.write.diskFull", code: "ENOSPC" };
+    await h.applyBatch([set("test.prefs.a", 2)], { by: "you" });
+    const first = toasts()[0]?.id;
+    await h.undo();
+    expect(shownPrefs()).toEqual({ "test.prefs.a": 2 });
+    expect(toasts()[0]?.id).not.toBe(first);
+    failing = undefined;
+    await h.undo();
+    // the unsaved change was written, then undone
+    expect(prefs()).toEqual({ "test.prefs.a": 1 });
+    expect(h.unsavedCount()).toBe(0);
+  });
+
+  it("a change refused on Retry (not a disk error) rolls back with its own toast", async () => {
+    failing = { key: "project.write.diskFull", code: "ENOSPC" };
+    await h.applyBatch([set("test.prefs.a", 1)], { by: "you" });
+    failing = { key: "project.write.hasErrors", code: "" };
+    const bridge = window.kinetic.project as unknown as { applyBatch: typeof main };
+    bridge.applyBatch = vi.fn(async () => ({
+      problem: { key: "project.write.hasErrors" },
+      reason: "bad",
+    })) as never;
+    expect(await h.retrySave()).toBe(true);
+    expect(h.unsavedCount()).toBe(0);
+    expect(shownPrefs()).toBeUndefined();
+    expect(toasts().at(-1)?.text).toContain("Fix its errors");
+  });
+
+  it("an undo that hits a disk error is refused as before: nothing kept, the entry stays", async () => {
+    await h.applyBatch([set("test.prefs.a", 1)], { by: "you" });
+    failing = { key: "project.write.diskFull", code: "ENOSPC" };
+    await h.undo();
+    expect(h.unsavedCount()).toBe(0);
+    expect(shownPrefs()).toEqual({ "test.prefs.a": 1 });
+    expect(h.canUndo()).toBe(true);
+  });
+
+  it("discardUnsaved shows the document as saved and empties the list", async () => {
+    failing = { key: "project.write.diskFull", code: "ENOSPC" };
+    await h.applyBatch([set("test.prefs.a", 1)], { by: "you" });
+    h.discardUnsaved();
+    expect(h.unsavedCount()).toBe(0);
+    expect(shownPrefs()).toBeUndefined();
+  });
+
+  it("the ending saves what is unsaved, and fails (naming the count and code) when it can't", async () => {
+    failing = { key: "project.write.diskFull", code: "ENOSPC" };
+    await h.applyBatch([set("test.prefs.a", 1)], { by: "you" });
+    await expect(h.saveUnsavedForEnding()).rejects.toThrow(/1 project change.*ENOSPC/);
+    failing = undefined;
+    await h.saveUnsavedForEnding();
+    expect(prefs()).toEqual({ "test.prefs.a": 1 });
+  });
+
+  it("subscribers hear when the unsaved count changes; clearHistory forgets it", async () => {
+    const heard = vi.fn();
+    h.subscribeHistory(heard);
+    failing = { key: "project.write.diskFull", code: "ENOSPC" };
+    await h.applyBatch([set("test.prefs.a", 1)], { by: "you" });
+    expect(heard).toHaveBeenCalled();
+    h.clearHistory();
+    expect(h.unsavedCount()).toBe(0);
+  });
+
+  it("refusals that aren't disk errors don't keep the change", () => {
+    for (const key of [
+      "project.write.hasErrors",
+      "project.write.refused",
+      "project.write.failed",
+      "project.write.changedOutside",
+      "project.write.backupFailed",
+      "project.readOnly.newer",
+    ] as const)
+      expect(keepsChange({ key } as ProjectWriteProblem)).toBe(false);
+  });
+});
+
+describe("Retry Save (project.retrySave)", () => {
+  it("is a File command, available only while changes are unsaved, and writes them", async () => {
+    const { registerProjectCommands } = await import("../../src/ui/commands/project.js");
+    const registry = await import("../../src/ui/commands/registry.js");
+    const off = registerProjectCommands();
+    try {
+      const cmd = registry.getCommands().find((c) => c.id === "project.retrySave");
+      expect(cmd).toMatchObject({ title: "Retry Save", category: "File" });
+      expect(cmd && registry.isAvailable(cmd)).toBe(false);
+      failing = { key: "project.write.diskFull", code: "ENOSPC" };
+      await h.applyBatch([set("test.prefs.a", 1)], { by: "you" });
+      expect(cmd && registry.isAvailable(cmd)).toBe(true);
+      failing = undefined;
+      await registry.runCommand("project.retrySave");
+      expect(prefs()).toEqual({ "test.prefs.a": 1 });
+      expect(cmd && registry.isAvailable(cmd)).toBe(false);
+    } finally {
+      off();
+    }
+  });
+});

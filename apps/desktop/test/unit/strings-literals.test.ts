@@ -160,6 +160,9 @@ const OPT_OUTS: Record<string, OptOut> = {
   'extensions/check-count/index.ts: title: "Check count",': EXTENSION_NAME,
   'extensions/sandbox-status/index.ts: title: "Sandbox status",': EXTENSION_NAME,
   'extensions/read-only-status/index.ts: title: "Read-only status",': EXTENSION_NAME,
+  'extensions/unsaved/index.ts: title: "Unsaved changes",': EXTENSION_NAME,
+  'history.ts: `${n} project ${n === 1 ? "change" : "changes"} not saved to project.json (${unsavedCode || "disk error"})`,':
+    "the Error the page's ending step rejects with: it goes to the diagnostics log (app-ending.ts), never on screen",
   'checks/builtin-sources.ts: if (p.file === undefined) return p.path.length > 0 ? p.path.join(".") : "";':
     "a JSON path into project.json (fps.value), shown verbatim like a file name",
 };

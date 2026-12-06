@@ -44,6 +44,7 @@ import {
   StepForwardIcon,
   ToEndIcon,
   ToStartIcon,
+  UnsavedIcon,
 } from "./icons.js";
 import { Badge, BadgeSlot } from "./kit/Badge.js";
 import { BadgeGroup, BadgeWordsProvider } from "./kit/BadgeGroup.js";
@@ -859,6 +860,9 @@ export function KitShowcase({
           </Tile>
           <Tile name="LockIcon">
             <LockIcon />
+          </Tile>
+          <Tile name="UnsavedIcon">
+            <UnsavedIcon />
           </Tile>
           <Tile name="SearchIcon">
             <SearchIcon />

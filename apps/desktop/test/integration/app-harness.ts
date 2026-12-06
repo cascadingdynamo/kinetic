@@ -288,6 +288,9 @@ export interface AppHarness {
   /** Closes the window with no question open, as its close button does, and waits for the app
       to quit by itself (the last window gone quits it). */
   closeToQuit(): Promise<void>;
+  /** Runs `js` in the page (an act that should end the app: a question's Quit button) and waits
+      for the app to exit by itself. */
+  endsBy(js: string): Promise<void>;
   /** Kills the app without letting it quit (as a crash or a power cut would). */
   kill(): Promise<void>;
   /** The app's own quit; resolves with how often the window was hidden by then (the ending
@@ -529,6 +532,9 @@ export async function launchApp(o: {
     },
     async closeToQuit() {
       await driver.closeToQuit();
+    },
+    async endsBy(js) {
+      await driver.endsBy(() => evalUi(js));
     },
     async kill() {
       await driver.kill();

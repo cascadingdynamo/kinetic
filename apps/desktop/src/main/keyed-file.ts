@@ -75,6 +75,8 @@ export function reasonOf(e: unknown): string {
   if (code === "EROFS") return "the disk is read-only";
   if (code === "EISDIR") return "it is a folder";
   if (code === "ENOTDIR") return "its folder can't be used";
+  if (code === "EBUSY") return "another program is using it";
+  if (code === "ENOENT") return "it or its folder is missing";
   return code ? `error ${code}` : "unknown error";
 }
 

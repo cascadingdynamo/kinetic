@@ -16,7 +16,7 @@ import type { FC } from "react";
  * Once released, bumped on every change to this file (the renames before the first release kept
  * 0.1.0: nothing outside the repo used it). While 0.x, any minor may break.
  */
-export const KINETIC_API_VERSION = "0.5.0";
+export const KINETIC_API_VERSION = "0.6.0";
 
 /** Removes what a register call added (or ends a subscription). Calling it again does nothing. */
 export type Unregister = () => void;
@@ -217,6 +217,12 @@ export interface ProjectSnapshot {
   readonly assets: readonly ApiAsset[];
   /** Why the project can't be changed, or null: "newer-version", a newer Kinetic saved it. */
   readonly readOnly: "newer-version" | null;
+  /**
+   * How many changes on screen couldn't be saved to project.json yet (since 0.6.0): a full or
+   * read-only disk, a busy file, a missing folder. 0 when all are saved. They are written on the
+   * next change or by the command `project.retrySave`.
+   */
+  readonly unsaved: number;
 }
 
 /**

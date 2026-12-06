@@ -42,6 +42,7 @@ import {
   runCommand,
 } from "../commands/registry.js";
 import { BUILT_IN_EXTENSIONS } from "../extensions/index.js";
+import { subscribeHistory, unsavedCount } from "../history.js";
 import { guarded, reportListener } from "../listeners.js";
 import type { ToastTone } from "../look/kit/Toast.js";
 import { machineFacts } from "../machine-facts.js";
@@ -132,7 +133,7 @@ const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const str = (v: unknown, fallback = ""): string => (typeof v === "string" ? v : fallback);
 
 /** The snapshot of the open project. The store keeps project.json unvalidated: read defensively. */
-function snapshotOf(p: NonNullable<StoreState["project"]>): ProjectSnapshot {
+function snapshotOf(p: NonNullable<StoreState["project"]>, unsaved: number): ProjectSnapshot {
   const json = obj(p.load.project);
   const tracks: ApiTrack[] = arr(json?.tracks).flatMap((t) => {
     const o = obj(t);
@@ -160,27 +161,38 @@ function snapshotOf(p: NonNullable<StoreState["project"]>): ProjectSnapshot {
     tracks,
     assets,
     readOnly: p.load.readOnly ?? null,
+    unsaved,
   };
 }
 
-/** One snapshot shared by every API object, rebuilt only when the store's project changes. */
-let cache: { project: StoreState["project"]; snap: ProjectSnapshot | null } | undefined;
+/** One snapshot shared by every API object, rebuilt only when the store's project or the count of
+    unsaved changes (the history's, plan Task 20) changes. */
+let cache:
+  | { project: StoreState["project"]; unsaved: number; snap: ProjectSnapshot | null }
+  | undefined;
 function currentSnapshot(): ProjectSnapshot | null {
   const { project } = useStore.getState();
-  if (cache?.project !== project) {
-    cache = { project, snap: project ? snapshotOf(project) : null };
+  const unsaved = unsavedCount();
+  if (cache?.project !== project || cache.unsaved !== unsaved) {
+    cache = { project, unsaved, snap: project ? snapshotOf(project, unsaved) : null };
   }
   return cache.snap;
 }
 
 function subscribeProject(onChange: () => void): Unregister {
   let last = currentSnapshot();
-  return useStore.subscribe(() => {
+  const check = () => {
     const next = currentSnapshot();
     if (next === last) return;
     last = next;
     onChange();
-  });
+  };
+  const offStore = useStore.subscribe(check);
+  const offHistory = subscribeHistory(check);
+  return () => {
+    offStore();
+    offHistory();
+  };
 }
 
 /** The largest minimum a panel may ask for, per axis, in CSS px (larger than any screen). */

@@ -294,6 +294,17 @@ export function LockIcon({ size }: IconProps) {
   );
 }
 
+/** Not saved: a floppy disk (the status bar's unsaved changes, in the "bad" tone). */
+export function UnsavedIcon({ size }: IconProps) {
+  return (
+    <Svg size={size}>
+      <path d="M3 2.5h7.5l2.5 2.5v8.5H3z" />
+      <path d="M5.5 2.5v3h4v-3" />
+      <path d="M5 13.5v-4h6v4" />
+    </Svg>
+  );
+}
+
 /** Back one step: a chevron pointing left (the keyframe arrows). */
 export function ChevronLeftIcon({ size }: IconProps) {
   return (

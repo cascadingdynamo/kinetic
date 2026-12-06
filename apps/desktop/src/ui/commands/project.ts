@@ -1,5 +1,6 @@
-/** The project commands: open, open recent, close, show the folder. */
+/** The project commands: open, open recent, close, show the folder, retry a failed save. */
 import { t, userText } from "../../shared/strings/index.js";
+import { retrySave, unsavedCount } from "../history.js";
 import {
   chooseAndOpenProject,
   closeProject,
@@ -42,6 +43,17 @@ export function registerProjectCommands(): () => void {
       category: "File",
       when: isOpen,
       run: () => window.kinetic.project.revealFolder(),
+    },
+    {
+      // plan Task 20: writes the changes a disk error kept unsaved (the status bar's badge runs
+      // it too). TODO(main merge): `needsProject: true` once this branch has it; `when` covers it.
+      id: "project.retrySave",
+      get title() {
+        return t("command.project.retrySave");
+      },
+      category: "File",
+      when: () => isOpen() && unsavedCount() > 0,
+      run: async () => void (await retrySave()),
     },
   ];
   const offs = defs.map(registerCommand);

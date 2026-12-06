@@ -74,6 +74,9 @@ describe("window title", () => {
     // a lasting state, as Excel's "[Read-Only]": it wins over errors (a newer file isn't checked)
     expect(titleFor("p", false, true)).toBe("p (Read-Only) – Kinetic");
     expect(titleFor("p", true, true)).toBe("p (Read-Only) – Kinetic");
+    // unsaved changes (a disk error, plan Task 20): a lasting state, above errors
+    expect(titleFor("p", false, false, true)).toBe("p (Not Saved) – Kinetic");
+    expect(titleFor("p", true, false, true)).toBe("p (Not Saved) – Kinetic");
   });
 
   const initial = useStore.getState();

@@ -26,6 +26,16 @@
  * change, on either track, goes with it: Undo asks first, and its Redo is refused once anything
  * changed since.
  *
+ * **Disk errors keep the change** (plan Task 20, spec §4.2). When main can't write a change because
+ * the disk refused (full, read-only, busy, gone: `keepsChange`), the change stays on screen and is
+ * unsaved (`unsavedCount`): no entry yet, since main gave no undo. The next change, an Undo or Redo,
+ * or Retry Save (`retrySave`) writes the unsaved ones first, in order; a change asked while they
+ * still fail joins them untried, so the file gets them in the order they were made. One toast when
+ * the project becomes unsaved and when a Retry the user asked for fails; Output gets a line with
+ * the code for every failed write. An undo or redo that hits a disk error is refused as before
+ * (the entry stays). The app's ending writes them (`saveUnsavedForEnding`) or fails, so a restart
+ * stops; a quit or close asks first (shell/unsaved-ending.ts).
+ *
  * Changes run one at a time, in the order asked. A batch that changes nothing makes no entry. The
  * history lasts while the project is open (`clearHistory` on open and close).
  */
@@ -48,7 +58,11 @@ import type {
   ProjectPayload,
 } from "../shared/bridge.js";
 import type { ComponentTable } from "../shared/component-table.js";
-import { projectWriteText } from "../shared/project-write.js";
+import {
+  keepsChange,
+  type ProjectWriteProblem,
+  projectWriteText,
+} from "../shared/project-write.js";
 import { type StringKey, t } from "../shared/strings/index.js";
 import { notifyAll } from "./listeners.js";
 import { appendOutput } from "./output/log.js";
@@ -157,6 +171,19 @@ let held: { p: ProjectPayload; deliver: (p: ProjectPayload) => void } | undefine
 let gesture: { id: GestureId; calls: OperationCall[]; ids: string[] } | undefined;
 let nextGesture = 1;
 
+/** A change the page shows that main couldn't write (a disk error), oldest first: its batch stays
+    among the unanswered ones (`pending`), so every reload keeps it on top. */
+interface Unsaved {
+  calls: OperationCall[];
+  o: BatchOptions;
+  /** When it was asked (merging is timed from the asks). */
+  at: number;
+  shown: Pending;
+}
+let unsaved: Unsaved[] = [];
+/** The last disk error's code, for the ending's message. */
+let unsavedCode = "";
+
 function changed(): void {
   notifyAll(listeners, "history");
 }
@@ -263,6 +290,8 @@ function settle(p: Pending, written: boolean): void {
 // ---- writing ----
 
 type Written = { inverse: OperationCall[]; touched: Touched[]; exact?: Exact };
+/** A change main couldn't write for a disk error, kept on screen (`write`'s `keep`). */
+type Kept = { kept: ProjectWriteProblem };
 
 /**
  * Runs `calls` on the page and through main. Main's answer, or null when refused (toast and
@@ -275,7 +304,8 @@ async function write(
   mine: number,
   shown?: Pending,
   ids: readonly string[] = [],
-): Promise<Written | null> {
+  keep = false,
+): Promise<Written | Kept | null> {
   // a change already shows (`applyBatch` ran it when asked); an undo or redo runs here
   const p = shown ?? runOptimistic(calls, ids);
   let r: ProjectBatchAnswer;
@@ -287,10 +317,21 @@ async function write(
     throw e instanceof Error ? e : new Error(String(e));
   }
   if ("problem" in r) {
+    const kept = keep && keepsChange(r.problem);
+    if (r.reason)
+      appendOutput({
+        level: "warn",
+        source: "Project",
+        text: r.code
+          ? `Change not saved (${r.code}): ${r.reason}`
+          : `Change not saved: ${r.reason}`,
+      });
+    if (kept) {
+      if (r.code) unsavedCode = r.code;
+      return { kept: r.problem };
+    }
     if (mine === era) settle(p, false);
     useStore.getState().toast(projectWriteText(r.problem), "bad");
-    if (r.reason)
-      appendOutput({ level: "warn", source: "Project", text: `Change not saved: ${r.reason}` });
     return null;
   }
   if (mine !== era) return r;
@@ -403,17 +444,98 @@ export function applyBatch(calls: OperationCall[], o: BatchOptions): Promise<boo
   // shown now, in the same step that ends the gesture: the view never waits for the queue, and
   // never shows the document from before the drag between its last preview and its commit
   // (behind an undo or redo still queued, whose effect isn't known yet, it shows in turn)
-  const shown = flipsQueued === 0 ? runOptimistic(calls, ids) : undefined;
+  const early = flipsQueued === 0 ? runOptimistic(calls, ids) : undefined;
   return enqueue(async () => {
     if (mine !== era) return false;
-    const w = await write(calls, { by: o.by, step: "change" }, mine, shown, ids);
+    const shown = early ?? runOptimistic(calls, ids);
+    const u: Unsaved = { calls, o, at, shown };
+    // the unsaved ones go first; while they still fail this one waits behind them, untried
+    if (unsaved.length > 0 && !(await saveUnsaved(mine, false))) {
+      if (mine !== era) return false;
+      unsaved.push(u);
+      changed();
+      return true;
+    }
+    const w = await write(calls, { by: o.by, step: "change" }, mine, shown, ids, true);
     if (!w) return false;
-    if (mine === era && w.touched.length > 0) {
+    if (mine !== era) return true;
+    if ("kept" in w) {
+      // the project became unsaved: the one toast for it (the badge and title show the state)
+      unsaved.push(u);
+      changed();
+      useStore.getState().toast(projectWriteText(w.kept), "bad");
+      return true;
+    }
+    if (w.touched.length > 0) {
       record(calls, w, o, at);
       changed();
     }
     return true;
   });
+}
+
+/**
+ * Writes the unsaved changes, oldest first, each one entry once written. True once none is left;
+ * false at the first that still fails (it and the later ones stay, in order). `say`: a failure
+ * shows the toast again (a Retry the user asked for, an Undo that has to wait). A change refused
+ * for another reason (the file has errors now) is dropped, with its own toast, as any refusal.
+ */
+async function saveUnsaved(mine: number, say: boolean): Promise<boolean> {
+  while (mine === era) {
+    const u = unsaved[0];
+    if (!u) return true;
+    const w = await write(
+      u.calls,
+      { by: u.o.by, step: "change" },
+      mine,
+      u.shown,
+      u.shown.ids,
+      true,
+    );
+    if (mine !== era) return false;
+    if (w && "kept" in w) {
+      if (say) useStore.getState().toast(projectWriteText(w.kept), "bad");
+      return false;
+    }
+    unsaved.shift();
+    if (w && w.touched.length > 0) record(u.calls, w, u.o, u.at);
+    changed();
+  }
+  return false;
+}
+
+/** How many changes on screen main couldn't write yet (a disk error): 0 when all are saved. */
+export function unsavedCount(): number {
+  return unsaved.length;
+}
+
+/** Retry Save: writes the unsaved changes, in order. True once all are saved; false, with the
+    toast again, when the disk still refuses. */
+export function retrySave(): Promise<boolean> {
+  const mine = era;
+  return enqueue(() => saveUnsaved(mine, true));
+}
+
+/** Drops the unsaved changes (the user chose to quit or close without them): the page shows the
+    document as main has it. */
+export function discardUnsaved(): void {
+  if (unsaved.length === 0) return;
+  for (const u of unsaved.splice(0)) settle(u.shown, false);
+  changed();
+}
+
+/**
+ * The ending's step (shell/app-ending.ts): waits for the changes asked, then writes the unsaved
+ * ones. Rejects when some still can't be written, naming how many and the code, so the page
+ * answers that it couldn't save (a restart then stops; the quit or close asked first).
+ */
+export async function saveUnsavedForEnding(): Promise<void> {
+  const mine = era;
+  if (await enqueue(() => saveUnsaved(mine, false))) return;
+  const n = unsaved.length;
+  throw new Error(
+    `${n} project ${n === 1 ? "change" : "changes"} not saved to project.json (${unsavedCode || "disk error"})`,
+  );
 }
 
 /** Applies one change and records it for Undo. Resolves false when it was refused. */
@@ -506,7 +628,7 @@ async function undoEntries(track: Track, chosen: Entry[], mine: number): Promise
     },
     mine,
   );
-  if (!w || mine !== era) return;
+  if (!w || "kept" in w || mine !== era) return;
   // the answer's undo calls are in reverse: the first entry's redo calls come last
   let at = w.inverse.length;
   const now = clock;
@@ -526,6 +648,8 @@ async function undoEntries(track: Track, chosen: Entry[], mine: number): Promise
 /** Takes back the last change on `track`. A refused undo stays, so it can be tried again. */
 export function undo(track: Track = "you"): Promise<void> {
   return enqueueFlip(async () => {
+    // the unsaved changes first: an undo comes after them on disk too
+    if (!(await saveUnsaved(era, true))) return;
     const top = undoStack(track).at(-1);
     if (top) await undoEntries(track, [top], era);
   });
@@ -534,6 +658,7 @@ export function undo(track: Track = "you"): Promise<void> {
 /** Undoes the entry's track back to it, that entry included, as one write. */
 export function undoTo(entryId: number): Promise<void> {
   return enqueueFlip(async () => {
+    if (!(await saveUnsaved(era, true))) return;
     const target = entries.find((e) => e.id === entryId && e.undoneSeq === undefined);
     if (!target) return;
     const chosen = undoStack(target.track).filter((e) => e.seq >= target.seq);
@@ -548,6 +673,7 @@ export function redo(track: Track = "you"): Promise<void> {
     const mine = era;
     const e = redoStack(track).at(-1);
     if (!e) return;
+    if (!(await saveUnsaved(mine, true))) return;
     const since = entries.some(
       (o) =>
         o.track !== track &&
@@ -571,7 +697,7 @@ export function redo(track: Track = "you"): Promise<void> {
       { by: e.by, step: "redo", ...(e.exact ? { exact: e.exact } : {}) },
       mine,
     );
-    if (!w || mine !== era) return;
+    if (!w || "kept" in w || mine !== era) return;
     e.inverse = w.inverse;
     if (w.touched.length > 0) e.touched = w.touched;
     if (w.exact) e.exact = w.exact;
@@ -615,6 +741,8 @@ export function clearHistory(): void {
   latestWrite = 0;
   entries = [];
   pending = [];
+  unsaved = [];
+  unsavedCode = "";
   base = undefined;
   held = undefined;
   gesture = undefined;

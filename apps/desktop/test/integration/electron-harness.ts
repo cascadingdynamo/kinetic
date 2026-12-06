@@ -25,6 +25,9 @@ export interface Driver {
   /** Closes the window as the OS's close button does and waits for the app to quit by itself
       (the user's own quit: `window-all-closed`, then the before-quit hold). */
   closeToQuit(): Promise<void>;
+  /** Runs `start` (an act in the page that should end the app, such as a question's Quit
+      button) and waits for the app to exit by itself; the hang guard kills one that doesn't. */
+  endsBy(start: () => Promise<unknown>): Promise<void>;
   /** Kills Electron the hard way (no clean exit); the diagnostics folder is kept. */
   kill(): Promise<void>;
   /** Stops Electron and deletes `diagDir` (unless KEEP_TEST_DIAGNOSTICS is set). Resolves with
@@ -397,6 +400,15 @@ export async function startDriver(
         // may exit before the answer arrives (a pending call is then rejected): both fine. A
         // close that stays held never exits, and the hang guard kills the app.
         await driver.call({ cmd: "closeWindow" }).catch((error: unknown) => {
+          if (!ended()) throw error;
+        });
+      });
+    },
+    async endsBy(start) {
+      await endBy(async () => {
+        if (ended()) return;
+        // the app may exit before the act's answer arrives (a pending call is then rejected)
+        await start().catch((error: unknown) => {
           if (!ended()) throw error;
         });
       });

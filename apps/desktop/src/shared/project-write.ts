@@ -14,9 +14,21 @@ export type ProjectWriteProblem =
   | { key: "project.write.unreadable" }
   /** project.json has errors (invalid JSON, or its schema fails): a damaged file is never written. */
   | { key: "project.write.hasErrors" }
-  /** project.json is read-only. */
+  // Disk errors (plan Task 20, spec §4.2): the page keeps the change on screen, unsaved, and
+  // writes it on the next change or Retry Save (`keepsChange`). Main sends the system's code too.
+  /** project.json, or the folder it is in, is read-only (EACCES, EPERM). */
   | { key: "project.write.readOnly" }
-  /** The write itself failed (a full disk, a folder Kinetic can't write in). */
+  /** The disk is full (ENOSPC, EDQUOT). */
+  | { key: "project.write.diskFull" }
+  /** The disk is read-only (EROFS). */
+  | { key: "project.write.readOnlyDisk" }
+  /** Another program holds the file, through every retry (EBUSY). */
+  | { key: "project.write.busy" }
+  /** project.json or the project folder is gone (ENOENT, ENOTDIR): a USB stick pulled out. */
+  | { key: "project.write.gone" }
+  /** Any other error the system named (EIO, say): the code is in Output. */
+  | { key: "project.write.ioFailed" }
+  /** The write failed with no system code (not a disk error: the change is not kept). */
   | { key: "project.write.failed" }
   /** The file changed on disk during every try, so Kinetic's change was not written over it. */
   | { key: "project.write.changedOutside" }
@@ -47,6 +59,11 @@ const KEYS = new Set<string>([
   "project.write.unreadable",
   "project.write.hasErrors",
   "project.write.readOnly",
+  "project.write.diskFull",
+  "project.write.readOnlyDisk",
+  "project.write.busy",
+  "project.write.gone",
+  "project.write.ioFailed",
   "project.write.failed",
   "project.write.changedOutside",
   "project.write.prefsNotObject",
@@ -58,6 +75,20 @@ const KEYS = new Set<string>([
   "project.local.notFolder",
   "project.local.failed",
 ]);
+
+/** The disk errors: the change stays on screen, unsaved, for the next change or Retry Save. */
+const KEPT = new Set<ProjectWriteProblem["key"]>([
+  "project.write.readOnly",
+  "project.write.diskFull",
+  "project.write.readOnlyDisk",
+  "project.write.busy",
+  "project.write.gone",
+  "project.write.ioFailed",
+]);
+
+/** True when the page keeps a change main couldn't write for this problem (a disk error):
+    nothing was wrong with the change, the disk refused it. */
+export const keepsChange = (p: ProjectWriteProblem): boolean => KEPT.has(p.key);
 
 /** The problem a key names (a rejected call's message), or undefined for any other text. */
 export function projectWriteProblemOf(key: string): ProjectWriteProblem | undefined {
@@ -77,7 +108,20 @@ export function projectWriteParts(p: ProjectWriteProblem): {
     case "project.write.hasErrors":
       return { what: t("project.write.save.what"), fix: t("project.write.hasErrors.fix") };
     case "project.write.readOnly":
-      return { what: t("project.write.save.what"), fix: t("project.write.readOnly.fix") };
+      return { what: t("project.write.readOnly.what"), fix: t("project.write.readOnly.fix") };
+    case "project.write.diskFull":
+      return { what: t("project.write.diskFull.what"), fix: t("project.write.diskFull.fix") };
+    case "project.write.readOnlyDisk":
+      return {
+        what: t("project.write.readOnlyDisk.what"),
+        fix: t("project.write.readOnlyDisk.fix"),
+      };
+    case "project.write.busy":
+      return { what: t("project.write.busy.what"), fix: t("project.write.busy.fix") };
+    case "project.write.gone":
+      return { what: t("project.write.gone.what"), fix: t("project.write.gone.fix") };
+    case "project.write.ioFailed":
+      return { what: t("project.write.ioFailed.what"), fix: t("project.write.ioFailed.fix") };
     case "project.write.failed":
       return { what: t("project.write.save.what"), fix: t("project.write.failed.fix") };
     case "project.write.changedOutside":

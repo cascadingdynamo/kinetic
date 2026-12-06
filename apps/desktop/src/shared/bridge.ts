@@ -51,7 +51,9 @@ export interface ProjectBatchMeta {
     nothing has `touched` empty and no `write`: nothing was written. */
 export type ProjectBatchAnswer =
   | { inverse: OperationCall[]; touched: Touched[]; write?: number; exact?: ProjectWriteExact }
-  | { problem: ProjectWriteProblem; reason?: string };
+  /** `code`: the system's error code when the disk refused (ENOSPC, EACCES, …): the page keeps
+      the change, unsaved (`keepsChange`), and Output names the code. */
+  | { problem: ProjectWriteProblem; reason?: string; code?: string };
 
 /**
  * Another program's save of project.json, as main told it apart from its own writes (plan Task

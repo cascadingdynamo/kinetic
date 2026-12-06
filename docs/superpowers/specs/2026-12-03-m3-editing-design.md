@@ -72,7 +72,7 @@ Rules the operations enforce (today checks only report them): no overlap on a tr
 Every committed history entry is written at once through `project-write.ts` (temp file, flush, re-read before rename, retry while busy). No timer. Two growths:
 
 - **Arrays.** `json-edit.ts` edits object members only. M3 adds array edits: insert, remove and replace an element, written in the style learned from the file. `applyOperationToText`'s diff matches array elements **by `id`** (tracks, clips, keyframes, assets, modifiers), so moving one clip rewrites that clip's member values, not its track's whole array. Arrays without ids, and changes past the per-object limit, are replaced whole, as today.
-- **Disk errors** (#17's storage half for the project): ENOSPC, EACCES, EROFS, EBUSY and a vanished folder map to plain toasts with the code in Output; the edit stays in the page's store, marked unsaved (a badge on the status bar), and is retried on the next edit or by a Retry command. Nothing is lost while the app is open.
+- **Disk errors** (#17's storage half for the project): ENOSPC, EACCES, EROFS, EBUSY and a vanished folder map to plain toasts with the code in Output; the edit stays in the page's store, marked unsaved (a badge on the status bar), and is retried on the next edit or by a Retry command. Nothing is lost while the app is open. The unsaved state is lasting: a status-bar badge and "(Not Saved)" in the title, the toast once. Quitting, closing the project or opening another while changes are unsaved asks first ("Quit without saving changes?"); a system quit (logout, shutdown) can't wait and logs what it couldn't save.
 
 ### 4.3 One history
 

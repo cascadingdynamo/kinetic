@@ -71,10 +71,65 @@ export const errorsAndWrites = {
     slot: "errorFix",
     note: "Follows 'Couldn't save the change to project.json.': the file has errors (listed in Live Checks), so Kinetic doesn't write it.",
   },
+  "project.write.readOnly.what": {
+    text: "Couldn't save project.json: it's read-only.",
+    slot: "errorWhat",
+    note: "Error toast, first sentence: a change couldn't be written to the project's file project.json because the file, or the project folder it is in, is read-only (no permission). project.json is a file name: keep it as is.",
+  },
   "project.write.readOnly.fix": {
-    text: "It's read-only. Make it writable, then try again.",
+    text: "Changes are kept: make it writable, then choose “Retry Save”.",
     slot: "errorFix",
-    note: "Follows 'Couldn't save the change to project.json.': the file, or the project folder it is in, is read-only.",
+    note: "Follows 'Couldn't save project.json: …' (the file is read-only). The change stays on screen, marked unsaved, and is written on the next change or with the command Retry Save (its menu name, keep it the same).",
+  },
+  "project.write.diskFull.what": {
+    text: "Couldn't save project.json: the disk is full.",
+    slot: "errorWhat",
+    note: "Error toast, first sentence: a change couldn't be written to the project's file project.json because the disk it is on is full. project.json is a file name: keep it as is.",
+  },
+  "project.write.diskFull.fix": {
+    text: "Changes are kept: free some space, then choose “Retry Save”.",
+    slot: "errorFix",
+    note: "Follows 'Couldn't save project.json: …' (the disk is full). The change stays on screen, marked unsaved, and is written on the next change or with the command Retry Save (its menu name, keep it the same).",
+  },
+  "project.write.readOnlyDisk.what": {
+    text: "Couldn't save project.json: the disk is read-only.",
+    slot: "errorWhat",
+    note: "Error toast, first sentence: a change couldn't be written to the project's file project.json because the whole disk is read-only (a locked USB stick, a read-only mount). project.json is a file name: keep it as is.",
+  },
+  "project.write.readOnlyDisk.fix": {
+    text: "Changes are kept: make the disk writable, then choose “Retry Save”.",
+    slot: "errorFix",
+    note: "Follows 'Couldn't save project.json: …' (the disk is read-only). The change stays on screen, marked unsaved, and is written on the next change or with the command Retry Save (its menu name, keep it the same).",
+  },
+  "project.write.busy.what": {
+    text: "Couldn't save project.json: another program is using it.",
+    slot: "errorWhat",
+    note: "Error toast, first sentence: a change couldn't be written to the project's file project.json because another program (an antivirus scanner, a sync tool) held the file through every retry. project.json is a file name: keep it as is.",
+  },
+  "project.write.busy.fix": {
+    text: "Changes are kept: close that program, then choose “Retry Save”.",
+    slot: "errorFix",
+    note: "Follows 'Couldn't save project.json: …' (another program holds it). The change stays on screen, marked unsaved, and is written on the next change or with the command Retry Save (its menu name, keep it the same).",
+  },
+  "project.write.gone.what": {
+    text: "Couldn't save project.json: it or its folder is missing.",
+    slot: "errorWhat",
+    note: "Error toast, first sentence: a change couldn't be written to the project's file project.json because the file or the project folder is gone (a USB stick pulled out, the folder moved). project.json is a file name: keep it as is.",
+  },
+  "project.write.gone.fix": {
+    text: "Changes are kept: put the project back, then choose “Retry Save”.",
+    slot: "errorFix",
+    note: "Follows 'Couldn't save project.json: …' (it is missing). The change stays on screen, marked unsaved, and is written on the next change or with the command Retry Save (its menu name, keep it the same).",
+  },
+  "project.write.ioFailed.what": {
+    text: "Couldn't save project.json.",
+    slot: "errorWhat",
+    note: "Error toast, first sentence: a change couldn't be written to the project's file project.json because the system refused the write for another reason, named with its code in the Output panel. project.json is a file name: keep it as is.",
+  },
+  "project.write.ioFailed.fix": {
+    text: "Changes are kept: see Output, then choose “Retry Save”.",
+    slot: "errorFix",
+    note: "Follows 'Couldn't save project.json: …' (another disk error; Output names it). The change stays on screen, marked unsaved, and is written on the next change or with the command Retry Save (its menu name, keep it the same).",
   },
   "project.write.failed.fix": {
     text: "Check that its folder can be written to and the disk has space.",
@@ -202,6 +257,31 @@ export const errorsAndWrites = {
     text: "Redo Others' Change",
     slot: "menu",
     note: "Edit menu item and command (Ctrl+Alt+Shift+Z): makes the agent's or other program's change that 'Undo Others' Change' took back again.",
+  },
+  "project.unsaved.quit.title": {
+    text: "Quit without saving changes?",
+    slot: "confirm",
+    note: "Title of the question when the user quits (or closes the window) while changes couldn't be saved to project.json (a full or read-only disk, a busy file, a missing folder).",
+  },
+  "project.unsaved.close.title": {
+    text: "Close without saving changes?",
+    slot: "confirm",
+    note: "Title of the question when the user closes the project, or opens another one, while changes couldn't be saved to project.json (a full or read-only disk, a busy file, a missing folder).",
+  },
+  "project.unsaved.body": {
+    text: "{count, plural, one {# change couldn’t be saved to project.json. To keep it, cancel and choose “Retry Save”.} other {# changes couldn’t be saved to project.json. To keep them, cancel and choose “Retry Save”.}}",
+    slot: "description",
+    note: "Line under 'Quit without saving changes?' and 'Close without saving changes?'. {count}: how many changes are unsaved. Retry Save is the command's menu name: keep the two the same.",
+  },
+  "project.unsaved.quit.action": {
+    text: "Quit Without Saving",
+    slot: "button",
+    note: "Danger button of 'Quit without saving changes?': drops the unsaved changes and quits. Next to Cancel.",
+  },
+  "project.unsaved.close.action": {
+    text: "Close Without Saving",
+    slot: "button",
+    note: "Danger button of 'Close without saving changes?': drops the unsaved changes and closes the project (or opens the other one). Next to Cancel.",
   },
   "history.conflict.title": {
     text: "Undo both changes?",

@@ -77,8 +77,12 @@ export interface ExactBytes {
   after: string;
 }
 
-/** A refusal: `reason` is plain English for the log and Output, never shown as the toast. */
-export type ProjectWriteRefusal = { problem: ProjectWriteProblem; reason: string };
+/**
+ * A refusal: `reason` is plain English for the log and Output, never shown as the toast. `code`:
+ * the system's error code when the disk refused (plan Task 20): the problem is then one the page
+ * keeps the change for (`keepsChange`), and Output names the code.
+ */
+export type ProjectWriteRefusal = { problem: ProjectWriteProblem; reason: string; code?: string };
 
 export type ProjectWriteResult =
   /** `exact` is absent when the change changed nothing, so nothing was written. */
@@ -166,6 +170,43 @@ const refuse = (problem: ProjectWriteProblem, reason: string): ProjectWriteRefus
   reason,
 });
 
+/** What the rename step's refusal starts with (a busy file on Windows reports EPERM there). */
+const RENAMING = "Couldn't replace project.json";
+
+/** The problem for a disk error's code (plan Task 20): each a plain toast, the change kept. */
+function diskProblemKey(code: string, reading: boolean): ProjectWriteProblem["key"] {
+  if (code === "ENOSPC" || code === "EDQUOT") return "project.write.diskFull";
+  if (code === "EROFS") return "project.write.readOnlyDisk";
+  if (code === "EBUSY") return "project.write.busy";
+  if (code === "ENOENT" || code === "ENOTDIR") return "project.write.gone";
+  // a file that can't be read isn't read-only; one that can't be written is
+  if (!reading && (code === "EACCES" || code === "EPERM")) return "project.write.readOnly";
+  return "project.write.ioFailed";
+}
+
+/**
+ * The refusal for a failed file step `e`: with a system code, the disk error's own problem and
+ * the code (the page keeps the change); without one, `failed` (not a disk error: nothing kept).
+ * `doing` starts the reason ("Couldn't write project.json").
+ */
+function diskRefusal(e: unknown, doing: string, reading = false): ProjectWriteRefusal {
+  const raw = (e as NodeJS.ErrnoException | undefined)?.code;
+  const reason = `${doing}: ${reasonOf(e)}`;
+  if (typeof raw !== "string" || raw === "") return refuse({ key: "project.write.failed" }, reason);
+  // a file another program held through every retry on Windows reports EPERM or EACCES
+  const code =
+    !reading &&
+    process.platform === "win32" &&
+    (raw === "EPERM" || raw === "EACCES") &&
+    doing === RENAMING
+      ? "EBUSY"
+      : raw;
+  return {
+    problem: { key: diskProblemKey(code, reading) } as ProjectWriteProblem,
+    reason,
+    code: raw,
+  };
+}
 const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
@@ -408,8 +449,12 @@ async function applyNow(
       watch?.read(bytes);
       text = UTF8.decode(bytes);
     } catch (e) {
-      const why = e instanceof TypeError ? "it is not UTF-8 text" : reasonOf(e);
-      return refuse({ key: "project.write.unreadable" }, `Couldn't read project.json: ${why}`);
+      if (e instanceof TypeError)
+        return refuse(
+          { key: "project.write.unreadable" },
+          "Couldn't read project.json: it is not UTF-8 text",
+        );
+      return diskRefusal(e, "Couldn't read project.json", true);
     }
     const refusal = readOnlyRefusal(text) ?? checkProject(text, calls);
     if (refusal) return refusal;
@@ -498,37 +543,34 @@ async function replaceIfUnchanged(
     mode = (await io.stat(file)).mode & 0o777;
     await io.access(file, constants.W_OK);
   } catch (e) {
-    const code = (e as NodeJS.ErrnoException).code;
-    if (code === "EACCES" || code === "EPERM")
-      return refuse({ key: "project.write.readOnly" }, "project.json is read-only");
-    return refuse({ key: "project.write.failed" }, `Couldn't write project.json: ${reasonOf(e)}`);
+    return diskRefusal(e, "Couldn't write project.json");
   }
   try {
     // the temp file goes beside it: a folder Kinetic can't write in is read-only too
     await io.access(dirname(file), constants.W_OK);
   } catch (e) {
-    const code = (e as NodeJS.ErrnoException).code;
-    if (code === "EACCES" || code === "EPERM" || code === "EROFS")
-      return refuse({ key: "project.write.readOnly" }, "the project folder is read-only");
-    return refuse({ key: "project.write.failed" }, `Couldn't write project.json: ${reasonOf(e)}`);
+    return diskRefusal(e, "Couldn't write in the project folder");
   }
   const stop = await first?.();
   if (stop) return stop;
   // unique per write, so two writes never share a temp file
   const tmp = `${file}.${process.pid}.${(++tmpCount).toString(36)}${randomBytes(4).toString("hex")}.tmp`;
+  let doing = "Couldn't write project.json";
   try {
     await io.writeFile(tmp, text);
     await io.chmod(tmp, mode).catch(() => {});
     // the last look: an editor that saved meanwhile wins, and the operation runs again on its text
+    doing = "Couldn't read project.json";
     const now = await io.readFile(file);
     if (!now.equals(before)) {
       await io.rm(tmp);
       return "changed";
     }
+    doing = RENAMING;
     await renameWithRetry(io, tmp, file);
   } catch (e) {
     await io.rm(tmp).catch(() => {});
-    return refuse({ key: "project.write.failed" }, `Couldn't write project.json: ${reasonOf(e)}`);
+    return diskRefusal(e, doing, doing === "Couldn't read project.json");
   }
   await syncFolder(dirname(file));
   return "written";

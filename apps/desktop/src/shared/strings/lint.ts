@@ -347,6 +347,7 @@ export const BUTTON_VERBS: readonly string[] = [
   "Reload",
   "Reopen",
   "Restart",
+  "Quit",
   "Replace",
   "Remove",
   "Keep",

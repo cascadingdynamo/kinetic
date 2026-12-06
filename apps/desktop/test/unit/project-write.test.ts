@@ -127,9 +127,9 @@ describe("applyProjectOperation", () => {
     expect(readFileSync(file()).equals(text)).toBe(true);
   });
 
-  it("refuses a missing project.json", async () => {
+  it("refuses a missing project.json as gone, with its code", async () => {
     const r = await applyProjectOperation(dir, set("test.prefs.flag", true));
-    expect(r).toMatchObject({ problem: { key: "project.write.unreadable" } });
+    expect(r).toMatchObject({ problem: { key: "project.write.gone" }, code: "ENOENT" });
   });
 
   it("keeps an edit made on disk after the app loaded the project, and adds the pref", async () => {
@@ -189,7 +189,7 @@ describe("applyProjectOperation", () => {
         throw Object.assign(new Error("no space"), { code: "ENOSPC" });
       },
     });
-    expect(r).toMatchObject({ problem: { key: "project.write.failed" } });
+    expect(r).toMatchObject({ problem: { key: "project.write.diskFull" }, code: "ENOSPC" });
     expect(read()).toBe(SAMPLE);
     expect(readdirSync(dir)).toEqual(["project.json"]);
   });
@@ -270,7 +270,7 @@ describe("applyProjectOperation", () => {
     writeFileSync(file(), SAMPLE);
     chmodSync(file(), 0o444);
     const r = await applyProjectOperation(dir, set("test.prefs.flag", true));
-    expect(r).toMatchObject({ problem: { key: "project.write.readOnly" } });
+    expect(r).toMatchObject({ problem: { key: "project.write.readOnly" }, code: "EACCES" });
     expect(read()).toBe(SAMPLE);
     expect(statSync(file()).mode & 0o777).toBe(0o444);
   });
@@ -286,6 +286,69 @@ describe("applyProjectOperation", () => {
       expect(read()).toBe(SAMPLE);
     },
   );
+
+  // Task 20: each disk error has its own problem and its code (the page keeps the change unsaved)
+  const failing = (step: "writeFile" | "rename" | "access", code: string) =>
+    ioOf({
+      [step]: async () => {
+        throw Object.assign(new Error(code), { code });
+      },
+    });
+  it.each([
+    ["writeFile", "ENOSPC", "project.write.diskFull"],
+    ["writeFile", "EROFS", "project.write.readOnlyDisk"],
+    ["access", "EROFS", "project.write.readOnlyDisk"],
+    ["access", "EACCES", "project.write.readOnly"],
+    ["writeFile", "EIO", "project.write.ioFailed"],
+  ] as const)("a %s failing with %s is %s, nothing written", async (step, code, key) => {
+    writeFileSync(file(), SAMPLE);
+    const r = await applyProjectOperation(dir, set("test.prefs.flag", true), failing(step, code));
+    expect(r).toMatchObject({ problem: { key }, code });
+    expect(read()).toBe(SAMPLE);
+    expect(readdirSync(dir)).toEqual(["project.json"]);
+  });
+
+  it("a rename that stays busy through every retry is busy, nothing written", async () => {
+    writeFileSync(file(), SAMPLE);
+    let tries = 0;
+    const r = await applyProjectOperation(
+      dir,
+      set("test.prefs.flag", true),
+      ioOf({
+        rename: async () => {
+          tries++;
+          throw Object.assign(new Error("busy"), { code: "EBUSY" });
+        },
+      }),
+    );
+    expect(r).toMatchObject({ problem: { key: "project.write.busy" }, code: "EBUSY" });
+    expect(tries).toBeGreaterThan(1);
+    expect(read()).toBe(SAMPLE);
+    expect(readdirSync(dir)).toEqual(["project.json"]);
+  });
+
+  it("a vanished project folder is gone, with its code", async () => {
+    writeFileSync(file(), SAMPLE);
+    rmSync(dir, { recursive: true, force: true });
+    const r = await applyProjectOperation(dir, set("test.prefs.flag", true));
+    expect(r).toMatchObject({ problem: { key: "project.write.gone" }, code: "ENOENT" });
+    mkdirSync(dir);
+  });
+
+  it("a write that fails with no system code is refused, with no code (not kept)", async () => {
+    writeFileSync(file(), SAMPLE);
+    const r = await applyProjectOperation(
+      dir,
+      set("test.prefs.flag", true),
+      ioOf({
+        rename: async () => {
+          throw new Error("nope");
+        },
+      }),
+    );
+    expect(r).toMatchObject({ problem: { key: "project.write.failed" } });
+    expect(r).not.toHaveProperty("code");
+  });
 
   it.skipIf(noChmod)("keeps the file's mode", async () => {
     writeFileSync(file(), SAMPLE);
@@ -576,7 +639,7 @@ describe("a version 1 project is upgraded on its first change, after a backup", 
     });
     for (let i = 0; i < 2; i++) {
       const r = await applyProjectOperation(dir, set("test.prefs.flag", true), failRename);
-      expect(r).toMatchObject({ problem: { key: "project.write.failed" } });
+      expect(r).toMatchObject({ problem: { key: "project.write.ioFailed" }, code: "EIO" });
     }
     expect(read()).toBe(V1);
     expect(readdirSync(dir).sort()).toEqual(["project.json", "project.json.backup"]);

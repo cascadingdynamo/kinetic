@@ -8,7 +8,13 @@ import type { OpenFailure, ProjectPayload } from "../shared/bridge.js";
 import { type OpenCause, ProjectError } from "../shared/project-error.js";
 import { t, type UiText, userText } from "../shared/strings/index.js";
 import { reportFailure } from "./command-errors.js";
-import { clearHistory, gatePayload, recordOutside } from "./history.js";
+import {
+  clearHistory,
+  gatePayload,
+  recordOutside,
+  subscribeHistory,
+  unsavedCount,
+} from "./history.js";
 import type { ToastTone } from "./look/kit/Toast.js";
 import { appendOutput } from "./output/log.js";
 import {
@@ -17,6 +23,7 @@ import {
   setLocalValues,
   setProjectValues,
 } from "./settings/registry.js";
+import { confirmLoseUnsaved } from "./shell/unsaved-ending.js";
 import { allProblems, useStore } from "./store.js";
 
 // ---- recent projects (a copy of settings.recent, refreshed after every open or close) ----
@@ -144,6 +151,8 @@ export async function openProjectFolder(
   slot: StartSlot = "actions",
 ): Promise<boolean> {
   clearStartFailure();
+  // opening another project closes this one: changes a disk error kept unsaved ask first
+  if (!(await confirmLoseUnsaved("close"))) return false;
   try {
     const r = await window.kinetic.project.open(dir);
     if (!r.ok) failOpen("file.open", t("command.file.open"), r, slot, dir);
@@ -169,6 +178,7 @@ export async function chooseAndOpenProject(): Promise<void> {
 }
 
 export async function closeProject(): Promise<void> {
+  if (!(await confirmLoseUnsaved("close"))) return;
   await window.kinetic.project.close();
   clearHistory();
   clearProjectValues();
@@ -179,16 +189,24 @@ export async function closeProject(): Promise<void> {
 /**
  * The window's title: the project's name and Kinetic's, marked while the project is read-only
  * (a lasting state, as office apps mark a read-only document; it wins, since a newer file isn't
- * checked) or has errors.
+ * checked), has changes a disk error kept unsaved (plan Task 20; the status bar's badge says the
+ * same) or has errors.
  */
-export const titleFor = (name: string | null, hasErrors = false, readOnly = false): string =>
+export const titleFor = (
+  name: string | null,
+  hasErrors = false,
+  readOnly = false,
+  unsaved = false,
+): string =>
   name === null
     ? t("app.name")
     : readOnly
       ? t("app.window.titleReadOnly", { project: userText(name) })
-      : hasErrors
-        ? t("app.window.titleErrors", { project: userText(name) })
-        : t("app.window.title", { project: userText(name) });
+      : unsaved
+        ? t("app.window.titleUnsaved", { project: userText(name) })
+        : hasErrors
+          ? t("app.window.titleErrors", { project: userText(name) })
+          : t("app.window.title", { project: userText(name) });
 
 /**
  * The one toast after a payload: only a failure (the folder is gone, or a broken change is not
@@ -266,18 +284,23 @@ export function connectProject(): () => void {
       allProblems(s).some((p) => p.severity === "error"),
       // the same check as the badge's and the Preview notice's, so the three never disagree
       s.project?.load.readOnly === "newer-version",
+      unsavedCount() > 0,
     );
   let shown = titleOf(useStore.getState());
   void win.setTitle(shown).catch(() => {});
-  const offStore = useStore.subscribe((s) => {
-    const title = titleOf(s);
+  const retitle = () => {
+    const title = titleOf(useStore.getState());
     if (title === shown) return;
     shown = title;
     void win.setTitle(title).catch(() => {});
-  });
+  };
+  const offStore = useStore.subscribe(retitle);
+  // the unsaved state lives in the history, not the store
+  const offHistory = subscribeHistory(retitle);
   void refreshRecent();
   return () => {
     offStore();
+    offHistory();
     offPayload();
     offOutside();
     offError();

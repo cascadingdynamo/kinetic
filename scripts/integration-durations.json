@@ -5,6 +5,7 @@
     "app-commands.test.ts": 196,
     "app-compact-hint.test.ts": 40,
     "app-crash.test.ts": 300,
+    "app-disk-errors.test.ts": 30,
     "app-drag.test.ts": 265,
     "app-ending-window.test.ts": 25,
     "app-english-uk.test.ts": 23,

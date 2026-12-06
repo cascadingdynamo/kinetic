@@ -13,12 +13,12 @@ import {
   setSaveFailedReporter,
 } from "./extension-api/host.js";
 import { BUILT_IN_EXTENSIONS } from "./extensions/index.js";
-import { applyBatch, historyEntries, undo } from "./history.js";
+import { applyBatch, historyEntries, saveUnsavedForEnding, undo, unsavedCount } from "./history.js";
 import { ErrorIcon } from "./look/icons.js";
 import { Badge } from "./look/kit/Badge.js";
 import { BadgeGroup } from "./look/kit/BadgeGroup.js";
 import { Button } from "./look/kit/Button.js";
-import { closeHeld, onHeldChange } from "./look/kit/close-guard.js";
+import { onHeldChange } from "./look/kit/close-guard.js";
 import { confirm, confirmEdit } from "./look/kit/confirm.js";
 import { Dialog, focusTopDialog } from "./look/kit/Dialog.js";
 import { listOutput } from "./output/log.js";
@@ -37,6 +37,7 @@ import { lastSessionAnswer } from "./shell/CrashDialog.js";
 import { startCore } from "./shell/core.js";
 import { MenuBar } from "./shell/MenuBar.js";
 import { toastTimers } from "./shell/Toasts.js";
+import { closeBlocked, holdCloseWhileUnsaved, questionHeld } from "./shell/unsaved-ending.js";
 import { exposeSmokeTexts } from "./smoke-texts.js";
 import { useStore } from "./store.js";
 import { exposeForTests } from "./test-hooks.js";
@@ -84,6 +85,7 @@ exposeForTests("__kineticTest", {
   history: {
     applyBatch,
     undo,
+    unsavedCount,
     entries: () =>
       historyEntries().map((e) => ({
         by: e.by,
@@ -140,9 +142,13 @@ exposeForTests("__kineticTest", {
 // never take their keys; they live as long as the page.
 registerDefaultCommands();
 // An open question (the kit's `confirm`) holds the window's close too: main cancels the close and
-// says so, and the question comes forward (look/kit/close-guard.ts).
-onHeldChange((held) => void window.kinetic?.window.setCloseHeld(held).catch(() => {}));
-window.kinetic?.window.onCloseBlocked(() => void closeHeld());
+// says so, and the question comes forward (look/kit/close-guard.ts). So do changes a disk error
+// kept unsaved: the held close asks before it quits without them (shell/unsaved-ending.ts).
+onHeldChange(questionHeld);
+holdCloseWhileUnsaved();
+window.kinetic?.window.onCloseBlocked(() => void closeBlocked());
+// The ending writes those changes once more, or says the page couldn't save (a restart stops).
+onEnding(saveUnsavedForEnding);
 // The toasts' clock, so a test moves time on instead of sleeping: `hold` pauses the timers for the
 // test itself, `advance` makes time pass, `pauses` lists the pauses in force.
 exposeForTests("__kineticToasts", {

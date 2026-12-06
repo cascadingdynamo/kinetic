@@ -369,6 +369,11 @@ export const outputChecks = {
     slot: "status",
     note: "Status bar warning badge (a shield icon), tooltip and accessible name: the app runs with Chromium's sandbox off (some Linux systems block it for the AppImage). The .deb package is the Linux install that keeps it on; clicking opens the guide.",
   },
+  "unsaved.status.label": {
+    text: "{count, plural, one {# change isn’t saved to project.json} other {# changes aren’t saved to project.json}}",
+    slot: "status",
+    note: "Status bar badge (a floppy disk icon, after the read-only lock's place), tooltip and accessible name of the button, while changes on screen couldn't be saved to project.json (a full or read-only disk, a busy file, a missing folder). {count}: how many. Clicking it runs the command Retry Save, as the check count opens Live Checks. The window title says '(Not Saved)' meanwhile.",
+  },
   "read-only-status.label": {
     text: "Read-only: this project is from a newer version of Kinetic",
     slot: "status",
