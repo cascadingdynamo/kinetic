@@ -200,6 +200,62 @@ describe("History panel", () => {
     expect(await a.ui(`${H}.entries().filter((e) => e.done).length`)).toBe(count);
   });
 
+  /**
+   * Review r3 R-I3: the panel ignored any click within 300 ms of its rows changing, so a click
+   * made just after an arrival was lost with no sign (the old flake of the test above). Now a
+   * click is ignored only when the row under the pointer isn't the one the pointer entered (it
+   * moved under a resting pointer), and a click from the keyboard never is. Run inside the page,
+   * so the click lands within a millisecond of the rows arriving, whatever the machine's load.
+   */
+  it("a click right after the rows change is not lost (r3 R-I3)", async () => {
+    const a = await openWithHistory();
+    const undoneMine = `${H}.entries().filter((e) => e.by === "you" && !e.done).length`;
+    const enter = (i: number) =>
+      `${ROWS}[${i}].dispatchEvent(new PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" }))`;
+    const click = (i: number, detail: number) =>
+      `${ROWS}[${i}].querySelector("button").dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: ${detail} }))`;
+    const arriveThen = (then: string) => `(async () => {
+      ${set("a", 1, "you")}; ${set("b", 1, "agent:Claude")}; ${set("c", 1, "you")};
+      // the moment the rows are in the page (an observer, no timer), the pointer acts
+      await new Promise((done) => {
+        const seen = () => ${ROWS}.length >= 3 && (watch.disconnect(), done(0), true);
+        const watch = new MutationObserver(seen);
+        watch.observe(document.body, { childList: true, subtree: true });
+        seen();
+      });
+      ${then};
+      return 0;
+    })()`;
+
+    // the pointer arrives on the oldest of yours and clicks at once: both of yours undone
+    await a.ui(arriveThen(`${enter(2)}; ${click(2, 1)}`));
+    await a.waitFor(`${undoneMine} === 2`, { label: "the click undid your two changes" });
+  });
+
+  it("a click on a row other than the one the pointer entered is ignored; the keyboard's never is", async () => {
+    const a = await openWithHistory();
+    const undoneMine = `${H}.entries().filter((e) => e.by === "you" && !e.done).length`;
+    const enter = (i: number) =>
+      `${ROWS}[${i}].dispatchEvent(new PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" }))`;
+    const click = (i: number, detail: number) =>
+      `${ROWS}[${i}].querySelector("button").dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: ${detail} }))`;
+    expect(await a.ui(set("a", 1, "you"))).toBe(true);
+    expect(await a.ui(set("b", 1, "agent:Claude"))).toBe(true);
+    expect(await a.ui(set("c", 1, "you"))).toBe(true);
+    await a.whenSettled();
+    await a.waitFor(`${ROWS}.length === 3`, { label: "three rows" });
+    // the pointer entered the newest row; a pointer click lands on the oldest: the row moved
+    // under it, so nothing happens
+    await a.ui(`${enter(0)}, ${click(2, 1)}, 0`);
+    await a.whenSettled();
+    expect(await a.ui(undoneMine)).toBe(0);
+    // a click from the keyboard (Enter: no pointer) on the same row is chosen
+    await a.ui(`${click(2, 0)}, 0`);
+    await a.waitFor(`${undoneMine} === 2`, {
+      label: "the keyboard's click undid your two changes",
+    });
+  });
+
   it("a change that arrives under the pointer waits until it leaves the list: no row moves", async () => {
     const a = await openWithHistory();
     for (const [id, by] of [

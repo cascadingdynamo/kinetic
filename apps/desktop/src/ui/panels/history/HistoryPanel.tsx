@@ -12,7 +12,8 @@
  *
  * Nothing moves under the pointer or the keyboard: rows are one height and the marks are drawn in
  * place, and while the pointer or the keyboard is in the list a change that arrives, or a row a new
- * change drops, waits until it leaves (`heldRows`). A click just after the list changed is ignored.
+ * change drops, waits until it leaves (`heldRows`). A pointer's click on a row other than the one
+ * the pointer entered (it moved under a resting pointer) is ignored; the keyboard's never is.
  * The list is one tab stop: the arrow keys, Home and End move between its rows.
  */
 import "./history.css";
@@ -71,9 +72,6 @@ const bump = (l: () => void) =>
     l();
   });
 const readVersion = () => version;
-
-/** A click this soon after the rows changed is ignored: it was aimed at what was there before. */
-const SETTLE_MS = 300;
 
 const SOURCE_ICON: Record<Source, () => ReactNode> = {
   you: () => <PersonIcon size="sm" />,
@@ -136,9 +134,6 @@ function RowBody({ row }: { row: HistoryRow }) {
 /** `data-struck`: a row choosing the aimed-at one undoes, or the other side's it would ask about. */
 const STRUCK = { chosen: "true", also: "also" } as const;
 
-const sameIds = (a: readonly HistoryRow[], b: readonly HistoryRow[]) =>
-  a.length === b.length && a.every((r, i) => r.id === b[i]?.id);
-
 export function HistoryPanel() {
   useSyncExternalStore(bump, readVersion);
   const entries = historyEntries();
@@ -157,12 +152,13 @@ export function HistoryPanel() {
   const live = historyRows(entries);
   const held = pointerIn || keysIn ? shown.current : null;
   const rows = held !== null && held.era === era ? heldRows(held.rows, live) : live;
-  // when the rows last changed (an arrival, a removal): a click right after it is ignored
-  const changedAt = useRef(0);
   useLayoutEffect(() => {
-    if (shown.current && !sameIds(shown.current.rows, rows)) changedAt.current = performance.now();
     shown.current = { era, rows };
   });
+  // The row the pointer entered last (review r3 R-I3): a pointer's click on any other row landed
+  // where a row moved under the resting pointer, so it is ignored. No time window: a click right
+  // after an arrival, on the row the pointer came to, is the user's.
+  const entered = useRef<number | null>(null);
 
   const root = useRef<HTMLDivElement>(null);
   // The row with the list's one tab stop: the one the keyboard was on, else the newest done.
@@ -240,7 +236,10 @@ export function HistoryPanel() {
         className="k-history-scroll"
         data-history-held={pointerIn || keysIn ? "true" : undefined}
         onPointerEnter={() => setPointerIn(true)}
-        onPointerLeave={() => setPointerIn(false)}
+        onPointerLeave={() => {
+          setPointerIn(false);
+          entered.current = null;
+        }}
         onFocus={(e) => setKeysIn(focusedByKeyboard(e.target))}
         onBlur={(e) => {
           if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setKeysIn(false);
@@ -266,7 +265,10 @@ export function HistoryPanel() {
                 data-track={row.track}
                 data-done={row.done ? "true" : "false"}
                 data-struck={struck}
-                onPointerEnter={row.done && usable ? () => setAim(row.id) : undefined}
+                onPointerEnter={() => {
+                  entered.current = row.id;
+                  if (row.done && usable) setAim(row.id);
+                }}
                 onPointerLeave={row.done ? () => leave(row.id) : undefined}
                 onFocus={
                   row.done
@@ -287,8 +289,9 @@ export function HistoryPanel() {
                     tabIndex={row.id === stop ? 0 : -1}
                     disabled={!usable}
                     onKeyDown={(e) => onRowKey(e, row.id)}
-                    onClick={() => {
-                      if (performance.now() - changedAt.current < SETTLE_MS) return;
+                    onClick={(e) => {
+                      // a pointer's click (detail > 0) on a row it didn't enter; Enter has none
+                      if (e.detail > 0 && entered.current !== row.id) return;
                       setAim(null);
                       chosen.current = row.id;
                       // refused or declined (a conflict's Keep Both): nothing to follow

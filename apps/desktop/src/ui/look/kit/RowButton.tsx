@@ -8,11 +8,11 @@
  * choosing a row can do nothing: it says so (`aria-disabled`) and ignores a click, but stays
  * focusable, so the keyboard isn't dropped to the page when a row turns disabled under it.
  */
-import type { KeyboardEvent, ReactNode } from "react";
+import type { KeyboardEvent, MouseEvent, ReactNode } from "react";
 import type { Text } from "./text.js";
 
 export interface RowButtonProps {
-  onClick: () => void;
+  onClick: (e: MouseEvent<HTMLButtonElement>) => void;
   children: ReactNode;
   label?: Text<"aria">;
   title?: Text<"tooltip">;
