@@ -17,6 +17,7 @@ import { projectWriteParts, projectWriteProblemOf } from "../../shared/project-w
 import type { AnySettingDef } from "../../shared/settings/types.js";
 import { t, type UiText } from "../../shared/strings/index.js";
 import { useStore } from "../store.js";
+import { carryWindow, runningInWindow } from "../window-scope.js";
 import { getValue, isChanged, resetValue, setValue, storedValue } from "./registry.js";
 import { keyText } from "./text.js";
 
@@ -47,15 +48,22 @@ export type Feedback =
       keepUndo?: true;
     };
 
-let sink: ((f: Feedback) => void) | null = null;
+let sink: { fn: (f: Feedback) => void; at: string } | null = null;
 
-/** While the dialog is open, its feedback goes to `fn`, never to a toast. Returns the stop
-    function. */
-export function routeFeedback(fn: (f: Feedback) => void): () => void {
-  sink = fn;
+/** While the Settings window (`at`) is open, what an action run in it says goes to `fn`, its
+    footer, never to a toast. An action run anywhere else is said in its own window (review I1).
+    Returns the stop function. */
+export function routeFeedback(fn: (f: Feedback) => void, at: string): () => void {
+  const mine = { fn, at };
+  sink = mine;
   return () => {
-    if (sink === fn) sink = null;
+    if (sink === mine) sink = null;
   };
+}
+
+/** The footer to say it in: the routed one when the action running now ran in its window. */
+function footer(): ((f: Feedback) => void) | null {
+  return sink && runningInWindow() === sink.at ? sink.fn : null;
 }
 
 /** Says that something finished: in the open dialog's footer, else as a toast (`ok` tone for
@@ -65,7 +73,8 @@ export function sayDone(
   tone: "info" | "warn",
   undo?: { label: UiText<"button">; run: () => Promise<void> },
 ): void {
-  if (sink) sink({ kind: "done", tone, text, ...(undo ? { undo } : {}) });
+  const to = footer();
+  if (to) to({ kind: "done", tone, text, ...(undo ? { undo } : {}) });
   else
     toast(
       text,
@@ -78,13 +87,15 @@ export function sayDone(
     reset): in the open dialog's footer it takes the slot but keeps that message's Undo, while
     it is still offered; else a toast of its own (the toast before keeps its Undo). */
 export function sayFollowUp(text: UiText<"toast">, tone: "info" | "warn"): void {
-  if (sink) sink({ kind: "done", tone, text, keepUndo: true });
+  const to = footer();
+  if (to) to({ kind: "done", tone, text, keepUndo: true });
   else toast(text, tone === "info" ? "ok" : "warn");
 }
 
 /** Says that something failed, in two sentences: in the open dialog's footer, else a toast. */
 export function sayFailed(error: FailedParts): void {
-  if (sink) sink({ kind: "failed", error });
+  const to = footer();
+  if (to) to({ kind: "failed", error });
   else toast(t("app.error.toast", { what: error.what, fix: error.fix }), "bad");
 }
 
@@ -115,11 +126,12 @@ export function reportSaveFailed(def: AnySettingDef, error: unknown): void {
 }
 /** `setValue`, with its failure reported. Resolves true when it was saved. */
 export async function saveSetting(def: AnySettingDef, value: unknown): Promise<boolean> {
+  const back = carryWindow();
   try {
     await setValue(def.id, value);
     return true;
   } catch (e) {
-    reportSaveFailed(def, e);
+    back(() => reportSaveFailed(def, e));
     return false;
   }
 }
@@ -130,11 +142,12 @@ export async function resetSetting(
   def: AnySettingDef,
   report: (def: AnySettingDef, error: unknown) => void = reportSaveFailed,
 ): Promise<boolean> {
+  const back = carryWindow();
   try {
     await resetValue(def.id);
     return true;
   } catch (e) {
-    report(def, e);
+    back(() => report(def, e));
     return false;
   }
 }
@@ -179,6 +192,7 @@ export async function resetSayLater(
   defs: readonly AnySettingDef[],
   name?: string,
 ): Promise<{ count: number; say: () => void }> {
+  const back = carryWindow();
   const changed = defs.filter((d) => isChanged(d.id));
   const was = changed.map(before);
   const done: Before[] = [];
@@ -187,9 +201,10 @@ export async function resetSayLater(
     if (await resetSetting(b.def, (def, e) => failed.push([def, e]))) done.push(b);
   const text =
     name !== undefined ? t("settings.reset.done", { setting: name }) : t("settings.resetAll.done");
-  const say = () => {
-    for (const [def, e] of failed) reportSaveFailed(def, e);
-    if (done.length > 0) sink?.({ kind: "reset", text, undo: () => restore(done) });
-  };
+  const say = () =>
+    back(() => {
+      for (const [def, e] of failed) reportSaveFailed(def, e);
+      if (done.length > 0) footer()?.({ kind: "reset", text, undo: () => restore(done) });
+    });
   return { count: done.length, say };
 }

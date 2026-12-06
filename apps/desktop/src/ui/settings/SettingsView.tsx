@@ -70,6 +70,7 @@ import { FOCUSABLE, ReadOnlyRow, SettingRow } from "./SettingRow.js";
 import { isEmptyQuery, matchesWords, parseQuery, searchSettings, textsOf } from "./search.js";
 import { fromExtension, keyText, rowsOf, visibleSections } from "./text.js";
 import { useTimeFormat } from "./time-format.js";
+import { inSettings, SETTINGS_WINDOW } from "./window-key.js";
 
 /** The Project tab's section of read-only video facts (not settings until M3). */
 const VIDEO = "video";
@@ -133,7 +134,7 @@ export function SettingsView({ windowKey }: { windowKey: string }) {
     const stopRoute = routeFeedback((f) => {
       if (hasUndo(f)) offered.current = valuesNow();
       setSaid((s) => nextSaid(s, f));
-    });
+    }, SETTINGS_WINDOW);
     const stopWatch = subscribeSettings(() => {
       const now = valuesNow();
       setSaid((s) => (s.f && hasUndo(s.f) && now !== offered.current ? { ...s, f: null } : s));
@@ -458,7 +459,7 @@ function MoreMenu({
                     ...(sectionChanged
                       ? {}
                       : { hint: t("settings.dialog.resetSection.none", { section: name }) }),
-                    onSelect: () => void resetWithUndo(section.rows, name),
+                    onSelect: () => void inSettings(() => resetWithUndo(section.rows, name)),
                   },
                 ]
               : []),
@@ -471,34 +472,36 @@ function MoreMenu({
               // when a setting it resets would then wait for a restart) can follow it there; its
               // result is said once the question has closed
               onSelect: () =>
-                void confirm({
-                  title: t("settings.resetAll.confirm.title"),
-                  body: t("settings.resetAll.confirm.body"),
-                  action: t("settings.resetAll.confirm.action"),
-                  variant: "danger",
-                  run: async () => {
-                    const { count, say } = await resetSayLater(own);
-                    return { changed: count > 0, say };
-                  },
-                  busy: t("settings.resetAll.busy"),
-                  afterwards: restartAfterwards(
-                    own.filter((d) => isChanged(d.id)).map((d) => d.id),
-                    (d) => d.default,
-                  ),
-                }).catch((e: unknown) => reportDropped("Reset All failed", e)),
+                void inSettings(() =>
+                  confirm({
+                    title: t("settings.resetAll.confirm.title"),
+                    body: t("settings.resetAll.confirm.body"),
+                    action: t("settings.resetAll.confirm.action"),
+                    variant: "danger",
+                    run: async () => {
+                      const { count, say } = await resetSayLater(own);
+                      return { changed: count > 0, say };
+                    },
+                    busy: t("settings.resetAll.busy"),
+                    afterwards: restartAfterwards(
+                      own.filter((d) => isChanged(d.id)).map((d) => d.id),
+                      (d) => d.default,
+                    ),
+                  }),
+                ).catch((e: unknown) => reportDropped("Reset All failed", e)),
             },
             { separator: true },
             {
               id: "export",
               label: t("command.app.settings.export"),
               // its result is said in the footer; a cancelled chooser changes nothing
-              onSelect: () => void runCommand("app.settings.export"),
+              onSelect: () => void inSettings(() => runCommand("app.settings.export")),
             },
             {
               id: "import",
               label: t("command.app.settings.import"),
               // asks first (in the command, so the palette's Import asks too)
-              onSelect: () => void runCommand("app.settings.import"),
+              onSelect: () => void inSettings(() => runCommand("app.settings.import")),
             },
           ]}
         />
@@ -552,7 +555,7 @@ function FooterSaid({ said, onUndone }: { said: Said; onUndone: () => void }) {
     onUndone();
     // the button goes: the keyboard goes on in the search field
     box?.querySelector<HTMLElement>("[data-settings-search] input")?.focus();
-    await undoRun();
+    await inSettings(undoRun);
   };
   const words = f?.kind === "reset" || f?.kind === "done" ? f.text : "";
   return (

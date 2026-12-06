@@ -20,9 +20,9 @@ import { restartPending } from "./registry.js";
 import { promptAfterSettings } from "./restart.js";
 import { SettingsView } from "./SettingsView.js";
 import { clearSettingsUndo } from "./undo.js";
+import { SETTINGS_WINDOW } from "./window-key.js";
 
-/** Settings' window kind, and its one window's key (`single`). */
-export const SETTINGS_WINDOW = "settings";
+export { SETTINGS_WINDOW } from "./window-key.js";
 
 /** What waited for a restart when the window opened (closing asks only if that changed). */
 let waitingAtOpen: readonly AnySettingDef[] = [];

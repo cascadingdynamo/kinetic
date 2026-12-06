@@ -21,6 +21,7 @@ import {
   launchApp,
   newProfileDir,
   press,
+  typeText,
 } from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
 import { realExtraWindows } from "./extra-windows.js";
@@ -238,4 +239,29 @@ describe.skipIf(!realExtraWindows())("Settings in its own window (#120)", () => 
     await app.whenSettled();
     expect(await app.ui(PROMPT)).toBe(false);
   });
+
+  it("Export run from main's palette while Settings is open says so in main, not in Settings' footer (review I1, I7)", async () => {
+    const out = mkdtempSync(join(tmpdir(), "kinetic-export-"));
+    temps.push(out);
+    app = await launchApp({ size: [1280, 800], settingsFile: join(out, "kinetic-settings.json") });
+    const s = await openSettingsWindow(app);
+    // back to main, as a click on it would; its palette runs the export
+    await app.ui("window.focus(), 0");
+    await app.waitFor(`${W}.current() === "main"`, { label: "main is current" });
+    press(app, "K", ["control"]);
+    await app.waitFor("!!document.querySelector('[data-palette] input')");
+    typeText(app, "export settings");
+    await app.waitFor(
+      "document.querySelector('[data-palette] .k-menu-row--active .k-menu-row-name')?.textContent?.startsWith('Export Settings')",
+    );
+    press(app, "Enter");
+    // said after the file chooser's await: in main, where it ran
+    await app.waitFor(TOAST_EXPORTED, { label: "the toast in main" });
+    await app.whenSettled();
+    expect(await s.ui(TOAST_EXPORTED)).toBe(false);
+    expect(await s.ui("!!document.querySelector('[data-settings-said]')")).toBe(false);
+  });
 });
+
+const TOAST_EXPORTED =
+  "[...document.querySelectorAll('.k-toast-text')].some((t) => t.textContent === 'Settings exported')";

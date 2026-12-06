@@ -15,7 +15,7 @@ import { useEffect, useRef, useState } from "react";
 import { hostWindow, useHostDocument } from "../look/kit/host-window.js";
 import { Toast, type ToastAction, ToastStack, type ToastTone } from "../look/kit/Toast.js";
 import type { Text } from "../look/kit/text.js";
-import { MAIN_WINDOW } from "../window-scope.js";
+import { MAIN_WINDOW, runInWindow } from "../window-scope.js";
 import { createToastTimers } from "./toast-timers.js";
 
 export interface ToastEntry {
@@ -117,7 +117,8 @@ function TimedToast({ entry, onDismiss }: { entry: ToastEntry; onDismiss: (id: n
     <Toast
       text={entry.text}
       tone={entry.tone}
-      actions={entry.actions}
+      // a toast's action (an import's Undo) runs in the toast's window: what it says shows there
+      actions={entry.actions?.map((a) => ({ ...a, run: () => runInWindow(entry.in, a.run) }))}
       onDismiss={() => onDismiss(entry.id)}
     />
   );

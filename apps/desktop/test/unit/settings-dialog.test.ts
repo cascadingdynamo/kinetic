@@ -21,6 +21,7 @@ import {
   resetWithUndo,
   routeFeedback,
   saveFailedText,
+  saveSetting,
 } from "../../src/ui/settings/feedback.js";
 import {
   getValue,
@@ -32,7 +33,9 @@ import {
 import { rowBadges, SettingRow } from "../../src/ui/settings/SettingRow.js";
 import { nextSaid, openView, SettingsView, tabView } from "../../src/ui/settings/SettingsView.js";
 import { controlKind, valueText, visibleSections } from "../../src/ui/settings/text.js";
+import { inSettings } from "../../src/ui/settings/window-key.js";
 import { useStore } from "../../src/ui/store.js";
+import { MAIN_WINDOW, runInWindow } from "../../src/ui/window-scope.js";
 
 const UI_SCALE = coreSetting("kinetic.appearance.uiScale", "number");
 const EDITOR = coreSetting("kinetic.editing.editorCommand", "string");
@@ -303,9 +306,9 @@ describe("reset with Undo", () => {
     await loadSettings();
     expect(getValue(UI_SCALE.id)).toBe(1.5);
     const got: Feedback[] = [];
-    const off = routeFeedback((f) => got.push(f));
+    const off = routeFeedback((f) => got.push(f), "settings");
     try {
-      expect(await resetWithUndo([UI_SCALE], "Interface Size")).toBe(1);
+      expect(await inSettings(() => resetWithUndo([UI_SCALE], "Interface Size"))).toBe(1);
     } finally {
       off();
     }
@@ -322,14 +325,14 @@ describe("reset with Undo", () => {
     files.user[RUNS.id] = 20;
     await loadSettings();
     const got: Feedback[] = [];
-    const off = routeFeedback((f) => got.push(f));
+    const off = routeFeedback((f) => got.push(f), "settings");
     try {
-      expect(await resetWithUndo([UI_SCALE, RUNS])).toBe(2);
+      expect(await inSettings(() => resetWithUndo([UI_SCALE, RUNS]))).toBe(2);
       // the user changed Runs Kept again after the reset: Undo leaves it alone
       await import("../../src/ui/settings/registry.js").then((r) => r.setValue(RUNS.id, 30));
       const reset = got[0];
       expect(reset?.kind).toBe("reset");
-      if (reset?.kind === "reset") await reset.undo();
+      if (reset?.kind === "reset") await inSettings(reset.undo);
       expect(getValue(UI_SCALE.id)).toBe(1.5);
       expect(getValue(RUNS.id)).toBe(30);
     } finally {
@@ -340,10 +343,10 @@ describe("reset with Undo", () => {
     files.user[UI_SCALE.id] = 1.5;
     await loadSettings();
     const got: Feedback[] = [];
-    const off = routeFeedback((f) => got.push(f));
+    const off = routeFeedback((f) => got.push(f), "settings");
     try {
-      await resetWithUndo([UI_SCALE], "Interface Size");
-      reportSaveFailed(UI_SCALE, new Error("disk full"));
+      await inSettings(() => resetWithUndo([UI_SCALE], "Interface Size"));
+      inSettings(() => reportSaveFailed(UI_SCALE, new Error("disk full")));
     } finally {
       off();
     }
@@ -352,6 +355,25 @@ describe("reset with Undo", () => {
       "Interface Size reset",
       ["Couldn't save Interface Size.", "Check that the disk has space and isn't read-only."],
     ]);
+  });
+  it("with Settings open, a failure from an action run elsewhere toasts there, not in Settings' footer (review I1)", async () => {
+    files.user[UI_SCALE.id] = 1.5;
+    await loadSettings();
+    const got: Feedback[] = [];
+    const off = routeFeedback((f) => got.push(f), "settings");
+    useStore.setState({ toasts: [] });
+    settings.set.mockRejectedValueOnce(new Error("disk full"));
+    try {
+      // a save run from main's keys (the Preview's safe-zones toggle, say), failing after its await
+      await runInWindow(MAIN_WINDOW, () => saveSetting(UI_SCALE, 2));
+      // background work (no window): main too
+      reportSaveFailed(UI_SCALE, new Error("disk full"));
+    } finally {
+      off();
+    }
+    expect(got).toEqual([]);
+    expect(useStore.getState().toasts.map((t) => t.in)).toEqual([MAIN_WINDOW]);
+    useStore.setState({ toasts: [] });
   });
   it("a failed reset shows one error toast and no reset toast", async () => {
     files.user[UI_SCALE.id] = 1.5;

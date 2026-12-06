@@ -41,6 +41,7 @@ import { saveSetting } from "../../settings/feedback.js";
 import { getValue } from "../../settings/registry.js";
 import { beginWork } from "../../settled.js";
 import {
+  carryWindow,
   focusAppWindow,
   MAIN_WINDOW,
   onWindowClosed,
@@ -348,10 +349,12 @@ function queued<T>(run: () => Promise<T>): Promise<T> {
 /** Asks `options.title`; resolves true when the action is chosen, false for anything else. */
 export function confirm(options: ConfirmOptions): Promise<boolean> {
   const at = uiWindowKey();
+  // what the answer says is said where the asking ran (review I1)
+  const back = carryWindow();
   return queued(async () => {
     const { yes, error, says } = await show(at, options, options.afterwards?.label);
     if (error !== undefined) throw error;
-    sayAll(says);
+    back(() => sayAll(says));
     return yes;
   });
 }
@@ -362,6 +365,7 @@ export function confirm(options: ConfirmOptions): Promise<boolean> {
 export function confirmEdit(options: ConfirmEditOptions): Promise<void> {
   const { edit, by = "you", askSetting: def, ...question } = options;
   const at = uiWindowKey();
+  const back = carryWindow();
   return queued(async () => {
     if (def !== undefined && getValue(def.id) === false) {
       await applyOp(edit, by);
@@ -373,7 +377,7 @@ export function confirmEdit(options: ConfirmEditOptions): Promise<void> {
       def !== undefined ? t("kit.confirm.dontAsk") : undefined,
     );
     if (!yes) return;
-    if (ticked && def) await saveSetting(def, false);
+    if (ticked && def) await back(() => saveSetting(def, false));
     await applyOp(edit, by);
   });
 }

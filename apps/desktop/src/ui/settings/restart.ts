@@ -20,6 +20,7 @@ import { listText, t, type UiText, userText } from "../../shared/strings/index.j
 import { type ConfirmAfterwards, confirm, type HandedOff } from "../look/kit/confirm.js";
 import { onEnding } from "../shell/app-ending.js";
 import { useStore } from "../store.js";
+import { carryWindow } from "../window-scope.js";
 import { sayFollowUp } from "./feedback.js";
 import {
   getValue,
@@ -73,9 +74,11 @@ function promptBody(defs: readonly AnySettingDef[]): UiText<"description"> {
  * Now keeps the question open and busy (Saving…) until the app exits; if saving fails it closes
  * and says so, with Kinetic still running. Nothing waiting: nothing to ask.
  */
-export function showRestartPrompt(): Promise<void> {
+export function showRestartPrompt(): Promise<"failed" | undefined> {
   const pending = restartPending();
-  if (pending.length === 0) return Promise.resolve();
+  if (pending.length === 0) return Promise.resolve(undefined);
+  // the failure is said where the question asked (review I1)
+  const back = carryWindow();
   return confirm({
     title: t("settings.restart.title"),
     body: promptBody(pending),
@@ -84,8 +87,11 @@ export function showRestartPrompt(): Promise<void> {
     run: restartThenWait,
     busy: t("settings.restart.saving"),
   }).then(
-    () => {},
-    () => sayRestartFailed(),
+    () => undefined,
+    () => {
+      back(sayRestartFailed);
+      return "failed" as const;
+    },
   );
 }
 
@@ -94,19 +100,22 @@ export function showRestartPrompt(): Promise<void> {
  * not empty and not the same as then (a Later, then a Settings visit that changed nothing, doesn't
  * ask again); resolves once it is answered (at once when there is nothing to ask). A setting
  * whose restart the user turned down in a confirmation counts as not waiting. The question shows
- * in the window current then (Settings' own, as it closes: settings/window.ts).
+ * in the window current then (Settings' own, as it closes: settings/window.ts). Resolves
+ * "failed" when Restart Now couldn't restart (said there already).
  */
-export function promptAfterSettings(atOpen: readonly AnySettingDef[]): Promise<void> {
+export function promptAfterSettings(
+  atOpen: readonly AnySettingDef[],
+): Promise<"failed" | undefined> {
   const now = undecided(restartPending());
   const then = undecided(atOpen);
   const same = now.length === then.length && now.every((d) => then.includes(d));
-  if (now.length === 0 || same) return Promise.resolve();
+  if (now.length === 0 || same) return Promise.resolve(undefined);
   return showRestartPrompt();
 }
 
-/** Says that a restart couldn't save first (Kinetic still runs): in the Settings dialog's footer
-    while it is open, keeping the Undo of the change it followed (an import, Reset All), else a
-    toast. */
+/** Says that a restart couldn't save first (Kinetic still runs): in Settings' footer when it was
+    asked for there, keeping the Undo of the change it followed (an import, Reset All), else a
+    toast in the window it was asked for in. */
 export function sayRestartFailed(): void {
   sayFollowUp(t("settings.restart.failed"), "warn");
 }
@@ -129,6 +138,8 @@ export function restartAfterwards(
     (d) => d.applies === "restart" && wanted.has(d.id) && (!after || wouldWaitWith(d, after(d))),
   );
   if (mine.length === 0) return undefined;
+  // a failed restart is said where the question asked (review I1)
+  const back = carryWindow();
   return {
     label: t("settings.restart.afterwards"),
     busy: t("settings.restart.saving"),
@@ -138,7 +149,7 @@ export function restartAfterwards(
       try {
         await restartThenWait(handedOff);
       } catch {
-        return sayRestartFailed;
+        return () => back(sayRestartFailed);
       }
     },
     declined: () => {

@@ -16,6 +16,7 @@ import { isOnScreen, subscribeOnScreen } from "../panels/on-screen.js";
 import { getPanel, panelName } from "../panels/registry.js";
 import { useStore } from "../store.js";
 import {
+  carryWindow,
   currentWindowKey,
   drawsUi,
   MAIN_WINDOW,
@@ -649,9 +650,11 @@ export async function runCommand(id: string, opts?: { via?: "palette" }): Promis
   const c = commands.get(id);
   if (!c) throw new Error(`No command "${id}"`);
   if (!isAvailable(c, runWindowOf(c))) return;
+  // a failure is said where the command ran, however late it comes (review I7)
+  const back = carryWindow();
   const report = (e: unknown) => {
     try {
-      reportError(c, e);
+      back(() => reportError(c, e));
     } catch {
       // a broken reporter must not turn a reported failure into an unhandled one
     }

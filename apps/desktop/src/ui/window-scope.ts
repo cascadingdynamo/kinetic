@@ -92,6 +92,30 @@ export function runInWindow<T>(key: string, fn: () => T): T {
   }
 }
 
+/**
+ * The window the action running now ran in, kept for after an `await` (review I1, I7): a notice
+ * goes where the action ran, and `runningInWindow` holds only during the synchronous part of a
+ * run. Call it first, before any `await`; the function it returns runs `fn` back in that window,
+ * or outside every window when the action ran in none (an agent, background work: main shows its
+ * notices, owner G2).
+ *
+ *     const back = carryWindow();
+ *     await save();
+ *     back(() => toast(t("saved")));
+ */
+export function carryWindow(): <T>(fn: () => T) => T {
+  const at = running;
+  return <T>(fn: () => T): T => {
+    const prev = running;
+    running = at;
+    try {
+      return fn();
+    } finally {
+      running = prev;
+    }
+  };
+}
+
 /** The kind id of an open window (`MAIN_WINDOW` for the main one). */
 export function windowKindOf(key: string): string | undefined {
   return scope.kindOf(key);

@@ -341,6 +341,12 @@ describe("the commands", () => {
   });
 });
 
+/** Runs `fn` as an action of Settings' window, through this test's fresh modules. */
+async function inSettings<T>(fn: () => T): Promise<Awaited<T>> {
+  const { inSettings: run } = await import("../../src/ui/settings/window-key.js");
+  return await run(fn);
+}
+
 describe("run from the open Settings dialog", () => {
   type Feedback = import("../../src/ui/settings/feedback.js").Feedback;
   const previous = [{ id: "kinetic.appearance.uiScale", had: false }];
@@ -349,7 +355,7 @@ describe("run from the open Settings dialog", () => {
   async function listen(): Promise<{ got: Feedback[]; off: () => void }> {
     const feedback = await import("../../src/ui/settings/feedback.js");
     const got: Feedback[] = [];
-    return { got, off: feedback.routeFeedback((f) => got.push(f)) };
+    return { got, off: feedback.routeFeedback((f) => got.push(f), "settings") };
   }
 
   it("an import says so in the footer with Undo, whose result lands there too; no toast", async () => {
@@ -357,10 +363,10 @@ describe("run from the open Settings dialog", () => {
     give(result({ applied: ["kinetic.appearance.uiScale"], previous }));
     bridge.restore.mockResolvedValue({ left: [] });
     try {
-      await transfer.importSettingsFromFile();
+      await inSettings(() => transfer.importSettingsFromFile());
       const done = got[0];
       expect(done).toMatchObject({ kind: "done", tone: "info", text: "Settings imported" });
-      if (done?.kind === "done") await done.undo?.run();
+      if (done?.kind === "done") await inSettings(() => done.undo?.run());
       expect(bridge.restore).toHaveBeenCalledWith(previous);
       expect(got[1]).toMatchObject({ kind: "done", text: "Import undone" });
     } finally {
@@ -373,9 +379,9 @@ describe("run from the open Settings dialog", () => {
     const { got, off } = await listen();
     try {
       bridge.exportTo.mockResolvedValue({ path: "/x/kinetic-settings.json" });
-      await transfer.exportSettingsToFile();
+      await inSettings(() => transfer.exportSettingsToFile());
       bridge.importPlan.mockResolvedValue({ problem: { key: "settings.import.notSettings" } });
-      await transfer.importSettingsFromFile();
+      await inSettings(() => transfer.importSettingsFromFile());
     } finally {
       off();
     }
@@ -389,8 +395,8 @@ describe("run from the open Settings dialog", () => {
     try {
       bridge.exportTo.mockResolvedValue({ cancelled: true });
       bridge.importPlan.mockResolvedValue({ cancelled: true });
-      await transfer.exportSettingsToFile();
-      await transfer.importSettingsFromFile();
+      await inSettings(() => transfer.exportSettingsToFile());
+      await inSettings(() => transfer.importSettingsFromFile());
     } finally {
       off();
     }
@@ -533,7 +539,7 @@ describe("Restart Kinetic Afterwards that fails after an import", () => {
     let said: Said | null = null;
     const stop = fb.routeFeedback((f) => {
       said = nextSaid(said, f);
-    });
+    }, "settings");
     bridge.importPlan.mockResolvedValue({
       token: "t",
       changes: [LANGUAGE],
@@ -557,7 +563,7 @@ describe("Restart Kinetic Afterwards that fails after an import", () => {
       }),
     };
     ticked = true;
-    await transfer.importSettingsFromFile();
+    await inSettings(() => transfer.importSettingsFromFile());
     stop();
     const now = said as Said | null;
     const f = now?.f;
@@ -567,7 +573,7 @@ describe("Restart Kinetic Afterwards that fails after an import", () => {
       "Undo",
     ]);
     // the Undo is the import's: it puts the settings back
-    if (f?.kind === "done") await f.undo?.run();
+    if (f?.kind === "done") await inSettings(() => f.undo?.run());
     expect(bridge.restore).toHaveBeenCalledWith([{ id: LANGUAGE, had: true, value: "en" }]);
   });
 });

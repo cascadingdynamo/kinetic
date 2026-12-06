@@ -9,6 +9,7 @@ import { restartKinetic, sayRestartFailed } from "../settings/restart.js";
 import { exportSettingsToFile, importSettingsFromFile } from "../settings/transfer.js";
 import { canRedoSetting, canUndoSetting, redoSetting, undoSetting } from "../settings/undo.js";
 import { useStore } from "../store.js";
+import { carryWindow } from "../window-scope.js";
 import { openSettings, setOverlay, toggleOverlay } from "./overlays.js";
 import { type Command, commandStatesChanged, registerCommand } from "./registry.js";
 
@@ -124,7 +125,14 @@ export function registerDefaultCommands(): () => void {
       // something couldn't be saved first: nothing restarted, nothing lost (main's diagnostics
       // log says why), and it is said
       // a launch that turned it back ("cancelled") says nothing either
-      run: () => restartKinetic().then(() => {}, sayRestartFailed),
+      run: () => {
+        // said where it was run (review I1), after main's answer
+        const back = carryWindow();
+        return restartKinetic().then(
+          () => {},
+          () => back(sayRestartFailed),
+        );
+      },
     },
     {
       // Settings import and export (ui/settings/transfer.ts): user settings only, one file. In
