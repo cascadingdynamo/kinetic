@@ -624,6 +624,12 @@ describe("running a file again after the out-of-memory killer took its test app 
     expect(oomRetry({ code: 1, lost, notes: drag(["expected 3 to be 4", OUTSIDE]) })).toBeNull();
     // a file that failed with nothing to show for it can't tell
     expect(oomRetry({ code: 1, lost, notes: drag([]) })).toBeNull();
+    // N3: the loss as a page step fails with it, also inside the driver's error, not an
+    // assertion that quotes the words
+    const wrapped = `driver error: {"name":"Error","message":"settle${OUTSIDE.slice(4)}"}`;
+    expect(oomRetry({ code: 1, lost, notes: drag([wrapped]) })).toEqual(["app-drag.test.ts"]);
+    const quoted = `expected '${OUTSIDE}' to match /x/`;
+    expect(oomRetry({ code: 1, lost, notes: drag([quoted]) })).toBeNull();
   });
 
   /**
@@ -726,7 +732,10 @@ describe("running a file again after the out-of-memory killer took its test app 
   });
 
   it("the out-of-memory loss's words are the ones a lost page step fails with", () => {
-    expect(rendererLoss("killed", 15, 180).message).toContain(OUTSIDE_LOSS);
+    // a page step fails with `<step>: <message>` (app-driver.ts, pageLost)
+    expect(`eval: ${rendererLoss("killed", 15, 180).message}`).toMatch(OUTSIDE_LOSS);
+    expect(`eval: ${rendererLoss("killed", 15, null).message}`).toMatch(OUTSIDE_LOSS);
+    expect(`eval: ${rendererLoss("crashed", 15, 180).message}`).not.toMatch(OUTSIDE_LOSS);
   });
 
   it("withReport: adds the run-notes reporter beside the run's own reporters", () => {

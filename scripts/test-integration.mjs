@@ -576,10 +576,13 @@ const RUN_NOTES_REPORTER = fileURLToPath(new URL("./test/run-notes-reporter.ts",
 
 /**
  * What every page step of a test app fails with once its renderer was ended from outside the
- * test (rendererLoss in apps/desktop/test/integration/renderer-loss.ts; a unit test keeps them
- * the same).
+ * test: `<step>: the page's renderer was ended from outside the test (killed, exit code N`, at
+ * the start of the error's message or of the message inside the driver's error (pageLost in
+ * app-driver.ts, rendererLoss in renderer-loss.ts; a unit test keeps them the same). Anchored, so
+ * an assertion that quotes the words is not taken for the loss (#217 review, N3).
  */
-export const OUTSIDE_LOSS = "the page's renderer was ended from outside the test";
+export const OUTSIDE_LOSS =
+  /(?:^|^driver error: \{"name":"Error","message":")[a-zA-Z]+: the page's renderer was ended from outside the test \(killed, exit code -?\d+/;
 
 /**
  * The notes of one attempt (scripts/test/run-notes.mjs): `run`, the run's end as vitest reported
@@ -639,7 +642,7 @@ export function oomRetry({ code, lost, notes }) {
     return (
       Array.isArray(errors) &&
       errors.length > 0 &&
-      errors.every((e) => String(e).includes(OUTSIDE_LOSS))
+      errors.every((e) => OUTSIDE_LOSS.test(String(e)))
     );
   };
   return run.failed.every((f) => outside.has(f) && onlyLoss(f))
