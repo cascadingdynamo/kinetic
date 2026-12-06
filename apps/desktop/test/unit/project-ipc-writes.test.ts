@@ -66,6 +66,8 @@ const tables: unknown[] = [];
 /** Each write's context (the ids it makes) and calls. */
 const contexts: { newId(p: string): string }[] = [];
 const batches: unknown[][] = [];
+/** The exact bytes' hashes each write was given (its third argument after the calls). */
+const exacts: unknown[] = [];
 /** What the next writes answer (default: one pref undo, one value touched, written). */
 const answers: unknown[] = [];
 const EXACT = { before: "a".repeat(64), after: "b".repeat(64) };
@@ -78,6 +80,7 @@ vi.mock("../../src/main/project-write.js", () => ({
       new Promise((resolve) => {
         const ctx = rest[3] as { components?: unknown; newId(p: string): string };
         const watch = rest[4] as { wrote(b: Buffer): number } | undefined;
+        exacts.push(rest[2]);
         tables.push(ctx?.components);
         contexts.push(ctx);
         batches.push(calls);
@@ -137,6 +140,7 @@ beforeEach(async () => {
   tables.length = 0;
   contexts.length = 0;
   batches.length = 0;
+  exacts.length = 0;
   answers.length = 0;
   recorded.length = 0;
   steps.length = 0;
@@ -373,5 +377,85 @@ describe("what a write answers and records", () => {
     const answer = await r;
     expect(answer).toEqual({ inverse: [PREF_UNDO], touched: [] });
     expect(recorded).toEqual([]);
+  });
+});
+
+describe("issued writes only (#205, Task 18 fix round 1)", () => {
+  const restore = {
+    type: "restoreValue",
+    payload: { clip: "c1", path: ["props", "size"], value: 3, index: 0 },
+  };
+  const change = { type: "setProp", payload: { clip: "c1", path: ["props", "size"], value: 9 } };
+  const OTHER = { before: "c".repeat(64), after: "d".repeat(64) };
+  const write = async (calls: unknown[], meta: object = { by: "you" }) => {
+    const n = writes.length + 1;
+    const r = call("project:applyBatch", calls, meta);
+    await writeStarted(n);
+    writes[n - 1]?.finish();
+    return r;
+  };
+  const issueRestore = async () => {
+    answers.push({
+      inverse: [restore],
+      touched: [{ clip: "c1", path: ["props", "size"] }],
+      exact: EXACT,
+    });
+    await write([change]);
+  };
+
+  it("bytes to put back verbatim are honoured only with the undo batch they were issued with", async () => {
+    expect(await call("project:open", project)).toEqual({ ok: true });
+    // a public change claiming remembered bytes: written as the change, never as those bytes
+    await write([set(1)], { by: "you", exact: EXACT });
+    expect(exacts.at(-1)).toBeUndefined();
+    await issueRestore();
+    // the issued undo with other bytes' hashes: run as the operation
+    await write([restore], { by: "you", step: "undo", exact: OTHER });
+    expect(exacts.at(-1)).toBeUndefined();
+    await issueRestore();
+    await write([restore], { by: "you", step: "undo", exact: EXACT });
+    expect(exacts.at(-1)).toEqual(EXACT);
+  });
+
+  it("an issued call is used up by its write: sent again, it is refused", async () => {
+    expect(await call("project:open", project)).toEqual({ ok: true });
+    await issueRestore();
+    await write([restore], { by: "you", step: "undo" });
+    await expect(call("project:applyBatch", [restore], { by: "you" })).rejects.toThrow(
+      /internal operation/,
+    );
+    // issued twice, it may run twice
+    await issueRestore();
+    await issueRestore();
+    await write([restore], { by: "you", step: "undo" });
+    await write([restore], { by: "you", step: "undo" });
+    await expect(call("project:applyBatch", [restore], { by: "you" })).rejects.toThrow(
+      /internal operation/,
+    );
+  });
+
+  it("a batch naming one issued call twice is refused", async () => {
+    expect(await call("project:open", project)).toEqual({ ok: true });
+    await issueRestore();
+    await expect(call("project:applyBatch", [restore, restore], { by: "you" })).rejects.toThrow(
+      /internal operation/,
+    );
+  });
+
+  it("an open during a write: that write's undo calls belong to no later open", async () => {
+    expect(await call("project:open", project)).toEqual({ ok: true });
+    answers.push({
+      inverse: [restore],
+      touched: [{ clip: "c1", path: ["props", "size"] }],
+      exact: EXACT,
+    });
+    const first = call("project:applyBatch", [change], { by: "you" });
+    await writeStarted(1);
+    expect(await call("project:open", project)).toEqual({ ok: true });
+    writes[0]?.finish();
+    await first;
+    await expect(call("project:applyBatch", [restore], { by: "you" })).rejects.toThrow(
+      /internal operation/,
+    );
   });
 });

@@ -123,5 +123,5 @@ export {
 } from "./schema.js";
 export { serializeProject } from "./serialize.js";
 export { diffDocuments, MAX_EDITS_PER_VALUE } from "./text-diff.js";
-export { MAX_TOUCHED, type Touched, touchedValues, touchesOverlap } from "./touched.js";
+export { MAX_TOUCHED, type Touched, touchedValues, touchesOverlap, undoReach } from "./touched.js";
 export { validateProject } from "./validate.js";

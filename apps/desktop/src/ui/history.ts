@@ -38,6 +38,7 @@ import {
   seededContext,
   type Touched,
   touchesOverlap,
+  undoReach,
 } from "@kinetic/project";
 import type {
   ProjectBatchAnswer,
@@ -151,7 +152,9 @@ let base: ProjectDoc | undefined;
 let pending: Pending[] = [];
 /** A payload read after a write whose answer hasn't come: delivered once it has. */
 let held: { p: ProjectPayload; deliver: (p: ProjectPayload) => void } | undefined;
-let gesture: { id: GestureId; calls: OperationCall[] } | undefined;
+/** The gesture in progress: its calls so far, and the ids its first preview made (each preview
+    and its commit make the same ones). */
+let gesture: { id: GestureId; calls: OperationCall[]; ids: string[] } | undefined;
 let nextGesture = 1;
 
 function changed(): void {
@@ -169,6 +172,21 @@ function enqueue<T>(job: () => Promise<T>): Promise<T> {
   return run;
 }
 
+/** Undos and redos queued and not yet ended: a change asked behind one shows in its turn. */
+let flipsQueued = 0;
+
+/** `enqueue` for an undo or a redo (its calls are known only when its turn comes). */
+function enqueueFlip(job: () => Promise<void>): Promise<void> {
+  flipsQueued++;
+  return enqueue(async () => {
+    try {
+      await job();
+    } finally {
+      flipsQueued--;
+    }
+  });
+}
+
 // ---- the optimistic document ----
 
 /** The document with every unanswered batch on it: what the page shows, gestures aside. */
@@ -181,13 +199,20 @@ function top(): ProjectDoc | undefined {
   return base;
 }
 
+/** `doc` with the gesture's preview on it, made with the gesture's own ids. */
+function withGesture(doc: ProjectDoc | undefined): ProjectDoc | undefined {
+  if (!doc || !gesture || gesture.calls.length === 0) return doc;
+  const rec = recordingContext(seededContext(ctx(), gesture.ids));
+  const r = runOnDoc(doc, gesture.calls, rec.ctx);
+  if ("problem" in r) return doc;
+  // the first preview's ids, kept: later ones reuse them, then any new ones it made
+  gesture.ids = rec.ids;
+  return r.doc;
+}
+
 /** Shows the document: every unanswered batch, and the gesture's preview on top. */
 function show(): void {
-  let doc = top();
-  if (doc && gesture && gesture.calls.length > 0) {
-    const r = runOnDoc(doc, gesture.calls, ctx());
-    if (!("problem" in r)) doc = r.doc;
-  }
+  const doc = withGesture(top());
   if (doc) useStore.getState().showDocument(doc);
 }
 
@@ -202,10 +227,11 @@ function replay(): void {
   }
 }
 
-/** Runs `calls` on the page's copy at once; the ids it made go to main with them. */
-function runOptimistic(calls: OperationCall[]): Pending {
+/** Runs `calls` on the page's copy at once; the ids it made go to main with them (`ids`: the ones
+    to make first, a gesture's). */
+function runOptimistic(calls: OperationCall[], ids: readonly string[] = []): Pending {
   const before = top();
-  const rec = recordingContext(ctx());
+  const rec = recordingContext(seededContext(ctx(), ids));
   const r = before ? runOnDoc(before, calls, rec.ctx) : undefined;
   const p: Pending = {
     calls,
@@ -247,8 +273,11 @@ async function write(
   calls: OperationCall[],
   meta: Omit<ProjectBatchMeta, "ids">,
   mine: number,
+  shown?: Pending,
+  ids: readonly string[] = [],
 ): Promise<Written | null> {
-  const p = runOptimistic(calls);
+  // a change already shows (`applyBatch` ran it when asked); an undo or redo runs here
+  const p = shown ?? runOptimistic(calls, ids);
   let r: ProjectBatchAnswer;
   try {
     r = await window.kinetic.project.applyBatch(calls, { ...meta, ids: p.ids });
@@ -275,26 +304,29 @@ async function write(
   return r;
 }
 
-function record(calls: OperationCall[], w: Written, o: BatchOptions): void {
+/** `at`: when it was asked (merging is timed from the asks, never from the answers). */
+function record(calls: OperationCall[], w: Written, o: BatchOptions, at: number): void {
   const track = trackOf(o.by);
-  const now = Date.now();
   const last = undoStack(track).at(-1);
   if (
     o.merge !== undefined &&
     last &&
     last.merge === o.merge &&
     last.by === o.by &&
-    now - last.at <= MERGE_WINDOW_MS &&
-    redoStack(track).length === 0
+    at - last.at <= MERGE_WINDOW_MS &&
+    redoStack(track).length === 0 &&
+    // nothing written in between (the other track's change, an outside save, an undo): merged
+    // across it, an undo would take that back too without asking
+    last.seq === clock - 1
   ) {
-    // its first `exact.before`, the latest `exact.after`; every undo call, the latest first, so
-    // value-level undo takes back each step (not only the first step's value)
+    // every undo call, the latest first, so value-level undo takes back each step (not only the
+    // first step's value). No exact bytes: main honours them only with the one batch it issued
+    // them with, and a merged undo is several.
     last.calls = [...last.calls, ...calls];
     last.inverse = [...w.inverse, ...last.inverse];
     last.touched = [...last.touched, ...w.touched];
-    if (last.exact && w.exact) last.exact = { before: last.exact.before, after: w.exact.after };
-    else delete last.exact;
-    last.at = now;
+    delete last.exact;
+    last.at = at;
     last.seq = clock;
     return;
   }
@@ -310,7 +342,7 @@ function record(calls: OperationCall[], w: Written, o: BatchOptions): void {
     target: "project",
     touched: w.touched,
     ...(w.exact ? { exact: w.exact } : {}),
-    at: now,
+    at,
     seq: clock,
     ...(o.merge !== undefined ? { merge: o.merge } : {}),
   });
@@ -359,17 +391,25 @@ export function recordOutside(c: ProjectOutsideChange): void {
  * Resolves false when it was refused. With `gesture`, it ends that gesture.
  */
 export function applyBatch(calls: OperationCall[], o: BatchOptions): Promise<boolean> {
+  // the gesture's ids go with its commit, so the write makes the ids the preview showed
+  const ids = o.gesture !== undefined && gesture?.id === o.gesture ? gesture.ids : [];
   if (o.gesture !== undefined && gesture?.id === o.gesture) gesture = undefined;
   if (calls.length === 0) {
     show();
     return Promise.resolve(true);
   }
+  const at = Date.now();
+  const mine = era;
+  // shown now, in the same step that ends the gesture: the view never waits for the queue, and
+  // never shows the document from before the drag between its last preview and its commit
+  // (behind an undo or redo still queued, whose effect isn't known yet, it shows in turn)
+  const shown = flipsQueued === 0 ? runOptimistic(calls, ids) : undefined;
   return enqueue(async () => {
-    const mine = era;
-    const w = await write(calls, { by: o.by, step: "change" }, mine);
+    if (mine !== era) return false;
+    const w = await write(calls, { by: o.by, step: "change" }, mine, shown, ids);
     if (!w) return false;
     if (mine === era && w.touched.length > 0) {
-      record(calls, w, o);
+      record(calls, w, o, at);
       changed();
     }
     return true;
@@ -385,7 +425,7 @@ export function applyOp(call: OperationCall, by: ChangeBy): Promise<boolean> {
 
 /** Starts a gesture: its moves show in the store only (`previewGesture`). */
 export function beginGesture(): GestureId {
-  gesture = { id: nextGesture++, calls: [] };
+  gesture = { id: nextGesture++, calls: [], ids: [] };
   return gesture.id;
 }
 
@@ -418,12 +458,13 @@ const redoStack = (track: Track) =>
     .filter((e) => e.track === track && e.undoneSeq !== undefined)
     .sort((a, b) => (a.undoneSeq ?? 0) - (b.undoneSeq ?? 0));
 
-/** The whole project: what an undo that puts a whole document back writes. */
-const WHOLE: Touched[] = [{ path: [] }];
-
-/** What running `calls` writes: the whole project when one puts a whole document back. */
-const reach = (calls: readonly OperationCall[], touched: Touched[]): Touched[] =>
-  calls.some((c) => c.type === "replaceDocument") ? WHOLE : touched;
+/**
+ * What flipping `e` writes (its conflict footprint): the values it changed, and every value its
+ * undo (or, while undone, redo) calls put back whole: a restored value at its path, a replaced
+ * clip, a whole document (`undoReach`). Taken from the calls it holds now, so it follows each
+ * undo and redo.
+ */
+const reach = (e: Entry): Touched[] => [...e.touched, ...undoReach(e.inverse)];
 
 /**
  * `chosen`, and every later done entry (any track) that changed a value the undo of one of them
@@ -436,8 +477,7 @@ function closure(chosen: Entry[]): Entry[] {
     .filter((e) => e.undoneSeq === undefined && e.seq > first && !set.includes(e))
     .sort((a, b) => a.seq - b.seq);
   for (const e of later)
-    if (set.some((s) => s.seq < e.seq && touchesOverlap(reach(s.inverse, s.touched), e.touched)))
-      set.push(e);
+    if (set.some((s) => s.seq < e.seq && touchesOverlap(reach(s), e.touched))) set.push(e);
   return set;
 }
 
@@ -447,14 +487,23 @@ async function undoEntries(track: Track, chosen: Entry[], mine: number): Promise
   const others = all.filter((e) => !chosen.includes(e));
   if (others.length > 0 && !(await chooser({ track, others }))) return;
   if (mine !== era || all.some((e) => !entries.includes(e) || e.undoneSeq !== undefined)) return;
+  // a change recorded while the question was open (an outside save) would be taken back unasked
+  if (closure(chosen).length !== all.length) return;
   // the latest first, as one write
   const order = [...all].sort((a, b) => b.seq - a.seq);
   const calls = order.flatMap((e) => e.inverse);
   // byte for byte only for one entry: main checks the file is as it left it
   const single = order.length === 1 ? order[0]?.exact : undefined;
+  const authors = [...new Set(order.map((e) => e.by))];
   const w = await write(
     calls,
-    { by: order[0]?.by ?? "you", step: "undo", ...(single ? { exact: single } : {}) },
+    {
+      by: order[0]?.by ?? "you",
+      step: "undo",
+      ...(single ? { exact: single } : {}),
+      // an undo of both tracks: both authors in the crash record
+      ...(authors.length > 1 ? { authors } : {}),
+    },
     mine,
   );
   if (!w || mine !== era) return;
@@ -476,7 +525,7 @@ async function undoEntries(track: Track, chosen: Entry[], mine: number): Promise
 
 /** Takes back the last change on `track`. A refused undo stays, so it can be tried again. */
 export function undo(track: Track = "you"): Promise<void> {
-  return enqueue(async () => {
+  return enqueueFlip(async () => {
     const top = undoStack(track).at(-1);
     if (top) await undoEntries(track, [top], era);
   });
@@ -484,7 +533,7 @@ export function undo(track: Track = "you"): Promise<void> {
 
 /** Undoes the entry's track back to it, that entry included, as one write. */
 export function undoTo(entryId: number): Promise<void> {
-  return enqueue(async () => {
+  return enqueueFlip(async () => {
     const target = entries.find((e) => e.id === entryId && e.undoneSeq === undefined);
     if (!target) return;
     const chosen = undoStack(target.track).filter((e) => e.seq >= target.seq);
@@ -495,7 +544,7 @@ export function undoTo(entryId: number): Promise<void> {
 /** Makes the last undone change on `track` again. A refused redo stays, so it can be tried again;
     one whose values the other track changed since it was undone is refused with a toast. */
 export function redo(track: Track = "you"): Promise<void> {
-  return enqueue(async () => {
+  return enqueueFlip(async () => {
     const mine = era;
     const e = redoStack(track).at(-1);
     if (!e) return;
@@ -511,7 +560,7 @@ export function redo(track: Track = "you"): Promise<void> {
           o.undoneWith.group === e.undoneWith.group &&
           o.undoneWith.seq < e.undoneWith.seq
         ) &&
-        touchesOverlap(reach(e.inverse, e.touched), o.touched),
+        touchesOverlap(reach(e), o.touched),
     );
     if (since) {
       useStore.getState().toast(t("history.redo.changedSince"), "bad");
@@ -644,11 +693,7 @@ export function gatePayload(p: ProjectPayload, deliver: (p: ProjectPayload) => v
 /** `p` with the page's unanswered changes and gesture preview on its document. */
 function overlay(p: ProjectPayload): ProjectPayload {
   if (!p.load || (pending.length === 0 && !gesture?.calls.length)) return p;
-  let doc = top();
-  if (doc && gesture && gesture.calls.length > 0) {
-    const r = runOnDoc(doc, gesture.calls, ctx());
-    if (!("problem" in r)) doc = r.doc;
-  }
+  const doc = withGesture(top());
   if (!doc) return p;
   const prefs = (doc as { prefs?: unknown }).prefs;
   return {

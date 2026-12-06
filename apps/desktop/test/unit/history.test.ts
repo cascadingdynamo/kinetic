@@ -4,6 +4,8 @@
  * bridge is faked by running the real `applyBatchToText` on an in-memory project.json, with the
  * ids the page sent (`seededContext`), as main does.
  */
+
+import { defineComponent, p } from "@kinetic/engine";
 import {
   applyBatchToText,
   createOperationContext,
@@ -22,6 +24,8 @@ let calls: OperationCall[];
 let metas: ProjectBatchMeta[];
 let refuseNext: { key: string } | undefined;
 let writes: number;
+/** The project's component table, main's and the page's alike (null: built-ins only). */
+let table: Map<string, ReturnType<typeof defineComponent>> | null;
 let h: History;
 let store: Store;
 
@@ -40,7 +44,11 @@ async function main(batch: OperationCall[], meta: ProjectBatchMeta) {
     refuseNext = undefined;
     return { problem, reason: "refused for the test" };
   }
-  const r = applyBatchToText(file, batch, seededContext(createOperationContext(), meta.ids ?? []));
+  const r = applyBatchToText(
+    file,
+    batch,
+    seededContext(createOperationContext(table), meta.ids ?? []),
+  );
   if ("problem" in r) return { problem: { key: "project.write.refused" }, reason: r.problem };
   if (r.touched.length === 0) return { inverse: r.inverse, touched: [] };
   file = r.text;
@@ -55,6 +63,7 @@ async function main(batch: OperationCall[], meta: ProjectBatchMeta) {
 
 beforeEach(async () => {
   file = START;
+  table = null;
   calls = [];
   metas = [];
   refuseNext = undefined;
@@ -573,5 +582,186 @@ describe("outside edits (plan Task 19)", () => {
     await h.redo("others");
     expect(calls.length).toBe(before);
     expect(store.useStore.getState().toasts.at(-1)?.tone).toBe("bad");
+  });
+});
+
+// ---- Task 18 fix round 1 ----
+
+describe("what an undo writes decides its conflicts (fix round 1)", () => {
+  beforeEach(open);
+  const key = (k: string, value: number): OperationCall => ({
+    type: "setKeyframe",
+    payload: { clip: "c1", path: ["props", "w"], key: k, frame: k === "k1" ? 0 : 5, value },
+  });
+  const ask = () => {
+    const asked = vi.fn(async () => false);
+    h.setConflictChooser(asked);
+    return asked;
+  };
+
+  /** Opens DOC with c1 changed by `edit` first. */
+  function openWith(edit: (c1: Record<string, unknown>) => void) {
+    const d = structuredClone(DOC) as unknown as { tracks: { clips: Record<string, unknown>[] }[] };
+    edit(d.tracks[0]?.clips[0] as Record<string, unknown>);
+    file = `${JSON.stringify(d, null, 2)}\n`;
+    h.gatePayload(payload({ reason: "open", writes: 0 }), deliver);
+  }
+
+  it("two keys of one prop: your undo puts back the whole prop, so it asks about the agent's key", async () => {
+    openWith((c) => {
+      c.props = {
+        w: {
+          keyframes: [
+            { id: "k1", frame: 0, value: 10 },
+            { id: "k2", frame: 5, value: 20 },
+          ],
+        },
+        h: 1,
+      };
+    });
+    await h.applyBatch([key("k1", 50)], { by: "you" });
+    await h.applyBatch([key("k2", 70)], { by: "ai" });
+    const asked = ask();
+    await h.undo("you");
+    expect(asked).toHaveBeenCalledTimes(1);
+    expect(writes).toBe(2);
+  });
+
+  it("a split, then the other track's change to the same clip: your undo asks", async () => {
+    await h.applyBatch([{ type: "splitClip", payload: { clip: "c1", at: 5 } }], { by: "you" });
+    await h.applyBatch(
+      [{ type: "setProp", payload: { clip: "c1", path: ["props", "h"], value: 9 } }],
+      {
+        by: "ai",
+      },
+    );
+    const asked = ask();
+    await h.undo("you");
+    expect(asked).toHaveBeenCalledTimes(1);
+    expect(clip(disk(), "c1").props.h).toBe(9);
+  });
+
+  it("an object value: your undo of one member asks about the agent's change to another", async () => {
+    // a project component with an object prop, known to main and the page alike
+    const Box = defineComponent<unknown>({
+      name: "Box",
+      props: { o: p.object({ a: p.number(), b: p.number() }) },
+      draw: () => {},
+    });
+    table = new Map([["Box", Box]]);
+    h.setPageComponents(table);
+    openWith((c) => {
+      c.component = "Box";
+      c.props = { o: { a: 1, b: 1 } };
+    });
+    const o = (v: object): OperationCall => ({
+      type: "setProp",
+      payload: { clip: "c1", path: ["props", "o"], value: v },
+    });
+    await h.applyBatch([o({ a: 2, b: 1 })], { by: "you" });
+    await h.applyBatch([o({ a: 2, b: 5 })], { by: "ai" });
+    const asked = ask();
+    await h.undo("you");
+    expect(asked).toHaveBeenCalledTimes(1);
+    expect((clip(disk(), "c1").props as Record<string, unknown>).o).toEqual({ a: 2, b: 5 });
+  });
+
+  it("a nudge, the agent's change of the same value, a nudge: no merge, and Ctrl+Z asks at the first", async () => {
+    await h.applyBatch([move("c1", 1)], { by: "you", merge: "c1.from" });
+    await h.applyBatch([move("c1", 5)], { by: "ai" });
+    await h.applyBatch([move("c1", 6)], { by: "you", merge: "c1.from" });
+    expect(h.historyEntries().map((e) => e.by)).toEqual(["you", "ai", "you"]);
+    await h.undo("you");
+    expect(clip(disk(), "c1").from).toBe(5);
+    const asked = ask();
+    await h.undo("you");
+    expect(asked).toHaveBeenCalledTimes(1);
+  });
+
+  it("merging is timed from when each change was asked, not answered", async () => {
+    const now = vi.spyOn(Date, "now");
+    let answer: () => void = () => {};
+    const bridge = window.kinetic.project as unknown as { applyBatch: typeof main };
+    now.mockReturnValue(1000);
+    await h.applyBatch([move("c1", 1)], { by: "you", merge: "c1.from" });
+    bridge.applyBatch = vi.fn(
+      (b: OperationCall[], m: ProjectBatchMeta) =>
+        new Promise((resolve) => (answer = () => resolve(main(b, m)))),
+    ) as never;
+    now.mockReturnValue(1900); // asked within 1 s ...
+    const second = h.applyBatch([move("c1", 2)], { by: "you", merge: "c1.from" });
+    await Promise.resolve();
+    await Promise.resolve();
+    now.mockReturnValue(2500); // ... answered after it
+    answer();
+    await second;
+    expect(h.historyEntries()).toHaveLength(1);
+  });
+
+  it("an undo of both tracks records both authors for crash reports", async () => {
+    await h.applyBatch([setW("c1", 5)], { by: "you" });
+    await h.applyBatch([setW("c1", 9)], { by: "ai" });
+    h.setConflictChooser(async () => true);
+    await h.undo("you");
+    expect(metas.at(-1)).toMatchObject({ by: "ai", step: "undo", authors: ["ai", "you"] });
+  });
+});
+
+describe("the optimistic view never waits for an answer (fix round 1)", () => {
+  beforeEach(open);
+  /** Main answers nothing until the test lets it; from then on, each batch at once, in order. */
+  function holdAnswers(): () => void {
+    const waiting: (() => void)[] = [];
+    let held = true;
+    const bridge = window.kinetic.project as unknown as { applyBatch: typeof main };
+    bridge.applyBatch = vi.fn((b: OperationCall[], m: ProjectBatchMeta) =>
+      held ? new Promise((resolve) => waiting.push(() => resolve(main(b, m)))) : main(b, m),
+    ) as never;
+    return () => {
+      held = false;
+      for (const go of waiting.splice(0)) go();
+    };
+  }
+
+  it("rapid nudges show each step before any answer", () => {
+    holdAnswers();
+    for (const from of [1, 2, 3]) {
+      void h.applyBatch([move("c1", from)], { by: "you", merge: "c1.from" });
+      expect(clip(shown(), "c1").from).toBe(from);
+    }
+    expect(writes).toBe(0);
+  });
+
+  it("a commit after a drag never shows the undragged document", async () => {
+    const release = holdAnswers();
+    const froms: number[] = [];
+    const off = store.useStore.subscribe((s) => {
+      const c = (s.project?.load.project as Doc | undefined)?.tracks[0]?.clips[1];
+      if (c) froms.push(c.from);
+    });
+    const g = h.beginGesture();
+    for (let i = 1; i <= 5; i++) h.previewGesture(g, [move("c2", 20 + i)]);
+    const done = h.commitGesture(g, { by: "you" });
+    // anything that redraws before main answers (here an empty batch) shows the dragged clip
+    void h.applyBatch([], { by: "you" });
+    release();
+    await done;
+    off();
+    expect(froms).toEqual(froms.filter((f) => f !== 20));
+    expect(clip(shown(), "c2").from).toBe(25);
+  });
+
+  it("a previewed addClip keeps one id from the first preview to the write", async () => {
+    const add: OperationCall = {
+      type: "addClip",
+      payload: { track: "t1", clip: { component: "Rect", from: 100, duration: 5, props: {} } },
+    };
+    const g = h.beginGesture();
+    h.previewGesture(g, [add]);
+    const first = shown().tracks[0]?.clips[2]?.id;
+    h.previewGesture(g, [add]);
+    expect(shown().tracks[0]?.clips[2]?.id).toBe(first);
+    await h.commitGesture(g, { by: "you" });
+    expect(disk().tracks[0]?.clips[2]?.id).toBe(first);
   });
 });

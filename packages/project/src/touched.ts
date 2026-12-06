@@ -195,3 +195,63 @@ function overlaps(x: Touched, y: Touched): boolean {
 export function touchesOverlap(a: readonly Touched[], b: readonly Touched[]): boolean {
   return a.some((x) => b.some((y) => overlaps(x, y)));
 }
+
+/**
+ * What running `calls` (an entry's undo, or while undone its redo) puts back whole, beyond the
+ * values it names leaf by leaf: a restored value at its path (`restoreValue` writes the whole
+ * value there, every key of an animated prop or every member of an object), each clip a
+ * `replaceClips` takes out or puts in, each member a `restoreMembers` puts back, a pref, and the
+ * whole project for a whole document (`replaceDocument`). A later change to anything here is
+ * taken back by running them, so the history asks first (plan Task 18, fix round 1). Calls of
+ * other operations reach what their change touched, which the entry already names.
+ */
+export function undoReach(calls: readonly { type: string; payload: unknown }[]): Touched[] {
+  const out: Touched[] = [];
+  for (const c of calls) {
+    const p = (isObj(c.payload) ? c.payload : {}) as Obj;
+    switch (c.type) {
+      case "replaceDocument":
+        return [{ path: [] }];
+      case "restoreValue":
+        if (typeof p.clip === "string" && Array.isArray(p.path))
+          out.push({ clip: p.clip, path: p.path.map(String) });
+        break;
+      case "replaceClips": {
+        const ids = [
+          ...(Array.isArray(p.remove) ? p.remove : []),
+          ...(Array.isArray(p.put)
+            ? p.put.map((x) => (isObj(x) && isObj(x.clip) ? x.clip.id : undefined))
+            : []),
+        ];
+        for (const id of ids) if (typeof id === "string") out.push({ clip: id, path: [] });
+        break;
+      }
+      case "restoreMembers":
+        for (const r of Array.isArray(p.restore) ? p.restore : []) {
+          if (!isObj(r)) continue;
+          const at = memberBase(r.target);
+          if (!at) continue;
+          for (const m of Array.isArray(r.members) ? r.members : [])
+            if (isObj(m) && typeof m.name === "string")
+              out.push({ ...at, path: [...at.path, m.name] });
+        }
+        break;
+      case "setProjectPref":
+        if (typeof p.id === "string") out.push({ path: ["prefs", p.id] });
+        break;
+    }
+  }
+  return out;
+}
+
+/** Where a `restoreMembers` target's members sit, as `touchedValues` names them. */
+function memberBase(t: unknown): { clip?: string; path: string[] } | null {
+  if (t === "settings") return { path: ["settings"] };
+  if (t === "project") return { path: [] };
+  if (!isObj(t)) return null;
+  if (typeof t.clip === "string" && typeof t.modifier === "string")
+    return { clip: t.clip, path: ["modifiers", t.modifier] };
+  if (typeof t.clip === "string") return { clip: t.clip, path: [] };
+  if (typeof t.track === "string") return { path: ["tracks", t.track] };
+  return null;
+}

@@ -41,6 +41,9 @@ export interface ProjectBatchMeta {
   /** The ids the page made running the batch on its own copy, in order: main's write makes the
       same ones, so the page shows what main wrote. */
   ids?: string[];
+  /** Everyone whose changes an undo of both tracks takes back (for crash reports); `by` is the
+      latest of them. */
+  authors?: ProjectChangeBy[];
 }
 
 /** Main's answer to a batch: the undo calls (reverse order), the values it touched, and, when it

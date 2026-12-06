@@ -518,7 +518,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
    */
   function publishOutside(c: OutsideChange, wc: WebContents): void {
     const exact = outsideExact(c);
-    issued.remember(c.inverse);
+    issued.remember(c.inverse, exact);
     services.diagnostics?.recordOperation(operationRecord(c.inverse, "outside", "change"));
     if (wc.isDestroyed()) return;
     const change: ProjectOutsideChange = {
@@ -776,7 +776,8 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
             return err instanceof Error ? err.message : String(err);
           }
         },
-        meta.exact,
+        // bytes to put back verbatim only with the very undo batch main issued them with
+        issued.exactFor(calls, meta.exact),
         // the ids the page made, so main writes the clip the page shows
         seededContext(createOperationContext(components.get()), meta.ids ?? []),
         // another program's save it finds is told first; ours is numbered as it is written
@@ -789,10 +790,21 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
         });
         return { problem: r.problem, reason: r.reason };
       }
-      issued.remember(r.inverse);
-      // nothing changed, so nothing was written: no number, no record
-      if (!r.exact) return { inverse: r.inverse, touched: r.touched };
-      services.diagnostics?.recordOperation(operationRecord(calls, meta.by, meta.step ?? "change"));
+      // an open (or close) during the write: its undo belongs to no history now (#205), so it is
+      // never issued to the project open after it
+      const current = session === s;
+      // nothing changed, so nothing was written: no number, no record, nothing used up
+      if (!r.exact) {
+        if (current) issued.remember(r.inverse);
+        return { inverse: r.inverse, touched: r.touched };
+      }
+      // the issued calls it ran are used up; its own undo is issued with its bytes' hashes
+      if (current) {
+        issued.spend(calls);
+        issued.remember(r.inverse, r.exact);
+      }
+      const by = meta.authors ? meta.authors.join("+") : meta.by;
+      services.diagnostics?.recordOperation(operationRecord(calls, by, meta.step ?? "change"));
       // numbered by the session it was written for (see ProjectPayload.writes)
       return { inverse: r.inverse, touched: r.touched, write: r.write, exact: r.exact };
     });
@@ -907,7 +919,13 @@ function batchOf(v: unknown): OperationCall[] {
 }
 
 function batchMetaOf(v: unknown): ProjectBatchMeta {
-  const m = v as { by?: unknown; step?: unknown; exact?: unknown; ids?: unknown } | null;
+  const m = v as {
+    by?: unknown;
+    step?: unknown;
+    exact?: unknown;
+    ids?: unknown;
+    authors?: unknown;
+  } | null;
   if (typeof m?.by !== "string" || !BY.test(m.by))
     throw new Error("project:applyBatch: by must name who made the change");
   if (m.step !== undefined && m.step !== "change" && m.step !== "undo" && m.step !== "redo")
@@ -919,14 +937,25 @@ function batchMetaOf(v: unknown): ProjectBatchMeta {
       m.ids.some((id) => typeof id !== "string" || id.length > MAX_ID_LENGTH))
   )
     throw new Error("project:applyBatch: ids must be a list of ids");
+  if (
+    m.authors !== undefined &&
+    (!Array.isArray(m.authors) ||
+      m.authors.length > MAX_AUTHORS ||
+      m.authors.some((a) => typeof a !== "string" || !BY.test(a)))
+  )
+    throw new Error("project:applyBatch: authors must name who made the changes");
   const exact = exactOf(m.exact);
   return {
     by: m.by as ProjectBatchMeta["by"],
     ...(m.step ? { step: m.step } : {}),
     ...(exact ? { exact } : {}),
     ...(m.ids ? { ids: m.ids as string[] } : {}),
+    ...(m.authors ? { authors: m.authors as ProjectBatchMeta["by"][] } : {}),
   };
 }
+
+/** Authors one undo may name (each distinct; there are two tracks of a few kinds). */
+const MAX_AUTHORS = 16;
 
 function exactOf(v: unknown): { before: string; after: string } | undefined {
   if (v === undefined || v === null) return undefined;

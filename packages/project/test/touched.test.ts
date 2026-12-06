@@ -13,6 +13,7 @@ import {
   type Touched,
   touchedValues,
   touchesOverlap,
+  undoReach,
 } from "../src/index.js";
 import { clip, editingDoc, minimal, registry } from "./fixtures.js";
 import { testContext } from "./operation-kit.js";
@@ -138,5 +139,56 @@ describe("touchedValues over random edits", () => {
         d = r.doc;
       }
     }
+  });
+});
+
+describe("undoReach: what undo calls put back whole (Task 18 fix round 1)", () => {
+  it("a restored value reaches its whole path, every key of an animated prop", () => {
+    expect(
+      undoReach([
+        { type: "restoreValue", payload: { clip: "X", path: ["props", "w"], value: 1, index: 0 } },
+      ]),
+    ).toEqual([{ clip: "X", path: ["props", "w"] }]);
+  });
+  it("replaced clips reach each clip taken out or put in, whole", () => {
+    expect(
+      undoReach([
+        {
+          type: "replaceClips",
+          payload: { remove: ["X_b"], put: [{ track: "t1", index: 0, clip: { id: "X" } }] },
+        },
+      ]),
+    ).toEqual([
+      { clip: "X_b", path: [] },
+      { clip: "X", path: [] },
+    ]);
+  });
+  it("restored members reach each member where touchedValues names it", () => {
+    expect(
+      undoReach([
+        {
+          type: "restoreMembers",
+          payload: {
+            restore: [
+              { target: { clip: "X" }, members: [{ name: "name", index: 0 }] },
+              { target: { clip: "X", modifier: "m" }, members: [{ name: "enabled", index: 0 }] },
+              { target: { track: "t1" }, members: [{ name: "locked", index: 0 }] },
+              { target: "settings", members: [{ name: "fps", index: 0 }] },
+              { target: "project", members: [{ name: "checks", index: 0 }] },
+            ],
+          },
+        },
+      ]),
+    ).toEqual([
+      { clip: "X", path: ["name"] },
+      { clip: "X", path: ["modifiers", "m", "enabled"] },
+      { path: ["tracks", "t1", "locked"] },
+      { path: ["settings", "fps"] },
+      { path: ["checks"] },
+    ]);
+  });
+  it("a whole document reaches the whole project; a public call adds nothing", () => {
+    expect(undoReach([{ type: "replaceDocument", payload: { doc: {} } }])).toEqual([{ path: [] }]);
+    expect(undoReach([{ type: "moveClip", payload: { clip: "X", from: 1 } }])).toEqual([]);
   });
 });
