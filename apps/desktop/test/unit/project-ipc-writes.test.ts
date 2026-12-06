@@ -70,8 +70,12 @@ const contexts: { newId(p: string): string }[] = [];
 const batches: unknown[][] = [];
 /** The exact bytes' hashes each write was given (its third argument after the calls). */
 const exacts: unknown[] = [];
-/** Each write's options (its eighth argument: flip, beforeWrite). */
-const options: { beforeWrite?: (w: { bytes: Buffer; upgrade: boolean }) => Promise<void> }[] = [];
+/** Each write's options (its eighth argument: flip, unheard, beforeWrite). */
+const options: {
+  flip?: boolean;
+  unheard?: unknown[];
+  beforeWrite?: (w: { bytes: Buffer; upgrade: boolean }) => Promise<void>;
+}[] = [];
 /** What the next writes answer (default: one pref undo, one value touched, written). */
 const answers: unknown[] = [];
 const EXACT = { before: "a".repeat(64), after: "b".repeat(64) };
@@ -115,6 +119,8 @@ let project: string;
 let dispose: () => void;
 /** Resolves once the snapshots asked for so far have ended. */
 let snapshotsTaken: () => Promise<void>;
+/** Main's own open request (launch folder, second launch, last project). */
+let openFolder: (dir: string, o?: { restore?: boolean }) => void;
 /** What the restart service did, in order; `restartSave` is its save (set per test). */
 const steps: string[] = [];
 let restartSave: (open: { writesDone: () => Promise<void> }) => Promise<void> = async () => {};
@@ -168,6 +174,7 @@ beforeEach(async () => {
   });
   dispose = () => h.dispose();
   snapshotsTaken = () => h.whenSnapshotsTaken();
+  openFolder = (dir, o) => h.openFolder(dir, o);
 });
 afterEach(async () => {
   dispose();
@@ -315,6 +322,33 @@ describe("main hands out the undo calls (#205)", () => {
     expect(await call("project:open", project)).toEqual({ ok: true });
     await expect(call("project:applyBatch", [restore], { by: "you" })).rejects.toThrow(
       /internal operation/,
+    );
+  });
+
+  it("an undo is given the outside saves the page hadn't heard of when it asked (heard)", async () => {
+    expect(await call("project:open", project)).toEqual({ ok: true });
+    answers.push({
+      inverse: [restore],
+      touched: [{ clip: "c1", path: ["props", "size"] }],
+      exact: EXACT,
+    });
+    await write([{ type: "setProp", payload: { clip: "c1", path: ["props", "size"], value: 9 } }]);
+    const touched = [{ clip: "c1", path: ["props", "size"] }];
+    const undoTheirs = { type: "replaceDocument", payload: { doc: { schemaVersion: 2 } } };
+    tellOutside({ inverse: [undoTheirs], touched }); // write 2
+    answers.push({ problem: { key: "project.write.changedOutside" }, reason: "theirs" });
+    // asked before the page heard of write 2: main hands the writer that save's values
+    await write([restore], { by: "you", step: "undo", heard: 1 });
+    expect(options.at(-1)).toMatchObject({ flip: true, unheard: touched });
+    // asked after: nothing it hasn't heard of
+    await write([restore], { by: "you", step: "undo", heard: 2 });
+    expect(options.at(-1)).toMatchObject({ flip: true, unheard: [] });
+  });
+
+  it("heard must be a write number", async () => {
+    expect(await call("project:open", project)).toEqual({ ok: true });
+    await expect(call("project:applyBatch", [set(1)], { by: "you", heard: -1 })).rejects.toThrow(
+      /heard/,
     );
   });
 
@@ -548,5 +582,24 @@ describe("snapshots of the open project (plan Task 21)", () => {
     writes[0]?.finish();
     expect(await edit).toMatchObject({ write: 1 });
     expect(outputLines()).toHaveLength(2);
+  });
+});
+
+describe("an open main is asked for while the page runs (a second launch, Task 20 review)", () => {
+  it("goes to the page, which opens it as its own Open does (asking about unsaved changes)", async () => {
+    expect(await call("project:open", project)).toEqual({ ok: true });
+    listeners.get("project:listening")?.({ sender: wc });
+    sent.length = 0;
+    openFolder("/somewhere/else");
+    await turn();
+    expect(sent).toEqual([{ channel: "project:openRequested", data: "/somewhere/else" }]);
+  });
+
+  it("before the page listens, it waits and opens when the page starts, as before", async () => {
+    openFolder(project);
+    await turn();
+    expect(sent.filter((m) => m.channel === "project:openRequested")).toEqual([]);
+    listeners.get("project:listening")?.({ sender: wc });
+    await vi.waitFor(() => expect(sent.some((m) => m.channel === "project:payload")).toBe(true));
   });
 });

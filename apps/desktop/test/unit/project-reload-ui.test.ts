@@ -1,6 +1,7 @@
 import type { Problem } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ProjectPayload } from "../../src/shared/bridge.js";
+import { projectWriteText } from "../../src/shared/project-write.js";
 import {
   connectProject,
   openFailureText,
@@ -115,6 +116,13 @@ describe("window title", () => {
     expect(titles.at(-1)).toBe("p (Errors) – Kinetic");
     push(payload());
     expect(titles.at(-1)).toBe("p – Kinetic");
+  });
+
+  it("a gone folder a failed write already said is one toast, not two (Task 20 review)", () => {
+    push(payload({ reason: "open" }));
+    useStore.getState().toast(projectWriteText({ key: "project.write.gone" }), "bad");
+    push(payload({ reason: "gone", load: null }));
+    expect(useStore.getState().toasts).toHaveLength(1);
   });
 
   it("says Read-Only while the open project is from a newer Kinetic, and not after", () => {

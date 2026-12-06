@@ -87,7 +87,7 @@ describe("api.project.get().unsaved", () => {
     await keepOne();
     expect(api.project.get()?.unsaved).toBe(1);
     expect(heard).toHaveBeenCalled();
-    discardUnsaved();
+    await discardUnsaved();
     expect(api.project.get()?.unsaved).toBe(0);
   });
 });

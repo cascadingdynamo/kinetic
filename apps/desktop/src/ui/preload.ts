@@ -90,7 +90,7 @@ const bridge: KineticBridge = {
     setFullScreen: (on) => ipcRenderer.invoke("window:setFullScreen", on),
     isFullScreen: () => ipcRenderer.invoke("window:isFullScreen"),
     setTitle: (title) => ipcRenderer.invoke("window:setTitle", title),
-    setCloseHeld: (held) => ipcRenderer.invoke("window:setCloseHeld", held),
+    setCloseHeld: (held, unsaved) => ipcRenderer.invoke("window:setCloseHeld", held, unsaved),
     onCloseBlocked(cb) {
       const on = () => cb();
       ipcRenderer.on("window:closeBlocked", on);
@@ -129,6 +129,15 @@ const bridge: KineticBridge = {
       ipcRenderer.on("project:error", on);
       return () => {
         ipcRenderer.off("project:error", on);
+      };
+    },
+    onOpenRequested(cb) {
+      const on = (_e: unknown, dir: unknown) => {
+        if (typeof dir === "string") cb(dir);
+      };
+      ipcRenderer.on("project:openRequested", on);
+      return () => {
+        ipcRenderer.off("project:openRequested", on);
       };
     },
     revealFolder: () => ipcRenderer.invoke("project:revealFolder"),

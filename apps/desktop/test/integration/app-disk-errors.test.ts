@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { migrateText } from "@kinetic/project";
 import { afterEach, describe, expect, it } from "vitest";
-import { type AppHarness, EXAMPLE_PROJECT, launchApp } from "./app-harness.js";
+import { ANIMATIONS_DONE, type AppHarness, EXAMPLE_PROJECT, launchApp } from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
 
 let app: AppHarness | undefined;
@@ -110,7 +110,11 @@ describe("disk errors keep the edit", () => {
         `[...document.querySelectorAll('dialog[open]')].some((d) => d.textContent.includes("Quit without saving changes?"))`,
         { label: "the quit question" },
       );
-      if (SHOTS) writeFileSync(join(SHOTS, "quit-question.png"), await a.capture());
+      if (SHOTS) {
+        // the dialog's open animation done, so the picture shows it as it rests
+        await a.waitFor(ANIMATIONS_DONE, { label: "the question's animation finished" });
+        writeFileSync(join(SHOTS, "quit-question.png"), await a.capture());
+      }
       // Cancel keeps it: the app runs on, still unsaved
       await a.ui(
         `[...document.querySelectorAll('dialog[open] button')].find((b) => b.textContent.trim() === "Cancel").click()`,

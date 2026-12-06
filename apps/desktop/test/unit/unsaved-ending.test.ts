@@ -20,12 +20,15 @@ type Ending = typeof import("../../src/ui/shell/unsaved-ending.js");
 let h: History;
 let ending: Ending;
 let held: boolean[];
+/** The unsaved counts told with each hold. */
+let counts: (number | undefined)[];
 let closed: number;
 
 beforeEach(async () => {
   answer = false;
   asked.length = 0;
   held = [];
+  counts = [];
   closed = 0;
   vi.stubGlobal("window", {
     kinetic: {
@@ -37,7 +40,12 @@ beforeEach(async () => {
         })),
       },
       output: { append: vi.fn(async () => {}) },
-      window: { setCloseHeld: vi.fn(async (on: boolean) => void held.push(on)) },
+      window: {
+        setCloseHeld: vi.fn(async (on: boolean, count?: number) => {
+          held.push(on);
+          counts.push(count);
+        }),
+      },
     },
     close: () => void closed++,
   });
@@ -94,8 +102,10 @@ describe("unsaved changes at the end", () => {
     expect(held.at(-1)).toBe(false);
     await keepOne();
     expect(held.at(-1)).toBe(true);
+    // the count goes with it, for a Windows session end's log
+    expect(counts.at(-1)).toBe(1);
     ending.questionHeld(true);
-    h.discardUnsaved();
+    await h.discardUnsaved();
     expect(held.at(-1)).toBe(true);
     ending.questionHeld(false);
     expect(held.at(-1)).toBe(false);

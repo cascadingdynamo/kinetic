@@ -303,6 +303,26 @@ export const errorsAndWrites = {
     slot: "button",
     note: "Button of 'Undo both changes?': undoes the later change first, then the one asked for, as one step. Next to 'Keep Both'.",
   },
+  "history.conflict.retry.title": {
+    text: "Save over their change?",
+    slot: "confirm",
+    note: "Title of the question Retry Save (or Undo, which saves first) asks when a change that couldn't be saved earlier (a disk error kept it on screen) would now replace values another program saved to project.json since.",
+  },
+  "history.conflict.retry.body": {
+    text: "Another program changed the same values while this change waited to be saved. Saving it now replaces theirs.",
+    slot: "description",
+    note: "Line under 'Save over their change?'. 'This change' is the user's or an agent's change that a disk error kept unsaved; 'another program' is an editor or tool that saved project.json meanwhile.",
+  },
+  "history.conflict.retry.action": {
+    text: "Save Mine",
+    slot: "button",
+    note: "Button of 'Save over their change?': writes the waiting change over the other program's values. Next to 'Keep Theirs'.",
+  },
+  "history.conflict.retry.leave": {
+    text: "Keep Theirs",
+    slot: "button",
+    note: "Cancel button of 'Save over their change?': the waiting change is dropped and the other program's values stay.",
+  },
   "history.conflict.leave": {
     text: "Keep Both",
     slot: "button",

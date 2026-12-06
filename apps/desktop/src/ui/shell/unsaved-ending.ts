@@ -15,15 +15,17 @@ import { confirm } from "../look/kit/confirm.js";
 
 /** A kit question is open (close-guard.ts `onHeldChange`). */
 let question = false;
-/** What main was last told; undefined: nothing yet. */
-let reported: boolean | undefined;
+/** What main was last told ("held/count"); undefined: nothing yet. */
+let reported: string | undefined;
 
-/** Tells main whether to hold the window's close: a question open, or changes unsaved. */
+/** Tells main whether to hold the window's close (a question open, or changes unsaved) and how
+    many changes are unsaved (a Windows session end, which nothing holds, logs them). */
 function report(): Promise<void> {
-  const on = question || unsavedCount() > 0;
-  if (on === reported) return Promise.resolve();
-  reported = on;
-  return window.kinetic?.window.setCloseHeld(on).catch(() => {}) ?? Promise.resolve();
+  const count = unsavedCount();
+  const on = question || count > 0;
+  if (`${on}/${count}` === reported) return Promise.resolve();
+  reported = `${on}/${count}`;
+  return window.kinetic?.window.setCloseHeld(on, count).catch(() => {}) ?? Promise.resolve();
 }
 
 /** A kit question opened (true) or the last one closed (false). */
@@ -50,7 +52,7 @@ export async function confirmLoseUnsaved(kind: "quit" | "close"): Promise<boolea
     variant: "danger",
   });
   if (!yes) return false;
-  discardUnsaved();
+  await discardUnsaved();
   return true;
 }
 

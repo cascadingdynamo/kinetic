@@ -29,18 +29,55 @@ const run = (d: ProjectDoc, calls: OperationCall[]) => {
   return "problem" in r ? null : r;
 };
 
-/** A keyframe's frame moved by a clip move (`moveClip` shifts them all with the clip). */
-const ridesClip = (calls: readonly OperationCall[], t: Touched) =>
-  calls.some((c) => c.type === "moveClip") &&
-  !("file" in t) &&
-  t.path.at(-1) === "frame" &&
-  t.path.at(-3) === "keyframes";
+type Obj = Record<string, unknown>;
+
+/** The value at `path` in `v`, a list with ids stepped by id as `Touched` names them. */
+const at = (v: unknown, path: readonly string[]): unknown =>
+  path.reduce<unknown>((x, k) => {
+    if (Array.isArray(x)) return x.find((i) => (i as Obj | null)?.id === k);
+    return x && typeof x === "object" ? (x as Obj)[k] : undefined;
+  }, v);
+
+/** Clip `id` of `doc`, on whichever track it sits. */
+const clipOf = (doc: ProjectDoc, id: string): Obj | undefined => {
+  for (const tr of (doc as { tracks?: { clips?: Obj[] }[] }).tracks ?? []) {
+    const c = tr.clips?.find((x) => x.id === id);
+    if (c) return c;
+  }
+  return undefined;
+};
+
+/** A keyframe's frame moved by a clip move (`moveClip` shifts them all with the clip), by exactly
+    the clip's own delta: anything else would be a loss the move hid. */
+const ridesClip = (
+  calls: readonly OperationCall[],
+  t: Touched,
+  before: ProjectDoc,
+  after: ProjectDoc,
+): boolean => {
+  if ("file" in t || t.path.at(-1) !== "frame" || t.path.at(-3) !== "keyframes" || !t.clip)
+    return false;
+  const clip = t.clip;
+  if (!calls.some((c) => c.type === "moveClip" && (c.payload as { clip?: string }).clip === clip))
+    return false;
+  const c0 = clipOf(before, clip);
+  const c1 = clipOf(after, clip);
+  const k0 = at(c0, t.path);
+  const k1 = at(c1, t.path);
+  return (
+    typeof c0?.from === "number" &&
+    typeof c1?.from === "number" &&
+    typeof k0 === "number" &&
+    typeof k1 === "number" &&
+    k1 - k0 === c1.from - c0.from
+  );
+};
 
 /** What running `calls` on `doc` wrote over the other track's `theirs`, keyframes riding aside. */
 function lost(doc: ProjectDoc, calls: OperationCall[], theirs: Touched[]): Touched[] | null {
   const r = run(doc, calls);
   if (!r) return null;
-  const wrote = touchedValues(doc, r.doc).filter((t) => !ridesClip(calls, t));
+  const wrote = touchedValues(doc, r.doc).filter((t) => !ridesClip(calls, t, doc, r.doc));
   return wrote.filter((t) => touchesOverlap([t], theirs));
 }
 

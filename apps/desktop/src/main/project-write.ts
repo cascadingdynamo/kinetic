@@ -198,7 +198,10 @@ function diskProblemKey(code: string, reading: boolean): ProjectWriteProblem["ke
 function diskRefusal(e: unknown, doing: string, reading = false): ProjectWriteRefusal {
   const raw = (e as NodeJS.ErrnoException | undefined)?.code;
   const reason = `${doing}: ${reasonOf(e)}`;
-  if (typeof raw !== "string" || raw === "") return refuse({ key: "project.write.failed" }, reason);
+  // no system code: not a disk error, nothing kept (a read that failed so: project.json can't be
+  // read, as the toast says)
+  if (typeof raw !== "string" || raw === "")
+    return refuse({ key: reading ? "project.write.unreadable" : "project.write.failed" }, reason);
   // a file another program held through every retry on Windows reports EPERM or EACCES
   const code =
     !reading &&
@@ -436,6 +439,11 @@ export async function applyProjectBatch(
     /** An undo or redo: refused (`changedOutside`) when another program's save found by this
         write touched what it would write, so the page records that save and asks again. */
     flip?: boolean;
+    /** With `flip`: the values of other programs' saves the page hadn't heard of when it asked
+        (main tells them by number, ipc.ts): an undo or redo writing any of them is refused
+        (`changedOutside`), also when this write's own read found nothing new (the session's
+        reload read the save first). */
+    unheard?: readonly Touched[];
     /** Runs once the change is known to be written, just before the write (after the upgrade's
         backup), with the bytes read: the snapshot (`snapshots.ts`). A failure in it never stops
         the change. */
@@ -463,6 +471,7 @@ export async function applyProjectBatch(
       watch,
       o.flip === true,
       o.beforeWrite,
+      o.unheard ?? [],
     );
   });
 }
@@ -478,9 +487,11 @@ async function applyNow(
   watch: WriteWatch | undefined,
   flip: boolean,
   beforeWrite: BeforeWrite | undefined,
+  unheard: readonly Touched[],
 ): Promise<ProjectBatchResult> {
-  /** What other programs' saves this write found touched. */
-  const theirs: Touched[] = [];
+  /** What other programs' saves touched: the ones the page hadn't heard of, and the ones this
+      write's reads found. */
+  const theirs: Touched[] = [...unheard];
   for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
     let bytes: Buffer;
     let text: string;
@@ -546,10 +557,12 @@ async function applyNow(
         try {
           await backupBeforeUpgrade(named, io, bytes);
         } catch (e) {
-          return refuse(
-            { key: "project.write.backupFailed" },
-            `Couldn't back up project.json before upgrading it to format 2: ${reasonOf(e)}`,
-          );
+          const doing = "Couldn't back up project.json before upgrading it to format 2";
+          // a disk error (a full disk, a read-only folder) is the disk's own problem, so the page
+          // keeps the change for Retry Save; anything else refuses it as before
+          const code = (e as NodeJS.ErrnoException | undefined)?.code;
+          if (typeof code === "string" && code !== "") return diskRefusal(e, doing);
+          return refuse({ key: "project.write.backupFailed" }, `${doing}: ${reasonOf(e)}`);
         }
       }
       await beforeWrite?.({ bytes, upgrade: base.upgrade }).catch(() => {});

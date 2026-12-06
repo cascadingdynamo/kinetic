@@ -47,6 +47,7 @@ import {
   applyBatch as runOnDoc,
   seededContext,
   type Touched,
+  touchedValues,
   touchesOverlap,
   undoReach,
 } from "@kinetic/project";
@@ -66,7 +67,7 @@ import {
 import { type StringKey, t } from "../shared/strings/index.js";
 import { notifyAll } from "./listeners.js";
 import { appendOutput } from "./output/log.js";
-import { useStore } from "./store.js";
+import { allProblems, useStore } from "./store.js";
 
 export type Unregister = () => void;
 
@@ -123,13 +124,18 @@ export interface BatchOptions {
 
 /** What Undo asks when the other track changed the same values since (`setConflictChooser`). */
 export interface Conflict {
-  /** The track being undone. */
+  /** "undo" (default): Undo would take `others` back too. "retry": a kept change (a disk error
+      kept it unsaved) would be written over `others`, another program's later saves of the same
+      values. */
+  kind?: "undo" | "retry";
+  /** The track being undone (or whose kept change is written). */
   track: Track;
-  /** The later entries on the other track that Undo would take back too. */
+  /** The later entries on the other track that Undo would take back too (or that the kept change
+      would write over). */
   others: readonly Entry[];
 }
 
-/** Answers true to undo both, false to leave them. */
+/** Answers true to undo both (or write the kept change over theirs), false to leave them. */
 export type ConflictChooser = (c: Conflict) => Promise<boolean>;
 
 export type GestureId = number;
@@ -178,6 +184,9 @@ interface Unsaved {
   o: BatchOptions;
   /** When it was asked (merging is timed from the asks). */
   at: number;
+  /** The last write the page had heard of when it was kept: a save another program made after
+      it, of the same values, would be written over (Retry asks first). */
+  seq: number;
   shown: Pending;
 }
 let unsaved: Unsaved[] = [];
@@ -191,6 +200,10 @@ function changed(): void {
 const ctx = () => createOperationContext(components);
 const isDoc = (v: unknown): v is ProjectDoc =>
   typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** The open project's folder is gone (a reload said so; Live Checks shows it). */
+const folderGone = (): boolean =>
+  allProblems(useStore.getState()).some((p) => p.code === "project-folder-gone");
 
 /** Runs `job` after every change asked for before it. */
 function enqueue<T>(job: () => Promise<T>): Promise<T> {
@@ -304,20 +317,22 @@ async function write(
   mine: number,
   shown?: Pending,
   ids: readonly string[] = [],
-  keep = false,
+  /** Which refusals keep the change on screen, unsaved, instead of rolling it back. */
+  keep: (p: ProjectWriteProblem) => boolean = () => false,
 ): Promise<Written | Kept | null> {
   // a change already shows (`applyBatch` ran it when asked); an undo or redo runs here
   const p = shown ?? runOptimistic(calls, ids);
   let r: ProjectBatchAnswer;
   try {
-    r = await window.kinetic.project.applyBatch(calls, { ...meta, ids: p.ids });
+    // `heard`: main refuses an undo or redo over another program's save the page hasn't heard of
+    r = await window.kinetic.project.applyBatch(calls, { ...meta, ids: p.ids, heard: clock });
   } catch (e) {
     // a malformed call (a bug, not the user's file): the command error route reports it
     if (mine === era) settle(p, false);
     throw e instanceof Error ? e : new Error(String(e));
   }
   if ("problem" in r) {
-    const kept = keep && keepsChange(r.problem);
+    const kept = keep(r.problem);
     if (r.reason)
       appendOutput({
         level: "warn",
@@ -448,22 +463,25 @@ export function applyBatch(calls: OperationCall[], o: BatchOptions): Promise<boo
   return enqueue(async () => {
     if (mine !== era) return false;
     const shown = early ?? runOptimistic(calls, ids);
-    const u: Unsaved = { calls, o, at, shown };
-    // the unsaved ones go first; while they still fail this one waits behind them, untried
-    if (unsaved.length > 0 && !(await saveUnsaved(mine, false))) {
-      if (mine !== era) return false;
+    const u: Unsaved = { calls, o, at, seq: clock, shown };
+    // while changes are unsaved this one waits behind them, untried, so the order on disk stays;
+    // Retry Save, Undo, Redo and the ending write them (never one more ~2 s try of a held file
+    // on every edit)
+    if (unsaved.length > 0) {
       unsaved.push(u);
       changed();
       return true;
     }
-    const w = await write(calls, { by: o.by, step: "change" }, mine, shown, ids, true);
+    const w = await write(calls, { by: o.by, step: "change" }, mine, shown, ids, keepsChange);
     if (!w) return false;
     if (mine !== era) return true;
     if ("kept" in w) {
-      // the project became unsaved: the one toast for it (the badge and title show the state)
+      // the project became unsaved: the one toast for it (the badge and title show the state),
+      // unless the folder is gone and the reload already said so (one toast for one event)
       unsaved.push(u);
       changed();
-      useStore.getState().toast(projectWriteText(w.kept), "bad");
+      if (!(w.kept.key === "project.write.gone" && folderGone()))
+        useStore.getState().toast(projectWriteText(w.kept), "bad");
       return true;
     }
     if (w.touched.length > 0) {
@@ -474,27 +492,60 @@ export function applyBatch(calls: OperationCall[], o: BatchOptions): Promise<boo
   });
 }
 
+/** A refusal about the change itself (a bad value, an undo that couldn't be written back): a
+    kept change refused so on Retry is dropped. Any other refusal is about the file or the disk,
+    and keeps every kept change for the next Retry. */
+const refusesChange = (p: ProjectWriteProblem): boolean =>
+  p.key === "project.write.refused" || p.key === "project.write.undoImpossible";
+
+/** The values a kept change sets (from the page's own run of it); none when the page couldn't run
+    it. */
+const keptTouched = (u: Unsaved): Touched[] =>
+  u.shown.before && u.shown.after ? touchedValues(u.shown.before, u.shown.after) : [];
+
 /**
  * Writes the unsaved changes, oldest first, each one entry once written. True once none is left;
  * false at the first that still fails (it and the later ones stay, in order). `say`: a failure
  * shows the toast again (a Retry the user asked for, an Undo that has to wait). A change refused
- * for another reason (the file has errors now) is dropped, with its own toast, as any refusal.
+ * for itself (a bad value) is dropped, with its own toast; a refusal about the file (it has errors
+ * now, it changed on every try) keeps them all, as a disk error does. A kept change another
+ * program's later save changed the same values of asks first (`ask`: the conflict question; Keep
+ * Theirs drops it); without `ask` (the ending) it stays unsaved.
  */
-async function saveUnsaved(mine: number, say: boolean): Promise<boolean> {
+async function saveUnsaved(mine: number, o: { say: boolean; ask: boolean }): Promise<boolean> {
   while (mine === era) {
     const u = unsaved[0];
     if (!u) return true;
+    const mineTouched = keptTouched(u);
+    const theirs = entries.filter(
+      (e) =>
+        e.by === "outside" &&
+        e.undoneSeq === undefined &&
+        e.seq > u.seq &&
+        touchesOverlap(mineTouched, e.touched),
+    );
+    if (theirs.length > 0) {
+      if (!o.ask) return false;
+      const write = await chooser({ kind: "retry", track: trackOf(u.o.by), others: theirs });
+      if (mine !== era || unsaved[0] !== u) return false;
+      if (!write) {
+        unsaved.shift();
+        settle(u.shown, false);
+        changed();
+        continue;
+      }
+    }
     const w = await write(
       u.calls,
       { by: u.o.by, step: "change" },
       mine,
       u.shown,
       u.shown.ids,
-      true,
+      (p) => !refusesChange(p),
     );
     if (mine !== era) return false;
     if (w && "kept" in w) {
-      if (say) useStore.getState().toast(projectWriteText(w.kept), "bad");
+      if (o.say) useStore.getState().toast(projectWriteText(w.kept), "bad");
       return false;
     }
     unsaved.shift();
@@ -513,15 +564,18 @@ export function unsavedCount(): number {
     toast again, when the disk still refuses. */
 export function retrySave(): Promise<boolean> {
   const mine = era;
-  return enqueue(() => saveUnsaved(mine, true));
+  return enqueue(() => saveUnsaved(mine, { say: true, ask: true }));
 }
 
 /** Drops the unsaved changes (the user chose to quit or close without them): the page shows the
-    document as main has it. */
-export function discardUnsaved(): void {
-  if (unsaved.length === 0) return;
-  for (const u of unsaved.splice(0)) settle(u.shown, false);
-  changed();
+    document as main has it. In its turn, so a Retry already on its way lands first (what it
+    wrote is an entry, never dropped from the screen). */
+export function discardUnsaved(): Promise<void> {
+  return enqueue(async () => {
+    if (unsaved.length === 0) return;
+    for (const u of unsaved.splice(0)) settle(u.shown, false);
+    changed();
+  });
 }
 
 /**
@@ -531,7 +585,7 @@ export function discardUnsaved(): void {
  */
 export async function saveUnsavedForEnding(): Promise<void> {
   const mine = era;
-  if (await enqueue(() => saveUnsaved(mine, false))) return;
+  if (await enqueue(() => saveUnsaved(mine, { say: false, ask: false }))) return;
   const n = unsaved.length;
   throw new Error(
     `${n} project ${n === 1 ? "change" : "changes"} not saved to project.json (${unsavedCode || "disk error"})`,
@@ -654,7 +708,7 @@ async function undoEntries(track: Track, chosen: Entry[], mine: number): Promise
 export function undo(track: Track = "you"): Promise<void> {
   return enqueueFlip(async () => {
     // the unsaved changes first: an undo comes after them on disk too
-    if (!(await saveUnsaved(era, true))) return;
+    if (!(await saveUnsaved(era, { say: true, ask: true }))) return;
     const top = undoStack(track).at(-1);
     if (top) await undoEntries(track, [top], era);
   });
@@ -663,7 +717,7 @@ export function undo(track: Track = "you"): Promise<void> {
 /** Undoes the entry's track back to it, that entry included, as one write. */
 export function undoTo(entryId: number): Promise<void> {
   return enqueueFlip(async () => {
-    if (!(await saveUnsaved(era, true))) return;
+    if (!(await saveUnsaved(era, { say: true, ask: true }))) return;
     const target = entries.find((e) => e.id === entryId && e.undoneSeq === undefined);
     if (!target) return;
     const chosen = undoStack(target.track).filter((e) => e.seq >= target.seq);
@@ -676,9 +730,12 @@ export function undoTo(entryId: number): Promise<void> {
 export function redo(track: Track = "you"): Promise<void> {
   return enqueueFlip(async () => {
     const mine = era;
+    if (!redoStack(track).at(-1)) return;
+    // the unsaved changes first; a kept change of this track, once written, ends its redo (as
+    // any new change does), so the entry is read only after them
+    if (!(await saveUnsaved(mine, { say: true, ask: true }))) return;
     const e = redoStack(track).at(-1);
-    if (!e) return;
-    if (!(await saveUnsaved(mine, true))) return;
+    if (!e || mine !== era) return;
     const since = entries.some(
       (o) =>
         o.track !== track &&
@@ -737,7 +794,8 @@ export function canUndo(track: Track = "you"): boolean {
 }
 
 export function canRedo(track: Track = "you"): boolean {
-  return redoStack(track).length > 0;
+  // a kept change of this track ends its redo once written, as a saved one does now
+  return redoStack(track).length > 0 && !unsaved.some((u) => trackOf(u.o.by) === track);
 }
 
 /** Forgets every change (a project opened or closed). */

@@ -44,6 +44,10 @@ export interface ProjectBatchMeta {
   /** Everyone whose changes an undo of both tracks takes back (for crash reports); `by` is the
       latest of them. */
   authors?: ProjectChangeBy[];
+  /** The last write number the page has heard of (its own answers and `project:outside`): an
+      undo or redo is refused (`changedOutside`) when another program saved the same values
+      after it, so the page records that save first and asks. */
+  heard?: number;
 }
 
 /** Main's answer to a batch: the undo calls (reverse order), the values it touched, and, when it
@@ -267,7 +271,7 @@ export interface KineticBridge {
     setTitle(title: string): Promise<void>;
     /** Tells main whether a question is open in the page: while true, main holds the window's
         close (the OS's close, Ctrl+Q) and sends `onCloseBlocked` instead. */
-    setCloseHeld(held: boolean): Promise<void>;
+    setCloseHeld(held: boolean, unsaved?: number): Promise<void>;
     /** Calls `cb` when main held a close of the window; returns the unsubscribe function. */
     onCloseBlocked(cb: () => void): () => void;
   };
@@ -299,6 +303,10 @@ export interface KineticBridge {
     /** Calls `cb` with the failure when a project opened by the app itself (launch folder,
         second launch, last project) could not open. */
     onError(cb: (failure: OpenFailure) => void): () => void;
+    /** Calls `cb` with a folder the app was asked to open while the page runs (a second launch
+        with a folder): the page opens it as its own Open does, asking first about unsaved
+        changes. */
+    onOpenRequested(cb: (dir: string) => void): () => void;
     /** Shows the open project's folder in the file manager. */
     revealFolder(): Promise<void>;
     /**

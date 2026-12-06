@@ -1,7 +1,7 @@
 /** The app-level commands. Later tasks register their own (playback, layout, ...) the same way. */
 
 import { t } from "../../shared/strings/index.js";
-import { canRedo, canUndo, redo, setConflictChooser, undo } from "../history.js";
+import { type Conflict, canRedo, canUndo, redo, setConflictChooser, undo } from "../history.js";
 import { confirm } from "../look/kit/confirm.js";
 import { registerCommandEntries } from "../palette/commands-provider.js";
 import { registerSettingCommands, registerSettingEntries } from "../settings/palette.js";
@@ -18,6 +18,27 @@ import { type Command, commandStatesChanged, registerCommand } from "./registry.
  * window dragged to a new size sends many, and each answer would be a round trip to main).
  */
 let fullScreen = false;
+/**
+ * The question Undo asks when the other track changed the same values since (Undo Both, Keep
+ * Both), or a Retry Save asks when another program saved values a kept change would write over
+ * (Save Mine, Keep Theirs).
+ */
+export function conflictQuestion(c: Conflict): Parameters<typeof confirm>[0] {
+  if (c.kind === "retry")
+    return {
+      title: t("history.conflict.retry.title"),
+      body: t("history.conflict.retry.body"),
+      action: t("history.conflict.retry.action"),
+      cancel: t("history.conflict.retry.leave"),
+    };
+  return {
+    title: t("history.conflict.title"),
+    body: c.track === "you" ? t("history.conflict.body.you") : t("history.conflict.body.others"),
+    action: t("history.conflict.action"),
+    cancel: t("history.conflict.leave"),
+  };
+}
+
 /** How long the window must stop resizing before main is asked again. */
 const RESIZE_SETTLE_MS = 150;
 export const isFullScreen = (): boolean => fullScreen;
@@ -219,16 +240,7 @@ export function registerDefaultCommands(): () => void {
   ];
   const offs = defs.map(registerCommand);
   // Undo asks before it takes back the other track's later change to the same values
-  offs.push(
-    setConflictChooser(({ track }) =>
-      confirm({
-        title: t("history.conflict.title"),
-        body: track === "you" ? t("history.conflict.body.you") : t("history.conflict.body.others"),
-        action: t("history.conflict.action"),
-        cancel: t("history.conflict.leave"),
-      }),
-    ),
-  );
+  offs.push(setConflictChooser((c) => confirm(conflictQuestion(c))));
   // the palette lists every command through its commands provider (ui/palette/)
   offs.push(registerCommandEntries());
   // one command per setting (Settings group), following the registry, drawn in the palette by

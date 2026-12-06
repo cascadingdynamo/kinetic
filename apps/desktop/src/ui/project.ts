@@ -6,8 +6,10 @@
 import { useSyncExternalStore } from "react";
 import type { OpenFailure, ProjectPayload } from "../shared/bridge.js";
 import { type OpenCause, ProjectError } from "../shared/project-error.js";
+import { projectWriteText } from "../shared/project-write.js";
 import { t, type UiText, userText } from "../shared/strings/index.js";
 import { reportFailure } from "./command-errors.js";
+import { sendDiag } from "./diagnostics.js";
 import {
   clearHistory,
   gatePayload,
@@ -145,6 +147,9 @@ export function failOpenRequest(r: Omit<OpenFailure, "ok">): void {
   failOpen("file.open", t("command.file.open"), r);
 }
 
+/** Opens the page asked for that haven't answered: an open payload meanwhile is expected. */
+let opening = 0;
+
 /** Opens a project folder. Resolves true when it opened. `slot`: where on the start screen. */
 export async function openProjectFolder(
   dir: string,
@@ -153,6 +158,7 @@ export async function openProjectFolder(
   clearStartFailure();
   // opening another project closes this one: changes a disk error kept unsaved ask first
   if (!(await confirmLoseUnsaved("close"))) return false;
+  opening++;
   try {
     const r = await window.kinetic.project.open(dir);
     if (!r.ok) failOpen("file.open", t("command.file.open"), r, slot, dir);
@@ -161,6 +167,7 @@ export async function openProjectFolder(
     reportFailure({ id: "file.open", title: t("command.file.open") }, e);
     return false;
   } finally {
+    opening--;
     void refreshRecent();
   }
 }
@@ -247,7 +254,22 @@ async function loadLocalPrefs(dir: string): Promise<void> {
 export function connectProject(): () => void {
   const { project: bridge, window: win } = window.kinetic;
   const offError = bridge.onError(failOpenRequest);
+  // a folder the app was asked to open (a second launch): opened as the user's own Open is
+  const offRequested = bridge.onOpenRequested?.((dir) => void openProjectFolder(dir)) ?? (() => {});
   const offPayload = bridge.onPayload((p) => {
+    // every open goes through the page's own (it asks about unsaved changes first): one it
+    // didn't ask for would drop them unasked, so it is logged
+    if (p.reason === "open" && opening === 0 && unsavedCount() > 0)
+      sendDiag({
+        type: "log",
+        payload: {
+          t: new Date().toISOString(),
+          level: "warn",
+          proc: "ui",
+          msg: "An open the page didn't ask for dropped unsaved project changes",
+          data: { count: unsavedCount() },
+        },
+      });
     // a newly opened project starts with an empty history
     if (p.reason === "open") clearHistory();
     // the payload filter (spec §4.3): a payload read before the newest answered write is dropped,
@@ -275,7 +297,13 @@ export function connectProject(): () => void {
       appendOutput({ level: "info", source: "Project", text: `Opened ${p.name}` });
     for (const text of reloadLines(p)) appendOutput({ level: "info", source: "Project", text });
     const said = reloadToast(p);
-    if (said) useStore.getState().toast(said.text, said.tone);
+    // a gone folder a failed write already said (its toast is up) is one event: one toast
+    const saidByWrite =
+      p.reason === "gone" &&
+      useStore
+        .getState()
+        .toasts.some((x) => x.text === projectWriteText({ key: "project.write.gone" }));
+    if (said && !saidByWrite) useStore.getState().toast(said.text, said.tone);
     void refreshRecent();
   }
   const titleOf = (s: ReturnType<typeof useStore.getState>): string =>
@@ -304,5 +332,6 @@ export function connectProject(): () => void {
     offPayload();
     offOutside();
     offError();
+    offRequested();
   };
 }

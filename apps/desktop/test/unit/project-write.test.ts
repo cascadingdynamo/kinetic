@@ -735,13 +735,47 @@ describe("a version 1 project is upgraded on its first change, after a backup", 
         },
       }),
     );
+    // a disk error: the disk's own problem and code, so the page keeps the change (Task 20 review)
     expect(r).toEqual({
-      problem: { key: "project.write.backupFailed" },
-      reason: expect.stringContaining("the disk is full"),
+      problem: { key: "project.write.diskFull" },
+      reason: expect.stringContaining("Couldn't back up project.json"),
+      code: "ENOSPC",
     });
     expect(read()).toBe(V1);
     expect(statSync(file()).mtimeMs).toBe(before);
     expect(readdirSync(dir)).toEqual(["project.json"]);
+  });
+
+  it("a backup that fails with no system code is backupFailed, not kept", async () => {
+    writeFileSync(file(), V1);
+    const r = await applyProjectOperation(
+      dir,
+      set("test.prefs.flag", true),
+      ioOf({
+        writeNew: async () => {
+          throw new Error("odd");
+        },
+      }),
+    );
+    expect(r).toEqual({
+      problem: { key: "project.write.backupFailed" },
+      reason: expect.stringContaining("Couldn't back up project.json"),
+    });
+  });
+
+  it("a read that fails with no system code is unreadable, not failed (Task 20 review)", async () => {
+    writeFileSync(file(), SAMPLE);
+    const r = await applyProjectOperation(
+      dir,
+      set("test.prefs.flag", true),
+      ioOf({
+        readFile: async () => {
+          throw new Error("odd");
+        },
+      }),
+    );
+    expect(r).toMatchObject({ problem: { key: "project.write.unreadable" } });
+    expect(r).not.toHaveProperty("code");
   });
 
   it("a read-only project.json is refused before any backup is made", async () => {
@@ -872,5 +906,28 @@ describe("the snapshot before a write (plan Task 21)", () => {
     expect("inverse" in r).toBe(true);
     expect(seen).toHaveLength(1);
     expect(JSON.parse(read()).prefs).toEqual({ "test.prefs.flag": true });
+  });
+});
+
+describe("an undo over another program's save the page hadn't heard of (Task 20 review)", () => {
+  it("is refused (changedOutside) when that save changed what it writes; nothing is written", async () => {
+    writeFileSync(file(), SAMPLE);
+    const r = await applyProjectBatch(dir, [set("test.prefs.flag", true)]);
+    if (!("inverse" in r)) throw new Error(r.reason);
+    const before = read();
+    const flip = (unheard: { path: string[] }[]) =>
+      applyProjectBatch(dir, r.inverse, {}, undefined, undefined, undefined, undefined, {
+        flip: true,
+        unheard,
+      });
+    expect(await flip([{ path: ["prefs", "test.prefs.flag"] }])).toMatchObject({
+      problem: { key: "project.write.changedOutside" },
+    });
+    expect(read()).toBe(before);
+    // a save of other values: the undo is written
+    expect(await flip([{ path: ["settings", "fps"] }])).toMatchObject({
+      touched: expect.any(Array),
+    });
+    expect(JSON.parse(read()).prefs ?? {}).toEqual({});
   });
 });

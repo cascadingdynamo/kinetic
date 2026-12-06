@@ -114,11 +114,15 @@ describe("a disk error keeps the change unsaved", () => {
     expect(keepsChange({ key } as ProjectWriteProblem)).toBe(true);
   });
 
-  it("the next change writes both, in order, and both become entries", async () => {
+  it("the next change waits behind it, untried; Retry writes both, in order, as entries", async () => {
     failing = { key: "project.write.diskFull", code: "ENOSPC" };
     await h.applyBatch([set("test.prefs.a", 1)], { by: "you" });
     failing = undefined;
     await h.applyBatch([set("test.prefs.b", 2)], { by: "you" });
+    // not tried again on every edit (a held file on Windows takes ~2 s per try)
+    expect(asked).toEqual([[set("test.prefs.a", 1)]]);
+    expect(h.unsavedCount()).toBe(2);
+    expect(await h.retrySave()).toBe(true);
     expect(prefs()).toEqual({ "test.prefs.a": 1, "test.prefs.b": 2 });
     expect(asked.slice(1)).toEqual([[set("test.prefs.a", 1)], [set("test.prefs.b", 2)]]);
     expect(h.unsavedCount()).toBe(0);
@@ -133,8 +137,8 @@ describe("a disk error keeps the change unsaved", () => {
     await h.applyBatch([set("test.prefs.b", 2)], { by: "you" });
     expect(h.unsavedCount()).toBe(2);
     expect(shownPrefs()).toEqual({ "test.prefs.a": 1, "test.prefs.b": 2 });
-    // the first was tried again; the second waits behind it, so the order on disk stays
-    expect(asked).toEqual([[set("test.prefs.a", 1)], [set("test.prefs.a", 1)]]);
+    // the second waits behind the first, untried, so the order on disk stays
+    expect(asked).toEqual([[set("test.prefs.a", 1)]]);
     expect(toasts()).toHaveLength(1);
   });
 
@@ -183,20 +187,55 @@ describe("a disk error keeps the change unsaved", () => {
     expect(h.unsavedCount()).toBe(0);
   });
 
-  it("a change refused on Retry (not a disk error) rolls back with its own toast", async () => {
+  it("a change refused on Retry for itself (not the file) rolls back with its own toast", async () => {
     failing = { key: "project.write.diskFull", code: "ENOSPC" };
     await h.applyBatch([set("test.prefs.a", 1)], { by: "you" });
-    failing = { key: "project.write.hasErrors", code: "" };
+    await h.applyBatch([set("test.prefs.b", 2)], { by: "you" });
+    failing = undefined;
     const bridge = window.kinetic.project as unknown as { applyBatch: typeof main };
-    bridge.applyBatch = vi.fn(async () => ({
-      problem: { key: "project.write.hasErrors" },
-      reason: "bad",
-    })) as never;
+    let first = true;
+    bridge.applyBatch = vi.fn(async (b: OperationCall[], m: ProjectBatchMeta) => {
+      if (!first) return main(b, m);
+      first = false;
+      return { problem: { key: "project.write.refused" }, reason: "bad value" };
+    }) as never;
     expect(await h.retrySave()).toBe(true);
+    // that one is dropped; the next is still written
     expect(h.unsavedCount()).toBe(0);
-    expect(shownPrefs()).toBeUndefined();
-    expect(toasts().at(-1)?.text).toContain("Fix its errors");
+    expect(prefs()).toEqual({ "test.prefs.b": 2 });
+    expect(shownPrefs()).toEqual({ "test.prefs.b": 2 });
   });
+
+  it.each([
+    "project.write.hasErrors",
+    "project.write.unreadable",
+    "project.write.changedOutside",
+    "project.write.prefsNotObject",
+    "project.write.upgradeFailed",
+    "project.write.backupFailed",
+    "project.write.failed",
+  ] as const)(
+    "a refusal about the file on Retry (%s) keeps every change, with one toast",
+    async (key) => {
+      failing = { key: "project.write.diskFull", code: "ENOSPC" };
+      await h.applyBatch([set("test.prefs.a", 1)], { by: "you" });
+      await h.applyBatch([set("test.prefs.b", 2)], { by: "you" });
+      const before = toasts().length;
+      failing = undefined;
+      const bridge = window.kinetic.project as unknown as { applyBatch: typeof main };
+      const real = bridge.applyBatch;
+      bridge.applyBatch = vi.fn(async () => ({ problem: { key }, reason: "the file" })) as never;
+      expect(await h.retrySave()).toBe(false);
+      expect(h.unsavedCount()).toBe(2);
+      expect(shownPrefs()).toEqual({ "test.prefs.a": 1, "test.prefs.b": 2 });
+      expect(toasts().length - before).toBeLessThanOrEqual(1);
+      expect(toasts().at(-1)?.tone).toBe("bad");
+      // the file fixed: both are written
+      bridge.applyBatch = real;
+      expect(await h.retrySave()).toBe(true);
+      expect(prefs()).toEqual({ "test.prefs.a": 1, "test.prefs.b": 2 });
+    },
+  );
 
   it("an undo that hits a disk error is refused as before: nothing kept, the entry stays", async () => {
     await h.applyBatch([set("test.prefs.a", 1)], { by: "you" });
@@ -210,9 +249,33 @@ describe("a disk error keeps the change unsaved", () => {
   it("discardUnsaved shows the document as saved and empties the list", async () => {
     failing = { key: "project.write.diskFull", code: "ENOSPC" };
     await h.applyBatch([set("test.prefs.a", 1)], { by: "you" });
-    h.discardUnsaved();
+    await h.discardUnsaved();
     expect(h.unsavedCount()).toBe(0);
     expect(shownPrefs()).toBeUndefined();
+  });
+
+  it("discardUnsaved waits for a Retry in flight: what it wrote is an entry, never dropped on screen", async () => {
+    failing = { key: "project.write.diskFull", code: "ENOSPC" };
+    await h.applyBatch([set("test.prefs.a", 1)], { by: "you" });
+    failing = undefined;
+    const bridge = window.kinetic.project as unknown as { applyBatch: typeof main };
+    let answer: () => void = () => {};
+    bridge.applyBatch = vi.fn(
+      (b: OperationCall[], m: ProjectBatchMeta) =>
+        new Promise((r) => {
+          answer = () => r(main(b, m));
+        }),
+    ) as never;
+    const retry = h.retrySave();
+    await vi.waitFor(() => expect(bridge.applyBatch).toHaveBeenCalled());
+    // "Close Without Saving" while the Retry's write is on its way
+    const discard = h.discardUnsaved();
+    answer();
+    expect(await retry).toBe(true);
+    await discard;
+    expect(prefs()).toEqual({ "test.prefs.a": 1 });
+    expect(shownPrefs()).toEqual({ "test.prefs.a": 1 });
+    expect(h.historyEntries()).toHaveLength(1);
   });
 
   it("the ending saves what is unsaved, and fails (naming the count and code) when it can't", async () => {
@@ -266,5 +329,150 @@ describe("Retry Save (project.retrySave)", () => {
     } finally {
       off();
     }
+  });
+});
+
+describe("kept changes and the history (Task 20 review, fix round 1)", () => {
+  it("Redo while a change is kept: never written over it; the kept change is saved and redo ends", async () => {
+    await h.applyBatch([set("test.prefs.x", 1)], { by: "you" });
+    await h.undo();
+    expect(h.canRedo()).toBe(true);
+    failing = { key: "project.write.readOnly", code: "EACCES" };
+    await h.applyBatch([set("test.prefs.x", 2)], { by: "you" });
+    // a kept change on this track ends its redo, as a saved one would
+    expect(h.canRedo()).toBe(false);
+    failing = undefined;
+    await h.redo();
+    expect(prefs()).toEqual({ "test.prefs.x": 2 });
+    expect(shownPrefs()).toEqual({ "test.prefs.x": 2 });
+    expect(h.unsavedCount()).toBe(0);
+    expect(h.historyEntries().map((e) => e.calls)).toEqual([[set("test.prefs.x", 2)]]);
+    await h.undo();
+    expect(prefs()).toBeUndefined();
+  });
+
+  it("a kept change on the other track leaves this track's redo", async () => {
+    await h.applyBatch([set("test.prefs.x", 1)], { by: "you" });
+    await h.undo();
+    failing = { key: "project.write.readOnly", code: "EACCES" };
+    await h.applyBatch([set("test.prefs.y", 2)], { by: "ai" });
+    expect(h.canRedo("you")).toBe(true);
+    expect(h.canRedo("others")).toBe(false);
+  });
+
+  it("Retry of a change older than another program's save to the same value asks first", async () => {
+    let asks = 0;
+    const answer = false;
+    h.setConflictChooser(async (c) => {
+      asks++;
+      expect(c.kind).toBe("retry");
+      expect(c.others.map((e) => e.by)).toEqual(["outside"]);
+      return answer;
+    });
+    failing = { key: "project.write.readOnly", code: "EACCES" };
+    await h.applyBatch([set("test.prefs.a", 1)], { by: "you" });
+    // another program saves a=5 meanwhile (main tells it as one outside change)
+    failing = undefined;
+    file = file.replace('"tracks"', '"prefs": { "test.prefs.a": 5 },\n  "tracks"');
+    writes++;
+    h.recordOutside({
+      write: writes,
+      inverse: [{ type: "replaceDocument", payload: { document: DOC } }],
+      touched: [{ path: ["prefs", "test.prefs.a"] }],
+      exact: { before: "a".repeat(64), after: "b".repeat(64) },
+    });
+    // Keep theirs: the kept change is dropped, theirs stays
+    expect(await h.retrySave()).toBe(true);
+    expect(asks).toBe(1);
+    expect(prefs()).toEqual({ "test.prefs.a": 5 });
+    expect(h.unsavedCount()).toBe(0);
+  });
+
+  it("…and saving mine writes it over theirs", async () => {
+    h.setConflictChooser(async () => true);
+    failing = { key: "project.write.readOnly", code: "EACCES" };
+    await h.applyBatch([set("test.prefs.a", 1)], { by: "you" });
+    failing = undefined;
+    file = file.replace('"tracks"', '"prefs": { "test.prefs.a": 5 },\n  "tracks"');
+    writes++;
+    h.recordOutside({
+      write: writes,
+      inverse: [{ type: "replaceDocument", payload: { document: DOC } }],
+      touched: [{ path: ["prefs", "test.prefs.a"] }],
+      exact: { before: "a".repeat(64), after: "b".repeat(64) },
+    });
+    expect(await h.retrySave()).toBe(true);
+    expect(prefs()).toEqual({ "test.prefs.a": 1 });
+  });
+
+  it("the ending never writes a kept change over another program's save: it stays unsaved", async () => {
+    let asks = 0;
+    h.setConflictChooser(async () => {
+      asks++;
+      return true;
+    });
+    failing = { key: "project.write.readOnly", code: "EACCES" };
+    await h.applyBatch([set("test.prefs.a", 1)], { by: "you" });
+    failing = undefined;
+    file = file.replace('"tracks"', '"prefs": { "test.prefs.a": 5 },\n  "tracks"');
+    writes++;
+    h.recordOutside({
+      write: writes,
+      inverse: [{ type: "replaceDocument", payload: { document: DOC } }],
+      touched: [{ path: ["prefs", "test.prefs.a"] }],
+      exact: { before: "a".repeat(64), after: "b".repeat(64) },
+    });
+    await expect(h.saveUnsavedForEnding()).rejects.toThrow(/1 project change/);
+    expect(asks).toBe(0);
+    expect(prefs()).toEqual({ "test.prefs.a": 5 });
+  });
+
+  it("every write tells main the last write number the page has heard", async () => {
+    const bridge = window.kinetic.project as unknown as {
+      applyBatch: ReturnType<typeof vi.fn>;
+    };
+    await h.applyBatch([set("test.prefs.a", 1)], { by: "you" });
+    h.recordOutside({
+      write: 5,
+      inverse: [{ type: "replaceDocument", payload: { document: DOC } }],
+      touched: [{ path: ["settings", "fps"] }],
+      exact: { before: "a".repeat(64), after: "b".repeat(64) },
+    });
+    await h.undo();
+    const metas = bridge.applyBatch.mock.calls.map((c) => (c[1] as ProjectBatchMeta).heard);
+    expect(metas).toEqual([0, 5]);
+  });
+});
+
+describe("the conflict question's words", () => {
+  it("Undo asks to undo both; a Retry over another program's save asks to save over theirs", async () => {
+    const { conflictQuestion } = await import("../../src/ui/commands/defaults.js");
+    expect(conflictQuestion({ track: "you", others: [] })).toMatchObject({
+      title: "Undo both changes?",
+      action: "Undo Both",
+      cancel: "Keep Both",
+    });
+    expect(conflictQuestion({ kind: "retry", track: "you", others: [] })).toMatchObject({
+      title: "Save over their change?",
+      action: "Save Mine",
+      cancel: "Keep Theirs",
+    });
+  });
+});
+
+describe("a vanished project folder is one toast (Task 20 review)", () => {
+  it("a write that finds it gone after the reload said so adds no second toast", async () => {
+    h.gatePayload(payload({ reason: "gone", load: null }), (p) =>
+      store.useStore.getState().applyPayload(p),
+    );
+    store.useStore
+      .getState()
+      .toast("Project folder is gone, showing the last good version" as never, "bad");
+    failing = { key: "project.write.gone", code: "ENOENT" };
+    await h.applyBatch([set("test.prefs.a", 1)], { by: "you" });
+    expect(h.unsavedCount()).toBe(1);
+    expect(toasts()).toHaveLength(1);
+    // Output still names the code
+    expect(outputLines()).toContainEqual(expect.stringContaining("(ENOENT)"));
   });
 });

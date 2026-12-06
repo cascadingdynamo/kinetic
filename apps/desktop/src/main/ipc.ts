@@ -4,7 +4,12 @@
  */
 
 import { dirname } from "node:path";
-import { createOperationContext, type OperationCall, seededContext } from "@kinetic/project";
+import {
+  createOperationContext,
+  type OperationCall,
+  seededContext,
+  type Touched,
+} from "@kinetic/project";
 import {
   BrowserWindow,
   clipboard,
@@ -357,9 +362,14 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     e.sender.setZoomFactor(factor);
   });
   // a question is open in the page: the window's close is held (main/close-hold.ts)
-  ipcMain.handle("window:setCloseHeld", (e, held: unknown) => {
+  ipcMain.handle("window:setCloseHeld", (e, held: unknown, unsaved: unknown) => {
     if (typeof held !== "boolean") throw new Error("window:setCloseHeld expects true or false");
-    setCloseHeld(e.sender, held);
+    if (
+      unsaved !== undefined &&
+      (typeof unsaved !== "number" || !Number.isSafeInteger(unsaved) || unsaved < 0)
+    )
+      throw new Error("window:setCloseHeld: unsaved must be a count");
+    setCloseHeld(e.sender, held, unsaved ?? 0);
   });
   ipcMain.handle("window:setFullScreen", (e, on: unknown) => {
     if (typeof on !== "boolean") throw new Error("window:setFullScreen expects true or false");
@@ -492,6 +502,8 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   let local: Promise<ProjectLocalPrefs> | undefined;
   /** `local` once it has loaded, for the synchronous session-end flush. */
   let localNow: ProjectLocalPrefs | undefined;
+  /** The open project's latest outside saves, by number (`heard` in an undo's meta). */
+  const outsideSaves: { write: number; touched: Touched[] }[] = [];
   /** The open project's snapshots (plan Task 21): one on open, then before writes when due. */
   let snapshots: ProjectSnapshots | undefined;
   /** Project writes run one at a time, each reading the file the last one left. */
@@ -524,6 +536,9 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
    * its undo call becomes one main issued (#205), then the page records one outside entry.
    */
   function publishOutside(c: OutsideChange, wc: WebContents): void {
+    // kept by number, so an undo the page asked before it heard of this save never writes over it
+    outsideSaves.push({ write: c.write, touched: c.touched });
+    if (outsideSaves.length > MAX_OUTSIDE_KEPT) outsideSaves.shift();
     const exact = outsideExact(c);
     issued.remember(c.inverse, exact);
     services.diagnostics?.recordOperation(outsideRecord(c.touched));
@@ -601,6 +616,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     session?.close();
     forgetProjectBytes(); // the page's history starts empty for this project
     issued.clear(); // and no undo handed out before belongs to it
+    outsideSaves.length = 0;
     session = next;
     components.open(next.dir);
     if (loaded.notice) notifyUi(loaded.notice); // one toast
@@ -720,6 +736,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     session?.close();
     forgetProjectBytes(); // no Undo can reach them now
     issued.clear();
+    outsideSaves.length = 0;
     session = undefined;
     components.open(undefined);
     local = undefined;
@@ -824,6 +841,12 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
         // an undo or redo never writes over such a save unasked (the page asks again)
         {
           flip: meta.step === "undo" || meta.step === "redo",
+          // other programs' saves the page hadn't heard of when it asked: the session's reload
+          // may have read them before this write, so its own read finds nothing new
+          unheard:
+            meta.heard === undefined
+              ? []
+              : outsideSaves.filter((o) => o.write > (meta.heard ?? 0)).flatMap((o) => o.touched),
           // a snapshot first when one is due (every 10 minutes, before a migration write)
           ...(snaps ? { beforeWrite: (w) => snaps.beforeWrite(w) } : {}),
         },
@@ -926,7 +949,13 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     openFolder(dir, opts = {}) {
       const restore = opts.restore ?? false;
       if (!listening) pending = { dir, restore };
-      else void runRequest(dir, restore);
+      else {
+        // the page opens it as its own Open does: changes a disk error kept unsaved ask first,
+        // never dropped by an open the user didn't see coming (a second launch with a folder)
+        const wc = uiContents();
+        if (wc && !wc.isDestroyed() && !restore) wc.send("project:openRequested", dir);
+        else void runRequest(dir, restore);
+      }
     },
     whenSnapshotsTaken: () => snapshots?.whenIdle() ?? Promise.resolve(),
     dispose() {
@@ -977,6 +1006,7 @@ function batchMetaOf(v: unknown): ProjectBatchMeta {
     exact?: unknown;
     ids?: unknown;
     authors?: unknown;
+    heard?: unknown;
   } | null;
   if (typeof m?.by !== "string" || !BY.test(m.by))
     throw new Error("project:applyBatch: by must name who made the change");
@@ -996,6 +1026,11 @@ function batchMetaOf(v: unknown): ProjectBatchMeta {
       m.authors.some((a) => typeof a !== "string" || !BY.test(a)))
   )
     throw new Error("project:applyBatch: authors must name who made the changes");
+  if (
+    m.heard !== undefined &&
+    (typeof m.heard !== "number" || !Number.isSafeInteger(m.heard) || m.heard < 0)
+  )
+    throw new Error("project:applyBatch: heard must be a write number");
   const exact = exactOf(m.exact);
   return {
     by: m.by as ProjectBatchMeta["by"],
@@ -1003,8 +1038,13 @@ function batchMetaOf(v: unknown): ProjectBatchMeta {
     ...(exact ? { exact } : {}),
     ...(m.ids ? { ids: m.ids as string[] } : {}),
     ...(m.authors ? { authors: m.authors as ProjectBatchMeta["by"][] } : {}),
+    ...(m.heard !== undefined ? { heard: m.heard as number } : {}),
   };
 }
+
+/** How many outside saves main keeps by number for `heard` (an undo asked further behind than
+    this is refused by its own write's read, as before). */
+const MAX_OUTSIDE_KEPT = 256;
 
 /** Authors one undo may name (each distinct; there are two tracks of a few kinds). */
 const MAX_AUTHORS = 16;
