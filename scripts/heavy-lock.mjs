@@ -1802,11 +1802,15 @@ export async function waitForMemory({
   log = (line) => console.error(line),
   now = Date.now,
   pause = (ms) => new Promise((r) => setTimeout(r, ms)),
+  stop = () => false,
 }) {
   if (need.needMb <= 0) return { ok: true, message: "memory check off" };
   const start = now();
   let lastReport = null;
   for (;;) {
+    // a signal (Ctrl-C) asks the wait to end: it does, before another reading or pause
+    if (stop())
+      return { ok: false, stopped: true, message: `stopped waiting for memory for ${what}` };
     const have = memory().available;
     if (have >= need.needMb) return { ok: true, message: `${have} MB available` };
     const t = now();

@@ -21,6 +21,10 @@ const {
   rendererLossSummary,
   lostFiles,
   runNotes,
+  runWithOomRetry,
+  handleSignal,
+  resetSignalsForTest,
+  removeScratch,
   oomRetry,
   OUTSIDE_LOSS,
   retryArgs,
@@ -599,6 +603,46 @@ describe("running a file again after the out-of-memory killer took its test app 
     expect(oomRetry({ code: 1, lost, notes: drag(["expected 3 to be 4", OUTSIDE]) })).toBeNull();
     // a file that failed with nothing to show for it can't tell
     expect(oomRetry({ code: 1, lost, notes: drag([]) })).toBeNull();
+  });
+
+  /**
+   * A fake vitest launch: each attempt writes the renderer losses and run notes the real one
+   * would (to the files the runner names in `vars`) and resolves its exit code.
+   */
+  const fakeLaunch = (attempts: Array<{ code: number; lost?: string[]; notes?: string }>) => {
+    const calls: string[][] = [];
+    const launch = async (args: string[], vars: Record<string, string>) => {
+      calls.push(args);
+      const a = attempts.shift() ?? { code: 0 };
+      const { appendFileSync } = await import("node:fs");
+      for (const f of a.lost ?? [])
+        appendFileSync(vars.KINETIC_RENDERER_LOSSES as string, `${loss(f)}\n`);
+      if (a.notes) appendFileSync(vars.KINETIC_RUN_NOTES as string, `${a.notes}\n`);
+      return a.code;
+    };
+    return { launch, calls };
+  };
+  const lostDrag = { code: 1, lost: ["app-drag.test.ts"], notes: run(["app-drag.test.ts"]) };
+
+  it("runWithOomRetry: a signal during the wait for memory ends it at once, with no second attempt (I2)", async () => {
+    resetSignalsForTest();
+    const { launch, calls } = fakeLaunch([lostDrag, { code: 0 }]);
+    let readings = 0;
+    const result = await runWithOomRetry(launch, ["app-drag"], "flock", {
+      // never enough: only the signal can end the wait
+      memory: () => {
+        readings++;
+        return { available: 0, total: 10_000 };
+      },
+      log: () => {},
+      onWait: () => setTimeout(() => handleSignal("SIGINT"), 20),
+    });
+    resetSignalsForTest();
+    removeScratch();
+    expect(calls).toHaveLength(1);
+    expect(result.code).toBe(130);
+    // the need's reading, then the wait's first: the signal ended the pause, not its 2 s step
+    expect(readings).toBe(2);
   });
 
   it("the out-of-memory loss's words are the ones a lost page step fails with", () => {

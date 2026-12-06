@@ -162,14 +162,21 @@ const FORWARDED =
  * display) replaces it, so a signal always reaches the child that is running.
  */
 let onSignal = (sig) => process.exit(128 + osConstants.signals[sig]);
-/** Set once a signal asks the run to end: no further attempt starts (runWithOomRetry). */
-let ending = false;
+/** The signal that asked the run to end, once one has: no further attempt starts (runWithOomRetry). */
+let ending = null;
 const signalOwner = (fn) => {
   onSignal = (sig) => {
-    ending = true;
+    ending ??= sig;
     fn(sig);
   };
 };
+/** What a forwarded signal does now (the signal owner's handler). */
+export const handleSignal = (sig) => onSignal(sig);
+/** Tests only: forgets a signal a test sent, and gives the default owner back. */
+export function resetSignalsForTest() {
+  ending = null;
+  onSignal = (sig) => process.exit(128 + osConstants.signals[sig]);
+}
 function takeSignals() {
   for (const s of FORWARDED) process.on(s, () => onSignal(s));
 }
@@ -214,7 +221,7 @@ async function runDirect(lock, extra, env = process.env, realDisplay = false) {
         resolve(exitCodeFor(code, sig));
       });
     });
-  const code = await runWithOomRetry(launch, extra, lock.mode);
+  const { code } = await runWithOomRetry(launch, extra, lock.mode);
   exitRun(lock, runs, code);
 }
 
@@ -670,7 +677,8 @@ const scratchPath = (what, ext) => {
   scratch.add(p);
   return p;
 };
-const removeScratch = () => {
+/** Removes this run's scratch files (exitRun does; tests of runWithOomRetry too). */
+export const removeScratch = () => {
   for (const p of scratch) rmSync(p, { force: true });
   scratch.clear();
 };
@@ -688,9 +696,11 @@ const fileList = (files) => files.join(", ");
  * only in files whose test app the out-of-memory killer ended (oomRetry), runs those files once
  * more after memory allows, and says so (#217). Not in CI (`mode` skip): no such killer there,
  * and the run's reporters stay as CI sets them. Resolves the run's exit code: the second
- * attempt's when there is one.
+ * attempt's when there is one, 128 + the signal's number when a signal ended the wait between
+ * them ({ code }).
  */
-async function runWithOomRetry(launch, extra, mode) {
+export async function runWithOomRetry(launch, extra, mode, o = {}) {
+  const { memory = memoryNow, log, onWait } = o;
   const attempt = async (args) => {
     const losses = scratchPath("renderer-losses", "jsonl");
     const notes = mode === "skip" ? null : scratchPath("run-notes", "jsonl");
@@ -707,25 +717,45 @@ async function runWithOomRetry(launch, extra, mode) {
   };
   const first = await attempt(extra);
   const files = mode === "skip" || ending ? null : oomRetry(first);
-  if (!files) return first.code;
+  if (!files) return { code: first.code };
   console.error(
     `out of memory: every failure of this run is in ${fileList(files)}, whose test app the ` +
       "out-of-memory killer ended; running it once more when memory allows",
   );
-  const mem = memoryNow();
+  const mem = memory();
   const need = memoryNeed({ jobMb: jobMemoryMb("files", { files: 1 }), totalMb: mem.total });
+  // no child runs between attempts: a signal ends the wait at once and the run with it (I2)
+  let wake = () => {};
+  const woken = new Promise((r) => {
+    wake = r;
+  });
+  const owner = onSignal;
+  signalOwner(() => wake());
+  onWait?.();
   const waited = await waitForMemory({
     need,
     what: `running ${fileList(files)} again`,
     maxWaitS: RETRY_MEMORY_WAIT_S,
+    memory,
+    ...(log ? { log } : {}),
+    stop: () => ending !== null,
+    pause: (ms) =>
+      Promise.race([
+        woken,
+        new Promise((r) => {
+          setTimeout(r, ms).unref?.();
+        }),
+      ]),
   });
-  if (ending) return first.code;
+  // the mode's own owner again (kwin keeps one for the whole run): a signal reaches attempt 2
+  onSignal = owner;
+  if (ending) return { code: 128 + (osConstants.signals[ending] ?? 2) };
   if (!waited.ok) {
     console.error(
       `out of memory: still short after ${RETRY_MEMORY_WAIT_S / 60} min; ` +
         `${fileList(files)} not run again`,
     );
-    return first.code;
+    return { code: first.code };
   }
   const again = await attempt(retryArgs(extra, files));
   console.error(
@@ -733,7 +763,7 @@ async function runWithOomRetry(launch, extra, mode) {
       ? `out of memory: ${fileList(files)} passed when run again; the failures above were the machine's, not the code's`
       : `out of memory: ${fileList(files)} failed again when run again (see above)`,
   );
-  return again.code;
+  return { code: again.code };
 }
 
 /** The time-history key of an integration run with these (vitest) arguments. */
@@ -863,7 +893,7 @@ async function runKwin(lock, kwin, extra) {
         resolve(exitCodeFor(code, sig));
       });
     });
-  done(await runWithOomRetry(launch, extra, lock.mode));
+  done((await runWithOomRetry(launch, extra, lock.mode)).code);
 }
 
 async function runXvfb(lock, xvfb, extra) {
@@ -899,7 +929,7 @@ async function runXvfb(lock, xvfb, extra) {
         resolve(exitCodeFor(code, sig));
       });
     });
-  const code = await runWithOomRetry(launch, extra, lock.mode);
+  const { code } = await runWithOomRetry(launch, extra, lock.mode);
   exitRun(lock, runs, code);
 }
 
