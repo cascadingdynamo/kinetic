@@ -308,9 +308,11 @@ export async function startDriver(
     if (notes.length > 0) throw new Error(`ending the app: ${notes.join("; ")}`);
   };
   /** Starts the app's own quit (`start`) and waits for its exit: a quit ends the session first,
-      its bounded steps included (the page and the writes share one deadline, the writes keep a
-      floor of half past it, then the log's slice: `endingBoundMs`, longer on a slow disk and on
-      Windows), so this hang guard is that plus the exit's own 3 s. */
+      its bounded steps included (the page and the writes share one deadline, the hidden wait,
+      #182; the writes keep a floor of half past it, then the log's slice: `endingBoundMs`,
+      longer on a slow disk and on Windows), so this hang guard is that plus the exit's own 3 s.
+      A slow disk (#165: one write took 12.9 s on a Windows runner) is waited out as the app
+      itself waits it out; the test adds no bound of its own. */
   const endBy = async (start: () => unknown) => {
     await endOrThrow(async () => {
       const t = setTimeout(() => child.kill("SIGKILL"), endingBoundMs(slowIoMs(env, false)) + 3000);
@@ -441,8 +443,8 @@ export async function startDriver(
         // on Windows, its files can't be removed (EPERM): `tearDown` waits for them.
         return r.pids;
       });
-      // the app's quit gave up on a write at its bound: a test reading the files would race it
-      // (what the ending logged says which step and which write held it)
+      // the app's quit gave up on a write at its bound (the hidden wait, #182): a test reading
+      // the files would race it (what the ending logged says which step and which write held it)
       if (written === false)
         throw new Error(
           `settings writes still running at quit: ${notes.join("; ") || "(no note)"}`,

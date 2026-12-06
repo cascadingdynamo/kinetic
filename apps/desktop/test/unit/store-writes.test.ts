@@ -123,6 +123,32 @@ describe("StateStore.update", () => {
   });
 });
 
+describe("StateStore.update writes only a change (#165)", () => {
+  it("an update that leaves the state as written (a layout or bounds saved again unchanged) writes nothing", async () => {
+    const { g, io } = gatedIo("state.json");
+    const { store } = await StateStore.load(dir, io);
+    const layout = { panels: { a: { x: 1 } } };
+    await store.update({ lastProject: "/p/0", layout });
+    expect(g.writes).toBe(1);
+    // the same values again, as new objects: nothing to write, and the caller still hears it
+    await store.update({ lastProject: "/p/0", layout: structuredClone(layout) });
+    await store.whenWritten();
+    expect(g.writes).toBe(1);
+    // a real change is written
+    await store.update({ lastProject: "/p/1" });
+    expect(g.writes).toBe(2);
+    expect(onDisk("state.json").lastProject).toBe("/p/1");
+  });
+
+  it("the first update of a run is always written (the file may not hold the state yet)", async () => {
+    const { g, io } = gatedIo("state.json");
+    const { store } = await StateStore.load(dir, io);
+    await store.update({ recent: [] });
+    expect(g.writes).toBe(1);
+    expect(onDisk("state.json").recent).toEqual([]);
+  });
+});
+
 describe("KeyedFile.update", () => {
   it("folds sets and removes made while a write is in flight into one write", async () => {
     const { g, io } = gatedIo("settings.json");
