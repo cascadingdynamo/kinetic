@@ -5,6 +5,7 @@ type HookName =
   | "__kineticLayout"
   | "__kineticPreview"
   | "__kineticSettled"
+  | "__kineticSpike"
   | "__kineticTest"
   | "__kineticToasts";
 type HookTarget = { kinetic?: { app?: { testHooks?: boolean } } } & object;

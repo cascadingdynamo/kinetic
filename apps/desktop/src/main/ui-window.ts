@@ -35,12 +35,65 @@ const SERVED: Record<string, { file: string; type: string }> = {
   "/render-worker.js": { file: "render-worker.js", type: "text/javascript; charset=utf-8" },
 };
 
+const SPIKE_WINDOW_HTML =
+  '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>spike</title></head><body></body></html>';
+
+/** SPIKE (#120): second windows opened by the page, by frame name. */
+export const spikeChildren = new Map<string, BrowserWindow>();
+
+/**
+ * SPIKE (#120): the frame name carries the variant: `<key>;preload=inherit|none|empty;offscreen=1;show=1`.
+ */
+function spikeOpen(
+  url: string,
+  frameName: string,
+  base: { partition: string; preload: string },
+): Electron.WindowOpenHandlerResponse {
+  if (!url.startsWith(`${UI_SCHEME}://app/window.html#`)) return { action: "deny" };
+  const flags = new Map(
+    frameName
+      .split(";")
+      .slice(1)
+      .map((kv) => kv.split("=") as [string, string]),
+  );
+  const preload = flags.get("preload") ?? "inherit";
+  const webPreferences: Electron.WebPreferences = {
+    partition: base.partition,
+    sandbox: true,
+    contextIsolation: true,
+    nodeIntegration: false,
+  };
+  if (preload === "none") webPreferences.preload = undefined as never;
+  if (preload === "empty") webPreferences.preload = "";
+  if (preload === "missing") webPreferences.preload = join(bundleDir, "no-such-preload.cjs");
+  if (flags.get("offscreen") === "1") webPreferences.offscreen = true;
+  if (preload === "bare")
+    // no webPreferences of our own: what Electron gives a child by default
+    return { action: "allow", overrideBrowserWindowOptions: { show: flags.get("show") === "1" } };
+  return {
+    action: "allow",
+    overrideBrowserWindowOptions: {
+      show: flags.get("show") === "1",
+      width: 480,
+      height: 360,
+      backgroundColor: WINDOW_BACKGROUND,
+      webPreferences,
+    },
+  };
+}
+
 const configured = new WeakSet<Session>();
 function configureSession(ses: Session, diag?: Diagnostics): void {
   if (configured.has(ses)) return;
   configured.add(ses);
   ses.protocol.handle(UI_SCHEME, async (req) => {
-    const served = SERVED[new URL(req.url).pathname];
+    const path = new URL(req.url).pathname;
+    // SPIKE (#120): an empty same-origin document for a second window
+    if (path === "/window.html")
+      return new Response(SPIKE_WINDOW_HTML, {
+        headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": UI_CSP },
+      });
+    const served = SERVED[path];
     if (!served) return new Response("not found", { status: 404 });
     const body = await readFile(join(bundleDir, served.file));
     return new Response(body, {
@@ -110,7 +163,18 @@ export function createUiWindow(o: UiWindowOptions = {}): BrowserWindow {
     },
   });
   const wc = win.webContents;
-  wc.setWindowOpenHandler(() => ({ action: "deny" }));
+  wc.setWindowOpenHandler((d) =>
+    o.testHooks
+      ? spikeOpen(d.url, d.frameName, {
+          partition: PARTITION,
+          preload: join(bundleDir, "ui-preload.cjs"),
+        })
+      : { action: "deny" },
+  );
+  wc.on("did-create-window", (child, details) => {
+    spikeChildren.set(details.frameName.split(";")[0] ?? details.frameName, child);
+    child.on("closed", () => spikeChildren.delete(details.frameName.split(";")[0] ?? ""));
+  });
   wc.on("will-navigate", (e) => e.preventDefault());
   wc.on("preload-error", (_e, _path, err) => {
     o.diagnostics?.log("error", "UI preload failed", { error: err.message });

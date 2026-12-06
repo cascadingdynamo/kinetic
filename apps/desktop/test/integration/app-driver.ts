@@ -20,6 +20,7 @@ import { StateStore } from "../../src/main/state.js";
 import { TEST_HIDDEN_WAIT_MS } from "../../src/main/store-flush.js";
 import { UI_URL } from "../../src/main/ui-window.js";
 import { startWindowApp } from "../../src/main/window-app.js";
+import { setSpikeMain, spikeOp } from "../../src/spike/driver-ops.js";
 import { BARRIER_INPUT, barrierIds } from "../../src/ui/test-hooks.js";
 import { trackMainWork, workTracker } from "./main-settled.js";
 import { rendererLoss } from "./renderer-loss.js";
@@ -58,6 +59,7 @@ type Cmd =
   | { id: number; cmd: "axNode"; selector: string }
   | { id: number; cmd: "crashRenderer" }
   | { id: number; cmd: "rendererPid" }
+  | { id: number; cmd: "spike"; op: string; key?: string; args?: unknown[] }
   | { id: number; cmd: "reload"; timeoutMs: number }
   | { id: number; cmd: "quit" };
 
@@ -297,7 +299,11 @@ startWindowApp({
   onFolder: (f) => folders.push(f),
   // KINETIC_WINDOW_MODE=hidden: a hidden normal window (GPU canvas, as the render host's), for
   // pixel comparisons with export; it gets no animation frames or input, unlike off-screen.
-  ...(process.env.KINETIC_WINDOW_MODE === "hidden" ? { hidden: true } : { offscreen: true }),
+  ...(process.env.KINETIC_WINDOW_MODE === "hidden"
+    ? { hidden: true }
+    : process.env.KINETIC_WINDOW_MODE === "real" // SPIKE: a real shown window (virtual display)
+      ? {}
+      : { offscreen: true }),
   size,
   testHooks: process.env.KINETIC_TEST_HOOKS !== "0",
   ...(userDataDir ? { userDataDir } : {}),
@@ -341,6 +347,7 @@ startWindowApp({
     ? { settingsFile: process.env.KINETIC_TEST_SETTINGS_FILE }
     : {}),
 }).then((app) => {
+  setSpikeMain(app.window);
   if (delayOpen) {
     // the path a later launch's folder takes (the first instance's second-instance event)
     setTimeout(
@@ -706,6 +713,8 @@ startWindowApp({
         return { ok: true };
       case "rendererPid":
         return wc.getOSProcessId();
+      case "spike":
+        return await spikeOp(c);
       case "quit":
         throw new Error("quit is answered by the app's quit itself");
     }

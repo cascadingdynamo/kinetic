@@ -366,6 +366,8 @@ export interface AppHarness {
   userDataDir: string;
   /** The diagnostics folder this launch writes to. */
   diagnosticsDir: string;
+  /** SPIKE (#120): main's side of the second-window spike (app-driver.ts spikeOp). */
+  spike(op: string, key?: string, args?: unknown[]): Promise<unknown>;
 }
 
 /**
@@ -392,7 +394,7 @@ export async function launchApp(o: {
    * "shown": off-screen too, but the window is marked shown (`isVisible()` true), so what acts
    * only on a visible window runs, such as the ending's hide; nothing appears on a screen.
    */
-  mode?: "offscreen" | "hidden" | "shown";
+  mode?: "offscreen" | "hidden" | "shown" | "real";
   /** Exposes the window.__kinetic* handles (default true); false is a normal launch. */
   testHooks?: boolean;
   /** Extra command-line switches for Electron (e.g. "--no-sandbox"). */
@@ -440,7 +442,9 @@ export async function launchApp(o: {
       KINETIC_WINDOW_SIZE: JSON.stringify({ width: o.size[0], height: o.size[1] }),
       ...(o.folder ? { KINETIC_FOLDER: o.folder } : {}),
       ...(o.testHooks === false ? { KINETIC_TEST_HOOKS: "0" } : {}),
-      ...(o.mode === "hidden" || o.mode === "shown" ? { KINETIC_WINDOW_MODE: o.mode } : {}),
+      ...(o.mode === "hidden" || o.mode === "shown" || o.mode === "real"
+        ? { KINETIC_WINDOW_MODE: o.mode }
+        : {}),
       ...(o.openDelayMs ? { KINETIC_TEST_OPEN_DELAY_MS: String(o.openDelayMs) } : {}),
       ...(o.localesDir ? { KINETIC_TEST_LOCALES_DIR: o.localesDir } : {}),
       ...(o.settingsFile ? { KINETIC_TEST_SETTINGS_FILE: o.settingsFile } : {}),
@@ -608,6 +612,14 @@ export async function launchApp(o: {
     },
     async rendererPid() {
       return await driver.call<number>({ cmd: "rendererPid" });
+    },
+    async spike(op, key, args) {
+      return await driver.call({
+        cmd: "spike",
+        op,
+        ...(key ? { key } : {}),
+        ...(args ? { args } : {}),
+      });
     },
     async signal(sig) {
       await driver.signal(sig);

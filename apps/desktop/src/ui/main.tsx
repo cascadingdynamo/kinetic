@@ -5,6 +5,7 @@ import "./look/index.css";
 import { createElement, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { registerBuiltInTemplates, registerTemplate } from "../shared/templates/index.js";
+import { installSpikeWindow } from "../spike/window.js";
 import { registerDefaultCommands } from "./commands/defaults.js";
 import { openSettings, setOverlay } from "./commands/overlays.js";
 import { commandTestDoor } from "./commands/test-door.js";
@@ -54,6 +55,7 @@ exposeSmokeTexts(window);
 
 // A handle for the integration tests (and devtools): the preview worker, the loaded project and
 // the store.
+installSpikeWindow();
 exposeForTests("__kineticPreview", {
   PreviewWorker,
   load: () => useStore.getState().project?.load,

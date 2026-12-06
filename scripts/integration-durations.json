@@ -30,6 +30,7 @@
     "app-scrub-setting.test.ts": 43,
     "app-settings.test.ts": 479,
     "app-shell.test.ts": 257,
+    "app-spike-window.test.ts": 30,
     "app-space-rule.test.ts": 104,
     "app-tab-overflow.test.ts": 337,
     "app-values.test.ts": 316,
