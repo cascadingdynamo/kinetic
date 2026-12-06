@@ -74,6 +74,7 @@ type WinOp =
   | { op: "capture"; rect?: { x: number; y: number; width: number; height: number } }
   | { op: "title" }
   | { op: "close" }
+  | { op: "destroy" }
   | { op: "bounds" }
   | { op: "setBounds"; bounds: { x: number; y: number; width: number; height: number } }
   | { op: "focused" }
@@ -598,6 +599,10 @@ startWindowApp({
         // as the OS's close button does; a close the host holds leaves it open
         w.close();
         return { open: !w.isDestroyed() };
+      case "destroy":
+        // main closes it on its own (its close backstop, say): no unload runs, so no pagehide
+        w.destroy();
+        return { ok: true };
       case "bounds":
         return w.getBounds();
       case "setBounds":

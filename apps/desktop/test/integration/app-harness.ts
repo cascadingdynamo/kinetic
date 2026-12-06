@@ -247,6 +247,8 @@ export interface WindowDriver {
   title(): Promise<string>;
   /** Asks the window to close, as the OS's close button does; true when it is still open after. */
   closeWindow(): Promise<boolean>;
+  /** Main destroys the window on its own (as its close backstop does): no unload, no pagehide. */
+  destroy(): Promise<void>;
   bounds(): Promise<{ x: number; y: number; width: number; height: number }>;
   /** Moves and resizes the window, as a user would; resolves with its bounds after. */
   setBounds(b: { x: number; y: number; width: number; height: number }): Promise<{
@@ -688,6 +690,7 @@ export async function launchApp(o: {
           Buffer.from(await step<string>({ op: "capture", ...(rect ? { rect } : {}) }), "base64"),
         title: () => step({ op: "title" }),
         closeWindow: async () => (await step<{ open: boolean }>({ op: "close" })).open,
+        destroy: async () => void (await step({ op: "destroy" })),
         bounds: () => step({ op: "bounds" }),
         setBounds: (bounds) => step({ op: "setBounds", bounds }),
         focused: () => step({ op: "focused" }),

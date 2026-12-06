@@ -262,6 +262,48 @@ describe("closing", () => {
     expect(s.unmounted).toEqual(["acme.notes:1"]);
   });
 
+  it("a window main closed with no pagehide is gone wherever the layer looks (R1)", async () => {
+    const s = setup();
+    reg.registerWindowKind(kind("settings", { single: true }));
+    reg.registerWindowKind(kind("acme.notes"));
+    const heard = vi.fn();
+    s.layer.subscribeWindows(heard);
+    await s.layer.openWindow("settings");
+    await s.layer.openWindow("acme.notes");
+    // main destroyed both (the backstop, an unanswered X): no unload ran, so no pagehide
+    (s.children.get("settings") as FakeWin).closed = true;
+    (s.children.get("acme.notes:1") as FakeWin).closed = true;
+    expect(s.layer.getWindow("acme.notes:1")).toBeUndefined();
+    expect(keys(s.layer)).toEqual([]);
+    expect(s.unmounted).toEqual(["settings", "acme.notes:1"]);
+    await settle();
+    expect(heard).toHaveBeenCalled();
+    // a single kind opens again: a new window, not the dead one focused
+    const again = await s.layer.openWindow("settings");
+    expect(again.win).toBe(s.children.get("settings"));
+    expect(again.win.closed).toBe(false);
+    expect(s.open).toHaveBeenCalledTimes(3);
+    expect(keys(s.layer)).toEqual(["settings"]);
+    // a late pagehide of the dead one changes nothing
+    expect(s.unmounted).toEqual(["settings", "acme.notes:1"]);
+  });
+
+  it("a close request for a window main already closed asks nothing; blur skips it (R1)", async () => {
+    const s = setup();
+    const asked = vi.fn();
+    reg.registerWindowKind(kind("acme.asks", { onCloseRequest: asked }));
+    s.layer.start();
+    await s.layer.openWindow("acme.asks");
+    const w = s.children.get("acme.asks:1") as FakeWin;
+    w.closed = true;
+    s.layer.blurWindows();
+    expect(w.blurred).toEqual([]);
+    s.requestClose("acme.asks:1");
+    await settle();
+    expect(asked).not.toHaveBeenCalled();
+    expect(s.unmounted).toEqual(["acme.asks:1"]);
+  });
+
   it("the user's close runs the kind's onCloseRequest, or closes it when the kind has none", async () => {
     const s = setup();
     const asked: string[] = [];

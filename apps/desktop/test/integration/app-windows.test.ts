@@ -373,6 +373,19 @@ describe("the window registry", () => {
     expect(await app.allWindows()).toBe(1);
   });
 
+  it("a window main closes on its own is gone for the page, and its kind opens again", async () => {
+    app = await launchApp({ size: [800, 600] });
+    await app.ui(`${W}.registerKind({ id: "test.solo", single: true, title: "Solo window" })`);
+    await app.ui(`${W}.open("test.solo")`);
+    await app.win("test.solo").destroy();
+    expect(await app.windows()).toEqual([]);
+    // no pagehide reached the page: it finds the window closed when it looks
+    expect(await app.ui(`${W}.keys()`)).toEqual([]);
+    expect(await app.ui(`${W}.open("test.solo")`)).toBe("test.solo");
+    expect(await app.windows()).toEqual(["test.solo"]);
+    expect(await app.win("test.solo").ui("document.title")).toBe("Solo window");
+  });
+
   it("removing a kind closes its windows without asking it", async () => {
     app = await launchApp({ size: [800, 600] });
     await app.ui(`${W}.registerKind({ id: "test.gone", held: true })`);

@@ -138,8 +138,9 @@ export function createWindowLayer(deps: WindowLayerDeps): WindowLayer {
     notify();
   };
 
-  /** The window is gone (closed by the page, by main, or its kind removed): forgotten once. */
-  const forget = (key: string) => {
+  /** The window is gone (closed by the page, by main, or its kind removed): forgotten once.
+      `later`: listeners hear of it after this task (a read of the list found it closed). */
+  const forget = (key: string, later = false) => {
     const e = live.get(key);
     if (!e) return;
     live.delete(key);
@@ -151,7 +152,23 @@ export function createWindowLayer(deps: WindowLayerDeps): WindowLayer {
     } catch (error) {
       report(error);
     }
-    changed();
+    list = [...live.values()].map((x) => x.ref);
+    if (later) queueMicrotask(notify);
+    else notify();
+  };
+
+  /**
+   * Forgets every window that has closed. `pagehide` is the prompt path, but a window main
+   * destroys on its own (the close backstop, an unanswered X) runs no unload, so every read of
+   * the open windows checks `closed` too.
+   */
+  const sweep = () => {
+    for (const [key, e] of [...live]) if (e.ref.win.closed) forget(key, true);
+  };
+  /** The open window of `key`, once closed ones are forgotten. */
+  const liveEntry = (key: string) => {
+    sweep();
+    return live.get(key);
   };
 
   const nextKey = (id: string) => {
@@ -246,7 +263,7 @@ export function createWindowLayer(deps: WindowLayerDeps): WindowLayer {
       const key = kind.single ? kind.id : (o.key ?? nextKey(kind.id));
       if (!WINDOW_KEY.test(key) || key === MAIN_WINDOW)
         throw new Error(`openWindow("${kindId}"): "${key}" is not a window key`);
-      const open = live.get(key);
+      const open = liveEntry(key);
       if (open) {
         open.ref.focus();
         return open.ref;
@@ -263,8 +280,11 @@ export function createWindowLayer(deps: WindowLayerDeps): WindowLayer {
     },
     closeWindow,
     focusWindow,
-    getWindow: (key) => live.get(key)?.ref,
-    listWindows: () => list,
+    getWindow: (key) => liveEntry(key)?.ref,
+    listWindows: () => {
+      sweep();
+      return list;
+    },
     subscribeWindows(fn) {
       listeners.add(fn);
       return () => {
@@ -272,9 +292,9 @@ export function createWindowLayer(deps: WindowLayerDeps): WindowLayer {
       };
     },
     currentWindowKey: () => current,
-    keepOnTop: (key) => onTop.has(key),
+    keepOnTop: (key) => liveEntry(key) !== undefined && onTop.has(key),
     setKeepOnTop(key, on) {
-      const e = live.get(key);
+      const e = liveEntry(key);
       if (!e || !getWindowKind(e.ref.kind)?.keepOnTop || onTop.has(key) === on) return;
       if (on) onTop.add(key);
       else onTop.delete(key);
@@ -282,7 +302,7 @@ export function createWindowLayer(deps: WindowLayerDeps): WindowLayer {
       void deps.bridge.setKeepOnTop(key, on).catch(report);
     },
     async handleCloseRequest(key) {
-      const e = live.get(key);
+      const e = liveEntry(key);
       if (!e) {
         // a window this page never opened (or has forgotten): nothing holds it
         await deps.bridge.close(key);
@@ -309,6 +329,7 @@ export function createWindowLayer(deps: WindowLayerDeps): WindowLayer {
       );
     },
     blurWindows() {
+      sweep();
       for (const e of live.values()) {
         try {
           (e.ref.win.document.activeElement as HTMLElement | null)?.blur?.();
