@@ -11,13 +11,17 @@
  * Nothing is written then. A project open in the app sees the write as another program's save:
  * one entry in its history, which Undo takes back.
  *
- * Every write is undoable without the app too (hard rule 3): just before it, `applyCalls` takes a
- * snapshot of the project as it was (`ProjectSnapshots`, as the app's writes do), with no
+ * Every write is undoable without the app too (hard rule 3): before it, `applyCalls` takes a
+ * snapshot of the project as it was (`ProjectSnapshots`, as the app's writes do), from its own
+ * read and before the write lock, which then covers only the write's read, compare and rename;
+ * when that read finds another program's save since, the snapshot of it is taken then. With no
  * 10-minute spacing: none is added when the newest one on disk (by its number) already holds
  * these files, so a run of batches costs one copy per change. The result names it, so an agent
  * can say where to restore from; a snapshot that can't be taken never stops the write (its reason
  * is reported instead).
  */
+
+import { join } from "node:path";
 import {
   getOperation,
   type OperationCall,
@@ -25,9 +29,10 @@ import {
   publicOperationTypes,
   type Touched,
 } from "@kinetic/project";
+import { ioOf } from "./atomic-file.js";
 import type { FileIo } from "./keyed-file.js";
 import { LOCAL_DIR, ProjectLocalPrefs } from "./project-local.js";
-import { applyProjectBatch } from "./project-write.js";
+import { applyProjectBatch, plannedWrite } from "./project-write.js";
 import { projectPrefProblem } from "./settings.js";
 import {
   ProjectSnapshots,
@@ -188,10 +193,23 @@ export async function applyCalls(
 ): Promise<ApplyResult> {
   const { prefs } = await ProjectLocalPrefs.load(dir, io);
   const snapshots = new ProjectSnapshots(dir, { io, kept: () => snapshotsKeptOf(prefs.values()) });
+  // every write, not every 10 minutes: the CLI has no history to undo with. The snapshot is taken
+  // first, from this run's own read, outside the write lock (a copy of the components can take a
+  // while, and the lock holds other Kinetic windows' writes): only when the batch would write
   let taken: SnapshotResult | undefined;
+  let snapped: Buffer | undefined;
+  const ioAll = ioOf(io);
+  const read = await ioAll.readFile(join(dir, "project.json")).catch(() => undefined);
+  const plan = read === undefined ? null : plannedWrite(read, calls, ctx);
+  if (read !== undefined && plan !== null) {
+    taken = await snapshots.take(plan.upgrade ? "upgrade" : "edit", read);
+    snapped = read;
+  }
   const r = await applyProjectBatch(dir, calls, io, projectPrefProblem, undefined, ctx, undefined, {
-    // every write, not every 10 minutes: the CLI has no history to undo with
+    // the write's own read, under the lock: another program saved in between, so the snapshot
+    // taken is not the project just before this write; take that one now
     beforeWrite: async (w) => {
+      if (snapped !== undefined && w.bytes.equals(snapped)) return;
       taken = await snapshots.take(w.upgrade ? "upgrade" : "edit", w.bytes);
     },
   });

@@ -4,7 +4,7 @@
  * the call's index, its type, where in the batch file, and what would be accepted; nothing is
  * written then. Each test works in its own temp folder.
  */
-import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { BUILTIN_COMPONENTS } from "@kinetic/engine";
 import {
@@ -158,6 +158,58 @@ describe("applyCalls", () => {
     // a batch that changes nothing writes nothing and takes no snapshot
     const none = await applyCalls(dir, move(160), ctx());
     expect(none).toEqual({ ok: true, written: false, changed: [] });
+    expect(readdirSync(join(dir, ".kinetic", "snapshots"))).toHaveLength(2);
+  });
+
+  it("the snapshot is taken from its own read before the write lock, which covers only the write (review)", async () => {
+    const lock = join(dir, ".kinetic", "write.lock");
+    /** Whether the write lock was held at each step of the snapshot's copy. */
+    const lockedWhileCopying: boolean[] = [];
+    const copying = (path: string) => {
+      if (path.includes("snapshots")) lockedWhileCopying.push(existsSync(lock));
+    };
+    const r = await applyCalls(
+      dir,
+      [{ type: "moveClip", payload: { clip: "box", from: 150 } }],
+      ctx(),
+      {
+        writeFile: async (path, data) => {
+          copying(path);
+          writeFileSync(path, data);
+        },
+        writeNew: async (path, data) => {
+          copying(path);
+          writeFileSync(path, data, { flag: "wx" });
+        },
+      },
+    );
+    if (!r.ok || !r.snapshot || !("path" in r.snapshot)) throw new Error("no snapshot");
+    expect(readFileSync(join(dir, r.snapshot.path, "project.json"), "utf8")).toBe(TEXT);
+    expect(lockedWhileCopying.length).toBeGreaterThan(0);
+    expect(lockedWhileCopying).not.toContain(true);
+  });
+
+  it("another program's save between the snapshot and the write is caught: the snapshot named is the file just before the write", async () => {
+    const theirs = TEXT.replace('"durationFrames": 300', '"durationFrames": 299');
+    expect(theirs).not.toBe(TEXT);
+    let reads = 0;
+    const r = await applyCalls(
+      dir,
+      [{ type: "moveClip", payload: { clip: "box", from: 150 } }],
+      ctx(),
+      {
+        readFile: async (path) => {
+          // the write's own read, after the snapshot of the first: another program saved first
+          if (path === file() && ++reads === 2) writeFileSync(file(), theirs);
+          return readFileSync(path);
+        },
+      },
+    );
+    if (!r.ok || !r.snapshot || !("path" in r.snapshot)) throw new Error("no snapshot");
+    expect(readFileSync(join(dir, r.snapshot.path, "project.json"), "utf8")).toBe(theirs);
+    // their save kept, and this change made on it
+    const doc = JSON.parse(readFileSync(file(), "utf8"));
+    expect([doc.settings.durationFrames, doc.tracks[1].clips[1].from]).toEqual([299, 150]);
     expect(readdirSync(join(dir, ".kinetic", "snapshots"))).toHaveLength(2);
   });
 

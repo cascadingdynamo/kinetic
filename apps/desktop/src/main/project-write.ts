@@ -438,6 +438,31 @@ export async function applyProjectOperation(
 }
 
 /**
+ * What a write of `calls` on project.json read as `bytes` would do, worked out without writing or
+ * locking: null when it would be refused or change nothing, else whether it upgrades an older
+ * format. For work a caller does before the write, outside its lock (`kinetic apply`'s snapshot).
+ * The run uses its own ids (`ctx`'s are left for the write).
+ */
+export function plannedWrite(
+  bytes: Buffer,
+  calls: readonly OperationCall[],
+  ctx: OperationContext,
+): { upgrade: boolean } | null {
+  let text: string;
+  try {
+    text = UTF8.decode(bytes);
+  } catch {
+    return null;
+  }
+  if (readOnlyRefusal(text) ?? checkProject(text, calls)) return null;
+  const base = baseText(text);
+  if (!("text" in base)) return null;
+  const r = applyBatchToText(base.text, calls, { ...ctx, newId: createOperationContext().newId });
+  if ("problem" in r || r.touched.length === 0) return null;
+  return { upgrade: base.upgrade };
+}
+
+/**
  * Runs `calls` as one batch (`applyBatch`: all or nothing) on `<dir>/project.json` and writes the
  * result once, as `applyProjectOperation` does for one call; every undo call is checked
  * (`checkInverse`). A batch that changes nothing writes nothing (`touched` is empty, no `exact`).
