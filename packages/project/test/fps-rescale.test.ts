@@ -14,6 +14,7 @@ import {
   applyOperation,
   FRAME_FIELD_PATHS,
   frameFields,
+  type OperationCall,
   type OperationContext,
   type ProjectDoc,
   projectSchema,
@@ -328,36 +329,91 @@ describe("the undo of a frame rate change, value by value", () => {
     return d;
   };
 
-  it("keeps a clip added on another track and a new background since", () => {
+  it("keeps a new background since, without asking (a value that isn't timing)", () => {
     const before = withEmptyTrack();
     const ctx = testContext();
     const r = applyOperation(before, { type: "updateSettings", payload: { fps: 24 } }, ctx);
     if ("problem" in r) throw new Error(r.problem);
-    const later = applyBatch(
+    const later = applyOperation(
       r.doc,
-      [
-        {
-          type: "addClip",
-          payload: {
-            track: "t2",
-            clip: { id: "new", component: "Box", from: 0, duration: 10, props: {} },
-          },
-        },
-        { type: "updateSettings", payload: { background: "#ff0000" } },
-      ],
+      { type: "updateSettings", payload: { background: "#ff0000" } },
       ctx,
     );
     if ("problem" in later) throw new Error(later.problem);
-    // nothing the later change touched is in the undo's reach: the history doesn't ask
     const reach = [...touchedValues(before, r.doc), ...undoReach([r.inverse])];
     expect(touchesOverlap(reach, touchedValues(r.doc, later.doc))).toBe(false);
     const back = applyOperation(later.doc, r.inverse, ctx);
     if ("problem" in back) throw new Error(back.problem);
     expect((back.doc.settings as Obj).fps).toBe(30);
     expect((back.doc.settings as Obj).background).toBe("#ff0000");
-    expect(clipsOf(back.doc).new).toBeDefined();
-    const { new: _added, ...rest } = clipsOf(back.doc);
-    expect(rest).toEqual(clipsOf(before));
+    expect(clipsOf(back.doc)).toEqual(clipsOf(before));
+  });
+
+  /**
+   * The rescale changes the meaning of every frame value, so its undo reaches every frame value
+   * of the project, not only the ones it rewrote (review r3 R-I1, controller ruling): a later
+   * timing change by anyone makes the history ask ("Undo both changes?") instead of mixing two
+   * rates or failing on an overlap.
+   */
+  describe("reaches every frame value: a later timing change makes the history ask", () => {
+    // c1 0..30 and c2 30..60 at 30 fps; 0..24 and 24..48 at 24
+    const pair = (): ProjectDoc => {
+      const d = minimal();
+      d.tracks = [
+        { id: "t1", name: "Main", kind: "visual", clips: [clip("c1", 0, 30), clip("c2", 30, 30)] },
+        { id: "t2", name: "Over", kind: "visual", clips: [] },
+      ];
+      return d;
+    };
+    const asks = (later: (d: ProjectDoc, ctx: OperationContext) => ProjectDoc) => {
+      const before = pair();
+      const ctx = testContext();
+      const r = applyOperation(before, { type: "updateSettings", payload: { fps: 24 } }, ctx);
+      if ("problem" in r) throw new Error(r.problem);
+      const reach = [...touchedValues(before, r.doc), ...undoReach([r.inverse])];
+      return touchesOverlap(reach, touchedValues(r.doc, later(r.doc, ctx)));
+    };
+    const run = (d: ProjectDoc, call: OperationCall, ctx: OperationContext) => {
+      const r = applyOperation(d, call, ctx);
+      if ("problem" in r) throw new Error(r.problem);
+      return r.doc;
+    };
+
+    it("a clip added after it (at 24 fps timing, right after c2)", () => {
+      const clipAg = { id: "ag", component: "Box", from: 48, duration: 24, props: {} };
+      expect(
+        asks((d, ctx) => run(d, { type: "addClip", payload: { track: "t1", clip: clipAg } }, ctx)),
+      ).toBe(true);
+    });
+    it("a clip added on another track", () => {
+      const clipAg = { id: "ag", component: "Box", from: 0, duration: 10, props: {} };
+      expect(
+        asks((d, ctx) => run(d, { type: "addClip", payload: { track: "t2", clip: clipAg } }, ctx)),
+      ).toBe(true);
+    });
+    it("a clip whose start the rescale left alone (0 is 0 at every rate), moved", () => {
+      expect(
+        asks((d, ctx) => run(d, { type: "moveClip", payload: { clip: "c1", from: 100 } }, ctx)),
+      ).toBe(true);
+    });
+    it("a prop that may count frames, set (#269: its unit isn't known here)", () => {
+      expect(
+        asks((d, ctx) =>
+          run(
+            d,
+            { type: "setProp", payload: { clip: "c1", path: ["props", "size"], value: 7 } },
+            ctx,
+          ),
+        ),
+      ).toBe(true);
+    });
+    it("a clip's name is no timing: no question", () => {
+      expect(
+        asks((d, ctx) =>
+          run(d, { type: "setClipMeta", payload: { clip: "c1", name: "Title" } }, ctx),
+        ),
+      ).toBe(false);
+    });
   });
 
   it("reaches each value it puts back: a later move of a rescaled clip makes the history ask", () => {

@@ -12,6 +12,7 @@
  * more than `MAX_TOUCHED` values touches the whole project (`{ path: [] }`). Code files are
  * named by file (`{ file }`); the Code panel's entries use that form.
  */
+import { FRAME_FIELD_PATHS, FRAME_PROP_PATHS } from "./frame-values.js";
 import type { ProjectDoc } from "./operations/types.js";
 
 export type Touched = { clip?: string; path: string[] } | { file: string };
@@ -204,6 +205,18 @@ export function changedValues(
 
 const isFile = (t: Touched): t is { file: string } => "file" in t;
 
+/**
+ * In a reach (never in what a change touched): any clip id, or any one member name or list id but
+ * not a "#" one ("#order", "#place": an order or a place isn't a value inside).
+ */
+const ANY = "#any";
+
+const sameName = (a: string, b: string): boolean =>
+  a === b || (a === ANY && !b.startsWith("#")) || (b === ANY && !a.startsWith("#"));
+
+const sameClip = (a: string | undefined, b: string | undefined): boolean =>
+  a === b || (a !== undefined && b !== undefined && (a === ANY || b === ANY));
+
 function overlaps(x: Touched, y: Touched): boolean {
   if (isFile(x) || isFile(y)) return isFile(x) && isFile(y) && x.file === y.file;
   if (
@@ -211,11 +224,29 @@ function overlaps(x: Touched, y: Touched): boolean {
     (y.clip === undefined && y.path.length === 0)
   )
     return true;
-  if (x.clip !== y.clip) return false;
+  if (!sameClip(x.clip, y.clip)) return false;
   const n = Math.min(x.path.length, y.path.length);
-  for (let i = 0; i < n; i++) if (x.path[i] !== y.path[i]) return false;
+  for (let i = 0; i < n; i++) if (!sameName(x.path[i] as string, y.path[i] as string)) return false;
   return true;
 }
+
+/**
+ * Every frame value of a project, as a reach: the rate, each member the schema marks
+ * (`FRAME_FIELD_PATHS`), each prop that may count frames (`FRAME_PROP_PATHS`), and each clip that
+ * enters or leaves a track (a clip's timing is in it). A clip's members are named inside any clip.
+ */
+const FRAME_REACH: readonly Touched[] = Object.freeze(
+  (() => {
+    const out: Touched[] = [{ path: ["settings", "fps"] }, { path: ["tracks", ANY, "clips"] }];
+    for (const f of [...FRAME_FIELD_PATHS, ...FRAME_PROP_PATHS]) {
+      const parts = f.split(".").map((k) => (k === "*" ? ANY : k));
+      if (parts[0] === "tracks" && parts[2] === "clips")
+        out.push({ clip: ANY, path: parts.slice(4) });
+      else out.push({ path: parts });
+    }
+    return out;
+  })(),
+);
 
 /** True when a value of `a` is a value of `b`, or holds one or sits inside one. */
 export function touchesOverlap(a: readonly Touched[], b: readonly Touched[]): boolean {
@@ -225,8 +256,8 @@ export function touchesOverlap(a: readonly Touched[], b: readonly Touched[]): bo
 /**
  * What running `calls` (an entry's undo, or while undone its redo) puts back whole, beyond the
  * values it names leaf by leaf: a restored value at its path (`restoreValue` writes the whole
- * value there, every key of an animated prop or every member of an object), each value a
- * frame rate change's undo puts back (`restoreTiming`), each asset `restoreAsset` puts back, each clip a
+ * value there, every key of an animated prop or every member of an object), every frame value
+ * of the project for a frame rate change's undo or redo (`restoreTiming`), each asset `restoreAsset` puts back, each clip a
  * `replaceClips` takes out or puts in, each member a `restoreMembers` puts back, a pref, and the
  * whole project for a whole document (`replaceDocument`). A later change to anything here is
  * taken back by running them, so the history asks first (plan Task 18, fix round 1). Calls of
@@ -271,6 +302,9 @@ export function undoReach(calls: readonly { type: string; payload: unknown }[]):
                 ? { clip: v.clip, path: v.path.map(String) }
                 : { path: v.path.map(String) },
             );
+        // a rate change changes the meaning of every frame value, not only the ones it rewrote
+        // (review r3 R-I1): a later timing change anywhere makes the history ask first
+        out.push(...FRAME_REACH);
         break;
       case "restoreAsset": {
         const ids = new Set<string>();

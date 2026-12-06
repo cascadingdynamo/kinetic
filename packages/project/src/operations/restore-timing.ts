@@ -76,7 +76,8 @@ const name = (v: TimingValue) => [...(v.clip ? [`clip "${v.clip}"`] : []), ...v.
  * Internal (the undo and redo of a frame rate change, #107): puts back each value the rescale
  * changed, one by one, and nothing else, so a later change to another value (a clip added on
  * another track, the background) stays. A value whose clip or holder is gone refuses it; the
- * history asks first when a later change touched one of these values (`undoReach`). The inverse
+ * history asks first when a later change touched any frame value (`undoReach`: a rate change
+ * changes the meaning of all timing). The inverse
  * puts back what it replaced, value by value.
  */
 export const restoreTiming: Operation<RestoreTimingPayload> = {

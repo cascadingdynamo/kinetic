@@ -87,6 +87,16 @@ export function frameFields(schema: z.ZodType): string[] {
 /** project.json's frame members (see `frameFields`). */
 export const FRAME_FIELD_PATHS: readonly string[] = Object.freeze(frameFields(projectSchema));
 
+/**
+ * Where props that may count frames sit (#269): a clip's own props and its modifiers' props, the
+ * ones `rescaleFrames` reads with the prop tables. Whether one does depends on its unit, which
+ * only the prop tables know, so a reach over every frame value takes them all.
+ */
+export const FRAME_PROP_PATHS: readonly string[] = Object.freeze([
+  "tracks.*.clips.*.props.*",
+  "tracks.*.clips.*.modifiers.*.props.*",
+]);
+
 /** Of a union, the option a value is: by its discriminator, else the first that accepts it. */
 function optionFor(d: Def, value: unknown): z.ZodType | undefined {
   const options = d.options ?? [];

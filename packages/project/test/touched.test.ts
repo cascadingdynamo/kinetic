@@ -8,6 +8,7 @@ import {
   applyBatch,
   applyOperation,
   createOperationContext,
+  FRAME_FIELD_PATHS,
   getOperation,
   type OperationCall,
   operationTypes,
@@ -185,7 +186,12 @@ describe("undoReach: what undo calls put back whole (Task 18 fix round 1)", () =
           { clip: "X", path: ["from"] },
         ],
       },
-      reach: [{ path: ["settings", "fps"] }, { clip: "X", path: ["from"] }],
+      // every frame value of the project, not only the ones it puts back (R-I1): see below
+      reach: [
+        { path: ["settings", "fps"] },
+        { clip: "X", path: ["from"] },
+        ...undoReach([{ type: "restoreTiming", payload: { values: [] } }]),
+      ],
     },
     restoreAsset: {
       payload: { assets: [{ asset: { id: "logo", type: "image", path: "a.png" }, index: 0 }] },
@@ -198,6 +204,44 @@ describe("undoReach: what undo calls put back whole (Task 18 fix round 1)", () =
     expect(internal.sort()).toEqual(Object.keys(INTERNAL_REACH).sort());
     for (const [type, { payload, reach }] of Object.entries(INTERNAL_REACH))
       expect(undoReach([{ type, payload }]), type).toEqual(reach);
+  });
+
+  /**
+   * A frame rate change's undo or redo (`restoreTiming`) changes the meaning of every frame value
+   * of the project (review r3 R-I1, controller ruling), so it reaches each one, whatever values
+   * it names: a later change to any of them, by anyone, makes the history ask first. The frame
+   * values come from the schema's marks (`FRAME_FIELD_PATHS`), so a new marked member is in
+   * reach with no change here; a component's or modifier's props may count frames (#269).
+   */
+  it("a frame rate change's restore reaches every frame value of the project", () => {
+    const reach = undoReach([{ type: "restoreTiming", payload: { values: [] } }]);
+    const at = (dotted: string): Touched => {
+      const parts = dotted.split(".").map((k) => (k === "*" ? "k_1" : k));
+      if (parts[0] !== "tracks") return { path: parts };
+      // tracks.*.clips.*.<in the clip>: named by the clip's id
+      expect(parts.slice(0, 4)).toEqual(["tracks", "k_1", "clips", "k_1"]);
+      return { clip: "c9", path: parts.slice(4) };
+    };
+    for (const f of FRAME_FIELD_PATHS) expect(touchesOverlap(reach, [at(f)]), f).toBe(true);
+    for (const t of [
+      { path: ["settings", "fps"] },
+      { clip: "c9", path: [] },
+      { path: ["tracks", "t9", "clips", "c9"] },
+      { path: ["tracks", "t9"] },
+      { clip: "c9", path: ["props", "exitFrames"] },
+      { clip: "c9", path: ["modifiers", "m1", "props", "periodFrames"] },
+    ])
+      expect(touchesOverlap(reach, [t]), JSON.stringify(t)).toBe(true);
+    for (const t of [
+      { path: ["settings", "background"] },
+      { path: ["tracks", "t9", "name"] },
+      { path: ["tracks", "#order"] },
+      { clip: "c9", path: ["name"] },
+      { clip: "c9", path: ["#place"] },
+      { path: ["assets", "a1"] },
+      { path: ["prefs", "acme.a.b"] },
+    ])
+      expect(touchesOverlap(reach, [t]), JSON.stringify(t)).toBe(false);
   });
 
   it("a restored pref reaches its pref, as a set one does (#261)", () => {
