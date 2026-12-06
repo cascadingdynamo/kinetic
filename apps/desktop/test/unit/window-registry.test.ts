@@ -127,6 +127,13 @@ describe("registerWindowKind", () => {
       expect(() => reg.registerWindowKind(kind(id))).not.toThrow();
   });
 
+  it("an id too long for its windows' keys throws (58 at most, so `<id>:NNNNN` fits in 64)", () => {
+    const id = (n: number) => `acme.${"n".repeat(n - 5)}`;
+    expect(id(58)).toHaveLength(58);
+    expect(() => reg.registerWindowKind(kind(id(58)))).not.toThrow();
+    expect(() => reg.registerWindowKind(kind(id(59)))).toThrow(/58/);
+  });
+
   it("a size main would refuse throws (200 to 10000, the minimum within the default)", () => {
     const sized = (w: number, h: number, mw = 200, mh = 200) =>
       kind("acme.sized", {
@@ -189,6 +196,19 @@ describe("openWindow", () => {
     await s.layer.openWindow("acme.notes");
     await s.layer.openWindow("acme.notes", { key: "acme.notes:chosen" });
     expect(keys(s.layer)).toEqual(["acme.notes:1", "acme.notes:2", "acme.notes:chosen"]);
+  });
+
+  it("a given key must be the kind's own (`<id>:…`): kinds' keys never collide (R3)", async () => {
+    const s = setup();
+    reg.registerWindowKind(kind("settings", { single: true }));
+    reg.registerWindowKind(kind("panel"));
+    await expect(s.layer.openWindow("panel", { key: "settings" })).rejects.toThrow(/panel:/);
+    await expect(s.layer.openWindow("panel", { key: "panelx:1" })).rejects.toThrow(/panel:/);
+    expect(s.bridge.prepare).not.toHaveBeenCalled();
+    await s.layer.openWindow("panel", { key: "panel:checks" });
+    const settings = await s.layer.openWindow("settings");
+    expect(settings.kind).toBe("settings");
+    expect(keys(s.layer)).toEqual(["panel:checks", "settings"]);
   });
 
   it("a single kind opens once, keyed by its id: opening it again focuses it", async () => {

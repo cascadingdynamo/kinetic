@@ -30,7 +30,8 @@ export interface AppWindowRef {
 }
 
 export interface OpenWindowOptions<P> {
-  /** Its key (a single kind's is always its id); else `<kind id>:<n>`. */
+  /** Its key, which starts with `<kind id>:` (a single kind's is always its id); else
+      `<kind id>:<n>`. */
   key?: string;
   /** What its component gets: plain data only, so a window can be opened again from a record. */
   props?: P;
@@ -263,6 +264,9 @@ export function createWindowLayer(deps: WindowLayerDeps): WindowLayer {
       if (!kind) throw new Error(`openWindow: no window kind "${kindId}"`);
       if (o.props !== undefined && !isPlainData(o.props))
         throw new Error(`openWindow("${kindId}"): props must be plain data (JSON-like)`);
+      // a given key is the kind's own (`<id>:…`), so no two kinds' keys ever meet
+      if (!kind.single && o.key !== undefined && !o.key.startsWith(`${kind.id}:`))
+        throw new Error(`openWindow("${kindId}"): a given key starts with "${kind.id}:"`);
       const key = kind.single ? kind.id : (o.key ?? nextKey(kind.id));
       if (!WINDOW_KEY.test(key) || key === MAIN_WINDOW)
         throw new Error(`openWindow("${kindId}"): "${key}" is not a window key`);

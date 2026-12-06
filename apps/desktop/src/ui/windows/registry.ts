@@ -5,13 +5,17 @@
  *
  * Kinetic's own kinds have bare ids (`settings`, `panel`, `clean-preview`; no other bare id is
  * taken); any other kind is `<owner>.<name>`. A kind's id is part of its windows' keys, so it is
- * lower case. Its sizes are ones main accepts (200 to 10000, the minimum within the default).
+ * lower case and 58 characters at most. Its sizes are ones main accepts (200 to 10000, the
+ * minimum within the default).
  */
 import type { ComponentType } from "react";
 import type { UiText } from "../../shared/strings/index.js";
 
 /** The bare ids Kinetic's own kinds may take; every other kind is `<owner>.<name>`. */
 export const BUILT_IN_WINDOW_KINDS: readonly string[] = ["settings", "panel", "clean-preview"];
+
+/** The longest kind id: its windows' keys (`<id>:<n>`) must stay within main's 64 characters. */
+export const MAX_KIND_ID = 58;
 
 /** `<owner>.<name>`: a lower-case owner, then one or more dotted lower-case parts. */
 const OWNED_ID = /^[a-z][a-z0-9-]*(\.[a-z0-9-]+)+$/;
@@ -62,6 +66,10 @@ export function registerWindowKind<P>(k: WindowKind<P>): () => void {
   if (!BUILT_IN_WINDOW_KINDS.includes(k.id) && !OWNED_ID.test(k.id))
     throw new Error(
       `window kind "${k.id}": an id is "<owner>.<name>" in lower case (bare ids are Kinetic's own kinds)`,
+    );
+  if (k.id.length > MAX_KIND_ID)
+    throw new Error(
+      `window kind "${k.id}": an id is ${MAX_KIND_ID} characters at most (its windows' keys are "<id>:<n>", 64 at most)`,
     );
   if (kinds.has(k.id)) throw new Error(`Window kind "${k.id}" is already registered`);
   const { default: d, min } = k.size;

@@ -8,7 +8,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { findWindowOpens, WINDOW_OPEN_FREE } from "./window-open-scan.js";
+import { findWindowOpens, WINDOW_OPEN_ALLOWED, WINDOW_OPEN_FREE } from "./window-open-scan.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const UI = join(ROOT, "apps", "desktop", "src", "ui");
@@ -29,6 +29,29 @@ describe("findWindowOpens", () => {
     expect(lines(s)).toEqual([2, 2, 3, 4, 5, 6]);
   });
 
+  it("finds an open on any window, by index too, and the window bridge called directly (R5)", () => {
+    const s = src(
+      'win.open(url, "k");',
+      'hostWindow(el).open(url, "k");',
+      'window["open"](url);',
+      "child?.opener.open(url);",
+      "await window.kinetic.windows.prepare(spec);",
+      "void kinetic.windows.setKeepOnTop(key, true);",
+      "bridge.windows.close(key);",
+      "const w = top.open(url);",
+    );
+    expect(findWindowOpens(s)).toEqual([
+      { line: 1, text: "win.open(" },
+      { line: 2, text: ").open(" },
+      { line: 3, text: '["open"](' },
+      { line: 4, text: "opener.open(" },
+      { line: 5, text: "windows.prepare" },
+      { line: 6, text: "windows.setKeepOnTop" },
+      { line: 7, text: "windows.close" },
+      { line: 8, text: "top.open(" },
+    ]);
+  });
+
   it("comments and look-alikes are not opens", () => {
     const s = src(
       "// window.open is the registry's alone",
@@ -37,6 +60,9 @@ describe("findWindowOpens", () => {
       "void open(e.currentTarget);",
       "menu.open();",
       "const windowOpen = true;",
+      "host.open(req);",
+      "menu.open(at);",
+      "const windows = list.windows.length;",
     );
     expect(lines(s)).toEqual([]);
   });
@@ -57,7 +83,8 @@ describe("the UI code", () => {
       const rel = relative(ROOT, file).split("\\").join("/");
       if (WINDOW_OPEN_FREE.some((p) => rel.startsWith(p))) continue;
       for (const f of findWindowOpens(readFileSync(file, "utf8")))
-        bad.push(`${rel}:${f.line} ${f.text}`);
+        if (!WINDOW_OPEN_ALLOWED.some((a) => a.file === rel && a.text === f.text))
+          bad.push(`${rel}:${f.line} ${f.text}`);
     }
     expect(bad, "open windows with openWindow (apps/desktop/src/ui/windows/), ADR 0016").toEqual(
       [],
@@ -76,8 +103,12 @@ describe("the UI code", () => {
     expect(findWindowOpens(broken).map((f) => f.text)).toEqual(["window.open("]);
   });
 
-  it("only the registry's folder is exempt, and it exists", () => {
+  it("only the registry's folder is exempt, and it exists; the test hook only listens", () => {
     expect(WINDOW_OPEN_FREE).toEqual(["apps/desktop/src/ui/windows/"]);
+    expect(WINDOW_OPEN_ALLOWED).toEqual([
+      { file: "apps/desktop/src/ui/test-hooks.ts", text: "windows.onCloseRequested" },
+      { file: "apps/desktop/src/ui/test-hooks.ts", text: "windows.onPlaceChanged" },
+    ]);
     for (const f of WINDOW_OPEN_FREE) expect(statSync(join(ROOT, f)).isDirectory()).toBe(true);
   });
 });

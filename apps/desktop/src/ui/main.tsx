@@ -53,7 +53,7 @@ window.kinetic.app.onEnding(saveForEnding);
 // What the release smoke check reads: the shown text of the keys it names.
 exposeSmokeTexts(window);
 // The extra windows' test handles (test hooks only): test kinds on the window registry.
-installWindowsTestHook(windowsDoor as never);
+installWindowsTestHook(windowsDoor);
 
 // A handle for the integration tests (and devtools): the preview worker, the loaded project and
 // the store.

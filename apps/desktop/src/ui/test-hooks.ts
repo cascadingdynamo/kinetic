@@ -1,4 +1,5 @@
 /** Test handles on `window`: only the integration driver, or KINETIC_TEST_HOOKS=1, turns them on. */
+import type { UiText } from "../shared/strings/index.js";
 
 type HookName =
   | "__kineticCompactHint"
@@ -192,33 +193,9 @@ export function barrierIds(): { next(page: { page: string; markers: number }): n
 }
 
 /** The window registry's front door (ui/windows/index.ts), passed in by main.tsx: this file
-    imports no app module, since the test input hooks import it before any app listener. */
-export interface WindowsDoor {
-  registerWindowKind(k: {
-    id: string;
-    title: (props: { title?: string }) => never;
-    component: () => null;
-    single?: true;
-    keepOnTop?: true;
-    chrome: "tool" | "bare";
-    size: {
-      default: { width: number; height: number };
-      min: { width: number; height: number };
-    };
-    remember: "state" | "page" | "none";
-    onCloseRequest?: (key: string) => void;
-  }): () => void;
-  openWindow(
-    kindId: string,
-    o?: { key?: string; props?: { title?: string } },
-  ): Promise<{ key: string; win: Window }>;
-  closeWindow(key: string): Promise<void>;
-  getWindow(key: string): { win: Window } | undefined;
-  listWindows(): readonly { key: string }[];
-  currentWindowKey(): string;
-  keepOnTop(key: string): boolean;
-  setKeepOnTop(key: string, on: boolean): void;
-}
+    imports no app module at run time (only its type), since the test input hooks import it
+    before any app listener. */
+export type WindowsDoor = typeof import("./windows/index.js");
 
 /** A test kind as `registerKind` takes it (an empty window titled by `title`). */
 export interface TestKindOptions {
@@ -234,8 +211,8 @@ export interface TestKindOptions {
 
 /**
  * The extra-window test handles (`window.__kineticWindows`, ADR 0016), on the window registry:
- * `registerKind` adds an empty test kind; `openBlank(key, o)` opens one of the built-in test
- * kinds (`test.blank`, `test.remembered`, `test.held`) with that key, titled by it; `get(key)`
+ * `registerKind` adds an empty test kind; `openBlank(key, o)` opens an empty window keyed and
+ * titled by `key` (a single test kind of that id, so its key is its own); `get(key)`
  * is a window's `Window`, which the harness's `a.win(key).ui` runs against; what main told the
  * page about the windows (close requests, held closes, places) is recorded.
  */
@@ -256,7 +233,7 @@ export function installWindowsTestHook(door: WindowsDoor, target: Window = windo
       door.registerWindowKind({
         id: o.id,
         // a test's own words, not a strings key
-        title: (p) => (p.title ?? o.title ?? o.id) as never,
+        title: (p: { title?: string }) => (p.title ?? o.title ?? o.id) as UiText<"title">,
         component: () => null,
         ...(o.single ? { single: true as const } : {}),
         ...(o.keepOnTop ? { keepOnTop: true as const } : {}),
@@ -268,9 +245,6 @@ export function installWindowsTestHook(door: WindowsDoor, target: Window = windo
     );
     return true;
   };
-  registerKind({ id: "test.blank" });
-  registerKind({ id: "test.remembered", remember: "state" });
-  registerKind({ id: "test.held", held: true });
   exposeForTests(
     "__kineticWindows",
     {
@@ -286,17 +260,20 @@ export function installWindowsTestHook(door: WindowsDoor, target: Window = windo
         });
         return ref.key;
       },
-      /** Opens an empty test window with this key (titled by it); resolves once it has drawn. */
+      /** Opens an empty test window keyed (and titled) by `key`: a single test kind of that id,
+          registered the first time; resolves once it has drawn. */
       async openBlank(
         key: string,
         o: { remember?: "state" | "none"; held?: boolean } = {},
       ): Promise<boolean> {
-        const kind = o.held
-          ? "test.held"
-          : o.remember === "state"
-            ? "test.remembered"
-            : "test.blank";
-        const ref = await door.openWindow(kind, { key, props: { title: key } });
+        if (!kinds.has(key))
+          registerKind({
+            id: key,
+            single: true,
+            ...(o.remember ? { remember: o.remember } : {}),
+            ...(o.held ? { held: true } : {}),
+          });
+        const ref = await door.openWindow(key);
         // opened means drawn: two of its frames. A Wayland compositor configures a window before
         // its first frame is shown, so a size a test sets after this is not undone by that
         // first configure (it was, when the test resized a window not drawn yet)
