@@ -266,6 +266,22 @@ describe.skipIf(!realExtraWindows())("Settings in its own window (#120)", () => 
       "(document.getElementById('k-test-probe').textContent = ':root { --k-test-probe: 2px; }', 0)",
     );
     await vi.waitFor(async () => expect(await own(probe)).toBe("2px"), { timeout: INPUT_WAIT_MS });
+    // a sheet main puts before another keeps that place here too, so the cascade is main's
+    // (review M4): the later sheet still wins
+    await app.ui(`(() => { const st = document.createElement('style'); st.id = 'k-test-early';
+      st.textContent = ':root { --k-test-probe: 3px; }';
+      document.head.insertBefore(st, document.getElementById('k-test-probe')); return 0; })()`);
+    await vi.waitFor(
+      async () =>
+        expect(
+          await s.own(
+            "[...document.head.querySelectorAll('style')].some((e) => e.textContent.includes('3px'))",
+          ),
+        ).toBe(true),
+      { timeout: INPUT_WAIT_MS },
+    );
+    expect(await own(probe)).toBe("2px");
+    await app.ui("(document.getElementById('k-test-early').remove(), 0)");
     await app.ui("(document.getElementById('k-test-probe').remove(), 0)");
     await vi.waitFor(async () => expect(await own(probe)).toBe(""), { timeout: INPUT_WAIT_MS });
   });

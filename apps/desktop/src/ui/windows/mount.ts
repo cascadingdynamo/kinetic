@@ -98,12 +98,21 @@ export async function dressWindow(
         clone.remove();
         copies.delete(orig);
       }
-    for (const orig of now) {
+    for (const [i, orig] of now.entries()) {
       const had = copies.get(orig);
       if (had && had.outerHTML === orig.outerHTML) continue;
       const clone = child.importNode(orig, true) as Element;
       if (had) had.replaceWith(clone);
-      else child.head.append(clone);
+      else {
+        // at its place in main's order (review M4): before the copy of the next sheet main has
+        // after it, so the cascade is the same; else last
+        const next = now
+          .slice(i + 1)
+          .map((o) => copies.get(o))
+          .find((c) => c !== undefined);
+        if (next) next.before(clone);
+        else child.head.append(clone);
+      }
       copies.set(orig, clone);
       if (clone.nodeName === "LINK") added.push(clone as HTMLLinkElement);
     }
