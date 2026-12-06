@@ -248,20 +248,31 @@ describe("extra windows", () => {
         "test.place": { x: 40, y: 50, width: 520, height: 410 },
         "test.place2": { x: 90, y: 70, width: 460, height: 380 },
       };
-      for (const [key, b] of Object.entries(to)) {
-        await open(app, key, { remember: "state" });
-        const w = app.win(key);
-        await w.setBounds(b);
-        // openBlank resolves once the window has drawn, so the compositor's first configure is
-        // done (Wayland); a resize may still take a moment to land, so wait until it holds
-        await vi.waitFor(
+      /** Sets the window's size until it holds: Wayland's first configure of a new window can
+          come late (seen under full-suite load even after the window had drawn) and put the
+          opening size back; Electron 45 says nothing when it is done, so a size is set again,
+          as a user would, until it holds. */
+      const sizeUntilHeld = (
+        key: string,
+        b: { x: number; y: number; width: number; height: number },
+      ) =>
+        vi.waitFor(
           async () => {
-            const now = await w.bounds();
+            const w = app?.win(key);
+            const now = await w?.bounds();
+            if (now?.width !== b.width || now?.height !== b.height) await w?.setBounds(b);
             expect(now).toMatchObject({ width: b.width, height: b.height });
           },
           { timeout: INPUT_WAIT_MS },
         );
+      for (const [key, b] of Object.entries(to)) {
+        await open(app, key, { remember: "state" });
+        await app.win(key).setBounds(b);
+        await sizeUntilHeld(key, b);
       }
+      // both still hold just before the ending saves them (a late configure of the first window
+      // can land while the second opens)
+      for (const [key, b] of Object.entries(to)) await sizeUntilHeld(key, b);
       // the ending saves every window's place; read it once the app has quit
       await app.quit();
       const saved = (
