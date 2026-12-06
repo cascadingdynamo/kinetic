@@ -562,8 +562,16 @@ export function lostFiles(text) {
 const RUN_NOTES_REPORTER = fileURLToPath(new URL("./test/run-notes-reporter.ts", import.meta.url));
 
 /**
+ * What every page step of a test app fails with once its renderer was ended from outside the
+ * test (rendererLoss in apps/desktop/test/integration/renderer-loss.ts; a unit test keeps them
+ * the same).
+ */
+export const OUTSIDE_LOSS = "the page's renderer was ended from outside the test";
+
+/**
  * The notes of one attempt (scripts/test/run-notes.mjs): `run`, the run's end as vitest reported
- * it ({ reason, unhandled, failed }; null when it never got there), and the messages of the
+ * it ({ reason, unhandled, failed, errors: each failed file's error messages }; null when it never
+ * got there), and the messages of the
  * global setup teardowns that failed. Pure.
  */
 export function runNotes(text) {
@@ -581,6 +589,7 @@ export function runNotes(text) {
         reason: note.reason,
         unhandled: Number(note.unhandled) || 0,
         failed: note.failed ?? [],
+        errors: note.errors ?? {},
       };
     else if (note?.kind === "teardown") teardown.push(String(note.message));
   }
@@ -592,7 +601,8 @@ export function runNotes(text) {
  * and every failed file lost a test app's renderer to a kill from outside (the out-of-memory
  * killer), so a retry never hides a failure the code caused. Unexplained, and so never retried:
  * no note of the run's end, a run cut short, an unhandled error, a global setup's teardown that
- * failed. Else null. Pure.
+ * failed, and a failed file holding any error other than the loss (`OUTSIDE_LOSS`: a real failure
+ * before the loss, such as a flaky assertion, must surface). Else null. Pure.
  */
 export function oomRetry({ code, lost, notes }) {
   const run = notes?.run;
@@ -600,7 +610,18 @@ export function oomRetry({ code, lost, notes }) {
   if (run.unhandled > 0 || notes.teardown.length > 0) return null;
   if (!Array.isArray(run.failed) || run.failed.length === 0) return null;
   const outside = new Set(lost);
-  return run.failed.every((f) => outside.has(f)) ? [...new Set(run.failed)].sort() : null;
+  // a file reruns only when every error in it is the loss: a real failure before it surfaces
+  const onlyLoss = (f) => {
+    const errors = run.errors?.[f];
+    return (
+      Array.isArray(errors) &&
+      errors.length > 0 &&
+      errors.every((e) => String(e).includes(OUTSIDE_LOSS))
+    );
+  };
+  return run.failed.every((f) => outside.has(f) && onlyLoss(f))
+    ? [...new Set(run.failed)].sort()
+    : null;
 }
 
 const isOutputJson = (a) => a === "--outputFile.json" || a.startsWith("--outputFile.json=");

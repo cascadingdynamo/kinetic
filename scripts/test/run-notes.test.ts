@@ -31,21 +31,50 @@ const lines = () =>
     .map((l) => JSON.parse(l));
 
 /** A test module as vitest's reporter API gives it, as far as the reporter reads it. */
-const mod = (path: string, state: string) => ({ moduleId: path, state: () => state });
+const err = (message: string) => ({ message, stack: `Error: ${message}\n    at x` });
+/** Also its own errors, its suites' (a hook that failed) and its tests'. */
+const mod = (
+  path: string,
+  state: string,
+  e: { own?: string[]; suites?: string[][]; tests?: string[][] } = {},
+) => ({
+  moduleId: path,
+  state: () => state,
+  errors: () => (e.own ?? []).map(err),
+  children: {
+    *allSuites() {
+      for (const s of e.suites ?? []) yield { errors: () => s.map(err) };
+    },
+    *allTests() {
+      for (const t of e.tests ?? []) yield { result: () => ({ errors: t.map(err) }) };
+    },
+  },
+});
 
 describe("the run-notes reporter", () => {
   it("notes the run's end: why it ended, its unhandled errors, its failed files by name", () => {
     const r = new RunNotesReporter();
     r.onTestRunEnd(
       [
-        mod("/repo/apps/desktop/test/integration/app-drag.test.ts", "failed"),
+        mod("/repo/apps/desktop/test/integration/app-drag.test.ts", "failed", {
+          own: ["file"],
+          suites: [["beforeAll"], []],
+          tests: [[], ["a", "afterEach"]],
+        }),
         mod("/repo/apps/desktop/test/integration/app-look.test.ts", "passed"),
       ] as never,
       [new Error("boom")] as never,
       "failed",
     );
+    // every error a failed file holds: the module's, its suites' (hooks) and its tests'
     expect(lines()).toEqual([
-      { kind: "run", reason: "failed", unhandled: 1, failed: ["app-drag.test.ts"] },
+      {
+        kind: "run",
+        reason: "failed",
+        unhandled: 1,
+        failed: ["app-drag.test.ts"],
+        errors: { "app-drag.test.ts": ["file", "beforeAll", "a", "afterEach"] },
+      },
     ]);
   });
 });

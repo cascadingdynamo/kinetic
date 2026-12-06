@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { basename, delimiter, join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { rendererLoss } from "../../apps/desktop/test/integration/renderer-loss.js";
 // @ts-expect-error plain .mjs script
 import { MEMORY_MB } from "../heavy-lock.mjs";
 // @ts-expect-error plain .mjs script
@@ -21,6 +22,7 @@ const {
   lostFiles,
   runNotes,
   oomRetry,
+  OUTSIDE_LOSS,
   retryArgs,
   withReport,
   capWorkers,
@@ -527,12 +529,19 @@ describe("running a file again after the out-of-memory killer took its test app 
   });
 
   // what the run-notes reporter and a failed teardown write (run-notes.mjs), one JSON line each
-  const run = (failed: string[], o: { unhandled?: number; reason?: string } = {}) =>
+  const OUTSIDE =
+    "eval: the page's renderer was ended from outside the test (killed, exit code 15)";
+  // each failed file with the errors it holds: by default only the out-of-memory loss
+  const run = (
+    failed: string[],
+    o: { unhandled?: number; reason?: string; errors?: Record<string, string[]> } = {},
+  ) =>
     JSON.stringify({
       kind: "run",
       reason: o.reason ?? "failed",
       unhandled: o.unhandled ?? 0,
       failed,
+      errors: Object.fromEntries(failed.map((f) => [f, o.errors?.[f] ?? [OUTSIDE, OUTSIDE]])),
     });
   const teardown = (message: string) => JSON.stringify({ kind: "teardown", message });
 
@@ -540,7 +549,12 @@ describe("running a file again after the out-of-memory killer took its test app 
     const notes = runNotes(
       [run(["app-drag.test.ts"]), "not json", teardown("tests left 1 temp folder")].join("\n"),
     );
-    expect(notes.run).toEqual({ reason: "failed", unhandled: 0, failed: ["app-drag.test.ts"] });
+    expect(notes.run).toEqual({
+      reason: "failed",
+      unhandled: 0,
+      failed: ["app-drag.test.ts"],
+      errors: { "app-drag.test.ts": [OUTSIDE, OUTSIDE] },
+    });
     expect(notes.teardown).toEqual(["tests left 1 temp folder"]);
     expect(runNotes("")).toEqual({ run: null, teardown: [] });
   });
@@ -574,6 +588,21 @@ describe("running a file again after the out-of-memory killer took its test app 
     expect(oomRetry({ code: 0, lost, notes: notes(run([], { reason: "passed" })) })).toBeNull();
     expect(oomRetry({ code: 1, lost: [], notes: notes(drag) })).toBeNull();
     expect(oomRetry({ code: 1, lost, notes: notes(run([])) })).toBeNull();
+  });
+
+  it("oomRetry: a lost file reruns only when every error in it is the out-of-memory loss (I1)", () => {
+    const lost = ["app-drag.test.ts"];
+    const drag = (errors: string[]) =>
+      runNotes(run(["app-drag.test.ts"], { errors: { "app-drag.test.ts": errors } }));
+    expect(oomRetry({ code: 1, lost, notes: drag([OUTSIDE]) })).toEqual(["app-drag.test.ts"]);
+    // a real failure earlier in the file (a flaky assertion), then the loss: the failure surfaces
+    expect(oomRetry({ code: 1, lost, notes: drag(["expected 3 to be 4", OUTSIDE]) })).toBeNull();
+    // a file that failed with nothing to show for it can't tell
+    expect(oomRetry({ code: 1, lost, notes: drag([]) })).toBeNull();
+  });
+
+  it("the out-of-memory loss's words are the ones a lost page step fails with", () => {
+    expect(rendererLoss("killed", 15, 180).message).toContain(OUTSIDE_LOSS);
   });
 
   it("withReport: adds the run-notes reporter beside the run's own reporters", () => {
