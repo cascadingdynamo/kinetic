@@ -48,6 +48,7 @@ import {
   migrateText,
   type OperationCall,
   type OperationContext,
+  type Problem,
   type ProjectDoc,
   parseProjectText,
   prefCallOf,
@@ -168,7 +169,7 @@ function documentOf(bytes: Buffer): Record<string, unknown> | null {
   }
   if (readOnlyRefusal(text) ?? checkProject(text, [])) return null;
   const parsed = parseProjectText(text, "project.json");
-  if ("problem" in parsed) return null;
+  if ("problem" in parsed || errorsOf(parsed.json).length > 0) return null;
   const doc = upgradeForReading(parsed.json).json;
   return isObject(doc) ? doc : null;
 }
@@ -254,25 +255,53 @@ const isObject = (v: unknown): v is Record<string, unknown> =>
 const UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 /**
- * Why `text` must not be written, or null. Main checks project.json alone: it doesn't build the
- * project's own components, so a clip naming one of them ("unknown-component") is left to the
- * render worker, which knows them; every other error refuses.
+ * project.json's validation errors as main counts them. Main checks project.json alone: it doesn't
+ * build the project's own components, so a clip naming one of them ("unknown-component") is left
+ * to the render worker, which knows them.
+ */
+function errorsOf(json: unknown): Problem[] {
+  return validateProject(json, BUILTIN_COMPONENTS, BUILTIN_MODIFIERS).problems.filter(
+    (p) => p.severity === "error" && p.code !== "unknown-component",
+  );
+}
+
+/**
+ * Where a problem is, in a form a change elsewhere doesn't move: each list index whose item has
+ * an id is that id (`tracks.#main.clips.#cap3.from`), so removing an earlier clip leaves the
+ * place of a later clip's error as it was.
+ */
+function stablePath(doc: unknown, path: readonly (string | number)[]): string {
+  const out: string[] = [];
+  let at: unknown = doc;
+  for (const step of path) {
+    const item = Array.isArray(at) && typeof step === "number" ? at[step] : undefined;
+    const id = isObject(item) && typeof item.id === "string" ? item.id : undefined;
+    out.push(id === undefined ? String(step) : `#${id}`);
+    at = isObject(at) || Array.isArray(at) ? (at as Record<string, unknown>)[step] : undefined;
+  }
+  return out.join(".");
+}
+
+/**
+ * The first validation error `after` has that `before` didn't, by its kind (code) and its place
+ * (`stablePath`), or undefined: a write may keep the errors a file already has, never add one
+ * (owner, 2026-12-06, #259). So removing or fixing a hand-written broken item is written.
+ */
+function addedError(before: unknown, after: unknown): Problem | undefined {
+  const key = (doc: unknown, p: Problem) => `${p.code}\0${stablePath(doc, p.path)}`;
+  const had = new Set(errorsOf(before).map((p) => key(before, p)));
+  return errorsOf(after).find((p) => !had.has(key(after, p)));
+}
+
+/**
+ * Why `text` must not be changed at all, or null: it is not a project.json Kinetic can read. A file
+ * with validation errors may be changed: the change is refused only when it adds one
+ * (`addedError`).
  */
 function checkProject(text: string, calls: readonly OperationCall[]): ProjectWriteRefusal | null {
   const parsed = parseProjectText(text, "project.json");
   if ("problem" in parsed)
     return refuse({ key: "project.write.hasErrors" }, `project.json: ${parsed.problem.message}`);
-  const errors = validateProject(
-    parsed.json,
-    BUILTIN_COMPONENTS,
-    BUILTIN_MODIFIERS,
-  ).problems.filter((p) => p.severity === "error" && p.code !== "unknown-component");
-  const first = errors[0];
-  if (first)
-    return refuse(
-      { key: "project.write.hasErrors" },
-      `project.json has errors: ${first.message} (at ${first.path.join(".") || "the top"})`,
-    );
   const prefs = isObject(parsed.json) ? parsed.json.prefs : undefined;
   if (calls.some((c) => prefCallOf(c) !== null) && prefs !== undefined && !isObject(prefs))
     return refuse(
@@ -574,6 +603,16 @@ function changeOf(
         ? { key: "project.write.undoImpossible", id: prefIdOf(calls) }
         : { key: "project.write.refused" };
     return { ...refuse(key, r.problem), ...at, refusal: r.refusal };
+  }
+  const was = parseProjectText(base.text, "project.json");
+  const now = parseProjectText(r.text, "project.json");
+  const added = "problem" in was || "problem" in now ? undefined : addedError(was.json, now.json);
+  if (added) {
+    const reason = `This change adds an error to project.json: ${added.message} (at ${added.path.join(".") || "the top"})`;
+    return {
+      ...refuse({ key: "project.write.refused" }, reason),
+      refusal: { code: "project.write.addsError", message: reason },
+    };
   }
   let undo: string | null = null;
   // the undo calls come in reverse order: the call of undo j is calls.length - 1 - j

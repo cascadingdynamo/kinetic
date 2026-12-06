@@ -19,7 +19,8 @@ import {
 import { rename as realRename, writeFile as realWriteFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { CURRENT_SCHEMA_VERSION, migrateText } from "@kinetic/project";
+import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS } from "@kinetic/engine";
+import { CURRENT_SCHEMA_VERSION, migrateText, validateProject } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ioOf } from "../../src/main/atomic-file.js";
 import { buildLoadPayload } from "../../src/main/load-payload.js";
@@ -75,6 +76,21 @@ function withoutPrefs(text: string): string {
   return text.replace(/,\s*"prefs": \{[^}]*\}/, "");
 }
 
+/** SAMPLE with the clips named given a start before the video's (a hand-written error each). */
+function broken(starts: Record<string, number>): string {
+  const doc = JSON.parse(SAMPLE) as { tracks: { clips: { id: string; from: number }[] }[] };
+  for (const t of doc.tracks)
+    for (const c of t.clips) if (c.id in starts) c.from = starts[c.id] ?? 0;
+  return `${JSON.stringify(doc, null, 2)}\n`;
+}
+
+/** The validation errors of a project.json text, as "code at path". */
+function errorsOn(text: string): string[] {
+  return validateProject(JSON.parse(text), BUILTIN_COMPONENTS, BUILTIN_MODIFIERS)
+    .problems.filter((p) => p.severity === "error" && p.code !== "unknown-component")
+    .map((p) => `${p.code} ${p.message} at ${p.path.join(".")}`);
+}
+
 describe("applyProjectOperation", () => {
   it("adds the pref and leaves every other byte of a hand-written file alone", async () => {
     const tabs = SAMPLE.replace(/\n/g, "\r\n").replace(/ {2}/g, "\t");
@@ -103,12 +119,35 @@ describe("applyProjectOperation", () => {
     expect(read()).toBe(broken);
   });
 
-  it("refuses a project.json with schema errors, and leaves it as it was", async () => {
+  it("writes a change to a project.json with errors when it adds none (#259)", async () => {
     const bad = SAMPLE.replace('"fps": 30', '"fps": "fast"');
     writeFileSync(file(), bad);
     const r = await applyProjectOperation(dir, set("test.prefs.flag", true));
-    expect(r).toMatchObject({ problem: { key: "project.write.hasErrors" } });
-    expect(read()).toBe(bad);
+    expect("inverse" in r).toBe(true);
+    expect(JSON.parse(read()).prefs).toEqual({ "test.prefs.flag": true });
+  });
+
+  it("removing a broken hand-written clip is written: the errors only shrink (#259)", async () => {
+    writeFileSync(file(), broken({ cap1: -5, cap3: -7 }));
+    const before = errorsOn(read());
+    const r = await applyProjectOperation(dir, { type: "removeClip", payload: { clip: "cap1" } });
+    expect("inverse" in r).toBe(true);
+    const after = errorsOn(read());
+    expect(after.length).toBe(before.length - 1);
+    // the other broken clip's error is still there, at its new place
+    expect(after).toEqual([expect.stringContaining("from")]);
+  });
+
+  it("refuses a change that adds an error, naming it, and leaves the file as it was", async () => {
+    const text = broken({ cap1: -5 });
+    writeFileSync(file(), text);
+    const r = await applyProjectOperation(dir, {
+      type: "setProp",
+      payload: { clip: "cap2", path: ["props", "size"], value: "big" },
+    });
+    expect(r).toMatchObject({ problem: { key: "project.write.refused" } });
+    expect("reason" in r && r.reason).toMatch(/size/);
+    expect(read()).toBe(text);
   });
 
   it("writes a project whose clips use its own components (main doesn't build them)", async () => {
