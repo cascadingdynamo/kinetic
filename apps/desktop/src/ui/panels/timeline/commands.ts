@@ -33,6 +33,7 @@ function def(
   title: () => string,
   does: () => Text<"description">,
   run: (v: TimelineViewport) => void,
+  o: { repeat?: true } = {},
 ): Command {
   return {
     id,
@@ -44,9 +45,7 @@ function def(
     },
     category: "View",
     shortcut,
-    ...(id.startsWith("timeline.pan") || id.endsWith("In") || id.endsWith("Out")
-      ? { repeat: true }
-      : {}),
+    ...o,
     needsProject: true,
     needsPanel: "timeline",
     run: () => {
@@ -65,6 +64,7 @@ export function registerTimelineCommands(): () => void {
       () => t("command.timeline.zoomIn"),
       () => t("command.timeline.zoomIn.does"),
       (v) => v.zoomBy(NOTCH_ZOOM),
+      { repeat: true },
     ),
     def(
       "timeline.zoomOut",
@@ -72,6 +72,7 @@ export function registerTimelineCommands(): () => void {
       () => t("command.timeline.zoomOut"),
       () => t("command.timeline.zoomOut.does"),
       (v) => v.zoomBy(1 / NOTCH_ZOOM),
+      { repeat: true },
     ),
     def(
       "timeline.zoomFit",
@@ -86,6 +87,7 @@ export function registerTimelineCommands(): () => void {
       () => t("command.timeline.panLeft"),
       () => t("command.timeline.panLeft.does"),
       (v) => v.stepBy(-q, 0),
+      { repeat: true },
     ),
     def(
       "timeline.panRight",
@@ -93,6 +95,7 @@ export function registerTimelineCommands(): () => void {
       () => t("command.timeline.panRight"),
       () => t("command.timeline.panRight.does"),
       (v) => v.stepBy(q, 0),
+      { repeat: true },
     ),
   ];
   const offs = [...defs, magnet(), ...editCommands()].map((d) => registerCommand(d));
@@ -133,7 +136,8 @@ function magnet(): Command {
  * An edit of the selected clips: needs a project and a selection, not the panel. `repeat`: a held
  * key repeats it. `menu: false`: the palette and its key only, so the Edit menu holds the edits
  * one reaches for there (split, delete, trim to the playhead), not the nudges and track moves
- * (the keyboard twins of a drag).
+ * (the keyboard twins of a drag). In the menu they are a group of their own, apart from Undo and
+ * Redo.
  */
 function edit(
   id: string,
@@ -152,6 +156,7 @@ function edit(
       return does();
     },
     category: "Edit",
+    menuGroup: "clip",
     shortcut,
     ...o,
     needsProject: true,

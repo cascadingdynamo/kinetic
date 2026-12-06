@@ -121,6 +121,14 @@ describe("the Timeline's edit commands", () => {
       "clip.trimStartToPlayhead",
       "clip.trimEndToPlayhead",
     ]);
+    // their own group: a separator parts them from Undo and Redo
+    expect(
+      new Set(
+        menuCommands("Edit")
+          .filter((c) => c.id.startsWith("clip."))
+          .map((c) => c.menuGroup),
+      ),
+    ).toEqual(new Set(["clip"]));
   });
 
   it("nudge by 1 and 10 frames, repeated presses joining one entry", async () => {

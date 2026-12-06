@@ -72,6 +72,10 @@ export interface Command {
       Export Settings stay out of File (owner), and the safe-zone choices, whose one menu is the
       Preview toolbar's chooser. */
   menu?: false;
+  /** Its group in its menu: a separator stands where the group changes from one item to the
+      next (Undo and Redo, then the clip edits: "clip"). None: the same group as other items
+      without one. */
+  menuGroup?: string;
   /** false: in no palette list (Ctrl+K) of its own; a palette provider that draws it another way
       claims it instead (`ui/palette/entries.ts`). */
   palette?: false;
