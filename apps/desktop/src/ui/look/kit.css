@@ -1688,14 +1688,15 @@ textarea {
   overflow: visible;
   cursor: default;
 }
-/* the edges: the trim cursor where a press grabs an edge (the lanes' hit-test decides) */
+/* the edges: the trim cursor where a press grabs an edge, the lanes' hit-test zone: the edge
+   width, at most a third of a narrow clip (whose middle still moves it) */
 .k-tlclip-body::before,
 .k-tlclip-body::after {
   content: "";
   position: absolute;
   top: 0;
   bottom: 0;
-  width: var(--k-tlclip-edge);
+  width: min(var(--k-tlclip-edge), calc(100% / 3));
   cursor: ew-resize;
 }
 .k-tlclip-body::before {
@@ -1762,7 +1763,7 @@ textarea {
 }
 /* refuses what is dragged over it (another kind of track, a locked one) */
 .k-tllane--refused {
-  background: var(--k-bad-fill);
+  background: var(--k-bad-fill-strong);
 }
 
 /* ---------- Viewport (look/kit/Viewport.tsx) ---------- */

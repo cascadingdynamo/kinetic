@@ -33,7 +33,7 @@ const rect = (id: string, from: number, duration: number) => ({
   props: {},
 });
 
-/** main: a 0–30, b 60–90; over: d 40–50. 300 frames at 30 fps. */
+/** main: a 0–30, b 60–90; over: d 40–50; held (locked): empty. 300 frames at 30 fps. */
 const EDITS = {
   schemaVersion: 3,
   settings: { width: 1080, height: 1920, fps: 30, durationFrames: 300, background: "#0b0820" },
@@ -41,6 +41,7 @@ const EDITS = {
   tracks: [
     { id: "main", name: "Main", kind: "visual", clips: [rect("a", 0, 30), rect("b", 60, 30)] },
     { id: "over", name: "Over", kind: "visual", clips: [rect("d", 40, 10)] },
+    { id: "held", name: "Held", kind: "visual", locked: true, clips: [] },
   ],
 };
 
@@ -237,6 +238,14 @@ describe("Timeline edits", () => {
     await drag(a, from, [from[0] + 3 * 64, from[1]]);
     await a.waitFor(`${DOC}.tracks[1].clips[0].from !== 40`);
     expect(await clipOf(a, 1, 0)).toMatchObject({ id: "d", from: 43 });
+  });
+
+  it("shows a locked track's padlock whole, inside its header", async () => {
+    const a = await open();
+    const head = await box(a, `${TL} .k-tl-head[data-track="held"]`);
+    const lock = await box(a, `${TL} .k-tl-head[data-track="held"] .k-badge`);
+    expect(lock.w).toBeGreaterThan(0);
+    expect(lock.x + lock.w).toBeLessThanOrEqual(head.x + head.w);
   });
 
   it("trims an edge by dragging it", async () => {

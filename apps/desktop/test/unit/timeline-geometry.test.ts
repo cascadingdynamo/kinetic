@@ -2,6 +2,7 @@
  * The Timeline model's geometry (plan Task 27A, `ui/panels/timeline/model/`): frame ↔ x on the
  * kit Viewport's view, lanes, windowing and hit-testing. No DOM: plain data in, plain data out.
  */
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { View } from "../../src/ui/look/kit/viewport-math.js";
 import {
@@ -18,6 +19,7 @@ import {
   clipAtFrame,
   visibleClips,
 } from "../../src/ui/panels/timeline/model/model.js";
+import { EDGE_PX } from "../../src/ui/panels/timeline/use-lanes-pointer.js";
 import { bigProject, timelineDoc } from "./helpers/timeline-doc.js";
 
 const view = (scale: number, x = 0): View => ({ scale, offset: { x, y: 0 } });
@@ -324,5 +326,16 @@ describe("hit-testing", () => {
   it("finds an empty lane, and nothing below the last", () => {
     expect(at(200, 50)).toEqual({ kind: "lane", track: "over", frame: 50 });
     expect(at(200, 500)).toEqual({ kind: "none" });
+  });
+});
+
+describe("a clip edge's cursor zone", () => {
+  // the resize cursor shows where a press trims: the hit-test's zone, min(EDGE_PX, a third)
+  const css = (f: string) =>
+    readFileSync(new URL(`../../src/ui/look/${f}`, import.meta.url), "utf8");
+  it("is EDGE_PX wide, at most a third of a narrow clip, as the hit-test's", () => {
+    expect(css("tokens.css")).toContain(`--k-tlclip-edge: ${EDGE_PX}px;`);
+    const edges = css("kit.css").match(/\.k-tlclip-body::after \{[^}]*\}/)?.[0] ?? "";
+    expect(edges).toContain("width: min(var(--k-tlclip-edge), calc(100% / 3));");
   });
 });

@@ -59,6 +59,8 @@
   --k-on-accent: color-mix(in oklab, var(--k-accent) 10%, var(--k-bg)); /* text on accent */
   /* status */
   --k-bad-fill: color-mix(in oklab, var(--k-bad) 10%, transparent);
+  /* a whole lane that refuses a drop: seen at a glance */
+  --k-bad-fill-strong: color-mix(in oklab, var(--k-bad) 22%, transparent);
   /* interaction overlays, laid over any surface */
   --k-hover: color-mix(in oklab, var(--k-text) 5%, transparent);
   --k-press: color-mix(in oklab, var(--k-text) 9%, transparent);
@@ -266,7 +268,14 @@
      scene.ts) gives as plain numbers reaches CSS as calc(var(--n) * var(--k-geom-px)) */
   --k-geom-px: 1px;
   --k-tl-lane-h: 34px; /* a track's height: the scene's TIMELINE_DIMS.laneHeight */
-  --k-tl-head-w: 116px; /* the track header column */
+  /* the track header column: its padding, the name and the three toggle slots, so none is cut */
+  --k-tl-head-w: calc(
+    var(--k-space-2) +
+    var(--k-tl-name-w) +
+    3 *
+    var(--k-tl-slot) +
+    var(--k-space-1)
+  );
   --k-tl-name-w: 60px; /* a track's name label (a longer name ends in …) */
   --k-tl-slot: 20px; /* a header's toggle slot (hide, solo, lock), kept while empty */
   --k-tlclip-inset: 3px; /* a clip's box inside its lane, top and bottom */
