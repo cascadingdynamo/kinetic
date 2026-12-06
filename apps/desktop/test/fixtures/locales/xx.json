@@ -5,5 +5,8 @@
   "preview.frame.value": "Xx fràmé {frame}",
   "preview.frame.formats": "Xx Týpé à fràmé ör à tîmé lîké {example}.",
   "preview.frame.invalid.fix": "Xx {first}–{last}, ör à tîmé lîké {example}.",
-  "palette.does.openSetting": "Xx Öpéns Séttîngs àt {setting}"
+  "palette.does.openSetting": "Xx Öpéns Séttîngs àt {setting}",
+  "size.describe": "Xx {w} × {h} px, {a}",
+  "size.describe.vertical": "Xx {w} × {h} px, {a} Vérticàl",
+  "size.describe.plain": "Xx {w} × {h} px"
 }

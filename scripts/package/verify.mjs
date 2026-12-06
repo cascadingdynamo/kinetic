@@ -212,6 +212,12 @@ function missingLicences(files, base, label) {
   );
 }
 
+/** The Example template's folder, which `extraResources` puts under the app's resources. */
+function missingTemplates(files, base, label) {
+  const p = `${base}resources/templates/example/project.json`;
+  return files.includes(p) ? [] : [`${label}: no resources/templates/example/project.json`];
+}
+
 /** Files that must never ship: test-only entries, TypeScript's build cache and a test run's
     claim on dist (apps/desktop/bin/dist-use.mjs). */
 const isTestFile = (p) =>
@@ -230,6 +236,7 @@ async function checkApp(root, target, label) {
   if (!inAsar.includes("dist/main.cjs")) problems.push(`${label}: app.asar has no dist/main.cjs`);
   problems.push(...(await checkUiBundle(join(root, asar), label)));
   problems.push(...missingLicences(files, base, label));
+  problems.push(...missingTemplates(files, base, label));
 
   const want = ESBUILD[target];
   const unpacked = `${base}resources/app.asar.unpacked/node_modules/@esbuild/`;

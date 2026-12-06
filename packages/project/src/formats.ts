@@ -61,10 +61,3 @@ export function aspectLabel(width: number, height: number): string {
   if (w <= 50 && h <= 50) return `${w}:${h}`;
   return `${(Math.round(ratio * 100) / 100).toString()}:1`;
 }
-
-/** Short text such as "1080 × 1920 · 9:16 vertical". */
-export function describeSize(width: number, height: number): string {
-  const aspect = aspectLabel(width, height);
-  if (aspect === "") return `${width} × ${height}`;
-  return `${width} × ${height} · ${aspect}${aspect === "9:16" ? " vertical" : ""}`;
-}

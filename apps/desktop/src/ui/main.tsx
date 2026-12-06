@@ -4,8 +4,9 @@ import { testInput } from "./test-input.js";
 import "./look/index.css";
 import { createElement, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
+import { registerBuiltInTemplates, registerTemplate } from "../shared/templates/index.js";
 import { registerDefaultCommands } from "./commands/defaults.js";
-import { openSettings } from "./commands/overlays.js";
+import { openSettings, setOverlay } from "./commands/overlays.js";
 import { commandTestDoor } from "./commands/test-door.js";
 import { installUiDiagnostics, sendDiag } from "./diagnostics.js";
 import {
@@ -21,6 +22,7 @@ import { Button } from "./look/kit/Button.js";
 import { closeHeld, onHeldChange } from "./look/kit/close-guard.js";
 import { confirm, confirmEdit } from "./look/kit/confirm.js";
 import { Dialog, focusTopDialog } from "./look/kit/Dialog.js";
+import { addTemplates } from "./new-project/test-templates.js";
 import { listOutput } from "./output/log.js";
 import { startPage } from "./page-start.js";
 import { zoneChooserWait } from "./panels/preview/Transport.js";
@@ -94,6 +96,10 @@ exposeForTests("__kineticTest", {
   confirmEdit,
   /** Opens the Settings dialog on a target, as "Open settings" on the editor warning does. */
   openSettings,
+  /** New Project: open it as File → New Project… will, and add a template to this page's
+      registry (an `<owner>.<name>` id; main does not know it, so Create refuses it);
+      `addTemplates(n)` adds `test.t1`… to the page's and main's registries (Create works). */
+  newProject: { open: () => setOverlay("newProject"), registerTemplate, addTemplates },
   /** For a test panel's component (or tab badge), written in page script: React's createElement
       and useSyncExternalStore, and kit parts; and the focus fallback's topmost dialog, for a test
       on dialogs built in the page. */
@@ -131,8 +137,11 @@ exposeForTests("__kineticTest", {
 // The default commands (Undo and Redo among them) come before any extension, so an extension can
 // never take their keys; they live as long as the page.
 registerDefaultCommands();
-// The command overlays (the palette, the shortcut list, Settings), before the shell mounts them.
+// The command overlays (the palette, the shortcut list, Settings, New Project), before the shell
+// mounts them.
 registerBuiltInOverlays();
+// Kinetic's own templates, for New Project (main fills its own copy of the registry).
+registerBuiltInTemplates();
 // An open question (the kit's `confirm`) holds the window's close too: main cancels the close and
 // says so, and the question comes forward (look/kit/close-guard.ts).
 onHeldChange((held) => void window.kinetic?.window.setCloseHeld(held).catch(() => {}));

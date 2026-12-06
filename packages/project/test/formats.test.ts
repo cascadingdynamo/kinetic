@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { aspectLabel, describeSize, findFormat, VIDEO_FORMATS } from "../src/index.js";
+import { aspectLabel, findFormat, VIDEO_FORMATS } from "../src/index.js";
 
 describe("VIDEO_FORMATS", () => {
   it("lists the 11 named formats with unique ids and sizes", () => {
@@ -47,21 +47,5 @@ describe("aspectLabel", () => {
   it("gives no label for sizes that are not positive whole numbers", () => {
     expect(aspectLabel(0, 0)).toBe("");
     expect(aspectLabel(1.5, 2)).toBe("");
-    expect(describeSize(0, 10)).toBe("0 × 10");
-  });
-});
-
-describe("describeSize", () => {
-  it("describes a known vertical size", () => {
-    expect(describeSize(1080, 1920)).toBe("1080 × 1920 · 9:16 vertical");
-  });
-  it("describes a known landscape size", () => {
-    expect(describeSize(1920, 1080)).toBe("1920 × 1080 · 16:9");
-  });
-  it("describes a same-ratio size", () => {
-    expect(describeSize(540, 960)).toBe("540 × 960 · 9:16 vertical");
-  });
-  it("describes an unknown size", () => {
-    expect(describeSize(1000, 700)).toBe("1000 × 700 · 10:7");
   });
 });

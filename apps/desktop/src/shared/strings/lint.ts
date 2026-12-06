@@ -325,6 +325,10 @@ export const UK_SPELLING_ALLOWED: readonly string[] = [];
     (leaves a suggested action to the user). Each only alone. */
 export const STANDALONE_BUTTONS: readonly string[] = ["Done", "Later"];
 
+/** Whole button texts allowed as they are: "New" is a verb only in this one, where a verb-first
+    list entry ("New") would let any "New <thing>" button through. */
+export const EXACT_BUTTONS: readonly string[] = ["New Project…"];
+
 /** Busy words: a button's text while its own action runs. Each only alone; a new one is added
     here, by name. */
 export const BUSY_WORDS: readonly string[] = ["Saving…", "Importing…", "Resetting…"];
@@ -351,6 +355,7 @@ export const BUTTON_VERBS: readonly string[] = [
   "Remove",
   "Keep",
   "Add",
+  "Create",
   "Move",
   "Rename",
   "Delete",
@@ -716,7 +721,9 @@ function rawFindings(
   if (slot === "button") {
     const words = text.trim().split(/\s+/);
     const firstWord = (words[0] ?? "").replace(/[.…,:;?]+$/, "");
-    if (NEVER_BUTTONS.includes(firstWord))
+    if (EXACT_BUTTONS.includes(text.trim())) {
+      // allowed as written
+    } else if (NEVER_BUTTONS.includes(firstWord))
       add("button-verb", `never "${firstWord}": name the action (verb + object)`);
     else if (STANDALONE_BUTTONS.includes(firstWord)) {
       if (words.length > 1) add("button-verb", `"${firstWord}" stands alone`);

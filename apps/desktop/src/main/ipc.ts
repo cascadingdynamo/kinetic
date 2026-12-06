@@ -2,7 +2,7 @@
  * Main-side handlers for every `window.kinetic` call. One `ipcMain.handle` per channel, named
  * `<namespace>:<call>` to match the bridge in shared/bridge.ts. Each feature adds its own block here.
  */
-import { dirname } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import {
   BrowserWindow,
   clipboard,
@@ -30,7 +30,12 @@ import { SANDBOX_GUIDE_URL } from "../shared/sandbox.js";
 import { coreSetting } from "../shared/settings/core.js";
 import { schemaOf } from "../shared/settings/define.js";
 import { type AppState, StateSchema } from "../shared/state-schema.js";
-import type { FileIo } from "./atomic-file.js";
+import {
+  registerBuiltInTemplates,
+  registerTemplate,
+  type TemplateDef,
+} from "../shared/templates/index.js";
+import { type FileIo, REAL_IO } from "./atomic-file.js";
 import { setCloseHeld } from "./close-hold.js";
 import { findClipSource, openInEditor } from "./editor.js";
 import { asWorker, HostDiagnosticsRelay } from "./host-diagnostics.js";
@@ -56,6 +61,9 @@ import {
   SettingsTransfer,
   writeExportFile,
 } from "./settings-transfer.js";
+import { createProject, takenNames } from "./templates/create-project.js";
+import { CreatesInFlight } from "./templates/creates-in-flight.js";
+import { readNewProjectRequest } from "./templates/request.js";
 
 export interface BridgeServices {
   settings: SettingsService;
@@ -81,6 +89,10 @@ export interface BridgeServices {
   /** The safe-zone library folder (`<userData>/library/safe-zones`); read-only. Without it the
       library is empty. */
   safeZonesDir?: string | undefined;
+  /** The creates running now (the ending settles them, templates/creates-in-flight.ts). */
+  creates?: CreatesInFlight | undefined;
+  /** Tests only (`testHooks` on): `project:testRegisterTemplates` adds templates to main's registry. */
+  testHooks?: boolean | undefined;
   /** Opens a folder in the file manager (default `shell.openPath`; tests replace it). */
   openFolder?: ((dir: string) => Promise<string>) | undefined;
   /** The user and machine values as loaded at the app's start (`settings:atStart`); without
@@ -100,6 +112,12 @@ export interface BridgeServices {
     | undefined;
   /** The file-I/O seam the project writer uses (the real one, or the slow-disk mode's). */
   io?: FileIo | undefined;
+  /** The user's Documents folder: New Project's first parent is `<documents>/Kinetic`. */
+  documentsDir?: string | undefined;
+  /** Where resource templates are read from (`resourceRoot(...)`) and whether that is the
+      packaged app's `resources` folder. */
+  resourceRoot?: string | undefined;
+  packaged?: boolean | undefined;
 }
 
 /** The two file pickers of settings export and import: a path, or null when cancelled. */
@@ -185,6 +203,9 @@ const CHANNELS = [
   "library:showSafeZonesFolder",
   "project:openDialog",
   "project:open",
+  "project:newDefaults",
+  "project:create",
+  "project:chooseParent",
   "project:close",
   "project:revealFolder",
   "project:openInEditor",
@@ -611,6 +632,101 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   ipcMain.handle("project:open", (e, dir: unknown) => {
     if (typeof dir !== "string" || dir === "") throw new Error("project:open expects a folder");
     return openProject(dir, e.sender);
+  });
+  // New Project. Main fills its own templates registry (the page fills its own).
+  registerBuiltInTemplates();
+  ipcMain.handle("project:newDefaults", async (e, parent: unknown) => {
+    requireUi(e, "project:newDefaults");
+    if (parent !== undefined && (typeof parent !== "string" || parent === "")) {
+      throw new Error("project:newDefaults expects a folder");
+    }
+    // a folder that isn't a full path is ignored (a create would refuse it): the start folder
+    const asked = parent !== undefined && isAbsolute(parent) ? parent : undefined;
+    const chosen =
+      asked ??
+      services.settings.state.get().lastNewProjectParent ??
+      join(services.documentsDir ?? "", "Kinetic");
+    const taken = await takenNames(chosen, services.io ?? REAL_IO).catch((err: unknown) => {
+      services.diagnostics?.log("warn", "Could not list the new project folder", {
+        error: String(err),
+      });
+      return new Set<string>();
+    });
+    return { parent: chosen, taken: [...taken] };
+  });
+  const creates = services.creates ?? new CreatesInFlight();
+  if (services.testHooks === true) {
+    ipcMain.handle("project:testRegisterTemplates", (e, defs: unknown) => {
+      requireUi(e, "project:testRegisterTemplates");
+      if (!Array.isArray(defs)) throw new Error("project:testRegisterTemplates expects a list");
+      for (const def of defs) registerTemplate(def as TemplateDef);
+    });
+  }
+  ipcMain.handle("project:create", async (e, raw: unknown) => {
+    requireUi(e, "project:create");
+    const req = readNewProjectRequest(raw);
+    const io = services.io ?? REAL_IO;
+    // wiring bug, not a user error: never fall back to a relative path
+    const { resourceRoot } = services;
+    if (resourceRoot === undefined || resourceRoot === "") {
+      throw new Error("project:create needs services.resourceRoot (window-app wiring)");
+    }
+    const made = await createProject(req, {
+      io,
+      resourceRoot,
+      packaged: services.packaged ?? false,
+      log: (message) => services.diagnostics?.log("warn", message),
+      inFlight: creates,
+    });
+    if (!made.ok) return made;
+    // the app ended while this ran: the project is made, but nothing is remembered or opened
+    if (creates.isClosed()) {
+      services.diagnostics?.log(
+        "warn",
+        "A new project was made as the app was ending: not opened",
+        {
+          dir: made.dir,
+        },
+      );
+      return { ok: false as const, reason: "io" as const, message: "The app is ending" };
+    }
+    await services.settings.state
+      .update({ lastNewProjectParent: req.parent })
+      .catch((err: unknown) => {
+        services.diagnostics?.log("warn", "Could not save the new project folder", {
+          error: String(err),
+        });
+      });
+    const opened = await openProject(made.dir, e.sender);
+    return opened.ok
+      ? { ok: true as const, dir: made.dir }
+      : {
+          ok: false as const,
+          reason: "openFailed" as const,
+          message: opened.message,
+          failure: {
+            message: opened.message,
+            ...(opened.project ? { project: opened.project } : {}),
+            ...(opened.dir ? { dir: opened.dir } : {}),
+            ...(opened.cause ? { cause: opened.cause } : {}),
+          },
+        };
+  });
+  ipcMain.handle("project:chooseParent", async (e, start: unknown) => {
+    requireUi(e, "project:chooseParent");
+    if (typeof start !== "string" || start === "") {
+      throw new Error("project:chooseParent expects a folder");
+    }
+    const win = BrowserWindow.fromWebContents(e.sender);
+    const options = {
+      title: "New project folder",
+      defaultPath: start,
+      properties: ["openDirectory" as const, "createDirectory" as const],
+    };
+    const r = win
+      ? await dialog.showOpenDialog(win, options)
+      : await dialog.showOpenDialog(options);
+    return r.canceled ? null : (r.filePaths[0] ?? null);
   });
   ipcMain.handle("project:close", async () => {
     latest++;

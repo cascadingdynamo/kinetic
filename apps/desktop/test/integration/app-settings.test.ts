@@ -1245,7 +1245,7 @@ const SEARCH_FRAME = `(() => {
     dialog: r(d.closest('dialog')),
     bar: r(d.querySelector('.k-settings-bar')),
     search: r(d.querySelector('[data-settings-search] input')),
-    clear: r(d.querySelector('.k-settings-search-clear')),
+    clear: r(d.querySelector('[data-settings-search] .k-searchfield-clear')),
     more: r(d.querySelector('[data-settings-more]')),
     nav: r(d.querySelector('.k-settings-nav')),
     pane: r(d.querySelector('.k-settings-pane')),
@@ -1357,7 +1357,7 @@ describe("settings search (plan Task 17)", () => {
       expect(await a.ui(FRAME_FITS)).toBe("ok");
       await shot(a, `nomatch-${w}`, "t17");
       // the X empties it too, and the field keeps the keyboard
-      await clickOn(a, "[data-settings-search-clear]");
+      await clickOn(a, "[data-settings-search] [data-search-clear]");
       await until(a, `document.querySelector('${SEARCH_INPUT}').value === ''`);
       expect(
         await a.ui(`document.activeElement === document.querySelector('${SEARCH_INPUT}')`),

@@ -46,7 +46,7 @@ describe("opening a project", () => {
   it("no last project → start screen with Open and Recent, and no example button", async () => {
     app = await launchApp({ size: [1280, 800] });
     await until(app, START);
-    expect(await app.ui(buttons)).toEqual(["Open Project…"]);
+    expect(await app.ui(buttons)).toEqual(["New Project…", "Open Project…"]);
     expect(
       await app.ui(
         "[...document.querySelectorAll('[data-start-screen] button, [data-start-screen] a')].filter(b => /example/i.test(b.textContent + ' ' + (b.getAttribute('aria-label') ?? '') + ' ' + (b.title ?? ''))).length",

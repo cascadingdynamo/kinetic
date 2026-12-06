@@ -22,7 +22,12 @@
     },
     {
       "name": "desktop",
-      "code": ["apps/desktop/src/**"],
+      "code": [
+        "apps/desktop/src/**",
+        "apps/desktop/src/shared/templates/**",
+        "apps/desktop/src/main/templates/**",
+        "apps/desktop/src/ui/new-project/**"
+      ],
       "docs": [
         "CLAUDE.md",
         "README.md",
