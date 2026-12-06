@@ -20,7 +20,11 @@ import { componentTable } from "../../src/shared/component-table.js";
 import { replaceSelection } from "../../src/shared/selection.js";
 import { setLocale } from "../../src/shared/strings/index.js";
 import { runCommand } from "../../src/ui/commands/registry.js";
-import { activateExtensions, createKineticApi } from "../../src/ui/extension-api/host.js";
+import {
+  activateExtensions,
+  createKineticApi,
+  historyLabel,
+} from "../../src/ui/extension-api/host.js";
 import type {
   ApiInspectorSection,
   ApiRefusal,
@@ -589,6 +593,34 @@ describe("whose track an extension's batch is on (the user started it, or not)",
     vi.stubGlobal("navigator", { userActivation: { isActive: false } });
     await api.project.applyOperations([move("box", 230)], label());
     expect(trackOfLast()).toBe("others");
+  });
+});
+
+describe("an extension's History entry names its change", () => {
+  it("by the label's text, and by its English text once the extension's strings are gone (R3)", async () => {
+    open();
+    const api = createKineticApi("ext", fakeDeps);
+    const off = api.registerStrings("en", {
+      "ext.change.nudge": { text: "Nudge Clip", slot: "menu", note: "History entry." },
+    });
+    const offDe = api.registerStrings("de", {
+      "ext.change.nudge": { text: "Clip Schubsen", slot: "menu", note: "History entry." },
+    });
+    await api.project.applyOperations([move("box", 200)], label());
+    const entry = historyEntries().at(-1);
+    expect(entry && historyLabel(entry)).toBe("Nudge Clip");
+    setLocale("de", {});
+    expect(entry && historyLabel(entry)).toBe("Clip Schubsen");
+    setLocale("en", null);
+    // the extension stopped: its strings went with it
+    offDe();
+    off();
+    expect(entry && historyLabel(entry)).toBe("Nudge Clip");
+  });
+
+  it("an agent's entry by its own words; one without a label by nothing", () => {
+    expect(historyLabel({ title: "Line up the titles" })).toBe("Line up the titles");
+    expect(historyLabel({})).toBeUndefined();
   });
 });
 

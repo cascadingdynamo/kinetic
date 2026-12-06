@@ -665,6 +665,23 @@ export function englishText(key: string): string | undefined {
   }
 }
 
+const withText = (labelText: string | undefined) => (labelText === undefined ? {} : { labelText });
+
+/**
+ * How the History names an entry: an agent's own words (`title`), else its label's text in the
+ * current language (Kinetic's or an extension's key), else the label's English text kept when it
+ * was recorded (the extension stopped and its strings went). Undefined: no name.
+ */
+export function historyLabel(e: {
+  readonly label?: string;
+  readonly labelText?: string;
+  readonly title?: string;
+}): string | undefined {
+  if (e.title !== undefined) return e.title;
+  if (e.label === undefined) return undefined;
+  return extensionText(e.label) ?? e.labelText;
+}
+
 /**
  * Whether every text a setting shows still exists (title, description, option titles). The
  * Settings dialog hides a setting whose extension took its strings away.
@@ -1057,6 +1074,8 @@ function buildApi(owner: string, deps: HostDeps, name?: string): { api: KineticA
           r = await applyBatchResult(list, {
             by: `extension:${owner}`,
             label: label as StringKey,
+            // kept on the entry: the owner's strings go when it stops (R3)
+            ...withText(englishText(label)),
             track,
           });
         } catch (e) {

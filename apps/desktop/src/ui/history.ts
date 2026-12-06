@@ -108,6 +108,9 @@ export interface Entry {
   by: ChangeBy;
   track: Track;
   label?: StringKey;
+  /** The label's English text when it was recorded: an extension's strings go when it stops, and
+      its entries stay readable (`historyLabel`). */
+  labelText?: string;
   /** An agent's own words for its change (a `kinetic apply` batch's label), shown as written. */
   title?: string;
   /** Another process saved it (another program, or an agent's `kinetic apply`): its undo puts the
@@ -131,6 +134,8 @@ export interface Entry {
 export interface BatchOptions {
   by: ChangeBy;
   label?: StringKey;
+  /** The label's English text, kept on the entry (`Entry.labelText`). */
+  labelText?: string;
   /** The gesture this batch ends (`beginGesture`). */
   gesture?: GestureId;
   /** A key naming the target of a repeated change (a nudge, a typed step): the same key on the
@@ -445,6 +450,7 @@ function record(calls: OperationCall[], w: Written, o: BatchOptions, at: number)
     by: o.by,
     track,
     ...(o.label ? { label: o.label } : {}),
+    ...(o.labelText !== undefined ? { labelText: o.labelText } : {}),
     target: "project",
     touched: w.touched,
     ...(w.exact ? { exact: w.exact } : {}),
