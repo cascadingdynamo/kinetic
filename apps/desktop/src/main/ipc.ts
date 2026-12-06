@@ -47,7 +47,7 @@ import { IssuedCalls } from "./issued-calls.js";
 import { listSafeZoneSets } from "./library.js";
 import { showSafeZonesFolder } from "./library-folder.js";
 import { listLocales, loadLocale } from "./locales.js";
-import { operationRecord } from "./operation-record.js";
+import { operationRecord, outsideRecord } from "./operation-record.js";
 import type { OutputRun } from "./output-log.js";
 import { PageComponentTable } from "./page-component-table.js";
 import { LocalPrefsError, ProjectLocalPrefs } from "./project-local.js";
@@ -519,7 +519,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   function publishOutside(c: OutsideChange, wc: WebContents): void {
     const exact = outsideExact(c);
     issued.remember(c.inverse, exact);
-    services.diagnostics?.recordOperation(operationRecord(c.inverse, "outside", "change"));
+    services.diagnostics?.recordOperation(outsideRecord(c.touched));
     if (wc.isDestroyed()) return;
     const change: ProjectOutsideChange = {
       write: c.write,
@@ -570,6 +570,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     if (!payload) return { ok: false, message: "Couldn't open this project", dir };
     if (!payload.load) {
       next.close();
+      early.length = 0;
       const first = payload.problems.find((p) => p.severity === "error");
       const where = first?.line !== undefined ? ` (line ${first.line})` : "";
       return {
@@ -586,6 +587,8 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     const loaded = await ProjectLocalPrefs.load(next.dir, services.io ?? {});
     if (mine !== latest || wc.isDestroyed()) {
       next.close();
+      // its outside saves belong to no history: never told, their undo never issued
+      early.length = 0;
       return { ok: true };
     }
     session?.close();
@@ -744,9 +747,11 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     requireUi(e, "project:applyBatch");
     const calls = batchOf(callsArg);
     const meta = batchMetaOf(metaArg);
-    // an undo step or an outside edit's document only as main handed it out (#205)
-    const refusal = issued.refusal(calls);
-    if (refusal) throw new Error(`project:applyBatch: ${refusal}`);
+    // an undo step or an outside edit's document only as main handed it out (#205); checked
+    // again in the write's turn, where the count is used up, so the same undo sent twice at once
+    // runs once
+    const asked = issued.refusal(calls);
+    if (asked) throw new Error(`project:applyBatch: ${asked}`);
     // a core project setting's value must pass its own schema, as settings:set checks
     for (const op of calls) {
       const pref = op.payload as { id?: unknown; value?: unknown } | null;
@@ -760,6 +765,8 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     const run = projectWrites.then(async () => {
       const s = session;
       if (!opened || s !== opened) return { problem: { key: "project.write.noProject" as const } };
+      const refusal = issued.refusal(calls);
+      if (refusal) throw new Error(`project:applyBatch: ${refusal}`);
       const dir = s.dir;
       // hard rule 3: the undo of this change must pass the same check as this change
       const r = await applyProjectBatch(
@@ -782,6 +789,8 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
         seededContext(createOperationContext(components.get()), meta.ids ?? []),
         // another program's save it finds is told first; ours is numbered as it is written
         s.writeWatch(),
+        // an undo or redo never writes over such a save unasked (the page asks again)
+        { flip: meta.step === "undo" || meta.step === "redo" },
       );
       if ("problem" in r) {
         services.diagnostics?.log("warn", "A project change wasn't saved", {
@@ -797,7 +806,11 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       const current = session === s;
       // nothing changed, so nothing was written: no number, no record, nothing used up
       if (!r.exact) {
-        if (current) issued.remember(r.inverse);
+        // the issued calls it ran are used up even so: a no-op's undo is issued in their place
+        if (current) {
+          issued.spend(calls);
+          issued.remember(r.inverse);
+        }
         return { inverse: r.inverse, touched: r.touched };
       }
       // the issued calls it ran are used up; its own undo is issued with its bytes' hashes

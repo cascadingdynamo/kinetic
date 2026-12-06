@@ -327,6 +327,33 @@ describe("applyProjectOperation", () => {
     expect(readdirSync(dir)).toEqual(["project.json"]);
   });
 
+  it("an editor saving while the rename is retried: the retry stops and the change runs on its text (fix round 1)", async () => {
+    writeFileSync(file(), SAMPLE);
+    const edited = SAMPLE.replace('"durationFrames": ', '"durationFrames": 1');
+    let renames = 0;
+    const r = await applyProjectOperation(
+      dir,
+      set("test.prefs.flag", true),
+      ioOf({
+        rename: async (from, to) => {
+          renames++;
+          if (renames === 1) {
+            // the editor holds the file while it saves: busy, and its new bytes land meanwhile
+            writeFileSync(file(), edited);
+            throw Object.assign(new Error("busy"), { code: "EBUSY" });
+          }
+          await realRename(from, to);
+        },
+      }),
+    );
+    expect("inverse" in r).toBe(true);
+    const now = JSON.parse(read());
+    // the editor's save is kept, and the change is on top of it
+    expect(now.settings.durationFrames).toBe(JSON.parse(edited).settings.durationFrames);
+    expect(now.prefs).toEqual({ "test.prefs.flag": true });
+    expect(readdirSync(dir).filter((n) => n.endsWith(".tmp"))).toEqual([]);
+  });
+
   it("a vanished project folder is gone, with its code", async () => {
     writeFileSync(file(), SAMPLE);
     rmSync(dir, { recursive: true, force: true });

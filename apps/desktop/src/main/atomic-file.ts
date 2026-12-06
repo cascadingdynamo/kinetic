@@ -258,16 +258,41 @@ const BUSY = new Set(["EPERM", "EBUSY", "EACCES"]);
     or the indexer can hold a freshly written file. Project writes use the same retry. */
 export const RENAME_RETRY_MS = [50, 100, 200, 400, 600, 700];
 
-export async function renameWithRetry(io: FileIo, from: string, to: string): Promise<void> {
+/** Thrown by `renameWithRetry` when its `recheck` saw the target change: nothing was renamed. */
+export class TargetChanged extends Error {
+  constructor() {
+    super("the file changed on disk while its replacement waited");
+  }
+}
+
+/**
+ * Renames `from` over `to`, trying again for about 2 s while the target is busy (a Windows
+ * scanner, an editor that holds the file while it saves). `recheck`, given, runs before each try
+ * after the first: "changed" stops with `TargetChanged` (another program saved the file meanwhile:
+ * the caller must not write over it), "unknown" (it couldn't be read) skips that try.
+ */
+export async function renameWithRetry(
+  io: FileIo,
+  from: string,
+  to: string,
+  recheck?: () => Promise<"same" | "changed" | "unknown">,
+): Promise<void> {
+  let last: unknown;
   for (let attempt = 0; ; attempt++) {
-    try {
-      await io.rename(from, to);
-      return;
-    } catch (e) {
-      const wait = RENAME_RETRY_MS[attempt];
-      if (wait === undefined || !BUSY.has((e as NodeJS.ErrnoException).code ?? "")) throw e;
-      await new Promise((r) => setTimeout(r, wait));
+    const seen = attempt > 0 && recheck ? await recheck() : "same";
+    if (seen === "changed") throw new TargetChanged();
+    if (seen === "same") {
+      try {
+        await io.rename(from, to);
+        return;
+      } catch (e) {
+        if (!BUSY.has((e as NodeJS.ErrnoException).code ?? "")) throw e;
+        last = e;
+      }
     }
+    const wait = RENAME_RETRY_MS[attempt];
+    if (wait === undefined) throw last ?? new TargetChanged();
+    await new Promise((r) => setTimeout(r, wait));
   }
 }
 

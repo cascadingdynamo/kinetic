@@ -6,7 +6,8 @@
  * `applyOperationToText` changes only what the operation changed; every other byte stays.
  *
  * The write is atomic: a temp file beside the real one, flushed, then a rename over it (retried
- * while Windows reports the file busy). Just before the rename the file is read again: if another
+ * while Windows reports the file busy, the file read again before each retry: an editor that held
+ * it while saving wins as below). Just before the rename the file is read again: if another
  * program saved it meanwhile, the operation runs again on the new text, so an outside edit is not
  * written over; after `ATTEMPTS` tries the change is refused. (An edit saved in the instant
  * between that read and the rename can still be lost: no portable file lock closes that gap.) A symlinked project.json is written
@@ -47,9 +48,12 @@ import {
   parseProjectText,
   type Touched,
   touchedValues,
+  touchesOverlap,
+  undoReach,
   validateProject,
 } from "@kinetic/project";
 import type { ProjectWriteProblem } from "../shared/project-write.js";
+import { TargetChanged } from "./atomic-file.js";
 import {
   type FileIo,
   ioOf,
@@ -103,7 +107,9 @@ export type ProjectBatchResult =
  * write put there, which gives the write its number (`ProjectBatchResult.write`).
  */
 export interface WriteWatch {
-  read(bytes: Buffer): void;
+  /** Gives the values another program's save found here touched (it was told as one outside
+      change), or null. */
+  read(bytes: Buffer): readonly Touched[] | null;
   wrote(bytes: Buffer): number;
 }
 
@@ -415,6 +421,11 @@ export async function applyProjectBatch(
   exact?: ExactBytes,
   ctx: OperationContext = createOperationContext(),
   watch?: WriteWatch,
+  o: {
+    /** An undo or redo: refused (`changedOutside`) when another program's save found by this
+        write touched what it would write, so the page records that save and asks again. */
+    flip?: boolean;
+  } = {},
 ): Promise<ProjectBatchResult> {
   const io = ioOf(ioPart);
   /** The name in the project folder (a link, maybe): where the upgrade's backup goes. */
@@ -426,7 +437,7 @@ export async function applyProjectBatch(
     } catch {
       // missing (or a dangling link): the read below says so
     }
-    return applyNow(file, named, calls, io, checkInverse, exact, ctx, watch);
+    return applyNow(file, named, calls, io, checkInverse, exact, ctx, watch, o.flip === true);
   });
 }
 
@@ -439,14 +450,17 @@ async function applyNow(
   exact: ExactBytes | undefined,
   ctx: OperationContext,
   watch: WriteWatch | undefined,
+  flip: boolean,
 ): Promise<ProjectBatchResult> {
+  /** What other programs' saves this write found touched. */
+  const theirs: Touched[] = [];
   for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
     let bytes: Buffer;
     let text: string;
     try {
       bytes = await io.readFile(file);
       // another program's edit since the last look is told before this write's own
-      watch?.read(bytes);
+      theirs.push(...(watch?.read(bytes) ?? []));
       text = UTF8.decode(bytes);
     } catch (e) {
       if (e instanceof TypeError)
@@ -483,6 +497,13 @@ async function applyNow(
       return refuse(
         { key: "project.write.undoImpossible", id: prefIdOf(calls) },
         `This change couldn't be undone: ${undo}`,
+      );
+    // an undo or redo that would write over a save the page hasn't heard of yet: refused, so the
+    // page records that save first and its Undo asks again
+    if (flip && theirs.length > 0 && touchesOverlap([...r.touched, ...undoReach(calls)], theirs))
+      return refuse(
+        { key: "project.write.changedOutside" },
+        "another program saved project.json with a change to the same values; nothing was written",
       );
     // a change that changes nothing writes nothing (not even a version 1 file's upgrade: that is
     // written with the first change), and makes no history entry
@@ -567,9 +588,18 @@ async function replaceIfUnchanged(
       return "changed";
     }
     doing = RENAMING;
-    await renameWithRetry(io, tmp, file);
+    // a busy file is tried again; before each retry the file is read once more, so an editor
+    // that held it while saving wins as above and is never written over
+    await renameWithRetry(io, tmp, file, async () => {
+      try {
+        return (await io.readFile(file)).equals(before) ? "same" : "changed";
+      } catch {
+        return "unknown";
+      }
+    });
   } catch (e) {
     await io.rm(tmp).catch(() => {});
+    if (e instanceof TargetChanged) return "changed";
     return diskRefusal(e, doing, doing === "Couldn't read project.json");
   }
   await syncFolder(dirname(file));

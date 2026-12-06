@@ -605,12 +605,17 @@ function closure(chosen: Entry[]): Entry[] {
 
 /** Undoes `chosen` (entries of `track`), asking first when the other track has to come along. */
 async function undoEntries(track: Track, chosen: Entry[], mine: number): Promise<void> {
-  const all = closure(chosen);
-  const others = all.filter((e) => !chosen.includes(e));
-  if (others.length > 0 && !(await chooser({ track, others }))) return;
-  if (mine !== era || all.some((e) => !entries.includes(e) || e.undoneSeq !== undefined)) return;
-  // a change recorded while the question was open (an outside save) would be taken back unasked
-  if (closure(chosen).length !== all.length) return;
+  let all = closure(chosen);
+  for (;;) {
+    const others = all.filter((e) => !chosen.includes(e));
+    if (others.length > 0 && !(await chooser({ track, others }))) return;
+    if (mine !== era || all.some((e) => !entries.includes(e) || e.undoneSeq !== undefined)) return;
+    // a change recorded while the question was open (an outside save) would be taken back
+    // unasked: ask again, naming it too
+    const now = closure(chosen);
+    if (now.length === all.length) break;
+    all = now;
+  }
   // the latest first, as one write
   const order = [...all].sort((a, b) => b.seq - a.seq);
   const calls = order.flatMap((e) => e.inverse);

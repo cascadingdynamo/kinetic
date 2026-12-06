@@ -109,6 +109,52 @@ const write = (
 ) =>
   applyProjectBatch(s.dir, calls, io, undefined, exact, createOperationContext(), s.writeWatch());
 
+/** An undo or redo through main's writer, as ipc.ts sends one. */
+const flip = (s: ProjectSession, calls: OperationCall[]) =>
+  applyProjectBatch(
+    s.dir,
+    calls,
+    io,
+    undefined,
+    undefined,
+    createOperationContext(),
+    s.writeWatch(),
+    {
+      flip: true,
+    },
+  );
+
+describe("an undo that finds an outside save (Task 19 fix round 1)", () => {
+  it("one that touched what the undo writes refuses it as changed outside, and is told first", async () => {
+    const { dir, file, changes, s } = await openCopy();
+    const r = await write(s, [pref(1)]);
+    if ("problem" in r) throw new Error(r.reason);
+    // another program sets the same pref before the page heard of it (no watch event yet)
+    const doc = JSON.parse(readFileSync(file, "utf8"));
+    doc.prefs["test.own.n"] = 5;
+    writeFileSync(file, `${JSON.stringify(doc, null, 2)}\n`);
+    const u = await flip(s, r.inverse);
+    expect(u).toMatchObject({ problem: { key: "project.write.changedOutside" } });
+    expect(changes).toHaveLength(1);
+    expect(JSON.parse(readFileSync(file, "utf8")).prefs["test.own.n"]).toBe(5);
+    void dir;
+  });
+
+  it("one that touched other values lets the undo run", async () => {
+    const { file, changes, s, original } = await openCopy();
+    const r = await write(s, [pref(1)]);
+    if ("problem" in r) throw new Error(r.reason);
+    const doc = JSON.parse(readFileSync(file, "utf8"));
+    doc.tracks[0].clips[0].props.size = 77;
+    writeFileSync(file, `${JSON.stringify(doc, null, 2)}\n`);
+    const u = await flip(s, r.inverse);
+    expect(u).toMatchObject({ write: expect.any(Number) });
+    expect(changes).toHaveLength(1);
+    expect(JSON.parse(readFileSync(file, "utf8")).prefs?.["test.own.n"]).toBeUndefined();
+    void original;
+  });
+});
+
 describe("outside edits", () => {
   it("a valid outside save → one outside change: the document before as its undo, the values it touched, numbered", async () => {
     const { dir, got, changes, original } = await openCopy();

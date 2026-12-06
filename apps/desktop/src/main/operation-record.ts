@@ -40,3 +40,20 @@ export function operationRecord(
     step,
   };
 }
+
+/**
+ * The record of another program's save of project.json (plan Task 19): what happened (`op`
+ * "outsideSave", never its undo's calls) and the clips and tracks it touched, never a value.
+ */
+export function outsideRecord(
+  touched: readonly ({ clip?: string; path: readonly string[] } | { file: string })[],
+): { op: string; ids: string[]; by: string; step: OperationStep } {
+  const ids: string[] = [];
+  for (const t of touched) {
+    if ("file" in t) continue;
+    if (t.clip !== undefined) ids.push(t.clip);
+    else if (t.path[0] === "tracks" && t.path[1] !== undefined && t.path[1] !== "#order")
+      ids.push(t.path[1]);
+  }
+  return { op: "outsideSave", ids: [...new Set(ids)].slice(0, 20), by: "outside", step: "change" };
+}

@@ -5,7 +5,8 @@
  * A clip is named by its id wherever it sits (`clip`), with the path inside it: `["from"]`,
  * `["props", "size"]`, `["transform", "x", "keyframes", "k_1", "value"]`. A clip added or removed
  * touches the whole clip (`path: []`); one moved to another track touches its `"#place"` only, not
- * its values. Anything else is named by its path from the top (`["settings", "fps"]`,
+ * its values; one that enters or leaves a track also touches `["tracks", <track>, "clips", <clip>]`,
+ * so the track's own path holds it. Anything else is named by its path from the top (`["settings", "fps"]`,
  * `["tracks", "t_1", "name"]`). The items of a list with ids are named by id; a list without ids
  * is one value. A key order that changed touches the object's `"#order"`. A change that touched
  * more than `MAX_TOUCHED` values touches the whole project (`{ path: [] }`). Code files are
@@ -136,16 +137,29 @@ function diffTracks(a: Obj[], b: Obj[], ia: string[], ib: string[], out: Out): v
   if (reordered(ia, ib)) out.push({ path: ["tracks", "#order"] });
   const was = clipsOf(a, ia, unchanged);
   const now = clipsOf(b, ib, unchanged);
+  // a clip that enters or leaves a track touches that track's clips too, by the clip's id: the
+  // track's own path holds it (an added track's undo takes the clips put in it since with it), and
+  // two different clips on one track stay apart
+  const member = (track: string, id: string) => out.push({ path: ["tracks", track, "clips", id] });
   for (const [id, x] of was) {
     const y = now.get(id);
     if (y === undefined) {
       out.push({ clip: id, path: [] });
+      member(x.track, id);
       continue;
     }
-    if (x.track !== y.track) out.push({ clip: id, path: ["#place"] });
+    if (x.track !== y.track) {
+      out.push({ clip: id, path: ["#place"] });
+      member(x.track, id);
+      member(y.track, id);
+    }
     diffValue(x.clip, y.clip, [], id, out);
   }
-  for (const id of now.keys()) if (!was.has(id)) out.push({ clip: id, path: [] });
+  for (const [id, y] of now) {
+    if (was.has(id)) continue;
+    out.push({ clip: id, path: [] });
+    member(y.track, id);
+  }
 }
 
 /**

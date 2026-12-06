@@ -547,6 +547,22 @@ describe("outside edits (plan Task 19)", () => {
     ]);
   });
 
+  it("an outside save landing while Undo asks: it asks again, naming the save too (fix round 1)", async () => {
+    await h.applyOp(set("test.prefs.n", 1), "you");
+    await h.applyOp(set("test.prefs.n", 2), "ai");
+    const asked: string[][] = [];
+    h.setConflictChooser(async (c) => {
+      asked.push(c.others.map((e) => e.by));
+      // the first time, another program saves the same pref while the question is open
+      if (asked.length === 1) outside(setPref("test.prefs.n", 9));
+      return true;
+    });
+    await h.undo("you");
+    expect(asked).toEqual([["ai"], ["ai", "outside"]]);
+    // Undo Both on the second question: all three taken back, as one write
+    expect(prefs()).toBeUndefined();
+  });
+
   it("undoing an outside change asks first when a later change of yours would go with it, even on another value", async () => {
     outside(setPref("test.prefs.o", 1));
     await h.applyOp(set("test.prefs.mine", 1), "you");
@@ -625,6 +641,48 @@ describe("what an undo writes decides its conflicts (fix round 1)", () => {
     await h.undo("you");
     expect(asked).toHaveBeenCalledTimes(1);
     expect(writes).toBe(2);
+  });
+
+  it("your added track, then the agent's clip in it: your undo asks, and Keep Both keeps the clip (fix round 2)", async () => {
+    await h.applyBatch(
+      [{ type: "addTrack", payload: { track: { name: "Mine", kind: "visual" } } }],
+      {
+        by: "you",
+      },
+    );
+    const tid = disk().tracks.at(-1)?.id as string;
+    await h.applyBatch(
+      [
+        {
+          type: "addClip",
+          payload: { track: tid, clip: { component: "Rect", from: 0, duration: 5, props: {} } },
+        },
+      ],
+      { by: "ai" },
+    );
+    const asked = ask();
+    await h.undo("you");
+    expect(asked).toHaveBeenCalledTimes(1);
+    expect(disk().tracks.find((t) => t.id === tid)?.clips).toHaveLength(1);
+  });
+
+  it("your removed track's redo is refused once the agent put a clip in it after the undo (fix round 2)", async () => {
+    await h.applyBatch([{ type: "removeTrack", payload: { track: "t1" } }], { by: "you" });
+    await h.undo("you");
+    await h.applyBatch(
+      [
+        {
+          type: "addClip",
+          payload: { track: "t1", clip: { component: "Rect", from: 50, duration: 5, props: {} } },
+        },
+      ],
+      { by: "ai" },
+    );
+    await h.redo("you");
+    expect(disk().tracks.find((t) => t.id === "t1")?.clips).toHaveLength(3);
+    expect(store.useStore.getState().toasts.at(-1)?.text).toBe(
+      "Couldn't redo: the same values changed after the undo",
+    );
   });
 
   it("a split, then the other track's change to the same clip: your undo asks", async () => {

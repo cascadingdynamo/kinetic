@@ -315,14 +315,19 @@ describe("main hands out the undo calls (#205)", () => {
     await expect(call("project:applyBatch", [undo], { by: "outside" })).rejects.toThrow(
       /internal operation/,
     );
-    const touched = [{ path: ["settings", "fps"] }];
+    const touched = [
+      { path: ["settings", "fps"] },
+      { clip: "c1", path: ["from"] },
+      { path: ["tracks", "t1", "name"] },
+    ];
     tellOutside({ before: Buffer.from("a"), after: Buffer.from("b"), inverse: [undo], touched });
     expect(sent.filter((m) => m.channel === "project:outside").map((m) => m.data)).toEqual([
       { write: 1, inverse: [undo], touched, exact: EXACT },
     ]);
+    // the record says what happened: another program's save, and what it touched (not its undo)
     expect(recorded.at(-1)).toEqual({
-      op: "replaceDocument",
-      ids: [],
+      op: "outsideSave",
+      ids: ["c1", "t1"],
       by: "outside",
       step: "change",
     });
@@ -430,6 +435,30 @@ describe("issued writes only (#205, Task 18 fix round 1)", () => {
     await write([restore], { by: "you", step: "undo" });
     await write([restore], { by: "you", step: "undo" });
     await expect(call("project:applyBatch", [restore], { by: "you" })).rejects.toThrow(
+      /internal operation/,
+    );
+  });
+
+  it("one issued undo sent twice at once runs once (fix round 2)", async () => {
+    expect(await call("project:open", project)).toEqual({ ok: true });
+    await issueRestore();
+    const n = writes.length + 1;
+    const first = call("project:applyBatch", [restore], { by: "you", step: "undo" });
+    const second = call("project:applyBatch", [restore], { by: "you", step: "undo" });
+    await writeStarted(n);
+    writes[n - 1]?.finish();
+    await first;
+    await expect(second).rejects.toThrow(/internal operation/);
+    expect(writes).toHaveLength(n);
+  });
+
+  it("an issued undo that changed nothing is used up too (fix round 2)", async () => {
+    expect(await call("project:open", project)).toEqual({ ok: true });
+    await issueRestore();
+    answers.push({ inverse: [restore], touched: [] });
+    await write([restore], { by: "you", step: "undo" });
+    // its own undo (the same call) is issued again, the one it ran is spent: once, not twice
+    await expect(call("project:applyBatch", [restore, restore], { by: "you" })).rejects.toThrow(
       /internal operation/,
     );
   });

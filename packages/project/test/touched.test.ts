@@ -53,17 +53,31 @@ describe("touchedValues", () => {
     expect(touchedValues(d, after)).toEqual([{ clip: "c2", path: ["from"] }]);
   });
 
-  it("a move to another track touches the clip's place, not its values", () => {
+  it("a move to another track touches the clip's place (and both tracks' clips), not its values", () => {
     const d = doc();
     const after = run(d, [{ type: "moveClip", payload: { clip: "c2", track: "t2" } }]);
-    expect(touchedValues(d, after)).toEqual([{ clip: "c2", path: ["#place"] }]);
+    const from = (d.tracks as { id: string; clips: { id: string }[] }[]).find((t) =>
+      t.clips.some((c) => c.id === "c2"),
+    )?.id as string;
+    expect(sorted(touchedValues(d, after))).toEqual(
+      sorted([
+        { clip: "c2", path: ["#place"] },
+        { path: ["tracks", from, "clips", "c2"] },
+        { path: ["tracks", "t2", "clips", "c2"] },
+      ]),
+    );
   });
 
   it("an added or removed clip touches the whole clip", () => {
     const d = doc();
     const after = run(d, [{ type: "removeClip", payload: { clip: "c2" } }]);
-    expect(touchedValues(d, after)).toEqual([{ clip: "c2", path: [] }]);
-    expect(touchedValues(after, d)).toEqual([{ clip: "c2", path: [] }]);
+    const t = (d.tracks as { id: string; clips: { id: string }[] }[]).find((x) =>
+      x.clips.some((c) => c.id === "c2"),
+    )?.id as string;
+    // and its track's clips, by its id: the track's own path holds it
+    const both = [{ clip: "c2", path: [] }, { path: ["tracks", t, "clips", "c2"] }];
+    expect(touchedValues(d, after)).toEqual(both);
+    expect(touchedValues(after, d)).toEqual(both);
   });
 
   it("settings and prefs are named by their path", () => {

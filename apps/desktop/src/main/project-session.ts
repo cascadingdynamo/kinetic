@@ -363,15 +363,16 @@ export class ProjectSession {
    * not the bytes kept. A valid one becomes the bytes kept and, when it changed a value, one
    * numbered outside change; an invalid one changes nothing here (the reload reports it).
    */
-  private observe(bytes: Buffer): boolean {
-    if (this.closed || this.gone || this.known?.equals(bytes)) return false;
-    if (!isGoodProject(bytes)) return false;
+  private observe(bytes: Buffer): OutsideChange | null {
+    if (this.closed || this.gone || this.known?.equals(bytes)) return null;
+    if (!isGoodProject(bytes)) return null;
     const was = this.known;
     this.known = bytes;
     const change = was && outsideChangeOf(was, bytes);
-    if (!change) return false;
-    this.onOutside({ ...change, write: ++this.writes });
-    return true;
+    if (!change) return null;
+    const told = { ...change, write: ++this.writes };
+    this.onOutside(told);
+    return told;
   }
 
   /** Reads project.json under the writes' lock and looks at it; null when it can't be read. */
@@ -396,11 +397,13 @@ export class ProjectSession {
   writeWatch(): WriteWatch {
     return {
       read: (bytes) => {
+        const told = this.observe(bytes);
         // a reload reads after this one's numbers, even if the watch misses the save
-        if (this.observe(bytes) && !this.closed && !this.gone) {
+        if (told && !this.closed && !this.gone) {
           this.changed.add("project.json");
           this.schedule();
         }
+        return told ? told.touched : null;
       },
       wrote: (bytes) => {
         this.known = bytes;
