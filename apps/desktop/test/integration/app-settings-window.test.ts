@@ -1,36 +1,85 @@
 /**
  * Settings in its own window (plan Task 6, #120; owner's picks P1 B, P2 A, P3 A): one test per
- * #120 "Done when" line. The window is a real one only on the private display or GitHub's Windows
+ * #120 "Done when" line not already in app-settings.test.ts (the footer's Undo, Reset All's
+ * question dimming main, Interface Size zooming main, the palette landing on a setting with its
+ * cue) or app-restart.test.ts (the restart question on close), and the review's step-0 cases: the
+ * stylesheets kept in step (R6), the title in the language (R7), a window gone without its close
+ * still asking (R8). The window is a real one only on the private display or GitHub's Windows
  * runner (extra-windows.ts); elsewhere these skip.
  */
+import { cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { migrateText } from "@kinetic/project";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type AppHarness, INPUT_WAIT_MS, launchApp, press } from "./app-harness.js";
+import {
+  type AppHarness,
+  clickOn,
+  EXAMPLE_PROJECT,
+  INPUT_WAIT_MS,
+  launchApp,
+  newProfileDir,
+  press,
+} from "./app-harness.js";
+import { removeTestDir } from "./electron-harness.js";
 import { realExtraWindows } from "./extra-windows.js";
+import {
+  openSettingsOn,
+  openSettingsWindow,
+  SETTINGS_CLOSED,
+  SETTINGS_OPEN,
+} from "./settings-window.js";
 
 let app: AppHarness | undefined;
+const temps: string[] = [];
 afterEach(async () => {
   await app?.quit();
   app = undefined;
+  for (const d of temps.splice(0)) removeTestDir(d);
 });
 
 const W = "window.__kineticWindows";
-const SETTINGS = "settings";
-const OPEN = `${W}.keys().includes("settings")`;
 const SHOWN = "!!document.querySelector('[data-settings]')";
+const INCLUDE = "kinetic.output.reportIncludeOutput";
+const RUNS = "kinetic.output.runsKept";
+const FLAG = "test.proj.flag";
+const value = (id: string) => `window.__kineticTest.settings.getValue(${JSON.stringify(id)})`;
+const PROMPT = "!!document.querySelector('[data-confirm-host] dialog[open]')";
 
-/** Opens Settings with Ctrl+, in main and waits for its window to show it. */
-async function openSettings(a: AppHarness) {
-  press(a, ",", ["control"]);
-  await a.waitFor(OPEN, { label: "Settings' window" });
-  const s = a.win(SETTINGS);
-  await vi.waitFor(async () => expect(await s.ui(SHOWN)).toBe(true), { timeout: INPUT_WAIT_MS });
-  return s;
+/** A copy of hello-short (format 2) opened in a fresh app, with a project-scope test setting
+    (an extension's) in a Project tab section. */
+async function openProjectCopy(): Promise<{ a: AppHarness; file: string }> {
+  const dir = mkdtempSync(join(tmpdir(), "kinetic-settings-window-"));
+  temps.push(dir);
+  const proj = join(dir, "hello-short");
+  cpSync(EXAMPLE_PROJECT, proj, { recursive: true });
+  const file = join(proj, "project.json");
+  const v2 = migrateText(readFileSync(file, "utf8"));
+  if ("problem" in v2) throw new Error(v2.problem.message);
+  writeFileSync(file, v2.text);
+  app = await launchApp({ size: [1280, 800] });
+  await app.ui(`window.kinetic.project.open(${JSON.stringify(proj)}).then(() => 0)`);
+  await app.waitFor("!!window.__kineticPreview.store.getState().project", {
+    label: "the project opened",
+  });
+  // in a section of its own: the Video section shows the project's facts only
+  await app.ui(`(() => { const api = window.__kineticTest.api;
+    api.registerStrings("en", {
+      "test.proj.title": { text: "Test", slot: "title", note: "A settings section." },
+      "test.proj.flag.title": { text: "Test Flag", slot: "label", note: "A settings row." },
+    });
+    api.registerSettingsSection({ id: "test.proj", title: "test.proj.title", tab: "project" });
+    api.registerSetting({ id: ${JSON.stringify(FLAG)}, section: "test.proj", scope: "project",
+      kind: { type: "boolean" }, default: false, title: "test.proj.flag.title" });
+    return 0; })()`);
+  return { a: app, file };
 }
 
 describe.skipIf(!realExtraWindows())("Settings in its own window (#120)", () => {
   it("Ctrl+, opens Settings in its own window; again brings that one forward, never docked", async () => {
     app = await launchApp({ size: [900, 650] });
-    const s = await openSettings(app);
+    const s = await openSettingsWindow(app);
     expect(await s.title()).toBe("Settings");
     // nothing of Settings in the main window: no dialog, no dock tab
     expect(await app.ui(SHOWN)).toBe(false);
@@ -44,14 +93,14 @@ describe.skipIf(!realExtraWindows())("Settings in its own window (#120)", () => 
 
   it("no Done: the footer keeps its feedback slot only (P1 B)", async () => {
     app = await launchApp({ size: [900, 650] });
-    const s = await openSettings(app);
+    const s = await openSettingsWindow(app);
     expect(await s.ui("!!document.querySelector('[data-settings-done]')")).toBe(false);
     expect(await s.ui("!!document.querySelector('.k-settings-said')")).toBe(true);
   });
 
   it("Escape empties the search field first, then closes the window", async () => {
     app = await launchApp({ size: [900, 650] });
-    const s = await openSettings(app);
+    const s = await openSettingsWindow(app);
     press(s, "F", ["control"]);
     await vi.waitFor(
       async () =>
@@ -74,8 +123,119 @@ describe.skipIf(!realExtraWindows())("Settings in its own window (#120)", () => 
         expect(await s.ui("document.querySelector('[data-settings-search] input').value")).toBe(""),
       { timeout: INPUT_WAIT_MS },
     );
-    expect(await app.ui(OPEN)).toBe(true);
+    expect(await app.ui(SETTINGS_OPEN)).toBe(true);
     press(s, "Escape");
-    await app.waitFor(`!${OPEN}`, { label: "Settings closed" });
+    await app.waitFor(SETTINGS_CLOSED, { label: "Settings closed" });
+  });
+  it("Ctrl+Z and Ctrl+Shift+Z in Settings undo and redo a setting; in main they undo the edit", async () => {
+    const { a } = await openProjectCopy();
+    // an edit in main first: the project's history has one entry
+    await a.ui(
+      `window.__kineticTest.settings.setValue(${JSON.stringify(FLAG)}, true).then(() => 0)`,
+    );
+    await a.whenSettled();
+    const s = await openSettingsOn(a, INCLUDE);
+    const SWITCH = `[data-settings] [data-setting="${INCLUDE}"] [role=switch]`;
+    await clickOn(s, SWITCH);
+    await a.waitFor(`${value(INCLUDE)} === false`, { label: "the switch is off" });
+    // in Settings: Settings' own undo, never the project's
+    press(s, "Z", ["control"]);
+    await a.waitFor(`${value(INCLUDE)} === true`, { label: "Settings' Ctrl+Z undid the switch" });
+    await a.whenSettled();
+    expect(await a.ui(value(FLAG))).toBe(true);
+    press(s, "Z", ["control", "shift"]);
+    await a.waitFor(`${value(INCLUDE)} === false`, { label: "Ctrl+Shift+Z redid it" });
+    await s.waitFor(
+      `document.querySelector('${SWITCH}').getAttribute('aria-checked') === 'false'`,
+      {
+        label: "the switch shows it",
+      },
+    );
+    // in main: the project's edit, never the setting
+    await a.ui("window.focus(), 0");
+    press(a, "Z", ["control"]);
+    await a.waitFor(`${value(FLAG)} === false`, { label: "main's Ctrl+Z undid the edit" });
+    await a.whenSettled();
+    expect(await a.ui(value(INCLUDE))).toBe(false);
+  });
+
+  it("a project setting changed in Settings is undone by Ctrl+Z in main, and Settings follows", async () => {
+    const { a, file } = await openProjectCopy();
+    const s = await openSettingsOn(a, FLAG);
+    const SWITCH = `[data-settings] [data-setting="${FLAG}"] [role=switch]`;
+    expect(await s.ui("document.querySelector('[data-settings]')?.dataset.tab")).toBe("project");
+    await clickOn(s, SWITCH);
+    await a.waitFor(`${value(FLAG)} === true`, { label: "the project setting is on" });
+    await a.whenSettled(); // written before it is read
+    expect(JSON.parse(readFileSync(file, "utf8")).prefs).toEqual({ [FLAG]: true });
+    // one history: main's Ctrl+Z takes it back, and the Project tab shows that at once
+    await a.ui("window.focus(), 0");
+    press(a, "Z", ["control"]);
+    await a.waitFor(`${value(FLAG)} === false`, { label: "main's Ctrl+Z undid it" });
+    await s.waitFor(
+      `document.querySelector('${SWITCH}').getAttribute('aria-checked') === 'false'`,
+      {
+        label: "Settings' Project tab follows",
+      },
+    );
+  });
+
+  it("its stylesheets keep in step with main's: added, changed and removed (R6)", async () => {
+    app = await launchApp({ size: [900, 650] });
+    const s = await openSettingsWindow(app);
+    const probe =
+      "getComputedStyle(document.documentElement).getPropertyValue('--k-test-probe').trim()";
+    const own = (js: string) =>
+      s.ui(`((getComputedStyle) => ${js})(window.getComputedStyle.bind(window))`);
+    expect(await own(probe)).toBe("");
+    await app.ui(`(() => { const st = document.createElement('style'); st.id = 'k-test-probe';
+      st.textContent = ':root { --k-test-probe: 1px; }'; document.head.append(st); return 0; })()`);
+    await vi.waitFor(async () => expect(await own(probe)).toBe("1px"), { timeout: INPUT_WAIT_MS });
+    await app.ui(
+      "(document.getElementById('k-test-probe').textContent = ':root { --k-test-probe: 2px; }', 0)",
+    );
+    await vi.waitFor(async () => expect(await own(probe)).toBe("2px"), { timeout: INPUT_WAIT_MS });
+    await app.ui("(document.getElementById('k-test-probe').remove(), 0)");
+    await vi.waitFor(async () => expect(await own(probe)).toBe(""), { timeout: INPUT_WAIT_MS });
+  });
+
+  it("its title is in the app's language (R7)", async () => {
+    const fixtures = join(dirname(fileURLToPath(import.meta.url)), "../fixtures/locales");
+    const locales = mkdtempSync(join(tmpdir(), "kinetic-locales-"));
+    temps.push(locales);
+    const xx = JSON.parse(readFileSync(join(fixtures, "xx.json"), "utf8"));
+    writeFileSync(
+      join(locales, "xx.json"),
+      JSON.stringify({ ...xx, "settings.dialog.title": "Einstellungen" }),
+    );
+    const dir = newProfileDir();
+    temps.push(dir);
+    writeFileSync(
+      join(dir, "settings.json"),
+      JSON.stringify({ version: 2, values: { "kinetic.appearance.language": "xx" } }),
+    );
+    app = await launchApp({ size: [900, 650], userDataDir: dir, localesDir: locales });
+    const s = await openSettingsWindow(app);
+    expect(await s.title()).toBe("Einstellungen");
+  });
+
+  it("a restart-needing change, then the window gone without its close: main asks, once (R8)", async () => {
+    app = await launchApp({ size: [900, 650] });
+    const s = await openSettingsWindow(app);
+    await app.ui(
+      `window.__kineticTest.settings.setValue(${JSON.stringify(RUNS)}, 20).then(() => 0)`,
+    );
+    await app.whenSettled();
+    // main destroys it, as its close backstop does: no close request, no question in Settings
+    await s.destroy();
+    await app.waitFor(SETTINGS_CLOSED, { label: "Settings gone" });
+    await app.waitFor(PROMPT, { label: "main asks to restart" });
+    expect(
+      await app.ui("document.querySelectorAll('[data-confirm-host] dialog[open]').length"),
+    ).toBe(1);
+    press(app, "Escape"); // Later
+    await app.waitFor(`!${PROMPT}`, { label: "the question closed" });
+    await app.whenSettled();
+    expect(await app.ui(PROMPT)).toBe(false);
   });
 });

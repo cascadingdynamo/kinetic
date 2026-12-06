@@ -32,6 +32,8 @@ import {
   typeText,
 } from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
+import { realExtraWindows } from "./extra-windows.js";
+import { openSettingsOn } from "./settings-window.js";
 
 const shots = process.env.KINETIC_NEWPROJECT_SHOTS;
 
@@ -388,7 +390,7 @@ describe.skipIf(!shots).each([
   [1280, 800],
   [2259, 1271], // a 4K screen at the OS's 1.7 scale
 ] as const)("New Project screenshots at %ix%i", (width, height) => {
-  const save = async (a: AppHarness, name: string) => {
+  const save = async (a: Pick<AppHarness, "settle" | "waitFor" | "capture">, name: string) => {
     await a.settle();
     await a.waitFor(ANIMATIONS_DONE, { label: "still" });
     mkdirSync(shots as string, { recursive: true });
@@ -435,12 +437,11 @@ describe.skipIf(!shots).each([
     await save(a, "thirty-none");
   });
 
-  it("captures Settings on the shared layout", async () => {
+  // Settings is its own window: real only on a private display (extra-windows.ts)
+  it.skipIf(!realExtraWindows())("captures Settings on the shared layout", async () => {
     app = await launchApp({ size: [width, height] });
     await app.waitFor("!!window.__kineticTest?.openSettings", { label: "test hooks" });
-    await app.ui("window.__kineticTest.openSettings({}), true");
-    await app.waitFor("!!document.querySelector('[data-settings]')", { label: "Settings open" });
-    await save(app, "settings");
+    await save(await openSettingsOn(app), "settings");
   });
 });
 

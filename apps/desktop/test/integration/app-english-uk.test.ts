@@ -18,6 +18,8 @@ import {
   press,
 } from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
+import { realExtraWindows } from "./extra-windows.js";
+import { openSettingsWindow, SETTINGS_CLOSED } from "./settings-window.js";
 
 const LOCALES = join(dirname(fileURLToPath(import.meta.url)), "../../src/shared/strings/locales");
 const LANGUAGE = "kinetic.appearance.language";
@@ -94,7 +96,7 @@ async function tabMenu(a: AppHarness): Promise<{ labels: string[]; box: unknown 
   return { labels, box };
 }
 
-describe("English (UK)", () => {
+describe.skipIf(!realExtraWindows())("English (UK)", () => {
   it("is chosen in Settings, applies after a restart, says Maximise and moves nothing (dock, menu width and rows)", async () => {
     dir = newProfileDir();
     const first = await start(dir);
@@ -104,37 +106,35 @@ describe("English (UK)", () => {
     expect(await pageLanguage(first)).toEqual({ main: ["en", "ltr"], extra: ["en", "ltr"] });
 
     // Settings > Appearance > Language: both Englishes, each by name
-    press(first, ",", ["control"]);
-    await first.waitFor("!!document.querySelector('[data-settings]')");
-    await first.waitFor(ANIMATIONS_DONE, { label: "the open animation finished" });
-    await clickOn(first, "[data-settings] .k-seclist-item[data-value=appearance]");
+    const s = await openSettingsWindow(first);
+    await clickOn(s, "[data-settings] .k-seclist-item[data-value=appearance]");
     const row = `[data-settings] [data-setting="${LANGUAGE}"]`;
     const select = `${row} select`;
-    await first.waitFor(`!!document.querySelector('${select}')`);
+    await s.waitFor(`!!document.querySelector('${select}')`);
     // the names are too long for a segmented control: a select, each option by name
     expect(
-      await first.ui(
+      await s.ui(
         `[...document.querySelectorAll('${select} option')].map(o => o.value + ':' + o.textContent)`,
       ),
     ).toEqual(["en:English (US)", "en-GB:English (UK)"]);
-    await first.ui(`document.querySelector('${select}').focus()`);
-    press(first, "Down");
+    await s.ui(`document.querySelector('${select}').focus()`);
+    press(s, "Down");
     await first.waitFor(
       `window.kinetic.settings.all().then(s => s.user[${JSON.stringify(LANGUAGE)}] === "en-GB")`,
     );
-    // the setting applies after a restart: the running window is still US English
-    press(first, "Escape");
-    await first.waitFor("!document.querySelector('[data-settings]')");
-    // closing Settings asks to restart now; Later (Esc) keeps this run as it is
-    await first.waitFor("!!document.querySelector('[data-confirm-host] dialog[open]')", {
+    // the setting applies after a restart: the running window is still US English.
+    // Closing Settings asks to restart now, in Settings (P2 A); Later (Esc) keeps this run as it
+    // is, and Settings closes
+    press(s, "Escape");
+    await s.waitFor("!!document.querySelector('[data-confirm-host] dialog[open]')", {
       label: "the restart question",
     });
-    await first.waitFor(ANIMATIONS_DONE, { label: "the question finished opening" });
-    press(first, "Escape");
-    await first.waitFor("!document.querySelector('[data-confirm-host] dialog[open]')", {
-      label: "the restart question closed",
-    });
-    await first.waitFor(ANIMATIONS_DONE, { label: "the question finished closing" });
+    await s.waitFor(ANIMATIONS_DONE, { label: "the question finished opening" });
+    press(s, "Escape");
+    await first.waitFor(SETTINGS_CLOSED, { label: "Settings closed after Later" });
+    expect(await first.ui("!!document.querySelector('[data-confirm-host] dialog[open]')")).toBe(
+      false,
+    );
     expect((await tabMenu(first)).labels).toContain("Maximize");
     await stop(first);
 

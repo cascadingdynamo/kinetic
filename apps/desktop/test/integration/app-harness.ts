@@ -235,6 +235,12 @@ export interface WindowDriver {
   /** Evaluates JS in the page's realm (one page draws every window) with `document` and `window`
       bound to this window's, once the main window's input sent before it is handled. */
   ui(js: string): Promise<unknown>;
+  /** Polls `ui(js)` until it is truthy, as the harness's `waitFor` (false while the window is
+      not open). */
+  waitFor(js: string, opts?: WaitOptions): Promise<void>;
+  /** The harness's `settle()`, then two of this window's frames: input sent to it is handled
+      and drawn. */
+  settle(): Promise<void>;
   /** Evaluates JS in the window's own realm (the empty window page's), not the page's. */
   own(js: string): Promise<unknown>;
   /** Sends one input event to this window (focused first: an off-screen window never focused
@@ -271,6 +277,8 @@ export interface WindowDriver {
   }>;
   /** Its webContents' zoom factor. */
   zoom(): Promise<number>;
+  /** As the harness's `axNode`, in this window's accessibility tree. */
+  axNode(selector: string): Promise<{ ignored: boolean; reasons: string[]; name: unknown } | null>;
 }
 
 export interface AppHarness {
@@ -676,11 +684,23 @@ export async function launchApp(o: {
     win(key) {
       const step = <T>(op: Record<string, unknown>) =>
         order.readOther(() => driver.call<T>({ cmd: "win", key, op }));
+      // `js` with `document` and `window` bound to this window's; `absent` runs when it is not open
+      const inWin = (js: string, absent: string) =>
+        `((w) => { if (!w) ${absent}; return ((document, window) => (${js}))(w.document, w); })(window.__kineticWindows?.get(${JSON.stringify(key)}))`;
       return {
         ui: (js) =>
-          order.read(
-            `((w) => { if (!w) throw new Error("win(${key}): the page has no such window"); return ((document, window) => (${js}))(w.document, w); })(window.__kineticWindows?.get(${JSON.stringify(key)}))`,
-          ),
+          order.read(inWin(js, `throw new Error("win(${key}): the page has no such window")`)),
+        waitFor: (js, opts = {}) =>
+          waitFor(inWin(js, "return false"), { ...opts, label: opts.label ?? `${key}: ${js}` }),
+        settle: async () => {
+          await settle();
+          await order.read(
+            inWin(
+              "new Promise((r) => window.requestAnimationFrame(() => window.requestAnimationFrame(() => r(true))))",
+              "return true",
+            ),
+          );
+        },
         own: (js) => step({ op: "own", js }),
         input: async (ev) => {
           assertTestLive("input");
@@ -697,6 +717,7 @@ export async function launchApp(o: {
         url: () => step({ op: "url" }),
         prefs: () => step({ op: "prefs" }),
         zoom: () => step({ op: "zoom" }),
+        axNode: (selector) => step({ op: "axNode", selector }),
       };
     },
     windows: () => order.readOther(() => driver.call<string[]>({ cmd: "windows" })),

@@ -14,14 +14,17 @@ import {
   press,
   tabInto,
   typeText,
+  type WindowDriver,
 } from "./app-harness.js";
+import { realExtraWindows } from "./extra-windows.js";
+import { settingsWindow } from "./settings-window.js";
 
 let app: AppHarness | undefined;
 afterEach(async () => {
   await app?.quit();
   app = undefined;
 });
-const until = (a: AppHarness, js: string) => a.waitFor(js);
+const until = (a: Pick<AppHarness, "waitFor">, js: string) => a.waitFor(js);
 /** Two animation frames: any late close or focus move has happened. */
 const frames = (a: AppHarness) =>
   a.ui("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(0))))");
@@ -47,26 +50,28 @@ async function find(a: AppHarness, query: string, title: string) {
   await until(a, `${ACTIVE} === ${JSON.stringify(title)}`);
 }
 
-/** Settings is open on Interface Size, its control holds the keyboard and is in view. */
-async function onInterfaceSize(a: AppHarness) {
-  await until(a, SETTINGS);
-  await until(a, `document.activeElement === document.querySelector('${CONTROL}')`);
-  await a.waitFor(ANIMATIONS_DONE, { label: "the open animation finished" });
-  await frames(a);
-  expect(await a.ui(SETTINGS)).toBe(true);
+/** Settings' window is open on Interface Size, its control holds the keyboard and is in view;
+    main's palette closed. Returns Settings' window. */
+async function onInterfaceSize(a: AppHarness): Promise<WindowDriver> {
+  const s = await settingsWindow(a, { animations: false });
+  await until(s, `document.activeElement === document.querySelector('${CONTROL}')`);
+  await s.waitFor(ANIMATIONS_DONE, { label: "the open animation finished" });
+  await s.settle();
+  expect(await s.ui(SETTINGS)).toBe(true);
   expect(await a.ui(PALETTE)).toBe(false);
-  expect(await a.ui(`document.activeElement === document.querySelector('${CONTROL}')`)).toBe(true);
+  expect(await s.ui(`document.activeElement === document.querySelector('${CONTROL}')`)).toBe(true);
   expect(
-    await a.ui(`(() => {
+    await s.ui(`(() => {
       const r = document.querySelector('${CONTROL}').getBoundingClientRect();
       const p = document.querySelector('.k-settings-pane').getBoundingClientRect();
       return r.top >= p.top && r.bottom <= p.bottom && r.height > 0;
     })()`),
   ).toBe(true);
+  return s;
 }
 
 describe("palette → another overlay", () => {
-  it.each([
+  it.skipIf(!realExtraWindows()).each([
     ["no project", undefined],
     ["a project open", EXAMPLE_PROJECT],
   ])(
@@ -80,7 +85,7 @@ describe("palette → another overlay", () => {
     },
   );
 
-  it("a click on the entry opens Settings on it", async () => {
+  it.skipIf(!realExtraWindows())("a click on the entry opens Settings on it", async () => {
     app = await launchApp({ size: [1280, 800] });
     await find(app, "interface size", "Interface Size");
     await clickOn(app, "[data-palette] .k-menu-row--active");
@@ -1077,13 +1082,17 @@ describe("the action line", () => {
  * own focus ring fades in once (opacity only, one running animation on the ring); after it, the
  * ring is the plain focus ring. With reduced motion the ring is there and nothing animates.
  */
-describe("a setting picked in the palette", () => {
-  /** Records every cue ring that appears (its animations' properties), before Enter is pressed. */
+describe.skipIf(!realExtraWindows())("a setting picked in the palette", () => {
+  /** Records every cue ring that appears in Settings' window (its animations' properties), set
+      up in main before Enter is pressed: the window does not exist yet, so main looks into it
+      every few ms once it does. */
   const WATCH = `(() => {
     window.__rings = [];
-    window.__ringWatch?.disconnect();
-    window.__ringWatch = new MutationObserver(() => {
-      for (const el of document.querySelectorAll('[data-cue-ring]')) {
+    clearInterval(window.__ringPoll);
+    window.__ringPoll = setInterval(() => {
+      const doc = window.__kineticWindows.get("settings")?.document;
+      if (!doc?.body) return;
+      for (const el of doc.querySelectorAll('[data-cue-ring]')) {
         if (el.__seen) continue;
         el.__seen = true;
         const anims = el.getAnimations();
@@ -1093,8 +1102,7 @@ describe("a setting picked in the palette", () => {
             .filter((k) => !["offset", "easing", "composite", "computedOffset"].includes(k)),
         })));
       }
-    });
-    window.__ringWatch.observe(document.body, { childList: true, subtree: true });
+    }, 4);
     return true;
   })()`;
   const PLAIN_RING = `(() => { const s = getComputedStyle(document.querySelector('${CONTROL}'));
@@ -1106,12 +1114,12 @@ describe("a setting picked in the palette", () => {
     await app.ui(WATCH);
     await find(app, "interface", "Interface Size");
     press(app, "Enter");
-    await onInterfaceSize(app);
+    const s = await onInterfaceSize(app);
     await until(app, "window.__rings.length > 0");
     expect(await app.ui("window.__rings")).toEqual([[{ state: "running", props: ["opacity"] }]]);
-    await app.waitFor(ANIMATIONS_DONE, { label: "the cue finished" });
-    await until(app, "document.querySelectorAll('[data-cue-ring]').length === 0");
-    expect(await app.ui(PLAIN_RING)).toEqual(["solid", "2px", 0]);
+    await s.waitFor(ANIMATIONS_DONE, { label: "the cue finished" });
+    await until(s, "document.querySelectorAll('[data-cue-ring]').length === 0");
+    expect(await s.ui(PLAIN_RING)).toEqual(["solid", "2px", 0]);
   });
 
   it("with reduced motion the ring is there and nothing animates", async () => {
@@ -1120,10 +1128,10 @@ describe("a setting picked in the palette", () => {
     await app.ui(WATCH);
     await find(app, "interface", "Interface Size");
     press(app, "Enter");
-    await onInterfaceSize(app);
+    const s = await onInterfaceSize(app);
     await app.whenSettled();
     expect(await app.ui("window.__rings.length")).toBe(0);
-    expect(await app.ui(PLAIN_RING)).toEqual(["solid", "2px", 0]);
+    expect(await s.ui(PLAIN_RING)).toEqual(["solid", "2px", 0]);
   });
 
   it("Settings are not adjusted in the palette.", async () => {

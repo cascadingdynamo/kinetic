@@ -82,6 +82,13 @@ export const WAIT_LOOPS: Record<string, SleepOptOut> = {
       "waitFor's own poll: the interval between reads of the condition, bounded by its deadline.",
     lines: ["await new Promise((r) => setTimeout(r, 10));"],
   },
+  "apps/desktop/test/integration/app-driver.ts": {
+    reason:
+      "win(key).setBounds: polls the window's size until the window manager has applied it " +
+      "(Electron has no event for it; a late first configure can put it back), asking again " +
+      "meanwhile; bounded by SET_BOUNDS_WAIT_MS.",
+    lines: ["await new Promise((r) => setTimeout(r, 10));"],
+  },
   "apps/desktop/test/integration/render-host.test.ts": {
     reason:
       "waitForLog and waitForReports poll files main writes (the session log, crash reports); " +

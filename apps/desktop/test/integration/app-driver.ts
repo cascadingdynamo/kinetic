@@ -80,7 +80,8 @@ type WinOp =
   | { op: "focused" }
   | { op: "url" }
   | { op: "prefs" }
-  | { op: "zoom" };
+  | { op: "zoom" }
+  | { op: "axNode"; selector: string };
 
 const send = (m: unknown) => process.send?.(m);
 /** The commands that act on the page the test built (refused once it is gone: see outsideLoss). */
@@ -117,10 +118,47 @@ const noteLoss = (reason: string, exitCode: number): void => {
     );
   } catch {}
 };
+/** How long `win(key).setBounds` waits for the window manager to give the size asked for, and
+    how often it asks again meanwhile. */
+const SET_BOUNDS_WAIT_MS = 5000;
+const SET_BOUNDS_AGAIN_MS = 250;
 /** Attaches the DevTools protocol to the window's page once, for the commands that use it. */
 const attachDebugger = (wc: Electron.WebContents) => {
   if (!wc.debugger.isAttached()) wc.debugger.attach("1.3");
 };
+/**
+ * The element at `selector` as the accessibility tree of `wc` has it (Chromium's own, through the
+ * DevTools protocol): ignored, and why (an inert subtree behind a modal dialog, say), and its name.
+ */
+async function axNodeOf(wc: Electron.WebContents, selector: string) {
+  attachDebugger(wc);
+  const doc = (await wc.debugger.sendCommand("DOM.getDocument", { depth: 0 })) as {
+    root: { nodeId: number };
+  };
+  const { nodeId } = (await wc.debugger.sendCommand("DOM.querySelector", {
+    nodeId: doc.root.nodeId,
+    selector,
+  })) as { nodeId: number };
+  if (!nodeId) return null;
+  const { nodes } = (await wc.debugger.sendCommand("Accessibility.getPartialAXTree", {
+    nodeId,
+    fetchRelatives: false,
+  })) as {
+    nodes: {
+      ignored: boolean;
+      ignoredReasons?: { name: string }[];
+      name?: { value?: unknown };
+    }[];
+  };
+  const n = nodes[0];
+  return n
+    ? {
+        ignored: n.ignored,
+        reasons: (n.ignoredReasons ?? []).map((r) => r.name),
+        name: n.name?.value ?? null,
+      }
+    : null;
+}
 const errInfo = (e: unknown) =>
   e instanceof Error
     ? { name: e.name, message: e.message }
@@ -605,9 +643,27 @@ startWindowApp({
         return { ok: true };
       case "bounds":
         return w.getBounds();
-      case "setBounds":
-        w.setBounds(o.bounds);
-        return w.getBounds();
+      case "setBounds": {
+        // A window manager applies a move or resize after the call returns, and a new window's
+        // late first configure (Wayland, kwin under load) can put its opening size back; Electron
+        // says nothing when it is done. So the size is asked for again, as a user would, until
+        // the window holds it: the page then reads its new size and the move's save is due. A
+        // manager that gives another size: what it gave, after SET_BOUNDS_WAIT_MS.
+        const until = Date.now() + SET_BOUNDS_WAIT_MS;
+        let asked = 0;
+        for (;;) {
+          const b = w.getBounds();
+          if (b.width === o.bounds.width && b.height === o.bounds.height) return b;
+          // timing-budget: a hang bound for a window manager that resizes otherwise, not a speed claim
+          if (Date.now() > until) return b;
+          // timing-budget: how often to ask again, not a speed claim
+          if (Date.now() >= asked + SET_BOUNDS_AGAIN_MS) {
+            w.setBounds(o.bounds);
+            asked = Date.now();
+          }
+          await new Promise((r) => setTimeout(r, 10)); // wait-loop
+        }
+      }
       case "focused":
         return w.isFocused() || cwc.isFocused();
       case "url":
@@ -632,6 +688,8 @@ startWindowApp({
       }
       case "zoom":
         return cwc.getZoomFactor();
+      case "axNode":
+        return await axNodeOf(cwc, o.selector);
     }
   };
   const handle = async (c: Cmd): Promise<unknown> => {
@@ -743,37 +801,8 @@ startWindowApp({
         });
         return { ok: true };
       }
-      case "axNode": {
-        // The element as the accessibility tree has it (Chromium's own, through the DevTools
-        // protocol): ignored, and why (an inert subtree behind a modal dialog, say), and its name.
-        attachDebugger(wc);
-        const doc = (await wc.debugger.sendCommand("DOM.getDocument", { depth: 0 })) as {
-          root: { nodeId: number };
-        };
-        const { nodeId } = (await wc.debugger.sendCommand("DOM.querySelector", {
-          nodeId: doc.root.nodeId,
-          selector: c.selector,
-        })) as { nodeId: number };
-        if (!nodeId) return null;
-        const { nodes } = (await wc.debugger.sendCommand("Accessibility.getPartialAXTree", {
-          nodeId,
-          fetchRelatives: false,
-        })) as {
-          nodes: {
-            ignored: boolean;
-            ignoredReasons?: { name: string }[];
-            name?: { value?: unknown };
-          }[];
-        };
-        const n = nodes[0];
-        return n
-          ? {
-              ignored: n.ignored,
-              reasons: (n.ignoredReasons ?? []).map((r) => r.name),
-              name: n.name?.value ?? null,
-            }
-          : null;
-      }
+      case "axNode":
+        return await axNodeOf(wc, c.selector);
       case "reload": {
         // From main, as the app's own crash recovery does: the page's location.reload() is a
         // navigation, which the window refuses (will-navigate).
