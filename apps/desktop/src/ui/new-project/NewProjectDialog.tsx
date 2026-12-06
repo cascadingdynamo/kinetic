@@ -17,7 +17,6 @@
  * other reason in the footer, in words chosen by its reason (main's `message` goes to Output).
  */
 
-import { describeSize } from "@kinetic/project";
 import { type RefObject, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { t, type UiText, userText } from "../../shared/strings/index.js";
 import {
@@ -47,6 +46,7 @@ import { Select } from "../look/kit/Select.js";
 import { TextField } from "../look/kit/TextField.js";
 import { Announce, VisuallyHidden } from "../look/kit/VisuallyHidden.js";
 import { appendOutput } from "../output/log.js";
+import { sizeText } from "../size-text.js";
 import {
   chooseTemplate,
   initialForm,
@@ -308,7 +308,7 @@ function NewProjectBody({
             options={[
               ...SIZE_PRESETS.map((p, i) => ({
                 value: String(i),
-                label: userText(describeSize(p.width, p.height)),
+                label: sizeText(p.width, p.height),
               })),
               { value: "custom", label: t("newProject.size.custom") },
             ]}

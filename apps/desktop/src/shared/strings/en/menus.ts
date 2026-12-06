@@ -237,4 +237,19 @@ export const menus = {
     slot: "aria",
     note: "Accessible name of the status bar's video size; {size} is like 1920 × 1080 (16:9).",
   },
+  "size.describe": {
+    text: "{w} × {h} px, {a}",
+    slot: "label",
+    note: "A video size in pixels with its aspect ratio, like 1920 × 1080 px, 16:9: in the status bar and in the New Project dialog's size list. {w} and {h} are pixels, {a} is the ratio (16:9); × is the multiplication sign.",
+  },
+  "size.describe.vertical": {
+    text: "{w} × {h} px, {a} Vertical",
+    slot: "label",
+    note: "Like the plain size, for a 9:16 video (1080 × 1920 px, 9:16 Vertical): the last word says the frame is taller than wide.",
+  },
+  "size.describe.plain": {
+    text: "{w} × {h} px",
+    slot: "label",
+    note: "A video size in pixels with no aspect ratio, like 1920 × 1080 px: used when no ratio can be worked out.",
+  },
 } as const satisfies Record<string, StringEntry>;
