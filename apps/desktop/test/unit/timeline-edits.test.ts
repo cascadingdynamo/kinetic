@@ -5,6 +5,7 @@
  * out as the operation call the store would apply; nothing here writes.
  */
 import {
+  applyBatch,
   applyOperation,
   createOperationContext,
   type OperationCall,
@@ -21,6 +22,7 @@ import {
   stepTrack,
   trimDrag,
   trimToCall,
+  trimToCalls,
 } from "../../src/ui/panels/timeline/model/edits.js";
 import { frameAtX, frameUnderX } from "../../src/ui/panels/timeline/model/frames.js";
 import { hitTest } from "../../src/ui/panels/timeline/model/hit-test.js";
@@ -397,6 +399,40 @@ describe("keyboard twins", () => {
       type: "moveClip",
       payload: { clip: "b", from: 60, track: "over" },
     });
+  });
+});
+
+describe("keyboard twins for a selection", () => {
+  it("nudges the selection as one, by the move that fits them all: moveClips's own", () => {
+    // b alone can't go 15 later (c at 100); b with c can
+    expect(nudgeCall(m, "b", 15)?.payload).toMatchObject({ from: 70 });
+    expect(nudgeCall(m, "b", 15, ["c"])).toEqual({
+      type: "moveClips",
+      payload: { clips: ["b", "c"], by: 15 },
+    });
+    // a and b 25 later would put b over c: 10 fits, the refusal names the same
+    const call = nudgeCall(m, "b", 25, ["a"]);
+    expect(call?.payload).toMatchObject({ clips: ["b", "a"], by: 10 });
+    expect(refusalOf({ type: "moveClips", payload: { clips: ["b", "a"], by: 25 } })).toBe(10);
+    expect(applied(timelineDoc(), call ?? null)).toBeTruthy();
+  });
+  it("nudges nothing when the move that fits is none, or a clip is locked", () => {
+    // a is at 0 and touches nothing earlier: no move fits
+    expect(nudgeCall(m, "a", -1, ["b"])).toBeNull();
+    expect(nudgeCall(m, "b", 5, ["e"])).toBeNull();
+  });
+  it("trims the selection's edges to a frame, one trimClip each in one batch", () => {
+    // ends to 70: a (0–30) grows until b (60), b (60–90) shrinks to 70, c (100–110) can't: 70 is before it
+    const calls = trimToCalls(m, ["a", "b", "c"], "end", 70);
+    expect(calls).toEqual([
+      { type: "trimClip", payload: { clip: "a", edge: "end", frame: 60 } },
+      { type: "trimClip", payload: { clip: "b", edge: "end", frame: 70 } },
+    ]);
+    const r = applyBatch(timelineDoc(), calls, ctx());
+    expect("problem" in r).toBe(false);
+  });
+  it("trims nothing when a clip of the selection is locked", () => {
+    expect(trimToCalls(m, ["b", "e"], "end", 70)).toEqual([]);
   });
 });
 

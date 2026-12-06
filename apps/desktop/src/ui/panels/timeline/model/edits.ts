@@ -292,13 +292,26 @@ export function splitCall(m: TimelineModel, clip: string, frame: number): Operat
   return { type: "splitClip", payload: { clip, at: f } };
 }
 
-/** The call that moves a clip `by` frames (a nudge), to the nearest legal start. */
-export function nudgeCall(m: TimelineModel, clip: string, by: number): OperationCall | null {
-  const at = editable(m, clip);
-  if (!at) return null;
-  const { c, t } = at;
-  const from = nearestFreeStart(othersOn(t, c), c.end - c.from, wholeFrame(c.from + by), c.lead);
-  return moveCall(c, t, t, from);
+/**
+ * The call that moves a clip `by` frames (a nudge), to the nearest legal start; with the other
+ * selected clips `with`, all of them by the move nearest `by` that fits them all (a drag's rule
+ * and moveClips's refusal's), as moveClips. Null when nothing would move or a clip is locked.
+ */
+export function nudgeCall(
+  m: TimelineModel,
+  clip: string,
+  by: number,
+  with_: readonly string[] = [],
+): OperationCall | null {
+  const sel = selectionOf(m, { clip, with: with_ });
+  if (!sel || sel.locked) return null;
+  const { c, t } = sel.group[0] as At;
+  if (sel.group.length === 1) {
+    const from = nearestFreeStart(othersOn(t, c), c.end - c.from, wholeFrame(c.from + by), c.lead);
+    return moveCall(c, t, t, from);
+  }
+  const moved = ruleFor(m, sel.group, 0)(wholeFrame(c.from + by) - c.from);
+  return moved === 0 ? null : { type: "moveClips", payload: { clips: [...sel.ids], by: moved } };
 }
 
 /**
@@ -317,6 +330,29 @@ export function trimToCall(
   const f = wholeFrame(frame);
   if (edge === "start" ? f >= at.c.end : f <= at.c.from) return null;
   return trimTo(at.c, at.t, edge, f)?.call ?? null;
+}
+
+/**
+ * Trim to a frame for a selection: one trimClip call per clip that `trimToCall` would trim, to be
+ * applied as one batch (one history entry). There is no trim operation for several clips, and
+ * none is needed: trims of one edge never meet (an end stops at the next clip's start, which no
+ * end trim moves; a start at the previous clip's end), so each call is what it would be alone
+ * and each refusal names the same room (`trimRoom`). Empty when a clip of the selection is locked.
+ */
+export function trimToCalls(
+  m: TimelineModel,
+  clips: readonly string[],
+  edge: "start" | "end",
+  frame: number,
+): OperationCall[] {
+  const out: OperationCall[] = [];
+  for (const id of new Set(clips)) {
+    const c = m.clips.get(id);
+    if (c && m.tracks[c.track]?.locked) return [];
+    const call = trimToCall(m, id, edge, frame);
+    if (call) out.push(call);
+  }
+  return out;
 }
 
 /** The index of the next (`dir` 1) or previous (-1) track from `index`, of `kind` if given. */
