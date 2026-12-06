@@ -48,6 +48,8 @@ import {
 
 /** Files the guard skips, each with its reason. */
 const EXEMPT_FILES: Record<string, string> = {
+  "editing/api-batch.ts":
+    "a Refusal's English for the extension that called applyOperations (ax.md), never shown to the user",
   "look/KitShowcase.tsx":
     "demo text for the kit snapshots, dev only: sample words that show the kit, not app copy",
 };

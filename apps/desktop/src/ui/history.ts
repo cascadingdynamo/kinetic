@@ -518,7 +518,8 @@ export async function applyBatchResult(
   return { ok: true, result: changeResult(before, after, calls, ctx(), r.touched) };
 }
 
-const NO_PROJECT: BatchRefusal = {
+/** No project is open (or it closed while the batch waited). */
+export const NO_PROJECT: BatchRefusal = {
   code: "project.none",
   message: "No project is open, so nothing was changed",
 };

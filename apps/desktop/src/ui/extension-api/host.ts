@@ -4,8 +4,10 @@
  * builds; code under src/ui/extensions/ never imports this file.
  */
 
+import type { ChangeResult } from "@kinetic/project";
 import type { FC } from "react";
 import type { MachineFacts } from "../../shared/machine-facts.js";
+import { type ProjectSelection, sameSelection } from "../../shared/selection.js";
 import { CORE_SECTIONS } from "../../shared/settings/core.js";
 import { agentAccessOf, isSettingId, ownerOf } from "../../shared/settings/define.js";
 import type {
@@ -41,13 +43,26 @@ import {
   registerExtensionCommand,
   runCommand,
 } from "../commands/registry.js";
+import { badLabel, checkedCalls, READ_ONLY, refusalError } from "../editing/api-batch.js";
 import { BUILT_IN_EXTENSIONS } from "../extensions/index.js";
-import { subscribeHistory, unsavedCount } from "../history.js";
+import {
+  applyBatchResult,
+  type BatchRefusal,
+  NO_PROJECT,
+  subscribeHistory,
+  unsavedCount,
+} from "../history.js";
+import {
+  inspectorSections,
+  registerInspectorSection as registerRuntimeInspectorSection,
+} from "../inspector/sections.js";
 import { guarded, reportListener } from "../listeners.js";
 import type { ToastTone } from "../look/kit/Toast.js";
 import { machineFacts } from "../machine-facts.js";
 import { appendOutput } from "../output/log.js";
 import { getPanels, type Placement, registerPanel } from "../panels/registry.js";
+import { modifierPropWords, modifierWords, propWords, type Words } from "../prop-words.js";
+import { getProjectSelection, subscribeProjectSelection } from "../selection.js";
 import {
   getValue,
   listSections,
@@ -64,8 +79,14 @@ import { videoSizeOf } from "../video-size.js";
 import {
   type ApiAsset,
   type ApiCategory,
+  type ApiChangeResult,
+  type ApiClip,
+  type ApiInspectorSection,
   type ApiMachineFacts,
+  type ApiModifier,
   type ApiPlacement,
+  type ApiRefusal,
+  type ApiSelection,
   type ApiSetting,
   type ApiSettingKind,
   type ApiSettingsSection,
@@ -73,6 +94,8 @@ import {
   type ApiText,
   type ApiTone,
   type ApiTrack,
+  type ApiValues,
+  type ApiWords,
   type ExtensionModule,
   KINETIC_API_VERSION,
   type KineticApi,
@@ -126,24 +149,83 @@ void sameAgent;
 void kindWithin;
 void sameKindTypes;
 void apiTextIsNotUiText;
+// Editing (0.6.0): the API's copies of the selection, the refusal and the change result.
+const sameSelectionType: Same<ApiSelection, ProjectSelection> = true;
+const sameRefusal: Same<ApiRefusal, BatchRefusal> = true;
+const resultWithin: Within<ChangeResult, ApiChangeResult> = true;
+const sameResultKeys: Same<keyof ApiChangeResult, keyof ChangeResult> = true;
+const sameVerifyKinds: Same<ApiChangeResult["verify"]["kind"], ChangeResult["verify"]["kind"]> =
+  true;
+void sameSelectionType;
+void sameRefusal;
+void resultWithin;
+void sameResultKeys;
+void sameVerifyKinds;
 
 const obj = (v: unknown): Record<string, unknown> | null =>
   typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
 const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const str = (v: unknown, fallback = ""): string => (typeof v === "string" ? v : fallback);
 
-/** The snapshot of the open project. The store keeps project.json unvalidated: read defensively. */
+const num = (v: unknown, fallback = 0): number =>
+  typeof v === "number" && Number.isFinite(v) ? v : fallback;
+const optStr = <K extends string>(k: K, v: unknown): { [P in K]?: string } =>
+  (typeof v === "string" ? { [k]: v } : {}) as { [P in K]?: string };
+/** A JSON object from the store's document, copied (the snapshot is frozen, the store's is not). */
+const values = (v: unknown): ApiValues => {
+  const o = obj(v);
+  return o ? (structuredClone(o) as ApiValues) : {};
+};
+
+function modifierOf(m: unknown): ApiModifier[] {
+  const o = obj(m);
+  if (!o) return [];
+  return [
+    { id: str(o.id), type: str(o.type), enabled: o.enabled !== false, props: values(o.props) },
+  ];
+}
+
+function clipOf(c: unknown, kind: "visual" | "audio"): ApiClip[] {
+  const o = obj(c);
+  if (!o) return [];
+  return [
+    {
+      id: str(o.id),
+      from: num(o.from),
+      duration: num(o.duration),
+      offset: num(o.offset),
+      ...optStr("name", o.name),
+      ...optStr("label", o.label),
+      enabled: o.enabled !== false,
+      ...optStr("group", o.group),
+      component: kind === "visual" ? str(o.component) : null,
+      asset: kind === "audio" ? str(o.asset) : null,
+      props: kind === "visual" ? values(o.props) : {},
+      transform: kind === "visual" ? values(o.transform) : {},
+      modifiers: kind === "visual" ? arr(o.modifiers).flatMap(modifierOf) : [],
+    },
+  ];
+}
+
+/** The snapshot of the open project, frozen. The store keeps project.json unvalidated: read
+    defensively, and copy (never freeze the store's own objects). */
 function snapshotOf(p: NonNullable<StoreState["project"]>, unsaved: number): ProjectSnapshot {
   const json = obj(p.load.project);
   const tracks: ApiTrack[] = arr(json?.tracks).flatMap((t) => {
     const o = obj(t);
     if (!o) return [];
+    const kind = o.kind === "audio" ? "audio" : "visual";
+    const clips = arr(o.clips);
     return [
       {
         id: str(o.id),
         name: str(o.name, str(o.id)),
-        kind: o.kind === "audio" ? "audio" : "visual",
-        clipCount: arr(o.clips).length,
+        kind,
+        clipCount: clips.length,
+        clips: clips.flatMap((c) => clipOf(c, kind)),
+        locked: o.locked === true,
+        hidden: kind === "visual" && o.hidden === true,
+        muted: kind === "audio" && o.muted === true,
       },
     ];
   });
@@ -152,7 +234,7 @@ function snapshotOf(p: NonNullable<StoreState["project"]>, unsaved: number): Pro
     return o ? [{ id: str(o.id), type: str(o.type), path: str(o.path) }] : [];
   });
   const { width, height } = videoSizeOf(json);
-  return {
+  return deepFreeze({
     name: p.name,
     width,
     height,
@@ -162,7 +244,7 @@ function snapshotOf(p: NonNullable<StoreState["project"]>, unsaved: number): Pro
     assets,
     readOnly: p.load.readOnly ?? null,
     unsaved,
-  };
+  });
 }
 
 /** One snapshot shared by every API object, rebuilt only when the store's project or the count of
@@ -195,6 +277,48 @@ function subscribeProject(onChange: () => void): Unregister {
   };
 }
 
+/** The selection as extensions see it: a frozen copy, the same one until the selection changes. */
+let selectionCache: { src: ProjectSelection; copy: ApiSelection } | undefined;
+function currentSelection(): ApiSelection {
+  const src = getProjectSelection();
+  if (selectionCache?.src !== src)
+    selectionCache = { src, copy: deepFreeze(structuredClone(src)) as ApiSelection };
+  return selectionCache.copy;
+}
+
+function subscribeSelection(onChange: () => void): Unregister {
+  let last = currentSelection();
+  return subscribeProjectSelection(() => {
+    const next = currentSelection();
+    if (sameSelection(next, last)) return;
+    last = next;
+    onChange();
+  });
+}
+
+/** A path into props: 1 to 16 non-empty names (`api.words`), copied. */
+function checkedPath(path: unknown): string[] {
+  if (
+    !Array.isArray(path) ||
+    path.length < 1 ||
+    path.length > 16 ||
+    !path.every((x) => typeof x === "string" && x !== "" && x.length <= 200)
+  )
+    throw new Error('A prop path is a list of 1 to 16 names, such as ["radius"]');
+  return [...(path as string[])];
+}
+
+function checkedName(what: string, v: unknown): string {
+  if (typeof v !== "string" || v === "" || v.length > 200)
+    throw new Error(`The ${what} must be its name, such as "Rect"`);
+  return v;
+}
+
+/** The most Inspector sections one extension may register. */
+const MAX_INSPECTOR_SECTIONS = 100;
+/** A section's order when it gives none. */
+const DEFAULT_INSPECTOR_ORDER = 1000;
+
 /** The largest minimum a panel may ask for, per axis, in CSS px (larger than any screen). */
 const MAX_PANEL_MIN = 4000;
 
@@ -217,8 +341,9 @@ function checkedMinSize(id: string, v: unknown): { width?: number; height?: numb
   return out;
 }
 
-/** An owner id: lower case, letters, digits and dashes (it starts every id the owner registers). */
-const OWNER = /^[a-z][a-z0-9-]*$/;
+/** An owner id: lower case, letters, digits and dashes, at most 64 (it starts every id the owner
+    registers, and names it in the history: `extension:<owner>`). */
+const OWNER = /^[a-z][a-z0-9-]{0,63}$/;
 /** Kinetic's own owner: its settings are `kinetic.…`; no extension may be it. */
 const KINETIC = "kinetic";
 /** A strings key (docs/guide/strings.md). */
@@ -312,6 +437,7 @@ export function reservedOwners(): Set<string> {
   for (const p of getPanels()) add(p.id);
   for (const side of ["left", "right"] as const) for (const i of statusItems(side)) add(i.id);
   for (const id of checkSourceIds()) add(id);
+  for (const s of inspectorSections()) add(s.id);
   return out;
 }
 
@@ -417,6 +543,17 @@ function addStrings(owner: string, locale: unknown, entries: unknown): Unregiste
     const now = extensionStrings.get(locale);
     for (const key of added.keys()) if (now?.get(key)?.token === token) now.delete(key);
   };
+}
+
+/** Words for an owner, frozen; their texts may be shown as its own (a section's title). */
+function ownWords(owner: string, w: Words): ApiWords {
+  remember(owner, w.title);
+  if (w.description !== undefined) remember(owner, w.description);
+  return Object.freeze({
+    title: w.title as ApiText,
+    ...(w.description !== undefined ? { description: w.description as ApiText } : {}),
+    ...(w.unit !== undefined ? { unit: w.unit } : {}),
+  });
 }
 
 /** One of the owner's texts in the current language; remembered as text the owner may show. */
@@ -792,7 +929,88 @@ function buildApi(owner: string, deps: HostDeps, name?: string): { api: KineticA
       get: currentSnapshot,
       subscribe: (onChange) =>
         track(subscribeProject(guarded(onChange, `project.subscribe of "${owner}"`))),
+      async applyOperations(calls, options) {
+        running();
+        // each field read once, and the calls copied, before anything waits
+        const label = obj(options)?.label;
+        if (typeof label !== "string" || !label.startsWith(`${owner}.`) || !hasText(label))
+          throw refusalError(badLabel(owner));
+        const list = checkedCalls(calls);
+        const snap = currentSnapshot();
+        if (!snap) throw refusalError(NO_PROJECT);
+        if (snap.readOnly !== null) throw refusalError(READ_ONLY);
+        const r = await applyBatchResult(list, {
+          by: `extension:${owner}`,
+          label: label as StringKey,
+        });
+        if (!r.ok) throw refusalError(r.refusal);
+        return deepFreeze(r.result) as ApiChangeResult;
+      },
     },
+    selection: Object.freeze({
+      get: currentSelection,
+      subscribe: (onChange: () => void) =>
+        track(subscribeSelection(guarded(onChange, `selection.subscribe of "${owner}"`))),
+    }),
+    registerInspectorSection(section) {
+      running();
+      // each field read once: a getter can't pass a check and then hand over something else
+      const o = obj(section);
+      const id = o?.id;
+      if (!o || typeof id !== "string") throw new Error("An Inspector section needs an id");
+      own("Inspector section", id);
+      if (!SECTION_ID.test(id)) throw new Error(`Inspector section "${id}" is not <owner>.<name>`);
+      const title = checkedText(`Inspector section "${id}": title`, o.title);
+      const appliesTo = o.appliesTo;
+      if (typeof appliesTo !== "function")
+        throw new Error(`Inspector section "${id}": appliesTo must be a function`);
+      const component = o.component;
+      if (typeof component !== "function")
+        throw new Error(`Inspector section "${id}": component must be a function`);
+      const order = o.order ?? DEFAULT_INSPECTOR_ORDER;
+      if (typeof order !== "number" || !Number.isFinite(order))
+        throw new Error(`Inspector section "${id}": order must be a number`);
+      if (inspectorSections().filter((x) => x.owner === owner).length >= MAX_INSPECTOR_SECTIONS)
+        throw new Error(`An extension has at most ${MAX_INSPECTOR_SECTIONS} Inspector sections`);
+      const predicate = appliesTo as ApiInspectorSection["appliesTo"];
+      return track(
+        registerRuntimeInspectorSection({
+          id,
+          owner,
+          title,
+          order,
+          component: component as ApiInspectorSection["component"],
+          api,
+          // the predicate sees frozen copies only, and a throw or a non-boolean is false
+          appliesTo(sel) {
+            try {
+              const v: unknown = predicate(
+                sel === getProjectSelection()
+                  ? currentSelection()
+                  : deepFreeze(structuredClone(sel)),
+                currentSnapshot(),
+              );
+              if (typeof v === "boolean") return v;
+              reportListener(
+                predicate,
+                `appliesTo of Inspector section "${id}" (not true or false)`,
+                v,
+              );
+            } catch (e) {
+              reportListener(predicate, `appliesTo of Inspector section "${id}"`, e);
+            }
+            return false;
+          },
+        }),
+      );
+    },
+    words: Object.freeze({
+      prop: (component: string, path: readonly string[]) =>
+        ownWords(owner, propWords(checkedName("component", component), checkedPath(path))),
+      modifier: (type: string) => ownWords(owner, modifierWords(checkedName("modifier", type))),
+      modifierProp: (type: string, path: readonly string[]) =>
+        ownWords(owner, modifierPropWords(checkedName("modifier", type), checkedPath(path))),
+    }),
     checks: {
       counts: checkCounts,
       subscribe: (onChange) =>

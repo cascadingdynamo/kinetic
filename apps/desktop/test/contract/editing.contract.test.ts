@@ -1,0 +1,587 @@
+/**
+ * Contract: editing through the extension API (kineticApi 0.6.0, M3 Task 30, design §12). An
+ * extension changes the project only through public operations, as one batch in the one history,
+ * recorded as `extension:<owner>` on your track; it reads a frozen project and a frozen selection;
+ * it registers Inspector sections under its own ids; and it reads a prop's words.
+ *
+ * The bridge is faked as main is: the real `applyBatchToText` on an in-memory project.json, with
+ * the ids the page sent.
+ */
+import {
+  applyBatchToText,
+  createOperationContext,
+  exampleProject,
+  type OperationCall,
+  seededContext,
+} from "@kinetic/project";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ProjectBatchMeta, ProjectPayload } from "../../src/shared/bridge.js";
+import { replaceSelection } from "../../src/shared/selection.js";
+import { setLocale } from "../../src/shared/strings/index.js";
+import { activateExtensions, createKineticApi } from "../../src/ui/extension-api/host.js";
+import type {
+  ApiInspectorSection,
+  ApiRefusal,
+  ApiSelection,
+  ExtensionModule,
+  KineticApi,
+  ProjectSnapshot,
+} from "../../src/ui/extension-api/index.js";
+import { clearHistory, gatePayload, historyEntries, undo } from "../../src/ui/history.js";
+import { inspectorSections } from "../../src/ui/inspector/sections.js";
+import { setPageComponentInfo } from "../../src/ui/prop-words.js";
+import { getProjectSelection, setProjectSelection } from "../../src/ui/selection.js";
+import { useStore } from "../../src/ui/store.js";
+
+let file: string;
+let asked: OperationCall[][];
+let metas: ProjectBatchMeta[];
+let writes: number;
+
+async function main(batch: OperationCall[], meta: ProjectBatchMeta) {
+  asked.push(batch);
+  metas.push(meta);
+  const r = applyBatchToText(
+    file,
+    batch,
+    seededContext(createOperationContext(null), meta.ids ?? []),
+  );
+  if ("problem" in r) return { problem: { key: "project.write.refused" }, reason: r.problem };
+  if (r.touched.length === 0) return { inverse: r.inverse, touched: [] };
+  file = r.text;
+  writes++;
+  return { inverse: r.inverse, touched: r.touched, write: writes };
+}
+
+const payload = (over: Partial<ProjectPayload> = {}): ProjectPayload => ({
+  dir: "/p",
+  name: "p",
+  load: { project: JSON.parse(file), componentCode: "", assets: [] },
+  problems: [],
+  changed: [],
+  reason: "open",
+  writes: 0,
+  ...over,
+});
+
+/** Opens the operations' example project: the store shows it and the history starts from it. */
+function open(over: Partial<ProjectPayload> = {}) {
+  file = `${JSON.stringify(exampleProject(), null, 2)}\n`;
+  gatePayload(payload(over), (p) => useStore.getState().applyPayload(p));
+}
+
+const initial = useStore.getState();
+const fakeDeps = { copyText: async () => {} };
+beforeEach(() => {
+  asked = [];
+  metas = [];
+  writes = 0;
+  vi.stubGlobal("window", {
+    kinetic: {
+      project: { applyBatch: vi.fn(main) },
+      output: { append: vi.fn(async () => {}) },
+    },
+  });
+  clearHistory();
+  useStore.setState(initial, true);
+});
+const offs: (() => void)[] = [];
+afterEach(() => {
+  for (const off of offs.splice(0)) off();
+  clearHistory();
+  useStore.setState(initial, true);
+  setPageComponentInfo(null);
+  setLocale("en", null);
+  vi.unstubAllGlobals();
+});
+
+/** An API for `owner` whose own label key exists (an outside extension registers it). */
+function apiWithLabel(owner = "ext"): KineticApi {
+  const api = createKineticApi(owner, fakeDeps);
+  offs.push(
+    api.registerStrings("en", {
+      [`${owner}.change.nudge`]: { text: "Nudge Clip", slot: "menu", note: "History entry." },
+    }),
+  );
+  return api;
+}
+const label = (owner = "ext") => ({ label: `${owner}.change.nudge` });
+const move = (clip: string, from: number): OperationCall => ({
+  type: "moveClip",
+  payload: { clip, from },
+});
+const clipFrom = (id: string): number | undefined => {
+  const doc = JSON.parse(file) as { tracks: { clips: { id: string; from: number }[] }[] };
+  return doc.tracks.flatMap((t) => t.clips).find((c) => c.id === id)?.from;
+};
+async function refusal(p: Promise<unknown>): Promise<ApiRefusal & Error> {
+  try {
+    await p;
+  } catch (e) {
+    return e as ApiRefusal & Error;
+  }
+  throw new Error("it was not refused");
+}
+
+describe("api.project.applyOperations", () => {
+  it("applies one batch through the history, as extension:<owner> on your track", async () => {
+    open();
+    const api = apiWithLabel();
+    const result = await api.project.applyOperations([move("box", 200), move("title", 5)], label());
+    expect(clipFrom("box")).toBe(200);
+    expect(clipFrom("title")).toBe(5);
+    // one batch, one write, one entry
+    expect(asked).toHaveLength(1);
+    expect(metas[0]?.by).toBe("extension:ext");
+    const entries = historyEntries();
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({
+      by: "extension:ext",
+      track: "you",
+      label: "ext.change.nudge",
+    });
+    // the shared ChangeResult
+    expect(result).toMatchObject({
+      applied: 2,
+      changed: [
+        { id: "title", name: "title" },
+        { id: "box", name: "box" },
+      ],
+      created: [],
+    });
+    expect(result.verify.kind).toBe("frames");
+    // Ctrl+Z (your track) takes it back
+    await undo("you");
+    expect(clipFrom("box")).toBe(120);
+  });
+
+  it("answers a frozen result naming what it created", async () => {
+    open();
+    const api = apiWithLabel();
+    const result = await api.project.applyOperations(
+      [
+        {
+          type: "addClip",
+          payload: {
+            track: "main",
+            clip: { component: "Rect", from: 300, duration: 10, props: {} },
+          },
+        },
+      ],
+      label(),
+    );
+    expect(result.created).toHaveLength(1);
+    expect(Object.isFrozen(result)).toBe(true);
+    expect(Object.isFrozen(result.created)).toBe(true);
+    expect(() => (result.created as unknown as { id: string }[]).push({ id: "x" })).toThrow();
+  });
+
+  it("rejects with the operation's Refusal (an Error too), changing nothing", async () => {
+    open();
+    const api = apiWithLabel();
+    const r = await refusal(
+      api.project.applyOperations([move("box", 100), move("nope", 1)], label()),
+    );
+    expect(r).toBeInstanceOf(Error);
+    expect(r).toMatchObject({ code: "clip.notFound", index: 1 });
+    expect(r.message).toMatch(/Change 2 of 2/);
+    expect(asked).toEqual([]);
+    expect(historyEntries()).toHaveLength(0);
+    expect(useStore.getState().toasts).toEqual([]);
+  });
+
+  it("replaceDocument and every internal operation are unreachable", async () => {
+    open();
+    const api = apiWithLabel();
+    for (const type of ["replaceDocument", "restoreValue", "restoreMembers", "replaceClips"]) {
+      const r = await refusal(
+        api.project.applyOperations([{ type, payload: { doc: {} } }], label()),
+      );
+      expect(r.code, type).toBe("operation.internal");
+    }
+    expect(asked).toEqual([]);
+  });
+
+  it("refuses setProjectPref: project settings go through api.settings.set", async () => {
+    open();
+    const api = apiWithLabel();
+    for (const id of ["kinetic.preview.loop", "ext.a.b", "other.a.b"]) {
+      const r = await refusal(
+        api.project.applyOperations(
+          [{ type: "setProjectPref", payload: { id, value: true } }],
+          label(),
+        ),
+      );
+      expect(r.code).toBe("operation.notForExtensions");
+    }
+    expect(asked).toEqual([]);
+  });
+
+  it("refuses a malformed batch with a code and the call it is about", async () => {
+    open();
+    const api = apiWithLabel();
+    const codeOf = async (calls: unknown) =>
+      (await refusal(api.project.applyOperations(calls as OperationCall[], label()))).code;
+    expect(await codeOf("moveClip")).toBe("batch.notList");
+    expect(await codeOf([])).toBe("batch.empty");
+    expect(await codeOf([null])).toBe("batch.notCall");
+    expect(await codeOf([{ type: "noSuchOp", payload: {} }])).toBe("operation.unknown");
+    expect(await codeOf([{ type: "moveClip" }])).toBe("batch.noPayload");
+    const cyclic: Record<string, unknown> = { clip: "box" };
+    cyclic.self = cyclic;
+    expect(await codeOf([{ type: "moveClip", payload: cyclic }])).toBe("batch.notJson");
+    expect(await codeOf(Array.from({ length: 1001 }, () => move("box", 1)))).toBe("batch.tooLong");
+    expect(asked).toEqual([]);
+  });
+
+  it("runs a copy of the calls: changing them after the call changes nothing", async () => {
+    open();
+    const api = apiWithLabel();
+    const call = move("box", 200);
+    const done = api.project.applyOperations([call], label());
+    (call.payload as { from: number }).from = 9;
+    call.type = "removeClip";
+    await done;
+    expect(clipFrom("box")).toBe(200);
+  });
+
+  it("needs the owner's own label key", async () => {
+    open();
+    const api = apiWithLabel();
+    for (const bad of [undefined, {}, { label: "other.change" }, { label: "ext.no.text" }]) {
+      const r = await refusal(api.project.applyOperations([move("box", 1)], bad as never));
+      expect(r.code).toBe("batch.badLabel");
+    }
+    expect(asked).toEqual([]);
+  });
+
+  it("refuses with no project open, and on a read-only project", async () => {
+    const api = apiWithLabel();
+    expect((await refusal(api.project.applyOperations([move("box", 1)], label()))).code).toBe(
+      "project.none",
+    );
+    file = `${JSON.stringify(exampleProject())}\n`;
+    gatePayload(
+      payload({
+        load: {
+          project: JSON.parse(file),
+          componentCode: "",
+          assets: [],
+          readOnly: "newer-version",
+        },
+      }),
+      (p) => useStore.getState().applyPayload(p),
+    );
+    expect((await refusal(api.project.applyOperations([move("box", 1)], label()))).code).toBe(
+      "project.readOnly",
+    );
+    expect(asked).toEqual([]);
+  });
+
+  it("is spent once the extension has stopped", async () => {
+    open();
+    let api: KineticApi | undefined;
+    const ext: ExtensionModule = {
+      id: "stopper",
+      title: "Stopper",
+      activate(a) {
+        api = a;
+      },
+    };
+    const run = activateExtensions([ext], fakeDeps);
+    run.deactivate();
+    await expect(api?.project.applyOperations([move("box", 1)], label("stopper"))).rejects.toThrow(
+      /has stopped/,
+    );
+    expect(asked).toEqual([]);
+  });
+});
+
+describe("api.project.get", () => {
+  it("is frozen all the way down: changing it throws", () => {
+    open();
+    const snap = createKineticApi("ext", fakeDeps).project.get() as ProjectSnapshot;
+    const track = snap.tracks.find((t) => t.id === "main");
+    const title = track?.clips.find((c) => c.id === "title");
+    if (!title) throw new Error("no title clip");
+    expect(() => {
+      (snap as { name: string }).name = "x";
+    }).toThrow(TypeError);
+    expect(() => (snap.tracks as unknown[]).push({})).toThrow(TypeError);
+    expect(() => {
+      (title.props as Record<string, unknown>).text = "changed";
+    }).toThrow(TypeError);
+    expect(() => {
+      (title.modifiers[0] as { enabled: boolean }).enabled = false;
+    }).toThrow(TypeError);
+    // the store's document is untouched (the snapshot is a copy, not the store's own objects)
+    const shown = useStore.getState().project?.load.project as ReturnType<typeof exampleProject>;
+    expect(Object.isFrozen(shown)).toBe(false);
+  });
+
+  it("holds each track's clips: timing, words, props with keys, transform and modifiers", () => {
+    open();
+    const snap = createKineticApi("ext", fakeDeps).project.get();
+    const main = snap?.tracks.find((t) => t.id === "main");
+    expect(main).toMatchObject({ kind: "visual", clipCount: 2, locked: false, hidden: false });
+    expect(main?.clips[0]).toEqual({
+      id: "title",
+      from: 0,
+      duration: 90,
+      offset: 0,
+      enabled: true,
+      component: "Text",
+      asset: null,
+      props: {
+        text: "Hello",
+        size: {
+          keyframes: [
+            { id: "k_in", frame: 0, value: 48, easing: "easeOutCubic" },
+            { id: "k_out", frame: 30, value: 96 },
+          ],
+        },
+      },
+      transform: {},
+      modifiers: [
+        { id: "shadow", type: "Shadow", enabled: true, props: {} },
+        { id: "blur", type: "Blur", enabled: true, props: {} },
+      ],
+    });
+    expect(snap?.tracks.find((t) => t.id === "locked")?.locked).toBe(true);
+    const audio = snap?.tracks.find((t) => t.kind === "audio");
+    expect(audio?.clips[0]).toMatchObject({ component: null, asset: "music", props: {} });
+  });
+});
+
+describe("api.selection.get", () => {
+  it("is a frozen copy of the selection, the same object until it changes", () => {
+    open();
+    const api = createKineticApi("ext", fakeDeps);
+    expect(api.selection.get()).toEqual({ clips: [], keyframes: [] });
+    setProjectSelection(replaceSelection({ clips: ["box", "title"], track: "main" }));
+    const sel = api.selection.get();
+    expect(sel).toEqual({ clips: ["box", "title"], keyframes: [], track: "main" });
+    expect(api.selection.get()).toBe(sel);
+    expect(Object.isFrozen(sel) && Object.isFrozen(sel.clips)).toBe(true);
+    expect(() => (sel.clips as string[]).push("x")).toThrow(TypeError);
+    // never the store's own object
+    expect(sel).not.toBe(getProjectSelection());
+    expect(getProjectSelection().clips).toEqual(["box", "title"]);
+  });
+
+  it("has no setter: extensions read the selection only", () => {
+    const api = createKineticApi("ext", fakeDeps);
+    expect(Object.keys(api.selection).sort()).toEqual(["get", "subscribe"]);
+  });
+});
+
+describe("api.selection.subscribe", () => {
+  it("calls back on a change, never for an equal selection, and stops on unsubscribe", () => {
+    open();
+    const api = createKineticApi("ext", fakeDeps);
+    const seen: ApiSelection[] = [];
+    const off = api.selection.subscribe(() => seen.push(api.selection.get()));
+    setProjectSelection(replaceSelection({ clips: ["box"] }));
+    // an equal selection (a new object with the same ids) notifies nobody
+    setProjectSelection(replaceSelection({ clips: ["box"] }));
+    useStore.setState({ selection: { clips: ["box"], keyframes: [] } });
+    expect(seen.map((s) => s.clips)).toEqual([["box"]]);
+    setProjectSelection(replaceSelection({ clips: ["title"] }));
+    expect(seen).toHaveLength(2);
+    off();
+    off();
+    setProjectSelection(replaceSelection({ clips: ["box"] }));
+    expect(seen).toHaveLength(2);
+  });
+
+  it("a callback that throws never stops the change", () => {
+    open();
+    const api = createKineticApi("ext", fakeDeps);
+    offs.push(
+      api.selection.subscribe(() => {
+        throw new Error("boom");
+      }),
+    );
+    setProjectSelection(replaceSelection({ clips: ["box"] }));
+    expect(getProjectSelection().clips).toEqual(["box"]);
+  });
+});
+
+describe("api.registerInspectorSection", () => {
+  const section = (
+    api: KineticApi,
+    over: Partial<ApiInspectorSection> = {},
+  ): ApiInspectorSection => ({
+    id: `${api.owner}.size`,
+    title: api.t(`${api.owner}.section.title`),
+    appliesTo: (sel) => sel.clips.length > 0,
+    component: () => null,
+    ...over,
+  });
+  function apiWithTitle(owner = "ext"): KineticApi {
+    const api = createKineticApi(owner, fakeDeps);
+    offs.push(
+      api.registerStrings("en", {
+        [`${owner}.section.title`]: { text: "Size", slot: "title", note: "Inspector section." },
+      }),
+    );
+    return api;
+  }
+
+  it("registers a section under the owner's id; unregister removes it", () => {
+    const api = apiWithTitle();
+    const off = api.registerInspectorSection(section(api, { order: 5 }));
+    const found = inspectorSections().find((s) => s.id === "ext.size");
+    expect(found).toMatchObject({ id: "ext.size", title: "Size", order: 5, owner: "ext" });
+    off();
+    expect(inspectorSections().some((s) => s.id === "ext.size")).toBe(false);
+  });
+
+  it("section ids must start with the owner", () => {
+    const api = apiWithTitle();
+    expect(() => api.registerInspectorSection(section(api, { id: "other.size" }))).toThrow(
+      /must start with "ext\."/,
+    );
+    expect(() => api.registerInspectorSection(section(api, { id: "ext" }))).toThrow();
+  });
+
+  it("the title is text from the owner's api.t; the component and appliesTo are functions", () => {
+    const api = apiWithTitle();
+    expect(() =>
+      api.registerInspectorSection(section(api, { title: "Never issued by t" as never })),
+    ).toThrow(/api\.t/);
+    expect(() => api.registerInspectorSection(section(api, { appliesTo: true as never }))).toThrow(
+      /appliesTo/,
+    );
+    expect(() => api.registerInspectorSection(section(api, { component: "x" as never }))).toThrow(
+      /component/,
+    );
+    expect(() => api.registerInspectorSection(section(api, { order: Number.NaN }))).toThrow(
+      /order/,
+    );
+  });
+
+  it("an id is taken once", () => {
+    const api = apiWithTitle();
+    offs.push(api.registerInspectorSection(section(api)));
+    expect(() => api.registerInspectorSection(section(api))).toThrow(/already/);
+  });
+
+  it("appliesTo gets the frozen selection and project, and a throw or a non-boolean is false", () => {
+    open();
+    const api = apiWithTitle();
+    let got: { sel: ApiSelection; project: ProjectSnapshot | null } | undefined;
+    offs.push(
+      api.registerInspectorSection(
+        section(api, {
+          appliesTo: (sel, project) => {
+            got = { sel, project };
+            return sel.clips.includes("box");
+          },
+        }),
+      ),
+      api.registerInspectorSection(
+        section(api, {
+          id: "ext.broken",
+          appliesTo: () => {
+            throw new Error("boom");
+          },
+        }),
+      ),
+      api.registerInspectorSection(
+        section(api, { id: "ext.vague", appliesTo: () => "yes" as never }),
+      ),
+    );
+    setProjectSelection(replaceSelection({ clips: ["box"] }));
+    const applies = (id: string) =>
+      inspectorSections()
+        .find((s) => s.id === id)
+        ?.appliesTo(getProjectSelection());
+    expect(applies("ext.size")).toBe(true);
+    expect(Object.isFrozen(got?.sel)).toBe(true);
+    expect(got?.project).toBe(api.project.get());
+    expect(applies("ext.broken")).toBe(false);
+    expect(applies("ext.vague")).toBe(false);
+  });
+
+  it("is removed when its extension stops", () => {
+    const ext: ExtensionModule = {
+      id: "sections",
+      title: "Sections",
+      activate(api) {
+        api.registerStrings("en", {
+          "sections.section.title": { text: "Size", slot: "title", note: "Inspector section." },
+        });
+        api.registerInspectorSection(section(api, { id: "sections.size" }));
+      },
+    };
+    const run = activateExtensions([ext], fakeDeps);
+    expect(inspectorSections().some((s) => s.id === "sections.size")).toBe(true);
+    run.deactivate();
+    expect(inspectorSections().some((s) => s.id === "sections.size")).toBe(false);
+  });
+});
+
+describe("api.words.prop", () => {
+  it("a built-in's words in the current language, the unit as its word", () => {
+    const api = createKineticApi("ext", fakeDeps);
+    expect(api.words.prop("Rect", ["w"])).toEqual({
+      title: "Width",
+      description: "How wide the rectangle is.",
+      unit: "pixels",
+    });
+    setLocale("en-GB", { "components.Rect.w.title": "Breadth" });
+    expect(api.words.prop("Rect", ["w"]).title).toBe("Breadth");
+  });
+
+  it("a project component's words as its code wrote them; the name when it has none", () => {
+    setPageComponentInfo({
+      Clock: {
+        source: "project",
+        props: {
+          hand: { kind: "number", title: "Zeiger", default: 0, animatable: true },
+          tick: { kind: "number", default: 0, animatable: true },
+        },
+      },
+    });
+    const api = createKineticApi("ext", fakeDeps);
+    expect(api.words.prop("Clock", ["hand"])).toEqual({ title: "Zeiger" });
+    expect(api.words.prop("Clock", ["tick"])).toEqual({ title: "tick" });
+  });
+
+  it("its texts count as the owner's: they may title a section", () => {
+    const api = createKineticApi("ext", fakeDeps);
+    const off = api.registerInspectorSection({
+      id: "ext.width",
+      title: api.words.prop("Rect", ["w"]).title,
+      appliesTo: () => true,
+      component: () => null,
+    });
+    off();
+  });
+
+  it("refuses a path that isn't 1 to 16 names", () => {
+    const api = createKineticApi("ext", fakeDeps);
+    for (const bad of [[], "w", [1], [""], Array.from({ length: 17 }, () => "a")])
+      expect(() => api.words.prop("Rect", bad as never)).toThrow(/path/);
+    expect(() => api.words.prop(3 as never, ["w"])).toThrow(/component/);
+  });
+});
+
+describe("api.words.modifier", () => {
+  it("a modifier's type and its summary", () => {
+    const api = createKineticApi("ext", fakeDeps);
+    const w = api.words.modifier("Shadow");
+    expect(w.title).toBe("Shadow");
+    expect(typeof w.description).toBe("string");
+    expect(api.words.modifier("Glow")).toEqual({ title: "Glow" });
+  });
+});
+
+describe("api.words.modifierProp", () => {
+  it("a modifier prop's words", () => {
+    const api = createKineticApi("ext", fakeDeps);
+    expect(api.words.modifierProp("Shadow", ["blur"]).title).not.toBe("blur");
+    expect(api.words.modifierProp("Glow", ["size"])).toEqual({ title: "size" });
+  });
+});

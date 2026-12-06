@@ -1,0 +1,113 @@
+/**
+ * What `api.project.applyOperations` checks before a batch reaches the history (M3 Task 30): the
+ * calls (only public operations, never `setProjectPref`; copied as plain JSON) and the refusals it
+ * answers with. Every message here is a `Refusal`'s English for the extension that called, never
+ * shown to the user (docs/guide/ax.md), so the literal-text guard leaves this file alone.
+ */
+import {
+  getOperation,
+  type OperationCall,
+  publicOperationTypes,
+  type Refusal,
+} from "@kinetic/project";
+import type { ApiRefusal } from "../extension-api/index.js";
+
+const obj = (v: unknown): Record<string, unknown> | null =>
+  typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+
+export const READ_ONLY: Refusal = {
+  code: "project.readOnly",
+  message: "The project was saved by a newer Kinetic, so it is read-only",
+};
+
+/** The label isn't a strings key of the owner's with English text. */
+export const badLabel = (owner: string): Refusal => ({
+  code: "batch.badLabel",
+  message: `Name the change with { label: "${owner}.<key>" }, a strings key of the owner's with English text`,
+  field: "label",
+});
+
+/** The most calls one `applyOperations` batch may hold. */
+export const MAX_BATCH = 1000;
+
+/** A refusal as `applyOperations` rejects with it: an Error that is also an `ApiRefusal`. */
+export function refusalError(r: Refusal & { index?: number }): Error & ApiRefusal {
+  const e = new Error(r.message) as Error & { -readonly [K in keyof ApiRefusal]: ApiRefusal[K] };
+  e.code = r.code;
+  if (r.field !== undefined) e.field = r.field;
+  if (r.accepted !== undefined) e.accepted = r.accepted;
+  if (r.index !== undefined) e.index = r.index;
+  return e;
+}
+
+/**
+ * The calls of an `applyOperations` batch, checked and copied as plain JSON (only `type` and
+ * `payload`, each read once), or a refusal: only public operations, never `setProjectPref`
+ * (project settings go through `settings.set`, which checks the setting's owner and kind).
+ */
+export function checkedCalls(calls: unknown): OperationCall[] {
+  if (!Array.isArray(calls))
+    throw refusalError({
+      code: "batch.notList",
+      message: "The calls must be a list, each { type: <operation>, payload: { … } }",
+    });
+  if (calls.length === 0)
+    throw refusalError({
+      code: "batch.empty",
+      message: "The batch has no calls: nothing to apply",
+    });
+  if (calls.length > MAX_BATCH)
+    throw refusalError({
+      code: "batch.tooLong",
+      message: `A batch has at most ${MAX_BATCH} calls; this one has ${calls.length}`,
+    });
+  const pub = publicOperationTypes();
+  return calls.map((item, index) => {
+    const o = obj(item);
+    const type = o?.type;
+    if (!o || typeof type !== "string")
+      throw refusalError({
+        code: "batch.notCall",
+        message: 'Each call is an object with a "type" (the operation) and a "payload"',
+        index,
+      });
+    if (type === "setProjectPref")
+      throw refusalError({
+        code: "operation.notForExtensions",
+        message:
+          "An extension stores its project settings with api.settings.set, which checks the setting's owner and kind",
+        index,
+      });
+    if (!pub.includes(type)) {
+      const internal = getOperation(type) !== undefined;
+      throw refusalError({
+        code: internal ? "operation.internal" : "operation.unknown",
+        message: internal
+          ? `"${type}" is internal to Kinetic (its own undo steps and outside edits). Use a public operation`
+          : `There is no operation "${type}" (docs/generated/operations.md)`,
+        accepted: pub.filter((t) => t !== "setProjectPref"),
+        index,
+      });
+    }
+    const payload = o.payload;
+    if (!obj(payload))
+      throw refusalError({
+        code: "batch.noPayload",
+        message: "The call has no payload object: give payload: { … }",
+        field: "payload",
+        index,
+      });
+    let copy: unknown;
+    try {
+      copy = JSON.parse(JSON.stringify(payload));
+    } catch {
+      throw refusalError({
+        code: "batch.notJson",
+        message: "The payload must be plain JSON (no cycles, functions or big integers)",
+        field: "payload",
+        index,
+      });
+    }
+    return { type, payload: copy };
+  });
+}
