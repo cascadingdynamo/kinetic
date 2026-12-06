@@ -5,6 +5,7 @@ import type { OperationContext } from "./context.js";
 import { asRefusal, type Reason, type Refusal, reasonText, schemaRefusal } from "./refusal.js";
 import { getOperation } from "./registry.js";
 import { assetPathsProblem, trackLockProblem } from "./rules.js";
+import { sameDocument } from "./self-check.js";
 import type { Operation, OperationCall, ProjectDoc } from "./types.js";
 
 export { aboutProblems, type FieldSchema, payloadFields, UNIT_WORDS } from "./about.js";
@@ -120,8 +121,8 @@ function applyOnce(
     const broken = resultProblem(op, doc, payload, next, ctx);
     if (broken !== null) return refused(asRefusal(call.type, broken));
     const inverse = op.invert(doc, payload, next);
-    // hard rule 3: a change is made only if its undo would be accepted on the new document
-    const undo = undoProblem(next, inverse, ctx);
+    // hard rule 3: a change is made only if its undo gives back the document it started from
+    const undo = undoProblem(doc, next, inverse, ctx);
     if (undo !== null) return undoImpossible(call.type, undo);
     return { doc: next, inverse };
   } catch (e) {
@@ -163,8 +164,54 @@ export function applyBatch(
   doc: ProjectDoc,
   calls: readonly OperationCall[],
   ctx: OperationContext,
+  o: BatchOptions = {},
 ): { doc: ProjectDoc; inverse: OperationCall[] } | OperationProblem {
-  return withCheckCache(() => batchOnce(doc, calls, ctx));
+  return withCheckCache(() => {
+    const r = batchOnce(doc, calls, ctx);
+    if (!("problem" in r) || o.returnsTo === undefined) return r;
+    return givesBack(doc, calls, ctx, o.returnsTo) ?? r;
+  });
+}
+
+/** What a batch may know besides its calls. */
+export interface BatchOptions {
+  /**
+   * The document an undo (or redo) returns to, when the caller holds it: main, from the bytes it
+   * kept of the change being undone (never from the page). A batch whose result is exactly this
+   * document is accepted even when its own rules refuse it: what it gives back is what the file
+   * held, broken or not (#259).
+   */
+  returnsTo?: ProjectDoc;
+}
+
+/**
+ * The batch run plainly (each call's shape, then `apply`; no rule judges what it puts back) when
+ * its result is exactly `returnsTo`, with its undo calls; else null. Each call's own undo must
+ * give back the document before it (hard rule 3), so the redo works the same way.
+ */
+function givesBack(
+  doc: ProjectDoc,
+  calls: readonly OperationCall[],
+  ctx: OperationContext,
+  returnsTo: ProjectDoc,
+): { doc: ProjectDoc; inverse: OperationCall[] } | null {
+  let current = doc;
+  const inverse: OperationCall[] = [];
+  try {
+    for (const call of calls) {
+      const op = getOperation(call.type);
+      const parsed = op?.schema.safeParse(call.payload);
+      if (!op || !parsed?.success) return null;
+      const next = op.apply(current, parsed.data, ctx);
+      const inv = op.invert(current, parsed.data, next);
+      if (undoProblem(current, next, inv, ctx) !== null) return null;
+      current = next;
+      inverse.unshift(inv);
+    }
+  } catch {
+    return null;
+  }
+  return sameDocument(current, returnsTo) ? { doc: current, inverse } : null;
 }
 
 function batchOnce(
@@ -234,23 +281,36 @@ function resultProblem(
 }
 
 /**
- * The reason `call` would be refused on `doc`, or null: its shape, `validate`, then `apply` and
- * `check` on the result, as `applyOperation` runs it (the undo's own undo is not checked again).
+ * Why `call`, the undo of the change from `before` to `after`, couldn't undo it, or null (hard
+ * rule 3). The undo is judged against the document it returns to (#259): one whose result is
+ * exactly `before` is always allowed, even when `before` was already broken (a hand-written
+ * asset, clip or pref the change removed or fixed), since all it brings back is what the file
+ * held; nothing in it is new. Any other undo is held to its own rules on `after`, as it will be
+ * when it runs: its shape, `validate`, then the shared rules and `check` on its result. (An undo
+ * its rules accept but that gives back another document is not refused: some give back the same
+ * values in another key order or without an empty `prefs`, #259's follow-up.)
  */
-function undoProblem(doc: ProjectDoc, call: OperationCall, ctx: OperationContext): string | null {
+function undoProblem(
+  before: ProjectDoc,
+  after: ProjectDoc,
+  call: OperationCall,
+  ctx: OperationContext,
+): string | null {
   const op = getOperation(call.type);
   if (!op) return `unknown operation "${call.type}"`;
   const parsed = op.schema.safeParse(call.payload);
   if (!parsed.success) return parsed.error.issues[0]?.message ?? "wrong shape";
-  const reason = op.validate(doc, parsed.data, ctx);
-  if (reason !== null) return reasonText(reason);
+  let back: ProjectDoc;
   try {
-    const next = op.apply(doc, parsed.data, ctx);
-    const broken = resultProblem(op, doc, parsed.data, next, ctx);
-    return broken === null ? null : reasonText(broken);
+    back = op.apply(after, parsed.data, ctx);
   } catch (e) {
     return e instanceof Error ? e.message : String(e);
   }
+  if (sameDocument(back, before)) return null;
+  const reason = op.validate(after, parsed.data, ctx);
+  if (reason !== null) return reasonText(reason);
+  const broken = resultProblem(op, after, parsed.data, back, ctx);
+  return broken === null ? null : reasonText(broken);
 }
 
 /**
@@ -294,6 +354,7 @@ export function applyBatchToText(
   text: string,
   calls: readonly OperationCall[],
   ctx: OperationContext,
+  o: BatchOptions = {},
 ):
   | {
       text: string;
@@ -311,7 +372,7 @@ export function applyBatchToText(
     return textProblem("project.notJson", "project.json is not valid JSON");
   }
   if (!isObject(doc)) return textProblem("project.notObject", "project.json is not a JSON object");
-  const r = applyBatch(doc, calls, ctx);
+  const r = applyBatch(doc, calls, ctx, o);
   if ("problem" in r) return r;
   const touched = touchedValues(doc, r.doc);
   const docs = { before: doc, after: r.doc };

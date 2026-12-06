@@ -356,6 +356,21 @@ export const KEEP_TOTAL_BYTES = 32 * 1024 * 1024;
 const byHash = new Map<string, Buffer>();
 let keptBytes = 0;
 
+/** The document kept bytes hold, upgraded as the file is, or undefined (none kept, or not a
+    project). Unlike `documentOf`, a document with errors counts: it may be what an undo gives
+    back (#259). */
+function keptDocument(bytes: Buffer | undefined): ProjectDoc | undefined {
+  if (bytes === undefined) return undefined;
+  try {
+    const parsed = parseProjectText(UTF8.decode(bytes), "project.json");
+    if ("problem" in parsed) return undefined;
+    const doc = upgradeForReading(parsed.json).json;
+    return isObject(doc) ? doc : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Keeps `bytes` for an exact undo; gives their hash. */
 export function rememberBytes(bytes: Buffer): string {
   const h = hashOf(bytes);
@@ -535,6 +550,9 @@ function changeOf(
   calls: readonly OperationCall[],
   ctx: OperationContext,
   checkInverse: InverseCheck | undefined,
+  /** The document an undo returns to (main's kept bytes of it): an undo that gives it back
+      exactly is accepted even where its own rules refuse what it puts back (#259). */
+  returnsTo?: ProjectDoc,
 ):
   | {
       base: { text: string; upgrade: boolean };
@@ -545,7 +563,7 @@ function changeOf(
   if (refusal) return refusal;
   const base = baseText(text);
   if (!("text" in base)) return base;
-  const r = applyBatchToText(base.text, calls, ctx);
+  const r = applyBatchToText(base.text, calls, ctx, returnsTo ? { returnsTo } : {});
   if ("problem" in r) {
     const at = r.at ? { at: r.at } : {};
     const key: ProjectWriteProblem =
@@ -701,7 +719,11 @@ async function applyNow(
         );
       return diskRefusal(e, "Couldn't read project.json", true);
     }
-    const planned = changeOf(text, calls, ctx, checkInverse);
+    // the file is still as the change being undone left it: its bytes from before, verbatim
+    const verbatim =
+      exact !== undefined && hashOf(bytes) === exact.after ? byHash.get(exact.before) : undefined;
+    // and the document they hold is the one this undo returns to: it is judged against it (#259)
+    const planned = changeOf(text, calls, ctx, checkInverse, keptDocument(verbatim));
     if ("problem" in planned) return planned;
     const { base, r } = planned;
     // an undo or redo that would write over a save the page hasn't heard of yet: refused, so the
@@ -715,9 +737,6 @@ async function applyNow(
     // written with the first change), and makes no history entry
     if (r.touched.length === 0)
       return { inverse: r.inverse, touched: [], docs: { before: r.before, after: r.after } };
-    // the file is still as the change being undone left it: its bytes from before, verbatim
-    const verbatim =
-      exact !== undefined && hashOf(bytes) === exact.after ? byHash.get(exact.before) : undefined;
     const next = verbatim ?? Buffer.from(r.text, "utf8");
     if (dry) return WOULD_WRITE;
     // the backup is made after every check, just before the write (one copy per bytes); then

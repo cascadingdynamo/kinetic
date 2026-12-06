@@ -4,6 +4,7 @@
  */
 import { describe, expect, it, vi } from "vitest";
 import {
+  applyBatchToText,
   applyOperationToText as applyToTextWith,
   applyOperation as applyWith,
   createOperationContext,
@@ -346,8 +347,6 @@ describe("a change is made only if it can be undone (hard rule 3)", () => {
     ["-0", "-0"],
     ["1e400", "1e400"],
     ["-1e400", "-1e400"],
-    ["deeper than 100 levels", deep],
-    ["over 64 KiB", big],
   ];
   for (const [name, old] of olds) {
     it(`refuses to change or remove a pref whose old value is ${name}`, () => {
@@ -359,6 +358,26 @@ describe("a change is made only if it can be undone (hard rule 3)", () => {
       }
       // another pref can still be set
       expect("text" in applyOperationToText(start, set("acme.a.c", 1))).toBe(true);
+    });
+  }
+
+  // a value Kinetic wouldn't write, but its undo gives it back exactly: what the file held (#259)
+  for (const [name, old] of [
+    ["deeper than 100 levels", deep],
+    ["over 64 KiB", big],
+  ] as const) {
+    it(`changes or removes a pref whose old value is ${name}: its undo gives it back (#259)`, () => {
+      const start = `{\n  "prefs": {\n    "acme.a.b": ${old}\n  }\n}\n`;
+      for (const call of [set("acme.a.b", 1), set("acme.a.b")]) {
+        const r = applyOperationToText(start, call);
+        if ("problem" in r) throw new Error(r.problem);
+        const back = applyBatchToText(r.text, [r.inverse], ctx, {
+          returnsTo: JSON.parse(start),
+        });
+        if ("problem" in back) throw new Error(back.problem);
+        // the value comes back; main puts back the very bytes it kept
+        expect(JSON.parse(back.text)).toEqual(JSON.parse(start));
+      }
     });
   }
 

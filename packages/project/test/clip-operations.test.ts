@@ -934,15 +934,17 @@ describe("modifier keys", () => {
   });
 });
 
-describe("the undo check runs the undo, not only its validate (hard rule 3)", () => {
-  it("refuses to remove a clip whose re-adding would be refused by its check", () => {
-    // c1's size is the wrong type: addClip's check refuses a clip with a validation error, so
-    // the undo of removing it could never run
+describe("the undo check judges an undo against the document it returns to (hard rule 3, #259)", () => {
+  it("removes a clip with a hand-written error: its undo gives back exactly what the file held", () => {
+    // c1's size is the wrong type: addClip's check alone would refuse a clip with that error
     const d = doc();
     const c1 = trackOf(d, 0).clips[0] as Obj;
     c1.props = { size: "big" };
     const r = applyOperation(d, { type: "removeClip", payload: { clip: "c1" } }, testContext());
-    expect(r).toMatchObject({ kind: "undo-impossible" });
+    if ("problem" in r) throw new Error(r.problem);
+    const undone = applyBatch(r.doc, [r.inverse], noNewIds(), { returnsTo: d });
+    if ("problem" in undone) throw new Error(undone.problem);
+    expect(sameDocument(undone.doc, d)).toBe(true);
   });
 });
 

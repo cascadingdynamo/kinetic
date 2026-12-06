@@ -555,6 +555,19 @@ describe("undo is byte for byte while the file is as the change left it (I2)", (
     expect(read()).toBe(changed);
   });
 
+  it("a value Kinetic wouldn't write comes back: the undo is judged against the bytes it returns to (#259)", async () => {
+    // a pref deeper than Kinetic writes: setProjectPref's own rules refuse to set it again
+    const start = project(`{ "acme.a.b": ${"[".repeat(101)}1${"]".repeat(101)} }`);
+    const { undone } = await doThenUndo(start, set("acme.a.b", 1));
+    expect(undone).toBe(start);
+    // without the bytes, the undo is held to its own rules
+    writeFileSync(file(), start);
+    const r = await applyProjectOperation(dir, set("acme.a.b", 1));
+    if (!("inverse" in r)) throw new Error(r.reason);
+    const u = await applyProjectOperation(dir, r.inverse);
+    expect(u).toMatchObject({ problem: { key: "project.write.refused" } });
+  });
+
   it("an edit on disk since the change: undo falls back to the operation and keeps the edit", async () => {
     writeFileSync(file(), project('{ "acme.a.b": 1e5 }'));
     const r = await applyProjectOperation(dir, set("acme.a.b", 2));

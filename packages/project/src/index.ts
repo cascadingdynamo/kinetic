@@ -53,6 +53,7 @@ export {
   applyOperation,
   applyOperationToText,
   asRefusal,
+  type BatchOptions,
   createOperationContext,
   exampleProject,
   type FieldSchema,

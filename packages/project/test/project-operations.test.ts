@@ -124,7 +124,7 @@ describe("asset paths", () => {
     if ("problem" in r) throw new Error(r.problem);
     expect(r.inverse).toEqual({
       type: "restoreAsset",
-      payload: { asset: { id: "abs", type: "image", path: "/tmp/x.png" }, index: 3 },
+      payload: { assets: [{ asset: { id: "abs", type: "image", path: "/tmp/x.png" }, index: 3 }] },
     });
     const undone = applyOperation(r.doc, r.inverse, testContext());
     if ("problem" in undone) throw new Error(undone.problem);
@@ -159,14 +159,16 @@ describeOperation(restoreAsset, {
     {
       name: "an asset as the file held it, at its place",
       doc,
-      payload: { asset: { id: "vo", type: "audio", path: "vo.wav" }, index: 1 },
+      payload: { assets: [{ asset: { id: "vo", type: "audio", path: "vo.wav" }, index: 1 }] },
       check: (after) =>
         expect((after.assets as Obj[]).map((a) => a.id)).toEqual(["snd", "vo", "pic", "font"]),
     },
     {
       name: "a hand-written absolute path the file held (#206)",
       doc,
-      payload: { asset: { id: "abs", type: "image", path: "/home/me/logo.png" }, index: 3 },
+      payload: {
+        assets: [{ asset: { id: "abs", type: "image", path: "/home/me/logo.png" }, index: 3 }],
+      },
       check: (after) =>
         expect((after.assets as Obj[]).at(-1)).toEqual({
           id: "abs",
@@ -179,20 +181,42 @@ describeOperation(restoreAsset, {
     {
       name: "an asset without its id",
       doc,
-      payload: { asset: { type: "image", path: "x.png" }, index: 0 },
+      payload: { assets: [{ asset: { type: "image", path: "x.png" }, index: 0 }] },
       problem: /needs its id/,
     },
     {
       name: "an id in use",
       doc,
-      payload: { asset: { id: "pic", type: "image", path: "x.png" }, index: 0 },
+      payload: { assets: [{ asset: { id: "pic", type: "image", path: "x.png" }, index: 0 }] },
       problem: /"pic" is already used/,
     },
     {
       name: "an index past the end",
       doc,
-      payload: { asset: { id: "x", type: "image", path: "x.png" }, index: 4 },
+      payload: { assets: [{ asset: { id: "x", type: "image", path: "x.png" }, index: 4 }] },
       problem: /index 4/,
+    },
+    {
+      name: "assets with different ids",
+      doc,
+      payload: {
+        assets: [
+          { asset: { id: "x", type: "image", path: "x.png" }, index: 0 },
+          { asset: { id: "y", type: "image", path: "y.png" }, index: 1 },
+        ],
+      },
+      problem: /share one id/,
+    },
+    {
+      name: "places out of order",
+      doc,
+      payload: {
+        assets: [
+          { asset: { id: "x", type: "image", path: "x.png" }, index: 2 },
+          { asset: { id: "x", type: "image", path: "y.png" }, index: 1 },
+        ],
+      },
+      problem: /order of their places/,
     },
   ],
 });
