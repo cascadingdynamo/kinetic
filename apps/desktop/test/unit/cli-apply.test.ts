@@ -244,10 +244,26 @@ describe("applyCalls", () => {
     expect(JSON.parse(readFileSync(file(), "utf8")).schemaVersion).toBe(CURRENT_SCHEMA_VERSION);
   });
 
+  it("a call's own refusal has no fix line (its reason and example say it)", async () => {
+    const r = await applyCalls(dir, [{ type: "removeClip", payload: { clip: "mark" } }], ctx());
+    if (r.ok) throw new Error("applied");
+    expect(r.refusal.index).toBe(0);
+    expect(r.refusal.fix).toBeUndefined();
+  });
+
   it("a file with errors is refused without a call index", async () => {
     writeFileSync(file(), "{ broken");
     const r = await applyCalls(dir, [{ type: "removeClip", payload: { clip: "box" } }], ctx());
-    expect(r).toMatchObject({ ok: false, refusal: { index: null, type: null, at: "" } });
+    expect(r).toMatchObject({
+      ok: false,
+      refusal: {
+        index: null,
+        type: null,
+        at: "",
+        // what to do: the file is at fault, not a call
+        fix: `Run \`kinetic validate ${dir}\` to see what is wrong with project.json, fix it, then apply again.`,
+      },
+    });
     expect(readFileSync(file(), "utf8")).toBe("{ broken");
   });
 });
@@ -278,6 +294,25 @@ describe("the text output", () => {
         2,
       ),
     ).toBe("project.json is not valid JSON\nNothing was written.");
+    // a refusal of the file or the disk says what to do, before "Nothing was written."
+    expect(
+      formatRefusal(
+        {
+          index: null,
+          type: null,
+          at: "",
+          reason: "another Kinetic (process 7) is writing this project",
+          fix: "Apply again once the other Kinetic has finished writing.",
+        },
+        1,
+      ),
+    ).toBe(
+      [
+        "another Kinetic (process 7) is writing this project",
+        "Apply again once the other Kinetic has finished writing.",
+        "Nothing was written.",
+      ].join("\n"),
+    );
   });
 
   it("applied: how many changes, and whether the file changed", () => {

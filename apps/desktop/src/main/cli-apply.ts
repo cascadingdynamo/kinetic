@@ -47,6 +47,40 @@ export interface ApplyRefusal {
   example?: OperationCall | OperationCall[];
   /** The system's error code when the disk refused the write (ENOSPC, EACCES, …). */
   code?: string;
+  /** What to do, for a refusal that is not one call's fault (the file, the disk, a lock). */
+  fix?: string;
+}
+
+/** What to do about a write refused for the file or the disk, by its problem. */
+function fixFor(key: string, dir: string): string | undefined {
+  switch (key) {
+    case "project.write.hasErrors":
+    case "project.write.unreadable":
+    case "project.write.prefsNotObject":
+    case "project.write.upgradeFailed":
+      return `Run \`kinetic validate ${dir}\` to see what is wrong with project.json, fix it, then apply again.`;
+    case "project.readOnly.newer":
+      return "The project is from a newer Kinetic: update Kinetic to change it.";
+    case "project.write.locked":
+      return "Apply again once the other Kinetic has finished writing.";
+    case "project.write.changedOutside":
+      return "Another program kept changing project.json: apply again once it has stopped.";
+    case "project.write.diskFull":
+      return "Free some disk space, then apply again.";
+    case "project.write.readOnly":
+    case "project.write.readOnlyDisk":
+    case "project.write.backupFailed":
+      return "Make the project folder and project.json writable, then apply again.";
+    case "project.write.busy":
+      return "Close the program that holds project.json, then apply again.";
+    case "project.write.gone":
+      return "Check that the project folder is there, then apply again.";
+    case "project.write.ioFailed":
+    case "project.write.failed":
+      return "Fix what the system reported, then apply again.";
+    default:
+      return undefined;
+  }
 }
 
 /** The snapshot taken just before a write: its folder in the project (`.kinetic/snapshots/<name>`),
@@ -182,6 +216,10 @@ export async function applyCalls(
       at: index === null ? "" : `[${index}]`,
       reason: r.at?.reason ?? r.reason,
       ...(r.code ? { code: r.code } : {}),
+      ...(() => {
+        const fix = index === null ? fixFor(r.problem.key, dir) : undefined;
+        return fix ? { fix } : {};
+      })(),
     },
   };
 }
@@ -196,6 +234,7 @@ export function formatRefusal(r: ApplyRefusal, total: number): string {
   const where = call === "" ? "" : `${call}${r.at.includes(".") ? ` at ${r.at}` : ""}: `;
   const lines = [`${where}${r.reason}${r.code ? ` (${r.code})` : ""}`];
   if (r.example) lines.push(`Accepted, for example: ${JSON.stringify(r.example)}`);
+  if (r.fix) lines.push(r.fix);
   lines.push("Nothing was written.");
   return lines.join("\n");
 }

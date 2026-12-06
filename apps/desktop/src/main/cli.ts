@@ -18,6 +18,7 @@ import {
 import { type Diagnostics, diagnosticsDir } from "../diagnostics/index.js";
 import {
   type ApplyRefusal,
+  type ApplyResult,
   applyCalls,
   formatApplied,
   formatRefusal,
@@ -358,11 +359,51 @@ class Cli {
       return EXIT.problems;
     };
     if ("refusal" in read) return refused(read.refusal);
-    // the operations see the project's own components' props, as the app's do: from a load in the
-    // render worker (none when they don't build: an operation that needs them says so)
-    const { loaded } = await this.inspectProject(pos.dir as string);
-    const table = this.host?.componentTable(loaded.dir) ?? null;
-    const r = await applyCalls(loaded.dir, read.calls, createOperationContext(table));
+    // Ctrl+C, a kill or a closed terminal: never half a write. Before the write starts nothing is
+    // written; once it has, it ends (it is one atomic rename, a moment), then the command stops
+    let stoppedBy: StopSignal | undefined;
+    const handlers = STOP_SIGNALS.map((sig) => {
+      const on = () => {
+        stoppedBy ??= sig;
+      };
+      process.on(sig, on);
+      return [sig, on] as const;
+    });
+    let r: ApplyResult | undefined;
+    try {
+      // the operations see the project's own components' props, as the app's do: from a load in
+      // the render worker (none when they don't build: an operation that needs them says so)
+      const { loaded } = await this.inspectProject(pos.dir as string);
+      const table = this.host?.componentTable(loaded.dir) ?? null;
+      if (!stoppedBy) r = await applyCalls(loaded.dir, read.calls, createOperationContext(table));
+    } finally {
+      for (const [sig, on] of handlers) process.off(sig, on);
+    }
+    if (stoppedBy) {
+      const written = r?.ok === true && r.written;
+      const snapshot = r?.ok === true ? (r.snapshot ?? null) : null;
+      const message = `apply stopped by ${stoppedBy}; ${written ? "the batch was written whole" : "nothing was written"}`;
+      // a write refused meanwhile says why too
+      const refusal = r?.ok === false ? r.refusal : undefined;
+      if (o.json)
+        await out(
+          JSON.stringify({
+            ok: false,
+            ...base,
+            stopped: stoppedBy,
+            written,
+            snapshot,
+            ...(refusal ? { refused: refusal } : {}),
+            error: message,
+          }),
+        );
+      else {
+        if (refusal) await err(formatRefusal(refusal, total));
+        await err(message);
+      }
+      return STOP_EXIT[stoppedBy];
+    }
+    if (!r) throw new Error("apply: no result");
     if (!r.ok) return refused(r.refusal);
     if (o.json)
       await out(

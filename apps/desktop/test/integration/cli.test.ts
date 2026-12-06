@@ -7,6 +7,8 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  rmSync,
+  watch,
   writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
@@ -521,6 +523,64 @@ describe.skipIf(process.platform === "win32")("export interrupted", () => {
       expect(existsSync(`${out}.partial`)).toBe(false);
       expect(existsSync(out)).toBe(false);
     }, 60_000);
+  }
+});
+
+// As for export: Windows can't send these signals to another process.
+describe.skipIf(process.platform === "win32")("apply interrupted", () => {
+  const codes = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 } as const;
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+    it(`on ${signal} a write already started ends whole, then it exits ${codes[signal]}`, async () => {
+      buildOnce();
+      const dir = join(tmpRoot, `apply-stop-${signal}`);
+      copyExample(dir);
+      const before = readFileSync(join(dir, "project.json"), "utf8");
+      // this test holds the write lock as another Kinetic would: apply waits inside its write
+      const local = join(dir, ".kinetic");
+      mkdirSync(local, { recursive: true });
+      rmSync(join(local, ".gitignore"), { force: true });
+      const lock = join(local, "write.lock");
+      const started = Date.now() - process.uptime() * 1000;
+      writeFileSync(lock, JSON.stringify({ pid: process.pid, started, token: "test" }));
+      const file = join(tmpRoot, `apply-stop-${signal}.json`);
+      writeFileSync(
+        file,
+        JSON.stringify([{ type: "trimClip", payload: { clip: "chart", edge: "end", frame: 300 } }]),
+      );
+      const inTheWrite = new Promise<void>((resolve) => {
+        const w = watch(local, (_event, name) => {
+          if (name !== ".gitignore") return;
+          w.close();
+          resolve();
+        });
+      });
+      const electron = createRequire(import.meta.url)("electron") as unknown as string;
+      const child = spawn(electron, [join(desktopDir, "dist", "main.cjs"), "apply", dir, file], {
+        cwd: tmpRoot,
+        stdio: ["ignore", "pipe", "pipe"],
+        env: { ...process.env, KINETIC_DIAGNOSTICS_DIR: diagDir },
+      });
+      let stderr = "";
+      child.stderr.on("data", (d: Buffer) => {
+        stderr += d.toString();
+      });
+      const exited = new Promise<number | null>((r) => child.on("close", r));
+      // the lock step makes .kinetic's .gitignore first: the write has started and waits (told
+      // by the folder's change event, not a poll; the test's own time limit bounds it)
+      await inTheWrite;
+      child.kill(signal);
+      // the stop never cuts the write: once the lock is free it lands, whole
+      rmSync(lock);
+      const code = await exited;
+      expect(code, stderr).toBe(codes[signal]);
+      expect(stderr).toContain(`apply stopped by ${signal}; the batch was written whole`);
+      const doc = JSON.parse(readFileSync(join(dir, "project.json"), "utf8"));
+      const chart = doc.tracks
+        .flatMap((t: { clips: { id: string; from: number; duration: number }[] }) => t.clips)
+        .find((c: { id: string }) => c.id === "chart");
+      expect(chart.from + chart.duration).toBe(300);
+      expect(readFileSync(join(dir, "project.json"), "utf8")).not.toBe(before);
+    }, 90_000);
   }
 });
 
