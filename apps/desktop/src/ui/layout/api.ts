@@ -242,6 +242,8 @@ function renderPanel(panelId: string, el: HTMLElement, visibility: PanelVisibili
   const def = getPanel(panelId);
   if (!def) return () => {};
   hosts.set(panelId, el);
+  // names whose UI a press lands in (an extension's own: extension-api/user-action.ts)
+  el.dataset.panelHost = panelId;
   const root = createRoot(el);
   root.render(
     createElement(

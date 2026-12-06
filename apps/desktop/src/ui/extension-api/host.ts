@@ -109,6 +109,14 @@ import {
   type ProjectSnapshot,
   type Unregister,
 } from "./index.js";
+import {
+  asCallback,
+  callbackOf,
+  commandRun,
+  listenForUserInput,
+  notByUser,
+  startedByUser,
+} from "./user-action.js";
 
 // Contract checks at compile time: the public copies must stay equal to the internal types.
 // If the app adds or drops one, typecheck fails here, not inside a feature built on the API.
@@ -834,6 +842,7 @@ function appFacts(facts: MachineFacts): KineticApi["app"] {
  * the extension's name as shown (`nameOf`): its commands carry it as their `source`.
  */
 function buildApi(owner: string, deps: HostDeps, name?: string): { api: KineticApi; undo(): void } {
+  listenForUserInput();
   if (typeof owner !== "string" || !OWNER.test(owner) || owner === KINETIC)
     throw new Error(
       `"${String(owner)}" can't own an extension: use lower-case letters, digits and dashes, not "${KINETIC}"`,
@@ -917,7 +926,8 @@ function buildApi(owner: string, deps: HostDeps, name?: string): { api: KineticA
           id,
           title: checkedTitle,
           category,
-          run,
+          // while it runs, the owner's batches are the user's (user-action.ts)
+          run: commandRun(owner, run),
           ...(shortcut !== undefined ? { shortcut } : {}),
           ...(when !== undefined ? { when: safeWhen(id, when) } : {}),
           ...(repeat !== undefined ? { repeat } : {}),
@@ -927,14 +937,17 @@ function buildApi(owner: string, deps: HostDeps, name?: string): { api: KineticA
     },
     runCommand: (id) => {
       running();
-      return runCommand(id);
+      // a command run on the extension's own (not in an action the user started) isn't theirs
+      return startedByUser(owner) ? runCommand(id) : notByUser(() => runCommand(id));
     },
     project: {
       get: currentSnapshot,
       subscribe: (onChange) =>
-        track(subscribeProject(guarded(onChange, `project.subscribe of "${owner}"`))),
+        track(subscribeProject(guarded(callbackOf(onChange), `project.subscribe of "${owner}"`))),
       async applyOperations(calls, options) {
         running();
+        // decided now, before anything waits: yours only when the user started it
+        const track = startedByUser(owner) ? "you" : "others";
         // each field read once, and the calls copied, before anything waits
         const label = obj(options)?.label;
         if (typeof label !== "string" || !label.startsWith(`${owner}.`) || !hasText(label))
@@ -948,6 +961,7 @@ function buildApi(owner: string, deps: HostDeps, name?: string): { api: KineticA
           r = await applyBatchResult(list, {
             by: `extension:${owner}`,
             label: label as StringKey,
+            track,
           });
         } catch (e) {
           // always the documented shape: whatever broke past the checks is a refusal too
@@ -960,7 +974,9 @@ function buildApi(owner: string, deps: HostDeps, name?: string): { api: KineticA
     selection: Object.freeze({
       get: currentSelection,
       subscribe: (onChange: () => void) =>
-        track(subscribeSelection(guarded(onChange, `selection.subscribe of "${owner}"`))),
+        track(
+          subscribeSelection(guarded(callbackOf(onChange), `selection.subscribe of "${owner}"`)),
+        ),
     }),
     registerInspectorSection(section) {
       running();
@@ -994,11 +1010,13 @@ function buildApi(owner: string, deps: HostDeps, name?: string): { api: KineticA
           // the predicate sees frozen copies only, and a throw or a non-boolean is false
           appliesTo(sel) {
             try {
-              const v: unknown = predicate(
-                sel === getProjectSelection()
-                  ? currentSelection()
-                  : deepFreeze(structuredClone(sel)),
-                currentSnapshot(),
+              const v: unknown = asCallback(() =>
+                predicate(
+                  sel === getProjectSelection()
+                    ? currentSelection()
+                    : deepFreeze(structuredClone(sel)),
+                  currentSnapshot(),
+                ),
               );
               if (typeof v === "boolean") return v;
               reportListener(
@@ -1024,7 +1042,7 @@ function buildApi(owner: string, deps: HostDeps, name?: string): { api: KineticA
     checks: {
       counts: checkCounts,
       subscribe: (onChange) =>
-        track(subscribeChecks(guarded(onChange, `checks.subscribe of "${owner}"`))),
+        track(subscribeChecks(guarded(callbackOf(onChange), `checks.subscribe of "${owner}"`))),
     },
     toast(text, tone) {
       running();
@@ -1040,8 +1058,8 @@ function buildApi(owner: string, deps: HostDeps, name?: string): { api: KineticA
       return track(
         registerCheckSource({
           id,
-          get: () => source.get(),
-          subscribe: (onChange) => source.subscribe(onChange),
+          get: () => asCallback(() => source.get()),
+          subscribe: (onChange) => asCallback(() => source.subscribe(onChange)),
         }),
       );
     },
@@ -1087,7 +1105,7 @@ function buildApi(owner: string, deps: HostDeps, name?: string): { api: KineticA
       get: (id: string) => readOnly(getValue(readable(owner, id))),
       subscribe(id: string, onChange: () => void): Unregister {
         const key = readable(owner, id);
-        const call = guarded(onChange, `settings.subscribe of "${owner}"`);
+        const call = guarded(callbackOf(onChange), `settings.subscribe of "${owner}"`);
         let last = getValue(key);
         let on = true;
         const unsub = subscribeSettings(() => {
@@ -1241,7 +1259,8 @@ export function activateExtensions(
     const { api, undo } = built;
     let returned: unknown;
     try {
-      returned = ext.activate(api);
+      // activation is never the user's action (user-action.ts)
+      returned = asCallback(() => ext.activate(api));
     } catch (e) {
       fail(ext, id, undo, e);
       continue;

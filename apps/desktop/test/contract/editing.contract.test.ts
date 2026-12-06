@@ -18,6 +18,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ProjectBatchMeta, ProjectPayload } from "../../src/shared/bridge.js";
 import { replaceSelection } from "../../src/shared/selection.js";
 import { setLocale } from "../../src/shared/strings/index.js";
+import { runCommand } from "../../src/ui/commands/registry.js";
 import { activateExtensions, createKineticApi } from "../../src/ui/extension-api/host.js";
 import type {
   ApiInspectorSection,
@@ -27,6 +28,7 @@ import type {
   KineticApi,
   ProjectSnapshot,
 } from "../../src/ui/extension-api/index.js";
+import { noteUserInput } from "../../src/ui/extension-api/user-action.js";
 import { clearHistory, gatePayload, historyEntries, undo } from "../../src/ui/history.js";
 import { inspectorSections } from "../../src/ui/inspector/sections.js";
 import { setPageComponentInfo } from "../../src/ui/prop-words.js";
@@ -92,6 +94,7 @@ afterEach(() => {
   useStore.setState(initial, true);
   setPageComponentInfo(null);
   setLocale("en", null);
+  noteUserInput({ isTrusted: true, target: null });
   vi.unstubAllGlobals();
 });
 
@@ -105,6 +108,12 @@ function apiWithLabel(owner = "ext"): KineticApi {
   );
   return api;
 }
+/** A pressed element inside `owner`'s panel (its host names the panel's id). */
+const ownedBy = (owner: string) => ({
+  closest: () => ({
+    getAttribute: (a: string) => (a === "data-panel-host" ? `${owner}.panel` : null),
+  }),
+});
 const label = (owner = "ext") => ({ label: `${owner}.change.nudge` });
 const move = (clip: string, from: number): OperationCall => ({
   type: "moveClip",
@@ -124,7 +133,7 @@ async function refusal(p: Promise<unknown>): Promise<ApiRefusal & Error> {
 }
 
 describe("api.project.applyOperations", () => {
-  it("applies one batch through the history, as extension:<owner> on your track", async () => {
+  it("applies one batch through the history, as extension:<owner> (on its own: the others track)", async () => {
     open();
     const api = apiWithLabel();
     const result = await api.project.applyOperations([move("box", 200), move("title", 5)], label());
@@ -137,7 +146,7 @@ describe("api.project.applyOperations", () => {
     expect(entries).toHaveLength(1);
     expect(entries[0]).toMatchObject({
       by: "extension:ext",
-      track: "you",
+      track: "others",
       label: "ext.change.nudge",
     });
     // the shared ChangeResult
@@ -150,8 +159,10 @@ describe("api.project.applyOperations", () => {
       created: [],
     });
     expect(result.verify.kind).toBe("frames");
-    // Ctrl+Z (your track) takes it back
+    // the user didn't start it: Ctrl+Z leaves it, the others' undo takes it back
     await undo("you");
+    expect(clipFrom("box")).toBe(200);
+    await undo("others");
     expect(clipFrom("box")).toBe(120);
   });
 
@@ -429,6 +440,90 @@ describe("api.project.applyOperations", () => {
       /has stopped/,
     );
     expect(asked).toEqual([]);
+  });
+});
+
+describe("whose track an extension's batch is on (the user started it, or not)", () => {
+  const trackOfLast = () => historyEntries().at(-1)?.track;
+
+  it("yours inside its own command the user ran, until the command's promise settles", async () => {
+    open();
+    const api = apiWithLabel();
+    offs.push(
+      api.registerCommand({
+        id: "ext.nudge",
+        title: api.t("ext.change.nudge"),
+        category: "View",
+        run: async () => {
+          await Promise.resolve();
+          await api.project.applyOperations([move("box", 200)], label());
+        },
+      }),
+    );
+    await runCommand("ext.nudge");
+    expect(trackOfLast()).toBe("you");
+  });
+
+  it("the others' when it runs its own command on its own (api.runCommand from a callback)", async () => {
+    open();
+    const api = apiWithLabel();
+    let done: Promise<unknown> | undefined;
+    offs.push(
+      api.registerCommand({
+        id: "ext.nudge",
+        title: api.t("ext.change.nudge"),
+        category: "View",
+        run: () => {
+          done = api.project.applyOperations([move("box", 200)], label());
+        },
+      }),
+    );
+    offs.push(
+      api.selection.subscribe(() => {
+        void api.runCommand("ext.nudge");
+      }),
+    );
+    setProjectSelection({ clips: ["box"], keyframes: [] });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(done).toBeDefined();
+    await done;
+    expect(trackOfLast()).toBe("others");
+  });
+
+  it("never from a subscribe callback, even during the user's click in its own panel", async () => {
+    open();
+    const api = apiWithLabel();
+    vi.stubGlobal("navigator", { userActivation: { isActive: true } });
+    noteUserInput({ isTrusted: true, target: ownedBy("ext") });
+    let done: Promise<unknown> | undefined;
+    offs.push(
+      api.selection.subscribe(() => {
+        done = api.project.applyOperations([move("box", 200)], label());
+      }),
+    );
+    setProjectSelection({ clips: ["box"], keyframes: [] });
+    await done;
+    expect(trackOfLast()).toBe("others");
+  });
+
+  it("yours with user activation when the last press was in its own UI, never in another's", async () => {
+    open();
+    const api = apiWithLabel();
+    vi.stubGlobal("navigator", { userActivation: { isActive: true } });
+    noteUserInput({ isTrusted: true, target: ownedBy("other") });
+    await api.project.applyOperations([move("box", 200)], label());
+    expect(trackOfLast()).toBe("others");
+    noteUserInput({ isTrusted: true, target: ownedBy("ext") });
+    await api.project.applyOperations([move("box", 210)], label());
+    expect(trackOfLast()).toBe("you");
+    // an untrusted (scripted) press changes nothing
+    noteUserInput({ isTrusted: false, target: ownedBy("other") });
+    await api.project.applyOperations([move("box", 220)], label());
+    expect(trackOfLast()).toBe("you");
+    // the activation ran out
+    vi.stubGlobal("navigator", { userActivation: { isActive: false } });
+    await api.project.applyOperations([move("box", 230)], label());
+    expect(trackOfLast()).toBe("others");
   });
 });
 

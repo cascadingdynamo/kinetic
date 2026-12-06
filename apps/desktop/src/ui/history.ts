@@ -88,6 +88,10 @@ export type Track = "you" | "others";
 export const trackOf = (by: ChangeBy): Track =>
   by === "outside" || by.startsWith("agent:") ? "others" : "you";
 
+/** A batch's track: the one its caller decided (an extension's: whether the user started it,
+    `extension-api/user-action.ts`), else by who made it. */
+const trackOfBatch = (o: Pick<BatchOptions, "by" | "track">): Track => o.track ?? trackOf(o.by);
+
 /** The file's bytes before and after a write, as main hashed them (`ProjectWriteExact`). */
 type Exact = { before: string; after: string };
 
@@ -132,6 +136,9 @@ export interface BatchOptions {
   /** A key naming the target of a repeated change (a nudge, a typed step): the same key on the
       same track within `MERGE_WINDOW_MS` joins the previous entry. */
   merge?: string;
+  /** Its track, when the caller decides it (`trackOf(by)` otherwise): an extension's batch is
+      yours only when the user started it. */
+  track?: Track;
 }
 
 /** What Undo asks when the other track changed the same values since (`setConflictChooser`). */
@@ -407,7 +414,7 @@ async function write(
 
 /** `at`: when it was asked (merging is timed from the asks, never from the answers). */
 function record(calls: OperationCall[], w: Written, o: BatchOptions, at: number): void {
-  const track = trackOf(o.by);
+  const track = trackOfBatch(o);
   const last = undoStack(track).at(-1);
   if (
     o.merge !== undefined &&
@@ -570,8 +577,8 @@ function runBatch(calls: OperationCall[], o: BatchOptions, strict: boolean): Pro
     }
     const u: Unsaved = { calls, o, at, seq: clock, shown };
     // a new change on a track ends that track's redo: the kept changes Undo took back too
-    const track = trackOf(o.by);
-    undoneKept = undoneKept.filter((k) => trackOf(k.o.by) !== track);
+    const track = trackOfBatch(o);
+    undoneKept = undoneKept.filter((k) => trackOfBatch(k.o) !== track);
     // while changes are unsaved this one waits behind them, untried, so the order on disk stays;
     // Retry Save, Undo, Redo and the ending write them (never one more ~2 s try of a held file
     // on every edit)
@@ -619,7 +626,7 @@ function runBatch(calls: OperationCall[], o: BatchOptions, strict: boolean): Pro
 /** Keeps `u` unsaved: a new change of its track, so the track's undone entries can't be redone
     (as when a change is written, `record`). */
 function keep(u: Unsaved): void {
-  const track = trackOf(u.o.by);
+  const track = trackOfBatch(u.o);
   entries = entries.filter((e) => e.track !== track || e.undoneSeq === undefined);
   unsaved.push(u);
   changed();
@@ -663,7 +670,7 @@ async function saveUnsaved(mine: number, o: { say: boolean; ask: boolean }): Pro
     );
     if (theirs.length > 0) {
       if (!o.ask) return false;
-      const answer = await chooser({ kind: "retry", track: trackOf(u.o.by), others: theirs });
+      const answer = await chooser({ kind: "retry", track: trackOfBatch(u.o), others: theirs });
       if (mine !== era || unsaved[0] !== u) return false;
       // closed unanswered: it stays kept and unsaved, and the next Retry asks again
       if (answer === "dismissed") return false;
@@ -673,8 +680,8 @@ async function saveUnsaved(mine: number, o: { say: boolean; ask: boolean }): Pro
         // one, out of order (a later change ends the redo of what came before it)
         unsaved.shift();
         settle(u.shown, false);
-        const track = trackOf(u.o.by);
-        if (!unsaved.some((x) => trackOf(x.o.by) === track))
+        const track = trackOfBatch(u.o);
+        if (!unsaved.some((x) => trackOfBatch(x.o) === track))
           undoneKept.push({ ...u, undoneAt: clock });
         forgetCodeWhenSaved();
         changed();
@@ -857,13 +864,13 @@ async function undoEntries(track: Track, chosen: Entry[], mine: number): Promise
     top of it): Undo takes it back on the page alone. */
 const undoableKept = (track: Track): Unsaved | undefined => {
   const last = unsaved.at(-1);
-  return last && trackOf(last.o.by) === track ? last : undefined;
+  return last && trackOfBatch(last.o) === track ? last : undefined;
 };
 
 /** The newest kept change of `track` Undo took back, when it is the track's next Redo (undone
     after any undone entry). */
 const redoableKept = (track: Track) => {
-  const k = undoneKept.filter((x) => trackOf(x.o.by) === track).at(-1);
+  const k = undoneKept.filter((x) => trackOfBatch(x.o) === track).at(-1);
   const e = redoStack(track).at(-1);
   return k && (!e || (e.undoneSeq ?? 0) <= k.undoneAt) ? k : undefined;
 };
@@ -996,7 +1003,7 @@ export function canUndo(track: Track = "you"): boolean {
 export function canRedo(track: Track = "you"): boolean {
   if (redoableKept(track)) return true;
   // a kept change of this track ends its redo once written, as a saved one does now
-  return redoStack(track).length > 0 && !unsaved.some((u) => trackOf(u.o.by) === track);
+  return redoStack(track).length > 0 && !unsaved.some((u) => trackOfBatch(u.o) === track);
 }
 
 /** Forgets every change (a project opened or closed). */

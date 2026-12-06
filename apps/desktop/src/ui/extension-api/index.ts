@@ -434,8 +434,11 @@ export interface KineticApi {
     /**
      * Changes the project (since 0.6.0): `calls` run in order as one batch, all or nothing, as
      * one write and one Undo step, through the same operations and history as Kinetic's own
-     * edits. The history records it as made by `extension:<owner>`, on your track (Ctrl+Z), and
-     * names it by `label`, a strings key of the owner's (a `menu` slot). Resolves with what it
+     * edits. The history records it as made by `extension:<owner>` and names it by `label`, a
+     * strings key of the owner's (a `menu` slot). It is on the user's track (Ctrl+Z) only when
+     * the user started it: in one of the owner's commands the user ran, or right after a click or
+     * key press in the owner's own panel, status item or section; never from activation,
+     * `appliesTo` or a `subscribe` callback. Otherwise it is on the others track. Resolves with what it
      * did; rejects with an `Error` that is also an `ApiRefusal`, having changed nothing. At most
      * 1000 calls; their payloads must be JSON (they are copied when called).
      */
