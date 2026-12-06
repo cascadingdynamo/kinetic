@@ -259,6 +259,33 @@ Refused, for example, when:
 - it would overlap another clip: `{"clip":"box","from":60}` gives `Clip "box" would overlap clip "title" on track "Main". The nearest free start is frame 90.`
 - from is not a whole number of frames: `{"clip":"box","from":1.5}` gives `Bad moveClip payload: from must be a whole number of frames (0 or more)`
 
+## moveClips
+
+Moves several clips together by the same number of frames, the same number of tracks, or both. Their keys move with them. Undo moves them back.
+
+When to use it: To move a set of clips as one (a selection, clips side by side). For one clip use moveClip; to change a length use trimClip.
+
+To check the result (verify `frames`): Render the frames the clips left and the frames they cover now.
+
+| Field | Type | Required | Meaning |
+|---|---|---|---|
+| `clips` | list of text | yes | The ids of the clips to move, each once (at least one). |
+| `by` | whole number -9007199254740991 or more | no | How many frames every clip moves: positive later, negative earlier. Default 0. |
+| `tracks` | whole number -9007199254740991 or more | no | How many tracks every clip moves, each a place in the track order: positive down, negative up. Default 0. |
+| `indexes` | list of whole number 0 or more | no | Each clip's place in its track's clips afterwards, from 0, in the order of clips. Default: where it was on its own track, in start order on another. |
+
+Example:
+
+```json
+{"type":"moveClips","payload":{"clips":["title","box"],"by":30}}
+```
+
+Refused, for example, when:
+
+- neither by nor tracks is given: `{"clips":["box"]}` gives `Give the clips a number of frames (by), of tracks (tracks), or both`
+- a clip would overlap a clip that stays: `{"clips":["box"],"by":-90}` gives `Clip "box" would overlap clip "title" on track "Main". The nearest move that fits every clip is by -30.`
+- a clip would start before frame 0: `{"clips":["box"],"by":-1000}` gives `A clip would start before frame 0. The earliest that fits is by -120.`
+
 ## trimClip
 
 Moves one edge of a clip: its start (the end stays) or its end (the start stays). Keys stay where they are, and the clip keeps drawing the same thing at the frames it still covers: a start trim later moves the clip's `offset` (content frames skipped at its start) with it. A start trim earlier first shows the content the `offset` hides; past the content's first frame the animation moves with the edge (`offset` 0, and a stored `contentLength` grows by the rest). Undo puts the clip back as it was.

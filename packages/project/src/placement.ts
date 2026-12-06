@@ -1,7 +1,8 @@
 /**
  * Where a clip may go on a track: the one rule behind the operations' overlap refusals (the
  * accepted value they name) and the Timeline's drags (the nearest legal spot a drag shows), so
- * an agent's "where can this go" and a person's drag get the same answer. Spans are whole frames,
+ * an agent's "where can this go" and a person's drag get the same answer, for one clip or several
+ * moved together (`nearestFreeDelta`, moveClips and a selection drag). Spans are whole frames,
  * `end` exclusive (the frame after the clip's last); clips on a track never overlap.
  */
 
@@ -71,4 +72,88 @@ export function splitRange(span: { from: number; end: number }): FrameRoom | nul
   const lo = span.from + 1;
   const hi = span.end - 1;
   return hi >= lo ? { lo, hi } : null;
+}
+
+/** The clips a group move takes onto one track, and that track's clips that stay. */
+export interface MoveGroup {
+  /** The moved clips that land on this track, where they are now. */
+  moved: readonly { from: number; end: number }[];
+  /** The track's clips that don't move (the obstacles). */
+  others: readonly { from: number; end: number }[];
+}
+
+/** A track's obstacles by start, with `reach[i]` the latest end among the first i + 1. */
+interface Obstacles {
+  from: number[];
+  reach: number[];
+}
+
+function obstaclesOf(others: readonly { from: number; end: number }[]): Obstacles {
+  const sorted = [...others].sort((a, b) => a.from - b.from);
+  const reach: number[] = [];
+  let far = Number.NEGATIVE_INFINITY;
+  for (const o of sorted) {
+    far = Math.max(far, o.end);
+    reach.push(far);
+  }
+  return { from: sorted.map((o) => o.from), reach };
+}
+
+/** The first index in a list that never goes down whose value passes `ok` (length: none). */
+function firstWhere(list: readonly number[], ok: (v: number) => boolean): number {
+  let lo = 0;
+  let hi = list.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (ok(list[mid] as number)) hi = mid;
+    else lo = mid + 1;
+  }
+  return lo;
+}
+
+/**
+ * The delta nearest `wanted` by which every clip of a group may move at once (each `moved` span
+ * shifted lands among its track's `others` without overlapping and not before frame 0), an
+ * earlier one winning a tie; the clips moved together are never each other's obstacles. One
+ * clip's group gives what `nearestFreeStart` gives, less its start.
+ */
+export function nearestFreeDelta(groups: readonly MoveGroup[], wanted: number): number {
+  let floor = Number.NEGATIVE_INFINITY;
+  for (const g of groups) for (const s of g.moved) floor = Math.max(floor, -s.from);
+  const tracks = groups.map((g) => ({ moved: g.moved, obs: obstaclesOf(g.others) }));
+  // how far the delta must go in `dir` to clear every obstacle a span overlaps at `d` (d: clear);
+  // every delta on the way overlaps the same obstacle, so the jump skips no legal one
+  const clear = (d: number, dir: 1 | -1): number => {
+    let out = d;
+    for (const { moved, obs } of tracks)
+      for (const s of moved) {
+        const lo = s.from + d;
+        const hi = s.end + d;
+        if (dir > 0) {
+          // the obstacles starting before the span's end: the latest end among them
+          const j = firstWhere(obs.from, (f) => f >= hi) - 1;
+          const far = j >= 0 ? (obs.reach[j] as number) : Number.NEGATIVE_INFINITY;
+          if (far > lo) out = Math.max(out, far - s.from);
+        } else {
+          // the first obstacle (by start) ending after the span's start
+          const i = firstWhere(obs.reach, (e) => e > lo);
+          const first = obs.from[i];
+          if (first !== undefined && first < hi) out = Math.min(out, first - s.end);
+        }
+      }
+    return out;
+  };
+  const sweep = (start: number, dir: 1 | -1): number => {
+    let d = start;
+    for (;;) {
+      if (d < floor) return Number.NaN;
+      const next = clear(d, dir);
+      if (next === d) return d;
+      d = next;
+    }
+  };
+  const right = sweep(Math.max(wanted, floor), 1);
+  const left = wanted < floor ? Number.NaN : sweep(wanted, -1);
+  const best = Number.isNaN(left) || wanted - left > right - wanted ? right : left;
+  return best === 0 ? 0 : best; // no minus zero (a start of 0 less 0)
 }

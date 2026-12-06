@@ -21,6 +21,7 @@ export {
 } from "./context.js";
 export { exampleProject } from "./example-project.js";
 export { type MoveClipPayload, moveClip } from "./move-clip.js";
+export { type MoveClipsPayload, moveClips } from "./move-clips.js";
 export { type MoveModifierPayload, moveModifier } from "./move-modifier.js";
 export { type MuteCheckPayload, muteCheck } from "./mute-check.js";
 export {

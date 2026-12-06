@@ -6,6 +6,8 @@
 import { describe, expect, it } from "vitest";
 import {
   applyOperation,
+  type ClipSpan,
+  nearestFreeDelta,
   nearestFreeStart,
   type ProjectDoc,
   splitRange,
@@ -102,3 +104,102 @@ describe("the operations refuse with the same rule", () => {
     ).toBe(false);
   });
 });
+
+describe("nearestFreeDelta", () => {
+  it("keeps a delta every moved clip fits at", () => {
+    expect(nearestFreeDelta([{ moved: [a], others: [b] }], 10)).toBe(10);
+  });
+  it("never counts the clips moved together as obstacles", () => {
+    // a and b side by side: moved together by 5, neither is in the other's way
+    const side = { id: "s", from: 30, end: 60 };
+    expect(nearestFreeDelta([{ moved: [a, side], others: [] }], 5)).toBe(5);
+  });
+  it("moves to the nearest delta that fits every clip, an earlier one winning a tie", () => {
+    // a (0–30) by 50 would hit b (60–90): it fits up to 30 or from 90
+    expect(nearestFreeDelta([{ moved: [a], others: [b] }], 50)).toBe(30);
+    expect(nearestFreeDelta([{ moved: [a], others: [b] }], 70)).toBe(90);
+    // a tie: 60 is 30 from both 30 and 90
+    expect(nearestFreeDelta([{ moved: [a], others: [b] }], 60)).toBe(30);
+  });
+  it("holds every track the clips land on to it at once", () => {
+    const d = { id: "d", from: 0, end: 10 };
+    const wall = { id: "w", from: 25, end: 40 };
+    // a fits by up to 30 or from 90; d (another track) must clear w: by up to 15 or from 40
+    expect(
+      nearestFreeDelta(
+        [
+          { moved: [a], others: [b] },
+          { moved: [d], others: [wall] },
+        ],
+        30,
+      ),
+    ).toBe(15);
+  });
+  it("never moves a clip before frame 0", () => {
+    expect(nearestFreeDelta([{ moved: [b], others: [] }], -100)).toBe(-60);
+    expect(nearestFreeDelta([{ moved: [b], others: [a] }], -100)).toBe(-30);
+  });
+  it("gives what nearestFreeStart gives for one clip (property)", () => {
+    const r = rng(11);
+    for (let i = 0; i < 2000; i++) {
+      const others = spansOf(r, 6);
+      const from = Math.floor(r() * 200);
+      const moved = { id: "m", from, end: from + 1 + Math.floor(r() * 30) };
+      const wanted = Math.floor(r() * 300) - 50;
+      expect(nearestFreeDelta([{ moved: [moved], others }], wanted - from) + from).toBe(
+        nearestFreeStart(others, moved.end - moved.from, wanted),
+      );
+    }
+  });
+  it("finds the nearest delta a plain search finds, on several tracks at once (property)", () => {
+    const r = rng(12);
+    for (let i = 0; i < 500; i++) {
+      const groups = Array.from({ length: 1 + Math.floor(r() * 3) }, () => {
+        const all = spansOf(r, 8);
+        const moved = all.filter(() => r() < 0.4);
+        return { moved, others: all.filter((x) => !moved.includes(x)) };
+      });
+      const wanted = Math.floor(r() * 200) - 100;
+      const fits = (d: number) =>
+        groups.every((g) =>
+          g.moved.every(
+            (s) =>
+              s.from + d >= 0 && g.others.every((o) => s.end + d <= o.from || o.end <= s.from + d),
+          ),
+        );
+      let want = Number.NaN;
+      for (let k = 0; k <= 2000 && Number.isNaN(want); k++)
+        for (const d of [wanted - k, wanted + k])
+          if (fits(d)) {
+            want = d;
+            break;
+          }
+      expect(nearestFreeDelta(groups, wanted)).toBe(want);
+    }
+  });
+});
+
+/** A seeded generator, so a failure repeats. */
+function rng(seed: number): () => number {
+  let s = seed >>> 0;
+  return () => {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = s;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** Up to `n` spans side by side with random gaps (a valid track). */
+function spansOf(r: () => number, n: number): ClipSpan[] {
+  const out: ClipSpan[] = [];
+  let at = Math.floor(r() * 20);
+  for (let i = 0; i < Math.floor(r() * (n + 1)); i++) {
+    const from = at;
+    const end = from + 1 + Math.floor(r() * 25);
+    out.push({ id: `s${i}`, from, end });
+    at = end + Math.floor(r() * 3) * Math.floor(r() * 15);
+  }
+  return out;
+}

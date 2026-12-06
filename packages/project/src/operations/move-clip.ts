@@ -29,8 +29,8 @@ export interface MoveClipPayload {
   index?: number;
 }
 
-/** The clip with its start at `from` and every key moved by the same delta. */
-function moved(clip: Obj, from: number): Obj {
+/** The clip with its start at `from` and every key moved by the same delta (moveClips too). */
+export function moved(clip: Obj, from: number): Obj {
   const delta = from - Number(clip.from);
   const out =
     delta === 0
