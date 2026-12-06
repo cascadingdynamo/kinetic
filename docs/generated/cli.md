@@ -120,7 +120,7 @@ The write is the one the app makes: project.json is read fresh, only the changed
 
 JSON fields: `applied` (how many calls), `written` (false when the batch changed nothing), `changed` (the values it changed: a clip by its id and the path inside it, anything else by its path, so a new clip's id is there), `snapshot` (`{ "path": ".kinetic/snapshots/<name>" }`, the project as it was before this write, or `{ "notTaken": <reason> }`; null when nothing was written), or `refused`: `index` (from 0), `type`, `at`, `reason`, `example`, for a disk error `code`, and, when the file, the disk or another Kinetic is at fault (`index` null), `fix`: what to do (also the text output's line before "Nothing was written.").
 
-Ctrl+C (SIGINT), SIGTERM or SIGHUP never cuts a write: before it starts nothing is written; once it has started (it waits for another Kinetic's write first) it ends whole, then apply stops with `apply stopped by <signal>; the batch was written whole` or `…; nothing was written` (with `--json`: `ok` false, `stopped`, `written`, `snapshot`, `error`).
+Ctrl+C (SIGINT), SIGTERM or SIGHUP never cuts a write: before it starts, and while it waits for another Kinetic's write, nothing is written and apply stops at once; once it has started it ends whole, then apply stops with `apply stopped by <signal>; the batch was written whole` or `…; nothing was written` (with `--json`: `ok` false, `stopped`, `written`, `snapshot`, `error`).
 
 | Argument | Required | Meaning |
 |---|---|---|

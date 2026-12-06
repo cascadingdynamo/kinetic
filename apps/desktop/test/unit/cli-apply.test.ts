@@ -4,7 +4,7 @@
  * the call's index, its type, where in the batch file, and what would be accepted; nothing is
  * written then. Each test works in its own temp folder.
  */
-import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { BUILTIN_COMPONENTS } from "@kinetic/engine";
 import {
@@ -211,6 +211,26 @@ describe("applyCalls", () => {
     const doc = JSON.parse(readFileSync(file(), "utf8"));
     expect([doc.settings.durationFrames, doc.tracks[1].clips[1].from]).toEqual([299, 150]);
     expect(readdirSync(join(dir, ".kinetic", "snapshots"))).toHaveLength(2);
+  });
+
+  it("Ctrl+C while waiting for another Kinetic's write stops it, writing nothing (review)", async () => {
+    // a live process (this one's parent) holds the lock
+    mkdirSync(join(dir, ".kinetic"), { recursive: true });
+    writeFileSync(
+      join(dir, ".kinetic", "write.lock"),
+      JSON.stringify({ pid: process.ppid, token: "theirs" }),
+    );
+    const stop = new AbortController();
+    const r = applyCalls(
+      dir,
+      [{ type: "moveClip", payload: { clip: "box", from: 150 } }],
+      ctx(),
+      {},
+      stop.signal,
+    );
+    stop.abort(new Error("stopped by SIGINT"));
+    await expect(r).rejects.toThrow("stopped by SIGINT");
+    expect(readFileSync(file(), "utf8")).toBe(TEXT);
   });
 
   it("the newest snapshot already holding the file is named, not copied again", async () => {

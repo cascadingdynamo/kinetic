@@ -359,12 +359,16 @@ class Cli {
       return EXIT.problems;
     };
     if ("refusal" in read) return refused(read.refusal);
-    // Ctrl+C, a kill or a closed terminal: never half a write. Before the write starts nothing is
-    // written; once it has, it ends (it is one atomic rename, a moment), then the command stops
+    // Ctrl+C, a kill or a closed terminal: never half a write. Before the write starts (also while
+    // it waits for another Kinetic's) nothing is written; once it has, it ends (it is one atomic
+    // rename, a moment), then the command stops
     let stoppedBy: StopSignal | undefined;
+    // a wait for another Kinetic's write ends at once (`write-lock.ts`), writing nothing
+    const stop = new AbortController();
     const handlers = STOP_SIGNALS.map((sig) => {
       const on = () => {
         stoppedBy ??= sig;
+        stop.abort();
       };
       process.on(sig, on);
       return [sig, on] as const;
@@ -375,7 +379,17 @@ class Cli {
       // the render worker (none when they don't build: an operation that needs them says so)
       const { loaded } = await this.inspectProject(pos.dir as string);
       const table = this.host?.componentTable(loaded.dir) ?? null;
-      if (!stoppedBy) r = await applyCalls(loaded.dir, read.calls, createOperationContext(table));
+      if (!stoppedBy)
+        r = await applyCalls(
+          loaded.dir,
+          read.calls,
+          createOperationContext(table),
+          {},
+          stop.signal,
+        ).catch((e: unknown) => {
+          if (stop.signal.aborted && e === stop.signal.reason) return undefined; // nothing written
+          throw e;
+        });
     } finally {
       for (const [sig, on] of handlers) process.off(sig, on);
     }

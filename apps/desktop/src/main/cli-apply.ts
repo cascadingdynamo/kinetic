@@ -190,6 +190,8 @@ export async function applyCalls(
   calls: readonly OperationCall[],
   ctx: OperationContext,
   io: Partial<FileIo> = {},
+  /** Ends a wait for another Kinetic's write (Ctrl+C): rejects with its reason, writing nothing. */
+  signal?: AbortSignal,
 ): Promise<ApplyResult> {
   const { prefs } = await ProjectLocalPrefs.load(dir, io);
   const snapshots = new ProjectSnapshots(dir, { io, kept: () => snapshotsKeptOf(prefs.values()) });
@@ -212,6 +214,7 @@ export async function applyCalls(
       if (snapped !== undefined && w.bytes.equals(snapped)) return;
       taken = await snapshots.take(w.upgrade ? "upgrade" : "edit", w.bytes);
     },
+    ...(signal ? { lock: { signal } } : {}),
   });
   if (!("problem" in r)) {
     const written = r.exact !== undefined;
