@@ -1,0 +1,31 @@
+# Dependency update PRs (owner, 2026-12-05). Calm by design: monthly, grouped,
+# Electron majors left out (we take those on purpose, tested on Windows and Linux).
+# Commit titles follow docs/VERSIONING.md: app dependencies ship to users, so they
+# are fix(deps) and make a patch release; dev tools are chore(deps-dev), no release.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: "/"
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 3
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+    ignore:
+      - dependency-name: electron
+        update-types: ["version-update:semver-major"]
+    commit-message:
+      prefix: fix
+      prefix-development: chore
+      include: scope
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: ci
+      include: scope
