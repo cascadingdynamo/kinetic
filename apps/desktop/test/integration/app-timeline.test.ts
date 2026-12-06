@@ -131,6 +131,18 @@ describe("the Timeline panel", () => {
     await a.waitFor(`${STORE}.selection.clips.join() === ${JSON.stringify(id)}`);
   });
 
+  it("a click after the keyboard selected a clip leaves Space to play", async () => {
+    const a = await openTimeline(project());
+    await tabInto(a, `${TL} [data-clip]`);
+    press(a, "Enter");
+    await a.waitFor(`${STORE}.selection.clips.length === 1`);
+    await clickOn(a, `${TL} [data-clip="cap1"]`);
+    await a.waitFor(`${STORE}.selection.clips.join() === "cap1"`);
+    press(a, "Space");
+    await a.waitFor(`${STORE}.playback.playing`);
+    expect(await a.ui(`${STORE}.selection.clips`)).toEqual(["cap1"]);
+  });
+
   it("shows the count of a selection of several without moving anything", async () => {
     const a = await openTimeline(project());
     const parts = [

@@ -129,8 +129,11 @@ function TimelineBody() {
   const onLanesDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     {
-      // no focus on a press: Space after a click still plays (the owner's Space rule)
+      // no focus on a press: Space after a click still plays (the owner's Space rule); a clip
+      // the keyboard focused earlier lets go of it too, or Space would go to that clip
       e.preventDefault();
+      const had = document.activeElement;
+      if (had instanceof HTMLElement && e.currentTarget.contains(had)) had.blur();
       const r = e.currentTarget.getBoundingClientRect();
       const hit = hitTest(
         model,
