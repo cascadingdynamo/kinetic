@@ -485,6 +485,12 @@ function ownStrings(owner: string, locale: string): Record<string, StringEntry> 
   return out;
 }
 
+/** The slot of `key`'s English entry (Kinetic's or an extension's), or undefined. */
+function slotOfKey(key: string): string | undefined {
+  if (Object.hasOwn(en, key)) return (en as Record<string, StringEntry>)[key]?.slot;
+  return extensionStrings.get("en")?.get(key)?.entry.slot;
+}
+
 /** Whether `key` has English text: in Kinetic's strings file or registered by an extension. */
 function hasText(key: string): boolean {
   return Object.hasOwn(en, key) || (extensionStrings.get("en")?.has(key) ?? false);
@@ -996,7 +1002,13 @@ function buildApi(owner: string, deps: HostDeps, name?: string): { api: KineticA
         const track = startedByUser(owner) ? "you" : "others";
         // each field read once, and the calls copied, before anything waits
         const label = obj(options)?.label;
-        if (typeof label !== "string" || !label.startsWith(`${owner}.`) || !hasText(label))
+        if (
+          typeof label !== "string" ||
+          !label.startsWith(`${owner}.`) ||
+          !hasText(label) ||
+          // the History lists labels as menu items
+          slotOfKey(label) !== "menu"
+        )
           throw refusalError(badLabel(owner));
         const list = checkedCalls(calls);
         const snap = currentSnapshot();
@@ -1088,12 +1100,20 @@ function buildApi(owner: string, deps: HostDeps, name?: string): { api: KineticA
         }),
       );
     },
+    // reads, so allowed inside appliesTo; but they keep texts as the owner's, so not once stopped
     words: Object.freeze({
-      prop: (component: string, path: readonly string[]) =>
-        ownWords(owner, propWords(checkedName("component", component), checkedPath(path))),
-      modifier: (type: string) => ownWords(owner, modifierWords(checkedName("modifier", type))),
-      modifierProp: (type: string, path: readonly string[]) =>
-        ownWords(owner, modifierPropWords(checkedName("modifier", type), checkedPath(path))),
+      prop: (component: string, path: readonly string[]) => {
+        alive();
+        return ownWords(owner, propWords(checkedName("component", component), checkedPath(path)));
+      },
+      modifier: (type: string) => {
+        alive();
+        return ownWords(owner, modifierWords(checkedName("modifier", type)));
+      },
+      modifierProp: (type: string, path: readonly string[]) => {
+        alive();
+        return ownWords(owner, modifierPropWords(checkedName("modifier", type), checkedPath(path)));
+      },
     }),
     checks: {
       counts: checkCounts,

@@ -394,7 +394,19 @@ describe("api.project.applyOperations", () => {
   it("needs the owner's own label key", async () => {
     open();
     const api = apiWithLabel();
-    for (const bad of [undefined, {}, { label: "other.change" }, { label: "ext.no.text" }]) {
+    offs.push(
+      api.registerStrings("en", {
+        "ext.panel.title": { text: "Nudger", slot: "title", note: "A panel title." },
+      }),
+    );
+    for (const bad of [
+      undefined,
+      {},
+      { label: "other.change" },
+      { label: "ext.no.text" },
+      // a key of another slot: the History shows labels as menu items
+      { label: "ext.panel.title" },
+    ]) {
       const r = await refusal(api.project.applyOperations([move("box", 1)], bad as never));
       expect(r.code).toBe("batch.badLabel");
     }
@@ -920,6 +932,28 @@ describe("api.words.prop", () => {
     for (const bad of [[], "w", [1], [""], Array.from({ length: 17 }, () => "a")])
       expect(() => api.words.prop("Rect", bad as never)).toThrow(/path/);
     expect(() => api.words.prop(3 as never, ["w"])).toThrow(/component/);
+  });
+});
+
+describe("api.words after its extension stopped", () => {
+  it("throws, as every other call that keeps something does", () => {
+    let api: KineticApi | undefined;
+    const run = activateExtensions(
+      [
+        {
+          id: "wordy",
+          title: "Wordy",
+          activate(a) {
+            api = a;
+          },
+        },
+      ],
+      fakeDeps,
+    );
+    run.deactivate();
+    expect(() => api?.words.prop("Rect", ["w"])).toThrow(/has stopped/);
+    expect(() => api?.words.modifier("Shadow")).toThrow(/has stopped/);
+    expect(() => api?.words.modifierProp("Shadow", ["blur"])).toThrow(/has stopped/);
   });
 });
 

@@ -442,7 +442,8 @@ export interface KineticApi {
      * key press in the owner's own panel, status item or section; never from activation,
      * `appliesTo` or a `subscribe` callback. Otherwise it is on the others track. Resolves with what it
      * did; rejects with an `Error` that is also an `ApiRefusal`, having changed nothing. At most
-     * 1000 calls; their payloads must be JSON (they are copied when called).
+     * 1000 calls; their payloads must be JSON (they are copied when called). A batch asked
+     * before the extension stops still completes; asked after, it rejects.
      */
     applyOperations(
       calls: readonly ApiOperationCall[],
