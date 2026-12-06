@@ -1,7 +1,8 @@
 /**
  * The spec's edit budgets (§4, "Budgets") on a 500-clip project: every public operation, and the
  * undo of each, applied in the store under 16 ms, and written by main (the text diff, the minimal
- * edits and the self-check) under 50 ms. Measured against a calibration loop in the same process (helpers/relative-time.ts,
+ * edits and the self-check) under 50 ms; and the selection prune that runs with every one, in
+ * the same frame budget. Measured against a calibration loop in the same process (helpers/relative-time.ts,
  * issue #160), so a busy machine slows both halves alike; each run logs its figure.
  */
 import {
@@ -13,6 +14,7 @@ import {
   publicOperationTypes,
 } from "@kinetic/project";
 import { describe, expect, it } from "vitest";
+import { EMPTY_SELECTION, pruneSelection } from "../../src/shared/selection.js";
 import { RELATIVE_COST_HANG_MS, relativeCost } from "./helpers/relative-time.js";
 
 /**
@@ -98,6 +100,20 @@ describe("edit budgets on a 500-clip project (spec §4)", { timeout: RELATIVE_CO
       (doc.tracks as { clips: unknown[] }[]).flatMap((t) => t.clips).length,
     ).toBeGreaterThanOrEqual(500);
     expect(Object.keys(CALLS).sort()).toEqual([...publicOperationTypes()].sort());
+  });
+
+  it("pruning a selection with keyframes, as every gesture move does: under 16 ms", () => {
+    // keys of the last clip (the walk's worst case: it stops only once every one is found) and
+    // one that is gone, so the whole project is walked and a new selection is built
+    const selected = { ...EMPTY_SELECTION, clips: ["c4_99"], keyframes: ["k998", "k999", "gone"] };
+    const pruned = pruneSelection(selected, doc);
+    expect(pruned.keyframes).toEqual(["k998", "k999"]);
+    const cost = relativeCost(
+      () => selected,
+      (s) => pruneSelection(s, doc),
+    );
+    console.log(`selection prune    ${cost.toFixed(2)} (budget ${STORE_BUDGET_LOOPS.toFixed(2)})`);
+    expect(cost).toBeLessThan(STORE_BUDGET_LOOPS);
   });
 
   for (const [type, payload] of Object.entries(CALLS)) {

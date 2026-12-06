@@ -71,6 +71,60 @@ export interface ValueAt {
   modifier?: Obj;
 }
 
+/** Where a value lives in its clip: the object that holds it, its name in messages, its modifier. */
+interface ValueHome {
+  container: Obj | undefined;
+  label: string;
+  modifier?: Obj;
+}
+
+/**
+ * The home of the value at `path` in `clip` (a clip of a track of kind `trackKind`), or why the
+ * path names no value of it: the one value-path rule, shared by `locateValue` and
+ * `valuePathProblem`.
+ */
+function valueHome(clip: Obj, trackKind: unknown, path: readonly string[]): ValueHome | string {
+  const clipId = String(clip.id);
+  if (trackKind !== "visual")
+    return `Clip "${clipId}" is an audio clip: it has no props, transform or modifiers`;
+  if (!isValuePath(path)) return `The ${PATH_SHAPE}`;
+  const reserved = path.find((s) => RESERVED_NAMES.has(s));
+  if (reserved !== undefined) return `"${reserved}" can't be a name in a value's path`;
+  const name = path[path.length - 1] as string;
+  if (path[0] === "props") {
+    if (!isObj(clip.props)) return `Clip "${clipId}" has no props object`;
+    return { container: clip.props, label: `"${name}"` };
+  }
+  if (path[0] === "transform") {
+    if (!(TRANSFORM_KEYS as readonly string[]).includes(name))
+      return `"${name}" is not a transform value (${TRANSFORM_KEYS.join(", ")})`;
+    if (clip.transform !== undefined && !isObj(clip.transform))
+      return `Clip "${clipId}" has a transform that is not an object`;
+    return { container: clip.transform as Obj | undefined, label: `"transform.${name}"` };
+  }
+  const id = path[1];
+  const mods = Array.isArray(clip.modifiers) ? clip.modifiers : [];
+  const modifier = mods.find((m): m is Obj => isObj(m) && m.id === id);
+  if (!modifier) return `Clip "${clipId}" has no modifier "${id}"`;
+  if (!isObj(modifier.props)) return `Modifier "${id}" has no props object`;
+  return { container: modifier.props, label: `"${String(modifier.type)}.${name}"`, modifier };
+}
+
+/**
+ * Why `path` names no value of `clip` (a clip of a track of kind `trackKind`), or null when it
+ * names one, set or at its default: the value operations' own rule (a reserved name, an audio
+ * clip, a transform that is not an object and a missing modifier are refused alike), for readers
+ * outside the operations such as the page's selection.
+ */
+export function valuePathProblem(
+  clip: Readonly<Record<string, unknown>>,
+  trackKind: unknown,
+  path: readonly string[],
+): string | null {
+  const home = valueHome(clip as Obj, trackKind, path);
+  return typeof home === "string" ? home : null;
+}
+
 /** Finds the value at `path` in the clip, or the reason it can't be changed. */
 export function locateValue(
   doc: ProjectDoc,
@@ -79,34 +133,10 @@ export function locateValue(
 ): ValueAt | string | Refusal {
   const at = findClip(doc, clipId);
   if (!at) return noClip(doc, clipId);
-  if (at.track.kind !== "visual")
-    return `Clip "${clipId}" is an audio clip: it has no props, transform or modifiers`;
-  if (!isValuePath(path)) return `The ${PATH_SHAPE}`;
-  const c = at.clip;
-  let container: Obj | undefined;
-  let label: string;
-  let modifier: Obj | undefined;
+  const home = valueHome(at.clip, at.track.kind, path);
+  if (typeof home === "string") return home;
+  const { container, label, modifier } = home;
   const name = path[path.length - 1] as string;
-  if (path[0] === "props") {
-    if (!isObj(c.props)) return `Clip "${clipId}" has no props object`;
-    container = c.props;
-    label = `"${name}"`;
-  } else if (path[0] === "transform") {
-    if (!(TRANSFORM_KEYS as readonly string[]).includes(name))
-      return `"${name}" is not a transform value (${TRANSFORM_KEYS.join(", ")})`;
-    if (c.transform !== undefined && !isObj(c.transform))
-      return `Clip "${clipId}" has a transform that is not an object`;
-    container = c.transform as Obj | undefined;
-    label = `"transform.${name}"`;
-  } else {
-    const id = path[1];
-    const mods = Array.isArray(c.modifiers) ? c.modifiers : [];
-    modifier = mods.find((m): m is Obj => isObj(m) && m.id === id);
-    if (!modifier) return `Clip "${clipId}" has no modifier "${id}"`;
-    if (!isObj(modifier.props)) return `Modifier "${id}" has no props object`;
-    container = modifier.props;
-    label = `"${String(modifier.type)}.${name}"`;
-  }
   const has = container !== undefined && Object.hasOwn(container, name);
   return {
     at,

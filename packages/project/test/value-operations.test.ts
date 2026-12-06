@@ -22,6 +22,7 @@ import {
   setKeyframe,
   setProp,
   validateProject,
+  valuePathProblem,
 } from "../src/index.js";
 import { clip, kf, minimal, registry } from "./fixtures.js";
 import { describeOperation, testContext } from "./operation-kit.js";
@@ -669,5 +670,43 @@ describe("setAnimated(false) keeps the value at the playhead", () => {
     if ("problem" in r) throw new Error(r.problem);
     expect(typeof propsOf(r.doc, "c2").fill).toBe("string");
     expect(drawn(r.doc, 67)).toEqual(drawn(d, 67));
+  });
+});
+
+describe("valuePathProblem: the value-path rule for readers outside the operations", () => {
+  const c = (over: Obj = {}): Obj => ({ id: "c", component: "Box", props: { size: 1 }, ...over });
+  const ok = (clipObj: Obj, kind: string, path: string[]) =>
+    expect(valuePathProblem(clipObj, kind, path)).toBeNull();
+  const bad = (clipObj: Obj, kind: string, path: string[]) =>
+    expect(valuePathProblem(clipObj, kind, path)).toEqual(expect.any(String));
+
+  it("names a value a visual clip has, set or at its default", () => {
+    ok(c(), "visual", ["props", "size"]);
+    ok(c(), "visual", ["props", "unset"]);
+    ok(c(), "visual", ["transform", "x"]);
+    ok(c({ transform: { x: 1 } }), "visual", ["transform", "y"]);
+    ok(c({ modifiers: [{ id: "m1", type: "Shadow", props: {} }] }), "visual", [
+      "modifiers",
+      "m1",
+      "props",
+      "blur",
+    ]);
+  });
+
+  it("refuses what the value operations refuse", () => {
+    bad(c(), "audio", ["props", "size"]);
+    bad(c(), "visual", ["props"]);
+    bad(c(), "visual", ["props", "__proto__"]);
+    bad(c(), "visual", ["modifiers", "constructor", "props", "x"]);
+    bad(c({ props: 3 }), "visual", ["props", "size"]);
+    bad(c(), "visual", ["transform", "nope"]);
+    bad(c({ transform: 5 }), "visual", ["transform", "x"]);
+    bad(c(), "visual", ["modifiers", "m9", "props", "blur"]);
+    bad(c({ modifiers: [{ id: "m1", type: "Shadow" }] }), "visual", [
+      "modifiers",
+      "m1",
+      "props",
+      "x",
+    ]);
   });
 });

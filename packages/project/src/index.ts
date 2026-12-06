@@ -28,6 +28,7 @@ export {
   setMemberAt,
   setTopLevelMember,
 } from "./json-edit.js";
+export { eachKeyframeId, type KeyframeIdPath } from "./keyframe-ids.js";
 export {
   CURRENT_SCHEMA_VERSION,
   migrate,
@@ -137,6 +138,7 @@ export {
   type VerifyKind,
 } from "./operations/index.js";
 export { type AboutRun, runAbout } from "./operations/run-about.js";
+export { valuePathProblem } from "./operations/values.js";
 export { parseProjectText } from "./parse.js";
 export { isPlainJson } from "./plain-json.js";
 export { hasErrors, type Problem, type ProblemCode } from "./problems.js";

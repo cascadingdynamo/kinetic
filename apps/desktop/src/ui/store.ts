@@ -7,6 +7,7 @@ import type { ClipError } from "@kinetic/engine";
 import type { Problem } from "@kinetic/project";
 import { create } from "zustand";
 import type { ProjectPayload } from "../shared/bridge.js";
+import { EMPTY_SELECTION, type ProjectSelection, pruneSelection } from "../shared/selection.js";
 import { t } from "../shared/strings/index.js";
 import type { LoadPayload } from "../worker/protocol.js";
 import type { ToastAction, ToastTone } from "./look/kit/Toast.js";
@@ -70,6 +71,9 @@ export interface StoreState {
       as the video point at the centre of the picture's box (null: the video's centre). */
   view: { zoom: "fit" | number; center: { x: number; y: number } | null; safeZones: SafeZonesView };
   toasts: ToastItem[];
+  /** What is selected (`ui/selection.ts` reads and sets it): never an id the shown document
+      lacks. Every document change drops the ids it removed; open and close empty it. */
+  selection: ProjectSelection;
   applyPayload(p: ProjectPayload): void;
   /** Shows `doc` as the open project's project.json (the history's view of it); nothing when no
       project is open or it is already shown. fps and duration follow its settings. */
@@ -168,6 +172,7 @@ export const useStore = create<StoreState>()((set, get) => ({
   playback: INITIAL_PLAYBACK,
   view: { zoom: "fit", center: null, safeZones: { set: null, viewer: null, crop: true } },
   toasts: [],
+  selection: EMPTY_SELECTION,
 
   applyPayload(p) {
     const load = p.load;
@@ -183,6 +188,8 @@ export const useStore = create<StoreState>()((set, get) => ({
           p.reason === "open"
             ? { ...INITIAL_PLAYBACK, loop: s.playback.loop }
             : { ...s.playback, frame: clamp(s.playback.frame, durationFrames) },
+        selection:
+          p.reason === "open" ? EMPTY_SELECTION : pruneSelection(s.selection, load.project),
         // a newly opened project shows its own remembered set (safe-zones.ts fills it at once)
         ...(p.reason === "open"
           ? { view: { ...s.view, safeZones: { ...s.view.safeZones, set: null, viewer: null } } }
@@ -221,6 +228,7 @@ export const useStore = create<StoreState>()((set, get) => ({
         durationFrames: settings.durationFrames,
       },
       playback: { ...s.playback, frame: clamp(s.playback.frame, settings.durationFrames) },
+      selection: pruneSelection(s.selection, doc),
     }));
   },
 
@@ -236,6 +244,7 @@ export const useStore = create<StoreState>()((set, get) => ({
       workerProblems: [],
       clipErrors: [],
       playback: { ...INITIAL_PLAYBACK },
+      selection: EMPTY_SELECTION,
     });
   },
 
