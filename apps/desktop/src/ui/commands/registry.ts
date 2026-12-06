@@ -485,12 +485,34 @@ export function runVia(): "palette" | undefined {
   return via;
 }
 
+/** Who runs a command when it isn't the user: an agent (`agent:<name>`, the MCP server's runs)
+    or an extension on its own (`extension:<owner>`). */
+export type CommandRunBy = `agent:${string}` | `extension:${string}`;
+
+/** Who runs the command running now, when it isn't the user, during the synchronous part of its
+    `run`. */
+let by: CommandRunBy | undefined;
+/**
+ * Who runs the command running now when it isn't the user (`runCommand(id, { by })`), in the
+ * synchronous part of its `run`, else undefined (the user: the palette, a menu, a shortcut, a
+ * button). A command it runs in that part inherits it. An extension's command reads it so an
+ * agent's or another extension's run never puts its edits on the user's track
+ * (`extension-host/user-action.ts`).
+ */
+export function runBy(): CommandRunBy | undefined {
+  return by;
+}
+
 /**
  * Runs a command. An unknown id rejects (the caller asked for something that does not exist);
  * a command that throws or rejects is reported and this still resolves. `via: "palette"`: the
- * palette ran it (`runVia`).
+ * palette ran it (`runVia`). `by`: an agent or an extension runs it, not the user (`runBy`);
+ * every run an agent asks for must pass it.
  */
-export async function runCommand(id: string, opts?: { via?: "palette" }): Promise<void> {
+export async function runCommand(
+  id: string,
+  opts?: { via?: "palette"; by?: CommandRunBy },
+): Promise<void> {
   const c = commands.get(id);
   if (!c) throw new Error(`No command "${id}"`);
   if (!isAvailable(c)) return;
@@ -503,13 +525,16 @@ export async function runCommand(id: string, opts?: { via?: "palette" }): Promis
   };
   let ran: void | Promise<void>;
   const prev = via;
+  const prevBy = by;
   via = opts?.via ?? prev;
+  by = opts?.by ?? prevBy;
   try {
     ran = c.run();
   } catch (e) {
     return report(e);
   } finally {
     via = prev;
+    by = prevBy;
   }
   try {
     await ran;

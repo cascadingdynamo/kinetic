@@ -4,9 +4,12 @@
  * on your track (Ctrl+Z) only then; otherwise on the others track, as `extension:<owner>`.
  *
  * The user started it when, and only when, outside any host callback:
- * 1. one of the owner's own commands is running (from the palette, a menu or a shortcut), from its
- *    call until the promise it returns settles; a command another extension runs through
- *    `api.runCommand` counts only if that extension's action was started by the user; or
+ * 1. one of the owner's own commands the user ran is running (from the palette, a menu, a shortcut
+ *    or a button), from its call until the promise it returns settles or the user presses
+ *    something outside the owner's UI, whichever comes first (a command that never settles can't
+ *    keep the owner "the user"). A command an agent runs (`runCommand(id, { by: "agent:<name>" })`)
+ *    never counts, nor one another extension runs through `api.runCommand` outside an action the
+ *    user started (`by: "extension:<owner>"`); or
  * 2. the page has transient user activation (`navigator.userActivation.isActive`, which script
  *    can't fake) and the last trusted pointer or key press landed inside the owner's own UI (its
  *    panels, status items and Inspector sections, whose roots name their ids: `OWNED_ROOTS`): a
@@ -24,9 +27,10 @@
 export const OWNED_ROOTS = ["data-panel-host", "data-status-slot", "data-inspector-section"];
 const ROOT_SELECTOR = "[data-panel-host],[data-status-slot],[data-inspector-section]";
 
-const running = new Map<string, number>();
+/** The owners' command runs that count as the user's, each by when it started
+    (`performance.now()`). */
+const running = new Map<string, Map<object, number>>();
 let callbacks = 0;
-let notCounted = 0;
 let lastInputOwner: string | null = null;
 let listening = false;
 
@@ -45,9 +49,26 @@ export function ownerOfTarget(target: unknown): string | null {
   return id && dot > 0 ? id.slice(0, dot) : null;
 }
 
-/** Records where a trusted pointer or key press landed (exported for tests). */
-export function noteUserInput(e: { isTrusted: boolean; target: unknown }): void {
-  if (e.isTrusted) lastInputOwner = ownerOfTarget(e.target);
+/**
+ * Records where a trusted pointer or key press landed (exported for tests), and ends every
+ * command run of another owner that started before the press (`timeStamp`, the event's time on the
+ * `performance.now()` clock): the user moved on. A run the same press started (a shortcut's handler
+ * may run before this listener) has a later start, so it stays.
+ */
+export function noteUserInput(e: {
+  isTrusted: boolean;
+  target: unknown;
+  timeStamp?: number;
+}): void {
+  if (!e.isTrusted) return;
+  lastInputOwner = ownerOfTarget(e.target);
+  // no time (a test's plain object): after every run so far
+  const at = typeof e.timeStamp === "number" ? e.timeStamp : Number.POSITIVE_INFINITY;
+  for (const [owner, runs] of running) {
+    if (owner === lastInputOwner) continue;
+    for (const [run, started] of runs) if (started < at) runs.delete(run);
+    if (runs.size === 0) running.delete(owner);
+  }
 }
 
 /** Starts listening for presses once (the page; nothing in Node). */
@@ -66,7 +87,7 @@ const activationActive = (): boolean =>
 /** Whether the user started what `owner` is doing now (see the top of this file). */
 export function startedByUser(owner: string): boolean {
   if (callbacks > 0) return false;
-  if ((running.get(owner) ?? 0) > 0) return true;
+  if (running.has(owner)) return true;
   return activationActive() && lastInputOwner === owner;
 }
 
@@ -85,30 +106,30 @@ export function callbackOf<A extends unknown[], R>(fn: (...a: A) => R): (...a: A
   return (...a) => asCallback(() => fn(...a));
 }
 
-/** Runs `fn` (an `api.runCommand` the caller's own action didn't start) so that the command it
-    runs doesn't count as the user's. */
-export function notByUser<T>(fn: () => T): T {
-  notCounted++;
-  try {
-    return fn();
-  } finally {
-    notCounted--;
-  }
-}
-
-/** An owner's command `run`, wrapped: while it runs (until its promise settles) the owner's
-    batches are the user's, unless another extension ran it on its own. */
+/**
+ * An owner's command `run`, wrapped: while it runs (until its promise settles, or a press outside
+ * the owner's UI) the owner's batches are the user's. `ranBy` names who runs it when that isn't
+ * the user (the command registry's `runBy`: an agent, or another extension on its own); such a
+ * run never counts.
+ */
 export function commandRun(
   owner: string,
   run: () => void | Promise<void>,
+  ranBy: () => string | undefined = () => undefined,
 ): () => void | Promise<void> {
   return () => {
-    if (notCounted > 0 || callbacks > 0) return run();
-    running.set(owner, (running.get(owner) ?? 0) + 1);
+    if (callbacks > 0 || ranBy() !== undefined) return run();
+    const token = {};
+    let runs = running.get(owner);
+    if (!runs) {
+      runs = new Map();
+      running.set(owner, runs);
+    }
+    runs.set(token, performance.now());
     const done = () => {
-      const n = (running.get(owner) ?? 1) - 1;
-      if (n > 0) running.set(owner, n);
-      else running.delete(owner);
+      const mine = running.get(owner);
+      mine?.delete(token);
+      if (mine?.size === 0) running.delete(owner);
     };
     let r: void | Promise<void>;
     try {

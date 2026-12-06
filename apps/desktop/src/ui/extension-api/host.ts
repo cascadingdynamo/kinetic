@@ -43,6 +43,7 @@ import {
   type CommandCategory,
   getCommands,
   registerExtensionCommand,
+  runBy,
   runCommand,
 } from "../commands/registry.js";
 import {
@@ -59,7 +60,6 @@ import {
   callbackOf,
   commandRun,
   listenForUserInput,
-  notByUser,
   startedByUser,
 } from "../extension-host/user-action.js";
 import { BUILT_IN_EXTENSIONS } from "../extensions/index.js";
@@ -1002,7 +1002,7 @@ function buildApi(owner: string, deps: HostDeps, name?: string): { api: KineticA
           title: checkedTitle,
           category,
           // while it runs, the owner's batches are the user's (user-action.ts)
-          run: commandRun(owner, run),
+          run: commandRun(owner, run, runBy),
           ...(shortcut !== undefined ? { shortcut } : {}),
           ...(when !== undefined ? { when: safeWhen(id, when) } : {}),
           ...(repeat !== undefined ? { repeat } : {}),
@@ -1013,7 +1013,7 @@ function buildApi(owner: string, deps: HostDeps, name?: string): { api: KineticA
     runCommand: (id) => {
       running();
       // a command run on the extension's own (not in an action the user started) isn't theirs
-      return startedByUser(owner) ? runCommand(id) : notByUser(() => runCommand(id));
+      return startedByUser(owner) ? runCommand(id) : runCommand(id, { by: `extension:${owner}` });
     },
     project: {
       get: currentSnapshot,

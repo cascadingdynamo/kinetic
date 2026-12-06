@@ -372,8 +372,10 @@ export interface ApiInspectorSection {
   /**
    * Whether it shows for this selection: a pure function of its two arguments (both frozen), true
    * or false, called often. A throw or anything else counts as false. It may only read: any API
-   * call that changes something throws inside it. Over 16 ms three calls in a row turns the
-   * section off until the app restarts.
+   * call that changes something throws inside it. That guard covers its synchronous run only:
+   * work it schedules (a promise, `queueMicrotask`, a timer) still changes things, as the others
+   * track, and can loop with the redraw it causes; never schedule work from it. Over 16 ms three
+   * calls in a row turns the section off until the app restarts.
    */
   appliesTo(selection: ApiSelection, project: ProjectSnapshot | null): boolean;
   /** Gets the API object it was registered through and the selection it shows. */
@@ -491,7 +493,8 @@ export interface KineticApi {
   };
   registerPanel(panel: ApiPanel): Unregister;
   registerCommand(command: ApiCommand): Unregister;
-  /** Runs any registered command; rejects for an unknown id. */
+  /** Runs any registered command; rejects for an unknown id. The command counts as the user's
+      only when the user started what calls this (`applyOperations`). */
   runCommand(id: string): Promise<void>;
   project: {
     /** The open project, or null. The same object until the project changes. */
@@ -513,9 +516,13 @@ export interface KineticApi {
      * one write and one Undo step, through the same operations and history as Kinetic's own
      * edits. The history records it as made by `extension:<owner>` and names it by `label`, a
      * strings key of the owner's (a `menu` slot). It is on the user's track (Ctrl+Z) only when
-     * the user started it: in one of the owner's commands the user ran, or right after a click or
-     * key press in the owner's own panel, status item or section; never from activation,
-     * `appliesTo` or a `subscribe` callback. Otherwise it is on the others track. Resolves with what it
+     * the user started it: in one of the owner's commands the user ran (until its promise settles
+     * or the user presses something outside the owner's UI; never a run an agent asked for), or
+     * right after a click or key press in the owner's own panel, status item or section (the
+     * browser's user activation, about 5 s); never from activation, `appliesTo` or a `subscribe`
+     * callback. Otherwise it is on the others track. Work the user starts that takes longer (an
+     * AI call): have the panel's button run the extension's own command (`runCommand`) and edit
+     * from that command; don't keep a command's promise open as a "mode". Resolves with what it
      * did; rejects with an `Error` that is also an `ApiRefusal`, having changed nothing. At most
      * 1000 calls; their payloads must be JSON (they are copied when called). A batch asked
      * before the extension stops still completes; asked after, it rejects.

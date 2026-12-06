@@ -507,6 +507,54 @@ describe("whose track an extension's batch is on (the user started it, or not)",
     expect(trackOfLast()).toBe("others");
   });
 
+  it("the others' when an agent runs its command (later through MCP), even after a press in its UI", async () => {
+    open();
+    const api = apiWithLabel();
+    vi.stubGlobal("navigator", { userActivation: { isActive: true } });
+    noteUserInput({ isTrusted: true, target: ownedBy("ext") });
+    vi.stubGlobal("navigator", { userActivation: { isActive: false } });
+    offs.push(
+      api.registerCommand({
+        id: "ext.nudge",
+        title: api.t("ext.change.nudge"),
+        category: "View",
+        run: async () => {
+          await api.project.applyOperations([move("box", 200)], label());
+        },
+      }),
+    );
+    await runCommand("ext.nudge", { by: "agent:helper" });
+    expect(trackOfLast()).toBe("others");
+  });
+
+  it("a command that hasn't settled stops being the user's once they press elsewhere", async () => {
+    open();
+    const api = apiWithLabel();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let edit!: () => Promise<unknown>;
+    offs.push(
+      api.registerCommand({
+        id: "ext.mode",
+        title: api.t("ext.change.nudge"),
+        category: "View",
+        run: async () => {
+          edit = () => api.project.applyOperations([move("box", 200)], label());
+          await gate;
+        },
+      }),
+    );
+    const done = runCommand("ext.mode");
+    await edit();
+    expect(trackOfLast()).toBe("you");
+    // a click in Kinetic's own Timeline
+    noteUserInput({ isTrusted: true, target: { closest: () => null } });
+    await api.project.applyOperations([move("box", 210)], label());
+    expect(trackOfLast()).toBe("others");
+    release();
+    await done;
+  });
+
   it("never from a subscribe callback, even during the user's click in its own panel", async () => {
     open();
     const api = apiWithLabel();

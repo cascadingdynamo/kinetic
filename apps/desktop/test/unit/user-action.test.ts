@@ -6,7 +6,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   asCallback,
   commandRun,
-  notByUser,
   noteUserInput,
   ownerOfTarget,
   startedByUser,
@@ -15,6 +14,11 @@ import {
 afterEach(() => {
   noteUserInput({ isTrusted: true, target: null });
   vi.unstubAllGlobals();
+});
+
+/** An element inside a root whose attribute `attr` is `id`. */
+const inside = (attr: string, id: string) => ({
+  closest: () => ({ getAttribute: (a: string) => (a === attr ? id : null) }),
 });
 
 describe("startedByUser", () => {
@@ -45,20 +49,70 @@ describe("startedByUser", () => {
     expect(startedByUser("a")).toBe(false);
   });
 
-  it("never inside a callback, nor a command run on the extension's own", () => {
+  it("never inside a callback, nor a command an agent or another extension ran", () => {
     const seen: boolean[] = [];
-    const run = commandRun("a", () => {
-      seen.push(startedByUser("a"));
-    });
+    let by: string | undefined;
+    const run = commandRun(
+      "a",
+      () => {
+        seen.push(startedByUser("a"));
+      },
+      () => by,
+    );
     asCallback(() => run());
-    notByUser(() => run());
-    expect(seen).toEqual([false, false]);
+    by = "agent:helper";
+    run();
+    by = "extension:b";
+    run();
+    by = undefined;
+    run();
+    expect(seen).toEqual([false, false, false, true]);
   });
-});
 
-/** An element inside a root whose attribute `attr` is `id`. */
-const inside = (attr: string, id: string) => ({
-  closest: () => ({ getAttribute: (a: string) => (a === attr ? id : null) }),
+  it("a press outside the owner's UI ends a command that hasn't settled (R2)", async () => {
+    let release!: () => void;
+    const run = commandRun("a", () => new Promise<void>((r) => (release = r)));
+    const done = run();
+    // a press in its own panel keeps it the user's
+    noteUserInput({ isTrusted: true, target: inside("data-panel-host", "a.panel") });
+    expect(startedByUser("a")).toBe(true);
+    // a script's event changes nothing
+    noteUserInput({ isTrusted: false, target: null });
+    expect(startedByUser("a")).toBe(true);
+    // a press anywhere else (Kinetic's own UI, another extension's) ends it
+    noteUserInput({ isTrusted: true, target: inside("data-panel-host", "b.panel") });
+    expect(startedByUser("a")).toBe(false);
+    release();
+    await done;
+    expect(startedByUser("a")).toBe(false);
+  });
+
+  it("the press that ran a command doesn't end it, though it is noted after the run began", () => {
+    const pressedAt = performance.now();
+    let seen: boolean | undefined;
+    const run = commandRun("a", () => {
+      // a shortcut's handler runs it before a later listener notes the same key press
+      noteUserInput({ isTrusted: true, target: null, timeStamp: pressedAt });
+      seen = startedByUser("a");
+    });
+    run();
+    expect(seen).toBe(true);
+  });
+
+  it("a later run still counts after a press ended an earlier one; each run ends on its own", async () => {
+    let releaseFirst!: () => void;
+    let releaseSecond!: () => void;
+    const first = commandRun("a", () => new Promise<void>((r) => (releaseFirst = r)))();
+    noteUserInput({ isTrusted: true, target: null, timeStamp: performance.now() });
+    const second = commandRun("a", () => new Promise<void>((r) => (releaseSecond = r)))();
+    expect(startedByUser("a")).toBe(true);
+    releaseFirst();
+    await first;
+    expect(startedByUser("a")).toBe(true);
+    releaseSecond();
+    await second;
+    expect(startedByUser("a")).toBe(false);
+  });
 });
 
 describe("ownerOfTarget", () => {
