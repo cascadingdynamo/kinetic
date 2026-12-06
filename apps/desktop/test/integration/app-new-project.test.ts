@@ -686,6 +686,9 @@ describe("New Project: the picker scales", () => {
     expect(await frame(a)).toEqual(before);
     await a.ui(SET_FIELD("[data-np-search] input", "zzz"));
     await a.waitFor(`${CARDS}.length === 0`, { label: "empty" });
+    expect(await a.ui(`${DIALOG}.querySelector('.k-cardpicker-empty').textContent`)).toBe(
+      "No templates match",
+    );
     expect(await frame(a)).toEqual(before);
   });
 

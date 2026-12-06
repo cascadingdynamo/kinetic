@@ -308,7 +308,7 @@ describe("a restart with the window session's real ending (endRun strict)", () =
     void s.settings.set("user", "kinetic.output.runsKept", 20);
     s.refuseRest();
     const restart = s.restart();
-    // Ctrl+Q while the restart's ending runs: the quit hold waits on the same ending
+    // A quit while the restart's ending runs: the quit hold waits on the same ending
     await s.started;
     const quit = s.endRun();
     await expect(restart).rejects.toThrow("settings not all saved at the end");

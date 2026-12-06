@@ -5,8 +5,9 @@
  * label, the search once there are more than `SEARCH_AFTER` templates, the held spot of a later
  * ⋯ menu), the `CardPicker`, then the size row, the name and the folder, and the `DialogFoot`
  * (why a create failed at the left, Cancel and Create at the right).
- * Nothing moves while it is open: the cards' box is as tall as the count at open; the Custom
- * fields' room is always held; the name's error line and the footer's are always reserved.
+ * Nothing moves while it is open: the cards' box is as tall as the count at open, and the search
+ * field is there or not by that count too (a template added while the dialog is open adds a card
+ * but never brings the search in or changes the box); the Custom fields' room is always held; the name's error line and the footer's are always reserved.
  * Searching never changes the choice (new-project-state.ts). In the search field, Down goes to
  * the first card shown and Enter chooses it; Escape empties a query first. The dialog's status
  * line says how many cards a search shows, "No templates match" included (the picker's own empty
@@ -171,12 +172,14 @@ export function NewProjectDialog({ open }: { open: boolean }) {
         setOverlay(null);
         return;
       }
-      if (result.reason !== "openFailed") reportFailed(result.message);
       if (result.reason === "openFailed") {
         // made, but it would not open: the open's own failure speaks, as for any failed open
         setOverlay(null);
         failOpenRequest(result.failure);
-      } else if (result.reason === "taken") {
+        return;
+      }
+      reportFailed(result.message);
+      if (result.reason === "taken") {
         // main found the name taken after all: it joins the names the form knows
         const name = press.send.name;
         update((f) => ({ ...f, taken: new Set([...f.taken, name]) }));
@@ -203,7 +206,10 @@ export function NewProjectDialog({ open }: { open: boolean }) {
       (d) => {
         if (n !== asked.current || latest.current?.parent !== d.parent) return;
         known.current = d.parent;
-        update((f) => setParent(f, d.parent, d.taken, defOf(f.templateId)));
+        // checked again on the form the update sees (typing may have moved on since the draw)
+        update((f) =>
+          f.parent === d.parent ? setParent(f, d.parent, d.taken, defOf(f.templateId)) : f,
+        );
       },
       () => {},
     );

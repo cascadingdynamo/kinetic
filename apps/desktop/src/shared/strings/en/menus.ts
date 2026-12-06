@@ -250,6 +250,6 @@ export const menus = {
   "size.describe.plain": {
     text: "{w} × {h} px",
     slot: "label",
-    note: "A video size in pixels with no aspect ratio, like 1920 × 1080 px: used when no ratio can be worked out. The owner chose this form (px, a comma, Title Case Vertical): keep it.",
+    note: "A video size in pixels with no aspect ratio, like 1920 × 1080 px: used when no ratio can be worked out. The owner chose px as the unit: keep it.",
   },
 } as const satisfies Record<string, StringEntry>;

@@ -155,11 +155,11 @@ export const newProject = {
   "newProject.test.title": {
     text: "T{n}",
     slot: "label",
-    note: "Test-only: the name on the card of a generated test template, used by integration tests that fill the New Project picker. {n} is the template's number, plain digits.",
+    note: "Test only, do not translate: the name on the card of a generated test template, used by integration tests that fill the New Project picker. {n} is the template's number, plain digits.",
   },
   "newProject.test.name": {
     text: "Template {n}",
     slot: "label",
-    note: "Test-only: the name a generated test template starts the Name field with, used by integration tests. {n} is the template's number, plain digits.",
+    note: "Test only, do not translate: the name a generated test template starts the Name field with, used by integration tests. {n} is the template's number, plain digits.",
   },
 } as const satisfies Record<string, StringEntry>;

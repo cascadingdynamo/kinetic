@@ -2,7 +2,7 @@
  * The close guard: while a question (`confirm`, `confirmEdit`) is open, whatever opened it cannot
  * close: an overlay (Settings: Escape, its X, a click outside and Ctrl+, all end in
  * `setOverlay(null)`), a panel (its close button or close command) or the window itself (the
- * OS's close, Ctrl+Q). The question registers a hold; whoever is about to close asks
+ * OS's close). The question registers a hold; whoever is about to close asks
  * `closeHeld()` first and stops if it is true. A held close never cancels or answers the question:
  * it brings the question forward (the focus goes to it), with no animation.
  *

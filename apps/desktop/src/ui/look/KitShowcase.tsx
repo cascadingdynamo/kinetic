@@ -877,9 +877,10 @@ export function KitShowcase({
           <Toast text={u("Title.tsx failed to build")} tone="bad" onDismiss={() => {}} />
         </ToastStack>
         {/* A radio group of cards in a fixed-height scrolling grid: 30 cards (two and a half rows
-            shown, cut names ending in an ellipsis), 2 cards (one row) and none (the search found nothing). In this column so the
-            page keeps its height (the ConfirmDialog shot scrolls to the page's end); the heading
-            is the column's first child, so the block fits beside the left column. */}
+            shown, cut names ending in an ellipsis), 2 cards (one row) and none (the search found
+            nothing). In this column, with its heading as the column's first child, so the block
+            fits beside the left column. The empty sample made the column, and so the page, taller:
+            the shots that scroll to the page's end (kit-confirm, kit-menu-rows) moved up with it. */}
         <div className="k-kit-col k-kit-cardpickers">
           <h3 className="k-kit-head">CardPicker</h3>
           {/* the HeaderRow over it: its label, a SearchField, the held spot of a ⋯ menu */}
