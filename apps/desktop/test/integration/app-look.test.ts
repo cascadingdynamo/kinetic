@@ -152,14 +152,14 @@ describe("look", () => {
 
   it("tooltips show the shortcut", async () => {
     app = await launchApp({ size: [1280, 800] });
-    // Focus the last menu bar button, then Tab moves on to the start screen's "Open Project…"
+    // Focus the last menu bar button, then Tab moves on to the start screen's "New Project…"
     // button, as a keyboard user would.
     await app.ui("[...document.querySelectorAll('.k-menubar-btn')].at(-1).focus()");
     press(app, "Tab");
     await vi.waitFor(
       async () =>
         expect(await app?.ui("document.querySelector('[role=tooltip]')?.textContent")).toBe(
-          "Open Project… (Ctrl+O)",
+          "New Project… (Ctrl+N)",
         ),
       { timeout: INPUT_WAIT_MS },
     );
@@ -169,7 +169,7 @@ describe("look", () => {
     );
     expectTipUnder(
       (await app.ui(TIP_PLACE("document.activeElement"))) as TipPlace | null,
-      "Open Project… (Ctrl+O)",
+      "New Project… (Ctrl+N)",
     );
   });
 });

@@ -1,5 +1,5 @@
 /**
- * The project commands: open, open recent, close, show the folder. The palette draws the recent
+ * The project commands: new, open, open recent, close, show the folder. The palette draws the recent
  * ones through the recent projects provider (it claims `file.openRecent.*`), registered and
  * removed with them.
  */
@@ -14,6 +14,7 @@ import {
   subscribeRecent,
 } from "../project.js";
 import { useStore } from "../store.js";
+import { setOverlay } from "./overlays.js";
 import { type Command, registerCommand } from "./registry.js";
 
 const MAX_RECENT = 10;
@@ -21,6 +22,20 @@ const MAX_RECENT = 10;
 export function registerProjectCommands(): () => void {
   const isOpen = () => useStore.getState().project !== null;
   const defs: Command[] = [
+    {
+      // no `needsProject`: it is the start screen's main button too
+      id: "file.new",
+      get title() {
+        return t("command.file.new");
+      },
+      get does() {
+        return t("command.file.new.does");
+      },
+      category: "File",
+      shortcut: "Ctrl+N",
+      opens: true,
+      run: () => setOverlay("newProject"),
+    },
     {
       id: "file.open",
       get title() {

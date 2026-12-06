@@ -79,6 +79,11 @@ export const menus = {
     slot: "menu",
     note: "Kinetic menu item and command (Ctrl+,): opens the Settings dialog. No ellipsis: it opens a window and asks nothing first.",
   },
+  "command.file.new": {
+    text: "New Project…",
+    slot: "menu",
+    note: "File menu item and command (Ctrl+N): opens the dialog that makes a new project from a template. Also the New Project button's tooltip on the start screen.",
+  },
   "command.file.open": {
     text: "Open Project…",
     slot: "menu",

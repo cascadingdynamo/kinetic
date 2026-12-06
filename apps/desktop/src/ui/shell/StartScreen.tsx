@@ -1,5 +1,5 @@
 /**
- * What the window shows while no project is open: open a folder or pick a recent project.
+ * What the window shows while no project is open: make a new project, open a folder or pick a recent project.
  * Dropping a project folder anywhere also works (see FileDropOverlay). A project
  * that won't open says why right where the user acted: in its recent row (in place of the path),
  * or just under the actions (also for opens that began elsewhere: the command line, a second
@@ -63,6 +63,13 @@ export function StartScreen() {
         <div className="k-start-actions">
           <Button
             variant="primary"
+            tooltip={t("command.file.new")}
+            shortcut="Ctrl+N"
+            onClick={() => void runCommand("file.new")}
+          >
+            {t("start.new")}
+          </Button>
+          <Button
             tooltip={t("command.file.open")}
             shortcut="Ctrl+O"
             onClick={() => void runCommand("file.open")}

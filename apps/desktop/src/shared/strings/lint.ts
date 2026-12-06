@@ -331,6 +331,7 @@ export const BUSY_WORDS: readonly string[] = ["Saving…", "Importing…", "Rese
 
 /** A button's first word. A word of STANDALONE_BUTTONS or BUSY_WORDS is allowed only alone. */
 export const BUTTON_VERBS: readonly string[] = [
+  "New",
   "Open",
   "Close",
   "Save",
