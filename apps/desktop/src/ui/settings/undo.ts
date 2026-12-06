@@ -11,7 +11,9 @@
  * - An undo writes `before` back, a value or nothing stored (a reset): a project setting's undo is
  *   one more project edit, so main's Ctrl+Z keeps working on the one history. An entry with its
  *   own way back (an import: main's restore) uses that instead and can't be redone.
- * - An undo or redo waits for the actions still writing: their entries come first.
+ * - An undo or redo waits for the actions still writing: their entries come first. Undos and redos
+ *   run one at a time. While anything still lands, Ctrl+Z and Ctrl+Shift+Z stay available: the
+ *   value shows before main has it, and a key pressed then must not be dropped.
  * - The list lives as long as the window (`clearSettingsUndo` when it opens and closes): a write
  *   still in flight then is not recorded. A project closing or another one opening drops the
  *   entries that changed a project setting: undoing one would change another project.
@@ -59,6 +61,14 @@ let life = 0;
 /** Actions whose writes haven't landed yet: an undo or redo waits for them, so a Ctrl+Z pressed
     right after a change (its value already shown) undoes that change, not the one before. */
 const inFlight = new Set<Promise<unknown>>();
+/** Undos and redos run one at a time, in the order they were asked for: each starts from where
+    the one before left the lists. */
+let steps: Promise<unknown> = Promise.resolve();
+/** Undos and redos asked for and not finished. */
+let stepping = 0;
+/** Whether something is still landing (an action's writes, an undo or redo): a value already
+    shows before main has it, so a key pressed now must still run and wait its turn. */
+const busy = () => inFlight.size > 0 || stepping > 0;
 const listeners = new Set<() => void>();
 const changed = () => {
   for (const l of [...listeners]) l();
@@ -154,9 +164,21 @@ export interface Skipped {
  * holds the other side; an entry whose settings all changed elsewhere is dropped and the next one
  * is tried. A write that fails keeps the entry where it was.
  */
-async function step(dir: "undo" | "redo"): Promise<Skipped> {
-  // what an entry's own way back says goes where the undo ran, after this wait too
+function step(dir: "undo" | "redo"): Promise<Skipped> {
+  // what an entry's own way back says goes where the undo ran, after these waits too
   const back = carryWindow();
+  stepping++;
+  const run = steps.then(() => stepNow(dir, back));
+  steps = run.catch(() => {});
+  return run.finally(() => {
+    stepping--;
+  });
+}
+
+async function stepNow(
+  dir: "undo" | "redo",
+  back: ReturnType<typeof carryWindow>,
+): Promise<Skipped> {
   await Promise.allSettled([...inFlight]);
   const skipped: string[] = [];
   for (;;) {
@@ -203,17 +225,21 @@ export function newestSettingEntry(): SettingsUndoEntry | undefined {
   return done.at(-1);
 }
 
+/** Whether Ctrl+Z has something to undo: an entry, or one still landing (see `busy`). */
 export function canUndoSetting(): boolean {
-  return done.length > 0;
+  return done.length > 0 || busy();
 }
 
+/** Whether Ctrl+Shift+Z has something to redo: an entry, or an undo still landing. */
 export function canRedoSetting(): boolean {
-  return undone.length > 0;
+  return undone.length > 0 || busy();
 }
 
 /** Forgets every change and any write still in flight (the Settings window opened or closed). */
 export function clearSettingsUndo(): void {
   life++;
+  // what still lands from the closed window is not recorded, so nothing waits for it
+  inFlight.clear();
   done = [];
   undone = [];
   changed();

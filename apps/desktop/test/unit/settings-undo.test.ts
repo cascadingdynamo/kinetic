@@ -175,6 +175,57 @@ describe("Settings' undo", () => {
     expect(held.get("a")).toBe(2);
   });
 
+  it("Ctrl+Z can run while the window's first change still lands: its value shows before main has it", async () => {
+    fake();
+    let land!: () => void;
+    const landed = new Promise<void>((r) => {
+      land = r;
+    });
+    const write = recordAction(["a"], async () => {
+      await landed;
+      held.set("a", 5);
+    });
+    // nothing recorded yet, but the key must not be dropped (settings.undo's `when`)
+    expect(canUndoSetting()).toBe(true);
+    const undo = undoSetting();
+    land();
+    await write;
+    await undo;
+    expect(writes).toEqual(["a reset"]);
+  });
+
+  it("Ctrl+Shift+Z right after Ctrl+Z, the undo still writing, redoes it; undos run one at a time", async () => {
+    let free!: () => void;
+    let gate: Promise<void> | undefined = new Promise<void>((r) => {
+      free = r;
+    });
+    off = setSettingStore({
+      snap: (id): SettingSnap => (held.has(id) ? { value: held.get(id) } : undefined),
+      set: async (id, v) => {
+        const g = gate;
+        gate = undefined;
+        if (g) await g;
+        writes.push(`${id}=${JSON.stringify(v)}`);
+        held.set(id, v);
+      },
+      reset: async (id) => {
+        writes.push(`${id} reset`);
+        held.delete(id);
+      },
+    });
+    held.set("a", 2);
+    held.set("b", 4);
+    recordSettingChange({ id: "a", before: { value: 1 }, after: { value: 2 } });
+    recordSettingChange({ id: "b", before: { value: 3 }, after: { value: 4 } });
+    const first = undoSetting(); // b=3, held at the gate
+    const second = undoSetting(); // then a=1, never b twice
+    const redo = undoSetting().then(() => redoSetting());
+    expect(canRedoSetting()).toBe(true);
+    free();
+    await Promise.all([first, second, redo]);
+    expect(writes).toEqual(["b=3", "a=1", "a=2"]);
+  });
+
   it("a write still in flight when the window closes is not recorded", async () => {
     fake();
     let land!: () => void;
