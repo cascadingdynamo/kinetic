@@ -225,8 +225,18 @@ describe("keyboard twins", () => {
       payload: { clip: "b", edge: "end", frame: 80 },
     });
     expect(t("end", 120)?.payload).toMatchObject({ frame: 100 });
-    expect(t("start", 95)?.payload).toMatchObject({ frame: 89 });
+    expect(t("start", 70)?.payload).toMatchObject({ frame: 70 });
     expect(t("start", 60)).toBeNull();
+  });
+  it("does nothing when the frame is past the clip's other edge, never squashing it to 1 frame", () => {
+    const t = (edge: "start" | "end", frame: number) => trimToCall(m, "b", edge, frame);
+    // b is 60–90: a start at or after its end, an end at or before its start
+    expect(t("start", 95)).toBeNull();
+    expect(t("start", 90)).toBeNull();
+    expect(t("start", 89)?.payload).toMatchObject({ frame: 89 });
+    expect(t("end", 40)).toBeNull();
+    expect(t("end", 60)).toBeNull();
+    expect(t("end", 61)?.payload).toMatchObject({ frame: 61 });
   });
   it("steps to the next or previous track, of a kind when given", () => {
     expect(stepTrack(m, 0, 1)).toBe(1);

@@ -141,7 +141,11 @@ export function nudgeCall(m: TimelineModel, clip: string, by: number): Operation
   return moveCall(c, t, t, from);
 }
 
-/** The call that trims an edge to `frame` (trim to the playhead), as far as it fits. */
+/**
+ * The call that trims an edge to `frame` (trim to the playhead), as far as the neighbours let it;
+ * null when `frame` is at or past the clip's other edge (a start at or after its end, an end at
+ * or before its start): a key press that would leave one frame of the clip does nothing instead.
+ */
 export function trimToCall(
   m: TimelineModel,
   clip: string,
@@ -149,7 +153,10 @@ export function trimToCall(
   frame: number,
 ): OperationCall | null {
   const at = editable(m, clip);
-  return at ? trimTo(at.c, at.t, edge, wholeFrame(frame)).call : null;
+  if (!at) return null;
+  const f = wholeFrame(frame);
+  if (edge === "start" ? f >= at.c.end : f <= at.c.from) return null;
+  return trimTo(at.c, at.t, edge, f).call;
 }
 
 /** The index of the next (`dir` 1) or previous (-1) track from `index`, of `kind` if given. */
