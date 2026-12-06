@@ -37,6 +37,10 @@ export const PLACE_DEBOUNCE_MS = 300;
     the request still unheard, closes the window (the page is hung, or knows no such window). */
 export const CLOSE_ANSWER_MS = 2000;
 
+/** How long a prepared key waits for its open, and an allowed open for its window, before the
+    key is free again (a page that prepared and never opened, a window Electron never made). */
+export const OPEN_WITHIN_MS = 10_000;
+
 // biome-ignore lint/suspicious/noExplicitAny: Electron's listeners take many shapes
 type Listener = (...a: any[]) => void;
 
@@ -122,10 +126,18 @@ export interface WindowHostDeps {
 }
 
 export interface WindowHost {
-  /** The page announces a window before it opens it (the spec is checked by the caller). */
+  /** The page announces a window before it opens it (the spec is checked by the caller).
+      Throws for a key that is open or still opening. */
   prepare(spec: WindowSpec): void;
-  /** The main window's open handler: allows a prepared key once, dressed; denies anything else. */
-  handleOpen(url: string, frameName: string): OpenAnswer;
+  /** The main window's open handler: allows a prepared key once, dressed; denies anything else,
+      and any open that names window features (they would set its webPreferences). */
+  handleOpen(url: string, frameName: string, features?: string): OpenAnswer;
+  /**
+   * Locks a new webContents of the page's session down (from `web-contents-created`, before
+   * Electron says which window it is): it opens nothing, attaches no webview and loads nothing
+   * but the page of a window being opened. `adopt` does the same again.
+   */
+  lockDown(wc: HostContentsLike): void;
   /** A window the handler allowed was made (`did-create-window`): lock it down, place, show. */
   adopt(key: string, win: HostWindowLike): void;
   byKey(key: string): HostWindowLike | undefined;
@@ -187,16 +199,27 @@ function sameFrame(opener: unknown, frame: unknown): boolean {
   );
 }
 
+/** Opens nothing, attaches no webview, is redirected nowhere, and navigates only where `may`. */
+function lock(wc: HostContentsLike, may: (url: string) => boolean): void {
+  wc.setWindowOpenHandler(() => ({ action: "deny" }));
+  wc.on("will-navigate", (e: { preventDefault(): void; url?: string }, url?: string) => {
+    if (!may(e.url ?? url ?? "")) e.preventDefault();
+  });
+  for (const ev of ["will-redirect", "will-attach-webview"])
+    wc.on(ev, (e: { preventDefault(): void }) => e.preventDefault());
+}
+
 export function createWindowHost(deps: WindowHostDeps): WindowHost {
-  const prepared = new Map<string, WindowSpec>();
-  /** Allowed by the open handler, not yet made: the place it opens at. */
-  const opening = new Map<string, { spec: WindowSpec; place: Partial<SavedPlace> }>();
+  const now = deps.now ?? Date.now;
+  /** Prepared and not opened yet: the spec, and when it was prepared. */
+  const prepared = new Map<string, { spec: WindowSpec; at: number }>();
+  /** Allowed by the open handler, not yet made: the place it opens at, and when it was allowed. */
+  const opening = new Map<string, { spec: WindowSpec; place: Partial<SavedPlace>; at: number }>();
   const live = new Map<string, Live>();
   /** Keys the page closed itself: their close passes. */
   const letGo = new Set<string>();
   /** Close requests sent to the page and not heard yet: when the first was sent. */
   const unheard = new Map<string, number>();
-  const now = deps.now ?? Date.now;
   let mainPlace = NO_PLACE;
   /** The ending has hidden every window: a window made meanwhile waits to be shown. */
   let hiddenForEnding = false;
@@ -210,6 +233,8 @@ export function createWindowHost(deps: WindowHostDeps): WindowHost {
   const closeAll = () => {
     prepared.clear();
     opening.clear();
+    // destroy() sends no close, so a move still waiting for its save is saved here first
+    for (const l of live.values()) l.place?.saveNow();
     for (const { win } of [...live.values()]) if (!win.isDestroyed()) win.destroy();
     live.clear();
   };
@@ -224,13 +249,27 @@ export function createWindowHost(deps: WindowHostDeps): WindowHost {
 
   const host: WindowHost = {
     prepare(spec) {
-      prepared.set(spec.key, spec);
+      const key = spec.key;
+      if (live.has(key)) throw new Error(`window "${key}" is already open`);
+      const o = opening.get(key);
+      if (o && now() - o.at < OPEN_WITHIN_MS) throw new Error(`window "${key}" is still opening`);
+      opening.delete(key);
+      prepared.set(key, { spec, at: now() });
     },
 
-    handleOpen(url, frameName) {
+    handleOpen(url, frameName, features = "") {
       const key = keyOfUrl(url);
-      const spec = key !== undefined ? prepared.get(key) : undefined;
-      if (!key || !spec || frameName !== key || live.has(key) || opening.has(key))
+      const entry = key !== undefined ? prepared.get(key) : undefined;
+      if (entry && now() - entry.at >= OPEN_WITHIN_MS) prepared.delete(key as string);
+      const spec = entry && now() - entry.at < OPEN_WITHIN_MS ? entry.spec : undefined;
+      if (
+        !key ||
+        !spec ||
+        frameName !== key ||
+        features !== "" ||
+        live.has(key) ||
+        opening.has(key)
+      )
         return { action: "deny" };
       // single-use: a second open needs a second prepare
       prepared.delete(key);
@@ -246,7 +285,7 @@ export function createWindowHost(deps: WindowHostDeps): WindowHost {
           ? { ...(full.bounds ?? full.workArea) }
           : {}
         : placeOf(saved, displays, deps.primaryId(), placement);
-      opening.set(key, { spec, place });
+      opening.set(key, { spec, place, at: now() });
       const o: ChildOptions = {
         show: false,
         title: spec.title,
@@ -274,19 +313,21 @@ export function createWindowHost(deps: WindowHostDeps): WindowHost {
       return { action: "allow", overrideBrowserWindowOptions: o };
     },
 
+    lockDown(wc) {
+      lock(wc, (url) => {
+        const key = keyOfUrl(url);
+        return key !== undefined && (opening.has(key) || live.has(key));
+      });
+    },
+
     adopt(key, win) {
       const open = opening.get(key);
       opening.delete(key);
       const wc = win.webContents;
-      // locked down first, whatever happens next: it opens nothing and loads nothing else
-      wc.setWindowOpenHandler(() => ({ action: "deny" }));
-      // its one navigation is the open's own load of its page; a link or a script goes nowhere
+      // locked down first, whatever happens next: it opens nothing and loads nothing else; its
+      // one navigation is the open's own load of its page; a link or a script goes nowhere
       const ownUrl = `${WINDOW_URL}#${key}`;
-      wc.on("will-navigate", (e: { preventDefault(): void; url?: string }, url?: string) => {
-        if ((e.url ?? url) !== ownUrl) e.preventDefault();
-      });
-      for (const ev of ["will-redirect", "will-attach-webview"])
-        wc.on(ev, (e: { preventDefault(): void }) => e.preventDefault());
+      lock(wc, (url) => url === ownUrl);
       const mainFrame = page()?.mainFrame;
       if (!open || live.has(key) || !sameFrame(wc.opener, mainFrame)) {
         // not one the main window's page opened: gone before it is ever seen
@@ -348,6 +389,11 @@ export function createWindowHost(deps: WindowHostDeps): WindowHost {
     focus(key) {
       const l = live.get(key);
       if (!l || l.win.isDestroyed()) return;
+      // the ending hid every window: it comes back with the rest if the app runs on
+      if (hiddenForEnding) {
+        waitingToShow.add(l.win);
+        return;
+      }
       if (l.win.isMinimized()) l.win.restore();
       if (!deps.test?.hidden) l.win.show();
       l.win.focus();
@@ -422,7 +468,9 @@ export function createWindowHost(deps: WindowHostDeps): WindowHost {
   const main = deps.main();
   if (main) {
     const wc = main.webContents;
-    wc.setWindowOpenHandler((d) => host.handleOpen(d.url, d.frameName));
+    wc.setWindowOpenHandler((d: { url: string; frameName: string; features?: string }) =>
+      host.handleOpen(d.url, d.frameName, d.features),
+    );
     wc.on("did-create-window", (child: HostWindowLike, d: { frameName: string }) =>
       host.adopt(d.frameName, child),
     );

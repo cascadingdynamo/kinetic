@@ -15,6 +15,7 @@ import {
   OPEN_WAIT_MS,
 } from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
+import { realExtraWindows } from "./extra-windows.js";
 import { px } from "./png-measure.js";
 
 let app: AppHarness | undefined;
@@ -33,16 +34,20 @@ const open = async (a: AppHarness, key: string, o: Record<string, unknown> = {})
     ),
   ).toBe(true);
 
+// tests that need an extra window's layout or pixels skip where extra windows are off-screen
+// (Electron 45 gives them a 0x0 viewport: extra-windows.ts)
 describe("extra windows", () => {
-  it("a prepared window opens, is listed, draws what the page puts in it and is captured", async () => {
-    app = await launchApp({ size: [800, 600] });
-    await open(app, "test.one");
-    expect(await app.windows()).toEqual(["test.one"]);
-    expect(await app.allWindows()).toBe(2);
-    expect(await app.win("test.one").title()).toBe("test.one");
-    expect(await app.win("test.one").url()).toBe("kinetic-ui://app/window.html#test.one");
-    // the page draws into it (one page, many windows): a red block, read back from its pixels
-    await app.win("test.one").ui(`(() => {
+  it.skipIf(!realExtraWindows())(
+    "a prepared window opens, is listed, draws what the page puts in it and is captured",
+    async () => {
+      app = await launchApp({ size: [800, 600] });
+      await open(app, "test.one");
+      expect(await app.windows()).toEqual(["test.one"]);
+      expect(await app.allWindows()).toBe(2);
+      expect(await app.win("test.one").title()).toBe("test.one");
+      expect(await app.win("test.one").url()).toBe("kinetic-ui://app/window.html#test.one");
+      // the page draws into it (one page, many windows): a red block, read back from its pixels
+      await app.win("test.one").ui(`(() => {
       document.body.style.margin = "0";
       const d = document.createElement("div");
       d.id = "block";
@@ -50,26 +55,27 @@ describe("extra windows", () => {
       document.body.append(d);
       return true;
     })()`);
-    // what is drawn there is the page's: the block is at the window's top left, red
-    expect(
-      await app.win("test.one").ui(`(() => {
+      // what is drawn there is the page's: the block is at the window's top left, red
+      expect(
+        await app.win("test.one").ui(`(() => {
         const at = document.elementFromPoint(50, 50);
         return at?.id === "block" && window.getComputedStyle(at).backgroundColor;
       })()`),
-    ).toBe("rgb(255, 0, 0)");
-    // its pixels, where the window can be captured (an off-screen one can't: ADR 0016, answer 6)
-    const shot = await app
-      .win("test.one")
-      .capture({ x: 0, y: 0, width: 50, height: 50 })
-      .catch((e: unknown) => e as Error);
-    if (shot instanceof Error) expect(shot.message).toMatch(/off-screen extra window/);
-    else {
-      const png = PNG.sync.read(shot);
-      expect(px(png, Math.floor(png.width / 2), Math.floor(png.height / 2))).toEqual([
-        255, 0, 0, 255,
-      ]);
-    }
-  });
+      ).toBe("rgb(255, 0, 0)");
+      // its pixels, where the window can be captured (an off-screen one can't: ADR 0016, answer 6)
+      const shot = await app
+        .win("test.one")
+        .capture({ x: 0, y: 0, width: 50, height: 50 })
+        .catch((e: unknown) => e as Error);
+      if (shot instanceof Error) expect(shot.message).toMatch(/off-screen extra window/);
+      else {
+        const png = PNG.sync.read(shot);
+        expect(px(png, Math.floor(png.width / 2), Math.floor(png.height / 2))).toEqual([
+          255, 0, 0, 255,
+        ]);
+      }
+    },
+  );
 
   it("the window has no bridge, no preload, our session and sandbox", async () => {
     app = await launchApp({ size: [800, 600] });
@@ -226,49 +232,52 @@ describe("extra windows", () => {
     for (const ms of took) expect(ms).toBeLessThan(400);
   });
 
-  it("remember:state windows come back where they were on the next launch (same profile)", async () => {
-    const profile = newProfileDir();
-    profiles.push(profile);
-    app = await launchApp({ size: [800, 600], userDataDir: profile });
-    const system = (await app.ui("window.kinetic.app.facts.windowPlace")) === "system";
-    // two windows: the ending saves every place in one go, and none may be lost
-    const to = {
-      "test.place": { x: 40, y: 50, width: 520, height: 410 },
-      "test.place2": { x: 90, y: 70, width: 460, height: 380 },
-    };
-    for (const [key, b] of Object.entries(to)) {
-      await open(app, key, { remember: "state" });
-      const w = app.win(key);
-      await w.setBounds(b);
-      // Wayland: the compositor's first configure of a new window can land after this resize
-      // and put the opening size back. A user's resize comes later, so set it again until it holds.
-      await vi.waitFor(
-        async () => {
-          const now = await w.bounds();
-          if (now.width !== b.width || now.height !== b.height) await w.setBounds(b);
-          expect(now).toMatchObject({ width: b.width, height: b.height });
-        },
-        { timeout: INPUT_WAIT_MS },
-      );
-    }
-    // the ending saves every window's place; read it once the app has quit
-    await app.quit();
-    const saved = (
-      JSON.parse(readFileSync(join(profile, "state.json"), "utf8")) as {
-        windows?: Record<string, { width: number; height: number; x?: number }>;
+  it.skipIf(!realExtraWindows())(
+    "remember:state windows come back where they were on the next launch (same profile)",
+    async () => {
+      const profile = newProfileDir();
+      profiles.push(profile);
+      app = await launchApp({ size: [800, 600], userDataDir: profile });
+      const system = (await app.ui("window.kinetic.app.facts.windowPlace")) === "system";
+      // two windows: the ending saves every place in one go, and none may be lost
+      const to = {
+        "test.place": { x: 40, y: 50, width: 520, height: 410 },
+        "test.place2": { x: 90, y: 70, width: 460, height: 380 },
+      };
+      for (const [key, b] of Object.entries(to)) {
+        await open(app, key, { remember: "state" });
+        const w = app.win(key);
+        await w.setBounds(b);
+        // Wayland: the compositor's first configure of a new window can land after this resize
+        // and put the opening size back. A user's resize comes later, so set it again until it holds.
+        await vi.waitFor(
+          async () => {
+            const now = await w.bounds();
+            if (now.width !== b.width || now.height !== b.height) await w.setBounds(b);
+            expect(now).toMatchObject({ width: b.width, height: b.height });
+          },
+          { timeout: INPUT_WAIT_MS },
+        );
       }
-    ).windows;
-    for (const [key, b] of Object.entries(to)) {
-      expect(saved?.[key], key).toMatchObject({ width: b.width, height: b.height });
-      // Wayland: no position is ever saved
-      if (system) expect(saved?.[key]?.x).toBeUndefined();
-    }
-    app = await launchApp({ size: [800, 600], userDataDir: profile });
-    for (const [key, b] of Object.entries(to)) {
-      await open(app, key, { remember: "state" });
-      const back = await app.win(key).bounds();
-      expect(back, key).toMatchObject({ width: b.width, height: b.height });
-      if (!system) expect(back, key).toMatchObject({ x: b.x, y: b.y });
-    }
-  });
+      // the ending saves every window's place; read it once the app has quit
+      await app.quit();
+      const saved = (
+        JSON.parse(readFileSync(join(profile, "state.json"), "utf8")) as {
+          windows?: Record<string, { width: number; height: number; x?: number }>;
+        }
+      ).windows;
+      for (const [key, b] of Object.entries(to)) {
+        expect(saved?.[key], key).toMatchObject({ width: b.width, height: b.height });
+        // Wayland: no position is ever saved
+        if (system) expect(saved?.[key]?.x).toBeUndefined();
+      }
+      app = await launchApp({ size: [800, 600], userDataDir: profile });
+      for (const [key, b] of Object.entries(to)) {
+        await open(app, key, { remember: "state" });
+        const back = await app.win(key).bounds();
+        expect(back, key).toMatchObject({ width: b.width, height: b.height });
+        if (!system) expect(back, key).toMatchObject({ x: b.x, y: b.y });
+      }
+    },
+  );
 });

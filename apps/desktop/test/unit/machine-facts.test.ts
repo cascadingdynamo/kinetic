@@ -168,20 +168,19 @@ describe("main's reader", () => {
 
   it("window placement: Wayland's compositor places windows, everything else lets the app", () => {
     const wayland = env({ WAYLAND_DISPLAY: "wayland-0" });
-    // Electron picks Wayland by itself where a Wayland display is there (ozone-platform-hint auto)
+    // Electron picks Wayland by itself where a Wayland display is there
     expect(windowPlaceOf({ platform: "linux", env: wayland })).toBe("system");
     expect(windowPlaceOf({ platform: "linux", env: env({ DISPLAY: ":0" }) })).toBe("app");
-    // asked for X11 (XWayland): the app places its windows
+    // asked for X11 (XWayland) with --ozone-platform: the app places its windows
+    expect(windowPlaceOf({ platform: "linux", env: wayland, ozonePlatform: "x11" })).toBe("app");
+    // Electron 45 reads neither ELECTRON_OZONE_PLATFORM_HINT nor --ozone-platform-hint (gone
+    // since Electron 38; neither name is in its binary): Wayland still, whatever they say
     expect(
       windowPlaceOf({
         platform: "linux",
         env: env({ WAYLAND_DISPLAY: "w", ELECTRON_OZONE_PLATFORM_HINT: "x11" }),
       }),
-    ).toBe("app");
-    expect(windowPlaceOf({ platform: "linux", env: wayland, ozonePlatform: "x11" })).toBe("app");
-    expect(windowPlaceOf({ platform: "linux", env: wayland, ozonePlatformHint: "x11" })).toBe(
-      "app",
-    );
+    ).toBe("system");
     // asked for Wayland where there is a Wayland display
     expect(windowPlaceOf({ platform: "linux", env: wayland, ozonePlatform: "wayland" })).toBe(
       "system",

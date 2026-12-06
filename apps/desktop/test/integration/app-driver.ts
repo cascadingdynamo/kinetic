@@ -22,6 +22,7 @@ import { TEST_HIDDEN_WAIT_MS } from "../../src/main/store-flush.js";
 import { UI_URL } from "../../src/main/ui-window.js";
 import { startWindowApp } from "../../src/main/window-app.js";
 import { BARRIER_INPUT, barrierIds } from "../../src/ui/test-hooks.js";
+import { realExtraWindows } from "./extra-windows.js";
 import { trackMainWork, workTracker } from "./main-settled.js";
 import { rendererLoss } from "./renderer-loss.js";
 
@@ -317,13 +318,10 @@ startWindowApp({
   // KINETIC_WINDOW_MODE=hidden: a hidden normal window (GPU canvas, as the render host's), for
   // pixel comparisons with export; it gets no animation frames or input, unlike off-screen.
   ...(process.env.KINETIC_WINDOW_MODE === "hidden" ? { hidden: true } : { offscreen: true }),
-  // On a private display (the runner's kwin or Xvfb) or CI's Windows desktop, extra windows are
-  // real windows: an off-screen extra window has no size in Electron 45 (no layout, input or
-  // pixels). On a real display they stay off-screen, so nothing appears on anyone's screen.
-  ...(process.env.KINETIC_VDISPLAY_ACTIVE === "1" ||
-  (process.platform === "win32" && process.env.CI)
-    ? { realExtraWindows: true }
-    : {}),
+  // On a private display (the runner's kwin or Xvfb) or GitHub's Windows runner, extra windows
+  // are real windows: an off-screen extra window has no size in Electron 45 (no layout, input or
+  // pixels). Anywhere else they stay off-screen, so nothing appears on anyone's screen.
+  ...(realExtraWindows() ? { realExtraWindows: true } : {}),
   size,
   testHooks: process.env.KINETIC_TEST_HOOKS !== "0",
   ...(userDataDir ? { userDataDir } : {}),
