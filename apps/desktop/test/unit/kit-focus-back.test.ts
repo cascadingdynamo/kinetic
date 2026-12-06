@@ -46,6 +46,9 @@ const doc = new FakeDoc();
 /** An element of that page; `focus()` works only while it is in the page and enabled. A move of
     the focus says where it went (`relatedTarget`), as the browser's does. */
 class FakeEl extends Hears {
+  // an HTML element by what it is (isHTMLElement), as one of any window
+  readonly nodeType = 1;
+  readonly namespaceURI = "http://www.w3.org/1999/xhtml";
   isConnected = true;
   disabled = false;
   readonly ownerDocument = doc;

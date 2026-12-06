@@ -20,10 +20,12 @@
  * and scrolls inside it): switching what it shows never resizes it. `actions` go in the header,
  * between the title and the close X (a segmented control, say).
  */
+
 import { type ReactNode, useEffect, useId, useRef } from "react";
 import { t } from "../../../shared/strings/index.js";
 import { CloseIcon } from "../icons.js";
 import { focusModality, giveFocusBack, type Modality } from "./focus-modality.js";
+import { hostDocument } from "./host-window.js";
 import { IconButton } from "./IconButton.js";
 import { endHeldKeystrokes } from "./keystroke.js";
 import type { Text } from "./text.js";
@@ -81,7 +83,7 @@ const CLOSE_X = "[data-dialog-close]";
  * tabindex -1 if it is not). For the shell's focus fallback: a dialog over another closes and
  * what opened it is gone, so the one underneath takes the focus. Returns whether one took it.
  */
-export function focusTopDialog(root: ParentNode = document): boolean {
+export function focusTopDialog(root: ParentNode = hostDocument(null)): boolean {
   let top: HTMLDialogElement | undefined;
   for (const d of root.querySelectorAll<HTMLDialogElement>("dialog[open]"))
     if (
@@ -98,11 +100,11 @@ export function focusTopDialog(root: ParentNode = document): boolean {
   ];
   for (const c of candidates) {
     c.focus({ preventScroll: true });
-    if (document.activeElement === c) return true;
+    if (c.ownerDocument.activeElement === c) return true;
   }
   if (!top.hasAttribute("tabindex")) top.tabIndex = -1;
   top.focus({ preventScroll: true });
-  return top.contains(document.activeElement);
+  return top.contains(top.ownerDocument.activeElement);
 }
 
 export function Dialog({
@@ -141,8 +143,8 @@ export function Dialog({
   useEffect(() => {
     const d = ref.current;
     if (!d || !busy || inline) return;
-    const at = document.activeElement;
-    if (!at || at === document.body || !d.contains(at) || (at as HTMLButtonElement).disabled)
+    const at = d.ownerDocument.activeElement;
+    if (!at || at === d.ownerDocument.body || !d.contains(at) || (at as HTMLButtonElement).disabled)
       d.focus();
   }, [busy, inline]);
 
@@ -150,7 +152,8 @@ export function Dialog({
     const d = ref.current;
     if (!d || inline) return;
     if (open && !d.open) {
-      opener.current = { el: document.activeElement, how: focusModality(document.activeElement) };
+      const was = d.ownerDocument.activeElement;
+      opener.current = { el: was, how: focusModality(was) };
       // The key that opened it (Enter in the palette, a shortcut) ends outside: its keypress
       // would otherwise click the button focused below (Settings' Done closed Settings at once).
       endHeldKeystrokes();
@@ -167,8 +170,8 @@ export function Dialog({
       d.close();
       // The browser puts focus back on the opener (or nowhere); unless something else took it,
       // the opener gets it back as it was reached.
-      const now = document.activeElement;
-      if (now === null || now === document.body || now === opener.current.el)
+      const now = d.ownerDocument.activeElement;
+      if (now === null || now === d.ownerDocument.body || now === opener.current.el)
         giveFocusBack(opener.current.el, opener.current.how);
       opener.current = { el: null, how: undefined };
     }

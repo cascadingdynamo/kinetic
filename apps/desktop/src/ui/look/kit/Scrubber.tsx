@@ -19,6 +19,7 @@
  * Nothing moves as the value, the range or the format changes: the ruler's box is fixed and the
  * ticks don't depend on the labels. Not for picking a plain number in a range: that is Slider.
  */
+
 import {
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -30,6 +31,7 @@ import {
 } from "react";
 import { t } from "../../../shared/strings/index.js";
 import { formatTime, framesPerSecond, type TimeFormat } from "../../../shared/time-format.js";
+import { hostWindow } from "./host-window.js";
 import type { Scrub } from "./number-scrub.js";
 import { wireScrub } from "./number-scrub.js";
 import { clampRange, frameAt, labelsClear, rulerMarks, scrubberKey } from "./scrubber-math.js";
@@ -108,11 +110,11 @@ export function Scrubber({
     if (!el) return;
     const measure = () => {
       setWidth(el.clientWidth);
-      const px = getComputedStyle(el).getPropertyValue("--k-scrubber-handle-w");
+      const px = hostWindow(el).getComputedStyle(el).getPropertyValue("--k-scrubber-handle-w");
       setHandlePx(Number.parseFloat(px) || 0);
     };
     measure();
-    const ro = new ResizeObserver(measure);
+    const ro = new (hostWindow(el).ResizeObserver)(measure);
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
@@ -126,7 +128,7 @@ export function Scrubber({
     const measure = () => setLabelPx(el.getBoundingClientRect().width);
     measure();
     let live = true;
-    void document.fonts?.ready.then(() => live && measure());
+    void el.ownerDocument.fonts?.ready.then(() => live && measure());
     return () => {
       live = false;
     };

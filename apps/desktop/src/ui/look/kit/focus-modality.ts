@@ -7,6 +7,8 @@
  * gives back (`restoreFocus`, when an editor, dialog or menu closes) keeps how that element was
  * reached before, so a control reached with the mouse still lets Space play.
  */
+import { hostDocument, isHTMLElement } from "./host-window.js";
+
 export type Modality = "keyboard" | "pointer";
 
 const MODIFIERS = new Set(["Shift", "Control", "Alt", "AltGraph", "Meta", "CapsLock", "OS"]);
@@ -57,7 +59,7 @@ export function focusModality(el: unknown): Modality | undefined {
  * focus now.
  */
 export function restoreFocus(el: unknown, how: Modality | undefined = focusModality(el)): boolean {
-  if (!(el instanceof HTMLElement) || !el.isConnected || el === el.ownerDocument.body) return false;
+  if (!isHTMLElement(el) || !el.isConnected || el === el.ownerDocument.body) return false;
   el.focus();
   if (how !== undefined) focusedBy.set(el, how);
   return el.ownerDocument.activeElement === el;
@@ -92,7 +94,9 @@ export function giveFocusBack(el: unknown, how?: Modality): boolean {
     return true;
   }
   const took = fallback?.() ?? false;
-  const at = took && typeof document !== "undefined" ? document.activeElement : null;
+  // the shell's fallback is the main window's (hostDocument(null)); each window's own comes with
+  // the per-window keys and overlays (plan Task 5)
+  const at = took && typeof document !== "undefined" ? hostDocument(null).activeElement : null;
   unwatchParked();
   parked = at;
   // parked only while it keeps the focus (the window going away and back keeps it)
@@ -150,5 +154,5 @@ export function isParkedFocus(el: unknown): boolean {
   return el !== null && el === parked;
 }
 
-if (typeof window !== "undefined" && typeof window.addEventListener === "function")
-  trackFocusModality(window);
+// the main window's own; WindowFrame starts it in each extra window
+if (typeof window !== "undefined" && "addEventListener" in window) trackFocusModality(window);

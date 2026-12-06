@@ -13,6 +13,7 @@
  * whatever the badge draws (nothing, or too much), so the tab never changes width and nothing
  * covers the close button.
  */
+
 import {
   Component,
   type ErrorInfo,
@@ -29,6 +30,7 @@ import { t } from "../../shared/strings/index.js";
 import { sendDiag } from "../diagnostics.js";
 import { CloseIcon } from "../look/icons.js";
 import { BadgeGroup, BadgeWordsProvider } from "../look/kit/BadgeGroup.js";
+import { hostDocument, isNode } from "../look/kit/host-window.js";
 import { IconButton } from "../look/kit/IconButton.js";
 
 export interface DockTabContentProps {
@@ -105,10 +107,11 @@ export function DockTabContent({ panelId, title, onClose, slot, onWords }: DockT
   const close = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     const elsewhere = (e: PointerEvent) => {
-      if (!(e.target instanceof Node && close.current?.contains(e.target))) armed.current = "off";
+      if (!(isNode(e.target) && close.current?.contains(e.target))) armed.current = "off";
     };
-    document.addEventListener("pointerdown", elsewhere, true);
-    return () => document.removeEventListener("pointerdown", elsewhere, true);
+    const doc = hostDocument(close.current);
+    doc.addEventListener("pointerdown", elsewhere, true);
+    return () => doc.removeEventListener("pointerdown", elsewhere, true);
   }, []);
   const hasSlot = slot !== null && slot !== undefined;
   return (

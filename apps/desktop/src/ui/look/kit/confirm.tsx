@@ -40,6 +40,7 @@ import { getValue } from "../../settings/registry.js";
 import { beginWork } from "../../settled.js";
 import { ConfirmDialog, type ConfirmDialogProps } from "./ConfirmDialog.js";
 import { holdClose } from "./close-guard.js";
+import { hostDocument } from "./host-window.js";
 import type { Text } from "./text.js";
 
 /** Something to say once the question has closed (its modal made the rest of the page inert,
@@ -167,18 +168,23 @@ export type ConfirmEditOptions = Omit<ConfirmOptions, "run" | "busy" | "afterwar
   askSetting?: AskSetting;
 };
 
-let root: Root | null = null;
+/** Each document's question host (its own React root), made on its first question. */
+const roots = new WeakMap<Document, { root: Root; el: HTMLElement }>();
 let last: Promise<unknown> = Promise.resolve();
 /** Each question is a new one: its box starts unticked, whatever the last one left. */
 let asked = 0;
 
-function host(): Root {
-  if (root) return root;
-  const el = document.createElement("div");
+/** The question host in `doc`: questions show in the main window's document for now; the
+    window that asked comes with the per-window questions (plan Task 5). */
+function host(doc: Document = hostDocument(null)): { root: Root; el: HTMLElement } {
+  const had = roots.get(doc);
+  if (had) return had;
+  const el = doc.createElement("div");
   el.dataset.confirmHost = "";
-  document.body.append(el);
-  root = createRoot(el);
-  return root;
+  doc.body.append(el);
+  const made = { root: createRoot(el), el };
+  roots.set(doc, made);
+  return made;
 }
 
 /** How a question was answered: the action or not, the box, what to say once it has closed, and
@@ -246,13 +252,12 @@ function Question({
 /** Shows the question; resolves with the answer once the dialog has closed (so the focus is back
     and the page behind it is no longer inert before the caller acts or anything is said). */
 async function show(options: ConfirmOptions, optionLabel?: Text<"label">): Promise<Answer> {
-  const r = host();
+  const { root: r, el } = host();
   const key = ++asked;
   // while it is open, whatever opened it can't close; a close attempt brings it forward
   const release = holdClose(() => {
-    const host = document.querySelector("[data-confirm-host]");
-    if (!host?.contains(document.activeElement))
-      host?.querySelector<HTMLElement>("[data-confirm-cancel]")?.focus();
+    if (!el.contains(el.ownerDocument.activeElement))
+      el.querySelector<HTMLElement>("[data-confirm-cancel]")?.focus();
   });
   const answer = await new Promise<Answer>((resolve) => {
     r.render(

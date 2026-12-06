@@ -6,7 +6,9 @@
  * `.k-cue-ring` (kit.css), which `InlineNumber`'s own cue shares; `cueMs` is the one length of it.
  * The ring's geometry is a snapshot taken at the start, good for the ~150 ms fade.
  */
+
 import { motionMs } from "../motion.js";
+import { isHTMLElement } from "./host-window.js";
 
 /** Fallback if the cue's fade never reports its end (animationend). */
 const CUE_GRACE_MS = 60;
@@ -50,8 +52,8 @@ export function cueMs(): number {
 export function cueFocus(el: HTMLElement): void {
   const ms = cueMs();
   const host = el.offsetParent;
-  if (ms <= 0 || !(host instanceof HTMLElement)) return;
-  const ring = document.createElement("span");
+  if (ms <= 0 || !isHTMLElement(host)) return;
+  const ring = el.ownerDocument.createElement("span");
   ring.className = "k-cue-ring";
   ring.setAttribute("data-cue-ring", "");
   ring.setAttribute("aria-hidden", "true");

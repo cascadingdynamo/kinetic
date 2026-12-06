@@ -32,6 +32,7 @@
  * - `start` is the item the keyboard starts on when the menu opens from the keyboard (default
  *   the first): a list whose first row is the thing already chosen starts on the next.
  */
+
 import {
   createContext,
   type ReactNode,
@@ -44,6 +45,7 @@ import {
 } from "react";
 import { CheckIcon, CloseIcon, IconSizeProvider } from "../icons.js";
 import { focusModality, giveFocusBack, lastModality } from "./focus-modality.js";
+import { hostWindow } from "./host-window.js";
 import { Kbd } from "./Kbd.js";
 import { endHeldKeystrokes } from "./keystroke.js";
 import { Tooltip } from "./Tooltip.js";
@@ -138,6 +140,8 @@ export function Menu({
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el || inline) return;
+    // the window it is drawn in (ADR 0016)
+    const win = hostWindow(el);
     // A long menu scrolls inside the room it has: above the opener when it opens above (so it
     // never covers it), else the window's height.
     // With `fixedSide`, below the opener too.
@@ -146,17 +150,17 @@ export function Menu({
       placement === "above"
         ? at.y - EDGE
         : fixedSide
-          ? window.innerHeight - at.y - EDGE
-          : window.innerHeight - 2 * EDGE,
+          ? win.innerHeight - at.y - EDGE
+          : win.innerHeight - 2 * EDGE,
     );
     const height = Math.min(el.scrollHeight, room);
     const r = el.getBoundingClientRect();
     const x = align === "end" ? at.x - r.width : at.x;
     setPos({
-      left: Math.max(EDGE, Math.min(x, window.innerWidth - r.width - EDGE)),
+      left: Math.max(EDGE, Math.min(x, win.innerWidth - r.width - EDGE)),
       top: Math.max(
         EDGE,
-        Math.min(placement === "above" ? at.y - height : at.y, window.innerHeight - height - EDGE),
+        Math.min(placement === "above" ? at.y - height : at.y, win.innerHeight - height - EDGE),
       ),
       maxHeight: room,
     });
@@ -183,7 +187,7 @@ export function Menu({
     refocus.current = i;
     item.remove.onSelect();
     // a removal that left the list as it was must not move the keyboard later
-    requestAnimationFrame(() => {
+    hostWindow(ref.current).requestAnimationFrame(() => {
       if (refocus.current === i) refocus.current = null;
     });
   };
@@ -194,7 +198,8 @@ export function Menu({
   useLayoutEffect(() => {
     const el = ref.current;
     if (!placed || inline || !el) return;
-    const opener = document.activeElement;
+    const doc = el.ownerDocument;
+    const opener = doc.activeElement;
     const how = focusModality(opener);
     // Opened from the keyboard: the first item is selected. Opened with the mouse: nothing is
     // selected (as in native menus), so focus sits on the menu itself, still inside it for screen
@@ -205,8 +210,7 @@ export function Menu({
     } else el.focus();
     return () => {
       // Reached as it was before: a button clicked to open the menu still lets Space play.
-      if (!document.activeElement || el.contains(document.activeElement))
-        giveFocusBack(opener, how);
+      if (!doc.activeElement || el.contains(doc.activeElement)) giveFocusBack(opener, how);
     };
   }, [placed, inline]);
 
@@ -215,11 +219,13 @@ export function Menu({
     const away = (e: PointerEvent) => {
       if (!ref.current?.contains(e.target as Node)) onClose();
     };
-    window.addEventListener("pointerdown", away, true);
-    window.addEventListener("blur", onClose);
+    // its own window's clicks and blur: a menu in another window closes with that one
+    const win = hostWindow(ref.current);
+    win.addEventListener("pointerdown", away, true);
+    win.addEventListener("blur", onClose);
     return () => {
-      window.removeEventListener("pointerdown", away, true);
-      window.removeEventListener("blur", onClose);
+      win.removeEventListener("pointerdown", away, true);
+      win.removeEventListener("blur", onClose);
     };
   }, [onClose, inline]);
 
@@ -234,7 +240,7 @@ export function Menu({
     const el = ref.current;
     if (!el) return;
     const list = menuItems(el);
-    const i = list.indexOf(document.activeElement as HTMLButtonElement);
+    const i = list.indexOf(el.ownerDocument.activeElement as HTMLButtonElement);
     const go = (n: number) => list[(n + list.length) % list.length]?.focus();
     switch (e.key) {
       case "ArrowDown":
@@ -255,7 +261,7 @@ export function Menu({
       case "Enter":
       case " ":
         // Nothing selected yet: do nothing, and keep the key from reaching global shortcuts.
-        if (document.activeElement !== el) return;
+        if (el.ownerDocument.activeElement !== el) return;
         break;
       case "Tab":
         if (inline) return;
@@ -374,7 +380,7 @@ function MenuItem({ item, onClose }: { item: MenuItemEntry; onClose: () => void 
       // Any move over it, not only an enter: a menu can open under a resting pointer, and the
       // arrow keys can move the selection off the item the pointer is on (as native menus do).
       onPointerMove={(e) => {
-        if (document.activeElement === e.currentTarget) return;
+        if (e.currentTarget.ownerDocument.activeElement === e.currentTarget) return;
         measure();
         e.currentTarget.focus();
       }}

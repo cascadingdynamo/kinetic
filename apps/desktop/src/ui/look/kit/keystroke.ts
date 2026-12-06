@@ -91,5 +91,5 @@ export function endHeldKeystrokes(): void {
   }, 0);
 }
 
-if (typeof window !== "undefined" && typeof window.addEventListener === "function")
-  trackKeystrokes(window);
+// the main window's own; WindowFrame starts it in each extra window
+if (typeof window !== "undefined" && "addEventListener" in window) trackKeystrokes(window);

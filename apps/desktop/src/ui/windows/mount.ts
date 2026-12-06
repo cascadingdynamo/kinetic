@@ -5,8 +5,10 @@
  * in it renders the kind inside a `WindowFrame`. Interface Size needs nothing here: zoom is per
  * origin, so every window follows the main one's (ADR 0016, answer 4).
  */
+
 import { createElement } from "react";
 import { createRoot } from "react-dom/client";
+import { settleIn } from "../settled.js";
 import type { MountRequest } from "./open.js";
 import { WindowFrame } from "./WindowFrame.js";
 
@@ -103,8 +105,11 @@ export async function mountWindow(win: Window, m: MountRequest): Promise<() => v
   container.className = "k-window-root";
   doc.body.append(container);
   const root = createRoot(container);
-  root.render(createElement(WindowFrame, { kind: m.kind, windowKey: m.key, props: m.props }));
+  // the harness's whenSettled waits for this window's animations too
+  const unsettle = settleIn(doc);
+  root.render(createElement(WindowFrame, { kind: m.kind, windowKey: m.key, props: m.props, win }));
   return () => {
+    unsettle();
     stopDress();
     root.unmount();
     container.remove();
