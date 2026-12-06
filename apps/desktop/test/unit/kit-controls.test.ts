@@ -839,3 +839,30 @@ describe("mixed values (several clips, different values: review C1, I2 A)", () =
     expect(html).not.toMatch(/value="left" selected/);
   });
 });
+
+describe("InlineNumber field: a prop's description (review I7)", () => {
+  const field = (extra: Record<string, unknown>) =>
+    renderToStaticMarkup(
+      h(InlineNumber, {
+        name: u("Blur"),
+        value: 4,
+        onCommit: () => {},
+        error: { what: u("Not a number."), fix: u("Type a number.") },
+        ...extra,
+      }),
+    );
+  it("describes the box with the description, and the name gets its tooltip", () => {
+    const html = field({ description: u("How soft the shadow's edge is.") });
+    const desc = html.match(
+      /<span id="([^"]+)" hidden="">How soft the shadow&#x27;s edge is\.<\/span>/,
+    );
+    expect(desc).not.toBeNull();
+    expect(html).toContain(`aria-describedby="${desc?.[1]}"`);
+    expect(html).toContain("k-tip-anchor");
+  });
+  it("without one, nothing extra", () => {
+    const html = field({});
+    expect(html).not.toContain("aria-describedby");
+    expect(html).not.toContain("k-tip-anchor");
+  });
+});

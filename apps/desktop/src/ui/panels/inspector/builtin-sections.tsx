@@ -26,6 +26,7 @@ import {
   clipTime,
   durationCalls,
   fieldFindings,
+  mergeKey,
   pathKey,
   type SelectedClip,
   selectedClips,
@@ -103,7 +104,11 @@ function ClipSection() {
   }));
   const ids = timed.map((c) => c.id);
   const unit = time.unit === "s" ? t("inspector.unit.seconds") : undefined;
-  const error = { what: t("inspector.time.what"), fix: t("inspector.time.fix") };
+  const error = { what: t("inspector.time.what"), fix: time.fix() };
+  const written = {
+    ...(time.format ? { format: time.format } : {}),
+    ...(time.chars ? { chars: time.chars } : {}),
+  };
   const only = ctx.clips.length === 1 ? ctx.clips[0] : undefined;
   return (
     <>
@@ -128,8 +133,11 @@ function ClipSection() {
         min={0}
         step={time.step}
         decimals={time.decimals}
+        keep={time.decimals}
+        {...written}
         parse={time.parse}
         error={error}
+        merge={mergeKey(ids, ["from"])}
         findings={fieldFindings(ctx.problems, ids, ["from"])}
         callsFor={(next) => startCalls(timed, next.map(time.frames))}
       />
@@ -140,8 +148,11 @@ function ClipSection() {
         min={time.shown(1)}
         step={time.step}
         decimals={time.decimals}
+        keep={time.decimals}
+        {...written}
         parse={time.parse}
         error={error}
+        merge={mergeKey(ids, ["duration"])}
         findings={fieldFindings(ctx.problems, ids, ["duration"])}
         callsFor={(next) =>
           durationCalls(
@@ -184,6 +195,7 @@ function TransformSection() {
             max={f.max}
             step={f.step}
             decimals={shownDecimals(shown, f.step)}
+            merge={mergeKey(ids, ["transform", f.key])}
             findings={fieldFindings(ctx.problems, ids, ["transform", f.key])}
             callsFor={(next) =>
               ids.map((clip, i) => ({

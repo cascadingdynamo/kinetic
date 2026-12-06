@@ -14,36 +14,48 @@ import {
   previewGesture,
 } from "../../history.js";
 
-/** Writes `calls` as one change of yours; nothing for no calls. */
-export function commitCalls(calls: OperationCall[]): void {
-  if (calls.length > 0) void applyBatch(calls, { by: "you" });
+/** Writes `calls` as one change of yours; nothing for no calls. Edits with the same `merge`
+    key within the history's window join one entry (a held arrow, quick typing). */
+export function commitCalls(calls: OperationCall[], merge?: string): void {
+  if (calls.length > 0)
+    void applyBatch(calls, { by: "you", ...(merge !== undefined ? { merge } : {}) });
 }
 
-/** What a number field (the kit's InlineNumber) calls, in the kit's order. */
-export interface NumberEdit {
+/** What a field that scrubs or drags (the kit's InlineNumber, ColorField) calls, in the kit's
+    order; `A` is what one change carries. */
+export interface GestureEdit<A extends unknown[]> {
   onGestureStart(): void;
-  onCommit(n: number, by?: number): void;
+  onCommit(...change: A): void;
   onGestureEnd(kept: boolean): void;
 }
 
+/** A number field's: the value shown and, on a mixed field's step or scrub, how far it moved. */
+export type NumberEdit = GestureEdit<[n: number, by?: number]>;
+
 /**
- * A number field's handlers: `callsFor(n, by)` are the calls that set the shown value `n` (or,
- * with `by`, move each clip's own value by that much). A commit outside a scrub writes at once;
- * inside one it only shows, and the scrub's end writes it.
+ * A field's handlers: `callsFor(...change)` are the calls one change makes (a number: set the
+ * shown value `n` or, with `by`, move each clip's own value by that much). A change outside a
+ * gesture writes at once, joining the entry of earlier ones with the same `merge` key within the
+ * history's window; inside a gesture (a scrub, a picker drag) it only shows, and the gesture's
+ * end writes it as one entry.
  */
-export function numberEdit(callsFor: (n: number, by?: number) => OperationCall[]): NumberEdit {
-  let scrub: GestureId | null = null;
+export function gestureEdit<A extends unknown[]>(
+  callsFor: (...change: A) => OperationCall[],
+  /** The value's merge key (`mergeKey`), read when a change is written. */
+  merge?: () => string | undefined,
+): GestureEdit<A> {
+  let gesture: GestureId | null = null;
   return {
     onGestureStart() {
-      scrub = beginGesture();
+      gesture = beginGesture();
     },
-    onCommit(n, by) {
-      if (scrub === null) commitCalls(callsFor(n, by));
-      else previewGesture(scrub, callsFor(n, by));
+    onCommit(...change) {
+      if (gesture === null) commitCalls(callsFor(...change), merge?.());
+      else previewGesture(gesture, callsFor(...change));
     },
     onGestureEnd(kept) {
-      const id = scrub;
-      scrub = null;
+      const id = gesture;
+      gesture = null;
       if (id === null) return;
       if (kept) void commitGesture(id, { by: "you" });
       else cancelGesture(id);

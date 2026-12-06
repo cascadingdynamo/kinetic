@@ -16,7 +16,12 @@ import {
 } from "@kinetic/engine";
 import type { OperationCall, Problem } from "@kinetic/project";
 import { t, type UiText } from "../../../shared/strings/index.js";
-import { framesPerSecond, parseTime, type TimeFormat } from "../../../shared/time-format.js";
+import {
+  formatTime,
+  framesPerSecond,
+  parseTime,
+  type TimeFormat,
+} from "../../../shared/time-format.js";
 import type { ApiPropDef } from "../../extension-api/index.js";
 
 /** Where a value is in its clip: `["props", name]`, `["transform", key]`,
@@ -183,11 +188,19 @@ export interface ClipTime {
   frames(shown: number): number;
   /** Typed text as a shown value: a bare number in the field's own unit, or any written time. */
   parse(text: string): number | undefined;
+  /** How a shown value is written, when not as a plain number (a timecode). */
+  format?: (shown: number) => string;
+  /** The room its box holds, when it is not the Inspector's usual. */
+  chars?: number;
+  /** The error's fix line: what a bare number means in this format, and the other forms. */
+  fix(): UiText<"errorFix">;
 }
 
 /**
- * The time format's field: a frame count in `frames`; seconds otherwise (a number box can't hold
- * a timecode, so `timecode` shows seconds too), a frame a step. Any written time is read.
+ * The time format's field, as the transport readout shows time (review M8): a frame count in
+ * `frames`; a timecode in `timecode` (a frame a step, written by the readout's formatter);
+ * seconds in `seconds`, a frame a step. Any written time is read; a bare number is the field's
+ * own unit (a frame, or seconds in `seconds`).
  */
 export function clipTime(format: TimeFormat, fps: number): ClipTime {
   const perSecond = framesPerSecond(fps);
@@ -200,8 +213,22 @@ export function clipTime(format: TimeFormat, fps: number): ClipTime {
       shown: (f) => f,
       frames: (n) => Math.round(n),
       parse: read,
+      fix: () => t("inspector.time.fixFrames"),
+    };
+  if (format === "timecode")
+    return {
+      unit: undefined,
+      decimals: 0,
+      step: 1,
+      shown: (f) => f,
+      frames: (n) => Math.round(n),
+      parse: read,
+      format: (f) => formatTime(f, fps, "timecode"),
+      chars: formatTime(0, fps, "timecode").length,
+      fix: () => t("inspector.time.fixTimecode"),
     };
   return {
+    fix: () => t("inspector.time.fixSeconds"),
     unit: "s",
     decimals: perSecond > 100 ? 3 : 2,
     step: 1 / perSecond,
@@ -389,6 +416,18 @@ export function selectedClips(doc: unknown, ids: readonly string[]): SelectedCli
 
 /** A value path as one key (a Set or a React key). */
 export const pathKey = (path: readonly string[]): string => JSON.stringify(path);
+
+/** The history's merge key for edits of one value on these clips (review I6): a held arrow or
+    quick typing within the history's merge window is one Undo step. */
+export const mergeKey = (clips: readonly string[], path: readonly string[]): string =>
+  `inspector:${JSON.stringify([...clips].sort())}:${pathKey(path)}`;
+
+/** Places a typed number keeps, whatever its row shows (review I4: display rounding only). */
+export const KEPT_PLACES = 3;
+
+/** Characters every number box in the Inspector holds room for, so a column's boxes and units
+    line up (review M3). */
+export const NUMBER_CHARS = 8;
 
 /** At most this many places after the point, wherever a value has more. */
 const MAX_SHOWN_DECIMALS = 2;

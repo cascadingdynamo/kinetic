@@ -98,10 +98,20 @@ export const inspector = {
     slot: "errorWhat",
     note: "Under the Inspector's Start or Duration field when its box holds text that is not a time.",
   },
-  "inspector.time.fix": {
-    text: "Type seconds (1.5s), a frame number (45) or a timecode (00:00:01:15).",
+  "inspector.time.fixSeconds": {
+    text: "Type seconds (1.5) or a timecode (00:00:01:15).",
     slot: "errorFix",
-    note: "After 'Not a time.' under the Inspector's Start or Duration field: the forms a time may take.",
+    note: "After 'Not a time.' under the Inspector's Start or Duration field when times show as seconds: a bare number is seconds there.",
+  },
+  "inspector.time.fixFrames": {
+    text: "Type a frame number (45), seconds (1.5s) or a timecode (00:00:01:15).",
+    slot: "errorFix",
+    note: "After 'Not a time.' under the Inspector's Start or Duration field when times show as frame numbers: a bare number is a frame there.",
+  },
+  "inspector.time.fixTimecode": {
+    text: "Type a timecode (00:00:01:15), a frame number (45) or seconds (1.5s).",
+    slot: "errorFix",
+    note: "After 'Not a time.' under the Inspector's Start or Duration field when times show as timecode: a bare number is a frame there.",
   },
   "inspector.clip.name": {
     text: "Name",

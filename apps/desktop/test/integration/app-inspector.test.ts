@@ -142,6 +142,61 @@ describe("the Inspector", () => {
     expect(last).toMatchObject({ by: "you", track: "you" });
   });
 
+  it("a typed value keeps its places; a held arrow is one Undo step; a number row says what it is (I4, I6, I7)", async () => {
+    const { a, file } = await openCopy();
+    await select(a, ["cap1"]);
+    const ROT = numberInput("inspector.transform", "Rotation");
+    await a.waitFor(`!!${ROT}`, { label: "Rotation" });
+    // three arrow presses in a row: one entry, each still written
+    const before = (await a.ui(`${T}.history.entries().length`)) as number;
+    await clickOn(a, { js: `${ROT}.closest(".k-inline-num-box")` });
+    await a.waitFor(`document.activeElement === ${ROT}`, { label: "typing in Rotation" });
+    press(a, "Up");
+    press(a, "Up");
+    press(a, "Up");
+    await a.waitFor(`${ROT}.value === "3"`, { label: "three steps" });
+    await a.whenSettled();
+    expect(clipOf(file, "cap1").transform.rotation).toBe(3);
+    expect(await a.ui(`${T}.history.entries().length`)).toBe(before + 1);
+    press(a, "Escape");
+    // a whole-number row takes 12.5 as typed, then shows it
+    await typeInto(a, "inspector.transform", "Rotation", "12.5");
+    await a.waitFor(`${ROT}.value === "12.5"`, { label: "12.5 shown" });
+    await a.whenSettled();
+    expect(clipOf(file, "cap1").transform.rotation).toBe(12.5);
+    // the prop's description describes its box (the name's tooltip says the same)
+    const PAD = numberInput("inspector.content", "Padding");
+    expect(
+      await a.ui(`document.getElementById(${PAD}.getAttribute("aria-describedby"))?.textContent`),
+    ).toBe("The space between the words and the edge of the box.");
+  });
+
+  it("Start and Duration follow the time format, as the readout does; the error says what a bare number is (M8, I8)", async () => {
+    const { a, file } = await openCopy();
+    await select(a, ["cap1"]);
+    const START = numberInput("inspector.clip", "Start");
+    await a.waitFor(`${START}?.value === "3.50"`, { label: "seconds" });
+    await a.ui(`${T}.settings.setValue("kinetic.editing.timeFormat", "timecode").then(() => 0)`);
+    await a.waitFor(`${START}?.value === "00:00:03:15"`, { label: "a timecode" });
+    // a bare number is a frame in this format
+    await typeInto(a, "inspector.clip", "Start", "100");
+    await a.whenSettled();
+    expect(clipOf(file, "cap1").from).toBe(100);
+    expect(await a.ui(`${START}.value`)).toBe("00:00:03:10");
+    // not a time: the fix line says what this format reads
+    await clickOn(a, { js: `${START}.closest(".k-inline-num-box")` });
+    await a.waitFor(`document.activeElement === ${START}`, { label: "typing" });
+    typeText(a, "x");
+    press(a, "Enter");
+    await a.waitFor(`!!document.getElementById(${START}.getAttribute("aria-describedby"))`, {
+      label: "the error",
+    });
+    expect(
+      await a.ui(`document.getElementById(${START}.getAttribute("aria-describedby")).textContent`),
+    ).toContain("Type a timecode (00:00:01:15), a frame number (45) or seconds (1.5s).");
+    press(a, "Escape");
+  });
+
   it("several clips show the mixed mark, and a typed value sets them all as one Undo step", async () => {
     const { a, file } = await openCopy();
     await select(a, ["cap1", "cap2"]);

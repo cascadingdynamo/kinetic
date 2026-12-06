@@ -16,6 +16,7 @@ import {
   type FieldPath,
   fieldFindings,
   mergeColor,
+  mergeKey,
   nextShown,
   selectedClips,
   shared,
@@ -143,19 +144,29 @@ describe("createFoldMemory", () => {
 });
 
 describe("clipTime", () => {
-  it("seconds (and timecode) show seconds, a frame a step; typed seconds become whole frames", () => {
-    for (const format of ["seconds", "timecode"] as const) {
-      const c = clipTime(format, 30);
-      expect(c).toMatchObject({ unit: "s", decimals: 2, step: 1 / 30 });
-      expect(c.shown(45)).toBe(1.5);
-      expect(c.frames(1.5)).toBe(45);
-      // a typed number is seconds, snapped to a frame; any written time is read too
-      expect(c.parse("1.51")).toBe(1.5);
-      expect(c.parse("60")).toBe(60);
-      expect(c.parse("00:00:01:15")).toBe(1.5);
-      expect(c.parse("x")).toBeUndefined();
-    }
+  it("seconds show seconds, a frame a step; typed seconds become whole frames", () => {
+    const c = clipTime("seconds", 30);
+    expect(c).toMatchObject({ unit: "s", decimals: 2, step: 1 / 30 });
+    expect(c.format).toBeUndefined();
+    expect(c.shown(45)).toBe(1.5);
+    expect(c.frames(1.5)).toBe(45);
+    // a typed number is seconds, snapped to a frame; any written time is read too
+    expect(c.parse("1.51")).toBe(1.5);
+    expect(c.parse("60")).toBe(60);
+    expect(c.parse("00:00:01:15")).toBe(1.5);
+    expect(c.parse("x")).toBeUndefined();
     expect(clipTime("seconds", 120).decimals).toBe(3);
+  });
+
+  it("timecode shows a timecode, like the transport readout (M8)", () => {
+    const c = clipTime("timecode", 30);
+    expect(c).toMatchObject({ unit: undefined, decimals: 0, step: 1, chars: 11 });
+    expect(c.shown(45)).toBe(45);
+    expect(c.format?.(45)).toBe("00:00:01:15");
+    // a bare number is a frame, as Go to frame reads it; any written time is read
+    expect(c.parse("45")).toBe(45);
+    expect(c.parse("1.5s")).toBe(45);
+    expect(c.parse("00:00:01:15")).toBe(45);
   });
 
   it("frames show the frame count, a step of 1", () => {
@@ -165,6 +176,16 @@ describe("clipTime", () => {
     expect(c.frames(45)).toBe(45);
     expect(c.parse("1.5s")).toBe(45);
     expect(c.parse("45")).toBe(45);
+  });
+
+  it("the fix line names what a bare number means in each format (I8)", () => {
+    expect(clipTime("seconds", 30).fix()).toBe("Type seconds (1.5) or a timecode (00:00:01:15).");
+    expect(clipTime("frames", 30).fix()).toBe(
+      "Type a frame number (45), seconds (1.5s) or a timecode (00:00:01:15).",
+    );
+    expect(clipTime("timecode", 30).fix()).toBe(
+      "Type a timecode (00:00:01:15), a frame number (45) or seconds (1.5s).",
+    );
   });
 });
 
@@ -289,5 +310,16 @@ describe("shownDecimals", () => {
     expect(shownDecimals([1 / 3], 1)).toBe(2);
     expect(shownDecimals([4], 0.25)).toBe(2);
     expect(shownDecimals([], 1)).toBe(0);
+  });
+});
+
+describe("mergeKey: one history entry for a run of edits to one value (review I6)", () => {
+  it("is the same for the same clips and value, whatever their order", () => {
+    expect(mergeKey(["b", "a"], ["transform", "x"])).toBe(mergeKey(["a", "b"], ["transform", "x"]));
+  });
+  it("differs for another value or other clips", () => {
+    const k = mergeKey(["a"], ["transform", "x"]);
+    expect(mergeKey(["a"], ["transform", "y"])).not.toBe(k);
+    expect(mergeKey(["a", "b"], ["transform", "x"])).not.toBe(k);
   });
 });

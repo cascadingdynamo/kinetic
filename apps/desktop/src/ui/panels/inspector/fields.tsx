@@ -17,7 +17,7 @@ import type { ApiPropDef } from "../../extension-api/index.js";
 import { AlertIcon, ErrorIcon } from "../../look/icons.js";
 import { Badge } from "../../look/kit/Badge.js";
 import { BadgeGroup } from "../../look/kit/BadgeGroup.js";
-import { ColorField } from "../../look/kit/ColorField.js";
+import { ColorField, type ColorPart } from "../../look/kit/ColorField.js";
 import { Fieldset } from "../../look/kit/Fieldset.js";
 import { InlineNumber } from "../../look/kit/InlineNumber.js";
 import { Select } from "../../look/kit/Select.js";
@@ -26,13 +26,16 @@ import { Toggle } from "../../look/kit/Toggle.js";
 import { Tooltip } from "../../look/kit/Tooltip.js";
 import type { Text } from "../../look/kit/text.js";
 import { useIsCut } from "../../look/kit/use-is-cut.js";
-import { commitCalls, type NumberEdit, numberEdit } from "./inspector-edit.js";
+import { commitCalls, type GestureEdit, gestureEdit, type NumberEdit } from "./inspector-edit.js";
 import {
   colorMixed,
   controlOf,
   type FieldPath,
   fieldFindings,
+  KEPT_PLACES,
   mergeColor,
+  mergeKey,
+  NUMBER_CHARS,
   nextShown,
   type SelectedClip,
   shared,
@@ -91,6 +94,9 @@ function NameCell({ id, name, tip }: { id: string; name: Text<"label">; tip?: Te
 }
 
 /** Each value as colour text ("" when it holds none: the field reads that as black). */
+/** A colour field's edit: the new colour, the part changed, mixed alphas' move. */
+type ColorEdit = GestureEdit<[next: string, part: ColorPart, by?: number]>;
+
 const colors = (values: readonly unknown[]): string[] =>
   values.map((v) => (typeof v === "string" ? v : ""));
 
@@ -105,12 +111,18 @@ function at(root: unknown, path: readonly string[]): unknown {
   return v;
 }
 
-/** A number field's handlers, made once, calling the row's latest `callsFor`. */
-export function useNumberEdit(callsFor: (n: number, by?: number) => OperationCall[]): NumberEdit {
-  const latest = useRef(callsFor);
-  latest.current = callsFor;
-  const edit = useRef<NumberEdit | null>(null);
-  edit.current ??= numberEdit((n, by) => latest.current(n, by));
+/** A field's gesture handlers, made once, calling the row's latest `callsFor` and `merge`. */
+export function useGestureEdit<A extends unknown[]>(
+  callsFor: (...change: A) => OperationCall[],
+  merge?: string,
+): GestureEdit<A> {
+  const latest = useRef({ callsFor, merge });
+  latest.current = { callsFor, merge };
+  const edit = useRef<GestureEdit<A> | null>(null);
+  edit.current ??= gestureEdit<A>(
+    (...change) => latest.current.callsFor(...change),
+    () => latest.current.merge,
+  );
   return edit.current;
 }
 
@@ -124,6 +136,11 @@ export function NumberRow({
   max,
   step,
   decimals,
+  keep = KEPT_PLACES,
+  chars = NUMBER_CHARS,
+  description,
+  merge,
+  format,
   parse,
   error,
   findings,
@@ -137,7 +154,18 @@ export function NumberRow({
   min?: number | undefined;
   max?: number | undefined;
   step: number;
+  /** Places shown. */
   decimals: number;
+  /** Places a typed value keeps (default KEPT_PLACES; 0 for whole numbers). */
+  keep?: number;
+  /** Room the box holds (default NUMBER_CHARS, one width down the column). */
+  chars?: number;
+  /** The value's description: the name's tooltip. */
+  description?: Text<"tooltip"> | undefined;
+  /** The history's merge key for this value (`mergeKey`). */
+  merge?: string;
+  /** How the value is written, when not as a plain number (a timecode). */
+  format?: (value: number) => string;
   parse?: (text: string) => number | undefined;
   error?: { what: Text<"errorWhat">; fix: Text<"errorFix"> };
   findings: readonly Problem[];
@@ -145,8 +173,10 @@ export function NumberRow({
   callsFor: (next: readonly number[]) => OperationCall[];
 }) {
   // a typed value sets them all; a step or scrub on several moves each its own (review C1)
-  const edit = useNumberEdit((n, by) =>
-    callsFor(nextShown(values, n, by, { min: min ?? -Infinity, max: max ?? Infinity })),
+  const edit: NumberEdit = useGestureEdit(
+    (n: number, by?: number) =>
+      callsFor(nextShown(values, n, by, { min: min ?? -Infinity, max: max ?? Infinity })),
+    merge,
   );
   const s = shared(values);
   const value = s.mixed ? (values[0] ?? 0) : (s.value as number);
@@ -166,9 +196,13 @@ export function NumberRow({
         max={max}
         step={step}
         decimals={decimals}
+        keep={keep}
+        chars={chars}
+        {...(description !== undefined ? { description } : {})}
         disabled={disabled}
         scrub
         {...(parse ? { parse } : {})}
+        {...(format ? { format } : {})}
         error={error ?? { what: t("inspector.number.what"), fix }}
         onGestureStart={edit.onGestureStart}
         onCommit={edit.onCommit}
@@ -229,7 +263,7 @@ function control(
   values: readonly unknown[],
   disabled: boolean,
   set: (v: unknown) => void,
-  setEach: (each: readonly unknown[]) => void,
+  colorEdit: ColorEdit,
   ctx: RowContext,
 ): ReactNode {
   const value = values[0];
@@ -288,10 +322,9 @@ function control(
           mixed={parts.rgb}
           alphaMixed={parts.alpha}
           disabled={disabled}
-          // the part changed, on each clip; the other part stays each clip's own (review C1)
-          onChange={(next, part, by) =>
-            setEach(shownColors.map((own) => mergeColor(own, next, part, by)))
-          }
+          onChange={colorEdit.onCommit}
+          onGestureStart={colorEdit.onGestureStart}
+          onGestureEnd={colorEdit.onGestureEnd}
         />
       );
     }
@@ -352,6 +385,13 @@ export function ValueRows({
     }));
   const calls = (v: unknown): OperationCall[] => callsEach(ctx.clips.map(() => v));
   const kindOf = controlOf(def);
+  const merge = mergeKey(ids, [...prop, ...member]);
+  // a colour edit sets the part changed on each clip; the other stays its own (review C1)
+  const colorEdit: ColorEdit = useGestureEdit(
+    (next: string, part: ColorPart, by?: number) =>
+      callsEach(colors(values).map((own) => mergeColor(own, next, part, by))),
+    merge,
+  );
 
   if (kindOf === "object" || kindOf === "list") {
     const first = values[0];
@@ -396,6 +436,9 @@ export function ValueRows({
         max={def.max === undefined ? undefined : def.max * factor}
         step={step}
         decimals={def.kind === "int" ? 0 : shownDecimals(shown, step)}
+        keep={def.kind === "int" ? 0 : KEPT_PLACES}
+        description={tip}
+        merge={merge}
         findings={findings}
         callsFor={(next) =>
           callsEach(next.map((n) => (def.kind === "int" ? Math.round(n / factor) : n / factor)))
@@ -417,8 +460,7 @@ export function ValueRows({
     );
 
   const set = (v: unknown) => commitCalls(calls(v));
-  const setEach = (each: readonly unknown[]) => commitCalls(callsEach(each));
-  const body = control(def, name, nameId, values, animated, set, setEach, ctx);
+  const body = control(def, name, nameId, values, animated, set, colorEdit, ctx);
   // a colour field has its own name column
   return kindOf === "color" ? (
     <div className="k-insp-row">

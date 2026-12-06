@@ -50,6 +50,7 @@ import { t } from "../../../shared/strings/index.js";
 import { cueEnd, cueMs } from "./cue.js";
 import { errorTip } from "./error-tip.js";
 import { focusModality, giveFocusBack, type Modality } from "./focus-modality.js";
+import { idList } from "./ids.js";
 import { endHeldKeystrokes } from "./keystroke.js";
 import { MIXED_MARK } from "./mixed.js";
 import { clampNumber, parseNumber } from "./NumberField.js";
@@ -90,8 +91,8 @@ interface SharedProps {
   error: { what: Text<"errorWhat">; fix: Text<"errorFix"> };
   /** Characters to hold room for; default: the widest of min and max at `decimals`. */
   chars?: number;
-  /** Places after the point, shown and kept. Default: the readout shows the value as it is; a
-      field uses the decimals of `step`. */
+  /** Places after the point, shown (and kept, unless `keep` says otherwise). Default: the
+      readout shows the value as it is; a field uses the decimals of `step`. */
   decimals?: number;
   /** Placement only. */
   className?: string;
@@ -130,6 +131,14 @@ interface FieldBaseProps extends SharedProps {
   step?: number;
   /** Dimmed, out of the Tab order, no scrub. */
   disabled?: boolean;
+  /** Places a typed value keeps (default `decimals`): a field that shows whole numbers can
+      still take 12.5, which it then shows as typed (display rounding only). */
+  keep?: number;
+  /** What the value is (a prop's description): the name's tooltip, and the box's description. */
+  description?: Text<"tooltip">;
+  /** How the value is written at rest and as typing's starting text (a time in the user's
+      format, as the readout's `format`); also its accessible value. `parse` reads it back. */
+  format?: (value: number) => string;
   /** A scrub started: the `onCommit`s until `onGestureEnd` are one gesture's live values. */
   onGestureStart?: () => void;
 }
@@ -417,11 +426,16 @@ function InlineNumberField(props: InlineNumberFieldProps) {
     mixed = false,
     onGestureStart,
     onGestureEnd,
+    keep: keepProp,
+    description,
+    format,
   } = props;
   const id = useId();
   const nameId = `${id}-name`;
   const errorId = `${id}-error`;
+  const descId = `${id}-desc`;
   const decimals = decimalsProp ?? decimalsOf(step);
+  const keep = keepProp ?? decimals;
   const box = useRef<HTMLSpanElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const nameEl = useRef<HTMLSpanElement>(null);
@@ -451,7 +465,7 @@ function InlineNumberField(props: InlineNumberFieldProps) {
 
   const showsMixed = mixed && live === undefined;
   const current = live ?? value;
-  const formatted = formatNumber(current, decimals);
+  const formatted = format ? format(current) : formatNumber(current, decimals);
   const text = draft ?? (showsMixed ? (focused ? "" : MIXED_MARK) : formatted);
   const range = { step, decimals, min, max };
 
@@ -489,7 +503,7 @@ function InlineNumberField(props: InlineNumberFieldProps) {
   /** Commits typed text; false when it is not a value (the error tip shows, unless `quiet`). */
   const commitText = (typed: string, quiet = false): number | false | undefined => {
     if (typed.trim() === "") return undefined;
-    const n = readEntry(typed, min, max, parse, decimals);
+    const n = readEntry(typed, min, max, parse, keep);
     if (n === undefined) {
       if (!quiet) setInvalid(true);
       return false;
@@ -603,12 +617,17 @@ function InlineNumberField(props: InlineNumberFieldProps) {
 
   return (
     <span className={cls} style={style}>
-      {nameCut && !compact ? (
-        <Tooltip title={name} describe={false} disabled={scrubbing}>
+      {(nameCut || description !== undefined) && !compact ? (
+        <Tooltip title={description ?? name} describe={false} disabled={scrubbing}>
           {label}
         </Tooltip>
       ) : (
         label
+      )}
+      {description !== undefined && (
+        <span id={descId} hidden>
+          {description}
+        </span>
       )}
       {/* biome-ignore lint/a11y/noStaticElementInteractions: a pointer's way in (scrub, or a click anywhere on the box to type); the keyboard's is the spin button inside */}
       <span
@@ -645,10 +664,12 @@ function InlineNumberField(props: InlineNumberFieldProps) {
               ? t("kit.inlineNumber.mixed")
               : unit
                 ? t("kit.inlineNumber.valueText", { value: formatted, unit })
-                : undefined
+                : format
+                  ? formatted
+                  : undefined
           }
           aria-invalid={invalid ? true : undefined}
-          aria-describedby={invalid ? errorId : undefined}
+          aria-describedby={idList(invalid && errorId, description !== undefined && descId)}
           value={text}
           onFocus={(e) => {
             open.current = true;
@@ -697,7 +718,7 @@ function InlineNumberField(props: InlineNumberFieldProps) {
             if (e.altKey || e.metaKey) return;
             // Once something is typed, Left, Right, Home and End move the caret.
             if (draft !== null && CARET_KEYS.has(e.key)) return;
-            const typed = draft === null ? undefined : readEntry(draft, min, max, parse, decimals);
+            const typed = draft === null ? undefined : readEntry(draft, min, max, parse, keep);
             const n = fieldKeyValue(e.key, e, typed ?? value, range);
             if (n === undefined) return;
             e.preventDefault();
