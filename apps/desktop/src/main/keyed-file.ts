@@ -15,6 +15,7 @@ import {
   moveToFree,
   numberedName,
   parseJsonText,
+  placeAtFree,
   REAL_IO,
   RENAME_RETRY_MS,
   renameWithRetry,
@@ -272,18 +273,12 @@ function refused(code: string): boolean {
   return process.platform !== "win32" && (code === "EACCES" || code === "EPERM");
 }
 
-/** Puts a moved file back at `to`, unless something is there now. Best effort. */
+/**
+ * Puts a moved file back at `to`, never over anything there now (`placeAtFree`: a name it can't
+ * look at counts as taken). Best effort: when it can't, the moved file stays where it is.
+ */
 async function moveBack(io: FileIo, from: string, to: string): Promise<void> {
-  try {
-    await io.link(from, to);
-    await io.unlink(from);
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "EEXIST") return;
-    await io
-      .lstat(to)
-      .catch(() => renameWithRetry(io, from, to))
-      .catch(() => {});
-  }
+  await placeAtFree(io, from, to).catch(() => {});
 }
 
 /**

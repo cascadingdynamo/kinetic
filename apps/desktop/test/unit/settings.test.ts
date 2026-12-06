@@ -11,7 +11,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { rename as realRename } from "node:fs/promises";
+import { link as realLink, lstat as realLstat, rename as realRename } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -988,6 +988,40 @@ describe("a settings file that can't be read", () => {
     ).rejects.toThrow("flaky");
     expect(readFileSync(`${file()}.unreadable`, "utf8")).toBe("kept");
     expect(readFileSync(file(), "utf8")).toBe(original);
+  });
+
+  it("moving the file back never renames over a name it couldn't look at (EIO) (#253)", async () => {
+    writeFileSync(join(dir, "settings.json.backup"), good);
+    writeFileSync(file(), original);
+    // the backup's write fails, and meanwhile something takes the file's name; links aren't
+    // allowed back there and a look at the name fails: the file there is kept, the moved one
+    // stays aside
+    let failed = false;
+    const r = await onPlatform("linux", () =>
+      load({
+        ...refusing("EACCES"),
+        rename: async (from: string, to: string) => {
+          if (from.endsWith(".tmp")) {
+            failed = true;
+            writeFileSync(file(), "newer");
+            throw Object.assign(new Error("io"), { code: "EIO" });
+          }
+          return realRename(from, to);
+        },
+        link: async (from: string, to: string) => {
+          if (failed && to === file())
+            throw Object.assign(new Error("no links"), { code: "EPERM" });
+          return realLink(from, to);
+        },
+        lstat: async (path: string) => {
+          if (failed && path === file()) throw Object.assign(new Error("flaky"), { code: "EIO" });
+          return realLstat(path);
+        },
+      }),
+    );
+    expect(r.notice).toEqual({ key: "settings.notice.backupUnsaved" });
+    expect(readFileSync(file(), "utf8")).toBe("newer");
+    expect(readFileSync(`${file()}.unreadable`, "utf8")).toBe(original);
   });
 
   it("a read refused for a moment (a scanner, EBUSY) is tried again, and then loads", async () => {
