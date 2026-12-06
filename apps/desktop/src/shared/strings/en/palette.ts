@@ -67,6 +67,16 @@ export const palette = {
     slot: "description",
     note: "The line under the command palette's list: what Enter does on Redo.",
   },
+  "command.settings.undo.does": {
+    text: "Puts back the setting you changed last",
+    slot: "description",
+    note: "The line under the command palette's list in the Settings window: what Enter does on Undo Setting Change.",
+  },
+  "command.settings.redo.does": {
+    text: "Makes the setting change you undid again",
+    slot: "description",
+    note: "The line under the command palette's list in the Settings window: what Enter does on Redo Setting Change.",
+  },
   "command.help.sandboxGuide.does": {
     text: "Opens the guide to running Kinetic with the sandbox on",
     slot: "description",

@@ -146,7 +146,7 @@ describe("guard: overlays plug in through the registry", () => {
   );
 
   it("finds the built-in overlays' registrations and the ids opened", () => {
-    expect([...registered]).toEqual(expect.arrayContaining(["palette", "shortcuts", "settings"]));
+    expect([...registered]).toEqual(expect.arrayContaining(["palette", "shortcuts", "newProject"]));
     expect(opened.map((o) => o.id)).toEqual(expect.arrayContaining(["palette", "shortcuts"]));
   });
 

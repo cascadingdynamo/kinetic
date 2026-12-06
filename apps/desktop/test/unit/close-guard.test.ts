@@ -73,10 +73,10 @@ describe("an overlay held by a question", () => {
   it("setOverlay(null) does nothing while one is open, and works after", async () => {
     const { setOverlay, toggleOverlay } = await import("../../src/ui/commands/overlays.js");
     const focus = vi.fn();
-    setOverlay("settings");
+    setOverlay("shortcuts");
     const release = holdClose(focus);
     setOverlay(null);
-    toggleOverlay("settings");
+    toggleOverlay("shortcuts");
     expect(focus).toHaveBeenCalledTimes(2);
     release();
     setOverlay(null);

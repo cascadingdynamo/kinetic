@@ -12,6 +12,13 @@
 import { sendDiag } from "../diagnostics.js";
 
 const steps = new Set<() => Promise<void>>();
+/** True once the ending has begun: windows that close now close for it, not for the user. */
+let ending = false;
+
+/** Whether the app is ending (a quit, a restart): set as the page is asked to save. */
+export function isEnding(): boolean {
+  return ending;
+}
 const inputSteps = new Set<() => void>();
 
 /** Adds a step that settles pending input before the saves run (synchronous); returns its removal. */
@@ -32,6 +39,7 @@ export function onEnding(step: () => Promise<void>): () => void {
 
 /** Runs every save step; true once all have saved, false (reported) when one failed. */
 export async function saveForEnding(): Promise<boolean> {
+  ending = true;
   for (const step of [...inputSteps]) {
     try {
       step();
@@ -46,6 +54,8 @@ export async function saveForEnding(): Promise<boolean> {
       saved = false;
       warn("Ending: a page save failed", r.reason);
     }
+  // a restart stops when a save failed: the app goes on, so it is not ending
+  if (!saved) ending = false;
   return saved;
 }
 

@@ -83,6 +83,11 @@ describe("saveForEnding", () => {
   });
 
   it("has no ending of its own: main runs it (endRun), the page only answers", () => {
-    expect(Object.keys(m).sort()).toEqual(["onEnding", "onEndingInput", "saveForEnding"]);
+    expect(Object.keys(m).sort()).toEqual([
+      "isEnding",
+      "onEnding",
+      "onEndingInput",
+      "saveForEnding",
+    ]);
   });
 });

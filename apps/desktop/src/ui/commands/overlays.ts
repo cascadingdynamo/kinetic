@@ -182,6 +182,11 @@ export interface SettingsTarget {
   settingId?: string;
 }
 let settingsTarget: SettingsTarget = {};
+/** How many times Settings was asked to open (each is a new target for an open window). */
+let settingsAsked = 0;
+const targetListeners = new Set<() => void>();
+/** Opens Settings' window (settings/window.ts sets it at startup; nothing until then). */
+let settingsOpener: () => void = () => {};
 /**
  * Opens Settings. `target.settingId` shows that setting's section, with the focus in its control
  * ("Open settings" on the editor warning lands in Editor Command); `target.tab` picks App or
@@ -190,7 +195,27 @@ let settingsTarget: SettingsTarget = {};
  */
 export function openSettings(target: SettingsTarget = {}): void {
   settingsTarget = target;
-  setOverlay("settings", { in: MAIN_WINDOW });
+  settingsAsked++;
+  for (const l of [...targetListeners]) l();
+  settingsOpener();
+}
+/** Sets what opens Settings' window (settings/window.ts); returns its removal. */
+export function setSettingsOpener(open: () => void): () => void {
+  settingsOpener = open;
+  return () => {
+    if (settingsOpener === open) settingsOpener = () => {};
+  };
+}
+/** Calls `fn` on each `openSettings` (an open window goes to the new target); returns the stop. */
+export function subscribeSettingsTarget(fn: () => void): () => void {
+  targetListeners.add(fn);
+  return () => {
+    targetListeners.delete(fn);
+  };
+}
+/** How many times Settings was asked to open (a snapshot for `subscribeSettingsTarget`). */
+export function settingsAskedCount(): number {
+  return settingsAsked;
 }
 /** Where the Settings dialog was last asked to open (read when it opens). */
 export function getSettingsTarget(): SettingsTarget {

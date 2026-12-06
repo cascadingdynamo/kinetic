@@ -77,7 +77,7 @@ export const menus = {
   "command.app.settings": {
     text: "Settings",
     slot: "menu",
-    note: "Kinetic menu item and command (Ctrl+,): opens the Settings dialog. No ellipsis: it opens a window and asks nothing first.",
+    note: "Kinetic menu item and command (Ctrl+,): opens the Settings window (or brings it forward). No ellipsis: it asks nothing first.",
   },
   "command.file.new": {
     text: "New Project…",

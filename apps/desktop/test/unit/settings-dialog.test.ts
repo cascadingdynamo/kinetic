@@ -30,12 +30,7 @@ import {
   registerSetting,
 } from "../../src/ui/settings/registry.js";
 import { rowBadges, SettingRow } from "../../src/ui/settings/SettingRow.js";
-import {
-  nextSaid,
-  openView,
-  SettingsDialog,
-  tabView,
-} from "../../src/ui/settings/SettingsDialog.js";
+import { nextSaid, openView, SettingsView, tabView } from "../../src/ui/settings/SettingsView.js";
 import { controlKind, valueText, visibleSections } from "../../src/ui/settings/text.js";
 import { useStore } from "../../src/ui/store.js";
 
@@ -440,13 +435,16 @@ describe("a setting with no row reset (the language)", () => {
   });
 });
 
-describe("the dialog's layout comes from the kit (shared with New Project)", () => {
-  const html = () => renderToStaticMarkup(createElement(SettingsDialog, { open: true }));
+describe("the window's layout comes from the kit (shared with New Project)", () => {
+  const html = () => renderToStaticMarkup(createElement(SettingsView, { windowKey: "settings" }));
 
-  it("the footer is the kit's DialogFoot: the feedback slot, then Done", () => {
-    expect(html()).toMatch(
-      /<footer class="k-dialog-foot"><div class="k-dialogfoot"><div class="k-dialogfoot-said k-settings-said">.*<\/div><div class="k-dialogfoot-actions"><button[^>]*data-settings-done/,
+  it("the footer is the kit's DialogFoot: the feedback slot only, no Done (owner's pick P1 B)", () => {
+    const out = html();
+    expect(out).toMatch(
+      /<div class="k-settings-foot"><div class="k-dialogfoot"><div class="k-dialogfoot-said k-settings-said">.*<\/div><\/div><\/div>/,
     );
+    expect(out).not.toContain("data-settings-done");
+    expect(out).not.toContain("k-dialogfoot-actions");
   });
 
   it("the line under the header is the kit's HeaderRow: the search filling it, then ⋯", () => {

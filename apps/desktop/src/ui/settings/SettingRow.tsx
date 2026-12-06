@@ -37,6 +37,7 @@ import { SettingControl } from "./controls.js";
 import { resetWithUndo } from "./feedback.js";
 import { isChanged } from "./registry.js";
 import { fromExtension, keyText, valueText } from "./text.js";
+import { recorded } from "./undo.js";
 import { useSetting } from "./use-setting.js";
 import "./settings.css";
 
@@ -143,7 +144,7 @@ export function SettingRow({ def }: { def: AnySettingDef }) {
   // there is a tip at all (a description, or a cut label); only then does Escape close it first.
   const tipOn = keyed && !erring && (description !== "" || cut);
   const reset = () => {
-    void resetWithUndo([def], title);
+    void recorded(def.id, async () => (await resetWithUndo([def], title)) > 0);
     // the button goes with the change: the keyboard carries on in the control
     row.current?.querySelector<HTMLElement>(FOCUSABLE)?.focus();
   };

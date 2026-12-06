@@ -55,6 +55,11 @@ function windows(): WindowLayer {
 export function openWindow<P>(kindId: string, o?: OpenWindowOptions<P>): Promise<AppWindowRef> {
   return windows().openWindow(kindId, o);
 }
+/** The user's own close of a window from the page (Escape in Settings): as its X, through its
+    kind's `onCloseRequest`. */
+export function requestCloseWindow(key: string): Promise<void> {
+  return windows().handleCloseRequest(key);
+}
 /** Closes a window (no `onCloseRequest`: that is for the user's own close). */
 export function closeWindow(key: string): Promise<void> {
   return windows().closeWindow(key);

@@ -4,7 +4,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ImportResult } from "../../src/shared/settings-transfer.js";
-import { nextSaid, type Said } from "../../src/ui/settings/SettingsDialog.js";
+import { nextSaid, type Said } from "../../src/ui/settings/SettingsView.js";
 
 type Transfer = typeof import("../../src/ui/settings/transfer.js");
 type Store = typeof import("../../src/ui/store.js");

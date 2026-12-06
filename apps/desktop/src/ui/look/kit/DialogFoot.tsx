@@ -11,8 +11,8 @@ import type { HTMLAttributes, ReactNode } from "react";
 export interface DialogFootProps {
   said: ReactNode;
   saidProps?: HTMLAttributes<HTMLDivElement> & { [data: `data-${string}`]: string | undefined };
-  /** The actions, primary last. */
-  children: ReactNode;
+  /** The actions, primary last; none (a window's footer, closed by its X): no actions slot. */
+  children?: ReactNode;
 }
 
 export function DialogFoot({ said, saidProps, children }: DialogFootProps) {
@@ -22,7 +22,7 @@ export function DialogFoot({ said, saidProps, children }: DialogFootProps) {
       <div className={className ? `k-dialogfoot-said ${className}` : "k-dialogfoot-said"} {...rest}>
         {said}
       </div>
-      <div className="k-dialogfoot-actions">{children}</div>
+      {children !== undefined && <div className="k-dialogfoot-actions">{children}</div>}
     </div>
   );
 }

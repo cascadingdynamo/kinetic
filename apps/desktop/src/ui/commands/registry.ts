@@ -127,19 +127,20 @@ export const commandName = (c: Pick<Command, "title">): UiText<"menu"> => c.titl
 
 /**
  * Keys the editor keeps for itself (undo, redo, split, delete). No command may bind them, except
- * the built-in command named in `KEY_OWNERS`: Ctrl+Z is Undo's, Ctrl+Shift+Z and Ctrl+Y Redo's
- * (`app.undo`, `app.redo` in defaults.ts, registered before any extension starts).
+ * the built-in commands named in `KEY_OWNERS`: Ctrl+Z is Undo's, Ctrl+Shift+Z and Ctrl+Y Redo's
+ * (`app.undo`, `app.redo` in defaults.ts, registered before any extension starts; in the Settings
+ * window `settings.undo` and `settings.redo`, whose scopes never meet theirs).
  */
 export const RESERVED_SHORTCUTS = ["Ctrl+Z", "Ctrl+Shift+Z", "Ctrl+Y", "S", "Delete"] as const;
 const RESERVED = new Set<string>(RESERVED_SHORTCUTS.map(canonicalShortcut));
-const KEY_OWNERS = new Map<string, string>(
+const KEY_OWNERS = new Map<string, readonly string[]>(
   (
     [
-      ["Ctrl+Z", "app.undo"],
-      ["Ctrl+Shift+Z", "app.redo"],
-      ["Ctrl+Y", "app.redo"],
+      ["Ctrl+Z", ["app.undo", "settings.undo"]],
+      ["Ctrl+Shift+Z", ["app.redo", "settings.redo"]],
+      ["Ctrl+Y", ["app.redo"]],
     ] as const
-  ).map(([k, id]) => [canonicalShortcut(k), id]),
+  ).map(([k, ids]) => [canonicalShortcut(k), ids]),
 );
 
 /** Group order in the palette and the shortcut list. */
@@ -364,7 +365,7 @@ function register(c: Command, yields: boolean): () => void {
     ...(c.altShortcuts ?? []),
   ]) {
     const key = canonicalShortcut(shortcut);
-    if (RESERVED.has(key) && KEY_OWNERS.get(key) !== c.id) {
+    if (RESERVED.has(key) && !KEY_OWNERS.get(key)?.includes(c.id)) {
       throw new Error(`Shortcut "${shortcut}" is reserved and cannot be bound (command "${c.id}")`);
     }
     if (keys.includes(key))

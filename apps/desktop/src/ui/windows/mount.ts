@@ -1,13 +1,15 @@
 /**
  * Puts a window kind into an opened window (ADR 0016): once its empty page has loaded, the child
  * document gets the main document's stylesheets, its `lang`, `dir` and theme (`data-*`)
- * attributes, kept in step while the window is open, and the window's title; then a React root
+ * attributes, all kept in step while the window is open, and the window's title (in the current
+ * language); then a React root
  * in it renders the kind inside a `WindowFrame`. Interface Size needs nothing here: zoom is per
  * origin, so every window follows the main one's (ADR 0016, answer 4).
  */
 
 import { createElement } from "react";
 import { createRoot } from "react-dom/client";
+import { onLocaleChange } from "../../shared/strings/index.js";
 import { settleIn } from "../settled.js";
 import type { MountRequest } from "./open.js";
 import { WindowFrame } from "./WindowFrame.js";
@@ -57,14 +59,19 @@ export function whenLoaded(win: Window, ms = WINDOW_LOAD_MS): Promise<void> {
 
 /**
  * Dresses `child` as `main`: its stylesheets (resolved once they have loaded, so nothing is drawn
- * unstyled), its `<html>` attributes (kept in step), and `title`. Returns the stop of the keeping.
+ * unstyled; kept in step), its `<html>` attributes (kept in step), and its title (`title()`, read
+ * again on each language change). Returns the stop of the keeping.
  */
 export async function dressWindow(
   child: Document,
   main: Document,
-  title: string,
+  title: () => string,
 ): Promise<() => void> {
-  child.title = title;
+  // the title follows the language (R7): read again on every language change
+  child.title = title();
+  const offTitle = onLocaleChange(() => {
+    child.title = title();
+  });
   const html = child.documentElement;
   const copy = (name: string) => {
     const v = main.documentElement.getAttribute(name);
@@ -78,29 +85,57 @@ export async function dressWindow(
       if (r.attributeName && mirrored(r.attributeName)) copy(r.attributeName);
   });
   keep.observe(main.documentElement, { attributes: true });
-  const sheets = [...main.head.querySelectorAll('link[rel~="stylesheet"], style')].map((n) =>
-    child.importNode(n, true),
+  // The stylesheets, kept in step with main's (R6): a sheet main adds later (a lazily loaded
+  // part, a hot reload) is added here, one it drops goes, and a sheet whose text or address
+  // changes is copied again.
+  const SHEETS = 'link[rel~="stylesheet"], style';
+  const copies = new Map<Node, Element>();
+  const sync = (): HTMLLinkElement[] => {
+    const now = [...main.head.querySelectorAll(SHEETS)];
+    const added: HTMLLinkElement[] = [];
+    for (const [orig, clone] of copies)
+      if (!now.includes(orig as Element)) {
+        clone.remove();
+        copies.delete(orig);
+      }
+    for (const orig of now) {
+      const had = copies.get(orig);
+      if (had && had.outerHTML === orig.outerHTML) continue;
+      const clone = child.importNode(orig, true) as Element;
+      if (had) had.replaceWith(clone);
+      else child.head.append(clone);
+      copies.set(orig, clone);
+      if (clone.nodeName === "LINK") added.push(clone as HTMLLinkElement);
+    }
+    return added;
+  };
+  const loading = sync().map(
+    (link) =>
+      new Promise<void>((resolve) => {
+        link.addEventListener("load", () => resolve(), { once: true });
+        // a sheet that fails is drawn without, as in the main window
+        link.addEventListener("error", () => resolve(), { once: true });
+      }),
   );
-  const loading = sheets
-    .filter((n): n is HTMLLinkElement => n.nodeName === "LINK")
-    .map(
-      (link) =>
-        new Promise<void>((resolve) => {
-          link.addEventListener("load", () => resolve(), { once: true });
-          // a sheet that fails is drawn without, as in the main window
-          link.addEventListener("error", () => resolve(), { once: true });
-        }),
-    );
-  child.head.append(...sheets);
+  const keepSheets = new MutationObserver(() => void sync());
+  keepSheets.observe(main.head, {
+    childList: true,
+    subtree: true,
+    characterData: true,
+    attributes: true,
+  });
   await Promise.all(loading);
-  return () => keep.disconnect();
+  return () => {
+    offTitle();
+    keep.disconnect();
+    keepSheets.disconnect();
+  };
 }
 
-/** The real mount (index.ts): load, dress, render; resolves with the removal. */
 export async function mountWindow(win: Window, m: MountRequest): Promise<() => void> {
   await whenLoaded(win);
   const doc = win.document;
-  const stopDress = await dressWindow(doc, document, m.kind.title(m.props));
+  const stopDress = await dressWindow(doc, document, () => m.kind.title(m.props));
   const container = doc.createElement("div");
   container.className = "k-window-root";
   doc.body.append(container);

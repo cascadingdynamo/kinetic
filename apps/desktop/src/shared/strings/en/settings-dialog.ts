@@ -1,57 +1,52 @@
 import type { StringEntry } from "../types.js";
 
-/** English strings, area: The Settings dialog. Merged with the other areas in ./index.ts. */
+/** English strings, area: The Settings window. Merged with the other areas in ./index.ts. */
 export const settingsDialog = {
-  // The Settings dialog (settings/SettingsDialog.tsx, settings/SettingRow.tsx, settings/controls.tsx)
+  // The Settings window (settings/SettingsView.tsx, settings/SettingRow.tsx, settings/controls.tsx)
   "settings.dialog.title": {
     text: "Settings",
     slot: "title",
-    note: "Title of the Settings dialog (Ctrl+,).",
-  },
-  "settings.dialog.done": {
-    text: "Done",
-    slot: "button",
-    note: "Button at the bottom of the Settings dialog: closes it. Changes apply at once, so there is nothing to save.",
+    note: "Title of the Settings window (Ctrl+,).",
   },
   "settings.dialog.tabs": {
     text: "Settings For",
     slot: "aria",
-    note: "Accessible name of the App | Project switch at the top of the Settings dialog: whose settings are shown.",
+    note: "Accessible name of the App | Project switch at the top of the Settings window: whose settings are shown.",
   },
   "settings.dialog.tab.app": {
     text: "App",
     slot: "label",
-    note: "Segment of the Settings dialog's switch: settings of the app on this computer (interface size, language...).",
+    note: "Segment of the Settings window's switch: settings of the app on this computer (interface size, language...).",
   },
   "settings.dialog.tab.project": {
     text: "Project",
     slot: "label",
-    note: "Segment of the Settings dialog's switch: settings of the open project (video size, frame rate...).",
+    note: "Segment of the Settings window's switch: settings of the open project (video size, frame rate...).",
   },
   "settings.dialog.tab.noProject": {
     text: "Open a project to change its settings.",
     slot: "tooltip",
-    note: "Tooltip of the Project segment of the Settings dialog while no project is open (the segment is grayed out).",
+    note: "Tooltip of the Project segment of the Settings window while no project is open (the segment is grayed out).",
   },
   "settings.dialog.sections": {
     text: "Sections",
     slot: "aria",
-    note: "Accessible name of the list of sections on the left of the Settings dialog (Appearance, Editing, Output...).",
+    note: "Accessible name of the list of sections on the left of the Settings window (Appearance, Editing, Output...).",
   },
   "settings.dialog.more": {
     text: "More",
     slot: "aria",
-    note: "Accessible name of the ⋯ button at the top right of the Settings dialog; it opens a menu with Reset All, Export Settings… and Import Settings….",
+    note: "Accessible name of the ⋯ button at the top right of the Settings window; it opens a menu with Reset All, Export Settings… and Import Settings….",
   },
   "settings.dialog.resetAll": {
     text: "Reset All",
     slot: "menu",
-    note: "Item of the Settings dialog's ⋯ menu: puts every Kinetic setting of the shown tab (App or Project) back to its default; an extension's settings are left alone (each extension section has its own Reset {section}). The dialog's footer then offers Undo.",
+    note: "Item of the Settings window's ⋯ menu: puts every Kinetic setting of the shown tab (App or Project) back to its default; an extension's settings are left alone (each extension section has its own Reset {section}). The dialog's footer then offers Undo.",
   },
   "settings.dialog.resetSection": {
     text: "Reset {section}",
     slot: "menu",
-    note: "Item of the Settings dialog's ⋯ menu, above Reset All: puts every setting of the shown section back to its default. {section} is the section's name (Appearance). The dialog's footer then offers Undo.",
+    note: "Item of the Settings window's ⋯ menu, above Reset All: puts every setting of the shown section back to its default. {section} is the section's name (Appearance). The dialog's footer then offers Undo.",
   },
   "settings.dialog.resetSection.none": {
     text: "Every setting in {section} is at its default.",
@@ -66,12 +61,12 @@ export const settingsDialog = {
   "settings.resetAll.confirm.title": {
     text: "Reset all settings?",
     slot: "confirm",
-    note: "Title of the question the Settings dialog asks after Reset All in its ⋯ menu, before anything changes.",
+    note: "Title of the question the Settings window asks after Reset All in its ⋯ menu, before anything changes.",
   },
   "settings.resetAll.confirm.body": {
     text: "Every Kinetic setting on this tab goes back to its default. Extension settings stay as they are.",
     slot: "description",
-    note: "Line under the 'Reset all settings?' title: what Reset All does. 'This tab' is the App or Project tab shown in the Settings dialog; extension settings are not reset.",
+    note: "Line under the 'Reset all settings?' title: what Reset All does. 'This tab' is the App or Project tab shown in the Settings window; extension settings are not reset.",
   },
   "settings.resetAll.confirm.action": {
     text: "Reset All",
@@ -81,7 +76,7 @@ export const settingsDialog = {
   "settings.import.confirm.title": {
     text: "Import settings?",
     slot: "confirm",
-    note: "Title of the question the Settings dialog asks after Import Settings… in its ⋯ menu, after the user chose a file whose settings would replace ones they changed.",
+    note: "Title of the question the Settings window asks after Import Settings… in its ⋯ menu, after the user chose a file whose settings would replace ones they changed.",
   },
   "settings.import.confirm.body": {
     text: "Settings in this file replace ones you changed.",
@@ -96,32 +91,32 @@ export const settingsDialog = {
   "settings.search.label": {
     text: "Search Settings",
     slot: "aria",
-    note: "Accessible name of the search field at the top left of the Settings dialog (Ctrl+F focuses it).",
+    note: "Accessible name of the search field at the top left of the Settings window (Ctrl+F focuses it).",
   },
   "settings.search.placeholder": {
     text: "Search settings",
     slot: "placeholder",
-    note: "Placeholder of the Settings dialog's search field. It finds settings by their names and words; @changed, @restart and @ext:<name> filter them (not translated).",
+    note: "Placeholder of the Settings window's search field. It finds settings by their names and words; @changed, @restart and @ext:<name> filter them (not translated).",
   },
   "settings.search.results": {
     text: "Search Results",
     slot: "aria",
-    note: "Accessible name of the Settings dialog's pane while it shows what the search field found, grouped by section.",
+    note: "Accessible name of the Settings window's pane while it shows what the search field found, grouped by section.",
   },
   "settings.search.matches": {
     text: "{count, plural, one {# match} other {# matches}}",
     slot: "status",
-    note: "Tooltip and accessible description of the badge (a magnifier and a number) beside a section name while the Settings dialog searches. {count} is how many of the section's settings the search found (1 or more).",
+    note: "Tooltip and accessible description of the badge (a magnifier and a number) beside a section name while the Settings window searches. {count} is how many of the section's settings the search found (1 or more).",
   },
   "settings.search.found": {
     text: "{count, plural, =0 {No matching settings} one {# setting found} other {# settings found}}",
     slot: "status",
-    note: "Said to a screen reader after each change of the Settings dialog's search: how many settings it found on the shown tab. {count} is 0 or more.",
+    note: "Said to a screen reader after each change of the Settings window's search: how many settings it found on the shown tab. {count} is 0 or more.",
   },
   "settings.search.none": {
     text: "No matching settings",
     slot: "emptyTitle",
-    note: "Shown in the Settings dialog's pane when the search finds nothing on the shown tab.",
+    note: "Shown in the Settings window's pane when the search finds nothing on the shown tab.",
   },
   "settings.dialog.section.locked": {
     text: "Set in project.json",
@@ -146,7 +141,7 @@ export const settingsDialog = {
   "settings.restart.title": {
     text: "Restart Kinetic?",
     slot: "confirm",
-    note: "Title of the question shown when the Settings dialog closes with a changed setting that applies after a restart (or the status bar's restart badge is clicked).",
+    note: "Title of the question shown when the Settings window closes with a changed setting that applies after a restart (or the status bar's restart badge is clicked).",
   },
   "settings.restart.body": {
     text: "{count, plural, one {{names} applies after a restart. Kinetic saves {project}, then closes and opens it again. Undo history starts fresh.} other {{names} apply after a restart. Kinetic saves {project}, then closes and opens it again. Undo history starts fresh.}}",
@@ -241,17 +236,17 @@ export const settingsDialog = {
   "settings.reset.done": {
     text: "{setting} reset",
     slot: "toast",
-    note: "Settings dialog, at the left of its footer, after a reset button or Reset {section} put things back to their defaults; an Undo button follows. {setting} is the setting's or section's name (Interface Size, Appearance).",
+    note: "Settings window, at the left of its footer, after a reset button or Reset {section} put things back to their defaults; an Undo button follows. {setting} is the setting's or section's name (Interface Size, Appearance).",
   },
   "settings.resetAll.done": {
     text: "Settings reset",
     slot: "toast",
-    note: "Settings dialog, at the left of its footer, after Reset All put every setting of the shown tab back to its default; an Undo button follows.",
+    note: "Settings window, at the left of its footer, after Reset All put every setting of the shown tab back to its default; an Undo button follows.",
   },
   "settings.reset.undo": {
     text: "Undo",
     slot: "button",
-    note: "Button after the 'reset' words at the left of the Settings dialog's footer: puts back the values from before the reset.",
+    note: "Button after the 'reset' words at the left of the Settings window's footer: puts back the values from before the reset.",
   },
   "settings.save.failed.what": {
     text: "Couldn't save {setting}.",
@@ -281,22 +276,22 @@ export const settingsDialog = {
   "settings.video.size.title": {
     text: "Size",
     slot: "label",
-    note: "Settings dialog, Project tab, Video section: row label of the video's width and height.",
+    note: "Settings window, Project tab, Video section: row label of the video's width and height.",
   },
   "settings.video.fps.title": {
     text: "Frame Rate",
     slot: "label",
-    note: "Settings dialog, Project tab, Video section: row label of the video's frames per second.",
+    note: "Settings window, Project tab, Video section: row label of the video's frames per second.",
   },
   "settings.video.duration.title": {
     text: "Duration",
     slot: "label",
-    note: "Settings dialog, Project tab, Video section: row label of the video's length.",
+    note: "Settings window, Project tab, Video section: row label of the video's length.",
   },
   "settings.video.background.title": {
     text: "Background",
     slot: "label",
-    note: "Settings dialog, Project tab, Video section: row label of the video's background color.",
+    note: "Settings window, Project tab, Video section: row label of the video's background color.",
   },
   "settings.video.size.value": {
     text: "{width} × {height}",

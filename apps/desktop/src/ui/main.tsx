@@ -36,6 +36,7 @@ import { reportSaveFailed } from "./settings/feedback.js";
 import { followInterfaceSize } from "./settings/interface-size.js";
 import { loadLanguage } from "./settings/language.js";
 import { getValue, loadSettings, registerSetting, setValue } from "./settings/registry.js";
+import { registerSettingsWindow } from "./settings/window.js";
 import { App } from "./shell/App.js";
 import { onEnding, saveForEnding } from "./shell/app-ending.js";
 import { registerBuiltInOverlays } from "./shell/builtin-overlays.js";
@@ -147,9 +148,10 @@ exposeForTests("__kineticTest", {
 // The default commands (Undo and Redo among them) come before any extension, so an extension can
 // never take their keys; they live as long as the page.
 registerDefaultCommands();
-// The command overlays (the palette, the shortcut list, Settings, New Project), before the shell
-// mounts them.
+// The command overlays (the palette, the shortcut list, New Project), before the shell mounts
+// them, and Settings' window (Ctrl+, opens it).
 registerBuiltInOverlays();
+registerSettingsWindow();
 // Kinetic's own templates, for New Project (main fills its own copy of the registry).
 registerBuiltInTemplates();
 // An open question (the kit's `confirm`) holds the window's close too: main cancels the close and

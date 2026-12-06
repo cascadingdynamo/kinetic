@@ -29,6 +29,7 @@
     "app-sandbox.test.ts": 34,
     "app-scrub-setting.test.ts": 43,
     "app-settings.test.ts": 479,
+    "app-settings-window.test.ts": 40,
     "app-shell.test.ts": 257,
     "app-space-rule.test.ts": 104,
     "app-tab-overflow.test.ts": 337,

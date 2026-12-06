@@ -342,21 +342,6 @@ export const MAIN_DOCUMENT_OPT_OUTS: MainDocumentOptOut[] = [
     reason: SHELL,
   },
   {
-    file: `${UI}/settings/SettingsDialog.tsx`,
-    line: 'window.addEventListener("keydown", onKey, true);',
-    reason: SETTINGS,
-  },
-  {
-    file: `${UI}/settings/SettingsDialog.tsx`,
-    line: 'return () => window.removeEventListener("keydown", onKey, true);',
-    reason: SETTINGS,
-  },
-  {
-    file: `${UI}/settings/SettingsDialog.tsx`,
-    line: "const control = document.querySelector<HTMLElement>(",
-    reason: SETTINGS,
-  },
-  {
     file: `${UI}/shell/StatusBar.tsx`,
     line: "this.watch = new ResizeObserver(() => {",
     reason: SHELL,

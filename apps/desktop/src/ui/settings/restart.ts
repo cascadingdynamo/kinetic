@@ -17,11 +17,9 @@
 import { useSyncExternalStore } from "react";
 import type { AnySettingDef } from "../../shared/settings/types.js";
 import { listText, t, type UiText, userText } from "../../shared/strings/index.js";
-import { getOverlay } from "../commands/overlays.js";
 import { type ConfirmAfterwards, confirm, type HandedOff } from "../look/kit/confirm.js";
 import { onEnding } from "../shell/app-ending.js";
 import { useStore } from "../store.js";
-import { MAIN_WINDOW } from "../window-scope.js";
 import { sayFollowUp } from "./feedback.js";
 import {
   getValue,
@@ -75,32 +73,35 @@ function promptBody(defs: readonly AnySettingDef[]): UiText<"description"> {
  * Now keeps the question open and busy (Saving…) until the app exits; if saving fails it closes
  * and says so, with Kinetic still running. Nothing waiting: nothing to ask.
  */
-export function showRestartPrompt(): void {
+export function showRestartPrompt(): Promise<void> {
   const pending = restartPending();
-  if (pending.length === 0) return;
-  void confirm({
+  if (pending.length === 0) return Promise.resolve();
+  return confirm({
     title: t("settings.restart.title"),
     body: promptBody(pending),
     action: t("settings.restart.now"),
     cancel: t("settings.restart.later"),
     run: restartThenWait,
     busy: t("settings.restart.saving"),
-  }).catch(sayRestartFailed);
+  }).then(
+    () => {},
+    () => sayRestartFailed(),
+  );
 }
 
 /**
- * Called as the Settings dialog closes, with what waited when it opened. Prompts once if what
- * waits now is not empty and not the same as then (a Later, then a Settings visit that changed
- * nothing, doesn't ask again), and nothing else took the screen (the palette opened from it).
- * A setting whose restart the user turned down in a confirmation counts as not waiting.
+ * Called as Settings closes, with what waited when it opened. Prompts once if what waits now is
+ * not empty and not the same as then (a Later, then a Settings visit that changed nothing, doesn't
+ * ask again); resolves once it is answered (at once when there is nothing to ask). A setting
+ * whose restart the user turned down in a confirmation counts as not waiting. The question shows
+ * in the window current then (Settings' own, as it closes: settings/window.ts).
  */
-export function promptAfterSettings(atOpen: readonly AnySettingDef[]): void {
+export function promptAfterSettings(atOpen: readonly AnySettingDef[]): Promise<void> {
   const now = undecided(restartPending());
   const then = undecided(atOpen);
   const same = now.length === then.length && now.every((d) => then.includes(d));
-  if (now.length === 0 || same) return;
-  if (getOverlay(MAIN_WINDOW) !== null) return;
-  showRestartPrompt();
+  if (now.length === 0 || same) return Promise.resolve();
+  return showRestartPrompt();
 }
 
 /** Says that a restart couldn't save first (Kinetic still runs): in the Settings dialog's footer

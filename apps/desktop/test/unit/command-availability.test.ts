@@ -45,8 +45,9 @@ interface Row {
   requires?: readonly FactName[];
   /** The panel it needs on screen, if any. */
   panel?: string;
-  /** The windows it runs in (`Command.windows`): "main" for the dock's own; else every window. */
-  windows?: "main";
+  /** The windows it runs in (`Command.windows`): "main" for the dock's own, a list of window kinds
+      (Settings' own undo), else every window. */
+  windows?: "main" | readonly string[];
 }
 
 const needs: Row = { project: "needs" };
@@ -68,8 +69,11 @@ const TABLE: Readonly<Record<string, Row>> = {
   "app.restart": free,
   "app.settings.export": free,
   "app.settings.import": free,
-  "app.undo": needs, // the project's history
-  "app.redo": needs,
+  // the project's history; the Settings window's Ctrl+Z is Settings' own
+  "app.undo": { project: "needs", windows: "main" },
+  "app.redo": { project: "needs", windows: "main" },
+  "settings.undo": { project: "free", windows: ["settings"] }, // settings/undo.ts
+  "settings.redo": { project: "free", windows: ["settings"] },
   "settings.open.*": free, // Project-tab settings are hidden by their when without a project
   // File (commands/project.ts)
   "file.new": free, // the start screen's main button

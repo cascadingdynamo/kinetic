@@ -7,6 +7,7 @@ import { registerCommandEntries } from "../palette/commands-provider.js";
 import { registerSettingCommands, registerSettingEntries } from "../settings/palette.js";
 import { restartKinetic, sayRestartFailed } from "../settings/restart.js";
 import { exportSettingsToFile, importSettingsFromFile } from "../settings/transfer.js";
+import { canRedoSetting, canUndoSetting, redoSetting, undoSetting } from "../settings/undo.js";
 import { useStore } from "../store.js";
 import { openSettings, setOverlay, toggleOverlay } from "./overlays.js";
 import { type Command, commandStatesChanged, registerCommand } from "./registry.js";
@@ -167,6 +168,8 @@ export function registerDefaultCommands(): () => void {
       },
       category: "Edit",
       shortcut: "Ctrl+Z",
+      // the Settings window's Ctrl+Z is Settings' own (settings.undo)
+      windows: "main",
       needsProject: true,
       when: canUndo,
       run: undo,
@@ -183,9 +186,41 @@ export function registerDefaultCommands(): () => void {
       shortcut: "Ctrl+Shift+Z",
       // the Windows convention, harmless elsewhere
       altShortcuts: ["Ctrl+Y"],
+      windows: "main",
       needsProject: true,
       when: canRedo,
       run: redo,
+    },
+    {
+      // Settings' own undo (settings/undo.ts): the setting changed last in the Settings window
+      id: "settings.undo",
+      get title() {
+        return t("command.settings.undo");
+      },
+      get does() {
+        return t("command.settings.undo.does");
+      },
+      category: "Edit",
+      shortcut: "Ctrl+Z",
+      windows: ["settings"],
+      menu: false,
+      when: canUndoSetting,
+      run: undoSetting,
+    },
+    {
+      id: "settings.redo",
+      get title() {
+        return t("command.settings.redo");
+      },
+      get does() {
+        return t("command.settings.redo.does");
+      },
+      category: "Edit",
+      shortcut: "Ctrl+Shift+Z",
+      windows: ["settings"],
+      menu: false,
+      when: canRedoSetting,
+      run: redoSetting,
     },
   ];
   const offs = defs.map(registerCommand);

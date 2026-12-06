@@ -9,14 +9,13 @@
  * and going never moves another item.
  */
 
-import { useEffect, useRef, useState } from "react";
-import { useOverlay } from "../commands/overlays.js";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { KineticApi, Unregister } from "../extension-api/index.js";
 import { RestartIcon } from "../look/icons.js";
 import { Badge } from "../look/kit/Badge.js";
 import { BadgeGroup } from "../look/kit/BadgeGroup.js";
 import { Announce } from "../look/kit/VisuallyHidden.js";
-import { MAIN_WINDOW } from "../window-scope.js";
+import { getWindow, subscribeWindows } from "../windows/index.js";
 import { pendingWords, showRestartPrompt, useRestartPending } from "./restart.js";
 
 function RestartStatus() {
@@ -25,21 +24,24 @@ function RestartStatus() {
   // What the live region says: a change made while Settings is open is not said (the restart
   // question says it when Settings closes); one made with it closed is (a value set back, an
   // agent's change).
-  // Settings opens in the main window (commands/overlays.ts, `openSettings`)
-  const overlay = useOverlay(MAIN_WINDOW);
+  // Settings is its own window (settings/window.ts)
+  const settingsOpen = useSyncExternalStore(
+    subscribeWindows,
+    () => getWindow("settings") !== undefined,
+  );
   const known = useRef(words);
   const [spoken, setSpoken] = useState("");
   useEffect(() => {
     if (words === known.current) return;
     known.current = words;
-    if (overlay !== "settings") setSpoken(words);
-  }, [words, overlay]);
+    if (!settingsOpen) setSpoken(words);
+  }, [words, settingsOpen]);
   return (
     <span data-status="restart" data-count={pending.length > 0 ? pending.length : undefined}>
       {words !== "" && (
         <BadgeGroup
           label={words}
-          onClick={showRestartPrompt}
+          onClick={() => void showRestartPrompt()}
           slots="icon"
           announce={false}
           badges={[<Badge key="restart" name="restart" tone="dim" icon={<RestartIcon />} />]}
