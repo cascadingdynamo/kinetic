@@ -138,14 +138,20 @@ export function pruneSelection(s: ProjectSelection, doc: unknown): ProjectSelect
     if (!Array.isArray(t.clips)) continue;
     for (const c of t.clips) if (isObj(c)) clips.set(c.id, { clip: c, kind: t.kind });
   }
-  let keyframeIds: Set<unknown> | undefined;
+  // only the selected keys are looked for, and the walk stops once every one is found
+  const found = new Set<unknown>();
   if (s.keyframes.length > 0) {
-    keyframeIds = new Set();
-    for (const { clip, kind } of clips.values())
-      if (kind === "visual") eachKeyframeId(clip, (id) => keyframeIds?.add(id));
+    const wanted = new Set<unknown>(s.keyframes);
+    for (const { clip, kind } of clips.values()) {
+      if (kind !== "visual") continue;
+      eachKeyframeId(clip, (id) => {
+        if (wanted.has(id)) found.add(id);
+      });
+      if (found.size === wanted.size) break;
+    }
   }
   const keptClips = s.clips.filter((id) => clips.has(id));
-  const keptKeys = s.keyframes.filter((id) => keyframeIds?.has(id));
+  const keptKeys = s.keyframes.filter((id) => found.has(id));
   const trackGone = s.track !== undefined && !trackIds.has(s.track);
   const fv = s.focusedValue;
   const at = fv ? clips.get(fv.clip) : undefined;

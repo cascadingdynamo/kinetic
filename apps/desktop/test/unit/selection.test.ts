@@ -210,6 +210,22 @@ describe("pure helpers", () => {
     expect(pruneSelection(EMPTY_SELECTION, makeDoc())).toBe(EMPTY_SELECTION);
   });
 
+  it("prune stops looking for keyframes once every selected one is found", () => {
+    const d = makeDoc() as unknown as { tracks: { clips: Record<string, unknown>[] }[] };
+    let reads = 0;
+    const t0 = d.tracks[0] as { clips: Record<string, unknown>[] };
+    // c2 comes after c1, which holds every selected key: its values are never read
+    t0.clips[1] = new Proxy(t0.clips[1] as Record<string, unknown>, {
+      get(target, prop, receiver) {
+        if (prop === "transform" || prop === "props" || prop === "modifiers") reads++;
+        return Reflect.get(target, prop, receiver);
+      },
+    });
+    const s = S({ keyframes: ["k1", "k4"] });
+    expect(pruneSelection(s, d)).toBe(s);
+    expect(reads).toBe(0);
+  });
+
   it("prune gives back the shared empty selection for any empty one", () => {
     expect(pruneSelection(S({ clips: [] }), makeDoc())).toBe(EMPTY_SELECTION);
     expect(pruneSelection(toggleInSelection(S({ clips: ["c1"] }), "clips", "c1"), null)).toBe(
