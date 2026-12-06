@@ -58,6 +58,8 @@ Started 2026-12-03, the moment v0.8.0 (settings and strings) merged; the side st
 
 **Alongside M3, tooling: the heavy lock takes turns** ([#176](https://github.com/cascadingdynamo/kinetic/issues/176), smaller work, in review). Every hold states an estimate (an `--estimate` over 30 min needs a reason), long holds give way between their units (stress runs, integration files) unless other work needs them, an overdue hold re-justifies or stops at its next unit, and `heavy-lock status` shows it all without joining the queue. Guide: `docs/guide/parallel-work.md`.
 
+**Alongside M3, test reliability batch 2: the quit's last writes** ([#182](https://github.com/cascadingdynamo/kinetic/issues/182), [#147](https://github.com/cascadingdynamo/kinetic/issues/147), [#165](https://github.com/cascadingdynamo/kinetic/issues/165), side slot after batch 1, #227). A quit whose window is hidden waits on (bounded, 60 s) for a write stalled on a slow disk instead of losing it, a launch during that wait starts once the old run has exited, and the Windows "settings writes still running at quit" test failures end with it. Plan: `docs/superpowers/plans/2026-12-05-test-reliability-3.md`. Then, in the same side slot after M3 release 3: a fresh-agent eval baseline (5–6 CLI tasks). When M3 release 3 merges, the slot goes to M3 once this batch is done.
+
 ## Next, in this order
 
 1. **New project in the app** ([#59](https://github.com/cascadingdynamo/kinetic/issues/59)), just before the MCP server: with it, testing and feedback get easier (owner, 2026-12-03).
