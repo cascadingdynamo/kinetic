@@ -1586,7 +1586,13 @@ export async function acquireHeavyLock({
  * one-file run, sampled every 2 s). The one place these numbers live.
  */
 export const MEMORY_MB = {
-  /** One Electron test app at its peak: main, GPU, utility and renderer processes. */
+  /**
+   * One Electron test app (main, GPU, utility and renderer processes), as the apps open at a
+   * run's peak use it on average: what counts when a run opens several. One app alone can peak
+   * higher: measured after #260 (a full run, 463 apps), the average with 3 or more open was 237 MB
+   * (most samples) to 357 MB, while single apps peaked at 270 MB (half of them) to 567 MB, and
+   * app-drag's at 2259x1271 at 628 MB.
+   */
   app: 340,
   /** The rest of an integration run: vitest and its workers, the build, the virtual display. */
   run: 380,
