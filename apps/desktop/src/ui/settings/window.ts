@@ -19,7 +19,7 @@ import { closeWindow, getWindow, openWindow, registerWindowKind } from "../windo
 import { restartPending } from "./registry.js";
 import { promptAfterSettings } from "./restart.js";
 import { SettingsView } from "./SettingsView.js";
-import { clearSettingsUndo } from "./undo.js";
+import { clearSettingsUndo, watchProjectForSettingsUndo } from "./undo.js";
 import { SETTINGS_WINDOW } from "./window-key.js";
 
 export { SETTINGS_WINDOW } from "./window-key.js";
@@ -47,6 +47,8 @@ function open(): void {
   if (!getWindow(SETTINGS_WINDOW)) {
     waitingAtOpen = restartPending();
     asked = false;
+    // a new window, a new undo list: nothing from an earlier one, nor a write still in flight
+    clearSettingsUndo();
   }
   void openWindow(SETTINGS_WINDOW).catch(report);
 }
@@ -78,6 +80,7 @@ export function registerSettingsWindow(): () => void {
     onCloseRequest: closeRequested,
   });
   const offOpener = setSettingsOpener(open);
+  const offProject = watchProjectForSettingsUndo();
   const offClosed = onWindowClosed((key) => {
     if (key !== SETTINGS_WINDOW) return;
     clearSettingsUndo();
@@ -87,6 +90,7 @@ export function registerSettingsWindow(): () => void {
     asked = true;
   });
   return () => {
+    offProject();
     offClosed();
     offOpener();
     offKind();

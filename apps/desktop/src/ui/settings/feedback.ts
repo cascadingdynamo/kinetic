@@ -15,11 +15,19 @@
 import { ipcMessage } from "../../shared/project-error.js";
 import { projectWriteParts, projectWriteProblemOf } from "../../shared/project-write.js";
 import type { AnySettingDef } from "../../shared/settings/types.js";
-import { t, type UiText } from "../../shared/strings/index.js";
+import { listText, t, type UiText } from "../../shared/strings/index.js";
 import { useStore } from "../store.js";
 import { carryWindow, runningInWindow } from "../window-scope.js";
-import { getValue, isChanged, resetValue, setValue, storedValue } from "./registry.js";
+import { isChanged, listSettings, resetValue, setValue } from "./registry.js";
 import { keyText } from "./text.js";
+import {
+  recordAction,
+  redoSetting,
+  type SettingsUndoEntry,
+  type Skipped,
+  undoSetting,
+  undoSettingEntry,
+} from "./undo.js";
 
 const toast = (...args: Parameters<ReturnType<typeof useStore.getState>["toast"]>) =>
   useStore.getState().toast(...args);
@@ -152,27 +160,11 @@ export async function resetSetting(
   }
 }
 
-/** What a setting held before a reset: its stored value, or nothing stored. */
-type Before = { def: AnySettingDef; stored: boolean; value: unknown };
-
-function before(def: AnySettingDef): Before {
-  const raw = storedValue(def.id);
-  return raw === undefined
-    ? { def, stored: false, value: undefined }
-    : { def, stored: true, value: getValue(def.id) };
-}
-
-/** Puts back what a reset took away (the value in use then), for each setting still at its
-    reset value: one changed again since keeps its new value. */
-async function restore(list: readonly Before[]): Promise<void> {
-  for (const b of list) if (b.stored && !isChanged(b.def.id)) await saveSetting(b.def, b.value);
-}
-
 /**
- * Resets each changed setting of `defs` at once, then says so once with Undo in the open
- * dialog's footer (the only place a reset is made), which puts the values back. `name`: it names that setting or
- * section ("Interface Size reset"); otherwise "Settings reset".
- * Resolves with how many were reset.
+ * Resets each changed setting of `defs` at once, then says so once with Undo in Settings' footer
+ * (the only place a reset is made). The reset is one entry of Settings' undo: the footer's Undo and
+ * Ctrl+Z are the same undo (review I3). `name`: it names that setting or section ("Interface Size
+ * reset"); otherwise "Settings reset". Resolves with how many were reset.
  */
 export async function resetWithUndo(
   defs: readonly AnySettingDef[],
@@ -194,17 +186,43 @@ export async function resetSayLater(
 ): Promise<{ count: number; say: () => void }> {
   const back = carryWindow();
   const changed = defs.filter((d) => isChanged(d.id));
-  const was = changed.map(before);
-  const done: Before[] = [];
   const failed: [AnySettingDef, unknown][] = [];
-  for (const b of was)
-    if (await resetSetting(b.def, (def, e) => failed.push([def, e]))) done.push(b);
+  let count = 0;
+  let entry: SettingsUndoEntry | undefined;
+  await recordAction(
+    changed.map((d) => d.id),
+    async () => {
+      for (const d of changed)
+        if (await resetSetting(d, (def, e) => failed.push([def, e]))) count++;
+    },
+    { entry: (e) => (entry = e) },
+  );
   const text =
     name !== undefined ? t("settings.reset.done", { setting: name }) : t("settings.resetAll.done");
   const say = () =>
     back(() => {
       for (const [def, e] of failed) reportSaveFailed(def, e);
-      if (done.length > 0) footer()?.({ kind: "reset", text, undo: () => restore(done) });
+      const mine = entry;
+      if (count > 0 && mine)
+        footer()?.({ kind: "reset", text, undo: () => undoAndSay(() => undoSettingEntry(mine)) });
     });
-  return { count: done.length, say };
+  return { count, say };
 }
+
+/** Runs an undo or redo of Settings' list and says, in the window it ran in, which settings it
+    left because they were changed elsewhere (review I3). */
+export async function undoAndSay(run: () => Promise<Skipped>): Promise<void> {
+  const back = carryWindow();
+  const { skipped } = await run();
+  if (skipped.length === 0) return;
+  const byId = new Map(listSettings().map((d) => [d.id, d]));
+  const names = listText(skipped.map((id) => (byId.get(id) ? keyText(byId.get(id)!.title) : id)));
+  back(() =>
+    sayDone(t("settings.undo.changedElsewhere", { count: skipped.length, names }), "warn"),
+  );
+}
+
+/** Ctrl+Z in Settings' window. */
+export const undoSettings = (): Promise<void> => undoAndSay(undoSetting);
+/** Ctrl+Shift+Z (and Ctrl+Y) in Settings' window. */
+export const redoSettings = (): Promise<void> => undoAndSay(redoSetting);

@@ -1,34 +1,46 @@
 /**
- * Settings' own undo (plan Task 6): Ctrl+Z / Ctrl+Shift+Z in the Settings window undo and redo
- * the settings changed there, one control's change at a time. An undo writes `before` back (a
- * value, or nothing stored: a reset), so a project setting's undo is a new project edit and main's
- * Ctrl+Z keeps working on the one history. The list lives while the window is open.
+ * Settings' own undo (plan Task 6; review I3): one list of what was changed in the Settings
+ * window, an entry per action (a control's change, a reset, Reset All, an import). An undo writes
+ * `before` back only where the setting still holds `after` (a change from elsewhere is kept, and
+ * an entry left with nothing is dropped, the undo going on to the next); the footer's Undo is the
+ * same undo. The list lives as long as the window; project entries go with the project.
  */
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import {
   canRedoSetting,
   canUndoSetting,
   clearSettingsUndo,
+  newestSettingEntry,
+  recordAction,
   recordSettingChange,
   redoSetting,
-  setSettingWriter,
+  type SettingSnap,
+  setSettingStore,
   undoSetting,
+  undoSettingEntry,
 } from "../../src/ui/settings/undo.js";
 
 const writes: string[] = [];
+/** What each setting holds (nothing stored: absent). */
+const held = new Map<string, unknown>();
 let off: () => void = () => {};
-const fake = () => {
-  off = setSettingWriter({
-    set: vi.fn(async (id: string, v: unknown) => {
+const fake = (o: { failSet?: boolean } = {}) => {
+  off = setSettingStore({
+    snap: (id): SettingSnap => (held.has(id) ? { value: held.get(id) } : undefined),
+    set: async (id, v) => {
+      if (o.failSet) throw new Error("disk");
       writes.push(`${id}=${JSON.stringify(v)}`);
-    }),
-    reset: vi.fn(async (id: string) => {
+      held.set(id, v);
+    },
+    reset: async (id) => {
       writes.push(`${id} reset`);
-    }),
+      held.delete(id);
+    },
   });
 };
 afterEach(() => {
   writes.length = 0;
+  held.clear();
   clearSettingsUndo();
   off();
 });
@@ -36,6 +48,8 @@ afterEach(() => {
 describe("Settings' undo", () => {
   it("undo writes `before` back and redo `after`, for user, machine and project settings", async () => {
     fake();
+    held.set("kinetic.a.user", 2);
+    held.set("kinetic.a.machine", "x");
     recordSettingChange({ id: "kinetic.a.user", before: { value: 1 }, after: { value: 2 } });
     recordSettingChange({ id: "kinetic.a.machine", before: undefined, after: { value: "x" } });
     recordSettingChange({ id: "kinetic.a.project", before: { value: true }, after: undefined });
@@ -61,9 +75,11 @@ describe("Settings' undo", () => {
     fake();
     await undoSetting();
     expect(writes).toEqual([]);
+    held.set("a", 2);
     recordSettingChange({ id: "a", before: { value: 1 }, after: { value: 2 } });
     await undoSetting();
     expect(canRedoSetting()).toBe(true);
+    held.set("b", 3);
     recordSettingChange({ id: "b", before: { value: 1 }, after: { value: 3 } });
     expect(canRedoSetting()).toBe(false);
     await redoSetting();
@@ -71,15 +87,131 @@ describe("Settings' undo", () => {
   });
 
   it("a write that fails keeps the change where it was", async () => {
-    off = setSettingWriter({
-      set: async () => {
-        throw new Error("disk");
-      },
-      reset: async () => {},
-    });
+    fake({ failSet: true });
+    held.set("a", 2);
     recordSettingChange({ id: "a", before: { value: 1 }, after: { value: 2 } });
     await expect(undoSetting()).rejects.toThrow("disk");
     expect(canUndoSetting()).toBe(true);
     expect(canRedoSetting()).toBe(false);
+  });
+
+  it("an action of many settings (Reset All) is one entry: one Ctrl+Z puts them all back", async () => {
+    fake();
+    held.set("a", 2);
+    held.set("b", true);
+    await recordAction(["a", "b"], async () => {
+      held.delete("a");
+      held.delete("b");
+    });
+    await undoSetting();
+    expect(writes).toEqual(["a=2", "b=true"]);
+    expect(canUndoSetting()).toBe(false);
+  });
+
+  it("a setting changed elsewhere since keeps its value; an entry left with nothing is dropped and the next is undone", async () => {
+    fake();
+    held.set("runs", 20);
+    recordSettingChange({ id: "include", before: { value: true }, after: { value: false } });
+    held.set("include", false);
+    recordSettingChange({ id: "runs", before: undefined, after: { value: 20 } });
+    // an agent (or main) changes Runs Kept again
+    held.set("runs", 30);
+    const { skipped } = await undoSetting();
+    expect(skipped).toEqual(["runs"]);
+    expect(held.get("runs")).toBe(30);
+    // the same Ctrl+Z went on to the change before it
+    expect(writes).toEqual(["include=true"]);
+    expect(canUndoSetting()).toBe(false);
+  });
+
+  it("a project setting undone in main leaves no phantom: Settings' Ctrl+Z skips it", async () => {
+    fake();
+    held.set("flag", true);
+    recordSettingChange({ id: "flag", before: { value: false }, after: { value: true } });
+    // main's Ctrl+Z undid the project edit
+    held.set("flag", false);
+    const { skipped } = await undoSetting();
+    expect(skipped).toEqual(["flag"]);
+    expect(writes).toEqual([]);
+    expect(canUndoSetting()).toBe(false);
+  });
+
+  it("the footer's Undo is the same undo: it undoes its entry while it is the newest, once", async () => {
+    fake();
+    held.set("a", 2);
+    const entry = recordSettingChange({ id: "a", before: { value: 1 }, after: { value: 2 } });
+    expect(newestSettingEntry()).toBe(entry);
+    await undoSettingEntry(entry);
+    expect(writes).toEqual(["a=1"]);
+    // Ctrl+Z after it has nothing left of that entry
+    await undoSetting();
+    expect(writes).toEqual(["a=1"]);
+    // an entry that is no longer the newest is not undone by its old offer
+    held.set("b", 2);
+    const older = recordSettingChange({ id: "b", before: { value: 1 }, after: { value: 2 } });
+    held.set("c", 2);
+    recordSettingChange({ id: "c", before: { value: 1 }, after: { value: 2 } });
+    await undoSettingEntry(older);
+    expect(writes).toEqual(["a=1"]);
+  });
+
+  it("a write still in flight when the window closes is not recorded", async () => {
+    fake();
+    let land!: () => void;
+    const landed = new Promise<void>((r) => {
+      land = r;
+    });
+    const write = recordAction(["a"], async () => {
+      await landed;
+      held.set("a", 5);
+    });
+    clearSettingsUndo(); // the window closed
+    land();
+    await write;
+    expect(canUndoSetting()).toBe(false);
+  });
+
+  it("an entry with its own way back (an import) uses it and can't be redone", async () => {
+    fake();
+    held.set("a", 2);
+    const ways: string[] = [];
+    recordSettingChange({ id: "a", before: { value: 1 }, after: { value: 2 } }, async () => {
+      ways.push("restore");
+      held.set("a", 1);
+    });
+    await undoSetting();
+    expect(ways).toEqual(["restore"]);
+    expect(writes).toEqual([]);
+    await redoSetting();
+    expect(writes).toEqual([]);
+    expect(canRedoSetting()).toBe(false);
+  });
+});
+
+describe("Settings' undo and the open project", () => {
+  it("a project closing, or another opening, drops the entries that changed a project setting", async () => {
+    const { useStore } = await import("../../src/ui/store.js");
+    const { listSettings } = await import("../../src/ui/settings/registry.js");
+    const { watchProjectForSettingsUndo } = await import("../../src/ui/settings/undo.js");
+    const local = listSettings().find((d) => d.scope === "project-local");
+    expect(local).toBeTruthy();
+    fake();
+    const stop = watchProjectForSettingsUndo();
+    const project = (dir: string) => ({ dir, name: dir, load: {}, fps: 30, durationFrames: 1 });
+    useStore.setState({ project: project("/a") as never });
+    try {
+      held.set("user", 2);
+      recordSettingChange({ id: "user", before: { value: 1 }, after: { value: 2 } });
+      held.set(local!.id, "x");
+      recordSettingChange({ id: local!.id, before: undefined, after: { value: "x" } });
+      useStore.setState({ project: project("/b") as never });
+      // only the app setting's change is left: undoing the other would change project /b
+      await undoSetting();
+      expect(writes).toEqual(["user=1"]);
+      expect(canUndoSetting()).toBe(false);
+    } finally {
+      stop();
+      useStore.setState({ project: null });
+    }
   });
 });

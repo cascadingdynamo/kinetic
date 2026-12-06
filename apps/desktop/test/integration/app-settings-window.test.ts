@@ -179,6 +179,50 @@ describe.skipIf(!realExtraWindows())("Settings in its own window (#120)", () => 
         label: "Settings' Project tab follows",
       },
     );
+    await a.whenSettled();
+    // no phantom left in Settings' undo: its Ctrl+Z writes nothing and says why (review I3)
+    const prefs = readFileSync(file, "utf8");
+    press(s, "Z", ["control"]);
+    await s.waitFor(
+      "document.querySelector('[data-settings-said]')?.textContent?.startsWith('Test Flag was changed elsewhere')",
+      { label: "the footer says it was changed elsewhere" },
+    );
+    await a.whenSettled();
+    expect(await a.ui(value(FLAG))).toBe(false);
+    expect(readFileSync(file, "utf8")).toBe(prefs);
+  });
+
+  it("Reset All is one entry of Settings' undo: one Ctrl+Z puts every reset setting back (review I3)", async () => {
+    app = await launchApp({ size: [1280, 800] });
+    const s = await openSettingsWindow(app);
+    // two changes made in Settings, then Reset All
+    await app.ui(
+      `window.__kineticTest.settings.setValue(${JSON.stringify(RUNS)}, 20).then(() => 0)`,
+    );
+    await app.ui(
+      `window.__kineticTest.settings.setValue(${JSON.stringify(INCLUDE)}, false).then(() => 0)`,
+    );
+    await app.whenSettled();
+    await clickOn(s, "[data-settings-more]");
+    await s.waitFor("!!document.querySelector('[role=menu] [role=menuitem]')");
+    await s.ui(`([...document.querySelectorAll('[role=menu] [role=menuitem]')].find((e) =>
+      e.textContent.startsWith("Reset All"))?.setAttribute("data-test-pick", ""), 0)`);
+    await clickOn(s, "[data-test-pick]");
+    await s.waitFor("!!document.querySelector('[data-confirm-ok]')", { label: "Reset All asks" });
+    await clickOn(s, "[data-confirm-ok]");
+    await app.waitFor(`${value(RUNS)} === 10 && ${value(INCLUDE)} === true`, {
+      label: "both reset",
+    });
+    await s.waitFor("!document.querySelector('[data-confirm-ok]')");
+    await app.whenSettled();
+    press(s, "Z", ["control"]);
+    await app.waitFor(`${value(RUNS)} === 20 && ${value(INCLUDE)} === false`, {
+      label: "one Ctrl+Z undid Reset All",
+    });
+    // the footer's Undo offer went with it: one undo, not two
+    await s.waitFor("!document.querySelector('[data-settings-undo]')", {
+      label: "the footer's Undo is gone",
+    });
   });
 
   it("its stylesheets keep in step with main's: added, changed and removed (R6)", async () => {

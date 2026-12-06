@@ -1,13 +1,24 @@
 /**
- * Settings' own undo (plan Task 6, #120): Ctrl+Z and Ctrl+Shift+Z in the Settings window undo and
- * redo the settings changed there, one control's change (or one row's reset) at a time. The
- * controls call `recordSettingChange` once a write has landed. An undo writes `before` back, a
- * value or nothing stored (a reset); a project setting's write is a new project edit, so Ctrl+Z
- * in the main window keeps working on the one history. The list lives while the window is open
- * (`clearSettingsUndo` when it closes). A text field keeps its own Ctrl+Z (the key handler leaves
- * text entry alone).
+ * Settings' own undo (plan Task 6, #120; review I3): one list of what was changed in the Settings
+ * window, each entry one action: a control's change, a row's reset, Reset {section}, Reset All, an
+ * import run there. Ctrl+Z and Ctrl+Shift+Z in the window undo and redo the newest, and the
+ * footer's Undo is the same undo (`undoSettingEntry`): never a second list over the same values.
+ *
+ * - An entry is undone only for the settings that still hold its `after` value (redone: its
+ *   `before`). A setting changed since (from main, by an agent, by main's Ctrl+Z on a project
+ *   setting) keeps its newer value; an entry left with none is dropped and the undo goes on to the
+ *   next one. What was skipped is answered (`skipped`), for the caller to say.
+ * - An undo writes `before` back, a value or nothing stored (a reset): a project setting's undo is
+ *   one more project edit, so main's Ctrl+Z keeps working on the one history. An entry with its
+ *   own way back (an import: main's restore) uses that instead and can't be redone.
+ * - The list lives as long as the window (`clearSettingsUndo` when it opens and closes): a write
+ *   still in flight then is not recorded. A project closing or another one opening drops the
+ *   entries that changed a project setting: undoing one would change another project.
+ *
+ * A text field keeps its own Ctrl+Z (the key handler leaves text entry alone).
  */
-import { getValue, resetValue, setValue, storedValue } from "./registry.js";
+import { useStore } from "../store.js";
+import { getValue, listSettings, resetValue, setValue, storedValue } from "./registry.js";
 
 /** What a setting held: its stored value, or undefined for nothing stored (the default). */
 export type SettingSnap = { value: unknown } | undefined;
@@ -18,16 +29,31 @@ export interface SettingChange {
   after: SettingSnap;
 }
 
-/** How a snapshot is written back (the settings registry; tests use a fake). */
-export interface SettingWriter {
+/** One action's changes, undone (and redone) together. */
+export interface SettingsUndoEntry {
+  changes: readonly SettingChange[];
+  /** Its own way back (an import: main's restore of what it changed, where that still holds);
+      such an entry can't be redone. Default: each setting's `before` written back. */
+  undo?: () => Promise<void>;
+}
+
+/** How settings are read and written here (the settings registry; tests use a fake). */
+export interface SettingStore {
+  snap(id: string): SettingSnap;
   set(id: string, value: unknown): Promise<void>;
   reset(id: string): Promise<void>;
 }
 
-const REGISTRY: SettingWriter = { set: (id, v) => setValue(id, v), reset: (id) => resetValue(id) };
-let writer: SettingWriter = REGISTRY;
-let done: SettingChange[] = [];
-let undone: SettingChange[] = [];
+const REGISTRY: SettingStore = {
+  snap: (id) => (storedValue(id) === undefined ? undefined : { value: getValue(id) }),
+  set: (id, v) => setValue(id, v),
+  reset: (id) => resetValue(id),
+};
+let store: SettingStore = REGISTRY;
+let done: SettingsUndoEntry[] = [];
+let undone: SettingsUndoEntry[] = [];
+/** The window's life: a write that started in an earlier one is not recorded. */
+let life = 0;
 const listeners = new Set<() => void>();
 const changed = () => {
   for (const l of [...listeners]) l();
@@ -35,56 +61,131 @@ const changed = () => {
 
 /** What setting `id` holds now, as a snapshot. */
 export function snapOf(id: string): SettingSnap {
-  return storedValue(id) === undefined ? undefined : { value: getValue(id) };
+  return store.snap(id);
 }
 
-/** Runs `write` (a control's save or a row's reset of `id`) and records the change once it has
-    landed (`ok`) and changed something. Resolves with `write`'s answer. */
-export async function recorded(id: string, write: () => Promise<boolean>): Promise<boolean> {
-  const before = snapOf(id);
-  const ok = await write();
-  const after = snapOf(id);
-  if (ok && JSON.stringify(before) !== JSON.stringify(after))
-    recordSettingChange({ id, before, after });
-  return ok;
-}
+const same = (a: SettingSnap, b: SettingSnap): boolean => JSON.stringify(a) === JSON.stringify(b);
 
-/** Uses `w` to write; returns the way back to the registry. */
-export function setSettingWriter(w: SettingWriter): () => void {
-  writer = w;
+/** Uses `s` to read and write; returns the way back to the registry. */
+export function setSettingStore(s: SettingStore): () => void {
+  store = s;
   return () => {
-    if (writer === w) writer = REGISTRY;
+    if (store === s) store = REGISTRY;
   };
 }
 
-/** Notes a change a Settings control made (after its write landed); it drops what could be redone. */
-export function recordSettingChange(c: SettingChange): void {
-  done.push(c);
+/** What each of `ids` holds now, to record a change against once it has landed (`recordAction`). */
+export function snapshot(ids: readonly string[]): Map<string, SettingSnap> {
+  return new Map(ids.map((id) => [id, snapOf(id)]));
+}
+
+/**
+ * Runs `write` (an action of the Settings window that changes the settings `ids`) and records it
+ * as one entry once it has landed (`ok`), with what each of them held before and holds now (the
+ * ones that changed). `undo`: its own way back. Resolves with `write`'s answer. A write still in
+ * flight when the window closes is not recorded.
+ */
+export async function recordAction<T>(
+  ids: readonly string[],
+  write: () => Promise<T>,
+  o: {
+    ok?: (answer: T) => boolean;
+    undo?: () => Promise<void>;
+    /** Told the entry it recorded (the footer's Undo undoes that one). */
+    entry?: (e: SettingsUndoEntry) => void;
+  } = {},
+): Promise<T> {
+  const at = life;
+  const before = snapshot(ids);
+  const answer = await write();
+  if (at !== life || (o.ok && !o.ok(answer))) return answer;
+  const changes = ids
+    .map((id) => ({ id, before: before.get(id), after: snapOf(id) }))
+    .filter((c) => !same(c.before, c.after));
+  if (changes.length > 0) {
+    const entry = recordSettingChange(changes, o.undo);
+    o.entry?.(entry);
+  }
+  return answer;
+}
+
+/** `recordAction` for one setting's write that answers whether it landed. */
+export function recorded(id: string, write: () => Promise<boolean>): Promise<boolean> {
+  return recordAction([id], write, { ok: (ok) => ok });
+}
+
+/** Notes an action's changes (after its writes landed); it drops what could be redone. */
+export function recordSettingChange(
+  changes: SettingChange | readonly SettingChange[],
+  undo?: () => Promise<void>,
+): SettingsUndoEntry {
+  const entry: SettingsUndoEntry = {
+    changes: Array.isArray(changes) ? changes : [changes as SettingChange],
+    ...(undo ? { undo } : {}),
+  };
+  done.push(entry);
   undone = [];
   changed();
+  return entry;
 }
 
 const write = (id: string, snap: SettingSnap): Promise<void> =>
-  snap === undefined ? writer.reset(id) : writer.set(id, snap.value);
+  snap === undefined ? store.reset(id) : store.set(id, snap.value);
 
-/** Undoes the newest change: writes its `before` back. A write that fails keeps it in place. */
-export async function undoSetting(): Promise<void> {
-  const c = done.at(-1);
-  if (!c) return;
-  await write(c.id, c.before);
-  done.pop();
-  undone.push(c);
-  changed();
+/** The settings that were changed elsewhere, so an undo or redo left them alone. */
+export interface Skipped {
+  skipped: readonly string[];
 }
 
-/** Redoes the newest undone change: writes its `after` again. */
-export async function redoSetting(): Promise<void> {
-  const c = undone.at(-1);
-  if (!c) return;
-  await write(c.id, c.after);
-  undone.pop();
-  done.push(c);
-  changed();
+/**
+ * Moves the newest entry of `from` to `to`, writing `to`'s side back for each setting that still
+ * holds the other side; an entry whose settings all changed elsewhere is dropped and the next one
+ * is tried. A write that fails keeps the entry where it was.
+ */
+async function step(dir: "undo" | "redo"): Promise<Skipped> {
+  const skipped: string[] = [];
+  for (;;) {
+    const from = dir === "undo" ? done : undone;
+    const e = from.at(-1);
+    if (!e) break;
+    const holds = (c: SettingChange) => same(snapOf(c.id), dir === "undo" ? c.after : c.before);
+    const live = e.changes.filter(holds);
+    for (const c of e.changes) if (!holds(c)) skipped.push(c.id);
+    if (live.length === 0 || (dir === "redo" && e.undo)) {
+      from.pop();
+      changed();
+      continue;
+    }
+    if (dir === "undo" && e.undo) await e.undo();
+    else for (const c of live) await write(c.id, dir === "undo" ? c.before : c.after);
+    from.pop();
+    const kept: SettingsUndoEntry = { ...e, changes: live };
+    (dir === "undo" ? undone : done).push(kept);
+    changed();
+    break;
+  }
+  return { skipped };
+}
+
+/** Undoes the newest entry (see `step`). */
+export function undoSetting(): Promise<Skipped> {
+  return step("undo");
+}
+
+/** Redoes the newest undone entry (see `step`). */
+export function redoSetting(): Promise<Skipped> {
+  return step("redo");
+}
+
+/** The footer's Undo of `entry`: the same undo, while `entry` is still the newest. */
+export async function undoSettingEntry(entry: SettingsUndoEntry): Promise<Skipped> {
+  if (done.at(-1) !== entry) return { skipped: [] };
+  return await undoSetting();
+}
+
+/** The newest entry (the footer offers its Undo while it stays the newest). */
+export function newestSettingEntry(): SettingsUndoEntry | undefined {
+  return done.at(-1);
 }
 
 export function canUndoSetting(): boolean {
@@ -95,11 +196,42 @@ export function canRedoSetting(): boolean {
   return undone.length > 0;
 }
 
-/** Forgets every change (the Settings window closed). */
+/** Forgets every change and any write still in flight (the Settings window opened or closed). */
 export function clearSettingsUndo(): void {
+  life++;
   done = [];
   undone = [];
   changed();
+}
+
+/** Drops the entries that changed a project setting (the project closed, or another opened). */
+function dropProjectEntries(): void {
+  const project = new Set(
+    listSettings()
+      .filter((d) => d.scope === "project" || d.scope === "project-local")
+      .map((d) => d.id),
+  );
+  const keep = (e: SettingsUndoEntry) => !e.changes.some((c) => project.has(c.id));
+  const d = done.filter(keep);
+  const u = undone.filter(keep);
+  if (d.length === done.length && u.length === undone.length) return;
+  done = d;
+  undone = u;
+  changed();
+}
+
+let watching: (() => void) | undefined;
+/** Starts dropping project entries when the open project changes (once; the store outlives it). */
+export function watchProjectForSettingsUndo(): () => void {
+  if (watching) return watching;
+  const off = useStore.subscribe((s, prev) => {
+    if (s.project?.dir !== prev.project?.dir) dropProjectEntries();
+  });
+  watching = () => {
+    off();
+    watching = undefined;
+  };
+  return watching;
 }
 
 /** Calls `fn` whenever what can be undone or redone changes; returns the stop. */

@@ -4,10 +4,11 @@ import { t } from "../../shared/strings/index.js";
 import { canRedo, canUndo, redo, undo } from "../history.js";
 import { mainWindow } from "../look/kit/host-window.js";
 import { registerCommandEntries } from "../palette/commands-provider.js";
+import { redoSettings, undoSettings } from "../settings/feedback.js";
 import { registerSettingCommands, registerSettingEntries } from "../settings/palette.js";
 import { restartKinetic, sayRestartFailed } from "../settings/restart.js";
 import { exportSettingsToFile, importSettingsFromFile } from "../settings/transfer.js";
-import { canRedoSetting, canUndoSetting, redoSetting, undoSetting } from "../settings/undo.js";
+import { canRedoSetting, canUndoSetting } from "../settings/undo.js";
 import { useStore } from "../store.js";
 import { carryWindow } from "../window-scope.js";
 import { openSettings, setOverlay, toggleOverlay } from "./overlays.js";
@@ -213,7 +214,7 @@ export function registerDefaultCommands(): () => void {
       windows: ["settings"],
       menu: false,
       when: canUndoSetting,
-      run: undoSetting,
+      run: undoSettings,
     },
     {
       id: "settings.redo",
@@ -228,7 +229,7 @@ export function registerDefaultCommands(): () => void {
       windows: ["settings"],
       menu: false,
       when: canRedoSetting,
-      run: redoSetting,
+      run: redoSettings,
     },
   ];
   const offs = defs.map(registerCommand);

@@ -18,10 +18,12 @@ import { t } from "../../shared/strings/index.js";
 import { sendDiag } from "../diagnostics.js";
 import { confirm } from "../look/kit/confirm.js";
 import { appendOutput } from "../output/log.js";
-import { carryWindow } from "../window-scope.js";
-import { sayDone, sayFailed } from "./feedback.js";
+import { carryWindow, runningInWindow } from "../window-scope.js";
+import { sayDone, sayFailed, undoAndSay } from "./feedback.js";
 import { listSettings, settleSettings } from "./registry.js";
 import { restartAfterwards } from "./restart.js";
+import { recordSettingChange, snapOf, undoSettingEntry } from "./undo.js";
+import { SETTINGS_WINDOW } from "./window-key.js";
 
 const RESTORE_FAILED: SettingsFileProblem = { key: "settings.import.restoreFailed" };
 
@@ -153,6 +155,19 @@ async function importOutcome(
   if (r.previous.length === 0)
     return { changed: false, say: () => back(() => sayDone(t("settings.import.none"), "warn")) };
   const undo = { label: t("settings.import.undo"), run: () => undoImport(r) };
+  // run in Settings' window: one entry of its undo, whose Ctrl+Z and footer Undo are the same
+  // (review I3); main's restore is its way back
+  if (back(() => runningInWindow()) === SETTINGS_WINDOW) {
+    const entry = recordSettingChange(
+      r.previous.map((p) => ({
+        id: p.id,
+        before: p.had ? { value: p.value } : undefined,
+        after: snapOf(p.id),
+      })),
+      () => undoImport(r),
+    );
+    undo.run = () => undoAndSay(() => undoSettingEntry(entry));
+  }
   // in use now, but main's settings are in memory only (the file couldn't be read)
   if (r.notSaved)
     return {
