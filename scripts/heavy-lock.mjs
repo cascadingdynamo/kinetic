@@ -555,7 +555,8 @@ export function lockPlan({ env, platform, flock }) {
   };
 }
 
-const duration = (ms) => {
+/** A wait's length as the wait lines say it: `45 s`, `5 min 0 s`. */
+export const duration = (ms) => {
   const s = Math.round(ms / 1000);
   return s >= 60 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${s} s`;
 };
@@ -1698,6 +1699,26 @@ export function workerCap({
   if (raw !== undefined && raw !== "") return null;
   const room = availableMb - oomReserveMb(totalMb, platform) - MEMORY_MB.run;
   return Math.max(1, Math.min(defaultWorkers, Math.floor(room / MEMORY_MB.app)));
+}
+
+/**
+ * How many more test apps fit now, in a run that is already going: the whole apps above the
+ * out-of-memory killer's room (the run's own processes, and the apps it has open, are already in
+ * the reading). The integration runner asks it before each test file starts (lock-gate.mjs), so
+ * memory that other work takes mid-run holds new files back instead of losing a test app to the
+ * killer. Null where the run's start check is off: KINETIC_MIN_MEM_MB set outright, or Windows
+ * (no such killer). Pure.
+ */
+export function appsThatFit({
+  availableMb,
+  totalMb,
+  env = process.env,
+  platform = process.platform,
+}) {
+  const raw = env.KINETIC_MIN_MEM_MB;
+  if ((raw !== undefined && raw !== "") || platform === "win32") return null;
+  const room = availableMb - oomReserveMb(totalMb, platform);
+  return Math.max(0, Math.floor(room / MEMORY_MB.app));
 }
 
 /** The one line a job that does not wait for memory prints when it is short. Pure. */

@@ -724,7 +724,8 @@ if (isMain(import.meta.url)) {
     tmpdir(),
     `kinetic-renderer-losses-${process.pid}-${randomBytes(3).toString("hex")}.jsonl`,
   );
-  // the test files' boundary (#176): only where the lock is real; never one inherited
+  // the test files' boundary (#176) and memory check (#217): not in CI or on Windows; never one
+  // inherited
   delete process.env[GATE_VAR];
   const gate = await serveGate(lock).catch((e) => {
     console.error(
