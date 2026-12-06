@@ -258,6 +258,7 @@ Refused, for example, when:
 - neither from nor track is given: `{"clip":"box"}` gives `Give the clip a new start (from), a new track, or both`
 - it would overlap another clip: `{"clip":"box","from":60}` gives `Clip "box" would overlap clip "title" on track "Main". The nearest free start is frame 90.`
 - from is not a whole number of frames: `{"clip":"box","from":1.5}` gives `Bad moveClip payload: from must be a whole number of frames (0 or more)`
+- a key of the clip would go before frame 0 (here box has a key 20 frames before its start): `{"clip":"box","from":10}` gives `Clip "box" has a key 20 frames before its start, which would go before frame 0. The nearest free start is frame 90.`
 
 ## moveClips
 
@@ -286,6 +287,7 @@ Refused, for example, when:
 - a clip would overlap a clip that stays: `{"clips":["box"],"by":-90}` gives `Clip "box" would overlap clip "title" on track "Main". The nearest move that fits every clip is by -30.`
 - a clip or one of its keys would go before frame 0: `{"clips":["box"],"by":-1000}` gives `A clip or one of its keys would go before frame 0. The nearest move that fits every clip is by -30.`
 - there is no track that many places away: `{"clips":["box"],"tracks":5}` gives `Clip "box" is on track 2 of 4: there is no track 5 below it. tracks may be -1 to 2.`
+- the track there is of a kind Kinetic doesn't know (here a track of kind "notes" below Main): `{"clips":["box"],"tracks":1}` gives `Track "notes" can't hold clips: its kind is not visual or audio. Fix it in project.json, or move the clips by another number of tracks.`
 
 ## trimClip
 

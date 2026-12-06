@@ -17,6 +17,7 @@ import {
   startOrderIndex,
   withClips,
 } from "./clips.js";
+import { withBoxKeyBefore } from "./example-project.js";
 import type { Operation, ProjectDoc } from "./types.js";
 
 export interface MoveClipPayload {
@@ -71,6 +72,11 @@ export const moveClip: Operation<MoveClipPayload> = {
       { when: "neither from nor track is given", payload: { clip: "box" } },
       { when: "it would overlap another clip", payload: { clip: "box", from: 60 } },
       { when: "from is not a whole number of frames", payload: { clip: "box", from: 1.5 } },
+      {
+        when: "a key of the clip would go before frame 0 (here box has a key 20 frames before its start)",
+        doc: (d) => withBoxKeyBefore(d),
+        payload: { clip: "box", from: 10 },
+      },
     ],
   },
   schema: z.object({

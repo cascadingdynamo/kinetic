@@ -79,7 +79,8 @@ describe("every public operation's about", () => {
           if (!fix?.field || (typeof fix.accepted !== "number" && typeof fix.accepted !== "string"))
             continue;
           const payload = withAt(r.payload, fix.field.split("."), fix.accepted);
-          const got = applyOperation(exampleProject(), { type, payload }, aboutContext());
+          const doc = structuredClone(r.doc ?? exampleProject());
+          const got = applyOperation(doc, { type, payload }, aboutContext());
           expect("problem" in got ? got.problem : null, `${r.when}, retried`).toBeNull();
         }
       });
@@ -93,7 +94,8 @@ describe("every public operation's about", () => {
             continue;
           for (const end of [range.lo, range.hi]) {
             const payload = withAt(r.payload, fix.field.split("."), end);
-            const got = applyOperation(exampleProject(), { type, payload }, aboutContext());
+            const doc = structuredClone(r.doc ?? exampleProject());
+            const got = applyOperation(doc, { type, payload }, aboutContext());
             const again = "problem" in got ? got.refusal?.code : undefined;
             expect(again, `${r.when}, retried with ${fix.field} ${end}`).not.toBe(fix.code);
           }
@@ -101,6 +103,16 @@ describe("every public operation's about", () => {
       });
     });
   }
+
+  it("documents the refusals only a changed example shows, each on its own project", () => {
+    // a refusal's doc (OperationRefusal.doc) reaches what the plain example can't hold
+    const codes = (t: string) =>
+      runAbout(getOperation(t) as Operation<unknown>).refusals.map((r) => r.refusal?.code);
+    expect(codes("moveClip")).toContain("clip.keyBeforeZero");
+    expect(codes("moveClips")).toContain("moveClips.unreadableTrack");
+    // the change is the refusal's own: the plain example is untouched
+    expect(JSON.stringify(exampleProject())).not.toContain("notes");
+  });
 
   it("documents a refusal with an accepted range, so the range guard reaches one", () => {
     const shapes = publicOperationTypes().flatMap((t) =>

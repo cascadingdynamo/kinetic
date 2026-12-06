@@ -148,6 +148,19 @@ export const moveClips: Operation<MoveClipsPayload> = {
         payload: { clips: ["box"], by: -1000 },
       },
       { when: "there is no track that many places away", payload: { clips: ["box"], tracks: 5 } },
+      {
+        when: 'the track there is of a kind Kinetic doesn\'t know (here a track of kind "notes" below Main)',
+        doc: (d) => ({
+          ...d,
+          tracks: (d.tracks as unknown[]).toSpliced(2, 0, {
+            id: "notes",
+            name: "Notes",
+            kind: "notes",
+            clips: [],
+          }),
+        }),
+        payload: { clips: ["box"], tracks: 1 },
+      },
     ],
   },
   schema: z.object({

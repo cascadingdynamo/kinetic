@@ -94,3 +94,35 @@ export function exampleProject(): ProjectDoc {
     checks: { muted: [{ check: "offscreen", clip: "box", reason: "it slides in from the left" }] },
   };
 }
+
+/**
+ * `d` (the example project) with a key on box 20 frames before box's start (frame 100, box starts
+ * at 120): a state a valid project may hold (a clip whose start was trimmed later), which the
+ * example doesn't, for the refusals that need it (`OperationRefusal.doc`).
+ */
+export function withBoxKeyBefore(d: ProjectDoc): ProjectDoc {
+  const tracks = (d.tracks as Record<string, unknown>[]).map((t) =>
+    t.id !== "main"
+      ? t
+      : {
+          ...t,
+          clips: (t.clips as Record<string, unknown>[]).map((c) =>
+            c.id !== "box"
+              ? c
+              : {
+                  ...c,
+                  props: {
+                    ...(c.props as Record<string, unknown>),
+                    w: {
+                      keyframes: [
+                        { id: "k_w0", frame: 100, value: 160 },
+                        { id: "k_w1", frame: 150, value: 200 },
+                      ],
+                    },
+                  },
+                },
+          ),
+        },
+  );
+  return { ...d, tracks };
+}

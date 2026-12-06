@@ -12,6 +12,8 @@ export interface AboutRun {
   refusals: {
     when: string;
     payload: unknown;
+    /** The project it ran on, when the refusal changed the example's (`OperationRefusal.doc`). */
+    doc?: Record<string, unknown>;
     reason: string | null;
     kind?: string;
     /** The refusal as agents get it (null reason: none). */
@@ -20,7 +22,8 @@ export interface AboutRun {
 }
 
 /**
- * Runs `op`'s example and documented refusals, each on a fresh `exampleProject()`, with the
+ * Runs `op`'s example and documented refusals, each on a fresh `exampleProject()` (as a refusal's
+ * `doc` changes it, when it has one), with the
  * built-in components as the component table and ids made in order. The generated operations doc prints these reasons,
  * so the doc says what the operation really says.
  */
@@ -36,10 +39,12 @@ export function runAbout(op: Operation<unknown>): AboutRun {
   return {
     example: "problem" in ex ? { ok: false, reason: ex.problem } : { ok: true },
     refusals: a.refusals.map((r) => {
-      const got = applyOperation(exampleProject(), { type: op.type, payload: r.payload }, ctx());
+      const doc = r.doc ? r.doc(exampleProject()) : exampleProject();
+      const got = applyOperation(doc, { type: op.type, payload: r.payload }, ctx());
       return {
         when: r.when,
         payload: r.payload,
+        ...(r.doc ? { doc } : {}),
         reason: "problem" in got ? got.problem : null,
         ...("problem" in got && got.kind ? { kind: got.kind } : {}),
         ...("problem" in got ? { refusal: got.refusal } : {}),

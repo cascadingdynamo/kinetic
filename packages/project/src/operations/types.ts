@@ -76,6 +76,13 @@ export interface OperationRefusal {
   /** When the operation is refused, as a clause ("the clip would overlap another"). */
   when: string;
   payload: unknown;
+  /**
+   * The example project as this refusal needs it, when it can't show it as it is (a track of a
+   * kind Kinetic doesn't know, which a valid project never holds; a key before a clip's start).
+   * Its result is the project the refusal, its reason in the generated doc and the retry guard
+   * run on. Say what it changed in `when`.
+   */
+  doc?: (example: ProjectDoc) => ProjectDoc;
   /** Default refusal rules this refusal is excused from (`refusalLint`), each with its written
       reason; counted by the lint's test, so the list only shrinks. */
   exceptions?: Partial<Record<RefusalRule, string>>;
