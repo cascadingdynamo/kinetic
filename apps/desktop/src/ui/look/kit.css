@@ -1667,6 +1667,8 @@ textarea {
   top: calc(var(--k-tlclip-y) * var(--k-geom-px) + var(--k-tlclip-inset));
   width: calc(var(--k-tlclip-w) * var(--k-geom-px));
   height: calc(var(--k-tl-lane-h) - var(--k-tlclip-inset) * 2);
+  /* a clip's redraw (a diamond lit by the playhead) stays inside it; not paint, which would clip */
+  contain: layout style;
 }
 .k-tlclip > .k-tip-anchor {
   position: absolute;

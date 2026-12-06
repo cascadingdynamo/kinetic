@@ -90,13 +90,15 @@
 .k-tl-lanes {
   min-width: 0;
 }
+/* moved by translate on its own layer: playing moves it every frame with no repaint of the lanes */
 .k-tl-playhead {
   position: absolute;
   top: 0;
   bottom: 0;
-  left: calc(var(--k-tl-x) * var(--k-geom-px));
+  left: 0;
   width: var(--k-line-w-strong);
-  translate: -50% 0;
+  translate: calc(var(--k-tl-x) * var(--k-geom-px) - 50%) 0;
+  will-change: translate;
   background: var(--k-accent);
   pointer-events: none;
 }
