@@ -25,6 +25,7 @@ const {
   handleSignal,
   resetSignalsForTest,
   removeScratch,
+  recordsTime,
   oomRetry,
   OUTSIDE_LOSS,
   retryArgs,
@@ -643,6 +644,46 @@ describe("running a file again after the out-of-memory killer took its test app 
     expect(result.code).toBe(130);
     // the need's reading, then the wait's first: the signal ended the pause, not its 2 s step
     expect(readings).toBe(2);
+  });
+
+  it("runWithOomRetry: a rerun is noted in the lock's log, and the run's time is not recorded (I3, M1)", async () => {
+    resetSignalsForTest();
+    const { launch, calls } = fakeLaunch([lostDrag, { code: 0 }]);
+    const events: Array<[string, Record<string, unknown>]> = [];
+    const result = await runWithOomRetry(launch, ["app-drag"], "flock", {
+      memory: () => ({ available: 100_000, total: 100_000 }),
+      log: () => {},
+      logEvent: (_env: unknown, event: string, fields: Record<string, unknown>) =>
+        events.push([event, fields]),
+      env: {},
+    });
+    removeScratch();
+    expect(calls).toHaveLength(2);
+    expect(result).toEqual({ code: 0, retried: true });
+    expect(events).toEqual([
+      ["oom-rerun", expect.objectContaining({ files: "app-drag.test.ts", result: "passed" })],
+    ]);
+    // M1: attempt 1, the wait and attempt 2 under one run's key would skew its estimate
+    expect(recordsTime(result)).toBe(false);
+    expect(recordsTime({ code: 0 })).toBe(true);
+    expect(recordsTime({ code: 1 })).toBe(false);
+  });
+
+  it("runWithOomRetry: a stress run never reruns: it counts every failure (I3 ruling)", async () => {
+    resetSignalsForTest();
+    const { launch, calls } = fakeLaunch([lostDrag, { code: 0 }]);
+    const events: string[] = [];
+    const result = await runWithOomRetry(launch, ["app-drag"], "held", {
+      memory: () => ({ available: 100_000, total: 100_000 }),
+      log: () => {},
+      logEvent: (_env: unknown, _event: string, fields: { result: string }) =>
+        events.push(fields.result),
+      env: { KINETIC_OOM_RERUN: "0" },
+    });
+    removeScratch();
+    expect(calls).toHaveLength(1);
+    expect(result).toEqual({ code: 1 });
+    expect(events).toEqual(["off: a stress run counts every failure"]);
   });
 
   it("the out-of-memory loss's words are the ones a lost page step fails with", () => {

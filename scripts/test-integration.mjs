@@ -29,6 +29,7 @@ import {
   jobMemoryMb,
   jobName,
   lastDuration,
+  logEvent,
   memoryNeed,
   memoryNow,
   parseHoldFlags,
@@ -185,13 +186,13 @@ function takeSignals() {
  * Ends the run with `code` once each guarded group it started is gone: the holder forgets
  * those groups first, so it never signals their numbers after this process exits (#170).
  */
-async function exitRun(lock, runs, code) {
+async function exitRun(lock, runs, code, retried = false) {
   for (const r of runs) if (r?.group && !groupAlive(r.group)) await lock.unguard(r.group);
   // an attempt cut short (a signal) leaves its notes: summed up here
   const losses = process.env[LOSSES_VAR];
   if (losses) for (const line of rendererLossSummary(readOr(losses))) console.error(`\n${line}`);
   removeScratch();
-  if (code === 0) lock.recordTime();
+  if (recordsTime({ code, retried })) lock.recordTime();
   process.exit(code);
 }
 
@@ -221,8 +222,8 @@ async function runDirect(lock, extra, env = process.env, realDisplay = false) {
         resolve(exitCodeFor(code, sig));
       });
     });
-  const { code } = await runWithOomRetry(launch, extra, lock.mode);
-  exitRun(lock, runs, code);
+  const { code, retried } = await runWithOomRetry(launch, extra, lock.mode);
+  exitRun(lock, runs, code, retried);
 }
 
 /** Exit code for a child that ended by a signal (128 + signal number, as a shell reports it). */
@@ -664,6 +665,15 @@ export function retryArgs(extra, files) {
   return [...out, ...files.map((f) => join(INTEGRATION_DIR, f))];
 }
 
+/** Set to "0" (the stress runner does), a run never runs its lost files again. */
+export const RERUN_VAR = "KINETIC_OOM_RERUN";
+
+/**
+ * Whether a run's time goes into the time history: only a pass in one attempt. A rerun's time
+ * (attempt 1, the wait for memory, attempt 2) would skew the run's estimate (#217 review, M1).
+ */
+export const recordsTime = ({ code, retried }) => code === 0 && !retried;
+
 /** How long a run waits for memory before running its lost files again. */
 const RETRY_MEMORY_WAIT_S = 600;
 
@@ -696,11 +706,12 @@ const fileList = (files) => files.join(", ");
  * only in files whose test app the out-of-memory killer ended (oomRetry), runs those files once
  * more after memory allows, and says so (#217). Not in CI (`mode` skip): no such killer there,
  * and the run's reporters stay as CI sets them. Resolves the run's exit code: the second
- * attempt's when there is one, 128 + the signal's number when a signal ended the wait between
- * them ({ code }).
+ * attempt's when there is one (then `retried`), 128 + the signal's number when a signal ended
+ * the wait between them ({ code, retried? }). Each rerun decision goes to the lock's log; a run
+ * with RERUN_VAR "0" (a stress run's) never reruns.
  */
 export async function runWithOomRetry(launch, extra, mode, o = {}) {
-  const { memory = memoryNow, log, onWait } = o;
+  const { memory = memoryNow, log, onWait, logEvent: note = logEvent, env = process.env } = o;
   const attempt = async (args) => {
     const losses = scratchPath("renderer-losses", "jsonl");
     const notes = mode === "skip" ? null : scratchPath("run-notes", "jsonl");
@@ -718,6 +729,18 @@ export async function runWithOomRetry(launch, extra, mode, o = {}) {
   const first = await attempt(extra);
   const files = mode === "skip" || ending ? null : oomRetry(first);
   if (!files) return { code: first.code };
+  // every rerun decision lasts in the lock's log (~/.cache/kinetic/heavy-lock.log): a machine
+  // that loses test apps every run shows there, not only in a scrolled-back console
+  const noteRerun = (result) =>
+    note(env, "oom-rerun", { checkout: basename(process.cwd()), files: fileList(files), result });
+  // a stress run is there to see every failure: it never reruns (its runs say what they lost)
+  if (env[RERUN_VAR] === "0") {
+    console.error(
+      `out of memory: ${fileList(files)} not run again: a stress run counts every failure`,
+    );
+    noteRerun("off: a stress run counts every failure");
+    return { code: first.code };
+  }
   console.error(
     `out of memory: every failure of this run is in ${fileList(files)}, whose test app the ` +
       "out-of-memory killer ended; running it once more when memory allows",
@@ -749,12 +772,16 @@ export async function runWithOomRetry(launch, extra, mode, o = {}) {
   });
   // the mode's own owner again (kwin keeps one for the whole run): a signal reaches attempt 2
   onSignal = owner;
-  if (ending) return { code: 128 + (osConstants.signals[ending] ?? 2) };
+  if (ending) {
+    noteRerun("stopped by a signal");
+    return { code: 128 + (osConstants.signals[ending] ?? 2) };
+  }
   if (!waited.ok) {
     console.error(
       `out of memory: still short after ${RETRY_MEMORY_WAIT_S / 60} min; ` +
         `${fileList(files)} not run again`,
     );
+    noteRerun(`no memory after ${RETRY_MEMORY_WAIT_S / 60} min`);
     return { code: first.code };
   }
   const again = await attempt(retryArgs(extra, files));
@@ -763,7 +790,8 @@ export async function runWithOomRetry(launch, extra, mode, o = {}) {
       ? `out of memory: ${fileList(files)} passed when run again; the failures above were the machine's, not the code's`
       : `out of memory: ${fileList(files)} failed again when run again (see above)`,
   );
-  return { code: again.code };
+  noteRerun(again.code === 0 ? "passed" : "failed again");
+  return { code: again.code, retried: true };
 }
 
 /** The time-history key of an integration run with these (vitest) arguments. */
@@ -803,9 +831,9 @@ async function runKwin(lock, kwin, extra) {
       rmSync(join(runtime, f), { force: true });
   };
   process.on("exit", cleanup);
-  const done = (code) => {
+  const done = (code, retried = false) => {
     cleanup();
-    exitRun(lock, [kwinRun, ...runs, vitestRun], code);
+    exitRun(lock, [kwinRun, ...runs, vitestRun], code, retried);
   };
   // Set before kwin starts, so a signal during startup cannot leak it. The test group gets
   // SIGTERM first and SIGKILL after a short grace period.
@@ -893,7 +921,8 @@ async function runKwin(lock, kwin, extra) {
         resolve(exitCodeFor(code, sig));
       });
     });
-  done((await runWithOomRetry(launch, extra, lock.mode)).code);
+  const { code, retried } = await runWithOomRetry(launch, extra, lock.mode);
+  done(code, retried);
 }
 
 async function runXvfb(lock, xvfb, extra) {
@@ -929,8 +958,8 @@ async function runXvfb(lock, xvfb, extra) {
         resolve(exitCodeFor(code, sig));
       });
     });
-  const { code } = await runWithOomRetry(launch, extra, lock.mode);
-  exitRun(lock, runs, code);
+  const { code, retried } = await runWithOomRetry(launch, extra, lock.mode);
+  exitRun(lock, runs, code, retried);
 }
 
 if (isMain(import.meta.url)) {
