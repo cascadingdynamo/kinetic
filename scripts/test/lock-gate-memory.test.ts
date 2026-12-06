@@ -32,6 +32,7 @@ function memoryGate(start: number) {
   let scheduled: (() => void) | null = null;
   const memory = gateMemory({
     memory: () => ({ available, total: TOTAL }),
+    measured: () => true,
     env: {},
     platform: "linux",
     now: () => t,
@@ -77,12 +78,21 @@ describe("appsThatFit: test apps that fit now, mid-run (#217)", () => {
 });
 
 describe("gateMemory: the gate's memory check", () => {
-  it("is off where the run's start check is off: KINETIC_MIN_MEM_MB set, or Windows", () => {
-    const off = (env: Record<string, string>, platform: string) =>
-      gateMemory({ memory: () => ({ available: 0, total: TOTAL }), env, platform });
+  it("is off where the run's start check is off (KINETIC_MIN_MEM_MB set, Windows), and without /proc/meminfo", () => {
+    const off = (env: Record<string, string>, platform: string, measured = true) =>
+      gateMemory({
+        memory: () => ({ available: 0, total: TOTAL }),
+        measured: () => measured,
+        env,
+        platform,
+      });
     expect(off({ KINETIC_MIN_MEM_MB: "0" }, "linux")).toBeNull();
     expect(off({}, "win32")).toBeNull();
     expect(off({}, "linux")).not.toBeNull();
+    // M4: no /proc/meminfo (macOS, a Linux without it): os.freemem() leaves out the cache and
+    // reads far too low, so every file would be held; the gate does not judge by it
+    expect(off({}, "darwin", false)).toBeNull();
+    expect(off({}, "linux", false)).toBeNull();
   });
 });
 
@@ -182,6 +192,7 @@ describe("createGate with memory: each file starts only when its test app fits",
     const lines: string[] = [];
     const memory = gateMemory({
       memory: () => ({ available: roomFor(0), total: TOTAL }),
+      measured: () => true,
       env: {},
       platform: "linux",
       now: () => t,

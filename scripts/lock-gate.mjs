@@ -16,6 +16,7 @@ import {
   biggestProcesses,
   duration,
   MEMORY_MB,
+  memoryMeasured,
   memoryNeed,
   memoryNow,
   memoryWaitLine,
@@ -31,12 +32,13 @@ export const MEMORY_WAIT_MS = 5 * 60_000;
 
 /**
  * The gate's memory check (#217), or null where it is off (KINETIC_MIN_MEM_MB set outright,
- * Windows): `look()` reads memory now ({ fit: more apps that fit, or null; haveMb; need: one more
+ * Windows, no /proc/meminfo to read): `look()` reads memory now ({ fit: more apps that fit, or null; haveMb; need: one more
  * app's need, as memoryNeed gives it }). The clock, the reading, the log and the re-check timer
  * are injectable, for its tests.
  */
 export function gateMemory({
   memory = memoryNow,
+  measured = () => memoryMeasured(),
   env = process.env,
   platform = process.platform,
   now = Date.now,
@@ -45,6 +47,9 @@ export function gateMemory({
   schedule = (fn, ms) => setTimeout(fn, ms).unref?.(),
 } = {}) {
   if (appsThatFit({ availableMb: 0, totalMb: 0, env, platform }) === null) return null;
+  // without /proc/meminfo the reading is os.freemem(), which leaves out the page cache and reads
+  // far too low: every file would be held, so the gate does not judge memory there
+  if (!measured()) return null;
   return {
     look: () => {
       const m = memory();

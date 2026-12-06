@@ -1640,6 +1640,16 @@ export function memoryNow(env = process.env) {
   return { available: Math.floor(freemem() / 2 ** 20), total: Math.floor(totalmem() / 2 ** 20) };
 }
 
+/** Whether memoryNow reads /proc/meminfo (true) or falls back to os.freemem(), which reads low. */
+export function memoryMeasured(env = process.env) {
+  try {
+    const m = meminfoMb(readFileSync(env.KINETIC_TEST_MEMINFO || "/proc/meminfo", "utf8"));
+    return m.available !== null && m.total !== null;
+  } catch {
+    return false;
+  }
+}
+
 /** The memory available now, in MB. */
 export const availableMb = () => memoryNow().available;
 
