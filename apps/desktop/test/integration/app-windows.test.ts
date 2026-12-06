@@ -549,6 +549,43 @@ describe.skipIf(!realExtraWindows())("each window's keys, overlays, toasts and q
     await app.waitFor("document.activeElement === window.__mark", {
       label: "main's focus came back",
     });
+    // without raising main: the window the user answered in keeps the OS focus (review M2)
+    expect(await w.focused()).toBe(true);
+  });
+
+  it("a blocked window whose focused control went away meanwhile gets its fallback (M2)", async () => {
+    app = await launchApp({ size: [1000, 700] });
+    // a control of main's that a test can take away (none of the app's own may vanish mid-test)
+    await app.ui(`(() => {
+      const b = document.createElement("button");
+      b.id = "t-gone";
+      document.querySelector(".k-app").append(b);
+      b.focus();
+      return document.activeElement === b;
+    })()`);
+    await openFocused(app, "test.one");
+    const w = app.win("test.one");
+    await app.ui(
+      "void window.__kineticTest.confirm({ title: 'Discard?', action: 'Discard' }).then((y) => { window.__answer = y; }); true",
+    );
+    await app.waitFor(BLOCKED);
+    await app.ui("document.getElementById('t-gone').remove(); true");
+    await vi.waitFor(
+      async () =>
+        expect(await w.ui("!!document.querySelector('dialog[open] [data-confirm-cancel]')")).toBe(
+          true,
+        ),
+      { timeout: INPUT_WAIT_MS },
+    );
+    await w.ui("document.querySelector('[data-confirm-cancel]').click()");
+    await app.waitFor("window.__answer === false");
+    await app.waitFor(`!${BLOCKED}`);
+    // main's own fallback took it: never the page's body, never the pop-out's focus
+    await app.waitFor(
+      "!!document.activeElement && document.activeElement !== document.body && document.querySelector('.k-app').contains(document.activeElement)",
+      { label: "main's fallback took the focus" },
+    );
+    expect(await w.focused()).toBe(true);
   });
 
   it("a toast raised by a command run in a pop-out shows there, and goes with it", async () => {
