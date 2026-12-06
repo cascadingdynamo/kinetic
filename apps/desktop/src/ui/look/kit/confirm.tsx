@@ -349,8 +349,10 @@ export function ask(
 export function confirmEdit(options: ConfirmEditOptions): Promise<void> {
   const { edit, by = "you", askSetting: def, ...question } = options;
   return queued(async (depth) => {
+    // the edit and the saved box run as this question's action: a question they ask (a setting
+    // guard's) is shown over it, never queued behind it on this line, which waits for them
     if (def !== undefined && getValue(def.id) === false) {
-      await applyOp(edit, by);
+      await queue.duringAction(depth, () => applyOp(edit, by));
       return;
     }
     const { yes, ticked } = await show(
@@ -359,7 +361,9 @@ export function confirmEdit(options: ConfirmEditOptions): Promise<void> {
       def !== undefined ? t("kit.confirm.dontAsk") : undefined,
     );
     if (!yes) return;
-    if (ticked && def) await saveSetting(def, false);
-    await applyOp(edit, by);
+    await queue.duringAction(depth, async () => {
+      if (ticked && def) await saveSetting(def, false);
+      await applyOp(edit, by);
+    });
   });
 }
