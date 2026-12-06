@@ -9,6 +9,7 @@ import { randomBytes } from "node:crypto";
 import { readlinkSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import * as fsp from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
+import { fitFileName } from "../shared/file-name.js";
 
 /**
  * The one seam for the app's file work: the settings stores, the migration and the project
@@ -344,7 +345,14 @@ export async function writeTextAtomic(
     // a new file: the default mode
   }
   // unique per write: two writes at once never share a temp file
-  const tmp = `${file}.${process.pid}.${(++tmpCount).toString(36)}${randomBytes(4).toString("hex")}.tmp`;
+  // cut short beside a long name (a settings export's, from the save dialog; #257)
+  const tmp = join(
+    dirname(file),
+    fitFileName(
+      basename(file),
+      `.${process.pid}.${(++tmpCount).toString(36)}${randomBytes(4).toString("hex")}.tmp`,
+    ),
+  );
   try {
     await io.writeFile(tmp, text);
     if (mode !== undefined) await io.chmod(tmp, mode).catch(() => {});

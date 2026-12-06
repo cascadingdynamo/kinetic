@@ -184,6 +184,32 @@ describe("claimPartial", () => {
   );
 });
 
+describe("claimPartial, a long output name (#257)", () => {
+  /** The longest name an export may write to: room for `.partial` and a moved-aside copy's suffix. */
+  const longest = (ext: string) => `${"a".repeat(255 - 38 - ext.length)}${ext}`;
+
+  it("refuses a name with no room for <out>.partial and its moved-aside copy, writing nothing", async () => {
+    for (const name of [`${"a".repeat(214)}.mp4`, `${"汉".repeat(80)}.mp4`]) {
+      const o = join(dir, name);
+      await expect(claimPartial(o, { alive: dead })).rejects.toThrow(
+        `cannot write ${o}: the name is too long. The export writes ${name}.partial beside it first, and that name must fit too. Choose a shorter name.`,
+      );
+      expect(files()).toEqual([]);
+    }
+  });
+
+  it("the longest name it takes exports, and a leftover beside it is still cleared", async () => {
+    out = join(dir, longest(".mp4"));
+    partial = `${out}.partial`;
+    writeFileSync(partial, mark(999_999)); // a killed export's: moved aside, then removed
+    const c = await claim();
+    await writeVideo(c.handle, video);
+    await c.finish(out);
+    expect(readFileSync(out)).toEqual(video);
+    expect(files()).toEqual([longest(".mp4")]);
+  });
+});
+
 describe("claimPartial, two exports judging one leftover at once", () => {
   it("never removes the file another export made after this one judged the old one left over", async () => {
     // A and B both judged the killed export's file "stale"; A removed it and made its own first

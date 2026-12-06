@@ -14,3 +14,20 @@ const utf8 = new TextEncoder();
 export function fileNameFits(name: string): boolean {
   return utf8.encode(name).length <= FILE_NAME_MAX;
 }
+
+/**
+ * `name` followed by `suffix`, with `name` cut short (between whole characters) when the two
+ * would not fit: for a temp file beside a file whose name the user chose. Nothing may look such a
+ * temp file up by the full name, since it can be cut.
+ */
+export function fitFileName(name: string, suffix: string): string {
+  if (fileNameFits(name + suffix)) return name + suffix;
+  let room = FILE_NAME_MAX - utf8.encode(suffix).length;
+  let kept = "";
+  for (const ch of name) {
+    room -= utf8.encode(ch).length;
+    if (room < 0) break;
+    kept += ch;
+  }
+  return kept + suffix;
+}
