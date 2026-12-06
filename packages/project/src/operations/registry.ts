@@ -16,6 +16,7 @@ import { replaceClips } from "./replace-clips.js";
 import { replaceDocument } from "./replace-document.js";
 import { restoreAsset } from "./restore-asset.js";
 import { restoreMembers } from "./restore-members.js";
+import { restorePref } from "./restore-pref.js";
 import { restoreValue } from "./restore-value.js";
 import { setAnimated } from "./set-animated.js";
 import { setClipGroup } from "./set-clip-group.js";
@@ -35,6 +36,7 @@ import { updateSettings } from "./update-settings.js";
 const operations = new Map<string, Operation<unknown>>(
   [
     setProjectPref,
+    restorePref,
     addClip,
     removeClip,
     moveClip,

@@ -4,7 +4,7 @@
  * is migrated first, once (`settings-migrate.ts`). Loading never stops the app.
  */
 
-import { isPlainJson } from "@kinetic/project";
+import { isPlainJson, prefCallOf } from "@kinetic/project";
 import { type Notice, sameNotice } from "../shared/notices.js";
 import { CORE_SETTINGS, LANGUAGE_ID } from "../shared/settings/core.js";
 import {
@@ -435,13 +435,14 @@ export function clampBounds(
 }
 
 /**
- * Why a `setProjectPref` call (a change, or the undo of one) can't be written, or null: a core
+ * Why a pref call (`prefCallOf`: a setProjectPref change, or its undo, which may be the internal
+ * restorePref) can't be written, or null: a core
  * project setting's value must pass its own schema, and an id its shape, as `settings:set` checks.
  * Any other call: null. The app's writes (ipc.ts) and `kinetic apply` both check with it.
  */
 export function projectPrefProblem(call: { type: string; payload: unknown }): string | null {
-  const p = call.payload as { id?: unknown; value?: unknown } | null;
-  if (call.type !== "setProjectPref" || typeof p?.id !== "string") return null;
+  const p = prefCallOf(call);
+  if (p === null) return null;
   try {
     checkScopedWrite("project", p.id, "value" in p ? { value: p.value } : undefined);
     return null;

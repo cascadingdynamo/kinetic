@@ -560,12 +560,22 @@ describe("undo is byte for byte while the file is as the change left it (I2)", (
     const start = project(`{ "acme.a.b": ${"[".repeat(101)}1${"]".repeat(101)} }`);
     const { undone } = await doThenUndo(start, set("acme.a.b", 1));
     expect(undone).toBe(start);
-    // without the bytes, the undo is held to its own rules
-    writeFileSync(file(), start);
-    const r = await applyProjectOperation(dir, set("acme.a.b", 1));
-    if (!("inverse" in r)) throw new Error(r.reason);
-    const u = await applyProjectOperation(dir, r.inverse);
-    expect(u).toMatchObject({ problem: { key: "project.write.refused" } });
+  });
+
+  it("a value Kinetic wouldn't write comes back out of order too: undo of the first of two changes (#261)", async () => {
+    // two-track undo: a later change to another pref stays, so the file isn't the kept bytes
+    const deep = `${"[".repeat(101)}1${"]".repeat(101)}`;
+    writeFileSync(file(), project(`{ "acme.a.b": ${deep}, "acme.a.c": 1 }`));
+    const first = await applyProjectOperation(dir, set("acme.a.b", 1));
+    if (!("inverse" in first)) throw new Error(first.reason);
+    const second = await applyProjectOperation(dir, set("acme.a.c", 2));
+    if (!("inverse" in second)) throw new Error(second.reason);
+    const u = await applyProjectOperation(dir, first.inverse, {}, undefined, first.exact);
+    if (!("inverse" in u)) throw new Error(u.reason);
+    const prefs = JSON.parse(read()).prefs;
+    expect(JSON.stringify(prefs["acme.a.b"])).toBe(deep);
+    expect(prefs["acme.a.c"]).toBe(2);
+    expect(Object.keys(prefs)).toEqual(["acme.a.b", "acme.a.c"]);
   });
 
   it("an edit on disk since the change: undo falls back to the operation and keeps the edit", async () => {

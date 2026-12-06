@@ -157,6 +157,11 @@ describe("touchedValues over random edits", () => {
 });
 
 describe("undoReach: what undo calls put back whole (Task 18 fix round 1)", () => {
+  it("a restored pref reaches its pref, as a set one does (#261)", () => {
+    expect(
+      undoReach([{ type: "restorePref", payload: { id: "acme.a.b", value: 1, index: 0 } }]),
+    ).toEqual(undoReach([{ type: "setProjectPref", payload: { id: "acme.a.b", value: 1 } }]));
+  });
   it("a restored value reaches its whole path, every key of an animated prop", () => {
     expect(
       undoReach([

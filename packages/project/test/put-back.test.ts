@@ -180,6 +180,7 @@ const ROWS: Record<string, Broken[] | string> = {
   restoreValue: "internal: the undo step itself (setProp's row runs it)",
   restoreMembers: "internal: the undo step itself (removeModifier's only-modifier row runs it)",
   restoreAsset: "internal: the undo step itself (removeAsset's rows run it)",
+  restorePref: "internal: the undo step itself (setProjectPref's row runs it)",
   replaceClips: "internal: the undo step itself (splitClip's and trimClip's undo)",
   replaceDocument: "internal outside edit: exempt from the shared rules, its undo the old document",
 };

@@ -16,6 +16,7 @@ import {
 } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { applyCalls, formatApplied, formatRefusal, readBatch } from "../../src/main/cli-apply.js";
+import { projectPrefProblem } from "../../src/main/settings.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
 
 let dir: string;
@@ -114,6 +115,14 @@ describe("readBatch", () => {
     expect(readBatch('[{"type":"removeClip"}]')).toMatchObject({
       refusal: { index: 0, type: "removeClip", at: "[0].payload" },
     });
+  });
+
+  it("checks a restorePref undo of a core project setting as a set one (#261)", () => {
+    const bad = { id: "kinetic.project.snapshotsKept", value: "lots", index: 0 };
+    expect(projectPrefProblem({ type: "restorePref", payload: bad })).toEqual(
+      projectPrefProblem({ type: "setProjectPref", payload: { id: bad.id, value: bad.value } }),
+    );
+    expect(projectPrefProblem({ type: "restorePref", payload: bad })).not.toBeNull();
   });
 
   it("refuses a core project setting with a bad value, as the app does", () => {

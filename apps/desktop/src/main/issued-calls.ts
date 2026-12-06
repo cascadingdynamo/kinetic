@@ -1,6 +1,6 @@
 /**
  * The undo calls main handed out (#205, plan Task 18). The page may ask for any public operation,
- * but an internal one (`restoreValue`, `restoreMembers`, `restoreAsset`, `replaceClips`: undo steps;
+ * but an internal one (`restoreValue`, `restoreMembers`, `restoreAsset`, `restorePref`, `replaceClips`: undo steps;
  * `replaceDocument`: outside edits and snapshot restores) only when main itself issued exactly
  * that call, as the inverse of a write it answered (or of an outside save it told), to the project
  * open now. So the page can undo and redo what was written, and nothing else through those doors.

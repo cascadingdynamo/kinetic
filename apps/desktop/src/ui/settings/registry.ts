@@ -15,7 +15,7 @@
  * back (hard rule 3).
  */
 
-import { isPlainJson } from "@kinetic/project";
+import { isPlainJson, prefCallOf } from "@kinetic/project";
 import { ipcMessage } from "../../shared/project-error.js";
 import {
   CORE_SECTIONS,
@@ -343,10 +343,9 @@ export function clearProjectValues(): void {
 
 // An undo or redo of a pref shows its value at once; the watcher's reload confirms it.
 onOperationApplied((call) => {
-  if (call.type !== "setProjectPref" || !projectOpen) return;
-  const p = call.payload as { id?: unknown; value?: unknown };
-  if (typeof p?.id !== "string") return;
-  const next = Object.hasOwn(p, "value") ? { value: p.value } : undefined;
+  const p = prefCallOf(call);
+  if (p === null || !projectOpen) return;
+  const next = "value" in p ? { value: p.value } : undefined;
   stored = withValue(stored, "project", p.id, next);
   announce();
 });

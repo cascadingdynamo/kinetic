@@ -52,6 +52,7 @@ export { type ReplaceClipsPayload, replaceClips } from "./replace-clips.js";
 export { type ReplaceDocumentPayload, replaceDocument } from "./replace-document.js";
 export { type RestoreAssetPayload, restoreAsset } from "./restore-asset.js";
 export { type RestoreMembersPayload, restoreMembers } from "./restore-members.js";
+export { type RestorePrefPayload, restorePref } from "./restore-pref.js";
 export { type RestoreValuePayload, restoreValue } from "./restore-value.js";
 export { type SetAnimatedPayload, setAnimated } from "./set-animated.js";
 export { type SetClipGroupPayload, setClipGroup } from "./set-clip-group.js";
@@ -62,6 +63,7 @@ export {
   isSettingId,
   MAX_PREF_BYTES,
   MAX_PREF_DEPTH,
+  prefCallOf,
   type SetProjectPrefPayload,
   setProjectPref,
 } from "./set-project-pref.js";
@@ -164,7 +166,7 @@ export function applyBatch(
   doc: ProjectDoc,
   calls: readonly OperationCall[],
   ctx: OperationContext,
-  o: BatchOptions = {},
+  o: ApplyBatchOptions = {},
 ): { doc: ProjectDoc; inverse: OperationCall[] } | OperationProblem {
   return withCheckCache(() => {
     const r = batchOnce(doc, calls, ctx);
@@ -174,12 +176,13 @@ export function applyBatch(
 }
 
 /** What a batch may know besides its calls. */
-export interface BatchOptions {
+export interface ApplyBatchOptions {
   /**
    * The document an undo (or redo) returns to, when the caller holds it: main, from the bytes it
-   * kept of the change being undone (never from the page). A batch whose result is exactly this
-   * document is accepted even when its own rules refuse it: what it gives back is what the file
-   * held, broken or not (#259).
+   * kept of the change being undone (never from the page), and only with the very undo calls it
+   * issued with those bytes (`issued.exactFor`): with any other calls the batch could write any
+   * document main once held. A batch whose result is exactly this document is accepted even
+   * when its own rules refuse it: what it gives back is what the file held, broken or not (#259).
    */
   returnsTo?: ProjectDoc;
 }
@@ -285,10 +288,10 @@ function resultProblem(
  * rule 3). The undo is judged against the document it returns to (#259): one whose result is
  * exactly `before` is always allowed, even when `before` was already broken (a hand-written
  * asset, clip or pref the change removed or fixed), since all it brings back is what the file
- * held; nothing in it is new. Any other undo is held to its own rules on `after`, as it will be
- * when it runs: its shape, `validate`, then the shared rules and `check` on its result. (An undo
- * its rules accept but that gives back another document is not refused: some give back the same
- * values in another key order or without an empty `prefs`, #259's follow-up.)
+ * held; nothing in it is new. Any other undo is refused (#261): with the reason its own rules
+ * give on `after` (its shape, `validate`, then the shared rules and `check` on its result), else
+ * that it wouldn't give the project back as it was. So `invert`'s contract (the undo gives back
+ * the document exactly, key order included) is checked on every change, not only in its tests.
  */
 function undoProblem(
   before: ProjectDoc,
@@ -310,7 +313,8 @@ function undoProblem(
   const reason = op.validate(after, parsed.data, ctx);
   if (reason !== null) return reasonText(reason);
   const broken = resultProblem(op, after, parsed.data, back, ctx);
-  return broken === null ? null : reasonText(broken);
+  if (broken !== null) return reasonText(broken);
+  return "it wouldn't give back the project as it was";
 }
 
 /**
@@ -354,7 +358,7 @@ export function applyBatchToText(
   text: string,
   calls: readonly OperationCall[],
   ctx: OperationContext,
-  o: BatchOptions = {},
+  o: ApplyBatchOptions = {},
 ):
   | {
       text: string;

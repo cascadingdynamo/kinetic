@@ -251,6 +251,7 @@ export function undoReach(calls: readonly { type: string; payload: unknown }[]):
         }
         break;
       case "setProjectPref":
+      case "restorePref":
         if (typeof p.id === "string") out.push({ path: ["prefs", p.id] });
         break;
     }

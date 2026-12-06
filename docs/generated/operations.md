@@ -12,7 +12,7 @@ Every change to a project's project.json is an operation: a call `{ "type": ...,
 - Asset paths are relative to the project folder, with "/" between folders.
 - The result must not have a validation error the project didn't have, and the change must be one Kinetic can undo; otherwise nothing changes and the reason says why.
 - A batch is all or nothing: if one call is refused, none is applied, and the reason starts `Change <n> of <total> (<type>):`.
-- Internal operations (`replaceClips`, `restoreValue`, `restoreMembers`, `restoreAsset`, `replaceDocument`) are the app's own undo steps and outside edits: they are refused by `kinetic apply` and never offered to agents or extensions.
+- Internal operations (`restorePref`, `replaceClips`, `restoreValue`, `restoreMembers`, `restoreAsset`, `replaceDocument`) are the app's own undo steps and outside edits: they are refused by `kinetic apply` and never offered to agents or extensions.
 
 ## The example project
 

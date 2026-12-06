@@ -481,6 +481,7 @@ const NO_CLIP_CHANGE: Record<string, string> = {
   addAsset: "changes only assets",
   removeAsset: "changes only assets",
   restoreAsset: "changes only assets",
+  restorePref: "changes only prefs",
   updateSettings: "changes only settings",
   muteCheck: "changes only checks",
   unmuteCheck: "changes only checks",
@@ -531,6 +532,8 @@ const INTERNAL: Record<string, string> = {
   restoreValue: "the undo of the value operations; checks no prop definition",
   restoreMembers: "the undo of the meta, modifier, settings and check operations",
   restoreAsset: "the undo of removeAsset; may put back a path the file already held (#206)",
+  restorePref:
+    "the undo of setProjectPref where a setProjectPref would not give the document back exactly (#261)",
   replaceDocument: "outside edits and snapshot restores; replaces the whole document",
 };
 

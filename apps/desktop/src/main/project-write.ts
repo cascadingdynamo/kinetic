@@ -50,6 +50,7 @@ import {
   type OperationContext,
   type ProjectDoc,
   parseProjectText,
+  prefCallOf,
   type Refusal,
   type Touched,
   touchedValues,
@@ -273,7 +274,7 @@ function checkProject(text: string, calls: readonly OperationCall[]): ProjectWri
       `project.json has errors: ${first.message} (at ${first.path.join(".") || "the top"})`,
     );
   const prefs = isObject(parsed.json) ? parsed.json.prefs : undefined;
-  if (calls.some((c) => c.type === "setProjectPref") && prefs !== undefined && !isObject(prefs))
+  if (calls.some((c) => prefCallOf(c) !== null) && prefs !== undefined && !isObject(prefs))
     return refuse(
       { key: "project.write.prefsNotObject" },
       '"prefs" in project.json is not an object',
@@ -341,9 +342,11 @@ function baseText(text: string): { text: string; upgrade: boolean } | ProjectWri
 
 /** The pref id the batch's first pref call names, for the "can't be undone" message. */
 function prefIdOf(calls: readonly OperationCall[]): string {
-  const call = calls.find((c) => c.type === "setProjectPref");
-  const id = (call?.payload as { id?: unknown } | null | undefined)?.id;
-  return typeof id === "string" ? id : "";
+  for (const c of calls) {
+    const p = prefCallOf(c);
+    if (p !== null) return p.id;
+  }
+  return "";
 }
 
 const hashOf = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
