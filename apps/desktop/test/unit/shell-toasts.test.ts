@@ -106,31 +106,32 @@ describe("the toast timers", () => {
   });
 });
 
-describe("a toast stays in its window (plan Task 5)", () => {
-  it("is raised in the current window, shown only there, and goes with that window", async () => {
+describe("where a toast shows (plan Task 5; owner, review G2)", () => {
+  it("a command run in a window toasts there; anything else in main, whichever window is current; a window's toasts go with it", async () => {
     const { useStore } = await import("../../src/ui/store.js");
-    const { MAIN_WINDOW, setWindowScope, windowClosed } = await import(
+    const { MAIN_WINDOW, runInWindow, setWindowScope, windowClosed } = await import(
       "../../src/ui/window-scope.js"
     );
     const { toastsIn } = await import("../../src/ui/shell/Toasts.js");
-    let current = "panel:1";
     const off = setWindowScope({
-      current: () => current,
+      // the pop-out has the focus throughout
+      current: () => "panel:1",
       kindOf: (k) => k,
       documentOf: () => undefined,
       drawsUi: () => true,
       focus: () => {},
     });
     useStore.setState({ toasts: [] });
-    useStore.getState().toast(userText("in the pop-out"));
-    current = MAIN_WINDOW;
-    useStore.getState().toast(userText("in main"));
+    // a command run from the pop-out's keys or palette
+    runInWindow("panel:1", () => useStore.getState().toast(userText("from the pop-out")));
+    // background work (an autosave, an agent): main, though the pop-out is current
+    useStore.getState().toast(userText("saved"));
     const all = useStore.getState().toasts;
-    expect(toastsIn(all, "panel:1").map((t) => t.text)).toEqual(["in the pop-out"]);
-    expect(toastsIn(all, MAIN_WINDOW).map((t) => t.text)).toEqual(["in main"]);
+    expect(toastsIn(all, "panel:1").map((t) => t.text)).toEqual(["from the pop-out"]);
+    expect(toastsIn(all, MAIN_WINDOW).map((t) => t.text)).toEqual(["saved"]);
     // closing the window drops its toasts; none moves to main
     windowClosed("panel:1");
-    expect(useStore.getState().toasts.map((t) => t.text)).toEqual(["in main"]);
+    expect(useStore.getState().toasts.map((t) => t.text)).toEqual(["saved"]);
     off();
     useStore.setState({ toasts: [] });
   });

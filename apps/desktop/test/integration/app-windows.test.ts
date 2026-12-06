@@ -588,7 +588,7 @@ describe.skipIf(!realExtraWindows())("each window's keys, overlays, toasts and q
     expect(await w.focused()).toBe(true);
   });
 
-  it("a toast raised by a command run in a pop-out shows there, and goes with it", async () => {
+  it("a toast raised by a command run in a pop-out shows there, and goes with it; background toasts show in main", async () => {
     app = await launchApp({ size: [800, 600] });
     await app.ui(`window.__kineticTest.commands.registerCommand({
       id: "test.toast",
@@ -605,13 +605,19 @@ describe.skipIf(!realExtraWindows())("each window's keys, overlays, toasts and q
       timeout: INPUT_WAIT_MS,
     });
     expect(await app.ui(TOAST)).toEqual([]);
+    // background work (not a command run in a window) toasts in main, though the pop-out has
+    // the focus (owner, review G2)
+    expect(await w.focused()).toBe(true);
+    await app.ui(`(window.__kineticPreview.store.getState().toast("Saved"), 0)`);
+    await app.waitFor(`${TOAST}.includes("Saved")`, { label: "the background toast in main" });
+    expect(await w.ui(TOAST)).toEqual(["From the pop-out"]);
     // closing the window drops its toasts; none moves to main
     await app.ui(`${W}.close("test.one")`);
     await vi.waitFor(async () => expect(await app?.windows()).toEqual([]), {
       timeout: INPUT_WAIT_MS,
     });
-    expect(await app.ui(`${STORE}.toasts.length`)).toBe(0);
+    expect(await app.ui(`${STORE}.toasts.map((t) => t.text)`)).toEqual(["Saved"]);
     await app.settle();
-    expect(await app.ui(TOAST)).toEqual([]);
+    expect(await app.ui(TOAST)).toEqual(["Saved"]);
   });
 });

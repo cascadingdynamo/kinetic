@@ -10,7 +10,7 @@ import { t } from "../shared/strings/index.js";
 import type { LoadPayload } from "../worker/protocol.js";
 import type { ToastAction, ToastTone } from "./look/kit/Toast.js";
 import type { Text } from "./look/kit/text.js";
-import { onWindowClosed, uiWindowKey } from "./window-scope.js";
+import { MAIN_WINDOW, onWindowClosed, runningInWindow, uiWindowOf } from "./window-scope.js";
 
 export type Speed = 1 | 2 | 4 | -1 | -2 | -4;
 /**
@@ -279,8 +279,11 @@ export const useStore = create<StoreState>()((set, get) => ({
   },
 
   toast(text, tone, actions) {
-    // a bare window (the clean preview) draws no toasts: they show in main then
-    const at = uiWindowKey();
+    // A command run from a window's keys or palette toasts in that window; anything else
+    // (an autosave, an agent, background work) in main (owner, review G2). A bare window (the
+    // clean preview) draws no toasts: they show in main then.
+    const ran = runningInWindow();
+    const at = ran === undefined ? MAIN_WINDOW : uiWindowOf(ran);
     set((s) => ({
       // The same words again in the same window replace the old toast (a burst of saves shows
       // one, not a stack).
