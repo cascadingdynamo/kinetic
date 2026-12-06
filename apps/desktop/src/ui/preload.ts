@@ -1,6 +1,11 @@
 /** Sandboxed preload of the UI window: the only door from the page to the app (`window.kinetic`). */
 import { contextBridge, ipcRenderer, webUtils } from "electron";
-import type { KineticBridge, OpenFailure, ProjectPayload } from "../shared/bridge.js";
+import type {
+  KineticBridge,
+  OpenFailure,
+  ProjectOutsideChange,
+  ProjectPayload,
+} from "../shared/bridge.js";
 import { DIAGNOSTICS_CHANNEL, DIAGNOSTICS_WORKER_CHANNEL } from "../shared/diagnostics-channel.js";
 import { factsFromArgv } from "../shared/machine-facts.js";
 import type { Notice } from "../shared/notices.js";
@@ -105,6 +110,13 @@ const bridge: KineticBridge = {
       ipcRenderer.send("project:listening");
       return () => {
         ipcRenderer.off("project:payload", on);
+      };
+    },
+    onOutside(cb) {
+      const on = (_e: unknown, c: ProjectOutsideChange) => cb(c);
+      ipcRenderer.on("project:outside", on);
+      return () => {
+        ipcRenderer.off("project:outside", on);
       };
     },
     onError(cb) {

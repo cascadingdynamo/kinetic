@@ -54,6 +54,7 @@ beforeEach(async () => {
       output: { append: async () => {} },
       project: {
         onError: () => () => {},
+        onOutside: () => () => {},
         onPayload: (cb: (p: ProjectPayload) => void) => {
           push = cb;
           return () => {};

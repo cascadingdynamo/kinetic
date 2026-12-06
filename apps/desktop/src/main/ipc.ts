@@ -29,6 +29,7 @@ import type {
   LastSession,
   OpenResult,
   ProjectBatchMeta,
+  ProjectOutsideChange,
   ProjectPayload,
 } from "../shared/bridge.js";
 import { type Notice, sameNotice } from "../shared/notices.js";
@@ -51,7 +52,12 @@ import type { OutputRun } from "./output-log.js";
 import { PageComponentTable } from "./page-component-table.js";
 import { LocalPrefsError, ProjectLocalPrefs } from "./project-local.js";
 import { ProjectSession } from "./project-session.js";
-import { applyProjectBatch, forgetProjectBytes } from "./project-write.js";
+import {
+  applyProjectBatch,
+  forgetProjectBytes,
+  type OutsideChange,
+  outsideExact,
+} from "./project-write.js";
 import {
   addRecent,
   checkPlainJson,
@@ -506,23 +512,53 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     });
   };
 
+  /**
+   * Tells the page of another program's save (plan Task 19): its exact undo's bytes are kept and
+   * its undo call becomes one main issued (#205), then the page records one outside entry.
+   */
+  function publishOutside(c: OutsideChange, wc: WebContents): void {
+    const exact = outsideExact(c);
+    issued.remember(c.inverse);
+    services.diagnostics?.recordOperation(operationRecord(c.inverse, "outside", "change"));
+    if (wc.isDestroyed()) return;
+    const change: ProjectOutsideChange = {
+      write: c.write,
+      inverse: c.inverse,
+      touched: c.touched,
+      exact,
+    };
+    wc.send("project:outside", change);
+  }
+
   async function openProject(dir: string, wc: WebContents): Promise<OpenResult> {
     const mine = ++latest;
     let payload: ProjectPayload | undefined;
     let next: ProjectSession;
     let opened = false;
+    /** Outside saves the new session saw before it became the open one: told after its open. */
+    const early: OutsideChange[] = [];
     try {
-      next = await ProjectSession.open(dir, (p) => {
-        if (!opened) {
-          payload = p; // the opening payload: held until this open is known to be the newest
-          return;
-        }
-        // Later payloads are the watcher's (reload, gone): straight to the page.
-        if (session !== next || wc.isDestroyed()) return;
-        // A page reload gets the last good project again, as an open.
-        if (p.load) lastPayload = { ...p, changed: [], reason: "open" };
-        wc.send("project:payload", p);
-      });
+      next = await ProjectSession.open(
+        dir,
+        (p) => {
+          if (!opened) {
+            payload = p; // the opening payload: held until this open is known to be the newest
+            return;
+          }
+          // Later payloads are the watcher's (reload, gone): straight to the page.
+          if (session !== next || wc.isDestroyed()) return;
+          // A page reload gets the last good project again, as an open.
+          if (p.load) lastPayload = { ...p, changed: [], reason: "open" };
+          wc.send("project:payload", p);
+        },
+        {
+          ...(services.io ? { io: services.io } : {}),
+          onOutside: (c) => {
+            if (!opened || session !== next) early.push(c);
+            else publishOutside(c, wc);
+          },
+        },
+      );
       opened = true;
     } catch (e) {
       const message = ipcMessage(e);
@@ -565,6 +601,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       ...payload,
       localPrefs: { ...loaded.prefs.values() },
     });
+    for (const c of early.splice(0)) publishOutside(c, wc);
     await services.settings.state
       .update({
         recent: addRecent(services.settings.state.get().recent, next.dir),
@@ -742,6 +779,8 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
         meta.exact,
         // the ids the page made, so main writes the clip the page shows
         seededContext(createOperationContext(components.get()), meta.ids ?? []),
+        // another program's save it finds is told first; ours is numbered as it is written
+        s.writeWatch(),
       );
       if ("problem" in r) {
         services.diagnostics?.log("warn", "A project change wasn't saved", {
@@ -755,7 +794,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       if (!r.exact) return { inverse: r.inverse, touched: r.touched };
       services.diagnostics?.recordOperation(operationRecord(calls, meta.by, meta.step ?? "change"));
       // numbered by the session it was written for (see ProjectPayload.writes)
-      return { inverse: r.inverse, touched: r.touched, write: s.noteWrite(), exact: r.exact };
+      return { inverse: r.inverse, touched: r.touched, write: r.write, exact: r.exact };
     });
     projectWrites = run.catch(() => {});
     return run;

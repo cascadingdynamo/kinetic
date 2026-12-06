@@ -28,17 +28,29 @@ vi.mock("electron", () => ({
   shell: {},
 }));
 
+/** Where the open session tells of another program's save (`tellOutside` in a test). */
+let tellOutside: (c: unknown) => void = () => {};
+
 /** A session that opens at once (no bundling) and counts its writes as the real one does. */
 vi.mock("../../src/main/project-session.js", () => {
   class FakeSession {
     private writes = 0;
     constructor(readonly dir: string) {}
-    static async open(dir: string, send: (p: unknown) => void) {
+    static async open(
+      dir: string,
+      send: (p: unknown) => void,
+      o: { onOutside?: (c: unknown) => void } = {},
+    ) {
       send({ dir, name: "p", load: {}, problems: [], changed: [], reason: "open", writes: 0 });
-      return new FakeSession(dir);
+      const s = new FakeSession(dir);
+      tellOutside = (c) => o.onOutside?.({ ...(c as object), write: ++s.writes });
+      return s;
     }
     noteWrite() {
       return ++this.writes;
+    }
+    writeWatch() {
+      return { read: () => {}, wrote: () => this.noteWrite() };
     }
     close() {}
   }
@@ -60,10 +72,12 @@ const EXACT = { before: "a".repeat(64), after: "b".repeat(64) };
 const PREF_UNDO = { type: "setProjectPref", payload: { id: "a.b.c" } };
 vi.mock("../../src/main/project-write.js", () => ({
   forgetProjectBytes: vi.fn(),
+  outsideExact: () => EXACT,
   applyProjectBatch: vi.fn(
     (dir: string, calls: unknown[], ...rest: unknown[]) =>
       new Promise((resolve) => {
         const ctx = rest[3] as { components?: unknown; newId(p: string): string };
+        const watch = rest[4] as { wrote(b: Buffer): number } | undefined;
         tables.push(ctx?.components);
         contexts.push(ctx);
         batches.push(calls);
@@ -72,7 +86,12 @@ vi.mock("../../src/main/project-write.js", () => ({
           touched: [{ path: ["prefs"] }],
           exact: EXACT,
         };
-        writes.push({ dir, finish: () => resolve(answer) });
+        // a written answer is numbered by the session, as the real write's watch does
+        const written = (a: unknown) =>
+          typeof a === "object" && a !== null && "exact" in a
+            ? { ...a, write: watch?.wrote(Buffer.alloc(0)) }
+            : a;
+        writes.push({ dir, finish: () => resolve(written(answer)) });
         for (const r of reached.filter((r) => r.n <= writes.length)) r.go();
       }),
   ),
@@ -90,7 +109,13 @@ let dispose: () => void;
 const steps: string[] = [];
 let restartSave: (open: { writesDone: () => Promise<void> }) => Promise<void> = async () => {};
 const mainFrame = {};
-const wc = { mainFrame, isDestroyed: () => false, send: () => {} };
+/** What main sent the page, in order. */
+const sent: { channel: string; data: unknown }[] = [];
+const wc = {
+  mainFrame,
+  isDestroyed: () => false,
+  send: (channel: string, data: unknown) => void sent.push({ channel, data }),
+};
 const ui = { sender: wc, senderFrame: mainFrame };
 const call = (channel: string, ...args: unknown[]) => {
   const h = handlers.get(channel);
@@ -118,6 +143,7 @@ beforeEach(async () => {
   restartSave = async () => {};
   writes.length = 0;
   reached.length = 0;
+  sent.length = 0;
   home = mkdtempSync(join(tmpdir(), "kinetic-ipc-writes-"));
   project = mkdtempSync(join(tmpdir(), "kinetic-ipc-project-"));
   const service = new SettingsService(await SettingsStores.load(home, {}));
@@ -277,6 +303,27 @@ describe("main hands out the undo calls (#205)", () => {
     await expect(call("project:applyBatch", [restore], { by: "you" })).rejects.toThrow(
       /internal operation/,
     );
+  });
+
+  it("another program's save is told to the page, numbered, and its undo may be run once told", async () => {
+    expect(await call("project:open", project)).toEqual({ ok: true });
+    const undo = { type: "replaceDocument", payload: { doc: { schemaVersion: 2 } } };
+    await expect(call("project:applyBatch", [undo], { by: "outside" })).rejects.toThrow(
+      /internal operation/,
+    );
+    const touched = [{ path: ["settings", "fps"] }];
+    tellOutside({ before: Buffer.from("a"), after: Buffer.from("b"), inverse: [undo], touched });
+    expect(sent.filter((m) => m.channel === "project:outside").map((m) => m.data)).toEqual([
+      { write: 1, inverse: [undo], touched, exact: EXACT },
+    ]);
+    expect(recorded.at(-1)).toEqual({
+      op: "replaceDocument",
+      ids: [],
+      by: "outside",
+      step: "change",
+    });
+    // its undo is a write main issued, numbered after it
+    expect(await write([undo], { by: "outside", step: "undo" })).toMatchObject({ write: 2 });
   });
 
   it("an unknown operation, a malformed batch or meta is refused", async () => {

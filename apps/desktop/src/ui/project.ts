@@ -8,7 +8,7 @@ import type { OpenFailure, ProjectPayload } from "../shared/bridge.js";
 import { type OpenCause, ProjectError } from "../shared/project-error.js";
 import { t, type UiText, userText } from "../shared/strings/index.js";
 import { reportFailure } from "./command-errors.js";
-import { clearHistory, gatePayload } from "./history.js";
+import { clearHistory, gatePayload, recordOutside } from "./history.js";
 import type { ToastTone } from "./look/kit/Toast.js";
 import { appendOutput } from "./output/log.js";
 import {
@@ -236,6 +236,8 @@ export function connectProject(): () => void {
     // and the changes main hasn't answered yet stay on what it read
     gatePayload(p, show);
   });
+  // another program's save: one entry on the others track (plan Task 19)
+  const offOutside = bridge.onOutside(recordOutside);
   function show(p: ProjectPayload): void {
     // ... and its own project-local prefs
     if (p.reason === "open") {
@@ -277,6 +279,7 @@ export function connectProject(): () => void {
   return () => {
     offStore();
     offPayload();
+    offOutside();
     offError();
   };
 }

@@ -5,6 +5,15 @@
  * reload (reason "reload", `changed` = the relative paths). A broken change still sends a payload
  * (without `load`, so the UI keeps the last good project). If the folder itself disappears it
  * sends reason "gone" once and stops watching.
+ *
+ * **Outside edits** (plan Task 19). The session keeps the bytes of project.json the history
+ * accounts for. Each read of the file (a reload's, or a write's through `writeWatch`) runs under
+ * the writes' lock (`whileNoWrite`), so reads and writes come in one order; bytes that differ
+ * from the kept ones are another program's save. A valid one is one outside change
+ * (`onOutside`), numbered with the app's writes (`ProjectPayload.writes`); an invalid one only
+ * the reload's problems, and the bytes kept stay the last good ones. The app's own write sets the
+ * kept bytes to what it wrote, so a reload that reads them finds nothing new: ours are told from
+ * others' by content, never by timing.
  */
 import { watch } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -14,6 +23,13 @@ import { ProjectError } from "../shared/project-error.js";
 import { type FileIo, ioOf } from "./atomic-file.js";
 import { buildLoadPayload } from "./load-payload.js";
 import { type BundleComponents, type LoadedProject, loadProjectFolder } from "./project-folder.js";
+import {
+  isGoodProject,
+  type OutsideChange,
+  outsideChangeOf,
+  type WriteWatch,
+  whileNoWrite,
+} from "./project-write.js";
 
 /** What each file-system error on the user's own folder means, in their words. */
 const FS_WORDS: Record<string, (what: string) => string> = {
@@ -109,6 +125,11 @@ export interface SessionSeam {
   bundle?: BundleComponents;
 }
 
+/** The seam, and where the session tells of another program's save of project.json. */
+export interface SessionOptions extends SessionSeam {
+  onOutside?: (c: OutsideChange) => void;
+}
+
 /** Events within this long of each other become one reload. */
 export const RELOAD_DEBOUNCE_MS = 150;
 /** Pauses before each retry of a failed folder watch; after the last one watching stays off. */
@@ -153,8 +174,14 @@ export class ProjectSession {
   private writes = 0;
   /** `writes` as of the last payload that read the files: the writes the page has a read after. */
   private readWrites = 0;
+  /** `writes` as of the app's own last write: only those owe the page a read (see `flush`). */
+  private ownWrites = 0;
   /** The write count a failed reload was last tried again for (once per count). */
   private retriedFor = -1;
+  /** project.json as the history accounts for it: the last good bytes read, or the app's own
+      last write; null until a good version was read. */
+  private known: Buffer | null = null;
+  private readonly onOutside: (c: OutsideChange) => void;
 
   private readonly io: FileIo;
   private readonly watchFn: WatchFolder;
@@ -162,8 +189,9 @@ export class ProjectSession {
 
   private constructor(
     readonly dir: string,
-    seam: SessionSeam,
+    seam: SessionOptions,
   ) {
+    this.onOutside = seam.onOutside ?? (() => {});
     this.io = ioOf(seam.io);
     this.watchFn = seam.watch ?? watchFolder;
     this.bundle = seam.bundle;
@@ -180,6 +208,7 @@ export class ProjectSession {
 
   private start(loaded: LoadedProject, send: (p: ProjectPayload) => void): void {
     this.send = send;
+    if (loaded.bytes && isGoodProject(loaded.bytes)) this.known = loaded.bytes;
     this.remember(loaded);
     const err = this.startWatcher();
     if (err !== undefined) void this.onWatchError(err);
@@ -329,6 +358,57 @@ export class ProjectSession {
     this.parentWatcher = undefined;
   }
 
+  /**
+   * project.json read as `bytes` (under the writes' lock): another program's save when they are
+   * not the bytes kept. A valid one becomes the bytes kept and, when it changed a value, one
+   * numbered outside change; an invalid one changes nothing here (the reload reports it).
+   */
+  private observe(bytes: Buffer): boolean {
+    if (this.closed || this.gone || this.known?.equals(bytes)) return false;
+    if (!isGoodProject(bytes)) return false;
+    const was = this.known;
+    this.known = bytes;
+    const change = was && outsideChangeOf(was, bytes);
+    if (!change) return false;
+    this.onOutside({ ...change, write: ++this.writes });
+    return true;
+  }
+
+  /** Reads project.json under the writes' lock and looks at it; null when it can't be read. */
+  private readProject(): Promise<{ bytes: Buffer | null; writes: number }> {
+    return whileNoWrite(this.dir, this.io, async () => {
+      let bytes: Buffer | null = null;
+      try {
+        bytes = await this.io.readFile(join(this.dir, "project.json"));
+      } catch {
+        // the load reports it
+      }
+      if (bytes) this.observe(bytes);
+      return { bytes, writes: this.writes };
+    });
+  }
+
+  /**
+   * What a write of the app's own tells the session, under the writes' lock (`WriteWatch`): the
+   * file as it read it (another program's save is told first), then the bytes it wrote, which
+   * become the bytes kept and give the write its number.
+   */
+  writeWatch(): WriteWatch {
+    return {
+      read: (bytes) => {
+        // a reload reads after this one's numbers, even if the watch misses the save
+        if (this.observe(bytes) && !this.closed && !this.gone) {
+          this.changed.add("project.json");
+          this.schedule();
+        }
+      },
+      wrote: (bytes) => {
+        this.known = bytes;
+        return this.noteWrite();
+      },
+    };
+  }
+
   private async flush(): Promise<void> {
     if (this.closed || this.gone) return;
     if (this.running) return; // the running reload schedules another when it ends
@@ -339,10 +419,10 @@ export class ProjectSession {
       const changed = changedNow;
       this.changed.clear();
       if (!(await exists(this.io, this.dir, "dir"))) return this.goneNow();
-      // counted before the read: a write that ends during it makes this payload count as older,
-      // never newer, and noteWrite has already asked for the reload that reads it
-      const writes = this.writes;
-      const loaded = await this.load();
+      // counted as project.json is read, under the writes' lock: a write that ends after it makes
+      // this payload count as older, and noteWrite has already asked for the reload that reads it
+      const { bytes, writes } = await this.readProject();
+      const loaded = await this.load(bytes);
       const load = await buildLoadPayload(loaded);
       if (this.closed || this.gone) return;
       this.remember(loaded);
@@ -366,8 +446,8 @@ export class ProjectSession {
       if (!(await exists(this.io, this.dir, "dir"))) return this.goneNow();
       const why = e instanceof Error ? e.message : String(e);
       this.report(`Couldn't reload the project: ${why}`, changedNow);
-      if (this.writes > this.readWrites && this.retriedFor !== this.writes) {
-        this.retriedFor = this.writes;
+      if (this.ownWrites > this.readWrites && this.retriedFor !== this.ownWrites) {
+        this.retriedFor = this.ownWrites;
         this.changed.add("project.json");
       }
     } finally {
@@ -380,7 +460,7 @@ export class ProjectSession {
   static async open(
     dir: string,
     send: (p: ProjectPayload) => void,
-    seam: SessionSeam = {},
+    seam: SessionOptions = {},
   ): Promise<ProjectSession> {
     const abs = resolve(dir);
     const session = new ProjectSession(abs, seam);
@@ -419,7 +499,7 @@ export class ProjectSession {
    * event; a reload that fails then is tried once more (see `flush`).
    */
   noteWrite(): number {
-    this.writes++;
+    this.ownWrites = ++this.writes;
     if (!this.closed && !this.gone) {
       this.changed.add("project.json");
       this.schedule();

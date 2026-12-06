@@ -50,6 +50,20 @@ export type ProjectBatchAnswer =
   | { inverse: OperationCall[]; touched: Touched[]; write?: number; exact?: ProjectWriteExact }
   | { problem: ProjectWriteProblem; reason?: string };
 
+/**
+ * Another program's save of project.json, as main told it apart from its own writes (plan Task
+ * 19, spec §4.3): the page records one `outside` entry. `write`: its number among main's writes
+ * (`ProjectPayload.writes`), which orders it; `inverse`: the call that undoes it (the document
+ * before, put back whole); `touched`: the values it changed; `exact`: the bytes' hashes, so its
+ * undo writes the bytes from before while the file is still as the save left it.
+ */
+export interface ProjectOutsideChange {
+  write: number;
+  inverse: OperationCall[];
+  touched: Touched[];
+  exact: ProjectWriteExact;
+}
+
 export interface ProjectPayload {
   dir: string;
   name: string;
@@ -62,8 +76,9 @@ export interface ProjectPayload {
       read; {} when it has none or they aren't an object. Absent when it couldn't be read: the page
       keeps the prefs it has, as it keeps the last good project. */
   prefs?: Record<string, unknown>;
-  /** How many of the app's own writes to project.json (`project.applyBatch`) had finished
-      before this payload's files were read, counted per open. A payload read before the newest
+  /** How many of the app's own writes to project.json (`project.applyBatch`) and of the other
+      programs' saves it told the page of (`ProjectOutsideChange`) came before this payload's
+      project.json was read, counted per open. A payload read before the newest
       write the page has had answered is older than what the page shows: its `prefs` are not
       used. Main asks for a reload after every write and tries a failed one once more; if that
       fails too, the next change to the files reloads. Absent on a payload that read nothing. */
@@ -271,6 +286,8 @@ export interface KineticBridge {
     close(): Promise<void>;
     /** Calls `cb` for each project payload; returns the unsubscribe function. */
     onPayload(cb: (p: ProjectPayload) => void): () => void;
+    /** Calls `cb` with each save of project.json by another program (`ProjectOutsideChange`). */
+    onOutside(cb: (c: ProjectOutsideChange) => void): () => void;
     /** Calls `cb` with the failure when a project opened by the app itself (launch folder,
         second launch, last project) could not open. */
     onError(cb: (failure: OpenFailure) => void): () => void;

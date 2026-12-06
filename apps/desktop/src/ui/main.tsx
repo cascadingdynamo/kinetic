@@ -13,6 +13,7 @@ import {
   setSaveFailedReporter,
 } from "./extension-api/host.js";
 import { BUILT_IN_EXTENSIONS } from "./extensions/index.js";
+import { applyBatch, historyEntries, undo } from "./history.js";
 import { ErrorIcon } from "./look/icons.js";
 import { Badge } from "./look/kit/Badge.js";
 import { BadgeGroup } from "./look/kit/BadgeGroup.js";
@@ -78,6 +79,19 @@ exposeForTests("__kineticTest", {
     // page scripts register test panels and commands with plain titles
     anyText: true,
   }),
+  /** The history: a change through it, an undo, and what each entry is (who, which track, the
+      values it touched), for tests of what lands where. */
+  history: {
+    applyBatch,
+    undo,
+    entries: () =>
+      historyEntries().map((e) => ({
+        by: e.by,
+        track: e.track,
+        touched: e.touched,
+        done: e.undoneSeq === undefined,
+      })),
+  },
   /** The settings runtime, for a test setting (an extension's door is `api.registerSetting`). */
   settings: { registerSetting, setValue, getValue },
   /** The kit's confirmation, for a test that asks one. */

@@ -13,6 +13,15 @@
  * through to its target (the link stays), the file keeps its mode, and a read-only file is refused.
  * The watcher's reload follows as for any edit.
  *
+ * **Outside edits** (plan Task 19, spec §4.3). A write may be given the open session's
+ * `WriteWatch`: it is shown project.json as each try read it, before anything is written (so an
+ * edit another program saved since the last look is told first, as one outside change), and it is
+ * told the bytes it wrote, which numbers the write. Reads of the session's reloads take the same
+ * per-file lock (`whileNoWrite`), so the session sees the file's versions in the order they were
+ * read, and a read never falls inside one of the app's writes: the app's own write is told apart
+ * from another program's by its bytes, never by timing. `outsideChangeOf` turns two versions into
+ * the change: its undo (`replaceDocument` with the document before), the values it touched.
+ *
  * A version 1 file is upgraded on its first change, never on open (spec §4.4): its original bytes
  * are copied to `project.json.backup` (or `.backup.1`, `.backup.2`, …: an existing backup is never
  * written over, and one that already holds these bytes is used instead), flushed, and then the
@@ -37,6 +46,7 @@ import {
   type OperationContext,
   parseProjectText,
   type Touched,
+  touchedValues,
   validateProject,
 } from "@kinetic/project";
 import type { ProjectWriteProblem } from "../shared/project-write.js";
@@ -49,7 +59,7 @@ import {
   syncFolder,
   writeNewFile,
 } from "./keyed-file.js";
-import { isVersion1, keyframeIdsFor, readOnlyOf } from "./project-upgrade.js";
+import { isVersion1, keyframeIdsFor, readOnlyOf, upgradeForReading } from "./project-upgrade.js";
 
 let tmpCount = 0;
 
@@ -80,8 +90,76 @@ export type ProjectWriteResult =
  * the history records no entry for it.
  */
 export type ProjectBatchResult =
-  | { inverse: OperationCall[]; touched: Touched[]; exact?: ExactBytes }
+  | { inverse: OperationCall[]; touched: Touched[]; exact?: ExactBytes; write?: number }
   | ProjectWriteRefusal;
+
+/**
+ * What a write tells the open session (`ProjectSession.writeWatch`), under the write lock: `read`,
+ * project.json's bytes as a try read them, before anything is written; `wrote`, the bytes the
+ * write put there, which gives the write its number (`ProjectBatchResult.write`).
+ */
+export interface WriteWatch {
+  read(bytes: Buffer): void;
+  wrote(bytes: Buffer): number;
+}
+
+/**
+ * Another program's save of project.json (spec §4.3): the bytes before and after, its undo (the
+ * document before, put back whole), the values it touched and its number among the app's writes.
+ */
+export interface OutsideChange {
+  write: number;
+  before: Buffer;
+  after: Buffer;
+  inverse: OperationCall[];
+  touched: Touched[];
+}
+
+/** The document in `bytes` as the page has it (a version 1 file upgraded in memory), or null when
+    it must not become history: not UTF-8, not a project, with errors, or from a newer Kinetic. */
+function documentOf(bytes: Buffer): Record<string, unknown> | null {
+  let text: string;
+  try {
+    text = UTF8.decode(bytes);
+  } catch {
+    return null;
+  }
+  if (readOnlyRefusal(text) ?? checkProject(text, [])) return null;
+  const parsed = parseProjectText(text, "project.json");
+  if ("problem" in parsed) return null;
+  const doc = upgradeForReading(parsed.json).json;
+  return isObject(doc) ? doc : null;
+}
+
+/** Whether project.json's `bytes` may become history (`documentOf`). */
+export const isGoodProject = (bytes: Buffer): boolean => documentOf(bytes) !== null;
+
+/**
+ * The change from `before` (bytes the history accounts for) to `after` (a version another program
+ * saved), without its number; null when `after` must not become history or changes no value (only
+ * its spacing, say).
+ */
+export function outsideChangeOf(
+  before: Buffer,
+  after: Buffer,
+): Omit<OutsideChange, "write"> | null {
+  const was = documentOf(before);
+  const now = documentOf(after);
+  if (!was || !now) return null;
+  const touched = touchedValues(was, now);
+  if (touched.length === 0) return null;
+  return {
+    before,
+    after,
+    inverse: [{ type: "replaceDocument", payload: { doc: was } }],
+    touched,
+  };
+}
+
+/** Keeps an outside change's two versions for its exact undo; gives their hashes. */
+export function outsideExact(c: OutsideChange): ExactBytes {
+  return { before: rememberBytes(c.before), after: rememberBytes(c.after) };
+}
 
 const refuse = (problem: ProjectWriteProblem, reason: string): ProjectWriteRefusal => ({
   problem,
@@ -229,6 +307,34 @@ export function projectBytesKept(): { count: number; bytes: number } {
 const inFlight = new Map<string, Promise<unknown>>();
 
 /**
+ * Runs `fn` when no write of this process runs on `<dir>/project.json`, and holds the next ones
+ * until it ends: what it reads there is never half of one of the app's writes, and the order of
+ * its read among theirs is the order it runs in.
+ */
+export async function whileNoWrite<T>(
+  dir: string,
+  ioPart: Partial<FileIo>,
+  fn: () => Promise<T>,
+): Promise<T> {
+  const io = ioOf(ioPart);
+  let file = join(dir, "project.json");
+  try {
+    file = await io.realpath(file);
+  } catch {
+    // missing (or a dangling link): `fn` finds out
+  }
+  const before = inFlight.get(file) ?? Promise.resolve();
+  const run = before.then(fn);
+  const settled = run.catch(() => {});
+  inFlight.set(file, settled);
+  try {
+    return await run;
+  } finally {
+    if (inFlight.get(file) === settled) inFlight.delete(file);
+  }
+}
+
+/**
  * Why the caller would refuse the undo of a change (`inverse`), or null. The forward write is then
  * refused as `undoImpossible` (hard rule 3): main's own checks, such as a core setting's schema,
  * run on every call, so an undo that would fail them must stop the change first.
@@ -267,25 +373,20 @@ export async function applyProjectBatch(
   checkInverse?: InverseCheck,
   exact?: ExactBytes,
   ctx: OperationContext = createOperationContext(),
+  watch?: WriteWatch,
 ): Promise<ProjectBatchResult> {
   const io = ioOf(ioPart);
   /** The name in the project folder (a link, maybe): where the upgrade's backup goes. */
   const named = join(dir, "project.json");
-  let file = named;
-  try {
-    file = await io.realpath(file);
-  } catch {
-    // missing (or a dangling link): the read below says so
-  }
-  const before = inFlight.get(file) ?? Promise.resolve();
-  const run = before.then(() => applyNow(file, named, calls, io, checkInverse, exact, ctx));
-  const settled = run.catch(() => {});
-  inFlight.set(file, settled);
-  try {
-    return await run;
-  } finally {
-    if (inFlight.get(file) === settled) inFlight.delete(file);
-  }
+  return whileNoWrite(dir, io, async () => {
+    let file = named;
+    try {
+      file = await io.realpath(file);
+    } catch {
+      // missing (or a dangling link): the read below says so
+    }
+    return applyNow(file, named, calls, io, checkInverse, exact, ctx, watch);
+  });
 }
 
 async function applyNow(
@@ -296,12 +397,15 @@ async function applyNow(
   checkInverse: InverseCheck | undefined,
   exact: ExactBytes | undefined,
   ctx: OperationContext,
+  watch: WriteWatch | undefined,
 ): Promise<ProjectBatchResult> {
   for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
     let bytes: Buffer;
     let text: string;
     try {
       bytes = await io.readFile(file);
+      // another program's edit since the last look is told before this write's own
+      watch?.read(bytes);
       text = UTF8.decode(bytes);
     } catch (e) {
       const why = e instanceof TypeError ? "it is not UTF-8 text" : reasonOf(e);
@@ -361,6 +465,7 @@ async function applyNow(
       return {
         inverse: r.inverse,
         touched: r.touched,
+        ...(watch ? { write: watch.wrote(next) } : {}),
         // the upgrade is not part of the change: its undo gives back the upgraded file
         exact: {
           before: rememberBytes(base.upgrade ? Buffer.from(base.text, "utf8") : bytes),

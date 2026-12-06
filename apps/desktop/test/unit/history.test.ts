@@ -467,3 +467,111 @@ describe("the payload filter (any project data)", () => {
     await done;
   });
 });
+
+describe("outside edits (plan Task 19)", () => {
+  /** Another program saves `next` (a document): main's outside change, as ipc.ts sends it. */
+  function outside(next: (doc: Record<string, unknown>) => void) {
+    const before = JSON.parse(file) as Record<string, unknown>;
+    const doc = JSON.parse(file) as Record<string, unknown>;
+    next(doc);
+    file = `${JSON.stringify(doc, null, 2)}\n`;
+    writes++;
+    const r = applyBatchToText(
+      JSON.stringify(before),
+      [{ type: "replaceDocument", payload: { doc } }],
+      createOperationContext(),
+    );
+    if ("problem" in r) throw new Error(r.problem);
+    h.recordOutside({
+      write: writes,
+      inverse: [{ type: "replaceDocument", payload: { doc: before } }],
+      touched: r.touched,
+      exact: { before: `h${writes - 1}`, after: `h${writes}` },
+    });
+    return before;
+  }
+  const setPref = (id: string, v: unknown) => (doc: Record<string, unknown>) => {
+    doc.prefs = { ...((doc.prefs as object) ?? {}), [id]: v };
+  };
+
+  it("one outside entry on the others track; Ctrl+Z leaves it, its own Undo restores the document before", async () => {
+    const was = outside(setPref("test.prefs.o", 1));
+    expect(h.historyEntries().map((e) => [e.by, e.track])).toEqual([["outside", "others"]]);
+    expect(h.canUndo("you")).toBe(false);
+    await h.undo();
+    expect(calls).toEqual([]);
+    await h.undo("others");
+    expect(calls).toEqual([{ type: "replaceDocument", payload: { doc: was } }]);
+    expect(metas.at(-1)).toMatchObject({
+      by: "outside",
+      step: "undo",
+      exact: { before: "h0", after: "h1" },
+    });
+    expect(JSON.parse(file)).toEqual(was);
+    expect(h.canRedo("others")).toBe(true);
+  });
+
+  it("outside save mid-gesture cancels the gesture and records one outside entry", async () => {
+    const g = h.beginGesture();
+    h.previewGesture(g, [set("test.prefs.g", 1)]);
+    outside(setPref("test.prefs.o", 1));
+    expect(await h.commitGesture(g, { by: "you" })).toBe(false);
+    expect(calls).toEqual([]);
+    expect(h.historyEntries().map((e) => e.by)).toEqual(["outside"]);
+  });
+
+  it("an outside change told after a later write's answer still sits before it", async () => {
+    await h.applyOp(set("test.prefs.a", 1), "you"); // write 1
+    // main numbered the outside save 2 and the next write 3; the page hears 3 first
+    writes++;
+    await h.applyOp(set("test.prefs.b", 1), "you"); // write 3
+    h.recordOutside({
+      write: 2,
+      inverse: [{ type: "replaceDocument", payload: { doc: {} } }],
+      touched: [{ path: ["settings", "x"] }],
+      exact: { before: "x", after: "y" },
+    });
+    expect(h.historyEntries().map((e) => [e.by, e.seq])).toEqual([
+      ["you", 1],
+      ["outside", 2],
+      ["you", 3],
+    ]);
+  });
+
+  it("undoing an outside change asks first when a later change of yours would go with it, even on another value", async () => {
+    outside(setPref("test.prefs.o", 1));
+    await h.applyOp(set("test.prefs.mine", 1), "you");
+    const asked: number[] = [];
+    h.setConflictChooser(async (c) => {
+      asked.push(c.others.length);
+      return false;
+    });
+    await h.undo("others");
+    expect(asked).toEqual([1]);
+    expect(prefs()).toEqual({ "test.prefs.o": 1, "test.prefs.mine": 1 });
+  });
+
+  it("your undo of another value doesn't ask about a later outside change", async () => {
+    await h.applyOp(set("test.prefs.seed", 0), "you"); // prefs exists: the next touches one key
+    await h.applyOp(set("test.prefs.mine", 1), "you");
+    outside(setPref("test.prefs.o", 1));
+    const asked: unknown[] = [];
+    h.setConflictChooser(async (c) => {
+      asked.push(c);
+      return false;
+    });
+    await h.undo();
+    expect(asked).toEqual([]);
+    expect(prefs()).toEqual({ "test.prefs.seed": 0, "test.prefs.o": 1 });
+  });
+
+  it("an outside change's redo is refused once you changed anything since its undo", async () => {
+    outside(setPref("test.prefs.o", 1));
+    await h.undo("others");
+    await h.applyOp(set("test.prefs.mine", 1), "you");
+    const before = calls.length;
+    await h.redo("others");
+    expect(calls.length).toBe(before);
+    expect(store.useStore.getState().toasts.at(-1)?.tone).toBe("bad");
+  });
+});

@@ -19,6 +19,13 @@
  * one batch (one write, one entry) or cancels with nothing written. **Merging**: repeated changes
  * with the same `merge` key on one track within 1 s join the previous entry, each still written.
  *
+ * **Outside edits** (plan Task 19): another program's save main told apart from its own writes
+ * (`recordOutside`) is one `outside` entry on `others`, ordered by main's number for it among the
+ * writes; it ends a gesture in progress. Its undo puts the whole document from before back
+ * (`replaceDocument`), byte for byte while the file is still as the save left it, so every later
+ * change, on either track, goes with it: Undo asks first, and its Redo is refused once anything
+ * changed since.
+ *
  * Changes run one at a time, in the order asked. A batch that changes nothing makes no entry. The
  * history lasts while the project is open (`clearHistory` on open and close).
  */
@@ -36,6 +43,7 @@ import type {
   ProjectBatchAnswer,
   ProjectBatchMeta,
   ProjectChangeBy,
+  ProjectOutsideChange,
   ProjectPayload,
 } from "../shared/bridge.js";
 import type { ComponentTable } from "../shared/component-table.js";
@@ -115,7 +123,8 @@ export type GestureId = number;
 
 let entries: Entry[] = [];
 let nextId = 1;
-/** Bumped by each write (a change, an undo, a redo): entries are ordered by it. */
+/** The newest number main gave a write or an outside edit (`ProjectPayload.writes`): entries are
+    ordered by those numbers. */
 let clock = 0;
 /** Bumped by `clearHistory`: a change still in flight from before doesn't land in the new history. */
 let era = 0;
@@ -259,7 +268,7 @@ async function write(
   settle(p, r.write !== undefined);
   if (r.write !== undefined) {
     latestWrite = Math.max(latestWrite, r.write);
-    clock++;
+    clock = Math.max(clock, r.write);
     for (const call of calls) notifyAll(appliedListeners, "history applied", call);
     deliverHeld();
   }
@@ -291,7 +300,7 @@ function record(calls: OperationCall[], w: Written, o: BatchOptions): void {
   }
   // a new change on a track ends that track's redo
   entries = entries.filter((e) => e.track !== track || e.undoneSeq === undefined);
-  entries.push({
+  insert({
     id: nextId++,
     calls,
     inverse: w.inverse,
@@ -305,6 +314,44 @@ function record(calls: OperationCall[], w: Written, o: BatchOptions): void {
     seq: clock,
     ...(o.merge !== undefined ? { merge: o.merge } : {}),
   });
+}
+
+/** Adds `e` in main's order (an outside edit can be told after a later write's answer). */
+function insert(e: Entry): void {
+  const at = entries.findIndex((x) => x.seq > e.seq);
+  if (at < 0) entries.push(e);
+  else entries.splice(at, 0, e);
+}
+
+/**
+ * Records another program's save of project.json (main's `project:outside`): one `outside` entry
+ * on `others`, at main's number for it. A gesture in progress ends with nothing written: what it
+ * showed was made on the document before the save.
+ */
+export function recordOutside(c: ProjectOutsideChange): void {
+  if (gesture) {
+    gesture = undefined;
+    show();
+  }
+  latestWrite = Math.max(latestWrite, c.write);
+  clock = Math.max(clock, c.write);
+  if (c.touched.length > 0) {
+    entries = entries.filter((e) => e.track !== "others" || e.undoneSeq === undefined);
+    insert({
+      id: nextId++,
+      calls: [],
+      inverse: c.inverse,
+      by: "outside",
+      track: "others",
+      target: "project",
+      touched: c.touched,
+      exact: c.exact,
+      at: Date.now(),
+      seq: c.write,
+    });
+    changed();
+  }
+  deliverHeld();
 }
 
 /**
@@ -371,7 +418,17 @@ const redoStack = (track: Track) =>
     .filter((e) => e.track === track && e.undoneSeq !== undefined)
     .sort((a, b) => (a.undoneSeq ?? 0) - (b.undoneSeq ?? 0));
 
-/** `chosen`, and every later done entry that touched a value one of them touched (any track). */
+/** The whole project: what an undo that puts a whole document back writes. */
+const WHOLE: Touched[] = [{ path: [] }];
+
+/** What running `calls` writes: the whole project when one puts a whole document back. */
+const reach = (calls: readonly OperationCall[], touched: Touched[]): Touched[] =>
+  calls.some((c) => c.type === "replaceDocument") ? WHOLE : touched;
+
+/**
+ * `chosen`, and every later done entry (any track) that changed a value the undo of one of them
+ * writes: such an undo would take that later change back too.
+ */
 function closure(chosen: Entry[]): Entry[] {
   const set = [...chosen];
   const first = Math.min(...chosen.map((e) => e.seq));
@@ -379,7 +436,8 @@ function closure(chosen: Entry[]): Entry[] {
     .filter((e) => e.undoneSeq === undefined && e.seq > first && !set.includes(e))
     .sort((a, b) => a.seq - b.seq);
   for (const e of later)
-    if (set.some((s) => s.seq < e.seq && touchesOverlap(s.touched, e.touched))) set.push(e);
+    if (set.some((s) => s.seq < e.seq && touchesOverlap(reach(s.inverse, s.touched), e.touched)))
+      set.push(e);
   return set;
 }
 
@@ -453,7 +511,7 @@ export function redo(track: Track = "you"): Promise<void> {
           o.undoneWith.group === e.undoneWith.group &&
           o.undoneWith.seq < e.undoneWith.seq
         ) &&
-        touchesOverlap(o.touched, e.touched),
+        touchesOverlap(reach(e.inverse, e.touched), o.touched),
     );
     if (since) {
       useStore.getState().toast(t("history.redo.changedSince"), "bad");

@@ -87,6 +87,7 @@ describe("window title", () => {
       kinetic: {
         project: {
           onError: () => () => {},
+          onOutside: () => () => {},
           onPayload: (cb: (p: ProjectPayload) => void) => {
             push = cb;
             return () => {};
