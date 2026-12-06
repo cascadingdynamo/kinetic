@@ -64,10 +64,11 @@ const landedOn = (snapped: Snapped, landed: number): SnapTarget | null =>
   landed === snapped.frame ? snapped.to : null;
 
 /**
- * Why the lane under a drag refuses the clips: a clip would land on a track of another kind
- * (`kind`), on a locked one (`locked`), or where there is no track it can be on (`none`: past the
- * first or last track, for a clip of the group above or below the one grabbed). `track` is the
- * lane under the pointer, the one the UI marks.
+ * Why a drag can't take the clips where the pointer asks: a clip would land on a track of
+ * another kind (`kind`), on a locked one (`locked`), or where there is no track it can be on
+ * (`none`: past the first or last track, for a clip of the group above or below the one
+ * grabbed); `track` is then the lane under the pointer, the one the UI marks. A clip of the
+ * selection that sits on a locked track holds them all: `locked`, with that clip's track.
  */
 export interface LaneRefusal {
   track: string;
@@ -152,25 +153,41 @@ function groupsOf(m: TimelineModel, group: readonly At[], step: number): MoveGro
  * same frames and tracks. The grabbed clip snaps; then every moved clip lands by one move that
  * fits them all (`nearestFreeDelta`, moveClips's own rule), the ones moved together never in
  * each other's way. Over a lane that refuses any of them (`refused`) they stay on their tracks.
- * One clip gives moveClip's call, several moveClips's. Null when any of them can't be edited.
+ * One clip gives moveClip's call, several moveClips's. A locked clip among them holds them all
+ * (`refused` names its track, why "locked", and no call); null for a clip the model doesn't hold.
  */
 export function moveDrag(
   m: TimelineModel,
   d: { clip: string; from: number; lane: number; with?: readonly string[] },
   s: SnapContext,
 ): MovePreview | null {
-  const at = editable(m, d.clip);
-  if (!at) return null;
-  const group: At[] = [at];
-  const ids = new Set([at.c.id]);
-  for (const id of d.with ?? []) {
+  const grabbed = m.clips.get(d.clip);
+  if (!grabbed) return null;
+  const group: At[] = [];
+  const ids = new Set<string>();
+  let locked: TrackBox | undefined;
+  for (const id of [d.clip, ...(d.with ?? [])]) {
     if (ids.has(id)) continue;
-    const x = editable(m, id);
-    if (!x) return null;
-    group.push(x);
+    const c = m.clips.get(id);
+    const t = c && m.tracks[c.track];
+    if (!c || !t) return null;
+    if (t.locked) locked ??= t;
+    group.push({ c, t });
     ids.add(id);
   }
-  const { c, t } = at;
+  const { c, t } = group[0] as At;
+  // a locked clip in the selection holds every clip where it is: the lock is the cause
+  if (locked)
+    return {
+      track: t.id,
+      from: c.from,
+      wanted: c.from,
+      to: null,
+      by: 0,
+      tracks: 0,
+      refused: { track: locked.id, why: "locked" },
+      call: null,
+    };
   const lane = m.tracks[d.lane];
   const asked = lane && lane !== t ? lane.place - t.place : 0;
   const refused = lane && asked !== 0 ? laneRefusal(m, group, asked, lane) : null;

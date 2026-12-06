@@ -171,9 +171,12 @@ describe("move", () => {
     // half takes 60.5–70.5, so whole frames 60–71: d (10 frames) fits at 50 or at 71, the nearer
     expect(d?.from).toBe(71);
   });
-  it("gives no call when nothing changes, and nothing for a locked clip or an unknown one", () => {
+  it("gives no call when nothing changes or the clip is locked, and nothing for an unknown one", () => {
     expect(moveDrag(m, { clip: "a", from: 0.3, lane: 0 }, off)?.call).toBeNull();
-    expect(moveDrag(m, { clip: "e", from: 150, lane: 3 }, off)).toBeNull();
+    expect(moveDrag(m, { clip: "e", from: 150, lane: 3 }, off)).toMatchObject({
+      call: null,
+      refused: { track: "held", why: "locked" },
+    });
     expect(moveDrag(m, { clip: "zz", from: 1, lane: 0 }, off)).toBeNull();
   });
 });
@@ -201,9 +204,19 @@ describe("moving a selection", () => {
     const over = (after.tracks as { id: string; clips: { id: string }[] }[])[1];
     expect(over?.clips.map((c) => c.id)).toEqual(["a", "d", "b"]);
   });
-  it("gives nothing when no clip moves, and nothing when one of them can't be edited", () => {
+  it("gives no call when no clip moves or one is locked, and nothing for an unknown clip", () => {
     expect(moveDrag(m, { clip: "b", from: 60.2, lane: 0, with: ["a"] }, off)?.call).toBeNull();
-    expect(moveDrag(m, { clip: "b", from: 70, lane: 0, with: ["e"] }, off)).toBeNull();
+    // a locked clip in the selection holds them all, and the preview says so
+    expect(moveDrag(m, { clip: "b", from: 70, lane: 0, with: ["e"] }, off)).toEqual({
+      track: "main",
+      from: 60,
+      wanted: 60,
+      to: null,
+      by: 0,
+      tracks: 0,
+      refused: { track: "held", why: "locked" },
+      call: null,
+    });
     expect(moveDrag(m, { clip: "b", from: 70, lane: 0, with: ["zz"] }, off)).toBeNull();
   });
 });
