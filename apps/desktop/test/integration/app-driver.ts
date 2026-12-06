@@ -52,6 +52,7 @@ type Cmd =
   | { id: number; cmd: "resize"; width: number; height: number }
   | { id: number; cmd: "reducedMotion"; on: boolean }
   | { id: number; cmd: "axNode"; selector: string }
+  | { id: number; cmd: "ime"; compose?: string; commit?: string }
   | { id: number; cmd: "crashRenderer" }
   | { id: number; cmd: "rendererPid" }
   | { id: number; cmd: "reload"; timeoutMs: number }
@@ -67,6 +68,7 @@ const PAGE_STEPS = new Set<Cmd["cmd"]>([
   "dragFiles",
   "reducedMotion",
   "axNode",
+  "ime",
   "reload",
 ]);
 /** Available memory now, in MB (Linux; null elsewhere or unreadable). */
@@ -607,6 +609,21 @@ startWindowApp({
         await wc.debugger.sendCommand("Emulation.setEmulatedMedia", {
           features: [{ name: "prefers-reduced-motion", value: c.on ? "reduce" : "no-preference" }],
         });
+        return { ok: true };
+      }
+      case "ime": {
+        // An input method's composition, as an IME (or a dictation tool typing through one)
+        // sends it to the focused element: `compose` updates the open composition's text,
+        // `commit` ends it with that text.
+        attachDebugger(wc);
+        if (c.compose !== undefined)
+          await wc.debugger.sendCommand("Input.imeSetComposition", {
+            text: c.compose,
+            selectionStart: c.compose.length,
+            selectionEnd: c.compose.length,
+          });
+        if (c.commit !== undefined)
+          await wc.debugger.sendCommand("Input.insertText", { text: c.commit });
         return { ok: true };
       }
       case "axNode": {

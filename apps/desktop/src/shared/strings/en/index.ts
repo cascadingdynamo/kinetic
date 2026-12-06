@@ -1,4 +1,5 @@
 import { appSettings } from "./app-settings.js";
+import { code } from "./code.js";
 import { dock } from "./dock.js";
 import { errorsAndWrites } from "./errors-and-writes.js";
 import { layout } from "./layout.js";
@@ -30,6 +31,7 @@ export const areas = {
   "output-checks": outputChecks,
   "new-project": newProject,
   palette: palette,
+  code: code,
 } as const;
 
 /**
@@ -51,4 +53,5 @@ export const en = {
   ...outputChecks,
   ...newProject,
   ...palette,
+  ...code,
 } as const;

@@ -468,6 +468,11 @@ export type LintOptOuts = Record<string, { rule: Rule; reason: string }>;
  * entry (no such key, or the rule no longer fires) fails, so the list only shrinks.
  */
 export const LINT_OPT_OUTS: LintOptOuts = {
+  "code.view.lineRangeTo": {
+    rule: "case",
+    reason:
+      "One word in the middle of a sentence CodeMirror joins for screen readers (Folded lines 4 to 12.); a capital would be wrong there.",
+  },
   "app.error.toast": {
     rule: "no-words",
     reason:

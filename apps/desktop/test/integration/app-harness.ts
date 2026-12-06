@@ -300,6 +300,10 @@ export interface AppHarness {
   /** The first element matching `selector` in Chromium's accessibility tree: whether it is
       ignored (and why: "inertElement" behind a modal dialog, say) and its name; null if none. */
   axNode(selector: string): Promise<{ ignored: boolean; reasons: string[]; name: unknown } | null>;
+  /** An input method's step at the focused element, through the DevTools protocol: `compose`
+      opens or updates a composition with that text, `commit` ends it with its text (an IME's or
+      a dictation tool's). Resolves once sent; `settle()` before reading its effect. */
+  ime(step: { compose: string } | { commit: string }): Promise<void>;
   /** Console errors the UI window has logged so far. */
   errors(): Promise<string[]>;
   /** Folders the running app was asked to open (its own launch folder, then later launches). */
@@ -582,6 +586,9 @@ export async function launchApp(o: {
     },
     async axNode(selector) {
       return await driver.call({ cmd: "axNode", selector });
+    },
+    async ime(step) {
+      await driver.call({ cmd: "ime", ...step });
     },
     async reload() {
       await driver.call({ cmd: "reload", timeoutMs: OPEN_WAIT_MS });

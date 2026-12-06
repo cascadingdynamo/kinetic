@@ -1,5 +1,6 @@
 // Bundles the desktop app into dist/: main.cjs (Electron main), preload.cjs, host.js + host.html
-// (hidden render host page), ui-preload.cjs, ui.js + ui.css + ui.html (the UI window), render-worker.js (module worker).
+// (hidden render host page), ui-preload.cjs, ui.js + ui.css + ui.html (the UI window), render-worker.js (module worker),
+// code-view.js (the code view, a module the page loads on first use).
 // Usage: node build.mjs [--driver <file.ts>]...  (each --driver adds a test-only main entry,
 // dist/test-<file name>.cjs, e.g. driver.ts -> test-driver.cjs)
 import { execFileSync } from "node:child_process";
@@ -153,6 +154,15 @@ await Promise.all([
     entryPoints: [join(root, "src/ui/main.tsx")],
     plugins: [dockviewCss],
     outfile: join(dist, "ui.js"),
+  }),
+  // The shared code view (CodeMirror), its own module, loaded on first use (ui/code/load.ts):
+  // start-up never pays for it. It imports only CodeMirror and its own folder (an arch rule), so
+  // nothing in it is a second copy of the page's state.
+  build({
+    ...browser,
+    format: "esm",
+    entryPoints: [join(root, "src/ui/code/view/index.ts")],
+    outfile: join(dist, "code-view.js"),
   }),
   ...drivers.map((driver) =>
     build({

@@ -5,6 +5,7 @@ import "./look/index.css";
 import { createElement, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { registerBuiltInTemplates, registerTemplate } from "../shared/templates/index.js";
+import { loadCodeView } from "./code/load.js";
 import { registerDefaultCommands } from "./commands/defaults.js";
 import { openSettings, setOverlay } from "./commands/overlays.js";
 import { commandTestDoor } from "./commands/test-door.js";
@@ -78,6 +79,8 @@ if (testInput) {
 
 exposeForTests("__kineticTest", {
   registerPanel,
+  /** The shared code view's loader (plan Task 25A), before a panel mounts it. */
+  loadCodeView,
   /** The command registry's own door (the API names fewer fields): a panel-bound test command. */
   commands: commandTestDoor,
   /** Registered panels (id, and the reason when one opts out of the tab-switch scroll test). */

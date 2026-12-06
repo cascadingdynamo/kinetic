@@ -15,20 +15,14 @@ import {
   type FactProfile,
   meets,
 } from "../../src/shared/machine-facts.js";
-import { registerDefaultCommands } from "../../src/ui/commands/defaults.js";
 import {
   type Command,
-  getCommands,
   isAvailable,
   menuCommands,
   unavailableReason,
 } from "../../src/ui/commands/registry.js";
-import { registerLayoutCommands } from "../../src/ui/layout/commands.js";
-import { registerPanel } from "../../src/ui/panels/registry.js";
-import { refreshRecent } from "../../src/ui/project.js";
-import { loadZoneLibrary, resetZoneLibrary } from "../../src/ui/safe-zones/library.js";
-import { COMMAND_AREAS } from "../../src/ui/shell/command-areas.js";
 import { useStore } from "../../src/ui/store.js";
+import { registerBuiltIns } from "../helpers/built-in-commands.js";
 
 interface Row {
   /** "needs": `needsProject` (can't run with no project open); "free": runs without one. */
@@ -130,48 +124,7 @@ afterEach(() => {
 });
 
 /** Every built-in command set, as the shell registers them, on a machine of `profile`. */
-async function registerAll(profile: FactProfile): Promise<Command[]> {
-  vi.stubGlobal("window", {
-    kinetic: {
-      app: { facts: FACT_PROFILES[profile] },
-      window: { isFullScreen: async () => false },
-      state: { get: async () => ({ recent: ["/home/u/Videos/Launch Teaser"] }) },
-    },
-  });
-  // the families that follow data: a recent project, and a user safe-zone set with two viewers
-  await refreshRecent();
-  const kit = (viewer: string) => ({
-    kineticSafeZones: 1,
-    name: "Agency Kit",
-    app: "kit",
-    viewer,
-    fit: "height",
-    basis: "estimate",
-    summary: "A test set.",
-    screens: ["iphone-17"],
-    regions: [
-      {
-        id: "bar",
-        label: "Bar",
-        h: null,
-        v: { edge: "bottom", near: 0, far: 80 },
-        src: "estimate",
-      },
-    ],
-  });
-  await loadZoneLibrary(async () => [
-    { file: "kit-a.json", json: kit("Stories") },
-    { file: "kit-b.json", json: kit("Ads") },
-  ]);
-  offs.push(resetZoneLibrary);
-  offs.push(registerDefaultCommands());
-  for (const area of COMMAND_AREAS) offs.push(area());
-  offs.push(registerLayoutCommands({ savePreset() {}, notify() {} }));
-  offs.push(
-    registerPanel({ id: "t.p", title: "P", component: () => null, defaultPlacement: "right" }),
-  );
-  return getCommands();
-}
+const registerAll = (profile: FactProfile): Promise<Command[]> => registerBuiltIns(profile, offs);
 
 describe("every built-in command says when it can run (#174)", () => {
   it("each has a row in the table, and the row says what the command declares", async () => {
