@@ -30,10 +30,11 @@
  * The lock is between the processes of one computer: two computers writing one project in a
  * shared network folder are not kept apart (pids, boots and clocks are each computer's own).
  *
- * Removing a stale lock reads it again just before and removes it only when it still holds the
- * same bytes. (Another process taking the name in the instant between that read and the removal
- * can still lose its lock: no portable call removes a file only if it is still the one read. It
- * needs a crash first, and a second writer at that same instant.)
+ * Removing a stale lock first renames it to a name of its own (`write.lock.<random>.stale`, one
+ * atomic step), then reads what it moved: the lock judged stale is removed; a lock another
+ * process took in between (it isn't the bytes judged) is linked back to its name, which fails
+ * only when a third process took the name meanwhile. Only that last case, a crash and then two
+ * writers at the same instant, can still lose a lock.
  *
  * When `.kinetic` can't be made (a file or a link in its place, a read-only folder) there is no
  * lock to take: the write goes on as before, and refuses for its own reasons.
@@ -217,6 +218,19 @@ export async function withWriteLock<T>(
     return untouched && unchanged(bytes, mtime);
   };
 
+  /** Removes the lock judged stale as `bytes`, never a lock another process took meanwhile. */
+  const removeStale = async (lock: string, bytes: Buffer): Promise<void> => {
+    const aside = `${lock}.${randomBytes(6).toString("hex")}.stale`;
+    await io.rename(lock, aside); // ENOENT: removed meanwhile, the caller tries again
+    try {
+      if ((await io.readFile(aside)).equals(bytes)) return;
+      // another process's lock, taken after the read: back to its name
+      await io.link(aside, lock).catch(() => {});
+    } finally {
+      await io.unlink(aside).catch(() => {});
+    }
+  };
+
   const deadline = monotonic() + (o.waitMs ?? WAIT_MS);
   let holder: number | null = null;
   for (;;) {
@@ -231,8 +245,7 @@ export async function withWriteLock<T>(
       const bytes = await io.readFile(path);
       holder = bodyOf(bytes)?.pid ?? null;
       if (await stale(bytes)) {
-        // still the same left-over lock: remove it and try again at once
-        if ((await io.readFile(path)).equals(bytes)) await io.unlink(path);
+        await removeStale(path, bytes);
         continue;
       }
     } catch (e) {
