@@ -17,6 +17,7 @@ import {
 } from "electron";
 import { SHELL_MOUNTED_CHANNEL } from "../../src/main/smoke.js";
 import { StateStore } from "../../src/main/state.js";
+import { TEST_HIDDEN_WAIT_MS } from "../../src/main/store-flush.js";
 import { UI_URL } from "../../src/main/ui-window.js";
 import { startWindowApp } from "../../src/main/window-app.js";
 import { BARRIER_INPUT, barrierIds } from "../../src/ui/test-hooks.js";
@@ -299,6 +300,8 @@ startWindowApp({
   testHooks: process.env.KINETIC_TEST_HOOKS !== "0",
   ...(userDataDir ? { userDataDir } : {}),
   ...(folder && !delayOpen ? { folder } : {}),
+  // a test's quit ends before the runner's timeouts (the harness's hang guards count on it)
+  hiddenWaitBaseMs: TEST_HIDDEN_WAIT_MS,
   // the stores' file writes wait at a gate while held (`holdWrites`), so a test holds one at quit
   ioSeam: (io) => ({
     ...io,
@@ -704,6 +707,8 @@ startWindowApp({
         new Promise<void>((sent) => {
           process.send?.({ id: m.id, ...reply, pids: appPids() }, () => sent());
         });
+      // only this quit's notes: an earlier ending (a quit a test turned back) logged its own
+      const notesBefore = app.endingNotes().length;
       app
         .quit((written, error) =>
           answer(
@@ -712,7 +717,7 @@ startWindowApp({
                   result: {
                     ok: true,
                     written,
-                    notes: app.endingNotes(),
+                    notes: app.endingNotes().slice(notesBefore),
                     windowHides: hides,
                     pids: appPids(),
                   },

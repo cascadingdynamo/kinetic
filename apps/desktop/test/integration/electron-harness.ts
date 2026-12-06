@@ -7,8 +7,13 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 // @ts-expect-error plain .mjs script
 import * as distUse from "../../bin/dist-use.mjs";
-import { slowIoMs } from "../../src/main/launch-args.js";
-import { endingBoundMs } from "../../src/main/store-flush.js";
+import {
+  DRIVER_START_MS,
+  outlivedIsFailure,
+  PROCESSES_GONE_MS,
+  quitHangGuardFor,
+  SECOND_LAUNCH_MS,
+} from "../helpers/hang-guards.js";
 import { assertTestDisplay } from "./display-guard.js";
 
 const desktopDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -137,8 +142,7 @@ export function holdGpu(o: {
   };
 }
 
-/** How long an app's other processes may outlive its browser process after a quit. */
-export const PROCESSES_GONE_MS = 10_000;
+export { PROCESSES_GONE_MS, SECOND_LAUNCH_MS };
 
 /** Is process `pid` running? (EPERM: it runs, as another user's.) */
 function running(pid: number): boolean {
@@ -228,9 +232,6 @@ export function withNotes(e: Error, notes: readonly string[]): Error {
   if (notes.length > 0) e.message += `\n(cleanup afterwards: ${notes.join("; ")})`;
   return e;
 }
-
-/** How long a second launch may take to hand its folder over and exit (a hang guard). */
-export const SECOND_LAUNCH_MS = 20_000;
 
 /**
  * A second launch of the real app (`main.cjs <folder>`) on profile `userDataDir`, as a user's
@@ -349,14 +350,12 @@ export async function startDriver(
     if (notes.length > 0) throw new Error(`ending the app: ${notes.join("; ")}`);
   };
   /** Starts the app's own quit (`start`) and waits for its exit: a quit ends the session first,
-      its bounded steps included (the page and the writes share one deadline, the hidden wait,
-      #182; the writes keep a floor of half past it, then the log's slice: `endingBoundMs`,
-      longer on a slow disk and on Windows), so this hang guard is that plus the exit's own 3 s.
-      A slow disk (#165: one write took 12.9 s on a Windows runner) is waited out as the app
-      itself waits it out; the test adds no bound of its own. */
+      its bounded steps included (`quitHangGuardFor`: the ending under the test driver, longer
+      on a slow disk and on Windows, then the exit; below the runner's timeouts, a unit test
+      checks). A slow disk (#165) is waited out as the app itself waits it out. */
   const endBy = async (start: () => unknown) => {
     await endOrThrow(async () => {
-      const t = setTimeout(() => child.kill("SIGKILL"), endingBoundMs(slowIoMs(env, false)) + 3000);
+      const t = setTimeout(() => child.kill("SIGKILL"), quitHangGuardFor(env));
       try {
         await start();
         await exited;
@@ -374,7 +373,7 @@ export async function startDriver(
     const t = setTimeout(() => {
       failed = `driver did not start:\n${err}`;
       child.kill("SIGKILL");
-    }, 30000);
+    }, DRIVER_START_MS);
     child.on(
       "message",
       (m: {
@@ -470,13 +469,18 @@ export async function startDriver(
           notes?: string[];
           windowHides?: number;
         };
-        const r = await driver.call<Answer>({ cmd: "quit" }).catch(() => ({}) as Answer);
-        written = r.written;
-        windowHides = r.windowHides;
-        notes = r.notes ?? [];
-        const t = setTimeout(() => child.kill("SIGKILL"), 5000);
-        await exited;
-        clearTimeout(t);
+        // the whole quit, its answer and the exit, under one hang guard
+        const t = setTimeout(() => child.kill("SIGKILL"), quitHangGuardFor(env));
+        let r: Answer;
+        try {
+          r = await driver.call<Answer>({ cmd: "quit" }).catch(() => ({}) as Answer);
+          written = r.written;
+          windowHides = r.windowHides;
+          notes = r.notes ?? [];
+          await exited;
+        } finally {
+          clearTimeout(t);
+        }
         // The app's other processes end a little after the browser process; until they have,
         // on Windows, its files can't be removed (EPERM): `tearDown` waits for them.
         return r.pids;
@@ -487,6 +491,18 @@ export async function startDriver(
         throw new Error(
           `settings writes still running at quit: ${notes.join("; ") || "(no note)"}`,
         );
+      // a write outlived the shown bound and landed in the hidden wait: on a normal disk that is
+      // a bug to see; on a slow one (slow-disk mode, Windows CI) it is said, not failed
+      const outlived = notes.filter((n) =>
+        n.startsWith("Settings writes outlived the shown bound"),
+      );
+      if (outlived.length > 0) {
+        if (outlivedIsFailure(env, process.platform))
+          throw new Error(
+            `a settings write outlived the shown bound at quit: ${outlived.join("; ")}`,
+          );
+        process.stderr.write(`quit: ${outlived.join("; ")}\n`);
+      }
       return { windowHides };
     },
   };

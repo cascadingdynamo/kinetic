@@ -83,6 +83,9 @@ export interface WindowAppOptions {
   restartSeam?: RestartSeam;
   /** Tests: wraps the stores' file io (a test holds a write at quit with it); needs `testHooks`. */
   ioSeam?: (io: FileIo) => FileIo;
+  /** Tests: the hidden wait's base (`TEST_HIDDEN_WAIT_MS`), so a test's quit ends before the test
+      runner's timeouts; only the test driver passes it. */
+  hiddenWaitBaseMs?: number;
 }
 
 /** The two last steps of a restart (main/restart.ts), which tests replace. */
@@ -438,7 +441,10 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   const ending = makeEndRun({
     boundMs: endingBoundMs,
     // a quit's writes wait on with the window hidden (#182); a system quit keeps the shown bound
-    hiddenBoundMs: () => (systemQuitting() ? undefined : hiddenWaitBoundMs(slowMs)),
+    hiddenBoundMs: () =>
+      systemQuitting()
+        ? undefined
+        : hiddenWaitBoundMs(slowMs, process.platform, o.hiddenWaitBaseMs),
     // first of all: a create that finishes from here on remembers and opens nothing
     hideWindow: endingWork.hideWindow(() => {
       failedBefore = settings.failedWrites();

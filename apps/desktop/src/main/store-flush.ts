@@ -103,13 +103,20 @@ export function flushBoundMs(
  */
 export const HIDDEN_WAIT_MS = 60_000;
 
+/** The hidden wait's base in the integration tests (the test driver passes it): their runner's
+    timeouts are 60 s, and a test's quit must end, by name, before them (the harness's hang
+    guards). Still above the 12.9 s write stall the Windows runners showed (#165). */
+export const TEST_HIDDEN_WAIT_MS = 15_000;
+
 /** The writes' bound in a quit's hidden wait: the one rule (`flushBoundMs`) on `HIDDEN_WAIT_MS`.
     The process exits as soon as the writes land; it waits this long only for one still running. */
 export function hiddenWaitBoundMs(
   slowMs: number,
   platform: NodeJS.Platform = process.platform,
+  /** `HIDDEN_WAIT_MS`, or `TEST_HIDDEN_WAIT_MS` under the test driver. */
+  baseMs: number = HIDDEN_WAIT_MS,
 ): number {
-  return flushBoundMs(slowMs, platform, HIDDEN_WAIT_MS);
+  return flushBoundMs(slowMs, platform, baseMs);
 }
 
 /** The longest a busy rename is retried (`RENAME_RETRY_MS` in all). */
@@ -126,8 +133,13 @@ export const LOG_SLICE_MS = 2000;
 export function endingBoundMs(
   slowMs: number,
   platform: NodeJS.Platform = process.platform,
+  hiddenBaseMs: number = HIDDEN_WAIT_MS,
 ): number {
-  return flushBoundMs(slowMs, platform) + hiddenWaitBoundMs(slowMs, platform) + LOG_SLICE_MS;
+  return (
+    flushBoundMs(slowMs, platform) +
+    hiddenWaitBoundMs(slowMs, platform, hiddenBaseMs) +
+    LOG_SLICE_MS
+  );
 }
 
 /**
