@@ -362,4 +362,30 @@ describe("commands per window (plan Task 5)", () => {
     await Promise.resolve();
     expect(ranIn).toBe("panel:1");
   });
+
+  // review F5: a key the app binds elsewhere never reaches the browser's own meaning here
+  it("a key bound only in another window's scope does nothing here, and the browser's is held", () => {
+    on();
+    const inMain = cmd("t.k.elsewhere", { windows: "main", shortcut: "Ctrl+Alt+L" });
+    offs.push(registerCommand(inMain));
+    const win = new EventTarget();
+    offs.push(installKeyHandler(win as unknown as Window, "panel:1"));
+    const press = (key: string, code: string) => {
+      const e = Object.assign(new Event("keydown", { cancelable: true }), {
+        key,
+        code,
+        ctrlKey: true,
+        altKey: true,
+        shiftKey: false,
+        metaKey: false,
+        repeat: false,
+      });
+      win.dispatchEvent(e);
+      return e.defaultPrevented;
+    };
+    expect(press("l", "KeyL")).toBe(true);
+    expect(inMain.run).not.toHaveBeenCalled();
+    // a key nothing binds stays the browser's
+    expect(press("y", "KeyY")).toBe(false);
+  });
 });

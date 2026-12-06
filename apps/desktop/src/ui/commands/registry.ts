@@ -604,6 +604,13 @@ export function matchShortcut(
   return c && isAvailable(c, windowKey) ? c : undefined;
 }
 
+/** Whether `e`'s shortcut is bound in some window's scope but not in `windowKey`'s. */
+function boundElsewhere(e: KeyboardEvent, windowKey: string): boolean {
+  const s = eventToShortcut(e);
+  const all = s === undefined ? undefined : byShortcut.get(s);
+  return all !== undefined && all.length > 0 && !all.some((h) => runsInWindow(h, windowKey));
+}
+
 type Target = {
   tagName?: string;
   type?: string;
@@ -736,7 +743,12 @@ export function installKeyHandler(target: Window, windowKey: string): () => void
       if (insideDialog(e.target) && !(e.ctrlKey || e.metaKey)) return;
     }
     const c = matchShortcut(e, windowKey);
-    if (!c) return;
+    if (!c) {
+      // bound, but only in other windows' scopes: nothing runs here, and the key keeps no
+      // browser meaning either (Ctrl+R reloading a pop-out, Ctrl+P printing it: review F5)
+      if (boundElsewhere(e, windowKey)) e.preventDefault();
+      return;
+    }
     e.preventDefault();
     if (e.repeat && !c.repeat) return;
     runInWindow(windowKey, () => void runCommand(c.id).catch(() => {}));
