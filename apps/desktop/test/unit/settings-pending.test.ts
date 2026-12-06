@@ -67,7 +67,7 @@ afterEach(async () => {
 
 /** The real file steps, counted (fake time waits for them); reads refused with EBUSY while the
     file's name is in `locked`. */
-const { io, settle, advance, advanceUntil, advanceWhileHeld, hold } = fakeTimeIo({
+const { io, settle, advance, advanceUntil, advanceWhileHeld, hold, run } = fakeTimeIo({
   readFile: async (path: string) => {
     for (const name of locked)
       if (path === join(dir, name)) throw Object.assign(new Error("busy"), { code: "EBUSY" });
@@ -77,21 +77,6 @@ const { io, settle, advance, advanceUntil, advanceWhileHeld, hold } = fakeTimeIo
 const keyed = (values: Record<string, unknown>) =>
   `${JSON.stringify({ version: 2, values }, null, 2)}\n`;
 const json = (name: string) => JSON.parse(readFileSync(join(dir, name), "utf8"));
-
-/** Runs `p` to its end, moving fake time on (for the start's read retries) only between file steps. */
-async function run<T>(p: Promise<T>): Promise<T> {
-  let done = false;
-  void p.then(
-    () => {
-      done = true;
-    },
-    () => {
-      done = true;
-    },
-  );
-  await advanceUntil(() => done, 10_000);
-  return p;
-}
 
 const loadUser = () => run(KeyedFile.load(dir, "settings.json", io, { backup: true }));
 

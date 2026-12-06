@@ -1,13 +1,15 @@
 /**
  * Quitting waits for the settings writes (issue #113): every store's write in flight and the one
  * folded behind it land before the app exits, within `FLUSH_WAIT_MS`; a write that never ends is
- * logged and the quit goes on. Real timers: the bound is real time, as at a real quit.
+ * logged and the quit goes on. The bound and the slow disk run on fake timers that move only while
+ * no file step is in flight (fakeTimeIo), so a loaded machine can't make a write miss its bound; a
+ * write that never ends is a step held at a gate. The file steps themselves are real.
  */
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ioOf, REAL_IO, RENAME_RETRY_MS, slowIo, traceIo } from "../../src/main/atomic-file.js";
+import { ioOf, RENAME_RETRY_MS, slowIo, traceIo } from "../../src/main/atomic-file.js";
 import { SettingsService, SettingsStores } from "../../src/main/settings.js";
 import {
   endingBoundMs,
@@ -17,43 +19,54 @@ import {
   flushStores,
   LOG_SLICE_MS,
 } from "../../src/main/store-flush.js";
+import { fakeTimeIo } from "./helpers/fake-time-io.js";
 
 let dir: string;
+let time: ReturnType<typeof fakeTimeIo>;
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "kinetic-flush-"));
+  time = fakeTimeIo();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 });
-afterEach(() => {
+afterEach(async () => {
+  await time.settle();
+  vi.useRealTimers();
   rmSync(dir, { recursive: true, force: true });
 });
 
 describe("flushStores", () => {
   it("a change made right before quit on a slow disk is on disk once it resolves", async () => {
-    const service = new SettingsService(await SettingsStores.load(dir, slowIo(REAL_IO, 40)));
+    const service = new SettingsService(
+      await time.run(SettingsStores.load(dir, slowIo(time.io, 40))),
+    );
     void service.state.update({ lastProject: "/p/a" });
     void service.state.update({ lastProject: "/p/b" });
     const log = vi.fn();
-    expect(await flushStores([() => service.whenWritten()], log)).toBe(true);
+    expect(await time.run(flushStores([() => service.whenWritten()], log))).toBe(true);
     expect(JSON.parse(readFileSync(join(dir, "state.json"), "utf8")).lastProject).toBe("/p/b");
     expect(log).not.toHaveBeenCalled();
   });
 
   it("a write still running at the bound is named in the log: its step, its file and how long it has run", async () => {
-    const stuck = ioOf({
-      writeFile: (path, data) =>
-        path.includes("state.json.") ? new Promise<void>(() => {}) : REAL_IO.writeFile(path, data),
-    });
-    const traced = traceIo(stuck);
+    // the clock the trace reads moves only when the test says: the step has run exactly 50 ms
+    let clock = 0;
+    const traced = traceIo(time.io, () => clock);
     const service = new SettingsService(await SettingsStores.load(dir, traced.io));
+    const stuck = time.hold("writeFile");
     void service.state.update({ lastProject: "/p/a" });
+    await stuck.reached;
     const log = vi.fn();
-    expect(await flushStores([() => service.whenWritten()], log, 50, traced.running)).toBe(false);
+    const flushed = flushStores([() => service.whenWritten()], log, 50, traced.running);
+    clock = 50;
+    await time.advanceWhileHeld(50);
+    expect(await flushed).toBe(false);
     const data = log.mock.calls[0]?.[1] as {
       running: { step: string; file: string; ms: number }[];
     };
     expect(data.running).toHaveLength(1);
     expect(data.running[0]?.step).toBe("writeFile");
     expect(data.running[0]?.file).toMatch(/^state\.json\./);
-    expect(data.running[0]?.ms).toBeGreaterThanOrEqual(40);
+    expect(data.running[0]?.ms).toBe(50);
   });
 
   it("traceIo keeps the last slow steps, with how long each took and how long ago it ended", async () => {
@@ -90,15 +103,15 @@ describe("flushStores", () => {
   });
 
   it("a write that never ends doesn't hold the quit past the bound: logged, and it goes on", async () => {
-    const stuck = ioOf({
-      writeFile: (path, data) =>
-        path.includes("state.json.") ? new Promise<void>(() => {}) : REAL_IO.writeFile(path, data),
-    });
-    const service = new SettingsService(await SettingsStores.load(dir, stuck));
+    const service = new SettingsService(await SettingsStores.load(dir, time.io));
+    const stuck = time.hold("writeFile");
     void service.state.update({ lastProject: "/p/a" });
+    await stuck.reached;
     const log = vi.fn();
     // false and the bound in the log: it gave up at the bound (a hang would hit the test timeout)
-    expect(await flushStores([() => service.whenWritten()], log, 50)).toBe(false);
+    const flushed = flushStores([() => service.whenWritten()], log, 50);
+    await time.advanceWhileHeld(50);
+    expect(await flushed).toBe(false);
     expect(log).toHaveBeenCalledWith(
       "Settings writes still running at quit",
       expect.objectContaining({ waitedMs: 50 }),
@@ -142,15 +155,13 @@ describe("flushStores", () => {
 
 describe("finishQuitWrites", () => {
   it("a stuck state write and a pending bounds save still end within the bound", async () => {
-    const stuck = ioOf({
-      writeFile: (path, data) =>
-        path.includes("state.json.") ? new Promise<void>(() => {}) : REAL_IO.writeFile(path, data),
-    });
-    const service = new SettingsService(await SettingsStores.load(dir, stuck));
+    const service = new SettingsService(await SettingsStores.load(dir, time.io));
+    const stuck = time.hold("writeFile");
     void service.state.update({ lastProject: "/p/a" });
+    await stuck.reached;
     let boundsSaved = false;
     const log = vi.fn();
-    const written = await finishQuitWrites({
+    const finishing = finishQuitWrites({
       // the debounced bounds save, run now: it only queues its write
       saveBounds: () => {
         boundsSaved = true;
@@ -160,18 +171,24 @@ describe("finishQuitWrites", () => {
       log,
       boundMs: 50,
     });
+    await time.advanceWhileHeld(50);
+    const written = await finishing;
     expect(written).toBe(false);
     expect(boundsSaved).toBe(true);
     expect(log).toHaveBeenCalledWith("Settings writes still running at quit", { waitedMs: 50 });
   });
 
   it("gives true once the bounds save and every store's writes have landed", async () => {
-    const service = new SettingsService(await SettingsStores.load(dir, slowIo(REAL_IO, 20)));
-    const written = await finishQuitWrites({
-      saveBounds: () => void service.state.update({ lastProject: "/p/c" }),
-      waits: [() => service.whenWritten()],
-      log: vi.fn(),
-    });
+    const service = new SettingsService(
+      await time.run(SettingsStores.load(dir, slowIo(time.io, 20))),
+    );
+    const written = await time.run(
+      finishQuitWrites({
+        saveBounds: () => void service.state.update({ lastProject: "/p/c" }),
+        waits: [() => service.whenWritten()],
+        log: vi.fn(),
+      }),
+    );
     expect(written).toBe(true);
     expect(JSON.parse(readFileSync(join(dir, "state.json"), "utf8")).lastProject).toBe("/p/c");
   });
@@ -192,19 +209,23 @@ describe("finishQuitWrites", () => {
   });
 
   it("strict (a restart): waits for the pending writes, then saves what only memory holds", async () => {
-    const service = new SettingsService(await SettingsStores.load(dir, slowIo(REAL_IO, 20)));
+    const service = new SettingsService(
+      await time.run(SettingsStores.load(dir, slowIo(time.io, 20))),
+    );
     void service.set("user", "kinetic.output.runsKept", 20);
     const order: string[] = [];
-    const written = await finishQuitWrites({
-      saveBounds: () => {},
-      waits: [() => service.whenWritten().then(() => void order.push("writes landed"))],
-      saveRest: () => {
-        order.push("rest saved");
-        service.flushOrThrow();
-      },
-      strict: true,
-      log: vi.fn(),
-    });
+    const written = await time.run(
+      finishQuitWrites({
+        saveBounds: () => {},
+        waits: [() => service.whenWritten().then(() => void order.push("writes landed"))],
+        saveRest: () => {
+          order.push("rest saved");
+          service.flushOrThrow();
+        },
+        strict: true,
+        log: vi.fn(),
+      }),
+    );
     expect(written).toBe(true);
     expect(order).toEqual(["writes landed", "rest saved"]);
     expect(
@@ -233,14 +254,16 @@ describe("finishQuitWrites", () => {
 
   it("strict: the rest isn't tried when a write is still running at the bound", async () => {
     const saveRest = vi.fn();
-    const written = await finishQuitWrites({
-      saveBounds: () => {},
-      waits: [() => new Promise<void>(() => {})],
-      saveRest,
-      strict: true,
-      log: vi.fn(),
-      boundMs: 20,
-    });
+    const written = await time.run(
+      finishQuitWrites({
+        saveBounds: () => {},
+        waits: [() => new Promise<void>(() => {})],
+        saveRest,
+        strict: true,
+        log: vi.fn(),
+        boundMs: 20,
+      }),
+    );
     expect(written).toBe(false);
     expect(saveRest).not.toHaveBeenCalled();
   });

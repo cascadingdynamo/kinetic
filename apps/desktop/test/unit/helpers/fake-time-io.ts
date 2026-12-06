@@ -81,6 +81,8 @@ export interface FakeTimeIo {
   advance(ms: number): Promise<void>;
   /** As `advance`, stopping once `done()` (at most `ms`); false if it never was. */
   advanceUntil(done: () => boolean, ms: number): Promise<boolean>;
+  /** Runs `p` to its end, moving fake time on (a start's retries, a slowed step) only between file steps. */
+  run<T>(p: Promise<T>, ms?: number): Promise<T>;
 }
 
 export function fakeTimeIo(
@@ -245,8 +247,19 @@ export function fakeTimeIo(
     await until(() => false, ms, false, true);
   };
 
+  async function run<T>(p: Promise<T>, ms = 10_000): Promise<T> {
+    let done = false;
+    const end = () => {
+      done = true;
+    };
+    void p.then(end, end);
+    await advanceUntil(() => done, ms);
+    return p;
+  }
+
   return {
     io,
+    run,
     busy: () => running.size,
     settle,
     hold,
