@@ -121,7 +121,13 @@ export async function createProject(
   const build = join(req.parent, buildFolderName(req.name, random()));
   const made: Made = [];
   let targetRemoved = false;
-  const running = o.inFlight?.begin();
+  // the last look at the ending before this create starts: no await since, so it can't begin
+  // after the ending has settled
+  const running = o.inFlight?.begin() ?? null;
+  if (o.inFlight && !running) {
+    o.log?.("A new project was not started: the app is ending");
+    return refuse("io", "The app is ending");
+  }
   running?.building(build);
   try {
     await io.mkdir(build, false);
@@ -136,6 +142,8 @@ export async function createProject(
       const from = resourceFolder(o.resourceRoot, def.source.path, o.packaged);
       await makeResource(from, build, size, io, made);
     }
+    // from here the ending waits for this create (and never abandons it halfway)
+    if (running && !running.startFinishing()) throw new Error("The app is ending");
     await io.rm(marker); // the finished project never holds it
     // only an empty folder can be removed: one that gained a file since the check stays
     if (emptyTarget) {

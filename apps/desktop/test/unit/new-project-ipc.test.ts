@@ -15,7 +15,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ioOf, REAL_IO } from "../../src/main/atomic-file.js";
+import { type FileIo, ioOf, REAL_IO } from "../../src/main/atomic-file.js";
 import { whenBackupsWritten } from "../../src/main/keyed-file.js";
 
 type Handler = (e: unknown, ...args: unknown[]) => unknown;
@@ -64,7 +64,10 @@ vi.mock("../../src/main/project-session.js", () => {
 const { registerBridgeHandlers } = await import("../../src/main/ipc.js");
 const { readNewProjectRequest } = await import("../../src/main/templates/request.js");
 const { SettingsService, SettingsStores } = await import("../../src/main/settings.js");
-const { CreatesInFlight } = await import("../../src/main/templates/creates-in-flight.js");
+const { CreatesInFlight, endingCreates } = await import(
+  "../../src/main/templates/creates-in-flight.js"
+);
+const { makeEndRun } = await import("../../src/main/end-run.js");
 const { getTemplate } = await import("../../src/shared/templates/index.js");
 
 let home: string;
@@ -260,7 +263,7 @@ describe("StateSchema", () => {
 
 describe("project:create while the app ends", () => {
   /** A bridge whose create stops after the build folder is made, until `release()`. */
-  function slowBridge() {
+  function slowBridge(gateOn: "writeNew" | "rm" = "writeNew", extra: Partial<FileIo> = {}) {
     dispose();
     const creates = new CreatesInFlight();
     let release = () => {};
@@ -280,11 +283,22 @@ describe("project:create while the app ends", () => {
       packaged: false,
       creates,
       io: ioOf({
-        writeNew: async (path, data) => {
-          reached();
-          await gate;
-          return REAL_IO.writeNew(path, data);
-        },
+        ...(gateOn === "writeNew"
+          ? {
+              writeNew: async (path: string, data: string | Uint8Array) => {
+                reached();
+                await gate;
+                return REAL_IO.writeNew(path, data);
+              },
+            }
+          : {
+              rm: async (path: string) => {
+                reached();
+                await gate;
+                return REAL_IO.rm(path);
+              },
+            }),
+        ...extra,
       }),
     });
     dispose = () => h.dispose();
@@ -319,6 +333,69 @@ describe("project:create while the app ends", () => {
     expect(await made).toMatchObject({ ok: false, reason: "io" });
     expect(service.state.get().lastNewProjectParent).toBeUndefined();
     expect(opened).toEqual([]);
+  });
+
+  it("the ending's first step (through endRun) closes it: a create finishing during the page's save stores and opens nothing", async () => {
+    const { creates, release, atGate } = slowBridge();
+    const work = endingCreates(creates, REAL_IO, log);
+    const made = call("project:create", req());
+    await atGate;
+    const end = makeEndRun({
+      boundMs: 4000,
+      hideWindow: () => work.starting(),
+      stopAgents: async () => {},
+      savePage: async () => {
+        release();
+        await made;
+        return true;
+      },
+      finishWrites: async ({ boundMs }) => {
+        await work.writes(boundMs);
+        return true;
+      },
+      flushLog: async () => {},
+      markClean: () => {},
+    });
+    await end();
+    expect(await made).toMatchObject({ ok: false, reason: "io" });
+    expect(service.state.get().lastNewProjectParent).toBeUndefined();
+    expect(opened).toEqual([]);
+  });
+
+  it("a create that passed the first check but began after the ending started is refused", async () => {
+    let creates: InstanceType<typeof CreatesInFlight> | undefined;
+    const b = slowBridge("writeNew", {
+      // the ending starts while the create is still checking its folder
+      lstat: async (path: string) => {
+        creates?.close();
+        return REAL_IO.lstat(path);
+      },
+    });
+    creates = b.creates;
+    expect(await call("project:create", req())).toMatchObject({ ok: false, reason: "io" });
+    expect(builds()).toEqual([]);
+  });
+
+  it("a create that is finishing is left alone by the ending: no half-emptied folder reaches the name", async () => {
+    const { creates, release, atGate } = slowBridge("rm");
+    const made = call("project:create", req());
+    await atGate; // at rm(marker): the create is finishing
+    const settled = creates.settle({ io: REAL_IO, waitMs: 10, removeMs: 5000, log });
+    release();
+    await settled;
+    await made;
+    expect(builds()).toEqual([]);
+    expect(existsSync(join(parent(), "Film", "project.json"))).toBe(true);
+    expect(readdirSync(join(parent(), "Film"))).toEqual(["project.json"]);
+  });
+
+  it("a create the ending abandoned can't start finishing", async () => {
+    const creates = new CreatesInFlight();
+    const handle = creates.begin();
+    handle?.building(join(docs, "gone"));
+    await creates.settle({ io: REAL_IO, waitMs: 5, removeMs: 50, log });
+    expect(handle?.startFinishing()).toBe(false);
+    expect(creates.begin()).toBeNull();
   });
 
   it("a create asked for after the ending started is refused before any disk step", async () => {

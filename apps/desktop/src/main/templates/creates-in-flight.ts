@@ -1,11 +1,18 @@
 /**
- * The creates running now, so the app's one ending (end-run.ts) can leave no build folder behind:
- * a create records its `.<name>.creating-<random>` folder here while it works. When the app ends,
- * `settle` waits a short while for them to finish, then removes the build folder of any still
- * running (best effort, bounded: a stuck disk never holds the quit). From the moment the ending
- * starts (`close`) a create that finishes does not go on to remember its folder or open the
- * project (`isClosed`), and a new one is refused. A failed restart that keeps the app running
- * `reopen`s it.
+ * The creates running now, so the app's one ending (end-run.ts) can leave no build folder behind
+ * and never lets a create finish after it. A create records its `.<name>.creating-<random>`
+ * folder here while it works, and moves through three stages, each change made with no `await`
+ * in between so the ending and the create can't both act on the same moment:
+ * - working: making files in its build folder;
+ * - finishing: removing its marker and renaming the folder into place (the ending leaves it alone
+ *   and waits for it: a half-emptied folder must never be renamed onto the user's name);
+ * - abandoned: the ending gave up on it and is removing its build folder; the create fails at its
+ *   next check and removes what it made.
+ * From the moment the ending starts (`close`, the first thing it does) a new create is refused
+ * (`begin` answers null) and a create that finishes leaves its result alone (`isClosed`: it
+ * remembers no folder and opens nothing). A failed restart that keeps the app running `reopen`s.
+ * `settle` (the writes step) waits briefly for the creates, abandons the ones still working and
+ * removes their folders, bounded so a stuck disk never holds the quit.
  */
 import type { FileIo } from "../atomic-file.js";
 import { removeTree } from "./stale-builds.js";
@@ -13,12 +20,24 @@ import { removeTree } from "./stale-builds.js";
 export interface CreateHandle {
   /** The build folder this create now works in. */
   building(dir: string): void;
+  /**
+   * The create is about to remove its marker and rename the folder: false when the ending has
+   * abandoned it (it must stop and clean up), true once it is finishing (the ending waits).
+   */
+  startFinishing(): boolean;
   /** The create is over (made, failed or abandoned). */
   finish(): void;
 }
 
+type Stage = "working" | "finishing" | "abandoned";
+interface Entry {
+  dir?: string;
+  stage: Stage;
+  over: Promise<void>;
+}
+
 export class CreatesInFlight {
-  private readonly running = new Map<CreateHandle, { dir?: string; over: Promise<void> }>();
+  private readonly running = new Map<CreateHandle, Entry>();
   private closed = false;
 
   /** Whether the ending has started: no new create runs, a running one leaves its result alone. */
@@ -36,10 +55,12 @@ export class CreatesInFlight {
     this.closed = false;
   }
 
-  /** Records a create that starts now. */
-  begin(): CreateHandle {
+  /** Records a create that starts now; null once the ending has started. */
+  begin(): CreateHandle | null {
+    if (this.closed) return null;
     let over!: () => void;
-    const entry: { dir?: string; over: Promise<void> } = {
+    const entry: Entry = {
+      stage: "working",
       over: new Promise<void>((r) => {
         over = r;
       }),
@@ -47,6 +68,11 @@ export class CreatesInFlight {
     const handle: CreateHandle = {
       building: (dir) => {
         entry.dir = dir;
+      },
+      startFinishing: () => {
+        if (entry.stage === "abandoned") return false;
+        entry.stage = "finishing";
+        return true;
       },
       finish: () => {
         this.running.delete(handle);
@@ -58,9 +84,9 @@ export class CreatesInFlight {
   }
 
   /**
-   * Waits up to `waitMs` for the running creates, then removes the build folder of each that is
-   * still going (the create's own next step then fails and it removes what is left). Never
-   * rejects; takes at most `waitMs` plus `removeMs` for the removals.
+   * Waits up to `waitMs` for the running creates; those still working are then abandoned and
+   * their build folders removed (those finishing are waited for, within `removeMs`). Closes the
+   * tracker. Never rejects.
    */
   async settle(o: {
     io: FileIo;
@@ -69,19 +95,30 @@ export class CreatesInFlight {
     log: (message: string, data?: Record<string, unknown>) => void;
   }): Promise<void> {
     this.closed = true;
-    const left = [...this.running.values()];
-    if (left.length === 0) return;
+    const all = [...this.running.values()];
+    if (all.length === 0) return;
     const after = (ms: number) =>
       new Promise<"late">((r) => {
         setTimeout(() => r("late"), ms).unref?.();
       });
     const first = await Promise.race([
-      Promise.all(left.map((e) => e.over)).then(() => "done" as const),
+      Promise.all(all.map((e) => e.over)).then(() => "done" as const),
       after(o.waitMs),
     ]);
     if (first === "done") return;
-    const removals = left
-      .filter((e) => this.stillRunning(e) && e.dir !== undefined)
+    // no await between reading a stage and changing it: a create that is working is abandoned
+    // now, and its next step finds that out
+    const abandoned: Entry[] = [];
+    const finishing: Entry[] = [];
+    for (const e of all) {
+      if (!this.hasEntry(e)) continue;
+      if (e.stage === "working") {
+        e.stage = "abandoned";
+        abandoned.push(e);
+      } else if (e.stage === "finishing") finishing.push(e);
+    }
+    const removals = abandoned
+      .filter((e) => e.dir !== undefined)
       .map((e) =>
         removeTree(e.dir as string, o.io).catch((error: unknown) =>
           o.log("Could not remove an unfinished new project's folder", {
@@ -90,11 +127,26 @@ export class CreatesInFlight {
           }),
         ),
       );
-    await Promise.race([Promise.all(removals), after(o.removeMs)]);
+    await Promise.race([
+      Promise.all([...removals, ...finishing.map((e) => e.over)]),
+      after(o.removeMs),
+    ]);
   }
 
-  private stillRunning(entry: { dir?: string }): boolean {
+  private hasEntry(entry: Entry): boolean {
     for (const e of this.running.values()) if (e === entry) return true;
     return false;
   }
+}
+
+/** What the app's ending does about creates: `starting` as it begins, `writes` in its writes step. */
+export function endingCreates(
+  creates: CreatesInFlight,
+  io: FileIo,
+  log: (message: string, data?: Record<string, unknown>) => void,
+): { starting(): void; writes(boundMs: number): Promise<void> } {
+  return {
+    starting: () => creates.close(),
+    writes: (boundMs) => creates.settle({ io, waitMs: boundMs / 4, removeMs: boundMs / 4, log }),
+  };
 }

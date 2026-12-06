@@ -48,7 +48,7 @@ import { DEFAULT_EXPORT_NAME } from "./settings-transfer.js";
 import { installSmokeHook, readyWhenShellMounts, smokeExit, smokeKeysFromEnv } from "./smoke.js";
 import { startApp } from "./start.js";
 import { finishQuitWrites, flushBoundMs, LOG_SLICE_MS } from "./store-flush.js";
-import { CreatesInFlight } from "./templates/creates-in-flight.js";
+import { CreatesInFlight, endingCreates } from "./templates/creates-in-flight.js";
 import { resourceRoot } from "./templates/resource-dir.js";
 import { sweepStaleBuilds } from "./templates/stale-builds.js";
 import { createUiWindow } from "./ui-window.js";
@@ -356,20 +356,11 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   };
   // the ending's one deadline (store-flush.ts): the page's saves and the writes share it
   const endingBoundMs = flushBoundMs(slowMs);
+  const endingWork = endingCreates(creates, io, endingLog);
   const finishWrites = ({ strict, boundMs }: { strict: boolean; boundMs: number }) =>
     finishQuitWrites({
       saveBounds: () => saveBounds.saveNow(),
-      waits: [
-        () => settings.whenWritten(),
-        whenPrefsWritten,
-        () =>
-          creates.settle({
-            io,
-            waitMs: boundMs / 4,
-            removeMs: boundMs / 4,
-            log: endingLog,
-          }),
-      ],
+      waits: [() => settings.whenWritten(), whenPrefsWritten, () => endingWork.writes(boundMs)],
       log: endingLog,
       boundMs,
       strict,
@@ -393,7 +384,11 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   };
   const endRun = makeEndRun({
     boundMs: endingBoundMs,
-    hideWindow: () => duringEnding.hide(),
+    hideWindow: () => {
+      // first of all: a create that finishes from here on remembers and opens nothing
+      endingWork.starting();
+      duringEnding.hide();
+    },
     // M3's agent work stops here first; nothing runs yet
     stopAgents: async () => {},
     // the page saves what it holds (its layout autosave, its unanswered settings writes)

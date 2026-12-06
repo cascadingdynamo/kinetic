@@ -679,6 +679,13 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     if (!made.ok) return made;
     // the app ended while this ran: the project is made, but nothing is remembered or opened
     if (creates.isClosed()) {
+      services.diagnostics?.log(
+        "warn",
+        "A new project was made as the app was ending: not opened",
+        {
+          dir: made.dir,
+        },
+      );
       return { ok: false as const, reason: "io" as const, message: "The app is ending" };
     }
     await services.settings.state
