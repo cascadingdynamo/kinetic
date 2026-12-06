@@ -147,6 +147,36 @@ function groupsOf(m: TimelineModel, group: readonly At[], step: number): MoveGro
   return [...out.values()];
 }
 
+/** The dragged clip first, then the others once each; null when the model lacks one. */
+function selectionOf(
+  m: TimelineModel,
+  d: { clip: string; with?: readonly string[] },
+): { group: At[]; ids: Set<string>; locked: TrackBox | undefined } | null {
+  const group: At[] = [];
+  const ids = new Set<string>();
+  let locked: TrackBox | undefined;
+  for (const id of [d.clip, ...(d.with ?? [])]) {
+    if (ids.has(id)) continue;
+    const c = m.clips.get(id);
+    const t = c && m.tracks[c.track];
+    if (!c || !t) return null;
+    if (t.locked) locked ??= t;
+    group.push({ c, t });
+    ids.add(id);
+  }
+  return { group, ids, locked };
+}
+
+/**
+ * Reads a drag's tracks for the placement rule at pointer-down (the part that grows with the
+ * track: its clips less the moving ones, by start), for the drag's own lanes, so the first
+ * pointer move costs what the rest do. A move over another lane step reads that one once.
+ */
+export function prepareMove(m: TimelineModel, d: { clip: string; with?: readonly string[] }): void {
+  const sel = selectionOf(m, d);
+  if (sel && !sel.locked) ruleFor(m, sel.group, 0);
+}
+
 /**
  * A clip dragged to start at `from` (the fractional frame under the pointer, less where the
  * clip was grabbed) over lane `lane`, with the other selected clips `with` moving along by the
@@ -161,20 +191,9 @@ export function moveDrag(
   d: { clip: string; from: number; lane: number; with?: readonly string[] },
   s: SnapContext,
 ): MovePreview | null {
-  const grabbed = m.clips.get(d.clip);
-  if (!grabbed) return null;
-  const group: At[] = [];
-  const ids = new Set<string>();
-  let locked: TrackBox | undefined;
-  for (const id of [d.clip, ...(d.with ?? [])]) {
-    if (ids.has(id)) continue;
-    const c = m.clips.get(id);
-    const t = c && m.tracks[c.track];
-    if (!c || !t) return null;
-    if (t.locked) locked ??= t;
-    group.push({ c, t });
-    ids.add(id);
-  }
+  const sel = selectionOf(m, d);
+  if (!sel) return null;
+  const { group, ids, locked } = sel;
   const { c, t } = group[0] as At;
   // a locked clip in the selection holds every clip where it is: the lock is the cause
   if (locked)

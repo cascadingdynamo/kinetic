@@ -3,8 +3,9 @@
  * start with an index for windowing, each clip's keys with the row of the value they key, and
  * every clip edge and key sorted by frame for snapping. Built once per document change. Windowing,
  * hit-testing and snapping are sub-linear in the number of clips; a drag's legality (edits.ts)
- * is linear in the clips of the track it lands on, still well inside a pointer move's budget at
- * 5000 clips on one track (timeline-budget.test.ts).
+ * is linear in the clips of the track it lands on: a drag reads them once, at pointer-down
+ * (`prepareMove`, half a frame at 5000 clips on one track), and each pointer move after that is
+ * sub-linear too (timeline-budget.test.ts).
  *
  * The Timeline shows only what validation accepts; Live Checks names the rest. A clip it can't
  * read (no id, a fractional or missing frame, a duration under 1, an id already used on an

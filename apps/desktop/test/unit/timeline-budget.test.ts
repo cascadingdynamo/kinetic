@@ -8,7 +8,7 @@
  * timeline-geometry.test.ts; a drag's legality is linear in its track, so it has a one-track row.
  */
 import { describe, expect, it } from "vitest";
-import { moveDrag } from "../../src/ui/panels/timeline/model/edits.js";
+import { moveDrag, prepareMove } from "../../src/ui/panels/timeline/model/edits.js";
 import { visibleFrames } from "../../src/ui/panels/timeline/model/frames.js";
 import { hitTest } from "../../src/ui/panels/timeline/model/hit-test.js";
 import { lanesInY, layoutLanes } from "../../src/ui/panels/timeline/model/lanes.js";
@@ -21,6 +21,8 @@ const LOOP_MS = 15;
 const STORE_BUDGET_LOOPS = 16 / LOOP_MS;
 /** A tenth of a 60 fps frame for the model's part of a pointer move. */
 const MOVE_BUDGET_LOOPS = 1.6 / LOOP_MS;
+/** Half a 60 fps frame for a drag's pointer-down, which reads the dragged clips' tracks once. */
+const DOWN_BUDGET_LOOPS = 8 / LOOP_MS;
 
 const dims = { laneHeight: 40, rowHeight: 20 };
 const view = { scale: 3, offset: { x: -3000, y: 0 } };
@@ -73,9 +75,21 @@ describe("Timeline model budgets", { timeout: RELATIVE_COST_HANG_MS }, () => {
     });
   }
 
+  it("5000 clips on one track: a drag's pointer-down reads the track within half a frame", () => {
+    // the cold part of a drag, once per drag (prepareMove): a copy of the model has no rule yet
+    const m = buildTimeline(bigProject(1, 5000));
+    const cost = relativeCost(
+      () => ({ ...m }),
+      (mm) => prepareMove(mm, { clip: "c0_2500" }),
+    );
+    console.log(`timeline down 1×5000 ${cost.toFixed(4)} (budget ${DOWN_BUDGET_LOOPS.toFixed(3)})`);
+    expect(cost).toBeLessThan(DOWN_BUDGET_LOOPS);
+  });
+
   it("5000 clips on one track: a drag's pointer move still takes a tenth of a frame", () => {
     // the worst case for a drag's legality, which is linear in the track it lands on
     const m = buildTimeline(bigProject(1, 5000));
+    prepareMove(m, { clip: "c0_2500" });
     let x = 0;
     const cost = relativeCost(
       () => (x = (x + 37) % 1280),
