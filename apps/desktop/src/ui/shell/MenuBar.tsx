@@ -18,10 +18,12 @@ import {
   menuCommands,
   menuName,
   runCommand,
+  shortcutIn,
   subscribeCommands,
 } from "../commands/registry.js";
 import { Menu, type MenuEntry } from "../look/kit/Menu.js";
 import { useStore } from "../store.js";
+import { MAIN_WINDOW } from "../window-scope.js";
 
 interface Open {
   category: CommandCategory;
@@ -33,10 +35,13 @@ interface Open {
  * now (`isAvailable`, so a `when` that throws greys its item and breaks nothing). A command with
  * `checked` is an on/off item with a check while it is on (a `checked` that throws: off).
  */
+/** A menu item's key, formatted, when it has one. */
+const withKey = (k: string | undefined) => (k ? { shortcut: formatShortcut(k) } : {});
+
 export function menuBarItems(category: CommandCategory): MenuEntry[] {
   return menuCommands(category).map((c) => ({
     label: commandName(c),
-    ...(c.shortcut ? { shortcut: formatShortcut(c.shortcut) } : {}),
+    ...withKey(shortcutIn(c, MAIN_WINDOW).shortcut),
     ...(c.checked ? { checked: isChecked(c.checked), toggle: true } : {}),
     disabled: !isAvailable(c),
     onSelect: () => {

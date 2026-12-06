@@ -26,7 +26,7 @@ import {
   timeChars,
 } from "../../../shared/time-format.js";
 import { formatShortcut } from "../../commands/keys.js";
-import { commandName, getCommands, runCommand } from "../../commands/registry.js";
+import { commandName, getCommands, runCommand, shortcutIn } from "../../commands/registry.js";
 import {
   CollapseIcon,
   ExpandIcon,
@@ -125,7 +125,7 @@ function CommandButton({
     <IconButton
       icon={icon}
       label={label ?? (c ? commandName(c) : userText(id))}
-      {...(c?.shortcut ? { shortcut: formatShortcut(c.shortcut) } : {})}
+      {...(c ? keyOf(shortcutIn(c).shortcut) : {})}
       {...(pressed === undefined ? {} : { pressed })}
       {...(size === undefined ? {} : { size })}
       data-transport={id.split(".").pop()}
@@ -140,6 +140,10 @@ function CommandButton({
  * carries on from the new spot on release (or from where it was, after Esc); a key on the
  * focused ruler pauses it, as the step commands (`playback.stepForward`, ...) do.
  */
+/** A control's key, formatted, when its command has one in this window. */
+const keyOf = (k: string | undefined): { shortcut?: string } =>
+  k ? { shortcut: formatShortcut(k) } : {};
+
 export function ScrubBar() {
   const frame = useStore((s) => s.playback.frame);
   const project = useStore((s) => s.project);
@@ -253,7 +257,7 @@ function FrameReadout({
       valueLabel={t("preview.frame.value", { frame: String(named.current) })}
       label={request ? editingName(request.title) : t("preview.frame.edit")}
       hint={t("preview.frame.hint")}
-      shortcut={goTo?.shortcut ? formatShortcut(goTo.shortcut) : undefined}
+      shortcut={goTo ? keyOf(shortcutIn(goTo).shortcut).shortcut : undefined}
     />
   );
 }

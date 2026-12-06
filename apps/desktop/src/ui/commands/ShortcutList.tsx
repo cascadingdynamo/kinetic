@@ -14,21 +14,26 @@ import {
   type Command,
   getCommandsVersion,
   groupName,
+  shortcutIn,
   subscribeCommands,
 } from "./registry.js";
 
-export function ShortcutList({ open }: { open: boolean }) {
+export function ShortcutList({ open, windowKey }: { open: boolean; windowKey: string }) {
   const close = () => setOverlay(null);
   const headId = useId();
   const version = useSyncExternalStore(subscribeCommands, getCommandsVersion, getCommandsVersion);
   const groups = useMemo(() => {
     void version;
-    const withKeys = availableCommands().filter((c) => c.shortcut);
+    // the keys this window has: one a built-in took here is not the extension's
+    const withKeys = availableCommands().flatMap((c) => {
+      const shortcut = shortcutIn(c, windowKey).shortcut;
+      return shortcut ? [{ ...c, shortcut }] : [];
+    });
     return CATEGORY_ORDER.map((category) => ({
       category,
       items: withKeys.filter((c) => c.category === category),
     })).filter((g) => g.items.length > 0);
-  }, [version]);
+  }, [version, windowKey]);
   return (
     <Dialog
       open={open}

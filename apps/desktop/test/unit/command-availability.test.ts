@@ -27,6 +27,7 @@ import {
   registerCommand,
   registerExtensionCommand,
   runCommand,
+  shortcutIn,
   unavailableReason,
 } from "../../src/ui/commands/registry.js";
 import { registerLayoutCommands } from "../../src/ui/layout/commands.js";
@@ -348,6 +349,10 @@ describe("commands per window (plan Task 5)", () => {
     const key = { key: "u", code: "KeyU", ctrlKey: true, altKey: true } as KeyboardEvent;
     expect(matchShortcut(key, MAIN_WINDOW)?.id).toBe("t.builtin.k");
     expect(matchShortcut(key, "panel:1")?.id).toBe("t.ext.k");
+    // review M1: every keycap reads the key the window really has
+    expect(shortcutIn(ext, MAIN_WINDOW)).toEqual({});
+    expect(shortcutIn(ext, "panel:1")).toEqual({ shortcut: "Ctrl+Alt+U" });
+    expect(shortcutIn(built, MAIN_WINDOW)).toEqual({ shortcut: "Ctrl+Alt+U" });
     // one that runs everywhere takes it everywhere
     const all = cmd("t.builtin.all", { shortcut: "Ctrl+Alt+U" });
     expect(() => registerCommand(all)).toThrow(/already bound to "t.builtin.k"/);

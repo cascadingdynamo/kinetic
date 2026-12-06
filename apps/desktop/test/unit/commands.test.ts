@@ -523,7 +523,9 @@ describe("the shortcut list (?)", () => {
     const { createElement } = await import("react");
     const { renderToStaticMarkup } = await import("react-dom/server");
     const { ShortcutList } = await import("../../src/ui/commands/ShortcutList.js");
-    const html = renderToStaticMarkup(createElement(ShortcutList, { open: true }));
+    const html = renderToStaticMarkup(
+      createElement(ShortcutList, { open: true, windowKey: "main" }),
+    );
     const section = /<section ([^>]*)>\s*<h3 ([^>]*)>/.exec(html);
     expect(section, html).not.toBeNull();
     const labelledBy = /aria-labelledby="([^"]+)"/.exec(section?.[1] ?? "")?.[1];

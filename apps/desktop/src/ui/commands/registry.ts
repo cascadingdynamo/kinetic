@@ -581,6 +581,23 @@ export function isShown(c: Command, windowKey: string = currentWindowKey()): boo
 }
 
 /** Commands that can run right now in the current window (`isAvailable`). */
+/**
+ * The keys `c` shows in the window `windowKey` (review M1): its shortcut and other keys, less any
+ * it gave a built-in there (`yieldedIn`). Every keycap reads through this: the palette's rows, the
+ * menus, the shortcut list and the controls that show their command's key.
+ */
+export function shortcutIn(
+  c: Pick<Command, "shortcut" | "altShortcuts"> & Partial<Command>,
+  windowKey: string = currentWindowKey(),
+): { shortcut?: string; altShortcuts?: readonly string[] } {
+  const held = (k: string) => holdsKeyIn(c as Command, canonicalShortcut(k), windowKey);
+  const alt = c.altShortcuts?.filter(held);
+  return {
+    ...(c.shortcut !== undefined && held(c.shortcut) ? { shortcut: c.shortcut } : {}),
+    ...(alt !== undefined && alt.length > 0 ? { altShortcuts: alt } : {}),
+  };
+}
+
 export function availableCommands(): Command[] {
   return getCommands().filter((c) => isAvailable(c));
 }
