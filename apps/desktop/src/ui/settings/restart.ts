@@ -21,6 +21,7 @@ import { type ConfirmAfterwards, confirm, type HandedOff } from "../look/kit/con
 import { onEnding } from "../shell/app-ending.js";
 import { useStore } from "../store.js";
 import { carryWindow } from "../window-scope.js";
+import { getWindow } from "../windows/index.js";
 import { sayFollowUp } from "./feedback.js";
 import {
   getValue,
@@ -31,6 +32,7 @@ import {
   wouldWaitWith,
 } from "./registry.js";
 import { keyText } from "./text.js";
+import { SETTINGS_WINDOW } from "./window-key.js";
 
 /** What waits for a restart, as a React hook (the same array until it changes). */
 export function useRestartPending(): readonly AnySettingDef[] {
@@ -182,5 +184,22 @@ onEnding(settingsWritesHanded);
  * turned it back (#147): nothing to say, the launch's folder opens.
  */
 export function restartKinetic(): Promise<"cancelled" | undefined> {
-  return window.kinetic.app.restart();
+  restarting++;
+  return window.kinetic.app.restart().finally(() => {
+    restarting--;
+  });
+}
+
+/** Restarts asked of main and not answered yet. */
+let restarting = 0;
+
+/**
+ * Whether main's once-a-session "Couldn't save settings" notice is the failure of a restart under
+ * way while Settings is open: that restart's failure is its one notice (in Settings' footer when
+ * asked there), so the page doesn't toast the notice too (owner ruling: one notice per event, in
+ * one place). Main reports the failed write before it answers the restart, so the notice comes
+ * while the restart is still under way. With Settings closed, the toast shows as before.
+ */
+export function restartSaysSaveFailure(): boolean {
+  return restarting > 0 && getWindow(SETTINGS_WINDOW) !== undefined;
 }

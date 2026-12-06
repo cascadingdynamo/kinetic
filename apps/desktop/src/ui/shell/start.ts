@@ -17,6 +17,7 @@ import { watchChecksForOutput } from "../output/events.js";
 import { startPlayback } from "../panels/preview/playback.js";
 import { connectProject } from "../project.js";
 import { takeLanguageNotice } from "../settings/language.js";
+import { restartSaysSaveFailure } from "../settings/restart.js";
 import { MAIN_WINDOW } from "../window-scope.js";
 import { startWindows } from "../windows/index.js";
 import { coreFailure } from "./core.js";
@@ -45,7 +46,11 @@ export function startShell(toast: (text: UiText<"toast">, tone: "warn") => void)
     });
   void nextNotice().catch(() => {});
   const offNotice =
-    window.kinetic.settings.onNotice?.((n) => toast(noticeText(n), "warn")) ?? (() => {});
+    window.kinetic.settings.onNotice?.((n) => {
+      // a restart's own failure says it (restart.ts), so not twice
+      if (n.key === "settings.notice.saveFailed" && restartSaysSaveFailure()) return;
+      toast(noticeText(n), "warn");
+    }) ?? (() => {});
   // Last: this sends the smoke check's "shell mounted" signal (see the comment at the top).
   const offConnect = connectProject();
   return () => {

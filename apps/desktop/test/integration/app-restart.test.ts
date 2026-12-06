@@ -297,6 +297,10 @@ describe("the restart prompt and badge", () => {
       expect(await app.ui("window.__kineticTest.toasts()")).toContain(
         "Couldn't save before restarting, so Kinetic is still running",
       );
+      // with Settings closed, main's own notice of the failed write still shows (owner ruling)
+      expect(await app.ui("window.__kineticTest.toasts()")).toContain(
+        "Couldn't save settings; recent changes revert on restart",
+      );
       // nothing lost: the value in use, on disk, and still waiting
       expect(await app.ui(`window.__kineticTest.settings.getValue("${RUNS}")`)).toBe(20);
       expect(JSON.parse(readFileSync(join(profile, "settings.json"), "utf8")).values[RUNS]).toBe(
@@ -346,11 +350,10 @@ describe("the restart prompt and badge", () => {
         // still open, the one notice in its footer
         expect(await app.ui(SETTINGS_OPEN)).toBe(true);
         expect(await s.ui(PROMPT)).toBe(false);
-        // the restart's failure is said once, there (main's own once-a-session "couldn't save
-        // settings" toast for the failed write is another event, as on main's restart path)
-        expect(await app.ui("window.__kineticTest.toasts()")).not.toContainEqual(
-          expect.stringMatching(/^Couldn't save before restarting/),
-        );
+        // the restart's failure is said once, there: no toast in main, neither the restart's nor
+        // main's once-a-session "couldn't save settings" for the write that failed it (owner
+        // ruling: one notice per event, in one place)
+        expect(await app.ui("window.__kineticTest.toasts()")).toEqual([]);
         expect(await app.restarts()).toEqual([]);
       } finally {
         chmodSync(profile, 0o755);
