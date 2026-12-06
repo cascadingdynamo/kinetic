@@ -84,10 +84,6 @@ export function MenuBar() {
   // Opening or closing a project changes which commands are available (e.g. Playback).
   const hasProject = useStore((s) => s.project !== null);
   const [open, setOpen] = useState<Open | null>(null);
-  // The title pressed while its own menu was open: that press closes the menu (the menu's
-  // pointerdown outside), and its click must not open it again. Known from the press itself,
-  // never from a time window, so a click after Escape or after a choice always opens.
-  const pressedOpen = useRef<CommandCategory | null>(null);
   const buttons = useRef(new Map<CommandCategory, HTMLButtonElement>());
 
   const categories = useMemo(() => {
@@ -136,17 +132,9 @@ export function MenuBar() {
           // A click does not move focus here, so after a menu closes Space plays again instead of
           // re-opening this menu (Tab and the keyboard still reach the titles).
           onMouseDown={(e) => e.preventDefault()}
-          onPointerDown={() => {
-            // `open` is still this render's: the menu's own pointerdown closing it hasn't drawn
-            pressedOpen.current = open?.category === category ? category : null;
-          }}
-          onClick={() => {
-            const closing = pressedOpen.current === category;
-            pressedOpen.current = null;
-            // The click whose press closed this very menu must not reopen it.
-            if (closing) return;
-            openMenu(category);
-          }}
+          // A press on the open menu's own title doesn't close it (Menu `opener`): this click
+          // does, so a second click on a title closes its menu and a click after Escape opens it.
+          onClick={() => (open?.category === category ? close() : openMenu(category))}
           onPointerEnter={() => {
             if (open && open.category !== category) openMenu(category);
           }}
@@ -161,6 +149,7 @@ export function MenuBar() {
           label={menuName(open.category)}
           items={menuBarItems(open.category)}
           onClose={close}
+          opener={buttons.current.get(open.category) ?? null}
         />
       )}
     </div>
