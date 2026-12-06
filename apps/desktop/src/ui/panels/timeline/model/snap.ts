@@ -80,9 +80,10 @@ function nearest(
       bestD = d;
     }
   };
-  if (c.playhead !== undefined) consider({ kind: "playhead", frame: c.playhead });
-  if (c.inPoint !== undefined) consider({ kind: "in", frame: c.inPoint });
-  if (c.outPoint !== undefined) consider({ kind: "out", frame: c.outPoint });
+  // the caller's marks may sit between frames (a playhead mid-scrub): a target is a whole frame
+  if (c.playhead !== undefined) consider({ kind: "playhead", frame: wholeFrame(c.playhead) });
+  if (c.inPoint !== undefined) consider({ kind: "in", frame: wholeFrame(c.inPoint) });
+  if (c.outPoint !== undefined) consider({ kind: "out", frame: wholeFrame(c.outPoint) });
   const marks = (list: readonly Mark[], kind: "edge" | "keyframe") => {
     for (let i = lowerBound(list, raw - reach); i < list.length; i++) {
       const k = list[i] as Mark;
@@ -117,7 +118,7 @@ export function snapFrame(
 ): Snapped {
   if (!c.magnet || c.scale <= 0) return { frame: wholeFrame(raw), to: null };
   const to = nearest(m, raw, c.thresholdPx / c.scale, c, exclude);
-  return to ? { frame: wholeFrame(to.frame), to } : { frame: wholeFrame(raw), to: null };
+  return to ? { frame: to.frame, to } : { frame: wholeFrame(raw), to: null };
 }
 
 /**
@@ -136,7 +137,7 @@ export function snapSpan(
   const dStart = start.to ? Math.abs(start.to.frame - raw) : Number.POSITIVE_INFINITY;
   const dEnd = end.to ? Math.abs(end.to.frame - raw - duration) : Number.POSITIVE_INFINITY;
   if (end.to && dEnd < dStart && end.to.frame - duration >= 0)
-    return { frame: end.to.frame - duration, to: end.to, edge: "end" };
+    return { frame: wholeFrame(end.to.frame - duration), to: end.to, edge: "end" };
   if (start.to) return { frame: start.frame, to: start.to, edge: "start" };
   return { frame: wholeFrame(raw), to: null };
 }

@@ -124,12 +124,17 @@ export function trimDrag(
   return { ...trim, wanted: snapped.frame, to: landedOn(snapped, trim.frame) };
 }
 
-/** The call that splits a clip at `frame` (the second half's first frame), or null outside it. */
+/**
+ * The call that splits a clip at `frame` (the second half's first frame), or null outside it. A
+ * frame between frames (a pointer's position) splits at the nearest whole one, as the keyboard
+ * twins round theirs.
+ */
 export function splitCall(m: TimelineModel, clip: string, frame: number): OperationCall | null {
   const at = editable(m, clip);
   const room = at ? splitRange(at.c) : null;
-  if (!room || frame < room.lo || frame > room.hi) return null;
-  return { type: "splitClip", payload: { clip, at: frame } };
+  const f = wholeFrame(frame);
+  if (!room || f < room.lo || f > room.hi) return null;
+  return { type: "splitClip", payload: { clip, at: f } };
 }
 
 /** The call that moves a clip `by` frames (a nudge), to the nearest legal start. */

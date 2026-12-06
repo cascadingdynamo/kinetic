@@ -22,6 +22,8 @@ import {
   trimToCall,
 } from "../../src/ui/panels/timeline/model/edits.js";
 import { frameAtX, frameUnderX } from "../../src/ui/panels/timeline/model/frames.js";
+import { hitTest } from "../../src/ui/panels/timeline/model/hit-test.js";
+import { layoutLanes } from "../../src/ui/panels/timeline/model/lanes.js";
 import { buildTimeline, type TimelineModel } from "../../src/ui/panels/timeline/model/model.js";
 import { selectionAfterClick } from "../../src/ui/panels/timeline/model/select.js";
 import { type SnapContext, snapFrame, snapSpan } from "../../src/ui/panels/timeline/model/snap.js";
@@ -31,6 +33,7 @@ const m = buildTimeline(timelineDoc());
 /** 4 px a frame, 8 px threshold: 2 frames. */
 const on: SnapContext = { magnet: true, thresholdPx: 8, scale: 4 };
 const off: SnapContext = { ...on, magnet: false };
+const dims = { laneHeight: 40, rowHeight: 20 };
 const ctx = () => createOperationContext(null);
 
 function applied(doc: ProjectDoc, call: OperationCall | null): ProjectDoc {
@@ -79,6 +82,13 @@ describe("snapping", () => {
       to: { kind: "grid", frame: 180 },
     });
     expect(snapFrame(m, 29.2, { ...on, grid: 30 }).to?.kind).toBe("edge");
+  });
+  it("snaps to the whole frame of a playhead, in or out point given between frames", () => {
+    const c = { ...on, playhead: 150.4, inPoint: 160.6 };
+    expect(snapFrame(m, 151, c)).toEqual({ frame: 150, to: { kind: "playhead", frame: 150 } });
+    expect(snapFrame(m, 161.5, c)).toEqual({ frame: 161, to: { kind: "in", frame: 161 } });
+    // a span snapped by its end to a playhead between frames starts on a whole frame
+    expect(snapSpan(m, 140, 10, { ...on, playhead: 150.5 }, new Set(["c"])).frame).toBe(141);
   });
   it("prefers the playhead at the same distance", () => {
     expect(snapFrame(m, 30.4, { ...on, playhead: 30 }).to?.kind).toBe("playhead");
@@ -205,6 +215,9 @@ describe("split", () => {
     expect(splitCall(m, "b", 60)).toBeNull();
     expect(splitCall(m, "b", 90)).toBeNull();
     expect(splitCall(m, "e", 205)).toBeNull();
+    // a frame between frames splits at the nearest whole one
+    expect(splitCall(m, "b", 75.5)).toEqual({ type: "splitClip", payload: { clip: "b", at: 76 } });
+    expect(splitCall(m, "b", 60.4)).toBeNull();
     const after = applied(timelineDoc(), splitCall(m, "b", 89));
     expect(clipIn(after, "b")).toMatchObject({ from: 60, duration: 29 });
   });
@@ -300,45 +313,95 @@ function rng(seed: number): () => number {
   };
 }
 
+/** A random document: a few tracks (some locked, one maybe audio) of clips with keys, some outside. */
+function randomDoc(r: () => number): ProjectDoc {
+  let n = 0;
+  const tracks = Array.from({ length: 1 + Math.floor(r() * 4) }, (_, t) => {
+    const audio = t > 0 && r() < 0.2;
+    let at = Math.floor(r() * 20);
+    const clips = Array.from({ length: Math.floor(r() * 12) }, () => {
+      const from = at;
+      const duration = 1 + Math.floor(r() * 40);
+      at = from + duration + Math.floor(r() * 3) * Math.floor(r() * 20);
+      const id = `r${n++}`;
+      if (audio) return { id, asset: "snd", from, duration };
+      const keys = Array.from({ length: Math.floor(r() * 4) }, (_, i) => ({
+        id: `${id}k${i}`,
+        frame: Math.max(0, from - 5 + Math.floor(r() * (duration + 10))),
+        value: i,
+      })).sort((a, b) => a.frame - b.frame);
+      return {
+        id,
+        component: "Rect",
+        from,
+        duration,
+        props: {},
+        transform: { x: { keyframes: keys } },
+      };
+    });
+    return { id: `t${t}`, kind: audio ? "audio" : "visual", locked: r() < 0.2, clips };
+  });
+  return { schemaVersion: 3, tracks } as ProjectDoc;
+}
+
 describe("whole frames everywhere (property)", () => {
-  it("no fractional or negative frame ever comes out, at any scale and pointer", () => {
+  it("no fractional or negative frame ever comes out, whatever fractional input goes in", () => {
     const r = rng(27);
     const whole = (n: number | undefined) => n === undefined || (Number.isInteger(n) && n >= 0);
     const frameOf = (c: OperationCall | null | undefined) => {
       const p = c?.payload as Record<string, number | undefined> | undefined;
       return [p?.from, p?.frame, p?.at];
     };
-    const mm: TimelineModel = m;
-    for (let i = 0; i < 2000; i++) {
-      const scale = 0.05 + r() * 80;
-      const v = { scale, offset: { x: (r() - 0.5) * 4000, y: 0 } };
-      const x = (r() - 0.3) * 3000;
-      const raw = (x - v.offset.x) / scale;
-      const c: SnapContext = {
-        magnet: r() < 0.7,
-        thresholdPx: r() * 20,
-        scale,
-        playhead: Math.floor(r() * 300),
-        ...(r() < 0.5 ? { grid: 1 + Math.floor(r() * 30) } : {}),
-      };
-      const id = ["a", "b", "c", "d", "s"][Math.floor(r() * 5)] as string;
-      const lane = Math.floor(r() * 4);
-      const edge = r() < 0.5 ? "start" : "end";
-      const out: (number | undefined)[] = [
-        frameAtX(v, x),
-        frameUnderX(v, x),
-        snapFrame(mm, raw, c).frame,
-        snapFrame(mm, raw, c).to?.frame,
-        snapSpan(mm, raw, 1 + Math.floor(r() * 40), c, new Set([id])).frame,
-      ];
-      const move = moveDrag(mm, { clip: id, from: raw, lane }, c);
-      out.push(move?.from, move?.wanted, ...frameOf(move?.call));
-      const trim = trimDrag(mm, { clip: id, edge, frame: raw }, c);
-      out.push(trim?.frame, trim?.wanted, ...frameOf(trim?.call));
-      out.push(...frameOf(splitCall(mm, id, frameAtX(v, x))));
-      out.push(...frameOf(nudgeCall(mm, id, Math.round((r() - 0.5) * 40))));
-      out.push(...frameOf(trimToCall(mm, id, edge, frameAtX(v, x))));
-      for (const n of out) if (!whole(n)) throw new Error(`frame ${n} at step ${i}`);
+    const frac = (max: number) => (r() - 0.1) * max;
+    for (let d = 0; d < 20; d++) {
+      const mm: TimelineModel = d === 0 ? m : buildTimeline(randomDoc(r));
+      const ids = [...mm.clips.keys()];
+      if (ids.length === 0) continue;
+      const lanes = layoutLanes(mm, dims, new Set(ids.filter(() => r() < 0.3)));
+      for (let i = 0; i < 200; i++) {
+        const scale = 0.05 + r() * 80;
+        const v = { scale, offset: { x: (r() - 0.5) * 4000, y: 0 } };
+        const x = (r() - 0.3) * 3000;
+        const raw = (x - v.offset.x) / scale;
+        const c: SnapContext = {
+          magnet: r() < 0.7,
+          thresholdPx: r() * 20,
+          scale,
+          playhead: frac(300),
+          ...(r() < 0.5 ? { inPoint: frac(300), outPoint: frac(300) } : {}),
+          ...(r() < 0.5 ? { grid: 1 + Math.floor(r() * 30) } : {}),
+        };
+        const id = ids[Math.floor(r() * ids.length)] as string;
+        const lane = Math.floor(r() * mm.tracks.length);
+        const edge = r() < 0.5 ? "start" : "end";
+        const span = snapSpan(mm, raw, 1 + Math.floor(r() * 40), c, new Set([id]));
+        const hit = hitTest(
+          mm,
+          lanes,
+          dims,
+          v,
+          { x, y: r() * lanes.height },
+          { edgePx: 8, keyPx: 6 },
+        );
+        const out: (number | undefined)[] = [
+          frameAtX(v, x),
+          frameUnderX(v, x),
+          snapFrame(mm, raw, c).frame,
+          snapFrame(mm, raw, c).to?.frame,
+          span.frame,
+          span.to?.frame,
+          "frame" in hit ? hit.frame : undefined,
+        ];
+        const move = moveDrag(mm, { clip: id, from: raw, lane }, c);
+        out.push(move?.from, move?.wanted, move?.to?.frame, ...frameOf(move?.call));
+        const trim = trimDrag(mm, { clip: id, edge, frame: raw }, c);
+        out.push(trim?.frame, trim?.wanted, trim?.to?.frame, ...frameOf(trim?.call));
+        out.push(...frameOf(splitCall(mm, id, raw)));
+        out.push(...frameOf(nudgeCall(mm, id, (r() - 0.5) * 40)));
+        out.push(...frameOf(trimToCall(mm, id, edge, raw)));
+        for (const n of out)
+          if (!whole(n)) throw new Error(`frame ${n} at document ${d}, step ${i}`);
+      }
     }
   });
 });
