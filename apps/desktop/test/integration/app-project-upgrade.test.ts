@@ -118,7 +118,7 @@ describe("an old project is upgraded on its first change", () => {
     expect(readdirSync(snap).sort()).toEqual(["components", "project.json"]);
     const changed = readFileSync(file, "utf8");
     expect(JSON.parse(changed).prefs).toEqual({ [FLAG]: true });
-    expect(JSON.parse(changed).schemaVersion).toBe(2);
+    expect(JSON.parse(changed).schemaVersion).toBe(3);
     // the ids the page held before the change are the ones written
     expect(idsIn(JSON.parse(changed))).toEqual(seen);
     // the upgrade edits only what it must: the same text migrateText gives with those ids
@@ -141,7 +141,7 @@ describe("an old project is upgraded on its first change", () => {
 describe("a project from a newer Kinetic", () => {
   it("a file newer than the app opens read-only with a notice", async () => {
     const { file, original, a } = await openCopy((v1) =>
-      v1.replace('"schemaVersion": 1', '"schemaVersion": 3'),
+      v1.replace('"schemaVersion": 1', '"schemaVersion": 99'),
     );
     const words = "This project is from a newer version of Kinetic. Update Kinetic to change it.";
     await a.waitFor("!!document.querySelector('[data-preview-readonly]')", {

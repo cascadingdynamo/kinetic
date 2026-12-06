@@ -235,7 +235,7 @@ describe("apply", () => {
     const chart = doc.tracks
       .flatMap((t: { clips: object[] }) => t.clips)
       .find((c: { id: string }) => c.id === "chart");
-    expect([doc.schemaVersion, chart.duration, chart.props.barGrowFrames]).toEqual([2, 210, 20]);
+    expect([doc.schemaVersion, chart.duration, chart.props.barGrowFrames]).toEqual([3, 210, 20]);
     // the version 1 file was backed up before its upgrade, as the app does
     expect(readFileSync(join(dir, "project.json.backup")).equals(before)).toBe(true);
   });

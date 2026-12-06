@@ -1,7 +1,7 @@
 import { type Animatable, p, type TransformKey } from "@kinetic/engine";
 import { z } from "zod";
 
-export const CURRENT_SCHEMA_VERSION = 2;
+export const CURRENT_SCHEMA_VERSION = 3;
 
 /** A clip's color label: a name from this fixed list, each a theme token in the app. */
 export const CLIP_LABELS = [
@@ -50,12 +50,21 @@ const modifierSchema = z.looseObject({
   props: z.record(z.string(), z.unknown()),
 });
 
+// Content time (format v3, ADR 0014): what split and trim keep so code animation stays put.
+const contentOffset = { offset: frameInt.optional() };
+const contentIdentity = {
+  contentLength: z.number().int().min(1).optional(),
+  seed: z.string().min(1).optional(),
+};
+
 export const visualClipSchema = z.looseObject({
   id,
   ...clipMeta,
   component: z.string().min(1),
   from: frameInt,
   duration: z.number().int().min(1),
+  ...contentOffset,
+  ...contentIdentity,
   props: z.record(z.string(), z.unknown()),
   // Values are checked per key in the rules pass (keyframe rules, unknown keys as warnings).
   transform: z.record(z.string(), z.unknown()).optional(),
@@ -68,6 +77,7 @@ export const audioClipSchema = z.looseObject({
   asset: z.string().min(1),
   from: frameInt,
   duration: z.number().int().min(1),
+  ...contentOffset,
   volume: z.number().min(0).max(2).optional(),
 });
 
@@ -152,17 +162,27 @@ export interface Modifier {
   props: Record<string, unknown>;
 }
 
-export interface VisualClip extends ClipMeta {
+/** Where a clip's content starts (format v3, ADR 0014). */
+interface ContentOffset {
+  /** Content frames skipped at the clip's start; absent means 0. Trim at the start keeps it. */
+  offset?: number;
+}
+
+export interface VisualClip extends ClipMeta, ContentOffset {
   id: string;
   component: string;
   from: number;
   duration: number;
+  /** The content's length (`time.clipDuration`); absent means offset + duration. */
+  contentLength?: number;
+  /** `time.random`'s seed; absent means the clip's id. A split's second half copies it. */
+  seed?: string;
   props: Record<string, unknown>;
   transform?: Partial<Record<TransformKey, Animatable<number>>>;
   modifiers?: Modifier[];
 }
 
-export interface AudioClip extends ClipMeta {
+export interface AudioClip extends ClipMeta, ContentOffset {
   id: string;
   asset: string;
   from: number;
@@ -200,7 +220,7 @@ export interface MutedCheck {
 }
 
 export interface Project {
-  schemaVersion: 2;
+  schemaVersion: 3;
   settings: Settings;
   assets: Asset[];
   tracks: Track[];

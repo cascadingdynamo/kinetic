@@ -1,6 +1,11 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS, type PropDef } from "@kinetic/engine";
+import {
+  BUILTIN_COMPONENTS,
+  BUILTIN_MODIFIERS,
+  DRAW_TIME_FIELDS,
+  type PropDef,
+} from "@kinetic/engine";
 import { VIDEO_FORMATS } from "@kinetic/project";
 import { cliMarkdown } from "../../apps/desktop/src/main/cli-commands.ts";
 import {
@@ -48,7 +53,15 @@ function propRow(name: string, d: PropDef): string {
 generators.push({
   out: "docs/generated/components.md",
   async generate() {
-    const parts = ["# Built-in components\n"];
+    const parts = [
+      "# The `time` argument\n",
+      "What `draw(ctx, props, time, h)` gets as `time` (see [writing components](../guide/components.md)).\n",
+      "| Field | Meaning |",
+      "|---|---|",
+      ...Object.entries(DRAW_TIME_FIELDS).map(([k, v]) => `| ${k} | ${v} |`),
+      "",
+      "# Built-in components\n",
+    ];
     for (const def of [...BUILTIN_COMPONENTS.values()].sort((a, b) =>
       a.name.localeCompare(b.name),
     )) {

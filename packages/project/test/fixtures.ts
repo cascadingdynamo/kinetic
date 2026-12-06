@@ -14,10 +14,10 @@ const Box = defineComponent<unknown>({
 
 export const registry: ComponentRegistry = new Map([["Box", Box]]);
 
-/** The smallest valid project in the current format (v2). */
+/** The smallest valid project in the current format (v3). */
 export function minimal(): Record<string, unknown> {
   return {
-    schemaVersion: 2,
+    schemaVersion: 3,
     settings: { width: 1920, height: 1080, fps: 30, durationFrames: 450, background: "#000000" },
     assets: [],
     tracks: [

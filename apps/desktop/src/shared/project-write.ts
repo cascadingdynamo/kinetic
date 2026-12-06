@@ -38,10 +38,10 @@ export type ProjectWriteProblem =
   | { key: "project.write.undoImpossible"; id: string }
   /** Any other refusal (a bad id, a value too large): the reason is in Output. */
   | { key: "project.write.refused" }
-  /** A version 1 project's first change: its upgrade to the current format couldn't be written,
+  /** An older project's first change: its upgrade to the current format couldn't be written,
       so nothing was (the reason is in Output). */
   | { key: "project.write.upgradeFailed" }
-  /** A version 1 project's first change: the backup before its upgrade couldn't be written, so
+  /** An older project's first change: the backup before its upgrade couldn't be written, so
       nothing was. */
   | { key: "project.write.backupFailed" }
   /** The project is from a newer Kinetic, so it is read-only (`LoadPayload.readOnly`). */

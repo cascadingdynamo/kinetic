@@ -3,7 +3,7 @@
  * operation calls; `readBatch` checks each call before anything is read from the project (a known
  * type, a public one, a payload of the right shape, a project setting's value), and `applyCalls`
  * writes the batch through the app's own write path (`applyProjectBatch`: the per-file lock, the
- * version 1 upgrade and its backup, the disk-error mapping), all or nothing.
+ * upgrade of an older format and its backup, the disk-error mapping), all or nothing.
  *
  * Every refusal (`ApplyRefusal`) says which call (`index`, from 0, and `type`), where in the batch
  * file (`at`, like `[2].payload.from`), why (`reason`, one plain sentence, no stack), and, when the

@@ -14,7 +14,7 @@ import type { ProjectDoc } from "./types.js";
  */
 export function exampleProject(): ProjectDoc {
   return {
-    schemaVersion: 2,
+    schemaVersion: 3,
     settings: { width: 1920, height: 1080, fps: 30, durationFrames: 300, background: "#101018" },
     assets: [
       { id: "logo", type: "image", path: "images/logo.png" },

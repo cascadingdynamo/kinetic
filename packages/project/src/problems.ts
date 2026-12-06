@@ -21,6 +21,7 @@ export type ProblemCode =
   | "group-single-clip"
   | "unknown-clip"
   | "renamed-v1-key"
+  | "renamed-v2-key"
   | "upgrade-mismatch";
 
 export interface Problem {

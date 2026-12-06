@@ -23,7 +23,7 @@
  * from another program's by its bytes, never by timing. `outsideChangeOf` turns two versions into
  * the change: its undo (`replaceDocument` with the document before), the values it touched.
  *
- * A version 1 file is upgraded on its first change, never on open (spec §4.4): its original bytes
+ * A file in an older format (1 or 2) is upgraded on its first change, never on open (spec §4.4): its original bytes
  * are copied to `project.json.backup` (or `.backup.1`, `.backup.2`, …: an existing backup is never
  * written over, and one that already holds these bytes is used instead), flushed, and then the
  * upgraded text with the change is written in one atomic write. The backup sits beside the name in
@@ -41,6 +41,7 @@ import { dirname, join } from "node:path";
 import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS } from "@kinetic/engine";
 import {
   applyBatchToText,
+  CURRENT_SCHEMA_VERSION,
   createOperationContext,
   migrateText,
   type OperationCall,
@@ -63,7 +64,12 @@ import {
   syncFolder,
   writeNewFile,
 } from "./keyed-file.js";
-import { isVersion1, keyframeIdsFor, readOnlyOf, upgradeForReading } from "./project-upgrade.js";
+import {
+  isOlderVersion,
+  keyframeIdsFor,
+  readOnlyOf,
+  upgradeForReading,
+} from "./project-upgrade.js";
 
 let tmpCount = 0;
 
@@ -131,7 +137,7 @@ export interface OutsideChange {
   touched: Touched[];
 }
 
-/** The document in `bytes` as the page has it (a version 1 file upgraded in memory), or null when
+/** The document in `bytes` as the page has it (an older file upgraded in memory), or null when
     it must not become history: not UTF-8, not a project, with errors, or from a newer Kinetic. */
 function documentOf(bytes: Buffer): Record<string, unknown> | null {
   let text: string;
@@ -303,12 +309,12 @@ function readOnlyRefusal(text: string): ProjectWriteRefusal | null {
 
 /**
  * The text an operation runs on (`text` has passed `checkProject`): `text` itself, or for a
- * version 1 file its upgrade, with the ids the page was sent, and a note to back up first. A
+ * file in an older format its upgrade, with the ids the page was sent, and a note to back up first. A
  * refusal when the upgrade can't be written.
  */
 function baseText(text: string): { text: string; upgrade: boolean } | ProjectWriteRefusal {
   const parsed = parseProjectText(text, "project.json");
-  if ("problem" in parsed || !isVersion1(parsed.json)) return { text, upgrade: false };
+  if ("problem" in parsed || !isOlderVersion(parsed.json)) return { text, upgrade: false };
   const m = migrateText(text, keyframeIdsFor(parsed.json));
   if ("problem" in m) return refuse({ key: "project.write.upgradeFailed" }, m.problem.message);
   return { text: m.text, upgrade: true };
@@ -403,7 +409,7 @@ export async function whileNoWrite<T>(
  * run on every call, so an undo that would fail them must stop the change first.
  */
 /** Called just before a change is written, with the bytes of project.json it was made on and
-    whether the write upgrades a version 1 file. Rejecting changes nothing. */
+    whether the write upgrades a file in an older format. Rejecting changes nothing. */
 export type BeforeWrite = (w: { bytes: Buffer; upgrade: boolean }) => Promise<void>;
 
 export type InverseCheck = (inverse: OperationCall) => string | null;
@@ -553,7 +559,7 @@ async function applyNow(
         { key: "project.write.changedOutside" },
         "another program saved project.json with a change to the same values; nothing was written",
       );
-    // a change that changes nothing writes nothing (not even a version 1 file's upgrade: that is
+    // a change that changes nothing writes nothing (not even an older file's upgrade: that is
     // written with the first change), and makes no history entry
     if (r.touched.length === 0) return { inverse: r.inverse, touched: [] };
     // the file is still as the change being undone left it: its bytes from before, verbatim
@@ -567,7 +573,7 @@ async function applyNow(
         try {
           await backupBeforeUpgrade(named, io, bytes);
         } catch (e) {
-          const doing = "Couldn't back up project.json before upgrading it to format 2";
+          const doing = `Couldn't back up project.json before upgrading it to format ${CURRENT_SCHEMA_VERSION}`;
           // a disk error (a full disk, a read-only folder) is the disk's own problem, so the page
           // keeps the change for Retry Save; anything else refuses it as before
           const code = (e as NodeJS.ErrnoException | undefined)?.code;

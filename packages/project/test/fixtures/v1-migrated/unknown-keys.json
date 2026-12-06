@@ -1,6 +1,6 @@
 {
   "__proto__": { "a": 1 },
-  "schemaVersion": 2,
+  "schemaVersion": 3,
   "x-note": "made by hand",
   "v1_checks_2": "all good",
   "v1_checks": 0,

@@ -65,6 +65,20 @@ function doc(): ProjectDoc {
   return d;
 }
 
+/**
+ * `doc()` with content time (ADR 0014): c2 shows content frames from 20 of 70 with its own seed,
+ * c9 on t2 (100–120) has a hand-written `"offset": 0`, and s1 starts 10 frames into its sound.
+ */
+function withContent(): ProjectDoc {
+  const d = doc();
+  const [t1, t2, a3] = d.tracks as { clips: Obj[] }[];
+  if (!t1 || !t2 || !a3) throw new Error("tracks");
+  t1.clips[1] = { ...(t1.clips[1] as Obj), offset: 20, contentLength: 70, seed: "s" };
+  t2.clips = [clip("c9", 100, 20, { offset: 0 })];
+  a3.clips = [{ id: "s1", asset: "snd", from: 0, duration: 40, offset: 10 }];
+  return d;
+}
+
 function locked(): ProjectDoc {
   const d = doc();
   (d.tracks as Obj[])[0] = { ...(d.tracks as Obj[])[0], locked: true };
@@ -319,12 +333,81 @@ describeOperation(trimClip, {
       },
     },
     {
-      name: "the start earlier, into a gap",
+      name: "the start later: the content offset moves with it, so the rest draws the same",
       doc,
-      payload: { clip: "c2", edge: "start", frame: 30 },
+      payload: { clip: "c2", edge: "start", frame: 70 },
+      check: (after) => {
+        const c = clipIn(after, "c2");
+        expect([c.from, c.duration, c.offset]).toEqual([70, 20, 10]);
+        expect(Object.keys(c).at(-1)).toBe("offset");
+        expect(c.contentLength).toBeUndefined();
+      },
+    },
+    {
+      name: "the start earlier, into a gap, as far as the content goes back",
+      doc: withContent,
+      payload: { clip: "c2", edge: "start", frame: 45 },
+      check: (after) => {
+        const c = clipIn(after, "c2");
+        expect([c.from, c.duration, c.offset, c.contentLength, c.seed]).toEqual([
+          45,
+          45,
+          5,
+          70,
+          "s",
+        ]);
+      },
+    },
+    {
+      name: "the start back to the content's first frame takes the offset out",
+      doc: withContent,
+      payload: { clip: "c2", edge: "start", frame: 40 },
+      check: (after) => {
+        const c = clipIn(after, "c2");
+        expect([c.from, c.duration, "offset" in c]).toEqual([40, 50, false]);
+      },
+    },
+    {
+      name: "the start of a clip with a hand-written offset 0",
+      doc: withContent,
+      payload: { clip: "c9", edge: "start", frame: 110 },
+      check: (after) => expect(clipIn(after, "c9").offset).toBe(10),
+    },
+    {
+      name: "the start of an audio clip moves into its sound",
+      doc: withContent,
+      payload: { clip: "s1", edge: "start", frame: 5 },
+      check: (after) => expect(clipIn(after, "s1").offset).toBe(15),
+    },
+    {
+      name: "the end leaves the content offset, length and seed",
+      doc: withContent,
+      payload: { clip: "c2", edge: "end", frame: 100 },
+      check: (after, before) => {
+        const c = clipIn(after, "c2");
+        const b = clipIn(before, "c2");
+        expect([c.duration, c.offset, c.contentLength, c.seed]).toEqual([
+          40,
+          b.offset,
+          b.contentLength,
+          b.seed,
+        ]);
+      },
     },
   ],
   refuses: [
+    {
+      name: "a start before the content's first frame",
+      doc,
+      payload: { clip: "c2", edge: "start", frame: 59 },
+      problem: /can't go before frame 60, where the clip's content begins/,
+    },
+    {
+      name: "a start before the content's first frame, with an offset",
+      doc: withContent,
+      payload: { clip: "c2", edge: "start", frame: 39 },
+      problem: /before frame 40/,
+    },
     {
       name: "a start at the end",
       doc,
@@ -371,8 +454,50 @@ describeOperation(splitClip, {
         expect([a.from, a.duration, b.from, b.duration]).toEqual([60, 15, 75, 15]);
       },
     },
-    { name: "a clip without keys", doc, payload: { clip: "c1", at: 1 } },
-    { name: "an audio clip", doc, payload: { clip: "s1", at: 39 } },
+    {
+      name: "a clip without keys: the halves keep its content time and seed",
+      doc,
+      payload: { clip: "c1", at: 10 },
+      check: (after) => {
+        const [a, b] = trackOf(after, 0).clips as Obj[];
+        expect(a).toEqual({ ...clipIn(doc(), "c1"), duration: 10, contentLength: 30 });
+        expect(b).toMatchObject({ from: 10, duration: 20, offset: 10, seed: "c1" });
+        expect(b && "contentLength" in b).toBe(false);
+      },
+    },
+    {
+      name: "a clip with content time: the second half carries on from its offset",
+      doc: withContent,
+      payload: { clip: "c2", at: 75 },
+      check: (after) => {
+        const [, a, b] = trackOf(after, 0).clips as Obj[];
+        expect(a).toMatchObject({
+          from: 60,
+          duration: 15,
+          offset: 20,
+          contentLength: 70,
+          seed: "s",
+        });
+        expect(b).toMatchObject({
+          from: 75,
+          duration: 15,
+          offset: 35,
+          contentLength: 70,
+          seed: "s",
+        });
+      },
+    },
+    {
+      name: "an audio clip: the second half starts further into the sound, no seed or length",
+      doc: withContent,
+      payload: { clip: "s1", at: 30 },
+      check: (after) => {
+        const [a, b] = (trackOf(after, 2).clips ?? []) as Obj[];
+        expect(a).toEqual({ id: "s1", asset: "snd", from: 0, duration: 30, offset: 10 });
+        expect(b).toMatchObject({ from: 30, duration: 10, offset: 40 });
+        expect(b && ("seed" in b || "contentLength" in b)).toBe(false);
+      },
+    },
   ],
   refuses: [
     { name: "at its start", doc, payload: { clip: "c1", at: 0 }, problem: /inside/ },

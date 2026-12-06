@@ -8,7 +8,8 @@ import {
   type Obj,
   withClips,
 } from "./clips.js";
-import type { Operation } from "./types.js";
+import { sameDocument } from "./self-check.js";
+import type { Operation, OperationCall } from "./types.js";
 
 export interface TrimClipPayload {
   clip: string;
@@ -18,23 +19,48 @@ export interface TrimClipPayload {
   frame: number;
 }
 
+/** A clip's content offset (ADR 0014): its `offset`, absent meaning 0. */
+export const offsetOf = (clip: Obj): number =>
+  clip.offset === undefined ? 0 : Number(clip.offset);
+
+/**
+ * The clip with `offset` set to `value`: taken out at 0 (its default), else set where it stands
+ * (last when new). Unchanged when the value is the same.
+ */
+export function withOffset(clip: Obj, value: number): Obj {
+  if (value === offsetOf(clip)) return clip;
+  if (value !== 0) return { ...clip, offset: value };
+  const { offset: _, ...rest } = clip;
+  return rest;
+}
+
+/**
+ * The trimmed clip. A start trim moves `offset` with `from` (ADR 0014), so the frames the clip
+ * still covers draw what they drew; `contentLength` stays.
+ */
 function trimmed(clip: Obj, p: TrimClipPayload): Obj {
   const from = Number(clip.from);
   const end = from + Number(clip.duration);
   return p.edge === "start"
-    ? { ...clip, from: p.frame, duration: end - p.frame }
+    ? withOffset(
+        { ...clip, from: p.frame, duration: end - p.frame },
+        offsetOf(clip) + p.frame - from,
+      )
     : { ...clip, duration: p.frame - from };
 }
 
 /**
  * Moves one edge of a clip. Keys never move (spec §4.1): keys outside the clip stay and keep
- * shaping the motion at its edge. The inverse moves the edge back.
+ * shaping the motion at its edge. The start carries the content offset with it (ADR 0014): code
+ * time stays where it was, and a start before the content's first frame is refused. The inverse
+ * moves the edge back, or puts the clip back whole when moving it back would not give the very
+ * same clip (a hand-written `"offset": 0` the trim took out).
  */
 export const trimClip: Operation<TrimClipPayload> = {
   type: "trimClip",
   about: {
     summary:
-      "Moves one edge of a clip: its start (the end stays) or its end (the start stays). Keys stay where they are. Undo puts the edge back.",
+      "Moves one edge of a clip: its start (the end stays) or its end (the start stays). Keys stay where they are, and the clip keeps drawing the same thing at the frames it still covers: a start trim moves the clip's `offset` (content frames skipped at its start) with it, so it can't go before the content's first frame. Undo puts the edge back.",
     fields: {
       clip: "The id of the clip to trim.",
       edge: '"start" or "end".',
@@ -46,6 +72,10 @@ export const trimClip: Operation<TrimClipPayload> = {
       {
         when: "the clip would be shorter than 1 frame",
         payload: { clip: "title", edge: "start", frame: 90 },
+      },
+      {
+        when: "the start would go before the first frame of the clip's content",
+        payload: { clip: "box", edge: "start", frame: 100 },
       },
     ],
   },
@@ -59,6 +89,11 @@ export const trimClip: Operation<TrimClipPayload> = {
     const at = findClip(doc, p.clip);
     if (!at) return noClip(p.clip);
     if (Number(trimmed(at.clip, p).duration) < 1) return "A clip must be at least 1 frame long";
+    if (p.edge === "start") {
+      const first = Number(at.clip.from) - offsetOf(at.clip);
+      if (p.frame < first)
+        return `The start can't go before frame ${first}, where the clip's content begins`;
+    }
     return null;
   },
 
@@ -74,10 +109,18 @@ export const trimClip: Operation<TrimClipPayload> = {
     return clipResultProblem(before, after, new Set([p.clip]), new Set([at?.track.id ?? ""]), ctx);
   },
 
-  invert(before, p) {
+  invert(before, p, after): OperationCall {
     const at = findClip(before, p.clip) as NonNullable<ReturnType<typeof findClip>>;
     const from = Number(at.clip.from);
     const frame = p.edge === "start" ? from : from + Number(at.clip.duration);
-    return { type: "trimClip", payload: { clip: p.clip, edge: p.edge, frame } };
+    const back: TrimClipPayload = { clip: p.clip, edge: p.edge, frame };
+    const now = findClip(after, p.clip);
+    if (now && sameDocument(trimmed(now.clip, back), at.clip)) {
+      return { type: "trimClip", payload: back };
+    }
+    return {
+      type: "replaceClips",
+      payload: { remove: [], put: [{ track: at.track.id, index: at.ci, clip: at.clip }] },
+    };
   },
 };

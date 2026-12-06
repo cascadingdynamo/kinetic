@@ -20,7 +20,7 @@ Every example and refusal below runs on this project (a check proves each exampl
 
 ```json
 {
-  "schemaVersion": 2,
+  "schemaVersion": 3,
   "settings": {
     "width": 1920,
     "height": 1080,
@@ -186,7 +186,7 @@ Adds a clip to a track. Missing ids (the clip's, its keys', its modifiers') are 
 | Field | Type | Required | Meaning |
 |---|---|---|---|
 | `track` | text | yes | The id of the track to add it to (visual for a component clip, audio for an audio clip). |
-| `clip` | object | yes | The clip as project.json holds it: component (or asset for audio), from and duration in frames, props, and optionally transform, modifiers, name, label. |
+| `clip` | object | yes | The clip as project.json holds it: component (or asset for audio), from and duration in frames, props, and optionally transform, modifiers, name, label, and content time: offset (content frames skipped at its start, default 0), contentLength (default offset + duration) and seed (time.random's seed, default the clip's id). |
 | `index` | whole number 0 or more | no | Its place in the track's clips, from 0. Default: in order of start frame. |
 
 Example:
@@ -245,7 +245,7 @@ Refused, for example, when:
 
 ## trimClip
 
-Moves one edge of a clip: its start (the end stays) or its end (the start stays). Keys stay where they are. Undo puts the edge back.
+Moves one edge of a clip: its start (the end stays) or its end (the start stays). Keys stay where they are, and the clip keeps drawing the same thing at the frames it still covers: a start trim moves the clip's `offset` (content frames skipped at its start) with it, so it can't go before the content's first frame. Undo puts the edge back.
 
 | Field | Type | Required | Meaning |
 |---|---|---|---|
@@ -262,10 +262,11 @@ Example:
 Refused, for example, when:
 
 - the clip would be shorter than 1 frame: `{"clip":"title","edge":"start","frame":90}` gives `A clip must be at least 1 frame long`
+- the start would go before the first frame of the clip's content: `{"clip":"box","edge":"start","frame":100}` gives `The start can't go before frame 120, where the clip's content begins`
 
 ## splitClip
 
-Cuts a clip in two at a frame. The second half is a new clip (new ids) right after the first; both halves draw the same frames as before. Undo joins them back.
+Cuts a clip in two at a frame. The second half is a new clip (new ids) right after the first; both halves draw the same frames as before, keyframed and code-drawn alike: both keep the clip's `contentLength`, and the second half gets an `offset` further into the content and the clip's `seed`. Undo joins them back.
 
 | Field | Type | Required | Meaning |
 |---|---|---|---|

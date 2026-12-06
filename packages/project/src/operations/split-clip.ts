@@ -15,6 +15,7 @@ import {
   withClips,
 } from "./clips.js";
 import { freshId, type OperationContext } from "./context.js";
+import { offsetOf, withOffset } from "./trim-clip.js";
 import type { Operation } from "./types.js";
 import { defAtPlace } from "./values.js";
 
@@ -83,8 +84,39 @@ function splitKeys(
   return [kfs.slice(0, next + 1), kfs.slice(next - 1)];
 }
 
+/**
+ * The content time of the halves (ADR 0014): the first keeps its `offset` and gets the clip's
+ * content length; the second starts that much further into the content, with the clip's seed and
+ * its `contentLength` member as it was (absent stays absent: its default, offset + duration, is
+ * the clip's content length already). An audio clip has only `offset`.
+ */
+function contentOfHalves(
+  clip: Obj,
+  first: Obj,
+  second: Obj,
+  cut: number,
+  visual: boolean,
+): [Obj, Obj] {
+  const from = Number(clip.from);
+  const offset = offsetOf(clip);
+  const secondHalf = withOffset(second, offset + cut - from);
+  if (!visual) return [first, secondHalf];
+  const length =
+    clip.contentLength === undefined ? offset + Number(clip.duration) : Number(clip.contentLength);
+  return [
+    { ...first, contentLength: length },
+    { ...secondHalf, seed: clip.seed === undefined ? String(clip.id) : clip.seed },
+  ];
+}
+
 /** The two halves of the clip: the first keeps the clip's id and the ids of its keys. */
-function halves(clip: Obj, cut: number, ctx: OperationContext, taken: Set<string>): [Obj, Obj] {
+function halves(
+  clip: Obj,
+  cut: number,
+  ctx: OperationContext,
+  taken: Set<string>,
+  visual: boolean,
+): [Obj, Obj] {
   const from = Number(clip.from);
   const end = from + Number(clip.duration);
   const seconds = new Map<Keyed, Obj[]>();
@@ -106,22 +138,26 @@ function halves(clip: Obj, cut: number, ctx: OperationContext, taken: Set<string
         isObj(m) && "id" in m ? { ...m, id: freshId(ctx, "m", taken) } : m,
       ),
     };
-  return [
+  return contentOfHalves(
+    clip,
     { ...first, duration: cut - from },
     { ...second, id: freshId(ctx, "c", taken), from: cut, duration: end - cut },
-  ];
+    cut,
+    visual,
+  );
 }
 
 /**
  * Cuts a clip in two at a frame. The second half is a new clip right after the first in the
  * track, with new ids for itself, its modifiers and its keys; both halves draw the frames the
- * clip drew (spec §4.1). The inverse puts the clip back as it was.
+ * clip drew (spec §4.1), keys and code alike: the halves keep the clip's content time and random
+ * seed (ADR 0014). The inverse puts the clip back as it was.
  */
 export const splitClip: Operation<SplitClipPayload> = {
   type: "splitClip",
   about: {
     summary:
-      "Cuts a clip in two at a frame. The second half is a new clip (new ids) right after the first; both halves draw the same frames as before. Undo joins them back.",
+      "Cuts a clip in two at a frame. The second half is a new clip (new ids) right after the first; both halves draw the same frames as before, keyframed and code-drawn alike: both keep the clip's `contentLength`, and the second half gets an `offset` further into the content and the clip's `seed`. Undo joins them back.",
     fields: {
       clip: "The id of the clip to split.",
       at: "The first frame of the second half, in project frames: inside the clip, after its first frame.",
@@ -146,7 +182,8 @@ export const splitClip: Operation<SplitClipPayload> = {
   apply(doc, p, ctx) {
     const at = findClip(doc, p.clip) as NonNullable<ReturnType<typeof findClip>>;
     const clips = [...at.track.clips];
-    clips.splice(at.ci, 1, ...halves(at.clip, p.at, ctx, takenIds(doc)));
+    const visual = at.track.kind === "visual";
+    clips.splice(at.ci, 1, ...halves(at.clip, p.at, ctx, takenIds(doc), visual));
     return withClips(doc, new Map([[at.ti, clips]]));
   },
 

@@ -265,7 +265,7 @@ describe("validateProject", () => {
   });
 
   it("rejects newer and unsupported versions with a null project", () => {
-    const r = validateProject({ ...minimal(), schemaVersion: 3 }, registry, BUILTIN_MODIFIERS);
+    const r = validateProject({ ...minimal(), schemaVersion: 4 }, registry, BUILTIN_MODIFIERS);
     expect(r.project).toBeNull();
     expect(r.problems[0]?.code).toBe("newer-version");
     const old = validateProject({ ...minimal(), schemaVersion: 0 }, registry, BUILTIN_MODIFIERS);

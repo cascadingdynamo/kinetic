@@ -2,7 +2,7 @@
  * Project prefs in the real window (plan Task 10): a project-scope setting is written to
  * project.json as an operation, Ctrl+Z takes it back, Ctrl+Shift+Z puts it back, and the Edit menu
  * holds Undo and Redo. Ctrl+Z in a text field undoes the typing, never the project. The project is
- * a copy of hello-short in a temp folder, upgraded to format 2 first so that only the prefs change
+ * a copy of hello-short in a temp folder, upgraded to the current format first so that only the prefs change
  * (the upgrade on a first change is app-project-upgrade.test.ts).
  */
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";

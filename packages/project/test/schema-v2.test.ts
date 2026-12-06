@@ -71,8 +71,8 @@ const visualClip = (j: Json): Json => clipAt(j, 0);
 const audioClip = (j: Json): Json => clipAt(j, 1);
 
 describe("format v2", () => {
-  it("is the current version", () => {
-    expect(CURRENT_SCHEMA_VERSION).toBe(2);
+  it("is upgraded to the current version, 3, which keeps every v2 member", () => {
+    expect(CURRENT_SCHEMA_VERSION).toBe(3);
     expect(CLIP_LABELS).toEqual([
       "red",
       "orange",
@@ -89,7 +89,7 @@ describe("format v2", () => {
   it("validates a project with every new member, and keeps them", () => {
     const r = validateProject(full(), registry, BUILTIN_MODIFIERS);
     expect(view(r.problems)).toEqual([]);
-    expect(r.project?.schemaVersion).toBe(2);
+    expect(r.project?.schemaVersion).toBe(3);
     const c = r.project?.tracks[0]?.clips[0];
     expect(c).toMatchObject({ name: "Title card", label: "teal", enabled: false, group: "g1" });
     expect(r.project?.tracks[0]).toMatchObject({ locked: true, hidden: false });

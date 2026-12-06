@@ -37,6 +37,7 @@ const components: ComponentRegistry = new Map([["Mark", Mark]]);
 function item(modifiers?: DrawItem["modifiers"]): DrawItem {
   return {
     clipId: "c",
+    seed: "c",
     component: "Mark",
     props: {},
     transform: defaultTransform(W, H),

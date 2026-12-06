@@ -19,7 +19,7 @@ import {
 import { rename as realRename, writeFile as realWriteFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { migrateText } from "@kinetic/project";
+import { CURRENT_SCHEMA_VERSION, migrateText } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ioOf } from "../../src/main/atomic-file.js";
 import { buildLoadPayload } from "../../src/main/load-payload.js";
@@ -613,7 +613,9 @@ describe("a version 1 project is upgraded on its first change, after a backup", 
     expect(seen.length).toBeGreaterThan(0);
     expect(seen.every((id) => /^k_[0-9a-z]{8}$/.test(id))).toBe(true);
     expect(keyframeIds(again?.project)).toEqual(seen);
-    expect((first?.project as { schemaVersion?: number } | undefined)?.schemaVersion).toBe(2);
+    expect((first?.project as { schemaVersion?: number } | undefined)?.schemaVersion).toBe(
+      CURRENT_SCHEMA_VERSION,
+    );
     const r = await applyProjectOperation(proj, set("test.prefs.flag", true));
     expect("inverse" in r).toBe(true);
     expect(keyframeIds(JSON.parse(readFileSync(join(proj, "project.json"), "utf8")))).toEqual(seen);
@@ -716,7 +718,9 @@ describe("a version 1 project is upgraded on its first change, after a backup", 
       expect(readFileSync(backup, "utf8")).toBe(V1);
       expect(readdirSync(target)).toEqual(["project.json"]);
       expect(lstatSync(join(proj, "project.json")).isSymbolicLink()).toBe(true);
-      expect(JSON.parse(readFileSync(join(target, "project.json"), "utf8")).schemaVersion).toBe(2);
+      expect(JSON.parse(readFileSync(join(target, "project.json"), "utf8")).schemaVersion).toBe(
+        CURRENT_SCHEMA_VERSION,
+      );
     },
   );
 
@@ -786,10 +790,11 @@ describe("a version 1 project is upgraded on its first change, after a backup", 
 });
 
 describe("a project from a newer version is read-only", () => {
-  const V3 = SAMPLE.replace('"schemaVersion": 2', '"schemaVersion": 3');
+  // a version no Kinetic has written yet, so a later format bump keeps this test meaning "newer"
+  const NEWER = SAMPLE.replace(/"schemaVersion": \d+/, '"schemaVersion": 99');
 
   it("every operation is refused with project.readOnly.newer, and nothing is written", async () => {
-    writeFileSync(file(), V3);
+    writeFileSync(file(), NEWER);
     for (const call of [set("test.prefs.flag", true), set("test.prefs.flag")]) {
       const r = await applyProjectOperation(dir, call);
       expect(r).toEqual({
@@ -797,7 +802,7 @@ describe("a project from a newer version is read-only", () => {
         reason: expect.stringContaining("newer"),
       });
     }
-    expect(read()).toBe(V3);
+    expect(read()).toBe(NEWER);
     expect(readdirSync(dir)).toEqual(["project.json"]);
   });
 
@@ -806,10 +811,10 @@ describe("a project from a newer version is read-only", () => {
     copyExample(proj);
     const v1 = await buildLoadPayload(await loadProjectFolder(proj));
     expect(v1?.readOnly).toBeUndefined();
-    writeFileSync(join(proj, "project.json"), V3);
-    const v3 = await buildLoadPayload(await loadProjectFolder(proj));
-    expect(v3?.readOnly).toBe("newer-version");
-    expect((v3?.project as { schemaVersion?: number } | undefined)?.schemaVersion).toBe(3);
+    writeFileSync(join(proj, "project.json"), NEWER);
+    const newer = await buildLoadPayload(await loadProjectFolder(proj));
+    expect(newer?.readOnly).toBe("newer-version");
+    expect((newer?.project as { schemaVersion?: number } | undefined)?.schemaVersion).toBe(99);
   });
 });
 

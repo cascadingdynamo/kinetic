@@ -22,7 +22,7 @@ export interface LoadAsset {
 }
 
 export interface LoadPayload {
-  /** project.json content (parsed JSON; a version 1 file as upgraded in memory, see
+  /** project.json content (parsed JSON; an older file as upgraded in memory, see
       `main/project-upgrade.ts`) */
   project: unknown;
   componentCode: string;

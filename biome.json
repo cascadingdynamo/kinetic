@@ -14,7 +14,9 @@
       "!spikes",
       "!apps/desktop/test/fixtures",
       "!packages/project/test/fixtures/v1",
-      "!packages/project/test/fixtures/v1-migrated"
+      "!packages/project/test/fixtures/v1-migrated",
+      "!packages/project/test/fixtures/v2",
+      "!packages/project/test/fixtures/v2-migrated"
     ]
   },
   "formatter": { "indentStyle": "space", "indentWidth": 2, "lineWidth": 100 },

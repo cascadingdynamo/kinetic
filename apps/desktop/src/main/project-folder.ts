@@ -41,7 +41,7 @@ export interface LoadOptions {
   bytes?: Buffer | null;
 }
 
-/** Reads a project folder. Read-only: never writes anything under `dir` (a version 1 project.json
+/** Reads a project folder. Read-only: never writes anything under `dir` (an older project.json
     is upgraded in memory only). */
 export async function loadProjectFolder(dir: string, o: LoadOptions = {}): Promise<LoadedProject> {
   const io = ioOf(o.io);
@@ -80,7 +80,7 @@ export async function loadProjectFolder(dir: string, o: LoadOptions = {}): Promi
     loaded.problems.push(parsed.problem);
     return loaded;
   }
-  // a version 1 file is upgraded in memory, with ids that stay the same until the upgrade is
+  // an older file is upgraded in memory, with ids that stay the same until the upgrade is
   // written on the first change (project-upgrade.ts); the file is not touched
   const upgraded = upgradeForReading(parsed.json);
   loaded.json = upgraded.json;

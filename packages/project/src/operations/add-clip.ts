@@ -38,7 +38,7 @@ export const addClip: Operation<AddClipPayload> = {
     fields: {
       track:
         "The id of the track to add it to (visual for a component clip, audio for an audio clip).",
-      clip: "The clip as project.json holds it: component (or asset for audio), from and duration in frames, props, and optionally transform, modifiers, name, label.",
+      clip: "The clip as project.json holds it: component (or asset for audio), from and duration in frames, props, and optionally transform, modifiers, name, label, and content time: offset (content frames skipped at its start, default 0), contentLength (default offset + duration) and seed (time.random's seed, default the clip's id).",
       index: "Its place in the track's clips, from 0. Default: in order of start frame.",
     },
     example: {

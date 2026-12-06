@@ -23,6 +23,7 @@ export {
   newKeyframeId,
   renamedV1Key,
   V1_COLLIDING_KEYS,
+  V2_COLLIDING_KEYS,
 } from "./migrate.js";
 export {
   type AddAssetPayload,

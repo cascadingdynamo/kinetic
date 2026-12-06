@@ -29,7 +29,7 @@ afterEach(async () => {
 const noChmod = process.platform !== "win32" && process.getuid?.() === 0;
 const SHOTS = process.env.KINETIC_TASK20_SHOTS;
 
-/** A copy of hello-short in format 2, opened in a fresh window; its project.json path. */
+/** A copy of hello-short in the current format, opened in a fresh window; its project.json path. */
 async function openCopy(
   prepare: (proj: string) => void = () => {},
 ): Promise<{ file: string; a: AppHarness }> {

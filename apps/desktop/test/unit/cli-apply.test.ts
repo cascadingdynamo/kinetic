@@ -7,7 +7,12 @@
 import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { BUILTIN_COMPONENTS } from "@kinetic/engine";
-import { createOperationContext, exampleProject, migrateText } from "@kinetic/project";
+import {
+  CURRENT_SCHEMA_VERSION,
+  createOperationContext,
+  exampleProject,
+  migrateText,
+} from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { applyCalls, formatApplied, formatRefusal, readBatch } from "../../src/main/cli-apply.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
@@ -190,7 +195,7 @@ describe("applyCalls", () => {
     );
     expect(r).toMatchObject({ ok: true, written: true });
     expect(readFileSync(join(dir, "project.json.backup"), "utf8")).toBe(text);
-    expect(JSON.parse(readFileSync(file(), "utf8")).schemaVersion).toBe(2);
+    expect(JSON.parse(readFileSync(file(), "utf8")).schemaVersion).toBe(CURRENT_SCHEMA_VERSION);
   });
 
   it("a file with errors is refused without a call index", async () => {

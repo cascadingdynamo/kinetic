@@ -179,7 +179,7 @@ function drawNamed(
   const props = deepFreeze(structuredClone({ ...defaultProps(def), ...rawProps }));
   const time: DrawTime = Object.freeze({
     ...item.time,
-    random: (seed: number) => seededRandom(item.clipId, seed),
+    random: (seed: number) => seededRandom(item.seed, seed),
   });
   const { assets } = env;
   const h: DrawHelpers = {

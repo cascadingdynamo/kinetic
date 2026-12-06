@@ -7,6 +7,7 @@ export {
   type BoundsFn,
   type ComponentDef,
   type ComponentRegistry,
+  DRAW_TIME_FIELDS,
   type DrawFn,
   type DrawHelpers,
   type DrawTime,
@@ -61,6 +62,7 @@ export {
 } from "./render.js";
 export {
   audibleAudioClips,
+  contentTime,
   type DrawItem,
   type DrawList,
   type ResolvableAudioClip,

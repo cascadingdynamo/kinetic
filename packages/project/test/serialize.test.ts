@@ -35,7 +35,7 @@ describe("serializeProject", () => {
     ],
     assets: [{ path: "a.png", type: "image", id: "a" }],
     settings: { background: "#000000", durationFrames: 100, fps: 30, height: 10, width: 10 },
-    schemaVersion: 2,
+    schemaVersion: 3,
   };
 
   it("orders keys, indents and ends with a newline", () => {
@@ -57,7 +57,7 @@ describe("serializeProject", () => {
     expect(Object.keys(c.props)).toEqual(["fill", "label", "size"]);
     expect(Object.keys(c.transform)).toEqual(["x", "y"]);
     expect(Object.keys(c.transform.x.keyframes[0])).toEqual(["id", "frame", "value", "easing"]);
-    expect(out).toContain('\n  "schemaVersion": 2,\n');
+    expect(out).toContain('\n  "schemaVersion": 3,\n');
   });
 
   it("orders audio clip keys and puts unknown keys last", () => {

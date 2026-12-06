@@ -9,17 +9,39 @@ export class MissingAssetError extends Error {
 }
 
 export interface DrawTime {
+  /** The project frame. */
   frame: number;
+  /** The content frame: `frame - from + offset` (ADR 0014); split and trim keep it. */
   clipFrame: number;
+  /** The content's length: `contentLength`, else `offset + duration` (ADR 0014). */
   clipDuration: number;
   /** clipFrame / clipDuration */
   progress: number;
   fps: number;
   width: number;
   height: number;
-  /** [0,1), stable per clip id + seed */
+  /** [0,1), stable per clip seed (its `seed`, else its id) + `seed`; split keeps it */
   random(seed: number): number;
 }
+
+/**
+ * What each `time` field means, for the generated components doc (one line each; the type makes
+ * a missing field a compile error). Clip time is the content's own time (ADR 0014): `splitClip`
+ * and `trimClip` keep it, so a clip drawn in code draws the same frames through them.
+ */
+export const DRAW_TIME_FIELDS: { readonly [K in keyof DrawTime]: string } = {
+  frame: "The project frame being drawn (keyframes are in these frames).",
+  clipFrame:
+    "The content frame: `frame - from + offset`. 0 at a new clip's first frame; a trim at the start or the second half of a split carries on counting where the content was.",
+  clipDuration:
+    "The content's length in frames: the clip's `contentLength`, else `offset + duration`. Both halves of a split keep the whole clip's.",
+  progress: "`clipFrame / clipDuration`: 0 at the content's start, 1 at its end.",
+  fps: "Frames per second of the project.",
+  width: "Frame width in pixels.",
+  height: "Frame height in pixels.",
+  random:
+    "`random(n)`: a number in [0, 1), the same for the same clip and `n` on every render. Seeded by the clip's `seed`, else its id; the second half of a split keeps the first half's seed.",
+};
 
 export interface DrawHelpers {
   /** Throws MissingAssetError if absent. */

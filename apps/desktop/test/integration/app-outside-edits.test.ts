@@ -24,7 +24,7 @@ afterEach(async () => {
 
 const OWN = "test.own.n";
 
-/** A copy of hello-short (upgraded to format 2, with the app's pref), opened in a fresh window;
+/** A copy of hello-short (upgraded to the current format, with the app's pref), opened in a fresh window;
     its project.json path, document and bytes as opened. */
 async function openCopy(): Promise<{
   file: string;

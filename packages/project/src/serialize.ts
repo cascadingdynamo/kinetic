@@ -42,11 +42,23 @@ function sortedKeys(o: object): Obj {
 
 function clip(c: VisualClip | AudioClip): Obj {
   if ("component" in c) {
-    return ordered(c, ["id", "component", "from", "duration", "props", "transform"], (k, v) =>
-      k === "props" || k === "transform" ? sortedKeys(v as object) : v,
+    return ordered(
+      c,
+      [
+        "id",
+        "component",
+        "from",
+        "duration",
+        "offset",
+        "contentLength",
+        "seed",
+        "props",
+        "transform",
+      ],
+      (k, v) => (k === "props" || k === "transform" ? sortedKeys(v as object) : v),
     );
   }
-  return ordered(c, ["id", "asset", "from", "duration", "volume"], same);
+  return ordered(c, ["id", "asset", "from", "duration", "offset", "volume"], same);
 }
 
 function track(t: Track): Obj {
