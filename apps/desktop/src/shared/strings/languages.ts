@@ -45,3 +45,26 @@ export function languageOptions(codes: readonly string[]): { value: string; name
   if (!list.includes("en")) list.push("en");
   return [...new Set(list)].map((value) => ({ value, name: languageName(value) }));
 }
+
+/** Languages written right to left, by their language subtag (when `Intl` can't say). */
+const RTL = new Set(["ar", "arc", "ckb", "dv", "fa", "he", "ks", "ps", "sd", "ug", "ur", "yi"]);
+
+/**
+ * The direction a language is written in, for `<html dir>`: what `Intl.Locale` says where it
+ * knows (its text info), else the language subtag's (`RTL`). "ltr" for a tag that doesn't parse.
+ */
+export function localeDirection(code: string): "ltr" | "rtl" {
+  let loc: Intl.Locale;
+  try {
+    loc = new Intl.Locale(code);
+  } catch {
+    return "ltr";
+  }
+  const withInfo = loc as Intl.Locale & {
+    getTextInfo?: () => { direction?: string };
+    textInfo?: { direction?: string };
+  };
+  const direction = (withInfo.getTextInfo?.() ?? withInfo.textInfo)?.direction;
+  if (direction === "rtl" || direction === "ltr") return direction;
+  return RTL.has(loc.language) ? "rtl" : "ltr";
+}

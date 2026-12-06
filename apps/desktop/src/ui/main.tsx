@@ -26,6 +26,7 @@ import { confirm, confirmEdit } from "./look/kit/confirm.js";
 import { Dialog, focusTopDialog } from "./look/kit/Dialog.js";
 import { addTemplates } from "./new-project/test-templates.js";
 import { listOutput } from "./output/log.js";
+import { followPageLanguage } from "./page-language.js";
 import { startPage } from "./page-start.js";
 import { zoneChooserWait } from "./panels/preview/Transport.js";
 import { getPanels, registerPanel } from "./panels/registry.js";
@@ -165,6 +166,8 @@ exposeForTests("__kineticToasts", {
 
 // Interface Size zooms the page whenever its value changes (a reset, an import, its Undo).
 followInterfaceSize();
+// <html lang> and dir say the strings language (#255); extra windows copy them.
+followPageLanguage();
 // An extension's write that main couldn't save is said like Kinetic's own, once.
 setSaveFailedReporter(reportSaveFailed);
 // The user's safe-zone sets: a bad file is named in Output now, not first when the chooser opens.

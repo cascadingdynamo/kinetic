@@ -25,6 +25,16 @@ export function setLocale(code: string, next: Partial<Record<string, string>> | 
   }
   table = next === null || canonical === undefined ? null : next;
   locale = table === null ? "en" : (canonical as string);
+  for (const fn of [...localeListeners]) fn(locale);
+}
+
+const localeListeners = new Set<(code: string) => void>();
+/** Calls `fn` with the language's code after every `setLocale`; returns the stop. */
+export function onLocaleChange(fn: (code: string) => void): () => void {
+  localeListeners.add(fn);
+  return () => {
+    localeListeners.delete(fn);
+  };
 }
 
 export function currentLocale(): string {

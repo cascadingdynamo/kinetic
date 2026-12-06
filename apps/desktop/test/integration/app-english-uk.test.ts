@@ -1,7 +1,9 @@
 /**
  * English (UK) in the real window: the Language setting offers it by its name, a choice applies
  * after a restart (the setting's own rule), the tab menu then says "Maximise", and nothing in the
- * dock moves. Uses the shipped language files (apps/desktop/src/shared/strings/locales).
+ * dock moves. The page says its language (#255): `<html lang>` and `dir` follow it, in the main
+ * window and in an extra window. Uses the shipped language files
+ * (apps/desktop/src/shared/strings/locales).
  */
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -55,6 +57,16 @@ const RECTS = `(() => {
   return { dock: r(document.querySelector('[data-dock]')), tabs };
 })()`;
 
+/** `<html lang>` and `dir` of the main window and of an extra window opened now. */
+async function pageLanguage(a: AppHarness): Promise<unknown> {
+  const LANG = "[document.documentElement.lang, document.documentElement.dir]";
+  const W = "window.__kineticWindows";
+  await a.ui(`${W}.openBlank("test.lang")`);
+  const both = { main: await a.ui(LANG), extra: await a.win("test.lang").ui(LANG) };
+  await a.ui(`${W}.close("test.lang")`);
+  return both;
+}
+
 const MENU_LABELS =
   "[...document.querySelectorAll('[role=menu] [role^=menuitem]')].map(b => b.querySelector('.k-menu-label').textContent)";
 
@@ -89,6 +101,7 @@ describe("English (UK)", () => {
     const usMenu = await tabMenu(first);
     expect(usMenu.labels).toContain("Maximize");
     const before = await first.ui(RECTS);
+    expect(await pageLanguage(first)).toEqual({ main: ["en", "ltr"], extra: ["en", "ltr"] });
 
     // Settings > Appearance > Language: both Englishes, each by name
     press(first, ",", ["control"]);
@@ -132,5 +145,7 @@ describe("English (UK)", () => {
     // nothing moves: the same dock, tab for tab, and the same menu (width, height, every row)
     expect(await second.ui(RECTS)).toEqual(before);
     expect(ukMenu.box).toEqual(usMenu.box);
+    // the page says its language, and a window opened from it too (#255)
+    expect(await pageLanguage(second)).toEqual({ main: ["en-GB", "ltr"], extra: ["en-GB", "ltr"] });
   });
 });
