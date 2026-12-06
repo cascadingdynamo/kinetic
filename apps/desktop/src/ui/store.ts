@@ -171,6 +171,14 @@ export function allProblems(s: Pick<StoreState, "problems" | "workerProblems">):
     button, Space and the Play commands all ask this. */
 export const canPlay = (s: Pick<StoreState, "project">): boolean => (s.project?.length ?? 0) > 0;
 
+/** The playback once the project is `length` frames long: the frame kept inside it, and paused
+    when there is nothing to play (#273: a length of 0 never keeps playing, looping or not). */
+const followLength = (pb: PlaybackState, length: number): PlaybackState => ({
+  ...pb,
+  frame: clamp(pb.frame, length),
+  ...(length === 0 ? { playing: false, speed: 1 } : {}),
+});
+
 export const useStore = create<StoreState>()((set, get) => ({
   project: null,
   problems: [],
@@ -194,7 +202,7 @@ export const useStore = create<StoreState>()((set, get) => ({
         playback:
           p.reason === "open"
             ? { ...INITIAL_PLAYBACK, loop: s.playback.loop }
-            : { ...s.playback, frame: clamp(s.playback.frame, length) },
+            : followLength(s.playback, length),
         selection:
           p.reason === "open" ? EMPTY_SELECTION : pruneSelection(s.selection, load.project),
         // a newly opened project shows its own remembered set (safe-zones.ts fills it at once)
@@ -234,7 +242,7 @@ export const useStore = create<StoreState>()((set, get) => ({
         fps: settings.fps,
         length: settings.length,
       },
-      playback: { ...s.playback, frame: clamp(s.playback.frame, settings.length) },
+      playback: followLength(s.playback, settings.length),
       selection: pruneSelection(s.selection, doc),
     }));
   },

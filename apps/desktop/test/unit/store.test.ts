@@ -219,6 +219,20 @@ describe("the project's length (#273)", () => {
     });
     expect(s().project?.length).toBe(60);
   });
+  it("playing, looping, when the length drops to 0 (an agent removes every clip): it pauses (r3 I2)", () => {
+    s().applyPayload(fit([{ from: 0, duration: 40 }]));
+    s().setLoop(true);
+    s().play();
+    expect(s().playback.playing).toBe(true);
+    s().showDocument({ settings: { fps: 30, durationFrames: "fit" }, tracks: [{ clips: [] }] });
+    expect(s().playback).toMatchObject({ playing: false, frame: 0 });
+  });
+  it("the same when the file changes on disk to no clips", () => {
+    s().applyPayload(fit([{ from: 0, duration: 40 }]));
+    s().play();
+    s().applyPayload({ ...fit([]), reason: "reload" });
+    expect(s().playback.playing).toBe(false);
+  });
   it("no clips: length 0, frame 0, and Play does nothing", () => {
     s().applyPayload(fit([]));
     expect(s().project?.length).toBe(0);

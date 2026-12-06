@@ -48,8 +48,10 @@ export function registerPlaybackCommands(): () => void {
       },
       category: "Playback",
       shortcut: "Space",
-      // a project 0 frames long (no clips, its length matching the final clip) has nothing to play
-      unavailable: () => (s().project && !canPlay(s()) ? t("preview.play.empty") : undefined),
+      // a project 0 frames long (no clips, its length matching the final clip) has nothing to
+      // play; Pause is never held back (the store pauses when the length drops to 0 anyway)
+      unavailable: () =>
+        s().project && !canPlay(s()) && !s().playback.playing ? t("preview.play.empty") : undefined,
       run: togglePlayback,
     },
     {
