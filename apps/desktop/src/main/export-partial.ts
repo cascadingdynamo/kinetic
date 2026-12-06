@@ -14,7 +14,7 @@ import { randomBytes } from "node:crypto";
 import type { BigIntStats } from "node:fs";
 import { type FileHandle, link, lstat, open, readdir, rename, rm } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
-import { fileNameFits } from "../shared/file-name.js";
+import { FILE_NAME_MAX, fileNameFits } from "../shared/file-name.js";
 
 /** The mark's text before the pid. */
 export const PARTIAL_TAG = "kinetic export in progress, pid ";
@@ -195,6 +195,8 @@ const asideName = (partial: string, pid = process.pid) =>
   `${partial}.${pid}-${randomBytes(6).toString("hex")}.stale`;
 /** The largest process id any OS gives (Windows: 32 bits; Linux stops at 4194304). */
 const LARGEST_PID = 4_294_967_295;
+/** The most UTF-8 bytes an output name may take: the rest is for `.partial` and the aside's suffix. */
+const OUT_NAME_MAX = FILE_NAME_MAX - asideName(".partial", LARGEST_PID).length;
 const asidePid = (partial: string, name: string): number | null => {
   const base = basename(partial);
   if (!name.startsWith(`${base}.`)) return null;
@@ -290,7 +292,7 @@ export async function claimPartial(out: string, opts: ClaimOptions = {}): Promis
   // the longest name the export makes beside <out> (#257): a moved-aside copy of the .partial
   if (!fileNameFits(basename(asideName(partial, LARGEST_PID)))) {
     throw new Error(
-      `cannot write ${out}: the name is too long. The export writes ${basename(partial)} beside it first, and that name must fit too. Choose a shorter name.`,
+      `cannot write ${out}: the name is too long. The export needs room for longer temporary names beside it, so the name may take at most ${OUT_NAME_MAX} bytes. Choose a shorter name.`,
     );
   }
   const alive = opts.alive ?? pidAlive;

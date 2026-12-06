@@ -192,7 +192,7 @@ describe("claimPartial, a long output name (#257)", () => {
     for (const name of [`${"a".repeat(214)}.mp4`, `${"汉".repeat(80)}.mp4`]) {
       const o = join(dir, name);
       await expect(claimPartial(o, { alive: dead })).rejects.toThrow(
-        `cannot write ${o}: the name is too long. The export writes ${name}.partial beside it first, and that name must fit too. Choose a shorter name.`,
+        `cannot write ${o}: the name is too long. The export needs room for longer temporary names beside it, so the name may take at most 217 bytes. Choose a shorter name.`,
       );
       expect(files()).toEqual([]);
     }
