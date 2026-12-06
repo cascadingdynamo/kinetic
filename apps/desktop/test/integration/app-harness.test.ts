@@ -511,7 +511,7 @@ describe("app harness", () => {
           .split("\n")
           .map((l) => JSON.parse(l));
         expect(noted).toEqual([
-          expect.objectContaining({ file: "app-harness.test.ts", reason: expect.any(String) }),
+          expect.objectContaining({ file: "app-harness.test.ts", reason: "killed" }),
         ]);
         // A quit straight away, while that reload is still loading the page: the page is not
         // asked to save (it has nothing yet, and can't hear the ask), so the quit neither waits

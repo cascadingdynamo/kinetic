@@ -21,6 +21,7 @@ import { UI_URL } from "../../src/main/ui-window.js";
 import { startWindowApp } from "../../src/main/window-app.js";
 import { BARRIER_INPUT, barrierIds } from "../../src/ui/test-hooks.js";
 import { trackMainWork, workTracker } from "./main-settled.js";
+import { rendererLoss } from "./renderer-loss.js";
 
 type AppInput = MouseInputEvent | MouseWheelInputEvent | KeyboardInputEvent;
 
@@ -76,16 +77,6 @@ const availableMb = (): number | null => {
   } catch {
     return null;
   }
-};
-/** What a renderer loss the test did not cause says (#197). */
-const endedFromOutside = (reason: string, exitCode: number): string => {
-  const mb = availableMb();
-  return (
-    `the page's renderer was ended from outside the test (${reason}, exit code ${exitCode}` +
-    `${mb === null ? "" : `, ${mb} MB of memory available then`}); the app reloaded the page, so ` +
-    "the test's page state is gone. On Linux the likeliest cause is the out-of-memory killer " +
-    "(earlyoom or the kernel's) under memory pressure from the whole machine: see journalctl"
-  );
 };
 /**
  * Notes a renderer loss the test did not cause for the integration runner's summary (one JSON
@@ -364,9 +355,10 @@ startWindowApp({
   wc.on("did-start-navigation", (d) => {
     if (d.isMainFrame && !d.isSameDocument) navigations++;
   });
-  // Renderer losses the test asked for (`crashRenderer`) not yet seen; any other loss came from
-  // outside the test: on the dev machine, earlyoom ending the renderer under memory pressure from
-  // the whole machine (#197). The app's crash recovery then reloads the page, so the test's page
+  // Renderer losses the test asked for (`crashRenderer`) not yet seen; any other loss is one the
+  // test did not cause: a kill from outside (on the dev machine, earlyoom ending the renderer
+  // under memory pressure from the whole machine, #197), noted for the run's summary, or the
+  // renderer crashing by itself, named as a crash. The app's crash recovery then reloads the page, so the test's page
   // state is gone and every later page step fails with this, rather than as Electron's "Render
   // frame was disposed" or as a later wait that never comes true on the new page.
   let ownKills = 0;
@@ -378,8 +370,9 @@ startWindowApp({
     goneReason = d.reason;
     if (ownKills > 0) ownKills--;
     else {
-      outsideLoss ??= endedFromOutside(d.reason, d.exitCode);
-      noteLoss(d.reason, d.exitCode);
+      const loss = rendererLoss(d.reason, d.exitCode, availableMb());
+      outsideLoss ??= loss.message;
+      if (loss.outside) noteLoss(d.reason, d.exitCode);
     }
   });
   /** An error that says the page itself went (crashed, navigated, failed to load). */

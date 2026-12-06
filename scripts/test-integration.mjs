@@ -483,7 +483,9 @@ export function rendererLossSummary(text) {
   for (const line of String(text ?? "").split("\n")) {
     if (!line.trim()) continue;
     try {
-      losses.push(JSON.parse(line));
+      const loss = JSON.parse(line);
+      // only an end from outside (a signal: the OOM killer's); a crash is the renderer's own
+      if (loss?.reason === "killed") losses.push(loss);
     } catch {}
   }
   if (losses.length === 0) return [];
@@ -492,8 +494,7 @@ export function rendererLossSummary(text) {
   const mb = losses.map((l) => l.availableMb).filter(Number.isFinite);
   return [
     `${n} test app renderer${n === 1 ? " was" : "s were"} ended from outside the tests ` +
-      `(${[...new Set(losses.map((l) => l.reason))].join(", ")}` +
-      `${mb.length ? `; ${Math.min(...mb)} MB of memory available at the lowest` : ""}): ` +
+      `(${mb.length ? `${Math.min(...mb)} MB of memory available at the lowest` : "killed"}): ` +
       "most likely the out-of-memory killer (journalctl -t earlyoom, or the kernel's). The " +
       `failures in ${files.length ? files.join(", ") : "the files that lost one"} say nothing ` +
       "about the code: run them again when the machine has memory to spare " +

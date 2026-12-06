@@ -49,7 +49,7 @@ describe("rendererLossSummary: the run says when the OOM killer took a renderer 
     expect(rendererLossSummary("")).toEqual([]);
     expect(rendererLossSummary(undefined)).toEqual([]);
   });
-  it("counts them, names the files and the lowest memory seen, and points at the OOM killer", () => {
+  it("counts the ends from outside (killed), names their files and the lowest memory seen", () => {
     const text = [
       JSON.stringify({
         file: "app-drag.test.ts",
@@ -59,12 +59,15 @@ describe("rendererLossSummary: the run says when the OOM killer took a renderer 
       }),
       JSON.stringify({ file: "app-drag.test.ts", reason: "killed", exitCode: 9, availableMb: 140 }),
       "not json",
-      JSON.stringify({ file: "app-go-to-frame.test.ts", reason: "oom", exitCode: 9 }),
+      JSON.stringify({ file: "app-go-to-frame.test.ts", reason: "killed", exitCode: 9 }),
+      // a crash is the renderer's own failure, never counted as the machine's
+      JSON.stringify({ file: "app-layout.test.ts", reason: "crashed", exitCode: 11 }),
+      JSON.stringify({ file: "app-layout.test.ts", reason: "oom", exitCode: 9 }),
       "",
     ].join("\n");
     const [line] = rendererLossSummary(text);
     expect(line).toMatch(
-      /^3 test app renderers were ended from outside the tests \(killed, oom; 140 MB/,
+      /^3 test app renderers were ended from outside the tests \(140 MB of memory available at the lowest\)/,
     );
     expect(line).toMatch(/out-of-memory killer/);
     expect(line).toMatch(/failures in app-drag\.test\.ts, app-go-to-frame\.test\.ts say nothing/);
@@ -96,6 +99,8 @@ describe("chooseDisplay", () => {
   it("fails loudly when KINETIC_VDISPLAY=xvfb and xvfb-run is missing", () => {
     const env = { ...base.env, CI: "true", KINETIC_VDISPLAY: "xvfb" };
     const r = chooseDisplay({ ...base, env, tools });
+    expect(line).not.toMatch(/app-layout/);
+    expect(rendererLossSummary(JSON.stringify({ reason: "crashed", exitCode: 11 }))).toEqual([]);
     expect(r.mode).toBe("fail");
     expect(r.notice).toMatch(/xvfb-run/);
   });
