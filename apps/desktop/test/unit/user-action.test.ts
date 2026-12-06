@@ -41,6 +41,17 @@ describe("startedByUser", () => {
     seen = [];
   });
 
+  it("never in a run an agent or another extension asked for, even while the user's own run of the owner is open", async () => {
+    let release!: () => void;
+    const open = commandRun("a", () => new Promise<void>((r) => (release = r)))();
+    expect(startedByUser("a")).toBe(true);
+    expect(startedByUser("a", () => "agent:bot")).toBe(false);
+    expect(startedByUser("a", () => "extension:b")).toBe(false);
+    expect(startedByUser("a", () => undefined)).toBe(true);
+    release();
+    await open;
+  });
+
   it("a throwing command ends its window", () => {
     const run = commandRun("a", () => {
       throw new Error("x");

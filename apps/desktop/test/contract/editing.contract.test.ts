@@ -559,6 +559,46 @@ describe("whose track an extension's batch is on (the user started it, or not)",
     await done;
   });
 
+  it("the others' when an agent or another extension runs its command while the user's own run of it is open", async () => {
+    open();
+    const api = apiWithLabel();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    offs.push(
+      api.registerCommand({
+        id: "ext.mode",
+        title: api.t("ext.change.nudge"),
+        category: "View",
+        run: () => gate,
+      }),
+    );
+    let edit: Promise<unknown> | undefined;
+    let from = 200;
+    offs.push(
+      api.registerCommand({
+        id: "ext.nudge",
+        title: api.t("ext.change.nudge"),
+        category: "View",
+        run: () => {
+          edit = api.project.applyOperations([move("box", from++)], label());
+        },
+      }),
+    );
+    // the user's run, still open
+    const mode = runCommand("ext.mode");
+    for (const by of ["agent:bot", "extension:other"] as const) {
+      await runCommand("ext.nudge", { by });
+      await edit;
+      expect(trackOfLast(), by).toBe("others");
+    }
+    // the user's own run of it is still theirs
+    await runCommand("ext.nudge");
+    await edit;
+    expect(trackOfLast()).toBe("you");
+    release();
+    await mode;
+  });
+
   it("never from a subscribe callback, even during the user's click in its own panel", async () => {
     open();
     const api = apiWithLabel();

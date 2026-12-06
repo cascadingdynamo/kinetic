@@ -17,7 +17,10 @@
  * Never inside a host callback (activation, `appliesTo`, a `subscribe` callback): the flag is set
  * for the callback's synchronous run. Work a callback continues after an await is judged by 1 and
  * 2 alone; a background edit that happens during the user's own click in the extension's panel
- * counts as theirs (no way to tell them apart in the page).
+ * counts as theirs (no way to tell them apart in the page). The same holds for a command an agent
+ * or another extension runs: its synchronous part is never the user's (`runBy`), but after its
+ * first await `runBy` is gone, so an edit there counts as the user's while a run of the same owner
+ * the user started is still open, or within the activation after a press in the owner's UI.
  */
 /**
  * The roots the host draws an extension's UI in, each naming the id it was registered under
@@ -84,9 +87,17 @@ const activationActive = (): boolean =>
   (globalThis.navigator as { userActivation?: { isActive?: boolean } } | undefined)?.userActivation
     ?.isActive === true;
 
-/** Whether the user started what `owner` is doing now (see the top of this file). */
-export function startedByUser(owner: string): boolean {
-  if (callbacks > 0) return false;
+/**
+ * Whether the user started what `owner` is doing now (see the top of this file). `ranBy`: who runs
+ * the command running now when it isn't the user (the command registry's `runBy`, injected so this
+ * file stays a leaf). In the synchronous part of such a run the answer is no, even while a run of
+ * the same owner the user started is still open: the open run is a different one.
+ */
+export function startedByUser(
+  owner: string,
+  ranBy: () => string | undefined = () => undefined,
+): boolean {
+  if (callbacks > 0 || ranBy() !== undefined) return false;
   if (running.has(owner)) return true;
   return activationActive() && lastInputOwner === owner;
 }

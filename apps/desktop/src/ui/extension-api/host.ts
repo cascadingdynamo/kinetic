@@ -1047,7 +1047,9 @@ function buildApi(owner: string, deps: HostDeps, name?: string): { api: KineticA
     runCommand: (id) => {
       running();
       // a command run on the extension's own (not in an action the user started) isn't theirs
-      return startedByUser(owner) ? runCommand(id) : runCommand(id, { by: `extension:${owner}` });
+      return startedByUser(owner, runBy)
+        ? runCommand(id)
+        : runCommand(id, { by: `extension:${owner}` });
     },
     project: {
       get: currentSnapshot,
@@ -1080,7 +1082,7 @@ function buildApi(owner: string, deps: HostDeps, name?: string): { api: KineticA
       async applyOperations(calls, options) {
         running();
         // decided now, before anything waits: yours only when the user started it
-        const track = startedByUser(owner) ? "you" : "others";
+        const track = startedByUser(owner, runBy) ? "you" : "others";
         // each field read once, and the calls copied, before anything waits
         const label = obj(options)?.label;
         if (
