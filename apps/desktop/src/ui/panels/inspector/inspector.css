@@ -68,6 +68,11 @@
   gap: var(--k-space-1);
   padding-bottom: var(--k-space-2);
 }
+/* a folded body takes no room: display: flex would win over [hidden] */
+.k-insp-body[hidden],
+.k-insp-modbody[hidden] {
+  display: none;
+}
 .k-insp-modadd {
   display: flex;
 }

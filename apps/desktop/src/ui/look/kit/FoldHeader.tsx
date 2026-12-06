@@ -6,8 +6,10 @@
  * The badges' words (`badgeWords`) are their tooltip and are read after the title. `level={2}` is a
  * header inside a section (a modifier's): no band, a plain title.
  *
- * Clicking the header (or Enter, Space on it) folds or opens the section; with Alt held it asks
- * for every section to do the same (`onToggle(true)`). The header that was clicked stays where it
+ * The fold button is the band: it grows to the badges, so they and `extra` keep one column at
+ * the end, whatever the title's length. Clicking the header (or Enter, Space on it) folds or
+ * opens the section; with Alt held it asks for every section to do the same (`onToggle(true)`);
+ * Alt+Enter or Alt+Space is the keyboard's twin. The header that was clicked stays where it
  * was on screen, as far as the scroll allows: the nearest scrolling box is scrolled by however
  * far the folds above moved it (a list that no longer overflows can't scroll, and then it moves).
  */
@@ -88,6 +90,13 @@ export function FoldHeader({
           onClick={(e) => {
             wasAt.current = root.current?.getBoundingClientRect().top ?? null;
             onToggle(e.altKey);
+          }}
+          onKeyDown={(e) => {
+            // the keyboard's Alt+click: the click a key makes doesn't carry Alt
+            if (!e.altKey || (e.key !== "Enter" && e.key !== " ") || e.repeat) return;
+            e.preventDefault();
+            wasAt.current = root.current?.getBoundingClientRect().top ?? null;
+            onToggle(true);
           }}
         >
           <span className="k-fold-chevron" aria-hidden="true">

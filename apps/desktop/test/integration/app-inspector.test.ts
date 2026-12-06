@@ -330,6 +330,12 @@ export default defineComponent<{ on: boolean; mode: string; font: string }>({
     expect(
       await a.ui(`document.querySelector('${section("inspector.transform")} .k-insp-body').hidden`),
     ).toBe(true);
+    // a folded body takes no room at all (M1)
+    expect(
+      await a.ui(
+        `document.querySelector('${section("inspector.transform")} .k-insp-body').offsetHeight`,
+      ),
+    ).toBe(0);
     // Alt+click on the content header: every section folds (it was open)
     const folds = () =>
       Promise.all(["inspector.clip", "inspector.transform", "inspector.content"].map(open));
@@ -357,6 +363,58 @@ export default defineComponent<{ on: boolean; mode: string; font: string }>({
       },
     );
     expect(await open("inspector.transform")).toBe("false");
+  });
+
+  it("a header is one band: its button fills it, the badges and switches keep one column (I1); Alt+Enter folds all (M12)", async () => {
+    const { a } = await openCopy((doc) => {
+      for (const t of doc.tracks as { clips: { id: string; modifiers?: unknown[] }[] }[])
+        for (const c of t.clips)
+          if (c.id === "underline")
+            c.modifiers = [
+              { id: "m1", type: "Shadow", props: {} },
+              { id: "m2", type: "Blur", props: {}, enabled: false },
+            ];
+    });
+    await select(a, ["underline"]);
+    await a.waitFor(`!!document.querySelector('${PANEL} [data-modifier="m2"]')`, {
+      label: "the sections",
+    });
+    // the fold button reaches the badges: it is the band, less the badge column
+    const band = (sel: string) =>
+      a.ui(
+        `(() => { const f = document.querySelector('${sel}'); const r = (e) => e.getBoundingClientRect(); return { band: r(f).right, btn: r(f.querySelector(".k-fold-btn")).right, badges: r(f.querySelector(".k-fold-badges")).left, end: r(f.querySelector(".k-fold-badges")).right }; })()`,
+      ) as Promise<{ band: number; btn: number; badges: number; end: number }>;
+    const clip = await band(`${section("inspector.clip")} .k-fold`);
+    const content = await band(`${section("inspector.content")} .k-fold`);
+    for (const b of [clip, content]) expect(b.badges - b.btn).toBeLessThanOrEqual(16);
+    // the badges keep one column, whatever the title's length ("Clip", "Rect")
+    expect(content.end).toBe(clip.end);
+    // the content section's title changes with the clip; its badges stay put
+    await select(a, ["chart"]);
+    await a.waitFor(
+      `document.querySelector('${section("inspector.content")} .k-fold-title')?.textContent === "BarChart"`,
+      { label: "the chart" },
+    );
+    expect((await band(`${section("inspector.content")} .k-fold`)).end).toBe(content.end);
+    // two modifiers' switches line up, whatever their names' length
+    await select(a, ["underline"]);
+    await a.waitFor(`!!document.querySelector('${PANEL} [data-modifier="m2"]')`, {
+      label: "the modifiers",
+    });
+    const sw = (id: string) =>
+      a.ui(
+        `document.querySelector('${PANEL} [data-modifier="${id}"] [role="switch"]').getBoundingClientRect().left`,
+      );
+    expect(await sw("m1")).toBe(await sw("m2"));
+    // the keyboard's Alt+click: Alt+Enter on a focused header folds every section
+    await a.ui(`document.querySelector('${section("inspector.clip")} .k-fold-btn').focus()`);
+    press(a, "Enter", ["alt"]);
+    await a.settle();
+    expect(
+      await a.ui(
+        `[...document.querySelectorAll('${PANEL} [data-inspector-section] > .k-fold .k-fold-btn')].map((b) => b.getAttribute("aria-expanded"))`,
+      ),
+    ).toEqual(["false", "false", "false", "false"]);
   });
 
   it("a Live Checks finding at a value: a badge on its row, a count on its section's header", async () => {
