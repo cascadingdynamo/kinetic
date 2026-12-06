@@ -50,8 +50,12 @@ export function hostDocument(node: Node | null | undefined): Document {
   return globalThis.document;
 }
 
-/** The window `node` is in: its document's view, else (no node, or a document with no window)
-    the main window. */
+/**
+ * The window `node` is in: its document's view, else (no node, or a document with no window)
+ * the main window. A node of a window that has closed answers the main window (its document has
+ * no view any more): capture the window when the work starts and keep it, never ask again at
+ * cleanup, or a `hostWindow(el).cancelAnimationFrame(id)` there cancels one of main's frames.
+ */
 export function hostWindow(node: Node | null | undefined): HostWindow {
   return ((node ? hostDocument(node).defaultView : null) as HostWindow | null) ?? pageWindow();
 }

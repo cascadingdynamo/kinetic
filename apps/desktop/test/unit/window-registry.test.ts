@@ -295,8 +295,10 @@ describe("closing", () => {
     (s.children.get("acme.notes:1") as FakeWin).closed = true;
     expect(s.layer.getWindow("acme.notes:1")).toBeUndefined();
     expect(keys(s.layer)).toEqual([]);
-    expect(s.unmounted).toEqual(["settings", "acme.notes:1"]);
+    // a read may come from a render: the roots go after it, not inside it (review T5)
+    expect(s.unmounted).toEqual([]);
     await settle();
+    expect(s.unmounted).toEqual(["settings", "acme.notes:1"]);
     expect(heard).toHaveBeenCalled();
     // a single kind opens again: a new window, not the dead one focused
     const again = await s.layer.openWindow("settings");

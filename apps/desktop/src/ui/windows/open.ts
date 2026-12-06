@@ -142,7 +142,8 @@ export function createWindowLayer(deps: WindowLayerDeps): WindowLayer {
   };
 
   /** The window is gone (closed by the page, by main, or its kind removed): forgotten once.
-      `later`: listeners hear of it after this task (a read of the list found it closed). */
+      `later`: a read of the list found it closed; its root is unmounted and listeners hear of
+      it in a microtask, never inside the read (which may be a React render). */
   const forget = (key: string, later = false) => {
     const e = live.get(key);
     if (!e) return;
@@ -151,14 +152,24 @@ export function createWindowLayer(deps: WindowLayerDeps): WindowLayer {
     asking.delete(key);
     for (const off of e.offs) off();
     if (current === key) current = MAIN_WINDOW;
-    try {
-      e.unmount();
-    } catch (error) {
-      report(error);
-    }
+    const unmount = () => {
+      try {
+        e.unmount();
+      } catch (error) {
+        report(error);
+      }
+    };
     list = [...live.values()].map((x) => x.ref);
-    if (later) queueMicrotask(notify);
-    else notify();
+    if (later) {
+      // found by a read, which may be a render: unmounting a root inside a render is an error
+      queueMicrotask(() => {
+        unmount();
+        notify();
+      });
+      return;
+    }
+    unmount();
+    notify();
   };
 
   /**
