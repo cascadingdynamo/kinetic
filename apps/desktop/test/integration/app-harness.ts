@@ -342,6 +342,9 @@ export interface AppHarness {
   reload(): Promise<void>;
   /** Makes the UI window's renderer process crash. */
   crashRenderer(): Promise<void>;
+  /** The UI window's renderer process id, for a test that ends it from outside the app (as the
+      out-of-memory killer does), unlike `crashRenderer`, which the driver knows about. */
+  rendererPid(): Promise<number>;
   /** Sends the app a signal (SIGTERM as at logout) and waits for it to exit. */
   signal(sig: NodeJS.Signals): Promise<void>;
   /** Closes the window with no question open, as its close button does, and waits for the app
@@ -582,6 +585,9 @@ export async function launchApp(o: {
     },
     async crashRenderer() {
       await driver.call({ cmd: "crashRenderer" });
+    },
+    async rendererPid() {
+      return await driver.call<number>({ cmd: "rendererPid" });
     },
     async signal(sig) {
       await driver.signal(sig);

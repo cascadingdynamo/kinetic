@@ -475,6 +475,32 @@ describe("app harness", () => {
     await a.settle();
   });
 
+  // #197: under machine-wide memory pressure the OOM killer (earlyoom, on the dev machine) ends a
+  // test app's renderer; the app reloads the page, and the read in flight used to fail with
+  // Electron's own "Render frame was disposed", and later reads on the new page timed out.
+  it.skipIf(process.platform === "win32")(
+    "a renderer ended from outside the test fails the read in flight by name, and every later page step",
+    async () => {
+      const a = await start();
+      const reading = a.ui("new Promise(() => { window.__reading = true; })").then(
+        () => "answered",
+        (e: unknown) => (e instanceof Error ? e.message : String(e)),
+      );
+      await a.waitFor("window.__reading === true", { label: "the read is running in the page" });
+      process.kill(await a.rendererPid(), "SIGTERM"); // what earlyoom sends first
+      const outside = /the page's renderer was ended from outside the test \(\w+, exit code -?\d+/;
+      expect(await reading).toMatch(new RegExp(`eval: ${outside.source}`));
+      // the app's crash recovery reloads the page, but the test's state went with the old one
+      await expect(a.ui("1")).rejects.toThrow(outside);
+      await expect(a.settle()).rejects.toThrow(outside);
+      // A quit straight away, while that reload is still loading the page: the page is not asked
+      // to save (it has nothing yet, and can't hear the ask), so the quit neither waits out its
+      // bound nor reports the save as missed ("settings writes still running at quit").
+      app = undefined;
+      await a.quit();
+    },
+  );
+
   it("a reload during settle fails it by name, and later settles still work", async () => {
     const a = await start();
     await a.ui(STALL_MARKER);
