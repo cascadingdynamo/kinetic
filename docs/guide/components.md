@@ -24,6 +24,9 @@ The sandbox only catches accidental impurity. It cannot catch references stashed
 ## Prop words
 Each `p.*()` takes optional words the Inspector and agents read: `title` (Title Case label), `description` (one sentence) and, for a number, `unit` from the fixed list (pixels, degrees, frames, fraction 0–1, ...): `p.number({ min: 0, default: 0, unit: "pixels", title: "Corner Radius", description: "How round the corners are; 0 keeps them square." })`. A unit outside the list, a unit on a prop that is not a number, or an empty word makes the component a `component-build` error; what the words say is up to you. Built-ins must have all three; details in [ax.md](ax.md#prop-and-modifier-words).
 
+## What the Inspector shows
+The Inspector never reads a clip's component itself: the engine's `clipContentSections(clip, { components })` answers with the clip's content as data (ADR 0015), one section titled by the component with a field per prop in the order `props` declares them (`path` `["props", name]`, `def` its `PropDef`). An object or a list is one field; its fields and its item are in the def. `clipModifierSections(clip, modifiers)` gives one section per modifier the same way (`["modifiers", id, "props", name]`). A component or modifier no registry knows has a section with `known: false` and no fields.
+
 ## Imports in component files
 - Import the authoring API from `"kinetic"` (`defineComponent`, `p`, `ease`, `EASING_NAMES`); it is provided by the renderer, not installed.
 - Each `components/*.ts` file must `export default` its component. Every prop must be a called `p.*()` definition (`p.text()`, not `p.text`); a component whose definition is rejected (bad name, malformed prop) is a `component-build` error naming its file, component and prop. Only that component is left out: its clips draw placeholders, the others render. Helpers go in the `lib` subfolder of the components folder (not loaded as components) and are imported with relative paths.
