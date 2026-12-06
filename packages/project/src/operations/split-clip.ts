@@ -204,14 +204,9 @@ export const splitClip: Operation<SplitClipPayload> = {
     const newId = String(first?.track.clips[first.ci + 1]?.id);
     const halves = new Set([p.clip, newId]);
     // the new half came from the clip: errors the clip already had are not new
-    return clipResultProblem(
-      before,
-      after,
-      halves,
-      new Set([first?.track.id ?? ""]),
-      ctx,
-      new Set([p.clip]),
-    );
+    return clipResultProblem(before, after, halves, new Set([first?.track.id ?? ""]), ctx, {
+      sources: new Set([p.clip]),
+    });
   },
 
   invert(before, p, after) {

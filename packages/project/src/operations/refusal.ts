@@ -124,7 +124,8 @@ const FIX =
   /\b(use|give|change|unlock|remove|animate|make|add|move|set|split|name each|instead|first|must|only|expected|one of|like|at least|at most|between|inside|nearest|fix)\b|\d+ to \d+/i;
 
 /**
- * The refusal lint (Task 47). `hard`: what no refusal may do (no code, a stack trace), each in
+ * The refusal lint (Task 47). `hard`: what no refusal may do (no code, a stack trace, a `field`
+ * that is not a member of the payload: its first part, among `fields`), each in
  * words. `defaults`: the default rules it breaks (`REFUSAL_RULES`): longer than
  * `MAX_REFUSAL_LENGTH`, names neither a quoted thing nor a field (`fields`: the payload's
  * members), says nothing of what would work (no `accepted`, no instruction or range).
@@ -136,10 +137,15 @@ export function refusalLint(
   const hard: string[] = [];
   if (!CODE.test(r.code)) hard.push("it has no code");
   if (STACK.test(r.message)) hard.push("it shows a stack trace");
+  // a field names a member of the payload (its first part: `put.0.clip.from` is `put`)
+  const field = r.field?.split(".")[0];
+  const fieldOk = field !== undefined && fields.includes(field);
+  if (r.field !== undefined && !fieldOk && fields.length > 0)
+    hard.push(`its field "${r.field}" is not a member of the payload`);
   const defaults: RefusalRule[] = [];
   if (r.message.length > MAX_REFUSAL_LENGTH) defaults.push("length");
   const names =
-    r.field !== undefined ||
+    fieldOk ||
     /"[^"]+"/.test(r.message) ||
     fields.some((f) => new RegExp(`\\b${f}\\b`).test(r.message));
   if (!names) defaults.push("names");

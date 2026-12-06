@@ -50,6 +50,16 @@ describe("refusalLint", () => {
   });
 });
 
+describe("refusalLint: a field", () => {
+  it("must be a member of the payload (its first part)", () => {
+    const r = { code: "clip.overlap", message: 'Clip "a" would overlap. Use frame 9.' };
+    expect(refusalLint({ ...r, field: "put.0.clip.from" }, ["remove", "put"]).hard).toEqual([]);
+    expect(refusalLint({ ...r, field: "from" }, ["clip", "edge", "frame"]).hard).toEqual([
+      'its field "from" is not a member of the payload',
+    ]);
+  });
+});
+
 describe("every documented refusal passes the lint", () => {
   let used = 0;
   for (const op of ops()) {

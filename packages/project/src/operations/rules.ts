@@ -47,7 +47,8 @@ export function trackLockProblem(before: ProjectDoc, after: ProjectDoc): Refusal
 /**
  * Why `after` holds an asset path that is new or changed since `before` (an asset added, or one
  * whose path differs from the same id's path before) and is not a safe relative path, or null. A
- * path the file already held is left alone: an edit elsewhere never refuses over it.
+ * path the file already held is left alone: an edit elsewhere never refuses over it. The refusal
+ * names `asset.path`: only addAsset (its `asset`) makes a new path among the public operations.
  */
 export function assetPathsProblem(before: ProjectDoc, after: ProjectDoc): Refusal | null {
   if (!Array.isArray(after.assets)) return null;
@@ -58,7 +59,7 @@ export function assetPathsProblem(before: ProjectDoc, after: ProjectDoc): Refusa
     if (!isObj(a) || typeof a.path !== "string") continue;
     if (had.has(a.id) && had.get(a.id) === a.path) continue;
     const problem = assetPathProblem(a.path);
-    if (problem !== null) return { code: "asset.badPath", message: problem, field: "path" };
+    if (problem !== null) return { code: "asset.badPath", message: problem, field: "asset.path" };
   }
   return null;
 }

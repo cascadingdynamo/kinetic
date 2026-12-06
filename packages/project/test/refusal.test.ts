@@ -98,6 +98,50 @@ describe("an overlap names the nearest free start", () => {
   });
 });
 
+describe("an overlap says what would work for the operation that caused it", () => {
+  it("trimClip names its frame: the latest end, or the earliest start, that fits", () => {
+    // title covers 0-89 and box 120-179 on Main
+    const end = run({ type: "trimClip", payload: { clip: "title", edge: "end", frame: 150 } });
+    expect(end.refusal).toMatchObject({ code: "clip.overlap", field: "frame", accepted: 120 });
+    expect(end.problem).toMatch(/The latest end that fits is frame 120\.$/);
+    const start = run({ type: "trimClip", payload: { clip: "box", edge: "start", frame: 60 } });
+    expect(start.refusal).toMatchObject({ code: "clip.overlap", field: "frame", accepted: 90 });
+    expect(start.problem).toMatch(/The earliest start that fits is frame 90\.$/);
+  });
+
+  it("addClip names the new clip's start", () => {
+    const r = run({
+      type: "addClip",
+      payload: {
+        track: "main",
+        clip: { component: "Rect", from: 100, duration: 30, props: {} },
+      },
+    });
+    expect(r.refusal).toMatchObject({ code: "clip.overlap", field: "clip.from", accepted: 90 });
+  });
+
+  it("replaceClips names the start of the put clip at fault", () => {
+    const r = run({
+      type: "replaceClips",
+      payload: {
+        remove: [],
+        put: [
+          {
+            track: "main",
+            index: 1,
+            clip: { id: "c_new", component: "Rect", from: 100, duration: 30, props: {} },
+          },
+        ],
+      },
+    });
+    expect(r.refusal).toMatchObject({
+      code: "clip.overlap",
+      field: "put.0.clip.from",
+      accepted: 90,
+    });
+  });
+});
+
 describe("a payload of the wrong shape", () => {
   it("names the field once, not twice", () => {
     const r = run({ type: "moveClip", payload: { clip: "box", from: "soon" } });

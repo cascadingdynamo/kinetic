@@ -10,6 +10,7 @@ import {
   noClip,
   noTrack,
   type Obj,
+  startElsewhere,
   startOrderIndex,
   withClips,
 } from "./clips.js";
@@ -113,7 +114,9 @@ export const moveClip: Operation<MoveClipPayload> = {
 
   check(before, p, after, ctx) {
     const at = findClip(after, p.clip);
-    return clipResultProblem(before, after, new Set([p.clip]), new Set([at?.track.id ?? ""]), ctx);
+    return clipResultProblem(before, after, new Set([p.clip]), new Set([at?.track.id ?? ""]), ctx, {
+      overlap: startElsewhere("from"),
+    });
   },
 
   invert(before: ProjectDoc, p) {

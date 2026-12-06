@@ -9,6 +9,7 @@ import {
   mapKeyed,
   noTrack,
   type Obj,
+  startElsewhere,
   startOrderIndex,
   takenIds,
   withClips,
@@ -105,7 +106,9 @@ export const addClip: Operation<AddClipPayload> = {
 
   check(before, p, after, ctx) {
     const added = findTrack(after, p.track)?.track.clips[placeOf(before, p)];
-    return clipResultProblem(before, after, new Set([String(added?.id)]), new Set([p.track]), ctx);
+    return clipResultProblem(before, after, new Set([String(added?.id)]), new Set([p.track]), ctx, {
+      overlap: startElsewhere("clip.from"),
+    });
   },
 
   invert(before, p, after) {

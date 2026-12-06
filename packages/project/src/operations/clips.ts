@@ -166,6 +166,55 @@ export function nearestFreeStart(
   return best;
 }
 
+/** A clip's place on its track: its id, first frame and the frame after its last. */
+export interface ClipSpan {
+  id: string;
+  from: number;
+  end: number;
+}
+
+/**
+ * What an overlap refusal says would work, for the operation that caused it: the payload member
+ * to change (`field`), the value that fits (`accepted`) and a sentence naming it. `moved` is the
+ * changed clip, `others` the rest of its track.
+ */
+export type OverlapFix = (
+  moved: ClipSpan,
+  others: readonly ClipSpan[],
+) => { field?: string; accepted: number; says: string };
+
+/** An overlap fixed by starting the clip elsewhere: `field` names its start (moveClip, addClip). */
+export const startElsewhere =
+  (field?: string | ((moved: ClipSpan) => string | undefined)): OverlapFix =>
+  (moved, others) => {
+    const free = nearestFreeStart(others, moved.end - moved.from, moved.from);
+    const f = typeof field === "function" ? field(moved) : field;
+    return {
+      ...(f !== undefined ? { field: f } : {}),
+      accepted: free,
+      says: `The nearest free start is frame ${free}.`,
+    };
+  };
+
+/**
+ * An overlap fixed by trimming less (trimClip's `frame`): an end no later than the next clip's
+ * start, or a start no earlier than the previous clip's end.
+ */
+export const trimLess =
+  (edge: "start" | "end"): OverlapFix =>
+  (moved, others) => {
+    if (edge === "end") {
+      const next = Math.min(...others.filter((o) => o.end > moved.from).map((o) => o.from));
+      return { field: "frame", accepted: next, says: `The latest end that fits is frame ${next}.` };
+    }
+    const prev = Math.max(0, ...others.filter((o) => o.from < moved.end).map((o) => o.end));
+    return {
+      field: "frame",
+      accepted: prev,
+      says: `The earliest start that fits is frame ${prev}.`,
+    };
+  };
+
 /** The document with the clips of the tracks at the given indices replaced. */
 export function withClips(doc: ProjectDoc, changes: ReadonlyMap<number, Obj[]>): ProjectDoc {
   const ts = doc.tracks as unknown[];
@@ -265,6 +314,7 @@ export function clipRulesProblem(
   doc: ProjectDoc,
   clips: ReadonlySet<string>,
   tracks: ReadonlySet<string>,
+  overlap: OverlapFix = startElsewhere(),
 ): Reason {
   const ids = new Set<string>();
   const keyIds = new Set<string>();
@@ -344,13 +394,15 @@ export function clipRulesProblem(
       const b = byStart[i];
       if (a && b && b.from < a.end) {
         const [moved, other] = clips.has(b.id) ? [b, a] : [a, b];
-        const rest = byStart.filter((x) => x !== moved);
-        const free = nearestFreeStart(rest, moved.end - moved.from, moved.from);
+        const fix = overlap(
+          moved,
+          byStart.filter((x) => x !== moved),
+        );
         return {
           code: "clip.overlap",
-          message: `Clip "${moved.id}" would overlap clip "${other.id}" on track "${trackName(t)}". The nearest free start is frame ${free}.`,
-          field: "from",
-          accepted: free,
+          message: `Clip "${moved.id}" would overlap clip "${other.id}" on track "${trackName(t)}". ${fix.says}`,
+          ...(fix.field !== undefined ? { field: fix.field } : {}),
+          accepted: fix.accepted,
         };
       }
     }
@@ -471,7 +523,8 @@ function clipErrorsNow(
  * didn't have before (a prop of the wrong type, a misspelt keyframe key, an easing that doesn't
  * exist...). A file with errors refuses every later change, its undo too, so such a change is
  * refused here (hard rule 3). `sources`: the clips the changed ones came from, whose errors were
- * already there (a split's new half keeps its clip's errors).
+ * already there (a split's new half keeps its clip's errors). `overlap`: what an overlap's refusal
+ * says would work, for the calling operation (default: the nearest free start, no field).
  */
 export function clipResultProblem(
   before: ProjectDoc,
@@ -479,9 +532,10 @@ export function clipResultProblem(
   clips: ReadonlySet<string>,
   tracks: ReadonlySet<string>,
   ctx: OperationContext,
-  sources: ReadonlySet<string> = clips,
+  o: { sources?: ReadonlySet<string>; overlap?: OverlapFix } = {},
 ): Reason {
-  const rules = clipRulesProblem(after, clips, tracks);
+  const sources = o.sources ?? clips;
+  const rules = clipRulesProblem(after, clips, tracks, o.overlap);
   if (rules) return rules;
   const now = clipErrors(after, clips, ctx);
   if (now.length === 0) return null;

@@ -6,6 +6,7 @@ import {
   idField,
   noClip,
   type Obj,
+  trimLess,
   withClips,
 } from "./clips.js";
 import { sameDocument } from "./self-check.js";
@@ -115,7 +116,9 @@ export const trimClip: Operation<TrimClipPayload> = {
 
   check(before, p, after, ctx) {
     const at = findClip(after, p.clip);
-    return clipResultProblem(before, after, new Set([p.clip]), new Set([at?.track.id ?? ""]), ctx);
+    return clipResultProblem(before, after, new Set([p.clip]), new Set([at?.track.id ?? ""]), ctx, {
+      overlap: trimLess(p.edge),
+    });
   },
 
   invert(before, p, after): OperationCall {

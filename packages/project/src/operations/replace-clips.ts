@@ -9,6 +9,7 @@ import {
   noClip,
   noTrack,
   type Obj,
+  startElsewhere,
   tracksOf,
   withClips,
 } from "./clips.js";
@@ -88,7 +89,14 @@ export const replaceClips: Operation<ReplaceClipsPayload> = {
 
   check(before, p, after, ctx) {
     const put = new Set(p.put.map((x) => String(x.clip.id)));
-    return clipResultProblem(before, after, put, touchedTracks(before, p), ctx);
+    // the clip at fault is named by its place in `put`
+    const at = (moved: { id: string }) => {
+      const i = p.put.findIndex((x) => x.clip.id === moved.id);
+      return i < 0 ? "put" : `put.${i}.clip.from`;
+    };
+    return clipResultProblem(before, after, put, touchedTracks(before, p), ctx, {
+      overlap: startElsewhere(at),
+    });
   },
 
   apply(doc, p) {
