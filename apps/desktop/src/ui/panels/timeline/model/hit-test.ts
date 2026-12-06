@@ -93,18 +93,22 @@ export function hitTest(
   const row = inRow >= 0 ? Math.floor(inRow / dims.rowHeight) : undefined;
   // a diamond: of the clip under the pointer, or of the next one when the pointer is within a
   // diamond's reach of its start (the left half of a key on its first frame)
+  // the nearer diamond wins when both clips have one in reach (where two clips touch)
   const next = clipAtFrame(track, rawFrameAtX(v, p.x + o.keyPx));
+  let hit: { clip: ClipBox; key: KeyMark; d: number } | undefined;
   for (const k of next && next !== c ? [c, next] : [c]) {
     const key = k && keyAt(k, lane, dims, v, p, o, row);
-    if (k && key)
-      return {
-        kind: "keyframe",
-        clip: k.id,
-        key: key.id,
-        track: track.id,
-        path: k.rows[key.row] ?? [],
-      };
+    const d = key ? Math.abs(frameX(v, key.frame) - p.x) : Number.POSITIVE_INFINITY;
+    if (k && key && (!hit || d < hit.d)) hit = { clip: k, key, d };
   }
+  if (hit)
+    return {
+      kind: "keyframe",
+      clip: hit.clip.id,
+      key: hit.key.id,
+      track: track.id,
+      path: hit.clip.rows[hit.key.row] ?? [],
+    };
   const empty: Hit = { kind: "lane", track: track.id, frame };
   if (!c) return empty;
   if (row !== undefined) {

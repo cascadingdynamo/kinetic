@@ -247,6 +247,26 @@ describe("hit-testing", () => {
     // k3 is past b's end: no diamond, no hit
     expect(at(480, 20)).toEqual({ kind: "lane", track: "main", frame: 120 });
   });
+  it("where two clips touch, takes the nearer of their diamonds", () => {
+    const rect = (id: string, from: number, key: number) => ({
+      id,
+      component: "Rect",
+      from,
+      duration: 10,
+      props: {},
+      transform: { x: { keyframes: [{ id: `k${id}`, frame: key, value: 0 }] } },
+    });
+    // x 0–10 with a key on its last frame (9), y 10–20 with one on its first (10)
+    const touching = buildTimeline({
+      tracks: [{ id: "t", kind: "visual", clips: [rect("x", 0, 9), rect("y", 10, 10)] }],
+    });
+    const l = layoutLanes(touching, dims);
+    const hitAt = (x: number) =>
+      hitTest(touching, l, dims, v, { x, y: 20 }, { edgePx: 8, keyPx: 6 });
+    // 4 px a frame: k9 at 36, k10 at 40; x 39 is in x's last frame, 1 px from k10
+    expect(hitAt(39)).toMatchObject({ kind: "keyframe", clip: "y", key: "ky" });
+    expect(hitAt(37)).toMatchObject({ kind: "keyframe", clip: "x", key: "kx" });
+  });
   it("finds a key on a clip's first frame by the half of its diamond outside the clip", () => {
     // k1 is on b's first frame (x 240): its left half lies over the gap before b
     expect(at(237, 20)).toMatchObject({ kind: "keyframe", clip: "b", key: "k1" });
