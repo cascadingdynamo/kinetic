@@ -1,7 +1,6 @@
 /**
  * Every built-in command decides when it can run (#174), in one explicit table: whether it needs
- * an open project (`needsProject`: greyed in menus, dimmed in the palette with "Open a project
- * first", its key does nothing), which machine facts it requires (`requires`: hidden everywhere
+ * an open project (`needsProject`: greyed in menus, left out of the palette until a project opens, its key does nothing), which machine facts it requires (`requires`: hidden everywhere
  * where they don't hold, ADR 0012) and which panel it needs on screen (`needsPanel`). A new
  * command fails here until it has a row: it has to decide.
  *

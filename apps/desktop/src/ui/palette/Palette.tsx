@@ -118,14 +118,14 @@ function PaletteBody({ close, at }: { close: () => void; at: PaletteListPlace | 
   }, [activeId, active, lit]);
 
   // the highlighted row in view, with its section's header when it is the section's first row;
-  // only when the highlight moves, so a row that changes under it (a check flips) never scrolls
-  // the list
-  // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the highlighted entry changes
+  // only when the highlight moves or its place in the list does (rows came or went above it: a
+  // project opening), so a row that changes under it (a check flips) never scrolls the list
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the highlighted entry or its place changes
   useEffect(() => {
     const at = (id: string) => root.current?.querySelector(`[id="${id}"]`);
     at(headId(active))?.scrollIntoView({ block: "nearest" });
     at(optionId(active))?.scrollIntoView({ block: "nearest" });
-  }, [activeId]);
+  }, [activeId, active]);
 
   const run = (i: number) => {
     const entry = results[i];
