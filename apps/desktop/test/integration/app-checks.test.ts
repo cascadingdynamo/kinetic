@@ -349,7 +349,7 @@ describe("checks", () => {
     // The watchdog waits for the test (its hold) once it fires: the checks below run while
     // draw() hangs whatever the load, rather than racing the watchdog's 3 s timer.
     await a.ui(
-      "window.__kineticPreview.watchdogHold.until = new Promise((r) => { window.__releaseWatchdog = r; }), 0",
+      "window.__kineticPreview.watchdogHold.fired = 0, window.__kineticPreview.watchdogHold.until = new Promise((r) => { window.__releaseWatchdog = r; }), 0",
     );
     press(a, "Space");
     await vi.waitFor(async () => expect(await a.ui(`${STORE}.playback.playing`)).toBe(true), {
@@ -361,6 +361,12 @@ describe("checks", () => {
       label: "playback reached the hanging clip",
     });
     expect(await a.ui(`${STORE}.clipErrors.length`)).toBe(0); // still hanging, not yet stopped
+    // the watchdog has fired and waits on its hold: the hang is past its timer, so the tasks
+    // below run while a stop is due, not merely before the timer
+    await a.waitFor("window.__kineticPreview.watchdogHold.fired > 0", {
+      label: "the held watchdog fired",
+      timeoutMs: OPEN_WAIT_MS,
+    });
     // The UI thread never runs component code (spec: rendering runs in a worker), so it keeps
     // running tasks while draw() hangs. Counted, not timed (#121): the page runs five tasks,
     // 100 ms apart, and notes for each whether the clip had been stopped yet. All five run

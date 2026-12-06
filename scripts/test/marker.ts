@@ -6,6 +6,7 @@
  * never taken for a value; and a test waits for it rather than reading it after a fixed time.
  */
 import { readFileSync } from "node:fs";
+import { onTestFinished } from "vitest";
 
 /**
  * Code for a helper process that writes `value` (a JS expression, evaluated there; its pid by
@@ -43,7 +44,9 @@ export function jsonMarker<T = Record<string, unknown>>(marker: string): T {
  * reach a state depends on the machine's load, so a fixed number here fails on a busy one and
  * says nothing about the code. The test's own timeout is the one hang bound. What can end the
  * wait early is a cause that makes the event impossible: `giveUp` (called after each failed
- * check) returns why, and the wait then fails by name, with the check's last error.
+ * check) returns why, and the wait then fails by name, with the check's last error. When the test
+ * ends first (its timeout), the polling stops there and the test's failure says what the check
+ * last threw, rather than a bare timeout and a loop left polling into the next test.
  */
 export async function waitUntil<T>(
   check: () => T,
@@ -52,14 +55,33 @@ export async function waitUntil<T>(
     giveUp,
   }: { interval?: number; giveUp?: (() => string | undefined) | undefined } = {},
 ): Promise<T> {
-  for (;;) {
-    try {
-      return check();
-    } catch (e) {
-      const why = giveUp?.();
-      if (why) throw new Error(`${why} (last check: ${String(e)})`);
+  let waiting = true;
+  let last: unknown;
+  let ended = false;
+  try {
+    onTestFinished(() => {
+      ended = true;
+      if (waiting)
+        throw new Error(`waitUntil: the test ended while waiting (last check: ${String(last)})`);
+    });
+  } catch {
+    // outside a test (a helper process): nothing ends it but the check or giveUp
+  }
+  try {
+    for (;;) {
+      try {
+        return check();
+      } catch (e) {
+        last = e;
+        const why = giveUp?.();
+        if (why) throw new Error(`${why} (last check: ${String(e)})`);
+      }
+      if (ended)
+        throw new Error(`waitUntil: the test ended while waiting (last check: ${String(last)})`);
+      await new Promise<void>((r) => setTimeout(r, interval));
     }
-    await new Promise<void>((r) => setTimeout(r, interval));
+  } finally {
+    waiting = false;
   }
 }
 

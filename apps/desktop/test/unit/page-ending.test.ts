@@ -169,7 +169,8 @@ describe("endingPage (the window's page as the ending asks it)", () => {
       await savePage(endingPage(w.win, w.ipc), { boundMs: BOUND, log, wait: gate().wait }),
     ).toBe(true);
     expect(w.wc.sent).toHaveLength(0);
-    expect(log).not.toHaveBeenCalled();
+    // said once, so the log shows why the ending did not ask it
+    expect(log.mock.calls).toEqual([["The page was still loading, so it wasn't asked to save"]]);
   });
 
   it("only the window's own page answers; a crashed page is not asked", async () => {

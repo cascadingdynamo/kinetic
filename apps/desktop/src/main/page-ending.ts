@@ -11,8 +11,9 @@
 
 /** Main's line to the page, as `savePage` uses it (the window's webContents in the app). */
 export interface EndingPage {
-  /** Asks the page to save, numbered `id`; false when the page is gone or crashed. */
-  ask(id: number): boolean;
+  /** Asks the page to save, numbered `id`; false when the page is gone or crashed, `"loading"`
+      when it is still loading (not asked: it has nothing to save yet). */
+  ask(id: number): boolean | "loading";
   /** Calls `fn` with each answer: the ask's id and whether everything saved. Returns removal. */
   onAnswer(fn: (id: number, saved: boolean) => void): () => void;
   /** Calls `fn` when the page goes away (crashed, destroyed, reloading). Returns removal. */
@@ -48,13 +49,15 @@ export async function savePage(
       );
       offs.push(page.onGone(() => resolve("gone")));
     });
-    let asked = false;
+    let asked: boolean | "loading" = false;
     try {
       asked = page.ask(id);
     } catch {
       // a page torn down between the check and the send: as gone
     }
-    if (!asked) return true;
+    // said once, so a quit that skipped the page shows why in the log
+    if (asked === "loading") o.log("The page was still loading, so it wasn't asked to save");
+    if (asked !== true) return true;
     const r = await Promise.race([result, wait(boundMs).then(() => "late" as const)]);
     if (r === "saved") return true;
     if (r === "gone") {
@@ -100,7 +103,14 @@ export function endingPage(win: EndingWindow, ipc: EndingIpc): EndingPage {
   return {
     ask(id) {
       const wc = live();
-      if (!wc) return false;
+      if (!wc) {
+        const loading =
+          !win.isDestroyed() &&
+          !win.webContents.isDestroyed() &&
+          !win.webContents.isCrashed() &&
+          win.webContents.isLoadingMainFrame();
+        return loading ? "loading" : false;
+      }
       wc.send("app:ending", id);
       return true;
     },

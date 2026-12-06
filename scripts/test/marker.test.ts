@@ -5,12 +5,38 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
 // @ts-expect-error plain .mjs script
 import { procState } from "../heavy-lock.mjs";
-import { jsonMarker, markerCode, markerPid, waitForMarker, writeMarker } from "./marker.js";
+import {
+  jsonMarker,
+  markerCode,
+  markerPid,
+  waitForMarker,
+  waitUntil,
+  writeMarker,
+} from "./marker.js";
 
 const dir = mkdtempSync(join(tmpdir(), "kinetic-marker-test-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 describe("reading a marker (#158, #164)", () => {
+  // A wait the test outlives stops at the test's end and fails the test with the check's last
+  // error. it.fails: that failure is the point (the hook's error is the test's).
+  let checks = 0;
+  let stopped: Promise<unknown> | undefined;
+  it.fails("waitUntil fails the test that ended while it waited, naming the last check", async () => {
+    stopped = waitUntil(() => {
+      checks++;
+      throw new Error("not yet");
+    }).catch((e: unknown) => e);
+    await new Promise((r) => setTimeout(r, 50));
+  });
+  it("and stops polling there", async () => {
+    const error = await stopped;
+    expect(String(error)).toMatch(/the test ended while waiting \(last check: Error: not yet\)/);
+    const seen = checks;
+    await new Promise((r) => setTimeout(r, 60));
+    expect(checks).toBe(seen);
+  });
+
   it("markerPid refuses anything but a whole pid", () => {
     const m = join(dir, "pid");
     for (const bad of ["", "12x", "0", "-3", " 12", "1.5"]) {
