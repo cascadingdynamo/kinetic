@@ -4,7 +4,7 @@
  * and toasts from the store. `#kit` shows the kit showcase in the dock area (for look reviews).
  */
 
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { t, userText } from "../../shared/strings/index.js";
 import { layout } from "../layout/api.js";
 import { KitShowcase, KitStatus } from "../look/KitShowcase.js";
@@ -13,7 +13,7 @@ import { setFocusFallback } from "../look/kit/focus-modality.js";
 import { StatusItem } from "../look/kit/StatusItem.js";
 import { useStore } from "../store.js";
 import { MAIN_WINDOW } from "../window-scope.js";
-import { BlockedScrim, useBlocked } from "./BlockedScrim.js";
+import { BlockedScrim, useBlockedContent } from "./BlockedScrim.js";
 import { CrashDialog } from "./CrashDialog.js";
 import { Dock } from "./Dock.js";
 import { FileDropOverlay } from "./FileDropOverlay.js";
@@ -48,11 +48,12 @@ export function App({ menuBar, children }: AppProps) {
     [],
   );
 
-  const blocked = useBlocked(MAIN_WINDOW);
+  const content = useRef<HTMLDivElement>(null);
+  useBlockedContent(MAIN_WINDOW, content);
 
   return (
     <>
-      <div className="k-app" inert={blocked}>
+      <div className="k-app" ref={content}>
         <header className="k-menubar">
           <nav className="k-menubar-slot" aria-label={t("app.menuBar")}>
             {menuBar}

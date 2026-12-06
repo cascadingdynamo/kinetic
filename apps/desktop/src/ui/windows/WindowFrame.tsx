@@ -8,12 +8,12 @@
  * and 9). A `"bare"` window (the clean preview) gets its keys and the blocked layer only.
  */
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { installKeyHandler } from "../commands/registry.js";
 import { trackFocusModality } from "../look/kit/focus-modality.js";
 import { hostWindowContext } from "../look/kit/host-window.js";
 import { trackKeystrokes } from "../look/kit/keystroke.js";
-import { BlockedScrim, useBlocked } from "../shell/BlockedScrim.js";
+import { BlockedScrim, useBlockedContent } from "../shell/BlockedScrim.js";
 import { Overlays } from "../shell/Overlays.js";
 import { Toasts } from "../shell/Toasts.js";
 import { useStore } from "../store.js";
@@ -38,14 +38,15 @@ export function WindowFrame({
     trackKeystrokes(win);
     return installKeyHandler(win, windowKey);
   }, [win, windowKey]);
-  const blocked = useBlocked(windowKey);
+  const content = useRef<HTMLDivElement>(null);
+  useBlockedContent(windowKey, content);
   const toasts = useStore((s) => s.toasts);
   const dismiss = useStore((s) => s.dismissToast);
   const Content = kind.component;
   const tool = kind.chrome === "tool";
   return (
     <hostWindowContext.Provider value={win}>
-      <div className="k-window" data-chrome={kind.chrome} inert={blocked}>
+      <div className="k-window" data-chrome={kind.chrome} ref={content}>
         <Content {...(props as object)} windowKey={windowKey} />
         {tool && <Overlays windowKey={windowKey} />}
         {tool && <Toasts toasts={toasts} onDismiss={dismiss} windowKey={windowKey} />}

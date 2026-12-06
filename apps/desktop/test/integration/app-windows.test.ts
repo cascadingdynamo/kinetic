@@ -19,6 +19,7 @@ import {
   newProfileDir,
   OPEN_WAIT_MS,
   press,
+  tabInto,
   type WindowDriver,
 } from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
@@ -511,6 +512,43 @@ describe.skipIf(!realExtraWindows())("each window's keys, overlays, toasts and q
     await app.waitFor("window.__answer === false");
     await app.waitFor(`!${BLOCKED}`);
     expect(await app.ui("document.querySelector('.k-app').inert")).toBe(false);
+  });
+
+  it("a blocked window sends its focus to the question, and gets its own back after (F2)", async () => {
+    app = await launchApp({ size: [1000, 700] });
+    // a control in main, reached by the keyboard
+    await tabInto(app, ".k-menubar");
+    await app.ui("window.__mark = document.activeElement; true");
+    await openFocused(app, "test.one");
+    const w = app.win("test.one");
+    await app.ui(
+      "void window.__kineticTest.confirm({ title: 'Discard?', action: 'Discard' }).then((y) => { window.__answer = y; }); true",
+    );
+    await vi.waitFor(
+      async () =>
+        expect(await w.ui("!!document.querySelector('dialog[open] [data-confirm-cancel]')")).toBe(
+          true,
+        ),
+      { timeout: INPUT_WAIT_MS },
+    );
+    await app.waitFor(BLOCKED);
+    // main gains the focus (Alt+Tab, the taskbar): it goes on to the question
+    await app.ui("window.focus(); true");
+    await vi.waitFor(async () => expect(await w.focused()).toBe(true), { timeout: INPUT_WAIT_MS });
+    await vi.waitFor(
+      async () =>
+        expect(
+          await w.ui("document.activeElement?.hasAttribute('data-confirm-cancel') ?? false"),
+        ).toBe(true),
+      { timeout: INPUT_WAIT_MS },
+    );
+    // answered: main's focus is where it was
+    await w.ui("document.querySelector('[data-confirm-cancel]').click()");
+    await app.waitFor("window.__answer === false");
+    await app.waitFor(`!${BLOCKED}`);
+    await app.waitFor("document.activeElement === window.__mark", {
+      label: "main's focus came back",
+    });
   });
 
   it("a toast raised by a command run in a pop-out shows there, and goes with it", async () => {
