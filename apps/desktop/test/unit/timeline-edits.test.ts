@@ -433,7 +433,10 @@ function rng(seed: number): () => number {
   };
 }
 
-/** A random document: a few tracks (some locked, one maybe audio) of clips with keys, some outside. */
+/**
+ * A random valid document: a few tracks (some locked, one maybe audio) of clips with keys, some
+ * outside their clip (a trim leaves those), so every call the model gives can be applied to it.
+ */
 function randomDoc(r: () => number): ProjectDoc {
   let n = 0;
   const tracks = Array.from({ length: 1 + Math.floor(r() * 4) }, (_, t) => {
@@ -445,11 +448,14 @@ function randomDoc(r: () => number): ProjectDoc {
       at = from + duration + Math.floor(r() * 3) * Math.floor(r() * 20);
       const id = `r${n++}`;
       if (audio) return { id, asset: "snd", from, duration };
-      const keys = Array.from({ length: Math.floor(r() * 4) }, (_, i) => ({
-        id: `${id}k${i}`,
-        frame: Math.max(0, from - 5 + Math.floor(r() * (duration + 10))),
-        value: i,
-      })).sort((a, b) => a.frame - b.frame);
+      const frames = new Set(
+        Array.from({ length: Math.floor(r() * 4) }, () =>
+          Math.max(0, from - 5 + Math.floor(r() * (duration + 10))),
+        ),
+      );
+      const keys = [...frames]
+        .sort((a, b) => a - b)
+        .map((frame, i) => ({ id: `${id}k${i}`, frame, value: i }));
       return {
         id,
         component: "Rect",
@@ -461,23 +467,42 @@ function randomDoc(r: () => number): ProjectDoc {
     });
     return { id: `t${t}`, kind: audio ? "audio" : "visual", locked: r() < 0.2, clips };
   });
-  return { schemaVersion: 3, tracks } as ProjectDoc;
+  return {
+    schemaVersion: 3,
+    settings: { width: 1920, height: 1080, fps: 30, durationFrames: 300, background: "#000000" },
+    assets: [{ id: "snd", type: "audio", path: "a.wav" }],
+    tracks,
+  } as ProjectDoc;
 }
 
-describe("whole frames everywhere (property)", () => {
-  it("no fractional or negative frame ever comes out, whatever fractional input goes in", () => {
+describe("whole frames everywhere, and never a refusal (property)", () => {
+  it("no fractional or negative frame comes out, whatever goes in, and every call applies", () => {
     const r = rng(27);
     const whole = (n: number | undefined) => n === undefined || (Number.isInteger(n) && n >= 0);
     const frameOf = (c: OperationCall | null | undefined) => {
       const p = c?.payload as Record<string, number | undefined> | undefined;
+      // moveClips's by and tracks may be negative, but whole
+      for (const n of [p?.by, p?.tracks])
+        if (n !== undefined && !Number.isInteger(n)) throw new Error(`a fractional move: ${n}`);
       return [p?.from, p?.frame, p?.at];
+    };
+    // "a drag never lets go into a refusal": every call the model gives applies
+    const applies = (doc: ProjectDoc, call: OperationCall | null | undefined, at: string) => {
+      if (!call) return;
+      const got = applyOperation(doc, call, ctx());
+      // the one known gap: a key before its clip's start can be pushed before frame 0 (Task 27C)
+      if ("problem" in got && /would be before frame 0/.test(got.problem)) return;
+      if ("problem" in got)
+        throw new Error(`${at}: ${JSON.stringify(call)} refused: ${got.problem}`);
     };
     const frac = (max: number) => (r() - 0.1) * max;
     for (let d = 0; d < 20; d++) {
-      const mm: TimelineModel = d === 0 ? m : buildTimeline(randomDoc(r));
+      const doc = d === 0 ? timelineDoc() : randomDoc(r);
+      const mm: TimelineModel = d === 0 ? m : buildTimeline(doc);
       const ids = [...mm.clips.keys()];
       if (ids.length === 0) continue;
-      const lanes = layoutLanes(mm, dims, new Set(ids.filter(() => r() < 0.3)));
+      const expanded = new Set(ids.filter(() => r() < 0.3));
+      const lanes = layoutLanes(mm, dims, expanded);
       for (let i = 0; i < 200; i++) {
         const scale = 0.05 + r() * 80;
         const v = { scale, offset: { x: (r() - 0.5) * 4000, y: 0 } };
@@ -501,7 +526,7 @@ describe("whole frames everywhere (property)", () => {
           dims,
           v,
           { x, y: r() * lanes.height },
-          { edgePx: 8, keyPx: 6 },
+          { edgePx: 8, keyPx: 6, expanded },
         );
         const out: (number | undefined)[] = [
           frameAtX(v, x),
@@ -517,9 +542,15 @@ describe("whole frames everywhere (property)", () => {
         out.push(move?.from, move?.wanted, move?.to?.frame, ...frameOf(move?.call));
         const trim = trimDrag(mm, { clip: id, edge, frame: raw }, c);
         out.push(trim?.frame, trim?.wanted, trim?.to?.frame, ...frameOf(trim?.call));
-        out.push(...frameOf(splitCall(mm, id, raw)));
-        out.push(...frameOf(nudgeCall(mm, id, (r() - 0.5) * 40)));
-        out.push(...frameOf(trimToCall(mm, id, edge, raw)));
+        const split = splitCall(mm, id, raw);
+        const nudge = nudgeCall(mm, id, (r() - 0.5) * 40);
+        const trimTo = trimToCall(mm, id, edge, raw);
+        out.push(...frameOf(split), ...frameOf(nudge), ...frameOf(trimTo));
+        // applying costs more than the maths: every fourth step
+        if (i % 4 === 0) {
+          const at = `document ${d}, step ${i}`;
+          for (const call of [move?.call, trim?.call, split, nudge, trimTo]) applies(doc, call, at);
+        }
         for (const n of out)
           if (!whole(n)) throw new Error(`frame ${n} at document ${d}, step ${i}`);
       }
