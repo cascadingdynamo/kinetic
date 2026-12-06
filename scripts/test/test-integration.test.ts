@@ -2,6 +2,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import { basename, delimiter, join } from "node:path";
 import { describe, expect, it } from "vitest";
 // @ts-expect-error plain .mjs script
+import { MEMORY_MB } from "../heavy-lock.mjs";
+// @ts-expect-error plain .mjs script
 import * as wrapper from "../test-integration.mjs";
 
 const {
@@ -14,6 +16,7 @@ const {
   kwinEnv,
   reapStale,
   rendererLossSummary,
+  capWorkers,
   runFileCount,
   runtimeIsPrivate,
   validPid,
@@ -27,6 +30,32 @@ const base = {
   tools,
   runtimePrivate: true,
 };
+
+describe("capWorkers: a run opens as many test apps at once as the memory fits (#217)", () => {
+  const at = (availableMb: number, extra: string[] = ["a.test.ts"], o = {}) =>
+    capWorkers(extra, {
+      mode: "flock",
+      availableMb,
+      totalMb: 10_000,
+      defaultWorkers: 7,
+      env: {},
+      platform: "linux",
+      ...o,
+    });
+  it("caps vitest's workers at the apps that fit, and says so", () => {
+    const r = at(1000 + MEMORY_MB.run + 2 * MEMORY_MB.app);
+    expect(r.extra).toEqual(["a.test.ts", "--maxWorkers=2"]);
+    expect(r.line).toMatch(/opens at most 2 test apps at once \(of 7\)/);
+    // never fewer than one: a run that has the lock always runs
+    expect(at(0).extra).toEqual(["a.test.ts", "--maxWorkers=1"]);
+  });
+  it("leaves the arguments alone with room for all, in CI, or with workers already set", () => {
+    expect(at(100_000)).toEqual({ extra: ["a.test.ts"], line: null });
+    expect(at(0, ["a.test.ts"], { mode: "skip" })).toEqual({ extra: ["a.test.ts"], line: null });
+    expect(at(0, ["--maxWorkers=3"]).extra).toEqual(["--maxWorkers=3"]);
+    expect(at(0, ["a.test.ts"], { env: { KINETIC_MIN_MEM_MB: "0" } }).line).toBeNull();
+  });
+});
 
 describe("runFileCount: how many test files a run opens apps for (#217)", () => {
   const all = [
@@ -71,6 +100,8 @@ describe("rendererLossSummary: the run says when the OOM killer took a renderer 
     );
     expect(line).toMatch(/out-of-memory killer/);
     expect(line).toMatch(/failures in app-drag\.test\.ts, app-go-to-frame\.test\.ts say nothing/);
+    expect(line).not.toMatch(/app-layout/);
+    expect(rendererLossSummary(JSON.stringify({ reason: "crashed", exitCode: 11 }))).toEqual([]);
   });
 });
 
@@ -99,8 +130,6 @@ describe("chooseDisplay", () => {
   it("fails loudly when KINETIC_VDISPLAY=xvfb and xvfb-run is missing", () => {
     const env = { ...base.env, CI: "true", KINETIC_VDISPLAY: "xvfb" };
     const r = chooseDisplay({ ...base, env, tools });
-    expect(line).not.toMatch(/app-layout/);
-    expect(rendererLossSummary(JSON.stringify({ reason: "crashed", exitCode: 11 }))).toEqual([]);
     expect(r.mode).toBe("fail");
     expect(r.notice).toMatch(/xvfb-run/);
   });

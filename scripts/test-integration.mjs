@@ -28,10 +28,13 @@ import {
   jobMemoryMb,
   jobName,
   lastDuration,
+  memoryNow,
   parseHoldFlags,
   procStart,
   signalGuarded,
   spawnGuarded,
+  vitestWorkers,
+  workerCap,
 } from "./heavy-lock.mjs";
 import { isMain } from "./is-main.mjs";
 import { GATE_VAR, serveGate } from "./lock-gate.mjs";
@@ -421,8 +424,10 @@ export function runKind(extra) {
 
 /**
  * Before any Electron starts: the machine-wide heavy-job lock (one run at a time across all
- * checkouts), which first waits, in the queue, for the memory a run of `files` test files needs
- * (#217). Resolves to the lock: every child of the run is guarded with it (#163).
+ * checkouts), which first waits, in the queue, for the memory a run needs with one test app open
+ * (#217): a run that has less opens fewer apps at once (`capWorkers`), never more than fit, so
+ * it waits only when even one does not. Resolves to the lock: every child of the run is guarded
+ * with it (#163).
  */
 async function prepareRun(kind, key, hold, files) {
   const since = Date.now();
@@ -437,8 +442,8 @@ async function prepareRun(kind, key, hold, files) {
       : { typicalMs: estimateFor(kind, lastDuration(key)) }),
     ...(hold.longReason ? { longReason: hold.longReason } : {}),
     ...(hold.neededBy ? { neededBy: hold.neededBy } : {}),
-    // the lock waits for the memory the run needs before it starts (#217)
-    memoryMb: jobMemoryMb(kind, { files }),
+    // the lock waits for the memory one test app needs before it starts (#217)
+    memoryMb: jobMemoryMb("files", { files: 1 }),
     what: jobName(kind, kind === "files" ? files : undefined),
   };
   try {
@@ -447,6 +452,26 @@ async function prepareRun(kind, key, hold, files) {
     console.error(e.message);
     process.exit(e.code === "GAVE_UP" ? GAVE_UP : 2);
   }
+}
+
+/**
+ * The vitest arguments with a worker cap for the memory available now (`workerCap`, #217): at
+ * most as many test apps at once as fit, so a run on short memory runs fewer files at once
+ * instead of losing apps to the out-of-memory killer. { extra, line }: `line` says the cap when
+ * it is below vitest's own. Unchanged when the arguments set workers already, in CI (the lock's
+ * mode `skip`), or with the check off. Pure.
+ */
+export function capWorkers(extra, { mode, availableMb, totalMb, defaultWorkers, env, platform }) {
+  if (mode === "skip" || extra.some((a) => /^--max-?[wW]orkers\b/.test(a)))
+    return { extra, line: null };
+  const cap = workerCap({ availableMb, totalMb, defaultWorkers, env, platform });
+  if (cap === null || cap >= defaultWorkers) return { extra, line: null };
+  return {
+    extra: [...extra, `--maxWorkers=${cap}`],
+    line:
+      `memory: ${availableMb} MB available, so this run opens at most ${cap} test ` +
+      `app${cap === 1 ? "" : "s"} at once (of ${defaultWorkers}); close what uses memory for a faster run`,
+  };
 }
 
 /**
@@ -673,6 +698,19 @@ if (isMain(import.meta.url)) {
   }
   const lock = await prepareRun(kind, key, hold, runFileCount(extra, listIntegrationFiles()));
   takeSignals();
+  {
+    const mem = memoryNow();
+    const capped = capWorkers(extra, {
+      mode: lock.mode,
+      availableMb: mem.available,
+      totalMb: mem.total,
+      defaultWorkers: vitestWorkers(),
+      env: process.env,
+      platform: process.platform,
+    });
+    extra = capped.extra;
+    if (capped.line) console.error(capped.line);
+  }
   // the test apps note renderer losses they did not cause here, for the run's summary (#217)
   process.env[LOSSES_VAR] = join(
     tmpdir(),

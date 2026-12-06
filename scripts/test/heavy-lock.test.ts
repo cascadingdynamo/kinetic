@@ -35,7 +35,11 @@ const {
   memAvailableMb,
   meminfoMb,
   memoryNeed,
+  memoryGate,
+  memoryShortLine,
   memoryStatusLine,
+  oomReserveMb,
+  workerCap,
   memoryWaitLine,
   openPrBranches,
   orderWaiters,
@@ -431,6 +435,40 @@ describe("the memory a job needs (#217)", () => {
       set: false,
     });
   });
+  it("keeps no room on Windows, which has no out-of-memory killer", () => {
+    expect(memoryNeed({ jobMb: 3000, totalMb: 14798, env: {}, platform: "win32" }).needMb).toBe(
+      3000,
+    );
+    expect(oomReserveMb(14798, "linux")).toBe(1480);
+    expect(oomReserveMb(14798, "win32")).toBe(0);
+  });
+  it("only an integration run waits for memory; a commit check, other jobs and Windows warn", () => {
+    expect(memoryGate("suite", "linux")).toBe("wait");
+    expect(memoryGate("files", "linux")).toBe("wait");
+    expect(memoryGate("commit", "linux")).toBe("warn");
+    expect(memoryGate("other", "linux")).toBe("warn");
+    expect(memoryGate("suite", "win32")).toBe("warn");
+    expect(
+      memoryShortLine({
+        haveMb: 900,
+        need: memoryNeed({ jobMb: 800, totalMb: 10_000, env: {} }),
+        what: "a commit check",
+      }),
+    ).toBe(
+      "memory is short: 900 MB available, a commit check needs 1800 MB; going on without waiting",
+    );
+  });
+  it("caps a run's test apps at what fits the memory available, at least 1, at most vitest's", () => {
+    const cap = (availableMb: number, env = {}, platform = "linux") =>
+      workerCap({ availableMb, totalMb: 10_000, defaultWorkers: 7, env, platform });
+    // 1000 kept for the OOM killer, MEMORY_MB.run for the run, then whole apps
+    expect(cap(1000 + MEMORY_MB.run + 3 * MEMORY_MB.app + 10)).toBe(3);
+    expect(cap(1000 + MEMORY_MB.run + MEMORY_MB.app - 1)).toBe(1); // never fewer than one
+    expect(cap(0)).toBe(1);
+    expect(cap(100_000)).toBe(7);
+    expect(cap(MEMORY_MB.run + 3 * MEMORY_MB.app, {}, "win32")).toBe(3); // no room kept there
+    expect(cap(100, { KINETIC_MIN_MEM_MB: "0" })).toBeNull();
+  });
   it("KINETIC_MIN_MEM_MB sets the whole need outright; 0 turns the check off", () => {
     const at = (v: string) =>
       memoryNeed({ jobMb: 3000, totalMb: 14798, env: { KINETIC_MIN_MEM_MB: v } });
@@ -521,10 +559,16 @@ describe("the memory a job needs (#217)", () => {
     );
   });
   it("status says what is available against what each kind of job needs", () => {
-    const line = memoryStatusLine({ available: 2100, total: 10_000 }, {});
-    expect(line).toContain("memory: 2100 MB available of 10000 MB");
-    expect(line).toContain(`commit check ${MEMORY_MB.commit + 1000} MB`);
-    expect(line).toContain(`full integration run ${jobMemoryMb("suite") + 1000} MB`);
+    const line = memoryStatusLine({ available: 3000, total: 10_000 }, {}, "linux", 7);
+    expect(line).toContain("memory: 3000 MB available of 10000 MB");
+    expect(line).toContain(
+      `an integration run waits for ${jobMemoryMb("files", { files: 1 }) + 1000} MB`,
+    );
+    // 3000 - 1000 kept - the run's own: whole apps of MEMORY_MB.app
+    expect(line).toContain(
+      `opens ${Math.floor((2000 - MEMORY_MB.run) / MEMORY_MB.app)} of 7 test apps at once now`,
+    );
+    expect(line).toContain(`a commit check warns below ${MEMORY_MB.commit + 1000} MB`);
     expect(
       memoryStatusLine({ available: 2100, total: 10_000 }, { KINETIC_MIN_MEM_MB: "900" }),
     ).toBe("memory: 2100 MB available; every job needs 900 MB (KINETIC_MIN_MEM_MB)");
@@ -612,6 +656,8 @@ describe("the memory a job needs (#217)", () => {
 });
 
 describe("the lock waits for memory in the queue (#217)", () => {
+  /** Only an integration run waits for memory (memoryGate). */
+  const SUITE = ["--kind", "suite"];
   /** A fake meminfo the contenders read (KINETIC_TEST_MEMINFO). */
   const meminfo = (availableMb: number) => {
     const file = join(dir, "meminfo");
@@ -627,16 +673,22 @@ describe("the lock waits for memory in the queue (#217)", () => {
     async () => {
       const fake = meminfo(1000);
       const lock = join(dir, "memory.lock");
-      const a = contender("mem-a", {
-        KINETIC_HEAVY_LOCK_FILE: lock,
-        KINETIC_TEST_MEMINFO: fake,
-        KINETIC_MIN_MEM_MB: "5000",
-        KINETIC_HEAVY_LOCK_REPORT_S: "1",
-      });
+      const a = contender(
+        "mem-a",
+        {
+          KINETIC_HEAVY_LOCK_FILE: lock,
+          KINETIC_TEST_MEMINFO: fake,
+          KINETIC_MIN_MEM_MB: "5000",
+          KINETIC_HEAVY_LOCK_REPORT_S: "1",
+        },
+        HELPER,
+        UNTIL_STDIN_ENDS,
+        SUITE,
+      );
       await vi.waitFor(
         () =>
           expect(a.err()).toMatch(
-            /waiting for memory: 1000 MB available, this job needs 5000 MB \(KINETIC_MIN_MEM_MB\)/,
+            /waiting for memory: 1000 MB available, a full integration run needs 5000 MB \(KINETIC_MIN_MEM_MB\)/,
           ),
         { timeout: 10_000 },
       );
@@ -652,15 +704,21 @@ describe("the lock waits for memory in the queue (#217)", () => {
         encoding: "utf8",
       });
       expect(status).toMatch(
-        /^memory\s+\S+\s+other\s+waiting .*for memory: 1000 MB available, needs 5000 MB$/m,
+        /^memory\s+\S+\s+suite\s+waiting .*for memory: 1000 MB available, needs 5000 MB$/m,
       );
       expect(status).toMatch(/^memory: 1000 MB available/m);
       // a job that needs less is not held up behind it
-      const b = contender("mem-b", {
-        KINETIC_HEAVY_LOCK_FILE: lock,
-        KINETIC_TEST_MEMINFO: fake,
-        KINETIC_MIN_MEM_MB: "500",
-      });
+      const b = contender(
+        "mem-b",
+        {
+          KINETIC_HEAVY_LOCK_FILE: lock,
+          KINETIC_TEST_MEMINFO: fake,
+          KINETIC_MIN_MEM_MB: "500",
+        },
+        HELPER,
+        UNTIL_STDIN_ENDS,
+        SUITE,
+      );
       await vi.waitFor(() => expect(existsSync(b.marker)).toBe(true), { timeout: 10_000 });
       end(b.child);
       expect(await b.exited).toBe(0);
@@ -684,13 +742,13 @@ describe("the lock waits for memory in the queue (#217)", () => {
         KINETIC_MIN_MEM_MB: name === "mem-h" ? "0" : "5000",
         KINETIC_HEAVY_LOCK_REPORT_S: "1",
       });
-      const h = contender("mem-h", env("mem-h"));
+      const h = contender("mem-h", env("mem-h"), HELPER, UNTIL_STDIN_ENDS, SUITE);
       await vi.waitFor(() => expect(existsSync(h.marker)).toBe(true), { timeout: 10_000 });
-      const b = contender("mem-b2", env("mem-b2"));
+      const b = contender("mem-b2", env("mem-b2"), HELPER, UNTIL_STDIN_ENDS, SUITE);
       await vi.waitFor(() => expect(b.err()).toMatch(/waiting for another Kinetic test run/), {
         timeout: 10_000,
       });
-      const c = contender("mem-c2", env("mem-c2"));
+      const c = contender("mem-c2", env("mem-c2"), HELPER, UNTIL_STDIN_ENDS, SUITE);
       await vi.waitFor(() => expect(c.err()).toMatch(/waiting for another Kinetic test run/), {
         timeout: 10_000,
       });
@@ -735,14 +793,46 @@ describe("the lock waits for memory in the queue (#217)", () => {
     40_000,
   );
   it.skipIf(process.platform !== "linux")(
+    "a commit check or another job short of memory says so once and runs at once",
+    async () => {
+      for (const kind of ["commit", "other"]) {
+        const a = contender(
+          `mem-${kind}`,
+          {
+            KINETIC_HEAVY_LOCK_FILE: join(dir, `memory-${kind}.lock`),
+            KINETIC_TEST_MEMINFO: meminfo(1000),
+            KINETIC_MIN_MEM_MB: "5000",
+          },
+          HELPER,
+          UNTIL_STDIN_ENDS,
+          ["--kind", kind],
+        );
+        await vi.waitFor(() => expect(existsSync(a.marker)).toBe(true), { timeout: 10_000 });
+        end(a.child);
+        expect(await a.exited).toBe(0);
+        expect(
+          a.err().match(/memory is short: 1000 MB available, .* needs 5000 MB; going on/g),
+        ).toHaveLength(1);
+        expect(a.err()).not.toMatch(/waiting for memory/);
+      }
+    },
+    20_000,
+  );
+  it.skipIf(process.platform !== "linux")(
     "gives up after the longest wait, naming memory, and runs nothing",
     async () => {
-      const a = contender("mem-c", {
-        KINETIC_HEAVY_LOCK_FILE: join(dir, "memory-c.lock"),
-        KINETIC_TEST_MEMINFO: meminfo(1000),
-        KINETIC_MIN_MEM_MB: "5000",
-        KINETIC_HEAVY_LOCK_WAIT_S: "1",
-      });
+      const a = contender(
+        "mem-c",
+        {
+          KINETIC_HEAVY_LOCK_FILE: join(dir, "memory-c.lock"),
+          KINETIC_TEST_MEMINFO: meminfo(1000),
+          KINETIC_MIN_MEM_MB: "5000",
+          KINETIC_HEAVY_LOCK_WAIT_S: "1",
+        },
+        HELPER,
+        UNTIL_STDIN_ENDS,
+        SUITE,
+      );
       expect(await a.exited).toBe(75);
       expect(a.err()).toMatch(/gave up after \d+ s waiting for memory: 1000 MB available/);
       expect(existsSync(a.marker)).toBe(false);
@@ -765,13 +855,14 @@ function contender(
   env: Record<string, string | undefined> = {},
   helper = HELPER,
   body = UNTIL_STDIN_ENDS,
+  args: string[] = [],
 ) {
   const marker = join(dir, name);
   const script = `${writeMarker(marker)} ${body}`;
   const base: Record<string, string | undefined> = { ...process.env };
   delete base.CI;
   delete base.KINETIC_HEAVY_LOCK_HELD;
-  const child = spawn(process.execPath, [helper, process.execPath, "-e", script], {
+  const child = spawn(process.execPath, [helper, ...args, process.execPath, "-e", script], {
     env: { ...base, ...ISOLATED, ...env },
     stdio: ["pipe", "pipe", "pipe"],
   });

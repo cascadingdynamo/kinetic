@@ -125,17 +125,18 @@ describe("memoryVerdict", () => {
 
 describe("stressNeedMb (#217)", () => {
   const opts = (files: string[], minMemGb: number | null) => ({ files, minMemGb });
-  it("is the heavy lock's figure for the files plus the OOM killer's room, unless given", () => {
+  it("is what an integration run waits for (one test app) plus the OOM killer's room, unless given", () => {
     const totalMb = 10_000;
     const env = {};
-    expect(stressNeedMb(opts(["a.test.ts"], null), { files: 1, totalMb, env })).toBe(
-      jobMemoryMb("files", { files: 1 }) + 1000,
+    const one = jobMemoryMb("files", { files: 1 });
+    expect(stressNeedMb(opts(["a.test.ts"], null), { totalMb, env, platform: "linux" })).toBe(
+      one + 1000,
     );
-    expect(stressNeedMb(opts([], null), { files: 59, totalMb, env })).toBe(
-      jobMemoryMb("suite") + 1000,
-    );
-    expect(stressNeedMb(opts([], 2.5), { files: 59, totalMb, env })).toBe(2560);
-    expect(stressNeedMb(opts([], 0), { files: 59, totalMb, env })).toBe(0);
+    // a whole suite as well: each run caps its test apps at what fits
+    expect(stressNeedMb(opts([], null), { totalMb, env, platform: "linux" })).toBe(one + 1000);
+    expect(stressNeedMb(opts([], null), { totalMb, env, platform: "win32" })).toBe(one);
+    expect(stressNeedMb(opts([], 2.5), { totalMb, env })).toBe(2560);
+    expect(stressNeedMb(opts([], 0), { totalMb, env })).toBe(0);
   });
 });
 

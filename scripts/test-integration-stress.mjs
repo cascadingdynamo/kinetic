@@ -8,8 +8,9 @@
 //                   Default 0
 //   --runs R        how many times to run the tests (default 3); every run is reported
 //   --min-mem-gb G  the memory a run needs available, outright; 0 turns the check off. Default:
-//                   what the heavy lock works out for these files (jobMemoryMb, #217), which the
-//                   lock waits for before the first run; the runner stops before a later run
+//                   what an integration run waits for (its own processes and one test app,
+//                   jobMemoryMb, #217), which the lock waits for before the first run; each run
+//                   opens as many test apps at once as fit; the runner stops before a later run
 //                   with less
 //   --self-test     also print the busy-loop and thread counts (for the runner's own tests)
 //   --estimate MIN, --long "<reason>", --needed-by "<what waits on it>"   the heavy lock's hold
@@ -40,6 +41,7 @@ import {
   jobMemoryMb,
   lastDuration,
   maxWaitS,
+  memoryGate,
   memoryNeed,
   memoryNow,
   parseHoldFlags,
@@ -152,13 +154,13 @@ export function memoryVerdict(availableMb, needMb) {
 }
 
 /**
- * The MB of memory a run of `opts.files` needs available: --min-mem-gb outright, else the heavy
- * lock's figure for an integration run of those files plus the out-of-memory killer's room.
+ * The MB of memory a run needs available: --min-mem-gb outright, else what an integration run
+ * waits for (the heavy lock's figure for its own processes and one test app, plus the
+ * out-of-memory killer's room): each run caps its test apps at what fits then (#217).
  */
-export function stressNeedMb(opts, { files, totalMb, env = process.env }) {
+export function stressNeedMb(opts, { totalMb, env = process.env, platform = process.platform }) {
   if (opts.minMemGb !== null) return Math.round(opts.minMemGb * 1024);
-  const kind = opts.files.length > 0 ? "files" : "suite";
-  return memoryNeed({ jobMb: jobMemoryMb(kind, { files }), totalMb, env }).needMb;
+  return memoryNeed({ jobMb: jobMemoryMb("files", { files: 1 }), totalMb, env, platform }).needMb;
 }
 
 /**
@@ -279,13 +281,15 @@ if (isMain(import.meta.url)) {
   // the memory floor is checked once it is ours, so a waiting runner does not judge too early.
   // A stress session is long anyway: it waits as long as it takes, unless told otherwise.
   const files = runFileCount(opts.files, listIntegrationFiles());
-  const needMb = stressNeedMb(opts, { files, totalMb: memoryNow().total });
+  const needMb = stressNeedMb(opts, { totalMb: memoryNow().total });
   // the lock waits for that much before the first run (#217)
   if (opts.minMemGb !== null) process.env.KINETIC_MIN_MEM_MB = String(needMb);
   let lock;
   try {
     lock = await acquireHeavyLock({
-      memoryMb: jobMemoryMb(opts.files.length > 0 ? "files" : "suite", { files }),
+      memoryMb: jobMemoryMb("files", { files: 1 }),
+      // a stress session waits for memory as an integration run does (warns on Windows)
+      gate: memoryGate("suite"),
       what: `a stress run of ${opts.files.length > 0 ? `${files} file${files === 1 ? "" : "s"}` : "the suite"}`,
       maxWait: maxWaitS(process.env, 0),
       units: true,

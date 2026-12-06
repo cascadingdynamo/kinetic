@@ -31,7 +31,14 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { freemem, homedir, constants as osConstants, tmpdir, totalmem } from "node:os";
+import {
+  availableParallelism,
+  freemem,
+  homedir,
+  constants as osConstants,
+  tmpdir,
+  totalmem,
+} from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, resolve, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMain } from "./is-main.mjs";
@@ -1257,11 +1264,13 @@ export const cliJobKey = (kind, command) => `cli ${kind} ${command.split(CHECKOU
  * work. Both also come from KINETIC_HEAVY_LOCK_LONG and KINETIC_HEAVY_LOCK_NEEDED_BY, and are
  * logged. A holder with `units` calls `boundary()` between them (see there).
  *
- * Before it starts, a job waits until the memory it needs is available (#217): `memoryMb`, its
- * peak (default: `jobMemoryMb(kind)`), plus the out-of-memory killer's room (`memoryNeed`). It
- * waits in its place in the queue, passed over meanwhile, so a job that needs less goes first;
- * the time counts towards `maxWait`. `what` names the job in the wait line. Not in CI, and not
- * for a job run under an outer one's lock; without flock (Windows) it waits all the same, alone.
+ * Before it starts, an integration run waits until the memory it needs is available (#217):
+ * `memoryMb`, its peak (default: `jobMemoryMb(kind)`), plus the out-of-memory killer's room
+ * (`memoryNeed`). It waits in its place in the queue, passed over meanwhile, so a job that needs
+ * less goes first; the time counts towards `maxWait`. `what` names the job in the wait line.
+ * Where waiting would slow work without saving a run (`memoryGate`: a commit check, other jobs
+ * such as packaging, and anything on Windows), short memory is one line and the job goes on.
+ * Not in CI, and not for a job run under an outer one's lock.
  */
 export async function acquireHeavyLock({
   env = process.env,
@@ -1280,6 +1289,7 @@ export async function acquireHeavyLock({
   memoryMb = undefined,
   what = jobName(kind),
   memory = () => memoryNow(env),
+  gate = memoryGate(kind, process.platform),
 } = {}) {
   if (!KINDS.includes(kind)) throw new Error(`unknown kind of job ${kind} (${KINDS.join(", ")})`);
   const flock = process.platform === "win32" ? null : findOnPath("flock", env);
@@ -1296,15 +1306,18 @@ export async function acquireHeavyLock({
     watchOverdue: () => {},
   };
   if (plan.mode === "skip" || plan.mode === "held") return none;
-  const need = memoryNeed({
-    jobMb: memoryMb ?? jobMemoryMb(kind),
-    totalMb: memory().total,
-    env,
-  });
+  const mem = memory();
+  const judged = memoryNeed({ jobMb: memoryMb ?? jobMemoryMb(kind), totalMb: mem.total, env });
+  // a job that does not wait says once that memory is short, and goes on
+  if (gate === "warn" && judged.needMb > 0 && mem.available < judged.needMb)
+    log(memoryShortLine({ haveMb: mem.available, need: judged, what }));
+  const need = gate === "wait" ? judged : null;
   if (plan.mode === "unlocked") {
     log(plan.notice);
-    const m = await waitForMemory({ need, what, maxWaitS: maxWait, memory, log });
-    if (!m.ok) throw Object.assign(new Error(m.message), { code: "GAVE_UP" });
+    if (need) {
+      const m = await waitForMemory({ need, what, maxWaitS: maxWait, memory, log });
+      if (!m.ok) throw Object.assign(new Error(m.message), { code: "GAVE_UP" });
+    }
     env[HELD_VAR] = "unlocked"; // nested runs neither lock nor repeat the notice
     return none;
   }
@@ -1631,7 +1644,7 @@ export const availableMb = () => memoryNow().available;
  * the check is off). Its peak (`jobMb`) plus the OOM killer's room (`OOM_RESERVE_SHARE` of
  * `totalMb`). KINETIC_MIN_MEM_MB sets the whole need outright (0 turns the check off). Pure.
  */
-export function memoryNeed({ jobMb, totalMb, env = process.env }) {
+export function memoryNeed({ jobMb, totalMb, env = process.env, platform = process.platform }) {
   const raw = env.KINETIC_MIN_MEM_MB;
   if (raw !== undefined && raw !== "") {
     const n = Number(raw);
@@ -1641,8 +1654,55 @@ export function memoryNeed({ jobMb, totalMb, env = process.env }) {
       );
     return { needMb: n, jobMb: n, reserveMb: 0, set: true };
   }
-  const reserveMb = Math.ceil(totalMb * OOM_RESERVE_SHARE);
+  const reserveMb = oomReserveMb(totalMb, platform);
   return { needMb: jobMb + reserveMb, jobMb, reserveMb, set: false };
+}
+
+/**
+ * The memory kept free for the out-of-memory killer, in MB: `OOM_RESERVE_SHARE` of `totalMb`;
+ * none on Windows, which has no such killer (a job there pages instead of losing a process).
+ */
+export const oomReserveMb = (totalMb, platform = process.platform) =>
+  platform === "win32" ? 0 : Math.ceil(totalMb * OOM_RESERVE_SHARE);
+
+/**
+ * Whether a job of `kind` waits for its memory ("wait") or only says it is short ("warn"). Only
+ * an integration run waits: below its need the out-of-memory killer ends a test app and a test
+ * fails for nothing in the code, and a wait saves that. A commit check's own processes are not
+ * what the killer picks (a renderer is), packaging and other jobs were never measured, and
+ * Windows has no killer: a wait there would slow work without saving a run. Pure.
+ */
+export function memoryGate(kind, platform = process.platform) {
+  if (platform === "win32") return "warn";
+  return kind === "files" || kind === "suite" ? "wait" : "warn";
+}
+
+/**
+ * The most test apps an integration run should have open at once for the memory available now:
+ * what is left after the OOM killer's room and the run's own processes, in whole apps, at least
+ * 1 and at most `defaultWorkers` (vitest's own). Null when the check is off (KINETIC_MIN_MEM_MB
+ * set outright). The runner passes it to vitest as maxWorkers, so a run on short memory runs
+ * fewer files at once instead of waiting for, or losing, memory it lacks. Pure.
+ */
+export function workerCap({
+  availableMb,
+  totalMb,
+  defaultWorkers,
+  env = process.env,
+  platform = process.platform,
+}) {
+  const raw = env.KINETIC_MIN_MEM_MB;
+  if (raw !== undefined && raw !== "") return null;
+  const room = availableMb - oomReserveMb(totalMb, platform) - MEMORY_MB.run;
+  return Math.max(1, Math.min(defaultWorkers, Math.floor(room / MEMORY_MB.app)));
+}
+
+/** The one line a job that does not wait for memory prints when it is short. Pure. */
+export function memoryShortLine({ haveMb, need, what }) {
+  return (
+    `memory is short: ${haveMb} MB available, ${what} needs ${need.needMb} MB; going on ` +
+    "without waiting"
+  );
 }
 
 /** Whether a waiter's record says it waits for memory: { haveMb, needMb }. */
@@ -1748,22 +1808,39 @@ export async function waitForMemory({
 }
 
 /**
- * `status`'s memory line: what is available now against what each kind of job needs before it
- * starts (`mem`: memoryNow()). Pure.
+ * `status`'s memory line: what is available now against what an integration run waits for (its
+ * own processes and one test app), how many apps it would open at once now (`workerCap`, of
+ * `defaultWorkers`), and what a commit check needs before it warns (`mem`: memoryNow()). Pure.
  */
-export function memoryStatusLine(mem, env = process.env) {
+export function memoryStatusLine(
+  mem,
+  env = process.env,
+  platform = process.platform,
+  defaultWorkers = vitestWorkers(),
+) {
   const need = (kind, files) =>
-    memoryNeed({ jobMb: jobMemoryMb(kind, { files }), totalMb: mem.total, env });
-  const n = need("suite");
-  if (n.set)
-    return `memory: ${mem.available} MB available; every job needs ${n.needMb} MB (KINETIC_MIN_MEM_MB)`;
+    memoryNeed({ jobMb: jobMemoryMb(kind, { files }), totalMb: mem.total, env, platform });
+  const one = need("files", 1);
+  if (one.set)
+    return `memory: ${mem.available} MB available; every job needs ${one.needMb} MB (KINETIC_MIN_MEM_MB)`;
+  const apps = workerCap({
+    availableMb: mem.available,
+    totalMb: mem.total,
+    defaultWorkers,
+    env,
+    platform,
+  });
+  const wait = memoryGate("suite", platform) === "wait" ? "waits for" : "warns below";
   return (
-    `memory: ${mem.available} MB available of ${mem.total} MB; a job starts with its need ` +
-    `available: commit check ${need("commit").needMb} MB, integration run of 1 file ` +
-    `${need("files", 1).needMb} MB, full integration run ${n.needMb} MB (each keeps ` +
-    `${n.reserveMb} MB free for the out-of-memory killer)`
+    `memory: ${mem.available} MB available of ${mem.total} MB; an integration run ${wait} ` +
+    `${one.needMb} MB (its own processes and one test app, with ${one.reserveMb} MB kept free ` +
+    `for the out-of-memory killer) and opens ${apps} of ${defaultWorkers} test apps at once now; ` +
+    `a commit check warns below ${need("commit").needMb} MB`
   );
 }
+
+/** vitest's own most workers at once in a run: all but one of the machine's cores. */
+export const vitestWorkers = () => Math.max(1, availableParallelism() - 1);
 
 /** The give-up message after a memory wait ran out. Pure. */
 export function memoryGiveUp({ haveMb, need, what, waitedMs }) {
