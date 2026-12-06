@@ -138,6 +138,18 @@ describe("applyProjectOperation", () => {
     expect(after).toEqual([expect.stringContaining("from")]);
   });
 
+  it("removing a clip before one with no id is written: its error didn't move (r3 m6)", async () => {
+    const doc = JSON.parse(SAMPLE) as { tracks: { clips: Record<string, unknown>[] }[] };
+    const clips = doc.tracks.find((t) => t.clips.some((c) => c.id === "cap1"))?.clips ?? [];
+    const last = clips[clips.length - 1];
+    if (last === undefined || last.id === "cap1") throw new Error("needs a clip after cap1");
+    delete last.id;
+    writeFileSync(file(), `${JSON.stringify(doc, null, 2)}\n`);
+    expect(errorsOn(read()).length).toBeGreaterThan(0);
+    const r = await applyProjectOperation(dir, { type: "removeClip", payload: { clip: "cap1" } });
+    expect("reason" in r ? r.reason : "written").toBe("written");
+  });
+
   it("a schema error elsewhere doesn't hide an error the change adds (r3 I1)", async () => {
     const bad = SAMPLE.replace('"fps": 30', '"fps": "fast"');
     writeFileSync(file(), bad);

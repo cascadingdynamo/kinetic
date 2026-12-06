@@ -267,18 +267,29 @@ function errorsOf(json: unknown): Problem[] {
   );
 }
 
+const idOf = (item: unknown): string | undefined =>
+  isObject(item) && typeof item.id === "string" ? item.id : undefined;
+
+/** A list item's place: `#id`, or `@n` for the n-th item with no id. */
+function itemPlace(list: readonly unknown[], index: number): string {
+  const id = idOf(list[index]);
+  if (id !== undefined) return `#${id}`;
+  if (index < 0 || index >= list.length) return String(index);
+  return `@${list.slice(0, index).filter((i) => idOf(i) === undefined).length}`;
+}
+
 /**
  * Where a problem is, in a form a change elsewhere doesn't move: each list index whose item has
  * an id is that id (`tracks.#main.clips.#cap3.from`), so removing an earlier clip leaves the
- * place of a later clip's error as it was.
+ * place of a later clip's error as it was. An item with no id (a hand-written clip missing one)
+ * is its place among the list's items with no id (`clips.@0`), which removing an item that has
+ * one doesn't move either.
  */
 function stablePath(doc: unknown, path: readonly (string | number)[]): string {
   const out: string[] = [];
   let at: unknown = doc;
   for (const step of path) {
-    const item = Array.isArray(at) && typeof step === "number" ? at[step] : undefined;
-    const id = isObject(item) && typeof item.id === "string" ? item.id : undefined;
-    out.push(id === undefined ? String(step) : `#${id}`);
+    out.push(Array.isArray(at) && typeof step === "number" ? itemPlace(at, step) : String(step));
     at = isObject(at) || Array.isArray(at) ? (at as Record<string, unknown>)[step] : undefined;
   }
   return out.join(".");

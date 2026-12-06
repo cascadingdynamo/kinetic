@@ -66,11 +66,6 @@ export function registerRenderHostScheme(): void {
 if (typeof app?.isReady === "function" && !app.isReady()) registerRenderHostScheme();
 
 /**
- * The project cannot be rendered at all: project.json is missing, unparsable or fails schema
- * validation, or the component files do not build. (A component module that builds but fails
- * when loaded is only a problem; its clips draw placeholders.)
- */
-/**
  * An export of a project 0 frames long (#273: its length matches the final clip, and it has
  * none): there is nothing to write, so it is refused before anything starts.
  */
@@ -83,6 +78,11 @@ export class NothingToExportError extends Error {
   }
 }
 
+/**
+ * The project cannot be rendered at all: project.json is missing, unparsable or fails schema
+ * validation, or the component files do not build. (A component module that builds but fails
+ * when loaded is only a problem; its clips draw placeholders.)
+ */
 export class RenderBlockedError extends Error {
   constructor(readonly problems: Problem[]) {
     const first = problems.find((p) => p.severity === "error");
