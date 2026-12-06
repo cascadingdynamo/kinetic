@@ -6,6 +6,8 @@ import { MEMORY_MB } from "../heavy-lock.mjs";
 // @ts-expect-error plain .mjs script
 import * as wrapper from "../test-integration.mjs";
 
+const RUN_NOTES_REPORTER = join(import.meta.dirname, "run-notes-reporter.ts");
+
 const {
   XVFB_SERVER_ARGS,
   chooseDisplay,
@@ -17,7 +19,7 @@ const {
   reapStale,
   rendererLossSummary,
   lostFiles,
-  failedFiles,
+  runNotes,
   oomRetry,
   retryArgs,
   withReport,
@@ -511,14 +513,6 @@ describe("the runner's signals (#170 review)", () => {
 describe("running a file again after the out-of-memory killer took its test app (#217)", () => {
   const loss = (file: string, reason = "killed") =>
     JSON.stringify({ file, reason, exitCode: 9, availableMb: 382 });
-  const report = (results: Array<[string, string]>, success = false) =>
-    JSON.stringify({
-      success,
-      testResults: results.map(([name, status]) => ({
-        name: `/repo/apps/desktop/test/integration/${name}`,
-        status,
-      })),
-    });
 
   it("lostFiles: the files that lost a renderer to an outside kill, once each", () => {
     const text = [
@@ -532,50 +526,67 @@ describe("running a file again after the out-of-memory killer took its test app 
     expect(lostFiles("")).toEqual([]);
   });
 
-  it("failedFiles: the failed files of a vitest JSON report; null when it can't tell", () => {
-    expect(
-      failedFiles(
-        report([
-          ["app-drag.test.ts", "failed"],
-          ["app-look.test.ts", "passed"],
-        ]),
-      ),
-    ).toEqual(["app-drag.test.ts"]);
-    expect(failedFiles(report([["app-look.test.ts", "passed"]], true))).toEqual([]);
-    // a failed run with no failed file (an unhandled error, a leftover temp file): unknown
-    expect(failedFiles(report([["app-look.test.ts", "passed"]], false))).toBeNull();
-    expect(failedFiles("")).toBeNull();
-    expect(failedFiles("{not json")).toBeNull();
+  // what the run-notes reporter and a failed teardown write (run-notes.mjs), one JSON line each
+  const run = (failed: string[], o: { unhandled?: number; reason?: string } = {}) =>
+    JSON.stringify({
+      kind: "run",
+      reason: o.reason ?? "failed",
+      unhandled: o.unhandled ?? 0,
+      failed,
+    });
+  const teardown = (message: string) => JSON.stringify({ kind: "teardown", message });
+
+  it("runNotes: the run's end and any failed teardown; no run line when vitest never got there", () => {
+    const notes = runNotes(
+      [run(["app-drag.test.ts"]), "not json", teardown("tests left 1 temp folder")].join("\n"),
+    );
+    expect(notes.run).toEqual({ reason: "failed", unhandled: 0, failed: ["app-drag.test.ts"] });
+    expect(notes.teardown).toEqual(["tests left 1 temp folder"]);
+    expect(runNotes("")).toEqual({ run: null, teardown: [] });
   });
 
-  it("oomRetry: only a failed run whose every failed file lost a test app to the killer", () => {
+  it("oomRetry: only a failed run fully explained by files whose test app the killer took", () => {
     const lost = ["app-drag.test.ts"];
-    expect(oomRetry({ code: 1, lost, failed: ["app-drag.test.ts"] })).toEqual(["app-drag.test.ts"]);
+    const notes = (...lines: string[]) => runNotes(lines.join("\n"));
+    const drag = run(["app-drag.test.ts"]);
+    expect(oomRetry({ code: 1, lost, notes: notes(drag) })).toEqual(["app-drag.test.ts"]);
     // a failure elsewhere says something about the code: no retry hides it
     expect(
-      oomRetry({ code: 1, lost, failed: ["app-drag.test.ts", "app-look.test.ts"] }),
+      oomRetry({ code: 1, lost, notes: notes(run(["app-drag.test.ts", "app-look.test.ts"])) }),
     ).toBeNull();
-    expect(oomRetry({ code: 0, lost, failed: [] })).toBeNull();
-    expect(oomRetry({ code: 1, lost: [], failed: ["app-drag.test.ts"] })).toBeNull();
-    expect(oomRetry({ code: 1, lost, failed: null })).toBeNull(); // the report can't tell
-    expect(oomRetry({ code: 1, lost, failed: [] })).toBeNull();
+    // C1: an unhandled error, or a teardown that failed (a temp folder a test left, dist changed
+    // during the run), is a failure no test file shows: it is never retried away
+    expect(
+      oomRetry({ code: 1, lost, notes: notes(run(["app-drag.test.ts"], { unhandled: 1 })) }),
+    ).toBeNull();
+    expect(
+      oomRetry({ code: 1, lost, notes: notes(drag, teardown("tests left 1 temp folder")) }),
+    ).toBeNull();
+    // a run cut short, or one whose end vitest never reported, can't tell
+    expect(
+      oomRetry({
+        code: 1,
+        lost,
+        notes: notes(run(["app-drag.test.ts"], { reason: "interrupted" })),
+      }),
+    ).toBeNull();
+    expect(oomRetry({ code: 1, lost, notes: notes() })).toBeNull();
+    expect(oomRetry({ code: 0, lost, notes: notes(run([], { reason: "passed" })) })).toBeNull();
+    expect(oomRetry({ code: 1, lost: [], notes: notes(drag) })).toBeNull();
+    expect(oomRetry({ code: 1, lost, notes: notes(run([])) })).toBeNull();
   });
 
-  it("withReport: adds a JSON report beside the run's reporters, or uses the one it asks for", () => {
-    expect(withReport(["app-drag"], "/t/r.json")).toEqual({
-      extra: ["app-drag", "--reporter=default", "--reporter=json", "--outputFile.json=/t/r.json"],
-      path: "/t/r.json",
-      own: true,
-    });
-    expect(withReport(["--reporter", "dot"], "/t/r.json").extra).toEqual([
+  it("withReport: adds the run-notes reporter beside the run's own reporters", () => {
+    expect(withReport(["app-drag"])).toEqual([
+      "app-drag",
+      "--reporter=default",
+      `--reporter=${RUN_NOTES_REPORTER}`,
+    ]);
+    expect(withReport(["--reporter", "dot"])).toEqual([
       "--reporter",
       "dot",
-      "--reporter=json",
-      "--outputFile.json=/t/r.json",
+      `--reporter=${RUN_NOTES_REPORTER}`,
     ]);
-    // CI's shards write their own (integration-timing.json): read it, keep it
-    const ci = ["--reporter=default", "--reporter=json", "--outputFile.json=timing.json"];
-    expect(withReport(ci, "/t/r.json")).toEqual({ extra: ci, path: "timing.json", own: false });
   });
 
   it("retryArgs: the run's options with only the files to run again, and no report file of its own", () => {

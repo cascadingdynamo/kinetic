@@ -1,0 +1,78 @@
+/**
+ * What a test run tells the integration runner beyond its exit code (run-notes.ts): the run's end
+ * as vitest reports it, with the failures no test file shows (unhandled errors), and a global
+ * setup's teardown that failed. The runner retries a file the out-of-memory killer hit only when
+ * these explain the whole failure (#217 review, C1).
+ */
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { failTeardown, RUN_NOTES_VAR } from "./run-notes.mjs";
+import RunNotesReporter from "./run-notes-reporter.js";
+
+let dir = "";
+let file = "";
+const saved = process.env[RUN_NOTES_VAR];
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "kinetic-run-notes-"));
+  file = join(dir, "notes.jsonl");
+  process.env[RUN_NOTES_VAR] = file;
+});
+afterEach(() => {
+  if (saved === undefined) delete process.env[RUN_NOTES_VAR];
+  else process.env[RUN_NOTES_VAR] = saved;
+  rmSync(dir, { recursive: true, force: true });
+});
+const lines = () =>
+  readFileSync(file, "utf8")
+    .trim()
+    .split("\n")
+    .map((l) => JSON.parse(l));
+
+/** A test module as vitest's reporter API gives it, as far as the reporter reads it. */
+const mod = (path: string, state: string) => ({ moduleId: path, state: () => state });
+
+describe("the run-notes reporter", () => {
+  it("notes the run's end: why it ended, its unhandled errors, its failed files by name", () => {
+    const r = new RunNotesReporter();
+    r.onTestRunEnd(
+      [
+        mod("/repo/apps/desktop/test/integration/app-drag.test.ts", "failed"),
+        mod("/repo/apps/desktop/test/integration/app-look.test.ts", "passed"),
+      ] as never,
+      [new Error("boom")] as never,
+      "failed",
+    );
+    expect(lines()).toEqual([
+      { kind: "run", reason: "failed", unhandled: 1, failed: ["app-drag.test.ts"] },
+    ]);
+  });
+});
+
+describe("a global setup's teardown that fails", () => {
+  it("is noted for the runner, then thrown as before", () => {
+    expect(() => failTeardown("tests left 1 temp folder")).toThrow("tests left 1 temp folder");
+    expect(lines()).toEqual([{ kind: "teardown", message: "tests left 1 temp folder" }]);
+  });
+
+  it("every global setup's teardown fails only through failTeardown (a guard)", () => {
+    const config = readFileSync(join(import.meta.dirname, "..", "..", "vitest.config.ts"), "utf8");
+    const setups = new Set(
+      [...config.matchAll(/globalSetup:\s*\[([^\]]*)\]/g)].flatMap((m) =>
+        [...(m[1] ?? "").matchAll(/"([^"]+)"/g)].map((f) => f[1] as string),
+      ),
+    );
+    expect(setups.size).toBeGreaterThan(0);
+    for (const f of setups) {
+      const src = readFileSync(join(import.meta.dirname, "..", "..", f), "utf8");
+      // the teardown: the function a setup returns
+      const teardowns = [...src.matchAll(/return \(\) => \{([\s\S]*?)\n {2}\};/g)].map(
+        (m) => m[1] ?? "",
+      );
+      expect(teardowns.length, `${f} returns a teardown`).toBeGreaterThan(0);
+      for (const body of teardowns)
+        expect(body, `${f}: a teardown throws only through failTeardown`).not.toMatch(/\bthrow\b/);
+    }
+  });
+});

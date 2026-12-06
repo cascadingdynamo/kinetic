@@ -20,6 +20,7 @@ import { createRequire } from "node:module";
 import { connect as netConnect } from "node:net";
 import { constants as osConstants, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   acquireHeavyLock,
   estimateFor,
@@ -40,6 +41,7 @@ import {
 } from "./heavy-lock.mjs";
 import { isMain } from "./is-main.mjs";
 import { GATE_VAR, serveGate } from "./lock-gate.mjs";
+import { RUN_NOTES_VAR } from "./test/run-notes.mjs";
 import {
   expandBalancedShard,
   INTEGRATION_DIR,
@@ -557,63 +559,59 @@ export function lostFiles(text) {
   return [...files].sort();
 }
 
+const RUN_NOTES_REPORTER = fileURLToPath(new URL("./test/run-notes-reporter.ts", import.meta.url));
+
 /**
- * The file names of the failed test files in a vitest JSON report's text; null when the report
- * cannot tell (missing, unreadable, or a failed run with no failed file: an unhandled error, a
- * temp file a test left). Pure.
+ * The notes of one attempt (scripts/test/run-notes.mjs): `run`, the run's end as vitest reported
+ * it ({ reason, unhandled, failed }; null when it never got there), and the messages of the
+ * global setup teardowns that failed. Pure.
  */
-export function failedFiles(text) {
-  let report;
-  try {
-    report = JSON.parse(text);
-  } catch {
-    return null;
+export function runNotes(text) {
+  let run = null;
+  const teardown = [];
+  for (const line of String(text ?? "").split("\n")) {
+    let note;
+    try {
+      note = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (note?.kind === "run")
+      run = {
+        reason: note.reason,
+        unhandled: Number(note.unhandled) || 0,
+        failed: note.failed ?? [],
+      };
+    else if (note?.kind === "teardown") teardown.push(String(note.message));
   }
-  if (!Array.isArray(report?.testResults)) return null;
-  const failed = report.testResults
-    .filter((r) => r?.status === "failed" && typeof r.name === "string")
-    .map((r) => basename(r.name.split("\\").join("/")));
-  if (failed.length === 0 && report.success === false) return null;
-  return [...new Set(failed)].sort();
+  return { run, teardown };
 }
 
 /**
- * The files a failed run runs again once (#217): only when every failed file lost a test app's
- * renderer to a kill from outside (the out-of-memory killer), so a retry never hides a failure
- * the code caused; else null. `failed` null (the report can't tell) is never retried. Pure.
+ * The files a failed run runs again once (#217): only when its notes explain the whole failure
+ * and every failed file lost a test app's renderer to a kill from outside (the out-of-memory
+ * killer), so a retry never hides a failure the code caused. Unexplained, and so never retried:
+ * no note of the run's end, a run cut short, an unhandled error, a global setup's teardown that
+ * failed. Else null. Pure.
  */
-export function oomRetry({ code, lost, failed }) {
-  if (code === 0 || !failed || failed.length === 0) return null;
+export function oomRetry({ code, lost, notes }) {
+  const run = notes?.run;
+  if (code === 0 || !run || run.reason !== "failed") return null;
+  if (run.unhandled > 0 || notes.teardown.length > 0) return null;
+  if (!Array.isArray(run.failed) || run.failed.length === 0) return null;
   const outside = new Set(lost);
-  return failed.every((f) => outside.has(f)) ? failed : null;
+  return run.failed.every((f) => outside.has(f)) ? [...new Set(run.failed)].sort() : null;
 }
 
 const isOutputJson = (a) => a === "--outputFile.json" || a.startsWith("--outputFile.json=");
 
 /**
- * The vitest arguments with a JSON report to read the failed files from: { extra, path, own }.
- * The run's own reporters stay (vitest's default when it names none); a report the run already
- * asks for (CI's timing file) is read where it is, and kept (`own` false). Pure.
+ * The vitest arguments with the run-notes reporter added beside the run's own reporters
+ * (vitest's default when it names none). Pure.
  */
-export function withReport(extra, path) {
-  for (let i = 0; i < extra.length; i++) {
-    if (extra[i].startsWith("--outputFile.json=")) {
-      return { extra, path: extra[i].slice("--outputFile.json=".length), own: false };
-    }
-    if (extra[i] === "--outputFile.json" && i + 1 < extra.length)
-      return { extra, path: extra[i + 1], own: false };
-  }
+export function withReport(extra) {
   const named = extra.some((a) => a === "--reporter" || a.startsWith("--reporter="));
-  return {
-    extra: [
-      ...extra,
-      ...(named ? [] : ["--reporter=default"]),
-      "--reporter=json",
-      `--outputFile.json=${path}`,
-    ],
-    path,
-    own: true,
-  };
+  return [...extra, ...(named ? [] : ["--reporter=default"]), `--reporter=${RUN_NOTES_REPORTER}`];
 }
 
 /**
@@ -674,18 +672,17 @@ const fileList = (files) => files.join(", ");
 async function runWithOomRetry(launch, extra, mode) {
   const attempt = async (args) => {
     const losses = scratchPath("renderer-losses", "jsonl");
-    const report = mode === "skip" ? null : withReport(args, scratchPath("report", "json"));
+    const notes = mode === "skip" ? null : scratchPath("run-notes", "jsonl");
     // the test apps note renderer losses they did not cause here, for the run's summary
     process.env[LOSSES_VAR] = losses;
-    const code = await launch(report ? report.extra : args, { [LOSSES_VAR]: losses });
+    const code = await launch(notes ? withReport(args) : args, {
+      [LOSSES_VAR]: losses,
+      ...(notes ? { [RUN_NOTES_VAR]: notes } : {}),
+    });
     delete process.env[LOSSES_VAR];
     const text = readOr(losses);
     for (const line of rendererLossSummary(text)) console.error(`\n${line}`);
-    return {
-      code,
-      lost: lostFiles(text),
-      failed: report ? failedFiles(readOr(report.path)) : null,
-    };
+    return { code, lost: lostFiles(text), notes: notes ? runNotes(readOr(notes)) : null };
   };
   const first = await attempt(extra);
   const files = mode === "skip" || ending ? null : oomRetry(first);
