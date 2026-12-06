@@ -1,0 +1,343 @@
+/**
+ * The Inspector's model (plan Task 31), pure so it is tested without a window: which control a
+ * prop's kind gets, what several selected clips show for one value (the common value or a mixed
+ * mark), a keyframed value at the playhead, how a unit word is shown in a field's unit slot, the
+ * Live Checks findings at a value, the edit calls that set a value on every selected clip (one
+ * batch, one Undo step), and the fold memory: each kind of section remembers whether it is
+ * folded, for the whole session (app state, never the project's).
+ */
+import {
+  defaultTransform,
+  isKeyframed,
+  resolveAnimatable,
+  type TransformKey,
+} from "@kinetic/engine";
+import type { OperationCall, Problem } from "@kinetic/project";
+import { t, type UiText } from "../../../shared/strings/index.js";
+import { framesPerSecond, parseTime, type TimeFormat } from "../../../shared/time-format.js";
+import type { ApiPropDef } from "../../extension-api/index.js";
+
+/** Where a value is in its clip: `["props", name]`, `["transform", key]`,
+    `["modifiers", id, "props", name]`. */
+export type FieldPath = readonly string[];
+
+export type Control =
+  | "number"
+  | "string"
+  | "color"
+  | "toggle"
+  | "select"
+  | "asset"
+  | "object"
+  | "list";
+
+const CONTROLS: Record<ApiPropDef["kind"], Control> = {
+  number: "number",
+  int: "number",
+  text: "string",
+  color: "color",
+  boolean: "toggle",
+  select: "select",
+  asset: "asset",
+  object: "object",
+  list: "list",
+};
+
+export const controlOf = (def: Pick<ApiPropDef, "kind">): Control => CONTROLS[def.kind];
+
+/** What several clips show for one value: the value they all hold, or each clip's (mixed). */
+export type Shared = { mixed: false; value: unknown } | { mixed: true; values: unknown[] };
+
+export function shared(values: readonly unknown[]): Shared {
+  const [first] = values;
+  if (values.length === 0) return { mixed: true, values: [] };
+  const key = JSON.stringify(first);
+  return values.every((v) => JSON.stringify(v) === key)
+    ? { mixed: false, value: first }
+    : { mixed: true, values: [...values] };
+}
+
+/** How a value reads at the playhead: keys are in project frames, as the engine resolves them
+    (project-format.md, content time). */
+export function valueAtFrame(
+  raw: unknown,
+  frame: number,
+  kind: "number" | "int" | "color" | "discrete",
+): { animated: boolean; value: unknown } {
+  if (!isKeyframed(raw as never)) return { animated: false, value: raw };
+  return { animated: true, value: resolveAnimatable(raw as never, frame, kind) };
+}
+
+/** How a unit word (`PropMeta.unit`, `UNIT_WORDS`) shows in a field's unit slot: a short mark,
+    and the factor from the stored value to the shown one (a fraction shows as a percentage). */
+export function shownUnit(word: string | undefined): {
+  unit: "px" | "°" | "%" | "fr" | "fps" | undefined;
+  factor: number;
+} {
+  switch (word) {
+    case "pixels":
+      return { unit: "px", factor: 1 };
+    case "degrees":
+      return { unit: "°", factor: 1 };
+    case "percent":
+      return { unit: "%", factor: 1 };
+    case "fraction 0–1":
+      return { unit: "%", factor: 100 };
+    case "frames":
+      return { unit: "fr", factor: 1 };
+    case "frames per second":
+      return { unit: "fps", factor: 1 };
+    default:
+      return { unit: undefined, factor: 1 };
+  }
+}
+
+/** The findings of `clips` at `path` or inside it (a prop, an object's member, a whole section). */
+export function fieldFindings(
+  problems: readonly Problem[],
+  clips: readonly string[],
+  path: FieldPath,
+): Problem[] {
+  return problems.filter((p) => {
+    if (p.clipId === undefined || !clips.includes(p.clipId)) return false;
+    // project.json's path: ["tracks", ti, "clips", ci, ...the value's path in the clip]
+    const at = p.path.indexOf("clips");
+    const inClip = (at < 0 ? [] : p.path.slice(at + 2)).map(String);
+    return path.every((name, i) => inClip[i] === name);
+  });
+}
+
+/** The calls that set the value at `path` on every clip, in order: one batch. */
+export function valueCalls(
+  clips: readonly string[],
+  path: FieldPath,
+  value: unknown,
+): OperationCall[] {
+  return clips.map((clip) => ({ type: "setProp", payload: { clip, path: [...path], value } }));
+}
+
+/** A copy of `root` with the member at `path` (object keys, list indexes as text) set to `value`. */
+export function withMember(root: unknown, path: readonly string[], value: unknown): unknown {
+  const [head, ...rest] = path;
+  if (head === undefined) return value;
+  if (Array.isArray(root)) {
+    const i = Number(head);
+    return root.map((item, j) => (j === i ? withMember(item, rest, value) : item));
+  }
+  const obj = (typeof root === "object" && root !== null ? root : {}) as Record<string, unknown>;
+  return { ...obj, [head]: withMember(obj[head], rest, value) };
+}
+
+export interface FoldMemory {
+  folded(kind: string): boolean;
+  toggle(kind: string): void;
+  /** Folds (true) or opens every kind given: Alt+click on a header. */
+  setAll(kinds: readonly string[], folded: boolean): void;
+  subscribe(l: () => void): () => void;
+  /** Changes with every fold, for a snapshot read. */
+  version(): number;
+}
+
+/** Each section kind's fold, by kind (a section id): one per app session. */
+export function createFoldMemory(): FoldMemory {
+  const folded = new Set<string>();
+  const listeners = new Set<() => void>();
+  let v = 0;
+  const changed = () => {
+    v++;
+    for (const l of [...listeners]) l();
+  };
+  return {
+    folded: (kind) => folded.has(kind),
+    toggle(kind) {
+      if (!folded.delete(kind)) folded.add(kind);
+      changed();
+    },
+    setAll(kinds, f) {
+      for (const k of kinds) {
+        if (f) folded.add(k);
+        else folded.delete(k);
+      }
+      changed();
+    },
+    subscribe(l) {
+      listeners.add(l);
+      return () => listeners.delete(l);
+    },
+    version: () => v,
+  };
+}
+
+/** How the Clip section's Start and Duration read and are typed, in the user's time format. */
+export interface ClipTime {
+  /** The unit key shown after the number (seconds), or none (a frame count). */
+  unit: "s" | undefined;
+  decimals: number;
+  /** One frame. */
+  step: number;
+  /** Frames as the field shows them. */
+  shown(frames: number): number;
+  /** A shown value back to whole frames (hard rule 1). */
+  frames(shown: number): number;
+  /** Typed text as a shown value: a bare number in the field's own unit, or any written time. */
+  parse(text: string): number | undefined;
+}
+
+/**
+ * The time format's field: a frame count in `frames`; seconds otherwise (a number box can't hold
+ * a timecode, so `timecode` shows seconds too), a frame a step. Any written time is read.
+ */
+export function clipTime(format: TimeFormat, fps: number): ClipTime {
+  const perSecond = framesPerSecond(fps);
+  const read = (text: string) => parseTime(text, fps, Number.MAX_SAFE_INTEGER);
+  if (format === "frames")
+    return {
+      unit: undefined,
+      decimals: 0,
+      step: 1,
+      shown: (f) => f,
+      frames: (n) => Math.round(n),
+      parse: read,
+    };
+  return {
+    unit: "s",
+    decimals: perSecond > 100 ? 3 : 2,
+    step: 1 / perSecond,
+    shown: (f) => f / perSecond,
+    frames: (n) => Math.round(n * perSecond),
+    parse(text) {
+      const t = text.trim();
+      // a bare number is seconds here, snapped to a frame
+      const f = /^[+-]?\d+(\.\d+)?$/.test(t)
+        ? Math.max(0, Math.round(Number(t) * perSecond))
+        : read(t);
+      return f === undefined ? undefined : f / perSecond;
+    },
+  };
+}
+
+interface Timed {
+  id: string;
+  from: number;
+  duration: number;
+}
+
+/** Every clip to start at `from`: one batch (a clip already there gets no call). */
+export function startCalls(clips: readonly Timed[], from: number): OperationCall[] {
+  return clips
+    .filter((c) => c.from !== from)
+    .map((c) => ({ type: "moveClip", payload: { clip: c.id, from } }));
+}
+
+/** Every clip to last `duration` frames, each from its own start: its end edge trimmed. */
+export function durationCalls(clips: readonly Timed[], duration: number): OperationCall[] {
+  return clips
+    .filter((c) => c.duration !== duration)
+    .map((c) => ({
+      type: "trimClip",
+      payload: { clip: c.id, edge: "end", frame: c.from + duration },
+    }));
+}
+
+/** One of the transform's members as the Transform section shows it. */
+export interface TransformField {
+  key: TransformKey;
+  /** Its name and unit, in the current language. */
+  title: () => UiText<"label">;
+  unit: () => UiText<"label">;
+  /** Stored value to shown value (a scale of 1 shows as 100%). */
+  factor: number;
+  min?: number;
+  max?: number;
+  step: number;
+}
+
+const px = () => t("inspector.unit.px");
+const percent = () => t("inspector.unit.percent");
+
+/** The transform's members in the engine's order (`TRANSFORM_KEYS`, checked by a test). */
+export const TRANSFORM_FIELDS: readonly TransformField[] = [
+  { key: "x", title: () => t("inspector.transform.x"), unit: px, factor: 1, step: 1 },
+  { key: "y", title: () => t("inspector.transform.y"), unit: px, factor: 1, step: 1 },
+  {
+    key: "scale",
+    title: () => t("inspector.transform.scale"),
+    unit: percent,
+    factor: 100,
+    min: 0,
+    step: 1,
+  },
+  {
+    key: "rotation",
+    title: () => t("inspector.transform.rotation"),
+    unit: () => t("inspector.unit.deg"),
+    factor: 1,
+    step: 1,
+  },
+  {
+    key: "opacity",
+    title: () => t("inspector.transform.opacity"),
+    unit: percent,
+    factor: 100,
+    min: 0,
+    max: 100,
+    step: 1,
+  },
+  { key: "anchorX", title: () => t("inspector.transform.anchorX"), unit: px, factor: 1, step: 1 },
+  { key: "anchorY", title: () => t("inspector.transform.anchorY"), unit: px, factor: 1, step: 1 },
+];
+
+/** A clip's transform member as stored, or the engine's default for the video's size. */
+export function transformValue(
+  transform: Readonly<Record<string, unknown>> | undefined,
+  key: TransformKey,
+  size: { width: number; height: number },
+): unknown {
+  const v = transform?.[key];
+  return v === undefined ? defaultTransform(size.width, size.height)[key] : v;
+}
+
+/** A selected clip of project.json (unvalidated: its members are read with care). */
+export interface SelectedClip {
+  clip: Readonly<Record<string, unknown>> & { id: string };
+  /** On a visual track: it draws (a transform, a component, modifiers). */
+  visual: boolean;
+}
+
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** The clips `ids` names, in the selection's order; ids not in the document are left out. */
+export function selectedClips(doc: unknown, ids: readonly string[]): SelectedClip[] {
+  if (!isRecord(doc) || !Array.isArray(doc.tracks)) return [];
+  const found = new Map<string, SelectedClip>();
+  for (const t of doc.tracks) {
+    if (!isRecord(t) || !Array.isArray(t.clips)) continue;
+    for (const c of t.clips)
+      if (isRecord(c) && typeof c.id === "string" && !found.has(c.id))
+        found.set(c.id, { clip: c as SelectedClip["clip"], visual: t.kind === "visual" });
+  }
+  return ids.flatMap((id) => {
+    const c = found.get(id);
+    return c ? [c] : [];
+  });
+}
+
+/** A value path as one key (a Set or a React key). */
+export const pathKey = (path: readonly string[]): string => JSON.stringify(path);
+
+/** At most this many places after the point, wherever a value has more. */
+const MAX_SHOWN_DECIMALS = 2;
+
+/** Places after the point of `n` as written, up to the cap. */
+function placesOf(n: number): number {
+  for (let d = 0; d < MAX_SHOWN_DECIMALS; d++)
+    if (Math.abs(n * 10 ** d - Math.round(n * 10 ** d)) < 1e-9) return d;
+  return MAX_SHOWN_DECIMALS;
+}
+
+/** How many places a number row shows: those of its step, or more if a value has them (at most
+    2), so a whole number reads whole ("10 px", never "10.00 px"). */
+export function shownDecimals(values: readonly number[], step: number): number {
+  return Math.max(placesOf(step), ...values.map(placesOf));
+}

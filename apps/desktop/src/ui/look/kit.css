@@ -84,6 +84,10 @@ textarea {
   width: var(--k-icon-lg);
   height: var(--k-icon-lg);
 }
+.k-icon--xl {
+  width: var(--k-icon-xl);
+  height: var(--k-icon-xl);
+}
 
 .k-kbd {
   font-family: var(--k-font);
@@ -2237,6 +2241,61 @@ button.k-status-item:hover {
   white-space: nowrap;
 }
 
+/* ---------- FoldHeader (look/kit/FoldHeader.tsx) ---------- */
+
+.k-fold {
+  display: flex;
+  align-items: center;
+  min-height: var(--k-control-h);
+  gap: var(--k-space-2);
+  padding-right: var(--k-space-2);
+  background: var(--k-panel-2);
+}
+.k-fold-btn {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  align-self: stretch;
+  min-width: 0;
+  gap: var(--k-space-1);
+  padding: 0 0 0 var(--k-space-2);
+  border: 0;
+  background: none;
+  color: var(--k-text);
+  font: inherit;
+  font-weight: var(--k-weight-strong);
+  text-align: left;
+  cursor: pointer;
+}
+.k-fold-btn:hover {
+  background: var(--k-hover);
+}
+.k-fold-btn:focus-visible {
+  outline: var(--k-focus);
+  outline-offset: calc(var(--k-focus-offset) * -1);
+}
+.k-fold-chevron {
+  display: inline-flex;
+  flex: none;
+  color: var(--k-dim);
+  transition: transform var(--k-dur-fast);
+}
+.k-fold[data-open="false"] .k-fold-chevron {
+  transform: rotate(-90deg);
+}
+.k-fold-title {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.k-fold-extra,
+.k-fold-badges {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+}
+
 /* ---------- Kit showcase (#kit) ---------- */
 
 .k-kit {
@@ -2363,6 +2422,12 @@ button.k-status-item:hover {
 }
 .k-kit-row--top {
   align-items: flex-start;
+}
+.k-kit-fold {
+  display: flex;
+  flex-direction: column;
+  width: var(--k-kit-tile-min);
+  gap: var(--k-space-1);
 }
 .k-kit-seclist {
   align-self: flex-start;

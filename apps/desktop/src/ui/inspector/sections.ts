@@ -1,17 +1,19 @@
 /**
  * The Inspector's section registry (M3 Task 30, design §12): every section an extension adds
- * (through the extension API's `registerInspectorSection`) with its order. Registered only for
- * now; the Inspector that shows them, in one list with Kinetic's own, comes with Task 31.
+ * (through the extension API's `registerInspectorSection`) with its order; the Inspector panel
+ * (`panels/inspector/InspectorPanel.tsx`) shows them in one list with Kinetic's own.
  *
  * Each entry keeps the owner and the API object it was registered through (its component gets it)
  * and an `appliesTo` the host made safe: it takes the page's selection, hands the extension's
  * predicate frozen copies, and answers false for a throw or anything not true or false.
  *
+ * Kinetic's own sections (Clip, Transform, content; `panels/inspector/builtin-sections.tsx`)
+ * register here too, through host code, with `host` hooks the API doesn't offer.
+ *
  * Only host code lists the registry (`inspectorSections`, `subscribeInspectorSections`): the panel
  * that draws the Inspector. Extensions register through the API and can't list it, since an entry
- * holds another extension's component and API object (Task 30B ruling). Kinetic's own sections
- * (Clip, Transform, content, modifiers; Task 31) are meant to register here too, so one list
- * holds them all by `order`.
+ * holds another extension's component and API object (Task 30B ruling). One list holds them all
+ * by `order`.
  */
 import type { FC } from "react";
 import type { ProjectSelection } from "../../shared/selection.js";
@@ -28,6 +30,20 @@ export interface InspectorSectionEntry {
   appliesTo(selection: ProjectSelection): boolean;
   readonly component: FC<{ api: KineticApi; selection: ApiSelection }>;
   readonly api: KineticApi;
+  /** Kinetic's own sections only (never through the API): a title that follows the selection
+      (the content section is titled by its component) and the counts its header's badges show. */
+  readonly host?: {
+    titleOf?(selection: ProjectSelection): string;
+    badgesOf?(selection: ProjectSelection): SectionBadges;
+  };
+}
+
+/** What a section's header badges count: findings at its values (the worst one's severity), and
+    its animated values. */
+export interface SectionBadges {
+  findings: number;
+  worst?: "error" | "warning";
+  animated: number;
 }
 
 const sections = new Map<string, InspectorSectionEntry>();

@@ -1,0 +1,59 @@
+/* The Inspector panel (panels/inspector/InspectorPanel.tsx): folding sections of rows. */
+
+.k-inspector {
+  /* a section growing past the panel moves nothing sideways */
+  scrollbar-gutter: stable;
+  /* the folds keep the clicked header in place themselves (FoldHeader); the browser's own
+     anchoring would move the list a second time */
+  overflow-anchor: none;
+}
+.k-insp-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  color: var(--k-faint);
+}
+
+.k-insp-section + .k-insp-section {
+  border-top: var(--k-line-w) solid var(--k-line);
+}
+.k-insp-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--k-space-1);
+  padding: var(--k-space-2);
+}
+.k-insp-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--k-badge-icon-slot-w);
+  align-items: center;
+  gap: var(--k-space-2);
+  min-height: var(--k-num-field-h);
+}
+.k-insp-row--named {
+  grid-template-columns: var(--k-num-name-w) minmax(0, 1fr) var(--k-badge-icon-slot-w);
+}
+.k-insp-name {
+  overflow: hidden;
+  color: var(--k-dim);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.k-insp-group {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--k-space-1);
+}
+.k-insp-group .k-insp-group,
+.k-insp-group > .k-insp-row:not(:first-child) {
+  padding-left: var(--k-space-3);
+}
+.k-insp-finding {
+  display: inline-flex;
+  justify-content: center;
+}

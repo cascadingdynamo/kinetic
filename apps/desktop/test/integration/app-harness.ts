@@ -83,9 +83,14 @@ export type ClickTarget = string | { js: string };
 export async function clickOn(
   a: Pick<AppHarness, "ui" | "zoom" | "input">,
   target: ClickTarget,
-  opts: { button?: "left" | "right" | "middle"; clickCount?: number } = {},
+  opts: {
+    button?: "left" | "right" | "middle";
+    clickCount?: number;
+    /** Keys held through the click (an Alt+click). */
+    modifiers?: KeyModifier[];
+  } = {},
 ): Promise<void> {
-  const { button = "left", clickCount = 1 } = opts;
+  const { button = "left", clickCount = 1, modifiers = [] } = opts;
   const el =
     typeof target === "string"
       ? `document.querySelector(${JSON.stringify(target)})`
@@ -116,10 +121,10 @@ export async function clickOn(
   const zoom = await a.zoom();
   const x = Math.round(m.x * zoom);
   const y = Math.round(m.y * zoom);
-  a.input({ type: "mouseMove", x, y });
+  a.input({ type: "mouseMove", x, y, modifiers });
   for (let n = 1; n <= clickCount; n++) {
-    a.input({ type: "mouseDown", x, y, button, clickCount: n });
-    a.input({ type: "mouseUp", x, y, button, clickCount: n });
+    a.input({ type: "mouseDown", x, y, button, clickCount: n, modifiers });
+    a.input({ type: "mouseUp", x, y, button, clickCount: n, modifiers });
   }
 }
 

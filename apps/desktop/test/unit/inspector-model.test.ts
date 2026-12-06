@@ -1,0 +1,239 @@
+/**
+ * The Inspector's model (`ui/panels/inspector/inspector-model.ts`, plan Task 31): which control a
+ * prop's kind gets, what several clips show for one value (common or mixed), a keyframed value at
+ * the playhead, how a unit word is shown, the Live Checks findings at a field, the edit calls for
+ * every selected clip, and the fold memory (per section kind, Alt for all).
+ */
+import { TRANSFORM_KEYS } from "@kinetic/engine";
+import { describe, expect, it, vi } from "vitest";
+import type { ApiPropDef } from "../../src/ui/extension-api/index.js";
+import {
+  clipTime,
+  controlOf,
+  createFoldMemory,
+  durationCalls,
+  type FieldPath,
+  fieldFindings,
+  selectedClips,
+  shared,
+  shownDecimals,
+  shownUnit,
+  startCalls,
+  TRANSFORM_FIELDS,
+  transformValue,
+  valueAtFrame,
+  valueCalls,
+  withMember,
+} from "../../src/ui/panels/inspector/inspector-model.js";
+
+const def = (kind: ApiPropDef["kind"]): ApiPropDef => ({
+  kind,
+  animatable: false,
+  default: null,
+  words: { title: "X" as never },
+});
+
+describe("controlOf", () => {
+  it("gives each prop kind its control", () => {
+    expect(controlOf(def("number"))).toBe("number");
+    expect(controlOf(def("int"))).toBe("number");
+    expect(controlOf(def("text"))).toBe("string");
+    expect(controlOf(def("color"))).toBe("color");
+    expect(controlOf(def("boolean"))).toBe("toggle");
+    expect(controlOf(def("select"))).toBe("select");
+    expect(controlOf(def("asset"))).toBe("asset");
+    expect(controlOf(def("object"))).toBe("object");
+    expect(controlOf(def("list"))).toBe("list");
+  });
+});
+
+describe("shared", () => {
+  it("is the value when every clip has it, mixed otherwise (JSON equality)", () => {
+    expect(shared([3, 3])).toEqual({ mixed: false, value: 3 });
+    expect(shared([{ a: [1] }, { a: [1] }])).toEqual({ mixed: false, value: { a: [1] } });
+    expect(shared([3, 4])).toEqual({ mixed: true, values: [3, 4] });
+    expect(shared([])).toEqual({ mixed: true, values: [] });
+  });
+});
+
+describe("valueAtFrame", () => {
+  it("is a static value as it is", () => {
+    expect(valueAtFrame(5, 12, "number")).toEqual({ animated: false, value: 5 });
+  });
+  it("is a keyframed value at the playhead: keys are in project frames, as the engine draws", () => {
+    const v = {
+      keyframes: [
+        { id: "k1", frame: 10, value: 0 },
+        { id: "k2", frame: 20, value: 100 },
+      ],
+    };
+    expect(valueAtFrame(v, 15, "number")).toEqual({ animated: true, value: 50 });
+    expect(valueAtFrame(v, 0, "number")).toEqual({ animated: true, value: 0 });
+  });
+});
+
+describe("shownUnit", () => {
+  it("shows a unit word short, and a fraction as a percentage", () => {
+    expect(shownUnit("pixels")).toEqual({ unit: "px", factor: 1 });
+    expect(shownUnit("degrees")).toEqual({ unit: "°", factor: 1 });
+    expect(shownUnit("percent")).toEqual({ unit: "%", factor: 1 });
+    expect(shownUnit("fraction 0–1")).toEqual({ unit: "%", factor: 100 });
+    expect(shownUnit("frames")).toEqual({ unit: "fr", factor: 1 });
+    expect(shownUnit(undefined)).toEqual({ unit: undefined, factor: 1 });
+  });
+});
+
+describe("fieldFindings", () => {
+  const problem = (clipId: string, path: (string | number)[]) => ({
+    severity: "warning" as const,
+    code: "invalid-prop" as never,
+    message: "m",
+    path,
+    clipId,
+  });
+  it("counts the findings of the selected clips at a value's path", () => {
+    const ps = [
+      problem("c1", ["tracks", 0, "clips", 1, "props", "text"]),
+      problem("c1", ["tracks", 0, "clips", 1, "props", "size"]),
+      problem("c2", ["tracks", 0, "clips", 2, "props", "text"]),
+      problem("c9", ["tracks", 0, "clips", 3, "props", "text"]),
+    ];
+    const path: FieldPath = ["props", "text"];
+    expect(fieldFindings(ps, ["c1", "c2"], path).length).toBe(2);
+    expect(fieldFindings(ps, ["c1"], ["props"]).length).toBe(2);
+    expect(fieldFindings(ps, ["c1"], ["transform", "x"]).length).toBe(0);
+  });
+});
+
+describe("valueCalls and withMember", () => {
+  it("sets the value on every selected clip, in one batch", () => {
+    expect(valueCalls(["a", "b"], ["props", "size"], 12)).toEqual([
+      { type: "setProp", payload: { clip: "a", path: ["props", "size"], value: 12 } },
+      { type: "setProp", payload: { clip: "b", path: ["props", "size"], value: 12 } },
+    ]);
+  });
+  it("changes one member of an object or list item, copying the rest", () => {
+    const o = { shadow: { x: 1, y: 2 }, list: [{ a: 1 }, { a: 2 }] };
+    expect(withMember(o, ["shadow", "y"], 5)).toEqual({ shadow: { x: 1, y: 5 }, list: o.list });
+    expect(withMember(o, ["list", "1", "a"], 9)).toEqual({
+      shadow: o.shadow,
+      list: [{ a: 1 }, { a: 9 }],
+    });
+    expect(o.shadow.y).toBe(2);
+  });
+});
+
+describe("createFoldMemory", () => {
+  it("remembers each section kind's fold, folds or opens all at once, and tells listeners", () => {
+    const m = createFoldMemory();
+    const heard = vi.fn();
+    m.subscribe(heard);
+    expect(m.folded("inspector.clip")).toBe(false);
+    m.toggle("inspector.clip");
+    expect(m.folded("inspector.clip")).toBe(true);
+    m.setAll(["inspector.clip", "inspector.transform"], true);
+    expect(m.folded("inspector.transform")).toBe(true);
+    m.setAll(["inspector.clip", "inspector.transform"], false);
+    expect(m.folded("inspector.clip")).toBe(false);
+    expect(heard).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe("clipTime", () => {
+  it("seconds (and timecode) show seconds, a frame a step; typed seconds become whole frames", () => {
+    for (const format of ["seconds", "timecode"] as const) {
+      const c = clipTime(format, 30);
+      expect(c).toMatchObject({ unit: "s", decimals: 2, step: 1 / 30 });
+      expect(c.shown(45)).toBe(1.5);
+      expect(c.frames(1.5)).toBe(45);
+      // a typed number is seconds, snapped to a frame; any written time is read too
+      expect(c.parse("1.51")).toBe(1.5);
+      expect(c.parse("60")).toBe(60);
+      expect(c.parse("00:00:01:15")).toBe(1.5);
+      expect(c.parse("x")).toBeUndefined();
+    }
+    expect(clipTime("seconds", 120).decimals).toBe(3);
+  });
+
+  it("frames show the frame count, a step of 1", () => {
+    const c = clipTime("frames", 30);
+    expect(c).toMatchObject({ unit: undefined, decimals: 0, step: 1 });
+    expect(c.shown(45)).toBe(45);
+    expect(c.frames(45)).toBe(45);
+    expect(c.parse("1.5s")).toBe(45);
+    expect(c.parse("45")).toBe(45);
+  });
+});
+
+describe("startCalls and durationCalls", () => {
+  const clips = [
+    { id: "a", from: 10, duration: 20 },
+    { id: "b", from: 50, duration: 5 },
+  ];
+  it("a start moves every clip there; a duration trims each clip's own end", () => {
+    expect(startCalls(clips, 30)).toEqual([
+      { type: "moveClip", payload: { clip: "a", from: 30 } },
+      { type: "moveClip", payload: { clip: "b", from: 30 } },
+    ]);
+    expect(durationCalls(clips, 8)).toEqual([
+      { type: "trimClip", payload: { clip: "a", edge: "end", frame: 18 } },
+      { type: "trimClip", payload: { clip: "b", edge: "end", frame: 58 } },
+    ]);
+  });
+  it("a clip already there gets no call", () => {
+    expect(startCalls(clips, 10)).toEqual([{ type: "moveClip", payload: { clip: "b", from: 10 } }]);
+    expect(durationCalls(clips, 5)).toEqual([
+      { type: "trimClip", payload: { clip: "a", edge: "end", frame: 15 } },
+    ]);
+  });
+});
+
+describe("TRANSFORM_FIELDS and transformValue", () => {
+  it("lists the transform's members in the engine's order, fractions shown as percent", () => {
+    expect(TRANSFORM_FIELDS.map((f) => f.key)).toEqual(TRANSFORM_KEYS);
+    const opacity = TRANSFORM_FIELDS.find((f) => f.key === "opacity");
+    expect(opacity).toMatchObject({
+      factor: 100,
+      min: 0,
+      max: 100,
+    });
+    expect([opacity?.title(), opacity?.unit()]).toEqual(["Opacity", "%"]);
+  });
+  it("an unset member reads as the engine's default for the video's size", () => {
+    const size = { width: 1920, height: 1080 };
+    expect(transformValue(undefined, "scale", size)).toBe(1);
+    expect(transformValue({ x: 5 }, "x", size)).toBe(5);
+    expect(transformValue({}, "anchorY", size)).toBe(540);
+  });
+});
+
+describe("selectedClips", () => {
+  const doc = {
+    tracks: [
+      { id: "v", kind: "visual", clips: [{ id: "a", from: 0, duration: 5, component: "Box" }] },
+      { id: "s", kind: "audio", clips: [{ id: "b", from: 0, duration: 5, asset: "x" }] },
+      "junk",
+    ],
+  };
+  it("the selected clips in the selection's order, each with whether it draws", () => {
+    expect(selectedClips(doc, ["b", "a", "zz"]).map((c) => [c.clip.id, c.visual])).toEqual([
+      ["b", false],
+      ["a", true],
+    ]);
+  });
+  it("nothing from a document that isn't one", () => {
+    expect(selectedClips(null, ["a"])).toEqual([]);
+    expect(selectedClips({ tracks: 3 }, ["a"])).toEqual([]);
+  });
+});
+
+describe("shownDecimals", () => {
+  it("as many as the step has, or a value needs, at most 2: whole numbers show whole", () => {
+    expect(shownDecimals([10, 120], 1)).toBe(0);
+    expect(shownDecimals([0.35], 1)).toBe(2);
+    expect(shownDecimals([12.5, 3], 1)).toBe(1);
+    expect(shownDecimals([1 / 3], 1)).toBe(2);
+    expect(shownDecimals([4], 0.25)).toBe(2);
+    expect(shownDecimals([], 1)).toBe(0);
+  });
+});

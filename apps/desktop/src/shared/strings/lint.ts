@@ -145,7 +145,7 @@ export const SMALL_WORDS: readonly string[] = [
 ];
 
 /** Units, always lower case, Title Case included ("Export at 24 fps", copy.md Numbers and units). */
-export const UNITS: readonly string[] = ["fps", "px", "ms"];
+export const UNITS: readonly string[] = ["fps", "px", "ms", "s", "fr"];
 
 /**
  * Units people write in capitals by habit ("FPS"): in capitals they are still the unit, and the
@@ -481,6 +481,24 @@ export const LINT_OPT_OUTS: LintOptOuts = {
   "kit.colorField.alphaUnit": {
     rule: "no-words",
     reason: "A unit symbol (%), like the px and em after the Inspector's other number fields.",
+  },
+  "inspector.section.both": {
+    rule: "no-words",
+    reason:
+      "Only joins the two reviewed badge words of an Inspector section (findings, animated values); a language can change the comma or the order.",
+  },
+  "inspector.field.finding": {
+    rule: "no-words",
+    reason:
+      "Only joins a finding's reviewed severity word and its message, as checks.row.name does; a language can change the colon or the order.",
+  },
+  "inspector.unit.deg": {
+    rule: "no-words",
+    reason: "A unit symbol (°) after an Inspector number, like kit.colorField.alphaUnit.",
+  },
+  "inspector.unit.percent": {
+    rule: "no-words",
+    reason: "A unit symbol (%) after an Inspector number, like kit.colorField.alphaUnit.",
   },
   "checks.row.name": {
     rule: "no-words",

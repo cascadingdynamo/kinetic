@@ -188,6 +188,7 @@
   --k-icon: 16px;
   --k-icon-sm: 14px;
   --k-icon-lg: 20px;
+  --k-icon-xl: 40px; /* a picture that stands alone (the Inspector's "nothing selected") */
   --k-icon-xs: 12px; /* a mark inside a line of small text (a Menu row's opens-elsewhere arrow) */
   /* one badge slot: as wide as the widest badge ("99+" and its icon), at the badge's text size
      (`ch` is read where it is used, which sets --k-text-xs) */

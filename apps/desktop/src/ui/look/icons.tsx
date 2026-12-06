@@ -2,12 +2,12 @@
  * Inline SVG icons (the CSP blocks icon fonts and remote images). 16x16 grid, 1.5px strokes in
  * currentColor, so an icon takes its colour from the text around it. Decorative: pair each with a
  * text label or an IconButton `label`. Every icon takes `size` ("xs" 12px, "sm" 14px, "md" 16px by default,
- * "lg" 20px; the `--k-icon*` tokens): size is a prop, never a CSS restyle. It is the only file that
+ * "lg" 20px, "xl" 40px for a picture that stands alone; the `--k-icon*` tokens): size is a prop, never a CSS restyle. It is the only file that
  * draws SVG (test/unit/look-icons.test.ts). To add one, see docs/guide/look.md ("Icons").
  */
 import { createContext, type ReactNode, useContext } from "react";
 
-export type IconSize = "xs" | "sm" | "md" | "lg";
+export type IconSize = "xs" | "sm" | "md" | "lg" | "xl";
 
 export interface IconProps {
   size?: IconSize | undefined;
@@ -131,6 +131,15 @@ export function AlertIcon({ size }: IconProps) {
       <path d="M8 2.5 14 13H2z" />
       <path d="M8 6.5v3" />
       <path d="M8 11.25v.01" />
+    </Svg>
+  );
+}
+/** A clip being clicked (the Inspector with nothing selected): a clip and a pointer on it. */
+export function SelectClipIcon({ size }: IconProps) {
+  return (
+    <Svg size={size}>
+      <rect x="1.5" y="5" width="9" height="6" rx="1" />
+      <path d="M9.5 9.5 14 11.75l-2 .6-.9 2.15z" />
     </Svg>
   );
 }

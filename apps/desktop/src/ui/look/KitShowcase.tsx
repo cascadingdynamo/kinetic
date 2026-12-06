@@ -41,6 +41,7 @@ import {
   RestartIcon,
   SafeZonesIcon,
   SearchIcon,
+  SelectClipIcon,
   SettingsIcon,
   ShieldAlertIcon,
   StepBackIcon,
@@ -60,6 +61,7 @@ import { Dialog } from "./kit/Dialog.js";
 import { DialogFoot } from "./kit/DialogFoot.js";
 import { EmptyState } from "./kit/EmptyState.js";
 import { Fieldset } from "./kit/Fieldset.js";
+import { FoldHeader } from "./kit/FoldHeader.js";
 import { HeaderRow } from "./kit/HeaderRow.js";
 import { IconButton } from "./kit/IconButton.js";
 import { InlineNumber } from "./kit/InlineNumber.js";
@@ -265,6 +267,37 @@ function ViewportDemo() {
         style={{ "--k-kit-vp-unit": view.scale } as CSSProperties}
       />
     </Viewport>
+  );
+}
+
+/** Two folding section headers (the Inspector's): one open with a finding, one folded. */
+function FoldDemo() {
+  const [open, setOpen] = useState([true, false]);
+  const toggle = (i: number) => (all: boolean) =>
+    setOpen((o) => (all ? o.map(() => !o[i]) : o.map((v, j) => (j === i ? !v : v))));
+  const keys = <KeyframeIcon shape="linear" mark="between" />;
+  return (
+    <div className="k-kit-fold" data-kit-fold>
+      <FoldHeader
+        title={u("Lower Third")}
+        open={open[0] ?? true}
+        onToggle={toggle(0)}
+        controls="kit-fold-a"
+        badges={[
+          <Badge key="w" name="findings" tone="warn" icon={<AlertIcon />} count={1} />,
+          null,
+        ]}
+        badgeWords={u("1 Live Checks finding")}
+      />
+      <FoldHeader
+        title={u("Transform")}
+        open={open[1] ?? false}
+        onToggle={toggle(1)}
+        controls="kit-fold-b"
+        badges={[null, <Badge key="k" name="animated" tone="dim" icon={keys} count={2} />]}
+        badgeWords={u("2 animated values")}
+      />
+    </div>
   );
 }
 
@@ -728,6 +761,8 @@ export function KitShowcase({
               onChange={setSection}
             />
           </span>
+          {/* Sections that fold (the Inspector): a band, the chevron first, badges always shown */}
+          <FoldDemo />
           <div className="k-kit-menu">
             <Menu
               inline
@@ -1040,6 +1075,9 @@ export function KitShowcase({
           </Tile>
           <Tile name="InfoIcon">
             <InfoIcon />
+          </Tile>
+          <Tile name="SelectClipIcon">
+            <SelectClipIcon />
           </Tile>
           <Tile name="ChevronDownIcon">
             <ChevronDownIcon />

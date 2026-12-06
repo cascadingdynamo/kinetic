@@ -1,16 +1,14 @@
 /**
- * The milestone 2 panels. Preview is the real viewer, Live Checks lists what is wrong; Timeline and Inspector are placeholders for milestone 3.
+ * The built-in panels. Preview is the real viewer, Live Checks lists what is wrong, the Inspector
+ * shows the selected clips' values (M3 Task 31); Timeline is a placeholder until M3 builds it.
  */
 import { t } from "../../shared/strings/index.js";
 import { OutputPanel } from "../output/OutputPanel.js";
 import { ChecksPanel } from "./Checks.js";
+import { InspectorPanel } from "./inspector/InspectorPanel.js";
 import { Placeholder } from "./Placeholder.js";
 import { PreviewPanel } from "./preview/PreviewPanel.js";
 import { getPanel, registerPanel } from "./registry.js";
-
-function InspectorPlaceholder() {
-  return <Placeholder id="inspector" />;
-}
 
 function TimelinePlaceholder() {
   return <Placeholder id="timeline" />;
@@ -40,7 +38,7 @@ export function registerBuiltInPanels(): void {
     get title() {
       return t("panel.inspector.title");
     },
-    component: InspectorPlaceholder,
+    component: InspectorPanel,
     defaultPlacement: "right",
   });
   registerPanel({
