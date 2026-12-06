@@ -148,7 +148,6 @@ const whole = (
   total: 0,
 });
 
-
 /**
  * The calls of a batch file's text, or the refusal of the first call that can't run: an unknown
  * or internal type, a payload of the wrong shape (named at its member, every issue), a project
