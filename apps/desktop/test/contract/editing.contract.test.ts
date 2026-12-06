@@ -29,7 +29,7 @@ import type {
   KineticApi,
   ProjectSnapshot,
 } from "../../src/ui/extension-api/index.js";
-import { noteUserInput } from "../../src/ui/extension-api/user-action.js";
+import { noteUserInput } from "../../src/ui/extension-host/user-action.js";
 import { clearHistory, gatePayload, historyEntries, undo } from "../../src/ui/history.js";
 import { inspectorSections } from "../../src/ui/inspector/sections.js";
 import { setPageComponents } from "../../src/ui/page-components.js";

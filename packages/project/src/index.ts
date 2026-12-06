@@ -38,6 +38,7 @@ export {
   V1_COLLIDING_KEYS,
   V2_COLLIDING_KEYS,
 } from "./migrate.js";
+export { registryOf } from "./operations/clips.js";
 export {
   type AddAssetPayload,
   type AddClipPayload,

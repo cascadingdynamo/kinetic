@@ -3,7 +3,7 @@
  * once, each index once, into a fresh array; never the list's own methods.
  */
 import { describe, expect, it } from "vitest";
-import { copyList } from "../../src/ui/extension-api/copy-list.js";
+import { copyList } from "../../src/ui/extension-host/copy-list.js";
 
 describe("copyList", () => {
   it("copies by index into a fresh array", () => {

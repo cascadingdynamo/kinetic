@@ -394,6 +394,71 @@ export interface ApiWords {
   readonly unit?: string;
 }
 
+/** What a value holds (since 0.6.0): the kinds of `p.*()` (docs/guide/components.md). */
+export type ApiPropKind =
+  | "text"
+  | "number"
+  | "int"
+  | "color"
+  | "boolean"
+  | "select"
+  | "asset"
+  | "list"
+  | "object";
+
+/**
+ * A prop's definition, as the Inspector draws its field (since 0.6.0): its kind, whether it can
+ * be keyframed, its default, its words, the limits its kind has, and for an object its fields
+ * (`shape`) and for a list its item (`item`), each with its own words.
+ */
+export interface ApiPropDef {
+  readonly kind: ApiPropKind;
+  readonly animatable: boolean;
+  readonly default: ApiJson;
+  readonly words: ApiWords;
+  readonly min?: number;
+  readonly max?: number;
+  readonly step?: number;
+  /** A select's choices. */
+  readonly options?: readonly string[];
+  /** A text that may hold line breaks. */
+  readonly multiline?: boolean;
+  /** An asset's kind. */
+  readonly assetKind?: "image" | "font" | "audio";
+  readonly item?: ApiPropDef;
+  readonly shape?: { readonly [name: string]: ApiPropDef };
+}
+
+/**
+ * One value of a clip the Inspector shows (since 0.6.0): its definition and its value path, where
+ * an edit writes (`["props", name]`, `["modifiers", modifierId, "props", name]`), as in
+ * `ApiSelection.focusedValue` and the value operations. An object or a list is one field.
+ */
+export interface ApiField extends ApiPropDef {
+  readonly path: readonly string[];
+}
+
+/**
+ * A group of a clip's values (since 0.6.0): the clip's content (`id` "component" for a component
+ * clip, titled by the component) or one modifier (`id` the modifier's, titled by its type and
+ * described by what it does). `known` is false when Kinetic doesn't know the component or the
+ * modifier (or hasn't loaded the project's components yet): it has no fields then.
+ */
+export interface ApiSection {
+  readonly id: string;
+  readonly words: ApiWords;
+  readonly known: boolean;
+  readonly fields: readonly ApiField[];
+}
+
+/** What the Inspector shows of a visual clip beyond its shared members (since 0.6.0). */
+export interface ApiClipSections {
+  /** The clip's content, asked of its source (ADR 0015): one section for a component clip. */
+  readonly content: readonly ApiSection[];
+  /** One section per modifier, in the clip's order. */
+  readonly modifiers: readonly ApiSection[];
+}
+
 /**
  * The machine this run is on (ADR 0012), fixed for the session: read once by Kinetic, never
  * guessed from the user agent. Windows, Ubuntu-based and Arch-based systems are equal platforms.
@@ -431,8 +496,18 @@ export interface KineticApi {
   project: {
     /** The open project, or null. The same object until the project changes. */
     get(): ProjectSnapshot | null;
-    /** Calls `onChange` when `get()` would return something new (never for playback alone). */
+    /**
+     * Calls `onChange` when `get()` would return something new (never for playback alone), and
+     * when `clipSections` may answer differently (the project's components were loaded).
+     */
     subscribe(onChange: () => void): Unregister;
+    /**
+     * What the Inspector shows of a visual clip (since 0.6.0): its content's and its modifiers'
+     * values, each with its definition, words and value path. Null with no project open, for an
+     * id no clip has, and for an audio clip. Frozen; the same object until the project, its
+     * components or the language change. Words are `api.words`' (a built-in's translated).
+     */
+    clipSections(clipId: string): ApiClipSections | null;
     /**
      * Changes the project (since 0.6.0): `calls` run in order as one batch, all or nothing, as
      * one write and one Undo step, through the same operations and history as Kinetic's own

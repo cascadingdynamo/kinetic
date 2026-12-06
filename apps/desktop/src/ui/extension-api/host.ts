@@ -4,8 +4,10 @@
  * builds; code under src/ui/extensions/ never imports this file.
  */
 
+import type { PropKind, PropMeta } from "@kinetic/engine";
 import type { ChangeResult } from "@kinetic/project";
 import type { FC } from "react";
+import type { ComponentTable } from "../../shared/component-table.js";
 import type { MachineFacts } from "../../shared/machine-facts.js";
 import { type ProjectSelection, sameSelection } from "../../shared/selection.js";
 import { CORE_SECTIONS } from "../../shared/settings/core.js";
@@ -50,6 +52,16 @@ import {
   READ_ONLY,
   refusalError,
 } from "../editing/api-batch.js";
+import { clipSectionsOf, findVisualClip } from "../extension-host/clip-sections.js";
+import { copyList } from "../extension-host/copy-list.js";
+import {
+  asCallback,
+  callbackOf,
+  commandRun,
+  listenForUserInput,
+  notByUser,
+  startedByUser,
+} from "../extension-host/user-action.js";
 import { BUILT_IN_EXTENSIONS } from "../extensions/index.js";
 import {
   applyBatchResult,
@@ -66,6 +78,7 @@ import { guarded, reportListener } from "../listeners.js";
 import type { ToastTone } from "../look/kit/Toast.js";
 import { machineFacts } from "../machine-facts.js";
 import { appendOutput } from "../output/log.js";
+import { pageComponents, subscribePageComponents } from "../page-components.js";
 import { getPanels, type Placement, registerPanel } from "../panels/registry.js";
 import { modifierPropWords, modifierWords, propWords, type Words } from "../prop-words.js";
 import { getProjectSelection, subscribeProjectSelection } from "../selection.js";
@@ -82,16 +95,18 @@ import {
 import { registerStatusItem, statusItems } from "../shell/status-items.js";
 import { type StoreState, useStore } from "../store.js";
 import { videoSizeOf } from "../video-size.js";
-import { copyList } from "./copy-list.js";
 import {
   type ApiAsset,
   type ApiCategory,
   type ApiChangeResult,
   type ApiClip,
+  type ApiClipSections,
   type ApiInspectorSection,
   type ApiMachineFacts,
   type ApiModifier,
   type ApiPlacement,
+  type ApiPropDef,
+  type ApiPropKind,
   type ApiRefusal,
   type ApiSelection,
   type ApiSetting,
@@ -109,14 +124,6 @@ import {
   type ProjectSnapshot,
   type Unregister,
 } from "./index.js";
-import {
-  asCallback,
-  callbackOf,
-  commandRun,
-  listenForUserInput,
-  notByUser,
-  startedByUser,
-} from "./user-action.js";
 
 // Contract checks at compile time: the public copies must stay equal to the internal types.
 // If the app adds or drops one, typecheck fails here, not inside a feature built on the API.
@@ -164,6 +171,14 @@ void sameAgent;
 void kindWithin;
 void sameKindTypes;
 void apiTextIsNotUiText;
+// Clip sections (0.6.0): the API's copies of the engine's prop kinds and asset kinds.
+const samePropKind: Same<ApiPropKind, PropKind> = true;
+const sameAssetKind: Same<
+  NonNullable<ApiPropDef["assetKind"]>,
+  NonNullable<PropMeta["assetKind"]>
+> = true;
+void samePropKind;
+void sameAssetKind;
 // Editing (0.6.0): the API's copies of the selection, the refusal and the change result.
 const sameSelectionType: Same<ApiSelection, ProjectSelection> = true;
 const sameRefusal: Same<ApiRefusal, BatchRefusal> = true;
@@ -286,9 +301,12 @@ function subscribeProject(onChange: () => void): Unregister {
   };
   const offStore = useStore.subscribe(check);
   const offHistory = subscribeHistory(check);
+  // the snapshot stays, but clipSections may answer differently once components are described
+  const offComponents = subscribePageComponents(onChange);
   return () => {
     offStore();
     offHistory();
+    offComponents();
   };
 }
 
@@ -905,6 +923,11 @@ function buildApi(owner: string, deps: HostDeps, name?: string): { api: KineticA
     throw new Error(`${what} must be text from api.t of "${owner}"`);
   };
   const live = new Set<Unregister>();
+  /** `project.clipSections` answers by the store's clip object (a changed clip is a new one). */
+  const sectionsCache = new WeakMap<
+    object,
+    { table: ComponentTable | null; locale: string; sections: ApiClipSections }
+  >();
   /** Set by `undo`: the extension has stopped (deactivated, or failed to start, maybe after an
       await). From then on nothing it asks for stays: a registration throws, and a subscription
       is removed at once. */
@@ -994,6 +1017,21 @@ function buildApi(owner: string, deps: HostDeps, name?: string): { api: KineticA
     },
     project: {
       get: currentSnapshot,
+      clipSections(clipId) {
+        // a read, but its words become the owner's texts: not once stopped (as api.words)
+        alive();
+        const project = useStore.getState().project;
+        const clip = project ? findVisualClip(project.load.project, clipId) : undefined;
+        if (!clip) return null;
+        // the same object while the clip, the components and the language are the same
+        const table = pageComponents();
+        const locale = currentLocale();
+        const hit = sectionsCache.get(clip);
+        if (hit && hit.table === table && hit.locale === locale) return hit.sections;
+        const sections = deepFreeze(clipSectionsOf(clip, table, (w) => ownWords(owner, w)));
+        sectionsCache.set(clip, { table, locale, sections });
+        return sections;
+      },
       subscribe: (onChange) =>
         track(subscribeProject(guarded(callbackOf(onChange), `project.subscribe of "${owner}"`))),
       async applyOperations(calls, options) {

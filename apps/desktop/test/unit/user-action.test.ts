@@ -10,7 +10,7 @@ import {
   noteUserInput,
   ownerOfTarget,
   startedByUser,
-} from "../../src/ui/extension-api/user-action.js";
+} from "../../src/ui/extension-host/user-action.js";
 
 afterEach(() => {
   noteUserInput({ isTrusted: true, target: null });

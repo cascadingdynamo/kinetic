@@ -89,7 +89,7 @@ export const trackOf = (by: ChangeBy): Track =>
   by === "outside" || by.startsWith("agent:") ? "others" : "you";
 
 /** A batch's track: the one its caller decided (an extension's: whether the user started it,
-    `extension-api/user-action.ts`), else by who made it. */
+    `extension-host/user-action.ts`), else by who made it. */
 const trackOfBatch = (o: Pick<BatchOptions, "by" | "track">): Track => o.track ?? trackOf(o.by);
 
 /** The file's bytes before and after a write, as main hashed them (`ProjectWriteExact`). */

@@ -10,8 +10,8 @@ import {
   publicOperationTypes,
   type Refusal,
 } from "@kinetic/project";
-import { copyList } from "../extension-api/copy-list.js";
 import type { ApiRefusal } from "../extension-api/index.js";
+import { copyList } from "../extension-host/copy-list.js";
 
 const obj = (v: unknown): Record<string, unknown> | null =>
   typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null;

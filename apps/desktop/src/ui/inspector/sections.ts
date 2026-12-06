@@ -6,6 +6,12 @@
  * Each entry keeps the owner and the API object it was registered through (its component gets it)
  * and an `appliesTo` the host made safe: it takes the page's selection, hands the extension's
  * predicate frozen copies, and answers false for a throw or anything not true or false.
+ *
+ * Only host code lists the registry (`inspectorSections`, `subscribeInspectorSections`): the panel
+ * that draws the Inspector. Extensions register through the API and can't list it, since an entry
+ * holds another extension's component and API object (Task 30B ruling). Kinetic's own sections
+ * (Clip, Transform, content, modifiers; Task 31) are meant to register here too, so one list
+ * holds them all by `order`.
  */
 import type { FC } from "react";
 import type { ProjectSelection } from "../../shared/selection.js";
@@ -33,8 +39,10 @@ function changed(): void {
   notifyAll(listeners, "inspector sections");
 }
 
-/** Registers a section; returns a function that removes it (a no-op once it is gone). */
-export function registerInspectorSection(s: InspectorSectionEntry): () => void {
+/** Registers a frozen copy of a section; returns a function that removes it (a no-op once it is
+    gone). */
+export function registerInspectorSection(entry: InspectorSectionEntry): () => void {
+  const s: InspectorSectionEntry = Object.freeze({ ...entry });
   if (sections.has(s.id)) throw new Error(`Inspector section "${s.id}" is already registered`);
   sections.set(s.id, s);
   changed();
