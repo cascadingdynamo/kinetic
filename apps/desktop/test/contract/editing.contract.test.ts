@@ -563,7 +563,7 @@ describe("whose track an extension's batch is on (the user started it, or not)",
     expect(seen).toEqual(["agent:helper"]);
   });
 
-  it("a command that hasn't settled stops being the user's once they press elsewhere", async () => {
+  it("a command that hasn't settled stays the user's wherever they press, until it settles (Q6)", async () => {
     open();
     const api = apiWithLabel();
     let release!: () => void;
@@ -583,12 +583,15 @@ describe("whose track an extension's batch is on (the user started it, or not)",
     const done = runCommand("ext.mode");
     await edit();
     expect(trackOfLast()).toBe("you");
-    // a click in Kinetic's own Timeline
+    // a click in Kinetic's own Timeline doesn't end it
     noteUserInput({ isTrusted: true, target: { closest: () => null } });
     await api.project.applyOperations([move("box", 210)], label());
-    expect(trackOfLast()).toBe("others");
+    expect(trackOfLast()).toBe("you");
     release();
     await done;
+    // settled: the owner's edits are no longer the user's
+    await api.project.applyOperations([move("box", 220)], label());
+    expect(trackOfLast()).toBe("others");
   });
 
   it("the others' when an agent or another extension runs its command while the user's own run of it is open", async () => {

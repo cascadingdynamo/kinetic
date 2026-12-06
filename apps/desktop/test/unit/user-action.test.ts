@@ -80,59 +80,37 @@ describe("startedByUser", () => {
     expect(seen).toEqual([false, false, false, true]);
   });
 
-  it("a press outside the owner's UI ends a command that hasn't settled (R2)", async () => {
+  it("a slow command the user started stays the user's until it settles, wherever they press (Q6)", async () => {
     let release!: () => void;
     const run = commandRun("a", () => new Promise<void>((r) => (release = r)));
     const done = run();
-    // a press in its own panel keeps it the user's
     noteUserInput({ isTrusted: true, target: inside("data-panel-host", "a.panel") });
     expect(startedByUser("a")).toBe(true);
-    // a script's event changes nothing
-    noteUserInput({ isTrusted: false, target: null });
+    // a press anywhere else (Kinetic's own UI, another extension's) no longer ends it
+    noteUserInput({
+      isTrusted: true,
+      target: inside("data-panel-host", "b.panel"),
+    });
     expect(startedByUser("a")).toBe(true);
-    // a press anywhere else (Kinetic's own UI, another extension's) ends it
-    noteUserInput({ isTrusted: true, target: inside("data-panel-host", "b.panel") });
-    expect(startedByUser("a")).toBe(false);
     release();
     await done;
     expect(startedByUser("a")).toBe(false);
   });
 
-  it("a held key's auto-repeat is no new press: it neither ends a run nor moves the last press (M1)", () => {
-    let release!: () => void;
-    const run = commandRun("a", () => new Promise<void>((r) => (release = r)));
+  it("a held key's auto-repeat is no new press: the last press stays where it was (M1)", () => {
+    vi.stubGlobal("navigator", { userActivation: { isActive: true } });
     noteUserInput({ isTrusted: true, target: inside("data-panel-host", "a.panel") });
-    void run();
-    // the shortcut's key, still held, repeats after the run began, wherever focus is
-    noteUserInput({
-      isTrusted: true,
-      target: null,
-      timeStamp: performance.now() + 1,
-      repeat: true,
-    });
+    noteUserInput({ isTrusted: true, target: null, repeat: true });
     expect(startedByUser("a")).toBe(true);
-    release();
+    noteUserInput({ isTrusted: true, target: null });
+    expect(startedByUser("a")).toBe(false);
   });
 
-  it("the press that ran a command doesn't end it, though it is noted after the run began", () => {
-    const pressedAt = performance.now();
-    let seen: boolean | undefined;
-    const run = commandRun("a", () => {
-      // a shortcut's handler runs it before a later listener notes the same key press
-      noteUserInput({ isTrusted: true, target: null, timeStamp: pressedAt });
-      seen = startedByUser("a");
-    });
-    run();
-    expect(seen).toBe(true);
-  });
-
-  it("a later run still counts after a press ended an earlier one; each run ends on its own", async () => {
+  it("each run ends on its own, when it settles", async () => {
     let releaseFirst!: () => void;
     let releaseSecond!: () => void;
     const first = commandRun("a", () => new Promise<void>((r) => (releaseFirst = r)))();
-    noteUserInput({ isTrusted: true, target: null, timeStamp: performance.now() });
     const second = commandRun("a", () => new Promise<void>((r) => (releaseSecond = r)))();
-    expect(startedByUser("a")).toBe(true);
     releaseFirst();
     await first;
     expect(startedByUser("a")).toBe(true);

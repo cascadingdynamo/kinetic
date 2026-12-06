@@ -5,9 +5,9 @@
  *
  * The user started it when, and only when, outside any host callback:
  * 1. one of the owner's own commands the user ran is running (from the palette, a menu, a shortcut
- *    or a button), from its call until the promise it returns settles or the user presses
- *    something outside the owner's UI, whichever comes first (a command that never settles can't
- *    keep the owner "the user"). A command an agent runs (`runCommand(id, { by: "agent:<name>" })`)
+ *    or a button), from its call until the promise it returns settles, wherever the user presses
+ *    meanwhile (owner, 2026-12-06, Q6: a slow command stays the user's until it settles). A
+ *    command an agent runs (`runCommand(id, { by: "agent:<name>" })`)
  *    never counts, nor one another extension runs through `api.runCommand` outside an action the
  *    user started (`by: "extension:<owner>"`); or
  * 2. the page has transient user activation (`navigator.userActivation.isActive`, which script
@@ -53,30 +53,18 @@ export function ownerOfTarget(target: unknown): string | null {
 }
 
 /**
- * Records where a trusted pointer or key press landed (exported for tests), and ends every
- * command run of another owner that started before the press (`timeStamp`, the event's time on the
- * `performance.now()` clock): the user moved on. A run the same press started (a shortcut's handler
- * may run before this listener) has a later start, so it stays. A held key's auto-repeat is no
- * new press and is ignored.
+ * Records where a trusted pointer or key press landed (exported for tests): rule 2's last press. A
+ * held key's auto-repeat is no new press and is ignored. A press never ends a command run (Q6).
  */
 export function noteUserInput(e: {
   isTrusted: boolean;
   target: unknown;
-  timeStamp?: number;
   /** A held key's auto-repeat (`KeyboardEvent.repeat`). */
   repeat?: boolean;
 }): void {
-  // an auto-repeat is the same press still held (often the shortcut that ran the command),
-  // not the user moving on
+  // an auto-repeat is the same press still held (often the shortcut that ran the command)
   if (!e.isTrusted || e.repeat === true) return;
   lastInputOwner = ownerOfTarget(e.target);
-  // no time (a test's plain object): after every run so far
-  const at = typeof e.timeStamp === "number" ? e.timeStamp : Number.POSITIVE_INFINITY;
-  for (const [owner, runs] of running) {
-    if (owner === lastInputOwner) continue;
-    for (const [run, started] of runs) if (started < at) runs.delete(run);
-    if (runs.size === 0) running.delete(owner);
-  }
 }
 
 /** Starts listening for presses once (the page; nothing in Node). */
@@ -123,8 +111,8 @@ export function callbackOf<A extends unknown[], R>(fn: (...a: A) => R): (...a: A
 }
 
 /**
- * An owner's command `run`, wrapped: while it runs (until its promise settles, or a press outside
- * the owner's UI) the owner's batches are the user's. `ranBy` names who runs it when that isn't
+ * An owner's command `run`, wrapped: while it runs (until its promise settles) the owner's
+ * batches are the user's. `ranBy` names who runs it when that isn't
  * the user (the command registry's `runBy`: an agent, or another extension on its own); such a
  * run never counts.
  */
