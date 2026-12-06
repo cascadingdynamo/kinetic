@@ -14,6 +14,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   type FileIo,
   ioOf,
+  jsonFileText,
   numberedName,
   parseJsonText,
   placeAtFree,
@@ -328,5 +329,15 @@ describe("parseJsonText", () => {
     );
     expect(() => parseJsonText(`{"a": ${"[".repeat(n)}${"]".repeat(n)}}`)).toThrow(SyntaxError);
     expect(parseJsonText('\uFEFF{"a": [[1]]}')).toEqual({ a: [[1]] });
+  });
+});
+
+describe("jsonFileText", () => {
+  it("refuses data nested so deep the file wouldn't read again; anything else as written (#263)", () => {
+    const nested = (n: number) => JSON.parse(`{"a": ${"[".repeat(n)}${"]".repeat(n)}}`) as unknown;
+    // the file's root is level 1: 999 arrays under it reach level 1000, the most parseJsonText takes
+    expect(parseJsonText(jsonFileText(nested(999)))).toEqual(nested(999));
+    expect(() => jsonFileText(nested(1000))).toThrow(/^The file would be nested too deep/);
+    expect(jsonFileText({ a: 1 })).toBe('{\n  "a": 1\n}\n');
   });
 });

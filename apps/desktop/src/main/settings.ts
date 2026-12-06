@@ -4,7 +4,7 @@
  * is migrated first, once (`settings-migrate.ts`). Loading never stops the app.
  */
 
-import { MAX_PAYLOAD_DEPTH, tooDeepProblem } from "@kinetic/engine";
+import { MAX_JSON_DEPTH, MAX_PAYLOAD_DEPTH, tooDeepProblem } from "@kinetic/engine";
 import { isPlainJson, isWritableJson, prefCallOf } from "@kinetic/project";
 import { type Notice, sameNotice } from "../shared/notices.js";
 import { CORE_SETTINGS, LANGUAGE_ID } from "../shared/settings/core.js";
@@ -146,8 +146,15 @@ export interface JsonRule {
   zero: boolean;
 }
 
-/** A value written with JSON.stringify (settings, state). */
-export const PLAIN_VALUE: JsonRule = { maxDepth: MAX_PAYLOAD_DEPTH, zero: false };
+/**
+ * A setting value: it sits two levels into its file (`values.<id>` in a settings file, `set.<id>`
+ * in its pending file, `prefs.<id>` in project.json), and the file must load again
+ * (`parseJsonText` and `parseProjectText` refuse one nested past `MAX_JSON_DEPTH`, #263).
+ */
+export const SETTING_VALUE: JsonRule = { maxDepth: MAX_JSON_DEPTH - 2, zero: false };
+/** A state patch is the top of the state file (`{ field: value }`); in its pending file each
+    field is one level deeper (`set.<field>`). */
+export const STATE_PATCH: JsonRule = { maxDepth: MAX_JSON_DEPTH - 1, zero: false };
 /** An operation's payload: the project's rule (-0 kept), as deep as `applyOperation` takes. */
 export const PROJECT_PAYLOAD: JsonRule = { maxDepth: MAX_PAYLOAD_DEPTH, zero: true };
 
@@ -155,14 +162,14 @@ export const PROJECT_PAYLOAD: JsonRule = { maxDepth: MAX_PAYLOAD_DEPTH, zero: tr
  * Throws unless `value` is plain JSON (it comes back from JSON deep-equal: no undefined, NaN,
  * Infinity, Date, BigInt, Map...; -0 only under a rule that allows it) of at most `cap` bytes,
  * nested no deeper than the rule's `maxDepth`. So what is stored is what a restart reads, and a
- * value that can't be written never reaches the file (nor uses up the once-a-session save-failed
- * notice).
+ * value that can't be written, or would make its file unreadable, never reaches the file (nor
+ * uses up the once-a-session save-failed notice).
  */
 export function checkPlainJson(
   value: unknown,
   cap: number,
   what: string,
-  rule: JsonRule = PLAIN_VALUE,
+  rule: JsonRule = SETTING_VALUE,
 ): void {
   // first, so a value nested too deep gets that reason (#263), not "must be plain JSON"
   const deep = tooDeepProblem(value, `${what}: the value`, rule.maxDepth);

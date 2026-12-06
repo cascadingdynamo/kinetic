@@ -257,6 +257,35 @@ describe("state:get and state:update", () => {
   });
 });
 
+describe("a value nested so deep its file wouldn't load again (#263 review)", () => {
+  /** An array nested `n` levels. */
+  const nested = (n: number) => JSON.parse(`${"[".repeat(n)}${"]".repeat(n)}`) as unknown;
+
+  it("is refused, and the files read back with every other value intact", async () => {
+    await start([]);
+    await call("settings:set", ui, "user", "kinetic.appearance.uiScale", 1.5);
+    await call("state:update", ui, { recent: ["/a"] });
+    await expect(call("settings:set", ui, "user", "acme.a.deep", nested(1010))).rejects.toThrow(
+      /nested too deep/,
+    );
+    await expect(call("state:update", ui, { layout: nested(1010) })).rejects.toThrow(
+      /nested too deep/,
+    );
+    // the deepest allowed still loads: a value sits two levels into its file (values.<id>, and
+    // set.<field> in a pending file), so 998 levels under it reach the 1000 a file may hold
+    await expect(call("state:update", ui, { layout: nested(999) })).rejects.toThrow(/too deep/);
+    await call("settings:set", ui, "user", "acme.a.deepest", nested(998));
+    await call("state:update", ui, { layout: nested(998) });
+    await whenBackupsWritten();
+    const stores = await SettingsStores.load(dir);
+    expect(stores.user.values()).toMatchObject({
+      "kinetic.appearance.uiScale": 1.5,
+      "acme.a.deepest": nested(998),
+    });
+    expect(stores.state.get()).toMatchObject({ recent: ["/a"], layout: nested(998) });
+  });
+});
+
 describe("settings:notice", () => {
   it("hands out each notice once, as a key, then null", async () => {
     const h = await start([{ key: "settings.notice.reset" }, { key: "settings.notice.badValues" }]);

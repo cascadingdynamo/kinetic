@@ -9,7 +9,7 @@ import { randomBytes } from "node:crypto";
 import { readlinkSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import * as fsp from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
-import { MAX_JSON_DEPTH, tooDeepProblem } from "@kinetic/engine";
+import { MAX_JSON_DEPTH, tooDeepAt, tooDeepProblem } from "@kinetic/engine";
 
 /**
  * The one seam for the app's file work: the settings stores, the migration and the project
@@ -417,13 +417,24 @@ export async function syncFolder(dir: string): Promise<void> {
  * old one. A symlinked file is written through to its target, so the link stays (a dotfiles
  * setup), and the file keeps its mode.
  */
+/**
+ * The text of a JSON file Kinetic writes (settings, state, pending changes): two-space indent and
+ * a final newline. Throws, writing nothing, for data nested so deep that `parseJsonText` would
+ * refuse the file (#263): one value must never make its whole file unreadable at the next start.
+ */
+export function jsonFileText(data: unknown): string {
+  if (tooDeepAt(data, MAX_JSON_DEPTH) !== null)
+    throw new Error(`The file would be nested too deep (over ${MAX_JSON_DEPTH} levels)`);
+  return `${JSON.stringify(data, null, 2)}\n`;
+}
+
 export async function writeJsonAtomic(
   dir: string,
   name: string,
   data: unknown,
   io: FileIo,
 ): Promise<void> {
-  await writeTextAtomic(join(dir, name), `${JSON.stringify(data, null, 2)}\n`, io);
+  await writeTextAtomic(join(dir, name), jsonFileText(data), io);
 }
 
 /**
@@ -503,7 +514,7 @@ export function writeJsonSync(
   }
   const tmp = `${file}.${process.pid}.sync.tmp`;
   try {
-    writeFileSync(tmp, `${JSON.stringify(data, null, 2)}\n`);
+    writeFileSync(tmp, jsonFileText(data));
     for (let attempt = 0; ; attempt++) {
       try {
         io.renameSync(tmp, file);

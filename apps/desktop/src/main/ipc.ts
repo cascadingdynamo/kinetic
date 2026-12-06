@@ -79,6 +79,7 @@ import {
   PROJECT_PAYLOAD,
   projectPrefProblem,
   type SettingsService,
+  STATE_PATCH,
 } from "./settings.js";
 import {
   DEFAULT_EXPORT_NAME,
@@ -272,7 +273,7 @@ export function checkStatePatch(patch: unknown): Partial<AppState> {
     if (key === "version" || !Object.hasOwn(StateSchema.shape, key))
       throw new Error(`state:update: unknown field ${key}`);
   }
-  checkPlainJson(patch, MAX_STATE_PATCH_BYTES, "state:update");
+  checkPlainJson(patch, MAX_STATE_PATCH_BYTES, "state:update", STATE_PATCH);
   return patch as Partial<AppState>;
 }
 const CLIPBOARD_MAX = 1024 * 1024;
