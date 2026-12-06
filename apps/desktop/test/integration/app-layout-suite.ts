@@ -34,7 +34,6 @@ afterEach(async () => {
   for (const d of dirs.splice(0)) removeTestDir(d);
 });
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const until = (a: AppHarness, js: string) => a.waitFor(js);
 function dblclick(a: AppHarness, x: number, y: number) {
   for (const clickCount of [1, 2]) {
@@ -1204,14 +1203,12 @@ export const defineLayoutTests = (sizes: readonly (readonly [number, number])[])
         a,
         `window.kinetic.settings.all().then(s => s.user["kinetic.layout.presets"] ?? []).then(p => p.some(x => x.name === 'Mine'))`,
       );
-      await sleep(350); // the menu bar ignores a click on the title of a menu that just closed
       await openMenuBar(a, "Layout");
       expect(await menuLabels(a)).toContain("“Mine” Layout");
       press(a, "Escape");
 
       // E24: the same name again turns Save into Replace and shows the hint, in place: the button
       // keeps its width and the hint its line, so nothing in the dialog moves
-      await sleep(350);
       await openMenuBar(a, "Layout");
       await clickMenuItem(a, "Save Layout Preset…");
       await until(a, "document.activeElement?.tagName === 'INPUT'");

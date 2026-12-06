@@ -84,7 +84,10 @@ export function MenuBar() {
   // Opening or closing a project changes which commands are available (e.g. Playback).
   const hasProject = useStore((s) => s.project !== null);
   const [open, setOpen] = useState<Open | null>(null);
-  const closedAt = useRef<{ category: CommandCategory; t: number } | null>(null);
+  // The title pressed while its own menu was open: that press closes the menu (the menu's
+  // pointerdown outside), and its click must not open it again. Known from the press itself,
+  // never from a time window, so a click after Escape or after a choice always opens.
+  const pressedOpen = useRef<CommandCategory | null>(null);
   const buttons = useRef(new Map<CommandCategory, HTMLButtonElement>());
 
   const categories = useMemo(() => {
@@ -100,12 +103,7 @@ export function MenuBar() {
     const r = buttons.current.get(category)?.getBoundingClientRect();
     if (r) setOpen({ category, at: { x: r.left, y: r.bottom + 2 } });
   };
-  const close = () => {
-    setOpen((o) => {
-      if (o) closedAt.current = { category: o.category, t: performance.now() };
-      return null;
-    });
-  };
+  const close = () => setOpen(null);
   const step = (dir: 1 | -1) => {
     if (!open) return;
     const i = categories.indexOf(open.category);
@@ -138,11 +136,15 @@ export function MenuBar() {
           // A click does not move focus here, so after a menu closes Space plays again instead of
           // re-opening this menu (Tab and the keyboard still reach the titles).
           onMouseDown={(e) => e.preventDefault()}
+          onPointerDown={() => {
+            // `open` is still this render's: the menu's own pointerdown closing it hasn't drawn
+            pressedOpen.current = open?.category === category ? category : null;
+          }}
           onClick={() => {
-            const last = closedAt.current;
-            closedAt.current = null;
-            // The click that closes an open menu (pointerdown outside) must not reopen it.
-            if (last?.category === category && performance.now() - last.t < 300) return;
+            const closing = pressedOpen.current === category;
+            pressedOpen.current = null;
+            // The click whose press closed this very menu must not reopen it.
+            if (closing) return;
             openMenu(category);
           }}
           onPointerEnter={() => {
