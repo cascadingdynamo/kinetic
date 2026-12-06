@@ -19,8 +19,10 @@ interface ViewModule {
   createCodeView: typeof createCodeView;
 }
 
-/** CodeMirror's English phrases (its own keys) to the app's strings. */
-function phrases(): Record<string, string> {
+/** CodeMirror's English phrases (its own keys) to the app's strings, in the page's language:
+    every phrase the bundled code view says (code-view-phrases.test.ts bundles it and checks, so
+    an update or a package that adds one fails there). */
+export function codeMirrorPhrases(): Record<string, string> {
   return {
     "Fold line": t("code.view.foldLine"),
     "Unfold line": t("code.view.unfoldLine"),
@@ -30,8 +32,6 @@ function phrases(): Record<string, string> {
     "Unfolded lines": t("code.view.unfoldedLines"),
     to: t("code.view.lineRangeTo"),
     "Selection deleted": t("code.view.selectionDeleted"),
-    "Control character": t("code.view.controlCharacter"),
-    close: t("code.view.close"),
   };
 }
 
@@ -49,5 +49,5 @@ export async function loadCodeView(): Promise<CreateCodeView> {
     throw e;
   });
   const mod = await loading;
-  return (parent, o) => mod.createCodeView(parent, { ...o, phrases: phrases() });
+  return (parent, o) => mod.createCodeView(parent, { ...o, phrases: codeMirrorPhrases() });
 }

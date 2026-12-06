@@ -384,6 +384,11 @@ describe("command registry", () => {
     handle(key("y", { ctrlKey: true }, lending));
     handle(key("ArrowRight", {}, lending));
     expect([undoRun, redoRun, step].map((f) => f.mock.calls.length)).toEqual([0, 0, 0]);
+    // the clipboard keys are the field's even when the app binds them (a future Copy of clips)
+    const copy = vi.fn();
+    reg(cmd("copyClips", { shortcut: "Ctrl+C", run: copy }));
+    handle(key("c", { ctrlKey: true }, lending));
+    expect(copy).not.toHaveBeenCalled();
     // the other track's undo is not the field's own key
     handle(key("z", { ctrlKey: true, altKey: true }, lending));
     expect(others).toHaveBeenCalledTimes(1);

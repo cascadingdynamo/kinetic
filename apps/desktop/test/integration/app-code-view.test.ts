@@ -46,7 +46,7 @@ async function mount(
     host.id = "cv-host";
     host.style.cssText = "position:fixed;left:40px;top:40px;width:720px;height:420px;z-index:5000";
     doc.body.append(host);
-    const told = { changes: [], saves: [] };
+    const told = { changes: [], saves: [], held: [] };
     const handle = create(host, {
       doc: ${JSON.stringify(doc)},
       language: "typescript",
@@ -54,6 +54,7 @@ async function mount(
       label: "components/Title.ts",
       onChange: (d) => told.changes.push(d),
       onSave: (d) => told.saves.push(d),
+      onOutsideHeld: (d) => told.held.push(d),
     });
     window.__cv = { handle, host, doc, ...told, told };
     return true;
@@ -67,7 +68,14 @@ const told = async () =>
   (await app.ui("JSON.parse(JSON.stringify(window.__cv.told))")) as {
     changes: string[];
     saves: string[];
+    held: string[];
   };
+/** Resolves once a page timer of `ms` set now has run: every timer due before it (the save
+    pause's) has run too. */
+const pastPageTimers = async (ms: number) => {
+  await app.ui(`window.__past = false; setTimeout(() => { window.__past = true; }, ${ms}); true`);
+  await app.waitFor("window.__past === true", { timeoutMs: 5000 });
+};
 
 describe("the shared code view", () => {
   it("loads as its own module, on first use", async () => {
@@ -80,7 +88,9 @@ describe("the shared code view", () => {
   });
 
   it("read: no caret and nothing to type into, but the text selects and copies", async () => {
-    const doc = lines(200);
+    // a long line first, wider than the view, to scroll sideways (CodeMirror sizes the width by
+    // the lines it has drawn)
+    const doc = `// ${"wide ".repeat(80)}\n${lines(200)}`;
     await mount("read", doc);
     expect(
       await app.ui(
@@ -102,10 +112,25 @@ describe("the shared code view", () => {
     await app.settle();
     expect(await text()).toBe(doc);
     expect(await app.clipboardText()).toBe(doc);
-    // the paging keys scroll it (no caret to move)
+    // the paging keys, End and Home scroll it (no caret to move), never the Preview's frames
     const scroller = `${HOST}.querySelector(".cm-scroller")`;
+    const frame = async () =>
+      (await app.ui("window.__kineticPreview.store.getState().frame")) as number;
+    const before = await frame();
     press(app, "PageDown");
     await app.waitFor(`${scroller}.scrollTop > 0`);
+    press(app, "End");
+    await app.waitFor(
+      `${scroller}.scrollTop >= ${scroller}.scrollHeight - ${scroller}.clientHeight - 1`,
+    );
+    press(app, "Home");
+    await app.waitFor(`${scroller}.scrollTop === 0`);
+    // (Electron's key names: Right and Left are the arrows)
+    press(app, "Right");
+    await app.waitFor(`${scroller}.scrollLeft > 0`);
+    press(app, "Left");
+    await app.waitFor(`${scroller}.scrollLeft === 0`);
+    expect(await frame()).toBe(before);
   });
 
   it("edit: tells each change, saves after a pause, and its Ctrl+Z is its own", async () => {
@@ -155,8 +180,9 @@ describe("the shared code view", () => {
     await app.ime({ compose: "かん" });
     await app.settle();
     expect(await text()).toBe("aかん");
-    // mid-composition nothing is told (the gate's unit test shows the save waits too)
-    expect(await told()).toEqual({ changes: [], saves: [] });
+    // mid-composition nothing is told, and past the save pause still nothing is saved
+    await pastPageTimers(800);
+    expect(await told()).toEqual({ changes: [], saves: [], held: [] });
     await app.ime({ commit: "漢" });
     await app.waitFor("window.__cv.told.changes.length > 0");
     await app.waitFor("window.__cv.told.saves.length > 0", { timeoutMs: 5000 });
@@ -164,6 +190,55 @@ describe("the shared code view", () => {
     expect(t.changes.at(-1)).toBe("a漢");
     expect([...t.changes, ...t.saves].filter((d) => d.includes("か"))).toEqual([]);
     expect(t.saves).toEqual(["a漢"]);
+  });
+
+  it("edit: an outside text that comes mid-composition never takes the composed text: the user's is told first, then it's handed back (25A review I2)", async () => {
+    await mount("edit", "a");
+    await app.ui("window.__cv.handle.focus(); true");
+    press(app, "End", ["control"]);
+    await app.settle();
+    await app.ime({ compose: "か" });
+    await app.settle();
+    expect(await app.ui(`window.__cv.handle.setDoc("outside")`)).toBe("held");
+    await app.ime({ commit: "漢" });
+    await app.waitFor("window.__cv.told.held.length > 0");
+    const t = await told();
+    expect(t.changes.at(-1)).toBe("a漢");
+    expect(t.held).toEqual(["outside"]);
+    expect(await text()).toBe("a漢");
+  });
+
+  it("edit: closing the view saves the typing it hadn't saved yet (25A review I5)", async () => {
+    await mount("edit", "abc");
+    await app.ui("window.__cv.handle.focus(); true");
+    press(app, "End", ["control"]);
+    typeText(app, "x");
+    await app.settle();
+    await app.ui("window.__cv.handle.destroy(); true");
+    expect((await told()).saves).toEqual(["abcx"]);
+  });
+
+  it("edit: a CRLF file stays CRLF: typing and saving give CRLF back, and an outside CRLF text keeps the scroll (25A review I1)", async () => {
+    const doc = `${lines(500).split("\n").join("\r\n")}\r\n`;
+    await mount("edit", doc);
+    await app.ui("window.__cv.handle.focus(); true");
+    press(app, "End", ["control"]);
+    typeText(app, "z");
+    await app.settle();
+    expect(await text()).toBe(`${doc}z`);
+    expect((await told()).changes.at(-1)).toBe(`${doc}z`);
+    await app.ui("window.__cv.handle.flush(); true");
+    expect((await told()).saves.at(-1)).toBe(`${doc}z`);
+    const scroller = `${HOST}.querySelector(".cm-scroller")`;
+    await app.ui(`${scroller}.scrollTop = 4000; true`);
+    await app.settle();
+    const top = await app.ui(`${scroller}.scrollTop`);
+    const next = `${doc.replace("line 499", "line 499!")}z`;
+    await app.ui(`window.__cv.handle.setDoc(${JSON.stringify(next)}); true`);
+    await app.settle();
+    expect(await app.ui(`${scroller}.scrollTop`)).toBe(top);
+    expect(await text()).toBe(next);
+    expect(await app.ui("window.__cv.handle.getDoc().includes('\\r\\n')")).toBe(true);
   });
 
   it("setDoc keeps the cursor and the scroll, and isn't the editor's own undo", async () => {

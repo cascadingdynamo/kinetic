@@ -16,7 +16,7 @@ import { isOnScreen, subscribeOnScreen } from "../panels/on-screen.js";
 import { getPanel, panelName } from "../panels/registry.js";
 import { useStore } from "../store.js";
 import { canonicalShortcut, eventToShortcut } from "./keys.js";
-import { LENDS_SHORTCUTS } from "./lends-shortcuts.js";
+import { KEPT_BY_FIELD, LENDS_SHORTCUTS } from "./lends-shortcuts.js";
 
 /**
  * A command's menu (and palette group): an id, never shown. Its name is a key (`menuName`,
@@ -645,9 +645,9 @@ function lent(e: KeyboardEvent): boolean {
   const el = e.target as Target;
   if (!(e.ctrlKey || e.metaKey) || el?.getAttribute?.(LENDS_SHORTCUTS) == null) return false;
   const s = eventToShortcut(e);
-  return s !== undefined && !EDITING_KEYS.has(s);
+  return s !== undefined && !KEPT.has(s);
 }
-const EDITING_KEYS = new Set(["Ctrl+Z", "Ctrl+Shift+Z", "Ctrl+Y"].map(canonicalShortcut));
+const KEPT = new Set(KEPT_BY_FIELD.map(canonicalShortcut));
 
 /**
  * Runs shortcuts from key presses on `target`.

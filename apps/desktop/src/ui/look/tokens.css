@@ -95,8 +95,9 @@
   /* the code views (ui/code/view/theme.ts): one map for the viewer and the editor. The viewer's
      surface has its own token (--k-code-read-bg), so its look pick changes a token, not the
      theme. Syntax colours are a hierarchy of hue only (identifiers keep the text colour), each
-     at least 4.5:1 on --k-panel (spike report 2026-12-03); the status hues lend their tint
-     here, so a string never reads as a status. */
+     at least 4.5:1 on both code surfaces (test/unit/code-view-theme.test.ts measures it). Strings
+     and numbers take a tint of the ok and warn hues mixed toward the text, not the status
+     colours themselves; an invalid token is an error, so it is the bad colour. */
   --k-code-bg: var(--k-panel);
   --k-code-read-bg: var(--k-panel);
   --k-code-text: var(--k-text);
@@ -104,13 +105,13 @@
   --k-code-line-active: var(--k-hover);
   --k-code-selection: var(--k-accent-fill);
   --k-syntax-keyword: var(--k-accent);
-  --k-syntax-string: color-mix(in oklab, var(--k-ok) 100%, var(--k-text));
-  --k-syntax-number: color-mix(in oklab, var(--k-warn) 100%, var(--k-text));
+  --k-syntax-string: color-mix(in oklab, var(--k-ok) 80%, var(--k-text));
+  --k-syntax-number: color-mix(in oklab, var(--k-warn) 80%, var(--k-text));
   --k-syntax-comment: var(--k-faint);
   --k-syntax-type: color-mix(in oklab, var(--k-warn) 60%, var(--k-text));
   --k-syntax-function: color-mix(in oklab, var(--k-ok) 45%, var(--k-text));
   --k-syntax-punctuation: var(--k-dim);
-  --k-syntax-invalid: color-mix(in oklab, var(--k-bad) 100%, var(--k-text));
+  --k-syntax-invalid: var(--k-bad);
   /* the kit Scrubber (a time ruler): what lies outside the in and out points, dimmed */
   --k-scrubber-shade: color-mix(in oklab, var(--k-bg) 62%, transparent);
   /* the preview's safe zones (SafeZones.tsx): the text colour at low strengths, so they read on

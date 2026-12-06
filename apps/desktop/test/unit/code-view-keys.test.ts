@@ -8,8 +8,10 @@
 import { history } from "@codemirror/commands";
 import { EditorState } from "@codemirror/state";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { FACT_PROFILES, type FactProfile } from "../../src/shared/machine-facts.js";
 import { EDIT_KEYS, READ_KEYS } from "../../src/ui/code/view/keys.js";
 import { canonicalShortcut } from "../../src/ui/commands/keys.js";
+import { KEPT_BY_FIELD } from "../../src/ui/commands/lends-shortcuts.js";
 import { registerBuiltIns } from "../helpers/built-in-commands.js";
 
 /** A CodeMirror key ("Mod-Shift-z", "Ctrl-Alt-ArrowUp") on Windows and Linux, as the app spells
@@ -21,14 +23,21 @@ function appSpelling(key: string): string {
   return canonicalShortcut([...mods, name].join("+"));
 }
 
-/** Every key a keymap binds on Windows and Linux (its `win`/`linux` form, else `key`). */
-const bound = (keys: readonly { key?: string; win?: string; linux?: string }[]) =>
+/** Every key a keymap binds on Windows and Linux (its `win`/`linux` form, else `key`), and
+    each one's Shift form where it has a `shift` command (select by word: Ctrl+Shift+Left). */
+const bound = (keys: readonly { key?: string; win?: string; linux?: string; shift?: unknown }[]) =>
   new Set(
-    keys
-      .flatMap((k) => [k.win ?? k.key, k.linux ?? k.key])
-      .filter((k) => k)
-      .map((k) => appSpelling(k as string)),
+    keys.flatMap((k) =>
+      [k.win ?? k.key, k.linux ?? k.key]
+        .filter((name): name is string => !!name)
+        .flatMap((name) => (k.shift ? [name, `Shift-${name}`] : [name]))
+        .map(appSpelling),
+    ),
   );
+
+/** The keys a focused edit view keeps from the app: what its keymap binds, and what the field
+    keeps natively (the clipboard keys, `KEPT_BY_FIELD`, which the app's key handler reads too). */
+const editorKeys = () => new Set([...bound(EDIT_KEYS), ...KEPT_BY_FIELD.map(canonicalShortcut)]);
 
 /**
  * The app shortcuts the editor binds too, and who wins inside a focused edit view. Outside the
@@ -42,7 +51,34 @@ const CONFLICTS: Record<string, string> = {
     "editor: moves the cursor a word, as every text editor does; Pan Left is the Preview's",
   "Ctrl+ArrowRight":
     "editor: moves the cursor a word, as every text editor does; Pan Right is the Preview's",
+  "Ctrl+Shift+ArrowLeft":
+    "editor: selects a word to the left, as every text editor does; Pan Left by a page is the Preview's",
+  "Ctrl+Shift+ArrowRight":
+    "editor: selects a word to the right, as every text editor does; Pan Right by a page is the Preview's",
 };
+
+/**
+ * App shortcuts on navigation keys that a focused edit view lends today (CodeMirror doesn't bind
+ * them on Windows or Linux), so they run the app's command while the user types code. Not
+ * decided: an open question for the owner (most editors scroll by a line there).
+ */
+const OPEN_QUESTIONS: Record<string, string> = {
+  "Ctrl+ArrowUp":
+    "lent: pans the Preview up; most editors scroll the code a line (owner to decide)",
+  "Ctrl+ArrowDown":
+    "lent: pans the Preview down; most editors scroll the code a line (owner to decide)",
+  "Ctrl+Shift+ArrowUp":
+    "lent: pans the Preview up by a page; CodeMirror leaves it unbound here (owner to decide)",
+  "Ctrl+Shift+ArrowDown":
+    "lent: pans the Preview down by a page; CodeMirror leaves it unbound here (owner to decide)",
+};
+
+/** Navigation shortcuts lent on purpose: the editor has no use for them. */
+const LENT: Record<string, string> = {
+  "Ctrl+Shift+PageUp": "app: moves the tab left, as browsers do; the editor doesn't use it",
+  "Ctrl+Shift+PageDown": "app: moves the tab right, as browsers do; the editor doesn't use it",
+};
+const NAV = /^(Arrow|Home$|End$|Page)/;
 
 const offs: (() => void)[] = [];
 afterEach(() => {
@@ -51,21 +87,41 @@ afterEach(() => {
 });
 
 describe("the code editor's keys and the app's shortcuts", () => {
-  it("every app shortcut the editor also binds is in the conflict table, and only those", async () => {
-    const editor = bound(EDIT_KEYS);
-    const app = (await registerBuiltIns("arch-based", offs)).flatMap((c) =>
+  const appShortcuts = async (profile: FactProfile) =>
+    (await registerBuiltIns(profile, offs)).flatMap((c) =>
       [c.shortcut, ...(c.altShortcuts ?? [])]
         .filter((s): s is string => !!s)
         .map(canonicalShortcut),
     );
-    // keys the app reaches from inside the editor at all: Ctrl ones (lent); plain keys are typing
-    const reachable = app.filter((s) => s.startsWith("Ctrl+"));
-    const both = [...new Set(reachable.filter((s) => editor.has(s)))].sort();
-    expect(both).toEqual(Object.keys(CONFLICTS).sort());
+
+  it.each(Object.keys(FACT_PROFILES) as FactProfile[])(
+    "every app shortcut the editor also keeps is in the conflict table, and only those (%s)",
+    async (profile) => {
+      const editor = editorKeys();
+      // keys the app reaches from inside the editor at all: Ctrl ones (lent); plain keys are typing
+      const reachable = (await appShortcuts(profile)).filter((s) => s.startsWith("Ctrl+"));
+      const both = [...new Set(reachable.filter((s) => editor.has(s)))].sort();
+      expect(both).toEqual(Object.keys(CONFLICTS).sort());
+      // the navigation keys it lends are the open questions and the ones lent on purpose
+      const lentNav = [
+        ...new Set(
+          reachable.filter((s) => !editor.has(s) && NAV.test(s.split("+").at(-1) as string)),
+        ),
+      ].sort();
+      expect(lentNav).toEqual([...Object.keys(OPEN_QUESTIONS), ...Object.keys(LENT)].sort());
+    },
+  );
+
+  it("the field keeps the clipboard and editing keys it handles natively", () => {
+    const kept = new Set(KEPT_BY_FIELD.map(canonicalShortcut));
+    for (const k of ["Ctrl+C", "Ctrl+X", "Ctrl+V", "Ctrl+Shift+V", "Ctrl+Insert", "Ctrl+A"])
+      expect(kept.has(canonicalShortcut(k)), k).toBe(true);
+    for (const k of ["Ctrl+Z", "Ctrl+Shift+Z", "Ctrl+Y", "Ctrl+Backspace", "Ctrl+Delete"])
+      expect(kept.has(canonicalShortcut(k)), k).toBe(true);
   });
 
   it("the palette and Settings keys are not the editor's, so they reach the app", () => {
-    const editor = bound(EDIT_KEYS);
+    const editor = editorKeys();
     expect(editor.has("Ctrl+K")).toBe(false);
     expect(editor.has("Ctrl+,")).toBe(false);
   });
@@ -80,7 +136,52 @@ describe("the code editor's keys and the app's shortcuts", () => {
     }
   });
 
-  it("a read view takes only select-all: its arrows scroll, Space and the app's keys stay the app's", () => {
-    expect([...bound(READ_KEYS)]).toEqual(["Ctrl+A"]);
+  it("a read view takes select-all and the keys that scroll it; Space and the app's keys stay the app's", () => {
+    expect([...bound(READ_KEYS)].sort()).toEqual(
+      [
+        "Ctrl+A",
+        "ArrowUp",
+        "ArrowDown",
+        "ArrowLeft",
+        "ArrowRight",
+        "PageUp",
+        "PageDown",
+        "Home",
+        "End",
+        "Ctrl+Home",
+        "Ctrl+End",
+      ]
+        .map(canonicalShortcut)
+        .sort(),
+    );
+  });
+
+  it("a read view's Home, End, arrows and paging keys scroll the code (not the Preview's frames: 25A review I4)", () => {
+    const scroller = {
+      scrollTop: 500,
+      scrollLeft: 100,
+      clientHeight: 200,
+      clientWidth: 300,
+      scrollHeight: 2000,
+      scrollWidth: 900,
+    };
+    const view = { scrollDOM: scroller, defaultLineHeight: 20, defaultCharacterWidth: 8 };
+    const run = (key: string) => {
+      const b = READ_KEYS.find((k) => k.key === key);
+      expect(b?.run?.(view as never), key).toBe(true);
+    };
+    run("Home");
+    expect(scroller.scrollTop).toBe(0);
+    run("End");
+    expect(scroller.scrollTop).toBe(2000 - 200);
+    run("PageUp");
+    expect(scroller.scrollTop).toBeLessThan(1800);
+    run("ArrowUp");
+    run("ArrowDown");
+    const left = scroller.scrollLeft;
+    run("ArrowRight");
+    expect(scroller.scrollLeft).toBeGreaterThan(left);
+    run("ArrowLeft");
+    expect(scroller.scrollLeft).toBe(left);
   });
 });

@@ -42,14 +42,4 @@ export const code = {
     slot: "console",
     note: "Code view: what a screen reader says after the selected code is deleted.",
   },
-  "code.view.controlCharacter": {
-    text: "Control Character",
-    slot: "aria",
-    note: "Code view: accessible name of the mark shown in place of an invisible control character in the code, followed by its name (such as 'Control character tab').",
-  },
-  "code.view.close": {
-    text: "Close",
-    slot: "aria",
-    note: "Code view: accessible name of the close button of a panel inside the code view (such as a search bar).",
-  },
 } as const satisfies Record<string, StringEntry>;

@@ -67,6 +67,20 @@ export const CODE_THEME: Record<string, Record<string, string>> = {
     backgroundColor: "var(--k-press)",
     outline: "var(--k-line-w) solid var(--k-line-strong)",
   },
+  // CodeMirror's own colours for the rest, from the tokens too (its base theme has literals)
+  ".cm-nonmatchingBracket, &.cm-focused .cm-nonmatchingBracket": {
+    backgroundColor: "transparent",
+    color: "var(--k-syntax-invalid)",
+    outline: "var(--k-line-w) solid var(--k-syntax-invalid)",
+  },
+  // an invisible character shown (a leading BOM, a control character)
+  ".cm-specialChar": { color: "var(--k-syntax-invalid)" },
+  ".cm-tooltip": {
+    backgroundColor: "var(--k-raised)",
+    color: "var(--k-text)",
+    border: "var(--k-line-w) solid var(--k-line)",
+  },
+  ".cm-placeholder": { color: "var(--k-faint)" },
   ".cm-panels": { backgroundColor: "var(--k-raised)", color: "var(--k-text)" },
   // a bottom panel lies over the last lines: the text above never moves
   ".cm-panels.cm-panels-bottom": {
@@ -123,10 +137,14 @@ export function tagOf(name: string): Tag {
   return tag;
 }
 
-/** The theme and highlight extensions every code view uses. */
-export function codeTheme() {
+/**
+ * The theme and highlight extensions every code view uses. `dark` follows the page's
+ * `color-scheme` (tokens.css sets it with the base colours), so CodeMirror's own base styles
+ * match a later light theme (#42) without a second map.
+ */
+export function codeTheme(dark: boolean) {
   return [
-    EditorView.theme(CODE_THEME, { dark: true }),
+    EditorView.theme(CODE_THEME, { dark }),
     syntaxHighlighting(
       HighlightStyle.define(CODE_HIGHLIGHT.map((h) => ({ tag: h.tags.map(tagOf), ...h.style }))),
     ),
