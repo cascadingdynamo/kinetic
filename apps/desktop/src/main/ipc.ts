@@ -982,7 +982,14 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
           ...(r.code ? { code: r.code } : {}),
         });
         // a disk error's code goes with it: the page keeps the change and Output names the code
-        return { problem: r.problem, reason: r.reason, ...(r.code ? { code: r.code } : {}) };
+        // which call, and the operation's own refusal, go to the page for the agent-facing shape
+        return {
+          problem: r.problem,
+          reason: r.reason,
+          ...(r.code ? { code: r.code } : {}),
+          ...(r.at ? { at: r.at } : {}),
+          ...(r.refusal ? { refusal: r.refusal } : {}),
+        };
       }
       // an open (or close) during the write: its undo belongs to no history now (#205), so it is
       // never issued to the project open after it

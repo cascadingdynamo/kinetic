@@ -326,6 +326,60 @@ describe("api.project.applyOperations", () => {
     expect(r.code).not.toBe("");
   });
 
+  it("a batch main wrote answers what it did, also when the project closed meanwhile", async () => {
+    open();
+    const api = apiWithLabel();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    vi.stubGlobal("window", {
+      kinetic: {
+        project: {
+          applyBatch: vi.fn(async (b: OperationCall[], m: ProjectBatchMeta) => {
+            await gate;
+            return main(b, m);
+          }),
+        },
+        output: { append: vi.fn(async () => {}) },
+      },
+    });
+    const done = api.project.applyOperations([move("box", 200)], label());
+    await new Promise((r) => setTimeout(r, 0));
+    clearHistory(); // the project closes while main writes
+    release();
+    const result = await done;
+    expect(writes).toBe(1);
+    expect(result.applied).toBe(1);
+    expect(result.changed.map((c) => c.id)).toContain("box");
+  });
+
+  it("main's refusal keeps the operation's own refusal and the call it is about", async () => {
+    open();
+    const api = apiWithLabel();
+    vi.stubGlobal("window", {
+      kinetic: {
+        project: {
+          applyBatch: vi.fn(async () => ({
+            problem: { key: "project.write.refused" },
+            reason: "Clip title can't move there",
+            at: { index: 1, reason: "Clip title can't move there" },
+            refusal: {
+              code: "clip.overlap",
+              message: "Clip title can't move there",
+              field: "from",
+            },
+          })),
+        },
+        output: { append: vi.fn(async () => {}) },
+      },
+    });
+    const r = await refusal(
+      api.project.applyOperations([move("box", 200), move("title", 5)], label()),
+    );
+    expect(r).toMatchObject({ code: "clip.overlap", field: "from", index: 1 });
+  });
+
   it("needs the owner's own label key", async () => {
     open();
     const api = apiWithLabel();

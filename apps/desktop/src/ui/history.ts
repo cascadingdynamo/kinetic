@@ -183,7 +183,14 @@ interface Pending {
   /** Why the page's own run refused it (`after` absent), when it could run it at all. */
   problem?: OperationProblem;
   /** Main refused it (not a disk error kept unsaved): its problem and English reason. */
-  refused?: { problem: ProjectWriteProblem; reason?: string };
+  refused?: {
+    problem: ProjectWriteProblem;
+    reason?: string;
+    /** In a batch of several: which call main refused. */
+    at?: { index: number };
+    /** The refused call's own refusal, when the change itself was refused. */
+    refusal?: Refusal;
+  };
 }
 /** The document main has, as far as the page knows (the last payload, plus each answered write). */
 let base: ProjectDoc | undefined;
@@ -378,7 +385,12 @@ async function write(
       return { kept: r.problem };
     }
     if (mine === era) settle(p, false);
-    p.refused = { problem: r.problem, ...(r.reason !== undefined ? { reason: r.reason } : {}) };
+    p.refused = {
+      problem: r.problem,
+      ...(r.reason !== undefined ? { reason: r.reason } : {}),
+      ...(r.at !== undefined ? { at: { index: r.at.index } } : {}),
+      ...(r.refusal !== undefined ? { refusal: r.refusal } : {}),
+    };
     sayWriteProblem(r.problem);
     return null;
   }
@@ -575,14 +587,20 @@ function runBatch(calls: OperationCall[], o: BatchOptions, strict: boolean): Pro
         ...(refused
           ? {
               refusal: {
-                code: refused.problem.key,
-                message: refused.reason ?? `The change wasn't saved (${refused.problem.key})`,
+                // the operation's own refusal when main has it, else main's problem
+                ...(refused.refusal ?? {
+                  code: refused.problem.key,
+                  message: refused.reason ?? `The change wasn't saved (${refused.problem.key})`,
+                }),
+                ...(refused.at !== undefined ? { index: refused.at.index } : {}),
               },
             }
           : {}),
       };
     }
-    if (mine !== era) return { ok: true };
+    // written, then the project closed: still what main did (never "nothing was changed")
+    if (mine !== era)
+      return "kept" in w ? { ok: true, shown } : { ok: true, shown, touched: w.touched };
     if ("kept" in w) {
       // the project became unsaved: the one toast for it (the badge and title show the state),
       // unless the folder is gone and the reload already said so (one toast for one event)

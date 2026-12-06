@@ -4,7 +4,7 @@
  * so it holds types only (no Node, no electron).
  */
 
-import type { OperationCall, Problem, Touched } from "@kinetic/project";
+import type { OperationCall, Problem, Refusal, Touched } from "@kinetic/project";
 import type { CrashReport, CrashSummary } from "../diagnostics/index.js";
 import type { ComponentInfo } from "../worker/describe-components.js";
 import type { DiagMessage, LoadPayload } from "../worker/protocol.js";
@@ -63,7 +63,15 @@ export type ProjectBatchAnswer =
   | { inverse: OperationCall[]; touched: Touched[]; write?: number; exact?: ProjectWriteExact }
   /** `code`: the system's error code when the disk refused (ENOSPC, EACCES, …): the page keeps
       the change, unsaved (`keepsChange`), and Output names the code. */
-  | { problem: ProjectWriteProblem; reason?: string; code?: string };
+  | {
+      problem: ProjectWriteProblem;
+      reason?: string;
+      code?: string;
+      /** In a batch of several: which call was refused (from 0). */
+      at?: { index: number; reason: string };
+      /** The refused call's own refusal (code, message, field, accepted), for agents. */
+      refusal?: Refusal;
+    };
 
 /**
  * Another program's save of project.json, as main told it apart from its own writes (plan Task
