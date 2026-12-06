@@ -70,6 +70,8 @@ export interface HostWindowLike extends PlaceWindow {
   destroy(): void;
   setAlwaysOnTop(on: boolean): void;
   setMinimumSize(width: number, height: number): void;
+  getSize(): number[];
+  setSize(width: number, height: number): void;
 }
 
 /** What the open handler answers (Electron's `WindowOpenHandlerResponse`, the parts used). */
@@ -446,12 +448,18 @@ export function createWindowHost(deps: WindowHostDeps): WindowHost {
 
     setZoom(factor) {
       zoom = factor;
-      for (const l of live.values())
-        if (!l.win.isDestroyed())
-          l.win.setMinimumSize(
-            Math.round(l.spec.min.width * zoom),
-            Math.round(l.spec.min.height * zoom),
-          );
+      for (const l of live.values()) {
+        if (l.win.isDestroyed()) continue;
+        const w = Math.round(l.spec.min.width * zoom);
+        const h = Math.round(l.spec.min.height * zoom);
+        l.win.setMinimumSize(w, h);
+        // A window now smaller than its minimum grows to it: a window manager need not apply a
+        // new minimum to a window already open (kwin often doesn't). Only as far as required: a
+        // window is never shrunk back when the size goes down (the user may have sized it).
+        const [nowW = 0, nowH = 0] = l.win.getSize();
+        if (!l.win.isMaximized() && (nowW < w || nowH < h))
+          l.win.setSize(Math.max(nowW, w), Math.max(nowH, h));
+      }
     },
 
     hideAll() {

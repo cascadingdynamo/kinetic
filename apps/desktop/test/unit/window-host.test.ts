@@ -79,6 +79,10 @@ function fakeWindow(contents = fakeContents()) {
     setMinimumSize: vi.fn((width: number, height: number) => {
       w.min = [width, height];
     }),
+    getSize: () => [w.bounds.width, w.bounds.height],
+    setSize: vi.fn((width: number, height: number) => {
+      w.bounds = { ...w.bounds, width, height };
+    }),
     isAlwaysOnTop: () => w.onTop,
     on(ev: string, fn: Handler) {
       on[ev] = [...(on[ev] ?? []), fn];
@@ -193,6 +197,18 @@ describe("handleOpen: only prepared windows, from the main window's page", () =>
     // changed while open: the open ones follow
     host.setZoom(1.5);
     expect(w.min).toEqual([720, 540]);
+  });
+
+  it("a window smaller than its new minimum grows to it (no window manager must); none shrinks back", () => {
+    const { host, open } = setup();
+    host.prepare(SPEC);
+    const w = open("settings");
+    w.bounds = { ...w.bounds, width: 700, height: 600 };
+    host.setZoom(1.5); // 720×540: too narrow, tall enough
+    expect(w.bounds).toMatchObject({ width: 720, height: 600 });
+    host.setZoom(1); // a window the user sized stays as it is
+    expect(w.bounds).toMatchObject({ width: 720, height: 600 });
+    expect(w.setSize).toHaveBeenCalledTimes(1);
   });
 
   it("allows a prepared key once: hidden until placed, no preload, our session and sandbox", () => {
