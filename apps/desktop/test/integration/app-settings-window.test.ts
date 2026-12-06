@@ -129,6 +129,26 @@ describe.skipIf(!realExtraWindows())("Settings in its own window (#120)", () => 
     press(s, "Escape");
     await app.waitFor(SETTINGS_CLOSED, { label: "Settings closed" });
   });
+  it("Escape in a number field mid-edit puts its value back and leaves the window open; the next closes it (review M1)", async () => {
+    app = await launchApp({ size: [900, 650] });
+    const s = await openSettingsOn(app, RUNS);
+    const before = await app.ui(value(RUNS));
+    const FIELD = `[data-settings] [data-setting="${RUNS}"] input[type=text]`;
+    await clickOn(s, FIELD);
+    press(s, "A", ["control"]);
+    typeText(s, "33");
+    await s.waitFor(`document.querySelector('${FIELD}').value === '33'`, { label: "33 typed" });
+    press(s, "Escape");
+    await s.waitFor(`document.querySelector('${FIELD}').value === '${before}'`, {
+      label: "the field shows its value again",
+    });
+    await app.settle();
+    expect(await app.ui(SETTINGS_OPEN)).toBe(true);
+    expect(await app.ui(value(RUNS))).toBe(before);
+    press(s, "Escape");
+    await app.waitFor(SETTINGS_CLOSED, { label: "the next Escape closed Settings" });
+  });
+
   it("Ctrl+Z and Ctrl+Shift+Z in Settings undo and redo a setting; in main they undo the edit", async () => {
     const { a } = await openProjectCopy();
     // an edit in main first: the project's history has one entry
