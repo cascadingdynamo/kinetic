@@ -168,6 +168,20 @@ function selectionOf(
 }
 
 /**
+ * The id of the locked track one of `clips` sits on (the first such clip's), or undefined. A
+ * locked clip holds a whole selection (the lock rule): a drag's preview names its track
+ * (`refused`), and a keyboard twin whose call is null or empty reads it here to say why.
+ */
+export function lockedTrackOf(m: TimelineModel, clips: readonly string[]): string | undefined {
+  for (const id of clips) {
+    const c = m.clips.get(id);
+    const t = c && m.tracks[c.track];
+    if (t?.locked) return t.id;
+  }
+  return undefined;
+}
+
+/**
  * Reads a drag's tracks for the placement rule at pointer-down (the part that grows with the
  * track: its clips less the moving ones, by start), for the drag's own lanes, so the first
  * pointer move costs what the rest do. A move over another lane step reads that one once.

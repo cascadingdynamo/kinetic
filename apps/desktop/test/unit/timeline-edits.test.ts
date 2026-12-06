@@ -4,6 +4,7 @@
  * lets go into a refusal), the keyboard twins' maths, and what a click selects. Every edit comes
  * out as the operation call the store would apply; nothing here writes.
  */
+
 import {
   applyBatch,
   applyOperation,
@@ -15,6 +16,7 @@ import { describe, expect, it } from "vitest";
 import { EMPTY_SELECTION, replaceSelection } from "../../src/shared/selection.js";
 import { rulerMarks } from "../../src/ui/look/kit/scrubber-math.js";
 import {
+  lockedTrackOf,
   moveDrag,
   moveToTrackCall,
   nudgeCall,
@@ -437,6 +439,13 @@ describe("keyboard twins for a selection", () => {
   });
   it("trims nothing when a clip of the selection is locked", () => {
     expect(trimToCalls(m, ["b", "e"], "end", 70)).toEqual([]);
+  });
+  it("names the locked track that holds a selection, for the keyboard twins to say why (C4)", () => {
+    // the drag's refusal names it; a nudge or trim-to that gives nothing reads it here
+    expect(lockedTrackOf(m, ["b", "e"])).toBe("held");
+    expect(lockedTrackOf(m, ["e"])).toBe("held");
+    expect(lockedTrackOf(m, ["a", "b"])).toBeUndefined();
+    expect(lockedTrackOf(m, ["nope"])).toBeUndefined();
   });
 });
 
