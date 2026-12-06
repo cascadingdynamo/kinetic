@@ -87,8 +87,6 @@ const OPT_OUTS: Record<string, OptOut> = {
     "a Refusal's message: English for the extension or agent that asked (ax.md), never shown to the user",
   "history.ts: message: refused.reason ?? `The change wasn't saved (${refused.problem.key})`,":
     "a Refusal's message: English for the extension or agent that asked (ax.md); the user sees main's problem as its own toast",
-  'prop-words.ts: title: word("title") ?? nameOf(path),':
-    "the prop's name from the code, the last fallback when no words are declared (as ax.md says the Inspector shows)",
   "prop-words.ts: return Object.hasOwn(en, key) ? (t(key as StringKey) as string) : english;":
     "a built-in's words key, built only by shared/strings/engine-words.ts (the generator's builder too), read only when Kinetic has it",
   "smoke-texts.ts: out[key] = t(key as StringKey);":

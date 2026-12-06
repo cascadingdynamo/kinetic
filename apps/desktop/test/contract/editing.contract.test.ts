@@ -641,6 +641,33 @@ describe("api.words.prop", () => {
     off();
   });
 
+  it("a fallback name is never the owner's text: it can't be toasted or title anything", () => {
+    useStore.setState({ toasts: [] } as never);
+    const api = createKineticApi("ext", fakeDeps);
+    const free = [
+      api.words.prop("Nope", ["Buy now, totally unlinted text"]).title,
+      api.words.prop("Rect", ["Another free text"]).title,
+      api.words.modifier("Free text as a type").title,
+      api.words.modifierProp("Glow", ["More free text"]).title,
+    ];
+    expect(free[0]).toBe("Buy now, totally unlinted text");
+    for (const text of free) {
+      expect(() => api.toast(text)).toThrow(/api\.t/);
+      expect(() =>
+        api.registerInspectorSection({
+          id: "ext.free",
+          title: text,
+          appliesTo: () => true,
+          component: () => null,
+        }),
+      ).toThrow(/api\.t/);
+    }
+    // real words still are: a built-in modifier's type and summary
+    const shadow = api.words.modifier("Shadow");
+    api.toast(shadow.title);
+    if (shadow.description) api.toast(shadow.description);
+  });
+
   it("refuses a path that isn't 1 to 16 names", () => {
     const api = createKineticApi("ext", fakeDeps);
     for (const bad of [[], "w", [1], [""], Array.from({ length: 17 }, () => "a")])

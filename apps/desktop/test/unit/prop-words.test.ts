@@ -117,15 +117,15 @@ describe("propWords", () => {
     setPageComponentInfo({
       Plain: project({ speed: { kind: "number", default: 1, animatable: false } }),
     });
-    expect(propWords("Plain", ["speed"])).toEqual({ title: "speed" });
-    expect(propWords("Rect", ["nope"])).toEqual({ title: "nope" });
-    expect(propWords("Nobody", ["a", "b"])).toEqual({ title: "b" });
-    expect(propWords("Plain", ["points", LIST_ITEM, "x"])).toEqual({ title: "x" });
+    expect(propWords("Plain", ["speed"])).toEqual({ title: "speed", fallback: true });
+    expect(propWords("Rect", ["nope"])).toEqual({ title: "nope", fallback: true });
+    expect(propWords("Nobody", ["a", "b"])).toEqual({ title: "b", fallback: true });
+    expect(propWords("Plain", ["points", LIST_ITEM, "x"])).toEqual({ title: "x", fallback: true });
   });
 
   it("never walks into an object's own members (__proto__, constructor)", () => {
-    expect(propWords("Rect", ["constructor"])).toEqual({ title: "constructor" });
-    expect(propWords("constructor", ["__proto__"])).toEqual({ title: "__proto__" });
+    expect(propWords("Rect", ["constructor"])).toEqual({ title: "constructor", fallback: true });
+    expect(propWords("constructor", ["__proto__"])).toEqual({ title: "__proto__", fallback: true });
   });
 });
 
@@ -143,7 +143,7 @@ describe("modifierWords and modifierPropWords", () => {
   });
 
   it("an unknown modifier: its type, and the prop's name", () => {
-    expect(modifierWords("Glow")).toEqual({ title: "Glow" });
-    expect(modifierPropWords("Glow", ["size"])).toEqual({ title: "size" });
+    expect(modifierWords("Glow")).toEqual({ title: "Glow", fallback: true });
+    expect(modifierPropWords("Glow", ["size"])).toEqual({ title: "size", fallback: true });
   });
 });

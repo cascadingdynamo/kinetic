@@ -29,7 +29,15 @@ export interface Words {
   description?: string;
   /** A unit word (`UNIT_WORDS`), numbers only. */
   unit?: string;
+  /**
+   * True when `title` is only the name asked about (no declared words, an unknown component,
+   * modifier or prop): the caller's own text handed back, never words Kinetic vouches for.
+   */
+  fallback?: true;
 }
+
+/** A title that is only the name asked about. */
+const fallbackTitle = (name: string): Words => ({ title: name, fallback: true });
 
 let infos: Readonly<Record<string, ComponentInfo>> | null = null;
 
@@ -76,8 +84,9 @@ function builtInWords(
   const d = at(props, path);
   const word = (w: PropWord) => translated(propWordKey(owner, path, w), d?.meta[w]);
   const description = word("description");
+  const title = word("title");
   return {
-    title: word("title") ?? nameOf(path),
+    ...(title !== undefined ? { title } : fallbackTitle(nameOf(path))),
     ...(description !== undefined ? { description } : {}),
     ...(d?.meta.unit !== undefined ? { unit: d.meta.unit } : {}),
   };
@@ -86,7 +95,7 @@ function builtInWords(
 /** The words of a project component's prop, as its code declares them. */
 function projectWords(info: PropInfo | undefined, path: readonly string[]): Words {
   return {
-    title: info?.title ?? nameOf(path),
+    ...(info?.title !== undefined ? { title: info.title } : fallbackTitle(nameOf(path))),
     ...(info?.description !== undefined ? { description: info.description } : {}),
     ...(info?.unit !== undefined ? { unit: info.unit } : {}),
   };
@@ -105,7 +114,10 @@ export function propWords(component: string, path: readonly string[]): Words {
 export function modifierWords(type: string): Words {
   const def = BUILTIN_MODIFIERS.has(type) ? BUILTIN_MODIFIERS.get(type) : undefined;
   const description = translated(modifierSummaryKey(type), def?.summary);
-  return { title: type, ...(description !== undefined ? { description } : {}) };
+  return {
+    ...(def ? { title: type } : fallbackTitle(type)),
+    ...(description !== undefined ? { description } : {}),
+  };
 }
 
 /** The words of a modifier's prop (`path` within its props). */

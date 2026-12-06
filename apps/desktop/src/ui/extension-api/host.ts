@@ -552,9 +552,10 @@ function addStrings(owner: string, locale: unknown, entries: unknown): Unregiste
   };
 }
 
-/** Words for an owner, frozen; their texts may be shown as its own (a section's title). */
+/** Words for an owner, frozen; their real texts may be shown as its own (a section's title). */
 function ownWords(owner: string, w: Words): ApiWords {
-  remember(owner, w.title);
+  // a fallback title is the caller's own text handed back: never made showable by asking
+  if (w.fallback !== true) remember(owner, w.title);
   if (w.description !== undefined) remember(owner, w.description);
   return Object.freeze({
     title: w.title as ApiText,
