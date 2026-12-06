@@ -14,6 +14,7 @@ import {
   type AppInput,
   clickOn,
   EXAMPLE_PROJECT,
+  INPUT_WAIT_MS,
   launchApp,
   newProfileDir,
   press,
@@ -1714,7 +1715,10 @@ inWindow("the cue on a setting", () => {
       const s = await settingsWindow(app, { animations: false });
       const control = `document.querySelector('[data-settings] [data-setting="${id}"] input, [data-settings] [data-setting="${id}"] button')`;
       await until(s, `document.activeElement === ${control}`);
-      const read = `new Promise((resolve) => { const poll = () => { if (document.querySelector('[data-cue-ring]')) resolve(measure()); else requestAnimationFrame(poll); };
+      // bounded: a ring that never shows (or came and went before the first look) answers null,
+      // so the test says so instead of running into its own timeout
+      const read = `new Promise((resolve) => { const until = performance.now() + ${INPUT_WAIT_MS};
+        const poll = () => { if (document.querySelector('[data-cue-ring]')) resolve(measure()); else if (performance.now() > until) resolve(null); else requestAnimationFrame(poll); };
         const measure = () => {
         const ring = document.querySelector('[data-cue-ring]');
         const pane = document.querySelector('.k-settings-pane');
@@ -1731,7 +1735,7 @@ inWindow("the cue on a setting", () => {
         dw: number;
         dh: number;
       } | null;
-      expect(got, "the ring is drawn").not.toBeNull();
+      expect(got, `the ring is drawn within ${INPUT_WAIT_MS} ms`).not.toBeNull();
       expect(got?.scrolled, `the pane scrolled (${got?.room})`).toBeGreaterThan(0);
       for (const d of [got?.dx, got?.dy, got?.dw, got?.dh])
         expect(Math.abs(d ?? 99)).toBeLessThanOrEqual(1);
