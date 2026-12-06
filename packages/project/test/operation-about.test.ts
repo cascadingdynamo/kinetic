@@ -22,6 +22,21 @@ import {
   validateProject,
 } from "../src/index.js";
 
+/** The context `runAbout` runs in: the built-in components, ids made in order. */
+function aboutContext() {
+  let n = 0;
+  return { ...createOperationContext(BUILTIN_COMPONENTS), newId: (p: string) => `${p}_new${++n}` };
+}
+
+/** `v` with the member at `path` (a refusal's dotted `field`) set to `value`. */
+function withAt(v: unknown, path: readonly string[], value: unknown): unknown {
+  const copy = structuredClone(v) as Record<string, unknown>;
+  let at: Record<string, unknown> = copy;
+  for (const key of path.slice(0, -1)) at = at[key] as Record<string, unknown>;
+  at[path.at(-1) as string] = value;
+  return copy;
+}
+
 const ops = () => publicOperationTypes().map((t) => getOperation(t) as Operation<unknown>);
 
 describe("the example project", () => {
@@ -55,6 +70,17 @@ describe("every public operation's about", () => {
           expect(r.reason, r.when).not.toBeNull();
           expect(r.reason?.trim(), r.when).not.toBe("");
           expect(r.reason, r.when).not.toMatch(/\n\s+at /); // no stack trace
+        }
+      });
+      it("a refusal's one accepted value is accepted when the call is retried with it", () => {
+        // "accepted is what would work" (ax.md): an agent that follows it is never refused again
+        for (const r of runAbout(op).refusals) {
+          const fix = r.refusal;
+          if (!fix?.field || (typeof fix.accepted !== "number" && typeof fix.accepted !== "string"))
+            continue;
+          const payload = withAt(r.payload, fix.field.split("."), fix.accepted);
+          const got = applyOperation(exampleProject(), { type, payload }, aboutContext());
+          expect("problem" in got ? got.problem : null, `${r.when}, retried`).toBeNull();
         }
       });
     });

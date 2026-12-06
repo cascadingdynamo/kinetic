@@ -132,14 +132,17 @@ describe("moveClips's refusals", () => {
     // by 50 puts c2 at 80–110, over c3 (100–110): by 40 is the latest that fits, by 110 the next
     expect(r.refusal).toMatchObject({ code: "clip.overlap", field: "by", accepted: 40 });
   });
-  it("before frame 0 names the earliest move", () => {
-    const r = applyOperation(
-      doc(),
-      { type: "moveClips", payload: { clips: ["c2", "c3"], by: -50 } },
-      ctx(),
-    );
-    if (!("refusal" in r)) throw new Error("not refused");
-    expect(r.refusal).toMatchObject({ field: "by", accepted: -30 });
+  it("before frame 0 names the nearest move that fits every clip, not just frame 0", () => {
+    // by -30 would bring c2 to 0, onto c1 (0–30), which stays: c2 can't move earlier at all
+    const refusalOf = (payload: object) => {
+      const r = applyOperation(doc(), { type: "moveClips", payload }, ctx());
+      if (!("refusal" in r)) throw new Error("not refused");
+      return r.refusal;
+    };
+    expect(refusalOf({ clips: ["c2", "c3"], by: -50 })).toMatchObject({ field: "by", accepted: 0 });
+    expect(refusalOf({ clips: ["c2"], by: -31 })).toMatchObject({ field: "by", accepted: 0 });
+    // with c1 moved too, the clips side by side can go to frame 0 together
+    expect(refusalOf({ clips: ["c1", "c2"], by: -5 })).toMatchObject({ field: "by", accepted: 0 });
   });
   it("where a batch of moveClip refuses clips side by side in the wrong order, it moves them", () => {
     const calls = [

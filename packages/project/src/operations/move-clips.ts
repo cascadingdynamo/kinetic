@@ -154,13 +154,16 @@ export const moveClips: Operation<MoveClipsPayload> = {
         };
     }
     const floor = Math.max(...placesOf(doc, p).map((at) => -Number(at.clip.from)));
-    if ((p.by ?? 0) < floor)
+    if ((p.by ?? 0) < floor) {
+      // what would work: the placement rule's answer, which also clears the clips that stay
+      const fits = nearestFreeDelta(groupsOf(doc, p), p.by ?? 0);
       return {
         code: "moveClips.beforeZero",
-        message: `A clip would start before frame 0. The earliest that fits is by ${floor}.`,
+        message: `A clip would start before frame 0. The nearest move that fits every clip is by ${fits}.`,
         field: "by",
-        accepted: floor,
+        accepted: fits,
       };
+    }
     if (p.indexes) {
       // as replaceClips: each track's places in order, each at most the clips there by then
       const ids = new Set(p.clips);
