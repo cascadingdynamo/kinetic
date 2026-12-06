@@ -7,7 +7,7 @@ import { randomBytes } from "node:crypto";
 import {
   BUILD_MARK,
   BUILD_RANDOM_LENGTH,
-  projectNameProblem,
+  projectNameRulesProblem,
 } from "../../shared/templates/index.js";
 
 export { buildFolderName } from "../../shared/templates/index.js";
@@ -24,9 +24,10 @@ const BUILD_FOLDER = new RegExp(
   `^\\.(.+)${BUILD_MARK.replaceAll(".", "\\.")}[0-9a-f]{${BUILD_RANDOM_LENGTH}}$`,
 );
 
-/** Whether `name` is exactly what `buildFolderName` makes: a name a project can have, then a
-    random part of `randomPart`'s length and alphabet. */
+/** Whether `name` is exactly what `buildFolderName` makes: a name a project can have (by the
+    rules before the byte rule, so an older version's folder counts too), then a random part of
+    `randomPart`'s length and alphabet. */
 export function isBuildFolderName(name: string): boolean {
   const m = BUILD_FOLDER.exec(name);
-  return m !== null && projectNameProblem(m[1] ?? "") === null;
+  return m !== null && projectNameRulesProblem(m[1] ?? "") === null;
 }

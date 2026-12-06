@@ -1,7 +1,13 @@
 /** The Templates registry, sizes and the name check (ADR 0013). Built-ins register only through
     `registerBuiltInTemplates`. */
 export { BUILD_MARK, BUILD_RANDOM_LENGTH, buildFolderName } from "./build-folder-name.js";
-export { freeName, NAME_MAX, type NameProblem, projectNameProblem } from "./name.js";
+export {
+  freeName,
+  NAME_MAX,
+  type NameProblem,
+  projectNameProblem,
+  projectNameRulesProblem,
+} from "./name.js";
 export {
   getTemplate,
   listTemplates,

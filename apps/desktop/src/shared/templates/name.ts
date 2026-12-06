@@ -20,13 +20,24 @@ const RESERVED = /^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])\s*(\..*)?$/i;
 
 /** The first problem with `name` as a project folder's name, or null when it can be used. */
 export function projectNameProblem(name: string): NameProblem | null {
+  const problem = projectNameRulesProblem(name);
+  if (problem) return problem;
+  // the longest name the create makes from it: its build folder
+  if (!fileNameFits(buildFolderName(name, "0".repeat(BUILD_RANDOM_LENGTH)))) return "tooLong";
+  return null;
+}
+
+/**
+ * The rules before the byte rule (#215): what a name an older version could create had to pass.
+ * The stale sweep recognises build folders by these, so one an older version left (on Windows,
+ * a long CJK or emoji name that fits NTFS's UTF-16 limit) is still cleared.
+ */
+export function projectNameRulesProblem(name: string): NameProblem | null {
   if (name.trim() === "") return "empty";
   if (BAD_CHARS.test(name)) return "badChars";
   if (/[. ]$/.test(name)) return "trailing";
   if (RESERVED.test(name)) return "reserved";
   if ([...name].length > NAME_MAX) return "tooLong";
-  // the longest name the create makes from it: its build folder
-  if (!fileNameFits(buildFolderName(name, "0".repeat(BUILD_RANDOM_LENGTH)))) return "tooLong";
   return null;
 }
 
