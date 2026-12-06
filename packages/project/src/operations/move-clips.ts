@@ -14,7 +14,7 @@ import {
   withClips,
 } from "./clips.js";
 import { moved } from "./move-clip.js";
-import type { Reason } from "./refusal.js";
+import type { Reason, Refusal } from "./refusal.js";
 import type { Operation, OperationCall, ProjectDoc } from "./types.js";
 
 export interface MoveClipsPayload {
@@ -37,6 +37,34 @@ function trackAt(doc: ProjectDoc, ti: number): { track: Track; ti: number } | un
   if (!isObj(t) || typeof t.id !== "string" || !Array.isArray(t.clips)) return undefined;
   if (t.kind !== "visual" && t.kind !== "audio") return undefined;
   return { track: t as Track, ti };
+}
+
+/**
+ * Why clip `id` (on the track at `ti`) can't move `p.tracks` places: there is no track there
+ * (`accepted`: the steps every named clip can take, `lo` to `hi`), or the track there can't
+ * hold clips (a kind Kinetic doesn't know).
+ */
+function trackProblem(doc: ProjectDoc, p: MoveClipsPayload, id: string, ti: number): Refusal {
+  const all = doc.tracks as unknown[];
+  const to = ti + (p.tracks ?? 0);
+  if (to >= 0 && to < all.length) {
+    const t = all[to];
+    const name = isObj(t) && typeof t.id === "string" ? `"${t.id}"` : `${to + 1}`;
+    return {
+      code: "moveClips.unreadableTrack",
+      message: `Track ${name} can't hold clips: its kind is not visual or audio. Fix it in project.json, or move the clips by another number of tracks.`,
+      field: "tracks",
+    };
+  }
+  const places = p.clips.map((c) => (findClip(doc, c) as ClipAt).ti);
+  const lo = 0 - Math.min(...places);
+  const hi = all.length - 1 - Math.max(...places);
+  return {
+    code: "moveClips.noTrack",
+    message: `Clip "${id}" is on track ${ti + 1} of ${all.length}: there is no track ${Math.abs(to - ti)} ${to > ti ? "below" : "above"} it. tracks may be ${lo} to ${hi}.`,
+    field: "tracks",
+    accepted: { lo, hi },
+  };
 }
 
 /** Each named clip where it is (`validate` checked that every one is there). */
@@ -146,12 +174,7 @@ export const moveClips: Operation<MoveClipsPayload> = {
       seen.add(id);
       const at = findClip(doc, id);
       if (!at) return noClip(doc, id, `clips.${i}`);
-      if (p.tracks && !trackAt(doc, at.ti + p.tracks))
-        return {
-          code: "moveClips.noTrack",
-          message: `Clip "${id}" is on track ${at.ti + 1} of ${(doc.tracks as unknown[]).length}: there is no track ${Math.abs(p.tracks)} ${p.tracks > 0 ? "below" : "above"} it`,
-          field: "tracks",
-        };
+      if (p.tracks && !trackAt(doc, at.ti + p.tracks)) return trackProblem(doc, p, id, at.ti);
     }
     const floor = Math.max(...placesOf(doc, p).map((at) => -Number(at.clip.from)));
     if ((p.by ?? 0) < floor) {

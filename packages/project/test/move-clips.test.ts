@@ -132,6 +132,32 @@ describe("moveClips's refusals", () => {
     // by 50 puts c2 at 80–110, over c3 (100–110): by 40 is the latest that fits, by 110 the next
     expect(r.refusal).toMatchObject({ code: "clip.overlap", field: "by", accepted: 40 });
   });
+  it("past the first or last track names the steps every clip can take", () => {
+    const r = applyOperation(
+      doc(),
+      { type: "moveClips", payload: { clips: ["c3", "c4"], tracks: 4 } },
+      ctx(),
+    );
+    if (!("refusal" in r)) throw new Error("not refused");
+    // c3 is on track 1 of 5 and c4 on track 2: down 3 at most, up 0
+    expect(r.refusal).toMatchObject({
+      code: "moveClips.noTrack",
+      field: "tracks",
+      accepted: { lo: 0, hi: 3 },
+    });
+  });
+  it("a track whose kind Kinetic doesn't know is named as such, not as no track", () => {
+    const d = doc();
+    (d.tracks as unknown[]).splice(1, 0, { id: "odd", kind: "video", clips: [] });
+    const r = applyOperation(
+      d,
+      { type: "moveClips", payload: { clips: ["c1"], tracks: 1 } },
+      ctx(),
+    );
+    if (!("refusal" in r)) throw new Error("not refused");
+    expect(r.refusal).toMatchObject({ code: "moveClips.unreadableTrack", field: "tracks" });
+    expect(r.refusal.message).toMatch(/"odd"/);
+  });
   it("before frame 0 names the nearest move that fits every clip, not just frame 0", () => {
     // by -30 would bring c2 to 0, onto c1 (0–30), which stays: c2 can't move earlier at all
     const refusalOf = (payload: object) => {
