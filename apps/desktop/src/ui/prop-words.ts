@@ -5,12 +5,12 @@
  * - A built-in component's prop, and a modifier's: its strings key (`shared/strings/engine-words.ts`
  *   derives it) in the current language, then the engine's English, then the prop's name.
  * - A project component's prop: the words its code declares, the user's own text, shown as
- *   written (never translated, never a built-in's key, also when it has a built-in's name); then
- *   the prop's name.
+ *   written (never translated, never a built-in's key); then the prop's name.
  *
- * Which components are built in comes from the page's description of the open project's
- * components (the Preview's worker, `setPageComponentInfo`); before one arrives, a built-in name
- * counts as built in.
+ * A built-in's name is always the built-in, as the operations check it (`page-components.ts`): a
+ * project component named like one shows the built-in's words, the props an edit accepts. Other
+ * names are looked up in the page's component table (the Preview worker's description); before it
+ * arrives, the prop's name.
  */
 import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS, type PropDef } from "@kinetic/engine";
 import {
@@ -21,7 +21,7 @@ import {
   type WordsOwner,
 } from "../shared/strings/engine-words.js";
 import { en, type StringKey, t } from "../shared/strings/index.js";
-import type { ComponentInfo, PropInfo } from "../worker/describe-components.js";
+import { pageComponents } from "./page-components.js";
 
 /** A prop's words: `title` always (the name when nothing else), the others when declared. */
 export interface Words {
@@ -38,14 +38,6 @@ export interface Words {
 
 /** A title that is only the name asked about. */
 const fallbackTitle = (name: string): Words => ({ title: name, fallback: true });
-
-let infos: Readonly<Record<string, ComponentInfo>> | null = null;
-
-/** The open project's components as the Preview's worker described them (null: none, or they
-    didn't build). */
-export function setPageComponentInfo(info: Readonly<Record<string, ComponentInfo>> | null): void {
-  infos = info;
-}
 
 const own = <T>(
   o: Readonly<Record<string, T>> | undefined,
@@ -93,21 +85,22 @@ function builtInWords(
 }
 
 /** The words of a project component's prop, as its code declares them. */
-function projectWords(info: PropInfo | undefined, path: readonly string[]): Words {
+function projectWords(def: PropDef | undefined, path: readonly string[]): Words {
+  const m = def?.meta;
   return {
-    ...(info?.title !== undefined ? { title: info.title } : fallbackTitle(nameOf(path))),
-    ...(info?.description !== undefined ? { description: info.description } : {}),
-    ...(info?.unit !== undefined ? { unit: info.unit } : {}),
+    ...(m?.title !== undefined ? { title: m.title } : fallbackTitle(nameOf(path))),
+    ...(m?.description !== undefined ? { description: m.description } : {}),
+    ...(m?.unit !== undefined ? { unit: m.unit } : {}),
   };
 }
 
 /** The words of a component's prop (`path` within its props). */
 export function propWords(component: string, path: readonly string[]): Words {
-  const info = own(infos ?? undefined, component);
-  const builtIn = info ? info.source === "builtin" : true;
-  if (!builtIn) return projectWords(at(info?.props, path), path);
-  const def = BUILTIN_COMPONENTS.has(component) ? BUILTIN_COMPONENTS.get(component) : undefined;
-  return builtInWords({ component }, def?.props, path);
+  if (BUILTIN_COMPONENTS.has(component))
+    return builtInWords({ component }, BUILTIN_COMPONENTS.get(component)?.props, path);
+  const table = pageComponents();
+  const def = table?.has(component) ? table.get(component) : undefined;
+  return projectWords(at(def?.props, path), path);
 }
 
 /** A modifier's words: its type as the title, its summary as the description. */

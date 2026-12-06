@@ -6,6 +6,7 @@
  */
 import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS, type PropDef } from "@kinetic/engine";
 import { afterEach, describe, expect, it } from "vitest";
+import { componentTable } from "../../src/shared/component-table.js";
 import { engineComponents } from "../../src/shared/strings/en/engine-components.js";
 import { engineModifiers } from "../../src/shared/strings/en/engine-modifiers.js";
 import {
@@ -14,17 +15,17 @@ import {
   propWordKey,
 } from "../../src/shared/strings/engine-words.js";
 import { setLocale } from "../../src/shared/strings/index.js";
-import {
-  modifierPropWords,
-  modifierWords,
-  propWords,
-  setPageComponentInfo,
-} from "../../src/ui/prop-words.js";
+import { setPageComponents } from "../../src/ui/page-components.js";
+import { modifierPropWords, modifierWords, propWords } from "../../src/ui/prop-words.js";
 import type { ComponentInfo } from "../../src/worker/describe-components.js";
+
+/** The page's component table from the worker's description, as the Preview publishes it. */
+const setPageComponentInfo = (info: Record<string, ComponentInfo> | null) =>
+  setPageComponents(info ? componentTable(info) : null);
 
 afterEach(() => {
   setLocale("en", null);
-  setPageComponentInfo(null);
+  setPageComponents(null);
 });
 
 describe("the shared key builder", () => {
@@ -80,9 +81,6 @@ describe("propWords", () => {
 
   it("a project component's words are the user's own, never a built-in's key", () => {
     setPageComponentInfo({
-      Rect: project({
-        w: { kind: "number", title: "Breite", description: "Meine.", default: 1, animatable: true },
-      }),
       Chart: project({
         bars: {
           kind: "list",
@@ -105,12 +103,31 @@ describe("propWords", () => {
         },
       }),
     });
-    setLocale("en-GB", { "components.Rect.w.title": "Breadth" });
-    expect(propWords("Rect", ["w"])).toEqual({ title: "Breite", description: "Meine." });
     expect(propWords("Chart", ["bars", LIST_ITEM, "value"])).toEqual({
       title: "Value",
       unit: "pixels",
     });
+  });
+
+  it("a project component named like a built-in reads as the built-in, as edits are checked", () => {
+    // the operations check a built-in's name against the built-in (main can't build components),
+    // so the Inspector shows what an edit accepts, before and after the worker describes them
+    expect(propWords("Rect", ["w"]).title).toBe("Width");
+    setPageComponentInfo({
+      Rect: project({
+        w: { kind: "number", title: "Breite", description: "Meine.", default: 1, animatable: true },
+      }),
+    });
+    setLocale("en-GB", { "components.Rect.w.title": "Breadth" });
+    expect(propWords("Rect", ["w"])).toEqual({
+      title: "Breadth",
+      description: "How wide the rectangle is.",
+      unit: "pixels",
+    });
+  });
+
+  it("a project component before the worker described it: the prop's name", () => {
+    expect(propWords("Clock", ["hand"])).toEqual({ title: "hand", fallback: true });
   });
 
   it("falls back to the prop's name: no words, an unknown prop, an unknown component", () => {

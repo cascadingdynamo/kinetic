@@ -16,6 +16,7 @@ import {
 } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ProjectBatchMeta, ProjectPayload } from "../../src/shared/bridge.js";
+import { componentTable } from "../../src/shared/component-table.js";
 import { replaceSelection } from "../../src/shared/selection.js";
 import { setLocale } from "../../src/shared/strings/index.js";
 import { runCommand } from "../../src/ui/commands/registry.js";
@@ -31,9 +32,10 @@ import type {
 import { noteUserInput } from "../../src/ui/extension-api/user-action.js";
 import { clearHistory, gatePayload, historyEntries, undo } from "../../src/ui/history.js";
 import { inspectorSections } from "../../src/ui/inspector/sections.js";
-import { setPageComponentInfo } from "../../src/ui/prop-words.js";
+import { setPageComponents } from "../../src/ui/page-components.js";
 import { getProjectSelection, setProjectSelection } from "../../src/ui/selection.js";
 import { useStore } from "../../src/ui/store.js";
+import type { ComponentInfo } from "../../src/worker/describe-components.js";
 
 let file: string;
 let asked: OperationCall[][];
@@ -92,7 +94,7 @@ afterEach(() => {
   for (const off of offs.splice(0)) off();
   clearHistory();
   useStore.setState(initial, true);
-  setPageComponentInfo(null);
+  setPageComponents(null);
   setLocale("en", null);
   noteUserInput({ isTrusted: true, target: null });
   vi.unstubAllGlobals();
@@ -114,6 +116,9 @@ const ownedBy = (owner: string) => ({
     getAttribute: (a: string) => (a === "data-panel-host" ? `${owner}.panel` : null),
   }),
 });
+/** The page's component table from the worker's description, as the Preview publishes it. */
+const setPageComponentInfo = (info: Record<string, ComponentInfo>) =>
+  setPageComponents(componentTable(info));
 const label = (owner = "ext") => ({ label: `${owner}.change.nudge` });
 const move = (clip: string, from: number): OperationCall => ({
   type: "moveClip",
@@ -886,6 +891,7 @@ describe("api.words.prop", () => {
     });
     const api = createKineticApi("ext", fakeDeps);
     expect(api.words.prop("Clock", ["hand"])).toEqual({ title: "Zeiger" });
+    // the name is the extension's own text back, not words it may show
     expect(api.words.prop("Clock", ["tick"])).toEqual({ title: "tick" });
   });
 

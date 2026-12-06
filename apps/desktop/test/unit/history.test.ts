@@ -727,7 +727,8 @@ describe("what an undo writes decides its conflicts (fix round 1)", () => {
       draw: () => {},
     });
     table = new Map([["Box", Box]]);
-    h.setPageComponents(table);
+    // the same module instance the history reads (the modules were reset for this test)
+    (await import("../../src/ui/page-components.js")).setPageComponents(table);
     openWith((c) => {
       c.component = "Box";
       c.props = { o: { a: 1, b: 1 } };

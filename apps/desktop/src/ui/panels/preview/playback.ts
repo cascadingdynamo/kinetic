@@ -15,10 +15,9 @@ import { useSyncExternalStore } from "react";
 import { componentTable } from "../../../shared/component-table.js";
 import { type ComponentInfo, componentsBuilt } from "../../../worker/describe-components.js";
 import type { LoadPayload } from "../../../worker/protocol.js";
-import { setPageComponents } from "../../history.js";
 import { layout } from "../../layout/index.js";
+import { setPageComponents } from "../../page-components.js";
 import { isSuperseded, PreviewWorker } from "../../preview/worker-client.js";
-import { setPageComponentInfo } from "../../prop-words.js";
 import { type StoreState, useStore } from "../../store.js";
 import { isDropping, nextFrame, rawFrame } from "./clock.js";
 
@@ -170,10 +169,9 @@ function sync(s: StoreState, prev: StoreState): void {
  * the operations' component table (spec §4.1): in the app they compile only in this worker.
  */
 function publishComponents(dir: string, components: Record<string, ComponentInfo> | null): void {
-  // the page runs each change on its own copy first, with the same table (ui/history.ts)
+  // the page runs each change on its own copy first, with the same table (ui/history.ts), and
+  // the Inspector reads its words and sections from it
   setPageComponents(components ? componentTable(components) : null);
-  // and the Inspector's words (which are built in, which the project's own)
-  setPageComponentInfo(components);
   if (typeof window === "undefined") return;
   window.kinetic?.project?.publishComponents(dir, components);
 }

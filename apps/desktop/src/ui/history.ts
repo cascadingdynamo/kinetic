@@ -62,7 +62,6 @@ import type {
   ProjectOutsideChange,
   ProjectPayload,
 } from "../shared/bridge.js";
-import type { ComponentTable } from "../shared/component-table.js";
 import {
   keepsChange,
   type ProjectWriteProblem,
@@ -71,6 +70,7 @@ import {
 import { type StringKey, t } from "../shared/strings/index.js";
 import { notifyAll } from "./listeners.js";
 import { appendOutput } from "./output/log.js";
+import { pageComponents, setPageComponents } from "./page-components.js";
 import { allProblems, useStore } from "./store.js";
 
 export type Unregister = () => void;
@@ -176,8 +176,6 @@ let queue: Promise<unknown> = Promise.resolve();
 const listeners = new Set<() => void>();
 const appliedListeners = new Set<(call: OperationCall) => void>();
 let chooser: ConflictChooser = async () => false;
-/** The props the open project's components declare (the Preview's worker), as main has them. */
-let components: ComponentTable | null = null;
 
 /** A batch the page shows that main hasn't answered yet. */
 interface Pending {
@@ -237,7 +235,7 @@ function changed(): void {
   notifyAll(listeners, "history");
 }
 
-const ctx = () => createOperationContext(components);
+const ctx = () => createOperationContext(pageComponents());
 const isDoc = (v: unknown): v is ProjectDoc =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
@@ -1018,7 +1016,7 @@ export function clearHistory(): void {
   base = undefined;
   held = undefined;
   gesture = undefined;
-  components = null;
+  setPageComponents(null);
   changed();
 }
 
@@ -1035,12 +1033,6 @@ export function subscribeHistory(fn: () => void): Unregister {
 export function onOperationApplied(fn: (call: OperationCall) => void): Unregister {
   appliedListeners.add(fn);
   return () => appliedListeners.delete(fn);
-}
-
-/** The open project's component table (the Preview publishes it after each load), for the page's
-    own run of each change; null: none (they didn't build). */
-export function setPageComponents(table: ComponentTable | null): void {
-  components = table;
 }
 
 // ---- payloads ----
