@@ -18,6 +18,7 @@ export {
   type TouchedScope,
   touchedScope,
 } from "./frame-ranges.js";
+export { FRAME_FIELD_PATHS, frameFields, rescaleFrames } from "./frame-values.js";
 export {
   type EditResult,
   insertElementAt,
@@ -97,6 +98,7 @@ export {
   type RestoreAssetPayload,
   type RestoreMembersPayload,
   type RestorePrefPayload,
+  type RestoreTimingPayload,
   type RestoreValuePayload,
   reasonText,
   recordingContext,
@@ -113,6 +115,8 @@ export {
   restoreAsset,
   restoreMembers,
   restorePref,
+  restoreTiming,
+  restoreTimingCall,
   restoreValue,
   type SetAnimatedPayload,
   type SetClipGroupPayload,
@@ -158,6 +162,7 @@ export {
   type Modifier,
   type MutedCheck,
   type Project,
+  projectSchema,
   type Settings,
   type Track,
   type VisualClip,

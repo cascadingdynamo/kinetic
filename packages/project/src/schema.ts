@@ -1,5 +1,6 @@
 import { type Animatable, p, type TransformKey } from "@kinetic/engine";
 import { z } from "zod";
+import { framed } from "./frame-marks.js";
 
 export const CURRENT_SCHEMA_VERSION = 3;
 
@@ -18,13 +19,18 @@ export const CLIP_LABELS = [
 export type ClipLabel = (typeof CLIP_LABELS)[number];
 
 const id = z.string().min(1);
-const frameInt = z.number().int().min(0);
+/** A frame (a place in time): rescaled when the frame rate changes (frame-marks.ts). */
+const frameInt = () => framed(z.number().int().min(0), { kind: "point" });
+/** A length in frames from the clip's `from`. */
+const clipLength = () => framed(z.number().int().min(1), { kind: "span", start: "from" });
+/** Values that may be keyframed: each key's frame is a frame. */
+const keyedValues = () => framed(z.record(z.string(), z.unknown()), { kind: "keyframed" });
 
 const settingsSchema = z.looseObject({
   width: z.number().int().min(1),
   height: z.number().int().min(1),
   fps: z.number().int().min(1).max(240),
-  durationFrames: z.number().int().min(1),
+  durationFrames: framed(z.number().int().min(1), { kind: "point" }),
   background: p.color().schema,
 });
 
@@ -47,13 +53,13 @@ const modifierSchema = z.looseObject({
   type: z.string().min(1),
   enabled: z.boolean().optional(),
   // Values are checked per modifier type in the rules pass (keyframe ids and order here too).
-  props: z.record(z.string(), z.unknown()),
+  props: keyedValues(),
 });
 
 // Content time (format v3, ADR 0014): what split and trim keep so code animation stays put.
-const contentOffset = { offset: frameInt.optional() };
+const contentOffset = { offset: frameInt().optional() };
 const contentIdentity = {
-  contentLength: z.number().int().min(1).optional(),
+  contentLength: framed(z.number().int().min(1), { kind: "point" }).optional(),
   seed: z.string().min(1).optional(),
 };
 
@@ -61,13 +67,13 @@ export const visualClipSchema = z.looseObject({
   id,
   ...clipMeta,
   component: z.string().min(1),
-  from: frameInt,
-  duration: z.number().int().min(1),
+  from: frameInt(),
+  duration: clipLength(),
   ...contentOffset,
   ...contentIdentity,
-  props: z.record(z.string(), z.unknown()),
+  props: keyedValues(),
   // Values are checked per key in the rules pass (keyframe rules, unknown keys as warnings).
-  transform: z.record(z.string(), z.unknown()).optional(),
+  transform: keyedValues().optional(),
   modifiers: z.array(modifierSchema).optional(),
 });
 
@@ -75,8 +81,8 @@ export const audioClipSchema = z.looseObject({
   id,
   ...clipMeta,
   asset: z.string().min(1),
-  from: frameInt,
-  duration: z.number().int().min(1),
+  from: frameInt(),
+  duration: clipLength(),
   ...contentOffset,
   volume: z.number().min(0).max(2).optional(),
 });

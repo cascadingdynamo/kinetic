@@ -174,7 +174,10 @@ const ROWS: Record<string, Broken[] | string> = {
   reorderTracks: "reorders: its undo puts the same tracks back in the old order",
   moveModifier: "moves a modifier: its undo moves it back, as it was",
   setModifierEnabled: "its undo is restoreMembers, covered by removeModifier's only-modifier row",
-  updateSettings: "its undo is restoreMembers of the settings (removeModifier's row covers it)",
+  updateSettings:
+    "its undo is restoreMembers of the settings (removeModifier's row covers it), or restoreTiming",
+  restoreTiming:
+    "internal: a frame rate change's undo puts back whole settings and clips, as they were",
   muteCheck: "adds only what it makes: its undo removes it",
   unmuteCheck: "its undo is muteCheck or restoreMembers of the checks (removeModifier's row)",
   restoreValue: "internal: the undo step itself (setProp's row runs it)",

@@ -12,7 +12,7 @@ Every change to a project's project.json is an operation: a call `{ "type": ...,
 - Asset paths are relative to the project folder, with "/" between folders.
 - The result must not have a validation error the project didn't have, and the change must be one Kinetic can undo; otherwise nothing changes and the reason says why.
 - A batch is all or nothing: if one call is refused, none is applied, and the reason starts `Change <n> of <total> (<type>):`.
-- Internal operations (`restorePref`, `replaceClips`, `restoreValue`, `restoreMembers`, `restoreAsset`, `replaceDocument`) are the app's own undo steps and outside edits: they are refused by `kinetic apply` and never offered to agents or extensions.
+- Internal operations (`restorePref`, `replaceClips`, `restoreValue`, `restoreMembers`, `restoreAsset`, `restoreTiming`, `replaceDocument`) are the app's own undo steps and outside edits: they are refused by `kinetic apply` and never offered to agents or extensions.
 
 ## The example project
 
@@ -697,7 +697,7 @@ Refused, for example, when:
 
 ## updateSettings
 
-Changes the project's size, frame rate, length or background. Clips keep their frames. Undo puts the old settings back.
+Changes the project's size, frame rate, length or background. A new frame rate keeps the timing: every clip, offset, key and the length are rescaled to whole frames (each start and end rounded half up, so no clips overlap). Undo puts the old settings and frames back.
 
 When to use it: To change the project's size, frame rate, length or background. For other project options use setProjectPref.
 
@@ -707,7 +707,7 @@ To check the result (verify `project`): Every frame can change: render across th
 |---|---|---|---|
 | `width` | whole number 1 or more | no | The frame width in pixels. |
 | `height` | whole number 1 or more | no | The frame height in pixels. |
-| `fps` | whole number 1 to 240 | no | Frames per second, a whole number from 1 to 240. |
+| `fps` | whole number 1 to 240 | no | Frames per second, a whole number from 1 to 240. Every frame value is rescaled so the timing stays the same. |
 | `durationFrames` | whole number 1 or more | no | The project's length in frames. |
 | `background` | text | no | The background colour, #RRGGBB. |
 
@@ -721,6 +721,7 @@ Refused, for example, when:
 
 - fps is not a whole number from 1 to 240: `{"fps":29.97}` gives `Bad updateSettings payload: fps must be a whole number from 1 to 240`
 - nothing to change is given: `{}` gives `Give at least one setting to change (width, height, fps, durationFrames, background)`
+- the new frame rate would make a clip 0 frames long or put two keys of one value on one frame (the refusal names a rate that works): `{"fps":1}` gives `Track "Locked" is locked. Unlock it to change its clips.`
 
 ## muteCheck
 

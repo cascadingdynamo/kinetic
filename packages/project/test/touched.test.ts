@@ -84,10 +84,10 @@ describe("touchedValues", () => {
     const d = doc();
     const after = run(d, [
       { type: "setProjectPref", payload: { id: "test.prefs.a", value: 1 } },
-      { type: "updateSettings", payload: { fps: 60 } },
+      { type: "updateSettings", payload: { width: 1280 } },
     ]);
     expect(sorted(touchedValues(d, after))).toEqual(
-      sorted([{ path: ["prefs"] }, { path: ["settings", "fps"] }]),
+      sorted([{ path: ["prefs"] }, { path: ["settings", "width"] }]),
     );
   });
 

@@ -84,6 +84,10 @@ async function closeAndUndo(a: AppHarness) {
   await a.whenSettled();
 }
 
+/** The project's length at `fps`, rescaled from `s` as a frame rate change does (#107). */
+const lengthAt = (s: Record<string, unknown>, fps: number) =>
+  Math.floor(((s.durationFrames as number) * fps) / (s.fps as number) + 0.5);
+
 describe("Video settings in Settings", () => {
   it("a typed width is one entry: written, nothing moves, one Ctrl+Z takes it back", async () => {
     const { file, a } = await openVideo();
@@ -122,7 +126,9 @@ describe("Video settings in Settings", () => {
     await a.whenSettled();
     const after = settingsIn(file);
     expect(after.fps).toBe(await a.ui(SHOWN_FPS));
-    expect({ ...after, fps: before.fps }).toEqual(before);
+    // a new frame rate keeps the timing: the length is rescaled with it (#107)
+    const fps = after.fps as number;
+    expect(after).toEqual({ ...before, fps, durationFrames: lengthAt(before, fps) });
     expect(await a.ui(ROWS)).toEqual(rows);
     await closeAndUndo(a);
     expect(settingsIn(file)).toEqual(before);
@@ -161,6 +167,7 @@ describe("Video settings in Settings", () => {
     expect(settingsIn(file).fps).toBe(50);
     // one Ctrl+Z takes back the typed value only: the step stays
     await closeAndUndo(a);
-    expect(settingsIn(file)).toEqual({ ...before, fps: (before.fps as number) + 1 });
+    const fps = (before.fps as number) + 1;
+    expect(settingsIn(file)).toEqual({ ...before, fps, durationFrames: lengthAt(before, fps) });
   });
 });

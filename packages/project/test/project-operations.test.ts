@@ -293,8 +293,13 @@ describeOperation(removeAsset, {
 describeOperation(updateSettings, {
   applies: [
     {
+      // with the lock off: a new frame rate rescales every clip (#107, fps-rescale.test.ts)
       name: "fps",
-      doc,
+      doc: () => {
+        const d = doc();
+        delete (d.tracks as Obj[])[1]?.locked;
+        return d;
+      },
       payload: { fps: 60 },
       check: (after) => expect(settingsOf(after).fps).toBe(60),
     },
@@ -470,6 +475,9 @@ const LOCKED_CALLS: Record<string, unknown> = {
   restoreMembers: {
     restore: [{ target: { clip: "c3" }, members: [{ name: "name", value: "x", index: 0 }] }],
   },
+  // a new frame rate rescales every clip's frames, a locked track's too (#107)
+  updateSettings: { fps: 60 },
+  restoreTiming: { settings: doc().settings, tracks: [{ track: "t2", clips: [] }] },
 };
 
 /** Operations that never change a clip, and the one that may change locked tracks on purpose. */
@@ -482,7 +490,6 @@ const NO_CLIP_CHANGE: Record<string, string> = {
   removeAsset: "changes only assets",
   restoreAsset: "changes only assets",
   restorePref: "changes only prefs",
-  updateSettings: "changes only settings",
   muteCheck: "changes only checks",
   unmuteCheck: "changes only checks",
   replaceDocument: "an outside edit or a snapshot restore: the file is what the user made it",
@@ -531,6 +538,7 @@ const INTERNAL: Record<string, string> = {
   replaceClips: "the undo of splits and other changes to several clips; puts whole clips back",
   restoreValue: "the undo of the value operations; checks no prop definition",
   restoreMembers: "the undo of the meta, modifier, settings and check operations",
+  restoreTiming: "the undo of a frame rate change: the settings and every clip as they were",
   restoreAsset: "the undo of removeAsset; may put back a path the file already held (#206)",
   restorePref:
     "the undo of setProjectPref where a setProjectPref would not give the document back exactly (#261)",

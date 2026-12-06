@@ -72,6 +72,8 @@ const ALLOWED: Record<string, string> = {
     "only after JSON.parse failed, to find where; an overflow there is caught and gives no position",
   "packages/project/src/validate.ts: emit": "zod's issues, nested as deep as the project schema",
   "packages/project/src/formats.ts: gcd": "numbers: Euclid's steps, a few dozen at most",
+  "packages/project/src/frame-values.ts: walk":
+    "follows the project schema's nesting only (a few levels), never the document's own depth",
   "apps/desktop/src/shared/strings/format.ts: walk":
     "a message pattern: a plural can't hold a plural, so two levels",
   "apps/desktop/src/main/snapshots.ts: walk":

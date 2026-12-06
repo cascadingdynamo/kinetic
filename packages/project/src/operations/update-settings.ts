@@ -1,8 +1,11 @@
 import { p as props } from "@kinetic/engine";
 import { z } from "zod";
+import { rescaleFrames } from "../frame-values.js";
+import { tracksOf } from "./clips.js";
 import { applyMembers, type MemberChange, restoreMembersCall } from "./members.js";
-import { outsideClipsResultProblem } from "./rules.js";
-import type { Operation } from "./types.js";
+import { restoreTimingCall } from "./restore-timing.js";
+import { documentResultProblem, outsideClipsResultProblem } from "./rules.js";
+import type { Operation, ProjectDoc } from "./types.js";
 
 export interface UpdateSettingsPayload {
   width?: number;
@@ -31,23 +34,41 @@ const colour = props.color().schema;
 const changes = (p: UpdateSettingsPayload): MemberChange[] =>
   NAMES.filter((n) => p[n] !== undefined).map((name) => ({ name, value: p[name] }));
 
+/** The frame rate `doc` has now, when `p` changes it to another (the frame values follow). */
+function rateChange(doc: ProjectDoc, p: UpdateSettingsPayload): number | undefined {
+  const s = doc.settings as { fps?: unknown } | undefined;
+  const now = s?.fps;
+  return p.fps !== undefined && typeof now === "number" && now > 0 && now !== p.fps
+    ? now
+    : undefined;
+}
+
+/** `doc` with every frame value rescaled for `p`'s frame rate (none without a rate change). */
+function rescaled(doc: ProjectDoc, p: UpdateSettingsPayload) {
+  const from = rateChange(doc, p);
+  return from === undefined || p.fps === undefined ? { doc } : rescaleFrames(doc, from, p.fps);
+}
+
 /**
  * Changes the video settings (#107): size, fps, duration and background, each only when given.
- * A duration that ends before a clip is allowed (a check flags the clip). The inverse puts the
- * old values back exactly (`restoreMembers`).
+ * A duration that ends before a clip is allowed (a check flags the clip). A new frame rate keeps
+ * the timing in seconds: every frame value is rescaled (`rescaleFrames`: each start and end
+ * rounded half up, so no clips overlap; refused when a clip would be 0 frames long or two keys
+ * would meet, naming a rate that works), and a length given with it is kept as given. The inverse
+ * puts the old values back exactly (`restoreMembers`, or `restoreTiming` after a rescale).
  */
 export const updateSettings: Operation<UpdateSettingsPayload> = {
   type: "updateSettings",
   about: {
     summary:
-      "Changes the project's size, frame rate, length or background. Clips keep their frames. Undo puts the old settings back.",
+      "Changes the project's size, frame rate, length or background. A new frame rate keeps the timing: every clip, offset, key and the length are rescaled to whole frames (each start and end rounded half up, so no clips overlap). Undo puts the old settings and frames back.",
     whenToUse:
       "To change the project's size, frame rate, length or background. For other project options use setProjectPref.",
     verify: { kind: "project", why: "Every frame can change: render across the project." },
     fields: {
       width: "The frame width in pixels.",
       height: "The frame height in pixels.",
-      fps: "Frames per second, a whole number from 1 to 240.",
+      fps: "Frames per second, a whole number from 1 to 240. Every frame value is rescaled so the timing stays the same.",
       durationFrames: "The project's length in frames.",
       background: "The background colour, #RRGGBB.",
     },
@@ -55,6 +76,10 @@ export const updateSettings: Operation<UpdateSettingsPayload> = {
     refusals: [
       { when: "fps is not a whole number from 1 to 240", payload: { fps: 29.97 } },
       { when: "nothing to change is given", payload: {} },
+      {
+        when: "the new frame rate would make a clip 0 frames long or put two keys of one value on one frame (the refusal names a rate that works)",
+        payload: { fps: 1 },
+      },
     ],
   },
   schema: z.object({
@@ -79,18 +104,28 @@ export const updateSettings: Operation<UpdateSettingsPayload> = {
     const s = doc.settings;
     if (typeof s !== "object" || s === null || Array.isArray(s))
       return "settings in project.json is not an object";
-    return null;
+    const r = rescaled(doc, p);
+    return "problem" in r ? r.problem : null;
   },
 
   apply(doc, p) {
-    return applyMembers(doc, [{ target: "settings", changes: changes(p) }]);
+    const r = rescaled(doc, p);
+    if ("problem" in r) throw new Error(r.problem.message);
+    return applyMembers(r.doc, [{ target: "settings", changes: changes(p) }]);
   },
 
-  check(before, _p, after, ctx) {
-    return outsideClipsResultProblem(before, after, ctx);
+  check(before, p, after, ctx) {
+    return rateChange(before, p) === undefined
+      ? outsideClipsResultProblem(before, after, ctx)
+      : documentResultProblem(before, after, ctx);
   },
 
   invert(before, p) {
+    if (rateChange(before, p) !== undefined)
+      return restoreTimingCall(
+        before,
+        tracksOf(before).map((t) => t.id),
+      );
     return restoreMembersCall(before, [
       { target: "settings", names: changes(p).map((c) => c.name) },
     ]);
