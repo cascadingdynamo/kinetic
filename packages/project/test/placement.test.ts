@@ -32,13 +32,6 @@ describe("nearestFreeStart", () => {
   it("never goes before frame 0", () => {
     expect(nearestFreeStart([], 10, -5)).toBe(0);
   });
-  it("keeps a key before the clip's start at frame 0 or later (its lead)", () => {
-    // a key 5 frames before the start: the clip starts at frame 5 at the earliest
-    expect(nearestFreeStart([], 10, 3, 5)).toBe(5);
-    expect(nearestFreeStart([], 10, 3, 0)).toBe(3);
-    // the gap before c (100–110), from 5: a 10-frame clip fits at 5..90
-    expect(nearestFreeStart([c], 10, 0, 5)).toBe(5);
-  });
 });
 
 describe("trimRoom", () => {
@@ -146,27 +139,15 @@ describe("nearestFreeDelta", () => {
     expect(nearestFreeDelta([{ moved: [b], others: [] }], -100)).toBe(-60);
     expect(nearestFreeDelta([{ moved: [b], others: [a] }], -100)).toBe(-30);
   });
-  it("never moves a clip's key before frame 0", () => {
-    // b (60–90) with a key 10 frames before its start: it moves back by 50 at most
-    const led = { ...b, lead: 10 };
-    expect(nearestFreeDelta([{ moved: [led], others: [] }], -100)).toBe(-50);
-    expect(nearestFreeDelta([{ moved: [led, { ...c, lead: 0 }], others: [] }], -100)).toBe(-50);
-  });
   it("gives what nearestFreeStart gives for one clip (property)", () => {
     const r = rng(11);
     for (let i = 0; i < 2000; i++) {
       const others = spansOf(r, 6);
       const from = Math.floor(r() * 200);
-      const lead = r() < 0.3 ? Math.floor(r() * 20) : 0;
-      const moved = {
-        id: "m",
-        from: from + lead,
-        end: from + lead + 1 + Math.floor(r() * 30),
-        lead,
-      };
+      const moved = { id: "m", from, end: from + 1 + Math.floor(r() * 30) };
       const wanted = Math.floor(r() * 300) - 50;
       expect(nearestFreeDelta([{ moved: [moved], others }], wanted - moved.from) + moved.from).toBe(
-        nearestFreeStart(others, moved.end - moved.from, wanted, lead),
+        nearestFreeStart(others, moved.end - moved.from, wanted),
       );
     }
   });
@@ -175,9 +156,7 @@ describe("nearestFreeDelta", () => {
     for (let i = 0; i < 500; i++) {
       const groups = Array.from({ length: 1 + Math.floor(r() * 3) }, () => {
         const all = spansOf(r, 8);
-        const moved = all
-          .filter(() => r() < 0.4)
-          .map((x) => ({ ...x, lead: r() < 0.3 ? Math.min(x.from, Math.floor(r() * 15)) : 0 }));
+        const moved = all.filter(() => r() < 0.4);
         const ids = new Set(moved.map((x) => x.id));
         return { moved, others: all.filter((x) => !ids.has(x.id)) };
       });
@@ -186,8 +165,7 @@ describe("nearestFreeDelta", () => {
         groups.every((g) =>
           g.moved.every(
             (s) =>
-              s.from + d >= (s.lead ?? 0) &&
-              g.others.every((o) => s.end + d <= o.from || o.end <= s.from + d),
+              s.from + d >= 0 && g.others.every((o) => s.end + d <= o.from || o.end <= s.from + d),
           ),
         );
       let want = Number.NaN;

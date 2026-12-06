@@ -7,7 +7,6 @@ import {
   idField,
   indexProblem,
   isObj,
-  leadOf,
   noClip,
   type Obj,
   startOrderIndex,
@@ -73,7 +72,6 @@ const placesOf = (doc: ProjectDoc, p: MoveClipsPayload): ClipAt[] =>
   p.clips.map((id) => findClip(doc, id) as ClipAt);
 
 const spanOf = (c: Obj) => ({ from: Number(c.from), end: Number(c.from) + Number(c.duration) });
-const movedSpanOf = (c: Obj) => ({ ...spanOf(c), lead: leadOf(c) });
 
 /**
  * The move as the placement rule takes it: for each track the clips land on, the moved clips
@@ -95,7 +93,7 @@ function groupsOf(doc: ProjectDoc, p: MoveClipsPayload): MoveGroup[] {
       g = { moved: [], others: stay.map(spanOf) };
       byTrack.set(to.ti, g);
     }
-    g.moved.push(movedSpanOf(at.clip));
+    g.moved.push(spanOf(at.clip));
   }
   return [...byTrack.values()];
 }
@@ -195,14 +193,14 @@ export const moveClips: Operation<MoveClipsPayload> = {
       if (!at) return noClip(doc, id, `clips.${i}`);
       if (p.tracks && !trackAt(doc, at.ti + p.tracks)) return trackProblem(doc, p, id, at.ti);
     }
-    // a clip and its keys stay at frame 0 or later (placement.ts, ClipSpan.lead)
-    const floor = Math.max(...placesOf(doc, p).map((at) => leadOf(at.clip) - Number(at.clip.from)));
+    // a clip stays at frame 0 or later; its keys may go before it (placement.ts, ClipSpan)
+    const floor = Math.max(...placesOf(doc, p).map((at) => -Number(at.clip.from)));
     if ((p.by ?? 0) < floor) {
       // what would work: the placement rule's answer, which also clears the clips that stay
       const fits = nearestFreeDelta(groupsOf(doc, p), p.by ?? 0);
       return {
         code: "moveClips.beforeZero",
-        message: `A clip or one of its keys would go before frame 0. The nearest move that fits every clip is by ${fits}.`,
+        message: `A clip would go before frame 0. The nearest move that fits every clip is by ${fits}.`,
         field: "by",
         accepted: fits,
       };

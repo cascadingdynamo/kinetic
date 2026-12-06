@@ -7,19 +7,16 @@
  */
 
 /**
- * A clip's place on its track: its id, first frame and the frame after its last, and its lead:
- * how many frames before `from` its earliest key sits (0 or absent: none).
+ * A clip's place on its track: its id, first frame and the frame after its last.
  *
- * Keys are in project frames (ADR 0014) and move with the clip; a trim leaves keys before its
- * start, where they keep shaping its first frames. So such a key limits how early the clip may
- * start, as frame 0 does: a clip with a lead of 10 starts at frame 10 at the earliest (the
- * operations refuse a key before frame 0, and dropping the key would change the motion).
+ * Only the clip's own frames count. Its keys (in project frames, ADR 0014) move with it, and a key
+ * before its start (a trim leaves one there) never limits where it may go: such a key may land
+ * before frame 0, where it still shapes the motion but never plays (as in After Effects).
  */
 export interface ClipSpan {
   id: string;
   from: number;
   end: number;
-  lead?: number;
 }
 
 /** The whole frames an edge or cut may go to, `lo` to `hi` (both included). */
@@ -30,20 +27,18 @@ export interface FrameRoom {
 
 /**
  * The start nearest to `wanted` where a clip `duration` long fits among `others` (spans of the
- * track's other clips, `end` exclusive), never before its `lead` (0: frame 0; see `ClipSpan`);
- * an earlier one wins a tie.
+ * track's other clips, `end` exclusive), never before frame 0; an earlier one wins a tie.
  */
 export function nearestFreeStart(
   others: readonly { from: number; end: number }[],
   duration: number,
   wanted: number,
-  lead = 0,
 ): number {
   const spans = [...others].sort((a, b) => a.from - b.from);
   let best = Number.NaN;
   const consider = (free: number, hi: number) => {
     // a clip may start anywhere in lo..hi (hi: last start that still fits)
-    const lo = Math.max(free, lead);
+    const lo = free;
     if (hi < lo) return;
     const at = Math.min(Math.max(wanted, lo), hi);
     if (Number.isNaN(best) || Math.abs(at - wanted) < Math.abs(best - wanted)) best = at;
@@ -88,8 +83,8 @@ export function splitRange(span: { from: number; end: number }): FrameRoom | nul
 
 /** The clips a group move takes onto one track, and that track's clips that stay. */
 export interface MoveGroup {
-  /** The moved clips that land on this track, where they are now (with their `lead`). */
-  moved: readonly { from: number; end: number; lead?: number }[];
+  /** The moved clips that land on this track, where they are now. */
+  moved: readonly { from: number; end: number }[];
   /** The track's clips that don't move (the obstacles). */
   others: readonly { from: number; end: number }[];
 }
@@ -132,9 +127,8 @@ function firstWhere(list: readonly number[], ok: (v: number) => boolean): number
 
 /**
  * The delta nearest `wanted` by which every clip of a group may move at once (each `moved` span
- * shifted lands among its track's `others` without overlapping, it and its keys not before
- * frame 0: its `lead`), an
- * earlier one winning a tie; the clips moved together are never each other's obstacles. One
+ * shifted lands among its track's `others` without overlapping and not before frame 0; its keys
+ * may), an earlier one winning a tie; the clips moved together are never each other's obstacles. One
  * clip's group gives what `nearestFreeStart` gives, less its start.
  */
 export function nearestFreeDelta(groups: readonly MoveGroup[], wanted: number): number {
@@ -148,7 +142,7 @@ export function nearestFreeDelta(groups: readonly MoveGroup[], wanted: number): 
  */
 export function moveRule(groups: readonly MoveGroup[]): (wanted: number) => number {
   let floor = Number.NEGATIVE_INFINITY;
-  for (const g of groups) for (const s of g.moved) floor = Math.max(floor, (s.lead ?? 0) - s.from);
+  for (const g of groups) for (const s of g.moved) floor = Math.max(floor, -s.from);
   const tracks = groups.map((g) => ({ moved: g.moved, obs: obstaclesOf(g.others) }));
   // how far the delta must go in `dir` to clear every obstacle a span overlaps at `d` (d: clear);
   // every delta on the way overlaps the same obstacle, so the jump skips no legal one

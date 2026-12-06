@@ -55,12 +55,6 @@ export interface ClipBox {
   readonly rows: readonly (readonly string[])[];
   /** Its keys inside it (from ≤ frame < end), by frame then row. Keys outside draw nothing. */
   readonly keys: readonly KeyMark[];
-  /**
-   * How many frames before `from` its earliest key sits (0: none), drawn or not: such a key moves
-   * with the clip and may not go before frame 0, so the clip starts no earlier than this
-   * (`ClipSpan.lead` in @kinetic/project, the operations' own rule).
-   */
-  readonly lead: number;
 }
 
 export interface TrackBox {
@@ -117,17 +111,15 @@ function valuePath(clip: Obj, path: readonly (string | number)[]): string[] | un
   return ["modifiers", m.id, ...at.slice(2).map(String)];
 }
 
-function keysOf(clip: Obj, from: number, end: number): Pick<ClipBox, "rows" | "keys" | "lead"> {
+function keysOf(clip: Obj, from: number, end: number): Pick<ClipBox, "rows" | "keys"> {
   const rows: string[][] = [];
   const rowOf = new Map<string, number>();
   const keys: KeyMark[] = [];
-  let first = from;
   eachKeyframeId(clip, (id, path) => {
     // the key object: walk the path to the list, then its item
     let v: unknown = clip;
     for (const p of path.slice(0, -1)) v = isObj(v) || Array.isArray(v) ? (v as Obj)[p] : undefined;
     const frame = isObj(v) ? v.frame : undefined;
-    if (typeof frame === "number" && frame < first) first = frame;
     const vp = valuePath(clip, path);
     if (typeof id !== "string" || !vp) return;
     const name = JSON.stringify(vp);
@@ -140,7 +132,7 @@ function keysOf(clip: Obj, from: number, end: number): Pick<ClipBox, "rows" | "k
     if (isWhole(frame, 0) && frame >= from && frame < end) keys.push({ id, frame, row });
   });
   keys.sort((a, b) => a.frame - b.frame || a.row - b.row);
-  return { rows, keys, lead: from - first };
+  return { rows, keys };
 }
 
 const byFrame = (a: Mark, b: Mark) => a.frame - b.frame;
@@ -233,8 +225,7 @@ function buildTrack(
       continue;
     }
     const end = c.from + c.duration;
-    const k =
-      t.kind === "visual" ? keysOf(c, c.from, end) : { rows: [], keys: [] as KeyMark[], lead: 0 };
+    const k = t.kind === "visual" ? keysOf(c, c.from, end) : { rows: [], keys: [] as KeyMark[] };
     const box: ClipBox = {
       id: c.id,
       name: nameOf(c),

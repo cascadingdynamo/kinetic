@@ -135,15 +135,20 @@ describe("moveClips's refusals", () => {
     // by 50 puts c2 at 80–110, over c3 (100–110): by 40 is the latest that fits, by 110 the next
     expect(r.refusal).toMatchObject({ code: "clip.overlap", field: "by", accepted: 40 });
   });
-  it("counts a key before a clip's start: it may not go before frame 0 either", () => {
+  it("a key before a clip's start doesn't limit it: the key may land before frame 0", () => {
+    // c3 (100–110) with k3 at 95, onto empty t3 at frame 0: k3 lands at -5
     const r = applyOperation(
       doc(),
-      { type: "moveClips", payload: { clips: ["c3"], by: -100 } },
+      { type: "moveClips", payload: { clips: ["c3"], by: -100, tracks: 2 } },
       ctx(),
     );
-    if (!("refusal" in r)) throw new Error("not refused");
-    // c3's key k3 sits at 95, so by -95 at most; c1 and c2 hold 0–60, so by -40 is what fits
-    expect(r.refusal).toMatchObject({ code: "moveClips.beforeZero", field: "by", accepted: -40 });
+    if (!("doc" in r)) throw new Error(r.problem);
+    const c3 = (r.doc.tracks as { clips: Obj[] }[])[2]?.clips[0] as {
+      from: number;
+      transform: { y: { keyframes: { id: string; frame: number }[] } };
+    };
+    expect(c3.from).toBe(0);
+    expect(c3.transform.y.keyframes[0]).toMatchObject({ id: "k3", frame: -5 });
   });
   it("past the first or last track names the steps every clip can take", () => {
     const r = applyOperation(

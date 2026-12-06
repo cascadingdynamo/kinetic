@@ -321,7 +321,7 @@ export function nudgeCall(
   if (!sel || sel.locked) return null;
   const { c, t } = sel.group[0] as At;
   if (sel.group.length === 1) {
-    const from = nearestFreeStart(othersOn(t, c), c.end - c.from, wholeFrame(c.from + by), c.lead);
+    const from = nearestFreeStart(othersOn(t, c), c.end - c.from, wholeFrame(c.from + by));
     return moveCall(c, t, t, from);
   }
   const moved = ruleFor(m, sel.group, 0)(wholeFrame(c.from + by) - c.from);
@@ -393,5 +393,5 @@ export function moveToTrackCall(m: TimelineModel, clip: string, dir: 1 | -1): Op
   while (i !== undefined && !mayGoOnto(t, m.tracks[i])) i = stepTrack(m, i, dir, t.kind);
   const onto = i === undefined ? undefined : m.tracks[i];
   if (!onto) return null;
-  return moveCall(c, t, onto, nearestFreeStart(othersOn(onto, c), c.end - c.from, c.from, c.lead));
+  return moveCall(c, t, onto, nearestFreeStart(othersOn(onto, c), c.end - c.from, c.from));
 }

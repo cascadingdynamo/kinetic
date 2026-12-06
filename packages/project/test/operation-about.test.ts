@@ -108,7 +108,6 @@ describe("every public operation's about", () => {
     // a refusal's doc (OperationRefusal.doc) reaches what the plain example can't hold
     const codes = (t: string) =>
       runAbout(getOperation(t) as Operation<unknown>).refusals.map((r) => r.refusal?.code);
-    expect(codes("moveClip")).toContain("clip.keyBeforeZero");
     expect(codes("moveClips")).toContain("moveClips.unreadableTrack");
     // the change is the refusal's own: the plain example is untouched
     expect(JSON.stringify(exampleProject())).not.toContain("notes");

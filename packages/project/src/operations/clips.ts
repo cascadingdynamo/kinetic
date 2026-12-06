@@ -154,7 +154,7 @@ export type OverlapFix = (
 export const startElsewhere =
   (field?: string | ((moved: ClipSpan) => string | undefined)): OverlapFix =>
   (moved, others) => {
-    const free = nearestFreeStart(others, moved.end - moved.from, moved.from, moved.lead);
+    const free = nearestFreeStart(others, moved.end - moved.from, moved.from);
     const f = typeof field === "function" ? field(moved) : field;
     return {
       ...(f !== undefined ? { field: f } : {}),
@@ -184,20 +184,6 @@ export const trimLess =
       says: `The earliest start that fits is frame ${room.lo}.`,
     };
   };
-
-/**
- * How many frames before its start a clip's earliest key sits (0: none before it): keys are in
- * project frames and move with the clip, so it can start no earlier than this (`ClipSpan.lead`).
- */
-export function leadOf(clip: Obj): number {
-  const from = Number(clip.from);
-  let first = from;
-  eachKeyed(clip, (v) => {
-    const f = v.keyframes[0]?.frame;
-    if (typeof f === "number" && f < first) first = f;
-  });
-  return Math.max(0, from - first);
-}
 
 /** The document with the clips of the tracks at the given indices replaced. */
 export function withClips(doc: ProjectDoc, changes: ReadonlyMap<number, Obj[]>): ProjectDoc {
@@ -339,8 +325,6 @@ export function clipRulesProblem(
             const f = k.frame;
             if (typeof f !== "number" || !Number.isInteger(f))
               keyProblem ??= `A key of clip "${String(c.id)}" is not at a whole frame`;
-            else if (f < 0)
-              keyProblem ??= `A key of clip "${String(c.id)}" would be before frame 0`;
             else if (f <= prev)
               keyProblem ??= `The keys of clip "${String(c.id)}" are not in frame order`;
             if (typeof f === "number") prev = f;
@@ -371,7 +355,6 @@ export function clipRulesProblem(
         id: String(c.id),
         from: Number(c.from),
         end: Number(c.from) + Number(c.duration),
-        lead: clips.has(String(c.id)) ? leadOf(c) : 0,
       }))
       .sort((a, b) => a.from - b.from);
     for (let i = 1; i < byStart.length; i++) {

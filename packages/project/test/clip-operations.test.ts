@@ -291,12 +291,6 @@ describeOperation(moveClip, {
       problem: /whole number/,
     },
     { name: "a negative frame", doc, payload: { clip: "c1", from: -1 }, problem: /whole number/ },
-    {
-      name: "a key pushed before frame 0",
-      doc,
-      payload: { clip: "c2", from: 5 },
-      problem: /before frame 0/,
-    },
     { name: "a locked track", doc: locked, payload: { clip: "c1", from: 40 }, problem: /locked/ },
     {
       name: "an audio clip onto a visual track",
@@ -310,23 +304,18 @@ describeOperation(moveClip, {
 });
 
 describe("moveClip and a key before the clip's start", () => {
-  it("refuses a start that would put the key before frame 0, naming the nearest that fits", () => {
-    // c2 (60–90) has k1 at 50, 10 frames before its start: it starts at 10 at the earliest,
-    // and c1 holds 0–30, so 30 is the nearest free start for it
+  it("does not limit how early the clip goes: the key may land before frame 0", () => {
+    // c2 (60–90) has k1 at 50, 10 frames before its start; c2 onto t2 at 5 puts k1 at -5
     const r = applyOperation(
       doc(),
-      { type: "moveClip", payload: { clip: "c2", from: 5 } },
+      { type: "moveClip", payload: { clip: "c2", track: "t2", from: 5 } },
       testContext(),
     );
-    if (!("refusal" in r)) throw new Error("not refused");
-    expect(r.refusal).toMatchObject({ field: "from", accepted: 30 });
-    expect(r.problem).toMatch(/before frame 0/);
-    const ok = applyOperation(
-      doc(),
-      { type: "moveClip", payload: { clip: "c2", from: 30 } },
-      testContext(),
-    );
-    expect("doc" in ok).toBe(true);
+    if (!("doc" in r)) throw new Error(r.problem);
+    const moved = (r.doc.tracks as { clips: Record<string, unknown>[] }[])[1]?.clips[0] as {
+      props: { size: { keyframes: { id: string; frame: number }[] } };
+    };
+    expect(moved.props.size.keyframes[0]).toMatchObject({ id: "k1", frame: -5 });
   });
 });
 

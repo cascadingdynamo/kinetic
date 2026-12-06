@@ -8,7 +8,6 @@ import {
   idField,
   indexProblem,
   isObj,
-  leadOf,
   mapKeyed,
   noClip,
   noTrack,
@@ -17,7 +16,6 @@ import {
   startOrderIndex,
   withClips,
 } from "./clips.js";
-import { withBoxKeyBefore } from "./example-project.js";
 import type { Operation, ProjectDoc } from "./types.js";
 
 export interface MoveClipPayload {
@@ -72,11 +70,6 @@ export const moveClip: Operation<MoveClipPayload> = {
       { when: "neither from nor track is given", payload: { clip: "box" } },
       { when: "it would overlap another clip", payload: { clip: "box", from: 60 } },
       { when: "from is not a whole number of frames", payload: { clip: "box", from: 1.5 } },
-      {
-        when: "a key of the clip would go before frame 0 (here box has a key 20 frames before its start)",
-        doc: (d) => withBoxKeyBefore(d),
-        payload: { clip: "box", from: 10 },
-      },
     ],
   },
   schema: z.object({
@@ -95,20 +88,6 @@ export const moveClip: Operation<MoveClipPayload> = {
     if (!target) return noTrack(doc, String(p.track));
     const n = target.track.clips.length - (target.ti === at.ti ? 1 : 0);
     if (p.index !== undefined && p.index > n) return indexProblem(p.index, target.track, n);
-    const lead = leadOf(at.clip);
-    if (p.from !== undefined && p.from < lead) {
-      // its earliest key would go before frame 0 (placement.ts, ClipSpan.lead)
-      const others = target.track.clips
-        .filter((c) => isObj(c) && c !== at.clip)
-        .map((c) => ({ from: Number(c.from), end: Number(c.from) + Number(c.duration) }));
-      const free = nearestFreeStart(others, Number(at.clip.duration), p.from, lead);
-      return {
-        code: "clip.keyBeforeZero",
-        message: `Clip "${p.clip}" has a key ${lead} frames before its start, which would go before frame 0. The nearest free start is frame ${free}.`,
-        field: "from",
-        accepted: free,
-      };
-    }
     return null;
   },
 
