@@ -477,7 +477,8 @@ writeFileSync(
 const ISOLATED = {
   KINETIC_HEAVY_LOCK_FILE: LOCK,
   KINETIC_HEAVY_LOCK_PRIORITY: join(dir, "priority"),
-  XDG_CACHE_HOME: CACHE_HOME,
+  XDG_CACHE_HOME: CACHE_HOME, // the memory wait has its own tests; these must not wait on the machine's memory
+  KINETIC_MIN_MEM_MB: "0",
 };
 const baseEnv = () => {
   const env: Record<string, string | undefined> = { ...process.env, ...ISOLATED };

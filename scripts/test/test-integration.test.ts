@@ -13,6 +13,8 @@ const {
   killRecorded,
   kwinEnv,
   reapStale,
+  rendererLossSummary,
+  runFileCount,
   runtimeIsPrivate,
   validPid,
   writeState,
@@ -25,6 +27,49 @@ const base = {
   tools,
   runtimePrivate: true,
 };
+
+describe("runFileCount: how many test files a run opens apps for (#217)", () => {
+  const all = [
+    "app-drag.test.ts",
+    "app-layout-large.test.ts",
+    "app-layout-small.test.ts",
+    "x.test.ts",
+  ];
+  it("every file with no filter; else the files a filter is part of the path of", () => {
+    expect(runFileCount([], all)).toBe(4);
+    expect(runFileCount(["--estimate", "20"], all)).toBe(4);
+    expect(runFileCount(["app-layout"], all)).toBe(2);
+    expect(runFileCount(["app-drag", "x.test"], all)).toBe(2);
+    expect(runFileCount(["--reporter", "dot", "nothing-like-it"], all)).toBe(0);
+  });
+});
+
+describe("rendererLossSummary: the run says when the OOM killer took a renderer (#217)", () => {
+  it("says nothing without losses", () => {
+    expect(rendererLossSummary("")).toEqual([]);
+    expect(rendererLossSummary(undefined)).toEqual([]);
+  });
+  it("counts them, names the files and the lowest memory seen, and points at the OOM killer", () => {
+    const text = [
+      JSON.stringify({
+        file: "app-drag.test.ts",
+        reason: "killed",
+        exitCode: 15,
+        availableMb: 180,
+      }),
+      JSON.stringify({ file: "app-drag.test.ts", reason: "killed", exitCode: 9, availableMb: 140 }),
+      "not json",
+      JSON.stringify({ file: "app-go-to-frame.test.ts", reason: "oom", exitCode: 9 }),
+      "",
+    ].join("\n");
+    const [line] = rendererLossSummary(text);
+    expect(line).toMatch(
+      /^3 test app renderers were ended from outside the tests \(killed, oom; 140 MB/,
+    );
+    expect(line).toMatch(/out-of-memory killer/);
+    expect(line).toMatch(/failures in app-drag\.test\.ts, app-go-to-frame\.test\.ts say nothing/);
+  });
+});
 
 describe("runnerMarks: what tells the tests they were started here (#154)", () => {
   it("always the runner's mark; the real-display mark only when asked for", () => {

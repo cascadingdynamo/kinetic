@@ -31,7 +31,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { freemem, homedir, constants as osConstants, tmpdir } from "node:os";
+import { freemem, homedir, constants as osConstants, tmpdir, totalmem } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, resolve, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMain } from "./is-main.mjs";
@@ -39,7 +39,6 @@ import { isMain } from "./is-main.mjs";
 /** The checkout this script belongs to (shown to whoever waits for us). */
 export const CHECKOUT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const HELD_VAR = "KINETIC_HEAVY_LOCK_HELD";
-export const DEFAULT_MIN_MEM_MB = 2400;
 /** Default longest wait for the lock, in seconds, for check:fast and the pre-commit hook. */
 export const DEFAULT_MAX_WAIT_S = 20 * 60;
 /** Exit code when the wait for the lock ran out (EX_TEMPFAIL: try again later). */
@@ -498,8 +497,12 @@ export function liveWaiters(records, d = { alive: pidAlive, start: procStart, st
   return { live, stale };
 }
 
-/** The waiters that can take a turn now (not stopped, not waiting after giving way), in order. */
-export const eligible = (order) => order.filter((w) => !w.stopped && !w.yielding);
+/**
+ * The waiters that can take a turn now (not stopped, not waiting after giving way, not waiting
+ * for memory: a job that needs less may go first), in order.
+ */
+export const eligible = (order) =>
+  order.filter((w) => !w.stopped && !w.yielding && !waitsForMemory(w));
 
 /** With no live holder for this long, every eligible waiter tries too (backstop). */
 export const NO_HOLDER_BACKSTOP_MS = 10_000;
@@ -835,15 +838,25 @@ export function queueLines({ holder, waiters, openPrs = null }, now = Date.now()
     ]);
   }
   const ready = eligible(waiters);
+  const memory = waiters.filter((w) => waitsForMemory(w) && !w.stopped && !w.yielding);
   const yielding = waiters.filter((w) => w.yielding && !w.stopped);
   const stopped = waiters.filter((w) => w.stopped);
-  for (const [i, w] of [...ready, ...yielding, ...stopped].entries()) {
+  for (const [i, w] of [...ready, ...memory, ...yielding, ...stopped].entries()) {
+    const mem = waitsForMemory(w)
+      ? `, for memory: ${w.memWait.haveMb} MB available, needs ${w.memWait.needMb} MB`
+      : "";
     rows.push([
-      w.stopped ? "stopped" : w.yielding ? "gave way" : placeText(i).replace(/ in line$/, ""),
+      w.stopped
+        ? "stopped"
+        : w.yielding
+          ? "gave way"
+          : mem
+            ? "memory"
+            : placeText(i).replace(/ in line$/, ""),
       String(w.checkout),
       String(w.kind),
       inPrGroup(w, openPrs) ? "PR" : "",
-      `waiting ${duration(now - w.since)}`,
+      `waiting ${duration(now - w.since)}${mem}`,
     ]);
   }
   if (rows.length === 0) return ["no heavy job is running or waiting"];
@@ -923,6 +936,12 @@ function joinQueue(lock, me, env) {
   write();
   process.on("exit", leave);
   return {
+    /** Marks this waiter as waiting for memory ({ haveMb, needMb }), or clears it (null). */
+    mark: (memWait) => {
+      if (memWait) me.memWait = memWait;
+      else delete me.memWait;
+      write();
+    },
     order: () => {
       const live = readWaiters(lock);
       // our own entry went (removed by hand, or by a reader that saw it half replaced): back in
@@ -1066,7 +1085,20 @@ const isGroup = (pgid) => Number.isInteger(pgid) && pgid > 1;
  * the lock file on fd 9). Leaves the queue whatever happens. With `signals`, a signal while
  * waiting leaves the queue, then kills this process with it, as it would have died.
  */
-async function waitTurn({ lock, env, queue, holder, next, exited, maxWait, log, signals }) {
+async function waitTurn({
+  lock,
+  env,
+  queue,
+  holder,
+  next,
+  exited,
+  maxWait,
+  log,
+  signals,
+  need = null,
+  what = "this job",
+  memory = memoryNow,
+}) {
   const reportMs = (Number(env.KINETIC_HEAVY_LOCK_REPORT_S) || 30) * 1000;
   const sigs = ["SIGINT", "SIGTERM", "SIGHUP"];
   const onSignal = (s) => {
@@ -1080,15 +1112,49 @@ async function waitTurn({ lock, env, queue, holder, next, exited, maxWait, log, 
     let lastPlace = null;
     let lastReport = 0;
     let holderSeen = Date.now();
+    // while this job's turn has come but memory has not: when that wait began, and the last line
+    let memSince = null;
+    let memReport = 0;
+    let memHave = 0;
     for (;;) {
-      const order = queue.order();
+      // this job's own memory mark does not take it out of its own turn: it looks again
+      const order = queue
+        .order()
+        .map((w) => (w.pid === process.pid && w.memWait ? { ...w, memWait: undefined } : w));
       if (readHolder(lock)) holderSeen = Date.now();
       // the place among those who can take a turn (a stopped waiter is passed over); none
       // while this job waits for the jobs it gave way to
       const found = eligible(order).findIndex((w) => w.pid === process.pid);
       const place = found < 0 ? undefined : found;
       let waited = false;
-      if (turnToTry(order, process.pid, Date.now() - holderSeen)) {
+      let myTurn = turnToTry(order, process.pid, Date.now() - holderSeen);
+      // its turn: first the memory it needs (#217); short of it, it stays marked in the queue
+      // (passed over, so a job that needs less goes first) and says what it waits for
+      const have = myTurn && need && need.needMb > 0 ? memory().available : null;
+      if (have !== null && have < need.needMb) {
+        myTurn = false;
+        const now = Date.now();
+        memHave = have;
+        if (memSince === null || now - memReport >= reportMs) {
+          queue.mark({ haveMb: memHave, needMb: need.needMb });
+          log(
+            memoryWaitLine({
+              haveMb: memHave,
+              need,
+              what,
+              elapsedMs: memSince === null ? 0 : now - t0,
+              biggest: biggestProcesses(),
+            }),
+          );
+          memSince ??= now;
+          memReport = now;
+        }
+      } else if (memSince !== null) {
+        queue.mark(null);
+        memSince = null;
+        lastPlace = null; // back in line: say so again
+      }
+      if (myTurn) {
         waited = true;
         holder.stdin.write("try\n");
         const line = await next();
@@ -1099,16 +1165,23 @@ async function waitTurn({ lock, env, queue, holder, next, exited, maxWait, log, 
         }
       }
       const now = Date.now();
-      if (lastPlace === null) {
+      if (memSince !== null) {
+        // the memory line said it
+      } else if (lastPlace === null) {
         log(waitingLine(readHolder(lock), undefined, place));
         lastReport = now;
       } else if (place !== lastPlace || now - lastReport >= reportMs) {
         log(waitingLine(readHolder(lock), now - t0, place));
         lastReport = now;
       }
-      lastPlace = place;
+      if (memSince === null) lastPlace = place;
       refreshPrCache(env); // only a job that has to wait looks for open pull requests
       if (maxWait > 0 && now - t0 >= maxWait * 1000) {
+        if (memSince !== null)
+          throw Object.assign(
+            new Error(memoryGiveUp({ haveMb: memHave, need, what, waitedMs: now - t0 })),
+            { code: "GAVE_UP" },
+          );
         const who = waitingLine(readHolder(lock)).replace(/^waiting for /, "");
         throw Object.assign(
           new Error(
@@ -1151,6 +1224,12 @@ export const cliJobKey = (kind, command) => `cli ${kind} ${command.split(CHECKOU
  * a warning (capProblem). `neededBy` says what waits on this hold, so it does not give way to lower-ranked
  * work. Both also come from KINETIC_HEAVY_LOCK_LONG and KINETIC_HEAVY_LOCK_NEEDED_BY, and are
  * logged. A holder with `units` calls `boundary()` between them (see there).
+ *
+ * Before it starts, a job waits until the memory it needs is available (#217): `memoryMb`, its
+ * peak (default: `jobMemoryMb(kind)`), plus the out-of-memory killer's room (`memoryNeed`). It
+ * waits in its place in the queue, passed over meanwhile, so a job that needs less goes first;
+ * the time counts towards `maxWait`. `what` names the job in the wait line. Not in CI, and not
+ * for a job run under an outer one's lock; without flock (Windows) it waits all the same, alone.
  */
 export async function acquireHeavyLock({
   env = process.env,
@@ -1166,6 +1245,9 @@ export async function acquireHeavyLock({
   neededBy = env.KINETIC_HEAVY_LOCK_NEEDED_BY,
   units = false,
   now = Date.now,
+  memoryMb = undefined,
+  what = jobName(kind),
+  memory = () => memoryNow(env),
 } = {}) {
   if (!KINDS.includes(kind)) throw new Error(`unknown kind of job ${kind} (${KINDS.join(", ")})`);
   const flock = process.platform === "win32" ? null : findOnPath("flock", env);
@@ -1182,8 +1264,15 @@ export async function acquireHeavyLock({
     watchOverdue: () => {},
   };
   if (plan.mode === "skip" || plan.mode === "held") return none;
+  const need = memoryNeed({
+    jobMb: memoryMb ?? jobMemoryMb(kind),
+    totalMb: memory().total,
+    env,
+  });
   if (plan.mode === "unlocked") {
     log(plan.notice);
+    const m = await waitForMemory({ need, what, maxWaitS: maxWait, memory, log });
+    if (!m.ok) throw Object.assign(new Error(m.message), { code: "GAVE_UP" });
     env[HELD_VAR] = "unlocked"; // nested runs neither lock nor repeat the notice
     return none;
   }
@@ -1230,7 +1319,20 @@ export async function acquireHeavyLock({
   holder.stdin.on("error", () => {}); // a holder that already exited: its exit says why
   const next = lineReader(holder.stdout);
   try {
-    await waitTurn({ lock, env, queue, holder, next, exited, maxWait, log, signals: true });
+    await waitTurn({
+      lock,
+      env,
+      queue,
+      holder,
+      next,
+      exited,
+      maxWait,
+      log,
+      signals: true,
+      need,
+      what,
+      memory,
+    });
   } catch (e) {
     holder.stdin.end();
     throw e;
@@ -1313,7 +1415,7 @@ export async function acquireHeavyLock({
     /**
      * Tells the holder a group to end if this process dies. Resolves true once it has been
      * told (the work may start then), false if it could not be: the holder is gone, the lock
-     * was released (a memory wait lets it go and takes a new one), or `pgid` is not a group.
+     * was released, or `pgid` is not a group.
      * `start` is the leader's start time (procStart, read now), so the holder never signals a
      * process that has the number later.
      */
@@ -1422,100 +1524,223 @@ export async function acquireHeavyLock({
   return lockApi;
 }
 
+// ---- Memory (#217) ----
+// Every heavy job waits for memory before it starts, in the queue (waitTurn): below what it
+// needs, the system's out-of-memory killer (earlyoom on the dev machine) ends the process with
+// the highest oom_score, a Chromium renderer of some test app, and that test fails for nothing in
+// the code (#197, #212). The figures are measured, not guessed: docs/guide/parallel-work.md,
+// "Memory".
+
+/**
+ * What heavy jobs use at their peak, in MB of proportional memory (PSS: shared pages split among
+ * the processes that share them), measured on the dev machine (2026-12-05, a full suite and a
+ * one-file run, sampled every 2 s). The one place these numbers live.
+ */
+export const MEMORY_MB = {
+  /** One Electron test app at its peak: main, GPU, utility and renderer processes. */
+  app: 340,
+  /** The rest of an integration run: vitest and its workers, the build, the virtual display. */
+  run: 380,
+  /** The most test apps a run has open at once (vitest's workers, and one quitting). */
+  maxApps: 8,
+  /** A commit check (check:fast: typecheck, lint, unit tests). */
+  commit: 800,
+};
+/**
+ * The share of memory the out-of-memory killer keeps free: earlyoom's default acts once less
+ * than 10% of memory (and of swap) is available. A job must fit above that line.
+ */
+export const OOM_RESERVE_SHARE = 0.1;
+
+/**
+ * What a job needs at its peak, in MB, before the OOM killer's room: a commit check, an
+ * integration run of `files` test files (a `files` run opens at most that many apps at once),
+ * a full suite, or anything else (a stress run's runs, packaging) as a full suite. Pure.
+ */
+export function jobMemoryMb(kind, { files } = {}) {
+  if (kind === "commit") return MEMORY_MB.commit;
+  const apps =
+    kind === "files" && Number.isInteger(files) && files > 0
+      ? Math.min(files, MEMORY_MB.maxApps)
+      : MEMORY_MB.maxApps;
+  return MEMORY_MB.run + apps * MEMORY_MB.app;
+}
+
+/** MemAvailable and MemTotal from /proc/meminfo text, in MB (null for one not there). */
+export function meminfoMb(meminfo) {
+  const mb = (key) => {
+    const m = new RegExp(`^${key}:\\s+(\\d+)\\s+kB`, "m").exec(meminfo ?? "");
+    return m ? Math.floor(Number(m[1]) / 1024) : null;
+  };
+  return { available: mb("MemAvailable"), total: mb("MemTotal") };
+}
+
 /** MemAvailable from /proc/meminfo text, in MB, or null. */
-export function memAvailableMb(meminfo) {
-  const m = /^MemAvailable:\s+(\d+)\s+kB/m.exec(meminfo ?? "");
-  return m ? Math.floor(Number(m[1]) / 1024) : null;
-}
+export const memAvailableMb = (meminfo) => meminfoMb(meminfo).available;
 
-/** The memory available now, in MB (MemAvailable on Linux, free memory elsewhere). */
-export function availableMb() {
+/**
+ * The memory available now and in all, in MB: MemAvailable on Linux (what can be had without
+ * swapping), else the OS's free memory (Windows, macOS). KINETIC_TEST_MEMINFO points it at a fake
+ * meminfo file, for the lock's own tests.
+ */
+export function memoryNow(env = process.env) {
   try {
-    const mb = memAvailableMb(readFileSync("/proc/meminfo", "utf8"));
-    if (mb !== null) return mb;
+    const m = meminfoMb(readFileSync(env.KINETIC_TEST_MEMINFO || "/proc/meminfo", "utf8"));
+    if (m.available !== null && m.total !== null) return m;
   } catch {}
-  return Math.floor(freemem() / 2 ** 20);
+  return { available: Math.floor(freemem() / 2 ** 20), total: Math.floor(totalmem() / 2 ** 20) };
 }
 
-/** The floor for an Electron run: KINETIC_MIN_MEM_MB, else 2400. 0 turns the check off. */
-export function memoryFloorMb(env = process.env) {
+/** The memory available now, in MB. */
+export const availableMb = () => memoryNow().available;
+
+/**
+ * What a job must find available before it starts, in MB: { needMb, jobMb, reserveMb } (0 when
+ * the check is off). Its peak (`jobMb`) plus the OOM killer's room (`OOM_RESERVE_SHARE` of
+ * `totalMb`). KINETIC_MIN_MEM_MB sets the whole need outright (0 turns the check off). Pure.
+ */
+export function memoryNeed({ jobMb, totalMb, env = process.env }) {
   const raw = env.KINETIC_MIN_MEM_MB;
-  if (raw === undefined || raw === "") return DEFAULT_MIN_MEM_MB;
-  const n = Number(raw);
-  if (!Number.isFinite(n) || n < 0)
-    throw new Error(`KINETIC_MIN_MEM_MB needs a number of MB (0 turns the check off), got ${raw}`);
-  return n;
+  if (raw !== undefined && raw !== "") {
+    const n = Number(raw);
+    if (!Number.isFinite(n) || n < 0)
+      throw new Error(
+        `KINETIC_MIN_MEM_MB needs a number of MB (0 turns the check off), got ${raw}`,
+      );
+    return { needMb: n, jobMb: n, reserveMb: 0, set: true };
+  }
+  const reserveMb = Math.ceil(totalMb * OOM_RESERVE_SHARE);
+  return { needMb: jobMb + reserveMb, jobMb, reserveMb, set: false };
+}
+
+/** Whether a waiter's record says it waits for memory: { haveMb, needMb }. */
+export const waitsForMemory = (w) =>
+  Boolean(w?.memWait) && Number.isFinite(w.memWait.haveMb) && Number.isFinite(w.memWait.needMb);
+
+/**
+ * The processes using the most memory now (Linux; [] elsewhere): { pid, name, mb } by resident
+ * size, largest first. Named in the memory wait line, so whoever reads it sees what to close.
+ */
+export function biggestProcesses(n = 3, procRoot = "/proc") {
+  const out = [];
+  let names;
+  try {
+    names = readdirSync(procRoot).filter((d) => /^\d+$/.test(d));
+  } catch {
+    return [];
+  }
+  for (const d of names) {
+    try {
+      const status = readFileSync(join(procRoot, d, "status"), "utf8");
+      const kb = /^VmRSS:\s+(\d+)\s+kB/m.exec(status)?.[1];
+      if (!kb) continue;
+      const name = /^Name:\s+(.*)$/m.exec(status)?.[1] ?? "?";
+      out.push({ pid: Number(d), name, mb: Math.round(Number(kb) / 1024) });
+    } catch {}
+  }
+  return out.sort((a, b) => b.mb - a.mb).slice(0, n);
 }
 
 /**
- * Waits (up to `timeoutMs`) until `available()` MB reaches `floorMb`, saying once that it waits.
- * Resolves { ok, message }. Below the floor the out-of-memory killer ends test processes (or
- * the owner's other work), and the failures say nothing about the code.
+ * The line printed while a job waits for memory (and repeated as the lock's waiting line is):
+ * what it waits for, available against needed, and what uses the most now. Pure.
+ */
+export function memoryWaitLine({ haveMb, need, what, elapsedMs, biggest = [] }) {
+  const parts = need.set
+    ? "KINETIC_MIN_MEM_MB"
+    : `${need.jobMb} for the job, ${need.reserveMb} kept free for the out-of-memory killer`;
+  const most = biggest.length
+    ? `; using the most: ${biggest.map((p) => `${p.name} (pid ${p.pid}) ${p.mb} MB`).join(", ")}`
+    : "";
+  const so = elapsedMs ? `, ${duration(elapsedMs)} so far` : "";
+  return (
+    `${elapsedMs ? "still " : ""}waiting for memory${so}: ${haveMb} MB available, ${what} needs ` +
+    `${need.needMb} MB (${parts})${most}`
+  );
+}
+
+/** What the wait lines call a job of `kind`. */
+export function jobName(kind, files) {
+  if (kind === "commit") return "a commit check";
+  if (kind === "files")
+    return Number.isInteger(files) && files > 0
+      ? `an integration run of ${files} file${files === 1 ? "" : "s"}`
+      : "an integration run";
+  if (kind === "suite") return "a full integration run";
+  return "this job";
+}
+
+/**
+ * Waits (up to `maxWaitS`, 0: for ever) until `memoryNow()` has `need.needMb` available,
+ * printing the wait line once and then every `reportMs`. For a job that runs without the queue
+ * (Windows, no flock). Resolves { ok, message }.
  */
 export async function waitForMemory({
-  floorMb,
-  available = availableMb,
-  timeoutMs = 180_000,
-  intervalMs = 5000,
+  need,
+  what,
+  maxWaitS: limitS = DEFAULT_MAX_WAIT_S,
+  memory = memoryNow,
+  biggest = () => biggestProcesses(),
+  reportMs = 30_000,
+  intervalMs = 2000,
   log = (line) => console.error(line),
   now = Date.now,
   pause = (ms) => new Promise((r) => setTimeout(r, ms)),
 }) {
-  if (floorMb <= 0) return { ok: true, message: "memory check off" };
+  if (need.needMb <= 0) return { ok: true, message: "memory check off" };
   const start = now();
-  let have = available();
-  if (have >= floorMb) return { ok: true, message: `${have} MB available` };
-  log(
-    `waiting for memory: ${have} MB available, the floor is ${floorMb} MB (up to ${Math.round(timeoutMs / 1000)} s)`,
-  );
-  while (now() - start < timeoutMs) {
+  let lastReport = null;
+  for (;;) {
+    const have = memory().available;
+    if (have >= need.needMb) return { ok: true, message: `${have} MB available` };
+    const t = now();
+    if (lastReport === null || t - lastReport >= reportMs) {
+      log(
+        memoryWaitLine({
+          haveMb: have,
+          need,
+          what,
+          elapsedMs: t - start,
+          biggest: biggest(),
+        }),
+      );
+      lastReport = t;
+    }
+    if (limitS > 0 && t - start >= limitS * 1000)
+      return {
+        ok: false,
+        message: memoryGiveUp({ haveMb: have, need, what, waitedMs: t - start }),
+      };
     await pause(intervalMs);
-    have = available();
-    if (have >= floorMb) return { ok: true, message: `${have} MB available` };
   }
-  return {
-    ok: false,
-    message:
-      `not enough free memory to start the Electron tests: ${have} MB available, the floor is ` +
-      `${floorMb} MB (waited ${Math.round(timeoutMs / 1000)} s). Close other apps or test runs, ` +
-      "or set KINETIC_MIN_MEM_MB=N (0 turns the check off).",
-  };
 }
 
 /**
- * Takes the lock, then checks the memory floor. Below it, it lets the lock go while it waits
- * for memory (another worktree's run may be what uses it), then takes the lock again and checks
- * once more, up to `timeoutMs` in all. Resolves { ok: true, lock } or { ok: false, message }.
+ * `status`'s memory line: what is available now against what each kind of job needs before it
+ * starts (`mem`: memoryNow()). Pure.
  */
-export async function lockWithMemory({
-  floorMb,
-  acquire = () => acquireHeavyLock(),
-  available = availableMb,
-  timeoutMs = 180_000,
-  intervalMs = 5000,
-  now = Date.now,
-  pause = (ms) => new Promise((r) => setTimeout(r, ms)),
-  log = (line) => console.error(line),
-}) {
-  const start = now();
-  for (;;) {
-    const lock = await acquire();
-    const have = available();
-    if (floorMb <= 0 || have >= floorMb) return { ok: true, lock, message: `${have} MB available` };
-    await lock.release();
-    const left = Math.max(0, timeoutMs - (now() - start));
-    const r = await waitForMemory({
-      floorMb,
-      available,
-      timeoutMs: left,
-      intervalMs,
-      log,
-      now,
-      pause,
-    });
-    if (!r.ok) return r;
-    if (now() - start > timeoutMs) return { ok: false, message: r.message };
-  }
+export function memoryStatusLine(mem, env = process.env) {
+  const need = (kind, files) =>
+    memoryNeed({ jobMb: jobMemoryMb(kind, { files }), totalMb: mem.total, env });
+  const n = need("suite");
+  if (n.set)
+    return `memory: ${mem.available} MB available; every job needs ${n.needMb} MB (KINETIC_MIN_MEM_MB)`;
+  return (
+    `memory: ${mem.available} MB available of ${mem.total} MB; a job starts with its need ` +
+    `available: commit check ${need("commit").needMb} MB, integration run of 1 file ` +
+    `${need("files", 1).needMb} MB, full integration run ${n.needMb} MB (each keeps ` +
+    `${n.reserveMb} MB free for the out-of-memory killer)`
+  );
+}
+
+/** The give-up message after a memory wait ran out. Pure. */
+export function memoryGiveUp({ haveMb, need, what, waitedMs }) {
+  return (
+    `gave up after ${duration(waitedMs)} waiting for memory: ${haveMb} MB available, ${what} ` +
+    `needs ${need.needMb} MB. Nothing was run. Close what uses the most memory (another ` +
+    "session's test runs, editors' language servers), then try again; KINETIC_MIN_MEM_MB=N " +
+    "sets the need outright (0 turns the check off)."
+  );
 }
 
 // Starts a POSIX command behind a gate: sh waits for "go" on fd 3, then execs the command (same
@@ -1552,7 +1777,7 @@ function gateStdio(stdio = "pipe") {
 
 /**
  * Starts a child of a lock owner so that it never runs unguarded: `spawn(file, args, opts)`, but
- * while this process holds the lock (`lock` from acquireHeavyLock or lockWithMemory: the one held
+ * while this process holds the lock (`lock` from acquireHeavyLock: the one held
  * now, not one let go) the child runs in its own process group and starts only once the lock's
  * holder has been told that group. A kill of this process at any moment, SIGKILL included, then
  * ends the child too before the lock goes, or keeps it from starting. Returns { child, group,
@@ -1766,6 +1991,7 @@ if (isMain(import.meta.url)) {
             { ...q, extendEntries: readExtends(lockFile(process.env), q.holder) },
             Date.now(),
           );
+    if (parsed.mode === "status") lines.push("", memoryStatusLine(memoryNow()));
     for (const line of lines) console.log(line);
     process.exit(0);
   }

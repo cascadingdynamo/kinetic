@@ -3,7 +3,7 @@
  * Starts the real window app off-screen and answers JSON commands over Node IPC, so tests
  * evaluate JS in the UI window, send real input events and capture its pixels.
  */
-import { readFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   clipboard,
@@ -86,6 +86,20 @@ const endedFromOutside = (reason: string, exitCode: number): string => {
     "the test's page state is gone. On Linux the likeliest cause is the out-of-memory killer " +
     "(earlyoom or the kernel's) under memory pressure from the whole machine: see journalctl"
   );
+};
+/**
+ * Notes a renderer loss the test did not cause for the integration runner's summary (one JSON
+ * line in KINETIC_RENDERER_LOSSES, which the runner sets; #217). Never fails the step itself.
+ */
+const noteLoss = (reason: string, exitCode: number): void => {
+  const file = process.env.KINETIC_RENDERER_LOSSES;
+  if (!file) return;
+  try {
+    appendFileSync(
+      file,
+      `${JSON.stringify({ file: process.env.KINETIC_TEST_FILE || undefined, reason, exitCode, availableMb: availableMb() })}\n`,
+    );
+  } catch {}
 };
 /** Attaches the DevTools protocol to the window's page once, for the commands that use it. */
 const attachDebugger = (wc: Electron.WebContents) => {
@@ -363,7 +377,10 @@ startWindowApp({
     gone++;
     goneReason = d.reason;
     if (ownKills > 0) ownKills--;
-    else outsideLoss ??= endedFromOutside(d.reason, d.exitCode);
+    else {
+      outsideLoss ??= endedFromOutside(d.reason, d.exitCode);
+      noteLoss(d.reason, d.exitCode);
+    }
   });
   /** An error that says the page itself went (crashed, navigated, failed to load). */
   const pageLost = (message: string) => Object.assign(new Error(message), { pageLost: true });

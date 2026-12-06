@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -21,16 +22,21 @@ import { alive, childrenOf, cmdline, killSeen, type Seen, see } from "./procs.js
 
 const {
   CHECKOUT,
-  DEFAULT_MIN_MEM_MB,
   KINDS,
   liveHolder,
   liveWaiters,
   lockFile,
   NO_HOLDER_BACKSTOP_MS,
-  lockWithMemory,
   lockPlan,
+  biggestProcesses,
+  eligible,
+  jobMemoryMb,
+  MEMORY_MB,
   memAvailableMb,
-  memoryFloorMb,
+  meminfoMb,
+  memoryNeed,
+  memoryStatusLine,
+  memoryWaitLine,
   openPrBranches,
   orderWaiters,
   parsePriority,
@@ -398,18 +404,124 @@ describe("liveHolder", () => {
   });
 });
 
-describe("memory floor", () => {
-  it("reads MemAvailable in MB", () => {
-    expect(memAvailableMb("MemTotal: 16000000 kB\nMemAvailable:    2457600 kB\n")).toBe(2400);
-    expect(memAvailableMb("nothing here")).toBeNull();
+describe("the memory a job needs (#217)", () => {
+  it("reads MemAvailable and MemTotal in MB", () => {
+    const text = "MemTotal:       15153152 kB\nMemFree: 1 kB\nMemAvailable:    2457600 kB\n";
+    expect(meminfoMb(text)).toEqual({ available: 2400, total: 14798 });
+    expect(memAvailableMb(text)).toBe(2400);
+    expect(meminfoMb("nothing here")).toEqual({ available: null, total: null });
   });
-  it("is 2400 MB unless KINETIC_MIN_MEM_MB says otherwise", () => {
-    expect(DEFAULT_MIN_MEM_MB).toBe(2400);
-    expect(memoryFloorMb({})).toBe(2400);
-    expect(memoryFloorMb({ KINETIC_MIN_MEM_MB: "1000" })).toBe(1000);
-    expect(memoryFloorMb({ KINETIC_MIN_MEM_MB: "0" })).toBe(0);
-    expect(() => memoryFloorMb({ KINETIC_MIN_MEM_MB: "lots" })).toThrow(/KINETIC_MIN_MEM_MB/);
+  it("scales an integration run with the test apps it opens at once, up to the most it opens", () => {
+    const { app, run, maxApps, commit } = MEMORY_MB;
+    expect(jobMemoryMb("files", { files: 1 })).toBe(run + app);
+    expect(jobMemoryMb("files", { files: 3 })).toBe(run + 3 * app);
+    expect(jobMemoryMb("files", { files: 500 })).toBe(run + maxApps * app);
+    expect(jobMemoryMb("suite")).toBe(run + maxApps * app);
+    // a stress run or packaging: as much as a full suite
+    expect(jobMemoryMb("other")).toBe(jobMemoryMb("suite"));
+    expect(jobMemoryMb("commit")).toBe(commit);
+    // files not known: as much as a full suite, never less
+    expect(jobMemoryMb("files")).toBe(jobMemoryMb("suite"));
   });
+  it("adds the room the OOM killer keeps (10% of memory) to the job's peak", () => {
+    expect(memoryNeed({ jobMb: 3000, totalMb: 14798, env: {} })).toEqual({
+      needMb: 3000 + 1480,
+      jobMb: 3000,
+      reserveMb: 1480,
+      set: false,
+    });
+  });
+  it("KINETIC_MIN_MEM_MB sets the whole need outright; 0 turns the check off", () => {
+    const at = (v: string) =>
+      memoryNeed({ jobMb: 3000, totalMb: 14798, env: { KINETIC_MIN_MEM_MB: v } });
+    expect(at("1000").needMb).toBe(1000);
+    expect(at("0").needMb).toBe(0);
+    expect(() => at("lots")).toThrow(/KINETIC_MIN_MEM_MB/);
+  });
+  it("a waiter waiting for memory is passed over, so a job that needs less goes first", () => {
+    const w = (pid: number, extra = {}) => ({
+      pid,
+      checkout: "c",
+      kind: "suite",
+      since: pid,
+      ...extra,
+    });
+    const order = [w(1, { memWait: { haveMb: 1000, needMb: 4800 } }), w(2)];
+    expect(eligible(order).map((x: { pid: number }) => x.pid)).toEqual([2]);
+    expect(turnToTry(order, 2, 0)).toBe(true);
+    expect(turnToTry(order, 1, 0)).toBe(false);
+    // a malformed mark does not count
+    expect(eligible([w(1, { memWait: { haveMb: "x" } })])).toHaveLength(1);
+  });
+  it("--queue and status show a memory waiter, with available against needed", () => {
+    const lines = queueLines(
+      {
+        holder: null,
+        waiters: [
+          { pid: 2, checkout: "b", kind: "commit", since: 0 },
+          {
+            pid: 1,
+            checkout: "a",
+            kind: "suite",
+            since: 0,
+            memWait: { haveMb: 1900, needMb: 4800 },
+          },
+        ],
+      },
+      60_000,
+    );
+    expect(lines[0]).toMatch(/^1st\s+b\s+commit\s+waiting 1 min 0 s$/);
+    expect(lines[1]).toMatch(
+      /^memory\s+a\s+suite\s+waiting 1 min 0 s, for memory: 1900 MB available, needs 4800 MB$/,
+    );
+  });
+  it("the wait line says what it waits for, available against needed, and what uses the most", () => {
+    const need = memoryNeed({ jobMb: 3000, totalMb: 14798, env: {} });
+    const line = memoryWaitLine({
+      haveMb: 2100,
+      need,
+      what: "a full integration run",
+      biggest: [{ pid: 7, name: "tsserver", mb: 1210 }],
+    });
+    expect(line).toBe(
+      "waiting for memory: 2100 MB available, a full integration run needs 4480 MB (3000 for " +
+        "the job, 1480 kept free for the out-of-memory killer); using the most: tsserver " +
+        "(pid 7) 1210 MB",
+    );
+    expect(memoryWaitLine({ haveMb: 2100, need, what: "x", elapsedMs: 61_000 })).toMatch(
+      /^still waiting for memory, 1 min 1 s so far: 2100 MB available/,
+    );
+  });
+  it("status says what is available against what each kind of job needs", () => {
+    const line = memoryStatusLine({ available: 2100, total: 10_000 }, {});
+    expect(line).toContain("memory: 2100 MB available of 10000 MB");
+    expect(line).toContain(`commit check ${MEMORY_MB.commit + 1000} MB`);
+    expect(line).toContain(`full integration run ${jobMemoryMb("suite") + 1000} MB`);
+    expect(
+      memoryStatusLine({ available: 2100, total: 10_000 }, { KINETIC_MIN_MEM_MB: "900" }),
+    ).toBe("memory: 2100 MB available; every job needs 900 MB (KINETIC_MIN_MEM_MB)");
+  });
+  it("names the processes using the most memory, from a proc folder", () => {
+    const proc = mkdtempSync(join(dir, "proc-"));
+    const add = (pid: number, name: string, kb: number | null) => {
+      mkdirSync(join(proc, String(pid)));
+      writeFileSync(
+        join(proc, String(pid), "status"),
+        `Name:\t${name}\n${kb === null ? "" : `VmRSS:\t   ${kb} kB\n`}`,
+      );
+    };
+    add(10, "small", 1024);
+    add(11, "kthread", null);
+    add(12, "big", 2048 * 1024);
+    add(13, "middle", 300 * 1024);
+    mkdirSync(join(proc, "self"));
+    expect(biggestProcesses(2, proc)).toEqual([
+      { pid: 12, name: "big", mb: 2048 },
+      { pid: 13, name: "middle", mb: 300 },
+    ]);
+  });
+
+  /** A fake clock: `pause` moves it on. */
   const clock = () => {
     let now = 0;
     return {
@@ -419,126 +531,135 @@ describe("memory floor", () => {
       },
     };
   };
-  it("starts at once with enough memory", async () => {
+  const need = { needMb: 4000, jobMb: 3000, reserveMb: 1000, set: false };
+  it("alone (no flock): starts at once with enough memory, saying nothing", async () => {
     const lines: string[] = [];
     const r = await waitForMemory({
-      floorMb: 2400,
-      available: () => 3000,
+      need,
+      what: "x",
+      memory: () => ({ available: 5000, total: 10_000 }),
+      biggest: () => [],
       log: (l: string) => lines.push(l),
       ...clock(),
     });
     expect(r.ok).toBe(true);
     expect(lines).toEqual([]);
   });
-  it("waits, saying so once, and starts when memory frees up", async () => {
-    const seen = [1000, 1000, 3000];
+  it("alone: waits, saying so once and then every report interval, and starts when memory frees", async () => {
+    const seen = [1000, 1000, 1000, 5000];
     const lines: string[] = [];
     const r = await waitForMemory({
-      floorMb: 2400,
-      available: () => seen.shift() ?? 3000,
+      need,
+      what: "x",
+      memory: () => ({ available: seen.shift() ?? 5000, total: 10_000 }),
+      biggest: () => [],
       log: (l: string) => lines.push(l),
+      intervalMs: 20_000,
+      reportMs: 30_000,
       ...clock(),
     });
     expect(r.ok).toBe(true);
-    expect(lines).toHaveLength(1);
-    expect(lines[0]).toMatch(/1000 MB available, the floor is 2400 MB/);
+    expect(lines).toHaveLength(2); // at 0 s and at 40 s
+    expect(lines[0]).toMatch(/^waiting for memory: 1000 MB available, x needs 4000 MB/);
+    expect(lines[1]).toMatch(/^still waiting for memory, 40 s so far/);
   });
-  it("refuses after the bound with a clear message naming the override", async () => {
+  it("alone: gives up after the longest wait with a message naming the override; never with 0", async () => {
     const r = await waitForMemory({
-      floorMb: 2400,
-      available: () => 1000,
-      timeoutMs: 60_000,
+      need,
+      what: "x",
+      maxWaitS: 60,
+      memory: () => ({ available: 1000, total: 10_000 }),
+      biggest: () => [],
       log: () => {},
       ...clock(),
     });
     expect(r.ok).toBe(false);
-    expect(r.message).toMatch(/not enough free memory/);
+    expect(r.message).toMatch(/gave up after 1 min 0 s waiting for memory: 1000 MB available/);
     expect(r.message).toMatch(/KINETIC_MIN_MEM_MB/);
-  });
-  it("a floor of 0 turns the check off", async () => {
-    const r = await waitForMemory({ floorMb: 0, available: () => 1, log: () => {}, ...clock() });
-    expect(r.ok).toBe(true);
+    expect(
+      (await waitForMemory({ need: { ...need, needMb: 0 }, what: "x", log: () => {}, ...clock() }))
+        .ok,
+    ).toBe(true);
   });
 });
 
-describe("lockWithMemory (lock, then the memory floor, never waiting for memory while locked)", () => {
-  function world(mem: number[]) {
-    const log: string[] = [];
-    let now = 0;
-    const deps = {
-      acquire: async () => {
-        log.push("lock");
-        return {
-          release: async () => {
-            log.push("unlock");
-          },
-        };
-      },
-      available: () => {
-        const m = mem.length > 1 ? (mem.shift() as number) : (mem[0] as number);
-        log.push(`mem ${m}`);
-        return m;
-      },
-      now: () => now,
-      pause: async (ms: number) => {
-        log.push("pause");
-        now += ms;
-      },
-      log: () => {},
-    };
-    return { log, deps };
-  }
-  it("starts at once when there is memory enough", async () => {
-    const w = world([3000]);
-    const r = await lockWithMemory({ floorMb: 2400, ...w.deps });
-    expect(r.ok).toBe(true);
-    expect(w.log).toEqual(["lock", "mem 3000"]);
-  });
-  it("lets the lock go while it waits for memory, then takes it again", async () => {
-    const w = world([1000, 1000, 3000, 3000]);
-    const r = await lockWithMemory({ floorMb: 2400, ...w.deps });
-    expect(r.ok).toBe(true);
-    const i = w.log.indexOf("unlock");
-    expect(i).toBeGreaterThan(0);
-    expect(w.log.indexOf("pause")).toBeGreaterThan(i); // no pause while holding the lock
-    expect(w.log.slice(-2)).toEqual(["lock", "mem 3000"]);
-  });
-  it("hands back the lock it took last, the one still held, for its owner to guard with (#163)", async () => {
-    const taken: { n: number; released: boolean }[] = [];
-    let mem = [1000, 3000];
-    const r = await lockWithMemory({
-      floorMb: 2400,
-      acquire: async () => {
-        const l = { n: taken.length, released: false };
-        taken.push(l);
-        return Object.assign(l, {
-          release: async () => {
-            l.released = true;
-          },
-        });
-      },
-      available: () => {
-        const m = mem[0] as number;
-        mem = mem.length > 1 ? mem.slice(1) : mem;
-        return m;
-      },
-      now: () => 0,
-      pause: async () => {},
-      log: () => {},
-    });
-    expect(r.ok).toBe(true);
-    expect(taken.map((l) => l.released)).toEqual([true, false]);
-    expect(r.lock).toBe(taken[1]);
-  });
-  it("refuses after the bound, without holding the lock", async () => {
-    const w = world([1000]);
-    const r = await lockWithMemory({ floorMb: 2400, timeoutMs: 20_000, ...w.deps });
-    expect(r.ok).toBe(false);
-    expect(r.message).toMatch(/KINETIC_MIN_MEM_MB/);
-    expect(w.log.filter((l) => l === "lock").length).toBe(
-      w.log.filter((l) => l === "unlock").length,
+describe("the lock waits for memory in the queue (#217)", () => {
+  /** A fake meminfo the contenders read (KINETIC_TEST_MEMINFO). */
+  const meminfo = (availableMb: number) => {
+    const file = join(dir, "meminfo");
+    writeFileSync(
+      `${file}.tmp`,
+      `MemTotal: ${10_000 * 1024} kB\nMemAvailable: ${availableMb * 1024} kB\n`,
     );
-  });
+    renameSync(`${file}.tmp`, file);
+    return file;
+  };
+  it.skipIf(process.platform !== "linux")(
+    "a job short of memory waits in line, saying so; one that needs less goes first; it runs once memory frees",
+    async () => {
+      const fake = meminfo(1000);
+      const lock = join(dir, "memory.lock");
+      const a = contender("mem-a", {
+        KINETIC_HEAVY_LOCK_FILE: lock,
+        KINETIC_TEST_MEMINFO: fake,
+        KINETIC_MIN_MEM_MB: "5000",
+        KINETIC_HEAVY_LOCK_REPORT_S: "1",
+      });
+      await vi.waitFor(
+        () =>
+          expect(a.err()).toMatch(
+            /waiting for memory: 1000 MB available, this job needs 5000 MB \(KINETIC_MIN_MEM_MB\)/,
+          ),
+        { timeout: 10_000 },
+      );
+      expect(existsSync(a.marker)).toBe(false);
+      // status shows it waiting for memory
+      const status = execFileSync(process.execPath, [HELPER, "status"], {
+        env: {
+          ...process.env,
+          ...ISOLATED,
+          KINETIC_HEAVY_LOCK_FILE: lock,
+          KINETIC_TEST_MEMINFO: fake,
+        },
+        encoding: "utf8",
+      });
+      expect(status).toMatch(
+        /^memory\s+\S+\s+other\s+waiting .*for memory: 1000 MB available, needs 5000 MB$/m,
+      );
+      expect(status).toMatch(/^memory: 1000 MB available/m);
+      // a job that needs less is not held up behind it
+      const b = contender("mem-b", {
+        KINETIC_HEAVY_LOCK_FILE: lock,
+        KINETIC_TEST_MEMINFO: fake,
+        KINETIC_MIN_MEM_MB: "500",
+      });
+      await vi.waitFor(() => expect(existsSync(b.marker)).toBe(true), { timeout: 10_000 });
+      end(b.child);
+      expect(await b.exited).toBe(0);
+      expect(existsSync(a.marker)).toBe(false);
+      // memory frees up: the first job runs
+      meminfo(6000);
+      await vi.waitFor(() => expect(existsSync(a.marker)).toBe(true), { timeout: 10_000 });
+      end(a.child);
+      expect(await a.exited).toBe(0);
+    },
+    30_000,
+  );
+  it.skipIf(process.platform !== "linux")(
+    "gives up after the longest wait, naming memory, and runs nothing",
+    async () => {
+      const a = contender("mem-c", {
+        KINETIC_HEAVY_LOCK_FILE: join(dir, "memory-c.lock"),
+        KINETIC_TEST_MEMINFO: meminfo(1000),
+        KINETIC_MIN_MEM_MB: "5000",
+        KINETIC_HEAVY_LOCK_WAIT_S: "1",
+      });
+      expect(await a.exited).toBe(75);
+      expect(a.err()).toMatch(/gave up after \d+ s waiting for memory: 1000 MB available/);
+      expect(existsSync(a.marker)).toBe(false);
+    },
+    20_000,
+  );
 });
 
 /** Code for a helper process that runs until its stdin closes. */
@@ -585,7 +706,8 @@ writeFileSync(
 const ISOLATED = {
   KINETIC_HEAVY_LOCK_FILE: LOCK,
   KINETIC_HEAVY_LOCK_PRIORITY: PRIORITY,
-  XDG_CACHE_HOME: CACHE_HOME,
+  XDG_CACHE_HOME: CACHE_HOME, // the memory wait has its own tests; these must not wait on the machine's memory
+  KINETIC_MIN_MEM_MB: "0",
 };
 const end = (c: ChildProcess) => c.stdin?.end();
 describe("heavy-lock CLI (flock)", () => {
@@ -1051,6 +1173,7 @@ describe("heavy-lock CLI on Windows (no flock: unlocked by design)", () => {
     const e: Record<string, string | undefined> = { ...process.env };
     delete e.CI;
     delete e.KINETIC_HEAVY_LOCK_HELD;
+    e.KINETIC_MIN_MEM_MB = "0"; // the memory wait has its own tests
     return e;
   };
   const runCli = (args: string[]) =>
