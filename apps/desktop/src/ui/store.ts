@@ -7,7 +7,7 @@ import type { ClipError } from "@kinetic/engine";
 import type { Problem } from "@kinetic/project";
 import { create } from "zustand";
 import type { ProjectPayload } from "../shared/bridge.js";
-import { EMPTY_SELECTION, pruneSelection, type Selection } from "../shared/selection.js";
+import { EMPTY_SELECTION, type ProjectSelection, pruneSelection } from "../shared/selection.js";
 import { t } from "../shared/strings/index.js";
 import type { LoadPayload } from "../worker/protocol.js";
 import type { ToastAction, ToastTone } from "./look/kit/Toast.js";
@@ -73,7 +73,7 @@ export interface StoreState {
   toasts: ToastItem[];
   /** What is selected (`ui/selection.ts` reads and sets it): never an id the shown document
       lacks. Every document change drops the ids it removed; open and close empty it. */
-  selection: Selection;
+  selection: ProjectSelection;
   applyPayload(p: ProjectPayload): void;
   /** Shows `doc` as the open project's project.json (the history's view of it); nothing when no
       project is open or it is already shown. fps and duration follow its settings. */

@@ -7,11 +7,11 @@
  * Setting it is never a project change: no history entry, no write. One setter and one
  * subscribe, over plain data, so a later bridge can mirror it into other windows.
  */
-import { pruneSelection, type Selection, sameSelection } from "../shared/selection.js";
+import { type ProjectSelection, pruneSelection, sameSelection } from "../shared/selection.js";
 import { useStore } from "./store.js";
 
 /** What is selected now. */
-export function getSelection(): Selection {
+export function getProjectSelection(): ProjectSelection {
   return useStore.getState().selection;
 }
 
@@ -19,7 +19,7 @@ export function getSelection(): Selection {
  * Selects `s`, without the ids the shown document doesn't hold (nothing while no project is
  * open). A selection equal to the current one changes nothing and notifies nobody.
  */
-export function setSelection(s: Selection): void {
+export function setProjectSelection(s: ProjectSelection): void {
   const state = useStore.getState();
   const next = pruneSelection(s, state.project?.load.project ?? null);
   if (sameSelection(next, state.selection)) return;
@@ -27,7 +27,9 @@ export function setSelection(s: Selection): void {
 }
 
 /** Calls `fn` after each change of the selection (never for an equal one); returns the stop. */
-export function subscribeSelection(fn: (s: Selection, before: Selection) => void): () => void {
+export function subscribeProjectSelection(
+  fn: (s: ProjectSelection, before: ProjectSelection) => void,
+): () => void {
   return useStore.subscribe((now, prev) => {
     if (now.selection !== prev.selection) fn(now.selection, prev.selection);
   });

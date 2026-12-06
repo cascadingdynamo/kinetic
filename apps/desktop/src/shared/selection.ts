@@ -1,8 +1,9 @@
 /**
  * What is selected in the open project (plan Task 24), as plain data, with the pure helpers every
- * reader and writer shares. The page keeps it in its store (`ui/selection.ts`: `getSelection`,
- * `setSelection`, `subscribeSelection`); it lives here so other windows and, later, an outside
- * agent read the same shape.
+ * reader and writer shares. The page keeps it in its store (`ui/selection.ts`:
+ * `getProjectSelection`, `setProjectSelection`, `subscribeProjectSelection`); it lives here so
+ * other windows and, later, an outside agent read the same shape. The names say "project" so
+ * they never read as the DOM's text selection (`Selection`, `getSelection`).
  */
 
 import { eachKeyframeId, valuePathProblem } from "@kinetic/project";
@@ -23,7 +24,7 @@ import { eachKeyframeId, valuePathProblem } from "@kinetic/project";
  *   `["modifiers", modifierId, "props", name]` (the operations' value path). A value the clip
  *   doesn't set (its default shows) can be focused.
  */
-export interface Selection {
+export interface ProjectSelection {
   readonly clips: readonly string[];
   readonly keyframes: readonly string[];
   readonly track?: string;
@@ -33,7 +34,7 @@ export interface Selection {
 /** The kinds of ids a selection holds as a list. */
 export type SelectionList = "clips" | "keyframes";
 
-export const EMPTY_SELECTION: Selection = Object.freeze({
+export const EMPTY_SELECTION: ProjectSelection = Object.freeze({
   clips: Object.freeze([]) as readonly string[],
   keyframes: Object.freeze([]) as readonly string[],
 });
@@ -52,7 +53,7 @@ const sameList = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((x, i) => x === b[i]);
 
 /** Whether two selections name the same things in the same order. */
-export function sameSelection(a: Selection, b: Selection): boolean {
+export function sameSelection(a: ProjectSelection, b: ProjectSelection): boolean {
   if (a === b) return true;
   if (!sameList(a.clips, b.clips) || !sameList(a.keyframes, b.keyframes)) return false;
   if (a.track !== b.track) return false;
@@ -63,7 +64,7 @@ export function sameSelection(a: Selection, b: Selection): boolean {
 }
 
 /** Whether nothing is selected (no clip, keyframe, track or focused value). */
-export function isEmptySelection(s: Selection): boolean {
+export function isEmptySelection(s: ProjectSelection): boolean {
   return (
     s.clips.length === 0 &&
     s.keyframes.length === 0 &&
@@ -73,7 +74,7 @@ export function isEmptySelection(s: Selection): boolean {
 }
 
 /** Nothing selected. */
-export function clearSelection(): Selection {
+export function clearSelection(): ProjectSelection {
   return EMPTY_SELECTION;
 }
 
@@ -82,8 +83,8 @@ export function clearSelection(): Selection {
  * keeps each id once. A keyframe click passes its clip too, `{ clips: [clipOfKey], keyframes:
  * [k] }`, so the views that follow the primary clip keep it.
  */
-export function replaceSelection(next: Partial<Selection>): Selection {
-  const s: Selection = {
+export function replaceSelection(next: Partial<ProjectSelection>): ProjectSelection {
+  const s: ProjectSelection = {
     clips: unique(next.clips ?? []),
     keyframes: unique(next.keyframes ?? []),
     ...(next.track !== undefined ? { track: next.track } : {}),
@@ -94,21 +95,25 @@ export function replaceSelection(next: Partial<Selection>): Selection {
 
 /** These ids join the selection (Shift+click); one already selected moves to the end. */
 export function addToSelection(
-  s: Selection,
+  s: ProjectSelection,
   list: SelectionList,
   ids: readonly string[],
-): Selection {
+): ProjectSelection {
   return { ...s, [list]: unique([...s[list], ...ids]) };
 }
 
 /** The id leaves the selection if it is in it, else joins it at the end (Ctrl+click). */
-export function toggleInSelection(s: Selection, list: SelectionList, id: string): Selection {
+export function toggleInSelection(
+  s: ProjectSelection,
+  list: SelectionList,
+  id: string,
+): ProjectSelection {
   const has = s[list].includes(id);
   return { ...s, [list]: has ? s[list].filter((x) => x !== id) : [...s[list], id] };
 }
 
 /** The primary clip of a selection: the last one added (undefined when no clip is selected). */
-export function primaryClip(s: Selection): string | undefined {
+export function primaryClip(s: ProjectSelection): string | undefined {
   return s.clips[s.clips.length - 1];
 }
 
@@ -123,7 +128,7 @@ const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !
  * write to the store's selection passes through here, so an empty selection is always that one
  * object and the store's reference check never sees empty → empty as a change.
  */
-export function pruneSelection(s: Selection, doc: unknown): Selection {
+export function pruneSelection(s: ProjectSelection, doc: unknown): ProjectSelection {
   if (isEmptySelection(s)) return EMPTY_SELECTION;
   const tracks = isObj(doc) && Array.isArray(doc.tracks) ? doc.tracks.filter(isObj) : [];
   const trackIds = new Set<unknown>();
@@ -154,7 +159,7 @@ export function pruneSelection(s: Selection, doc: unknown): Selection {
     !valueGone
   )
     return s;
-  const next: Selection = {
+  const next: ProjectSelection = {
     clips: keptClips,
     keyframes: keptKeys,
     ...(s.track !== undefined && !trackGone ? { track: s.track } : {}),
