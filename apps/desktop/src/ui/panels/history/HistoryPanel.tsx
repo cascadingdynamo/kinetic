@@ -34,6 +34,7 @@ import {
   canUndo,
   canUndoEntries,
   historyEntries,
+  historyEra,
   subscribeHistory,
   type Track,
   undoTo,
@@ -150,15 +151,17 @@ export function HistoryPanel() {
   // Held in place while the pointer, or the keyboard, is in the list.
   const [pointerIn, setPointerIn] = useState(false);
   const [keysIn, setKeysIn] = useState(false);
-  const shown = useRef<HistoryRow[] | null>(null);
+  // the rows shown, and the history they are of: a project opened or closed forgets them
+  const shown = useRef<{ era: number; rows: HistoryRow[] } | null>(null);
+  const era = historyEra();
   const live = historyRows(entries);
-  const rows =
-    (pointerIn || keysIn) && shown.current !== null ? heldRows(shown.current, live) : live;
+  const held = pointerIn || keysIn ? shown.current : null;
+  const rows = held !== null && held.era === era ? heldRows(held.rows, live) : live;
   // when the rows last changed (an arrival, a removal): a click right after it is ignored
   const changedAt = useRef(0);
   useLayoutEffect(() => {
-    if (shown.current && !sameIds(shown.current, rows)) changedAt.current = performance.now();
-    shown.current = rows;
+    if (shown.current && !sameIds(shown.current.rows, rows)) changedAt.current = performance.now();
+    shown.current = { era, rows };
   });
 
   const root = useRef<HTMLDivElement>(null);

@@ -6,7 +6,7 @@
  * meanwhile: a change that arrives while the pointer or the keyboard is in the list waits until it
  * leaves. The list is one tab stop with arrow keys; a cut name shows its words in a tooltip.
  */
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { migrateText } from "@kinetic/project";
@@ -57,10 +57,14 @@ async function rowAt(a: AppHarness, at: { x: number; y: number }): Promise<unkno
     ?.closest('.k-history-row')?.dataset.historyId ?? null`);
 }
 
+/** The folder of the project `openWithHistory` opened last. */
+let opened = "";
+
 async function openWithHistory(): Promise<AppHarness> {
   const dir = mkdtempSync(join(tmpdir(), "kinetic-history-"));
   temps.push(dir);
   const proj = join(dir, "hello-short");
+  opened = proj;
   copyExample(proj);
   // in the current format, so opening it asks nothing
   const file = join(proj, "project.json");
@@ -237,6 +241,52 @@ describe("History panel", () => {
       ["you", "true"],
     ]);
   });
+
+  it("a project opened while the pointer rests in the list clears the rows (r3 A-m1)", async () => {
+    const a = await openWithHistory();
+    expect(await a.ui(set("a", 1, "you"))).toBe(true);
+    expect(await a.ui(set("b", 1, "agent:Claude"))).toBe(true);
+    await a.whenSettled();
+    await a.waitFor(`${ROWS}.length === 2`, { label: "two rows" });
+    await pointAt(a, `${ROWS}[1]`);
+    expect(await a.ui(`!!document.querySelector('${LIST}[data-history-held]')`)).toBe(true);
+
+    // another project opens (as a shortcut would) with the pointer still in the list: the old
+    // project's rows don't stay, marked undone
+    await a.ui(`window.kinetic.project.open(${JSON.stringify(opened)}).then(() => 0)`);
+    await a.waitFor(`${H}.entries().length === 0`, { label: "the history cleared" });
+    await a.whenSettled();
+    expect(await a.ui(`${ROWS}.length`)).toBe(0);
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "a change kept unsaved while the keyboard is on a row leaves the focus there (r3 A-m2)",
+    async () => {
+      const a = await openWithHistory();
+      expect(await a.ui(set("a", 1, "you"))).toBe(true);
+      await a.whenSettled();
+      await a.waitFor(`${ROWS}.length === 1`, { label: "one row" });
+      await tabInto(a, LIST);
+      const ROW_FOCUSED = `document.activeElement === ${ROWS}[0].querySelector('button')`;
+      expect(await a.ui(ROW_FOCUSED)).toBe(true);
+
+      // the folder can't be written (a disk error): the next change is kept unsaved, and the
+      // rows can't be chosen until it saves
+      chmodSync(opened, 0o555);
+      try {
+        await a.ui(
+          `${H}.applyBatch([{ type: "setProjectPref", payload: { id: "test.hist.b", value: 1 } }], { by: "agent:Claude" }).then(() => 0)`,
+        );
+        await a.waitFor(`${H}.unsavedCount() > 0`, { label: "a change kept unsaved" });
+        await a.whenSettled();
+        expect(await a.ui(`!!document.activeElement?.closest('${LIST}')`)).toBe(true);
+        // the row says it can't be chosen now, and stays where the keyboard is
+        expect(await a.ui("document.activeElement.getAttribute('aria-disabled')")).toBe("true");
+      } finally {
+        chmodSync(opened, 0o755);
+      }
+    },
+  );
 
   it("a narrow panel gives the time's room to the name, and a cut name shows its words", async () => {
     const a = await openWithHistory();

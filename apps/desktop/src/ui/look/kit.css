@@ -855,14 +855,14 @@ textarea {
   display: flex;
   width: 100%;
 }
-.k-rowbtn:hover:not(:disabled) {
+.k-rowbtn:hover:not([aria-disabled="true"]) {
   background: var(--k-hover);
 }
-.k-rowbtn:active:not(:disabled) {
+.k-rowbtn:active:not([aria-disabled="true"]) {
   background: var(--k-press);
 }
 /* Nothing to choose now: no hover, and the pointer says so; the row's words keep their colour. */
-.k-rowbtn:disabled {
+.k-rowbtn[aria-disabled="true"] {
   cursor: default;
 }
 .k-rowbtn:focus-visible {

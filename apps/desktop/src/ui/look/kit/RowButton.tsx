@@ -5,7 +5,8 @@
  * accessible name when the visible text alone does not say it; `title` is the hover text;
  * `describedBy` names what describes it (a hidden hint of what choosing it does). A list with one
  * tab stop (arrow keys between its rows) passes `tabIndex` and `onKeyDown`; `disabled` while
- * choosing a row can do nothing.
+ * choosing a row can do nothing: it says so (`aria-disabled`) and ignores a click, but stays
+ * focusable, so the keyboard isn't dropped to the page when a row turns disabled under it.
  */
 import type { KeyboardEvent, ReactNode } from "react";
 import type { Text } from "./text.js";
@@ -41,9 +42,9 @@ export function RowButton({
       aria-describedby={describedBy}
       title={title}
       tabIndex={tabIndex}
-      disabled={disabled}
+      aria-disabled={disabled ? true : undefined}
       onKeyDown={onKeyDown}
-      onClick={onClick}
+      onClick={disabled ? undefined : onClick}
     >
       {children}
     </button>

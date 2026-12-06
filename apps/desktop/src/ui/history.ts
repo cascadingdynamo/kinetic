@@ -931,6 +931,12 @@ export function canRedo(track: Track = "you"): boolean {
   return redoStack(track).length > 0 && !unsaved.some((u) => trackOf(u.o.by) === track);
 }
 
+/** Which history this is: it changes when `clearHistory` forgets every change, so a view holding
+    rows from before (the History's held rows) knows they are gone. */
+export function historyEra(): number {
+  return era;
+}
+
 /** Forgets every change (a project opened or closed). */
 export function clearHistory(): void {
   era++;
