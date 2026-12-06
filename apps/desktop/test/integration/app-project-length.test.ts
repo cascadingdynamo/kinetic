@@ -77,5 +77,16 @@ describe("a project 0 frames long", () => {
       label: "Play is enabled",
     });
     expect(await a.ui(size)).toEqual(grayed);
+    // the readout holds its room whatever the length (review r3 m1): a far longer project, from
+    // an ordinary clip edit, moves and widens nothing
+    const READOUT = `[...document.querySelectorAll('[data-timecode], [data-frame-readout], .k-timecode-total, .k-transport-controls')]
+      .map((e) => { const r = e.getBoundingClientRect(); return [r.x, r.width].map(Math.round).join(","); })`;
+    const before = await a.ui(READOUT);
+    await a.ui(
+      `window.__kineticTest.history.applyBatch([{ type: "addClip", payload: { track: "main", clip: { component: "Rect", from: 2970, duration: 30, props: {} } } }], { by: "you" })`,
+    );
+    await a.waitFor(`${STORE}.project.length === 3000`, { label: "the length followed" });
+    await a.settle();
+    expect(await a.ui(READOUT)).toEqual(before);
   });
 });

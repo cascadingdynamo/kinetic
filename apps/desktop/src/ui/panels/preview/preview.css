@@ -147,6 +147,11 @@
   font-variant-numeric: tabular-nums;
 }
 .k-timecode-total {
+  /* as wide as " / " and the widest last frame (--k-total-ch, Transport.tsx): fixed, so a length
+     that follows the clips never widens it */
+  display: inline-block;
+  width: calc(var(--k-total-ch) * 1ch);
+  white-space: pre;
   color: var(--k-faint);
 }
 /* Frames as the time format: the frame number beside it is the time, so it is said once */
