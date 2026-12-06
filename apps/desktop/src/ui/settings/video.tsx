@@ -5,7 +5,7 @@
  * change is an `updateSettings` operation through the shared history (`ui/history.ts`), so it
  * is one entry that Ctrl+Z takes back: a typed value, a quick run of arrow steps (merged), or a
  * whole scrub (a gesture, written once at its end; cancelled, nothing). Duration and Background
- * are shown read-only (Duration follows the timeline's end, Background gets the colour field).
+ * are shown read-only for now (Background will take the kit's ColorField).
  *
  * The fields are the kit's InlineNumber in its compact form (the field picked in Window 1: a
  * quiet box, click to type, drag to scrub), named by their row: the row's label is the name a
@@ -24,7 +24,7 @@ import {
   commitGesture,
   previewGesture,
 } from "../history.js";
-import { InlineNumber } from "../look/kit/InlineNumber.js";
+import { type CommitVia, InlineNumber } from "../look/kit/InlineNumber.js";
 import { parseNumber } from "../look/kit/NumberField.js";
 import type { Text } from "../look/kit/text.js";
 import { useStore } from "../store.js";
@@ -66,15 +66,22 @@ const callOf = (name: VideoValue, v: number): OperationCall => ({
 });
 
 /**
- * Sets one video setting from a typed value or an arrow step: one `updateSettings` through the
- * history, by you. Steps on the same setting within the history's merge window join one entry.
- * The value it already has writes nothing. Resolves false when main refused it (the history says
- * why and shows the value from before).
+ * Sets one video setting from a typed value or a key step: one `updateSettings` through the
+ * history, by you. Steps (`via: "step"`) on the same setting within the history's merge window
+ * join one entry; a typed value is always its own. The value it already has writes nothing.
+ * Resolves false when main refused it (the history says why and shows the value from before).
  */
-export function setVideoValue(name: VideoValue, n: number): Promise<boolean> {
+export function setVideoValue(
+  name: VideoValue,
+  n: number,
+  via: Exclude<CommitVia, "scrub"> = "typed",
+): Promise<boolean> {
   const v = videoValueOf(name, n);
   if (valueIn(useStore.getState().project, name) === v) return Promise.resolve(true);
-  return applyBatch([callOf(name, v)], { by: "you", merge: `settings.video.${name}` });
+  return applyBatch(
+    [callOf(name, v)],
+    via === "step" ? { by: "you", merge: `settings.video.${name}` } : { by: "you" },
+  );
 }
 
 /** A scrub of one video setting: each move shown at once, written once when it ends. */
@@ -173,6 +180,40 @@ export function factMatches(query: string, fact: VideoFact): boolean {
   return matchesWords(q.words, [fact.label, ...textsOf(fact.titleKey), fact.value]);
 }
 
+/** What a video setting's box (the kit's InlineNumber) calls, wired to the history. */
+export interface VideoFieldHandlers {
+  onGestureStart(): void;
+  onCommit(n: number, via: CommitVia): Promise<boolean> | undefined;
+  onGestureEnd(kept: boolean): Promise<boolean> | undefined;
+}
+
+/**
+ * The box's three handlers, in the kit's order: a scrub is `onGestureStart`, one `onCommit` per
+ * move, then `onGestureEnd` (a cancel commits the start value again first, then ends false); its
+ * moves are shown and written once at its end. A commit outside a scrub is a typed value or a
+ * key step (`setVideoValue`).
+ */
+export function videoFieldHandlers(name: VideoValue): VideoFieldHandlers {
+  let scrub: VideoScrub | null = null;
+  return {
+    onGestureStart() {
+      scrub = startVideoScrub(name);
+    },
+    onCommit(n, via) {
+      if (scrub) {
+        scrub.move(n);
+        return undefined;
+      }
+      return setVideoValue(name, n, via === "step" ? "step" : "typed");
+    },
+    onGestureEnd(kept) {
+      const s = scrub;
+      scrub = null;
+      return s?.end(kept);
+    },
+  };
+}
+
 /** One video setting's box: the value in the shown document, edited through the history. */
 function VideoNumber({
   name,
@@ -186,7 +227,9 @@ function VideoNumber({
   error: Text<"errorWhat">;
 }) {
   const value = useStore((s) => valueIn(s.project, name)) ?? 0;
-  const scrub = useRef<VideoScrub | null>(null);
+  const handlers = useRef<VideoFieldHandlers | null>(null);
+  handlers.current ??= videoFieldHandlers(name);
+  const on = handlers.current;
   const { min, max } = BOUNDS[name];
   return (
     <InlineNumber
@@ -204,18 +247,9 @@ function VideoNumber({
         return n === undefined ? undefined : videoValueOf(name, n);
       }}
       error={{ what: error, fix: t("settings.video.error.fix", { min, max }) }}
-      onGestureStart={() => {
-        scrub.current = startVideoScrub(name);
-      }}
-      onCommit={(n) => {
-        if (scrub.current) scrub.current.move(n);
-        else void setVideoValue(name, n);
-      }}
-      onGestureEnd={(kept) => {
-        const s = scrub.current;
-        scrub.current = null;
-        void s?.end(kept);
-      }}
+      onGestureStart={on.onGestureStart}
+      onCommit={(n, via) => void on.onCommit(n, via)}
+      onGestureEnd={(kept) => void on.onGestureEnd(kept)}
     />
   );
 }

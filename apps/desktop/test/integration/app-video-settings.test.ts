@@ -55,6 +55,17 @@ const ROWS = `[...document.querySelectorAll('.k-settings-pane .k-settings-row, .
 const BOX = (i: number) => ({
   js: `document.querySelectorAll('.k-settings-pane .k-inline-num-box')[${i}]`,
 });
+const FPS_BOX = "document.querySelectorAll('.k-settings-pane .k-inline-num-box')[2]";
+const SHOWN_FPS = "window.__kineticPreview.store.getState().project.load.project.settings.fps";
+/** The centre of the element `js` finds, in window pixels (for a held drag). */
+async function centreOf(a: AppHarness, js: string): Promise<[number, number]> {
+  const at = (await a.ui(`(() => {
+    const r = (${js}).getBoundingClientRect();
+    return [r.x + r.width / 2, r.y + r.height / 2];
+  })()`)) as [number, number];
+  const zoom = await a.zoom();
+  return [Math.round(at[0] * zoom), Math.round(at[1] * zoom)];
+}
 const DIALOG_GONE = "!document.querySelector('[data-settings]')";
 
 /** Saves the window as <KINETIC_LOOK_SHOTS>/video-<name>.png, when that is set. */
@@ -94,24 +105,62 @@ describe("Video settings in Settings", () => {
     expect(settingsIn(file)).toEqual(before);
   });
 
-  it("a scrubbed frame rate is written once at the end, and one Ctrl+Z takes it back", async () => {
+  it("a scrubbed frame rate: shown while held, written once on release, one Ctrl+Z takes it back", async () => {
     const { file, a } = await openVideo();
     await a.whenSettled(); // nothing written since the open
+    const text = readFileSync(file, "utf8");
     const before = settingsIn(file);
     const rows = await a.ui(ROWS);
-    const at = (await a.ui(`(() => {
-      const r = document.querySelectorAll('.k-settings-pane .k-inline-num-box')[2].getBoundingClientRect();
-      return [r.x + r.width / 2, r.y + r.height / 2].map(Math.round);
-    })()`)) as [number, number];
-    const zoom = await a.zoom();
-    const from: [number, number] = [Math.round(at[0] * zoom), Math.round(at[1] * zoom)];
-    await a.drag(from, [from[0] + 80, from[1]], { steps: 8 });
+    const from = await centreOf(a, FPS_BOX);
+    a.press(from);
+    a.moveHeld([from[0] + 80, from[1]], { steps: 8 });
+    await a.whenSettled();
+    // held: the store shows the new rate, the file is untouched (no write per move)
+    expect(await a.ui(SHOWN_FPS)).toBeGreaterThan(before.fps as number);
+    expect(readFileSync(file, "utf8")).toBe(text);
+    a.release([from[0] + 80, from[1]]);
     await a.whenSettled();
     const after = settingsIn(file);
-    expect(after.fps).toBeGreaterThan(before.fps as number);
+    expect(after.fps).toBe(await a.ui(SHOWN_FPS));
     expect({ ...after, fps: before.fps }).toEqual(before);
     expect(await a.ui(ROWS)).toEqual(rows);
     await closeAndUndo(a);
     expect(settingsIn(file)).toEqual(before);
+  });
+
+  it("a scrub cancelled with Esc writes nothing and shows the rate from before", async () => {
+    const { file, a } = await openVideo();
+    await a.whenSettled(); // nothing written since the open
+    const text = readFileSync(file, "utf8");
+    const fps = await a.ui(SHOWN_FPS);
+    const from = await centreOf(a, FPS_BOX);
+    a.press(from);
+    a.moveHeld([from[0] + 80, from[1]], { steps: 8 });
+    await a.whenSettled();
+    expect(await a.ui(SHOWN_FPS)).not.toBe(fps);
+    press(a, "Escape");
+    a.release([from[0] + 80, from[1]]);
+    await a.whenSettled();
+    expect(await a.ui(SHOWN_FPS)).toBe(fps);
+    expect(readFileSync(file, "utf8")).toBe(text);
+  });
+
+  it("a value typed right after an arrow step is its own entry", async () => {
+    const { file, a } = await openVideo();
+    await a.whenSettled(); // nothing written since the open
+    const before = settingsIn(file);
+    await clickOn(a, { js: FPS_BOX });
+    await a.waitFor(
+      "document.activeElement === document.querySelectorAll('.k-settings-pane [role=spinbutton]')[2]",
+      { label: "the frame rate box took the focus" },
+    );
+    press(a, "Up");
+    for (const ch of "50") press(a, ch);
+    press(a, "Enter");
+    await a.whenSettled();
+    expect(settingsIn(file).fps).toBe(50);
+    // one Ctrl+Z takes back the typed value only: the step stays
+    await closeAndUndo(a);
+    expect(settingsIn(file)).toEqual({ ...before, fps: (before.fps as number) + 1 });
   });
 });

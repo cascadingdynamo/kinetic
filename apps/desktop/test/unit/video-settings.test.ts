@@ -108,9 +108,9 @@ describe("a typed or stepped value", () => {
   });
 
   it("arrow steps in a quick run join one entry", async () => {
-    await video.setVideoValue("fps", 31);
-    await video.setVideoValue("fps", 32);
-    await video.setVideoValue("fps", 33);
+    await video.setVideoValue("fps", 31, "step");
+    await video.setVideoValue("fps", 32, "step");
+    await video.setVideoValue("fps", 33, "step");
     expect(h.historyEntries()).toHaveLength(1);
     await h.undo();
     expect(onDisk().fps).toBe(30);
@@ -165,6 +165,53 @@ describe("a scrub", () => {
     await s.end(true);
     expect(batches).toEqual([]);
     expect(h.historyEntries()).toHaveLength(0);
+  });
+});
+
+describe("the field's handlers (what the kit's InlineNumber calls)", () => {
+  /** The kit's order for a scrub: start, a commit per move, end. */
+  it("a scrub through the handlers writes nothing until it ends, then once", async () => {
+    const f = video.videoFieldHandlers("fps");
+    f.onGestureStart();
+    f.onCommit(31, "scrub");
+    f.onCommit(35, "scrub");
+    expect(batches).toEqual([]);
+    expect(shown().fps).toBe(35);
+    await f.onGestureEnd(true);
+    expect(batches).toEqual([[{ type: "updateSettings", payload: { fps: 35 } }]]);
+    expect(h.historyEntries()).toHaveLength(1);
+  });
+
+  it("a cancelled scrub (the kit commits the start value again, then ends false) writes nothing", async () => {
+    const f = video.videoFieldHandlers("width");
+    f.onGestureStart();
+    f.onCommit(1940, "scrub");
+    f.onCommit(1920, "scrub");
+    await f.onGestureEnd(false);
+    expect(batches).toEqual([]);
+    expect(shown().width).toBe(1920);
+    expect(h.historyEntries()).toHaveLength(0);
+  });
+
+  it("after a scrub, a commit is a plain edit again", async () => {
+    const f = video.videoFieldHandlers("fps");
+    f.onGestureStart();
+    f.onCommit(31, "scrub");
+    await f.onGestureEnd(true);
+    await f.onCommit(40, "typed");
+    expect(batches).toHaveLength(2);
+    expect(h.historyEntries()).toHaveLength(2);
+  });
+
+  it("a typed value never joins a run of steps: each is its own entry", async () => {
+    const f = video.videoFieldHandlers("fps");
+    await f.onCommit(31, "step");
+    await f.onCommit(32, "step");
+    await f.onCommit(50, "typed");
+    await f.onCommit(60, "typed");
+    expect(h.historyEntries()).toHaveLength(3);
+    await h.undo();
+    expect(onDisk().fps).toBe(50);
   });
 });
 
