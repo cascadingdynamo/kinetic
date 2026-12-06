@@ -25,7 +25,7 @@ import {
   parseProjectText,
   validateProject,
 } from "@kinetic/project";
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { type FileIo, ioOf, REAL_IO } from "../../src/main/atomic-file.js";
 import { BUILD_MARKER, buildFolderName } from "../../src/main/templates/build-folder.js";
 import { createProject, takenNames } from "../../src/main/templates/create-project.js";
@@ -404,6 +404,14 @@ describe("takenNames", () => {
     mkdirSync(join(parent, "Full"));
     writeFileSync(join(parent, "Full", "a.txt"), "");
     expect(await takenNames(parent, REAL_IO)).toEqual(new Set(["Full"]));
+  });
+
+  it("asks a subfolder only for its first entry, never for all of them", async () => {
+    mkdirSync(join(parent, "Full"));
+    for (const n of ["a", "b", "c"]) writeFileSync(join(parent, "Full", n), "");
+    const readdir = vi.fn(REAL_IO.readdir);
+    await takenNames(parent, ioOf({ readdir }));
+    expect(readdir.mock.calls.map((c) => c[0])).toEqual([parent]);
   });
 
   it("gives an empty set for a parent that doesn't exist", async () => {

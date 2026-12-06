@@ -46,6 +46,9 @@ export interface FileIo {
   mkdir(path: string, recursive: boolean): Promise<void>;
   /** The names in a folder. */
   readdir(path: string): Promise<string[]>;
+  /** The first name in a folder, or undefined when it is empty: stops reading there, so a
+      folder of any size answers "is it empty?" at once. */
+  firstEntry(path: string): Promise<string | undefined>;
   /** Where a symlink points, as stored (rejects when `path` isn't one). */
   readlink(path: string): Promise<string>;
   /** Removes an empty folder (rejects when it holds anything, or isn't there). */
@@ -94,6 +97,14 @@ export const REAL_IO: FileIo = {
     await fsp.mkdir(path, { recursive });
   },
   readdir: (path) => fsp.readdir(path),
+  firstEntry: async (path) => {
+    const dir = await fsp.opendir(path);
+    try {
+      return (await dir.read())?.name;
+    } finally {
+      await dir.close().catch(() => {});
+    }
+  },
   readlink: (path) => fsp.readlink(path),
   rmdir: (path) => fsp.rmdir(path),
 };
@@ -132,6 +143,7 @@ export function slowIo(io: FileIo, ms: number): FileIo {
     lstat: slow("lstat"),
     mkdir: slow("mkdir"),
     readdir: slow("readdir"),
+    firstEntry: slow("firstEntry"),
     readlink: slow("readlink"),
     rmdir: slow("rmdir"),
   };

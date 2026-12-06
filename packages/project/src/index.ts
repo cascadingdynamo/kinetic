@@ -1,6 +1,5 @@
 export {
   aspectLabel,
-  describeSize,
   findFormat,
   VIDEO_FORMATS,
   type VideoFormat,

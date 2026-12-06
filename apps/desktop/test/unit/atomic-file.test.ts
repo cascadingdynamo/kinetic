@@ -55,6 +55,7 @@ describe("slowIo", () => {
       })),
       mkdir: vi.fn(async () => {}),
       readdir: vi.fn(async () => ["x"]),
+      firstEntry: vi.fn(async () => "x"),
       readlink: vi.fn(async () => "t"),
       rmdir: vi.fn(async () => {}),
     };
@@ -133,6 +134,10 @@ describe("slowIo", () => {
       async readdir() {
         this.bump();
         return [];
+      }
+      async firstEntry() {
+        this.bump();
+        return undefined;
       }
       async readlink() {
         this.bump();

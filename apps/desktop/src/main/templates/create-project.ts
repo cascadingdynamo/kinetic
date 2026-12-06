@@ -57,7 +57,8 @@ export async function takenNames(parent: string, io: FileIo): Promise<Set<string
   for (const name of names) {
     try {
       const path = join(parent, name);
-      if ((await io.lstat(path)).isDirectory() && (await io.readdir(path)).length === 0) continue;
+      if ((await io.lstat(path)).isDirectory() && (await io.firstEntry(path)) === undefined)
+        continue;
     } catch {
       // unreadable: treated as taken
     }

@@ -8,7 +8,7 @@ export const SIZE_MIN = 16;
 /** The largest width or height, in pixels (8K wide). */
 export const SIZE_MAX = 7680;
 
-/** The size row's presets, in order; Custom follows them. Their words come from `describeSize`. */
+/** The size row's presets, in order; Custom follows them. Their words come from the `size.describe` strings (`ui/size-text.ts`). */
 export const SIZE_PRESETS: readonly { readonly width: number; readonly height: number }[] =
   Object.freeze([
     Object.freeze({ width: 1920, height: 1080 }),

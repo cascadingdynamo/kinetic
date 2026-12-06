@@ -230,26 +230,26 @@ export const menus = {
   "status.size": {
     text: "Frame size and aspect ratio",
     slot: "tooltip",
-    note: "Tooltip of the status bar's video size, like 1920 × 1080 (16:9).",
+    note: "Tooltip of the status bar's video size, like 1920 × 1080 px, 16:9.",
   },
   "status.size.aria": {
     text: "Frame Size: {size}",
     slot: "aria",
-    note: "Accessible name of the status bar's video size; {size} is like 1920 × 1080 (16:9).",
+    note: "Accessible name of the status bar's video size; {size} is like 1920 × 1080 px, 16:9.",
   },
   "size.describe": {
     text: "{w} × {h} px, {a}",
     slot: "label",
-    note: "A video size in pixels with its aspect ratio, like 1920 × 1080 px, 16:9: in the status bar and in the New Project dialog's size list. {w} and {h} are pixels, {a} is the ratio (16:9); × is the multiplication sign.",
+    note: "A video size in pixels with its aspect ratio, like 1920 × 1080 px, 16:9: in the status bar and in the New Project dialog's size list. {w} and {h} are pixels, {a} is the ratio (16:9); × is the multiplication sign. The owner chose this form (px, a comma, Title Case Vertical): keep it.",
   },
   "size.describe.vertical": {
     text: "{w} × {h} px, {a} Vertical",
     slot: "label",
-    note: "Like the plain size, for a 9:16 video (1080 × 1920 px, 9:16 Vertical): the last word says the frame is taller than wide.",
+    note: "Like the plain size, for a 9:16 video (1080 × 1920 px, 9:16 Vertical): the last word says the frame is taller than wide. The owner chose this form (px, a comma, Title Case Vertical): keep it.",
   },
   "size.describe.plain": {
     text: "{w} × {h} px",
     slot: "label",
-    note: "A video size in pixels with no aspect ratio, like 1920 × 1080 px: used when no ratio can be worked out.",
+    note: "A video size in pixels with no aspect ratio, like 1920 × 1080 px: used when no ratio can be worked out. The owner chose this form (px, a comma, Title Case Vertical): keep it.",
   },
 } as const satisfies Record<string, StringEntry>;

@@ -121,6 +121,9 @@ export function NewProjectDialog({ open }: { open: boolean }) {
   }, [open]);
 
   const form = opened?.form;
+  // the form as last drawn: an answer from main is checked against it
+  const latest = useRef<NewProjectForm | undefined>(undefined);
+  latest.current = form;
   const update = (f: (form: NewProjectForm) => NewProjectForm) =>
     setOpened((o) => (o ? { ...o, form: f(o.form) } : o));
   const defOf = (id: string): TemplateDef | undefined => templates.find((d) => d.id === id);
@@ -142,16 +145,21 @@ export function NewProjectDialog({ open }: { open: boolean }) {
     setFailed(null);
     // while it runs nothing else may replace or close the dialog (Ctrl+, Ctrl+O Ctrl+N, the
     // window's close): the same hold a question takes
-    const release = holdClose(() => {
-      document.querySelector<HTMLElement>("[data-np-create]")?.focus();
-    });
+    // (not the window's: main may never answer, and the window must still be able to end)
+    const release = holdClose(
+      () => {
+        document.querySelector<HTMLElement>("[data-np-create]")?.focus();
+      },
+      { window: false },
+    );
     try {
       let result = await send(press.send);
       if (!result.ok && result.reason === "taken" && !form.nameTyped) {
         // a name the user did not type: take the next free one, once
-        const next = afterTaken(form, press.send.name);
-        const again = pressCreate(next);
-        if (mine === opening.current) update(() => next);
+        const takenName = press.send.name;
+        const again = pressCreate(afterTaken(form, takenName));
+        // the shown form keeps what was typed meanwhile: only the name taken joins it
+        if (mine === opening.current) update((f) => afterTaken(f, takenName));
         if ("send" in again) {
           press = again;
           result = await send(again.send);
@@ -163,7 +171,7 @@ export function NewProjectDialog({ open }: { open: boolean }) {
         setOverlay(null);
         return;
       }
-      reportFailed(result.message);
+      if (result.reason !== "openFailed") reportFailed(result.message);
       if (result.reason === "openFailed") {
         // made, but it would not open: the open's own failure speaks, as for any failed open
         setOverlay(null);
@@ -193,11 +201,9 @@ export function NewProjectDialog({ open }: { open: boolean }) {
     const n = ++asked.current;
     void window.kinetic.project.newDefaults(parent).then(
       (d) => {
-        if (n !== asked.current) return;
+        if (n !== asked.current || latest.current?.parent !== d.parent) return;
         known.current = d.parent;
-        update((f) =>
-          f.parent === d.parent ? setParent(f, d.parent, d.taken, defOf(f.templateId)) : f,
-        );
+        update((f) => setParent(f, d.parent, d.taken, defOf(f.templateId)));
       },
       () => {},
     );
