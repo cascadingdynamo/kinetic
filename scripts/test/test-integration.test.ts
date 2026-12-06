@@ -16,6 +16,11 @@ const {
   kwinEnv,
   reapStale,
   rendererLossSummary,
+  lostFiles,
+  failedFiles,
+  oomRetry,
+  retryArgs,
+  withReport,
   capWorkers,
   runFileCount,
   runtimeIsPrivate,
@@ -500,5 +505,90 @@ describe("the runner's signals (#170 review)", () => {
       .filter((what) => what !== '"exit"');
     expect(handlers).toEqual(["s"]);
     expect(src).toMatch(/for \(const s of FORWARDED\) process\.on\(s, \(\) => onSignal\(s\)\);/);
+  });
+});
+
+describe("running a file again after the out-of-memory killer took its test app (#217)", () => {
+  const loss = (file: string, reason = "killed") =>
+    JSON.stringify({ file, reason, exitCode: 9, availableMb: 382 });
+  const report = (results: Array<[string, string]>, success = false) =>
+    JSON.stringify({
+      success,
+      testResults: results.map(([name, status]) => ({
+        name: `/repo/apps/desktop/test/integration/${name}`,
+        status,
+      })),
+    });
+
+  it("lostFiles: the files that lost a renderer to an outside kill, once each", () => {
+    const text = [
+      loss("app-drag.test.ts"),
+      loss("app-drag.test.ts"),
+      "not json",
+      loss("app-crash.test.ts", "crashed"), // the renderer's own crash: a bug, never retried
+      loss("app-look.test.ts"),
+    ].join("\n");
+    expect(lostFiles(text)).toEqual(["app-drag.test.ts", "app-look.test.ts"]);
+    expect(lostFiles("")).toEqual([]);
+  });
+
+  it("failedFiles: the failed files of a vitest JSON report; null when it can't tell", () => {
+    expect(
+      failedFiles(
+        report([
+          ["app-drag.test.ts", "failed"],
+          ["app-look.test.ts", "passed"],
+        ]),
+      ),
+    ).toEqual(["app-drag.test.ts"]);
+    expect(failedFiles(report([["app-look.test.ts", "passed"]], true))).toEqual([]);
+    // a failed run with no failed file (an unhandled error, a leftover temp file): unknown
+    expect(failedFiles(report([["app-look.test.ts", "passed"]], false))).toBeNull();
+    expect(failedFiles("")).toBeNull();
+    expect(failedFiles("{not json")).toBeNull();
+  });
+
+  it("oomRetry: only a failed run whose every failed file lost a test app to the killer", () => {
+    const lost = ["app-drag.test.ts"];
+    expect(oomRetry({ code: 1, lost, failed: ["app-drag.test.ts"] })).toEqual(["app-drag.test.ts"]);
+    // a failure elsewhere says something about the code: no retry hides it
+    expect(
+      oomRetry({ code: 1, lost, failed: ["app-drag.test.ts", "app-look.test.ts"] }),
+    ).toBeNull();
+    expect(oomRetry({ code: 0, lost, failed: [] })).toBeNull();
+    expect(oomRetry({ code: 1, lost: [], failed: ["app-drag.test.ts"] })).toBeNull();
+    expect(oomRetry({ code: 1, lost, failed: null })).toBeNull(); // the report can't tell
+    expect(oomRetry({ code: 1, lost, failed: [] })).toBeNull();
+  });
+
+  it("withReport: adds a JSON report beside the run's reporters, or uses the one it asks for", () => {
+    expect(withReport(["app-drag"], "/t/r.json")).toEqual({
+      extra: ["app-drag", "--reporter=default", "--reporter=json", "--outputFile.json=/t/r.json"],
+      path: "/t/r.json",
+      own: true,
+    });
+    expect(withReport(["--reporter", "dot"], "/t/r.json").extra).toEqual([
+      "--reporter",
+      "dot",
+      "--reporter=json",
+      "--outputFile.json=/t/r.json",
+    ]);
+    // CI's shards write their own (integration-timing.json): read it, keep it
+    const ci = ["--reporter=default", "--reporter=json", "--outputFile.json=timing.json"];
+    expect(withReport(ci, "/t/r.json")).toEqual({ extra: ci, path: "timing.json", own: false });
+  });
+
+  it("retryArgs: the run's options with only the files to run again, and no report file of its own", () => {
+    expect(
+      retryArgs(
+        ["--silent=false", "app-drag", "-t", "drags", "app-look", "--outputFile.json=timing.json"],
+        ["app-drag.test.ts"],
+      ),
+    ).toEqual([
+      "--silent=false",
+      "-t",
+      "drags",
+      join("apps", "desktop", "test", "integration", "app-drag.test.ts"),
+    ]);
   });
 });

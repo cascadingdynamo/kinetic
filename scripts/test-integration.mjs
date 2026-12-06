@@ -19,7 +19,7 @@ import {
 import { createRequire } from "node:module";
 import { connect as netConnect } from "node:net";
 import { constants as osConstants, tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import {
   acquireHeavyLock,
   estimateFor,
@@ -28,12 +28,14 @@ import {
   jobMemoryMb,
   jobName,
   lastDuration,
+  memoryNeed,
   memoryNow,
   parseHoldFlags,
   procStart,
   signalGuarded,
   spawnGuarded,
   vitestWorkers,
+  waitForMemory,
   workerCap,
 } from "./heavy-lock.mjs";
 import { isMain } from "./is-main.mjs";
@@ -158,8 +160,13 @@ const FORWARDED =
  * display) replaces it, so a signal always reaches the child that is running.
  */
 let onSignal = (sig) => process.exit(128 + osConstants.signals[sig]);
+/** Set once a signal asks the run to end: no further attempt starts (runWithOomRetry). */
+let ending = false;
 const signalOwner = (fn) => {
-  onSignal = fn;
+  onSignal = (sig) => {
+    ending = true;
+    fn(sig);
+  };
 };
 function takeSignals() {
   for (const s of FORWARDED) process.on(s, () => onSignal(s));
@@ -171,15 +178,10 @@ function takeSignals() {
  */
 async function exitRun(lock, runs, code) {
   for (const r of runs) if (r?.group && !groupAlive(r.group)) await lock.unguard(r.group);
+  // an attempt cut short (a signal) leaves its notes: summed up here
   const losses = process.env[LOSSES_VAR];
-  if (losses) {
-    let text = "";
-    try {
-      text = readFileSync(losses, "utf8");
-    } catch {}
-    for (const line of rendererLossSummary(text)) console.error(`\n${line}`);
-    rmSync(losses, { force: true });
-  }
+  if (losses) for (const line of rendererLossSummary(readOr(losses))) console.error(`\n${line}`);
+  removeScratch();
   if (code === 0) lock.recordTime();
   process.exit(code);
 }
@@ -194,17 +196,24 @@ function groupAlive(pgid) {
   }
 }
 
-function runDirect(lock, extra, env = process.env, realDisplay = false) {
-  const run = spawnGuarded(lock, process.execPath, vitestArgs(extra), {
-    stdio: "inherit",
-    env: { ...env, ...runnerMarks(realDisplay) },
-  });
-  signalOwner((s) => signalGuarded(run, s));
-  run.child.on("exit", (code, sig) => {
-    // whatever the tests left in its group goes with it
-    if (run.group) signalGuarded(run, "SIGKILL");
-    exitRun(lock, [run], exitCodeFor(code, sig));
-  });
+async function runDirect(lock, extra, env = process.env, realDisplay = false) {
+  const runs = [];
+  const launch = (args, vars) =>
+    new Promise((resolve) => {
+      const run = spawnGuarded(lock, process.execPath, vitestArgs(args), {
+        stdio: "inherit",
+        env: { ...env, ...vars, ...runnerMarks(realDisplay) },
+      });
+      runs.push(run);
+      signalOwner((s) => signalGuarded(run, s));
+      run.child.on("exit", (code, sig) => {
+        // whatever the tests left in its group goes with it
+        if (run.group) signalGuarded(run, "SIGKILL");
+        resolve(exitCodeFor(code, sig));
+      });
+    });
+  const code = await runWithOomRetry(launch, extra, lock.mode);
+  exitRun(lock, runs, code);
 }
 
 /** Exit code for a child that ended by a signal (128 + signal number, as a shell reports it). */
@@ -535,6 +544,180 @@ export function rendererLossSummary(text) {
   ];
 }
 
+/** The files that lost a test app's renderer to a kill from outside (the losses' text), once each. Pure. */
+export function lostFiles(text) {
+  const files = new Set();
+  for (const line of String(text ?? "").split("\n")) {
+    try {
+      const loss = JSON.parse(line);
+      if (loss?.reason === "killed" && typeof loss.file === "string" && loss.file)
+        files.add(loss.file);
+    } catch {}
+  }
+  return [...files].sort();
+}
+
+/**
+ * The file names of the failed test files in a vitest JSON report's text; null when the report
+ * cannot tell (missing, unreadable, or a failed run with no failed file: an unhandled error, a
+ * temp file a test left). Pure.
+ */
+export function failedFiles(text) {
+  let report;
+  try {
+    report = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(report?.testResults)) return null;
+  const failed = report.testResults
+    .filter((r) => r?.status === "failed" && typeof r.name === "string")
+    .map((r) => basename(r.name.split("\\").join("/")));
+  if (failed.length === 0 && report.success === false) return null;
+  return [...new Set(failed)].sort();
+}
+
+/**
+ * The files a failed run runs again once (#217): only when every failed file lost a test app's
+ * renderer to a kill from outside (the out-of-memory killer), so a retry never hides a failure
+ * the code caused; else null. `failed` null (the report can't tell) is never retried. Pure.
+ */
+export function oomRetry({ code, lost, failed }) {
+  if (code === 0 || !failed || failed.length === 0) return null;
+  const outside = new Set(lost);
+  return failed.every((f) => outside.has(f)) ? failed : null;
+}
+
+const isOutputJson = (a) => a === "--outputFile.json" || a.startsWith("--outputFile.json=");
+
+/**
+ * The vitest arguments with a JSON report to read the failed files from: { extra, path, own }.
+ * The run's own reporters stay (vitest's default when it names none); a report the run already
+ * asks for (CI's timing file) is read where it is, and kept (`own` false). Pure.
+ */
+export function withReport(extra, path) {
+  for (let i = 0; i < extra.length; i++) {
+    if (extra[i].startsWith("--outputFile.json=")) {
+      return { extra, path: extra[i].slice("--outputFile.json=".length), own: false };
+    }
+    if (extra[i] === "--outputFile.json" && i + 1 < extra.length)
+      return { extra, path: extra[i + 1], own: false };
+  }
+  const named = extra.some((a) => a === "--reporter" || a.startsWith("--reporter="));
+  return {
+    extra: [
+      ...extra,
+      ...(named ? [] : ["--reporter=default"]),
+      "--reporter=json",
+      `--outputFile.json=${path}`,
+    ],
+    path,
+    own: true,
+  };
+}
+
+/**
+ * The vitest arguments to run `files` (file names) again: the run's options without its file
+ * filters (plain arguments, as runKind reads them) and without a report file of its own (the
+ * first attempt's stays as it was), then the files' paths. Pure.
+ */
+export function retryArgs(extra, files) {
+  const out = [];
+  for (let i = 0; i < extra.length; i++) {
+    const a = extra[i];
+    if (isOutputJson(a)) {
+      if (!a.includes("=")) i++;
+      continue;
+    }
+    if (a.startsWith("-")) {
+      out.push(a);
+      if (!a.includes("=") && i + 1 < extra.length && !extra[i + 1].startsWith("-"))
+        out.push(extra[++i]);
+    }
+  }
+  return [...out, ...files.map((f) => join(INTEGRATION_DIR, f))];
+}
+
+/** How long a run waits for memory before running its lost files again. */
+const RETRY_MEMORY_WAIT_S = 600;
+
+// scratch files of this run (renderer-loss notes, reports), removed when it ends
+const scratch = new Set();
+const scratchPath = (what, ext) => {
+  const p = join(
+    tmpdir(),
+    `kinetic-${what}-${process.pid}-${randomBytes(3).toString("hex")}.${ext}`,
+  );
+  scratch.add(p);
+  return p;
+};
+const removeScratch = () => {
+  for (const p of scratch) rmSync(p, { force: true });
+  scratch.clear();
+};
+const readOr = (p) => {
+  try {
+    return readFileSync(p, "utf8");
+  } catch {
+    return "";
+  }
+};
+const fileList = (files) => files.join(", ");
+
+/**
+ * Runs vitest through `launch(args, vars)` (resolves its exit code), then, when the run failed
+ * only in files whose test app the out-of-memory killer ended (oomRetry), runs those files once
+ * more after memory allows, and says so (#217). Not in CI (`mode` skip): no such killer there,
+ * and the run's reporters stay as CI sets them. Resolves the run's exit code: the second
+ * attempt's when there is one.
+ */
+async function runWithOomRetry(launch, extra, mode) {
+  const attempt = async (args) => {
+    const losses = scratchPath("renderer-losses", "jsonl");
+    const report = mode === "skip" ? null : withReport(args, scratchPath("report", "json"));
+    // the test apps note renderer losses they did not cause here, for the run's summary
+    process.env[LOSSES_VAR] = losses;
+    const code = await launch(report ? report.extra : args, { [LOSSES_VAR]: losses });
+    delete process.env[LOSSES_VAR];
+    const text = readOr(losses);
+    for (const line of rendererLossSummary(text)) console.error(`\n${line}`);
+    return {
+      code,
+      lost: lostFiles(text),
+      failed: report ? failedFiles(readOr(report.path)) : null,
+    };
+  };
+  const first = await attempt(extra);
+  const files = mode === "skip" || ending ? null : oomRetry(first);
+  if (!files) return first.code;
+  console.error(
+    `out of memory: every failure of this run is in ${fileList(files)}, whose test app the ` +
+      "out-of-memory killer ended; running it once more when memory allows",
+  );
+  const mem = memoryNow();
+  const need = memoryNeed({ jobMb: jobMemoryMb("files", { files: 1 }), totalMb: mem.total });
+  const waited = await waitForMemory({
+    need,
+    what: `running ${fileList(files)} again`,
+    maxWaitS: RETRY_MEMORY_WAIT_S,
+  });
+  if (ending) return first.code;
+  if (!waited.ok) {
+    console.error(
+      `out of memory: still short after ${RETRY_MEMORY_WAIT_S / 60} min; ` +
+        `${fileList(files)} not run again`,
+    );
+    return first.code;
+  }
+  const again = await attempt(retryArgs(extra, files));
+  console.error(
+    again.code === 0
+      ? `out of memory: ${fileList(files)} passed when run again; the failures above were the machine's, not the code's`
+      : `out of memory: ${fileList(files)} failed again when run again (see above)`,
+  );
+  return again.code;
+}
+
 /** The time-history key of an integration run with these (vitest) arguments. */
 export const runKey = (extra) => `integration ${extra.join(" ")}`.trimEnd();
 
@@ -561,6 +744,8 @@ async function runKwin(lock, kwin, extra) {
   let kwinRun;
   let vitestRun;
   let child;
+  // the vitest runs of attempts before the last (runWithOomRetry)
+  const runs = [];
   let compDead = false;
   const cleanup = () => {
     if (child?.pid) killQuietly(-child.pid);
@@ -572,7 +757,7 @@ async function runKwin(lock, kwin, extra) {
   process.on("exit", cleanup);
   const done = (code) => {
     cleanup();
-    exitRun(lock, [kwinRun, vitestRun], code);
+    exitRun(lock, [kwinRun, ...runs, vitestRun], code);
   };
   // Set before kwin starts, so a signal during startup cannot leak it. The test group gets
   // SIGTERM first and SIGKILL after a short grace period.
@@ -634,51 +819,70 @@ async function runKwin(lock, kwin, extra) {
     process.exit(1);
   }
   console.error(`tests run on a private virtual display (${socket}, ${WIDTH}x${HEIGHT})`);
-  // Its own process group, so a later run can kill vitest and Electron together if we are killed.
-  vitestRun = spawnGuarded(lock, process.execPath, vitestArgs(extra), {
-    stdio: "inherit",
-    env: { ...kwinEnv(process.env, socket), ...runnerMarks() },
-    detached: true,
-  });
-  child = vitestRun.child;
-  child.on("error", (e) => {
-    console.error(`could not start vitest: ${e}`);
-    done(1);
-  });
-  if (child.pid) {
-    // Written in the same tick as the spawn; a kill in between is still found by its env.
-    writeState(join(runtime, stateFile), { ...state, group: record(child.pid) });
-  }
-  child.on("exit", (code, sig) => done(exitCodeFor(code, sig)));
+  const launch = (args, vars) =>
+    new Promise((resolve) => {
+      if (vitestRun) runs.push(vitestRun);
+      // Its own process group, so a later run can kill vitest and Electron together if we are
+      // killed.
+      vitestRun = spawnGuarded(lock, process.execPath, vitestArgs(args), {
+        stdio: "inherit",
+        env: { ...kwinEnv(process.env, socket), ...vars, ...runnerMarks() },
+        detached: true,
+      });
+      child = vitestRun.child;
+      child.on("error", (e) => {
+        console.error(`could not start vitest: ${e}`);
+        done(1);
+      });
+      if (child.pid) {
+        // Written in the same tick as the spawn; a kill in between is still found by its env.
+        writeState(join(runtime, stateFile), { ...state, group: record(child.pid) });
+      }
+      const mine = child;
+      mine.on("exit", (code, sig) => {
+        // whatever the tests left in its group goes with it, before a second attempt starts
+        killQuietly(-mine.pid);
+        resolve(exitCodeFor(code, sig));
+      });
+    });
+  done(await runWithOomRetry(launch, extra, lock.mode));
 }
 
-function runXvfb(lock, xvfb, extra) {
+async function runXvfb(lock, xvfb, extra) {
   console.error(`tests run on a virtual X display (xvfb-run -s "${XVFB_SERVER_ARGS}")`);
   const { WAYLAND_DISPLAY: _w, ...env } = process.env;
-  // If Xvfb cannot start, xvfb-run prints why and exits non-zero, so the run fails.
-  const run = spawnGuarded(
-    lock,
-    xvfb,
-    ["-a", "-s", XVFB_SERVER_ARGS, process.execPath, ...vitestArgs(extra)],
-    {
-      stdio: "inherit",
-      env: {
-        ...env,
-        KINETIC_VDISPLAY_ACTIVE: "1",
-        ELECTRON_OZONE_PLATFORM_HINT: "x11",
-        ...runnerMarks(),
-      },
-    },
-  );
-  run.child.on("error", (e) => {
-    console.error(`could not start xvfb-run, so no tests were run: ${e}`);
-    process.exit(1);
-  });
-  signalOwner((s) => signalGuarded(run, s));
-  run.child.on("exit", (code, sig) => {
-    if (run.group) signalGuarded(run, "SIGKILL"); // Xvfb or tests xvfb-run left behind
-    exitRun(lock, [run], exitCodeFor(code, sig));
-  });
+  const runs = [];
+  const launch = (args, vars) =>
+    new Promise((resolve) => {
+      // If Xvfb cannot start, xvfb-run prints why and exits non-zero, so the run fails.
+      const run = spawnGuarded(
+        lock,
+        xvfb,
+        ["-a", "-s", XVFB_SERVER_ARGS, process.execPath, ...vitestArgs(args)],
+        {
+          stdio: "inherit",
+          env: {
+            ...env,
+            ...vars,
+            KINETIC_VDISPLAY_ACTIVE: "1",
+            ELECTRON_OZONE_PLATFORM_HINT: "x11",
+            ...runnerMarks(),
+          },
+        },
+      );
+      runs.push(run);
+      run.child.on("error", (e) => {
+        console.error(`could not start xvfb-run, so no tests were run: ${e}`);
+        process.exit(1);
+      });
+      signalOwner((s) => signalGuarded(run, s));
+      run.child.on("exit", (code, sig) => {
+        if (run.group) signalGuarded(run, "SIGKILL"); // Xvfb or tests xvfb-run left behind
+        resolve(exitCodeFor(code, sig));
+      });
+    });
+  const code = await runWithOomRetry(launch, extra, lock.mode);
+  exitRun(lock, runs, code);
 }
 
 if (isMain(import.meta.url)) {
@@ -719,11 +923,6 @@ if (isMain(import.meta.url)) {
     extra = capped.extra;
     if (capped.line) console.error(capped.line);
   }
-  // the test apps note renderer losses they did not cause here, for the run's summary (#217)
-  process.env[LOSSES_VAR] = join(
-    tmpdir(),
-    `kinetic-renderer-losses-${process.pid}-${randomBytes(3).toString("hex")}.jsonl`,
-  );
   // the test files' boundary (#176) and memory check (#217): not in CI or on Windows; never one
   // inherited
   delete process.env[GATE_VAR];
@@ -749,6 +948,6 @@ if (isMain(import.meta.url)) {
     process.exit(1);
   }
   if (choice.mode === "kwin") await runKwin(lock, findOnPath("kwin_wayland"), extra);
-  else if (choice.mode === "xvfb") runXvfb(lock, findOnPath("xvfb-run"), extra);
-  else runDirect(lock, extra, process.env, process.env.KINETIC_VDISPLAY === "0");
+  else if (choice.mode === "xvfb") await runXvfb(lock, findOnPath("xvfb-run"), extra);
+  else await runDirect(lock, extra, process.env, process.env.KINETIC_VDISPLAY === "0");
 }
