@@ -406,6 +406,11 @@ describe("api.project.applyOperations", () => {
     offs.push(
       api.registerStrings("en", {
         "ext.panel.title": { text: "Nudger", slot: "title", note: "A panel title." },
+        "ext.change.named": {
+          text: "Nudge {name}",
+          slot: "menu",
+          note: "History entry; name is the clip's name.",
+        },
       }),
     );
     for (const bad of [
@@ -415,6 +420,8 @@ describe("api.project.applyOperations", () => {
       { label: "ext.no.text" },
       // a key of another slot: the History shows labels as menu items
       { label: "ext.panel.title" },
+      // a placeholder: the History names the entry with no values to fill it
+      { label: "ext.change.named" },
     ]) {
       const r = await refusal(api.project.applyOperations([move("box", 1)], bad as never));
       expect(r.code).toBe("batch.badLabel");

@@ -20,7 +20,7 @@ import type {
   SettingKind,
   Tab,
 } from "../../shared/settings/types.js";
-import { strict } from "../../shared/strings/format.js";
+import { checkMessage, strict } from "../../shared/strings/format.js";
 import {
   currentLocale,
   en,
@@ -507,10 +507,22 @@ function ownStrings(owner: string, locale: string): Record<string, StringEntry> 
   return out;
 }
 
-/** The slot of `key`'s English entry (Kinetic's or an extension's), or undefined. */
-function slotOfKey(key: string): string | undefined {
-  if (Object.hasOwn(en, key)) return (en as Record<string, StringEntry>)[key]?.slot;
-  return extensionStrings.get("en")?.get(key)?.entry.slot;
+/** `key`'s English entry (Kinetic's or an extension's), or undefined. */
+function englishEntry(key: string): StringEntry | undefined {
+  if (Object.hasOwn(en, key)) return (en as Record<string, StringEntry>)[key];
+  return extensionStrings.get("en")?.get(key)?.entry;
+}
+
+/** Whether `key`'s English text has placeholders (or doesn't parse): a text shown with no values
+    to fill it, such as a History entry's name, can't use it. */
+function hasPlaceholders(key: string): boolean {
+  const text = englishEntry(key)?.text;
+  if (text === undefined) return false;
+  try {
+    return checkMessage(text).placeholders.length > 0;
+  } catch {
+    return true;
+  }
 }
 
 /** Whether `key` has English text: in Kinetic's strings file or registered by an extension. */
@@ -1089,8 +1101,9 @@ function buildApi(owner: string, deps: HostDeps, name?: string): { api: KineticA
           typeof label !== "string" ||
           !label.startsWith(`${owner}.`) ||
           !hasText(label) ||
-          // the History lists labels as menu items
-          slotOfKey(label) !== "menu"
+          // the History lists labels as menu items, with no values for placeholders
+          englishEntry(label)?.slot !== "menu" ||
+          hasPlaceholders(label)
         )
           throw refusalError(badLabel(owner));
         const list = checkedCalls(calls);

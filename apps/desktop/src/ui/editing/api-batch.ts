@@ -24,7 +24,7 @@ export const READ_ONLY: Refusal = {
 /** The label isn't a strings key of the owner's with English text. */
 export const badLabel = (owner: string): Refusal => ({
   code: "batch.badLabel",
-  message: `Name the change with { label: "${owner}.<key>" }, a strings key of the owner's in the menu slot, with English text`,
+  message: `Name the change with { label: "${owner}.<key>" }, a strings key of the owner's in the menu slot, with English text and no placeholders`,
   field: "label",
 });
 
