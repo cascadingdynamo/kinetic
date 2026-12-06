@@ -2,8 +2,7 @@
  * The Timeline's view commands (panels/timeline/commands.ts): zoom in, out and to fit, and pan
  * sideways, each through the Timeline's viewport while it is on screen (viewport-handle.ts),
  * nothing when it is not (a closed panel stays closed). The keyboard's way to what Ctrl+wheel,
- * a pinch and Shift+wheel do (WCAG 2.1.1); their keys are chosen with the edit keys (Task 28),
- * so for now they are palette commands.
+ * a pinch and Shift+wheel do (WCAG 2.1.1); their keys take Alt (timeline-edit-commands.test.ts).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getCommands, isAvailable, runCommand } from "../../src/ui/commands/registry.js";
@@ -40,14 +39,13 @@ const IDS = [
 ];
 
 describe("Timeline zoom and pan commands", () => {
-  it("are View commands of the Timeline, with no keys yet", () => {
+  it("are View commands of the Timeline", () => {
     const byId = new Map(getCommands().map((c) => [c.id, c]));
     for (const id of IDS) {
       const c = byId.get(id);
       expect(c?.category, id).toBe("View");
       expect(c?.needsPanel, id).toBe("timeline");
       expect(c?.needsProject, id).toBe(true);
-      expect(c?.shortcut, id).toBeUndefined();
     }
   });
 

@@ -1,15 +1,26 @@
 /**
  * The Timeline's model of the shown document, rebuilt only for what each change touched: the
- * panel hands `updateTimeline` the model and document it had and the new document (documents are
- * never changed in place: the store's are the history's copies, `ui/history.ts`).
+ * last document and its model are kept, and `updateTimeline` gets them with the new document
+ * (documents are never changed in place: the store's are the history's copies, `ui/history.ts`).
+ * One cache for the panel and the Timeline's commands, so a key press reads the model the panel
+ * drew rather than building its own.
  */
-import { useRef } from "react";
+import { useStore } from "../../store.js";
 import { type TimelineModel, updateTimeline } from "./model/model.js";
 
+let last: { doc: unknown; model: TimelineModel } | null = null;
+
+/** The model of `doc`, updated from the last one asked for. */
+export function timelineModelOf(doc: unknown): TimelineModel {
+  if (!last || last.doc !== doc)
+    last = { doc, model: updateTimeline(last?.model ?? null, last?.doc, doc) };
+  return last.model;
+}
+
+/** The model of the open project's document (the one the store shows). */
+export const currentTimelineModel = (): TimelineModel =>
+  timelineModelOf(useStore.getState().project?.load.project);
+
 export function useTimelineModel(doc: unknown): TimelineModel {
-  const last = useRef<{ doc: unknown; model: TimelineModel } | null>(null);
-  const had = last.current;
-  if (!had || had.doc !== doc)
-    last.current = { doc, model: updateTimeline(had?.model ?? null, had?.doc, doc) };
-  return (last.current as { model: TimelineModel }).model;
+  return timelineModelOf(doc);
 }

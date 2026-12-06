@@ -82,4 +82,119 @@ export const timeline = {
     slot: "description",
     note: "The line under the command palette's list: what Enter does on Pan Timeline Right.",
   },
+  "command.timeline.magnet": {
+    text: "Snap in Timeline",
+    slot: "menu",
+    note: "Command and menu item, with a check while on: a clip or edge dragged in the Timeline snaps to the playhead, clip edges, keys and the ruler's marks.",
+  },
+  "command.timeline.magnet.does.on": {
+    text: "Turns snapping on in the Timeline",
+    slot: "description",
+    note: "The line under the command palette's list: what Enter does on Snap in Timeline.",
+  },
+  "command.timeline.magnet.does.off": {
+    text: "Turns snapping off in the Timeline",
+    slot: "description",
+    note: "The line under the command palette's list: what Enter does on Snap in Timeline.",
+  },
+  "command.clip.split": {
+    text: "Split Clips at Playhead",
+    slot: "menu",
+    note: "Command and menu item (S): each selected clip under the playhead becomes two clips, cut at the playhead.",
+  },
+  "command.clip.split.does": {
+    text: "Cuts the selected clips in two at the playhead",
+    slot: "description",
+    note: "The line under the command palette's list: what Enter does on Split Clips at Playhead.",
+  },
+  "command.clip.delete": {
+    text: "Delete Clips",
+    slot: "menu",
+    note: "Command and menu item (Delete): removes the selected clips from the video.",
+  },
+  "command.clip.delete.does": {
+    text: "Removes the selected clips",
+    slot: "description",
+    note: "The line under the command palette's list: what Enter does on Delete Clips.",
+  },
+  "command.clip.nudgeLeft": {
+    text: "Nudge Left",
+    slot: "menu",
+    note: "Command and menu item: the selected clips start one frame earlier.",
+  },
+  "command.clip.nudgeLeft.does": {
+    text: "Moves the selected clips one frame earlier",
+    slot: "description",
+    note: "The line under the command palette's list: what Enter does on Nudge Left.",
+  },
+  "command.clip.nudgeRight": {
+    text: "Nudge Right",
+    slot: "menu",
+    note: "Command and menu item: the selected clips start one frame later.",
+  },
+  "command.clip.nudgeRight.does": {
+    text: "Moves the selected clips one frame later",
+    slot: "description",
+    note: "The line under the command palette's list: what Enter does on Nudge Right.",
+  },
+  "command.clip.nudgeLeft10": {
+    text: "Nudge Left 10 Frames",
+    slot: "menu",
+    note: "Command and menu item: the selected clips start ten frames earlier.",
+  },
+  "command.clip.nudgeLeft10.does": {
+    text: "Moves the selected clips ten frames earlier",
+    slot: "description",
+    note: "The line under the command palette's list: what Enter does on Nudge Left 10 Frames.",
+  },
+  "command.clip.nudgeRight10": {
+    text: "Nudge Right 10 Frames",
+    slot: "menu",
+    note: "Command and menu item: the selected clips start ten frames later.",
+  },
+  "command.clip.nudgeRight10.does": {
+    text: "Moves the selected clips ten frames later",
+    slot: "description",
+    note: "The line under the command palette's list: what Enter does on Nudge Right 10 Frames.",
+  },
+  "command.clip.trimStartToPlayhead": {
+    text: "Trim Start to Playhead",
+    slot: "menu",
+    note: "Command and menu item ([): the selected clips start at the playhead; the part before it is cut off.",
+  },
+  "command.clip.trimStartToPlayhead.does": {
+    text: "Cuts off the selected clips before the playhead",
+    slot: "description",
+    note: "The line under the command palette's list: what Enter does on Trim Start to Playhead.",
+  },
+  "command.clip.trimEndToPlayhead": {
+    text: "Trim End to Playhead",
+    slot: "menu",
+    note: "Command and menu item (]): the selected clips end at the playhead; the part after it is cut off.",
+  },
+  "command.clip.trimEndToPlayhead.does": {
+    text: "Cuts off the selected clips after the playhead",
+    slot: "description",
+    note: "The line under the command palette's list: what Enter does on Trim End to Playhead.",
+  },
+  "command.clip.toPreviousTrack": {
+    text: "Move to Track Above",
+    slot: "menu",
+    note: "Command and menu item: the selected clips go to the next track up that can hold them, at the same time where it is free.",
+  },
+  "command.clip.toPreviousTrack.does": {
+    text: "Moves the selected clips one track up",
+    slot: "description",
+    note: "The line under the command palette's list: what Enter does on Move to Track Above.",
+  },
+  "command.clip.toNextTrack": {
+    text: "Move to Track Below",
+    slot: "menu",
+    note: "Command and menu item: the selected clips go to the next track down that can hold them, at the same time where it is free.",
+  },
+  "command.clip.toNextTrack.does": {
+    text: "Moves the selected clips one track down",
+    slot: "description",
+    note: "The line under the command palette's list: what Enter does on Move to Track Below.",
+  },
 } as const satisfies Record<string, StringEntry>;
