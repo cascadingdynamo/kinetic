@@ -36,4 +36,16 @@ describe("a code view's line ends", () => {
     expect(cs).toHaveLength(1);
     expect((cs[0] as { insert: string }).insert).toBe(" edited");
   });
+
+  it("a mixed file takes the end most of its lines use: one stray CRLF doesn't turn an LF file CRLF (25A re-review R1)", () => {
+    expect(lineEndOf("a\nb\nc\r\nd\n")).toBe("\n");
+    expect(lineEndOf("a\r\nb\r\nc\nd\r\n")).toBe("\r\n");
+    // a tie keeps LF
+    expect(lineEndOf("a\r\nb\n")).toBe("\n");
+  });
+
+  it("a lone CR is a line end as CodeMirror holds it, so an outside text with one diffs as nothing new (25A re-review R2)", () => {
+    expect(toShown("a\rb\r\nc")).toBe("a\nb\nc");
+    expect(textChanges(toShown("a\rb\n"), toShown("a\rb\n"))).toEqual([]);
+  });
 });
