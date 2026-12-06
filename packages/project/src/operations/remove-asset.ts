@@ -46,7 +46,7 @@ function userOf(doc: ProjectDoc, id: string, ctx: OperationContext): string | un
   return undefined;
 }
 
-/** Removes an asset no clip uses. The inverse adds it back as it was, at its place. */
+/** Removes an asset no clip uses. The inverse (restoreAsset) puts it back as it was, at its place. */
 export const removeAsset: Operation<RemoveAssetPayload> = {
   type: "removeAsset",
   about: {
@@ -92,6 +92,6 @@ export const removeAsset: Operation<RemoveAssetPayload> = {
   invert(before, p) {
     const assets = assetsIn(before);
     const index = assets.findIndex((a) => isObj(a) && a.id === p.asset);
-    return { type: "addAsset", payload: { asset: assets[index], index } };
+    return { type: "restoreAsset", payload: { asset: assets[index], index } };
   },
 };

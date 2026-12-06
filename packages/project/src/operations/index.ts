@@ -49,6 +49,7 @@ export { type RemoveTrackPayload, removeTrack } from "./remove-track.js";
 export { type ReorderTracksPayload, reorderTracks } from "./reorder-tracks.js";
 export { type ReplaceClipsPayload, replaceClips } from "./replace-clips.js";
 export { type ReplaceDocumentPayload, replaceDocument } from "./replace-document.js";
+export { type RestoreAssetPayload, restoreAsset } from "./restore-asset.js";
 export { type RestoreMembersPayload, restoreMembers } from "./restore-members.js";
 export { type RestoreValuePayload, restoreValue } from "./restore-value.js";
 export { type SetAnimatedPayload, setAnimated } from "./set-animated.js";
@@ -215,7 +216,8 @@ export interface OperationProblem {
 /**
  * Why the document `apply` made breaks a rule, or null: the shared rules first (a locked track's
  * clips stay as they are, and a new or changed asset path is a safe relative one, unless the
- * operation records an `outsideChange`), then the operation's own `check`.
+ * operation records an `outsideChange`; an internal undo that `putsBackAssets` skips the path
+ * rule only), then the operation's own `check`.
  */
 function resultProblem(
   op: Operation<unknown>,
@@ -226,7 +228,8 @@ function resultProblem(
 ): Reason {
   const shared = op.outsideChange
     ? null
-    : (trackLockProblem(before, after) ?? assetPathsProblem(before, after));
+    : (trackLockProblem(before, after) ??
+      (op.putsBackAssets ? null : assetPathsProblem(before, after)));
   return shared ?? op.check?.(before, payload, after, ctx) ?? null;
 }
 

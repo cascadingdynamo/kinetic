@@ -41,6 +41,9 @@ export interface Operation<P> {
   internal?: boolean;
   about?: OperationAbout<P>;
   outsideChange?: boolean;
+  /** Only for an internal undo that puts assets back exactly as the file held them
+      (restoreAsset, #206): the asset path rule doesn't apply. A public one is refused. */
+  putsBackAssets?: boolean;
   validate(doc: ProjectDoc, payload: P, ctx: OperationContext): Reason;
   apply(doc: ProjectDoc, payload: P, ctx: OperationContext): ProjectDoc;
   check?(before: ProjectDoc, payload: P, after: ProjectDoc, ctx: OperationContext): Reason;

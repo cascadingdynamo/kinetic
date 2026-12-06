@@ -14,8 +14,10 @@ import {
   operationTypes,
   type ProjectDoc,
   publicOperationTypes,
+  registerOperation,
   removeAsset,
   replaceDocument,
+  restoreAsset,
   unmuteCheck,
   updateSettings,
   validateProject,
@@ -47,7 +49,7 @@ describeOperation(addAsset, {
         }),
     },
     {
-      name: "with its id, at a place (removeAsset's undo)",
+      name: "with its id, at a place",
       doc,
       payload: { asset: { id: "vo", type: "audio", path: "vo.wav" }, index: 0 },
       check: (after) => expect((after.assets as Obj[])[0]?.id).toBe("vo"),
@@ -115,11 +117,29 @@ describe("asset paths", () => {
     expect(r).not.toHaveProperty("problem");
   });
 
-  it("refuses to remove a hand-written absolute-path asset: its undo couldn't write it back", () => {
+  it("removes a hand-written absolute-path asset; its undo, restoreAsset, puts the path back (#206)", () => {
     const d = doc();
     (d.assets as Obj[]).push({ id: "abs", type: "image", path: "/tmp/x.png" });
     const r = applyOperation(d, { type: "removeAsset", payload: { asset: "abs" } }, testContext());
-    expect(r).toMatchObject({ kind: "undo-impossible", problem: /relative to the project folder/ });
+    if ("problem" in r) throw new Error(r.problem);
+    expect(r.inverse).toEqual({
+      type: "restoreAsset",
+      payload: { asset: { id: "abs", type: "image", path: "/tmp/x.png" }, index: 3 },
+    });
+    const undone = applyOperation(r.doc, r.inverse, testContext());
+    if ("problem" in undone) throw new Error(undone.problem);
+    expect(undone.doc).toEqual(d);
+  });
+
+  it("restoreAsset is internal: agents still can't add an absolute path through it", () => {
+    expect(getOperation("restoreAsset")?.internal).toBe(true);
+    expect(publicOperationTypes()).not.toContain("restoreAsset");
+  });
+
+  it("only an internal operation may put back asset paths the rule would refuse", () => {
+    expect(() =>
+      registerOperation({ ...restoreAsset, type: "testPublicPutsBack", internal: false }),
+    ).toThrow(/putsBackAssets/);
   });
 
   it("keeps a hand-written absolute path that an edit doesn't touch", () => {
@@ -134,6 +154,49 @@ describe("asset paths", () => {
   });
 });
 
+describeOperation(restoreAsset, {
+  applies: [
+    {
+      name: "an asset as the file held it, at its place",
+      doc,
+      payload: { asset: { id: "vo", type: "audio", path: "vo.wav" }, index: 1 },
+      check: (after) =>
+        expect((after.assets as Obj[]).map((a) => a.id)).toEqual(["snd", "vo", "pic", "font"]),
+    },
+    {
+      name: "a hand-written absolute path the file held (#206)",
+      doc,
+      payload: { asset: { id: "abs", type: "image", path: "/home/me/logo.png" }, index: 3 },
+      check: (after) =>
+        expect((after.assets as Obj[]).at(-1)).toEqual({
+          id: "abs",
+          type: "image",
+          path: "/home/me/logo.png",
+        }),
+    },
+  ],
+  refuses: [
+    {
+      name: "an asset without its id",
+      doc,
+      payload: { asset: { type: "image", path: "x.png" }, index: 0 },
+      problem: /needs its id/,
+    },
+    {
+      name: "an id in use",
+      doc,
+      payload: { asset: { id: "pic", type: "image", path: "x.png" }, index: 0 },
+      problem: /"pic" is already used/,
+    },
+    {
+      name: "an index past the end",
+      doc,
+      payload: { asset: { id: "x", type: "image", path: "x.png" }, index: 4 },
+      problem: /index 4/,
+    },
+  ],
+});
+
 describeOperation(removeAsset, {
   applies: [
     {
@@ -141,6 +204,17 @@ describeOperation(removeAsset, {
       doc,
       payload: { asset: "font" },
       check: (after) => expect((after.assets as Obj[]).map((a) => a.id)).toEqual(["snd", "pic"]),
+    },
+    {
+      name: "a hand-written absolute-path asset (#206: undo writes its path back)",
+      doc: () => {
+        const d = doc();
+        (d.assets as Obj[]).splice(1, 0, { id: "abs", type: "image", path: "C:\\art\\x.png" });
+        return d;
+      },
+      payload: { asset: "abs" },
+      check: (after) =>
+        expect((after.assets as Obj[]).map((a) => a.id)).toEqual(["snd", "pic", "font"]),
     },
   ],
   refuses: [
@@ -382,6 +456,7 @@ const NO_CLIP_CHANGE: Record<string, string> = {
   setTrackMeta: "changes the track's own flags (toggling the lock itself is allowed)",
   addAsset: "changes only assets",
   removeAsset: "changes only assets",
+  restoreAsset: "changes only assets",
   updateSettings: "changes only settings",
   muteCheck: "changes only checks",
   unmuteCheck: "changes only checks",
@@ -431,6 +506,7 @@ const INTERNAL: Record<string, string> = {
   replaceClips: "the undo of splits and other changes to several clips; puts whole clips back",
   restoreValue: "the undo of the value operations; checks no prop definition",
   restoreMembers: "the undo of the meta, modifier, settings and check operations",
+  restoreAsset: "the undo of removeAsset; may put back a path the file already held (#206)",
   replaceDocument: "outside edits and snapshot restores; replaces the whole document",
 };
 
