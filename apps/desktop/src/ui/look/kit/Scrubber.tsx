@@ -128,7 +128,7 @@ export function Scrubber({
 
   // The widest label's room (its text at the last frame, in the label's own font).
   const widest = formatTime(last, fps, format, "label");
-  // biome-ignore lint/correctness/useExhaustiveDependencies: measured again when the widest label's text changes (the probe shows it)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-measured when the widest label changes
   useLayoutEffect(() => {
     const el = probe.current;
     if (!el) return;

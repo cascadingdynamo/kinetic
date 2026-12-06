@@ -233,6 +233,18 @@ describe("a zoomed ruler (the Timeline's: a window on the frames)", () => {
     }
     expect(m.labels.length).toBeGreaterThan(0);
   });
+  it("zoomed in so far that a second is wider than the box, marks and labels frames", () => {
+    // 64 px a frame from frame 280: the 400 px box shows frames 280 to 286, no whole second
+    const m = rulerMarks({
+      last: 899,
+      fps: 30,
+      width: 400,
+      labelPx: 30,
+      window: { scale: 64, offset: -280 * 64 },
+    });
+    expect(m.labels.length).toBeGreaterThan(1);
+    expect(m.labels.some((f) => f % 30 !== 0)).toBe(true);
+  });
   it("the whole ruler is the window that fits it: the same marks as before", () => {
     const whole = rulerMarks({ last: 449, fps: 30, width: 450, labelPx: 30 });
     const fit = rulerMarks({

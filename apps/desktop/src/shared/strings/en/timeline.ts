@@ -13,7 +13,7 @@ export const timeline = {
     note: "Timeline panel when the open project has no tracks it can show. No hint follows.",
   },
   "timeline.playhead": {
-    text: "Playhead",
+    text: "Timeline Playhead",
     slot: "aria",
     note: "Accessible name of the Timeline's time ruler: a slider for the current frame.",
   },

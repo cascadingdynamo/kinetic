@@ -149,6 +149,24 @@ describe("the Timeline panel", () => {
     expect(ruler.w).toBeCloseTo(lanes.w, 0);
   });
 
+  it("zooms out no further than the whole length, and never scrolls the lanes", async () => {
+    const a = await openTimeline(project());
+    for (let i = 0; i < 30; i++)
+      await a.ui("window.__kineticTest.api.runCommand('timeline.zoomOut').then(() => 0)");
+    await a.settle();
+    // the video's whole length still spans the lanes: the last clip ends past their middle
+    const lanes = (await a.ui(rectOf(`${TL} [data-viewport]`))) as Box;
+    const right = (await a.ui(
+      `Math.max(...[...document.querySelectorAll('${TL} [data-clip]')].map((e) => e.getBoundingClientRect().right))`,
+    )) as number;
+    expect(right).toBeGreaterThan(lanes.x + lanes.w / 2);
+    // a clip scrolled into view (find, a script) can't move the lanes against the ruler
+    await a.ui(
+      `(() => { document.querySelector('${TL} [data-clip="chart"]').scrollIntoView(); return 0 })()`,
+    );
+    expect(await a.ui(`document.querySelector('${TL} [data-viewport]').scrollLeft`)).toBe(0);
+  });
+
   it("selects the clicked clip, adds with Shift, and leaves Space to play", async () => {
     const a = await openTimeline(project());
     await clickOn(a, `${TL} [data-clip="title"]`);

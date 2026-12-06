@@ -54,7 +54,8 @@ import { type DrawnClip, type DrawnLane, TIMELINE_DIMS, timelineScene } from "./
 import { useTimelineModel } from "./use-model.js";
 import { setTimelineViewport } from "./viewport-handle.js";
 
-/** The zoom's limits, in pixels a frame: a whole hour of 60 fps in 2000 px, to 64 px a frame. */
+/** The zoom's limits, in pixels a frame: out to the whole length (fit; before the box is measured,
+    a whole hour of 60 fps in 2000 px), in to 64 px a frame. */
 const MIN_PPF = 2000 / (60 * 60 * 60);
 const MAX_PPF = 64;
 /** A clip edge's grab zone, and how far from a diamond's centre still hits it (pixels). */
@@ -86,9 +87,11 @@ function TimelineBody() {
   // The time area's zoom and pan: this panel's own, while it is mounted.
   const [scale, setScale] = useState<number | "fit">("fit");
   const [center, setCenter] = useState<Point | null>(null);
+  // zooming out stops at the whole length (fit); MIN_PPF only until the box is measured
+  const [floor, setFloor] = useState(MIN_PPF);
   const vp = useViewport({
     axis: "x",
-    min: MIN_PPF,
+    min: floor,
     max: MAX_PPF,
     content: { w: Math.max(1, frames), h: 1 },
     scale,
@@ -96,6 +99,9 @@ function TimelineBody() {
     center,
     onCenter: setCenter,
   });
+  useLayoutEffect(() => {
+    if (vp.fitScale > 0 && Number.isFinite(vp.fitScale)) setFloor(Math.min(vp.fitScale, MAX_PPF));
+  }, [vp.fitScale]);
   useLayoutEffect(
     () => setTimelineViewport({ zoomBy: vp.zoomBy, stepBy: vp.stepBy, fit: vp.fit }),
     [vp.zoomBy, vp.stepBy, vp.fit],

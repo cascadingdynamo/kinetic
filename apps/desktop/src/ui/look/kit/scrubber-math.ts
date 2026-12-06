@@ -156,7 +156,7 @@ export function tickSteps(
 /**
  * Where a ruler `width` pixels wide over frames 0..last ticks and labels. Minor ticks are as
  * close as TICK_GAP_PX allows, on a step that lands on every second; major ticks are on whole
- * seconds, MAJOR_GAP_PX apart at least; labels sit on majors with room for `labelPx` (the
+ * seconds, MAJOR_GAP_PX apart at least (on frames when a second is wider than the box); labels sit on majors with room for `labelPx` (the
  * widest label's text) and LABEL_GAP_PX after it, and only where the text fits before the end.
  * The ticks don't depend on the label's width, so a new time format relabels without moving them.
  */
@@ -178,7 +178,16 @@ export function rulerMarks(o: {
   // the frames the box shows, any part of them
   const from = Math.max(0, Math.ceil(-w.offset / ppf - 1e-9));
   const to = Math.min(last, Math.floor((width - w.offset) / ppf + 1e-9));
-  const { minor: minorStep, major: majorStep } = tickSteps(ppf, o.fps, last);
+  const steps = tickSteps(ppf, o.fps, last);
+  const minorStep = steps.minor;
+  // zoomed in so far that a second is wider than the box: majors (and labels) on frames too, so
+  // the ruler still says where it is
+  const perSecond = framesPerSecond(o.fps);
+  const majorStep =
+    perSecond * ppf > width
+      ? (subSecondSteps(perSecond).find((s) => s % minorStep === 0 && s * ppf >= MAJOR_GAP_PX) ??
+        steps.major)
+      : steps.major;
   const labelStep = labelStepFrom(majorStep, ppf, o.labelPx + LABEL_GAP_PX, last);
   return {
     minor: every(minorStep, from, to),

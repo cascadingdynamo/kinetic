@@ -1682,7 +1682,8 @@ textarea {
   background: var(--k-tlclip-bg);
   color: var(--k-text);
   text-align: left;
-  overflow: hidden;
+  /* visible: a diamond on the clip's last frame shows whole (the name clips itself) */
+  overflow: visible;
   cursor: default;
 }
 .k-tlclip-body:hover {
@@ -1734,7 +1735,8 @@ textarea {
 /* Pan and zoom over content; the content layer sits at the view's offset. */
 .k-viewport {
   position: relative;
-  overflow: hidden;
+  /* clip, not hidden: nothing (find, a script, scrollIntoView) can scroll it; a pan is the view's */
+  overflow: clip;
   /* the viewport has every pointer gesture; on axis x a vertical touch scroll stays the page's */
   touch-action: none;
 }
