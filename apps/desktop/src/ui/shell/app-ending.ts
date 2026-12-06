@@ -15,9 +15,19 @@ const steps = new Set<() => Promise<void>>();
 /** True once the ending has begun: windows that close now close for it, not for the user. */
 let ending = false;
 
-/** Whether the app is ending (a quit, a restart): set as the page is asked to save. */
+/** Whether the app is ending (a quit, a restart): set as the page is asked to save; cleared
+    when a save fails here, or when main says the app runs on (`endingTurnedBack`). */
 export function isEnding(): boolean {
   return ending;
+}
+
+/**
+ * The app runs on after all (review I5): a launch turned the ending back (#147), or a restart
+ * stopped after the page saved (main's own writes failed). Main says so from the one place both
+ * pass (window-app.ts `duringEnding.runOn`, `app:runsOn`).
+ */
+export function endingTurnedBack(): void {
+  ending = false;
 }
 const inputSteps = new Set<() => void>();
 

@@ -124,6 +124,9 @@ export interface KineticBridge {
      * (main/page-ending.ts). Returns the removal.
      */
     onEnding(save: () => Promise<boolean>): () => void;
+    /** Main's ending turned back and the app runs on (a launch during it, #147; a restart that
+        failed after the page saved): `fn` runs (`endingTurnedBack`). Returns the removal. */
+    onRunsOn(fn: () => void): () => void;
   };
   help: {
     /** Opens the packaging guide's Ubuntu-based section (a fixed URL) in the browser. */

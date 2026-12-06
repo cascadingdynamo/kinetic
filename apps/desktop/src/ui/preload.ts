@@ -29,6 +29,11 @@ const bridge: KineticBridge = {
       ipcRenderer.on("app:ending", on);
       return () => ipcRenderer.off("app:ending", on);
     },
+    onRunsOn(fn) {
+      const on = () => fn();
+      ipcRenderer.on("app:runsOn", on);
+      return () => ipcRenderer.off("app:runsOn", on);
+    },
   },
   help: {
     openSandboxGuide: () => ipcRenderer.invoke("help:openSandboxGuide"),

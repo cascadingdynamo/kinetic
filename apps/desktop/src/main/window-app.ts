@@ -518,7 +518,16 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     });
   // every window goes as the ending starts (the page saves hidden); they come back if the app
   // runs on after all
-  const duringEnding = { hide: () => host.hideAll(), runOn: () => host.showAll() };
+  const duringEnding = {
+    hide: () => host.hideAll(),
+    // every way the app runs on after an ending began passes here (a restart that failed, a
+    // launch that turned it back): the page is told, so it is not ending any more (review I5)
+    runOn: () => {
+      host.showAll();
+      if (!window.isDestroyed() && !window.webContents.isDestroyed())
+        window.webContents.send("app:runsOn");
+    },
+  };
   const runOn = () => {
     creates.reopen();
     markRunning(userData);

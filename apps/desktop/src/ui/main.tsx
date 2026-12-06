@@ -38,7 +38,7 @@ import { loadLanguage } from "./settings/language.js";
 import { getValue, loadSettings, registerSetting, setValue } from "./settings/registry.js";
 import { registerSettingsWindow } from "./settings/window.js";
 import { App } from "./shell/App.js";
-import { onEnding, saveForEnding } from "./shell/app-ending.js";
+import { endingTurnedBack, onEnding, saveForEnding } from "./shell/app-ending.js";
 import { registerBuiltInOverlays } from "./shell/builtin-overlays.js";
 import { lastSessionAnswer } from "./shell/CrashDialog.js";
 import { startCore } from "./shell/core.js";
@@ -54,6 +54,7 @@ import * as windowsDoor from "./windows/index.js";
 installUiDiagnostics(window);
 // Main's one ending (a quit, a closed window, a restart) asks the page to save what it holds.
 window.kinetic.app.onEnding(saveForEnding);
+window.kinetic.app.onRunsOn(endingTurnedBack);
 // What the release smoke check reads: the shown text of the keys it names.
 exposeSmokeTexts(window);
 // The extra windows' test handles (test hooks only): test kinds on the window registry.

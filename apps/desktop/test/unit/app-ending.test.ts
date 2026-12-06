@@ -84,10 +84,22 @@ describe("saveForEnding", () => {
 
   it("has no ending of its own: main runs it (endRun), the page only answers", () => {
     expect(Object.keys(m).sort()).toEqual([
+      "endingTurnedBack",
       "isEnding",
       "onEnding",
       "onEndingInput",
       "saveForEnding",
     ]);
+  });
+
+  it("is not ending once main says the app runs on: a launch turned it back, or a restart failed after the page saved (review I5)", async () => {
+    expect(await m.saveForEnding()).toBe(true);
+    expect(m.isEnding()).toBe(true);
+    // main's runOn (a restart whose own writes failed) or turnBack (#147) tells the page
+    m.endingTurnedBack();
+    expect(m.isEnding()).toBe(false);
+    // and the next ending sets it again
+    await m.saveForEnding();
+    expect(m.isEnding()).toBe(true);
   });
 });

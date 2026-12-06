@@ -304,8 +304,20 @@ describe("the restart prompt and badge", () => {
       );
       expect(await app.ui(`!!${BADGE}`)).toBe(true);
 
-      // writable again: the same restart goes through
+      // writable again: the app runs on, so it isn't ending: a Settings window gone without its
+      // close still asks in main (R8; review I5)
       chmodSync(profile, 0o755);
+      if (realExtraWindows()) {
+        const s = await openSettingsWindow(app);
+        await set(app, SIZE, 5);
+        await app.whenSettled();
+        await s.destroy();
+        await app.waitFor(SETTINGS_CLOSED, { label: "Settings gone" });
+        await app.waitFor(PROMPT, { label: "main asks to restart" });
+        press(app, "Escape"); // Later
+        await app.waitFor(`!${PROMPT}`, { label: "the question closed" });
+        await app.whenSettled();
+      }
       await app.ui("window.__kineticTest.api.runCommand('app.restart').then(() => 0)");
       expect((await app.restarts()).map((s) => s.step)).toEqual(["relaunch", "exit"]);
     },
