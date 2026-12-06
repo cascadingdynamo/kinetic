@@ -293,6 +293,15 @@ describe("wireScrub: which pointer event ends the gesture how", () => {
     expect(el.releasePointerCapture).toHaveBeenCalledWith(3);
     expect(scrubSpy.end).toHaveBeenCalledOnce();
   });
+  it("a move with no button held (its release was lost) cancels, and nothing listens after", () => {
+    const w = wired();
+    w.el.dispatchEvent(Object.assign(pointer("pointermove", 120), { buttons: 1 }));
+    w.el.dispatchEvent(Object.assign(pointer("pointermove", 140), { buttons: 0 }));
+    w.el.dispatchEvent(pointer("pointermove", 200));
+    w.el.dispatchEvent(pointer("pointerup", 200));
+    expect(w.calls).toEqual(["start", "value 15", "value 10", "end false"]);
+    expect(w.onClick).not.toHaveBeenCalled();
+  });
   it("abort (the field unmounting mid-scrub) cancels, and nothing listens after", () => {
     const w = wired();
     w.el.dispatchEvent(pointer("pointermove", 120));

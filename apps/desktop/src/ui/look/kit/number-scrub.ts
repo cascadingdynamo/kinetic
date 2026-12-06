@@ -229,6 +229,8 @@ type Capturing = EventTarget & {
 };
 
 type PointerLike = Event & {
+  /** The buttons held; 0 on a move after a release the page never heard. */
+  buttons?: number;
   clientX: number;
   clientY: number;
   shiftKey: boolean;
@@ -238,7 +240,8 @@ type PointerLike = Event & {
 /**
  * Wires a scrub to its pointer and Esc until it ends, and returns `abort` (the field unmounting
  * mid-scrub). Only a release keeps what the scrub reached; Esc, a lost pointer (pointercancel,
- * or the capture lost without a release) and `abort` cancel it, with nothing written (spec 4.3).
+ * the capture lost without a release, or a move with no button held: the release went somewhere
+ * the page never heard) and `abort` cancel it, with nothing written (spec 4.3).
  * However it ends, it ends once: the listeners come off and `pointerId`'s capture is released.
  */
 export function wireScrub(w: ScrubWiring): () => void {
@@ -246,6 +249,10 @@ export function wireScrub(w: ScrubWiring): () => void {
   let live = true;
   const move = (e: Event) => {
     const p = e as PointerLike;
+    if (p.buttons === 0) {
+      lost();
+      return;
+    }
     w.scrub.move(p.clientX, p, p.clientY);
   };
   let cancelled = false;

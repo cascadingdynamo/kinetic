@@ -21,6 +21,7 @@ afterEach(async () => {
 });
 
 const STORE = "window.__kineticPreview.store.getState()";
+const ENTRIES = "window.__kineticTest.history.entries().length";
 const TL = '[data-panel-body="timeline"]';
 const DOC = `${STORE}.project.load.project`;
 
@@ -135,6 +136,95 @@ describe("Timeline edits", () => {
     };
     expect(moved.from).toBe(30);
     expect(await a.ui(`!!document.querySelector('${TL} .k-tl-ghost')`)).toBe(false);
+  });
+
+  it("Esc mid-drag cancels it: nothing written, the clip back, the release does nothing", async () => {
+    const a = await open();
+    const d = await box(a, `${TL} [data-clip="d"]`);
+    const main = await box(a, `${TL} [data-clip="a"]`);
+    const k = await ppf(a);
+    await drag(
+      a,
+      [d.x + d.w / 2, d.y + d.h / 2],
+      [main.x + 20 * k, main.y + main.h / 2],
+      async () => {
+        press(a, "Escape");
+        await a.waitFor(`${DOC}.tracks[1].clips[0]?.from === 40`);
+        expect(await a.ui(`!!document.querySelector('${TL} .k-tl-ghost')`)).toBe(false);
+      },
+    );
+    await a.whenSettled();
+    expect(await clipOf(a, 1, 0)).toMatchObject({ id: "d", from: 40 });
+    expect(await a.ui(ENTRIES)).toBe(0);
+    expect(await a.ui(`${STORE}.toasts.length`)).toBe(0);
+  });
+
+  it("a lost pointer (pointercancel) mid-drag writes nothing", async () => {
+    const a = await open();
+    const d = await box(a, `${TL} [data-clip="d"]`);
+    const k = await ppf(a);
+    const c: [number, number] = [d.x + d.w / 2, d.y + d.h / 2];
+    await drag(a, c, [c[0] + 20 * k, c[1]], async () => {
+      await a.ui(
+        `(document.querySelector('${TL} .k-tl-lanes').dispatchEvent(new PointerEvent('pointercancel', { pointerId: 1, bubbles: true })), 0)`,
+      );
+      await a.waitFor(`${DOC}.tracks[1].clips[0]?.from === 40`);
+    });
+    await a.whenSettled();
+    expect(await clipOf(a, 1, 0)).toMatchObject({ id: "d", from: 40 });
+    expect(await a.ui(ENTRIES)).toBe(0);
+  });
+
+  it("Delete mid-drag ends the drag: the clip deleted as one entry, no toast", async () => {
+    const a = await open();
+    await clickOn(a, `${TL} [data-clip="d"]`);
+    await a.waitFor(`${STORE}.selection.clips.join() === "d"`);
+    const d = await box(a, `${TL} [data-clip="d"]`);
+    const k = await ppf(a);
+    const c: [number, number] = [d.x + d.w / 2, d.y + d.h / 2];
+    await drag(a, c, [c[0] + 20 * k, c[1]], async () => {
+      press(a, "Delete");
+      await a.waitFor(`${DOC}.tracks[1].clips.length === 0`);
+    });
+    await a.whenSettled();
+    expect(await a.ui(`${DOC}.tracks[1].clips.length`)).toBe(0);
+    expect(await a.ui(ENTRIES)).toBe(1);
+    expect(await a.ui(`${STORE}.toasts.length`)).toBe(0);
+    await undo(a);
+    await a.waitFor(`${DOC}.tracks[1].clips[0]?.from === 40`);
+  });
+
+  it("drags at the zoom-in maximum (64 px a frame)", async () => {
+    const a = await open();
+    const run = (id: string) => a.ui(`window.__kineticTest.api.runCommand('${id}').then(() => 0)`);
+    // in as far as it goes (each step stops at the maximum); the zoom keeps the middle (150)
+    for (let i = 0; i < 60; i++) await run("timeline.zoomIn");
+    await a.settle();
+    // pan back to d (40–50), with room after its start for the drag; it is drawn once near
+    const ROOM = 6 * 64;
+    const lanes = await box(a, `${TL} .k-tl-lanes`);
+    const dAt = () =>
+      a.ui(`(() => { const e = document.querySelector('${TL} [data-clip="d"]');
+        if (!e) return null; const r = e.getBoundingClientRect();
+        return { x: r.x, y: r.y, w: r.width, h: r.height }; })()`) as Promise<Box | null>;
+    for (let i = 0; i < 120; i++) {
+      const d = await dAt();
+      if (d && d.x >= lanes.x && d.x + ROOM <= lanes.x + lanes.w) break;
+      // panLeft shows earlier frames: the clips move right
+      await run(!d || d.x < lanes.x ? "timeline.panLeft" : "timeline.panRight");
+      await a.settle();
+    }
+    const d = await dAt();
+    expect(d).not.toBeNull();
+    if (!d) return;
+    expect(d.w / 10).toBeCloseTo(64, 3);
+    expect(d.x).toBeGreaterThanOrEqual(lanes.x);
+    expect(d.x + ROOM).toBeLessThanOrEqual(lanes.x + lanes.w);
+    // grabbed a frame and a half in from its start, moved 3 frames later
+    const from: [number, number] = [d.x + 64 * 1.5, d.y + d.h / 2];
+    await drag(a, from, [from[0] + 3 * 64, from[1]]);
+    await a.waitFor(`${DOC}.tracks[1].clips[0].from !== 40`);
+    expect(await clipOf(a, 1, 0)).toMatchObject({ id: "d", from: 43 });
   });
 
   it("trims an edge by dragging it", async () => {
