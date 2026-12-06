@@ -120,9 +120,11 @@ describe("endingPage (the window's page as the ending asks it)", () => {
     const wc = {
       destroyed: false,
       crashed: false,
+      loading: false,
       sent: [] as unknown[][],
       isDestroyed: () => wc.destroyed,
       isCrashed: () => wc.crashed,
+      isLoadingMainFrame: () => wc.loading,
       send: (...args: unknown[]) => void wc.sent.push(args),
       once: (ev: string, fn: () => void) => {
         const set = handlers.get(ev) ?? new Set();
@@ -156,6 +158,18 @@ describe("endingPage (the window's page as the ending asks it)", () => {
     w.wc.emit("did-start-loading");
     expect(await done).toBe(true);
     expect(log).toHaveBeenCalledWith("The page went away before it saved");
+  });
+
+  it("a page still loading (the crash recovery's reload) is not asked: the end does not wait its bound for it", async () => {
+    const w = fakeWindow();
+    w.wc.loading = true;
+    const log = vi.fn();
+    // the gate is never opened: a wait for the bound would never end
+    expect(
+      await savePage(endingPage(w.win, w.ipc), { boundMs: BOUND, log, wait: gate().wait }),
+    ).toBe(true);
+    expect(w.wc.sent).toHaveLength(0);
+    expect(log).not.toHaveBeenCalled();
   });
 
   it("only the window's own page answers; a crashed page is not asked", async () => {
