@@ -94,7 +94,7 @@ const REGEX_KEYWORDS = /\b(?:return|typeof|case|do|else|in|of|void|await|yield)$
  * With `mask`, the contents of quoted strings and regex literals are blanked too (templates are
  * kept: they hold in-page code), for bracket matching that quotes cannot throw off.
  */
-function blank(src: string, mask: boolean): string {
+function blank(src: string, mask: boolean | "templates"): string {
   let out = "";
   const stack: { kind: "code" | "tpl"; depth: number }[] = [{ kind: "code", depth: 0 }];
   let i = 0;
@@ -127,7 +127,7 @@ function blank(src: string, mask: boolean): string {
         stack.push({ kind: "code", depth: 0 });
         i += 2;
       } else {
-        out += ch;
+        out += mask === "templates" && ch !== "\n" ? " " : ch;
         i++;
       }
       continue;
@@ -193,6 +193,8 @@ function blank(src: string, mask: boolean): string {
 export const stripComments = (src: string) => blank(src, false);
 /** Blanks out comments and the contents of quoted strings and regexes (templates are kept). */
 export const maskStrings = (src: string) => blank(src, true);
+/** Blanks out comments and the text of every string, template literals' too (their `${…}` code stays). */
+export const maskAllStrings = (src: string) => blank(src, "templates");
 
 const OPEN: Record<string, string> = { "(": ")", "[": "]", "{": "}" };
 const CLOSE = new Set([")", "]", "}"]);

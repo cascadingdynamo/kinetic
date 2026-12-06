@@ -444,6 +444,7 @@ describe("app harness", () => {
         gpuHoldMs: hold,
         log: (l) => lines.push(l),
       });
+      // timing-budget: a lower bound the code itself makes (the GPU start is held this long)
       expect(Date.now() - t).toBeGreaterThanOrEqual(hold); // it waited for the first frame
       // and said so: a slow start stays visible in the run's output
       expect(app.firstFrameMs).toBeGreaterThanOrEqual(hold);

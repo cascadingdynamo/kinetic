@@ -468,8 +468,18 @@ describe("go to frame: the Preview's frame number is the playhead's home", () =>
     const cue = (await a.ui(CUE_SPANS)) as { spans: number[]; open: boolean };
     expect(cue.open).toBe(false);
     expect(cue.spans).toHaveLength(1);
-    expect(cue.spans[0]).toBeGreaterThan(0);
-    expect(cue.spans[0]).toBeLessThanOrEqual(300);
+    // it ran its course: ended by its own end (the fade's animationend, or its fallback timer),
+    // not cut short, so it lasted at least the fade it draws. No upper bound on the clock (#121):
+    // load can only make it later.
+    expect(await a.ui(`document.querySelector(${JSON.stringify(HOME)}).dataset.cueEnd`)).toMatch(
+      /^(animationend|timer)$/,
+    );
+    const fadeMs = (await a.ui(
+      `parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--k-dur"))`,
+    )) as number;
+    expect(fadeMs).toBeGreaterThan(0);
+    // timing-budget: a lower bound the code itself makes (the cue ends no sooner than its fade)
+    expect(cue.spans[0]).toBeGreaterThanOrEqual(fadeMs - 1);
     typeText(a, "45");
     press(a, "Enter");
     await a.waitFor(`${FRAME} === 45`, { label: "went to frame 45" });

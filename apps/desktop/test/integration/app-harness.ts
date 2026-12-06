@@ -482,6 +482,7 @@ export async function launchApp(o: {
     const deadline = Date.now() + timeoutMs;
     for (;;) {
       if (await order.read(js)) return;
+      // timing-budget: a hang bound, named (waitFor's timeoutMs), not a speed claim
       if (Date.now() > deadline) {
         throw new Error(`waitFor(${label}): still false after ${timeoutMs}ms`);
       }
@@ -620,6 +621,7 @@ export async function launchApp(o: {
       });
       firstFrameMs = Date.now() - started;
       // a slow start passes, but stays visible: it is the #77 stall coming back
+      // timing-budget: a note in the output, never a failure
       if (firstFrameMs > INPUT_WAIT_MS) {
         (o.log ?? reportSlowStart)(
           `launch: first frame ${firstFrameMs} ms after start (over INPUT_WAIT_MS ${INPUT_WAIT_MS} ms; a cold GPU process, see FIRST_FRAME_WAIT_MS)`,
