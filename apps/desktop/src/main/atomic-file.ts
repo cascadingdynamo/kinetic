@@ -268,11 +268,86 @@ function linkTargetSync(path: string): string | undefined {
 
 let tmpCount = 0;
 
+/**
+ * A temp file's name beside `path`, unique per call (two writes at once never share one):
+ * `<name>.<pid>.<n><hex>.tmp`, with a dot first when `hidden` (a file being made, not replaced).
+ * `isTempName` knows them, so a listing leaves out writes in flight.
+ */
+export function tempBeside(path: string, hidden = false): string {
+  const unique = `${process.pid}.${(++tmpCount).toString(36)}${randomBytes(4).toString("hex")}`;
+  return join(dirname(path), `${hidden ? "." : ""}${basename(path)}.${unique}.tmp`);
+}
+
+/** Whether a file name is one `tempBeside` makes. */
+export function isTempName(name: string): boolean {
+  return /\.\d+\.[0-9a-z]+[0-9a-f]{8}\.tmp$/.test(name);
+}
+
 /** Codes a rename gets on Windows while an antivirus scanner or indexer holds the file open. */
 const BUSY = new Set(["EPERM", "EBUSY", "EACCES"]);
 /** Waits between tries of a busy rename: about 2 s in all, as long as a Windows antivirus scan
     or the indexer can hold a freshly written file. Project writes use the same retry. */
 export const RENAME_RETRY_MS = [50, 100, 200, 400, 600, 700];
+
+/** Unlinks `path`, trying again for about 2 s while Windows reports it busy (as `renameWithRetry`). */
+export async function unlinkWithRetry(
+  io: FileIo,
+  path: string,
+  unlink: (path: string) => Promise<void> = (p) => io.unlink(p),
+): Promise<void> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await unlink(path);
+      return;
+    } catch (e) {
+      const wait = RENAME_RETRY_MS[attempt];
+      if (wait === undefined || !BUSY.has((e as NodeJS.ErrnoException).code ?? "")) throw e;
+      await new Promise((r) => setTimeout(r, wait));
+    }
+  }
+}
+
+/**
+ * Puts `from` at `to`, never over anything there (the one step every "move to a free name" uses):
+ * a hard link, then the unlink of `from` (`keep`: leave `from`, a temp file the caller removes).
+ * Where hard links aren't allowed (FAT, exFAT, SMB, Linux's protected hard links for a file the
+ * user doesn't own) a rename, only once a look at `to` finds nothing there (`ENOENT`): any other
+ * answer to that look throws, since the name may hold a file. "taken" when something is at `to`.
+ * A failed unlink of `from` takes `to` away again, so the file never keeps two names; both
+ * unlinks are tried again while Windows reports the file busy. `link: false` goes straight to
+ * the look and the rename (a symlink moved by its name: macOS's `link` would follow it).
+ * Throws the step's error.
+ */
+export async function placeAtFree(
+  io: FileIo,
+  from: string,
+  to: string,
+  o: { keep?: boolean; link?: boolean; unlink?: (path: string) => Promise<void> } = {},
+): Promise<"placed" | "taken"> {
+  try {
+    if (o.link === false) throw Object.assign(new Error("moved by its name"), { code: "ENOLINK" });
+    await io.link(from, to);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "EEXIST") return "taken";
+    try {
+      await io.lstat(to);
+      return "taken";
+    } catch (look) {
+      if ((look as NodeJS.ErrnoException).code !== "ENOENT") throw look;
+    }
+    await renameWithRetry(io, from, to);
+    return "placed";
+  }
+  if (!o.keep) {
+    try {
+      await unlinkWithRetry(io, from, o.unlink);
+    } catch (e) {
+      await unlinkWithRetry(io, to).catch(() => {});
+      throw e;
+    }
+  }
+  return "placed";
+}
 
 /** Thrown by `renameWithRetry` when its `recheck` saw the target change: nothing was renamed. */
 export class TargetChanged extends Error {
@@ -369,7 +444,7 @@ export async function writeTextAtomic(
     // a new file: the default mode
   }
   // unique per write: two writes at once never share a temp file
-  const tmp = `${file}.${process.pid}.${(++tmpCount).toString(36)}${randomBytes(4).toString("hex")}.tmp`;
+  const tmp = tempBeside(file);
   try {
     await io.writeFile(tmp, text);
     if (mode !== undefined) await io.chmod(tmp, mode).catch(() => {});
@@ -452,28 +527,7 @@ export async function moveToFree(
 ): Promise<string> {
   for (let n = 1; n < 1000; n++) {
     const to = nameOf(n);
-    try {
-      await io.link(from, to);
-    } catch (e) {
-      const code = (e as NodeJS.ErrnoException).code;
-      if (code === "EEXIST") continue;
-      // no hard links here (or not for this file): a rename, to a name nothing holds
-      try {
-        await io.lstat(to);
-        continue;
-      } catch {
-        await renameWithRetry(io, from, to);
-        return to;
-      }
-    }
-    try {
-      await unlink(from);
-    } catch (e) {
-      // the original stays where it was: no second name for it left behind
-      await io.unlink(to).catch(() => {});
-      throw e;
-    }
-    return to;
+    if ((await placeAtFree(io, from, to, { unlink })) === "placed") return to;
   }
   throw new Error(`no free name for ${from}`);
 }
