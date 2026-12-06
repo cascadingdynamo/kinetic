@@ -27,14 +27,15 @@
 import { createHook } from "node:async_hooks";
 import { vi } from "vitest";
 import { type FileIo, ioOf } from "../../../src/main/atomic-file.js";
-import { UNIT_HOOK_TIMEOUT_MS } from "../../helpers/unit-timeouts.js";
+import { UNIT_STEP_BOUND_MS } from "../../helpers/unit-timeouts.js";
 
 /**
  * Real time a settle waits at most for file work (a hung step fails the test, not this loop):
- * half a hook's bound, so a step hung in a hook (a teardown's `drain`) fails naming the step
- * before the runner's unnamed "Hook timed out".
+ * the unit step bound, half the smaller of a test's and a hook's bound, so a step hung in a test
+ * body or in a hook (a teardown's `drain`) fails naming the step before the runner's unnamed
+ * timeout.
  */
-export const STEP_WAIT_MS = UNIT_HOOK_TIMEOUT_MS / 2;
+export const STEP_WAIT_MS = UNIT_STEP_BOUND_MS;
 /** The most fake time one step moves, when no timer is due sooner. */
 export const MAX_STEP_MS = 1000;
 /** Real ticks that let the promise chains a step started (or ended) run on. */

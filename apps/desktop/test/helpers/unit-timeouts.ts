@@ -2,7 +2,7 @@
  * The unit and contract projects' time bounds, set in `vitest.config.ts` from here, so a test
  * helper can keep its own hang bound below them: its named failure ("file step rename still
  * running") must end the test before the runner's unnamed "Hook timed out" (fakeTimeIo's
- * `STEP_WAIT_MS`).
+ * `STEP_WAIT_MS`, which is `UNIT_STEP_BOUND_MS`).
  */
 
 /**
@@ -15,3 +15,10 @@ export const UNIT_TIMEOUT_MS = process.platform === "win32" ? 20_000 : 5000;
 
 /** A unit hook's bound (vitest's default, named here so helpers can stay under it). */
 export const UNIT_HOOK_TIMEOUT_MS = 10_000;
+
+/**
+ * The longest real time a test helper waits for one step before failing it by name: half the
+ * smaller of the two bounds above, so a step hung in a test body (5 s on Linux) or in a hook
+ * (10 s) fails naming the step, with room to spare, before the runner's unnamed timeout.
+ */
+export const UNIT_STEP_BOUND_MS = Math.min(UNIT_TIMEOUT_MS, UNIT_HOOK_TIMEOUT_MS) / 2;

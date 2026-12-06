@@ -5,7 +5,8 @@ import * as fsp from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fakeTimeIo, MAX_STEP_MS } from "./helpers/fake-time-io.js";
+import { UNIT_HOOK_TIMEOUT_MS, UNIT_TIMEOUT_MS } from "../helpers/unit-timeouts.js";
+import { fakeTimeIo, MAX_STEP_MS, STEP_WAIT_MS } from "./helpers/fake-time-io.js";
 
 const realSetTimeout = setTimeout;
 const realWait = (ms: number) => new Promise<void>((r) => realSetTimeout(r, ms));
@@ -18,6 +19,12 @@ afterEach(() => {
 });
 
 describe("fakeTimeIo", () => {
+  it("names a hung step well before a test body's or a hook's bound runs out", () => {
+    // a step hung in a test body must fail by name, not tie the runner's unnamed timeout
+    expect(STEP_WAIT_MS * 2).toBeLessThanOrEqual(UNIT_TIMEOUT_MS);
+    expect(STEP_WAIT_MS * 2).toBeLessThanOrEqual(UNIT_HOOK_TIMEOUT_MS);
+  });
+
   it("holds fake time still while a step is running, then lets it move", async () => {
     const t = fakeTimeIo({ writeFile: () => realWait(200) });
     let at100 = false;
