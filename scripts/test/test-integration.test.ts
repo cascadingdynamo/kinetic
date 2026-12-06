@@ -660,6 +660,7 @@ describe("running a file again after the out-of-memory killer took its test app 
     const { launch, calls } = fakeLaunch([lostDrag, { code: 0 }]);
     let readings = 0;
     const result = await runWithOomRetry(launch, ["app-drag"], "flock", {
+      platform: "linux",
       // never enough: only the signal can end the wait
       memory: () => {
         readings++;
@@ -681,6 +682,7 @@ describe("running a file again after the out-of-memory killer took its test app 
     const { launch, calls } = fakeLaunch([lostDrag, { code: 0 }]);
     const events: Array<[string, Record<string, unknown>]> = [];
     const result = await runWithOomRetry(launch, ["app-drag"], "flock", {
+      platform: "linux",
       memory: () => ({ available: 100_000, total: 100_000 }),
       log: () => {},
       logEvent: (_env: unknown, event: string, fields: Record<string, unknown>) =>
@@ -704,6 +706,7 @@ describe("running a file again after the out-of-memory killer took its test app 
     const { launch, calls } = fakeLaunch([lostDrag, { code: 0 }]);
     const events: string[] = [];
     const result = await runWithOomRetry(launch, ["app-drag"], "held", {
+      platform: "linux",
       memory: () => ({ available: 100_000, total: 100_000 }),
       log: () => {},
       logEvent: (_env: unknown, _event: string, fields: { result: string }) =>
