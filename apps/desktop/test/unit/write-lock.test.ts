@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { createOperationContext, exampleProject } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { applyProjectBatch } from "../../src/main/project-write.js";
-import { WriteLocked, withWriteLock } from "../../src/main/write-lock.js";
+import { CONFIRM_MS, HEARTBEAT_MS, WriteLocked, withWriteLock } from "../../src/main/write-lock.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
 
 let dir: string;
@@ -19,7 +19,27 @@ const putLock = (body: unknown) => {
   mkdirSync(join(dir, ".kinetic"), { recursive: true });
   writeFileSync(lock(), typeof body === "string" ? body : JSON.stringify(body));
 };
-const OTHER = { pid: 4242, started: 1_000, token: "theirs" };
+const OTHER = { pid: 4242, token: "theirs" };
+/**
+ * Real wall-clock time (as file times are) plus `offset`, and a fake monotonic clock: each poll
+ * moves it on, and `onPoll` runs (another holder's heartbeat, a clock jump).
+ */
+function lease(onPoll: (mono: number) => void = () => {}) {
+  let mono = 0;
+  const c = {
+    offset: 0,
+    now: () => Date.now() + c.offset,
+    monotonic: () => mono,
+    sleep: async (ms: number) => {
+      mono += ms;
+      onPoll(mono);
+    },
+  };
+  return c;
+}
+/** Sets the lock's mtime to `ms` (wall clock). */
+const touchLock = (ms: number) => utimesSync(lock(), ms / 1000, ms / 1000);
+
 /** No real waiting: each poll moves a fake clock on. */
 function clock() {
   let t = 1_000_000;
@@ -39,12 +59,20 @@ afterEach(() => {
 });
 
 describe("withWriteLock", () => {
-  it("holds the lock while the write runs (pid, start, token) and removes it after", async () => {
+  it("holds the lock while the write runs (pid, token, boot, start ticks) and removes it after", async () => {
     const seen = await withWriteLock(dir, async () => JSON.parse(readFileSync(lock(), "utf8")), {
       pid: 7,
-      started: 123,
+      bootId: () => "boot-1",
+      startOf: (pid) => (pid === 7 ? 555 : undefined),
     });
-    expect(seen).toMatchObject({ pid: 7, started: 123, token: expect.any(String) });
+    expect(seen).toEqual({ pid: 7, token: expect.any(String), boot: "boot-1", ticks: 555 });
+    // where neither is known (Windows, macOS): pid and token only
+    const bare = await withWriteLock(dir, async () => JSON.parse(readFileSync(lock(), "utf8")), {
+      pid: 7,
+      bootId: () => undefined,
+      startOf: () => undefined,
+    });
+    expect(bare).toEqual({ pid: 7, token: expect.any(String) });
     expect(existsSync(lock())).toBe(false);
     // and after a write that failed
     await expect(
@@ -111,22 +139,155 @@ describe("withWriteLock", () => {
     expect(existsSync(lock())).toBe(false);
   });
 
-  it("a lock older than its process is left over (the pid was reused)", async () => {
+  it("Linux: a lock from another boot, or whose pid started at other ticks, is left over", async () => {
+    const linux = { alive: () => true, bootId: () => "boot-2", waitMs: 0 };
+    putLock({ ...OTHER, boot: "boot-1", ticks: 10 });
+    await withWriteLock(dir, async () => {}, { ...linux, startOf: () => 10 });
+    expect(existsSync(lock())).toBe(false);
+    // same boot, the pid now a process that started at other ticks: reused
+    putLock({ ...OTHER, boot: "boot-2", ticks: 10 });
+    await withWriteLock(dir, async () => {}, { ...linux, startOf: () => 11 });
+    expect(existsSync(lock())).toBe(false);
+    // same boot, same ticks: the very process, still writing
+    putLock({ ...OTHER, boot: "boot-2", ticks: 10 });
+    await expect(
+      withWriteLock(dir, async () => {}, { ...linux, startOf: () => 10 }),
+    ).rejects.toThrow(WriteLocked);
+  });
+
+  it("no start time to read (Windows): a live reused pid's untouched lock is left over, once watched", async () => {
     putLock(OTHER);
+    touchLock(Date.now() - 60_000); // not touched for a minute: its holder is gone
+    const c = lease();
+    let ran = false;
+    await withWriteLock(
+      dir,
+      async () => {
+        ran = true;
+      },
+      { alive: () => true, startOf: () => undefined, bootId: () => undefined, ...c },
+    );
+    // removed only after it stayed exactly as it was for CONFIRM_MS of the monotonic clock
+    expect([ran, c.monotonic()]).toEqual([true, CONFIRM_MS]);
+    expect(existsSync(lock())).toBe(false);
+  });
+
+  it("a lock not touched since before the system started is left over", async () => {
+    putLock(OTHER);
+    touchLock(Date.now() - 120_000);
+    const c = lease();
     await withWriteLock(dir, async () => {}, {
       alive: () => true,
-      startOf: () => OTHER.started + 60_000,
-      waitMs: 0,
+      startOf: () => undefined,
+      bootId: () => undefined,
+      uptime: () => 60, // up for a minute: the lock is from before
+      leaseMs: 3_600_000,
+      ...c,
     });
-    // the same process (started when the lock says): still held
+    expect(existsSync(lock())).toBe(false);
+  });
+
+  it("a live holder that keeps touching its lock is never taken, however old it looked", async () => {
     putLock(OTHER);
-    await expect(
-      withWriteLock(dir, async () => {}, {
+    touchLock(Date.now() - 60_000); // looked untouched when the wait began
+    let last = 0;
+    const c = lease((mono) => {
+      if (mono - last >= HEARTBEAT_MS) {
+        last = mono;
+        touchLock(c.now()); // the holder's heartbeat
+      }
+    });
+    const r = withWriteLock(dir, async () => {}, {
+      alive: () => true,
+      startOf: () => undefined,
+      bootId: () => undefined,
+      waitMs: 60_000,
+      ...c,
+    });
+    await expect(r).rejects.toThrow(WriteLocked);
+    expect(JSON.parse(readFileSync(lock(), "utf8"))).toEqual(OTHER);
+  });
+
+  it("a clock jump (an NTP step) never makes a live lock stale", async () => {
+    putLock({ ...OTHER, boot: "boot-1", ticks: 10 });
+    touchLock(Date.now());
+    let last = 0;
+    const c = lease((mono) => {
+      if (mono === 1_000) c.offset = 3_600_000; // the clock steps an hour on
+      if (mono - last >= HEARTBEAT_MS) {
+        last = mono;
+        touchLock(c.now()); // the holder's heartbeat, on the stepped clock
+      }
+    });
+    const r = withWriteLock(dir, async () => {}, {
+      alive: () => true,
+      startOf: () => 10,
+      bootId: () => "boot-1",
+      uptime: () => 600,
+      waitMs: 30_000,
+      ...c,
+    });
+    await expect(r).rejects.toThrow(WriteLocked);
+    // and the wait ran on the monotonic clock: the jump did not end it early
+    expect(c.monotonic()).toBe(30_000);
+    expect(existsSync(lock())).toBe(true);
+  });
+
+  it("its own lock is touched while held, and only while it is still its own", async () => {
+    let beat: (() => void) | undefined;
+    let stopped = false;
+    const touched: number[] = [];
+    await withWriteLock(
+      dir,
+      async () => {
+        (beat as () => void)();
+        await new Promise((r) => setTimeout(r, 0));
+        await new Promise((r) => setTimeout(r, 0));
+        // another process judged it stale and took the name: no longer touched
+        writeFileSync(lock(), JSON.stringify(OTHER));
+        (beat as () => void)();
+        await new Promise((r) => setTimeout(r, 0));
+        await new Promise((r) => setTimeout(r, 0));
+      },
+      {
+        now: () => 42_000,
+        touch: async (_p, ms) => {
+          touched.push(ms);
+        },
+        every: (ms, fn) => {
+          expect(ms).toBe(HEARTBEAT_MS);
+          beat = fn;
+          return () => {
+            stopped = true;
+          };
+        },
+      },
+    );
+    expect([touched, stopped]).toEqual([[42_000], true]);
+  });
+
+  it("an abort (Ctrl+C) ends the wait and runs nothing", async () => {
+    putLock(OTHER);
+    const ctl = new AbortController();
+    let polls = 0;
+    let ran = false;
+    const r = withWriteLock(
+      dir,
+      async () => {
+        ran = true;
+      },
+      {
         alive: () => true,
-        startOf: () => OTHER.started,
-        waitMs: 0,
-      }),
-    ).rejects.toThrow(WriteLocked);
+        signal: ctl.signal,
+        ...clock(),
+        sleep: async () => {
+          if (++polls === 2) ctl.abort();
+        },
+      },
+    );
+    await expect(r).rejects.toMatchObject({ name: "AbortError" });
+    expect([ran, polls]).toEqual([false, 2]);
+    expect(JSON.parse(readFileSync(lock(), "utf8"))).toEqual(OTHER);
   });
 
   it("an empty lock is one being written: waited for, unless it is old", async () => {
@@ -134,9 +295,8 @@ describe("withWriteLock", () => {
     await expect(
       withWriteLock(dir, async () => {}, { waitMs: 0, alive: () => true }),
     ).rejects.toThrow("another Kinetic is writing this project");
-    const old = (Date.now() - 60_000) / 1000;
-    utimesSync(lock(), old, old);
-    await withWriteLock(dir, async () => {}, { waitMs: 0 });
+    touchLock(Date.now() - 60_000);
+    await withWriteLock(dir, async () => {}, { ...lease() });
     expect(existsSync(lock())).toBe(false);
   });
 
@@ -167,7 +327,7 @@ describe("two processes writing one project", () => {
     mkdirSync(join(dir, ".kinetic"), { recursive: true });
     const script = `
       const fs = require("node:fs");
-      const body = JSON.stringify({ pid: process.pid, started: Date.now() - process.uptime() * 1000, token: "child" });
+      const body = JSON.stringify({ pid: process.pid, token: "child" });
       fs.writeFileSync(${JSON.stringify(lock())}, body, { flag: "wx" });
       process.stdout.write("held\\n");
       setTimeout(() => { fs.unlinkSync(${JSON.stringify(lock())}); process.exit(0); }, ${ms});
