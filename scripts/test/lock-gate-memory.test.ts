@@ -176,6 +176,45 @@ describe("createGate with memory: each file starts only when its test app fits",
     expect(g.lines).toHaveLength(said);
   });
 
+  it("a hand-over of the lock starts the memory wait afresh: the time it took is not the wait (M2)", async () => {
+    let t = 0;
+    let scheduled: (() => void) | null = null;
+    const lines: string[] = [];
+    const memory = gateMemory({
+      memory: () => ({ available: roomFor(0), total: TOTAL }),
+      env: {},
+      platform: "linux",
+      now: () => t,
+      log: (l: string) => lines.push(l),
+      biggest: () => [],
+      schedule: (fn: () => void) => {
+        scheduled = fn;
+      },
+    });
+    let action = "go";
+    const gate = createGate({
+      check: async () => ({ action }),
+      // another job runs for 10 minutes while this run has given way
+      giveWay: async () => {
+        t += 10 * 60_000;
+        action = "go";
+      },
+      memory,
+    });
+    const a = conn();
+    await gate.start(a);
+    expect(a.said).toEqual([]); // waiting for memory since 0
+    t = 4 * 60_000;
+    action = "giveWay";
+    const fn = scheduled as (() => void) | null;
+    scheduled = null;
+    fn?.();
+    await new Promise((r) => setImmediate(r));
+    // back at 14 min: a fresh wait, not "still short after 14 min, one at a time"
+    expect(a.said).toEqual([]);
+    expect(lines.some((l) => /one at a time/.test(l))).toBe(false);
+  });
+
   it("an overdue stop still answers held files at once", async () => {
     let action = "go";
     const memory = gateMemory({

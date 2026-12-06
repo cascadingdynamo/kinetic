@@ -163,6 +163,8 @@ export function createGate({ check, giveWay, memory = null }) {
               // a boundary only once nothing runs: the files still running end first
               if (running.size > 0) continue;
               await giveWay(d);
+              // the time the lock was another job's is not this run's wait for memory
+              short = null;
             }
           } catch (e) {
             // the lock may be gone (its holder died during a hand-over): run nothing unlocked
