@@ -119,6 +119,18 @@ describe("command registry", () => {
     expect(matchShortcut(key("l"))?.id).toBe("l");
   });
 
+  it("a symbol typed with AltGr is just that symbol, as one typed with Shift", () => {
+    // [ on a German or French keyboard is AltGr+8 or AltGr+5; Windows reports AltGr as Ctrl+Alt
+    reg(cmd("br", { shortcut: "[" }));
+    reg(cmd("cak", { shortcut: "Ctrl+Alt+K" }));
+    const altGr = (m: string) => m === "AltGraph";
+    const mods = { ctrlKey: true, altKey: true, getModifierState: altGr };
+    expect(matchShortcut(key("[", mods))?.id).toBe("br");
+    // a letter keeps Ctrl+Alt, and a symbol with Ctrl+Alt but no AltGr keeps them too
+    expect(matchShortcut(key("k", mods))?.id).toBe("cak");
+    expect(matchShortcut(key("[", { ctrlKey: true, altKey: true }))).toBeUndefined();
+  });
+
   it("typing in an input does not trigger Space", () => {
     const run = vi.fn();
     reg(cmd("sp", { shortcut: "Space", run }));
