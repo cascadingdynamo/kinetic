@@ -13,7 +13,7 @@ import {
   isBuildFolderName,
   randomPart,
 } from "../../src/main/templates/build-folder.js";
-import { sweepStaleBuilds } from "../../src/main/templates/stale-builds.js";
+import { removeTree, sweepStaleBuilds } from "../../src/main/templates/stale-builds.js";
 
 let parent: string;
 const NOW = Date.now();
@@ -58,6 +58,37 @@ describe("isBuildFolderName", () => {
   it("randomPart always has the length and alphabet the pattern accepts", () => {
     for (let i = 0; i < 50; i++)
       expect(isBuildFolderName(buildFolderName("x", randomPart()))).toBe(true);
+  });
+});
+
+describe("removeTree: the marker goes last", () => {
+  it("a folder that can't be removed keeps its marker, so the next sweep removes it", async () => {
+    const dir = make(buildFolderName("Busy", "cccccccccccc"), 2 * HOUR);
+    const failing = ioOf({
+      rmdir: async (path: string) => {
+        if (path === dir) throw new Error("busy");
+        return REAL_IO.rmdir(path);
+      },
+    });
+    await expect(removeTree(dir, failing)).rejects.toThrow("busy");
+    expect(existsSync(join(dir, "sub"))).toBe(false);
+    expect(existsSync(join(dir, BUILD_MARKER))).toBe(true);
+    const t = new Date(NOW - 2 * HOUR);
+    utimesSync(dir, t, t);
+    await sweepStaleBuilds(parent, REAL_IO, NOW, () => {});
+    expect(existsSync(dir)).toBe(false);
+  });
+
+  it("an item that can't be removed leaves the marker where it was", async () => {
+    const dir = make(buildFolderName("Stuck", "dddddddddddd"), 2 * HOUR);
+    const failing = ioOf({
+      rm: async (path: string) => {
+        if (path.endsWith("a.txt")) throw new Error("busy file");
+        return REAL_IO.rm(path);
+      },
+    });
+    await expect(removeTree(dir, failing)).rejects.toThrow("busy file");
+    expect(existsSync(join(dir, BUILD_MARKER))).toBe(true);
   });
 });
 

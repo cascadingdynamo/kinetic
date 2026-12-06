@@ -384,11 +384,8 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   };
   const endRun = makeEndRun({
     boundMs: endingBoundMs,
-    hideWindow: () => {
-      // first of all: a create that finishes from here on remembers and opens nothing
-      endingWork.starting();
-      duringEnding.hide();
-    },
+    // first of all: a create that finishes from here on remembers and opens nothing
+    hideWindow: endingWork.hideWindow(() => duringEnding.hide()),
     // M3's agent work stops here first; nothing runs yet
     stopAgents: async () => {},
     // the page saves what it holds (its layout autosave, its unanswered settings writes)

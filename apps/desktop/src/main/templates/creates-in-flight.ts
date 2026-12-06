@@ -128,7 +128,8 @@ export class CreatesInFlight {
         ),
       );
     await Promise.race([
-      Promise.all([...removals, ...finishing.map((e) => e.over)]),
+      // abandoned creates are waited for too, so their own cleanup can finish
+      Promise.all([...removals, ...abandoned.map((e) => e.over), ...finishing.map((e) => e.over)]),
       after(o.removeMs),
     ]);
   }
@@ -144,9 +145,19 @@ export function endingCreates(
   creates: CreatesInFlight,
   io: FileIo,
   log: (message: string, data?: Record<string, unknown>) => void,
-): { starting(): void; writes(boundMs: number): Promise<void> } {
+): {
+  starting(): void;
+  /** The ending's first step as window-app wires it: creates close, then the window goes. */
+  hideWindow(hide: () => void): () => void;
+  writes(boundMs: number): Promise<void>;
+} {
+  const starting = () => creates.close();
   return {
-    starting: () => creates.close(),
+    starting,
+    hideWindow: (hide) => () => {
+      starting();
+      hide();
+    },
     writes: (boundMs) => creates.settle({ io, waitMs: boundMs / 4, removeMs: boundMs / 4, log }),
   };
 }

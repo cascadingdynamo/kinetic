@@ -14,15 +14,33 @@ import { BUILD_MARKER, isBuildFolderName } from "./build-folder.js";
 /** A build folder younger than this may belong to a create that is still running. */
 export const STALE_AFTER_MS = 60 * 60 * 1000;
 
-/** Removes `dir` and everything in it (a link is removed, never followed), deepest first. */
-export async function removeTree(dir: string, io: FileIo): Promise<void> {
+/**
+ * Removes `dir` and everything in it (a link is removed, never followed), deepest first. A build
+ * folder's marker goes last, once everything else is gone and just before the folder itself: a
+ * folder that could not be removed (something busy, a create still copying into it) keeps its
+ * marker (put back when the folder itself would not go), so the next sweep still knows it is ours
+ * and removes it.
+ */
+export async function removeTree(dir: string, io: FileIo, top = true): Promise<void> {
+  let marker = false;
   for (const name of await io.readdir(dir)) {
+    if (top && name === BUILD_MARKER) {
+      marker = true;
+      continue;
+    }
     const path = join(dir, name);
     const st = await io.lstat(path);
-    if (st.isDirectory() && !st.isSymbolicLink()) await removeTree(path, io);
+    if (st.isDirectory() && !st.isSymbolicLink()) await removeTree(path, io, false);
     else await io.rm(path);
   }
-  await io.rmdir(dir);
+  if (marker) await io.rm(join(dir, BUILD_MARKER));
+  try {
+    await io.rmdir(dir);
+  } catch (e) {
+    // still there (a create is still writing into it, a file is busy): it stays marked as ours
+    if (marker) await io.writeFile(join(dir, BUILD_MARKER), "").catch(() => {});
+    throw e;
+  }
 }
 
 /** Whether `dir` holds the create's marker as a regular file. */

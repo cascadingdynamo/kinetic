@@ -320,7 +320,8 @@ describe("project:create while the app ends", () => {
     const made = call("project:create", req());
     await atGate;
     expect(builds()).toHaveLength(1);
-    await creates.settle({ io: REAL_IO, waitMs: 10, removeMs: 5000, log });
+    // the stuck create is waited for only as long as the bound
+    await creates.settle({ io: REAL_IO, waitMs: 10, removeMs: 100, log });
     expect(builds()).toEqual([]);
     release();
     expect(await made).toMatchObject({ ok: false });
@@ -344,11 +345,16 @@ describe("project:create while the app ends", () => {
   it("the ending's first step (through endRun) closes it: a create finishing during the page's save stores and opens nothing", async () => {
     const { creates, release, atGate } = slowBridge();
     const work = endingCreates(creates, REAL_IO, log);
+    const order: string[] = [];
+    const closedWhenHidden = () => creates.isClosed();
     const made = call("project:create", req());
     await atGate;
     const end = makeEndRun({
       boundMs: 4000,
-      hideWindow: () => work.starting(),
+      // the step as window-app wires it: creates close, then the window goes
+      hideWindow: work.hideWindow(() => {
+        order.push(closedWhenHidden() ? "hide (creates closed)" : "hide (creates open)");
+      }),
       stopAgents: async () => {},
       savePage: async () => {
         release();
@@ -363,9 +369,27 @@ describe("project:create while the app ends", () => {
       markClean: () => {},
     });
     await end();
+    expect(order).toEqual(["hide (creates closed)"]);
     expect(await made).toMatchObject({ ok: false, reason: "io" });
     expect(service.state.get().lastNewProjectParent).toBeUndefined();
     expect(opened).toEqual([]);
+  });
+
+  it("the ending waits for an abandoned create's own cleanup", async () => {
+    const { creates, release, atGate } = slowBridge();
+    const made = call("project:create", req());
+    await atGate;
+    const settled = creates.settle({ io: REAL_IO, waitMs: 5, removeMs: 5000, log });
+    let over = false;
+    void settled.then(() => {
+      over = true;
+    });
+    await new Promise((r) => setTimeout(r, 50)); // wait-loop
+    expect(over).toBe(false); // the create hasn't finished yet
+    release();
+    await settled;
+    await made;
+    expect(builds()).toEqual([]);
   });
 
   it("a create that passed the first check but began after the ending started is refused", async () => {
