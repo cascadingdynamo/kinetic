@@ -46,6 +46,16 @@ const MIN_FIT = 0.01;
 /** No minus zero (a test compares with 0, a style prints "-0px"). */
 const z = (n: number) => (n === 0 ? 0 : n);
 
+/** Where content point `c` is on screen in `v`: offset + c × scale. */
+export function screenOf(v: View, c: Point): Point {
+  return { x: v.offset.x + c.x * v.scale, y: v.offset.y + c.y * v.scale };
+}
+
+/** The content point under viewport point `p` in `v` (the inverse of `screenOf`). */
+export function contentAt(v: View, p: Point): Point {
+  return { x: z((p.x - v.offset.x) / v.scale), y: z((p.y - v.offset.y) / v.scale) };
+}
+
 /**
  * `scale` times `factor`, kept in min..max. A scale already outside them (a fit in a tiny panel,
  * a value set from outside) is its own limit on that side, so a zoom never jumps the wrong way.

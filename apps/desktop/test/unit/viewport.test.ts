@@ -8,12 +8,14 @@ import {
   canPan,
   centerOf,
   clampView,
+  contentAt,
   fitScale,
   fitView,
   NOTCH_ZOOM,
   panView,
   pinchView,
   pressPans,
+  screenOf,
   stepView,
   type View,
   viewAt,
@@ -28,15 +30,12 @@ const port = { w: 800, h: 600 };
 const video = { w: 1920, h: 1080 };
 const lim = { axis: "xy" as const, min: 0.05, max: 4 };
 
-/** Where content point `c` is on screen in `v`. */
-const screenOf = (v: View, c: { x: number; y: number }) => ({
-  x: v.offset.x + c.x * v.scale,
-  y: v.offset.y + c.y * v.scale,
-});
-/** The content point under screen point `p` in `v`. */
-const contentAt = (v: View, p: { x: number; y: number }) => ({
-  x: (p.x - v.offset.x) / v.scale,
-  y: (p.y - v.offset.y) / v.scale,
+describe("screenOf and contentAt: content point c is on screen at offset + c × scale", () => {
+  const v: View = { scale: 2, offset: { x: 10, y: -4 } };
+  it("maps both ways", () => {
+    expect(screenOf(v, { x: 5, y: 3 })).toEqual({ x: 20, y: 2 });
+    expect(contentAt(v, { x: 20, y: 2 })).toEqual({ x: 5, y: 3 });
+  });
 });
 
 describe("zoomView: the point under the pointer stays put", () => {

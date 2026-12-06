@@ -1,0 +1,211 @@
+/**
+ * The Timeline model's geometry (plan Task 27A, `ui/panels/timeline/model/`): frame ↔ x on the
+ * kit Viewport's view, lanes, windowing and hit-testing. No DOM: plain data in, plain data out.
+ */
+import { describe, expect, it } from "vitest";
+import type { View } from "../../src/ui/look/kit/viewport-math.js";
+import {
+  frameAtX,
+  framesPx,
+  frameUnderX,
+  frameX,
+  visibleFrames,
+} from "../../src/ui/panels/timeline/model/frames.js";
+import { type Hit, hitTest } from "../../src/ui/panels/timeline/model/hit-test.js";
+import { keyY, laneAtY, lanesInY, layoutLanes } from "../../src/ui/panels/timeline/model/lanes.js";
+import {
+  buildTimeline,
+  clipAtFrame,
+  visibleClips,
+} from "../../src/ui/panels/timeline/model/model.js";
+import { bigProject, timelineDoc } from "./helpers/timeline-doc.js";
+
+const view = (scale: number, x = 0): View => ({ scale, offset: { x, y: 0 } });
+const dims = { laneHeight: 40, rowHeight: 20 };
+
+describe("frame ↔ x on the Viewport's view", () => {
+  it("puts a frame at offset + frame × scale, and a span at frames × scale", () => {
+    expect(frameX(view(4, 10), 25)).toBe(110);
+    expect(framesPx(view(4), 30)).toBe(120);
+    expect(frameX(view(0.5, -100), 400)).toBe(100);
+  });
+  it("gives the nearest frame boundary under x, a whole frame ≥ 0", () => {
+    expect(frameAtX(view(4, 10), 110)).toBe(25);
+    expect(frameAtX(view(4, 10), 111.9)).toBe(25);
+    expect(frameAtX(view(4, 10), 112.1)).toBe(26);
+    expect(frameAtX(view(4, 10), -50)).toBe(0);
+  });
+  it("gives the frame whose cell holds x", () => {
+    expect(frameUnderX(view(4, 10), 113.9)).toBe(25);
+    expect(frameUnderX(view(4, 10), 114)).toBe(26);
+    expect(frameUnderX(view(4, 10), 0)).toBe(0);
+  });
+  it("gives the frames a width shows, whole and from 0", () => {
+    expect(visibleFrames(view(2, 0), 100)).toEqual({ from: 0, to: 50 });
+    expect(visibleFrames(view(2, -41), 100)).toEqual({ from: 20, to: 71 });
+    expect(visibleFrames(view(3, 30), 100)).toEqual({ from: 0, to: 24 });
+  });
+});
+
+describe("the model", () => {
+  const m = buildTimeline(timelineDoc());
+  it("holds the tracks in order, their clips by start", () => {
+    expect(m.tracks.map((t) => [t.id, t.kind, t.locked])).toEqual([
+      ["main", "visual", false],
+      ["over", "visual", false],
+      ["sound", "audio", false],
+      ["held", "visual", true],
+    ]);
+    expect(m.tracks[0]?.clips.map((c) => [c.id, c.from, c.end])).toEqual([
+      ["a", 0, 30],
+      ["b", 60, 90],
+      ["c", 100, 110],
+    ]);
+  });
+  it("gives a clip its keys inside it, by frame, each on its value's row", () => {
+    const b = m.clips.get("b");
+    expect(b?.rows).toEqual([
+      ["transform", "x"],
+      ["props", "w"],
+      ["modifiers", "m1", "props", "x"],
+    ]);
+    expect(b?.keys.map((k) => [k.id, k.frame, k.row])).toEqual([
+      ["k1", 60, 0],
+      ["k2", 75, 0],
+      ["k4", 75, 1],
+      ["k5", 80, 2],
+    ]);
+  });
+  it("finds the clip at a frame on a track", () => {
+    const main = m.tracks[0];
+    if (!main) throw new Error("track");
+    expect(clipAtFrame(main, 59.9)).toBeUndefined();
+    expect(clipAtFrame(main, 60)?.id).toBe("b");
+    expect(clipAtFrame(main, 89.9)?.id).toBe("b");
+    expect(clipAtFrame(main, 90)).toBeUndefined();
+  });
+  it("skips what it can't read instead of throwing", () => {
+    const odd = buildTimeline({ tracks: [null, { id: "x", kind: "visual", clips: [1, {}] }] });
+    expect(odd.tracks.map((t) => t.clips.length)).toEqual([0]);
+    expect(buildTimeline(null).tracks).toEqual([]);
+  });
+});
+
+describe("lanes", () => {
+  const m = buildTimeline(timelineDoc());
+  it("stacks the tracks in order at the lane height", () => {
+    const l = layoutLanes(m, dims);
+    expect(l.lanes.map((x) => [x.track, x.y, x.height])).toEqual([
+      ["main", 0, 40],
+      ["over", 40, 40],
+      ["sound", 80, 40],
+      ["held", 120, 40],
+    ]);
+    expect(l.height).toBe(160);
+  });
+  it("grows a lane by a row per animated value of an expanded clip", () => {
+    const l = layoutLanes(m, dims, new Set(["b"]));
+    expect(l.lanes.map((x) => [x.y, x.height, x.rows])).toEqual([
+      [0, 100, 3],
+      [100, 40, 0],
+      [140, 40, 0],
+      [180, 40, 0],
+    ]);
+    const main = l.lanes[0];
+    if (!main) throw new Error("lane");
+    expect(keyY(main, dims)).toBe(20);
+    expect(keyY(main, dims, 0)).toBe(50);
+    expect(keyY(main, dims, 2)).toBe(90);
+  });
+  it("finds the lane at y and the lanes a band of y shows", () => {
+    const l = layoutLanes(m, dims);
+    expect(laneAtY(l, 0)).toBe(0);
+    expect(laneAtY(l, 79.9)).toBe(1);
+    expect(laneAtY(l, 160)).toBeUndefined();
+    expect(laneAtY(l, -1)).toBeUndefined();
+    expect(lanesInY(l, 50, 130)).toEqual({ first: 1, last: 3 });
+    expect(lanesInY(l, 500, 600)).toBeNull();
+  });
+});
+
+describe("windowing", () => {
+  it("gives the clips in a frame range on a range of lanes", () => {
+    const m = buildTimeline(timelineDoc());
+    const ids = (r: { id: string }[]) => r.map((c) => c.id).sort();
+    expect(ids(visibleClips(m, { from: 25, to: 61 }, { first: 0, last: 3 }))).toEqual([
+      "a",
+      "b",
+      "d",
+      "s",
+    ]);
+    expect(ids(visibleClips(m, { from: 30, to: 60 }, { first: 0, last: 0 }))).toEqual([]);
+    expect(ids(visibleClips(m, { from: 0, to: 1000 }, { first: 3, last: 3 }))).toEqual(["e"]);
+  });
+  for (const n of [500, 5000]) {
+    it(`matches a plain scan on ${n} clips, looking at few more than it gives`, () => {
+      const m = buildTimeline(bigProject(5, n / 5));
+      for (const [from, to] of [
+        [0, 50],
+        [1003, 1400],
+        [(n / 5) * 20 - 30, (n / 5) * 20 + 100],
+      ] as const) {
+        const stats = { visited: 0 };
+        const got = visibleClips(m, { from, to }, { first: 1, last: 3 }, stats);
+        const want = m.tracks
+          .slice(1, 4)
+          .flatMap((t) => t.clips.filter((c) => c.end > from && c.from < to));
+        expect(got.map((c) => c.id)).toEqual(want.map((c) => c.id));
+        // a binary search per lane, then each clip it gives and the one that stops it
+        const perLane = Math.ceil(Math.log2(n / 5)) + 3;
+        expect(stats.visited).toBeLessThanOrEqual(got.length + 3 * perLane);
+      }
+    });
+  }
+});
+
+describe("hit-testing", () => {
+  const m = buildTimeline(timelineDoc());
+  const lanes = layoutLanes(m, dims);
+  const v = view(4, 0);
+  const o = { edgePx: 8, keyPx: 6 };
+  const at = (x: number, y: number, ls = lanes, opts: object = o): Hit =>
+    hitTest(m, ls, dims, v, { x, y }, { ...o, ...opts });
+  it("finds a clip's body", () => {
+    expect(at(300, 10)).toEqual({ kind: "clip", clip: "b", track: "main", frame: 75 });
+  });
+  it("finds an edge inside the grab zone, the nearer one in a short clip", () => {
+    expect(at(241, 5)).toEqual({ kind: "edge", clip: "b", edge: "start", track: "main" });
+    expect(at(359, 5)).toEqual({ kind: "edge", clip: "b", edge: "end", track: "main" });
+    // c is 40 px wide: a 20 px zone shrinks to a third of it, so its middle stays a body
+    const wide = { edgePx: 20 };
+    expect(at(412, 5, lanes, wide)).toMatchObject({ kind: "edge", clip: "c", edge: "start" });
+    expect(at(420, 5, lanes, wide)).toMatchObject({ kind: "clip", clip: "c" });
+    expect(at(430, 5, lanes, wide)).toMatchObject({ kind: "edge", clip: "c", edge: "end" });
+    expect(at(412, 5)).toMatchObject({ kind: "clip", clip: "c" });
+  });
+  it("finds a key on its diamond before the body or an edge", () => {
+    expect(at(300, 20)).toEqual({ kind: "keyframe", clip: "b", key: "k2", track: "main" });
+    expect(at(242, 20)).toEqual({ kind: "keyframe", clip: "b", key: "k1", track: "main" });
+    expect(at(242, 5)).toMatchObject({ kind: "edge", edge: "start" });
+    // k3 is past b's end: no diamond, no hit
+    expect(at(480, 20)).toEqual({ kind: "lane", track: "main", frame: 120 });
+  });
+  it("finds a key on its own row in an expanded clip", () => {
+    const ex = new Set(["b"]);
+    const l = layoutLanes(m, dims, ex);
+    expect(at(300, 70, l, { expanded: ex })).toEqual({
+      kind: "keyframe",
+      clip: "b",
+      key: "k4",
+      track: "main",
+    });
+    expect(at(320, 90, l, { expanded: ex })).toMatchObject({ kind: "keyframe", key: "k5" });
+    expect(at(330, 90, l, { expanded: ex })).toMatchObject({ kind: "clip", clip: "b" });
+    // below a clip that is not expanded, the rows are empty lane
+    expect(at(10, 70, l, { expanded: ex })).toEqual({ kind: "lane", track: "main", frame: 2 });
+  });
+  it("finds an empty lane, and nothing below the last", () => {
+    expect(at(200, 50)).toEqual({ kind: "lane", track: "over", frame: 50 });
+    expect(at(200, 500)).toEqual({ kind: "none" });
+  });
+});

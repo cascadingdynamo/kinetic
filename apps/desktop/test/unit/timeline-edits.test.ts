@@ -1,0 +1,324 @@
+/**
+ * The Timeline model's snapping and edit geometry (plan Task 27A): where a drag snaps, the
+ * nearest legal spot it shows instead of an overlap (the operations' own rule, so a drag never
+ * lets go into a refusal), the keyboard twins' maths, and what a click selects. Every edit comes
+ * out as the operation call the store would apply; nothing here writes.
+ */
+import {
+  applyOperation,
+  createOperationContext,
+  type OperationCall,
+  type ProjectDoc,
+} from "@kinetic/project";
+import { describe, expect, it } from "vitest";
+import { EMPTY_SELECTION, replaceSelection } from "../../src/shared/selection.js";
+import {
+  moveDrag,
+  moveToTrackCall,
+  nudgeCall,
+  splitCall,
+  stepTrack,
+  trimDrag,
+  trimToCall,
+} from "../../src/ui/panels/timeline/model/edits.js";
+import { frameAtX, frameUnderX } from "../../src/ui/panels/timeline/model/frames.js";
+import { buildTimeline, type TimelineModel } from "../../src/ui/panels/timeline/model/model.js";
+import { selectionAfterClick } from "../../src/ui/panels/timeline/model/select.js";
+import { type SnapContext, snapFrame, snapSpan } from "../../src/ui/panels/timeline/model/snap.js";
+import { timelineDoc } from "./helpers/timeline-doc.js";
+
+const m = buildTimeline(timelineDoc());
+/** 4 px a frame, 8 px threshold: 2 frames. */
+const on: SnapContext = { magnet: true, thresholdPx: 8, scale: 4 };
+const off: SnapContext = { ...on, magnet: false };
+const ctx = () => createOperationContext(null);
+
+function applied(doc: ProjectDoc, call: OperationCall | null): ProjectDoc {
+  if (!call) throw new Error("no call");
+  const r = applyOperation(doc, call, ctx());
+  if ("problem" in r) throw new Error(r.problem);
+  return r.doc;
+}
+
+function refusalOf(call: OperationCall): unknown {
+  const r = applyOperation(timelineDoc(), call, ctx());
+  if (!("refusal" in r)) throw new Error("not refused");
+  return r.refusal.accepted;
+}
+
+const clipIn = (doc: ProjectDoc, id: string) =>
+  (doc.tracks as { clips: Record<string, unknown>[] }[])
+    .flatMap((t) => t.clips)
+    .find((c) => c.id === id);
+
+describe("snapping", () => {
+  it("snaps to a clip edge on any track", () => {
+    expect(snapFrame(m, 29.2, on)).toEqual({
+      frame: 30,
+      to: { kind: "edge", frame: 30, clip: "a" },
+    });
+    expect(snapFrame(m, 41.5, on).to).toMatchObject({ kind: "edge", frame: 40 });
+  });
+  it("snaps to a key a clip draws", () => {
+    expect(snapFrame(m, 74, on)).toEqual({
+      frame: 75,
+      to: { kind: "keyframe", frame: 75, clip: "b", key: "k2" },
+    });
+    // k3 is past its clip's end: not drawn, not a target
+    expect(snapFrame(m, 121, on)).toEqual({ frame: 121, to: null });
+  });
+  it("snaps to the playhead, the in point and the out point", () => {
+    const c = { ...on, playhead: 150, inPoint: 160, outPoint: 170 };
+    expect(snapFrame(m, 151.5, c).to).toEqual({ kind: "playhead", frame: 150 });
+    expect(snapFrame(m, 161, c).to).toEqual({ kind: "in", frame: 160 });
+    expect(snapFrame(m, 169, c).to).toEqual({ kind: "out", frame: 170 });
+  });
+  it("snaps to the frame grid when nothing else is near", () => {
+    expect(snapFrame(m, 179, { ...on, grid: 30 })).toEqual({
+      frame: 180,
+      to: { kind: "grid", frame: 180 },
+    });
+    expect(snapFrame(m, 29.2, { ...on, grid: 30 }).to?.kind).toBe("edge");
+  });
+  it("prefers the playhead at the same distance", () => {
+    expect(snapFrame(m, 30.4, { ...on, playhead: 30 }).to?.kind).toBe("playhead");
+  });
+  it("only rounds to a whole frame beyond the threshold, with the magnet off, or past excluded clips", () => {
+    expect(snapFrame(m, 45, on)).toEqual({ frame: 45, to: null });
+    expect(snapFrame(m, 29.2, off)).toEqual({ frame: 29, to: null });
+    expect(snapFrame(m, 29.2, on, new Set(["a"]))).toEqual({ frame: 29, to: null });
+    expect(snapFrame(m, -3, on)).toEqual({ frame: 0, to: null });
+  });
+  it("snaps a span by whichever edge is nearer a target", () => {
+    expect(snapSpan(m, 88.7, 10, on, new Set(["c"]))).toMatchObject({ frame: 90, edge: "start" });
+    expect(snapSpan(m, 71, 30, on, new Set(["a"]))).toMatchObject({
+      frame: 70,
+      edge: "end",
+      to: { kind: "edge", frame: 100, clip: "c" },
+    });
+  });
+});
+
+describe("move", () => {
+  it("shows the nearest legal spot instead of an overlap: the refusal's own", () => {
+    const d = moveDrag(m, { clip: "c", from: 55, lane: 0 }, off);
+    expect(d).toMatchObject({ track: "main", wanted: 55, from: 50 });
+    expect(d?.from).toBe(refusalOf({ type: "moveClip", payload: { clip: "c", from: 55 } }));
+    expect(d?.call).toEqual({ type: "moveClip", payload: { clip: "c", from: 50 } });
+  });
+  it("moves across tracks of the same kind, with the same rule", () => {
+    const d = moveDrag(m, { clip: "d", from: 25, lane: 0 }, off);
+    expect(d).toMatchObject({ track: "main", wanted: 25, from: 30 });
+    expect(d?.from).toBe(
+      refusalOf({ type: "moveClip", payload: { clip: "d", from: 25, track: "main" } }),
+    );
+    const after = applied(timelineDoc(), d?.call ?? null);
+    expect(clipIn(after, "d")?.from).toBe(30);
+  });
+  it("stays on its own track over a track of another kind or a locked one", () => {
+    expect(moveDrag(m, { clip: "d", from: 60, lane: 2 }, off)).toMatchObject({ track: "over" });
+    expect(moveDrag(m, { clip: "d", from: 60, lane: 3 }, off)?.call).toEqual({
+      type: "moveClip",
+      payload: { clip: "d", from: 60 },
+    });
+  });
+  it("snaps, then finds the legal spot", () => {
+    expect(moveDrag(m, { clip: "c", from: 88.7, lane: 0 }, on)).toMatchObject({
+      from: 90,
+      to: { kind: "edge", frame: 90 },
+    });
+  });
+  it("gives no call when nothing changes, and nothing for a locked clip or an unknown one", () => {
+    expect(moveDrag(m, { clip: "a", from: 0.3, lane: 0 }, off)?.call).toBeNull();
+    expect(moveDrag(m, { clip: "e", from: 150, lane: 3 }, off)).toBeNull();
+    expect(moveDrag(m, { clip: "zz", from: 1, lane: 0 }, off)).toBeNull();
+  });
+});
+
+describe("trim", () => {
+  it("stops an edge at the neighbour, as the refusal says", () => {
+    const end = trimDrag(m, { clip: "b", edge: "end", frame: 105 }, off);
+    expect(end).toMatchObject({ wanted: 105, frame: 100 });
+    expect(end?.frame).toBe(
+      refusalOf({ type: "trimClip", payload: { clip: "b", edge: "end", frame: 105 } }),
+    );
+    const start = trimDrag(m, { clip: "b", edge: "start", frame: 20 }, off);
+    expect(start).toMatchObject({ wanted: 20, frame: 30 });
+    expect(start?.frame).toBe(
+      refusalOf({ type: "trimClip", payload: { clip: "b", edge: "start", frame: 20 } }),
+    );
+  });
+  it("keeps a clip at least 1 frame long", () => {
+    expect(trimDrag(m, { clip: "b", edge: "end", frame: 40 }, off)?.frame).toBe(61);
+    expect(trimDrag(m, { clip: "b", edge: "start", frame: 95 }, off)?.frame).toBe(89);
+  });
+  it("snaps an edge to a target", () => {
+    expect(trimDrag(m, { clip: "b", edge: "end", frame: 99 }, on)).toMatchObject({
+      frame: 100,
+      to: { kind: "edge", clip: "c" },
+    });
+  });
+  it("lengthening at the start makes the animation start earlier (ADR 0014)", () => {
+    const doc = timelineDoc();
+    const b = clipIn(doc, "b") as Record<string, unknown>;
+    b.offset = 10;
+    const mm = buildTimeline(doc);
+    const contentStart = (d: ProjectDoc) => {
+      const c = clipIn(d, "b") as { from: number; offset?: number };
+      return c.from - (c.offset ?? 0);
+    };
+    expect(contentStart(doc)).toBe(50);
+    // into the hidden content first: the content stays where it is
+    const shown = applied(
+      doc,
+      trimDrag(mm, { clip: "b", edge: "start", frame: 52 }, off)?.call ?? null,
+    );
+    expect(clipIn(shown, "b")).toMatchObject({ from: 52, offset: 2 });
+    expect(contentStart(shown)).toBe(50);
+    // past the content's first frame: the animation moves with the edge
+    const grown = applied(
+      doc,
+      trimDrag(mm, { clip: "b", edge: "start", frame: 40 }, off)?.call ?? null,
+    );
+    expect(clipIn(grown, "b")).toMatchObject({ from: 40 });
+    expect(clipIn(grown, "b")).not.toHaveProperty("offset");
+    expect(contentStart(grown)).toBe(40);
+  });
+  it("gives nothing on a locked track", () => {
+    expect(trimDrag(m, { clip: "e", edge: "end", frame: 220 }, off)).toBeNull();
+  });
+});
+
+describe("split", () => {
+  it("splits inside the clip, never at its first frame or past its last", () => {
+    expect(splitCall(m, "b", 75)).toEqual({ type: "splitClip", payload: { clip: "b", at: 75 } });
+    expect(splitCall(m, "b", 60)).toBeNull();
+    expect(splitCall(m, "b", 90)).toBeNull();
+    expect(splitCall(m, "e", 205)).toBeNull();
+    const after = applied(timelineDoc(), splitCall(m, "b", 89));
+    expect(clipIn(after, "b")).toMatchObject({ from: 60, duration: 29 });
+  });
+});
+
+describe("keyboard twins", () => {
+  it("nudges by a number of frames to the nearest legal spot", () => {
+    expect(nudgeCall(m, "c", 1)).toEqual({ type: "moveClip", payload: { clip: "c", from: 101 } });
+    expect(nudgeCall(m, "b", 10)).toEqual({ type: "moveClip", payload: { clip: "b", from: 70 } });
+    expect(nudgeCall(m, "b", 15)).toEqual({ type: "moveClip", payload: { clip: "b", from: 70 } });
+    expect(nudgeCall(m, "a", -1)).toBeNull();
+    expect(nudgeCall(m, "e", 1)).toBeNull();
+  });
+  it("trims an edge to a frame (the playhead), as far as it fits", () => {
+    const t = (edge: "start" | "end", frame: number) => trimToCall(m, "b", edge, frame);
+    expect(t("end", 80)).toEqual({
+      type: "trimClip",
+      payload: { clip: "b", edge: "end", frame: 80 },
+    });
+    expect(t("end", 120)?.payload).toMatchObject({ frame: 100 });
+    expect(t("start", 95)?.payload).toMatchObject({ frame: 89 });
+    expect(t("start", 60)).toBeNull();
+  });
+  it("steps to the next or previous track, of a kind when given", () => {
+    expect(stepTrack(m, 0, 1)).toBe(1);
+    expect(stepTrack(m, 1, 1, "visual")).toBe(3);
+    expect(stepTrack(m, 3, 1)).toBeUndefined();
+    expect(stepTrack(m, 0, -1)).toBeUndefined();
+  });
+  it("moves a clip to the next track of its kind it may go on, at the nearest legal spot", () => {
+    expect(moveToTrackCall(m, "d", -1)).toEqual({
+      type: "moveClip",
+      payload: { clip: "d", from: 40, track: "main" },
+    });
+    // below: the audio track is another kind and the last one is locked
+    expect(moveToTrackCall(m, "d", 1)).toBeNull();
+    expect(moveToTrackCall(m, "b", 1)).toEqual({
+      type: "moveClip",
+      payload: { clip: "b", from: 60, track: "over" },
+    });
+  });
+});
+
+describe("a click's selection (Task 24's helpers)", () => {
+  const s = replaceSelection({ clips: ["a"] });
+  const plain = { shift: false, ctrl: false };
+  it("selects only the clip clicked, Shift adds it, Ctrl toggles it", () => {
+    const hit = { kind: "clip", clip: "b", track: "main", frame: 70 } as const;
+    expect(selectionAfterClick(s, hit, plain).clips).toEqual(["b"]);
+    expect(selectionAfterClick(s, hit, { ...plain, shift: true }).clips).toEqual(["a", "b"]);
+    const edge = { kind: "edge", clip: "a", edge: "end", track: "main" } as const;
+    expect(selectionAfterClick(s, edge, { ...plain, ctrl: true }).clips).toEqual([]);
+  });
+  it("selects a key with its clip", () => {
+    const hit = { kind: "keyframe", clip: "b", key: "k2", track: "main" } as const;
+    expect(selectionAfterClick(s, hit, plain)).toMatchObject({ clips: ["b"], keyframes: ["k2"] });
+    expect(selectionAfterClick(s, hit, { ...plain, shift: true })).toMatchObject({
+      clips: ["a", "b"],
+      keyframes: ["k2"],
+    });
+  });
+  it("an empty lane focuses its track; nothing clears; a modifier keeps the selection", () => {
+    const lane = { kind: "lane", track: "over", frame: 3 } as const;
+    expect(selectionAfterClick(s, lane, plain)).toEqual({
+      clips: [],
+      keyframes: [],
+      track: "over",
+    });
+    expect(selectionAfterClick(s, { kind: "none" }, plain)).toBe(EMPTY_SELECTION);
+    expect(selectionAfterClick(s, lane, { ...plain, shift: true })).toBe(s);
+  });
+});
+
+/** A seeded generator, so a failure repeats. */
+function rng(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+describe("whole frames everywhere (property)", () => {
+  it("no fractional or negative frame ever comes out, at any scale and pointer", () => {
+    const r = rng(27);
+    const whole = (n: number | undefined) => n === undefined || (Number.isInteger(n) && n >= 0);
+    const frameOf = (c: OperationCall | null | undefined) => {
+      const p = c?.payload as Record<string, number | undefined> | undefined;
+      return [p?.from, p?.frame, p?.at];
+    };
+    const mm: TimelineModel = m;
+    for (let i = 0; i < 2000; i++) {
+      const scale = 0.05 + r() * 80;
+      const v = { scale, offset: { x: (r() - 0.5) * 4000, y: 0 } };
+      const x = (r() - 0.3) * 3000;
+      const raw = (x - v.offset.x) / scale;
+      const c: SnapContext = {
+        magnet: r() < 0.7,
+        thresholdPx: r() * 20,
+        scale,
+        playhead: Math.floor(r() * 300),
+        ...(r() < 0.5 ? { grid: 1 + Math.floor(r() * 30) } : {}),
+      };
+      const id = ["a", "b", "c", "d", "s"][Math.floor(r() * 5)] as string;
+      const lane = Math.floor(r() * 4);
+      const edge = r() < 0.5 ? "start" : "end";
+      const out: (number | undefined)[] = [
+        frameAtX(v, x),
+        frameUnderX(v, x),
+        snapFrame(mm, raw, c).frame,
+        snapFrame(mm, raw, c).to?.frame,
+        snapSpan(mm, raw, 1 + Math.floor(r() * 40), c, new Set([id])).frame,
+      ];
+      const move = moveDrag(mm, { clip: id, from: raw, lane }, c);
+      out.push(move?.from, move?.wanted, ...frameOf(move?.call));
+      const trim = trimDrag(mm, { clip: id, edge, frame: raw }, c);
+      out.push(trim?.frame, trim?.wanted, ...frameOf(trim?.call));
+      out.push(...frameOf(splitCall(mm, id, frameAtX(v, x))));
+      out.push(...frameOf(nudgeCall(mm, id, Math.round((r() - 0.5) * 40))));
+      out.push(...frameOf(trimToCall(mm, id, edge, frameAtX(v, x))));
+      for (const n of out) if (!whole(n)) throw new Error(`frame ${n} at step ${i}`);
+    }
+  });
+});
