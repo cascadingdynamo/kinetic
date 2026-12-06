@@ -53,6 +53,19 @@ describe("a project 0 frames long", () => {
     await a.waitFor(`!!document.querySelector('${PLAY}')`, { label: "the transport" });
     const size = `(() => { const r = document.querySelector('${PLAY}').getBoundingClientRect(); return [r.width, r.height]; })()`;
     const grayed = await a.ui(size);
+    // the readout's boxes (review r3 m1) and where the time ends in its box: at its end, so the
+    // room held for longer times is on the outer edge, not a gap before the frame number
+    // (controller ruling, 2026-12-06)
+    const READOUT = `[...document.querySelectorAll('[data-timecode], [data-frame-readout], .k-timecode-total, .k-transport-controls')]
+      .map((e) => { const r = e.getBoundingClientRect(); return [r.x, r.width].map(Math.round).join(","); })`;
+    const TIME_AT_END = `(() => {
+      const el = document.querySelector('[data-timecode]');
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      return Math.abs(range.getBoundingClientRect().right - el.getBoundingClientRect().right) < 1;
+    })()`;
+    const atZero = await a.ui(READOUT);
+    expect(await a.ui(TIME_AT_END)).toBe(true);
     expect(await a.ui(`document.querySelector('${PLAY}').getAttribute("aria-disabled")`)).toBe(
       "true",
     );
@@ -78,15 +91,19 @@ describe("a project 0 frames long", () => {
     });
     expect(await a.ui(size)).toEqual(grayed);
     // the readout holds its room whatever the length (review r3 m1): a far longer project, from
-    // an ordinary clip edit, moves and widens nothing
-    const READOUT = `[...document.querySelectorAll('[data-timecode], [data-frame-readout], .k-timecode-total, .k-transport-controls')]
-      .map((e) => { const r = e.getBoundingClientRect(); return [r.x, r.width].map(Math.round).join(","); })`;
-    const before = await a.ui(READOUT);
-    await a.ui(
-      `window.__kineticTest.history.applyBatch([{ type: "addClip", payload: { track: "main", clip: { component: "Rect", from: 2970, duration: 30, props: {} } } }], { by: "you" })`,
-    );
-    await a.waitFor(`${STORE}.project.length === 3000`, { label: "the length followed" });
+    // an ordinary clip edit, moves and widens nothing: at 0, 1 s, 60 s and past an hour alike
     await a.settle();
-    expect(await a.ui(READOUT)).toEqual(before);
+    expect(await a.ui(READOUT)).toEqual(atZero);
+    for (const end of [1800, 111_000]) {
+      await a.ui(
+        `window.__kineticTest.history.applyBatch([{ type: "addClip", payload: { track: "main", clip: { component: "Rect", from: ${end - 30}, duration: 30, props: {} } } }], { by: "you" })`,
+      );
+      await a.waitFor(`${STORE}.project.length === ${end}`, {
+        label: `the length followed, ${end}`,
+      });
+      await a.settle();
+      expect(await a.ui(READOUT)).toEqual(atZero);
+      expect(await a.ui(TIME_AT_END)).toBe(true);
+    }
   });
 });
