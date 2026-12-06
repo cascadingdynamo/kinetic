@@ -17,7 +17,7 @@ type HookTarget = { kinetic?: { app?: { testHooks?: boolean } } } & object;
 export function exposeForTests(
   name: HookName,
   value: unknown,
-  target: HookTarget = window as never,
+  target: HookTarget = mainWindow() as never,
 ): void {
   if (target.kinetic?.app?.testHooks !== true) return;
   Object.assign(target, { [name]: value });
@@ -73,7 +73,7 @@ type InputTarget = HookTarget &
  * input sent before it has been handled too. (A move sent *after* the marker may merge into a
  * move queued before it and so land first; that only makes the barrier cover more.)
  */
-export function installTestInput(target: InputTarget = window as never): TestInput | null {
+export function installTestInput(target: InputTarget = mainWindow() as never): TestInput | null {
   if (target.kinetic?.app?.testHooks !== true) return null;
   let lastPointer: { x: number; y: number } | null = null;
   let pointerAtMarker: { x: number; y: number } | null = null;

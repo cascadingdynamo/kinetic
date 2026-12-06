@@ -106,6 +106,10 @@ describe("scanMainDocument: each rule, at its line", () => {
     ["print(", "print();", "win.print();"],
     ["screen.", "const w = screen.availWidth;", "const w = win.screen.availWidth;"],
     ["instanceof Window", "if (x instanceof Window) f();", "if (isWindow(x)) f();"],
+    // review M3: a non-null assertion or a cast in between
+    ["document", "const b = document!.body;", "const b = hostDocument(el).body;"],
+    ["document", "const b = (document as Document).body;", "const b = (doc as Document).body;"],
+    ["window", "const f = (window as any).foo;", "const f = (mainWindow() as any).foo;"],
   ];
   for (const [rule, bad, good] of rules) {
     it(`${rule} is found at its line, and the own-window form is clean`, () => {

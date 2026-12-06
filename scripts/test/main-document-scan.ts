@@ -68,10 +68,11 @@ const RULES: { re: RegExp; text: (m: RegExpMatchArray) => string }[] = [
     text: (m) => `new ${m[1]}(`,
   },
   // the page's window or document handed on as a value: `keys: window`, `listen(document, f)`,
-  // `(doc = document)`, `"x" in window` (`typeof window` asks whether there is one: not a use)
+  // `(doc = document)`, `"x" in window`, `document!.x`, `(window as T)` (`typeof window` asks
+  // whether there is one: not a use)
   {
     re: new RegExp(
-      `(?<!typeof\\s+)${BARE}(window|document)(?=\\s*(?:[,)\\]};=]|\\?\\?)|[ \\t]*$)`,
+      `(?<!typeof\\s+)${BARE}(window|document)(?=\\s*(?:[,)\\]};=]|\\?\\?|!(?!=))|\\s+as\\b|[ \\t]*$)`,
       "gm",
     ),
     text: (m) => m[1] as string,
