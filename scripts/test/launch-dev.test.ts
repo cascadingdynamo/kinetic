@@ -122,7 +122,7 @@ const dialogs = (f: ReturnType<typeof fixture>) =>
 
 // Only the Linux menu entry starts it (install-dev-launcher.mjs refuses elsewhere), and its fakes
 // are shebang scripts, which Windows cannot run.
-// Bounds a fake app slow to start on a loaded machine (MARKER_WAIT_MS), not the launcher.
+// A fake app slow to start on a loaded machine waits on its marker (waitForMarker), not on a time.
 describe.runIf(process.platform === "linux")(
   "dev menu launcher (launch-dev.mjs)",
   { timeout: 40_000 },

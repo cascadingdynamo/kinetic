@@ -6,7 +6,6 @@
  * never taken for a value; and a test waits for it rather than reading it after a fixed time.
  */
 import { readFileSync } from "node:fs";
-import { vi } from "vitest";
 
 /**
  * Code for a helper process that writes `value` (a JS expression, evaluated there; its pid by
@@ -38,14 +37,40 @@ export function jsonMarker<T = Record<string, unknown>>(marker: string): T {
   return value as T;
 }
 
-/** How long a test waits for a helper's marker: a helper process starting on a loaded machine. */
-export const MARKER_WAIT_MS = 15_000;
+/**
+ * Waits until `check` stops throwing and gives what it returned, polling every `interval` ms.
+ * It has no time bound of its own: how long a helper process takes to start, write its marker or
+ * reach a state depends on the machine's load, so a fixed number here fails on a busy one and
+ * says nothing about the code. The test's own timeout is the one hang bound. What can end the
+ * wait early is a cause that makes the event impossible: `giveUp` (called after each failed
+ * check) returns why, and the wait then fails by name, with the check's last error.
+ */
+export async function waitUntil<T>(
+  check: () => T,
+  {
+    interval = 20,
+    giveUp,
+  }: { interval?: number; giveUp?: (() => string | undefined) | undefined } = {},
+): Promise<T> {
+  for (;;) {
+    try {
+      return check();
+    } catch (e) {
+      const why = giveUp?.();
+      if (why) throw new Error(`${why} (last check: ${String(e)})`);
+    }
+    await new Promise<void>((r) => setTimeout(r, interval));
+  }
+}
 
-/** Waits until `marker` reads as a value (`read` stops throwing), and returns that value. */
+/**
+ * Waits until `marker` reads as a value (`read` stops throwing), and returns that value; see
+ * `waitUntil` for what bounds it. `giveUp` as there (a writer that has already exited).
+ */
 export function waitForMarker<T = number>(
   marker: string,
   read: (marker: string) => T = markerPid as (marker: string) => T,
-  timeout = MARKER_WAIT_MS,
+  giveUp?: () => string | undefined,
 ): Promise<T> {
-  return vi.waitFor(() => read(marker), { timeout, interval: 20 });
+  return waitUntil(() => read(marker), { giveUp });
 }
