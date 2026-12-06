@@ -41,6 +41,7 @@ import {
   snapFrame,
   snapSpan,
 } from "../../src/ui/panels/timeline/model/snap.js";
+import { deepFreeze } from "./helpers/deep-freeze.js";
 import { timelineDoc } from "./helpers/timeline-doc.js";
 
 const m = buildTimeline(timelineDoc());
@@ -622,9 +623,9 @@ describe("whole frames everywhere, and never a refusal (property)", () => {
 
 describe("incremental rebuild", () => {
   it("keeps the boxes of tracks an edit didn't touch, and rebuilds the one it did", () => {
-    const before = timelineDoc();
+    const before = deepFreeze(timelineDoc());
     const prev = buildTimeline(before);
-    const after = applied(before, nudgeCall(prev, "d", 5));
+    const after = deepFreeze(applied(before, nudgeCall(prev, "d", 5)));
     const next = updateTimeline(prev, before, after);
     expect(next).toEqual(buildTimeline(after));
     expect(next.tracks[0]).toBe(prev.tracks[0]);
@@ -666,6 +667,8 @@ describe("incremental rebuild", () => {
       },
       // a track taken out
       (doc) => ({ ...doc, tracks: (doc.tracks as Tracks).filter(() => r() < 0.8) }),
+      // the same track objects in another order (a reorder copies no track)
+      (doc) => ({ ...doc, tracks: [...(doc.tracks as Tracks)].sort(() => r() - 0.5) }),
       // an unreadable clip added
       (doc) => {
         const ts = [...(doc.tracks as Tracks)];
@@ -681,7 +684,8 @@ describe("incremental rebuild", () => {
     ];
     let steps = 0;
     for (let d = 0; d < 30; d++) {
-      let doc = randomDoc(r);
+      // frozen: the model reuses boxes by object identity, so a change in place must throw (C3)
+      let doc = deepFreeze(randomDoc(r));
       let model = buildTimeline(doc);
       for (let i = 0; i < 30; i++) {
         const ids = [...model.clips.keys()];
@@ -722,6 +726,7 @@ describe("incremental rebuild", () => {
           if (!("doc" in got)) continue;
           next = got.doc;
         }
+        deepFreeze(next);
         const updated = updateTimeline(model, doc, next);
         // a cold build: a copy shares no clip object with what the model has seen
         const full = buildTimeline(structuredClone(next));
