@@ -4,13 +4,16 @@
  * not answered yet: ui/shell/app-ending.ts) and waits for its answer. A quit, a closed window and
  * a restart all run it. Bounded by the stores' quit bound (`flushBoundMs`, longer on a slow disk,
  * since the page's save is a store write), so a hung page can't hold the quit; a page that is
- * gone, crashed or reloading is not waited for (nothing there can be saved any more).
+ * gone, crashed or reloading is not waited for (nothing there can be saved any more). Nor is one
+ * still loading (the crash recovery's reload, say): it has nothing to save yet, and it can't hear
+ * the ask before its listener is up, so the quit would wait out its whole bound (#197).
  */
 
 /** Main's line to the page, as `savePage` uses it (the window's webContents in the app). */
 export interface EndingPage {
-  /** Asks the page to save, numbered `id`; false when the page is gone or crashed. */
-  ask(id: number): boolean;
+  /** Asks the page to save, numbered `id`; false when the page is gone or crashed, `"loading"`
+      when it is still loading (not asked: it has nothing to save yet). */
+  ask(id: number): boolean | "loading";
   /** Calls `fn` with each answer: the ask's id and whether everything saved. Returns removal. */
   onAnswer(fn: (id: number, saved: boolean) => void): () => void;
   /** Calls `fn` when the page goes away (crashed, destroyed, reloading). Returns removal. */
@@ -46,13 +49,15 @@ export async function savePage(
       );
       offs.push(page.onGone(() => resolve("gone")));
     });
-    let asked = false;
+    let asked: boolean | "loading" = false;
     try {
       asked = page.ask(id);
     } catch {
       // a page torn down between the check and the send: as gone
     }
-    if (!asked) return true;
+    // said once, so a quit that skipped the page shows why in the log
+    if (asked === "loading") o.log("The page was still loading, so it wasn't asked to save");
+    if (asked !== true) return true;
     const r = await Promise.race([result, wait(boundMs).then(() => "late" as const)]);
     if (r === "saved") return true;
     if (r === "gone") {
@@ -75,6 +80,7 @@ export interface EndingWindow {
 export interface EndingContents {
   isDestroyed(): boolean;
   isCrashed(): boolean;
+  isLoadingMainFrame(): boolean;
   send(channel: string, ...args: unknown[]): void;
   once(event: "render-process-gone" | "destroyed" | "did-start-loading", fn: () => void): void;
   off(event: "render-process-gone" | "destroyed" | "did-start-loading", fn: () => void): void;
@@ -87,17 +93,24 @@ export interface EndingIpc {
 
 /** The window's page as the ending asks it: `app:ending` out, `app:endingSaved` back from that
     page only; a destroyed, crashed or reloading page is gone (a reload is a new page, as
-    close-hold.ts treats it). */
+    close-hold.ts treats it); a page still loading is not asked. */
 export function endingPage(win: EndingWindow, ipc: EndingIpc): EndingPage {
   const live = () => {
     if (win.isDestroyed()) return undefined;
     const wc = win.webContents;
-    return wc.isDestroyed() || wc.isCrashed() ? undefined : wc;
+    return wc.isDestroyed() || wc.isCrashed() || wc.isLoadingMainFrame() ? undefined : wc;
   };
   return {
     ask(id) {
       const wc = live();
-      if (!wc) return false;
+      if (!wc) {
+        const loading =
+          !win.isDestroyed() &&
+          !win.webContents.isDestroyed() &&
+          !win.webContents.isCrashed() &&
+          win.webContents.isLoadingMainFrame();
+        return loading ? "loading" : false;
+      }
       wc.send("app:ending", id);
       return true;
     },

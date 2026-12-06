@@ -18,20 +18,23 @@ import {
 } from "node:fs";
 import { createRequire } from "node:module";
 import { connect as netConnect } from "node:net";
-import { constants as osConstants } from "node:os";
+import { constants as osConstants, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
   acquireHeavyLock,
   estimateFor,
   findOnPath,
   GAVE_UP,
+  jobMemoryMb,
+  jobName,
   lastDuration,
-  lockWithMemory,
-  memoryFloorMb,
+  memoryNow,
   parseHoldFlags,
   procStart,
   signalGuarded,
   spawnGuarded,
+  vitestWorkers,
+  workerCap,
 } from "./heavy-lock.mjs";
 import { isMain } from "./is-main.mjs";
 import { GATE_VAR, serveGate } from "./lock-gate.mjs";
@@ -168,6 +171,15 @@ function takeSignals() {
  */
 async function exitRun(lock, runs, code) {
   for (const r of runs) if (r?.group && !groupAlive(r.group)) await lock.unguard(r.group);
+  const losses = process.env[LOSSES_VAR];
+  if (losses) {
+    let text = "";
+    try {
+      text = readFileSync(losses, "utf8");
+    } catch {}
+    for (const line of rendererLossSummary(text)) console.error(`\n${line}`);
+    rmSync(losses, { force: true });
+  }
   if (code === 0) lock.recordTime();
   process.exit(code);
 }
@@ -412,12 +424,12 @@ export function runKind(extra) {
 
 /**
  * Before any Electron starts: the machine-wide heavy-job lock (one run at a time across all
- * checkouts), then the memory floor (waited for without holding the lock). Resolves to the lock
- * held now (after a memory wait, the one taken again, not the one let go): every child of the
- * run is guarded with it (#163).
+ * checkouts), which first waits, in the queue, for the memory a run needs with one test app open
+ * (#217): a run that has less opens fewer apps at once (`capWorkers`), never more than fit, so
+ * it waits only when even one does not. Resolves to the lock: every child of the run is guarded
+ * with it (#163).
  */
-async function prepareRun(kind, key, hold) {
-  // fixed once: a run that lets the lock go to wait for memory keeps its place in line
+async function prepareRun(kind, key, hold, files) {
   const since = Date.now();
   const opts = {
     kind,
@@ -430,22 +442,97 @@ async function prepareRun(kind, key, hold) {
       : { typicalMs: estimateFor(kind, lastDuration(key)) }),
     ...(hold.longReason ? { longReason: hold.longReason } : {}),
     ...(hold.neededBy ? { neededBy: hold.neededBy } : {}),
+    // the lock waits for the memory one test app needs before it starts (#217)
+    memoryMb: jobMemoryMb("files", { files: 1 }),
+    what: jobName(kind, kind === "files" ? files : undefined),
   };
   try {
-    if (process.env.CI) return await acquireHeavyLock(opts);
-    const r = await lockWithMemory({
-      floorMb: memoryFloorMb(),
-      acquire: () => acquireHeavyLock(opts),
-    });
-    if (!r.ok) {
-      console.error(r.message);
-      process.exit(2);
-    }
-    return r.lock;
+    return await acquireHeavyLock(opts);
   } catch (e) {
     console.error(e.message);
     process.exit(e.code === "GAVE_UP" ? GAVE_UP : 2);
   }
+}
+
+/**
+ * The vitest arguments with a worker cap for the memory available now (`workerCap`, #217): at
+ * most as many test apps at once as fit, so a run on short memory runs fewer files at once
+ * instead of losing apps to the out-of-memory killer. { extra, line }: `line` says the cap when
+ * it is below vitest's own. Unchanged when the arguments set workers already, in CI (the lock's
+ * mode `skip`), or with the check off; on Windows too (no out-of-memory killer ends an app
+ * there: short memory pages instead), where `line` only says memory is short. Pure.
+ */
+export function capWorkers(extra, { mode, availableMb, totalMb, defaultWorkers, env, platform }) {
+  if (mode === "skip" || extra.some((a) => /^--max-?[wW]orkers\b/.test(a)))
+    return { extra, line: null };
+  const cap = workerCap({ availableMb, totalMb, defaultWorkers, env, platform });
+  if (cap === null || cap >= defaultWorkers) return { extra, line: null };
+  if (platform === "win32")
+    return {
+      extra,
+      line:
+        `memory: ${availableMb} MB available, enough for ${cap} of ${defaultWorkers} test apps ` +
+        "at once; the run opens them all (Windows pages rather than ending an app)",
+    };
+  return {
+    extra: [...extra, `--maxWorkers=${cap}`],
+    line:
+      `memory: ${availableMb} MB available, so this run opens at most ${cap} test ` +
+      `app${cap === 1 ? "" : "s"} at once (of ${defaultWorkers}); close what uses memory for a faster run`,
+  };
+}
+
+/**
+ * How many of `allFiles` a run with these vitest arguments runs: those a file filter (a plain
+ * argument, as `runKind` reads them) is part of the path of, as vitest matches them; every file
+ * when none is given. What the memory a run needs scales with (#217). Pure.
+ */
+export function runFileCount(extra, allFiles) {
+  const filters = [];
+  for (let i = 0; i < extra.length; i++) {
+    const a = extra[i];
+    if (a.startsWith("-")) {
+      if (!a.includes("=") && i + 1 < extra.length && !extra[i + 1].startsWith("-")) i++;
+      continue;
+    }
+    filters.push(a);
+  }
+  if (filters.length === 0) return allFiles.length;
+  return allFiles.filter((f) => filters.some((x) => f.includes(x))).length;
+}
+
+/**
+ * The file the test apps of a run note renderer losses they did not cause in (app-driver.ts,
+ * KINETIC_RENDERER_LOSSES): one JSON line each, for the run's summary.
+ */
+const LOSSES_VAR = "KINETIC_RENDERER_LOSSES";
+
+/**
+ * The summary lines for renderer losses the tests did not cause (one JSON record per line in
+ * `text`: { file, reason, exitCode, availableMb }), or [] for none. Pure.
+ */
+export function rendererLossSummary(text) {
+  const losses = [];
+  for (const line of String(text ?? "").split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      const loss = JSON.parse(line);
+      // only an end from outside (a signal: the OOM killer's); a crash is the renderer's own
+      if (loss?.reason === "killed") losses.push(loss);
+    } catch {}
+  }
+  if (losses.length === 0) return [];
+  const n = losses.length;
+  const files = [...new Set(losses.map((l) => l.file).filter(Boolean))];
+  const mb = losses.map((l) => l.availableMb).filter(Number.isFinite);
+  return [
+    `${n} test app renderer${n === 1 ? " was" : "s were"} ended from outside the tests ` +
+      `(${mb.length ? `${Math.min(...mb)} MB of memory available at the lowest` : "killed"}): ` +
+      "most likely the out-of-memory killer (journalctl -t earlyoom, or the kernel's). The " +
+      `failures in ${files.length ? files.join(", ") : "the files that lost one"} say nothing ` +
+      "about the code: run them again when the machine has memory to spare " +
+      "(node scripts/heavy-lock.mjs status shows what a run needs).",
+  ];
 }
 
 /** The time-history key of an integration run with these (vitest) arguments. */
@@ -617,8 +704,26 @@ if (isMain(import.meta.url)) {
     console.error(e.message);
     process.exit(2);
   }
-  const lock = await prepareRun(kind, key, hold);
+  const lock = await prepareRun(kind, key, hold, runFileCount(extra, listIntegrationFiles()));
   takeSignals();
+  {
+    const mem = memoryNow();
+    const capped = capWorkers(extra, {
+      mode: lock.mode,
+      availableMb: mem.available,
+      totalMb: mem.total,
+      defaultWorkers: vitestWorkers(),
+      env: process.env,
+      platform: process.platform,
+    });
+    extra = capped.extra;
+    if (capped.line) console.error(capped.line);
+  }
+  // the test apps note renderer losses they did not cause here, for the run's summary (#217)
+  process.env[LOSSES_VAR] = join(
+    tmpdir(),
+    `kinetic-renderer-losses-${process.pid}-${randomBytes(3).toString("hex")}.jsonl`,
+  );
   // the test files' boundary (#176): only where the lock is real; never one inherited
   delete process.env[GATE_VAR];
   const gate = await serveGate(lock).catch((e) => {

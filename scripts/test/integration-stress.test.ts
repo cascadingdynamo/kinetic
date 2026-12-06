@@ -10,11 +10,14 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 // @ts-expect-error plain .mjs script
+import { jobMemoryMb } from "../heavy-lock.mjs";
+// @ts-expect-error plain .mjs script
 import * as stress from "../test-integration-stress.mjs";
 
-const { parseArgs, memoryVerdict, finalCode, runEnv, runKey, stressEstimateMs } = stress;
+const { parseArgs, memoryVerdict, finalCode, runEnv, runKey, stressEstimateMs, stressNeedMb } =
+  stress;
+
 const RUNNER = join(dirname(fileURLToPath(import.meta.url)), "..", "test-integration-stress.mjs");
-const GB = 2 ** 30;
 
 describe("parseArgs", () => {
   it("defaults to one busy loop per core, 3 runs and the whole suite", () => {
@@ -22,7 +25,7 @@ describe("parseArgs", () => {
       files: [],
       load: 8,
       runs: 3,
-      minMemGb: 2.5,
+      minMemGb: null,
       gpuDelay: 0,
       selfTest: false,
       hold: {},
@@ -108,15 +111,34 @@ describe("parseArgs", () => {
 });
 
 describe("memoryVerdict", () => {
-  it("refuses below the floor and names both numbers", () => {
-    const v = memoryVerdict(1.2 * GB, 2.5);
+  it("refuses below the need and names both numbers", () => {
+    const v = memoryVerdict(1200, 4800);
     expect(v.ok).toBe(false);
-    expect(v.message).toMatch(/1\.2 GB.*2\.5 GB/);
+    expect(v.message).toMatch(/1200 MB available, a run needs 4800 MB/);
     expect(v.message).toMatch(/--min-mem-gb/);
   });
-  it("allows at or above the floor, and a floor of 0 always", () => {
-    expect(memoryVerdict(2.5 * GB, 2.5).ok).toBe(true);
+  it("allows at or above the need, and a need of 0 always", () => {
+    expect(memoryVerdict(4800, 4800).ok).toBe(true);
     expect(memoryVerdict(0, 0).ok).toBe(true);
+  });
+});
+
+describe("stressNeedMb (#217)", () => {
+  const opts = (files: string[], minMemGb: number | null) => ({ files, minMemGb });
+  it("is what an integration run waits for (one test app) plus the OOM killer's room, unless given", () => {
+    const totalMb = 10_000;
+    const env = {};
+    const one = jobMemoryMb("files", { files: 1 });
+    expect(stressNeedMb(opts(["a.test.ts"], null), { totalMb, env, platform: "linux" })).toBe(
+      one + 1000,
+    );
+    // a whole suite as well: each run caps its test apps at what fits
+    expect(stressNeedMb(opts([], null), { totalMb, env, platform: "linux" })).toBe(one + 1000);
+    expect(stressNeedMb(opts([], null), { totalMb, env, platform: "win32" })).toBe(one);
+    for (const platform of ["linux", "win32"]) {
+      expect(stressNeedMb(opts([], 2.5), { totalMb, env, platform })).toBe(2560);
+      expect(stressNeedMb(opts([], 0), { totalMb, env, platform })).toBe(0);
+    }
   });
 });
 

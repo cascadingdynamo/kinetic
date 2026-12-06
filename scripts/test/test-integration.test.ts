@@ -2,6 +2,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import { basename, delimiter, join } from "node:path";
 import { describe, expect, it } from "vitest";
 // @ts-expect-error plain .mjs script
+import { MEMORY_MB } from "../heavy-lock.mjs";
+// @ts-expect-error plain .mjs script
 import * as wrapper from "../test-integration.mjs";
 
 const {
@@ -13,6 +15,9 @@ const {
   killRecorded,
   kwinEnv,
   reapStale,
+  rendererLossSummary,
+  capWorkers,
+  runFileCount,
   runtimeIsPrivate,
   validPid,
   writeState,
@@ -25,6 +30,85 @@ const base = {
   tools,
   runtimePrivate: true,
 };
+
+describe("capWorkers: a run opens as many test apps at once as the memory fits (#217)", () => {
+  const at = (availableMb: number, extra: string[] = ["a.test.ts"], o = {}) =>
+    capWorkers(extra, {
+      mode: "flock",
+      availableMb,
+      totalMb: 10_000,
+      defaultWorkers: 7,
+      env: {},
+      platform: "linux",
+      ...o,
+    });
+  it("caps vitest's workers at the apps that fit, and says so", () => {
+    const r = at(1000 + MEMORY_MB.run + 2 * MEMORY_MB.app);
+    expect(r.extra).toEqual(["a.test.ts", "--maxWorkers=2"]);
+    expect(r.line).toMatch(/opens at most 2 test apps at once \(of 7\)/);
+    // never fewer than one: a run that has the lock always runs
+    expect(at(0).extra).toEqual(["a.test.ts", "--maxWorkers=1"]);
+  });
+  it("leaves the arguments alone with room for all, in CI, or with workers already set", () => {
+    expect(at(100_000)).toEqual({ extra: ["a.test.ts"], line: null });
+    expect(at(0, ["a.test.ts"], { mode: "skip" })).toEqual({ extra: ["a.test.ts"], line: null });
+    expect(at(0, ["--maxWorkers=3"]).extra).toEqual(["--maxWorkers=3"]);
+    expect(at(0, ["a.test.ts"], { env: { KINETIC_MIN_MEM_MB: "0" } }).line).toBeNull();
+  });
+  it("on Windows (no out-of-memory killer) only says memory is short, never caps", () => {
+    const r = at(1000 + MEMORY_MB.run + 2 * MEMORY_MB.app, ["a.test.ts"], { platform: "win32" });
+    expect(r.extra).toEqual(["a.test.ts"]);
+    expect(r.line).toMatch(/opens them all/);
+  });
+});
+
+describe("runFileCount: how many test files a run opens apps for (#217)", () => {
+  const all = [
+    "app-drag.test.ts",
+    "app-layout-large.test.ts",
+    "app-layout-small.test.ts",
+    "x.test.ts",
+  ];
+  it("every file with no filter; else the files a filter is part of the path of", () => {
+    expect(runFileCount([], all)).toBe(4);
+    expect(runFileCount(["--estimate", "20"], all)).toBe(4);
+    expect(runFileCount(["app-layout"], all)).toBe(2);
+    expect(runFileCount(["app-drag", "x.test"], all)).toBe(2);
+    expect(runFileCount(["--reporter", "dot", "nothing-like-it"], all)).toBe(0);
+  });
+});
+
+describe("rendererLossSummary: the run says when the OOM killer took a renderer (#217)", () => {
+  it("says nothing without losses", () => {
+    expect(rendererLossSummary("")).toEqual([]);
+    expect(rendererLossSummary(undefined)).toEqual([]);
+  });
+  it("counts the ends from outside (killed), names their files and the lowest memory seen", () => {
+    const text = [
+      JSON.stringify({
+        file: "app-drag.test.ts",
+        reason: "killed",
+        exitCode: 15,
+        availableMb: 180,
+      }),
+      JSON.stringify({ file: "app-drag.test.ts", reason: "killed", exitCode: 9, availableMb: 140 }),
+      "not json",
+      JSON.stringify({ file: "app-go-to-frame.test.ts", reason: "killed", exitCode: 9 }),
+      // a crash is the renderer's own failure, never counted as the machine's
+      JSON.stringify({ file: "app-layout.test.ts", reason: "crashed", exitCode: 11 }),
+      JSON.stringify({ file: "app-layout.test.ts", reason: "oom", exitCode: 9 }),
+      "",
+    ].join("\n");
+    const [line] = rendererLossSummary(text);
+    expect(line).toMatch(
+      /^3 test app renderers were ended from outside the tests \(140 MB of memory available at the lowest\)/,
+    );
+    expect(line).toMatch(/out-of-memory killer/);
+    expect(line).toMatch(/failures in app-drag\.test\.ts, app-go-to-frame\.test\.ts say nothing/);
+    expect(line).not.toMatch(/app-layout/);
+    expect(rendererLossSummary(JSON.stringify({ reason: "crashed", exitCode: 11 }))).toEqual([]);
+  });
+});
 
 describe("runnerMarks: what tells the tests they were started here (#154)", () => {
   it("always the runner's mark; the real-display mark only when asked for", () => {

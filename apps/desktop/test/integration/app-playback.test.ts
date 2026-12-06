@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ANIMATIONS_DONE,
   type AppHarness,
+  clickOn,
   EXAMPLE_PROJECT,
   INPUT_WAIT_MS,
   type KeyModifier,
@@ -172,13 +173,9 @@ describe("playback", () => {
     await waitPlaying(false, "the second Space paused");
   });
 
-  /** A real mouse click at the centre of the element `selector` finds. */
-  async function click(a: AppHarness, selector: string) {
-    const [x, y] = (await a.ui(
-      `(() => { const r = ${selector}.getBoundingClientRect(); return [Math.round(r.x + r.width / 2), Math.round(r.y + r.height / 2)]; })()`,
-    )) as [number, number];
-    a.input({ type: "mouseDown", x, y, button: "left", clickCount: 1 });
-    a.input({ type: "mouseUp", x, y, button: "left", clickCount: 1 });
+  /** `clickOn` an element found by the expression `js`, then settles. */
+  async function click(a: AppHarness, js: string) {
+    await clickOn(a, { js });
     await a.settle();
   }
 

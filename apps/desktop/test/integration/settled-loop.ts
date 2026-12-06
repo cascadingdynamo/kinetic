@@ -36,6 +36,7 @@ export async function settledLoop(d: SettleDeps, timeoutMs: number): Promise<voi
     return new Error(`whenSettled: ${said} (bound ${timeoutMs}ms, ${Date.now() - t0}ms in all)`);
   };
   for (;;) {
+    // timing-budget: a hang bound, named (whenSettled's bound), not a speed claim
     if (seen >= 0 && Date.now() > deadline) throw fail(`${CHURN}: ${started.join(", ")}`);
     const page = await d.page(left());
     // The look at the page got only what was left of the bound: main's churn, if any, leads.
