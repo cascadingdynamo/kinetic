@@ -35,32 +35,41 @@ export function withOffset(clip: Obj, value: number): Obj {
 }
 
 /**
- * The trimmed clip. A start trim moves `offset` with `from` (ADR 0014), so the frames the clip
- * still covers draw what they drew; `contentLength` stays.
+ * The trimmed clip (ADR 0014). A start trim later moves `offset` with `from`, so the frames the
+ * clip still covers draw what they drew; `contentLength` stays. A start trim earlier first shows
+ * the content `offset` hides (it shrinks, the content stays put); past that the content's start
+ * moves with the edge (the owner's ruling, 2026-12-05: "the animation moves with the edge"):
+ * `offset` is 0 and the content is that much longer: a stored `contentLength` grows by it, an
+ * unstored one follows `offset + duration` already.
  */
 function trimmed(clip: Obj, p: TrimClipPayload): Obj {
   const from = Number(clip.from);
   const end = from + Number(clip.duration);
-  return p.edge === "start"
-    ? withOffset(
-        { ...clip, from: p.frame, duration: end - p.frame },
-        offsetOf(clip) + p.frame - from,
-      )
-    : { ...clip, duration: p.frame - from };
+  if (p.edge === "end") return { ...clip, duration: p.frame - from };
+  const moved = { ...clip, from: p.frame, duration: end - p.frame };
+  const offset = offsetOf(clip) + p.frame - from;
+  if (offset >= 0) return withOffset(moved, offset);
+  // earlier than the content's first frame by -offset: the content's start moves with the edge
+  const grown =
+    clip.contentLength === undefined
+      ? moved
+      : { ...moved, contentLength: Number(clip.contentLength) - offset };
+  return withOffset(grown, 0);
 }
 
 /**
  * Moves one edge of a clip. Keys never move (spec §4.1): keys outside the clip stay and keep
  * shaping the motion at its edge. The start carries the content offset with it (ADR 0014): code
- * time stays where it was, and a start before the content's first frame is refused. The inverse
- * moves the edge back, or puts the clip back whole when moving it back would not give the very
- * same clip (a hand-written `"offset": 0` the trim took out).
+ * time stays where it was, until a start earlier than the content's first frame moves the
+ * content's start with the edge. The inverse moves the edge back, or puts the clip back whole
+ * when moving it back would not give the very same clip (the trim moved the content's start, or
+ * took out a hand-written `"offset": 0`).
  */
 export const trimClip: Operation<TrimClipPayload> = {
   type: "trimClip",
   about: {
     summary:
-      "Moves one edge of a clip: its start (the end stays) or its end (the start stays). Keys stay where they are, and the clip keeps drawing the same thing at the frames it still covers: a start trim moves the clip's `offset` (content frames skipped at its start) with it, so it can't go before the content's first frame. Undo puts the edge back.",
+      "Moves one edge of a clip: its start (the end stays) or its end (the start stays). Keys stay where they are, and the clip keeps drawing the same thing at the frames it still covers: a start trim later moves the clip's `offset` (content frames skipped at its start) with it. A start trim earlier first shows the content the `offset` hides; past the content's first frame the animation moves with the edge (`offset` 0, and a stored `contentLength` grows by the rest). Undo puts the clip back as it was.",
     fields: {
       clip: "The id of the clip to trim.",
       edge: '"start" or "end".',
@@ -72,10 +81,6 @@ export const trimClip: Operation<TrimClipPayload> = {
       {
         when: "the clip would be shorter than 1 frame",
         payload: { clip: "title", edge: "start", frame: 90 },
-      },
-      {
-        when: "the start would go before the first frame of the clip's content",
-        payload: { clip: "box", edge: "start", frame: 100 },
       },
     ],
   },
@@ -89,11 +94,6 @@ export const trimClip: Operation<TrimClipPayload> = {
     const at = findClip(doc, p.clip);
     if (!at) return noClip(p.clip);
     if (Number(trimmed(at.clip, p).duration) < 1) return "A clip must be at least 1 frame long";
-    if (p.edge === "start") {
-      const first = Number(at.clip.from) - offsetOf(at.clip);
-      if (p.frame < first)
-        return `The start can't go before frame ${first}, where the clip's content begins`;
-    }
     return null;
   },
 

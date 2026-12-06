@@ -212,6 +212,28 @@ describe("clip content time survives split and trim", () => {
     expectSameFrames(doc, after, range(30, 150));
   });
 
+  it("a start trim earlier than the content: the animation moves with the edge (owner, I2)", () => {
+    // a fresh Noise clip 30..150 extended to 10: its code time starts at the new start, so it
+    // draws what the clip from 10 for 140 frames draws
+    const doc = withNoise();
+    const extended = run(doc, [
+      { type: "trimClip", payload: { clip: "noise", edge: "start", frame: 10 } },
+    ]);
+    const fresh = structuredClone(doc) as ProjectDoc;
+    const clip = (fresh.tracks as { clips: Record<string, unknown>[] }[]).at(-1)?.clips[0];
+    if (clip) Object.assign(clip, { from: 10, duration: 140 });
+    expectSameFrames(fresh, extended, range(10, 150));
+    // a split's second half shows its hidden frames first, then moves on with the edge: the 30
+    // frames it hides are the first half's, drawn the same
+    const split = run(doc, [{ type: "splitClip", payload: { clip: "noise", at: 90 } }]);
+    const second = (split.tracks as { clips: { id: string }[] }[]).at(-1)?.clips[1]?.id as string;
+    const moved = run(split, [
+      { type: "removeClip", payload: { clip: "noise" } },
+      { type: "trimClip", payload: { clip: second, edge: "start", frame: 60 } },
+    ]);
+    expectSameFrames(doc, moved, range(60, 150));
+  });
+
   it("an end trim of a split half changes nothing either half draws (review I1)", () => {
     // Noise 30..150, split at 90, the second half's end trimmed to 130: the frames left are the
     // whole clip's, progress included

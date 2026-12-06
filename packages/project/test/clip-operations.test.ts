@@ -359,6 +359,39 @@ describeOperation(trimClip, {
       },
     },
     {
+      // the owner's ruling (2026-12-05): the animation moves with the edge
+      name: "the start earlier, into a gap",
+      doc,
+      payload: { clip: "c2", edge: "start", frame: 30 },
+      check: (after) => {
+        const c = clipIn(after, "c2");
+        // no hidden content to show: the content's start moves with the edge
+        expect([c.from, c.duration, "offset" in c, "contentLength" in c]).toEqual([
+          30,
+          60,
+          false,
+          false,
+        ]);
+      },
+    },
+    {
+      name: "the start earlier than the hidden content: the rest moves the content's start",
+      doc: withContent,
+      payload: { clip: "c2", edge: "start", frame: 30 },
+      check: (after) => {
+        const c = clipIn(after, "c2");
+        // 30 earlier: 20 show the hidden frames, the other 10 move the content's start, and the
+        // stored length grows by them
+        expect([c.from, c.duration, "offset" in c, c.contentLength, c.seed]).toEqual([
+          30,
+          60,
+          false,
+          80,
+          "s",
+        ]);
+      },
+    },
+    {
       name: "the start back to the content's first frame takes the offset out",
       doc: withContent,
       payload: { clip: "c2", edge: "start", frame: 40 },
@@ -396,18 +429,6 @@ describeOperation(trimClip, {
     },
   ],
   refuses: [
-    {
-      name: "a start before the content's first frame",
-      doc,
-      payload: { clip: "c2", edge: "start", frame: 59 },
-      problem: /can't go before frame 60, where the clip's content begins/,
-    },
-    {
-      name: "a start before the content's first frame, with an offset",
-      doc: withContent,
-      payload: { clip: "c2", edge: "start", frame: 39 },
-      problem: /before frame 40/,
-    },
     {
       name: "a start at the end",
       doc,

@@ -245,7 +245,7 @@ Refused, for example, when:
 
 ## trimClip
 
-Moves one edge of a clip: its start (the end stays) or its end (the start stays). Keys stay where they are, and the clip keeps drawing the same thing at the frames it still covers: a start trim moves the clip's `offset` (content frames skipped at its start) with it, so it can't go before the content's first frame. Undo puts the edge back.
+Moves one edge of a clip: its start (the end stays) or its end (the start stays). Keys stay where they are, and the clip keeps drawing the same thing at the frames it still covers: a start trim later moves the clip's `offset` (content frames skipped at its start) with it. A start trim earlier first shows the content the `offset` hides; past the content's first frame the animation moves with the edge (`offset` 0, and a stored `contentLength` grows by the rest). Undo puts the clip back as it was.
 
 | Field | Type | Required | Meaning |
 |---|---|---|---|
@@ -262,7 +262,6 @@ Example:
 Refused, for example, when:
 
 - the clip would be shorter than 1 frame: `{"clip":"title","edge":"start","frame":90}` gives `A clip must be at least 1 frame long`
-- the start would go before the first frame of the clip's content: `{"clip":"box","edge":"start","frame":100}` gives `The start can't go before frame 120, where the clip's content begins`
 
 ## splitClip
 
