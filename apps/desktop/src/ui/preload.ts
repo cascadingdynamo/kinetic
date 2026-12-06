@@ -5,6 +5,7 @@ import { DIAGNOSTICS_CHANNEL, DIAGNOSTICS_WORKER_CHANNEL } from "../shared/diagn
 import { factsFromArgv } from "../shared/machine-facts.js";
 import type { Notice } from "../shared/notices.js";
 import { testHooksFromArgv } from "../shared/test-hooks-arg.js";
+import type { SavedPlace } from "../shared/windows.js";
 
 // The main process passes its version as `--kinetic-version=<x>` (additionalArguments).
 const version =
@@ -82,9 +83,26 @@ const bridge: KineticBridge = {
     setTitle: (title) => ipcRenderer.invoke("window:setTitle", title),
     setCloseHeld: (held) => ipcRenderer.invoke("window:setCloseHeld", held),
     onCloseBlocked(cb) {
-      const on = () => cb();
+      const on = (_e: unknown, key?: unknown) => cb(typeof key === "string" ? key : "main");
       ipcRenderer.on("window:closeBlocked", on);
       return () => ipcRenderer.off("window:closeBlocked", on);
+    },
+  },
+  windows: {
+    prepare: (spec) => ipcRenderer.invoke("windows:prepare", spec),
+    close: (key) => ipcRenderer.invoke("windows:close", key),
+    focus: (key) => ipcRenderer.invoke("windows:focus", key),
+    setKeepOnTop: (key, on) => ipcRenderer.invoke("windows:setKeepOnTop", key, on),
+    displays: () => ipcRenderer.invoke("windows:displays"),
+    onCloseRequested(cb) {
+      const on = (_e: unknown, key: string) => cb(key);
+      ipcRenderer.on("windows:closeRequested", on);
+      return () => ipcRenderer.off("windows:closeRequested", on);
+    },
+    onPlaceChanged(cb) {
+      const on = (_e: unknown, key: string, place: SavedPlace) => cb(key, place);
+      ipcRenderer.on("windows:placeChanged", on);
+      return () => ipcRenderer.off("windows:placeChanged", on);
     },
   },
   library: {

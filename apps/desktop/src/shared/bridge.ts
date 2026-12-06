@@ -20,6 +20,7 @@ import type {
 } from "./settings-transfer.js";
 import type { AppState } from "./state-schema.js";
 import type { CreateResult, NewProjectRequest, TemplateDef } from "./templates/index.js";
+import type { SavedPlace, WindowDisplay, WindowSpec } from "./windows.js";
 
 /** What main sends the UI when a project opens, reloads or disappears. */
 /** project.json's bytes before and after a write, as SHA-256 hex (main keeps the bytes). */
@@ -225,8 +226,31 @@ export interface KineticBridge {
     /** Tells main whether a question is open in the page: while true, main holds the window's
         close (the OS's close) and sends `onCloseBlocked` instead. */
     setCloseHeld(held: boolean): Promise<void>;
-    /** Calls `cb` when main held a close of the window; returns the unsubscribe function. */
-    onCloseBlocked(cb: () => void): () => void;
+    /** Calls `cb` when main held a close of an app window while a question is open, with that
+        window's key ("main" for the main window); returns the unsubscribe function. */
+    onCloseBlocked(cb: (key: string) => void): () => void;
+  };
+  /**
+   * The extra windows (ADR 0016). The page `prepare`s a window, then opens
+   * `kinetic-ui://app/window.html#<key>` with `window.open(url, key)` and renders into it; main
+   * allows that open once per `prepare` and owns the window's place, keep on top and close.
+   */
+  windows: {
+    /** Announces a window before it is opened. Rejects a spec main can't use. */
+    prepare(spec: WindowSpec): Promise<void>;
+    /** Closes the window (the page's answer to `onCloseRequested`, or its own close). */
+    close(key: string): Promise<void>;
+    /** Brings the window forward (restored if minimised) and gives it the focus. */
+    focus(key: string): Promise<void>;
+    /** Keeps the window above others, or not (runtime state, never saved). */
+    setKeepOnTop(key: string, on: boolean): Promise<void>;
+    /** The connected displays. */
+    displays(): Promise<WindowDisplay[]>;
+    /** The user asked to close an extra window (its X, Alt+F4): main kept it open; the page
+        decides what the close means and calls `close`. Returns the unsubscribe function. */
+    onCloseRequested(cb: (key: string) => void): () => void;
+    /** A `remember: "page"` window moved or was resized: where it is now. */
+    onPlaceChanged(cb: (key: string, place: SavedPlace) => void): () => void;
   };
   library: {
     /** The user's safe-zone set files (`<userData>/library/safe-zones/*.json`), read-only, in

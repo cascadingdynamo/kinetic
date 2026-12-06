@@ -1,0 +1,445 @@
+/**
+ * Main's window host (main/window-host.ts, ADR 0016): which windows the page may open, how they
+ * are dressed, and who decides what their close means. Fakes stand in for Electron's windows.
+ */
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { setCloseHeld } from "../../src/main/close-hold.js";
+import {
+  createWindowHost,
+  type HostWindowLike,
+  WINDOW_URL,
+  type WindowHostDeps,
+  type WindowSpec,
+} from "../../src/main/window-host.js";
+
+type Handler = (...a: unknown[]) => void;
+
+function fakeContents(mainFrame: object = {}) {
+  const on: Record<string, Handler[]> = {};
+  return {
+    mainFrame,
+    opener: null as object | null,
+    destroyed: false,
+    isDestroyed() {
+      return this.destroyed;
+    },
+    send: vi.fn(),
+    focus: vi.fn(),
+    on(ev: string, fn: Handler) {
+      on[ev] = [...(on[ev] ?? []), fn];
+    },
+    emit(ev: string, ...a: unknown[]) {
+      for (const h of on[ev] ?? []) h(...a);
+    },
+    openHandler: undefined as undefined | ((d: { url: string }) => { action: string }),
+    setWindowOpenHandler(h: (d: { url: string }) => { action: string }) {
+      this.openHandler = h;
+    },
+  };
+}
+
+function fakeWindow(contents = fakeContents()) {
+  const on: Record<string, Handler[]> = {};
+  const w = {
+    webContents: contents,
+    destroyed: false,
+    visible: false,
+    minimized: false,
+    onTop: false,
+    maximized: false,
+    bounds: { x: 0, y: 0, width: 600, height: 400 },
+    said: [] as string[],
+    isDestroyed: () => w.destroyed,
+    isVisible: () => w.visible,
+    isMinimized: () => w.minimized,
+    isMaximized: () => w.maximized,
+    getNormalBounds: () => ({ ...w.bounds }),
+    restore: vi.fn(() => {
+      w.minimized = false;
+    }),
+    maximize: vi.fn(() => {
+      w.maximized = true;
+    }),
+    show: vi.fn(() => {
+      w.visible = true;
+      w.said.push("show");
+    }),
+    hide: vi.fn(() => {
+      w.visible = false;
+      w.said.push("hide");
+    }),
+    focus: vi.fn(),
+    setAlwaysOnTop: vi.fn((on: boolean) => {
+      w.onTop = on;
+    }),
+    isAlwaysOnTop: () => w.onTop,
+    on(ev: string, fn: Handler) {
+      on[ev] = [...(on[ev] ?? []), fn];
+    },
+    emit(ev: string, ...a: unknown[]) {
+      for (const h of on[ev] ?? []) h(...a);
+    },
+    /** The OS asks the window to close: true when the close was stopped. */
+    tryClose() {
+      const e = { preventDefault: vi.fn() };
+      w.emit("close", e);
+      const stopped = e.preventDefault.mock.calls.length > 0;
+      if (!stopped) w.destroy();
+      return stopped;
+    },
+    close: vi.fn(() => {
+      w.tryClose();
+    }),
+    destroy: vi.fn(() => {
+      if (w.destroyed) return;
+      w.destroyed = true;
+      contents.destroyed = true;
+      w.emit("closed");
+    }),
+  };
+  return w;
+}
+
+const SPEC: WindowSpec = {
+  key: "settings",
+  title: "Settings",
+  size: { width: 720, height: 560 },
+  min: { width: 480, height: 360 },
+  remember: "none",
+};
+
+const urlOf = (key: string) => `${WINDOW_URL}#${key}`;
+
+function setup(over: Partial<WindowHostDeps> = {}) {
+  const mainFrame = {};
+  const main = fakeWindow(fakeContents(mainFrame));
+  main.visible = true;
+  let quitting = false;
+  const deps: WindowHostDeps = {
+    main: () => main as unknown as HostWindowLike,
+    partition: "persist:kinetic-ui",
+    placement: () => "app",
+    displays: () => [{ id: 1, workArea: { x: 0, y: 0, width: 1920, height: 1040 } }],
+    primaryId: () => 1,
+    savedPlace: () => undefined,
+    savePlace: vi.fn(),
+    quitting: () => quitting,
+    ...over,
+  };
+  const host = createWindowHost(deps);
+  /** The page opens `key` (already prepared) and main creates the window. */
+  const open = (key: string, opener: object = mainFrame) => {
+    const r = host.handleOpen(urlOf(key), key);
+    if (r.action !== "allow") throw new Error(`denied ${key}`);
+    const child = fakeWindow();
+    child.webContents.opener = opener;
+    host.adopt(key, child as unknown as HostWindowLike);
+    return child;
+  };
+  return {
+    host,
+    main,
+    mainFrame,
+    deps,
+    open,
+    quit: () => {
+      quitting = true;
+    },
+  };
+}
+
+afterEach(() => vi.useRealTimers());
+
+describe("handleOpen: only prepared windows, from the main window's page", () => {
+  it("denies a key the page never prepared", () => {
+    const { host } = setup();
+    expect(host.handleOpen(urlOf("settings"), "settings")).toEqual({ action: "deny" });
+  });
+
+  it("denies any URL but the window page with the key", () => {
+    const { host } = setup();
+    host.prepare(SPEC);
+    for (const url of [
+      "kinetic-ui://app/index.html#settings",
+      "kinetic-ui://app/window.html#other",
+      "kinetic-ui://app/window.html?x=1#settings",
+      "kinetic-ui://evil/window.html#settings",
+      "https://example.com/window.html#settings",
+      "kinetic-ui://app/window.html",
+    ])
+      expect(host.handleOpen(url, "settings"), url).toEqual({ action: "deny" });
+    // the window's name must be its key too
+    expect(host.handleOpen(urlOf("settings"), "other")).toEqual({ action: "deny" });
+  });
+
+  it("allows a prepared key once: hidden until placed, no preload, our session and sandbox", () => {
+    const { host } = setup();
+    host.prepare(SPEC);
+    const r = host.handleOpen(urlOf("settings"), "settings");
+    expect(r.action).toBe("allow");
+    if (r.action !== "allow") return;
+    const o = r.overrideBrowserWindowOptions;
+    expect(o.show).toBe(false);
+    expect(o).toMatchObject({ width: 720, height: 560, minWidth: 480, minHeight: 360 });
+    expect(o.title).toBe("Settings");
+    expect(o.webPreferences).toMatchObject({
+      partition: "persist:kinetic-ui",
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+      nodeIntegrationInWorker: false,
+    });
+    expect(o.webPreferences && "preload" in o.webPreferences).toBe(false);
+    expect(o.webPreferences && "zoomFactor" in o.webPreferences).toBe(false);
+    expect(o.webPreferences?.offscreen).toBeUndefined();
+    // a second open of the same key (still opening) is denied
+    expect(host.handleOpen(urlOf("settings"), "settings")).toEqual({ action: "deny" });
+  });
+
+  it("denies a second open of a live key, even prepared again", () => {
+    const { host, open } = setup();
+    host.prepare(SPEC);
+    open("settings");
+    host.prepare(SPEC);
+    expect(host.handleOpen(urlOf("settings"), "settings")).toEqual({ action: "deny" });
+    expect(host.keys()).toEqual(["settings"]);
+  });
+
+  it("opens off-screen under the test harness, as the main window does", () => {
+    const { host } = setup({ test: { offscreen: true } });
+    host.prepare(SPEC);
+    const r = host.handleOpen(urlOf("settings"), "settings");
+    expect(r.action === "allow" && r.overrideBrowserWindowOptions.webPreferences?.offscreen).toBe(
+      true,
+    );
+  });
+
+  it("destroys a window a subframe opened (its opener is not the main frame), unseen", () => {
+    const { host, open } = setup();
+    host.prepare(SPEC);
+    const child = open("settings", {});
+    expect(child.destroy).toHaveBeenCalled();
+    expect(child.show).not.toHaveBeenCalled();
+    expect(host.keys()).toEqual([]);
+  });
+
+  it("an adopted window is listed, shown once placed, and opens nothing itself", () => {
+    const { host, open } = setup();
+    host.prepare(SPEC);
+    const child = open("settings");
+    expect(host.keys()).toEqual(["settings"]);
+    expect(host.byKey("settings")).toBe(child);
+    expect(child.show).toHaveBeenCalled();
+    expect(child.webContents.openHandler?.({ url: urlOf("x") })).toEqual({ action: "deny" });
+    // it loads its own page (the open's first navigation) and never navigates anywhere else
+    const own = { preventDefault: vi.fn(), url: urlOf("settings") };
+    child.webContents.emit("will-navigate", own, own.url);
+    expect(own.preventDefault).not.toHaveBeenCalled();
+    for (const url of ["kinetic-ui://app/index.html", urlOf("other"), "https://example.com/"]) {
+      const nav = { preventDefault: vi.fn(), url };
+      child.webContents.emit("will-navigate", nav, url);
+      expect(nav.preventDefault, url).toHaveBeenCalled();
+    }
+    for (const ev of ["will-redirect", "will-attach-webview"]) {
+      const e = { preventDefault: vi.fn(), url: urlOf("settings") };
+      child.webContents.emit(ev, e, e.url);
+      expect(e.preventDefault, ev).toHaveBeenCalled();
+    }
+  });
+
+  it("keeps the title main gave it until the page names the window", () => {
+    const { host, open } = setup();
+    host.prepare(SPEC);
+    const child = open("settings");
+    const empty = { preventDefault: vi.fn() };
+    child.emit("page-title-updated", empty, "");
+    expect(empty.preventDefault).toHaveBeenCalled();
+    const named = { preventDefault: vi.fn() };
+    child.emit("page-title-updated", named, "Settings — Kinetic");
+    expect(named.preventDefault).not.toHaveBeenCalled();
+  });
+
+  it("a window the test harness keeps hidden is never shown", () => {
+    const { host, open } = setup({ test: { hidden: true } });
+    host.prepare(SPEC);
+    expect(open("settings").show).not.toHaveBeenCalled();
+  });
+});
+
+describe("placing", () => {
+  it("a remember:state window opens where main saved it; with system placement only its size", () => {
+    const saved = { x: 100, y: 120, width: 700, height: 500, maximized: true };
+    for (const placement of ["app", "system"] as const) {
+      const { host, open } = setup({ placement: () => placement, savedPlace: () => saved });
+      host.prepare({ ...SPEC, remember: "state" });
+      const r = host.handleOpen(urlOf("settings"), "settings");
+      if (r.action !== "allow") throw new Error("denied");
+      const o = r.overrideBrowserWindowOptions;
+      expect(o).toMatchObject({ width: 700, height: 500 });
+      if (placement === "app") expect(o).toMatchObject({ x: 100, y: 120 });
+      else expect("x" in o || "y" in o).toBe(false);
+      // the place was taken by handleOpen; reopen through a fresh prepare for adopt
+      host.prepare({ ...SPEC, key: "settings2", remember: "state" });
+      const child = open("settings2");
+      expect(child.maximize).toHaveBeenCalled();
+    }
+  });
+
+  it("a remember:state window's moves are saved by main; remember:page ones are sent to the page", () => {
+    vi.useFakeTimers();
+    const { host, open, deps, main } = setup();
+    host.prepare({ ...SPEC, remember: "state" });
+    const s = open("settings");
+    s.bounds = { x: 5, y: 6, width: 700, height: 500 };
+    s.emit("resize");
+    vi.advanceTimersByTime(300);
+    expect(deps.savePlace).toHaveBeenCalledWith(
+      "settings",
+      expect.objectContaining({ width: 700, height: 500 }),
+    );
+    host.prepare({ ...SPEC, key: "panel:1", remember: "page" });
+    const p = open("panel:1");
+    p.emit("move");
+    vi.advanceTimersByTime(300);
+    expect(main.webContents.send).toHaveBeenCalledWith(
+      "windows:placeChanged",
+      "panel:1",
+      expect.objectContaining({ width: 600, height: 400 }),
+    );
+  });
+});
+
+describe("closing", () => {
+  it("a child's close is stopped and the page is asked; the page's own close goes through", () => {
+    const { host, open, main } = setup();
+    host.prepare(SPEC);
+    const child = open("settings");
+    expect(child.tryClose()).toBe(true);
+    expect(main.webContents.send).toHaveBeenCalledWith("windows:closeRequested", "settings");
+    expect(host.keys()).toEqual(["settings"]);
+    host.close("settings");
+    expect(child.destroyed).toBe(true);
+    expect(host.keys()).toEqual([]);
+  });
+
+  it("while a question holds, every child's close is held and the page hears which", () => {
+    const { host, open, main } = setup();
+    host.prepare(SPEC);
+    host.prepare({ ...SPEC, key: "panel:1" });
+    const a = open("settings");
+    const b = open("panel:1");
+    setCloseHeld(main.webContents as never, true);
+    try {
+      expect(a.tryClose()).toBe(true);
+      expect(b.tryClose()).toBe(true);
+      expect(main.webContents.send).toHaveBeenCalledWith("window:closeBlocked", "settings");
+      expect(main.webContents.send).toHaveBeenCalledWith("window:closeBlocked", "panel:1");
+      expect(main.webContents.send).not.toHaveBeenCalledWith("windows:closeRequested", "settings");
+    } finally {
+      setCloseHeld(main.webContents as never, false);
+    }
+  });
+
+  it("the app's quit closes children without asking the page", () => {
+    const { host, open, main, quit } = setup();
+    host.prepare(SPEC);
+    const child = open("settings");
+    quit();
+    expect(child.tryClose()).toBe(false);
+    expect(main.webContents.send).not.toHaveBeenCalledWith("windows:closeRequested", "settings");
+  });
+
+  it("closeAll destroys every child and forgets what was prepared", () => {
+    const { host, open } = setup();
+    host.prepare(SPEC);
+    host.prepare({ ...SPEC, key: "panel:1" });
+    const a = open("settings");
+    const b = open("panel:1");
+    host.prepare({ ...SPEC, key: "later" });
+    host.closeAll();
+    expect(a.destroyed && b.destroyed).toBe(true);
+    expect(host.keys()).toEqual([]);
+    expect(host.handleOpen(urlOf("later"), "later")).toEqual({ action: "deny" });
+  });
+
+  it("the main page reloading or its renderer going closes every child", () => {
+    for (const ev of ["reload", "gone"] as const) {
+      const { host, open, main } = setup();
+      host.prepare(SPEC);
+      const child = open("settings");
+      if (ev === "reload")
+        main.webContents.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false });
+      else main.webContents.emit("render-process-gone", {}, { reason: "crashed" });
+      expect(child.destroyed).toBe(true);
+    }
+  });
+
+  it("a same-document navigation of the main page closes nothing", () => {
+    const { host, open, main } = setup();
+    host.prepare(SPEC);
+    const child = open("settings");
+    main.webContents.emit("did-start-navigation", { isMainFrame: true, isSameDocument: true });
+    expect(child.destroyed).toBe(false);
+  });
+});
+
+describe("focus and keep on top", () => {
+  it("focus restores a minimised window and focuses it", () => {
+    const { host, open } = setup();
+    host.prepare(SPEC);
+    const child = open("settings");
+    child.minimized = true;
+    host.focus("settings");
+    expect(child.restore).toHaveBeenCalled();
+    expect(child.focus).toHaveBeenCalled();
+  });
+
+  it("keep on top is per window and gone with it", () => {
+    const { host, open } = setup();
+    host.prepare(SPEC);
+    const child = open("settings");
+    host.setKeepOnTop("settings", true);
+    expect(child.onTop).toBe(true);
+    host.setKeepOnTop("settings", false);
+    expect(child.onTop).toBe(false);
+    host.setKeepOnTop("nope", true); // an unknown key does nothing
+  });
+});
+
+describe("the ending", () => {
+  it("hideAll saves and holds every window's place before hiding any; showAll shows them again", () => {
+    const { host, open, main } = setup();
+    const said: string[] = [];
+    host.prepare({ ...SPEC, remember: "state" });
+    const child = open("settings");
+    child.said.length = 0;
+    main.hide.mockImplementation(() => {
+      main.visible = false;
+      said.push("main hidden");
+    });
+    child.hide.mockImplementation(() => {
+      child.visible = false;
+      said.push("child hidden");
+    });
+    host.setMainPlace({
+      saveNow: () => said.push("main saved"),
+      hold: (on) => said.push(on ? "main held" : "main released"),
+    });
+    host.hideAll();
+    expect(said.slice(0, 2)).toEqual(["main saved", "main held"]);
+    expect(said.indexOf("main hidden")).toBeGreaterThan(1);
+    expect(said).toContain("child hidden");
+    host.showAll();
+    expect(main.visible && child.visible).toBe(true);
+  });
+
+  it("a window opened while the ending hides everything waits to be shown with the rest", () => {
+    const { host, open } = setup();
+    host.hideAll();
+    host.prepare(SPEC);
+    const child = open("settings");
+    expect(child.visible).toBe(false);
+    host.showAll();
+    expect(child.visible).toBe(true);
+  });
+});

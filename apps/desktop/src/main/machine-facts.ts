@@ -4,7 +4,7 @@
  * free of Electron so every machine's answer is unit-tested; `machineFacts` supplies the real run.
  */
 import { app } from "electron";
-import type { InstallKind, MachineFacts, Os } from "../shared/machine-facts.js";
+import type { InstallKind, MachineFacts, Os, WindowPlace } from "../shared/machine-facts.js";
 import { sandboxDisabled } from "./sandbox.js";
 
 export interface MachineInput {
@@ -13,6 +13,9 @@ export interface MachineInput {
   env: NodeJS.ProcessEnv;
   /** The app started with `--no-sandbox` (main/sandbox.ts). */
   sandboxOff: boolean;
+  /** Electron's `--ozone-platform` and `--ozone-platform-hint` switches, when given. */
+  ozonePlatform?: string;
+  ozonePlatformHint?: string;
 }
 
 export function osOf(platform: NodeJS.Platform): Os {
@@ -35,11 +38,26 @@ export function installOf(i: Omit<MachineInput, "sandboxOff">): InstallKind {
   return "installer";
 }
 
+/**
+ * Who places windows: on Linux, Electron 45 runs on Wayland where a Wayland display is there
+ * (`--ozone-platform-hint` is `auto` by default) unless X11 is asked for (the switch, the hint
+ * switch or `ELECTRON_OZONE_PLATFORM_HINT`); Wayland gives apps no global positions, so the
+ * compositor places windows there. Everywhere else the app does.
+ */
+export function windowPlaceOf(
+  i: Pick<MachineInput, "platform" | "env" | "ozonePlatform" | "ozonePlatformHint">,
+): WindowPlace {
+  if (osOf(i.platform) !== "linux" || !i.env.WAYLAND_DISPLAY) return "app";
+  const asked = i.ozonePlatform || i.ozonePlatformHint || i.env.ELECTRON_OZONE_PLATFORM_HINT;
+  return asked === "x11" ? "app" : "system";
+}
+
 export function machineFactsFrom(i: MachineInput): MachineFacts {
   return Object.freeze({
     os: osOf(i.platform),
     install: installOf(i),
     sandbox: i.sandboxOff ? "off" : "on",
+    windowPlace: windowPlaceOf(i),
   });
 }
 
@@ -52,6 +70,8 @@ export function machineFacts(): MachineFacts {
     isPackaged: app.isPackaged,
     env: process.env,
     sandboxOff: sandboxDisabled(),
+    ozonePlatform: app.commandLine.getSwitchValue("ozone-platform"),
+    ozonePlatformHint: app.commandLine.getSwitchValue("ozone-platform-hint"),
   });
   return read;
 }

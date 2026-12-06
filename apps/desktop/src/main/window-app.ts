@@ -11,7 +11,6 @@ import { diagnosticsDir } from "../diagnostics/index.js";
 import type { LastSession } from "../shared/bridge.js";
 import type { Notice } from "../shared/notices.js";
 import { coreSetting, coreSettings, LANGUAGE_ID } from "../shared/settings/core.js";
-import type { AppState } from "../shared/state-schema.js";
 import { type FileIo, REAL_IO, slowIo, traceIo } from "./atomic-file.js";
 import { beginSystemQuit, closeHeld, holdWindowClose, systemQuitting } from "./close-hold.js";
 import {
@@ -29,7 +28,6 @@ import {
   makeEndRun,
   TurnedBack,
 } from "./end-run.js";
-import { endingWindow } from "./ending-window.js";
 import {
   type BridgeHandlers,
   registerBridgeHandlers,
@@ -52,7 +50,7 @@ import {
   relaunchPlan,
 } from "./restart.js";
 import { handleSessionEnd } from "./session-end.js";
-import { clampBounds, SettingsService, SettingsStores } from "./settings.js";
+import { SettingsService, SettingsStores } from "./settings.js";
 import { DEFAULT_EXPORT_NAME } from "./settings-transfer.js";
 import { installSmokeHook, readyWhenShellMounts, smokeExit, smokeKeysFromEnv } from "./smoke.js";
 import { startApp } from "./start.js";
@@ -60,7 +58,14 @@ import { finishQuitWrites, flushBoundMs, hiddenWaitBoundMs, LOG_SLICE_MS } from 
 import { CreatesInFlight, endingCreates } from "./templates/creates-in-flight.js";
 import { resourceRoot } from "./templates/resource-dir.js";
 import { sweepStaleBuilds } from "./templates/stale-builds.js";
-import { createUiWindow } from "./ui-window.js";
+import { createUiWindow, PARTITION } from "./ui-window.js";
+import {
+  createWindowHost,
+  type HostWindowLike,
+  PLACE_DEBOUNCE_MS,
+  type WindowHost,
+} from "./window-host.js";
+import { placeOf, trackPlace } from "./window-place.js";
 
 export interface WindowAppOptions {
   /** Project folder from the command line. */
@@ -73,6 +78,10 @@ export interface WindowAppOptions {
   size?: { width: number; height: number };
   /** Exposes the window.__kinetic* test handles to the page. */
   testHooks?: boolean;
+  /** Tests on a private display: the extra windows are real (shown) windows, not off-screen
+      like the main one (an off-screen extra window has no size in Electron 45: no layout, input
+      or pixels). Only with `testHooks`. */
+  realExtraWindows?: boolean;
   /** Called with the folder of a later launch (the first instance keeps running). */
   onFolder?: (folder: string) => void;
   /** Tests: language files from this folder instead of the bundle's; needs `testHooks`. */
@@ -97,6 +106,8 @@ export interface RestartSeam {
 
 export interface WindowApp {
   window: BrowserWindow;
+  /** The extra windows the page opens (window-host.ts, ADR 0016). */
+  windows: WindowHost;
   /** How long each file step of the stores waits first (the slow-disk mode; 0 when off). */
   slowIoMs: number;
   /** What the endings so far logged as going wrong (a page that didn't save, a write still
@@ -135,6 +146,11 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   // The folder travels as additionalData (resolved by the second launch), not re-parsed from
   // argv, which Electron may extend or reorder with Chromium switches.
   let handlers: BridgeHandlers | undefined;
+  // the extra windows; made with the main window, below (the bridge asks for it later)
+  let windowHost: WindowHost | undefined;
+  // the app's quit is under way past its ending: every window may close (holdQuitForWrites's
+  // lettingGo sets it)
+  let quitting = false;
   // a launch during the ending turns it back (#147); the ending is made below
   let turnBack: () => void = () => {};
   const later = laterLaunches({
@@ -306,6 +322,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     settingsNotices: notices,
     io,
     getWindow: () => currentWindow,
+    windows: () => windowHost,
     onCrashSeen: () => clearFatalCrash(userData),
     localesDir,
     settingsFiles: settingsFileDialogs(o),
@@ -340,15 +357,22 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     diagnostics.log("warn", "Could not save settings", { error: String(e) });
     bridge.notify(SAVE_FAILED);
   };
+  // who places windows (a machine fact): on Wayland the compositor does, and a saved x/y is never
+  // passed (window-place.ts)
+  const placement = machineFacts().windowPlace;
+  const displays = () =>
+    screen.getAllDisplays().map((d) => ({ id: d.id, workArea: d.workArea, bounds: d.bounds }));
   const saved = settings.state.get().window;
+  // the main window's x/y is saved on every platform, as the mark that a place was saved at all
+  // (its size and maximized are what Wayland keeps)
   const hasSaved = saved.x !== undefined || saved.maximized;
-  const bounds = hasSaved
-    ? clampBounds(
-        saved,
-        screen.getAllDisplays().map((d) => ({ id: d.id, workArea: d.workArea })),
-        screen.getPrimaryDisplay().id,
-      )
+  const placed = hasSaved
+    ? placeOf(saved, displays(), screen.getPrimaryDisplay().id, placement)
     : undefined;
+  const bounds =
+    placed?.width !== undefined && placed.height !== undefined
+      ? { ...placed, width: placed.width, height: placed.height }
+      : undefined;
   const window = createUiWindow({
     ...(o.offscreen ? { offscreen: true } : {}),
     ...(o.hidden ? { hidden: true } : {}),
@@ -380,10 +404,48 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
         exit: (c) => app.exit(c),
       }),
   });
+  // the extra windows: made before the crash recovery, so a dead page's windows go before its reload
+  const host = createWindowHost({
+    main: () => (window.isDestroyed() ? undefined : (window as unknown as HostWindowLike)),
+    partition: PARTITION,
+    // under the test harness, as the main window (a child doesn't inherit off-screen)
+    ...(o.hidden
+      ? { test: { hidden: true } }
+      : o.offscreen && !(o.testHooks === true && o.realExtraWindows === true)
+        ? { test: { offscreen: true } }
+        : {}),
+    placement: () => placement,
+    displays,
+    primaryId: () => screen.getPrimaryDisplay().id,
+    displayOf: (r) => screen.getDisplayMatching(r).id,
+    savedPlace: (key) => settings.state.get().windows?.[key],
+    savePlace: (key, place) => {
+      void settings.state
+        .update({ windows: { ...settings.state.get().windows, [key]: place } })
+        .catch((e: unknown) => {
+          diagnostics.log("warn", "Could not save a window's place", { error: String(e) });
+        });
+    },
+    quitting: () => quitting,
+  });
+  windowHost = host;
   // Not did-finish-load: a page can load and still fail to start the UI.
   readyWhenShellMounts(ipcMain, window.webContents, smoke);
   recoverFromRendererCrash(window, userData, diagnostics, handlers);
-  const saveBounds = trackWindowState(window, settings, diagnostics);
+  // The main window's place: saved 300 ms after it moves (its x/y too, see hasSaved above).
+  const saveBounds = trackPlace(window, {
+    save: (p) => {
+      void settings.state
+        .update({ window: { ...p, maximized: p.maximized ?? false } })
+        .catch((e: unknown) => {
+          diagnostics.log("warn", "Could not save window state", { error: String(e) });
+        });
+    },
+    debounceMs: PLACE_DEBOUNCE_MS,
+    placement: "app",
+    displayOf: (r) => screen.getDisplayMatching(r).id,
+  });
+  host.setMainPlace(saveBounds);
   /**
    * The ending's last saves (`endRun`'s second step): the window's bounds, then every settings,
    * state and project-local write queued so far, in flight or folded, all within one bound
@@ -422,7 +484,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     lateAfterMs?: number;
   }) =>
     finishQuitWrites({
-      saveBounds: () => saveBounds.saveNow(),
+      saveBounds: () => host.saveAllNow(),
       // a create gets its share of the shown bound, not of a quit's hidden wait
       waits: [
         () => settings.whenWritten(),
@@ -447,9 +509,9 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
           throw new Error("Couldn't save the project's .kinetic/prefs.json");
       },
     });
-  // the window goes as the ending starts (the page saves hidden); it comes back if the app runs
-  // on after all
-  const duringEnding = endingWindow(window, saveBounds);
+  // every window goes as the ending starts (the page saves hidden); they come back if the app
+  // runs on after all
+  const duringEnding = { hide: () => host.hideAll(), runOn: () => host.showAll() };
   const runOn = () => {
     creates.reopen();
     markRunning(userData);
@@ -504,8 +566,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     { turnBack: ending.turnBack, aboutToExit: ending.aboutToExit },
   );
   // the close button is the quit: the ending runs while the page can still save (lettingGo: the
-  // quit's own close after the ending passes)
-  let quitting = false;
+  // quit's own close after the ending passes, the extra windows' closes too)
   holdQuitForWrites(
     app,
     () => {
@@ -552,8 +613,14 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     markCleanExit: () => markCleanExit(userData),
     flushSettings: () => {
       settings.flushSync(() => {
-        const window = saveBounds.now();
-        return window ? { window } : {};
+        const now = saveBounds.now();
+        const extra = host.statePlacesNow();
+        return {
+          ...(now ? { window: { ...now, maximized: now.maximized ?? false } } : {}),
+          ...(Object.keys(extra).length > 0
+            ? { windows: { ...settings.state.get().windows, ...extra } }
+            : {}),
+        };
       });
     },
     flushProjectPrefs: () => handlers.flushProjectPrefs(),
@@ -577,6 +644,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   });
   return {
     window,
+    windows: host,
     slowIoMs: slowMs,
     endingNotes: () => [...endingNotes],
     endRun,
@@ -629,67 +697,4 @@ function recoverFromRendererCrash(
     handlers.queueNotice(RESTARTED);
     win.webContents.reload();
   });
-}
-
-const SAVE_DEBOUNCE_MS = 300;
-
-/** Saves the window's position, size and maximized state 300 ms after the last change. */
-function trackWindowState(
-  win: BrowserWindow,
-  settings: SettingsService,
-  diagnostics: { log(level: "warn", msg: string, data?: Record<string, unknown>): void },
-): { saveNow(): void; now(): AppState["window"] | undefined; hold(on: boolean): void } {
-  let timer: NodeJS.Timeout | undefined;
-  let held = false;
-  const now = (): AppState["window"] | undefined => {
-    if (win.isDestroyed()) return undefined;
-    const b = win.getNormalBounds();
-    return {
-      x: b.x,
-      y: b.y,
-      width: b.width,
-      height: b.height,
-      maximized: win.isMaximized(),
-      displayId: screen.getDisplayMatching(b).id,
-    };
-  };
-  const save = () => {
-    timer = undefined;
-    const window = now();
-    if (!window) return;
-    void settings.state.update({ window }).catch((e: unknown) => {
-      diagnostics.log("warn", "Could not save window state", { error: String(e) });
-    });
-  };
-  const schedule = () => {
-    if (held) return;
-    if (timer) clearTimeout(timer);
-    timer = setTimeout(save, SAVE_DEBOUNCE_MS);
-  };
-  win.on("move", schedule);
-  win.on("resize", schedule);
-  win.on("maximize", schedule);
-  win.on("unmaximize", schedule);
-  win.on("close", () => {
-    if (timer) {
-      clearTimeout(timer);
-      save();
-    }
-  });
-  return {
-    /** The window's bounds right now, for a synchronous save (undefined once it is gone). */
-    now,
-    /** A debounced save, run now; it only queues its write (the quit's flush waits for it). */
-    saveNow() {
-      if (timer) {
-        clearTimeout(timer);
-        save();
-      }
-    },
-    /** On: what the window does is not saved (hidden for the ending, it may report no longer
-        being maximized); off: it is again. */
-    hold(on) {
-      held = on;
-    },
-  };
 }

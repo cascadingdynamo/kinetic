@@ -59,6 +59,12 @@ export const SLEEP_OPT_OUTS: Record<string, SleepOptOut> = {
     reason: MENU_WINDOW,
     lines: ["defineLayoutTests([[2259, 1271]]);"],
   },
+  "apps/desktop/test/integration/app-windows.test.ts": {
+    reason:
+      "the time is the measurement, in the page: a main-realm 100 ms timer must fire on time " +
+      "while the main page is hidden (backgroundThrottling off, ADR 0016).",
+    lines: ["setTimeout(tick, 100);", "setTimeout(tick, 100);"],
+  },
 };
 
 const POLL = "await new Promise((r) => setTimeout(r, 100));";

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   beginSystemQuit,
   closeHeld,
+  holdExtraWindowClose,
   holdWindowClose,
   setCloseHeld,
 } from "../../src/main/close-hold.js";
@@ -35,6 +36,70 @@ function fakeWindow() {
   return { win, wc, close, emit };
 }
 
+describe("an extra window's close (window-host.ts)", () => {
+  function fakeChild() {
+    const handlers: ((e: { preventDefault(): void }) => void)[] = [];
+    const win = {
+      isDestroyed: () => false,
+      on: (ev: string, fn: (e: { preventDefault(): void }) => void) => {
+        if (ev === "close") handlers.push(fn);
+      },
+    };
+    const close = () => {
+      const e = { preventDefault: vi.fn() };
+      for (const h of handlers) h(e);
+      return e.preventDefault.mock.calls.length > 0;
+    };
+    return { win, close };
+  }
+  const page = () => ({ isDestroyed: () => false, send: vi.fn(), on: vi.fn() });
+
+  it("a hold set from the page holds every registered window, naming each to the page", () => {
+    const wc = page();
+    const requested = vi.fn();
+    const a = fakeChild();
+    const b = fakeChild();
+    for (const [key, c] of [
+      ["settings", a],
+      ["panel:1", b],
+    ] as const)
+      holdExtraWindowClose(c.win as never, {
+        key,
+        page: () => wc as never,
+        passes: () => false,
+        requested: () => requested(key),
+      });
+    expect(closeHeld(a.win as never)).toBe(false);
+    setCloseHeld(wc as never, true);
+    try {
+      expect(closeHeld(a.win as never) && closeHeld(b.win as never)).toBe(true);
+      expect(a.close()).toBe(true);
+      expect(b.close()).toBe(true);
+      expect(wc.send).toHaveBeenCalledWith("window:closeBlocked", "settings");
+      expect(wc.send).toHaveBeenCalledWith("window:closeBlocked", "panel:1");
+      expect(requested).not.toHaveBeenCalled();
+    } finally {
+      setCloseHeld(wc as never, false);
+    }
+    // no question: the close is stopped and the page asked what it means
+    expect(a.close()).toBe(true);
+    expect(requested).toHaveBeenCalledWith("settings");
+  });
+
+  it("a close that passes (the page's own, the app's quit) is not stopped", () => {
+    const c = fakeChild();
+    const requested = vi.fn();
+    holdExtraWindowClose(c.win as never, {
+      key: "settings",
+      page: () => page() as never,
+      passes: () => true,
+      requested,
+    });
+    expect(c.close()).toBe(false);
+    expect(requested).not.toHaveBeenCalled();
+  });
+});
+
 describe("holding the window's close", () => {
   it("a held user close is stopped and brings the window and the question forward", () => {
     const { win, wc, close } = fakeWindow();
@@ -45,7 +110,7 @@ describe("holding the window's close", () => {
     expect(win.restore).toHaveBeenCalled();
     expect(win.show).toHaveBeenCalled();
     expect(win.focus).toHaveBeenCalled();
-    expect(wc.send).toHaveBeenCalledWith("window:closeBlocked");
+    expect(wc.send).toHaveBeenCalledWith("window:closeBlocked", "main");
   });
   it("an unheld close ends the app through its quit (the one ending, with the page still there); the quit's own close passes", () => {
     const { win, wc, close } = fakeWindow();

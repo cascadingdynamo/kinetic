@@ -35,6 +35,7 @@ import {
   registerTemplate,
   type TemplateDef,
 } from "../shared/templates/index.js";
+import { type WindowDisplay, WindowKeySchema, WindowSpecSchema } from "../shared/windows.js";
 import { type FileIo, REAL_IO } from "./atomic-file.js";
 import { setCloseHeld } from "./close-hold.js";
 import { findClipSource, openInEditor } from "./editor.js";
@@ -64,6 +65,7 @@ import {
 import { createProject, takenNames } from "./templates/create-project.js";
 import { CreatesInFlight } from "./templates/creates-in-flight.js";
 import { readNewProjectRequest } from "./templates/request.js";
+import type { WindowHost } from "./window-host.js";
 
 export interface BridgeServices {
   settings: SettingsService;
@@ -72,6 +74,9 @@ export interface BridgeServices {
   settingsNotices?: readonly Notice[] | undefined;
   /** The UI window, for projects opened by the app itself (launch folder, second launch). */
   getWindow?: () => BrowserWindow | undefined;
+  /** The window host (main/window-host.ts): the extra windows the page opens. Without it the
+      `windows:*` calls reject. */
+  windows?: () => WindowHostCalls | undefined;
   /** Reports, and where events from the UI page are written. */
   diagnostics?: Diagnostics | undefined;
   /** Where Output entries from the page are saved (this run's file). */
@@ -122,6 +127,25 @@ export interface BridgeServices {
       packaged app's `resources` folder. */
   resourceRoot?: string | undefined;
   packaged?: boolean | undefined;
+}
+
+/** What the `windows:*` calls ask of the window host. */
+export type WindowHostCalls = Pick<
+  WindowHost,
+  "prepare" | "close" | "focus" | "setKeepOnTop" | "displays"
+>;
+
+/**
+ * True only for a call from the main frame of the app's own UI window (`win`): the one check of
+ * "is this our page" for every bridge call that needs it. An extra window's page (no preload, so
+ * it cannot call at all), a subframe or any other page is refused.
+ */
+export function isAppPage(
+  e: Pick<IpcMainInvokeEvent | IpcMainEvent, "sender" | "senderFrame">,
+  win: BrowserWindow | undefined,
+): boolean {
+  if (!win || win.isDestroyed()) return false;
+  return e.sender === win.webContents && e.senderFrame === win.webContents.mainFrame;
 }
 
 /** The two file pickers of settings export and import: a path, or null when cancelled. */
@@ -202,6 +226,11 @@ const CHANNELS = [
   "window:isFullScreen",
   "window:setTitle",
   "window:setCloseHeld",
+  "windows:prepare",
+  "windows:close",
+  "windows:focus",
+  "windows:setKeepOnTop",
+  "windows:displays",
   "clipboard:writeText",
   "library:safeZones",
   "library:showSafeZonesFolder",
@@ -239,7 +268,8 @@ export function checkStatePatch(patch: unknown): Partial<AppState> {
   if (typeof patch !== "object" || patch === null || Array.isArray(patch))
     throw new Error("state:update expects an object");
   for (const key of Object.keys(patch)) {
-    if (key === "version" || !Object.hasOwn(StateSchema.shape, key))
+    // windows: the extra windows' places, which main alone keeps (window-host.ts)
+    if (key === "version" || key === "windows" || !Object.hasOwn(StateSchema.shape, key))
       throw new Error(`state:update: unknown field ${key}`);
   }
   checkPlainJson(patch, MAX_STATE_PATCH_BYTES, "state:update");
@@ -254,12 +284,8 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   const refuseWhileRestarting = (call: string) => {
     if (restarting) throw new Error(`${call}: Kinetic is restarting`);
   };
-  /** True only for a call from the main frame of the app's own UI window. */
-  const fromUi = (e: IpcMainInvokeEvent): boolean => {
-    const win = services.getWindow?.();
-    if (!win || win.isDestroyed()) return false;
-    return e.sender === win.webContents && e.senderFrame === win.webContents.mainFrame;
-  };
+  const fromUi = (e: IpcMainInvokeEvent | IpcMainEvent): boolean =>
+    isAppPage(e, services.getWindow?.());
   const requireUi = (e: IpcMainInvokeEvent, call: string) => {
     if (!fromUi(e)) throw new Error(`${call} is only available to the Kinetic window`);
   };
@@ -373,6 +399,41 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     if (typeof title !== "string") throw new Error("window:setTitle expects a string");
     BrowserWindow.fromWebContents(e.sender)?.setTitle(title.slice(0, 200));
   });
+  // ---- extra windows (ADR 0016, main/window-host.ts) ----
+  // The frame check of the whole window layer: a window opens only for a key prepared here, and
+  // only the main window's main frame may prepare one (Electron's open handler is told no frame).
+  const hostFor = (e: IpcMainInvokeEvent, call: string) => {
+    requireUi(e, call);
+    const host = services.windows?.();
+    if (!host) throw new Error(`${call}: no window host in this run`);
+    return host;
+  };
+  const keyOf = (key: unknown, call: string): string => {
+    const ok = WindowKeySchema.safeParse(key);
+    if (!ok.success) throw new Error(`${call} expects a window key`);
+    return ok.data;
+  };
+  ipcMain.handle("windows:prepare", (e, spec: unknown) => {
+    const host = hostFor(e, "windows:prepare");
+    const ok = WindowSpecSchema.safeParse(spec);
+    if (!ok.success) throw new Error("windows:prepare expects a window spec");
+    host.prepare(ok.data);
+  });
+  ipcMain.handle("windows:close", (e, key: unknown) => {
+    hostFor(e, "windows:close").close(keyOf(key, "windows:close"));
+  });
+  ipcMain.handle("windows:focus", (e, key: unknown) => {
+    hostFor(e, "windows:focus").focus(keyOf(key, "windows:focus"));
+  });
+  ipcMain.handle("windows:setKeepOnTop", (e, key: unknown, on: unknown) => {
+    const host = hostFor(e, "windows:setKeepOnTop");
+    const k = keyOf(key, "windows:setKeepOnTop");
+    if (typeof on !== "boolean") throw new Error("windows:setKeepOnTop expects true or false");
+    host.setKeepOnTop(k, on);
+  });
+  ipcMain.handle("windows:displays", (e): WindowDisplay[] =>
+    hostFor(e, "windows:displays").displays(),
+  );
   ipcMain.handle("clipboard:writeText", (e, text: unknown) => {
     requireUi(e, "clipboard:writeText");
     if (typeof text !== "string" || text.length > CLIPBOARD_MAX) {
@@ -414,17 +475,12 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     undefined,
     ["ui", "worker"],
   );
-  const fromUiFrame = (e: IpcMainEvent): boolean => {
-    const win = services.getWindow?.();
-    if (!win || win.isDestroyed()) return false;
-    return e.sender === win.webContents && e.senderFrame === win.webContents.mainFrame;
-  };
   ipcMain.on(DIAGNOSTICS_CHANNEL, (e, msg: unknown) => {
-    if (fromUiFrame(e)) relay.accept(msg, () => false);
+    if (fromUi(e)) relay.accept(msg, () => false);
   });
   // The preview worker's events, passed on by the page: always proc "worker", whatever they say.
   ipcMain.on(DIAGNOSTICS_WORKER_CHANNEL, (e, msg: unknown) => {
-    if (fromUiFrame(e)) relay.accept(asWorker(msg), () => false);
+    if (fromUi(e)) relay.accept(asWorker(msg), () => false);
   });
   let launchSession: LastSession | undefined = services.lastSession;
   ipcMain.handle("diagnostics:lastSession", (e): LastSession => {

@@ -6,7 +6,8 @@ type HookName =
   | "__kineticPreview"
   | "__kineticSettled"
   | "__kineticTest"
-  | "__kineticToasts";
+  | "__kineticToasts"
+  | "__kineticWindows";
 type HookTarget = { kinetic?: { app?: { testHooks?: boolean } } } & object;
 
 /** Puts `value` on the window as `name`, only when the bridge says test hooks are on. */
@@ -188,4 +189,84 @@ export function barrierIds(): { next(page: { page: string; markers: number }): n
       return sent;
     },
   };
+}
+
+/** What `openBlank` asks of main for a test window (defaults: a 400x300 window remembered nowhere). */
+export interface BlankWindowOptions {
+  remember?: "state" | "page" | "none";
+  size?: { width: number; height: number };
+  /** How long its page may take to load before `openBlank` fails, naming the window: the
+      harness's open bound (OPEN_WAIT_MS). Without it, `openBlank` waits for the load alone. */
+  loadMs?: number;
+}
+
+/**
+ * The extra-window test handles (`window.__kineticWindows`, ADR 0016), until the window registry
+ * (plan Task 3) opens real ones: `openBlank(key)` prepares a window with main and opens it as the
+ * registry will (`window.open` of the empty window page), resolving once its page has loaded;
+ * `get(key)` is its `Window`, which the harness's `a.win(key).ui` runs against; what main told
+ * the page about the windows (close requests, held closes, places) is recorded.
+ */
+export function installWindowsTestHook(target: Window = window): void {
+  const bridge = target.kinetic;
+  if (bridge?.app?.testHooks !== true || !bridge.windows) return;
+  const opened = new Map<string, Window>();
+  const closeRequests: string[] = [];
+  const closeBlocked: string[] = [];
+  const places: { key: string; place: unknown }[] = [];
+  bridge.windows.onCloseRequested((key) => closeRequests.push(key));
+  bridge.window.onCloseBlocked((key) => closeBlocked.push(key));
+  bridge.windows.onPlaceChanged((key, place) => places.push({ key, place }));
+  exposeForTests(
+    "__kineticWindows",
+    {
+      async openBlank(key: string, o: BlankWindowOptions = {}): Promise<boolean> {
+        const size = o.size ?? { width: 400, height: 300 };
+        await bridge.windows.prepare({
+          key,
+          title: key,
+          size,
+          min: { width: 200, height: 200 },
+          remember: o.remember ?? "none",
+        });
+        const w = target.open(`kinetic-ui://app/window.html#${key}`, key);
+        if (!w) return false;
+        opened.set(key, w);
+        // the first document is the initial about:blank; the window page replaces it
+        await new Promise<void>((resolve, reject) => {
+          const ready = () =>
+            w.location.pathname === "/window.html" && w.document.readyState === "complete";
+          if (ready()) {
+            resolve();
+            return;
+          }
+          // a hang bound, named: a window main destroyed or never loaded fails here, not later
+          const loadMs = o.loadMs;
+          const timer =
+            loadMs === undefined
+              ? undefined
+              : target.setTimeout(
+                  () =>
+                    reject(new Error(`openBlank(${key}): its page did not load in ${loadMs} ms`)),
+                  loadMs,
+                );
+          w.addEventListener(
+            "load",
+            () => {
+              if (timer !== undefined) target.clearTimeout(timer);
+              resolve();
+            },
+            { once: true },
+          );
+        });
+        return true;
+      },
+      get: (key: string) => opened.get(key),
+      close: (key: string) => bridge.windows.close(key),
+      closeRequests,
+      closeBlocked,
+      places,
+    },
+    target as never,
+  );
 }

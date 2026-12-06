@@ -42,7 +42,7 @@ import { MenuBar } from "./shell/MenuBar.js";
 import { toastTimers } from "./shell/Toasts.js";
 import { exposeSmokeTexts } from "./smoke-texts.js";
 import { useStore } from "./store.js";
-import { exposeForTests } from "./test-hooks.js";
+import { exposeForTests, installWindowsTestHook } from "./test-hooks.js";
 import { defineValueKind, defineValueType, requestValue } from "./values/index.js";
 
 // The window's own errors go to main (proc "ui"); main writes the report.
@@ -51,6 +51,8 @@ installUiDiagnostics(window);
 window.kinetic.app.onEnding(saveForEnding);
 // What the release smoke check reads: the shown text of the keys it names.
 exposeSmokeTexts(window);
+// The extra windows' test handles (test hooks only), until the window registry lands.
+installWindowsTestHook(window);
 
 // A handle for the integration tests (and devtools): the preview worker, the loaded project and
 // the store.

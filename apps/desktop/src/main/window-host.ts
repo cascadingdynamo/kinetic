@@ -1,0 +1,408 @@
+/**
+ * Main's window host (ADR 0016): the extra windows the page opens (Settings, pop-outs, the clean
+ * preview). One page draws every window: the page `prepare`s a window, then `window.open`s
+ * `kinetic-ui://app/window.html#<key>` and renders into it; main approves the open, dresses the
+ * window and owns what only main can do: its place, keep on top, its close, the ending and the
+ * page's crash. Free of Electron (it takes windows by their shape), so every rule is unit-tested.
+ *
+ * Trust: the frame check is made at `prepare` (an IPC call `isAppPage` takes only from the main
+ * window's main frame; Electron's open handler is told no opener frame). The open handler is the
+ * main window's only and allows a prepared key once, named as in its URL. Every child is locked
+ * down as the main window is: it opens nothing, navigates nowhere and attaches no webview.
+ */
+import type { Rect } from "../shared/state-schema.js";
+import { WINDOW_KEY, type WindowDisplay, type WindowSpec } from "../shared/windows.js";
+import { holdExtraWindowClose } from "./close-hold.js";
+import { type EndingEntry, endingWindow } from "./ending-window.js";
+import { WINDOW_BACKGROUND } from "./window-background.js";
+import {
+  type DisplayLike,
+  type Placement,
+  type PlaceTracker,
+  type PlaceWindow,
+  placeOf,
+  type SavedPlace,
+  trackPlace,
+} from "./window-place.js";
+
+export type { WindowSpec };
+
+/** The page every extra window loads: empty, served by the kinetic-ui scheme with the UI CSP. */
+export const WINDOW_URL = "kinetic-ui://app/window.html";
+
+/** How long after a window's last move or resize its place is saved. */
+export const PLACE_DEBOUNCE_MS = 300;
+
+// biome-ignore lint/suspicious/noExplicitAny: Electron's listeners take many shapes
+type Listener = (...a: any[]) => void;
+
+/** The part of a webContents the host uses (Electron's, or a test's). */
+export interface HostContentsLike {
+  isDestroyed(): boolean;
+  send(channel: string, ...args: unknown[]): void;
+  focus(): void;
+  on(ev: string, fn: Listener): unknown;
+  setWindowOpenHandler(h: (d: { url: string; frameName: string }) => OpenAnswer): void;
+  readonly mainFrame?: unknown;
+  readonly opener?: unknown;
+}
+
+/** The part of a BrowserWindow the host uses (Electron's, or a test's). */
+export interface HostWindowLike extends PlaceWindow {
+  readonly webContents: HostContentsLike;
+  on(ev: string, fn: Listener): unknown;
+  isVisible(): boolean;
+  isMinimized(): boolean;
+  show(): void;
+  hide(): void;
+  focus(): void;
+  restore(): void;
+  maximize(): void;
+  close(): void;
+  destroy(): void;
+  setAlwaysOnTop(on: boolean): void;
+}
+
+/** What the open handler answers (Electron's `WindowOpenHandlerResponse`, the parts used). */
+export type OpenAnswer =
+  | { action: "deny" }
+  | { action: "allow"; overrideBrowserWindowOptions: ChildOptions };
+
+/** What every window shows before the page paints (the main window's background). */
+const CHILD_LOOK = { backgroundColor: WINDOW_BACKGROUND } as const;
+
+/** The child's BrowserWindow options (a subset of Electron's). */
+export type ChildOptions = typeof CHILD_LOOK & ChildShape;
+interface ChildShape {
+  show: false;
+  title: string;
+  width: number;
+  height: number;
+  minWidth: number;
+  minHeight: number;
+  x?: number;
+  y?: number;
+  useContentSize?: boolean;
+  fullscreen?: boolean;
+  webPreferences: {
+    partition: string;
+    sandbox: true;
+    contextIsolation: true;
+    nodeIntegration: false;
+    nodeIntegrationInWorker: false;
+    spellcheck: false;
+    offscreen?: true;
+  };
+}
+
+export interface WindowHostDeps {
+  /** The main window (its page opens every extra window and hears their events). */
+  main(): HostWindowLike | undefined;
+  /** The UI session's partition (the main window's). */
+  partition: string;
+  /** Under the test harness, as the main window: off-screen, or never shown. */
+  test?: { offscreen?: boolean; hidden?: boolean };
+  /** The machine fact `windowPlace`. */
+  placement(): Placement;
+  displays(): readonly DisplayLike[];
+  primaryId(): number;
+  /** The display a rect is (mostly) on (`screen.getDisplayMatching`). */
+  displayOf?: (r: Rect) => number | undefined;
+  /** A `remember: "state"` window's place from state.json, and saving it there. */
+  savedPlace(key: string): SavedPlace | undefined;
+  savePlace(key: string, place: SavedPlace): void;
+  /** The app's quit is closing every window (after its ending): nothing is asked. */
+  quitting(): boolean;
+}
+
+export interface WindowHost {
+  /** The page announces a window before it opens it (the spec is checked by the caller). */
+  prepare(spec: WindowSpec): void;
+  /** The main window's open handler: allows a prepared key once, dressed; denies anything else. */
+  handleOpen(url: string, frameName: string): OpenAnswer;
+  /** A window the handler allowed was made (`did-create-window`): lock it down, place, show. */
+  adopt(key: string, win: HostWindowLike): void;
+  byKey(key: string): HostWindowLike | undefined;
+  keys(): string[];
+  focus(key: string): void;
+  setKeepOnTop(key: string, on: boolean): void;
+  /** The page closes a window (its answer to `closeRequested`, or its own close). */
+  close(key: string): void;
+  /** Every extra window goes at once (the page that drew them is gone or reloading). */
+  closeAll(): void;
+  /** The ending: every window's place saved and held, then every window hidden. */
+  hideAll(): void;
+  /** The app runs on after all: what `hideAll` hid comes back. */
+  showAll(): void;
+  /** The main window's place tracker, for the ending's save and hold. */
+  setMainPlace(t: Pick<PlaceTracker, "saveNow" | "hold">): void;
+  /** Every window's waiting place save, run now (the ending's writes step). */
+  saveAllNow(): void;
+  /** The `remember: "state"` windows' places now, for a synchronous save (Windows logoff). */
+  statePlacesNow(): Record<string, SavedPlace>;
+  /** The connected displays, for the page to choose one. */
+  displays(): WindowDisplay[];
+}
+
+interface Live {
+  win: HostWindowLike;
+  spec: WindowSpec;
+  place?: PlaceTracker | undefined;
+}
+
+const NO_PLACE: Pick<PlaceTracker, "saveNow" | "hold"> = { saveNow() {}, hold() {} };
+
+/** The key a URL opens, if it is the window page with nothing else (no query, no other path). */
+function keyOfUrl(url: string): string | undefined {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return undefined;
+  }
+  if (`${u.protocol}//${u.host}${u.pathname}` !== WINDOW_URL || u.search !== "") return undefined;
+  const key = u.hash.slice(1);
+  return WINDOW_KEY.test(key) ? key : undefined;
+}
+
+/** True when `opener` is `frame` (the same object, or the same process and routing id). */
+function sameFrame(opener: unknown, frame: unknown): boolean {
+  if (!opener || !frame) return false;
+  if (opener === frame) return true;
+  const a = opener as { processId?: unknown; routingId?: unknown };
+  const b = frame as { processId?: unknown; routingId?: unknown };
+  return (
+    typeof a.processId === "number" &&
+    typeof a.routingId === "number" &&
+    a.processId === b.processId &&
+    a.routingId === b.routingId
+  );
+}
+
+export function createWindowHost(deps: WindowHostDeps): WindowHost {
+  const prepared = new Map<string, WindowSpec>();
+  /** Allowed by the open handler, not yet made: the place it opens at. */
+  const opening = new Map<string, { spec: WindowSpec; place: Partial<SavedPlace> }>();
+  const live = new Map<string, Live>();
+  /** Keys the page closed itself: their close passes. */
+  const letGo = new Set<string>();
+  let mainPlace = NO_PLACE;
+  /** The ending has hidden every window: a window made meanwhile waits to be shown. */
+  let hiddenForEnding = false;
+  const waitingToShow = new Set<HostWindowLike>();
+  const page = () => {
+    const wc = deps.main()?.webContents;
+    return wc && !wc.isDestroyed() ? wc : undefined;
+  };
+  const send = (channel: string, ...args: unknown[]) => page()?.send(channel, ...args);
+
+  const closeAll = () => {
+    prepared.clear();
+    opening.clear();
+    for (const { win } of [...live.values()]) if (!win.isDestroyed()) win.destroy();
+    live.clear();
+  };
+
+  const ending = endingWindow((): EndingEntry[] => {
+    const main = deps.main();
+    return [
+      ...(main ? [{ win: main, bounds: mainPlace }] : []),
+      ...[...live.values()].map((l) => ({ win: l.win, bounds: l.place ?? NO_PLACE })),
+    ];
+  });
+
+  const host: WindowHost = {
+    prepare(spec) {
+      prepared.set(spec.key, spec);
+    },
+
+    handleOpen(url, frameName) {
+      const key = keyOfUrl(url);
+      const spec = key !== undefined ? prepared.get(key) : undefined;
+      if (!key || !spec || frameName !== key || live.has(key) || opening.has(key))
+        return { action: "deny" };
+      // single-use: a second open needs a second prepare
+      prepared.delete(key);
+      const placement = deps.placement();
+      const displays = deps.displays();
+      const full =
+        spec.fullScreenOn !== undefined
+          ? displays.find((d) => d.id === spec.fullScreenOn)
+          : undefined;
+      const saved = spec.place ?? (spec.remember === "state" ? deps.savedPlace(key) : undefined);
+      const place = full
+        ? placement === "app"
+          ? { ...(full.bounds ?? full.workArea) }
+          : {}
+        : placeOf(saved, displays, deps.primaryId(), placement);
+      opening.set(key, { spec, place });
+      const o: ChildOptions = {
+        show: false,
+        title: spec.title,
+        ...CHILD_LOOK,
+        width: place.width ?? spec.size.width,
+        height: place.height ?? spec.size.height,
+        minWidth: spec.min.width,
+        minHeight: spec.min.height,
+        // a default size is the page area; a saved place is the whole window (as the main one)
+        ...(place.width === undefined ? { useContentSize: true } : {}),
+        ...(place.x !== undefined && place.y !== undefined ? { x: place.x, y: place.y } : {}),
+        ...(full ? { fullscreen: true } : {}),
+        // no preload (no `window.kinetic` in the child), no zoomFactor (zoom is per origin: a
+        // child's own factor would set the main window's too, ADR 0016)
+        webPreferences: {
+          partition: deps.partition,
+          sandbox: true,
+          contextIsolation: true,
+          nodeIntegration: false,
+          nodeIntegrationInWorker: false,
+          spellcheck: false,
+          ...(deps.test?.offscreen ? { offscreen: true as const } : {}),
+        },
+      };
+      return { action: "allow", overrideBrowserWindowOptions: o };
+    },
+
+    adopt(key, win) {
+      const open = opening.get(key);
+      opening.delete(key);
+      const wc = win.webContents;
+      // locked down first, whatever happens next: it opens nothing and loads nothing else
+      wc.setWindowOpenHandler(() => ({ action: "deny" }));
+      // its one navigation is the open's own load of its page; a link or a script goes nowhere
+      const ownUrl = `${WINDOW_URL}#${key}`;
+      wc.on("will-navigate", (e: { preventDefault(): void; url?: string }, url?: string) => {
+        if ((e.url ?? url) !== ownUrl) e.preventDefault();
+      });
+      for (const ev of ["will-redirect", "will-attach-webview"])
+        wc.on(ev, (e: { preventDefault(): void }) => e.preventDefault());
+      const mainFrame = page()?.mainFrame;
+      if (!open || live.has(key) || !sameFrame(wc.opener, mainFrame)) {
+        // not one the main window's page opened: gone before it is ever seen
+        win.destroy();
+        return;
+      }
+      const { spec, place } = open;
+      const tracker =
+        spec.remember === "none"
+          ? undefined
+          : trackPlace(win, {
+              save:
+                spec.remember === "state"
+                  ? (p) => deps.savePlace(key, p)
+                  : (p) => send("windows:placeChanged", key, p),
+              debounceMs: PLACE_DEBOUNCE_MS,
+              placement: deps.placement(),
+              ...(deps.displayOf ? { displayOf: deps.displayOf } : {}),
+            });
+      live.set(key, { win, spec, place: tracker });
+      // the empty window page has no title of its own: the one main gave stays until the page
+      // names the window (its document's title)
+      win.on("page-title-updated", (e: { preventDefault(): void }, title: string) => {
+        if (title === "") e.preventDefault();
+      });
+      holdExtraWindowClose(win, {
+        key,
+        page,
+        passes: () => letGo.has(key) || deps.quitting(),
+        requested: () => send("windows:closeRequested", key),
+      });
+      win.on("closed", () => {
+        if (live.get(key)?.win === win) live.delete(key);
+        letGo.delete(key);
+        waitingToShow.delete(win);
+      });
+      if (place.maximized) win.maximize();
+      if (deps.test?.hidden) return;
+      if (hiddenForEnding) waitingToShow.add(win);
+      else win.show();
+    },
+
+    byKey: (key) => live.get(key)?.win,
+    keys: () => [...live.keys()],
+
+    focus(key) {
+      const l = live.get(key);
+      if (!l || l.win.isDestroyed()) return;
+      if (l.win.isMinimized()) l.win.restore();
+      if (!deps.test?.hidden) l.win.show();
+      l.win.focus();
+      l.win.webContents.focus();
+    },
+
+    setKeepOnTop(key, on) {
+      const l = live.get(key);
+      if (l && !l.win.isDestroyed()) l.win.setAlwaysOnTop(on);
+    },
+
+    close(key) {
+      const l = live.get(key);
+      if (!l || l.win.isDestroyed()) return;
+      letGo.add(key);
+      l.win.close();
+    },
+
+    closeAll,
+
+    hideAll() {
+      hiddenForEnding = true;
+      ending.hide();
+    },
+
+    showAll() {
+      hiddenForEnding = false;
+      ending.runOn();
+      for (const w of waitingToShow) if (!w.isDestroyed()) w.show();
+      waitingToShow.clear();
+    },
+
+    setMainPlace(t) {
+      mainPlace = t;
+    },
+
+    saveAllNow() {
+      mainPlace.saveNow();
+      for (const l of live.values()) l.place?.saveNow();
+    },
+
+    statePlacesNow() {
+      const out: Record<string, SavedPlace> = {};
+      for (const [key, l] of live) {
+        if (l.spec.remember !== "state") continue;
+        const p = l.place?.now();
+        if (p) out[key] = p;
+      }
+      return out;
+    },
+
+    displays() {
+      const main = deps.main();
+      const mainOn =
+        main && !main.isDestroyed() ? deps.displayOf?.(main.getNormalBounds()) : undefined;
+      const primary = deps.primaryId();
+      return deps.displays().map((d) => ({
+        id: d.id,
+        bounds: d.bounds ?? d.workArea,
+        workArea: d.workArea,
+        primary: d.id === primary,
+        hasMain: d.id === mainOn,
+      }));
+    },
+  };
+
+  // the main window's page opens windows only through the host
+  const main = deps.main();
+  if (main) {
+    const wc = main.webContents;
+    wc.setWindowOpenHandler((d) => host.handleOpen(d.url, d.frameName));
+    wc.on("did-create-window", (child: HostWindowLike, d: { frameName: string }) =>
+      host.adopt(d.frameName, child),
+    );
+    // every extra window belongs to the page that drew it: a reload or a dead renderer takes them
+    wc.on("did-start-navigation", (d: { isMainFrame?: boolean; isSameDocument?: boolean }) => {
+      if (d.isMainFrame && !d.isSameDocument) closeAll();
+    });
+    wc.on("render-process-gone", closeAll);
+  }
+  return host;
+}

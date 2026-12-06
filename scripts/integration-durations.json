@@ -33,6 +33,7 @@
     "app-space-rule.test.ts": 104,
     "app-tab-overflow.test.ts": 337,
     "app-values.test.ts": 316,
+    "app-windows.test.ts": 43,
     "bounds.test.ts": 30,
     "cli.test.ts": 23,
     "golden.test.ts": 1,

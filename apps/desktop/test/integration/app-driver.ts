@@ -6,6 +6,7 @@
 import { appendFileSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import {
+  BrowserWindow,
   clipboard,
   app as electronApp,
   ipcMain,
@@ -59,7 +60,25 @@ type Cmd =
   | { id: number; cmd: "crashRenderer" }
   | { id: number; cmd: "rendererPid" }
   | { id: number; cmd: "reload"; timeoutMs: number }
+  | { id: number; cmd: "windows" }
+  | { id: number; cmd: "allWindows" }
+  | { id: number; cmd: "mainThrottling" }
+  | { id: number; cmd: "win"; key: string; op: WinOp }
   | { id: number; cmd: "quit" };
+
+/** What a test does to one extra window (`a.win(key)`, app-harness.ts). */
+type WinOp =
+  | { op: "own"; js: string }
+  | { op: "input"; ev: AppInput }
+  | { op: "capture"; rect?: { x: number; y: number; width: number; height: number } }
+  | { op: "title" }
+  | { op: "close" }
+  | { op: "bounds" }
+  | { op: "setBounds"; bounds: { x: number; y: number; width: number; height: number } }
+  | { op: "focused" }
+  | { op: "url" }
+  | { op: "prefs" }
+  | { op: "zoom" };
 
 const send = (m: unknown) => process.send?.(m);
 /** The commands that act on the page the test built (refused once it is gone: see outsideLoss). */
@@ -298,6 +317,13 @@ startWindowApp({
   // KINETIC_WINDOW_MODE=hidden: a hidden normal window (GPU canvas, as the render host's), for
   // pixel comparisons with export; it gets no animation frames or input, unlike off-screen.
   ...(process.env.KINETIC_WINDOW_MODE === "hidden" ? { hidden: true } : { offscreen: true }),
+  // On a private display (the runner's kwin or Xvfb) or CI's Windows desktop, extra windows are
+  // real windows: an off-screen extra window has no size in Electron 45 (no layout, input or
+  // pixels). On a real display they stay off-screen, so nothing appears on anyone's screen.
+  ...(process.env.KINETIC_VDISPLAY_ACTIVE === "1" ||
+  (process.platform === "win32" && process.env.CI)
+    ? { realExtraWindows: true }
+    : {}),
   size,
   testHooks: process.env.KINETIC_TEST_HOOKS !== "0",
   ...(userDataDir ? { userDataDir } : {}),
@@ -541,6 +567,70 @@ startWindowApp({
       if (lenient && (e as { pageLost?: boolean }).pageLost) return "page lost";
       throw e;
     });
+  /** One step on an extra window (`a.win(key)`): its own page, its input, its pixels. */
+  const winStep = async (key: string, o: WinOp): Promise<unknown> => {
+    const w = app.windows.byKey(key) as BrowserWindow | undefined;
+    if (!w || w.isDestroyed()) throw new Error(`win(${key}): no such window`);
+    const cwc = w.webContents;
+    switch (o.op) {
+      case "own":
+        // the window's own realm (not the opener's, where the page draws it)
+        return await cwc.executeJavaScript(o.js);
+      case "input":
+        // an off-screen window never focused gets no real input (ADR 0016, answer 6)
+        if (!cwc.isFocused()) {
+          w.focus();
+          cwc.focus();
+        }
+        cwc.sendInputEvent(o.ev);
+        return { ok: true };
+      case "capture": {
+        const image = await cwc.capturePage(o.rect);
+        // Electron 45: an off-screen extra window captures empty and sends no paint events
+        // (ADR 0016, answer 6); a test reads its DOM instead
+        if (image.isEmpty())
+          throw new Error(
+            `win(${key}).capture: the image is empty (an off-screen extra window can't be captured in Electron 45; read its DOM instead)`,
+          );
+        return image.toPNG().toString("base64");
+      }
+      case "title":
+        return w.getTitle();
+      case "close":
+        // as the OS's close button does; a close the host holds leaves it open
+        w.close();
+        return { open: !w.isDestroyed() };
+      case "bounds":
+        return w.getBounds();
+      case "setBounds":
+        w.setBounds(o.bounds);
+        return w.getBounds();
+      case "focused":
+        return w.isFocused() || cwc.isFocused();
+      case "url":
+        return cwc.getURL();
+      case "prefs": {
+        // not in Electron's typings, but there at run time (the spike read it the same way)
+        const p =
+          (
+            cwc as unknown as {
+              getLastWebPreferences?(): Electron.WebPreferences & { partition?: string };
+            }
+          ).getLastWebPreferences?.() ?? {};
+        return {
+          preload: p.preload ?? "",
+          sandbox: p.sandbox,
+          contextIsolation: p.contextIsolation,
+          nodeIntegration: p.nodeIntegration,
+          partition: p.partition,
+          offscreen: cwc.isOffscreen(),
+          sameSession: cwc.session === wc.session,
+        };
+      }
+      case "zoom":
+        return cwc.getZoomFactor();
+    }
+  };
   const handle = async (c: Cmd): Promise<unknown> => {
     // the page the test built is gone (see outsideLoss): no page step can go on from it
     if (outsideLoss && PAGE_STEPS.has(c.cmd)) throw pageLost(`${c.cmd}: ${outsideLoss}`);
@@ -706,6 +796,15 @@ startWindowApp({
         return { ok: true };
       case "rendererPid":
         return wc.getOSProcessId();
+      case "windows":
+        return app.windows.keys();
+      case "allWindows":
+        // every window of the app, extra ones and any the host should have refused
+        return BrowserWindow.getAllWindows().filter((w) => !w.isDestroyed()).length;
+      case "mainThrottling":
+        return wc.getBackgroundThrottling();
+      case "win":
+        return await winStep(c.key, c.op);
       case "quit":
         throw new Error("quit is answered by the app's quit itself");
     }
