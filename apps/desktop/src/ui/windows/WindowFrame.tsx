@@ -10,7 +10,8 @@
 
 import { useEffect, useRef } from "react";
 import { installKeyHandler } from "../commands/registry.js";
-import { trackFocusModality } from "../look/kit/focus-modality.js";
+import { focusTopDialog, TABBABLE } from "../look/kit/Dialog.js";
+import { setFocusFallback, trackFocusModality } from "../look/kit/focus-modality.js";
 import { hostWindowContext } from "../look/kit/host-window.js";
 import { trackKeystrokes } from "../look/kit/keystroke.js";
 import { BlockedScrim, useBlockedContent } from "../shell/BlockedScrim.js";
@@ -40,6 +41,18 @@ export function WindowFrame({
   }, [win, windowKey]);
   const content = useRef<HTMLDivElement>(null);
   useBlockedContent(windowKey, content);
+  // where the keyboard goes when focus would land on this window's body: its top dialog, else its
+  // first control (never another window's: review F7)
+  useEffect(
+    () =>
+      setFocusFallback(() => {
+        if (focusTopDialog(win.document)) return true;
+        const first = content.current?.querySelector<HTMLElement>(TABBABLE);
+        first?.focus();
+        return first !== null && first !== undefined && win.document.activeElement === first;
+      }, win.document),
+    [win],
+  );
   const toasts = useStore((s) => s.toasts);
   const dismiss = useStore((s) => s.dismissToast);
   const Content = kind.component;

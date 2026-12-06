@@ -71,7 +71,8 @@ export interface DialogProps {
 let shown = 0;
 
 /** What may take the focus in a dialog when nothing is marked `data-autofocus`. */
-const TABBABLE =
+/** What Tab reaches. */
+export const TABBABLE =
   "button:not([disabled]), [href], input:not([disabled]):not([type=hidden]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])";
 /** The dialog's close X: the fallback's choice only when no other control takes the focus. */
 const CLOSE_X = "[data-dialog-close]";
