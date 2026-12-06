@@ -54,6 +54,7 @@ function makeDoc() {
             ],
           },
           { id: "c2", component: "Rect", from: 20, duration: 10, props: { w: 2, h: 2 } },
+          { id: "c3", component: "Rect", from: 40, duration: 5, props: {}, transform: 7 },
         ],
       },
       {
@@ -285,6 +286,9 @@ describe("the store's selection", () => {
       at("c2", "transform", "nope"),
       at("s1", "props", "w"),
       at("c1", "modifiers", "m9", "props", "radius"),
+      // a reserved name and a transform that is not an object: the operations refuse both
+      at("c2", "props", "__proto__"),
+      at("c3", "transform", "x"),
     ]) {
       sel.setSelection(bad);
       expect(sel.getSelection()).toEqual(EMPTY_SELECTION);
@@ -322,7 +326,7 @@ describe("the store's selection", () => {
     answer();
     expect(await done).toBe(false);
     const shown = store.useStore.getState().project?.load.project as Doc;
-    expect(trackOf(shown, 0).clips.map((c) => c.id)).toEqual(["c1", "c2"]);
+    expect(trackOf(shown, 0).clips.map((c) => c.id)).toEqual(["c1", "c2", "c3"]);
     expect(sel.getSelection()).toEqual(S({ clips: ["c2"] }));
   });
 

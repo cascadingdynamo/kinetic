@@ -5,8 +5,7 @@
  * agent read the same shape.
  */
 
-import { TRANSFORM_KEYS } from "@kinetic/engine";
-import { eachKeyframeId } from "@kinetic/project";
+import { eachKeyframeId, valuePathProblem } from "@kinetic/project";
 
 /**
  * The selection: plain, serialisable data that names things by their ids in project.json (never
@@ -106,19 +105,6 @@ export function primaryClip(s: Selection): string | undefined {
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
 
-/** Whether `path` names a value the clip has (set or at its default). */
-function hasValue(clip: Obj, visual: boolean, path: readonly string[]): boolean {
-  if (!visual) return false;
-  if (path.length === 2 && path[0] === "props") return isObj(clip.props);
-  if (path.length === 2 && path[0] === "transform")
-    return (TRANSFORM_KEYS as readonly string[]).includes(path[1] as string);
-  if (path.length === 4 && path[0] === "modifiers" && path[2] === "props") {
-    const mods = Array.isArray(clip.modifiers) ? clip.modifiers : [];
-    return mods.some((m) => isObj(m) && m.id === path[1] && isObj(m.props));
-  }
-  return false;
-}
-
 /**
  * `s` without the ids `doc` (a project.json document, or null for none open) doesn't hold: a
  * removed clip, track or keyframe, and a focused value whose clip or path is gone (a keyframe or
@@ -131,25 +117,26 @@ export function pruneSelection(s: Selection, doc: unknown): Selection {
   if (isEmptySelection(s)) return EMPTY_SELECTION;
   const tracks = isObj(doc) && Array.isArray(doc.tracks) ? doc.tracks.filter(isObj) : [];
   const trackIds = new Set<unknown>();
-  const clips = new Map<unknown, { clip: Obj; visual: boolean }>();
+  const clips = new Map<unknown, { clip: Obj; kind: unknown }>();
   for (const t of tracks) {
     trackIds.add(t.id);
     if (!Array.isArray(t.clips)) continue;
-    for (const c of t.clips)
-      if (isObj(c)) clips.set(c.id, { clip: c, visual: t.kind === "visual" });
+    for (const c of t.clips) if (isObj(c)) clips.set(c.id, { clip: c, kind: t.kind });
   }
   let keyframeIds: Set<unknown> | undefined;
   if (s.keyframes.length > 0) {
     keyframeIds = new Set();
-    for (const { clip, visual } of clips.values())
-      if (visual) eachKeyframeId(clip, (id) => keyframeIds?.add(id));
+    for (const { clip, kind } of clips.values())
+      if (kind === "visual") eachKeyframeId(clip, (id) => keyframeIds?.add(id));
   }
   const keptClips = s.clips.filter((id) => clips.has(id));
   const keptKeys = s.keyframes.filter((id) => keyframeIds?.has(id));
   const trackGone = s.track !== undefined && !trackIds.has(s.track);
   const fv = s.focusedValue;
   const at = fv ? clips.get(fv.clip) : undefined;
-  const valueGone = fv !== undefined && !(at && hasValue(at.clip, at.visual, fv.path));
+  // the operations' own value-path rule, so a focused value is one an edit could reach
+  const valueGone =
+    fv !== undefined && !(at && valuePathProblem(at.clip, at.kind, fv.path) === null);
   if (
     keptClips.length === s.clips.length &&
     keptKeys.length === s.keyframes.length &&
