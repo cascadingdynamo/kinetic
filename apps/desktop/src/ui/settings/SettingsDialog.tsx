@@ -56,12 +56,8 @@ import { SearchField } from "../look/kit/SearchField.js";
 import { SectionList, type SectionListItem, sectionTabId } from "../look/kit/SectionList.js";
 import { SegmentedControl } from "../look/kit/SegmentedControl.js";
 import { Announce } from "../look/kit/VisuallyHidden.js";
-import {
-  type Feedback,
-  resetSayLater,
-  resetWithUndo,
-  routeFeedback,
-} from "../settings/feedback.js";
+import { useStore } from "../store.js";
+import { type Feedback, resetSayLater, resetWithUndo, routeFeedback } from "./feedback.js";
 import {
   getValue,
   isChanged,
@@ -69,19 +65,12 @@ import {
   listSettings,
   restartPending,
   subscribeSettings,
-} from "../settings/registry.js";
-import { promptAfterSettings, restartAfterwards } from "../settings/restart.js";
-import { FOCUSABLE, ReadOnlyRow, SettingRow } from "../settings/SettingRow.js";
-import {
-  isEmptyQuery,
-  matchesWords,
-  parseQuery,
-  searchSettings,
-  textsOf,
-} from "../settings/search.js";
-import { fromExtension, keyText, rowsOf, visibleSections } from "../settings/text.js";
-import { useTimeFormat } from "../settings/time-format.js";
-import { useStore } from "../store.js";
+} from "./registry.js";
+import { promptAfterSettings, restartAfterwards } from "./restart.js";
+import { FOCUSABLE, ReadOnlyRow, SettingRow } from "./SettingRow.js";
+import { isEmptyQuery, matchesWords, parseQuery, searchSettings, textsOf } from "./search.js";
+import { fromExtension, keyText, rowsOf, visibleSections } from "./text.js";
+import { useTimeFormat } from "./time-format.js";
 
 /** The Project tab's section of read-only video facts (not settings until M3). */
 const VIDEO = "video";

@@ -2,7 +2,7 @@ import type { StringEntry } from "../types.js";
 
 /** English strings, area: The Settings dialog. Merged with the other areas in ./index.ts. */
 export const settingsDialog = {
-  // The Settings dialog (shell/SettingsDialog.tsx, settings/SettingRow.tsx, settings/controls.tsx)
+  // The Settings dialog (settings/SettingsDialog.tsx, settings/SettingRow.tsx, settings/controls.tsx)
   "settings.dialog.title": {
     text: "Settings",
     slot: "title",

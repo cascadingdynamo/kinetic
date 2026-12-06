@@ -897,20 +897,6 @@ const FOREIGN_CLASS_OPT_OUTS: Record<string, OptOut> = {
     "moved in this branch (#258): the panel frame",
   'shell/Dock.tsx: <div ref={ref} className="k-dock-host" data-dock />':
     "moved in this branch (#258): the dock host",
-  'shell/SettingsDialog.tsx: className="k-settings-group"':
-    "moved in this branch (#258): the Settings dialog",
-  'shell/SettingsDialog.tsx: <h3 id={`${paneId}-group-${s.id}`} className="k-settings-group-title">':
-    "moved in this branch (#258): the Settings dialog",
-  'shell/SettingsDialog.tsx: className="k-settings"':
-    "moved in this branch (#258): the Settings dialog",
-  'shell/SettingsDialog.tsx: <div className="k-settings-main">':
-    "moved in this branch (#258): the Settings dialog",
-  'shell/SettingsDialog.tsx: <div className="k-settings-nav">':
-    "moved in this branch (#258): the Settings dialog",
-  'shell/SettingsDialog.tsx: className="k-settings-pane"':
-    "moved in this branch (#258): the Settings dialog",
-  'shell/SettingsDialog.tsx: <span className="k-settings-swatch" style={{ backgroundColor: f.swatch }} />':
-    "moved in this branch (#258): the Settings dialog",
 };
 
 const KIT_CSS_OPT_OUTS: Record<string, OptOut> = {

@@ -30,8 +30,13 @@ import {
   registerSetting,
 } from "../../src/ui/settings/registry.js";
 import { rowBadges, SettingRow } from "../../src/ui/settings/SettingRow.js";
+import {
+  nextSaid,
+  openView,
+  SettingsDialog,
+  tabView,
+} from "../../src/ui/settings/SettingsDialog.js";
 import { controlKind, valueText, visibleSections } from "../../src/ui/settings/text.js";
-import { nextSaid, openView, SettingsDialog, tabView } from "../../src/ui/shell/SettingsDialog.js";
 import { useStore } from "../../src/ui/store.js";
 
 const UI_SCALE = coreSetting("kinetic.appearance.uiScale", "number");
