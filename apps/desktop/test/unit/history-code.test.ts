@@ -154,14 +154,16 @@ describe("code entries", () => {
     expect(h.historyEntries()).toHaveLength(0);
   });
 
-  it("an Undo over a file changed since is refused with one toast; the entry stays", async () => {
+  it("an Undo over a file changed since is refused with one toast; the entry stays, stale", async () => {
     await h.applyCodeChange(write("components/A.ts", "a1\n", "a2\n"), { by: "you" });
     writeFileSync(join(dir, "components", "A.ts"), "theirs\n");
     await h.undo();
     expect(code("components/A.ts")).toBe("theirs\n");
     expect(store.useStore.getState().toasts.map((t) => t.tone)).toEqual(["bad"]);
     expect(output.some((l) => l.includes("changed on disk"))).toBe(true);
-    expect(h.canUndo()).toBe(true);
+    // it can't be undone now: Undo goes past it (nothing else here)
+    expect(h.historyEntries()).toHaveLength(1);
+    expect(h.canUndo()).toBe(false);
     expect(h.canRedo()).toBe(false);
   });
 
@@ -235,5 +237,102 @@ describe("code entries", () => {
     h.clearHistory();
     await asked;
     expect(h.historyEntries()).toHaveLength(0);
+  });
+
+  it("a code Undo refused because the file changed since goes stale: the next Undo goes past it", async () => {
+    await h.applyOp(set(1), "you");
+    await h.applyCodeChange(write("components/A.ts", "a1\n", "a2\n"), { by: "you" });
+    writeFileSync(join(dir, "components", "A.ts"), "theirs\n");
+    await h.undo(); // refused: one toast
+    expect(store.useStore.getState().toasts).toHaveLength(1);
+    const codeEntry = h.historyEntries().find((e) => typeof e.target === "object");
+    expect(codeEntry).toMatchObject({ stale: true });
+    expect(codeEntry?.code).toBeUndefined();
+    expect(h.canUndo()).toBe(true);
+    await h.undo(); // the project entry below
+    expect(pref()).toBeUndefined();
+    expect(code("components/A.ts")).toBe("theirs\n");
+    expect(store.useStore.getState().toasts).toHaveLength(1);
+    expect(h.canUndo()).toBe(false);
+  });
+
+  it("Undo back past a stale code entry takes the project entries under it back", async () => {
+    await h.applyOp(set(1), "you");
+    await h.applyCodeChange(write("components/A.ts", "a1\n", "a2\n"), { by: "you" });
+    await h.applyOp(set(2), "you");
+    rmSync(join(dir, "components", "A.ts"));
+    const first = h.historyEntries()[0];
+    await h.undoTo(first?.id ?? -1);
+    expect(pref()).toBeUndefined();
+    expect(h.canUndo()).toBe(false);
+  });
+
+  it("saves of one file by one author join one entry while they keep coming", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(1_000_000);
+      await h.applyCodeChange(write("components/A.ts", "a1\n", "a2\n"), { by: "you" });
+      vi.setSystemTime(1_000_000 + h.CODE_MERGE_GAP_MS - 1);
+      await h.applyCodeChange(write("components/A.ts", "a2\n", "a3\n"), { by: "you" });
+      expect(h.historyEntries()).toHaveLength(1);
+      // another author, or a change in between, starts a new entry
+      await h.applyCodeChange(write("components/A.ts", "a3\n", "ag\n"), { by: "agent:x" });
+      await h.applyCodeChange(write("components/A.ts", "ag\n", "a4\n"), { by: "you" });
+      expect(h.historyEntries()).toHaveLength(3);
+      // a pause longer than the gap starts a new one too
+      vi.setSystemTime(Date.now() + h.CODE_MERGE_GAP_MS + 1);
+      await h.applyCodeChange(write("components/A.ts", "a4\n", "a5\n"), { by: "you" });
+      expect(h.historyEntries()).toHaveLength(4);
+      await h.undo();
+      expect(code("components/A.ts")).toBe("a4\n");
+      await h.undo();
+      expect(code("components/A.ts")).toBe("ag\n");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("one entry never spans more than its span, however steadily the saves come", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      let now = 2_000_000;
+      vi.setSystemTime(now);
+      let text = "a1\n";
+      for (let i = 0; now - 2_000_000 <= h.CODE_MERGE_SPAN_MS + h.CODE_MERGE_GAP_MS; i++) {
+        const next = `s${i}\n`;
+        await h.applyCodeChange(write("components/A.ts", text, next), { by: "you" });
+        text = next;
+        now += h.CODE_MERGE_GAP_MS - 1;
+        vi.setSystemTime(now);
+      }
+      expect(h.historyEntries().length).toBe(2);
+      await h.undo();
+      await h.undo();
+      expect(code("components/A.ts")).toBe("a1\n");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("past the code history's size, the oldest code entries go stale (one Output line)", async () => {
+    h.setCodeHistoryCap(40);
+    const big = (c: string) => `${c.repeat(10)}\n`; // 11 characters: 22 bytes held
+    writeFileSync(join(dir, "components", "A.ts"), big("a"));
+    await h.applyCodeChange(write("components/A.ts", big("a"), "x\n"), { by: "you" });
+    await h.applyOp(set(1), "you");
+    await h.applyCodeChange(
+      { kind: "create", file: "components/B.ts", text: big("c") },
+      { by: "you" },
+    );
+    expect(h.historyEntries().filter((e) => e.stale)).toHaveLength(0);
+    await h.applyCodeChange(write("components/B.ts", big("c"), big("d")), { by: "agent:x" });
+    const stale = h.historyEntries().filter((e) => e.stale);
+    expect(stale.map((e) => e.target)).toEqual([{ file: "components/A.ts" }]);
+    expect(output.filter((l) => l.includes("can no longer be undone"))).toHaveLength(1);
+    // Undo: B's create is refused (the agent changed B since) and goes stale; then the project
+    // entry, past the stale A entry
+    await h.undo();
+    await h.undo();
+    expect(pref()).toBeUndefined();
   });
 });

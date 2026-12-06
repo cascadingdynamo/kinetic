@@ -99,6 +99,20 @@ type Exact = { before: string; after: string };
 /** Repeated changes on one target this close together join one entry (spec §4.3). */
 export const MERGE_WINDOW_MS = 1000;
 
+/** Saves of one code file by one author this close together join one entry (the editor saves
+    after each pause in typing; one Undo per save would be far too fine). */
+export const CODE_MERGE_GAP_MS = 10_000;
+/** ...as long as the entry is younger than this, so one Undo never takes back a long session. */
+export const CODE_MERGE_SPAN_MS = 60_000;
+/** The most text the code entries keep for Undo and Redo (UTF-16 bytes, as the page holds it):
+    past it, the oldest go stale. A save keeps the file's whole text from before (up to 1 MiB). */
+const CODE_HISTORY_BYTES = 64 * 1024 * 1024;
+let codeHistoryCap = CODE_HISTORY_BYTES;
+/** Sets the code history's size (tests); `undefined` puts the default back. */
+export function setCodeHistoryCap(bytes: number | undefined): void {
+  codeHistoryCap = bytes ?? CODE_HISTORY_BYTES;
+}
+
 export interface Entry {
   readonly id: number;
   /** What was asked, in order (several, once merged). */
@@ -119,6 +133,12 @@ export interface Entry {
   /** A code entry's change (main's code files service): while done, the change that undoes it;
       while undone, the one that redoes it. Its `calls` and `inverse` are empty. */
   code?: CodeChange;
+  /** A code entry that can no longer be undone or redone (its file changed since, or it was
+      dropped from the code history's size): kept in the list, passed by Undo and Redo. */
+  stale?: true;
+  /** When a code entry's first save was made (ms): saves that keep coming join it, up to
+      `CODE_MERGE_SPAN_MS` from here. */
+  startedAt?: number;
   /** The values it changed (main's answer): what conflicts are told by. */
   touched: Touched[];
   exact?: Exact;
@@ -732,22 +752,34 @@ export function applyCodeChange(
     if ("refusal" in r || mine !== era) return r;
     if (r.touched.length > 0) {
       const track = trackOf(o.by);
-      // a new change on a track ends that track's redo
-      entries = entries.filter((e) => e.track !== track || e.undoneSeq === undefined);
-      undoneKept = undoneKept.filter((k) => trackOf(k.o.by) !== track);
-      insert({
-        id: nextId++,
-        calls: [],
-        inverse: [],
-        by: o.by,
-        track,
-        ...(o.label ? { label: o.label } : {}),
-        target: { file: fileOf(change) },
-        code: r.undo,
-        touched: r.touched,
-        at: Date.now(),
-        seq: codeSeq(),
-      });
+      const now = Date.now();
+      const last = joinable(change, track, o.by, now);
+      if (last?.code?.kind === "write" && r.undo.kind === "write") {
+        // the same entry, now taking the file back from this save: the first text, the new hash
+        last.code = { ...last.code, expect: r.undo.expect };
+        last.touched = mergeTouched(last.touched, r.touched);
+        last.at = now;
+        last.seq = codeSeq();
+      } else {
+        // a new change on a track ends that track's redo
+        entries = entries.filter((e) => e.track !== track || e.undoneSeq === undefined);
+        undoneKept = undoneKept.filter((k) => trackOf(k.o.by) !== track);
+        insert({
+          id: nextId++,
+          calls: [],
+          inverse: [],
+          by: o.by,
+          track,
+          ...(o.label ? { label: o.label } : {}),
+          target: { file: fileOf(change) },
+          code: r.undo,
+          touched: r.touched,
+          at: now,
+          startedAt: now,
+          seq: codeSeq(),
+        });
+      }
+      capCodeHistory();
       notifyAll(codeListeners, "history code", change);
       changed();
     }
@@ -755,8 +787,70 @@ export function applyCodeChange(
   });
 }
 
+/**
+ * The entry a save of `change` joins, or undefined: the track's newest entry is a write of the
+ * same file by the same author, its last save within `CODE_MERGE_GAP_MS` and its first within
+ * `CODE_MERGE_SPAN_MS`, nothing written since (main's writes, any other entry, an undo) and
+ * nothing to redo. Merged across anything else, one Undo would take that back too.
+ */
+function joinable(change: CodeChange, track: Track, by: ChangeBy, now: number): Entry | undefined {
+  if (change.kind !== "write") return undefined;
+  const last = undoStack(track).at(-1);
+  if (
+    !last?.code ||
+    last.code.kind !== "write" ||
+    typeof last.target !== "object" ||
+    last.target.file !== change.file ||
+    last.by !== by ||
+    now - last.at > CODE_MERGE_GAP_MS ||
+    now - (last.startedAt ?? last.at) > CODE_MERGE_SPAN_MS ||
+    redoStack(track).length > 0 ||
+    Math.floor(last.seq) !== clock ||
+    entries.some((e) => e !== last && (e.seq > last.seq || (e.undoneSeq ?? -1) > last.seq))
+  )
+    return undefined;
+  return last;
+}
+
+const mergeTouched = (a: Touched[], b: Touched[]): Touched[] => {
+  const seen = new Set(a.map((x) => JSON.stringify(x)));
+  return [...a, ...b.filter((x) => !seen.has(JSON.stringify(x)))];
+};
+
+/** What a code entry holds for Undo or Redo (UTF-16 bytes). */
+const codeBytes = (e: Entry) => (e.code && "text" in e.code ? e.code.text.length * 2 : 0);
+
+/** Makes the oldest code entries stale while the text they hold is over the cap (one Output
+    line when any did). */
+function capCodeHistory(): void {
+  let total = entries.reduce((n, e) => n + codeBytes(e), 0);
+  if (total <= codeHistoryCap) return;
+  const oldest = entries
+    .filter((e) => codeBytes(e) > 0)
+    .sort((a, b) => (a.undoneSeq ?? a.seq) - (b.undoneSeq ?? b.seq));
+  let dropped = 0;
+  for (const e of oldest) {
+    if (total <= codeHistoryCap) break;
+    total -= codeBytes(e);
+    goStale(e);
+    dropped++;
+  }
+  appendOutput({
+    level: "info",
+    source: "Code",
+    text: `${dropped} older code change(s) can no longer be undone: the history keeps at most ${codeHistoryCap / 1024 / 1024} MiB of code text.`,
+  });
+}
+
+/** Undo and Redo pass `e` from now on; it stays in the list. */
+function goStale(e: Entry): void {
+  delete e.code;
+  e.stale = true;
+}
+
 /** Undoes or redoes a code entry: runs its change through main. False when main refused (one
-    toast, the cause in Output; the entry stays as it was). */
+    toast, the cause in Output). Refused because the file changed since or is gone, the entry goes
+    stale, so the next Undo goes past it; any other refusal (a disk error) leaves it as it was. */
 async function flipCode(e: Entry, step: "undo" | "redo", mine: number): Promise<boolean> {
   const change = e.code;
   if (!change) return false;
@@ -769,11 +863,17 @@ async function flipCode(e: Entry, step: "undo" | "redo", mine: number): Promise<
       text: `${step === "undo" ? "Undo" : "Redo"} not done (${r.refusal.code}): ${r.refusal.message}`,
     });
     const file = fileOf(change);
-    const text =
-      step === "undo"
+    const gone = r.refusal.code === "code.changed" || r.refusal.code === "code.missing";
+    if (gone) goStale(e);
+    const text = gone
+      ? step === "undo"
+        ? t("history.code.undoStale", { file })
+        : t("history.code.redoStale", { file })
+      : step === "undo"
         ? t("history.code.undoFailed", { file })
         : t("history.code.redoFailed", { file });
     useStore.getState().toast(text, "bad");
+    if (gone) changed();
     return false;
   }
   e.code = r.undo;
@@ -797,7 +897,8 @@ async function undoMixed(track: Track, chosen: Entry[], mine: number): Promise<v
     const first = order[0] as Entry;
     if (first.code) {
       order.shift();
-      if (!(await flipCode(first, "undo", mine))) return;
+      // one gone stale (its file changed since) is passed, as Undo passes it
+      if (!(await flipCode(first, "undo", mine)) && !first.stale) return;
       continue;
     }
     const n = order.findIndex((e) => e.code !== undefined);
@@ -817,10 +918,10 @@ export function onCodeApplied(fn: (change: CodeChange) => void): Unregister {
 // ---- undo and redo ----
 
 const undoStack = (track: Track) =>
-  entries.filter((e) => e.track === track && e.undoneSeq === undefined);
+  entries.filter((e) => e.track === track && e.undoneSeq === undefined && !e.stale);
 const redoStack = (track: Track) =>
   entries
-    .filter((e) => e.track === track && e.undoneSeq !== undefined)
+    .filter((e) => e.track === track && e.undoneSeq !== undefined && !e.stale)
     .sort((a, b) => (a.undoneSeq ?? 0) - (b.undoneSeq ?? 0));
 
 /**

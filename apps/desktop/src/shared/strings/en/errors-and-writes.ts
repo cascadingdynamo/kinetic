@@ -358,6 +358,16 @@ export const errorsAndWrites = {
     slot: "toast",
     note: "Toast when Undo of a change to a code file is refused, most often because the file changed on disk since (another program saved it). {file} is the file's path in the project, like components/Title.ts. Nothing changed; the Output panel has the cause.",
   },
+  "history.code.undoStale": {
+    text: "“{file}” changed since; the next undo skips that change",
+    slot: "toast",
+    note: "Toast when Undo of a change to a code file is refused because the file changed on disk since (another program saved it) or is gone. That change can't be undone any more: the next Undo takes back the change before it. {file} is the file's path in the project, like components/Title.ts. Nothing changed; the Output panel has the cause.",
+  },
+  "history.code.redoStale": {
+    text: "“{file}” changed since; the next redo skips that change",
+    slot: "toast",
+    note: "Toast when Redo of a change to a code file is refused because the file changed on disk since or is gone. That change can't be redone any more: the next Redo puts back the change after it. {file} is the file's path in the project, like components/Title.ts. Nothing changed; the Output panel has the cause.",
+  },
   "history.code.redoFailed": {
     text: "Couldn't redo the change to “{file}”; Output says why",
     slot: "toast",

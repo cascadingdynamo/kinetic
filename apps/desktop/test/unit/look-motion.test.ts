@@ -34,6 +34,8 @@ const TIMERS: Record<string, string> = {
   DROP_HOLD_MS: "how long playback holds a dropped frame before it shows a new one",
   TOAST_MS: "how long a toast stays before it dismisses itself",
   MERGE_WINDOW_MS: "how close together repeated changes to one value join one undo step",
+  CODE_MERGE_GAP_MS: "how close together saves of one code file join one undo step",
+  CODE_MERGE_SPAN_MS: "how long one undo step of code saves may span at most",
   RESIZE_SETTLE_MS:
     "how long the window must stop resizing before Full Screen's check is asked of main again",
   AUTOSAVE_MS: "how long after the last edit before the project is saved",
