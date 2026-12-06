@@ -136,6 +136,12 @@ describe("the Timeline panel", () => {
     expect(chart.x).toBeCloseTo(title.x + title.w, 0);
     expect(chart.w / title.w).toBeCloseTo(3, 1);
     expect(chart.y).toBe(title.y);
+    // a clip's accessible name says its track and frames too (review I5)
+    expect(
+      await a.ui(
+        `document.querySelector('${TL} [data-clip="title"] button').getAttribute('aria-label')`,
+      ),
+    ).toMatch(/, Main, .+ to .+/);
     // the ruler and the lanes are one width: the ruler's last frame is the lanes' right end
     const lanes = (await a.ui(rectOf(`${TL} [data-viewport]`))) as Box;
     const ruler = (await a.ui(rectOf(`${TL} .k-scrubber`))) as Box;

@@ -41,6 +41,10 @@ export interface DrawnKey {
 export interface DrawnClip {
   readonly id: string;
   readonly name: string;
+  /** Its track's name, and its frames (from, and the frame after its last): its accessible name. */
+  readonly track: string;
+  readonly from: number;
+  readonly end: number;
   readonly label?: ClipLabel;
   readonly enabled: boolean;
   readonly selected: boolean;
@@ -137,6 +141,9 @@ export function timelineScene(o: SceneInput): Scene {
     clips.push({
       id: c.id,
       name: c.name,
+      track: t?.name ?? "",
+      from: c.from,
+      end: c.end,
       ...(c.label ? { label: c.label } : {}),
       enabled: c.enabled,
       selected: o.selected.has(c.id),

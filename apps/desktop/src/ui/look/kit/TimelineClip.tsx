@@ -33,7 +33,8 @@ export interface TimelineClipProps {
   id: string;
   /** What the label shows: the clip's name (the user's words). */
   name: Text<"tooltip">;
-  /** Its accessible name: the name and where it sits. */
+  /** Its accessible name: the caller's words for the clip, such as its name, track, start and
+      end, and its state (the Timeline's `clipLabel`). */
   label: Text<"aria">;
   x: number;
   w: number;

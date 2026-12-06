@@ -197,4 +197,24 @@ export const timeline = {
     slot: "description",
     note: "The line under the command palette's list: what Enter does on Move to Track Below.",
   },
+  "timeline.clip.label": {
+    text: "{name}, {track}, {start} to {end}",
+    slot: "aria",
+    note: "Accessible name of a clip on the Timeline: its name, its track's name, and its first and end frame in the user's time format.",
+  },
+  "timeline.clip.label.off": {
+    text: "{name}, {track}, {start} to {end}, Off",
+    slot: "aria",
+    note: "As timeline.clip.label, for a clip that is turned off (not drawn).",
+  },
+  "timeline.clip.label.locked": {
+    text: "{name}, {track}, {start} to {end}, Locked",
+    slot: "aria",
+    note: "As timeline.clip.label, for a clip on a locked track (it can't be edited).",
+  },
+  "timeline.clip.label.offLocked": {
+    text: "{name}, {track}, {start} to {end}, Off, Locked",
+    slot: "aria",
+    note: "As timeline.clip.label, for a clip that is off and on a locked track.",
+  },
 } as const satisfies Record<string, StringEntry>;

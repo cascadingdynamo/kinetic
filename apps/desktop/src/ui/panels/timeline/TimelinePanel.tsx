@@ -31,6 +31,7 @@ import {
   useState,
 } from "react";
 import { t, userText } from "../../../shared/strings/index.js";
+import type { TimeFormat } from "../../../shared/time-format.js";
 import { LockIcon, SelectionIcon } from "../../look/icons.js";
 import { Badge, BadgeSlot } from "../../look/kit/Badge.js";
 import { EmptyState } from "../../look/kit/EmptyState.js";
@@ -38,11 +39,13 @@ import { Scrubber } from "../../look/kit/Scrubber.js";
 import { TimelineClip } from "../../look/kit/TimelineClip.js";
 import { Tooltip } from "../../look/kit/Tooltip.js";
 import { useViewport, Viewport } from "../../look/kit/Viewport.js";
+import { Announce, VisuallyHidden } from "../../look/kit/VisuallyHidden.js";
 import type { Point, View } from "../../look/kit/viewport-math.js";
 import { getProjectSelection, setProjectSelection } from "../../selection.js";
 import { useTimeFormat } from "../../settings/time-format.js";
 import { useStore } from "../../store.js";
 import { usePlayheadScrub } from "../playhead-scrub.js";
+import { clipLabel } from "./clip-label.js";
 import { frameX } from "./model/frames.js";
 import { hitTest } from "./model/hit-test.js";
 import { layoutLanes } from "./model/lanes.js";
@@ -74,6 +77,7 @@ function TimelineBody() {
   const frames = useStore((s) => s.project?.durationFrames ?? 1);
   const fps = useStore((s) => s.project?.fps ?? 30);
   const selection = useStore((s) => s.selection);
+  const format = useTimeFormat();
 
   const model = useTimelineModel(doc);
   const layout = useMemo(() => layoutLanes(model, TIMELINE_DIMS), [model]);
@@ -192,6 +196,8 @@ function TimelineBody() {
     <div className="k-panel k-tl" data-panel-body="timeline">
       <div className="k-tl-top">
         <div className="k-tl-corner">
+          {/* the count, said when it changes (the badge is a picture) */}
+          <Announce>{count > 1 ? t("timeline.selected", { count }) : ""}</Announce>
           <BadgeSlot>
             {count > 1 && (
               <Tooltip title={t("timeline.selected", { count })}>
@@ -222,7 +228,7 @@ function TimelineBody() {
               <div key={l.id} className="k-tl-lane" style={{ "--k-tl-y": l.y } as CSSProperties} />
             ))}
             {scene.clips.map((c) => (
-              <Clip key={c.id} clip={c} onSelect={onClipKey} />
+              <Clip key={c.id} clip={c} fps={fps} format={format} onSelect={onClipKey} />
             ))}
             <PlayheadLine view={view} />
           </Viewport>
@@ -273,9 +279,13 @@ function PlayheadLine({ view }: { view: View }) {
  */
 const Clip = memo(function Clip({
   clip: c,
+  fps,
+  format,
   onSelect,
 }: {
   clip: DrawnClip;
+  fps: number;
+  format: TimeFormat;
   onSelect: (id: string, keys: { shift: boolean; ctrl: boolean }) => void;
 }) {
   const now = useStore((s) =>
@@ -285,7 +295,18 @@ const Clip = memo(function Clip({
     <TimelineClip
       id={c.id}
       name={userText(c.name)}
-      label={userText(c.name)}
+      label={clipLabel(
+        {
+          name: c.name,
+          track: c.track,
+          from: c.from,
+          end: c.end,
+          enabled: c.enabled,
+          locked: c.locked,
+        },
+        fps,
+        format,
+      )}
       x={c.x}
       w={c.w}
       y={c.top}
@@ -310,9 +331,13 @@ function TrackHead({ lane }: { lane: DrawnLane }) {
       <span className="k-tl-slot" />
       <span className="k-tl-slot">
         {lane.locked && (
-          <Tooltip title={t("timeline.locked")}>
-            <Badge tone="dim" icon={<LockIcon />} name="locked" />
-          </Tooltip>
+          <>
+            <Tooltip title={t("timeline.locked")}>
+              <Badge tone="dim" icon={<LockIcon />} name="locked" />
+            </Tooltip>
+            {/* the badge is a picture: its word, for a screen reader reading the header */}
+            <VisuallyHidden>{t("timeline.locked")}</VisuallyHidden>
+          </>
         )}
       </span>
     </div>
