@@ -147,8 +147,19 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe("pure helpers", () => {
   it("replace makes a selection of those ids only", () => {
-    expect(replaceSelection("clips", ["c2"])).toEqual(S({ clips: ["c2"] }));
-    expect(replaceSelection("keyframes", ["k2", "k2"])).toEqual(S({ keyframes: ["k2"] }));
+    expect(replaceSelection({ clips: ["c2"] })).toEqual(S({ clips: ["c2"] }));
+    expect(replaceSelection({ keyframes: ["k2", "k2"] })).toEqual(S({ keyframes: ["k2"] }));
+  });
+
+  it("a keyframe click keeps its clip: replace takes the whole next selection", () => {
+    const next = replaceSelection({ clips: ["c1"], keyframes: ["k1"] });
+    expect(next).toEqual(S({ clips: ["c1"], keyframes: ["k1"] }));
+    expect(primaryClip(next)).toBe("c1");
+    const fv = { clip: "c1", path: ["props", "w"] };
+    expect(replaceSelection({ clips: ["c1", "c1"], track: "t1", focusedValue: fv })).toEqual(
+      S({ clips: ["c1"], track: "t1", focusedValue: fv }),
+    );
+    expect(replaceSelection({})).toEqual(EMPTY_SELECTION);
   });
 
   it("add appends and keeps the rest; an id named again moves to the end", () => {
@@ -171,7 +182,7 @@ describe("pure helpers", () => {
 
   it("the primary clip is the last one added", () => {
     expect(primaryClip(EMPTY_SELECTION)).toBeUndefined();
-    let s = replaceSelection("clips", ["c1"]);
+    let s = replaceSelection({ clips: ["c1"] });
     expect(primaryClip(s)).toBe("c1");
     s = addToSelection(s, "clips", ["c2"]);
     expect(primaryClip(s)).toBe("c2");
@@ -344,7 +355,7 @@ describe("the store's selection", () => {
     // the store's own copy of the module (the test reset the modules before importing it)
     const shared = await import("../../src/shared/selection.js");
     sel.setSelection(S({ clips: ["c1"] }));
-    sel.setSelection(replaceSelection("clips", []));
+    sel.setSelection(replaceSelection({ clips: [] }));
     expect(sel.getSelection()).toBe(shared.EMPTY_SELECTION);
     sel.setSelection(S({ clips: ["c1"] }));
     sel.setSelection(toggleInSelection(sel.getSelection(), "clips", "c1"));

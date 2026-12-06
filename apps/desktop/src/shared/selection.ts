@@ -77,9 +77,19 @@ export function clearSelection(): Selection {
   return EMPTY_SELECTION;
 }
 
-/** Only these ids are selected (a click): the other list, the track and the focused value go. */
-export function replaceSelection(list: SelectionList, ids: readonly string[]): Selection {
-  return { ...EMPTY_SELECTION, [list]: unique(ids) };
+/**
+ * Only these things are selected (a click): whatever `next` leaves out goes. A list named twice
+ * keeps each id once. A keyframe click passes its clip too, `{ clips: [clipOfKey], keyframes:
+ * [k] }`, so the views that follow the primary clip keep it.
+ */
+export function replaceSelection(next: Partial<Selection>): Selection {
+  const s: Selection = {
+    clips: unique(next.clips ?? []),
+    keyframes: unique(next.keyframes ?? []),
+    ...(next.track !== undefined ? { track: next.track } : {}),
+    ...(next.focusedValue !== undefined ? { focusedValue: next.focusedValue } : {}),
+  };
+  return isEmptySelection(s) ? EMPTY_SELECTION : s;
 }
 
 /** These ids join the selection (Shift+click); one already selected moves to the end. */
