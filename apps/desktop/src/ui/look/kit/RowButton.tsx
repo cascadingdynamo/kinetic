@@ -3,9 +3,11 @@
  * its file). It has no look of its own beyond hover, press and focus: the row's content and its
  * padding come from the caller, which also passes `className` (placement only). `label` is the
  * accessible name when the visible text alone does not say it; `title` is the hover text;
- * `describedBy` names what describes it (a hidden hint of what choosing it does).
+ * `describedBy` names what describes it (a hidden hint of what choosing it does). A list with one
+ * tab stop (arrow keys between its rows) passes `tabIndex` and `onKeyDown`; `disabled` while
+ * choosing a row can do nothing.
  */
-import type { ReactNode } from "react";
+import type { KeyboardEvent, ReactNode } from "react";
 import type { Text } from "./text.js";
 
 export interface RowButtonProps {
@@ -15,6 +17,9 @@ export interface RowButtonProps {
   title?: Text<"tooltip">;
   describedBy?: string;
   className?: string;
+  tabIndex?: 0 | -1;
+  onKeyDown?: (e: KeyboardEvent<HTMLButtonElement>) => void;
+  disabled?: boolean;
 }
 
 export function RowButton({
@@ -24,6 +29,9 @@ export function RowButton({
   title,
   describedBy,
   className,
+  tabIndex,
+  onKeyDown,
+  disabled,
 }: RowButtonProps) {
   return (
     <button
@@ -32,6 +40,9 @@ export function RowButton({
       aria-label={label}
       aria-describedby={describedBy}
       title={title}
+      tabIndex={tabIndex}
+      disabled={disabled}
+      onKeyDown={onKeyDown}
       onClick={onClick}
     >
       {children}

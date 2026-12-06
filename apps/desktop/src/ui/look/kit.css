@@ -855,11 +855,15 @@ textarea {
   display: flex;
   width: 100%;
 }
-.k-rowbtn:hover {
+.k-rowbtn:hover:not(:disabled) {
   background: var(--k-hover);
 }
-.k-rowbtn:active {
+.k-rowbtn:active:not(:disabled) {
   background: var(--k-press);
+}
+/* Nothing to choose now: no hover, and the pointer says so; the row's words keep their colour. */
+.k-rowbtn:disabled {
+  cursor: default;
 }
 .k-rowbtn:focus-visible {
   outline: var(--k-focus);
