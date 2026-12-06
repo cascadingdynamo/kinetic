@@ -27,6 +27,7 @@ import {
   formatMessage,
   MessageError,
   type StringKey,
+  subscribeLocale,
   t,
   type UiText,
 } from "../../shared/strings/index.js";
@@ -302,11 +303,14 @@ function subscribeProject(onChange: () => void): Unregister {
   const offStore = useStore.subscribe(check);
   const offHistory = subscribeHistory(check);
   // the snapshot stays, but clipSections may answer differently once components are described
+  // or the language changes
   const offComponents = subscribePageComponents(onChange);
+  const offLocale = subscribeLocale(onChange);
   return () => {
     offStore();
     offHistory();
     offComponents();
+    offLocale();
   };
 }
 
@@ -585,10 +589,17 @@ function addStrings(owner: string, locale: unknown, entries: unknown): Unregiste
 }
 
 /** Words for an owner, frozen; their real texts may be shown as its own (a section's title). */
+/** The texts of `w` that count as the owner's: never a fallback title (the caller's own text
+    handed back, never made showable by asking). */
+function realTexts(w: Words): string[] {
+  return [
+    ...(w.fallback !== true ? [w.title] : []),
+    ...(w.description !== undefined ? [w.description] : []),
+  ];
+}
+
 function ownWords(owner: string, w: Words): ApiWords {
-  // a fallback title is the caller's own text handed back: never made showable by asking
-  if (w.fallback !== true) remember(owner, w.title);
-  if (w.description !== undefined) remember(owner, w.description);
+  for (const text of realTexts(w)) remember(owner, text);
   return Object.freeze({
     title: w.title as ApiText,
     ...(w.description !== undefined ? { description: w.description as ApiText } : {}),
@@ -943,7 +954,13 @@ function buildApi(owner: string, deps: HostDeps, name?: string): { api: KineticA
   /** `project.clipSections` answers by the store's clip object (a changed clip is a new one). */
   const sectionsCache = new WeakMap<
     object,
-    { table: ComponentTable | null; locale: string; sections: ApiClipSections }
+    {
+      table: ComponentTable | null;
+      locale: string;
+      sections: ApiClipSections;
+      /** The real words it gave, remembered again on each hit (the memory forgets old texts). */
+      texts: readonly string[];
+    }
   >();
   /** Set by `undo`: the extension has stopped (deactivated, or failed to start, maybe after an
       await). From then on nothing it asks for stays: a registration throws, and a subscription
@@ -1044,9 +1061,18 @@ function buildApi(owner: string, deps: HostDeps, name?: string): { api: KineticA
         const table = pageComponents();
         const locale = currentLocale();
         const hit = sectionsCache.get(clip);
-        if (hit && hit.table === table && hit.locale === locale) return hit.sections;
-        const sections = deepFreeze(clipSectionsOf(clip, table, (w) => ownWords(owner, w)));
-        sectionsCache.set(clip, { table, locale, sections });
+        if (hit && hit.table === table && hit.locale === locale) {
+          for (const text of hit.texts) remember(owner, text);
+          return hit.sections;
+        }
+        const texts: string[] = [];
+        const sections = deepFreeze(
+          clipSectionsOf(clip, table, (w) => {
+            texts.push(...realTexts(w));
+            return ownWords(owner, w);
+          }),
+        );
+        sectionsCache.set(clip, { table, locale, sections, texts });
         return sections;
       },
       subscribe: (onChange) =>

@@ -23,8 +23,20 @@ export function setLocale(code: string, next: Partial<Record<string, string>> | 
   } catch {
     canonical = undefined;
   }
+  const before = { table, locale };
   table = next === null || canonical === undefined ? null : next;
   locale = table === null ? "en" : (canonical as string);
+  if (table !== before.table || locale !== before.locale) for (const l of [...localeListeners]) l();
+}
+
+const localeListeners = new Set<() => void>();
+
+/** Calls `onChange` after each switch of the UI language (or its texts); returns the unsubscribe. */
+export function subscribeLocale(onChange: () => void): () => void {
+  localeListeners.add(onChange);
+  return () => {
+    localeListeners.delete(onChange);
+  };
 }
 
 export function currentLocale(): string {

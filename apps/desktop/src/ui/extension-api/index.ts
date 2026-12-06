@@ -501,7 +501,8 @@ export interface KineticApi {
     get(): ProjectSnapshot | null;
     /**
      * Calls `onChange` when `get()` would return something new (never for playback alone), and
-     * when `clipSections` may answer differently (the project's components were loaded).
+     * when `clipSections` may answer differently (the project's components were loaded, or the
+     * language changed).
      */
     subscribe(onChange: () => void): Unregister;
     /**

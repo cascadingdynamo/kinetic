@@ -241,6 +241,40 @@ describe("api.project.clipSections", () => {
     expect(() => register(free, "ext.b")).toThrow(/api\.t/);
   });
 
+  it("a cached answer's words stay the owner's, however many texts it showed since", () => {
+    open();
+    const api = createKineticApi("ext", fakeDeps);
+    const off = api.registerStrings("en", {
+      "ext.count": { text: "Count {n}", slot: "menu", note: "A count." },
+    });
+    const title = api.project.clipSections("title")?.modifiers[0]?.words.title;
+    // more texts than the owner's memory holds push the first ones out
+    for (let n = 0; n < 5001; n++) api.t("ext.count", { n });
+    // asked again: the cached answer, and its words are the owner's again
+    expect(api.project.clipSections("title")?.modifiers[0]?.words.title).toBe(title);
+    const register = () =>
+      api.registerInspectorSection({
+        id: "ext.a",
+        title: title as never,
+        appliesTo: () => true,
+        component: () => null,
+      });
+    register()();
+    off();
+  });
+
+  it("project.subscribe tells when the language changes (clipSections' words change)", () => {
+    open();
+    const api = createKineticApi("ext", fakeDeps);
+    const seen = vi.fn();
+    const off = api.project.subscribe(seen);
+    setLocale("en-GB", {});
+    expect(seen).toHaveBeenCalledTimes(1);
+    off();
+    setLocale("en", null);
+    expect(seen).toHaveBeenCalledTimes(1);
+  });
+
   it("project.subscribe tells when the project's components are described", () => {
     open();
     const api = createKineticApi("ext", fakeDeps);
