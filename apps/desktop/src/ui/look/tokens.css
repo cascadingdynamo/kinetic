@@ -204,6 +204,8 @@
   --k-dialog-w-wide: 720px; /* a dialog made for reading (the crash report) */
   --k-dialog-settings-w: 760px; /* the Settings dialog: one fixed size whatever it shows */
   --k-dialog-settings-h: 520px;
+  --k-newproject-num-w: 72px; /* New Project's Custom width and height fields */
+  --k-headrow-search-w: 200px; /* a HeaderRow's search beside a label (New Project's templates) */
   /* the kit Menu row (the palette's rows): fixed slots, so titles and keys line up down a list */
   --k-menu-row-gutter: 16px; /* the left gutter: a check or the kind icon */
   --k-menu-row-value-w: 96px; /* the value slot after the title: one width whatever the value */

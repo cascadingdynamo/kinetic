@@ -33,7 +33,7 @@ import { keyText } from "./text.js";
 
 /** What waits for a restart, as a React hook (the same array until it changes). */
 export function useRestartPending(): readonly AnySettingDef[] {
-  return useSyncExternalStore(subscribeSettings, restartPending);
+  return useSyncExternalStore(subscribeSettings, restartPending, restartPending);
 }
 
 /** The settings' names as the language joins a list ("Language and Runs Kept"). */

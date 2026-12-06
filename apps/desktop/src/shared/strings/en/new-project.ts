@@ -77,10 +77,25 @@ export const newProject = {
     slot: "placeholder",
     note: "New Project dialog: placeholder of the search field over the template cards (shown once there are many templates). It finds templates by name.",
   },
+  "newProject.search.label": {
+    text: "Search Templates",
+    slot: "aria",
+    note: "New Project dialog: accessible name of the search field over the template cards. It finds templates by name.",
+  },
+  "newProject.search.found": {
+    text: "{count, plural, one {# template matches} other {# templates match}}",
+    slot: "status",
+    note: "New Project dialog: read out by a screen reader as the user types in the template search. {count} is how many template cards are shown (1 or more).",
+  },
   "newProject.noMatch": {
     text: "No templates match",
     slot: "emptyTitle",
     note: "New Project dialog: shown in place of the template cards when none matches the search.",
+  },
+  "newProject.cancel": {
+    text: "Cancel",
+    slot: "button",
+    note: "New Project dialog: closes it without making a project.",
   },
   "newProject.create": {
     text: "Create",

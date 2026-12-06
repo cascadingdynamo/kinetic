@@ -14,6 +14,7 @@
     "app-layout-large.test.ts": 859,
     "app-layout-small.test.ts": 872,
     "app-look.test.ts": 625,
+    "app-new-project.test.ts": 90,
     "app-output.test.ts": 70,
     "app-palette.test.ts": 91,
     "app-panel-scroll.test.ts": 3,

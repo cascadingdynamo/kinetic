@@ -11,27 +11,6 @@
   container-type: inline-size;
 }
 
-/* The line under the header: the search field, then the ⋯ menu at its end. */
-.k-settings-bar {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: var(--k-space-2);
-  padding: var(--k-space-2) var(--k-space-3) var(--k-space-2) var(--k-space-4);
-  border-bottom: var(--k-line-w) solid var(--k-line);
-}
-
-/* The search field takes the line's room; its clear X has a place always kept. */
-.k-settings-search {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-.k-settings-search-clear {
-  display: flex;
-  width: var(--k-control-h-sm);
-  height: var(--k-control-h-sm);
-}
-
 .k-settings-main {
   display: flex;
   flex: 1 1 auto;
@@ -154,21 +133,4 @@
 }
 .k-settings-row:not(:hover, :focus-within) .k-settings-reset {
   visibility: hidden;
-}
-
-/* The footer: the dialog's own feedback at the left (always reserved), Done at the right. */
-.k-settings-foot {
-  display: flex;
-  flex: 1 1 auto;
-  align-items: center;
-  gap: var(--k-space-3);
-  min-width: 0;
-}
-.k-settings-said {
-  display: flex;
-  flex: 1 1 auto;
-  align-items: center;
-  gap: var(--k-space-2);
-  min-width: 0;
-  min-height: var(--k-control-h);
 }

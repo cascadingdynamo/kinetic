@@ -56,7 +56,9 @@ export type CardPickerProps<T extends string> = CardPickerName & {
   /** The count the box's height is set from (the full list's, not the filtered one's). */
   rowsFor: number;
   /** Shown when `items` is empty (a search that matches nothing). */
-  empty?: Text<"description">;
+  empty?: Text<"emptyTitle">;
+  /** The Tab stop card takes the focus when its dialog opens (the kit Dialog's `data-autofocus`). */
+  autoFocus?: boolean;
   className?: string;
 };
 
@@ -95,6 +97,7 @@ export function CardPicker<T extends string>({
   onChange,
   rowsFor,
   empty,
+  autoFocus = false,
   className,
 }: CardPickerProps<T>) {
   const root = useRef<HTMLDivElement>(null);
@@ -183,6 +186,7 @@ export function CardPicker<T extends string>({
               item={item}
               chosen={item.id === value}
               stop={item.id === stop}
+              autoFocus={autoFocus && item.id === stop}
               onChoose={() => {
                 if (item.id !== value) onChange(item.id);
               }}
@@ -199,11 +203,13 @@ function Card<T extends string>({
   item,
   chosen,
   stop,
+  autoFocus,
   onChoose,
 }: {
   item: CardPickerItem<T>;
   chosen: boolean;
   stop: boolean;
+  autoFocus: boolean;
   onChoose: () => void;
 }) {
   const name = useRef<HTMLSpanElement>(null);
@@ -226,6 +232,7 @@ function Card<T extends string>({
         tabIndex={stop ? 0 : -1}
         className="k-cardpicker-card"
         data-id={item.id}
+        data-autofocus={autoFocus || undefined}
         onClick={onChoose}
       >
         <span className="k-cardpicker-thumb" aria-hidden="true">

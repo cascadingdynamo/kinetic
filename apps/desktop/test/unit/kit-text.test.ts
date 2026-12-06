@@ -120,7 +120,12 @@ const SLOTS: Record<string, [prop: string, type: string][]> = {
   "CardPicker.tsx": [
     ["label", 'Text<"label">'],
     ["name", 'Text<"label">'],
-    ["empty", 'Text<"description">'],
+    ["empty", 'Text<"emptyTitle">'],
+  ],
+  "HeaderRow.tsx": [["label", 'Text<"label">']],
+  "SearchField.tsx": [
+    ["label", 'Text<"aria">'],
+    ["placeholder", 'Text<"placeholder">'],
   ],
   "SectionList.tsx": [
     ["label", 'Text<"aria">'],

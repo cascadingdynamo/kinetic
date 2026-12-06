@@ -56,8 +56,10 @@ import { Checkbox } from "./kit/Checkbox.js";
 import { ColorField } from "./kit/ColorField.js";
 import { ConfirmDialog } from "./kit/ConfirmDialog.js";
 import { Dialog } from "./kit/Dialog.js";
+import { DialogFoot } from "./kit/DialogFoot.js";
 import { EmptyState } from "./kit/EmptyState.js";
 import { Fieldset } from "./kit/Fieldset.js";
+import { HeaderRow } from "./kit/HeaderRow.js";
 import { IconButton } from "./kit/IconButton.js";
 import { InlineNumber } from "./kit/InlineNumber.js";
 import { Kbd } from "./kit/Kbd.js";
@@ -70,6 +72,7 @@ import { Notice } from "./kit/Notice.js";
 import { NumberField } from "./kit/NumberField.js";
 import { RowButton } from "./kit/RowButton.js";
 import { Scrubber } from "./kit/Scrubber.js";
+import { SearchField } from "./kit/SearchField.js";
 import { SectionList } from "./kit/SectionList.js";
 import { SegmentedControl, SegmentSelect } from "./kit/SegmentedControl.js";
 import { Select } from "./kit/Select.js";
@@ -404,14 +407,16 @@ export function KitShowcase({
     { label: u("Reset Layout"), disabled: true, onSelect: () => {} },
   ];
 
+  // the footer's feedback slot at the left is held empty: the buttons stay where they are
   const dialogFooter = (close: () => void) => (
-    <>
+    <DialogFoot said={null}>
       <Button onClick={close}>Cancel</Button>
       <Button variant="primary" onClick={close}>
         Save
       </Button>
-    </>
+    </DialogFoot>
   );
+  const [cardQuery, setCardQuery] = useState("");
   const dialogBody = (
     <>
       <NumberField
@@ -877,8 +882,22 @@ export function KitShowcase({
             is the column's first child, so the block fits beside the left column. */}
         <div className="k-kit-col k-kit-cardpickers">
           <h3 className="k-kit-head">CardPicker</h3>
+          {/* the HeaderRow over it: its label, a SearchField, the held spot of a ⋯ menu */}
+          <HeaderRow
+            label={u("Start From")}
+            labelId="kit-cards-head"
+            searchWidth="fixed"
+            search={
+              <SearchField
+                label={u("Search Templates")}
+                placeholder={u("Search templates")}
+                query={cardQuery}
+                onQuery={setCardQuery}
+              />
+            }
+          />
           <CardPicker
-            label={u("Many templates")}
+            labelledBy="kit-cards-head"
             items={MANY_CARDS}
             value={manyTemplate}
             onChange={setManyTemplate}

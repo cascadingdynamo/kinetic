@@ -6,11 +6,14 @@ import { describe, expect, it } from "vitest";
 import { setLocale, userText as u } from "../../src/shared/strings/index.js";
 import { CardPicker, focusFellOut, heldAfterBlur } from "../../src/ui/look/kit/CardPicker.js";
 import { CARD_COLUMNS } from "../../src/ui/look/kit/card-grid-math.js";
+import { DialogFoot } from "../../src/ui/look/kit/DialogFoot.js";
+import { HeaderRow } from "../../src/ui/look/kit/HeaderRow.js";
 import { IconButton } from "../../src/ui/look/kit/IconButton.js";
 import { InlineNumber, readEntry } from "../../src/ui/look/kit/InlineNumber.js";
 import { Menu, type MenuEntry } from "../../src/ui/look/kit/Menu.js";
 import { MoreButton } from "../../src/ui/look/kit/MoreButton.js";
 import { reservedChars } from "../../src/ui/look/kit/number-scrub.js";
+import { SearchField } from "../../src/ui/look/kit/SearchField.js";
 import {
   SegmentedControl,
   SegmentSelect,
@@ -670,8 +673,130 @@ describe("CardPicker", () => {
     expect(focusFellOut("card", body, inside)).toBe(false);
   });
 
+  it("autoFocus marks only the Tab stop card for its dialog to focus", () => {
+    const html = renderToStaticMarkup(
+      h(CardPicker<Id>, {
+        label: u("Start from"),
+        items,
+        value: "example",
+        onChange: () => {},
+        rowsFor: 3,
+        autoFocus: true,
+      }),
+    );
+    const marked = radios(html).filter((r) => r.includes("data-autofocus"));
+    expect(marked).toHaveLength(1);
+    expect(marked[0]).toContain('aria-label="Example"');
+    expect(picker("example")).not.toContain("data-autofocus");
+  });
+
   it("keeps the height of its rowsFor count when filtered (no shift)", () => {
     const rows = (html: string) => /--k-cardpicker-rows:([0-9.]+)/.exec(html)?.[1];
     expect(rows(picker("blank"))).toBe(rows(picker("blank", [])));
+  });
+});
+
+/* The dialog layout both Settings and New Project use (lifted from Settings, #59). */
+describe("DialogFoot", () => {
+  const foot = (said: string | null) =>
+    renderToStaticMarkup(
+      h(DialogFoot, {
+        said: said && h("span", { className: "said" }, said),
+        saidProps: {
+          className: "k-settings-said",
+          "data-settings-said": said ? "done" : undefined,
+        },
+        children: [
+          h("button", { key: "c", type: "button" }, "Cancel"),
+          h("button", { key: "o", type: "button" }, "Create"),
+        ],
+      }),
+    );
+
+  it("is the feedback slot at the left, always there, then the actions in one group", () => {
+    const html = foot(null);
+    expect(html).toMatch(
+      /^<div class="k-dialogfoot"><div class="k-dialogfoot-said k-settings-said"><\/div><div class="k-dialogfoot-actions"><button type="button">Cancel<\/button><button type="button">Create<\/button><\/div><\/div>$/,
+    );
+  });
+
+  it("puts what it says in the slot, with the caller's hooks on it", () => {
+    expect(foot("Saved")).toContain(
+      '<div class="k-dialogfoot-said k-settings-said" data-settings-said="done"><span class="said">Saved</span></div>',
+    );
+  });
+});
+
+describe("HeaderRow", () => {
+  it("a label, a search of fixed width and the reserved more spot", () => {
+    const html = renderToStaticMarkup(
+      h(HeaderRow, {
+        label: u("Start From"),
+        labelId: "start",
+        search: h("input", { id: "q" }),
+        searchWidth: "fixed",
+      }),
+    );
+    expect(html).toBe(
+      '<div class="k-headrow"><span id="start" class="k-headrow-label">Start From</span><div class="k-headrow-search k-headrow-search--fixed"><input id="q"/></div><span class="k-headrow-more" aria-hidden="true"></span></div>',
+    );
+  });
+
+  it("with no search, holds the same room empty; with a more control, shows it there", () => {
+    const html = renderToStaticMarkup(
+      h(HeaderRow, {
+        label: u("Start From"),
+        labelId: "start",
+        searchWidth: "fixed",
+        more: h("button", { type: "button" }, "⋯"),
+      }),
+    );
+    expect(html).toContain(
+      '<div class="k-headrow-search k-headrow-search--fixed" aria-hidden="true"></div>',
+    );
+    expect(html).toContain('<span class="k-headrow-more"><button type="button">⋯</button></span>');
+  });
+
+  it("a search that fills a bar across the dialog (Settings), with the caller's placement class", () => {
+    const html = renderToStaticMarkup(
+      h(HeaderRow, {
+        search: h("input"),
+        more: h("button", { type: "button" }),
+        bar: true,
+        className: "k-settings-bar",
+      }),
+    );
+    expect(html).toBe(
+      '<div class="k-headrow k-headrow--bar k-settings-bar"><div class="k-headrow-search"><input/></div><span class="k-headrow-more"><button type="button"></button></span></div>',
+    );
+  });
+});
+
+describe("SearchField", () => {
+  const search = (query: string) =>
+    renderToStaticMarkup(
+      h(SearchField, {
+        label: u("Search Templates"),
+        placeholder: u("Search templates"),
+        query,
+        onQuery: () => {},
+        className: "k-settings-search",
+        "data-settings-search": true,
+      }),
+    );
+
+  it("is a searchbox named by its label, with its X's room always held", () => {
+    const html = search("");
+    expect(html).toMatch(
+      /^<div class="k-searchfield k-settings-search" data-settings-search="true">/,
+    );
+    expect(html).toContain('role="searchbox"');
+    expect(html).toContain('<span class="k-searchfield-clear"></span>');
+    expect(html).not.toContain("Clear Search");
+  });
+
+  it("shows the X, named Clear Search, while it holds a query", () => {
+    const html = search("exa");
+    expect(html).toMatch(/<span class="k-searchfield-clear"><[^>]*aria-label="Clear Search"/);
   });
 });

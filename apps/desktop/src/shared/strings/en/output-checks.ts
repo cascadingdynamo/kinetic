@@ -232,6 +232,11 @@ export const outputChecks = {
     slot: "aria",
     note: "Accessible name of the X at the top right of every dialog (it has no tooltip): closes the dialog.",
   },
+  "kit.search.clear": {
+    text: "Clear Search",
+    slot: "aria",
+    note: "Accessible name of the X inside a search field (Settings, New Project's templates): empties the field, so everything shows again.",
+  },
   "kit.confirm.cancel": {
     text: "Cancel",
     slot: "button",
