@@ -5,7 +5,8 @@
  * kit.css fades `[data-cut-fade="cut"]`, the one place the `--k-fade-end` mask is used.
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { cutFade, cutMeasure } from "../../src/ui/look/kit/use-is-cut.js";
 
@@ -83,7 +84,9 @@ describe("cutFade (the one way cut text fades)", () => {
     expect(cutFade(false)).toEqual({ "data-cut-fade": "whole" });
   });
 
-  const src = new URL("../../src/ui/", import.meta.url).pathname;
+  const src = fileURLToPath(new URL("../../src/ui/", import.meta.url));
+  /** `f` from src/ui, with "/" on every platform. */
+  const rel = (f: string) => relative(src, f).split(sep).join("/");
   const files = (dir: string): string[] =>
     readdirSync(dir).flatMap((n) => {
       const p = join(dir, n);
@@ -96,7 +99,7 @@ describe("cutFade (the one way cut text fades)", () => {
       const css = readFileSync(f, "utf8");
       // each rule that uses the mask, with its selector
       for (const m of css.matchAll(/([^{}]+)\{[^{}]*var\(--k-fade-end\)[^{}]*\}/g))
-        users.push(`${f.slice(src.length)}: ${(m[1] ?? "").trim().split("\n").at(-1)}`);
+        users.push(`${rel(f)}: ${(m[1] ?? "").trim().split("\n").at(-1)}`);
     }
     expect(users).toEqual(['look/kit.css: [data-cut-fade="cut"]']);
   });
@@ -106,7 +109,7 @@ describe("cutFade (the one way cut text fades)", () => {
     for (const f of files(src).filter((p) => p.endsWith(".css"))) {
       const css = readFileSync(f, "utf8");
       for (const m of css.matchAll(/([^{}]+)\{[^{}]*mask-image[^{}]*\}/g))
-        masks.push(`${f.slice(src.length)}: ${(m[1] ?? "").trim().split("\n").at(-1)}`);
+        masks.push(`${rel(f)}: ${(m[1] ?? "").trim().split("\n").at(-1)}`);
     }
     expect(masks).toEqual(['look/kit.css: [data-cut-fade="cut"]']);
   });
