@@ -129,15 +129,19 @@ function magnet(): Command {
   };
 }
 
-/** An edit of the selected clips: needs a project and a selection, not the panel. */
-/** An edit of the selected clips: needs a project and a selection, not the panel. */
+/**
+ * An edit of the selected clips: needs a project and a selection, not the panel. `repeat`: a held
+ * key repeats it. `menu: false`: the palette and its key only, so the Edit menu holds the edits
+ * one reaches for there (split, delete, trim to the playhead), not the nudges and track moves
+ * (the keyboard twins of a drag).
+ */
 function edit(
   id: string,
   shortcut: string,
   title: () => string,
   does: () => Text<"description">,
   run: (m: TimelineModel, clips: readonly string[]) => Promise<void>,
-  repeat = false,
+  o: { repeat?: true; menu?: false } = {},
 ): Command {
   return {
     id,
@@ -149,7 +153,7 @@ function edit(
     },
     category: "Edit",
     shortcut,
-    ...(repeat ? { repeat: true } : {}),
+    ...o,
     needsProject: true,
     when: () => selected().length > 0,
     run: () => run(currentTimelineModel(), selected()),
@@ -192,7 +196,7 @@ function editCommands(): Command[] {
       () => t("command.clip.nudgeLeft"),
       () => t("command.clip.nudgeLeft.does"),
       nudge(-1),
-      true,
+      { repeat: true, menu: false },
     ),
     edit(
       "clip.nudgeRight",
@@ -200,7 +204,7 @@ function editCommands(): Command[] {
       () => t("command.clip.nudgeRight"),
       () => t("command.clip.nudgeRight.does"),
       nudge(1),
-      true,
+      { repeat: true, menu: false },
     ),
     edit(
       "clip.nudgeLeft10",
@@ -208,7 +212,7 @@ function editCommands(): Command[] {
       () => t("command.clip.nudgeLeft10"),
       () => t("command.clip.nudgeLeft10.does"),
       nudge(-10),
-      true,
+      { repeat: true, menu: false },
     ),
     edit(
       "clip.nudgeRight10",
@@ -216,7 +220,7 @@ function editCommands(): Command[] {
       () => t("command.clip.nudgeRight10"),
       () => t("command.clip.nudgeRight10.does"),
       nudge(10),
-      true,
+      { repeat: true, menu: false },
     ),
     edit(
       "clip.trimStartToPlayhead",
@@ -238,6 +242,7 @@ function editCommands(): Command[] {
       () => t("command.clip.toPreviousTrack"),
       () => t("command.clip.toPreviousTrack.does"),
       (m, clips) => toTrack(m, clips, -1),
+      { menu: false },
     ),
     edit(
       "clip.toNextTrack",
@@ -245,6 +250,7 @@ function editCommands(): Command[] {
       () => t("command.clip.toNextTrack"),
       () => t("command.clip.toNextTrack.does"),
       (m, clips) => toTrack(m, clips, 1),
+      { menu: false },
     ),
   ];
 }

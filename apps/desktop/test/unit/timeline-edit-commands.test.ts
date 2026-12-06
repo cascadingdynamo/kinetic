@@ -16,7 +16,12 @@ vi.mock("../../src/ui/history.js", () => ({
   },
 }));
 
-import { getCommands, isAvailable, runCommand } from "../../src/ui/commands/registry.js";
+import {
+  getCommands,
+  isAvailable,
+  menuCommands,
+  runCommand,
+} from "../../src/ui/commands/registry.js";
 import { setOnScreenQuery } from "../../src/ui/panels/on-screen.js";
 import { registerTimelineCommands } from "../../src/ui/panels/timeline/commands.js";
 import { magnetOn, setMagnet } from "../../src/ui/panels/timeline/magnet.js";
@@ -103,6 +108,18 @@ describe("the Timeline's edit commands", () => {
           { type: "removeClip", payload: { clip: "d" } },
         ],
       },
+    ]);
+  });
+
+  it("the Edit menu holds split, delete and the trims; nudges and track moves are keys and palette", () => {
+    const clip = menuCommands("Edit")
+      .map((c) => c.id)
+      .filter((id) => id.startsWith("clip."));
+    expect(clip).toEqual([
+      "clip.split",
+      "clip.delete",
+      "clip.trimStartToPlayhead",
+      "clip.trimEndToPlayhead",
     ]);
   });
 
