@@ -192,6 +192,15 @@ describe("a disk error keeps the change unsaved", () => {
     expect(h.unsavedCount()).toBe(0);
   });
 
+  it("entries can't be undone one by one (the History's rows) while a change is kept, as Undo can't", async () => {
+    await h.applyBatch([set("test.prefs.a", 1)], { by: "you" });
+    expect(h.canUndoEntries()).toBe(true);
+    failing = { key: "project.write.diskFull", code: "ENOSPC" };
+    await h.applyBatch([set("test.prefs.b", 2)], { by: "agent:test" });
+    expect(h.canUndoEntries()).toBe(false);
+    expect(h.canUndo("you")).toBe(false);
+  });
+
   it("a change refused on Retry for itself (not the file) rolls back with its own toast", async () => {
     failing = { key: "project.write.diskFull", code: "ENOSPC" };
     await h.applyBatch([set("test.prefs.a", 1)], { by: "you" });

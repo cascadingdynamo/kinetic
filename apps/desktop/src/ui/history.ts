@@ -791,14 +791,38 @@ export function undo(track: Track = "you"): Promise<void> {
   });
 }
 
+/** The entries `undoTo(entryId)` would take back of its own track (it and the track's later done
+    ones), and none when it is undone or unknown. */
+function undoToChosen(entryId: number): { track: Track; chosen: Entry[] } | undefined {
+  const target = entries.find((e) => e.id === entryId && e.undoneSeq === undefined);
+  if (!target) return undefined;
+  return {
+    track: target.track,
+    chosen: undoStack(target.track).filter((e) => e.seq >= target.seq),
+  };
+}
+
+/**
+ * What `undoTo(entryId)` would undo now, by entry id: `chosen`, its track back to it, and
+ * `others`, the other track's later changes to the same values, which it asks about first ("Undo
+ * both changes?"). The one rule the History's preview and the undo share.
+ */
+export function undoToReach(entryId: number): { chosen: Set<number>; others: Set<number> } {
+  const at = undoToChosen(entryId);
+  if (!at) return { chosen: new Set(), others: new Set() };
+  const all = closure(at.chosen);
+  return {
+    chosen: new Set(at.chosen.map((e) => e.id)),
+    others: new Set(all.filter((e) => !at.chosen.includes(e)).map((e) => e.id)),
+  };
+}
+
 /** Undoes the entry's track back to it, that entry included, as one write. */
 export function undoTo(entryId: number): Promise<void> {
   return enqueueFlip(async () => {
     if (!(await saveUnsaved(era, { say: true, ask: true }))) return;
-    const target = entries.find((e) => e.id === entryId && e.undoneSeq === undefined);
-    if (!target) return;
-    const chosen = undoStack(target.track).filter((e) => e.seq >= target.seq);
-    await undoEntries(target.track, chosen, era);
+    const at = undoToChosen(entryId);
+    if (at) await undoEntries(at.track, at.chosen, era);
   });
 }
 
@@ -892,7 +916,13 @@ export function undoAuthors(): ChangeBy[] {
     entry would first save them, which is what is failing: Retry Save is the way then. */
 export function canUndo(track: Track = "you"): boolean {
   if (undoableKept(track) !== undefined) return true;
-  return unsaved.length === 0 && undoStack(track).length > 0;
+  return canUndoEntries() && undoStack(track).length > 0;
+}
+
+/** Whether a saved entry can be undone now (Undo's, and the History's rows): not while a change
+    is kept unsaved, as its undo would first save it, which is what is failing. */
+export function canUndoEntries(): boolean {
+  return unsaved.length === 0;
 }
 
 export function canRedo(track: Track = "you"): boolean {
