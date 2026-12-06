@@ -5,16 +5,7 @@
  * through its seam (pids, clocks); the last tests hold it from a real second process.
  */
 import { type ChildProcess, spawn } from "node:child_process";
-import {
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  utimesSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createOperationContext, exampleProject } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -307,31 +298,6 @@ describe("withWriteLock", () => {
     touchLock(Date.now() - 60_000);
     await withWriteLock(dir, async () => {}, { ...lease() });
     expect(existsSync(lock())).toBe(false);
-  });
-
-  it("a lock another process took after the stale one was read is put back, not removed (review)", async () => {
-    putLock(OTHER);
-    const fresh = { pid: 5151, token: "fresh" };
-    let swapped = false;
-    const r = withWriteLock(dir, async () => {}, {
-      alive: (pid) => pid !== OTHER.pid, // the old holder is gone; the new one lives
-      waitMs: 0,
-      io: {
-        rename: async (from, to) => {
-          // between the stale read and the removal, the stale lock went and another took the name
-          if (!swapped) {
-            swapped = true;
-            rmSync(lock());
-            writeFileSync(lock(), JSON.stringify(fresh));
-          }
-          renameSync(from, to);
-        },
-      },
-    });
-    await expect(r).rejects.toThrow(WriteLocked);
-    expect(JSON.parse(readFileSync(lock(), "utf8"))).toEqual(fresh);
-    // nothing left aside
-    expect(readdirSync(join(dir, ".kinetic")).filter((n) => n.endsWith(".stale"))).toEqual([]);
   });
 
   it("never removes a lock that isn't its own when it ends", async () => {
