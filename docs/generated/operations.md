@@ -270,8 +270,8 @@ To check the result (verify `frames`): Render the frames the clips left and the 
 | Field | Type | Required | Meaning |
 |---|---|---|---|
 | `clips` | list of text | yes | The ids of the clips to move, each once (at least one). |
-| `by` | whole number -9007199254740991 or more | no | How many frames every clip moves: positive later, negative earlier. Default 0. |
-| `tracks` | whole number -9007199254740991 or more | no | How many tracks every clip moves, each a place in the track order: positive down, negative up. Default 0. |
+| `by` | whole number | no | How many frames every clip moves: positive later, negative earlier. Default 0. |
+| `tracks` | whole number | no | How many tracks every clip moves, each a place in the track order: positive down, negative up. Default 0. |
 | `indexes` | list of whole number 0 or more | no | Each clip's place in its track's clips afterwards, from 0, in the order of clips. Default: where it was on its own track, in start order on another. |
 
 Example:
