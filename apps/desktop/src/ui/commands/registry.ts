@@ -111,9 +111,11 @@ export interface Command {
    * own parts: the dock's layout and panels, focus mode), or the window kinds it means something
    * in (`"main"` names the main window there too). In another window a `"main"` command is shown
    * dimmed with "Only in the main window" and its key does nothing; one with a list of kinds is
-   * hidden there. One shortcut may be bound by several commands whose windows don't meet.
+   * hidden there. `{ except: [...] }`: every window but those kinds' (it is hidden there: the
+   * project's Undo is in every window but Settings, whose Ctrl+Z is its own). One shortcut may be
+   * bound by several commands whose windows don't meet.
    */
-  windows?: "any" | "main" | readonly string[];
+  windows?: "any" | "main" | readonly string[] | { except: readonly string[] };
   /** Runs again while the key is held (key auto-repeat), e.g. stepping frames. Off by default. */
   repeat?: boolean;
   run: () => void | Promise<void>;
@@ -129,8 +131,9 @@ export const commandName = (c: Pick<Command, "title">): UiText<"menu"> => c.titl
 /**
  * Keys the editor keeps for itself (undo, redo, split, delete). No command may bind them, except
  * the built-in commands named in `KEY_OWNERS`: Ctrl+Z is Undo's, Ctrl+Shift+Z and Ctrl+Y Redo's
- * (`app.undo`, `app.redo` in defaults.ts, registered before any extension starts; in the Settings
- * window `settings.undo` and `settings.redo`, whose scopes never meet theirs).
+ * (`app.undo`, `app.redo` in defaults.ts, registered before any extension starts: every window
+ * but Settings; in the Settings window `settings.undo` and `settings.redo`, whose scopes never
+ * meet theirs).
  */
 export const RESERVED_SHORTCUTS = ["Ctrl+Z", "Ctrl+Shift+Z", "Ctrl+Y", "S", "Delete"] as const;
 const RESERVED = new Set<string>(RESERVED_SHORTCUTS.map(canonicalShortcut));
@@ -139,7 +142,7 @@ const KEY_OWNERS = new Map<string, readonly string[]>(
     [
       ["Ctrl+Z", ["app.undo", "settings.undo"]],
       ["Ctrl+Shift+Z", ["app.redo", "settings.redo"]],
-      ["Ctrl+Y", ["app.redo"]],
+      ["Ctrl+Y", ["app.redo", "settings.redo"]],
     ] as const
   ).map(([k, ids]) => [canonicalShortcut(k), ids]),
 );
@@ -218,11 +221,20 @@ function unbindKey(key: string, c: Command): void {
   else byShortcut.delete(key);
 }
 
-/** The windows a command runs in, as a list of kinds, or "any". */
-function scopeOf(c: Pick<Command, "windows">): "any" | readonly string[] {
+/** The window kinds a command runs in: only those (`only`), or all but those (`except`; "any" is
+    all but none). */
+type Scope = { only: readonly string[] } | { except: readonly string[] };
+
+function scopeOf(c: Pick<Command, "windows">): Scope {
   const w = c.windows ?? "any";
-  return w === "main" ? [MAIN_WINDOW] : w;
+  if (w === "any") return { except: [] };
+  if (w === "main") return { only: [MAIN_WINDOW] };
+  return "except" in w ? { except: w.except } : { only: w };
 }
+
+/** Whether a scope covers the kind `k`. */
+const covers = (s: Scope, k: string): boolean =>
+  "only" in s ? s.only.includes(k) : !s.except.includes(k);
 
 /**
  * The window kinds where a yielding command gave one of its keys to a built-in that runs only
@@ -240,8 +252,11 @@ function keyScopesMeet(a: Command, key: string, b: Command): boolean {
   const sa = scopeOf(a);
   const sb = scopeOf(b);
   const gone = givenAway(a, key);
-  if (sb === "any") return sa === "any" || sa.some((k) => !gone.has(k));
-  return sb.some((k) => !gone.has(k) && (sa === "any" || sa.includes(k)));
+  const aHolds = (k: string) => covers(sa, k) && !gone.has(k);
+  if ("only" in sb) return sb.only.some(aHolds);
+  if ("only" in sa) return sa.only.some((k) => aHolds(k) && covers(sb, k));
+  // both run in all but a few kinds: there is always another kind both run in
+  return true;
 }
 
 /** Whether `c` holds `key` in a window of kind `kind` (it has not given it away there). */
@@ -255,17 +270,20 @@ function holdsKeyIn(c: Command, key: string, windowKey: string): boolean {
 /** Whether `taker` takes all of `holder`'s `key` (else only the kinds `taker` runs in). */
 function takesAll(holder: Command, key: string, taker: Command): boolean {
   const st = scopeOf(taker);
-  if (st === "any") return true;
   const sh = scopeOf(holder);
-  if (sh === "any") return false;
   const gone = givenAway(holder, key);
-  return sh.every((k) => gone.has(k) || st.includes(k));
+  // a taker of all but some kinds takes it all: the few kinds it leaves can't be named as given
+  // away (a holder's give-aways are a list of kinds)
+  if ("except" in st) return true;
+  if ("except" in sh) return false;
+  return sh.only.every((k) => gone.has(k) || st.only.includes(k));
 }
 
 /** `holder` gives `key` to `taker` in `taker`'s window kinds only; it keeps it elsewhere. */
 function yieldKeyIn(holder: Command, key: string, taker: Command): void {
-  const kinds = scopeOf(taker);
-  if (kinds === "any") return;
+  const scope = scopeOf(taker);
+  if (!("only" in scope)) return; // takesAll: never here
+  const kinds = scope.only;
   const byKey = yieldedIn.get(holder) ?? new Map<string, Set<string>>();
   yieldedIn.set(holder, byKey);
   byKey.set(key, new Set([...(byKey.get(key) ?? []), ...kinds]));
@@ -284,11 +302,12 @@ function yieldKeyIn(holder: Command, key: string, taker: Command): void {
 /** Whether `c` runs in the window `windowKey` (its kind is one of `c.windows`). */
 export function runsInWindow(c: Pick<Command, "windows">, windowKey: string): boolean {
   const scope = scopeOf(c);
+  const kind = windowKey === MAIN_WINDOW ? MAIN_WINDOW : windowKindOf(windowKey);
   // a bare window (the clean preview) runs only what names its kind: it draws nothing the app's
   // own commands open (review F1)
-  if (scope === "any") return drawsUi(windowKey);
-  const kind = windowKey === MAIN_WINDOW ? MAIN_WINDOW : windowKindOf(windowKey);
-  return kind !== undefined && scope.includes(kind);
+  if ("except" in scope)
+    return drawsUi(windowKey) && (kind === undefined || !scope.except.includes(kind));
+  return kind !== undefined && scope.only.includes(kind);
 }
 
 /** `holder` without `key`: its copy takes its place, with the shortcut gone from what it shows. */

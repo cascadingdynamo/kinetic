@@ -146,6 +146,11 @@ describe.skipIf(!realExtraWindows())("Settings in its own window (#120)", () => 
     expect(await a.ui(value(FLAG))).toBe(true);
     press(s, "Z", ["control", "shift"]);
     await a.waitFor(`${value(INCLUDE)} === false`, { label: "Ctrl+Shift+Z redid it" });
+    // Ctrl+Y, the Windows twin, in Settings too (review I4)
+    press(s, "Z", ["control"]);
+    await a.waitFor(`${value(INCLUDE)} === true`, { label: "undone again" });
+    press(s, "Y", ["control"]);
+    await a.waitFor(`${value(INCLUDE)} === false`, { label: "Ctrl+Y redid it" });
     await s.waitFor(
       `document.querySelector('${SWITCH}').getAttribute('aria-checked') === 'false'`,
       {
@@ -304,6 +309,24 @@ describe.skipIf(!realExtraWindows())("Settings in its own window (#120)", () => 
     await app.whenSettled();
     expect(await s.ui(TOAST_EXPORTED)).toBe(false);
     expect(await s.ui("!!document.querySelector('[data-settings-said]')")).toBe(false);
+  });
+
+  it("the project's Ctrl+Z and Ctrl+Y work in every window but Settings: a pop-out's undo the edit (review I4)", async () => {
+    const { a } = await openProjectCopy();
+    await a.ui(
+      `window.__kineticTest.settings.setValue(${JSON.stringify(FLAG)}, true).then(() => 0)`,
+    );
+    await a.whenSettled();
+    expect(await a.ui(`${W}.openBlank("test.one", {})`)).toBe(true);
+    const w = a.win("test.one");
+    // raw-key: a lone Shift sent to the extra window focuses it, as the user's click would
+    await w.input({ type: "keyDown", keyCode: "Shift" });
+    await w.input({ type: "keyUp", keyCode: "Shift" });
+    await a.waitFor(`${W}.current() === "test.one"`, { label: "the pop-out is current" });
+    press(w, "Z", ["control"]);
+    await a.waitFor(`${value(FLAG)} === false`, { label: "Ctrl+Z in the pop-out undid the edit" });
+    press(w, "Y", ["control"]);
+    await a.waitFor(`${value(FLAG)} === true`, { label: "Ctrl+Y in the pop-out redid it" });
   });
 });
 

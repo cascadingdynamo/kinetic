@@ -177,8 +177,8 @@ export function registerDefaultCommands(): () => void {
       },
       category: "Edit",
       shortcut: "Ctrl+Z",
-      // the Settings window's Ctrl+Z is Settings' own (settings.undo)
-      windows: "main",
+      // the project's, in every window but Settings, whose Ctrl+Z is its own (settings.undo)
+      windows: { except: ["settings"] },
       needsProject: true,
       when: canUndo,
       run: undo,
@@ -195,7 +195,7 @@ export function registerDefaultCommands(): () => void {
       shortcut: "Ctrl+Shift+Z",
       // the Windows convention, harmless elsewhere
       altShortcuts: ["Ctrl+Y"],
-      windows: "main",
+      windows: { except: ["settings"] },
       needsProject: true,
       when: canRedo,
       run: redo,
@@ -226,6 +226,8 @@ export function registerDefaultCommands(): () => void {
       },
       category: "Edit",
       shortcut: "Ctrl+Shift+Z",
+      // the Windows convention, as app.redo's
+      altShortcuts: ["Ctrl+Y"],
       windows: ["settings"],
       menu: false,
       when: canRedoSetting,

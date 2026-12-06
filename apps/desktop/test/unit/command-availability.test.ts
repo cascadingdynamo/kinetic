@@ -47,7 +47,7 @@ interface Row {
   panel?: string;
   /** The windows it runs in (`Command.windows`): "main" for the dock's own, a list of window kinds
       (Settings' own undo), else every window. */
-  windows?: "main" | readonly string[];
+  windows?: "main" | readonly string[] | { except: readonly string[] };
 }
 
 const needs: Row = { project: "needs" };
@@ -70,8 +70,9 @@ const TABLE: Readonly<Record<string, Row>> = {
   "app.settings.export": free,
   "app.settings.import": free,
   // the project's history; the Settings window's Ctrl+Z is Settings' own
-  "app.undo": { project: "needs", windows: "main" },
-  "app.redo": { project: "needs", windows: "main" },
+  // every window but Settings, whose Ctrl+Z is its own (review I4)
+  "app.undo": { project: "needs", windows: { except: ["settings"] } },
+  "app.redo": { project: "needs", windows: { except: ["settings"] } },
   "settings.undo": { project: "free", windows: ["settings"] }, // settings/undo.ts
   "settings.redo": { project: "free", windows: ["settings"] },
   "settings.open.*": free, // Project-tab settings are hidden by their when without a project
@@ -324,6 +325,27 @@ describe("commands per window (plan Task 5)", () => {
     current = SETTINGS;
     await runCommand("t.any");
     expect(any.run).toHaveBeenCalledOnce();
+  });
+
+  it("every window but some ({ except }): runs everywhere else, and its key meets only a command of those kinds (review I4)", () => {
+    on();
+    const most = cmd("t.most", { windows: { except: ["settings"] }, shortcut: "Ctrl+Alt+K" });
+    const inSettings = cmd("t.only.settings", { windows: ["settings"], shortcut: "Ctrl+Alt+K" });
+    offs.push(registerCommand(most), registerCommand(inSettings));
+    for (const k of [MAIN_WINDOW, "panel:1"]) expect(isAvailable(most, k), k).toBe(true);
+    expect(isAvailable(most, SETTINGS)).toBe(false);
+    expect(unavailableReason(most, SETTINGS)).toBeUndefined();
+    const key = { key: "k", code: "KeyK", ctrlKey: true, altKey: true } as KeyboardEvent;
+    expect(matchShortcut(key, MAIN_WINDOW)?.id).toBe("t.most");
+    expect(matchShortcut(key, "panel:1")?.id).toBe("t.most");
+    expect(matchShortcut(key, SETTINGS)?.id).toBe("t.only.settings");
+    // anything else there would meet it
+    expect(() =>
+      registerCommand(cmd("t.k.panel2", { windows: ["panel"], shortcut: "Ctrl+Alt+K" })),
+    ).toThrow(/already bound/);
+    expect(() =>
+      registerCommand(cmd("t.k.most2", { windows: { except: ["panel"] }, shortcut: "Ctrl+Alt+K" })),
+    ).toThrow(/already bound/);
   });
 
   it("one shortcut in disjoint scopes binds both, each in its own window; overlapping throws", () => {
