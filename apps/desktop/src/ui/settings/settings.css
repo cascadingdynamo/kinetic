@@ -21,8 +21,9 @@
 .k-settings-foot {
   flex: none;
   padding: var(--k-space-3) var(--k-space-4);
+  /* the window's own colour, its top line kept: an empty slot reads as part of the window, not
+     as a missing toolbar (review M6) */
   border-top: var(--k-line-w) solid var(--k-line);
-  background: var(--k-panel);
 }
 
 .k-settings {
