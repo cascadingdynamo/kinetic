@@ -103,6 +103,30 @@ describe("Timeline model budgets", { timeout: RELATIVE_COST_HANG_MS }, () => {
     expect(cost).toBeLessThan(STORE_BUDGET_LOOPS);
   });
 
+  it("5000 clips on one track: a one-clip edit's model update fits the edit's 16 ms", () => {
+    // the update's worst case: the edited track is rebuilt whole (its 5000 boxes reused, but its
+    // sort, reach and marks made again), and the marks merge is linear in all of them
+    const before = bigProject(1, 5000);
+    const prev = buildTimeline(before);
+    let n = 0;
+    const cost = relativeCost(
+      () => {
+        const r = applyOperation(
+          before,
+          { type: "moveClip", payload: { clip: "c0_2500", from: 1_000_000 + 20 * n++ } },
+          createOperationContext(null),
+        );
+        if (!("doc" in r)) throw new Error("the edit was refused");
+        return r.doc;
+      },
+      (after) => updateTimeline(prev, before, after),
+    );
+    console.log(
+      `timeline update 1×5000 ${cost.toFixed(4)} (budget ${STORE_BUDGET_LOOPS.toFixed(3)})`,
+    );
+    expect(cost).toBeLessThan(STORE_BUDGET_LOOPS);
+  });
+
   it("5000 clips on one track: a drag's pointer-down reads the track within half a frame", () => {
     // the cold part of a drag, once per drag (prepareMove): a copy of the model has no rule yet
     const m = buildTimeline(bigProject(1, 5000));

@@ -3,7 +3,10 @@
  * start with an index for windowing, each clip's keys with the row of the value they key, and
  * every clip edge and key sorted by frame for snapping. Built once per document change, and only
  * for what changed (`updateTimeline`: a track or clip object the edit didn't copy keeps its box;
- * a one-clip edit in 5000 clips fits the edit's 16 ms, where a full build doesn't). Windowing,
+ * a one-clip edit in 5000 clips fits the edit's 16 ms, where a full build doesn't, also with all
+ * 5000 on the edited track). The edited track's sort and the merge of every track's marks stay
+ * linear in all marks: cheap next to building boxes, and held by the update rows of
+ * timeline-budget.test.ts. Windowing,
  * hit-testing and snapping are sub-linear in the number of clips; a drag's legality (edits.ts)
  * is linear in the clips of the track it lands on: a drag reads them once, at pointer-down
  * (`prepareMove`, half a frame at 5000 clips on one track), and each pointer move after that is
