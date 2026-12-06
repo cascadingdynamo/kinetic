@@ -10,6 +10,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ioOf, RENAME_RETRY_MS, slowIo, traceIo } from "../../src/main/atomic-file.js";
+import { whenBackupsWritten } from "../../src/main/keyed-file.js";
+import { whenLockChecksDone } from "../../src/main/pending-file.js";
 import { SettingsService, SettingsStores } from "../../src/main/settings.js";
 import {
   endingBoundMs,
@@ -28,17 +30,35 @@ beforeEach(() => {
   time = fakeTimeIo();
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 });
+/** The services a test made: their writes end on fake time in afterEach (`serve`). */
+const made: SettingsService[] = [];
+const serve = (stores: ConstructorParameters<typeof SettingsService>[0]) => {
+  const service = new SettingsService(stores);
+  made.push(service);
+  return service;
+};
 afterEach(async () => {
-  await time.settle();
-  vi.useRealTimers();
-  rmSync(dir, { recursive: true, force: true });
+  // A write a test left held or waiting on a fake timer (a rename tried again) ends on fake time,
+  // before real time comes back: switching first would drop the timer it waits on, and the write
+  // would never end (#188). The folder goes whatever happened.
+  try {
+    await time.drain(() =>
+      Promise.all([
+        ...made.map((s) => s.whenWritten()),
+        whenLockChecksDone(),
+        whenBackupsWritten(),
+      ]),
+    );
+  } finally {
+    made.length = 0;
+    vi.useRealTimers();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 describe("flushStores", () => {
   it("a change made right before quit on a slow disk is on disk once it resolves", async () => {
-    const service = new SettingsService(
-      await time.run(SettingsStores.load(dir, slowIo(time.io, 40))),
-    );
+    const service = serve(await time.run(SettingsStores.load(dir, slowIo(time.io, 40))));
     void service.state.update({ lastProject: "/p/a" });
     void service.state.update({ lastProject: "/p/b" });
     const log = vi.fn();
@@ -51,7 +71,7 @@ describe("flushStores", () => {
     // the clock the trace reads moves only when the test says: the step has run exactly 50 ms
     let clock = 0;
     const traced = traceIo(time.io, () => clock);
-    const service = new SettingsService(await SettingsStores.load(dir, traced.io));
+    const service = serve(await SettingsStores.load(dir, traced.io));
     const stuck = time.hold("writeFile");
     void service.state.update({ lastProject: "/p/a" });
     await stuck.reached;
@@ -103,7 +123,7 @@ describe("flushStores", () => {
   });
 
   it("a write that never ends doesn't hold the quit past the bound: logged, and it goes on", async () => {
-    const service = new SettingsService(await SettingsStores.load(dir, time.io));
+    const service = serve(await SettingsStores.load(dir, time.io));
     const stuck = time.hold("writeFile");
     void service.state.update({ lastProject: "/p/a" });
     await stuck.reached;
@@ -155,7 +175,7 @@ describe("flushStores", () => {
 
 describe("finishQuitWrites", () => {
   it("a stuck state write and a pending bounds save still end within the bound", async () => {
-    const service = new SettingsService(await SettingsStores.load(dir, time.io));
+    const service = serve(await SettingsStores.load(dir, time.io));
     const stuck = time.hold("writeFile");
     void service.state.update({ lastProject: "/p/a" });
     await stuck.reached;
@@ -179,9 +199,7 @@ describe("finishQuitWrites", () => {
   });
 
   it("gives true once the bounds save and every store's writes have landed", async () => {
-    const service = new SettingsService(
-      await time.run(SettingsStores.load(dir, slowIo(time.io, 20))),
-    );
+    const service = serve(await time.run(SettingsStores.load(dir, slowIo(time.io, 20))));
     const written = await time.run(
       finishQuitWrites({
         saveBounds: () => void service.state.update({ lastProject: "/p/c" }),
@@ -209,9 +227,7 @@ describe("finishQuitWrites", () => {
   });
 
   it("strict (a restart): waits for the pending writes, then saves what only memory holds", async () => {
-    const service = new SettingsService(
-      await time.run(SettingsStores.load(dir, slowIo(time.io, 20))),
-    );
+    const service = serve(await time.run(SettingsStores.load(dir, slowIo(time.io, 20))));
     void service.set("user", "kinetic.output.runsKept", 20);
     const order: string[] = [];
     const written = await time.run(
