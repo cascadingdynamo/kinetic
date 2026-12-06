@@ -149,7 +149,7 @@ describe("the Timeline panel", () => {
     expect(ruler.w).toBeCloseTo(lanes.w, 0);
   });
 
-  it("zooms out no further than the whole length, and never scrolls the lanes", async () => {
+  it("zooms out no further than the whole length", async () => {
     const a = await openTimeline(project());
     for (let i = 0; i < 30; i++)
       await a.ui("window.__kineticTest.api.runCommand('timeline.zoomOut').then(() => 0)");
@@ -160,11 +160,28 @@ describe("the Timeline panel", () => {
       `Math.max(...[...document.querySelectorAll('${TL} [data-clip]')].map((e) => e.getBoundingClientRect().right))`,
     )) as number;
     expect(right).toBeGreaterThan(lanes.x + lanes.w / 2);
+  });
+
+  it("never scrolls the lanes against the ruler, even for a clip cut at the right edge", async () => {
+    const a = await openTimeline(project());
+    for (let i = 0; i < 6; i++)
+      await a.ui("window.__kineticTest.api.runCommand('timeline.zoomIn').then(() => 0)");
+    await a.settle();
+    const lanes = `document.querySelector('${TL} [data-viewport]')`;
+    // zoomed in, the drawn clips (with the margin) reach past the box: there is something to scroll
+    expect(await a.ui(`${lanes}.scrollWidth > ${lanes}.clientWidth`)).toBe(true);
     // a clip scrolled into view (find, a script) can't move the lanes against the ruler
-    await a.ui(
-      `(() => { document.querySelector('${TL} [data-clip="chart"]').scrollIntoView(); return 0 })()`,
-    );
-    expect(await a.ui(`document.querySelector('${TL} [data-viewport]').scrollLeft`)).toBe(0);
+    const cut = await a.ui(`(() => {
+      const box = ${lanes}.getBoundingClientRect();
+      const c = [...document.querySelectorAll('${TL} [data-clip]')].find(
+        (e) => e.getBoundingClientRect().right > box.right,
+      );
+      if (!c) return false;
+      c.scrollIntoView({ inline: "end" });
+      return true;
+    })()`);
+    expect(cut).toBe(true);
+    expect(await a.ui(`${lanes}.scrollLeft`)).toBe(0);
   });
 
   it("selects the clicked clip, adds with Shift, and leaves Space to play", async () => {
