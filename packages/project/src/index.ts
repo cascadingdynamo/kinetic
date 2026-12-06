@@ -28,6 +28,7 @@ export {
   setMemberAt,
   setTopLevelMember,
 } from "./json-edit.js";
+export { eachKeyframeId, type KeyframeIdPath } from "./keyframe-ids.js";
 export {
   CURRENT_SCHEMA_VERSION,
   migrate,
