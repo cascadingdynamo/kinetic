@@ -187,7 +187,8 @@ export function groupName(category: CommandCategory): UiText<"menu"> | UiText<"t
 }
 
 const commands = new Map<string, Command>();
-/** Each key's commands: one per window scope (their `windows` never meet). */
+/** Each key's commands: one per window scope (their `windows` never meet, counting the kinds a
+    yielding one gave the key away in). */
 const byShortcut = new Map<string, Command[]>();
 const listeners = new Set<() => void>();
 let version = 0;
@@ -219,12 +220,61 @@ function scopeOf(c: Pick<Command, "windows">): "any" | readonly string[] {
   return w === "main" ? [MAIN_WINDOW] : w;
 }
 
-/** Whether two commands could both run in one window (so one key can't be both's). */
-function scopesMeet(a: Command, b: Command): boolean {
+/**
+ * The window kinds where a yielding command gave one of its keys to a built-in that runs only
+ * there (review F6): per command, per key. Outside them it keeps the key.
+ */
+const yieldedIn = new WeakMap<Command, Map<string, Set<string>>>();
+
+/** The kinds `c` gave `key` away in. */
+function givenAway(c: Command, key: string): ReadonlySet<string> {
+  return yieldedIn.get(c)?.get(key) ?? new Set();
+}
+
+/** Whether `b` could run in a window where `a` still holds `key` (so the key can't be both's). */
+function keyScopesMeet(a: Command, key: string, b: Command): boolean {
   const sa = scopeOf(a);
   const sb = scopeOf(b);
-  if (sa === "any" || sb === "any") return true;
-  return sa.some((k) => sb.includes(k));
+  const gone = givenAway(a, key);
+  if (sb === "any") return sa === "any" || sa.some((k) => !gone.has(k));
+  return sb.some((k) => !gone.has(k) && (sa === "any" || sa.includes(k)));
+}
+
+/** Whether `c` holds `key` in a window of kind `kind` (it has not given it away there). */
+function holdsKeyIn(c: Command, key: string, windowKey: string): boolean {
+  const gone = givenAway(c, key);
+  if (gone.size === 0) return true;
+  const kind = windowKey === MAIN_WINDOW ? MAIN_WINDOW : windowKindOf(windowKey);
+  return kind === undefined || !gone.has(kind);
+}
+
+/** Whether `taker` takes all of `holder`'s `key` (else only the kinds `taker` runs in). */
+function takesAll(holder: Command, key: string, taker: Command): boolean {
+  const st = scopeOf(taker);
+  if (st === "any") return true;
+  const sh = scopeOf(holder);
+  if (sh === "any") return false;
+  const gone = givenAway(holder, key);
+  return sh.every((k) => gone.has(k) || st.includes(k));
+}
+
+/** `holder` gives `key` to `taker` in `taker`'s window kinds only; it keeps it elsewhere. */
+function yieldKeyIn(holder: Command, key: string, taker: Command): void {
+  const kinds = scopeOf(taker);
+  if (kinds === "any") return;
+  const byKey = yieldedIn.get(holder) ?? new Map<string, Set<string>>();
+  yieldedIn.set(holder, byKey);
+  byKey.set(key, new Set([...(byKey.get(key) ?? []), ...kinds]));
+  sendDiag({
+    type: "log",
+    payload: {
+      t: new Date().toISOString(),
+      level: "warn",
+      proc: "ui",
+      msg: "an extension's shortcut was taken by a built-in command in some windows",
+      data: { command: holder.id, shortcut: key, windows: kinds },
+    },
+  });
 }
 
 /** Whether `c` runs in the window `windowKey` (its kind is one of `c.windows`). */
@@ -248,6 +298,8 @@ function takeKey(holder: Command, key: string): void {
       : {}),
   };
   yielding.add(copy);
+  const gone = yieldedIn.get(holder);
+  if (gone) yieldedIn.set(copy, gone);
   commands.set(holder.id, copy);
   for (const [k, list] of byShortcut)
     byShortcut.set(
@@ -304,7 +356,7 @@ function register(c: Command, yields: boolean): () => void {
   const opts = { yields };
   if (commands.has(c.id)) throw new Error(`Command "${c.id}" is already registered`);
   const keys: string[] = [];
-  const taken: { key: string; holder: Command }[] = [];
+  const taken: { key: string; holder: Command; all: boolean }[] = [];
   for (const shortcut of [
     ...(c.shortcut !== undefined ? [c.shortcut] : []),
     ...(c.altShortcuts ?? []),
@@ -316,14 +368,19 @@ function register(c: Command, yields: boolean): () => void {
     if (keys.includes(key))
       throw new Error(`Shortcut "${shortcut}" for "${c.id}" is already bound to "${c.id}"`);
     for (const holder of byShortcut.get(key) ?? []) {
-      if (!scopesMeet(holder, c)) continue;
+      if (!keyScopesMeet(holder, key, c)) continue;
       if (!(!opts.yields && yielding.has(holder)))
         throw new Error(`Shortcut "${shortcut}" for "${c.id}" is already bound to "${holder.id}"`);
-      taken.push({ key, holder });
+      // a built-in takes the key only where it runs (review F6)
+      taken.push({ key, holder, all: takesAll(holder, key, c) });
     }
     keys.push(key);
   }
-  for (const { key, holder } of taken) takeKey(commands.get(holder.id) ?? holder, key);
+  for (const { key, holder, all } of taken) {
+    const now = commands.get(holder.id) ?? holder;
+    if (all) takeKey(now, key);
+    else yieldKeyIn(now, key, c);
+  }
   const token = {};
   tokens.set(c.id, token);
   commands.set(c.id, c);
@@ -600,7 +657,9 @@ export function matchShortcut(
 ): Command | undefined {
   const s = eventToShortcut(e);
   const c =
-    s === undefined ? undefined : byShortcut.get(s)?.find((h) => runsInWindow(h, windowKey));
+    s === undefined
+      ? undefined
+      : byShortcut.get(s)?.find((h) => runsInWindow(h, windowKey) && holdsKeyIn(h, s, windowKey));
   return c && isAvailable(c, windowKey) ? c : undefined;
 }
 
@@ -608,7 +667,12 @@ export function matchShortcut(
 function boundElsewhere(e: KeyboardEvent, windowKey: string): boolean {
   const s = eventToShortcut(e);
   const all = s === undefined ? undefined : byShortcut.get(s);
-  return all !== undefined && all.length > 0 && !all.some((h) => runsInWindow(h, windowKey));
+  return (
+    s !== undefined &&
+    all !== undefined &&
+    all.length > 0 &&
+    !all.some((h) => runsInWindow(h, windowKey) && holdsKeyIn(h, s, windowKey))
+  );
 }
 
 type Target = {

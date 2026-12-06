@@ -96,6 +96,19 @@ const RULES: { re: RegExp; text: (m: RegExpMatchArray) => string }[] = [
     text: (m) => `globalThis.${m[1]}`,
   },
   { re: new RegExp(`${BARE}self\\s*\\??\\.`, "g"), text: () => "self." },
+  // review G1: the page's window as a ternary's first branch (`cond ? window : x`)
+  { re: new RegExp(`(?<=\\?\\s*)${BARE}window(?=\\s*:)`, "g"), text: () => "window" },
+  // the global object's own methods and reads; a declaration (`function focus()`, a method
+  // `focus(key: string): void` or `focus() {`) and a member call (`el ?. focus()`) are not uses
+  {
+    re: new RegExp(
+      `(?<!function\\s+|\\.\\s*)${BARE}(focus|scrollTo|print)\\s*\\((?![^()]*\\)\\s*[:{])`,
+      "g",
+    ),
+    text: (m) => `${m[1]}(`,
+  },
+  { re: new RegExp(`${BARE}screen\\s*\\??\\.`, "g"), text: () => "screen." },
+  { re: /\binstanceof\s+Window\b/g, text: () => "instanceof Window" },
 ];
 
 const exempt = (file: string) =>

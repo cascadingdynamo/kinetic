@@ -99,6 +99,13 @@ describe("scanMainDocument: each rule, at its line", () => {
     ],
     ["globalThis.window", "const w = globalThis.window;", "const w = mainWindow();"],
     ["self.", "self.requestAnimationFrame(f);", "win.requestAnimationFrame(f);"],
+    // review G1: the forms the first rules missed
+    ["window", "const w = cond ? window : other;", "const w = cond ? win : other;"],
+    ["focus(", "focus();", "win.focus();"],
+    ["scrollTo(", "scrollTo(0, 0);", "win.scrollTo(0, 0);"],
+    ["print(", "print();", "win.print();"],
+    ["screen.", "const w = screen.availWidth;", "const w = win.screen.availWidth;"],
+    ["instanceof Window", "if (x instanceof Window) f();", "if (isWindow(x)) f();"],
   ];
   for (const [rule, bad, good] of rules) {
     it(`${rule} is found at its line, and the own-window form is clean`, () => {
@@ -131,6 +138,9 @@ describe("scanMainDocument: each rule, at its line", () => {
       "const doc = el.ownerDocument; doc.body.append(x);",
       "const myWindow = 1; myDocument.x = 2; win.requestAnimationFrame(f);",
       "const t = `${document.title}`;", // 8
+      "const o = { window: 1, focus: f }; function focus() {} el.focus(); x.print();",
+      "type W = { window?: Window }; const s = this.screen.x;",
+      "interface S { focus(key: string): void } const o = { focus() {} }; el ?. focus();",
     );
     expect(found(s)).toEqual([{ line: 8, text: "document." }]);
   });

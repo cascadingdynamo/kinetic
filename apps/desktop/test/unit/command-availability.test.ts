@@ -25,6 +25,7 @@ import {
   matchShortcut,
   menuCommands,
   registerCommand,
+  registerExtensionCommand,
   runCommand,
   unavailableReason,
 } from "../../src/ui/commands/registry.js";
@@ -335,6 +336,27 @@ describe("commands per window (plan Task 5)", () => {
     expect(() =>
       registerCommand(cmd("t.k.both", { windows: ["main", "panel"], shortcut: "Ctrl+Alt+J" })),
     ).toThrow(/already bound/);
+  });
+
+  // review F6: an extension's key gives way only where the built-in that takes it runs
+  it("a built-in takes an extension's key only in its own scope; elsewhere the extension keeps it", () => {
+    on();
+    const ext = cmd("t.ext.k", { shortcut: "Ctrl+Alt+U" });
+    offs.push(registerExtensionCommand(ext));
+    const built = cmd("t.builtin.k", { windows: "main", shortcut: "Ctrl+Alt+U" });
+    offs.push(registerCommand(built));
+    const key = { key: "u", code: "KeyU", ctrlKey: true, altKey: true } as KeyboardEvent;
+    expect(matchShortcut(key, MAIN_WINDOW)?.id).toBe("t.builtin.k");
+    expect(matchShortcut(key, "panel:1")?.id).toBe("t.ext.k");
+    // one that runs everywhere takes it everywhere
+    const all = cmd("t.builtin.all", { shortcut: "Ctrl+Alt+U" });
+    expect(() => registerCommand(all)).toThrow(/already bound to "t.builtin.k"/);
+    const ext2 = cmd("t.ext.k2", { windows: ["panel"], shortcut: "Ctrl+Alt+I" });
+    offs.push(registerExtensionCommand(ext2));
+    offs.push(registerCommand(cmd("t.builtin.k2", { shortcut: "Ctrl+Alt+I" })));
+    const key2 = { key: "i", code: "KeyI", ctrlKey: true, altKey: true } as KeyboardEvent;
+    expect(matchShortcut(key2, "panel:1")?.id).toBe("t.builtin.k2");
+    expect(getCommands().find((c) => c.id === "t.ext.k2")?.shortcut).toBeUndefined();
   });
 
   it("a shortcut runs in the window it was pressed in", async () => {
