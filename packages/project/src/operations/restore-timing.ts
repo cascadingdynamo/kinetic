@@ -18,6 +18,7 @@ export interface RestoreTimingPayload {
 export const restoreTiming: Operation<RestoreTimingPayload> = {
   type: "restoreTiming",
   internal: true,
+  rescalesTiming: true,
   schema: z.object({
     settings: z.record(z.string(), z.unknown()),
     tracks: z.array(

@@ -44,6 +44,11 @@ export interface Operation<P> {
   /** Only for an internal undo that puts assets back exactly as the file held them
       (restoreAsset, #206): the asset path rule doesn't apply. A public one is refused. */
   putsBackAssets?: boolean;
+  /** Only for a frame rate change and its undo (updateSettings, restoreTiming): when the frame
+      rate changes, the track lock rule doesn't apply. The rescale keeps every clip at the same
+      time in seconds, so a locked track's content shows the same (controller, 2026-12-06). Its
+      clips change only by that rescale: the operation changes nothing else in a clip. */
+  rescalesTiming?: boolean;
   validate(doc: ProjectDoc, payload: P, ctx: OperationContext): Reason;
   apply(doc: ProjectDoc, payload: P, ctx: OperationContext): ProjectDoc;
   check?(before: ProjectDoc, payload: P, after: ProjectDoc, ctx: OperationContext): Reason;

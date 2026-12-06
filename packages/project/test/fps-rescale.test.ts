@@ -206,10 +206,36 @@ describeOperation(updateSettings, {
 });
 
 describe("updateSettings and a locked track", () => {
-  it("a frame rate change is refused while a track with clips is locked: its clips would change", () => {
+  it("a frame rate change is allowed on a locked track: its clips keep their time in seconds, and undo puts them back", () => {
+    // controller ruling 2026-12-06: the rescale keeps every clip at the same time in seconds, so
+    // locked content doesn't change what it shows
+    const locked = (d: ProjectDoc) => {
+      (d.tracks as Obj[])[0] = { ...(d.tracks as Obj[])[0], locked: true };
+      return d;
+    };
+    const before = locked(timed());
+    const r = applyOperation(
+      before,
+      { type: "updateSettings", payload: { fps: 60 } },
+      testContext(),
+    );
+    if ("problem" in r) throw new Error(r.problem);
+    expect(clipsOf(r.doc)).toEqual(clipsOf(at60()));
+    expect((r.doc.tracks as Obj[])[0]?.locked).toBe(true);
+    const back = applyOperation(r.doc, r.inverse, testContext());
+    if ("problem" in back) throw new Error(back.problem);
+    expect(back.doc).toEqual(before);
+  });
+
+  it("the exemption is for the rate change only: an edit to a locked clip is still refused", () => {
     const d = timed();
     (d.tracks as Obj[])[0] = { ...(d.tracks as Obj[])[0], locked: true };
-    const r = applyOperation(d, { type: "updateSettings", payload: { fps: 60 } }, testContext());
+    const first = String((d.tracks as { clips: Obj[] }[])[0]?.clips[0]?.id);
+    const r = applyOperation(
+      d,
+      { type: "moveClip", payload: { clip: first, from: 500 } },
+      testContext(),
+    );
     expect(r).toMatchObject({ problem: 'Track "Main" is locked. Unlock it to change its clips.' });
   });
 

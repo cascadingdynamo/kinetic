@@ -85,7 +85,7 @@ Every example and refusal below runs on this project (a check proves each exampl
                 },
                 {
                   "id": "k_out",
-                  "frame": 30,
+                  "frame": 10,
                   "value": 96
                 }
               ]
@@ -357,7 +357,7 @@ Example:
 Refused, for example, when:
 
 - the value is not keyframed yet (setAnimated first): `{"clip":"box","path":["props","fill"],"frame":130,"value":"#ffffff"}` gives `"fill" is not animated. Animate it first (setAnimated).`
-- another key is already at that frame: `{"clip":"title","path":["props","size"],"frame":30,"value":80}` gives `"size" already has a key at frame 30 ("k_out"): change that key instead`
+- another key is already at that frame: `{"clip":"title","path":["props","size"],"frame":10,"value":80}` gives `"size" already has a key at frame 10 ("k_out"): change that key instead`
 
 ## removeKeyframe
 
@@ -697,7 +697,7 @@ Refused, for example, when:
 
 ## updateSettings
 
-Changes the project's size, frame rate, length or background. A new frame rate keeps the timing: every clip, offset, key and the length are rescaled to whole frames (each start and end rounded half up, so no clips overlap). Undo puts the old settings and frames back.
+Changes the project's size, frame rate, length or background. A new frame rate keeps the timing: every clip (a locked track's too), offset, key and the length are rescaled to whole frames (each start and end rounded half up, so no clips overlap). Undo puts the old settings and frames back.
 
 When to use it: To change the project's size, frame rate, length or background. For other project options use setProjectPref.
 
@@ -721,7 +721,7 @@ Refused, for example, when:
 
 - fps is not a whole number from 1 to 240: `{"fps":29.97}` gives `Bad updateSettings payload: fps must be a whole number from 1 to 240`
 - nothing to change is given: `{}` gives `Give at least one setting to change (width, height, fps, durationFrames, background)`
-- the new frame rate would make a clip 0 frames long or put two keys of one value on one frame (the refusal names a rate that works): `{"fps":1}` gives `Track "Locked" is locked. Unlock it to change its clips.`
+- the new frame rate would make a clip 0 frames long or put two keys of one value on one frame (the refusal names a rate that works): `{"fps":1}` gives `At 1 fps two keys of clip "title" would be on the same frame. Use 3 fps or more, or move the keys apart first.`
 
 ## muteCheck
 

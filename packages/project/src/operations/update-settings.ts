@@ -58,13 +58,15 @@ function rescaled(doc: ProjectDoc, p: UpdateSettingsPayload) {
  * the timing in seconds: every frame value is rescaled (`rescaleFrames`: each start and end
  * rounded half up, so no clips overlap; refused when a clip would be 0 frames long or two keys
  * would meet, naming a rate that works), and a length given with it is kept as given. The inverse
- * puts the old values back exactly (`restoreMembers`, or `restoreTiming` after a rescale).
+ * puts the old values back exactly (`restoreMembers`, or `restoreTiming` after a rescale). A
+ * locked track's clips are rescaled too (`rescalesTiming`): their time in seconds stays the same.
  */
 export const updateSettings: Operation<UpdateSettingsPayload> = {
   type: "updateSettings",
+  rescalesTiming: true,
   about: {
     summary:
-      "Changes the project's size, frame rate, length or background. A new frame rate keeps the timing: every clip, offset, key and the length are rescaled to whole frames (each start and end rounded half up, so no clips overlap). Undo puts the old settings and frames back.",
+      "Changes the project's size, frame rate, length or background. A new frame rate keeps the timing: every clip (a locked track's too), offset, key and the length are rescaled to whole frames (each start and end rounded half up, so no clips overlap). Undo puts the old settings and frames back.",
     whenToUse:
       "To change the project's size, frame rate, length or background. For other project options use setProjectPref.",
     verify: { kind: "project", why: "Every frame can change: render across the project." },

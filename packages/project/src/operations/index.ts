@@ -273,11 +273,20 @@ export interface OperationProblem {
   at?: { index: number; reason: string };
 }
 
+/** The frame rate `doc`'s settings hold, if any. */
+function fpsOf(doc: ProjectDoc): unknown {
+  const s = doc.settings;
+  return typeof s === "object" && s !== null && !Array.isArray(s)
+    ? (s as { fps?: unknown }).fps
+    : undefined;
+}
+
 /**
  * Why the document `apply` made breaks a rule, or null: the shared rules first (a locked track's
  * clips stay as they are, and a new or changed asset path is a safe relative one, unless the
  * operation records an `outsideChange`; an internal undo that `putsBackAssets` skips the path
- * rule only), then the operation's own `check`.
+ * rule only; a frame rate change by an operation that `rescalesTiming` skips the lock rule
+ * only), then the operation's own `check`.
  */
 function resultProblem(
   op: Operation<unknown>,
@@ -286,9 +295,10 @@ function resultProblem(
   after: ProjectDoc,
   ctx: OperationContext,
 ): Reason {
+  const rateChanged = op.rescalesTiming === true && fpsOf(before) !== fpsOf(after);
   const shared = op.outsideChange
     ? null
-    : (trackLockProblem(before, after) ??
+    : ((rateChanged ? null : trackLockProblem(before, after)) ??
       (op.putsBackAssets ? null : assetPathsProblem(before, after)));
   // what it writes must load again (#263: parseProjectText refuses a file nested deeper)
   return (

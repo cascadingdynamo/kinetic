@@ -475,12 +475,16 @@ const LOCKED_CALLS: Record<string, unknown> = {
   restoreMembers: {
     restore: [{ target: { clip: "c3" }, members: [{ name: "name", value: "x", index: 0 }] }],
   },
-  // a new frame rate rescales every clip's frames, a locked track's too (#107)
-  updateSettings: { fps: 60 },
   restoreTiming: { settings: doc().settings, tracks: [{ track: "t2", clips: [] }] },
 };
 
-/** Operations that never change a clip, and the one that may change locked tracks on purpose. */
+/** Operations that change a locked track's clips on purpose: a frame rate change keeps every clip
+    at the same time in seconds, so what the track shows stays the same (controller, 2026-12-06). */
+const RESCALES_LOCKED: Record<string, unknown> = {
+  updateSettings: { fps: 60 },
+};
+
+/** Operations that never change a clip. */
 const NO_CLIP_CHANGE: Record<string, string> = {
   setProjectPref: "changes only prefs",
   addTrack: "makes a new track",
@@ -527,8 +531,18 @@ describe("a locked track", () => {
       expect(applyOperation(doc(), call, ctx)).not.toHaveProperty("problem");
   });
 
+  for (const [type, payload] of Object.entries(RESCALES_LOCKED))
+    it(`takes ${type}'s frame rate change: the locked clips are rescaled with the rest`, () => {
+      const r = applyOperation(doc(), { type, payload }, testContext());
+      expect(r).not.toHaveProperty("problem");
+    });
+
   it("every operation either refuses on a locked track or is listed as not changing clips", () => {
-    const listed = new Set([...Object.keys(LOCKED_CALLS), ...Object.keys(NO_CLIP_CHANGE)]);
+    const listed = new Set([
+      ...Object.keys(LOCKED_CALLS),
+      ...Object.keys(NO_CLIP_CHANGE),
+      ...Object.keys(RESCALES_LOCKED),
+    ]);
     expect(operationTypes().filter((t) => !listed.has(t))).toEqual([]);
   });
 });
