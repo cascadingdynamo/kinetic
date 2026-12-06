@@ -124,19 +124,23 @@ describe("palette → another overlay", () => {
     expect(await app.ui(IN_FIELD)).toBe(true);
   });
 
-  it("with no project open, Save Layout Preset… is dimmed with its reason and Enter does nothing (#174)", async () => {
-    // Owner (#174): "i can click save layout currently for example without a project open"
+  it("with no project open, a project-only command is not listed and search finds nothing; opening a project lists it (#174)", async () => {
+    // Owner (2026-12-05): leave such rows out until a project is open, with no label or note.
     app = await launchApp({ size: [1280, 800] });
-    await find(app, "save layout", "Save Layout Preset…");
-    const ROW = "document.querySelector('[data-palette] .k-menu-row--active')";
-    expect(await app.ui(`${ROW}.getAttribute('aria-disabled')`)).toBe("true");
-    expect(await app.ui(`${ROW}.classList.contains('k-menu-row--dimmed')`)).toBe(true);
-    expect(await app.ui(`${ROW}.getAttribute('aria-description')`)).toBe("Open a project first");
-    press(app, "Enter");
+    press(app, "K", ["control"]);
+    await until(app, "!!document.querySelector('[data-palette] input')");
+    typeText(app, "save layout");
     await app.settle();
     await frames(app);
+    const TITLES =
+      "[...document.querySelectorAll('[data-palette] .k-menu-row')].map((r) => r.textContent)";
+    expect(await app.ui(`${TITLES}.some((t) => t.includes('Save Layout Preset'))`)).toBe(false);
+    expect(await app.ui(`document.body.textContent.includes('Open a project first')`)).toBe(false);
+    // the list is live: a project opening adds the row while the palette stays open
+    const example = JSON.stringify(EXAMPLE_PROJECT);
+    await app.ui(`window.kinetic.project.open(${example}).then(() => 0)`);
+    await until(app, `${TITLES}.some((t) => t.includes('Save Layout Preset'))`);
     expect(await app.ui(PALETTE)).toBe(true);
-    expect(await app.ui("!!document.querySelector('[data-save-preset]')")).toBe(false);
   });
 
   it("with a project open: saving a layout from the palette activates nothing and leaves the keyboard on the page", async () => {
@@ -956,15 +960,6 @@ describe("the action line", () => {
     // the line is hidden from assistive technology; the row says the same words once
     expect(await app.ui(`${LINE}.closest('[aria-hidden=true]') !== null`)).toBe(true);
     expect(await app.ui(`${ROW}.getAttribute('aria-description')`)).toBe(await app.ui(WORDS));
-  });
-
-  it("with no project open, a row that needs one gives its reason in the line too (#174)", async () => {
-    app = await launchApp({ size: [1280, 800] });
-    await find(app, "save layout", "Save Layout Preset…");
-    await until(app, `${WORDS} === "Open a project first"`);
-    expect(await app.ui(`getComputedStyle(${CAP}).visibility`)).toBe("hidden");
-    expect((await app.ui(`${CAP}.getBoundingClientRect().width`)) as number).toBeGreaterThan(0);
-    expect(await app.ui(`${ROW}.getAttribute('aria-description')`)).toBe("Open a project first");
   });
 
   it("the line is aria-hidden, and the highlighted option's aria-description equals its words", async () => {
