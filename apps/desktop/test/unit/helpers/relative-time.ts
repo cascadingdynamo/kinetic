@@ -15,6 +15,14 @@
  * 10 warm-up rounds give a 3 times slower drag 2.4 to 3.7 times the cost of one.)
  */
 
+/**
+ * The timeout for a test that measures with `relativeCost`: a hang bound, never a speed claim.
+ * Each call runs about 21 rounds of the work and a 15 ms calibration loop; under another suite's
+ * load the ratio holds but the wall time grows several times, past vitest's 5 s default (nine
+ * edit-budget tests and a seam-planner test timed out at a load average of 15 to 36).
+ */
+export const RELATIVE_COST_HANG_MS = 120_000;
+
 export interface RelativeCostOptions {
   /** Rounds of work and calibration whose ratios are counted (default 11). */
   rounds?: number;

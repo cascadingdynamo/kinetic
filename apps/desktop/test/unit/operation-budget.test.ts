@@ -13,7 +13,7 @@ import {
   publicOperationTypes,
 } from "@kinetic/project";
 import { describe, expect, it } from "vitest";
-import { relativeCost } from "./helpers/relative-time.js";
+import { RELATIVE_COST_HANG_MS, relativeCost } from "./helpers/relative-time.js";
 
 /**
  * The calibration loop takes about 15 ms on a Steam Deck (helpers/relative-time.ts), so the
@@ -88,7 +88,7 @@ const CALLS: Record<string, OperationCall["payload"]> = {
   updateSettings: { background: "#111111" },
 };
 
-describe("edit budgets on a 500-clip project (spec §4)", () => {
+describe("edit budgets on a 500-clip project (spec §4)", { timeout: RELATIVE_COST_HANG_MS }, () => {
   const doc = project500();
   const text = `${JSON.stringify(doc, null, 2)}\n`;
   const ctx = () => createOperationContext(null);
