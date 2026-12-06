@@ -355,4 +355,52 @@ describe("a file with a schema error is still checked where it parses (r3 I1)", 
     expect(found).toContainEqual(["schema", "tracks.0.clips.0.from"]);
     expect(found).toContainEqual(["clip-overlap", "tracks.0.clips.2"]);
   });
+
+  // review r3 R-m2: the rules run on every part that parses, by class. A broken member gets a
+  // stand-in and the rest of its clip, track or file is still checked; a whole item is left out
+  // only when the member that says what it is (a track's kind, a clip's component) is broken.
+  it("a broken track member doesn't hide its clips' problems", () => {
+    const j = minimal();
+    setClips(j, [clip("a", 0, 30, { props: { size: "big" } })]);
+    ((j.tracks as Json[])[0] as Json).name = 5;
+    const found = errors(j);
+    expect(found).toContainEqual(["schema", "tracks.0.name"]);
+    expect(found.some(([, at]) => at === "tracks.0.clips.0.props.size")).toBe(true);
+  });
+
+  it("a broken clip start doesn't hide its props' problems", () => {
+    const j = minimal();
+    setClips(j, [clip("a", -3, 30, { props: { size: "big" } })]);
+    const found = errors(j);
+    expect(found).toContainEqual(["schema", "tracks.0.clips.0.from"]);
+    expect(found.some(([, at]) => at === "tracks.0.clips.0.props.size")).toBe(true);
+  });
+
+  it("a broken schemaVersion doesn't turn the rules off", () => {
+    const j = minimal();
+    j.schemaVersion = "3";
+    setClips(j, [clip("a", 0, 30, { props: { size: "big" } })]);
+    const found = errors(j);
+    expect(found).toContainEqual(["schema", "schemaVersion"]);
+    expect(found.some(([, at]) => at === "tracks.0.clips.0.props.size")).toBe(true);
+  });
+
+  it("a start before the video is checked from frame 0: an overlap it makes is seen", () => {
+    const j = minimal();
+    setClips(j, [clip("bad", -5, 60), clip("a", 30, 30)]);
+    const found = errors(j);
+    expect(found).toContainEqual(["schema", "tracks.0.clips.0.from"]);
+    expect(found).toContainEqual(["clip-overlap", "tracks.0.clips.1"]);
+  });
+
+  it("a start that isn't a number makes no overlap of its own, and its value isn't reported twice", () => {
+    const j = minimal();
+    setClips(j, [
+      clip("a", 0, 30),
+      clip("bad", "soon" as unknown as number, 30),
+      clip("b", 30, 30),
+    ]);
+    const found = errors(j);
+    expect(found).toEqual([["schema", "tracks.0.clips.1.from"]]);
+  });
 });

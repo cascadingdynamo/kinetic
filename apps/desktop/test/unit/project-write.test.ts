@@ -133,7 +133,8 @@ describe("applyProjectOperation", () => {
     const r = await applyProjectOperation(dir, { type: "removeClip", payload: { clip: "cap1" } });
     expect("inverse" in r).toBe(true);
     const after = errorsOn(read());
-    expect(after.length).toBe(before.length - 1);
+    // cap1's own error goes, and so does its overlap with cap3 (-5..55 and -7..53: r3 R-m2)
+    expect(after.length).toBeLessThan(before.length);
     // the other broken clip's error is still there, at its new place
     expect(after).toEqual([expect.stringContaining("from")]);
   });
@@ -210,6 +211,29 @@ describe("applyProjectOperation", () => {
       expect(errorsOn(read())).toEqual(errorsOn(text));
     });
 
+    it("an error its document from before didn't have is still refused (an overlap; r3 R-m2)", async () => {
+      const text = broken({ cap1: -5 });
+      writeFileSync(file(), text);
+      const r = await applyProjectOperation(dir, { type: "removeClip", payload: { clip: "cap1" } });
+      if (!("inverse" in r)) throw new Error(r.reason);
+      // another program puts a clip where cap1 was: putting cap1 back would overlap it, an
+      // error the document from before didn't have
+      const doc = JSON.parse(read()) as {
+        tracks: { id: string; clips: { id: string; from: number; duration: number }[] }[];
+      };
+      const home = JSON.parse(text).tracks.find((t: { clips: { id: string }[] }) =>
+        t.clips.some((c) => c.id === "cap1"),
+      );
+      const cap1 = home.clips.find((c: { id: string }) => c.id === "cap1");
+      const track = doc.tracks.find((t) => t.id === home.id);
+      if (!track) throw new Error("no track");
+      track.clips.unshift({ ...cap1, id: "squat", from: 0 });
+      const edited = `${JSON.stringify(doc, null, 2)}\n`;
+      writeFileSync(file(), edited);
+      const u = await applyProjectOperation(dir, r.inverse, {}, undefined, r.exact);
+      expect("inverse" in u).toBe(false);
+      expect(read()).toBe(edited);
+    });
     it("the shared rules still hold: a track locked since refuses it", async () => {
       const text = broken({ cap1: -5 });
       writeFileSync(file(), text);
