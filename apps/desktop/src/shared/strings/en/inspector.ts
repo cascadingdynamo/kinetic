@@ -18,6 +18,46 @@ export const inspector = {
     slot: "title",
     note: "Header of the Inspector section with where the clip is drawn: position, scale, rotation, opacity.",
   },
+  "inspector.section.modifiers": {
+    text: "Modifiers",
+    slot: "title",
+    note: "Header of the Inspector section with the clip's effects (Shadow, Blur), drawn in their order.",
+  },
+  "inspector.modifier.add": {
+    text: "Add Modifier",
+    slot: "button",
+    note: "Button at the end of the Inspector's Modifiers section: opens the list of effects to add to the clip.",
+  },
+  "inspector.modifier.list": {
+    text: "Modifiers",
+    slot: "aria",
+    note: "Accessible name of the list Add Modifier opens: the effects that can be added to the clip.",
+  },
+  "inspector.modifier.more": {
+    text: "More for {name}",
+    slot: "aria",
+    note: "Accessible name and tooltip of the ⋯ button on one of a clip's modifiers in the Inspector; {name} is the modifier (Shadow, Blur). It opens Move Up, Move Down, Reset and Remove.",
+  },
+  "inspector.modifier.moveUp": {
+    text: "Move Up",
+    slot: "menu",
+    note: "Item of a modifier's ⋯ menu in the Inspector: draws it one place earlier (modifiers apply in order).",
+  },
+  "inspector.modifier.moveDown": {
+    text: "Move Down",
+    slot: "menu",
+    note: "Item of a modifier's ⋯ menu in the Inspector: draws it one place later.",
+  },
+  "inspector.modifier.reset": {
+    text: "Reset",
+    slot: "menu",
+    note: "Item of a modifier's ⋯ menu in the Inspector: puts every value of that modifier back to its default.",
+  },
+  "inspector.modifier.remove": {
+    text: "Remove",
+    slot: "menu",
+    note: "Item of a modifier's ⋯ menu in the Inspector: takes the modifier off the clip (Undo puts it back).",
+  },
   "inspector.section.findings": {
     text: "{count, plural, one {# Live Checks finding} other {# Live Checks findings}}",
     slot: "status",

@@ -4,7 +4,10 @@
  * the component's props; a typed value is one change of yours; several clips show the mixed mark
  * and are edited as one Undo step; a header folds its section (Alt folds them all, and the clicked
  * header stays where it was), each kind remembering it; a Live Checks finding at a value shows a
- * badge on its row and a count on its section's header.
+ * badge on its row and a count on its section's header. The Modifiers section (Task 32, I3 A):
+ * one clip's modifiers as blocks in order, each with its switch and a ⋯ menu (Move Up, Move Down,
+ * Reset, Remove), and Add Modifier at the end; every action one change of yours. An extension's
+ * section sits among them by order and folds the same way.
  */
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -98,6 +101,7 @@ describe("the Inspector", () => {
       "inspector.clip",
       "inspector.transform",
       "inspector.content",
+      "inspector.modifiers",
     ]);
     // the content section is titled by its component, a row per prop (Rect: fill, w, h, radius…)
     expect(
@@ -224,5 +228,147 @@ describe("the Inspector", () => {
         `document.querySelector('${section("inspector.content")} [data-insp-finding]').closest(".k-insp-row").textContent.includes("Radius")`,
       ),
     ).toBe(true);
+  });
+
+  describe("Modifiers", () => {
+    /** underline with a Shadow (m1) and a Blur (m2) of `radius`. A change that leaves an error in
+        a clip is refused, so the edit tests give a good one. */
+    const withModifiers = (doc: Record<string, unknown>, radius: unknown = 2) => {
+      const tracks = doc.tracks as { clips: Record<string, unknown>[] }[];
+      for (const t of tracks)
+        for (const c of t.clips)
+          if (c.id === "underline")
+            c.modifiers = [
+              { id: "m1", type: "Shadow", props: { blur: 4 } },
+              { id: "m2", type: "Blur", props: { radius } },
+            ];
+    };
+    const MODS = section("inspector.modifiers");
+    const order = (a: AppHarness) =>
+      a.ui(
+        `[...document.querySelectorAll('${MODS} [data-modifier]')].map((m) => m.getAttribute("data-modifier"))`,
+      ) as Promise<string[]>;
+    const ids = (file: string) =>
+      ((clipOf(file, "underline").modifiers ?? []) as { id: string; type: string }[]).map(
+        (m) => m.type,
+      );
+    /** Opens modifier `id`'s ⋯ menu and chooses `item`. */
+    async function choose(a: AppHarness, id: string, item: string) {
+      await clickIn(a, `${MODS} [data-modifier="${id}"] [aria-haspopup="menu"]`);
+      await a.waitFor(`!!document.querySelector('[role="menu"]')`, { label: "the ⋯ menu" });
+      await clickOn(a, {
+        js: `[...document.querySelectorAll('[role="menu"] .k-menu-item')].find((b) => b.textContent.includes(${JSON.stringify(item)}))`,
+      });
+      await a.settle();
+    }
+    /** Clicks `sel` after scrolling it into the Inspector's view (the section sits low). */
+    async function clickIn(a: AppHarness, sel: string) {
+      await a.ui(
+        `document.querySelector(${JSON.stringify(sel)}).scrollIntoView({ block: "center" })`,
+      );
+      await a.settle();
+      await clickOn(a, sel);
+    }
+    const entries = (a: AppHarness) => a.ui(`${T}.history.entries().length`) as Promise<number>;
+
+    it("blocks in order; Move Up, the switch and Remove are each one change of yours", async () => {
+      const { a, file } = await openCopy(withModifiers);
+      await select(a, ["underline"]);
+      await a.waitFor(`!!document.querySelector('${MODS} [data-modifier="m2"]')`, {
+        label: "the modifier blocks",
+      });
+      expect(await order(a)).toEqual(["m1", "m2"]);
+      let n = await entries(a);
+      await choose(a, "m2", "Move Up");
+      await a.waitFor(`${T}.history.entries().length === ${n + 1}`, { label: "moved" });
+      await a.whenSettled();
+      expect(ids(file)).toEqual(["Blur", "Shadow"]);
+      expect(await order(a)).toEqual(["m2", "m1"]);
+      n = await entries(a);
+      await clickIn(a, `${MODS} [data-modifier="m1"] [role="switch"]`);
+      await a.waitFor(`${T}.history.entries().length === ${n + 1}`, { label: "switched off" });
+      await a.whenSettled();
+      expect(clipOf(file, "underline").modifiers[1].enabled).toBe(false);
+      n = await entries(a);
+      await choose(a, "m1", "Remove");
+      await a.waitFor(`${T}.history.entries().length === ${n + 1}`, { label: "removed" });
+      await a.whenSettled();
+      expect(ids(file)).toEqual(["Blur"]);
+      const last = ((await a.ui(`${T}.history.entries()`)) as { by: string }[]).at(-1);
+      expect(last).toMatchObject({ by: "you" });
+    });
+
+    it("Add Modifier lists the types; a typed letter finds one, Enter adds it last", async () => {
+      const { a, file } = await openCopy(withModifiers);
+      await select(a, ["underline"]);
+      const add = `${MODS} .k-insp-modadd button`;
+      await a.waitFor(`!!document.querySelector('${add}')`, { label: "Add Modifier" });
+      await clickIn(a, add);
+      await a.waitFor(`!!document.querySelector('[role="menu"]')`, { label: "the list" });
+      expect(
+        await a.ui(
+          `[...document.querySelectorAll('[role="menu"] .k-menu-item')].map((b) => b.textContent)`,
+        ),
+      ).toEqual(["Blur", "Shadow"]);
+      const n = await entries(a);
+      press(a, "s");
+      await a.waitFor(`document.activeElement?.textContent === "Shadow"`, {
+        label: "the type-ahead",
+      });
+      press(a, "Enter");
+      await a.waitFor(`${T}.history.entries().length === ${n + 1}`, { label: "added" });
+      await a.whenSettled();
+      expect(ids(file)).toEqual(["Shadow", "Blur", "Shadow"]);
+    });
+
+    it("a modifier value's finding is on its row; an extension's section sits among Kinetic's and folds the same way", async () => {
+      const { a } = await openCopy((doc) => withModifiers(doc, "lots"));
+      await a.ui(`(() => {
+        const api = ${T}.api;
+        api.registerStrings("en", {
+          "test.section.title": { text: "Notes", slot: "title", note: "Inspector section." },
+        });
+        api.registerInspectorSection({
+          id: "test.notes",
+          title: api.t("test.section.title"),
+          order: 350,
+          appliesTo: (sel) => sel.clips.length === 1,
+          component: () => null,
+        });
+        return 0;
+      })()`);
+      await select(a, ["underline"]);
+      await a.waitFor(`!!document.querySelector('${section("test.notes")}')`, {
+        label: "the extension's section",
+      });
+      // the Blur's radius is not a number: a badge on its row (findings name it by place)
+      await a.waitFor(
+        `!!document.querySelector('${MODS} [data-modifier="m2"] [data-insp-finding]')`,
+        { label: "the Blur radius's finding" },
+      );
+      expect(await sections(a)).toEqual([
+        "inspector.clip",
+        "inspector.transform",
+        "inspector.content",
+        "test.notes",
+        "inspector.modifiers",
+      ]);
+      await clickIn(a, `${section("test.notes")} .k-fold-btn`);
+      await a.settle();
+      expect(
+        await a.ui(
+          `document.querySelector('${section("test.notes")} .k-fold-btn').getAttribute("aria-expanded")`,
+        ),
+      ).toBe("false");
+    });
+
+    it("shows for one visual clip only", async () => {
+      const { a } = await openCopy(withModifiers);
+      await select(a, ["cap1", "cap2"]);
+      await a.waitFor(`!!document.querySelector('${section("inspector.clip")}')`, {
+        label: "the sections",
+      });
+      expect(await sections(a)).not.toContain("inspector.modifiers");
+    });
   });
 });

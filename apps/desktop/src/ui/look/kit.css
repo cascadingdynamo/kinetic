@@ -2251,6 +2251,12 @@ button.k-status-item:hover {
   padding-right: var(--k-space-2);
   background: var(--k-panel-2);
 }
+.k-fold--sub {
+  background: none;
+}
+.k-fold--sub .k-fold-btn {
+  font-weight: inherit;
+}
 .k-fold-btn {
   display: flex;
   flex: 1;

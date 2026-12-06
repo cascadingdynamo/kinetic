@@ -37,6 +37,7 @@ import {
   PanelIcon,
   PauseIcon,
   PlayIcon,
+  PlusIcon,
   ResetIcon,
   RestartIcon,
   SafeZonesIcon,
@@ -296,6 +297,13 @@ function FoldDemo() {
         controls="kit-fold-b"
         badges={[null, <Badge key="k" name="animated" tone="dim" icon={keys} count={2} />]}
         badgeWords={u("2 animated values")}
+      />
+      <FoldHeader
+        level={2}
+        title={u("Shadow")}
+        open={open[0] ?? true}
+        onToggle={toggle(0)}
+        controls="kit-fold-c"
       />
     </div>
   );
@@ -1075,6 +1083,9 @@ export function KitShowcase({
           </Tile>
           <Tile name="InfoIcon">
             <InfoIcon />
+          </Tile>
+          <Tile name="PlusIcon">
+            <PlusIcon />
           </Tile>
           <Tile name="SelectClipIcon">
             <SelectClipIcon />

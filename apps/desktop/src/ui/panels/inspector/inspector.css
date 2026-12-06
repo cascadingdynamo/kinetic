@@ -57,3 +57,17 @@
   display: inline-flex;
   justify-content: center;
 }
+
+/* Modifiers (Task 32, I3 A): stacked blocks, a line between them, Add Modifier at the end */
+.k-insp-mod + .k-insp-mod {
+  border-top: var(--k-line-w) solid var(--k-line);
+}
+.k-insp-modbody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--k-space-1);
+  padding-bottom: var(--k-space-2);
+}
+.k-insp-modadd {
+  display: flex;
+}

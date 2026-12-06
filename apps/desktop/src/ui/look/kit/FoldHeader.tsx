@@ -3,7 +3,8 @@
  * band: the chevron first, the title (one line, an ellipsis when cut, its words then the
  * tooltip), an optional control of the section's own (`extra`, outside the button), and a fixed
  * row of badge slots that always shows, open or folded, so a count appearing never moves anything.
- * The badges' words (`badgeWords`) are their tooltip and are read after the title.
+ * The badges' words (`badgeWords`) are their tooltip and are read after the title. `level={2}` is a
+ * header inside a section (a modifier's): no band, a plain title.
  *
  * Clicking the header (or Enter, Space on it) folds or opens the section; with Alt held it asks
  * for every section to do the same (`onToggle(true)`). The header that was clicked stays where it
@@ -30,6 +31,8 @@ export interface FoldHeaderProps {
   badgeWords?: Text<"status"> | NoText;
   /** A control of the section's own, after the title (outside the fold button). */
   extra?: ReactNode;
+  /** 2: a header inside a section (a modifier in Modifiers): no band, the title not bold. */
+  level?: 1 | 2;
   /** Placement only. */
   className?: string;
 }
@@ -51,6 +54,7 @@ export function FoldHeader({
   badges = [],
   badgeWords = "",
   extra,
+  level = 1,
   className,
 }: FoldHeaderProps) {
   const root = useRef<HTMLDivElement>(null);
@@ -71,7 +75,7 @@ export function FoldHeader({
   return (
     <div
       ref={root}
-      className={["k-fold", className].filter(Boolean).join(" ")}
+      className={["k-fold", level === 2 && "k-fold--sub", className].filter(Boolean).join(" ")}
       data-open={open ? "true" : "false"}
     >
       <Tooltip title={title} disabled={!cut} describe={false}>

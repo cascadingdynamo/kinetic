@@ -1,7 +1,8 @@
 /**
  * Menu: a floating list of actions (menu bar menus and right-click menus). Opens at a point and
- * stays inside the window. Keyboard: Up/Down (wrapping), Home/End, Enter/Space runs (once: held,
- * they do not repeat), Escape or
+ * stays inside the window. Keyboard: Up/Down (wrapping), Home/End, a typed letter moves to the
+ * next item starting with it (letters typed quickly build one prefix: `menu-typeahead.ts`),
+ * Enter/Space runs (once: held, they do not repeat), Escape or
  * Tab closes; the first item takes focus on open and focus returns to the opener on close.
  * A click outside closes it. Choosing any item closes it, a check item too.
  * A disabled item stays in the arrow order and takes focus (`aria-disabled`), so a screen reader
@@ -46,6 +47,7 @@ import { CheckIcon, CloseIcon, IconSizeProvider } from "../icons.js";
 import { focusModality, giveFocusBack, lastModality } from "./focus-modality.js";
 import { Kbd } from "./Kbd.js";
 import { endHeldKeystrokes } from "./keystroke.js";
+import { TYPEAHEAD_MS, typeAheadIndex } from "./menu-typeahead.js";
 import { Tooltip } from "./Tooltip.js";
 import { shownTip, type Text } from "./text.js";
 
@@ -128,6 +130,8 @@ export function Menu({
   const [pos, setPos] = useState<{ left: number; top: number; maxHeight: number } | null>(null);
   // Fixed when the menu opens, then on for good once a key is used inside it.
   const [keys, setKeys] = useState(lastModality() === "keyboard");
+  // the type-ahead's prefix and when its last letter came
+  const typed = useRef({ prefix: "", at: 0 });
   const openedByKeys = useRef(keys);
   // where the keyboard starts: fixed when the menu opens (a later change moves nothing)
   const startAt = useRef(start);
@@ -267,8 +271,21 @@ export function Menu({
         if (i < 0 || !flat(items)[i]?.remove) return;
         if (!e.repeat) removeAt(i);
         break;
-      default:
-        return;
+      default: {
+        // a printable character, no Ctrl, Alt or Meta: the type-ahead
+        if (e.key.length !== 1 || e.ctrlKey || e.altKey || e.metaKey) return;
+        const now = e.timeStamp;
+        const t = typed.current;
+        t.prefix = now - t.at < TYPEAHEAD_MS ? t.prefix + e.key : e.key;
+        t.at = now;
+        const names = flat(items).map((x) => ({
+          name: String(x.label),
+          ...(x.disabled ? { disabled: true } : {}),
+        }));
+        const to = typeAheadIndex(names, i, t.prefix);
+        if (to >= 0) list[to]?.focus();
+        break;
+      }
     }
     e.preventDefault();
     e.stopPropagation();

@@ -263,6 +263,15 @@ export function SearchIcon({ size }: IconProps) {
   );
 }
 
+/** Add one more (the Inspector's Add Modifier): a plus. */
+export function PlusIcon({ size }: IconProps) {
+  return (
+    <Svg size={size}>
+      <path d="M8 3v10M3 8h10" />
+    </Svg>
+  );
+}
+
 /** More actions: three dots in a row (a dialog's ⋯ menu). */
 export function MoreIcon({ size }: IconProps) {
   return (

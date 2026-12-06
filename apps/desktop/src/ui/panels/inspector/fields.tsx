@@ -39,6 +39,7 @@ import {
   valueAtFrame,
   withMember,
 } from "./inspector-model.js";
+import { indexPath } from "./modifiers-model.js";
 
 /** What every row reads: the selected clips, the playhead and the project's findings. */
 export interface RowContext {
@@ -294,9 +295,11 @@ export function ValueRows({
   const name = def.words.title as Text<"label">;
   const tip = def.words.description as Text<"tooltip"> | undefined;
   const ids = ctx.clips.map((c) => c.clip.id);
-  const findings = fieldFindings(ctx.problems, ids, [...prop, ...member]);
+  // a modifier's values are found by its place in the list (`indexPath`)
+  const first = ctx.clips[0]?.clip ?? {};
+  const findings = fieldFindings(ctx.problems, ids, [...indexPath(first, prop), ...member]);
   // each clip's whole value, its default when it has none
-  const whole = ctx.clips.map((c) => at(c.clip, prop));
+  const whole = ctx.clips.map((c) => at(c.clip, indexPath(c.clip, prop)));
   const kind =
     def.kind === "color"
       ? "color"

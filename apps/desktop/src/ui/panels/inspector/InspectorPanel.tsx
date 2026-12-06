@@ -28,10 +28,7 @@ import { FoldHeader } from "../../look/kit/FoldHeader.js";
 import type { Text } from "../../look/kit/text.js";
 import { allProblems, useStore } from "../../store.js";
 import { PanelErrorBoundary } from "../PanelErrorBoundary.js";
-import { createFoldMemory } from "./inspector-model.js";
-
-/** The folds, one per section kind, for the session (exported for tests). */
-export const inspectorFolds = createFoldMemory();
+import { inspectorFolds } from "./fold-memory.js";
 
 /** The words and badges of a section's header. */
 function headerBadges(entry: InspectorSectionEntry, selection: ProjectSelection) {

@@ -1,12 +1,13 @@
 /**
- * Kinetic's own Inspector sections (plan Task 31): Clip (name, start, duration), Transform, and
- * the clip's content (its component's props, from `clipContentSections` through the same
+ * Kinetic's own Inspector sections (plan Tasks 31, 32): Clip (name, start, duration), Transform,
+ * Modifiers, and the clip's content (its component's props, from `clipContentSections` through the same
  * `clipSectionsOf` the API gives extensions: ADR 0015, the Inspector never asks the component).
  * They are host code registered into the one section registry (`ui/inspector/sections.ts`), so
  * extensions' sections sit among them by `order` and fold the same way.
  *
  * - Clip shows for any selection; Transform for visual clips only; content when every selected
- *   clip is visual with one component (several components have no values in common).
+ *   clip is visual with one component (several components have no values in common); Modifiers
+ *   (Task 32, `modifiers-section.tsx`) for one visual clip.
  * - Every edit is one batch through the history, as yours (`inspector-edit.ts`).
  */
 import type { OperationCall } from "@kinetic/project";
@@ -33,12 +34,15 @@ import {
   transformValue,
   valueAtFrame,
 } from "./inspector-model.js";
+import { indexPath } from "./modifiers-model.js";
+import { ModifiersBody } from "./modifiers-section.js";
 
 /** Section ids, also each one's fold memory. */
 export const BUILTIN_SECTIONS = {
   clip: "inspector.clip",
   transform: "inspector.transform",
   content: "inspector.content",
+  modifiers: "inspector.modifiers",
 } as const;
 
 type Doc = Record<string, unknown> | null | undefined;
@@ -66,6 +70,10 @@ function contentOf(c: readonly SelectedClip[]): ApiClipSections["content"] {
   return clipSectionsOf(first.clip as Record<string, unknown>, pageComponents(), shownWords)
     .content;
 }
+
+/** The modifier sections of one clip (its modifiers' values, by modifier id). */
+const modifierSectionsOf = (c: SelectedClip): ApiClipSections["modifiers"] =>
+  clipSectionsOf(c.clip as Record<string, unknown>, pageComponents(), shownWords).modifiers;
 
 /** What every row reads, from the store. */
 function useRowContext(selection: ProjectSelection): RowContext {
@@ -199,6 +207,13 @@ function ContentSection() {
   );
 }
 
+function ModifiersSection() {
+  const ctx = useRowContext(useSelection());
+  const only = ctx.clips[0];
+  if (!only) return null;
+  return <ModifiersBody ctx={ctx} sections={modifierSectionsOf(only)} />;
+}
+
 /** A section's header badges: the findings at its values, and how many of them are animated. */
 function badges(
   s: ProjectSelection,
@@ -225,7 +240,7 @@ function badges(
 const memberOf = (root: unknown, k: string): unknown =>
   typeof root === "object" && root !== null ? (root as Record<string, unknown>)[k] : undefined;
 
-/** Registers the three; returns the function that removes them. */
+/** Registers the four; returns the function that removes them. */
 export function registerBuiltInInspectorSections(api: KineticApi): () => void {
   const offs = [
     registerInspectorSection({
@@ -275,6 +290,31 @@ export function registerBuiltInInspectorSections(api: KineticApi): () => void {
               path: [...f.path],
               raw: memberOf(x.clip.props, f.path[1] ?? ""),
             })),
+          ),
+      },
+    }),
+    registerInspectorSection({
+      id: BUILTIN_SECTIONS.modifiers,
+      owner: "inspector",
+      title: t("inspector.section.modifiers"),
+      order: 400,
+      // one clip: modifiers are each clip's own list
+      appliesTo: (s) => {
+        const c = clipsNow(s);
+        return c.length === 1 && allVisual(c);
+      },
+      component: ModifiersSection,
+      api,
+      host: {
+        badgesOf: (s) =>
+          badges(s, (x) =>
+            modifierSectionsOf(x).flatMap((m) =>
+              m.fields.map((f) => {
+                // findings name a modifier by its place in the list
+                const path = indexPath(x.clip, f.path);
+                return { path, raw: path.reduce<unknown>(memberOf, x.clip) };
+              }),
+            ),
           ),
       },
     }),
