@@ -21,7 +21,12 @@ import { join } from "node:path";
 import { type Refusal, refusalLint } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ioOf, REAL_IO, slowIo } from "../../src/main/atomic-file.js";
-import { applyCodeChange, listCodeFiles, readCodeFile } from "../../src/main/code-files.js";
+import {
+  applyCodeChange,
+  keptName,
+  listCodeFiles,
+  readCodeFile,
+} from "../../src/main/code-files.js";
 import {
   type CodeAnswer,
   type CodeChange,
@@ -686,13 +691,49 @@ describe("48A review fixes", () => {
         true,
       ),
     );
-    expect(r.code).toBe("code.exists");
+    // its own code: the file moved, and an agent must know where (48A re-review 2 R3)
+    expect(r.code).toBe("code.kept");
     expect(r.message).toContain("components/Title.kept.ts");
     expect(text("components/Title.kept.ts")).toBe("export const a = 1;\n");
     expect(text("components/Title.ts")).toBe("racer\n");
     expect(text("components/title.ts")).toBe("precious\n");
     expect(leftovers("components", ["Title.ts", "title.ts", "Title.kept.ts"])).toEqual([]);
     expect(await listCodeFiles(dir)).toContain("components/Title.kept.ts");
+  });
+
+  it("the kept refusal stays short with long names (48A re-review 2 R2)", async () => {
+    const long = `${"L".repeat(70)}.ts`;
+    put(`components/${long}`, "export const a = 1;\n");
+    put(`components/${long.toLowerCase()}`, "precious\n");
+    const io = ioOf({
+      link: async (from, to) => {
+        if (to === at(`components/${long.toLowerCase()}`)) put(`components/${long}`, "racer\n");
+        return REAL_IO.link(from, to);
+      },
+    });
+    const r = refusalOf(
+      await applyCodeChange(
+        dir,
+        {
+          kind: "rename",
+          file: `components/${long}`,
+          to: `components/${long.toLowerCase()}`,
+          expect: h1,
+        },
+        io,
+        true,
+      ),
+    );
+    expect(r.code).toBe("code.kept");
+    expect(r.message.length).toBeLessThanOrEqual(200);
+    expect(refusalLint(r, ["file", "to", "text", "expect", "kind"]).defaults).toEqual([]);
+  });
+
+  it("a kept name keeps the extension, and a dotfile with no stem gets the mark at its end", () => {
+    expect(keptName("/p/components/Title.ts")(1)).toBe("/p/components/Title.kept.ts");
+    expect(keptName("/p/components/Title.ts")(2)).toBe("/p/components/Title.kept.2.ts");
+    expect(keptName("/p/components/.eslintrc")(1)).toBe("/p/components/.eslintrc.kept");
+    expect(keptName("/p/components/README")(1)).toBe("/p/components/README.kept");
   });
 
   it("where links aren't allowed, a name whose look fails (EIO) is never renamed over", async () => {
@@ -830,13 +871,16 @@ describe("48A review fixes", () => {
     expect(await listCodeFiles(dir)).toEqual(["components/Title.ts"]);
   });
 
-  it.skipIf(noLinks)("a components link to nothing is a bad path, not a disk error", async () => {
-    const other = realTempDir("kinetic-code-");
-    writeFileSync(join(other, "project.json"), "{}");
-    symlinkSync(join(other, "gone"), join(other, "components"));
-    const r = refusalOf(await readCodeFile(other, "components/y.ts"));
-    expect(r.code).toBe("code.badPath");
-  });
+  it.skipIf(noLinks)(
+    "a components link to nothing is unavailable (a drive not there now), not a disk error (48A re-review 2 R1)",
+    async () => {
+      const other = realTempDir("kinetic-code-");
+      writeFileSync(join(other, "project.json"), "{}");
+      symlinkSync(join(other, "gone"), join(other, "components"));
+      const r = refusalOf(await readCodeFile(other, "components/y.ts"));
+      expect(r.code).toBe("code.unavailable");
+    },
+  );
 
   it("an unlink Windows reports busy is tried again (a rename leaves one name)", async () => {
     let tries = 0;

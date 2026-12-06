@@ -854,7 +854,8 @@ function goStale(e: Entry): void {
   e.stale = true;
 }
 
-/** Refusals that pass with time (a full or busy disk, a read-only folder, no project open): the
+/** Refusals that pass with time (a full or busy disk, a read-only folder, no project open, a
+    components link whose drive isn't there now): the
     entry stays, to try again. Any other refusal is about the files as they are now (changed,
     gone, a name taken, a link): the entry can't be undone any more and goes stale. */
 const PASSING_REFUSALS: ReadonlySet<string> = new Set([
@@ -864,6 +865,7 @@ const PASSING_REFUSALS: ReadonlySet<string> = new Set([
   "code.busy",
   "code.ioFailed",
   "code.noProject",
+  "code.unavailable",
 ]);
 
 /** Undoes or redoes a code entry: runs its change through main. False when main refused (one

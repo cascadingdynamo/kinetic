@@ -369,6 +369,7 @@ describe("code entries", () => {
     "code.busy",
     "code.ioFailed",
     "code.noProject",
+    "code.unavailable",
   ])("an Undo refused for a passing cause (%s) keeps the entry, to try again", async (refused) => {
     await h.applyCodeChange(write("components/A.ts", "a1\n", "a2\n"), { by: "you" });
     const apply = window.kinetic.code.apply as ReturnType<typeof vi.fn>;

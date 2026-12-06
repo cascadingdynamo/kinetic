@@ -168,12 +168,15 @@ async function rootsOf(dir: string, io: FileIo): Promise<Roots | Refused> {
     return { root, components };
   } catch (e) {
     if (errno(e) !== "ENOENT") return diskRefusal(e, CODE_FOLDER, "read");
-    // nothing there, or a link to nothing: that is no folder to make files in
+    // nothing there, or a link to nothing: that is no folder to make files in. A link to
+    // nothing is most often a drive or share not there now, so it is its own code, one that
+    // passes with time (the history keeps an undo refused for it). A dropped share that answers
+    // "no such file" for the file itself can't be told from a deleted file: that stays missing.
     const there = await io.lstat(join(root, CODE_FOLDER)).catch(() => undefined);
     if (there?.isSymbolicLink())
       return refused({
-        code: "code.badPath",
-        message: `"${CODE_FOLDER}" is a link to nothing. Point it at a folder inside the project, or remove it.`,
+        code: "code.unavailable",
+        message: `"${CODE_FOLDER}" is a link to a folder that isn't there now. Reconnect its drive, point it at a folder inside the project, or remove it.`,
         field: "file",
       });
     return { root, components: undefined };
@@ -535,21 +538,25 @@ async function putBack(
   }
 }
 
-/** `Title.ts` → `Title.kept.ts`, `Title.kept.2.ts`, …: a name the code list shows. */
-const keptName = (named: string) => (n: number) => {
+/** `Title.ts` → `Title.kept.ts`, `Title.kept.2.ts`, …: a name the code list shows (`.eslintrc`
+    → `.eslintrc.kept`). */
+export const keptName = (named: string) => (n: number) => {
+  const base = Math.max(named.lastIndexOf("/"), named.lastIndexOf(sep)) + 1;
   const dot = named.lastIndexOf(".");
-  const stem = dot > named.lastIndexOf(sep) && dot > 0 ? named.slice(0, dot) : named;
-  const ext = stem === named ? "" : named.slice(dot);
+  // a name with no stem before its dot (.eslintrc) or no dot at all gets the mark at its end
+  const split = dot > base;
+  const stem = split ? named.slice(0, dot) : named;
+  const ext = split ? named.slice(dot) : "";
   return `${stem}.kept${n === 1 ? "" : `.${n}`}${ext}`;
 };
 
 /**
  * A rename failed, and the file's own name was taken while it sat at its temp name (another
  * program made a file there): it goes to a free name the code list shows (`keptName`) and the
- * refusal names it. If even that fails, the refusal names the temp file.
+ * refusal, `code.kept`, names it: the file moved, so an agent looks for it there. If even that
+ * fails, the refusal names the temp file.
  */
 async function keptRefusal(
-  cause: Refused,
   file: string,
   tmp: string,
   named: string,
@@ -567,8 +574,9 @@ async function keptRefusal(
   }
   const keptFile = `${file.slice(0, file.lastIndexOf("/") + 1)}${kept.slice(kept.lastIndexOf(sep) + 1)}`;
   return refused({
-    ...cause.refusal,
-    message: `${cause.refusal.message} Meanwhile another file took "${shownName(file)}", so yours is now "${shownName(keptFile)}".`,
+    code: "code.kept",
+    message: `Another file took "${shownName(file)}" meanwhile, so yours is now "${shownName(keptFile)}". Rename that one instead.`,
+    field: "file",
   });
 }
 
@@ -622,7 +630,7 @@ async function rename(
         placed === "taken" ? existsRefusal(c.to, "to") : diskRefusal(placed, c.file, "rename");
       // back to its own name (free a moment ago); never left hidden at the temp name
       if (await putBack(io, tmp, f.named, how)) return cause;
-      return keptRefusal(cause, c.file, tmp, f.named, io, how);
+      return keptRefusal(c.file, tmp, f.named, io, how);
     }
   } else {
     const spot = await freeSpot(c.to, io, "to", f.roots);
