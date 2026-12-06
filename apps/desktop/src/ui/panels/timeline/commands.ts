@@ -260,9 +260,9 @@ function editCommands(): Command[] {
   ];
 }
 
-/** One clip: the next track it may go on (`moveToTrackCall`); several: one step, as moveClips. */
+/** The selection to the nearest tracks it may all go on (`moveToTrackCall`), one clip or several. */
 function toTrack(m: TimelineModel, clips: readonly string[], dir: 1 | -1): Promise<void> {
-  const [only] = clips;
-  if (clips.length === 1 && only !== undefined) return write([moveToTrackCall(m, only, dir)]);
-  return write([{ type: "moveClips", payload: { clips: [...clips], tracks: dir } }]);
+  const [first, ...rest] = clips;
+  if (first === undefined) return Promise.resolve();
+  return write([moveToTrackCall(m, first, dir, rest)]);
 }

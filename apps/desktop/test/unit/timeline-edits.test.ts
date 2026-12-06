@@ -435,6 +435,37 @@ describe("keyboard twins for a selection", () => {
     const r = applyBatch(timelineDoc(), calls, ctx());
     expect("problem" in r).toBe(false);
   });
+  it("moves the selection to the nearest tracks they may all go on, as one clip skips", () => {
+    // top, mid (visual), sound (audio), p's, q's (visual): one up, p would land on sound; two up,
+    // q would; three up, both fit (top and mid)
+    const v = (id: string, clips: unknown[] = []) => ({ id, name: id, kind: "visual", clips });
+    const r = (id: string, from: number) => ({
+      id,
+      component: "Rect",
+      from,
+      duration: 10,
+      props: {},
+    });
+    const doc = {
+      ...timelineDoc(),
+      tracks: [
+        v("top"),
+        v("mid", [r("x", 5)]),
+        { id: "sound", name: "sound", kind: "audio", clips: [] },
+        v("pt", [r("p", 0)]),
+        v("qt", [r("q", 20)]),
+      ],
+    } as unknown as ProjectDoc;
+    const mm = buildTimeline(doc);
+    // q lands on mid where x (5–15) sits beside it, not over it: no move in time is needed
+    const call = moveToTrackCall(mm, "p", -1, ["q"]);
+    expect(call).toEqual({ type: "moveClips", payload: { clips: ["p", "q"], tracks: -3 } });
+    expect(applied(doc, call)).toBeTruthy();
+    // down: q has no track below, so nothing
+    expect(moveToTrackCall(mm, "p", 1, ["q"])).toBeNull();
+    // with a locked clip in the selection: nothing
+    expect(moveToTrackCall(m, "b", 1, ["e"])).toBeNull();
+  });
   it("trims nothing when a clip of the selection is locked", () => {
     expect(trimToCalls(m, ["b", "e"], "end", 70)).toEqual([]);
   });

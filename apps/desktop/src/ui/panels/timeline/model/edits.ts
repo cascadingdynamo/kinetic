@@ -383,9 +383,18 @@ export function stepTrack(
 
 /**
  * The call that moves a clip to the next (`dir` 1) or previous (-1) track it may go on (same
- * kind, not locked), at the nearest legal start to where it is; null when there is none.
+ * kind, not locked), at the nearest legal start to where it is; null when there is none. With the
+ * other selected clips `with`, all of them by the fewest places in `dir` where every one may go
+ * (a drag's lane rule), at the nearest move in time that fits them all, as one moveClips; null
+ * when a clip is locked or one runs out of tracks first.
  */
-export function moveToTrackCall(m: TimelineModel, clip: string, dir: 1 | -1): OperationCall | null {
+export function moveToTrackCall(
+  m: TimelineModel,
+  clip: string,
+  dir: 1 | -1,
+  with_: readonly string[] = [],
+): OperationCall | null {
+  if (with_.some((id) => id !== clip)) return moveGroupToTrack(m, clip, dir, with_);
   const at = editable(m, clip);
   if (!at) return null;
   const { c, t } = at;
@@ -394,4 +403,26 @@ export function moveToTrackCall(m: TimelineModel, clip: string, dir: 1 | -1): Op
   const onto = i === undefined ? undefined : m.tracks[i];
   if (!onto) return null;
   return moveCall(c, t, onto, nearestFreeStart(othersOn(onto, c), c.end - c.from, c.from));
+}
+
+/** moveToTrackCall for several clips. */
+function moveGroupToTrack(
+  m: TimelineModel,
+  clip: string,
+  dir: 1 | -1,
+  with_: readonly string[],
+): OperationCall | null {
+  const sel = selectionOf(m, { clip, with: with_ });
+  if (!sel || sel.locked) return null;
+  for (let step: number = dir; ; step += dir) {
+    const why = laneRefusal(m, sel.group, step, sel.group[0]?.t as TrackBox)?.why;
+    // past the first or last track for one of them: so for every step further too
+    if (why === "none") return null;
+    if (why) continue;
+    const by = ruleFor(m, sel.group, step)(0);
+    return {
+      type: "moveClips",
+      payload: { clips: [...sel.ids], ...(by !== 0 ? { by } : {}), tracks: step },
+    };
+  }
 }

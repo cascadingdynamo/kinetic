@@ -183,7 +183,7 @@ export const timeline = {
     note: "Command and menu item: the selected clips go to the next track up that can hold them, at the same time where it is free.",
   },
   "command.clip.toPreviousTrack.does": {
-    text: "Moves the selected clips one track up",
+    text: "Moves the selected clips to the next track up that can take them",
     slot: "description",
     note: "The line under the command palette's list: what Enter does on Move to Track Above.",
   },
@@ -193,7 +193,7 @@ export const timeline = {
     note: "Command and menu item: the selected clips go to the next track down that can hold them, at the same time where it is free.",
   },
   "command.clip.toNextTrack.does": {
-    text: "Moves the selected clips one track down",
+    text: "Moves the selected clips to the next track down that can take them",
     slot: "description",
     note: "The line under the command palette's list: what Enter does on Move to Track Below.",
   },
