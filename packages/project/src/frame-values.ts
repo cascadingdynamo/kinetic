@@ -10,7 +10,8 @@
  * none overlap. A clip whose start and end round to one frame, or two keys of one value that round
  * to one frame, refuse the change: the refusal names a rate that surely works, the old rate over
  * the shortest clip or key gap (at that rate each is 1 frame or more, and so at every rate above).
- * The project's length is a point from 0, at least 1 frame.
+ * A length counted from 0 (a clip's content length, a set project length) is rounded as a point
+ * and kept at least 1 frame.
  *
  * A component's or modifier's own props that count frames (#269) are rescaled too, when the prop
  * tables are given: a prop whose metadata unit is "frames" (`p.int({ unit: "frames" })`), its
@@ -109,6 +110,14 @@ interface Findings {
 }
 
 const roundHalfUp = (x: number) => Math.floor(x + 0.5);
+
+/** A clip as a refusal people read names it: by its name, else by what it is and where it
+    starts (never by its id). */
+function clipWords(c: Obj): string {
+  if (typeof c.name === "string" && c.name !== "") return `the clip "${c.name}"`;
+  const what = typeof c.component === "string" ? c.component : "sound";
+  return `the ${what} clip at frame ${String(c.from)}`;
+}
 
 /** The prop definitions a frame rate change reads to find props that count frames (#269). */
 export interface PropTables {
@@ -219,6 +228,7 @@ export function rescaleFrames(
     if (value === undefined) return value;
     const mark = markOf(s);
     if (mark?.kind === "point") return typeof value === "number" ? at(value) : value;
+    if (mark?.kind === "length") return typeof value === "number" ? Math.max(1, at(value)) : value;
     if (mark?.kind === "keyframed")
       return isObj(value)
         ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, keyed(v)]))
@@ -237,7 +247,7 @@ export function rescaleFrames(
     if (d.type !== "object" || !d.shape || !isObj(value)) return value;
     const shape = d.shape;
     const outer = clip;
-    if (typeof value.id === "string" && "duration" in shape) clip = value.id;
+    if (typeof value.id === "string" && "duration" in shape) clip = clipWords(value);
     const out: Obj = { ...value };
     for (const [k, v] of Object.entries(shape)) {
       if (!(k in value)) continue;
@@ -257,16 +267,13 @@ export function rescaleFrames(
 
   const walked = walk(doc, schema) as ProjectDoc;
   const next = tables ? rescaleProps(walked, at, tables) : walked;
-  // the project's length: a point from 0, at least 1 frame
-  if (isObj(next.settings) && next.settings.durationFrames === 0)
-    next.settings = { ...next.settings, durationFrames: 1 };
   const works = Math.min(fromFps, Math.ceil(fromFps / found.shortest));
   const accepted = { type: "updateSettings", payload: { fps: works } };
   if (found.collapsed)
     return {
       problem: {
         code: "updateSettings.clipTooShort",
-        message: `At ${toFps} fps clip "${found.collapsed.clip}" would be 0 frames long. Use ${works} fps or more, or lengthen the clip first.`,
+        message: `At ${toFps} fps ${found.collapsed.clip} would be 0 frames long. Use ${works} fps or more, or lengthen the clip first.`,
         field: "fps",
         accepted,
       },
@@ -275,7 +282,7 @@ export function rescaleFrames(
     return {
       problem: {
         code: "updateSettings.keysCollide",
-        message: `At ${toFps} fps two keys of clip "${found.collided.clip}" would be on the same frame. Use ${works} fps or more, or move the keys apart first.`,
+        message: `At ${toFps} fps two keys of ${found.collided.clip} would be on the same frame. Use ${works} fps or more, or move the keys apart first.`,
         field: "fps",
         accepted,
       },

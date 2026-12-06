@@ -146,8 +146,38 @@ describe("rescaleFrames", () => {
     // the rate that keeps the shortest clip or key gap at 1 frame or more: every rate above it
     // works too (a lower one may, by rounding, but "or more" is always true)
     expect(r.problem.message).toBe(
-      'At 10 fps clip "c2" would be 0 frames long. Use 30 fps or more, or lengthen the clip first.',
+      "At 10 fps the Box clip at frame 36 would be 0 frames long. Use 30 fps or more, or lengthen the clip first.",
     );
+  });
+
+  it("names a clip by its name where it has one, never by its id (review r3 m3)", () => {
+    const d = minimal();
+    d.tracks = [
+      {
+        id: "t1",
+        name: "Main",
+        kind: "visual",
+        clips: [clip("c_jvsa3swm", 36, 2, { name: "Logo sting" })],
+      },
+    ];
+    const r = rescaleFrames(d, 60, 10);
+    expect("problem" in r && r.problem.message).toMatch(/^At 10 fps the clip "Logo sting" would/);
+  });
+
+  it("a content length stays at least 1 frame, as the project's length does (review r3 m2)", () => {
+    const d = minimal();
+    d.tracks = [
+      {
+        id: "t1",
+        name: "Main",
+        kind: "visual",
+        clips: [clip("c1", 1, 30, { contentLength: 1 })],
+      },
+    ];
+    const r = rescaleFrames(d, 30, 10);
+    if ("problem" in r) throw new Error(r.problem.message);
+    expect((d.tracks as { clips: Obj[] }[])[0]?.clips[0]?.contentLength).toBe(1);
+    expect(clipsOf(r.doc).c1?.contentLength).toBe(1);
   });
 
   it("refuses a rate that puts two keys of one value on the same frame", () => {
@@ -206,7 +236,7 @@ describeOperation(updateSettings, {
         return d;
       },
       payload: { fps: 10 },
-      problem: /clip "c9" would be 0 frames long\. Use \d+ fps or more/,
+      problem: /the Box clip at frame 80 would be 0 frames long\. Use \d+ fps or more/,
     },
   ],
 });

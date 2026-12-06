@@ -40,7 +40,7 @@ const settingsSchema = z.looseObject({
   // (#273; read it only with the engine's `projectLength`)
   durationFrames: z.union([
     z.literal(FIT_TO_CLIPS),
-    framed(z.number().int().min(1), { kind: "point" }),
+    framed(z.number().int().min(1), { kind: "length" }),
   ]),
   background: p.color().schema,
 });
@@ -70,7 +70,7 @@ const modifierSchema = z.looseObject({
 // Content time (format v3, ADR 0014): what split and trim keep so code animation stays put.
 const contentOffset = { offset: frameInt().optional() };
 const contentIdentity = {
-  contentLength: framed(z.number().int().min(1), { kind: "point" }).optional(),
+  contentLength: framed(z.number().int().min(1), { kind: "length" }).optional(),
   seed: z.string().min(1).optional(),
 };
 
