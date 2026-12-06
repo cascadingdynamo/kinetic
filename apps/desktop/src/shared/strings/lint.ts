@@ -221,6 +221,7 @@ export const KEY_NAMES: readonly string[] = [
 export const PROPER_NOUNS: readonly string[] = [
   "Kinetic",
   "English",
+  "Asian",
   "Kate",
   "VS Code",
   "TikTok",
