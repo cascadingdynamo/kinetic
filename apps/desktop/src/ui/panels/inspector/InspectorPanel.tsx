@@ -26,6 +26,7 @@ import { AlertIcon, ErrorIcon, KeyframeIcon, SelectClipIcon } from "../../look/i
 import { Badge } from "../../look/kit/Badge.js";
 import { FoldHeader } from "../../look/kit/FoldHeader.js";
 import type { Text } from "../../look/kit/text.js";
+import { pageComponents, subscribePageComponents } from "../../page-components.js";
 import { allProblems, useStore } from "../../store.js";
 import { PanelErrorBoundary } from "../PanelErrorBoundary.js";
 import { inspectorFolds } from "./fold-memory.js";
@@ -107,6 +108,8 @@ export function InspectorPanel() {
   // what the sections show and whether they apply follow the project, its findings, the playhead
   useStore((s) => s.project);
   useStore(allProblems);
+  // a project component's title and badges come with the worker's description
+  useSyncExternalStore(subscribePageComponents, pageComponents);
   const sections = useSyncExternalStore(subscribeInspectorSections, inspectorSections);
   useSyncExternalStore(inspectorFolds.subscribe, inspectorFolds.version);
   const shown = selection.clips.length === 0 ? [] : sections.filter((s) => s.appliesTo(selection));

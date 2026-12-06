@@ -51,6 +51,7 @@ import { cueEnd, cueMs } from "./cue.js";
 import { errorTip } from "./error-tip.js";
 import { focusModality, giveFocusBack, type Modality } from "./focus-modality.js";
 import { endHeldKeystrokes } from "./keystroke.js";
+import { MIXED_MARK } from "./mixed.js";
 import { clampNumber, parseNumber } from "./NumberField.js";
 import {
   BOX_SCRUB_PX,
@@ -79,8 +80,10 @@ interface SharedProps {
   /** Reads typed text; undefined means "not a value". Default: a number. Clamped to min..max
       and rounded to `decimals` after. */
   parse?: (text: string) => number | undefined;
-  /** A new value was entered (only called when it differs; a mixed field always calls it). */
-  onCommit: (value: number) => void;
+  /** A new value was entered (only called when it differs; a mixed field always calls it). On a
+      mixed field an arrow step or a scrub also gives `by`, how far it moved the value shown:
+      the owner moves each of its values by that much (a dash has no one value to step from). */
+  onCommit: (value: number, by?: number) => void;
   /** The editor opened (or closed): a player pauses here, a layout can make room. */
   onEditingChange?: (editing: boolean) => void;
   /** Shown when the typed text is not a value: what is wrong, and what to type. */
@@ -164,7 +167,6 @@ export type InlineNumberFieldProps = MixedScrubProps | ScrubProps | NoScrubProps
 export type InlineNumberProps = InlineNumberReadoutProps | InlineNumberFieldProps;
 
 /** The mark a field shows for several different values (a symbol, not words). */
-const MIXED_MARK = "\u2013";
 /** The room a field with an open range holds: -1234.56. */
 const FIELD_OPEN_CHARS = 8;
 
@@ -479,9 +481,10 @@ function InlineNumberField(props: InlineNumberFieldProps) {
       giveFocusBack(to.el, to.how);
     else input.current?.blur();
   };
-  /** Commits `n` from the keyboard or typing (a mixed field always commits: it sets them all). */
-  const commit = (n: number) => {
-    if (n !== value || mixed) onCommit(n);
+  /** Commits `n` from the keyboard or typing (a mixed field always commits: it sets them all);
+      `by` when a mixed field was stepped (each value moves by it). */
+  const commit = (n: number, by?: number) => {
+    if (n !== value || mixed) onCommit(n, by);
   };
   /** Commits typed text; false when it is not a value (the error tip shows, unless `quiet`). */
   const commitText = (typed: string, quiet = false): number | false | undefined => {
@@ -501,8 +504,10 @@ function InlineNumberField(props: InlineNumberFieldProps) {
     threshold: number,
     from: number,
     onClick?: () => void,
+    /** A typed entry was just kept: every value is `from` now, so the scrub is not mixed. */
+    typedFirst = false,
   ) => {
-    const startedMixed = mixed;
+    const startedMixed = mixed && !typedFirst;
     const g = startScrub(
       { value: from, ...range, threshold, x: e.clientX, restoreOnCancel: !startedMixed },
       {
@@ -512,7 +517,8 @@ function InlineNumberField(props: InlineNumberFieldProps) {
         },
         onValue: (n) => {
           setLive(n);
-          onCommit(n);
+          // several values each move by the scrub's distance
+          onCommit(n, startedMixed ? n - from : undefined);
         },
         onEnd: (committed) => {
           abortScrub.current = null;
@@ -570,14 +576,18 @@ function InlineNumberField(props: InlineNumberFieldProps) {
               // Typing is open: a valid entry is kept and the scrub starts from it; anything
               // else is dropped quietly (no error flashes on the way to a drag).
               let from = current;
+              let typedFirst = false;
               if (open.current) {
                 const typed = draftNow.current;
                 const kept = typed === null ? undefined : commitText(typed, true);
-                if (typeof kept === "number") from = kept;
+                if (typeof kept === "number") {
+                  from = kept;
+                  typedFirst = true;
+                }
                 setDraft(null);
                 setInvalid(false);
               }
-              beginScrub(e, 0, from);
+              beginScrub(e, 0, from, undefined, typedFirst);
             }
           : undefined
       }
@@ -694,7 +704,9 @@ function InlineNumberField(props: InlineNumberFieldProps) {
             setDraft(null);
             setInvalid(false);
             reselect.current = true;
-            commit(n);
+            // a step on several values moves each (Home and End go to an end, for all)
+            const steps = mixed && typed === undefined && e.key !== "Home" && e.key !== "End";
+            commit(n, steps ? n - value : undefined);
           }}
         />
         {unitCut && unit ? (

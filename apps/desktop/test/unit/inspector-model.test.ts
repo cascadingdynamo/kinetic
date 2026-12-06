@@ -9,11 +9,14 @@ import { describe, expect, it, vi } from "vitest";
 import type { ApiPropDef } from "../../src/ui/extension-api/index.js";
 import {
   clipTime,
+  colorMixed,
   controlOf,
   createFoldMemory,
   durationCalls,
   type FieldPath,
   fieldFindings,
+  mergeColor,
+  nextShown,
   selectedClips,
   shared,
   shownDecimals,
@@ -185,6 +188,57 @@ describe("startCalls and durationCalls", () => {
     expect(durationCalls(clips, 5)).toEqual([
       { type: "trimClip", payload: { clip: "a", edge: "end", frame: 15 } },
     ]);
+  });
+});
+
+describe("startCalls and durationCalls, a value per clip (review C1)", () => {
+  const clips = [
+    { id: "a", from: 10, duration: 20 },
+    { id: "b", from: 50, duration: 5 },
+  ];
+  it("each clip gets its own start and duration, in the clips' order", () => {
+    expect(startCalls(clips, [11, 51])).toEqual([
+      { type: "moveClip", payload: { clip: "a", from: 11 } },
+      { type: "moveClip", payload: { clip: "b", from: 51 } },
+    ]);
+    expect(durationCalls(clips, [20, 6])).toEqual([
+      { type: "trimClip", payload: { clip: "b", edge: "end", frame: 56 } },
+    ]);
+  });
+});
+
+describe("nextShown: what a number edit makes of each clip's value (review C1)", () => {
+  const range = { min: 0, max: 100 };
+  it("a typed value sets every clip to it", () => {
+    expect(nextShown([10, 40], 25, undefined, range)).toEqual([25, 25]);
+  });
+  it("a step or scrub on several values moves each by the same amount, kept in range", () => {
+    expect(nextShown([10, 40, 99.5], 11, 1, range)).toEqual([11, 41, 100]);
+    expect(nextShown([10, 0.25], 9, -1, range)).toEqual([9, 0]);
+  });
+  it("leaves no float noise", () => {
+    expect(nextShown([0.1, 0.2], 0.3, 0.2, { min: -Infinity, max: Infinity })).toEqual([0.3, 0.4]);
+  });
+});
+
+describe("colour edits on several clips (review C1)", () => {
+  it("says which part differs: the RGB, the alpha, or both", () => {
+    expect(colorMixed(["#ff0000", "#ff0000"])).toEqual({ rgb: false, alpha: false });
+    expect(colorMixed(["#ff0000", "#00ff00"])).toEqual({ rgb: true, alpha: false });
+    expect(colorMixed(["#ff000080", "#ff0000"])).toEqual({ rgb: false, alpha: true });
+    expect(colorMixed(["#ff000080", "#00ff00"])).toEqual({ rgb: true, alpha: true });
+  });
+  it("a new RGB keeps each clip's own alpha", () => {
+    expect(mergeColor("#11223380", "#00ff00ff", "rgb")).toBe("#00ff0080");
+    expect(mergeColor("#112233", "#00ff0080", "rgb")).toBe("#00ff00");
+  });
+  it("a new alpha keeps each clip's own RGB", () => {
+    expect(mergeColor("#112233", "#00ff0080", "alpha")).toBe("#11223380");
+  });
+  it("an alpha moved by an amount moves each clip's own alpha, in 0–100%", () => {
+    // 50% + 10 = 60% (153); 100% + 10 stays 100%
+    expect(mergeColor("#11223380", "#000000", "alpha", 10)).toBe("#11223399");
+    expect(mergeColor("#112233", "#000000", "alpha", 10)).toBe("#112233");
   });
 });
 

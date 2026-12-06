@@ -10,7 +10,6 @@
  * until the keyframe control (Task 33). An object's members and a list's items are rows of their
  * own, indented under the value's name; each edits the whole value with the member changed.
  */
-import { formatColor } from "@kinetic/engine";
 import type { OperationCall, Problem } from "@kinetic/project";
 import { type ReactNode, useId, useRef, useState } from "react";
 import { t, userText } from "../../../shared/strings/index.js";
@@ -29,9 +28,12 @@ import type { Text } from "../../look/kit/text.js";
 import { useIsCut } from "../../look/kit/use-is-cut.js";
 import { commitCalls, type NumberEdit, numberEdit } from "./inspector-edit.js";
 import {
+  colorMixed,
   controlOf,
   type FieldPath,
   fieldFindings,
+  mergeColor,
+  nextShown,
   type SelectedClip,
   shared,
   shownDecimals,
@@ -88,6 +90,10 @@ function NameCell({ id, name, tip }: { id: string; name: Text<"label">; tip?: Te
   );
 }
 
+/** Each value as colour text ("" when it holds none: the field reads that as black). */
+const colors = (values: readonly unknown[]): string[] =>
+  values.map((v) => (typeof v === "string" ? v : ""));
+
 /** The value at `path` inside `root` (object keys, list indexes as text). */
 function at(root: unknown, path: readonly string[]): unknown {
   let v = root;
@@ -100,11 +106,11 @@ function at(root: unknown, path: readonly string[]): unknown {
 }
 
 /** A number field's handlers, made once, calling the row's latest `callsFor`. */
-export function useNumberEdit(callsFor: (n: number) => OperationCall[]): NumberEdit {
+export function useNumberEdit(callsFor: (n: number, by?: number) => OperationCall[]): NumberEdit {
   const latest = useRef(callsFor);
   latest.current = callsFor;
   const edit = useRef<NumberEdit | null>(null);
-  edit.current ??= numberEdit((n) => latest.current(n));
+  edit.current ??= numberEdit((n, by) => latest.current(n, by));
   return edit.current;
 }
 
@@ -135,10 +141,13 @@ export function NumberRow({
   parse?: (text: string) => number | undefined;
   error?: { what: Text<"errorWhat">; fix: Text<"errorFix"> };
   findings: readonly Problem[];
-  /** The calls that set the shown value `n` on every clip. */
-  callsFor: (n: number) => OperationCall[];
+  /** The calls that give each clip its new shown value (`next`, in `values`' order). */
+  callsFor: (next: readonly number[]) => OperationCall[];
 }) {
-  const edit = useNumberEdit(callsFor);
+  // a typed value sets them all; a step or scrub on several moves each its own (review C1)
+  const edit = useNumberEdit((n, by) =>
+    callsFor(nextShown(values, n, by, { min: min ?? -Infinity, max: max ?? Infinity })),
+  );
   const s = shared(values);
   const value = s.mixed ? (values[0] ?? 0) : (s.value as number);
   const fix =
@@ -174,12 +183,16 @@ export function NumberRow({
 export function TextRow({
   name,
   value,
+  mixed = false,
   disabled,
   findings,
   callsFor,
 }: {
   name: Text<"label">;
   value: string;
+  /** Several clips with different text: an empty box with the mixed mark; what is typed sets
+      them all, and leaving it empty changes nothing. */
+  mixed?: boolean;
   disabled?: boolean;
   findings: readonly Problem[];
   callsFor: (v: string) => OperationCall[];
@@ -187,7 +200,7 @@ export function TextRow({
   const id = useId();
   const [draft, setDraft] = useState<string | null>(null);
   const write = () => {
-    if (draft !== null && draft !== value) commitCalls(callsFor(draft));
+    if (draft !== null && (mixed ? draft !== "" : draft !== value)) commitCalls(callsFor(draft));
     setDraft(null);
   };
   return (
@@ -196,7 +209,8 @@ export function TextRow({
       <TextField
         label={name}
         labelledBy={id}
-        value={draft ?? value}
+        value={draft ?? (mixed ? "" : value)}
+        mixed={mixed}
         disabled={disabled === true}
         onChange={setDraft}
         onEnter={write}
@@ -212,12 +226,14 @@ function control(
   def: ApiPropDef,
   name: Text<"label">,
   nameId: string,
-  value: unknown,
-  mixed: boolean,
+  values: readonly unknown[],
   disabled: boolean,
   set: (v: unknown) => void,
+  setEach: (each: readonly unknown[]) => void,
   ctx: RowContext,
 ): ReactNode {
+  const value = values[0];
+  const mixed = shared(values).mixed;
   switch (controlOf(def)) {
     case "toggle":
       return (
@@ -225,6 +241,7 @@ function control(
           label={name}
           labelledBy={nameId}
           checked={value === true}
+          mixed={mixed}
           disabled={disabled}
           onChange={set}
         />
@@ -235,6 +252,7 @@ function control(
           label={name}
           labelledBy={nameId}
           value={String(value ?? "")}
+          mixed={mixed}
           disabled={disabled}
           options={(def.options ?? []).map((o) => ({ value: o, label: userText(o) }))}
           onChange={set}
@@ -246,29 +264,37 @@ function control(
         .map((a) => ({ value: a.id, label: userText(a.id) }));
       const v = String(value ?? "");
       // an id the project doesn't hold is still shown, as it is
-      if (v !== "" && !options.some((o) => o.value === v))
+      if (!mixed && v !== "" && !options.some((o) => o.value === v))
         options.unshift({ value: v, label: userText(v) });
       return (
         <Select
           label={name}
           labelledBy={nameId}
           value={v}
+          mixed={mixed}
           disabled={disabled}
           options={options}
           onChange={set}
         />
       );
     }
-    case "color":
+    case "color": {
+      const shownColors = colors(values);
+      const parts = colorMixed(shownColors);
       return (
         <ColorField
           name={name}
-          value={typeof value === "string" ? value : formatColor([0, 0, 0, 255])}
-          mixed={mixed}
+          value={shownColors[0] ?? ""}
+          mixed={parts.rgb}
+          alphaMixed={parts.alpha}
           disabled={disabled}
-          onChange={set}
+          // the part changed, on each clip; the other part stays each clip's own (review C1)
+          onChange={(next, part, by) =>
+            setEach(shownColors.map((own) => mergeColor(own, next, part, by)))
+          }
         />
       );
+    }
     default:
       return null;
   }
@@ -314,15 +340,17 @@ export function ValueRows({
     const v = at(r.value, member);
     return v === undefined ? def.default : v;
   });
-  const calls = (v: unknown): OperationCall[] =>
+  /** Each clip's own new value (in the clips' order), written into its whole value. */
+  const callsEach = (each: readonly unknown[]): OperationCall[] =>
     ctx.clips.map((c, i) => ({
       type: "setProp",
       payload: {
         clip: c.clip.id,
         path: [...prop],
-        value: member.length === 0 ? v : withMember(whole[i] ?? def.default, member, v),
+        value: member.length === 0 ? each[i] : withMember(whole[i] ?? def.default, member, each[i]),
       },
     }));
+  const calls = (v: unknown): OperationCall[] => callsEach(ctx.clips.map(() => v));
   const kindOf = controlOf(def);
 
   if (kindOf === "object" || kindOf === "list") {
@@ -369,10 +397,9 @@ export function ValueRows({
         step={step}
         decimals={def.kind === "int" ? 0 : shownDecimals(shown, step)}
         findings={findings}
-        callsFor={(n) => {
-          const v = def.kind === "int" ? Math.round(n / factor) : n / factor;
-          return calls(v);
-        }}
+        callsFor={(next) =>
+          callsEach(next.map((n) => (def.kind === "int" ? Math.round(n / factor) : n / factor)))
+        }
       />
     );
   }
@@ -382,15 +409,16 @@ export function ValueRows({
       <TextRow
         name={name}
         value={String(values[0] ?? "")}
+        mixed={shared(values).mixed}
         disabled={animated}
         findings={findings}
         callsFor={calls}
       />
     );
 
-  const s = shared(values);
   const set = (v: unknown) => commitCalls(calls(v));
-  const body = control(def, name, nameId, values[0], s.mixed, animated, set, ctx);
+  const setEach = (each: readonly unknown[]) => commitCalls(callsEach(each));
+  const body = control(def, name, nameId, values, animated, set, setEach, ctx);
   // a colour field has its own name column
   return kindOf === "color" ? (
     <div className="k-insp-row">

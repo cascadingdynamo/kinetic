@@ -22,23 +22,24 @@ export function commitCalls(calls: OperationCall[]): void {
 /** What a number field (the kit's InlineNumber) calls, in the kit's order. */
 export interface NumberEdit {
   onGestureStart(): void;
-  onCommit(n: number): void;
+  onCommit(n: number, by?: number): void;
   onGestureEnd(kept: boolean): void;
 }
 
 /**
- * A number field's handlers: `callsFor(n)` are the calls that set the shown value `n`. A commit
- * outside a scrub writes at once; inside one it only shows, and the scrub's end writes it.
+ * A number field's handlers: `callsFor(n, by)` are the calls that set the shown value `n` (or,
+ * with `by`, move each clip's own value by that much). A commit outside a scrub writes at once;
+ * inside one it only shows, and the scrub's end writes it.
  */
-export function numberEdit(callsFor: (n: number) => OperationCall[]): NumberEdit {
+export function numberEdit(callsFor: (n: number, by?: number) => OperationCall[]): NumberEdit {
   let scrub: GestureId | null = null;
   return {
     onGestureStart() {
       scrub = beginGesture();
     },
-    onCommit(n) {
-      if (scrub === null) commitCalls(callsFor(n));
-      else previewGesture(scrub, callsFor(n));
+    onCommit(n, by) {
+      if (scrub === null) commitCalls(callsFor(n, by));
+      else previewGesture(scrub, callsFor(n, by));
     },
     onGestureEnd(kept) {
       const id = scrub;

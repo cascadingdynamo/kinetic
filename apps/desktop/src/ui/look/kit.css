@@ -1960,6 +1960,10 @@ textarea {
   transform: translateX(calc(var(--k-toggle-w) - var(--k-toggle-h)));
   background: var(--k-on-accent);
 }
+/* mixed (several clips, on and off): the thumb in the middle, on neither side */
+.k-toggle[aria-checked="mixed"] .k-toggle-thumb {
+  transform: translateX(calc((var(--k-toggle-w) - var(--k-toggle-h)) / 2));
+}
 .k-toggle:hover .k-toggle-track {
   background: var(--k-line-strong);
 }

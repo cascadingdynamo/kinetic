@@ -46,6 +46,12 @@ describe("ColorField markup", () => {
     expect(html).toContain('value="#2a6df4"');
     expect(html).not.toContain('value="#2a6df480"');
   });
+  it("alphas that differ show the mixed mark in the alpha box, the hex as it is (review C1)", () => {
+    const html = render("#ff6a4d80", { alphaMixed: true });
+    expect(html).toContain('value="#ff6a4d"');
+    expect(html).toContain('value="\u2013"');
+    expect(html).not.toContain('value="50"');
+  });
   it("shows alpha as a percent, and the opaque colour as 100", () => {
     expect(render("#FF6A4D")).toContain('value="100"');
     const half = render("#2a6df480");
@@ -109,6 +115,14 @@ describe("the hex box", () => {
       state: HEX_IDLE,
       commit: undefined,
     });
+  });
+  it("a mixed field keeps a typed code even when it is the first value's own (review C1)", () => {
+    // the value is one clip's; the others differ, so the same code is still a change for them
+    expect(settleHex(typeHex("#FF6A4D"), value, true)).toEqual({
+      state: HEX_IDLE,
+      commit: "#ff6a4d",
+    });
+    expect(blurHex(typeHex("#ff6a4d"), value, true).commit).toBe("#ff6a4d");
   });
   it("nothing typed settles to nothing", () => {
     expect(settleHex(HEX_IDLE, value)).toEqual({ state: HEX_IDLE, commit: undefined });

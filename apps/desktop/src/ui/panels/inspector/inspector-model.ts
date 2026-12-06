@@ -8,7 +8,9 @@
  */
 import {
   defaultTransform,
+  formatColor,
   isKeyframed,
+  parseColor,
   resolveAnimatable,
   type TransformKey,
 } from "@kinetic/engine";
@@ -222,21 +224,83 @@ interface Timed {
   duration: number;
 }
 
-/** Every clip to start at `from`: one batch (a clip already there gets no call). */
-export function startCalls(clips: readonly Timed[], from: number): OperationCall[] {
-  return clips
-    .filter((c) => c.from !== from)
-    .map((c) => ({ type: "moveClip", payload: { clip: c.id, from } }));
+/** One value for every clip, or each clip's own (in the clips' order). */
+type PerClip = number | readonly number[];
+const nth = (v: PerClip, i: number): number => (typeof v === "number" ? v : (v[i] ?? Number.NaN));
+
+/** Every clip to start at `from` (one for all, or each its own): one batch (a clip already
+    there gets no call). */
+export function startCalls(clips: readonly Timed[], from: PerClip): OperationCall[] {
+  return clips.flatMap((c, i) => {
+    const to = nth(from, i);
+    return c.from === to || Number.isNaN(to)
+      ? []
+      : [{ type: "moveClip", payload: { clip: c.id, from: to } }];
+  });
 }
 
-/** Every clip to last `duration` frames, each from its own start: its end edge trimmed. */
-export function durationCalls(clips: readonly Timed[], duration: number): OperationCall[] {
-  return clips
-    .filter((c) => c.duration !== duration)
-    .map((c) => ({
-      type: "trimClip",
-      payload: { clip: c.id, edge: "end", frame: c.from + duration },
-    }));
+/** Every clip to last `duration` frames (one for all, or each its own), each from its own
+    start: its end edge trimmed. */
+export function durationCalls(clips: readonly Timed[], duration: PerClip): OperationCall[] {
+  return clips.flatMap((c, i) => {
+    const d = nth(duration, i);
+    return c.duration === d || Number.isNaN(d)
+      ? []
+      : [{ type: "trimClip", payload: { clip: c.id, edge: "end", frame: c.from + d } }];
+  });
+}
+
+/** Places a moved value keeps: enough for any step, no float noise (0.1 + 0.2). */
+const MOVED_PLACES = 9;
+
+/**
+ * What a number edit makes of each clip's shown value (review C1): a typed value (`by`
+ * undefined) sets them all to `n`; a step or a scrub on a mixed field (`by`, how far it moved)
+ * moves each clip's own value by that much, kept in min..max. Never the first clip's value for
+ * the others.
+ */
+export function nextShown(
+  values: readonly number[],
+  n: number,
+  by: number | undefined,
+  range: { min: number; max: number },
+): number[] {
+  if (by === undefined) return values.map(() => n);
+  return values.map((v) => {
+    const f = 10 ** MOVED_PLACES;
+    const moved = Math.round((v + by) * f) / f;
+    return Math.min(range.max, Math.max(range.min, moved));
+  });
+}
+
+/** Which part of several colours differs: the RGB, the alpha, or both. */
+export function colorMixed(values: readonly string[]): { rgb: boolean; alpha: boolean } {
+  const read = values.map((v) => parseColor(v) ?? [0, 0, 0, 255]);
+  const [first] = read;
+  if (!first) return { rgb: false, alpha: false };
+  return {
+    rgb: read.some((c) => c[0] !== first[0] || c[1] !== first[1] || c[2] !== first[2]),
+    alpha: read.some((c) => c[3] !== first[3]),
+  };
+}
+
+/**
+ * One clip's colour after an edit of one part (review C1): a new RGB (`next`'s) keeps the clip's
+ * own alpha; a new alpha keeps its own RGB. `alphaBy` (a step or scrub on mixed alphas) moves the
+ * clip's own alpha by that many percent, in 0..100.
+ */
+export function mergeColor(
+  own: string,
+  next: string,
+  part: "rgb" | "alpha",
+  alphaBy?: number,
+): string {
+  const o = parseColor(own) ?? [0, 0, 0, 255];
+  const n = parseColor(next) ?? o;
+  if (part === "rgb") return formatColor([n[0], n[1], n[2], o[3]]);
+  if (alphaBy === undefined) return formatColor([o[0], o[1], o[2], n[3]]);
+  const pct = Math.min(100, Math.max(0, Math.round((o[3] / 255) * 100) + alphaBy));
+  return formatColor([o[0], o[1], o[2], Math.round((pct / 100) * 255)]);
 }
 
 /** One of the transform's members as the Transform section shows it. */

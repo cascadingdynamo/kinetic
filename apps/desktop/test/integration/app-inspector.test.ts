@@ -31,11 +31,12 @@ const T = "window.__kineticTest";
 const PANEL = '[data-panel-body="inspector"]';
 const section = (id: string) => `${PANEL} [data-inspector-section="${id}"]`;
 
-/** A copy of hello-short in the current format (`change` edits its document first), opened in a
-    window of `size`. */
+/** A copy of hello-short in the current format (`change` edits its document first, `components`
+    adds component files by name), opened in a window of `size`. */
 async function openCopy(
   change?: (doc: Record<string, unknown>) => void,
   size: [number, number] = [1400, 1000],
+  components: Record<string, string> = {},
 ) {
   const dir = mkdtempSync(join(tmpdir(), "kinetic-inspector-"));
   temps.push(dir);
@@ -47,6 +48,8 @@ async function openCopy(
   const doc = JSON.parse(v.text);
   change?.(doc);
   writeFileSync(file, `${JSON.stringify(doc, null, 2)}\n`);
+  for (const [name, code] of Object.entries(components))
+    writeFileSync(join(proj, "components", `${name}.ts`), code);
   app = await launchApp({ size });
   const a = app;
   await a.ui(`window.kinetic.project.open(${JSON.stringify(proj)}).then(() => 0)`);
@@ -80,6 +83,9 @@ async function typeInto(a: AppHarness, id: string, name: string, text: string) {
   press(a, "Enter");
   await a.settle();
 }
+
+/** The props of the clips `ids`, as project.json holds them. */
+const propsOf = (file: string, ids: string[]) => ids.map((id) => clipOf(file, id).props);
 
 const clipOf = (file: string, id: string) => {
   const doc = JSON.parse(readFileSync(file, "utf8"));
@@ -157,6 +163,155 @@ describe("the Inspector", () => {
     await a.ui(`${T}.history.undo()`);
     await a.whenSettled();
     expect([clipOf(file, "cap1").duration, clipOf(file, "cap2").duration]).not.toEqual([30, 30]);
+  });
+
+  it("two captions' different text shows the mixed mark; typing sets both, one entry (C1)", async () => {
+    const { a, file } = await openCopy();
+    await a.whenSettled();
+    const texts = () => propsOf(file, ["cap1", "cap2"]).map((p) => p.text);
+    const was = texts();
+    expect(was[0]).not.toBe(was[1]);
+    await select(a, ["cap1", "cap2"]);
+    const TEXT = `[...document.querySelectorAll('${section("inspector.content")} .k-insp-row--named')].find((r) => r.querySelector(".k-insp-name")?.textContent === "Text")?.querySelector("input")`;
+    await a.waitFor(`!!${TEXT}`, { label: "the Text field" });
+    // neither clip's text: an empty box with the mixed mark
+    expect(await a.ui(`[${TEXT}.value, ${TEXT}.placeholder]`)).toEqual(["", "–"]);
+    // leaving it empty changes nothing
+    await clickOn(a, { js: TEXT });
+    press(a, "Tab");
+    await a.whenSettled();
+    expect(texts()).toEqual(was);
+    const before = (await a.ui(`${T}.history.entries().length`)) as number;
+    await clickOn(a, { js: TEXT });
+    typeText(a, "Same words");
+    press(a, "Enter");
+    await a.waitFor(`${T}.history.entries().length === ${before + 1}`, { label: "one entry" });
+    await a.whenSettled();
+    expect(texts()).toEqual(["Same words", "Same words"]);
+  });
+
+  it("two clips' different switch, choice and asset show mixed; each edit sets only that value (C1)", async () => {
+    const FLAG = `import { defineComponent, p } from "kinetic";
+export default defineComponent<{ on: boolean; mode: string; font: string }>({
+  name: "Flag",
+  props: {
+    on: p.boolean({ default: false }),
+    mode: p.select({ options: ["a", "b"], default: "a" }),
+    font: p.asset({ kind: "font" }),
+  },
+  draw() {},
+});
+`;
+    const { a, file } = await openCopy(
+      (doc) => {
+        const assets = doc.assets as { id: string }[];
+        assets.push({ ...(assets[0] as { id: string }), id: "inter2" });
+        (doc.tracks as unknown[]).push({
+          id: "flags",
+          name: "Flags",
+          kind: "visual",
+          clips: [
+            {
+              id: "f1",
+              component: "Flag",
+              from: 0,
+              duration: 30,
+              props: { on: true, mode: "a", font: "inter" },
+            },
+            {
+              id: "f2",
+              component: "Flag",
+              from: 40,
+              duration: 30,
+              props: { on: false, mode: "b", font: "inter2" },
+            },
+          ],
+        });
+      },
+      undefined,
+      { Flag: FLAG },
+    );
+    await select(a, ["f1", "f2"]);
+    const row = (name: string) =>
+      `[...document.querySelectorAll('${section("inspector.content")} .k-insp-row--named')].find((r) => r.querySelector(".k-insp-name")?.textContent.toLowerCase() === ${JSON.stringify(name.toLowerCase())})`;
+    await a.waitFor(`!!${row("Font")}`, { label: "the Flag's rows" });
+    // neither clip's value: the switch says mixed, the choices show the mark
+    expect(
+      await a.ui(`${row("On")}.querySelector('[role="switch"]').getAttribute("aria-checked")`),
+    ).toBe("mixed");
+    for (const name of ["Mode", "Font"])
+      expect(
+        await a.ui(
+          `[${row(name)}.querySelector("select").value, ${row(name)}.querySelector("select").selectedOptions[0].textContent]`,
+        ),
+      ).toEqual(["", "–"]);
+    const entries = () => a.ui(`${T}.history.entries().length`) as Promise<number>;
+    const choose = async (name: string, value: string) => {
+      const n = await entries();
+      await a.ui(
+        `(() => { const s = ${row(name)}.querySelector("select"); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(s, ${JSON.stringify(value)}); s.dispatchEvent(new Event("change", { bubbles: true })); return 0; })()`,
+      );
+      await a.waitFor(`${T}.history.entries().length === ${n + 1}`, {
+        label: `${name}: one entry`,
+      });
+      await a.whenSettled();
+    };
+    await choose("Mode", "b");
+    expect(propsOf(file, ["f1", "f2"])).toEqual([
+      { on: true, mode: "b", font: "inter" },
+      { on: false, mode: "b", font: "inter2" },
+    ]);
+    await choose("Font", "inter");
+    expect(propsOf(file, ["f1", "f2"]).map((p) => p.font)).toEqual(["inter", "inter"]);
+    const n = await entries();
+    await clickOn(a, { js: `${row("On")}.querySelector('[role="switch"]')` });
+    await a.waitFor(`${T}.history.entries().length === ${n + 1}`, { label: "On: one entry" });
+    await a.whenSettled();
+    // a mixed switch turns them all on; nothing else moves
+    expect(propsOf(file, ["f1", "f2"])).toEqual([
+      { on: true, mode: "b", font: "inter" },
+      { on: true, mode: "b", font: "inter" },
+    ]);
+  });
+
+  it("several clips' colours keep each its own alpha; an arrow moves each value its own (C1)", async () => {
+    const { a, file } = await openCopy((doc) => {
+      for (const t of doc.tracks as { clips: { id: string; props: Record<string, unknown> }[] }[])
+        for (const c of t.clips) {
+          if (c.id === "cap1") Object.assign(c.props, { boxColor: "#ff000080", padding: 10 });
+          if (c.id === "cap2") Object.assign(c.props, { boxColor: "#00ff00", padding: 30 });
+        }
+    });
+    await select(a, ["cap1", "cap2"]);
+    const BOX = `[...document.querySelectorAll('${section("inspector.content")} .k-colorfield')].find((f) => f.querySelector(".k-inline-num-name")?.textContent === "Box Color")`;
+    await a.waitFor(`!!${BOX}`, { label: "Box Color" });
+    // both parts differ: the hex and the alpha each show the mark
+    expect(
+      await a.ui(
+        `[${BOX}.querySelector(".k-colorfield-hex").placeholder, ${BOX}.querySelector(".k-inline-num-field").value]`,
+      ),
+    ).toEqual(["–", "–"]);
+    let n = (await a.ui(`${T}.history.entries().length`)) as number;
+    await clickOn(a, { js: `${BOX}.querySelector(".k-colorfield-hex")` });
+    typeText(a, "#0000ff");
+    press(a, "Enter");
+    await a.waitFor(`${T}.history.entries().length === ${n + 1}`, { label: "one entry" });
+    await a.whenSettled();
+    expect([clipOf(file, "cap1").props.boxColor, clipOf(file, "cap2").props.boxColor]).toEqual([
+      "#0000ff80",
+      "#0000ff",
+    ]);
+    // an arrow on mixed values moves each clip's own value by one step
+    n = (await a.ui(`${T}.history.entries().length`)) as number;
+    const PAD = numberInput("inspector.content", "Padding");
+    await clickOn(a, { js: `${PAD}?.closest(".k-inline-num-box")` });
+    await a.waitFor(`document.activeElement === ${PAD}`, { label: "Padding focused" });
+    press(a, "Up");
+    await a.waitFor(`${T}.history.entries().length === ${n + 1}`, { label: "one step" });
+    await a.whenSettled();
+    expect([clipOf(file, "cap1").props.padding, clipOf(file, "cap2").props.padding]).toEqual([
+      11, 31,
+    ]);
   });
 
   it("folds: a header folds its section; Alt folds them all, the clicked header stays put; each kind remembers", async () => {

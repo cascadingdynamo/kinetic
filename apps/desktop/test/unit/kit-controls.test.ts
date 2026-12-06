@@ -12,6 +12,7 @@ import { IconButton } from "../../src/ui/look/kit/IconButton.js";
 import { InlineNumber, readEntry } from "../../src/ui/look/kit/InlineNumber.js";
 import { Menu, type MenuEntry } from "../../src/ui/look/kit/Menu.js";
 import { MoreButton } from "../../src/ui/look/kit/MoreButton.js";
+import { MIXED_MARK } from "../../src/ui/look/kit/mixed.js";
 import { reservedChars } from "../../src/ui/look/kit/number-scrub.js";
 import { SearchField } from "../../src/ui/look/kit/SearchField.js";
 import {
@@ -21,8 +22,10 @@ import {
   segmentKey,
   segmentsFit,
 } from "../../src/ui/look/kit/SegmentedControl.js";
+import { Select } from "../../src/ui/look/kit/Select.js";
 import { Slider } from "../../src/ui/look/kit/Slider.js";
 import { TextField } from "../../src/ui/look/kit/TextField.js";
+import { Toggle } from "../../src/ui/look/kit/Toggle.js";
 import { titleRepeatsName } from "../../src/ui/look/kit/Tooltip.js";
 
 const field = (combobox?: { controls: string; expanded: boolean; activeDescendant?: string }) =>
@@ -798,5 +801,41 @@ describe("SearchField", () => {
   it("shows the X, named Clear Search, while it holds a query", () => {
     const html = search("exa");
     expect(html).toMatch(/<span class="k-searchfield-clear"><[^>]*aria-label="Clear Search"/);
+  });
+});
+
+describe("mixed values (several clips, different values: review C1, I2 A)", () => {
+  it("a text field shows an empty box with the mixed mark, never one clip's text", () => {
+    const html = renderToStaticMarkup(
+      h(TextField, { label: u("Text"), value: "", mixed: true, onChange: () => {} }),
+    );
+    expect(html).toContain(`placeholder="${MIXED_MARK}"`);
+    expect(html).toContain('value=""');
+  });
+
+  it("a switch says mixed, on neither side", () => {
+    const html = renderToStaticMarkup(
+      h(Toggle, { label: u("Loop"), checked: false, mixed: true, onChange: () => {} }),
+    );
+    expect(html).toContain('aria-checked="mixed"');
+  });
+
+  it("a select shows the mixed mark as an entry that can't be chosen", () => {
+    const html = renderToStaticMarkup(
+      h(Select, {
+        label: u("Align"),
+        value: "left",
+        mixed: true,
+        options: [
+          { value: "left", label: u("Left") },
+          { value: "right", label: u("Right") },
+        ],
+        onChange: () => {},
+      }),
+    );
+    expect(html).toMatch(
+      new RegExp(`<option value="" disabled="" selected="">${MIXED_MARK}</option>`),
+    );
+    expect(html).not.toMatch(/value="left" selected/);
   });
 });

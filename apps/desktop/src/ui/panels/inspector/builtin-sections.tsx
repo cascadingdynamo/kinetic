@@ -11,13 +11,14 @@
  * - Every edit is one batch through the history, as yours (`inspector-edit.ts`).
  */
 import type { OperationCall } from "@kinetic/project";
+import { useSyncExternalStore } from "react";
 import type { ProjectSelection } from "../../../shared/selection.js";
 import { t } from "../../../shared/strings/index.js";
 import type { ApiClipSections, ApiWords, KineticApi } from "../../extension-api/index.js";
 import { clipSectionsOf } from "../../extension-host/clip-sections.js";
 import { registerInspectorSection, type SectionBadges } from "../../inspector/sections.js";
 import type { Text } from "../../look/kit/text.js";
-import { pageComponents } from "../../page-components.js";
+import { pageComponents, subscribePageComponents } from "../../page-components.js";
 import { useTimeFormat } from "../../settings/time-format.js";
 import { allProblems, useStore } from "../../store.js";
 import { NumberRow, type RowContext, TextRow, ValueRows } from "./fields.js";
@@ -130,7 +131,7 @@ function ClipSection() {
         parse={time.parse}
         error={error}
         findings={fieldFindings(ctx.problems, ids, ["from"])}
-        callsFor={(n) => startCalls(timed, time.frames(n))}
+        callsFor={(next) => startCalls(timed, next.map(time.frames))}
       />
       <NumberRow
         name={t("inspector.clip.duration")}
@@ -142,7 +143,12 @@ function ClipSection() {
         parse={time.parse}
         error={error}
         findings={fieldFindings(ctx.problems, ids, ["duration"])}
-        callsFor={(n) => durationCalls(timed, Math.max(1, time.frames(n)))}
+        callsFor={(next) =>
+          durationCalls(
+            timed,
+            next.map((n) => Math.max(1, time.frames(n))),
+          )
+        }
       />
     </>
   );
@@ -179,10 +185,10 @@ function TransformSection() {
             step={f.step}
             decimals={shownDecimals(shown, f.step)}
             findings={fieldFindings(ctx.problems, ids, ["transform", f.key])}
-            callsFor={(n) =>
-              ids.map((clip) => ({
+            callsFor={(next) =>
+              ids.map((clip, i) => ({
                 type: "setProp",
-                payload: { clip, path: ["transform", f.key], value: n / f.factor },
+                payload: { clip, path: ["transform", f.key], value: (next[i] ?? 0) / f.factor },
               }))
             }
           />
@@ -195,7 +201,7 @@ function TransformSection() {
 function ContentSection() {
   const ctx = useRowContext(useSelection());
   // the page's components table: a project component's fields once the worker described it
-  useStore((s) => s.project?.load);
+  useSyncExternalStore(subscribePageComponents, pageComponents);
   const [section] = contentOf(ctx.clips);
   if (!section) return null;
   return (
