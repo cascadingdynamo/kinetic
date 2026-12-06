@@ -985,6 +985,43 @@ describe("the action line", () => {
     expect(await app.ui(`${ROW}.getAttribute('aria-description')`)).toBe(await app.ui(WORDS));
   });
 
+  it("its end fades only when its words are cut: a short line has no mask, a long one does, and back (owner report)", async () => {
+    app = await launchApp({ size: [1280, 800] });
+    const long = `Zqx B ${"Very Long Command Title ".repeat(8).trim()}`;
+    await app.ui(`(() => {
+      const reg = window.__kineticTest.commands.registerCommand;
+      reg({ id: 'test.short', title: 'Zqx A Short', category: 'View', run: () => {} });
+      reg({ id: 'test.long', title: ${JSON.stringify(long)}, category: 'View', run: () => {} });
+      return 0;
+    })()`);
+    const WORDS_EL = `${LINE}.querySelector('.k-palette-action-words')`;
+    const look = async () =>
+      (await app?.ui(`(() => {
+        const w = ${WORDS_EL};
+        const r = w.getBoundingClientRect();
+        return { fade: w.dataset.cutFade, mask: getComputedStyle(w).maskImage !== "none", height: r.height, cut: w.scrollWidth > w.clientWidth };
+      })()`)) as { fade: string; mask: boolean; height: number; cut: boolean };
+    await find(app, "zqx", "Zqx A Short");
+    await until(app, `${WORDS} === "Runs Zqx A Short"`);
+    const short = await look();
+    expect(short).toMatchObject({ fade: "whole", mask: false, cut: false });
+    // the long one: cut, so its end fades
+    const moved = app.expectChange(`${WORDS} === ${JSON.stringify(`Runs ${long}`)}`);
+    press(app, "Down");
+    await moved;
+    await until(app, `${WORDS_EL}.dataset.cutFade === "cut"`);
+    const cut = await look();
+    expect(cut).toMatchObject({ fade: "cut", mask: true, cut: true });
+    // the fade moves nothing
+    expect(cut.height).toBe(short.height);
+    // back to the short one: the fade goes
+    const back = app.expectChange(`${WORDS} === "Runs Zqx A Short"`);
+    press(app, "Up");
+    await back;
+    await until(app, `${WORDS_EL}.dataset.cutFade === "whole"`);
+    expect(await look()).toMatchObject({ fade: "whole", mask: false, height: short.height });
+  });
+
   it("the line is aria-hidden, and the highlighted option's aria-description equals its words", async () => {
     app = await withProject();
     await find(app, "loop playback", "Loop Playback");

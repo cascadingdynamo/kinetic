@@ -9,7 +9,7 @@ import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { KeyboardInputEvent, MouseInputEvent, MouseWheelInputEvent } from "electron";
 import { expect } from "vitest";
-import { startDriver, withNotes } from "./electron-harness.js";
+import { type QuitAnswer, startDriver, withNotes } from "./electron-harness.js";
 import { inputOrder } from "./input-order.js";
 import { charOf, type KeyModifier, keyFor } from "./key-chars.js";
 import { settledLoop } from "./settled-loop.js";
@@ -334,6 +334,13 @@ export interface AppHarness {
   desktopName(): Promise<string | null>;
   /** How long the app's file steps wait first (its slow-disk mode, from KINETIC_SLOW_IO); 0 when off. */
   slowIoMs(): Promise<number>;
+  /** On: every settings file write waits at a gate until off, as on a stalled disk (#182); for a
+      test that holds a write at quit. `file` (settings.json, say): only that file's writes. */
+  holdWrites(on: boolean, file?: string): Promise<void>;
+  /** A second launch hands `folder` over now (main's `second-instance` event, sent by the driver). */
+  launchArrives(folder?: string): Promise<void>;
+  /** What the ending so far logged as going wrong or late (it answers during the ending too). */
+  endingNotes(): Promise<string[]>;
   /** Sends one phase of a native drag of these files or folders over the window. */
   dragFiles(
     phase: "dragEnter" | "dragOver" | "drop" | "dragCancel",
@@ -355,7 +362,7 @@ export interface AppHarness {
   kill(): Promise<void>;
   /** The app's own quit; resolves with how often the window was hidden by then (the ending
       hides it first, when it was shown). */
-  quit(): Promise<{ windowHides: number | undefined }>;
+  quit(): Promise<QuitAnswer>;
   userDataDir: string;
   /** The diagnostics folder this launch writes to. */
   diagnosticsDir: string;
@@ -563,6 +570,15 @@ export async function launchApp(o: {
     },
     async slowIoMs() {
       return await driver.call<number>({ cmd: "slowIoMs" });
+    },
+    async holdWrites(on, file) {
+      await driver.call({ cmd: "holdWrites", on, ...(file !== undefined ? { file } : {}) });
+    },
+    async launchArrives(folder) {
+      await driver.call({ cmd: "launchArrives", ...(folder !== undefined ? { folder } : {}) });
+    },
+    async endingNotes() {
+      return await driver.call<string[]>({ cmd: "endingNotes" });
     },
     async dragFiles(phase, files) {
       await driver.call({ cmd: "dragFiles", phase, files });

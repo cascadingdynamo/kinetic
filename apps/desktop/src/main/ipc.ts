@@ -104,11 +104,15 @@ export interface BridgeServices {
    * as the one to reopen. `writesDone` resolves once every project write asked for so far has
    * finished (called before and after the ending, so an edit that arrives meanwhile lands before
    * the exit). While it runs, settings writes are
-   * refused. Rejects, with the app still running, if anything couldn't be saved. Without it
+   * refused. Rejects, with the app still running, if anything couldn't be saved; "cancelled",
+   * still running, when a launch turned it back (#147). Without it
    * `app:restart` rejects.
    */
   restart?:
-    | ((open: { project: string | undefined; writesDone: () => Promise<void> }) => Promise<void>)
+    | ((open: {
+        project: string | undefined;
+        writesDone: () => Promise<void>;
+      }) => Promise<"cancelled" | undefined>)
     | undefined;
   /** The file-I/O seam the project writer uses (the real one, or the slow-disk mode's). */
   io?: FileIo | undefined;
@@ -839,7 +843,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     if (!services.restart) throw new Error("app:restart is not available");
     restarting = true;
     try {
-      await services.restart({
+      return await services.restart({
         project: session?.dir,
         writesDone: async () => {
           let seen: Promise<unknown>;

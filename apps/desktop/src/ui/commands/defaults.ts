@@ -121,7 +121,8 @@ export function registerDefaultCommands(): () => void {
       palette: false,
       // something couldn't be saved first: nothing restarted, nothing lost (main's diagnostics
       // log says why), and it is said
-      run: () => restartKinetic().catch(sayRestartFailed),
+      // a launch that turned it back ("cancelled") says nothing either
+      run: () => restartKinetic().then(() => {}, sayRestartFailed),
     },
     {
       // Settings import and export (ui/settings/transfer.ts): user settings only, one file. In

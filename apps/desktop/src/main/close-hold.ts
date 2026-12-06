@@ -21,6 +21,12 @@ export function beginSystemQuit(): void {
   systemQuit = true;
 }
 
+/** The system has asked the app to end (`beginSystemQuit`): its ending keeps the shown bound
+    (no hidden wait) and a launch can't turn it back. */
+export function systemQuitting(): boolean {
+  return systemQuit;
+}
+
 /** The page says whether a question is open. */
 export function setCloseHeld(wc: WebContents, on: boolean): void {
   if (on) held.add(wc);

@@ -25,7 +25,7 @@ import {
   getValue,
   listSettings,
   restartPending,
-  settingsWritesDone,
+  settingsWritesHanded,
   subscribeSettings,
   wouldWaitWith,
 } from "./registry.js";
@@ -147,23 +147,26 @@ export function restartAfterwards(
 
 /** Restarts, then never resolves: main exits once its restart has saved, and until it has the
     question that asked stays busy, so nothing else starts. Rejects as `restartKinetic` does.
+    Resolves false, closing the question quietly, when a launch turned the restart back (#147).
     `handedOff` once the request is sent: the restart is main's work from then on. */
-async function restartThenWait(handedOff: HandedOff): Promise<never> {
+async function restartThenWait(handedOff: HandedOff): Promise<false> {
   const restarted = restartKinetic();
   handedOff();
-  await restarted;
+  // nothing restarted: the question closes, and nothing is said
+  if ((await restarted) === "cancelled") return false;
   return new Promise<never>(() => {});
 }
 
-// a settings write not answered yet is part of what the page saves in every ending
-onEnding(settingsWritesDone);
+// a settings write not handed to main yet is part of what the page saves in every ending
+onEnding(settingsWritesHanded);
 
 /**
  * Restart now: main runs the one ending (`endRun`, strict, which asks the page to save what it
  * holds: shell/app-ending.ts) and relaunches (`app.restart`). Asked again while it runs, it is the
  * same restart. Rejects, with Kinetic still running and nothing lost, if anything couldn't be
- * saved; the caller says so (`sayRestartFailed`).
+ * saved; the caller says so (`sayRestartFailed`). "cancelled", still running, when a launch
+ * turned it back (#147): nothing to say, the launch's folder opens.
  */
-export function restartKinetic(): Promise<void> {
+export function restartKinetic(): Promise<"cancelled" | undefined> {
   return window.kinetic.app.restart();
 }

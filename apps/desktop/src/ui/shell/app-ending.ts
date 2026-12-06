@@ -3,8 +3,9 @@
  * session's ending (`endRun` in main/end-run.ts) for a quit, a closed window and a restart alike;
  * after the agents stop it asks the page to save what it holds (main/page-ending.ts), and the page
  * answers with `saveForEnding`: every registered step (the layout's pending autosave, the settings
- * writes not answered yet) runs at once. A step that fails makes the answer false: a restart then
- * stops (nothing is lost), a quit goes on.
+ * writes not handed to main yet) runs at once. A step hands its saves to main and doesn't wait
+ * for main's disk: main's writes step does (#182), so a slow disk never makes the page late. A
+ * step that fails makes the answer false: a restart then stops (nothing is lost), a quit goes on.
  */
 import { sendDiag } from "../diagnostics.js";
 

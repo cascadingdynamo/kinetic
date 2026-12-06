@@ -104,6 +104,8 @@ export function readyWhenShellMounts(
 }
 
 export interface SmokeExitDeps {
+  /** The ending's point of no return (`EndRun.aboutToExit`), told first: this exit always comes. */
+  aboutToExit?(): void;
   /** The session's one ending sequence (`endRun`, end-run.ts): saves, log, clean-exit mark. */
   end(): Promise<unknown>;
   /** Lets the stdout line leave before the process ends. */
@@ -118,6 +120,7 @@ export interface SmokeExitDeps {
  */
 export async function smokeExit(code: number, d: SmokeExitDeps): Promise<void> {
   try {
+    d.aboutToExit?.();
     await d.end();
     await d.drain();
   } finally {

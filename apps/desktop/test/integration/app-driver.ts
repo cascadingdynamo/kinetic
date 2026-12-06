@@ -4,7 +4,7 @@
  * evaluate JS in the UI window, send real input events and capture its pixels.
  */
 import { appendFileSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import {
   clipboard,
   app as electronApp,
@@ -17,6 +17,7 @@ import {
 } from "electron";
 import { SHELL_MOUNTED_CHANNEL } from "../../src/main/smoke.js";
 import { StateStore } from "../../src/main/state.js";
+import { TEST_HIDDEN_WAIT_MS } from "../../src/main/store-flush.js";
 import { UI_URL } from "../../src/main/ui-window.js";
 import { startWindowApp } from "../../src/main/window-app.js";
 import { BARRIER_INPUT, barrierIds } from "../../src/ui/test-hooks.js";
@@ -43,6 +44,9 @@ type Cmd =
   | { id: number; cmd: "nativeMenu" }
   | { id: number; cmd: "desktopName" }
   | { id: number; cmd: "slowIoMs" }
+  | { id: number; cmd: "holdWrites"; on: boolean; file?: string }
+  | { id: number; cmd: "launchArrives"; folder?: string }
+  | { id: number; cmd: "endingNotes" }
   | {
       id: number;
       cmd: "dragFiles";
@@ -113,6 +117,10 @@ const openDelayMs = Number(process.env.KINETIC_TEST_OPEN_DELAY_MS ?? 0);
 const delayOpen = !!folder && openDelayMs > 0;
 
 const folders: string[] = [];
+
+/** `holdWrites`: while set, each settings file write (or only those of `file`) waits at this
+    gate, as on a stalled disk. */
+let writesHeld: { released: Promise<void>; release: () => void; file?: string } | undefined;
 
 /**
  * "Restart now" in place of a real relaunch, which the test would lose: each step as it ran, and,
@@ -294,6 +302,19 @@ startWindowApp({
   testHooks: process.env.KINETIC_TEST_HOOKS !== "0",
   ...(userDataDir ? { userDataDir } : {}),
   ...(folder && !delayOpen ? { folder } : {}),
+  // a test's quit ends before the runner's timeouts (the harness's hang guards count on it)
+  hiddenWaitBaseMs: TEST_HIDDEN_WAIT_MS,
+  // the stores' file writes wait at a gate while held (`holdWrites`), so a test holds one at quit
+  ioSeam: (io) => ({
+    ...io,
+    writeFile: async (path, data) => {
+      // a store writes a temporary file beside its own (`<name>.<pid>.<n>.tmp`), then renames it
+      const held = writesHeld;
+      if (held && (held.file === undefined || basename(path).startsWith(`${held.file}.`)))
+        await held.released;
+      return await io.writeFile(path, data);
+    },
+  }),
   restartSeam: {
     relaunch: (plan) =>
       restarts.push({
@@ -581,6 +602,29 @@ startWindowApp({
         return app.window.webContents.getZoomFactor();
       case "nativeMenu":
         return Menu.getApplicationMenu() !== null || app.window.isMenuBarVisible();
+      case "holdWrites":
+        if (c.on && !writesHeld) {
+          let release: () => void = () => {};
+          const released = new Promise<void>((r) => (release = r));
+          writesHeld = { released, release, ...(c.file !== undefined ? { file: c.file } : {}) };
+        } else if (!c.on) {
+          writesHeld?.release();
+          writesHeld = undefined;
+        }
+        return { ok: true };
+      case "endingNotes":
+        return app.endingNotes();
+      // a second launch's hand-over as main hears it (the event a real one sends, at a moment the
+      // test picks: app-shell and app-ending-window send real ones)
+      case "launchArrives":
+        electronApp.emit(
+          "second-instance",
+          { preventDefault() {} },
+          [],
+          process.cwd(),
+          c.folder !== undefined ? { folder: c.folder } : null,
+        );
+        return { ok: true };
       case "slowIoMs":
         return app.slowIoMs;
       case "desktopName":
@@ -679,6 +723,8 @@ startWindowApp({
         new Promise<void>((sent) => {
           process.send?.({ id: m.id, ...reply, pids: appPids() }, () => sent());
         });
+      // only this quit's notes: an earlier ending (a quit a test turned back) logged its own
+      const notesBefore = app.endingNotes().length;
       app
         .quit((written, error) =>
           answer(
@@ -687,7 +733,7 @@ startWindowApp({
                   result: {
                     ok: true,
                     written,
-                    notes: app.endingNotes(),
+                    notes: app.endingNotes().slice(notesBefore),
                     windowHides: hides,
                     pids: appPids(),
                   },
