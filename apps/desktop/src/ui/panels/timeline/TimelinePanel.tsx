@@ -32,7 +32,8 @@ import {
 } from "react";
 import { t, userText } from "../../../shared/strings/index.js";
 import type { TimeFormat } from "../../../shared/time-format.js";
-import { LockIcon, SelectionIcon } from "../../look/icons.js";
+import { CommandButton } from "../../commands/CommandButton.js";
+import { LockIcon, MagnetIcon, SelectionIcon } from "../../look/icons.js";
 import { Badge, BadgeSlot } from "../../look/kit/Badge.js";
 import { EmptyState } from "../../look/kit/EmptyState.js";
 import { Scrubber } from "../../look/kit/Scrubber.js";
@@ -47,6 +48,7 @@ import { useTimeFormat } from "../../settings/time-format.js";
 import { useStore } from "../../store.js";
 import { usePlayheadScrub } from "../playhead-scrub.js";
 import { clipLabel } from "./clip-label.js";
+import { useMagnet } from "./magnet.js";
 import { frameX } from "./model/frames.js";
 import { layoutLanes } from "./model/lanes.js";
 import { selectionAfterClick } from "./model/select.js";
@@ -173,11 +175,14 @@ function TimelineBody() {
   const show = lanesPointer.show;
 
   const count = selection.clips.length;
+  const magnet = useMagnet();
   const empty = model.tracks.length === 0;
   return (
     <div className="k-panel k-tl" data-panel-body="timeline">
       <div className="k-tl-top">
         <div className="k-tl-corner">
+          {/* the magnet's state stays in view (a lasting state); N is its key */}
+          <CommandButton id="timeline.magnet" icon={<MagnetIcon />} pressed={magnet} size="sm" />
           {/* the count, said when it changes (the badge is a picture) */}
           <Announce>{count > 1 ? t("timeline.selected", { count }) : ""}</Announce>
           <BadgeSlot>

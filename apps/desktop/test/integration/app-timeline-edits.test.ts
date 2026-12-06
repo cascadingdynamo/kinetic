@@ -1,7 +1,8 @@
 /**
  * The Timeline's edits in the real window (plan Task 28; look pick T3 A): a clip dragged along
  * its lane or onto another, an edge trimmed, and the keyboard twins (S splits at the playhead,
- * Delete deletes, Alt+Arrow nudges). Each gesture is one history entry: one Undo puts it back. A
+ * Delete deletes, Alt+Arrow nudges), and the magnet's button in the corner. Each gesture is one
+ * history entry: one Undo puts it back. A
  * drag over a taken spot shows an outline under the pointer while the clip waits at the nearest
  * legal spot, and lands there.
  */
@@ -164,5 +165,20 @@ describe("Timeline edits", () => {
     await a.waitFor(`${DOC}.tracks[0].clips.length === 1`);
     await undo(a);
     await a.waitFor(`${DOC}.tracks[0].clips.length === 2`);
+  });
+
+  it("shows the magnet's state in the corner; a click toggles it and Space still plays", async () => {
+    const a = await open(); // the magnet off
+    const magnet = `${TL} [data-command="timeline.magnet"]`;
+    expect(await a.ui(`document.querySelector('${magnet}')?.getAttribute('aria-pressed')`)).toBe(
+      "false",
+    );
+    await clickOn(a, magnet);
+    await a.waitFor(`document.querySelector('${magnet}').getAttribute('aria-pressed') === 'true'`);
+    press(a, "N");
+    await a.waitFor(`document.querySelector('${magnet}').getAttribute('aria-pressed') === 'false'`);
+    await clickOn(a, magnet);
+    press(a, "Space");
+    await a.waitFor(`${STORE}.playback.playing`);
   });
 });

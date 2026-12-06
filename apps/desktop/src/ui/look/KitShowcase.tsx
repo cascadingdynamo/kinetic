@@ -32,6 +32,7 @@ import {
   LayoutIcon,
   LockIcon,
   LoopIcon,
+  MagnetIcon,
   MoreIcon,
   OpensIcon,
   PanelIcon,
@@ -1099,6 +1100,9 @@ export function KitShowcase({
           </Tile>
           <Tile name="LockIcon">
             <LockIcon />
+          </Tile>
+          <Tile name="MagnetIcon">
+            <MagnetIcon />
           </Tile>
           <Tile name="SelectionIcon">
             <SelectionIcon />

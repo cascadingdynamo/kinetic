@@ -7,6 +7,7 @@
  */
 
 import {
+  type ComponentProps,
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
@@ -25,6 +26,7 @@ import {
   type TimeFormat,
   timeChars,
 } from "../../../shared/time-format.js";
+import { CommandButton as RegistryButton } from "../../commands/CommandButton.js";
 import { formatShortcut } from "../../commands/keys.js";
 import { commandName, getCommands, runCommand } from "../../commands/registry.js";
 import {
@@ -103,38 +105,14 @@ const zonesBeforeOpen = (): { read: Promise<void>; waitMs: number } =>
 
 const keepFocus = (e: { preventDefault(): void }) => e.preventDefault();
 
+/** A transport button: the registry's button, found by its last id part (`data-transport`). */
+function CommandButton(p: ComponentProps<typeof RegistryButton>) {
+  return <RegistryButton {...p} data-transport={p.id.split(".").pop()} />;
+}
+
 /** A zoom as the language writes a percentage ("100%", "100 %"): a number, shown as is. */
 const percent = (fraction: number) =>
   userText(new Intl.NumberFormat(currentLocale(), { style: "percent" }).format(fraction));
-
-/** A button that runs a command: its label and tooltip shortcut come from the registry. */
-function CommandButton({
-  id,
-  icon,
-  label,
-  pressed,
-  size,
-}: {
-  id: string;
-  icon: ReactNode;
-  label?: Text<"button" | "menu">;
-  pressed?: boolean;
-  size?: "sm" | "md" | "lg";
-}) {
-  const c = getCommands().find((x) => x.id === id);
-  return (
-    <IconButton
-      icon={icon}
-      label={label ?? (c ? commandName(c) : userText(id))}
-      {...(c?.shortcut ? { shortcut: formatShortcut(c.shortcut) } : {})}
-      {...(pressed === undefined ? {} : { pressed })}
-      {...(size === undefined ? {} : { size })}
-      data-transport={id.split(".").pop()}
-      onMouseDown={keepFocus}
-      onClick={() => void runCommand(id)}
-    />
-  );
-}
 
 /**
  * The Preview's scrub bar: the kit Scrubber over the project's frames. A drag holds playback and

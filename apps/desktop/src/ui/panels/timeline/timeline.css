@@ -22,6 +22,7 @@
 .k-tl-corner {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   height: var(--k-scrubber-h);
   padding: 0 var(--k-space-2);
   background: var(--k-panel-2);

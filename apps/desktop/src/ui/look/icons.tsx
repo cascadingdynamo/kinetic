@@ -331,6 +331,17 @@ export function SelectionIcon({ size }: IconProps) {
   );
 }
 
+/** Snapping (the Timeline's magnet): a horseshoe magnet, its poles down. */
+export function MagnetIcon({ size }: IconProps) {
+  return (
+    <Svg size={size}>
+      <path d="M3.5 9V7a4.5 4.5 0 0 1 9 0v2" />
+      <path d="M6.5 9V7a1.5 1.5 0 0 1 3 0v2" />
+      <path d="M3.5 9h3v4h-3zM9.5 9h3v4h-3z" />
+    </Svg>
+  );
+}
+
 /** Not saved: a floppy disk (the status bar's unsaved changes, in the "bad" tone). */
 export function UnsavedIcon({ size }: IconProps) {
   return (
