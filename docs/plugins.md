@@ -13,6 +13,7 @@ An index of the plugin ideas, so none are lost. The issues stay the record: ever
 ## Needs the plugin format and isolation (#16, #18)
 These run outside tools or heavy code that not everyone wants in core, so they wait for plugins that can be installed and kept from taking the app down.
 - [#2](https://github.com/cascadingdynamo/kinetic/issues/2) Puppet and rig animation: a character with several poses, moved and swapped like a puppet. Plugin: the rig component and the rigging and pose-picking panel. Core: keyframes in the UI. Waits on: M3 (keyframes), reusing components across projects (#18), and the open question of how it plugs in.
+- [#250](https://github.com/cascadingdynamo/kinetic/issues/250) Whisper: auto captions from audio (timed text clips), built-in local dictation, later transcript-based cuts. Plugin: the model, its download and the caption maker. Core: dictation in every text field (#249), the extension API to add clips (Task 30, MCP), background jobs with progress (#136). Waits on: #16, #18, audio assets.
 - [#207](https://github.com/cascadingdynamo/kinetic/issues/207) Template from an existing short: finds the cuts, reads the on-screen text and keeps the sound, so you can drop clips into the same timing. Plugin: cut detection, text reading and the template maker. Core: the template picker from #59. Waits on: #9 (footage as a clip source), #16, #18, #59, and the MCP server for agent tools.
 
 ## Packs (components)
