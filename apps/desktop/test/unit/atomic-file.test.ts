@@ -15,6 +15,7 @@ import {
   type FileIo,
   ioOf,
   numberedName,
+  placeAtFree,
   REAL_IO,
   slowIo,
   writeTextAtomic,
@@ -214,5 +215,63 @@ describe("REAL_IO.rmdir", () => {
     const rmdir = vi.fn(async () => {});
     await slowIo(ioOf({ rmdir }), 1).rmdir("/d");
     expect(rmdir).toHaveBeenCalledWith("/d");
+  });
+});
+
+describe("placeAtFree", () => {
+  const fail = (code: string) => async () => {
+    throw Object.assign(new Error(code), { code });
+  };
+  const inDir = async (fn: (dir: string, from: string, to: string) => Promise<void>) => {
+    const dir = mkdtempSync(join(tmpdir(), "kinetic-place-"));
+    try {
+      const from = join(dir, "from.json");
+      writeFileSync(from, "mine");
+      await fn(dir, from, join(dir, "to.json"));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  const names = (dir: string) => ["from.json", "to.json"].filter((n) => existsSync(join(dir, n)));
+
+  it("places the file under the free name and leaves only that name (hard link, then by name)", async () => {
+    for (const link of [true, false]) {
+      await inDir(async (dir, from, to) => {
+        expect(await placeAtFree(REAL_IO, from, to, { link })).toBe("placed");
+        expect(names(dir)).toEqual(["to.json"]);
+        expect(readFileSync(to, "utf8")).toBe("mine");
+      });
+    }
+  });
+
+  it("a name that is taken is never written over: by the link's EEXIST, or a look that finds a file", async () => {
+    // the link's EEXIST answers alone: no look follows it (one that would fail here)
+    for (const io of [ioOf({ lstat: fail("EIO") }), ioOf({ link: fail("EXDEV") })]) {
+      await inDir(async (dir, from, to) => {
+        writeFileSync(to, "theirs");
+        expect(await placeAtFree(io, from, to)).toBe("taken");
+        expect(names(dir)).toEqual(["from.json", "to.json"]);
+        expect(readFileSync(from, "utf8")).toBe("mine");
+        expect(readFileSync(to, "utf8")).toBe("theirs");
+      });
+    }
+  });
+
+  it("a look that fails for another cause (EIO) throws and moves nothing (#253)", async () => {
+    await inDir(async (dir, from, to) => {
+      const rename = vi.fn(REAL_IO.rename);
+      const io = ioOf({ link: fail("EXDEV"), lstat: fail("EIO"), rename });
+      await expect(placeAtFree(io, from, to)).rejects.toThrow("EIO");
+      expect(rename).not.toHaveBeenCalled();
+      expect(names(dir)).toEqual(["from.json"]);
+    });
+  });
+
+  it("when the old name can't be removed, the new one is removed again: never two names", async () => {
+    await inDir(async (dir, from, to) => {
+      await expect(placeAtFree(REAL_IO, from, to, { unlink: fail("EIO") })).rejects.toThrow("EIO");
+      expect(names(dir)).toEqual(["from.json"]);
+      expect(readFileSync(from, "utf8")).toBe("mine");
+    });
   });
 });
