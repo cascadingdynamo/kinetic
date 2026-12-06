@@ -1770,6 +1770,67 @@ describe("a question inside an action (Task 21 review)", () => {
     }
   });
 
+  it("a guarded number asks once per edit, never once per arrow step (field and slider)", async () => {
+    const proj = copyExample();
+    try {
+      app = await launchApp({ size: [1280, 800], folder: proj });
+      const k = "window.__kineticTest.settings";
+      await app.ui(`${k}.setValue("${KEPT}", 40).then(() => 0)`);
+      await until(app, `${k}.getValue("${KEPT}") === 40`);
+      const snaps = join(proj, ".kinetic", "snapshots");
+      const now = Date.now();
+      for (let n = 100; n < 135; n++)
+        mkdirSync(join(snaps, snapshotName(n, now)), { recursive: true });
+      await until(app, "window.kinetic.project.snapshotCount().then(n => n >= 35)");
+      // the 35 made here and the open's own
+      const count = (await app.ui("window.kinetic.project.snapshotCount()")) as number;
+      await openDialog(app);
+      await click(app, ".k-dialog-head [role=radio][data-value=project]");
+      await until(app, "document.querySelector('[data-settings]')?.dataset.tab === 'project'");
+      await click(app, "[data-settings] .k-seclist-item[data-value=snapshots]");
+      await until(app, `!!document.querySelector('${row(KEPT)} input[inputmode=decimal]')`);
+      // the field: eight steps down, below the snapshots there, ask nothing
+      await click(app, `${row(KEPT)} input[inputmode=decimal]`);
+      for (let i = 0; i < 8; i++) press(app, "Down");
+      await until(
+        app,
+        `document.querySelector('${row(KEPT)} input[inputmode=decimal]')?.value === '32'`,
+      );
+      await app.settle();
+      expect(await app.ui(TITLES)).toEqual([]);
+      expect(await app.ui(`${k}.getValue("${KEPT}")`)).toBe(40);
+      // Enter ends the edit: one question, counted with the next snapshot
+      press(app, "Enter");
+      await until(app, `${TITLES}.length === 1`);
+      expect(
+        await app.ui("document.querySelector('[data-confirm-host] dialog[open]')?.textContent"),
+      ).toContain(`The ${count + 1 - 32} oldest snapshots`);
+      await answer(app, "cancel");
+      await until(app, `${k}.getValue("${KEPT}") === 40`);
+      // the slider: arrow presses move it and ask nothing; leaving it asks once
+      await click(app, `${row(KEPT)} input[inputmode=decimal]`);
+      press(app, "Tab", ["shift"]);
+      await until(app, "document.activeElement?.type === 'range'");
+      // the declined edit put the field back: leaving it asked nothing
+      expect(
+        await app.ui(`document.querySelector('${row(KEPT)} input[inputmode=decimal]')?.value`),
+      ).toBe("40");
+      for (let i = 0; i < 8; i++) press(app, "Down");
+      await until(app, `document.querySelector('${row(KEPT)} input[type=range]')?.value === '32'`);
+      await app.settle();
+      expect(await app.ui(TITLES)).toEqual([]);
+      press(app, "Tab");
+      await until(app, `${TITLES}.length === 1`);
+      await answer(app, "cancel");
+      await until(app, NOT_ASKING);
+      expect(await app.ui(TITLES)).toEqual([]);
+    } finally {
+      await app?.quit();
+      app = undefined;
+      removeExampleCopy(proj);
+    }
+  });
+
   it("a confirm asked inside another's action is answered, and the first one finishes", async () => {
     app = await launchApp({ size: [1280, 800] });
     await app.ui(`(() => {

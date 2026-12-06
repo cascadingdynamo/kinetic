@@ -1,17 +1,21 @@
 /**
  * NumberField: a number with a label and an optional unit ("px", "%", "fps"). Typing is free;
  * the value commits on Enter or when focus leaves, clamped to min..max. Text that is not a number
- * goes back to the last value. Up/Down step by `step` (Shift: ten steps).
+ * goes back to the last value. Up/Down step by `step` (Shift: ten steps), each step a commit;
+ * with `stepsCommit={false}` (a change that asks first: one question per edit, not per step) a
+ * step only changes the text, committed with the rest of the edit on Enter or when focus leaves.
  * `labelledBy` names it by an element outside it (a settings row's label): no label of its own.
  */
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { idList } from "./ids.js";
 import type { Text } from "./text.js";
 
 export interface NumberFieldProps {
   label: Text<"label">;
   value: number;
-  onChange: (value: number) => void;
+  /** Commits a value. It may answer whether the value was taken: a promise of `false` (a
+      question declined, a failed save) shows the value the field was given again. */
+  onChange: (value: number) => unknown;
   min?: number;
   max?: number;
   step?: number;
@@ -23,6 +27,8 @@ export interface NumberFieldProps {
   labelledBy?: string | undefined;
   /** Ids of elements that describe it (a hint, an error). */
   describedBy?: string | undefined;
+  /** Whether each Up/Down step commits (default); false: the edit commits on Enter or blur. */
+  stepsCommit?: boolean;
 }
 
 /** `n` kept inside min..max. */
@@ -49,10 +55,24 @@ export function NumberField({
   disabled,
   labelledBy,
   describedBy,
+  stepsCommit = true,
 }: NumberFieldProps) {
   const id = useId();
   const [text, setText] = useState(String(value));
-  useEffect(() => setText(String(value)), [value]);
+  /** The number this edit last committed, until the focus comes back or the value changes: the
+      blur that follows an Enter (a question opening takes the focus) doesn't commit it again. */
+  const sent = useRef<number | undefined>(undefined);
+  /** The value given now and the text shown, for an answer that comes later. */
+  const given = useRef(value);
+  given.current = value;
+  const shown = useRef(text);
+  shown.current = text;
+  /** Counts commits: an answer about an older one changes nothing. */
+  const commits = useRef(0);
+  useEffect(() => {
+    sent.current = undefined;
+    setText(String(value));
+  }, [value]);
 
   const commit = (raw: string) => {
     const n = parseNumber(raw, min, max);
@@ -61,7 +81,18 @@ export function NumberField({
       return;
     }
     setText(String(n));
-    if (n !== value) onChange(n);
+    if (n === value || n === sent.current) return;
+    sent.current = n;
+    const mine = ++commits.current;
+    const answer = onChange(n);
+    if (!(answer instanceof Promise)) return;
+    void answer.then((taken: unknown) => {
+      // not taken: the field shows the value again (unless the user went on editing), so leaving
+      // it later commits nothing
+      if (taken !== false || commits.current !== mine || shown.current !== String(n)) return;
+      if (sent.current === n) sent.current = undefined;
+      setText(String(given.current));
+    });
   };
 
   return (
@@ -83,6 +114,9 @@ export function NumberField({
           aria-labelledby={labelledBy}
           aria-describedby={idList(hint && labelledBy === undefined && `${id}-hint`, describedBy)}
           onChange={(e) => setText(e.target.value)}
+          onFocus={() => {
+            sent.current = undefined; // a new edit
+          }}
           onBlur={() => commit(text)}
           onKeyDown={(e) => {
             if (e.key === "Enter") {
@@ -94,7 +128,9 @@ export function NumberField({
               e.preventDefault();
               const base = parseNumber(text) ?? value;
               const d = (e.key === "ArrowUp" ? 1 : -1) * step * (e.shiftKey ? 10 : 1);
-              commit(String(Math.round((base + d) * 1e6) / 1e6));
+              const stepped = Math.round((base + d) * 1e6) / 1e6;
+              if (stepsCommit) commit(String(stepped));
+              else setText(String(clampNumber(stepped, min, max)));
             }
           }}
         />

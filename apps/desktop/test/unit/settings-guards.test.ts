@@ -98,7 +98,8 @@ describe("Snapshots Kept", () => {
       expect(confirmAsked).toEqual([
         expect.objectContaining({
           title: "Delete old snapshots?",
-          body: "The 7 oldest snapshots of this project are deleted with the next snapshot.",
+          // the next snapshot is the 13th: 13 - 5 go (the count starts from count + 1)
+          body: "The 8 oldest snapshots of this project are deleted with the next snapshot.",
           action: "Delete Snapshots",
           variant: "danger",
         }),
@@ -106,7 +107,7 @@ describe("Snapshots Kept", () => {
       confirmAnswer = true;
       await expect(checkSettingGuard(SNAPSHOTS_KEPT_ID, 11)).resolves.toBeUndefined();
       expect(confirmAsked[1]).toMatchObject({
-        body: "The oldest snapshot of this project is deleted with the next snapshot.",
+        body: "The 2 oldest snapshots of this project are deleted with the next snapshot.",
       });
     } finally {
       off();
