@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { join } from "node:path";
 import { BUILTIN_COMPONENTS } from "@kinetic/engine";
 import {
+  type ChangeResult,
   CURRENT_SCHEMA_VERSION,
   createOperationContext,
   exampleProject,
@@ -41,15 +42,15 @@ describe("readBatch", () => {
     const bad = readBatch("{ nope");
     expect(bad).toMatchObject({ refusal: { index: null, type: null } });
     if (!("refusal" in bad)) throw new Error("accepted");
-    expect(bad.refusal.reason).toMatch(/^The batch file is not valid JSON/);
-    expect(bad.refusal.example).toEqual([
+    expect(bad.refusal.message).toMatch(/^The batch file is not valid JSON/);
+    expect(bad.refusal.accepted).toEqual([
       { type: "moveClip", payload: { clip: "box", from: 150 } },
     ]);
     expect(readBatch('{"type":"removeClip"}')).toMatchObject({
-      refusal: { reason: expect.stringMatching(/must be a JSON list of calls/) },
+      refusal: { message: expect.stringMatching(/must be a JSON list of calls/) },
     });
     expect(readBatch("[]")).toMatchObject({
-      refusal: { reason: expect.stringMatching(/has no calls/) },
+      refusal: { code: "batch.empty", message: expect.stringMatching(/has no calls/) },
     });
   });
 
@@ -62,7 +63,8 @@ describe("readBatch", () => {
         index: 1,
         type: "deleteClip",
         at: "[1].type",
-        reason: expect.stringMatching(
+        code: "operation.unknown",
+        message: expect.stringMatching(
           /^There is no operation "deleteClip"\. Use one of: setProjectPref, addClip, /,
         ),
       },
@@ -76,7 +78,8 @@ describe("readBatch", () => {
         index: 0,
         type: "replaceDocument",
         at: "[0].type",
-        reason: expect.stringMatching(
+        code: "operation.internal",
+        message: expect.stringMatching(
           /^"replaceDocument" is internal to Kinetic \(its own undo steps and outside edits\): kinetic apply can't run it\./,
         ),
       },
@@ -90,8 +93,10 @@ describe("readBatch", () => {
         index: 0,
         type: "moveClip",
         at: "[0].payload.from",
-        reason: "from must be a whole number of frames (0 or more)",
-        example: { type: "moveClip", payload: { clip: "box", from: 150 } },
+        code: "moveClip.badPayload",
+        message: "from must be a whole number of frames (0 or more)",
+        field: "from",
+        accepted: { type: "moveClip", payload: { clip: "box", from: 150 } },
       },
       total: 1,
     });
@@ -120,7 +125,113 @@ describe("readBatch", () => {
   });
 });
 
+describe("readBatch: the labelled envelope (Task 47)", () => {
+  it("takes { label, calls } as well as a bare list", () => {
+    expect(
+      readBatch('{"label":"Make it pop","calls":[{"type":"removeClip","payload":{"clip":"box"}}]}'),
+    ).toEqual({
+      label: "Make it pop",
+      calls: [{ type: "removeClip", payload: { clip: "box" } }],
+    });
+    expect(readBatch('{"calls":[{"type":"removeClip","payload":{"clip":"box"}}]}')).toEqual({
+      calls: [{ type: "removeClip", payload: { clip: "box" } }],
+    });
+  });
+
+  it("refuses an envelope without calls, or with a label that isn't text", () => {
+    expect(readBatch('{"label":"x"}')).toMatchObject({
+      refusal: { code: "batch.notList", at: ".calls" },
+    });
+    expect(readBatch('{"label":5,"calls":[]}')).toMatchObject({
+      refusal: { code: "batch.badLabel", at: ".label" },
+    });
+  });
+
+  it("a call in an envelope is named at its place under calls", () => {
+    expect(
+      readBatch('{"calls":[{"type":"moveClip","payload":{"clip":"box","from":"x"}}]}'),
+    ).toMatchObject({
+      refusal: { index: 0, at: ".calls[0].payload.from" },
+    });
+  });
+});
+
 describe("applyCalls", () => {
+  it("gives the ChangeResult of the write: what changed, what it made, how to check it", async () => {
+    const r = await applyCalls(
+      dir,
+      [
+        { type: "moveClip", payload: { clip: "box", from: 200 } },
+        {
+          type: "addClip",
+          payload: {
+            track: "main",
+            clip: { component: "Rect", from: 100, duration: 10, props: {} },
+          },
+        },
+      ],
+      ctx(),
+    );
+    if (!r.ok) throw new Error(r.refusal.message);
+    expect(r.result).toMatchObject({
+      applied: 2,
+      changed: [{ id: "box", name: "box" }],
+      created: [{ id: expect.stringMatching(/^c_/), name: expect.any(String) }],
+      verify: {
+        kind: "frames",
+        ranges: [
+          { from: 100, to: 109 },
+          { from: 120, to: 179 },
+          { from: 200, to: 259 },
+        ],
+      },
+      warnings: [],
+    });
+    const doc = JSON.parse(readFileSync(file(), "utf8"));
+    expect(doc.tracks[1].clips.map((c: { id: string }) => c.id)).toContain(r.result.created[0]?.id);
+  });
+
+  it("--dry-run works the change out and writes nothing: no file, no snapshot, no lock, no note", async () => {
+    const r = await applyCalls(
+      dir,
+      [{ type: "moveClip", payload: { clip: "box", from: 200 } }],
+      ctx(),
+      {},
+      undefined,
+      { dryRun: true },
+    );
+    expect(r).toMatchObject({
+      ok: true,
+      written: false,
+      dryRun: true,
+      wouldWrite: true,
+      result: { applied: 1, changed: [{ id: "box", name: "box" }], verify: { kind: "frames" } },
+    });
+    expect(readFileSync(file(), "utf8")).toBe(TEXT);
+    expect(readdirSync(dir)).toEqual(["project.json"]);
+  });
+
+  it("--dry-run gives the same refusal the write would", async () => {
+    const calls = [{ type: "removeClip", payload: { clip: "mark" } }];
+    const dry = await applyCalls(dir, calls, ctx(), {}, undefined, { dryRun: true });
+    const real = await applyCalls(dir, calls, ctx());
+    expect(dry).toEqual(real);
+    expect(dry).toMatchObject({ ok: false, refusal: { code: "track.locked", index: 0 } });
+  });
+
+  it("notes the write as its agent's, for a project open in the app", async () => {
+    await applyCalls(
+      dir,
+      [{ type: "moveClip", payload: { clip: "box", from: 200 } }],
+      ctx(),
+      {},
+      undefined,
+      { agent: "Claude", label: "Slide in" },
+    );
+    const note = JSON.parse(readFileSync(join(dir, ".kinetic", "agent-write.json"), "utf8"));
+    expect(note).toMatchObject({ by: "agent:Claude", label: "Slide in" });
+  });
+
   it("applies a batch atomically: every call, in one write", async () => {
     const r = await applyCalls(
       dir,
@@ -157,7 +268,12 @@ describe("applyCalls", () => {
     expect(readdirSync(join(dir, ".kinetic", "snapshots"))).toHaveLength(2);
     // a batch that changes nothing writes nothing and takes no snapshot
     const none = await applyCalls(dir, move(160), ctx());
-    expect(none).toEqual({ ok: true, written: false, changed: [] });
+    expect(none).toMatchObject({
+      ok: true,
+      written: false,
+      result: { applied: 1, changed: [], created: [], verify: { kind: "none" } },
+    });
+    expect(none).not.toHaveProperty("snapshot");
     expect(readdirSync(join(dir, ".kinetic", "snapshots"))).toHaveLength(2);
   });
 
@@ -291,7 +407,8 @@ describe("applyCalls", () => {
         index: 1,
         type: "removeClip",
         at: "[1]",
-        reason: 'Track "Locked" is locked. Unlock it to change its clips.',
+        code: "track.locked",
+        message: 'Track "Locked" is locked. Unlock it to change its clips.',
       },
     });
     expect(readFileSync(file(), "utf8")).toBe(TEXT);
@@ -313,7 +430,7 @@ describe("applyCalls", () => {
       ],
       ctx(),
     );
-    expect(r).toMatchObject({ ok: true, written: false, changed: [] });
+    expect(r).toMatchObject({ ok: true, written: false, result: { changed: [] } });
     expect(readFileSync(file(), "utf8")).toBe(TEXT);
   });
 
@@ -369,8 +486,9 @@ describe("the text output", () => {
           index: 1,
           type: "moveClip",
           at: "[1].payload.from",
-          reason: "from must be a whole number of frames (0 or more)",
-          example: { type: "moveClip", payload: { clip: "box", from: 150 } },
+          code: "moveClip.badPayload",
+          message: "from must be a whole number of frames (0 or more)",
+          accepted: { type: "moveClip", payload: { clip: "box", from: 150 } },
         },
         3,
       ),
@@ -383,7 +501,13 @@ describe("the text output", () => {
     );
     expect(
       formatRefusal(
-        { index: null, type: null, at: "", reason: "project.json is not valid JSON" },
+        {
+          index: null,
+          type: null,
+          at: "",
+          code: "project.write.hasErrors",
+          message: "project.json is not valid JSON",
+        },
         2,
       ),
     ).toBe("project.json is not valid JSON\nNothing was written.");
@@ -394,7 +518,8 @@ describe("the text output", () => {
           index: null,
           type: null,
           at: "",
-          reason: "another Kinetic (process 7) is writing this project",
+          code: "project.write.locked",
+          message: "another Kinetic (process 7) is writing this project",
           fix: "Apply again once the other Kinetic has finished writing.",
         },
         1,
@@ -408,19 +533,31 @@ describe("the text output", () => {
     );
   });
 
+  const result = (o: Partial<ChangeResult> = {}): ChangeResult => ({
+    applied: 1,
+    changed: [],
+    created: [],
+    verify: { kind: "none" },
+    warnings: [],
+    ...o,
+  });
+
   it("applied: how many changes, and whether the file changed", () => {
     expect(
-      formatApplied("p/project.json", 3, { ok: true, written: true, changed: [{ path: [] }] }),
+      formatApplied("p/project.json", 3, {
+        ok: true,
+        written: true,
+        result: result({ applied: 3 }),
+      }),
     ).toBe("Applied 3 changes to p/project.json.");
-    expect(formatApplied("p/project.json", 1, { ok: true, written: false, changed: [] })).toBe(
+    expect(formatApplied("p/project.json", 1, { ok: true, written: false, result: result() })).toBe(
       "Nothing to change: p/project.json already is as the batch asks.",
     );
-    const changed = [{ path: [] }];
     expect(
       formatApplied("p/project.json", 1, {
         ok: true,
         written: true,
-        changed,
+        result: result(),
         snapshot: { path: ".kinetic/snapshots/000003-x" },
       }),
     ).toBe(
@@ -430,11 +567,46 @@ describe("the text output", () => {
       formatApplied("p/project.json", 1, {
         ok: true,
         written: true,
-        changed,
+        result: result(),
         snapshot: { notTaken: ".kinetic is a file, not a folder" },
       }),
     ).toBe(
       "Applied 1 change to p/project.json.\nSnapshot not taken: .kinetic is a file, not a folder",
+    );
+  });
+
+  it("says how to check the change, and a dry run says nothing was written", () => {
+    const frames = result({
+      verify: {
+        kind: "frames",
+        ranges: [
+          { from: 120, to: 179 },
+          { from: 200, to: 200 },
+        ],
+      },
+    });
+    expect(formatApplied("p/project.json", 1, { ok: true, written: true, result: frames })).toBe(
+      "Applied 1 change to p/project.json.\nTo check it, render frames 120-179 and 200 (kinetic render-frame).",
+    );
+    expect(
+      formatApplied("p/project.json", 2, {
+        ok: true,
+        written: false,
+        dryRun: true,
+        wouldWrite: true,
+        result: result({ applied: 2, verify: { kind: "project" } }),
+      }),
+    ).toBe(
+      "Dry run: 2 changes would apply to p/project.json; nothing was written.\nTo check it, render frames across the project (kinetic render-frame).",
+    );
+    expect(
+      formatApplied("p/project.json", 1, {
+        ok: true,
+        written: true,
+        result: result({ verify: { kind: "read" }, warnings: ['Clip "box": Unknown key "x"'] }),
+      }),
+    ).toBe(
+      'Applied 1 change to p/project.json.\nTo check it, read the project back (kinetic inspect).\nWarning: Clip "box": Unknown key "x"',
     );
   });
 });

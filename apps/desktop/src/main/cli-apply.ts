@@ -23,18 +23,29 @@
 
 import { join } from "node:path";
 import {
+  type ChangeResult,
+  changeResult,
   getOperation,
   type OperationCall,
   type OperationContext,
   publicOperationTypes,
+  type Refusal,
+  schemaRefusal,
   type Touched,
+  type Verify,
 } from "@kinetic/project";
 import { agentBy, DEFAULT_AGENT } from "../shared/change-by.js";
 import { noteAgentWrite } from "./agent-write.js";
 import { ioOf } from "./atomic-file.js";
 import type { FileIo } from "./keyed-file.js";
 import { LOCAL_DIR, ProjectLocalPrefs } from "./project-local.js";
-import { applyProjectBatch, plannedWrite } from "./project-write.js";
+import {
+  applyProjectBatch,
+  type ChangeDocs,
+  type ProjectWriteRefusal,
+  plannedWrite,
+  planWrite,
+} from "./project-write.js";
 import { projectPrefProblem } from "./settings.js";
 import {
   ProjectSnapshots,
@@ -43,17 +54,19 @@ import {
   snapshotsKeptOf,
 } from "./snapshots.js";
 
-export interface ApplyRefusal {
+/**
+ * A refusal of `kinetic apply`: the shared `Refusal` (`code`, `message`, `field`, `accepted`: the
+ * operation's example call, a whole batch, the candidates, the nearest free frame), and where it
+ * is in the batch.
+ */
+export interface ApplyRefusal extends Refusal {
   /** The refused call's place in the batch, from 0; null when the batch or the file is at fault. */
   index: number | null;
   type: string | null;
   /** Where in the batch file: `[1]`, `[1].payload.from`; empty when it is not one call's fault. */
   at: string;
-  reason: string;
-  /** What would be accepted: the operation's example call, or a whole batch. */
-  example?: OperationCall | OperationCall[];
   /** The system's error code when the disk refused the write (ENOSPC, EACCES, …). */
-  code?: string;
+  errno?: string;
   /** What to do, for a refusal that is not one call's fault (the file, the disk, a lock). */
   fix?: string;
 }
@@ -95,7 +108,18 @@ function fixFor(key: string, dir: string): string | undefined {
 export type ApplySnapshot = { path: string } | { notTaken: string };
 
 export type ApplyResult =
-  | { ok: true; written: boolean; changed: Touched[]; snapshot?: ApplySnapshot }
+  | {
+      ok: true;
+      /** False when the batch changed nothing, and always in a dry run. */
+      written: boolean;
+      /** What the batch changed and made, and how to check it (the shared `ChangeResult`). */
+      result: ChangeResult;
+      snapshot?: ApplySnapshot;
+      /** `--dry-run`: worked out, nothing written; `wouldWrite`: whether the write would change
+          project.json. */
+      dryRun?: true;
+      wouldWrite?: boolean;
+    }
   | { ok: false; refusal: ApplyRefusal };
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
@@ -113,73 +137,120 @@ const BATCH_EXAMPLE = (): OperationCall[] => [exampleOf("moveClip") as Operation
 const pathText = (path: readonly PropertyKey[]) =>
   path.map((k) => (typeof k === "number" ? `[${k}]` : `.${String(k)}`)).join("");
 
-const whole = (reason: string): { refusal: ApplyRefusal; total: number } => ({
-  refusal: { index: null, type: null, at: "", reason, example: BATCH_EXAMPLE() },
+const whole = (
+  code: string,
+  message: string,
+  at = "",
+): { refusal: ApplyRefusal; total: number } => ({
+  refusal: { index: null, type: null, at, code, message, accepted: BATCH_EXAMPLE() },
   total: 0,
 });
 
+/** At most this many characters of a batch's label are kept. */
+const MAX_LABEL = 200;
+
 /**
  * The calls of a batch file's text, or the refusal of the first call that can't run: an unknown
- * or internal type, a payload of the wrong shape (named at its member), a project setting's bad
- * value, with how many calls the batch has (`total`, 0 when it is no list). The calls are checked
- * against the document later, by `applyCalls`.
+ * or internal type, a payload of the wrong shape (named at its member, every issue), a project
+ * setting's bad value, with how many calls the batch has (`total`, 0 when it is no list). The
+ * file is a list of calls, or a labelled envelope `{ "label": <text>, "calls": [ … ] }` (the label
+ * names the change in the app's History). The calls are checked against the document later, by
+ * `applyCalls`.
  */
 export function readBatch(
   text: string,
-): { calls: OperationCall[] } | { refusal: ApplyRefusal; total: number } {
+): { calls: OperationCall[]; label?: string } | { refusal: ApplyRefusal; total: number } {
   let data: unknown;
   try {
-    data = JSON.parse(text.startsWith("﻿") ? text.slice(1) : text);
+    data = JSON.parse(text.startsWith("\uFEFF") ? text.slice(1) : text);
   } catch (e) {
-    return whole(`The batch file is not valid JSON: ${(e as Error).message}`);
+    return whole("batch.notJson", `The batch file is not valid JSON: ${(e as Error).message}`);
+  }
+  let label: string | undefined;
+  let base = "";
+  if (isObject(data)) {
+    if (data.label !== undefined && typeof data.label !== "string")
+      return whole("batch.badLabel", "The batch's label must be text", ".label");
+    if (typeof data.label === "string" && data.label.trim() !== "")
+      label = data.label.trim().slice(0, MAX_LABEL);
+    if (!Array.isArray(data.calls))
+      return whole(
+        "batch.notList",
+        'The batch file\'s "calls" must be a JSON list of calls, each { "type": <operation>, "payload": { … } }',
+        ".calls",
+      );
+    data = data.calls;
+    base = ".calls";
   }
   if (!Array.isArray(data))
     return whole(
-      'The batch file must be a JSON list of calls, each { "type": <operation>, "payload": { … } }',
+      "batch.notList",
+      'The batch file must be a JSON list of calls, each { "type": <operation>, "payload": { … } }, or { "label": <text>, "calls": [ … ] }',
     );
-  if (data.length === 0) return whole("The batch file has no calls: nothing to apply");
+  if (data.length === 0)
+    return whole("batch.empty", "The batch file has no calls: nothing to apply");
+  const list = data;
   const pub = publicOperationTypes();
   const calls: OperationCall[] = [];
-  for (const [index, item] of data.entries()) {
+  for (const [index, item] of list.entries()) {
     const type = isObject(item) && typeof item.type === "string" ? item.type : null;
-    const refuse = (at: string, reason: string, example = type ? exampleOf(type) : undefined) => ({
-      refusal: { index, type, at: `[${index}]${at}`, reason, ...(example ? { example } : {}) },
-      total: data.length,
+    const refuse = (
+      at: string,
+      r: Refusal,
+      accepted: unknown = type ? exampleOf(type) : undefined,
+    ) => ({
+      refusal: {
+        index,
+        type,
+        at: `${base}[${index}]${at}`,
+        ...r,
+        ...(r.accepted === undefined && accepted !== undefined ? { accepted } : {}),
+      },
+      total: list.length,
     });
     if (!isObject(item) || type === null)
       return refuse(
         ".type",
-        'Each call is an object with a "type" (the operation) and a "payload"',
+        {
+          code: "batch.notCall",
+          message: 'Each call is an object with a "type" (the operation) and a "payload"',
+        },
         BATCH_EXAMPLE()[0],
       );
     const op = getOperation(type);
     if (!op)
       return refuse(
         ".type",
-        `There is no operation "${type}". Use one of: ${pub.join(", ")} (docs/generated/operations.md)`,
+        {
+          code: "operation.unknown",
+          message: `There is no operation "${type}". Use one of: ${pub.join(", ")} (docs/generated/operations.md)`,
+        },
         BATCH_EXAMPLE()[0],
       );
     if (op.internal === true)
-      return refuse(
-        ".type",
-        `"${type}" is internal to Kinetic (its own undo steps and outside edits): kinetic apply can't run it. Use the public operations: ${pub.join(", ")}`,
-      );
+      return refuse(".type", {
+        code: "operation.internal",
+        message: `"${type}" is internal to Kinetic (its own undo steps and outside edits): kinetic apply can't run it. Use the public operations: ${pub.join(", ")}`,
+      });
     if (!isObject(item.payload))
-      return refuse(".payload", `The call has no payload object: give "payload": { … }`);
+      return refuse(".payload", {
+        code: "batch.noPayload",
+        message: 'The call has no payload object: give "payload": { … }',
+        field: "payload",
+      });
     const parsed = op.schema.safeParse(item.payload);
     if (!parsed.success) {
-      const issue = parsed.error.issues[0];
-      return refuse(
-        `.payload${pathText(issue?.path ?? [])}`,
-        issue?.message ?? `The payload is not a ${type} payload`,
-      );
+      const r = schemaRefusal(type, parsed.error);
+      // the place is said by `at`: the message lists the issues only
+      const message = r.message.replace(`Bad ${type} payload: `, "");
+      return refuse(`.payload${pathText(parsed.error.issues[0]?.path ?? [])}`, { ...r, message });
     }
     const call = { type, payload: item.payload };
     const pref = projectPrefProblem(call);
-    if (pref !== null) return refuse(".payload", pref);
+    if (pref !== null) return refuse(".payload", { code: `${type}.refused`, message: pref });
     calls.push(call);
   }
-  return { calls };
+  return label ? { label, calls } : { calls };
 }
 
 /**
@@ -195,10 +266,12 @@ export async function applyCalls(
   /** Ends a wait for another Kinetic's write (Ctrl+C): rejects with its reason, writing nothing. */
   signal?: AbortSignal,
   /** Who writes (`--as`, default `DEFAULT_AGENT`) and the batch's label: noted beside the write
-      (agent-write.ts), so a project open in the app records it as that agent's change. */
-  o: { agent?: string; label?: string } = {},
+      (agent-write.ts), so a project open in the app records it as that agent's change.
+      `dryRun`: work the change out as the write would, and write nothing. */
+  o: { agent?: string; label?: string; dryRun?: boolean } = {},
 ): Promise<ApplyResult> {
   const by = agentBy(o.agent ?? DEFAULT_AGENT) ?? `agent:${DEFAULT_AGENT}`;
+  if (o.dryRun) return dryRun(dir, calls, ctx, io);
   const { prefs } = await ProjectLocalPrefs.load(dir, io);
   const snapshots = new ProjectSnapshots(dir, { io, kept: () => snapshotsKeptOf(prefs.values()) });
   // every write, not every 10 minutes: the CLI has no history to undo with. The snapshot is taken
@@ -224,32 +297,100 @@ export async function applyCalls(
     },
     ...(signal ? { lock: { signal } } : {}),
   });
-  if (!("problem" in r)) {
-    const written = r.exact !== undefined;
-    const snapshot: ApplySnapshot | undefined =
-      !written || taken === undefined
-        ? undefined
-        : taken.ok
-          ? { path: [LOCAL_DIR, SNAPSHOTS_DIR, taken.name].join("/") }
-          : { notTaken: taken.reason };
-    return { ok: true, written, changed: r.touched, ...(snapshot ? { snapshot } : {}) };
+  if ("problem" in r) return { ok: false, refusal: refusalOf(r, calls, dir) };
+  const written = r.exact !== undefined;
+  const snapshot: ApplySnapshot | undefined =
+    !written || taken === undefined
+      ? undefined
+      : taken.ok
+        ? { path: [LOCAL_DIR, SNAPSHOTS_DIR, taken.name].join("/") }
+        : { notTaken: taken.reason };
+  return {
+    ok: true,
+    written,
+    result: resultOf(calls, ctx, r.touched, r.docs),
+    ...(snapshot ? { snapshot } : {}),
+  };
+}
+
+/** The ChangeResult of a write or a plan (no documents: a change that changed nothing). */
+function resultOf(
+  calls: readonly OperationCall[],
+  ctx: OperationContext,
+  touched: readonly Touched[],
+  docs: ChangeDocs | undefined,
+): ChangeResult {
+  return docs
+    ? changeResult(docs.before, docs.after, calls, ctx, touched)
+    : { applied: calls.length, changed: [], created: [], verify: { kind: "none" }, warnings: [] };
+}
+
+/**
+ * `--dry-run`: the change worked out on project.json as it is now, through the write's own plan
+ * (`planWrite`: the same checks, the same undo check), without the lock, a snapshot, a note or a
+ * write. A refusal is the one the write would give.
+ */
+async function dryRun(
+  dir: string,
+  calls: readonly OperationCall[],
+  ctx: OperationContext,
+  io: Partial<FileIo>,
+): Promise<ApplyResult> {
+  let bytes: Buffer;
+  try {
+    bytes = await ioOf(io).readFile(join(dir, "project.json"));
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    return {
+      ok: false,
+      refusal: refusalOf(
+        {
+          problem: { key: code === "ENOENT" ? "project.write.gone" : "project.write.ioFailed" },
+          reason: `Couldn't read project.json: ${(e as Error).message}`,
+          ...(typeof code === "string" ? { code } : {}),
+        },
+        calls,
+        dir,
+      ),
+    };
   }
+  const plan = planWrite(bytes, calls, ctx, projectPrefProblem);
+  if ("problem" in plan) return { ok: false, refusal: refusalOf(plan, calls, dir) };
+  return {
+    ok: true,
+    written: false,
+    dryRun: true,
+    wouldWrite: plan.touched.length > 0,
+    result: resultOf(calls, ctx, plan.touched, plan.docs),
+  };
+}
+
+/**
+ * A write's refusal as `kinetic apply` gives it: the refused call's own `Refusal` (and which call)
+ * when the change was refused; else the problem's key as the code, the reason, the system's
+ * error code and what to do.
+ */
+function refusalOf(
+  r: ProjectWriteRefusal,
+  calls: readonly OperationCall[],
+  dir: string,
+): ApplyRefusal {
   // which call: the batch names it; a batch of one is that call, unless the file is at fault
   const callFault = r.at !== undefined || (calls.length === 1 && isCallProblem(r.problem.key));
   const index = r.at?.index ?? (callFault ? 0 : null);
+  const where = {
+    index,
+    type: index === null ? null : (calls[index]?.type ?? null),
+    at: index === null ? "" : `[${index}]`,
+  };
+  if (index !== null && r.refusal) return { ...where, ...r.refusal };
+  const fix = index === null ? fixFor(r.problem.key, dir) : undefined;
   return {
-    ok: false,
-    refusal: {
-      index,
-      type: index === null ? null : (calls[index]?.type ?? null),
-      at: index === null ? "" : `[${index}]`,
-      reason: r.at?.reason ?? r.reason,
-      ...(r.code ? { code: r.code } : {}),
-      ...(() => {
-        const fix = index === null ? fixFor(r.problem.key, dir) : undefined;
-        return fix ? { fix } : {};
-      })(),
-    },
+    ...where,
+    code: r.problem.key,
+    message: r.at?.reason ?? r.reason,
+    ...(r.code ? { errno: r.code } : {}),
+    ...(fix ? { fix } : {}),
   };
 }
 
@@ -261,8 +402,10 @@ const isCallProblem = (key: string) =>
 export function formatRefusal(r: ApplyRefusal, total: number): string {
   const call = r.index === null ? "" : `Change ${r.index + 1} of ${total} (${r.type})`;
   const where = call === "" ? "" : `${call}${r.at.includes(".") ? ` at ${r.at}` : ""}: `;
-  const lines = [`${where}${r.reason}${r.code ? ` (${r.code})` : ""}`];
-  if (r.example) lines.push(`Accepted, for example: ${JSON.stringify(r.example)}`);
+  const lines = [`${where}${r.message}${r.errno ? ` (${r.errno})` : ""}`];
+  // an example call or batch; candidates are already named in the message
+  if (isObject(r.accepted) || (Array.isArray(r.accepted) && r.accepted.some(isObject)))
+    lines.push(`Accepted, for example: ${JSON.stringify(r.accepted)}`);
   if (r.fix) lines.push(r.fix);
   lines.push("Nothing was written.");
   return lines.join("\n");
@@ -274,10 +417,41 @@ export function formatApplied(
   total: number,
   r: Extract<ApplyResult, { ok: true }>,
 ): string {
-  if (!r.written) return `Nothing to change: ${file} already is as the batch asks.`;
-  const applied = `Applied ${total} change${total === 1 ? "" : "s"} to ${file}.`;
-  if (!r.snapshot) return applied;
-  return "path" in r.snapshot
-    ? `${applied}\nThe project as it was is in ${r.snapshot.path}.`
-    : `${applied}\nSnapshot not taken: ${r.snapshot.notTaken}`;
+  const changes = `${total} change${total === 1 ? "" : "s"}`;
+  if (!r.written && !r.dryRun) return `Nothing to change: ${file} already is as the batch asks.`;
+  const lines = [
+    r.dryRun
+      ? !r.wouldWrite
+        ? `Dry run: nothing to change: ${file} already is as the batch asks.`
+        : `Dry run: ${changes} would apply to ${file}; nothing was written.`
+      : `Applied ${changes} to ${file}.`,
+  ];
+  if (r.snapshot)
+    lines.push(
+      "path" in r.snapshot
+        ? `The project as it was is in ${r.snapshot.path}.`
+        : `Snapshot not taken: ${r.snapshot.notTaken}`,
+    );
+  const check = checkText(r.result.verify);
+  if (check) lines.push(check);
+  for (const w of r.result.warnings) lines.push(`Warning: ${w}`);
+  return lines.join("\n");
+}
+
+/** How to check a change, as a line of the text output (none when nothing needs checking). */
+function checkText(v: Verify): string | null {
+  switch (v.kind) {
+    case "frames": {
+      const each = v.ranges.map((x) => (x.from === x.to ? `${x.from}` : `${x.from}-${x.to}`));
+      const list =
+        each.length > 1 ? `${each.slice(0, -1).join(", ")} and ${each.at(-1)}` : (each[0] ?? "");
+      return `To check it, render frames ${list} (kinetic render-frame).`;
+    }
+    case "project":
+      return "To check it, render frames across the project (kinetic render-frame).";
+    case "read":
+      return "To check it, read the project back (kinetic inspect).";
+    default:
+      return null;
+  }
 }

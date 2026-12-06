@@ -232,7 +232,15 @@ describe("apply", () => {
       "--json",
     );
     expect(r.code, r.stderr).toBe(0);
-    expect(json(r)).toMatchObject({ ok: true, applied: 2, written: true });
+    expect(json(r)).toMatchObject({
+      ok: true,
+      applied: 2,
+      written: true,
+      changed: [{ id: "chart", name: expect.any(String) }],
+      created: [],
+      verify: { kind: "frames", ranges: [expect.objectContaining({ from: expect.any(Number) })] },
+      warnings: [],
+    });
     const doc = JSON.parse(readFileSync(join(dir, "project.json"), "utf8"));
     const chart = doc.tracks
       .flatMap((t: { clips: object[] }) => t.clips)
@@ -265,6 +273,61 @@ describe("apply", () => {
     expect(readFileSync(join(dir, "project.json")).equals(before)).toBe(true);
   });
 
+  it("--dry-run gives the result and writes nothing; a refusal has the shared shape", async () => {
+    const dir = copy("apply-dry");
+    const before = readFileSync(join(dir, "project.json"));
+    const file = batch("apply-dry", {
+      label: "Shorter chart",
+      calls: [{ type: "trimClip", payload: { clip: "chart", edge: "end", frame: 300 } }],
+    });
+    const r = await cli("apply", dir, file, "--dry-run", "--json");
+    expect(r.code, r.stderr).toBe(0);
+    expect(json(r)).toMatchObject({
+      ok: true,
+      label: "Shorter chart",
+      applied: 1,
+      written: false,
+      dryRun: true,
+      wouldWrite: true,
+      changed: [{ id: "chart" }],
+      verify: { kind: "frames" },
+      snapshot: null,
+    });
+    expect(readFileSync(join(dir, "project.json")).equals(before)).toBe(true);
+    expect(existsSync(join(dir, ".kinetic"))).toBe(false);
+    const bad = await cli(
+      "apply",
+      dir,
+      batch("apply-dry-bad", [{ type: "removeClip", payload: { clip: "chrat" } }]),
+      "--dry-run",
+      "--json",
+    );
+    expect(bad.code).toBe(1);
+    expect(json(bad)).toMatchObject({
+      ok: false,
+      refused: {
+        code: "clip.notFound",
+        field: "clip",
+        message: expect.stringMatching(/^There is no clip "chrat"\. Clips on /),
+        accepted: expect.arrayContaining(["chart"]),
+        index: 0,
+      },
+    });
+  });
+
+  it("--as refuses a name it can't show, as a usage error", async () => {
+    const dir = copy("apply-as");
+    const r = await cli(
+      "apply",
+      dir,
+      batch("apply-as", [{ type: "setClipMeta", payload: { clip: "chart", name: "C" } }]),
+      "--as",
+      " ",
+    );
+    expect(r.code).toBe(2);
+    expect(r.stderr).toContain("--as must be");
+  });
+
   it("refuses an internal operation", async () => {
     const dir = copy("apply-internal");
     const r = await cli(
@@ -279,7 +342,8 @@ describe("apply", () => {
       refused: {
         index: 0,
         type: "replaceDocument",
-        reason: expect.stringContaining("internal to Kinetic"),
+        code: "operation.internal",
+        message: expect.stringContaining("internal to Kinetic"),
       },
     });
   });

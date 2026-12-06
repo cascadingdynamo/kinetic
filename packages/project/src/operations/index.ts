@@ -284,13 +284,22 @@ export function applyOperationToText(
  * Runs a batch (`applyBatch`: all or nothing, the undo calls in reverse order) on the text of
  * project.json and writes back only what changed, as `applyOperationToText` does, with the self-
  * check. Also gives the values the batch touched (`touchedValues`): none when it changed nothing,
- * and then the text given comes back as it was.
+ * and then the text given comes back as it was; and the documents before and after, for a
+ * `ChangeResult` (change-result.ts).
  */
 export function applyBatchToText(
   text: string,
   calls: readonly OperationCall[],
   ctx: OperationContext,
-): { text: string; inverse: OperationCall[]; touched: Touched[] } | OperationProblem {
+):
+  | {
+      text: string;
+      inverse: OperationCall[];
+      touched: Touched[];
+      before: ProjectDoc;
+      after: ProjectDoc;
+    }
+  | OperationProblem {
   const src = text.startsWith("\uFEFF") ? text.slice(1) : text;
   let doc: unknown;
   try {
@@ -302,8 +311,9 @@ export function applyBatchToText(
   const r = applyBatch(doc, calls, ctx);
   if ("problem" in r) return r;
   const touched = touchedValues(doc, r.doc);
-  if (touched.length === 0) return { text, inverse: r.inverse, touched };
+  const docs = { before: doc, after: r.doc };
+  if (touched.length === 0) return { text, inverse: r.inverse, touched, ...docs };
   const w = writeDocumentChange(text, doc, r.doc);
   if ("problem" in w) return textProblem("project.writeFailed", w.problem);
-  return { text: w.text, inverse: r.inverse, touched };
+  return { text: w.text, inverse: r.inverse, touched, ...docs };
 }

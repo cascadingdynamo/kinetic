@@ -48,7 +48,9 @@ import {
   migrateText,
   type OperationCall,
   type OperationContext,
+  type ProjectDoc,
   parseProjectText,
+  type Refusal,
   type Touched,
   touchedValues,
   touchesOverlap,
@@ -102,6 +104,9 @@ export type ProjectWriteRefusal = {
   code?: string;
   /** In a batch of more than one call: which call was refused (from 0) and its own reason. */
   at?: { index: number; reason: string };
+  /** When the change itself was refused (not the file or the disk): the refused call's own
+      refusal (code, message, field, what would be accepted), for agents. */
+  refusal?: Refusal;
 };
 
 export type ProjectWriteResult =
@@ -114,7 +119,14 @@ export type ProjectWriteResult =
  * the history records no entry for it.
  */
 export type ProjectBatchResult =
-  | { inverse: OperationCall[]; touched: Touched[]; exact?: ExactBytes; write?: number }
+  | {
+      inverse: OperationCall[];
+      touched: Touched[];
+      exact?: ExactBytes;
+      write?: number;
+      /** The documents before and after: for a `ChangeResult` (`kinetic apply`). */
+      docs?: ChangeDocs;
+    }
   | ProjectWriteRefusal;
 
 /**
@@ -456,23 +468,113 @@ export function plannedWrite(
       refused here too. */
   checkInverse?: InverseCheck,
 ): { upgrade: boolean } | null {
+  const plan = planWrite(
+    bytes,
+    calls,
+    { ...ctx, newId: createOperationContext().newId },
+    checkInverse,
+  );
+  return "problem" in plan || plan.touched.length === 0 ? null : { upgrade: plan.upgrade };
+}
+
+/**
+ * What a write of `calls` on project.json read as `bytes` would do, worked out as the write works
+ * it out (the same checks, in the same order) without writing or locking: the refusal the write
+ * would give, or the change (none when `touched` is empty) with the documents before (an older
+ * format upgraded) and after. `kinetic apply --dry-run` answers from it, and `plannedWrite`
+ * decides from it whether a write will happen. Ids are made with `ctx`.
+ */
+export function planWrite(
+  bytes: Buffer,
+  calls: readonly OperationCall[],
+  ctx: OperationContext,
+  checkInverse?: InverseCheck,
+): WritePlan | ProjectWriteRefusal {
   let text: string;
   try {
     text = UTF8.decode(bytes);
   } catch {
-    return null;
+    return refuse(
+      { key: "project.write.unreadable" },
+      "Couldn't read project.json: it is not UTF-8 text",
+    );
   }
-  if (readOnlyRefusal(text) ?? checkProject(text, calls)) return null;
+  const planned = changeOf(text, calls, ctx, checkInverse);
+  if ("problem" in planned) return planned;
+  const { base, r } = planned;
+  return {
+    upgrade: base.upgrade,
+    touched: r.touched,
+    inverse: r.inverse,
+    docs: { before: r.before, after: r.after },
+  };
+}
+
+/** A write worked out (`planWrite`): what it touched, its undo, the documents before and after. */
+export interface WritePlan {
+  upgrade: boolean;
+  touched: Touched[];
+  inverse: OperationCall[];
+  docs: ChangeDocs;
+}
+
+/** The documents before (an older format upgraded) and after a change. */
+export interface ChangeDocs {
+  before: ProjectDoc;
+  after: ProjectDoc;
+}
+
+/**
+ * The change `calls` make to project.json's `text`, with every check a write makes before it
+ * writes (a newer format, errors in the file, the upgrade, the operations themselves, each undo's
+ * own check), or the refusal: one step shared by the write (`applyNow`) and the plan
+ * (`planWrite`), so the two can't drift.
+ */
+function changeOf(
+  text: string,
+  calls: readonly OperationCall[],
+  ctx: OperationContext,
+  checkInverse: InverseCheck | undefined,
+):
+  | {
+      base: { text: string; upgrade: boolean };
+      r: Extract<ReturnType<typeof applyBatchToText>, { text: string }>;
+    }
+  | ProjectWriteRefusal {
+  const refusal = readOnlyRefusal(text) ?? checkProject(text, calls);
+  if (refusal) return refusal;
   const base = baseText(text);
-  if (!("text" in base)) return null;
-  const r = applyBatchToText(base.text, calls, { ...ctx, newId: createOperationContext().newId });
-  if ("problem" in r || r.touched.length === 0) return null;
-  try {
-    if (r.inverse.some((inv) => (checkInverse?.(inv) ?? null) !== null)) return null;
-  } catch {
-    return null; // the write refuses a broken check too
+  if (!("text" in base)) return base;
+  const r = applyBatchToText(base.text, calls, ctx);
+  if ("problem" in r) {
+    const at = r.at ? { at: r.at } : {};
+    const key: ProjectWriteProblem =
+      r.kind === "undo-impossible"
+        ? { key: "project.write.undoImpossible", id: prefIdOf(calls) }
+        : { key: "project.write.refused" };
+    return { ...refuse(key, r.problem), ...at, refusal: r.refusal };
   }
-  return { upgrade: base.upgrade };
+  let undo: string | null = null;
+  try {
+    for (const inv of r.inverse) {
+      undo = checkInverse?.(inv) ?? null;
+      if (undo !== null) break;
+    }
+  } catch (e) {
+    // a broken check is not the user's problem with this change, and this never throws
+    return refuse(
+      { key: "project.write.refused" },
+      `The undo check failed: ${e instanceof Error ? e.message : String(e)}`,
+    );
+  }
+  if (undo !== null) {
+    const reason = `This change couldn't be undone: ${undo}`;
+    return {
+      ...refuse({ key: "project.write.undoImpossible", id: prefIdOf(calls) }, reason),
+      refusal: { code: "change.undoImpossible", message: reason },
+    };
+  }
+  return { base, r };
 }
 
 /**
@@ -593,38 +695,9 @@ async function applyNow(
         );
       return diskRefusal(e, "Couldn't read project.json", true);
     }
-    const refusal = readOnlyRefusal(text) ?? checkProject(text, calls);
-    if (refusal) return refusal;
-    const base = baseText(text);
-    if (!("text" in base)) return base;
-    const r = applyBatchToText(base.text, calls, ctx);
-    if ("problem" in r) {
-      const at = r.at ? { at: r.at } : {};
-      if (r.kind === "undo-impossible")
-        return {
-          ...refuse({ key: "project.write.undoImpossible", id: prefIdOf(calls) }, r.problem),
-          ...at,
-        };
-      return { ...refuse({ key: "project.write.refused" }, r.problem), ...at };
-    }
-    let undo: string | null = null;
-    try {
-      for (const inv of r.inverse) {
-        undo = checkInverse?.(inv) ?? null;
-        if (undo !== null) break;
-      }
-    } catch (e) {
-      // a broken check is not the user's problem with this change, and this never throws
-      return refuse(
-        { key: "project.write.refused" },
-        `The undo check failed: ${e instanceof Error ? e.message : String(e)}`,
-      );
-    }
-    if (undo !== null)
-      return refuse(
-        { key: "project.write.undoImpossible", id: prefIdOf(calls) },
-        `This change couldn't be undone: ${undo}`,
-      );
+    const planned = changeOf(text, calls, ctx, checkInverse);
+    if ("problem" in planned) return planned;
+    const { base, r } = planned;
     // an undo or redo that would write over a save the page hasn't heard of yet: refused, so the
     // page records that save first and its Undo asks again
     if (flip && theirs.length > 0 && touchesOverlap([...r.touched, ...undoReach(calls)], theirs))
@@ -634,7 +707,8 @@ async function applyNow(
       );
     // a change that changes nothing writes nothing (not even an older file's upgrade: that is
     // written with the first change), and makes no history entry
-    if (r.touched.length === 0) return { inverse: r.inverse, touched: [] };
+    if (r.touched.length === 0)
+      return { inverse: r.inverse, touched: [], docs: { before: r.before, after: r.after } };
     // the file is still as the change being undone left it: its bytes from before, verbatim
     const verbatim =
       exact !== undefined && hashOf(bytes) === exact.after ? byHash.get(exact.before) : undefined;
@@ -663,6 +737,7 @@ async function applyNow(
       return {
         inverse: r.inverse,
         touched: r.touched,
+        docs: { before: r.before, after: r.after },
         ...(watch ? { write: watch.wrote(next) } : {}),
         // the upgrade is not part of the change: its undo gives back the upgraded file
         exact: {

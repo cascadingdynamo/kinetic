@@ -62,7 +62,7 @@ function saveOutside(file: string, doc: object): void {
   renameSync(`${file}.tmp`, file);
 }
 
-type Seen = { by: string; track: string; touched: { path: string[] }[] };
+type Seen = { by: string; track: string; title?: string; touched: { path: string[] }[] };
 const ENTRIES = "window.__kineticTest.history.entries()";
 const ROUNDS = 12;
 
@@ -106,7 +106,7 @@ describe("outside edits", () => {
     for (const [i, k] of keys.entries()) expect(prefs[k]).toBe(i);
   });
 
-  it("kinetic apply with the project open is one outside entry, which Undo takes back", async () => {
+  it("kinetic apply with the project open is one entry of its agent on others, which Undo takes back", async () => {
     const { file, original, a } = await openCopy();
     await a.whenSettled();
     const dir = mkdtempSync(join(tmpdir(), "kinetic-apply-"));
@@ -114,23 +114,30 @@ describe("outside edits", () => {
     const batch = join(dir, "batch.json");
     writeFileSync(
       batch,
-      JSON.stringify([
-        { type: "setClipMeta", payload: { clip: "chart", name: "Chart" } },
-        { type: "setProjectPref", payload: { id: "test.cli.applied", value: 1 } },
-      ]),
+      JSON.stringify({
+        label: "Name the chart",
+        calls: [
+          { type: "setClipMeta", payload: { clip: "chart", name: "Chart" } },
+          { type: "setProjectPref", payload: { id: "test.cli.applied", value: 1 } },
+        ],
+      }),
     );
-    const r = await runCli(["apply", join(file, ".."), batch, "--json"], {
+    const r = await runCli(["apply", join(file, ".."), batch, "--as", "Claude", "--json"], {
       cwd: dir,
       env: { KINETIC_DIAGNOSTICS_DIR: join(dir, "diagnostics") },
     });
     expect(r.code, r.stderr).toBe(0);
-    await a.waitFor(`${ENTRIES}.some((e) => e.by === "outside")`, {
-      label: "the outside entry",
+    await a.waitFor(`${ENTRIES}.some((e) => e.by === "agent:Claude")`, {
+      label: "the agent's entry",
       timeoutMs: 30_000,
     });
     await a.whenSettled();
-    const theirs = ((await a.ui(ENTRIES)) as Seen[]).filter((e) => e.by === "outside");
+    const seen = (await a.ui(ENTRIES)) as Seen[];
+    // the agent's, by name, on the others track: never another program's save
+    expect(seen.filter((e) => e.by === "outside")).toEqual([]);
+    const theirs = seen.filter((e) => e.by === "agent:Claude");
     expect(theirs).toHaveLength(1);
+    expect(theirs[0]).toMatchObject({ track: "others", title: "Name the chart" });
     expect(theirs[0]?.touched.map((t) => t.path.join(".")).sort()).toEqual(
       ["name", "prefs.test.cli.applied"].sort(),
     );

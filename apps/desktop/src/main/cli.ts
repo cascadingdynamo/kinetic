@@ -16,6 +16,7 @@ import {
   validateProject,
 } from "@kinetic/project";
 import { type Diagnostics, diagnosticsDir } from "../diagnostics/index.js";
+import { agentBy, DEFAULT_AGENT } from "../shared/change-by.js";
 import {
   type ApplyRefusal,
   type ApplyResult,
@@ -343,6 +344,12 @@ class Cli {
   }
 
   async apply(pos: Record<string, string>, o: Options): Promise<number> {
+    const agent = typeof o.as === "string" ? o.as : DEFAULT_AGENT;
+    if (agentBy(agent) === null)
+      throw new UsageError(
+        "--as must be 1 to 64 letters, digits, spaces or _ . : @ + -, not starting or ending with a space",
+      );
+    const dryRun = o["dry-run"] === true;
     const batchFile = userPath(pos.batch as string);
     let text: string;
     try {
@@ -386,6 +393,7 @@ class Cli {
           createOperationContext(table),
           {},
           stop.signal,
+          { agent, dryRun, ...(read.label ? { label: read.label } : {}) },
         ).catch((e: unknown) => {
           if (stop.signal.aborted && e === stop.signal.reason) return undefined; // nothing written
           throw e;
@@ -424,9 +432,11 @@ class Cli {
         JSON.stringify({
           ok: true,
           ...base,
-          applied: total,
+          // the shared ChangeResult: applied, changed, created, verify, warnings
+          ...r.result,
+          ...(read.label ? { label: read.label } : {}),
           written: r.written,
-          changed: r.changed,
+          ...(r.dryRun ? { dryRun: true, wouldWrite: r.wouldWrite === true } : {}),
           // where to restore from: the project as it was before this write (or why there is none)
           snapshot: r.snapshot ?? null,
         }),
