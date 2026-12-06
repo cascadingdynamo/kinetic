@@ -18,7 +18,7 @@ export default defineConfig({
         test: {
           name: "unit",
           // every run gets its own temp folder; a test that leaves anything there fails the run
-          globalSetup: ["scripts/test/tmp-guard.ts"],
+          globalSetup: ["scripts/test/teardown-done.ts", "scripts/test/tmp-guard.ts"],
           // why these bounds, and why they live in their own file: test-timeouts.ts
           testTimeout: UNIT_TIMEOUT_MS,
           hookTimeout: UNIT_HOOK_TIMEOUT_MS,
@@ -32,9 +32,28 @@ export default defineConfig({
       },
       {
         test: {
+          // The runner's memory and platform tests once more on a host that looks like a Windows
+          // CI runner (windows-host.ts): a test that leans on the real host's platform or
+          // /proc/meminfo instead of injecting them fails here, on every OS. Only files that test
+          // the memory logic in process: the lock's own files start real flock and CLI processes
+          // whose platform checks are about the real host
+          name: "windows-host",
+          globalSetup: ["scripts/test/teardown-done.ts", "scripts/test/tmp-guard.ts"],
+          setupFiles: ["scripts/test/windows-host.ts"],
+          testTimeout: UNIT_TIMEOUT_MS,
+          hookTimeout: UNIT_HOOK_TIMEOUT_MS,
+          include: [
+            "scripts/test/lock-gate-memory.test.ts",
+            "scripts/test/test-integration.test.ts",
+            "scripts/test/integration-stress.test.ts",
+          ],
+        },
+      },
+      {
+        test: {
           // The extension API's promises, one file per area (see src/ui/extension-api/index.ts).
           name: "contract",
-          globalSetup: ["scripts/test/tmp-guard.ts"],
+          globalSetup: ["scripts/test/teardown-done.ts", "scripts/test/tmp-guard.ts"],
           // why these bounds, and why they live in their own file: test-timeouts.ts
           testTimeout: UNIT_TIMEOUT_MS,
           hookTimeout: UNIT_HOOK_TIMEOUT_MS,
@@ -54,6 +73,8 @@ export default defineConfig({
           ],
           // builds the desktop bundles once, before the files run in parallel
           globalSetup: [
+            // first, so its teardown runs last: its note says every other teardown ended cleanly
+            "scripts/test/teardown-done.ts",
             "scripts/test/tmp-guard.ts",
             "apps/desktop/test/integration/global-setup.ts",
           ],

@@ -50,7 +50,7 @@ import {
   withMargin,
 } from "./heavy-lock.mjs";
 import { isMain } from "./is-main.mjs";
-import { killRecorded, runFileCount } from "./test-integration.mjs";
+import { killRecorded, RERUN_VAR, runFileCount } from "./test-integration.mjs";
 import { listIntegrationFiles } from "./test-shards.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -129,9 +129,12 @@ export function stressEstimateMs(opts, last) {
   return opts.runs * DEFAULT_ESTIMATE_MS[opts.files.length > 0 ? "files" : "suite"];
 }
 
-/** The environment of each run: the GPU delay, when asked for, for the Electron harness. */
+/** The environment of each run: no out-of-memory rerun, and the GPU delay when asked for. */
 export function runEnv(env, opts) {
-  return opts.gpuDelay > 0 ? { ...env, KINETIC_TEST_GPU_DELAY_S: String(opts.gpuDelay) } : env;
+  // a stress run is there to see every failure: its runs never rerun a file the out-of-memory
+  // killer hit (test-integration.mjs, RERUN_VAR; #217 review, I3)
+  const run = { ...env, [RERUN_VAR]: "0" };
+  return opts.gpuDelay > 0 ? { ...run, KINETIC_TEST_GPU_DELAY_S: String(opts.gpuDelay) } : run;
 }
 
 /**
