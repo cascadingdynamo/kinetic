@@ -2,7 +2,7 @@
  * Main-side handlers for every `window.kinetic` call. One `ipcMain.handle` per channel, named
  * `<namespace>:<call>` to match the bridge in shared/bridge.ts. Each feature adds its own block here.
  */
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import {
   BrowserWindow,
   clipboard,
@@ -640,8 +640,10 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     if (parent !== undefined && (typeof parent !== "string" || parent === "")) {
       throw new Error("project:newDefaults expects a folder");
     }
+    // a folder that isn't a full path is ignored (a create would refuse it): the start folder
+    const asked = parent !== undefined && isAbsolute(parent) ? parent : undefined;
     const chosen =
-      parent ??
+      asked ??
       services.settings.state.get().lastNewProjectParent ??
       join(services.documentsDir ?? "", "Kinetic");
     const taken = await takenNames(chosen, services.io ?? REAL_IO).catch((err: unknown) => {

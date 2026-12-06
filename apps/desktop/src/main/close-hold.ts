@@ -1,7 +1,7 @@
 /**
  * While the page has a question open (the kit's `confirm`), the window's own close is held: the
- * OS's close button, Alt+F4 and `app.quit()` (the app has no Ctrl+Q: its menu bar is gone and no command binds it) all end in the window's `close` event, which
- * is cancelled here, and the page is told ("window:closeBlocked") so it brings the question
+ * OS's close button, Alt+F4 and `app.quit()` all end in the window's `close` event (the app has no
+ * Ctrl+Q: its menu bar is gone and no command binds it), which is cancelled here, and the page is told ("window:closeBlocked") so it brings the question
  * forward. Nothing is answered for the user. The page reports holds with `window:setCloseHeld`
  * (src/ui/look/kit/close-guard.ts). A page that is reloaded or gone holds nothing, and a quit the
  * system asks for (`beginSystemQuit`) is never held.

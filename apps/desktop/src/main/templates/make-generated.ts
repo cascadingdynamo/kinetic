@@ -1,8 +1,9 @@
 /** The `generated` template source (Blank): a minimal project.json at the chosen size. */
 import { join } from "node:path";
 import { CURRENT_SCHEMA_VERSION, type Project, serializeProject } from "@kinetic/project";
+import { NEW_PROJECT_FPS } from "../../shared/templates/index.js";
 import type { FileIo } from "../atomic-file.js";
-import { type Made, NEW_PROJECT_FPS } from "./make-resource.js";
+import type { Made } from "./make-resource.js";
 
 /** A Blank project's length in frames (5 s at 30 fps). */
 const BLANK_FRAMES = 150;

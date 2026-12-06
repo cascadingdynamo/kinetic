@@ -7,7 +7,8 @@
  * (why a create failed at the left, Cancel and Create at the right).
  * Nothing moves while it is open: the cards' box is as tall as the count at open, and the search
  * field is there or not by that count too (a template added while the dialog is open adds a card
- * but never brings the search in or changes the box); the Custom fields' room is always held; the name's error line and the footer's are always reserved.
+ * but never brings the search in or changes the box); the Custom fields' room is always held;
+ * the name's error line and the footer's are always reserved.
  * Searching never changes the choice (new-project-state.ts). In the search field, Down goes to
  * the first card shown and Enter chooses it; Escape empties a query first. The dialog's status
  * line says how many cards a search shows, "No templates match" included (the picker's own empty
@@ -23,6 +24,7 @@ import { t, type UiText, userText } from "../../shared/strings/index.js";
 import {
   type CreateResult,
   listTemplates,
+  NEW_PROJECT_FPS,
   type NewProjectRequest,
   SEARCH_AFTER,
   SIZE_MAX,
@@ -69,9 +71,6 @@ import {
   sizeOf,
 } from "./new-project-state.js";
 import "./new-project.css";
-
-/** Every new project's frame rate (the dialog shows it; it is not a choice). */
-const FPS = 30;
 
 /** The form while the dialog is open, and the count of templates when it opened. */
 type Opened = { form: NewProjectForm; count: number };
@@ -405,7 +404,7 @@ function NewProjectBody({
             />
           </div>
         </div>
-        <span className="k-newproject-fps">{t("newProject.fps", { fps: FPS })}</span>
+        <span className="k-newproject-fps">{t("newProject.fps", { fps: NEW_PROJECT_FPS })}</span>
       </div>
 
       <div ref={nameRef} data-np-name>

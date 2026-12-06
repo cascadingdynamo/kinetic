@@ -44,6 +44,11 @@ export type { CreateResult, NewProjectRequest };
 const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 const codeOf = (e: unknown): string | undefined => (e as NodeJS.ErrnoException)?.code;
 
+/** Whether the folder `path` holds nothing (reads only its first entry, so a big one is quick). */
+export async function isEmptyFolder(path: string, io: FileIo): Promise<boolean> {
+  return (await io.firstEntry(path)) === undefined;
+}
+
 /**
  * The names in `parent` (files and folders) a new project can't use, to pick a free name; empty
  * when it doesn't exist. An empty folder is not in it: `createProject` uses one.
@@ -60,8 +65,7 @@ export async function takenNames(parent: string, io: FileIo): Promise<Set<string
   for (const name of names) {
     try {
       const path = join(parent, name);
-      if ((await io.lstat(path)).isDirectory() && (await io.firstEntry(path)) === undefined)
-        continue;
+      if ((await io.lstat(path)).isDirectory() && (await isEmptyFolder(path, io))) continue;
     } catch {
       // unreadable: treated as taken
     }
@@ -109,7 +113,7 @@ export async function createProject(
   let emptyTarget = false;
   try {
     const st = await io.lstat(target);
-    if (!st.isDirectory() || (await io.readdir(target)).length > 0) {
+    if (!st.isDirectory() || !(await isEmptyFolder(target, io))) {
       return refuse("taken", `${target} already exists`);
     }
     emptyTarget = true;

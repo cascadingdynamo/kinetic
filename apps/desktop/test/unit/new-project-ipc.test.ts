@@ -165,6 +165,12 @@ describe("project:newDefaults", () => {
       taken: [],
     });
   });
+  it("ignores a folder that isn't a full path: the start folder answers", async () => {
+    expect(await call("project:newDefaults", "relative/folder")).toEqual({
+      parent: join(docs, "Kinetic"),
+      taken: [],
+    });
+  });
   it("refuses a parent that isn't text", async () => {
     await expect(call("project:newDefaults", 5)).rejects.toThrow();
     await expect(call("project:newDefaults", "")).rejects.toThrow();

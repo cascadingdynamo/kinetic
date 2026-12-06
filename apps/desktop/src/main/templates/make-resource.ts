@@ -6,10 +6,8 @@
  */
 import { join } from "node:path";
 import { migrateText, setMemberAt } from "@kinetic/project";
+import { NEW_PROJECT_FPS } from "../../shared/templates/index.js";
 import type { FileIo } from "../atomic-file.js";
-
-/** Every new project's frame rate. */
-export const NEW_PROJECT_FPS = 30;
 
 /** What a template source made, in order, so a failure can remove exactly that and no more. */
 export type Made = { kind: "file" | "dir"; path: string }[];

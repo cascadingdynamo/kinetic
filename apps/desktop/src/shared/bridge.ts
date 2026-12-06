@@ -254,7 +254,8 @@ export interface KineticBridge {
     /**
      * Makes a project from a template and opens it. On success the folder is remembered as the
      * next default and the project is open (Recent and the payload follow) when this resolves; an
-     * open that fails comes back as `reason: "io"`. `message` is for Output only.
+     * open that fails comes back as `reason: "openFailed"` with the open's own `failure`. `message` is
+     * for Output only.
      */
     create(req: NewProjectRequest): Promise<CreateResult>;
     /** The system folder picker (with a New Folder button) starting at `start`; null when cancelled. */

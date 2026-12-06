@@ -3,6 +3,9 @@
  * of a Custom size. H.264 needs even sizes, so every size is even.
  */
 
+/** The frame rate of every new project. */
+export const NEW_PROJECT_FPS = 30;
+
 /** The smallest width or height, in pixels. */
 export const SIZE_MIN = 16;
 /** The largest width or height, in pixels (8K wide). */
