@@ -359,8 +359,7 @@ export interface AppHarness {
   /** Kills the app without letting it quit (as a crash or a power cut would). */
   kill(): Promise<void>;
   /** The app's own quit; resolves with how often the window was hidden by then (the ending
-      hides it first, when it was shown), and the launches parked during the ending that it
-      started again as it exited (only when there were any: later-launch.ts). */
+      hides it first, when it was shown). */
   quit(): Promise<QuitAnswer>;
   userDataDir: string;
   /** The diagnostics folder this launch writes to. */

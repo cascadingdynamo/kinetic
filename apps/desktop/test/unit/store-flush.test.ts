@@ -182,14 +182,14 @@ describe("flushStores", () => {
       );
   });
 
-  it("the whole ending's bound: a quit's hidden deadline, the writes' half-of-it floor past it, then the log's short slice", () => {
+  it("the whole ending's bound: the shown deadline (the page), a quit's hidden wait (the writes), then the log's short slice", () => {
     expect(LOG_SLICE_MS).toBe(2000);
     for (const [slow, platform] of [
       [0, "linux"],
       [400, "win32"],
     ] as const) {
       expect(endingBoundMs(slow, platform)).toBe(
-        hiddenWaitBoundMs(slow, platform) * 1.5 + LOG_SLICE_MS,
+        flushBoundMs(slow, platform) + hiddenWaitBoundMs(slow, platform) + LOG_SLICE_MS,
       );
       // a restart's ending (on the shown bound) is shorter
       expect(endingBoundMs(slow, platform)).toBeGreaterThan(
@@ -210,7 +210,7 @@ describe("the hidden wait (#182)", () => {
     let done = false;
     const ended = makeEndRun({
       boundMs,
-      hiddenBoundMs: hiddenWaitBoundMs(0, "win32"),
+      hiddenBoundMs: () => hiddenWaitBoundMs(0, "win32"),
       // the deadlines read this clock (fake time moves only the timers): the steps before the
       // writes take no time here
       now: () => 0,

@@ -25,7 +25,7 @@ import {
   getValue,
   listSettings,
   restartPending,
-  settingsWritesDone,
+  settingsWritesHanded,
   subscribeSettings,
   wouldWaitWith,
 } from "./registry.js";
@@ -155,8 +155,8 @@ async function restartThenWait(handedOff: HandedOff): Promise<never> {
   return new Promise<never>(() => {});
 }
 
-// a settings write not answered yet is part of what the page saves in every ending
-onEnding(settingsWritesDone);
+// a settings write not handed to main yet is part of what the page saves in every ending
+onEnding(settingsWritesHanded);
 
 /**
  * Restart now: main runs the one ending (`endRun`, strict, which asks the page to save what it

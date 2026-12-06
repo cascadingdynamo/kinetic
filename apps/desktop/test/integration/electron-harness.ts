@@ -32,11 +32,9 @@ export interface Driver {
   quit(): Promise<QuitAnswer>;
 }
 
-/** What an app's quit answered: the window's hides, and the launches it started again as it
-    exited (`relaunched`, only when there were any: a launch parked during the ending, #147). */
+/** What an app's quit answered: how often the window was hidden by then. */
 export interface QuitAnswer {
   windowHides: number | undefined;
-  relaunched?: { execPath: string; args: string[] }[];
 }
 
 let built = false;
@@ -231,6 +229,49 @@ export function withNotes(e: Error, notes: readonly string[]): Error {
   return e;
 }
 
+/** How long a second launch may take to hand its folder over and exit (a hang guard). */
+export const SECOND_LAUNCH_MS = 20_000;
+
+/**
+ * A second launch of the real app (`main.cjs <folder>`) on profile `userDataDir`, as a user's
+ * double-click while the first instance runs: it hands its folder over and exits. Run like every
+ * harness app (#154's display guard, a diagnostics folder of its own, killed after
+ * `SECOND_LAUNCH_MS`, ended through `tearDown`, so its processes and folder go however it ends).
+ * Resolves with its exit code.
+ */
+export async function launchSecond(o: {
+  userDataDir: string;
+  folder: string;
+}): Promise<number | null> {
+  assertTestDisplay();
+  buildOnce();
+  const electron = createRequire(import.meta.url)("electron") as unknown as string;
+  const diagDir = mkdtempSync(join(tmpdir(), "kinetic-diag-"));
+  const child = spawn(electron, [join(desktopDir, "dist", "main.cjs"), o.folder], {
+    stdio: "ignore",
+    env: { ...process.env, KINETIC_USER_DATA: o.userDataDir, KINETIC_DIAGNOSTICS_DIR: diagDir },
+  });
+  let code: number | null = null;
+  const notes = await tearDown({
+    stop: async () => {
+      // timing-budget: a hang bound, named (a second launch that never exits)
+      const t = setTimeout(() => child.kill("SIGKILL"), SECOND_LAUNCH_MS);
+      try {
+        code = await new Promise<number | null>((resolve) => child.once("exit", resolve));
+      } finally {
+        clearTimeout(t);
+      }
+      return undefined;
+    },
+    pids: () => (child.pid !== undefined ? [child.pid] : []),
+    gone: (pids) => processesGone(pids, PROCESSES_GONE_MS),
+    remove: removeTestDir,
+    dirs: process.env.KEEP_TEST_DIAGNOSTICS ? [] : [diagDir],
+  });
+  if (notes.length > 0) throw new Error(`ending the second launch: ${notes.join("; ")}`);
+  return code;
+}
+
 export async function startDriver(
   o: {
     script?: string;
@@ -421,7 +462,6 @@ export async function startDriver(
       let written: boolean | undefined;
       let notes: string[] = [];
       let windowHides: number | undefined;
-      let relaunched: QuitAnswer["relaunched"];
       await endOrThrow(async () => {
         if (ended()) return undefined;
         type Answer = {
@@ -429,12 +469,10 @@ export async function startDriver(
           written?: boolean;
           notes?: string[];
           windowHides?: number;
-          relaunched?: QuitAnswer["relaunched"];
         };
         const r = await driver.call<Answer>({ cmd: "quit" }).catch(() => ({}) as Answer);
         written = r.written;
         windowHides = r.windowHides;
-        relaunched = r.relaunched;
         notes = r.notes ?? [];
         const t = setTimeout(() => child.kill("SIGKILL"), 5000);
         await exited;
@@ -449,7 +487,7 @@ export async function startDriver(
         throw new Error(
           `settings writes still running at quit: ${notes.join("; ") || "(no note)"}`,
         );
-      return { windowHides, ...(relaunched && relaunched.length > 0 ? { relaunched } : {}) };
+      return { windowHides };
     },
   };
   return driver;

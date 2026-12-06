@@ -5,7 +5,7 @@
  * layout. Kept free of Electron, so the plan and the order are unit-tested; window-app.ts supplies
  * the real steps.
  */
-import type { EndRun } from "./end-run.js";
+import type { EndRunCall } from "./end-run.js";
 import { userArgs } from "./launch-args.js";
 
 /**
@@ -67,29 +67,13 @@ export function relaunchPlan(f: LaunchFacts): RelaunchPlan {
   return { by: "self", execPath: f.execPath, args: kept };
 }
 
-/**
- * How a launch parked during the ending starts again (`laterLaunches`, #147): always this
- * executable (`relaunchPlan`'s rule, never the dev wrapper, which restarts only its own run and
- * without the folder), with the launch's folder after it.
- */
-export function laterLaunchPlan(
-  f: LaunchFacts,
-  folder: string | undefined,
-): Extract<RelaunchPlan, { by: "self" }> {
-  const env = { ...f.env };
-  delete env.KINETIC_RESTART_BY_PARENT;
-  const plan = relaunchPlan({ ...f, env });
-  if (plan.by !== "self") throw new Error("a later launch always starts this executable");
-  return { ...plan, args: [...plan.args, ...(folder !== undefined ? [folder] : [])] };
-}
-
 export interface RestartSteps {
   /** Before the ending: the project writes asked for land and the open project becomes the last
       one. Rejects to cancel the restart; then nothing has been ended. */
   prepare(): Promise<void>;
   /** The session's one ending (`end-run.ts`), run strict: it throws when anything couldn't be
       saved. */
-  endRun: EndRun;
+  endRun: EndRunCall;
   /** After the ending: a project write that arrived meanwhile lands before the exit. */
   settle(): Promise<void>;
   /** Arranges the next run (it starts once this process has exited). */

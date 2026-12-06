@@ -74,6 +74,18 @@ describe("StateStore.update", () => {
     expect(store.get().lastProject).toBe("/p/5");
   });
 
+  it("counts the writes that failed, reported or not (a restart's ending checks them, #182)", async () => {
+    const { g, io } = gatedIo("state.json");
+    const { store } = await StateStore.load(dir, io);
+    expect(store.failedWrites()).toBe(0);
+    g.fail = true;
+    await expect(store.update({ lastProject: "/p/0" })).rejects.toThrow("disk full");
+    expect(store.failedWrites()).toBe(1);
+    g.fail = false;
+    await store.update({ lastProject: "/p/1" });
+    expect(store.failedWrites()).toBe(1);
+  });
+
   it("a failed folded write rejects every caller folded into it", async () => {
     const { g, io } = gatedIo("state.json");
     const { store } = await StateStore.load(dir, io);

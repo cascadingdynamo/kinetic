@@ -291,6 +291,11 @@ export class StateStore {
     return this.writes.whenIdle();
   }
 
+  /** Writes of state.json that failed so far (`WriteQueue.failures`). */
+  failedWrites(): number {
+    return this.writes.failures;
+  }
+
   /** The folded patches, each validated on the state the ones before it leave, in one write. */
   private async writePatches(
     patches: readonly Partial<AppState>[],

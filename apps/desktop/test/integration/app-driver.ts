@@ -714,8 +714,6 @@ startWindowApp({
                     written,
                     notes: app.endingNotes(),
                     windowHides: hides,
-                    // a launch parked during the ending, started again (the seam records it)
-                    relaunched: restarts.filter((r) => r.step === "relaunch").map((r) => r.plan),
                     pids: appPids(),
                   },
                 }

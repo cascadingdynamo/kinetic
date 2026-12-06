@@ -63,7 +63,7 @@ describe("the ending's one deadline", () => {
     }
   });
 
-  it("a quit whose page waits on a main write stalled past the shown bound: both land in the hidden wait (#182)", async () => {
+  it("a quit whose page hands its save to main, and main's write stalls past the shown bound: it lands in the hidden wait (#182)", async () => {
     vi.useFakeTimers();
     try {
       const boundMs = flushBoundMs(0, "win32");
@@ -75,8 +75,9 @@ describe("the ending's one deadline", () => {
       setTimeout(() => landed(), boundMs * 2);
       let answer: (id: number, saved: boolean) => void = () => {};
       const page = {
+        // the page answers once its save is handed to main, not once main's disk has it
         ask: (id: number) => {
-          void write.then(() => answer(id, true));
+          queueMicrotask(() => answer(id, true));
           return true;
         },
         onAnswer: (fn: (id: number, saved: boolean) => void) => {
@@ -88,7 +89,7 @@ describe("the ending's one deadline", () => {
       const log = vi.fn();
       const ended = makeEndRun({
         boundMs,
-        hiddenBoundMs: hiddenWaitBoundMs(0, "win32"),
+        hiddenBoundMs: () => hiddenWaitBoundMs(0, "win32"),
         stopAgents: async () => {},
         savePage: (ms) => savePage(page, { boundMs: ms, log }),
         finishWrites: ({ strict, boundMs: ms, lateAfterMs }) =>
@@ -105,7 +106,10 @@ describe("the ending's one deadline", () => {
       })();
       await vi.advanceTimersByTimeAsync(boundMs * 2);
       expect(await ended).toBe(true);
-      expect(log).not.toHaveBeenCalled();
+      // said once, as the shown bound passed: nothing gave up
+      expect(log.mock.calls.map((c) => c[0])).toEqual([
+        "Settings writes outlived the shown bound: waiting on, hidden",
+      ]);
     } finally {
       vi.useRealTimers();
     }
@@ -118,7 +122,7 @@ describe("the ending's one deadline", () => {
       const log = () => {};
       const ended = makeEndRun({
         boundMs: flushBoundMs(0, "linux"),
-        hiddenBoundMs: hiddenWaitBoundMs(0, "linux"),
+        hiddenBoundMs: () => hiddenWaitBoundMs(0, "linux"),
         stopAgents: async () => {},
         savePage: (ms) =>
           savePage(

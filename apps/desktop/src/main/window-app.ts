@@ -1,7 +1,7 @@
 /**
  * The window app: what `kinetic` with no arguments (or a project folder) starts. One instance
  * only: a second launch hands its folder to the first and exits (during the first one's ending,
- * it is started again once that one exits: later-launch.ts). Closing the window quits.
+ * it turns the ending back and the app runs on: later-launch.ts). Closing the window quits.
  */
 
 import { dirname, join } from "node:path";
@@ -13,7 +13,7 @@ import type { Notice } from "../shared/notices.js";
 import { coreSetting, coreSettings, LANGUAGE_ID } from "../shared/settings/core.js";
 import type { AppState } from "../shared/state-schema.js";
 import { type FileIo, REAL_IO, slowIo, traceIo } from "./atomic-file.js";
-import { beginSystemQuit, closeHeld, holdWindowClose } from "./close-hold.js";
+import { beginSystemQuit, closeHeld, holdWindowClose, systemQuitting } from "./close-hold.js";
 import {
   clearFatalCrash,
   lastSession,
@@ -46,7 +46,6 @@ import { whenPrefsWritten } from "./project-local.js";
 import {
   createRestart,
   type LaunchFacts,
-  laterLaunchPlan,
   RESTART_EXIT,
   type RelaunchPlan,
   relaunchPlan,
@@ -132,8 +131,8 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   // The folder travels as additionalData (resolved by the second launch), not re-parsed from
   // argv, which Electron may extend or reorder with Chromium switches.
   let handlers: BridgeHandlers | undefined;
-  // a launch during the ending waits for this run's exit (#147); the seam and facts are set below
-  let relaunchLater: (folder: string | undefined) => void = () => {};
+  // a launch during the ending turns it back (#147); the ending is made below
+  let turnBack: () => void = () => {};
   const later = laterLaunches({
     open: (folder) => {
       if (folder !== undefined) {
@@ -146,7 +145,12 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
         win.focus();
       }
     },
-    relaunch: (folder) => relaunchLater(folder),
+    turnBack: () => turnBack(),
+    lost: (folder) =>
+      diagnostics.log("warn", "A launch came as the app was exiting: not opened", {
+        withFolder: folder !== undefined,
+      }),
+    canTurnBack: () => !systemQuitting(),
   });
   app.on("second-instance", (_e, _argv, _cwd, data) => {
     const folder = (data as { folder?: unknown } | null)?.folder;
@@ -239,7 +243,6 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
           },
           exit: (code) => app.exit(code),
         };
-  relaunchLater = (folder) => seam.relaunch(laterLaunchPlan(facts(), folder));
   let writesDone: () => Promise<void> = async () => {};
   /** A quit's ending is under way (it may have joined a restart's): the app is exiting. */
   let quitEnding = false;
@@ -252,13 +255,17 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
       diagnostics.log("info", "Restarting", { by: plan().by });
     },
     endRun: (o) => endRun(o),
-    // an edit that arrived during the ending lands before the exit (project.json is written by it)
-    settle: () => writesDone(),
-    relaunch: () => seam.relaunch(plan()),
-    exit: () => {
-      later.exiting();
-      seam.exit(plan().by === "parent" ? RESTART_EXIT : 0);
+    // an edit that arrived during the ending lands before the exit (project.json is written by
+    // it); a launch that came meanwhile turns the restart back (#147): the app runs on
+    settle: async () => {
+      await writesDone();
+      if (later.turnedBack()) throw new Error("a launch came during the restart");
     },
+    relaunch: () => {
+      endRun.aboutToExit();
+      seam.relaunch(plan());
+    },
+    exit: () => seam.exit(plan().by === "parent" ? RESTART_EXIT : 0),
     // failed after its ending: the app runs on (unless a quit is ending it anyway)
     resume: () => {
       if (!quitEnding) runOn();
@@ -357,6 +364,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     print: (line) => process.stdout.write(`${line}\n`),
     exit: (code) =>
       smokeExit(code, {
+        aboutToExit: () => endRun.aboutToExit(),
         end: () => endRun(),
         drain: () => new Promise<void>((resolve) => process.stdout.write("", () => resolve())),
         exit: (c) => app.exit(c),
@@ -380,6 +388,8 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   };
   // the ending's one deadline (store-flush.ts): the page's saves and the writes share it
   const endingBoundMs = flushBoundMs(slowMs);
+  /** Settings writes failed before the ending began (`saveRest`). */
+  let failedBefore = 0;
   const endingWork = endingCreates(creates, io, endingLog);
   const finishWrites = ({
     strict,
@@ -392,7 +402,12 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   }) =>
     finishQuitWrites({
       saveBounds: () => saveBounds.saveNow(),
-      waits: [() => settings.whenWritten(), whenPrefsWritten, () => endingWork.writes(boundMs)],
+      // a create gets its share of the shown bound, not of a quit's hidden wait
+      waits: [
+        () => settings.whenWritten(),
+        whenPrefsWritten,
+        () => endingWork.writes(lateAfterMs ?? boundMs),
+      ],
       log: endingLog,
       boundMs,
       ...(lateAfterMs !== undefined ? { lateAfterMs } : {}),
@@ -402,6 +417,10 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
       // a restart loses nothing: what is still waiting is written now, and a file that can't be
       // saved, or holds changes in memory alone, stops it (naming the file)
       saveRest: () => {
+        // the page hands its writes over without their answers: one that failed since the
+        // ending began would be lost by the restart
+        if (settings.failedWrites() > failedBefore)
+          throw new Error("A settings write failed during the ending");
         settings.flushOrThrow();
         if (!bridge.flushProjectPrefs())
           throw new Error("Couldn't save the project's .kinetic/prefs.json");
@@ -418,10 +437,13 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   };
   const ending = makeEndRun({
     boundMs: endingBoundMs,
-    // a quit's writes wait on with the window hidden (#182)
-    hiddenBoundMs: hiddenWaitBoundMs(slowMs),
+    // a quit's writes wait on with the window hidden (#182); a system quit keeps the shown bound
+    hiddenBoundMs: () => (systemQuitting() ? undefined : hiddenWaitBoundMs(slowMs)),
     // first of all: a create that finishes from here on remembers and opens nothing
-    hideWindow: endingWork.hideWindow(() => duringEnding.hide()),
+    hideWindow: endingWork.hideWindow(() => {
+      failedBefore = settings.failedWrites();
+      duringEnding.hide();
+    }),
     // M3's agent work stops here first; nothing runs yet
     stopAgents: async () => {},
     // the page saves what it holds (its layout autosave, its unanswered settings writes)
@@ -435,12 +457,20 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     markClean: () => markCleanExit(userData),
     // a restart's ending that failed, with no quit joined: the app runs on
     resumed: runOn,
+    aboutToExit: () => later.aboutToExit(),
   });
-  // every ending parks a launch that arrives meanwhile (#147)
-  const endRun: EndRun = (opts) => {
-    later.ending();
-    return ending(opts);
+  // a launch during any ending turns it back (#147): the window shows at once, the waits end
+  turnBack = () => {
+    duringEnding.runOn();
+    ending.turnBack();
   };
+  const endRun: EndRun = Object.assign(
+    (opts?: { strict?: boolean }) => {
+      later.ending();
+      return ending(opts);
+    },
+    { turnBack: ending.turnBack, aboutToExit: ending.aboutToExit },
+  );
   // the close button is the quit: the ending runs while the page can still save (lettingGo: the
   // quit's own close after the ending passes)
   let quitting = false;
@@ -462,7 +492,9 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
       lettingGo: () => {
         quitting = true;
       },
-      exiting: () => later.exiting(),
+      // a launch turned the ending back: the app runs on, as after a question
+      turnedBack: () => later.turnedBack(),
+      exiting: () => endRun.aboutToExit(),
     },
   );
   holdWindowClose(window, {
@@ -511,16 +543,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     slowIoMs: slowMs,
     endingNotes: () => [...endingNotes],
     endRun,
-    // the exit always follows beforeExit: a launch parked meanwhile is started again first
-    quit: (beforeExit) =>
-      exitAfterEnd({
-        endRun,
-        beforeExit: async (written, error) => {
-          later.exiting();
-          await beforeExit?.(written, error);
-        },
-        exit: (code) => app.exit(code),
-      }),
+    quit: (beforeExit) => exitAfterEnd({ endRun, beforeExit, exit: (code) => app.exit(code) }),
   };
 }
 

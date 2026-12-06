@@ -37,6 +37,7 @@ export async function flushStores(
         () =>
           log("Settings writes outlived the shown bound: waiting on, hidden", {
             waitedMs: lateAfterMs,
+            hiddenBoundMs: boundMs,
             ...(running ? { running: running() } : {}),
           }),
         lateAfterMs,
@@ -118,15 +119,15 @@ const RENAME_RETRY_TOTAL_MS = RENAME_RETRY_MS.reduce((a, b) => a + b, 0);
     writes share (`makeEndRun`, end-run.ts). The log isn't on the slowed disk. */
 export const LOG_SLICE_MS = 2000;
 
-/** The whole ending's bound (a hang guard waiting for a quit uses it): a quit's one deadline,
-    the hidden wait (`hiddenWaitBoundMs`), which the page's saves may take all of, then the
-    writes' floor of half of it, then the log's slice. A restart's ending (on `flushBoundMs`) is
-    shorter. */
+/** The whole ending's bound (a hang guard waiting for a quit uses it): the shown deadline
+    (`flushBoundMs`), which the page may take all of to hand its saves to main, then a quit's
+    hidden wait for the writes (`hiddenWaitBoundMs`), then the log's slice. A restart's ending
+    (the writes' floor of half a bound past the deadline) is shorter. */
 export function endingBoundMs(
   slowMs: number,
   platform: NodeJS.Platform = process.platform,
 ): number {
-  return hiddenWaitBoundMs(slowMs, platform) * 1.5 + LOG_SLICE_MS;
+  return flushBoundMs(slowMs, platform) + hiddenWaitBoundMs(slowMs, platform) + LOG_SLICE_MS;
 }
 
 /**

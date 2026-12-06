@@ -366,6 +366,8 @@ export interface WriteOptions {
 export class WriteQueue {
   private queue: Promise<unknown> = Promise.resolve();
   private failed = false;
+  /** Writes that failed so far, reported or not (a restart's ending checks none failed during it). */
+  failures = 0;
   /** Called the first time a save fails that its caller doesn't report (once per session), so
       the user can be told once. */
   onSaveFailed: ((e: unknown) => void) | undefined;
@@ -375,6 +377,7 @@ export class WriteQueue {
       try {
         return await job();
       } catch (e) {
+        this.failures++;
         if (!options.reported && !this.failed) {
           this.failed = true;
           try {
@@ -779,6 +782,11 @@ export class KeyedFile {
   /** Resolves once every change asked for so far is written (or its write has failed). */
   whenWritten(): Promise<void> {
     return this.writes.whenIdle();
+  }
+
+  /** Writes of this file that failed so far (`WriteQueue.failures`). */
+  failedWrites(): number {
+    return this.writes.failures;
   }
 
   /**

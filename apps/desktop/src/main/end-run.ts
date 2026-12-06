@@ -12,6 +12,8 @@
  * - the smoke check (`smoke.ts`): `endRun`, then stdout drained and `app.exit(code)`;
  * - a restart (`restart.ts`): `endRun({ strict: true })`, then relaunch and exit; a strict ending
  *   that fails throws, and the restart puts the session back to running.
+ * Each tells `aboutToExit` once it will exit whatever comes: from then on a launch can't turn the
+ * ending back (#147).
  * The one exception is Windows logoff and shutdown (`session-end.ts`): Electron ends the process
  * as soon as that event's listeners return, so it writes everything synchronously instead.
  */
@@ -31,10 +33,11 @@ export interface EndRunSteps {
       still saves while hidden: its save is IPC and promises, no timer or frame), and a window
       frozen on screen while a slow page or disk is waited for looks hung (#165). */
   hideWindow?: () => void;
-  /** The deadline of an ending that exits (a quit, or a restart a quit has joined), its window
-      hidden (`hiddenWaitBoundMs`, #182): in place of `boundMs` for the page's saves and the
-      writes (the writes' floor is half of it). Unset: `boundMs`, as a restart's ending has. */
-  hiddenBoundMs?: number;
+  /** The writes' bound in an ending that exits (a quit, or a restart a quit has joined), its
+      window hidden and its page's saves handed to main (`hiddenWaitBoundMs`, #182); undefined
+      (or unset): the shared deadline, as a restart's ending and a system quit have. Asked when
+      the writes start. */
+  hiddenBoundMs?: () => number | undefined;
   /** The last writes within `boundMs` (`finishQuitWrites`): true once every one has landed.
       `strict` (a restart): also true only when nothing is held in memory alone. `lateAfterMs`
       (a hidden wait): the bound they would have had otherwise, for the log. */
@@ -44,11 +47,26 @@ export interface EndRunSteps {
   /** A strict ending failed and nothing else is ending the app: the session runs on, so it is
       marked running again (not clean). */
   resumed?: () => void;
+  /** The app exits now, whatever comes (`EndRun.aboutToExit`). */
+  aboutToExit?: () => void;
 }
 
 /** Ends the run; true once the page's saves and every settings write landed. `strict`: throws
     when one didn't (or, for a restart, a change is held in memory alone). */
-export type EndRun = (o?: { strict?: boolean }) => Promise<boolean>;
+export type EndRunCall = (o?: { strict?: boolean }) => Promise<boolean>;
+
+/** The session's one ending (`makeEndRun`). */
+export interface EndRun extends EndRunCall {
+  /**
+   * The ending turns back (a launch came during it, #147): the waits for the page and the
+   * writes end at once and the run answers false (a restart throws); the caller then runs on.
+   * The writes still land in the background. Nothing when no ending runs.
+   */
+  turnBack(): void;
+  /** The point of no return: every way out calls it once it will exit, whatever comes (a quit
+      after its ending, the test driver's and the smoke check's exit, a restart's relaunch). */
+  aboutToExit(): void;
+}
 
 /**
  * One ending at a time: a call while one runs joins it (a quit during a restart, or the other
@@ -58,20 +76,28 @@ export type EndRun = (o?: { strict?: boolean }) => Promise<boolean>;
  * anyway) has joined, so a quit never exits with the session marked running.
  *
  * One deadline: `boundMs` from the start. The page's saves and the writes share it: the page may
- * wait up to all of it, since its saves are store writes on main's disk (state.json, settings)
- * that the writes step waits for too; cutting the page off sooner failed a quit whose writes all
- * landed in time (#165). The writes get what is left and never less than half, so a page that
+ * take up to all of it to hand its saves to main (it never waits for main's disk, which the
+ * writes step waits for). The writes get what is left and never less than half, so a page that
  * doesn't answer can't take their time. The window is hidden first, so a hung disk holds the
- * ending out of sight. A quit's deadline is the hidden wait (`hiddenBoundMs`, #182): the process
- * stays up, unseen, only while a save is still running, at most one and a half of it plus the
- * log's slice (`endingBoundMs`).
+ * ending out of sight. A quit's writes then get the hidden wait (`hiddenBoundMs`, #182): the
+ * process stays up, unseen, only while a write is still running; the whole ending is the shown
+ * bound plus the hidden wait plus the log's slice at most (`endingBoundMs`). A launch during the
+ * ending turns it back (`turnBack`).
  */
 export function makeEndRun(steps: EndRunSteps): EndRun {
   let current:
-    | { done: Promise<boolean>; strict: boolean; quitJoined: boolean; resumedOnce?: boolean }
+    | {
+        done: Promise<boolean>;
+        strict: boolean;
+        quitJoined: boolean;
+        resumedOnce?: boolean;
+        /** Resolves when the ending turns back (`turnBack`). */
+        back: Promise<"back">;
+        turnBack: () => void;
+      }
     | undefined;
   const now = steps.now ?? Date.now;
-  return async ({ strict = false } = {}) => {
+  const call: EndRunCall = async ({ strict = false } = {}) => {
     let run = current;
     if (run) {
       // A strict call joining writes that already started (lax, a quit's) gets their looser
@@ -82,48 +108,43 @@ export function makeEndRun(steps: EndRunSteps): EndRun {
       // (the app exits, never turned back, `quitJoined`).
       else run.quitJoined = true;
     } else {
+      let turnBack: () => void = () => {};
+      const back = new Promise<"back">((r) => {
+        turnBack = () => r("back");
+      });
       const started: NonNullable<typeof current> = {
         done: Promise.resolve(true),
         strict,
         quitJoined: !strict,
+        back,
+        turnBack,
       };
+      /** `p`, or false once the ending turns back. */
+      const unlessBack = async (p: Promise<boolean>) => (await Promise.race([p, back])) === true;
       started.done = (async () => {
-        const start = now();
-        const shownDeadline = start + steps.boundMs;
-        const hiddenMs =
-          steps.hiddenBoundMs !== undefined
-            ? Math.max(steps.hiddenBoundMs, steps.boundMs)
-            : undefined;
-        const until = (deadline: number) => Math.max(0, deadline - now());
-        // A quit (or a restart a quit has joined) exits once its saves are done, and nobody sees
-        // it wait: the window is hidden first. So its saves get the hidden wait (#182), not
-        // lost at the shown bound. A restart keeps the shown bound: one that fails runs on,
-        // with the change still in memory and the window back.
-        const hidden = () => (started.quitJoined ? hiddenMs : undefined);
+        const deadline = now() + steps.boundMs;
+        const left = () => Math.max(0, deadline - now());
         try {
           steps.hideWindow?.();
           await steps.stopAgents();
-          // the page's saves wait on main's disk like the writes do: the whole deadline is theirs
-          const pageHidden = hidden();
-          const pageSaved = await steps.savePage(
-            until(pageHidden !== undefined ? start + pageHidden : shownDeadline),
-          );
+          // the page hands its saves to main (it doesn't wait for main's disk): the shown
+          // deadline is all it gets, so a hung page costs that and no more
+          const pageSaved = await unlessBack(steps.savePage(left()));
           // the writes' floor is half the bound, whatever came before them took. M3: the agents'
           // stop gets its own bounded slice before the deadline starts (it isn't part of it).
-          const writesHidden = hidden();
+          const shownMs = Math.max(left(), steps.boundMs / 2);
+          // A quit (or a restart a quit has joined) exits once its writes are done, and nobody
+          // sees it wait: the window is hidden. So a write still running gets the hidden wait
+          // (#182), not lost at the shown bound. A restart keeps the shown bound: one that fails
+          // runs on, the change still in memory and the window back; so does a system quit.
+          const hiddenMs = started.quitJoined ? steps.hiddenBoundMs?.() : undefined;
           const written =
-            (await steps.finishWrites(
-              writesHidden !== undefined
-                ? {
-                    strict: started.strict,
-                    boundMs: Math.max(until(start + writesHidden), writesHidden / 2),
-                    // the shown bound, for the log: from then on the wait is the hidden one's
-                    lateAfterMs: until(shownDeadline),
-                  }
-                : {
-                    strict: started.strict,
-                    boundMs: Math.max(until(shownDeadline), steps.boundMs / 2),
-                  },
+            (await unlessBack(
+              steps.finishWrites(
+                hiddenMs !== undefined && hiddenMs > shownMs
+                  ? { strict: started.strict, boundMs: hiddenMs, lateAfterMs: shownMs }
+                  : { strict: started.strict, boundMs: shownMs },
+              ),
             )) && pageSaved;
           await steps.flushLog();
           steps.markClean();
@@ -145,6 +166,10 @@ export function makeEndRun(steps: EndRunSteps): EndRun {
     }
     return written;
   };
+  return Object.assign(call, {
+    turnBack: () => current?.turnBack(),
+    aboutToExit: () => steps.aboutToExit?.(),
+  });
 }
 
 /**
@@ -188,13 +213,15 @@ export async function boundLogFlush(
  * (`beforeExit` is told the error, then it is thrown on), 0 otherwise.
  */
 export async function exitAfterEnd(o: {
-  endRun: EndRun;
+  /** The ending; its `aboutToExit` is called first: from the start this way out always exits. */
+  endRun: EndRunCall & { aboutToExit?: () => void };
   beforeExit?: ((written: boolean, error?: unknown) => Promise<void>) | undefined;
   exit: (code: number) => void;
 }): Promise<void> {
   let written = false;
   let failed: { error: unknown } | undefined;
   try {
+    o.endRun.aboutToExit?.();
     written = await o.endRun();
   } catch (error) {
     failed = { error };
@@ -221,7 +248,8 @@ export interface QuitApp {
  * and the quit goes on to be cancelled by the guard, as before. A system quit is never held. A
  * quit made during the wait joins it. The quit made after the wait passes once: the
  * `before-quit` it lets through arms the hold again. An ending that throws is told to `failed`
- * and the quit still goes on.
+ * and the quit still goes on. An ending a launch turned back (`turnedBack`) runs on as one a
+ * question cancelled does.
  */
 export function holdQuitForWrites(
   app: QuitApp,
@@ -233,8 +261,10 @@ export function holdQuitForWrites(
     failed?: (error: string) => void;
     /** The quit after the wait is let through: the windows' close that follows must pass. */
     lettingGo?: () => void;
-    /** The ending is over and the app quits now (not told when it runs on): a launch that
-        arrived meanwhile is started again (`laterLaunches`, #147). */
+    /** The ending turned back (a launch came during it, #147): the app runs on, as when a
+        question opened during it. */
+    turnedBack?: () => boolean;
+    /** The ending is over and the app quits now (never told when it runs on): `aboutToExit`. */
     exiting?: () => void;
   } = {},
 ): void {
@@ -271,9 +301,9 @@ export function holdQuitForWrites(
       .catch((error: unknown) => failed(String(error)))
       .finally(() => {
         waiting = false;
-        if (closeHeld()) {
-          // A question opened while the ending ran: the close would be cancelled, so the app
-          // runs on. The session goes back to running, there is no quit again, and the hold is
+        if (closeHeld() || o.turnedBack?.() === true) {
+          // A question opened while the ending ran (the close would be cancelled) or a launch
+          // turned it back (#147): the app runs on. The session goes back to running, there is no quit again, and the hold is
           // armed for the next one. stopAgents is a no-op until M3: agent work added then must
           // make its stop resumable (or block input during the hold), since it was stopped.
           // the chain is voided: a resume that throws is logged, never an unhandled rejection

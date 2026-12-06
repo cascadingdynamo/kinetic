@@ -3,9 +3,7 @@
  * hidden, and a quit that turns back shows the window again. The harness's windows are never
  * shown, so `mode: "shown"` marks this one shown (it still draws off-screen) for the hide to act.
  */
-import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
@@ -17,7 +15,7 @@ import {
   newProfileDir,
   OPEN_WAIT_MS,
 } from "./app-harness.js";
-import { removeTestDir } from "./electron-harness.js";
+import { launchSecond, removeTestDir } from "./electron-harness.js";
 
 const desktopDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const repoRoot = join(desktopDir, "..", "..");
@@ -76,7 +74,7 @@ describe("the ending's hidden window", () => {
     await app.waitFor(`!${ASKING}`, { label: "the question closed" });
   });
 
-  it("a write held past the shown bound lands in the hidden wait, and a launch meanwhile starts again after the exit (#182, #147)", async () => {
+  it("a launch during a quit's hidden wait turns the quit back: the window comes back with its folder open (#147)", async () => {
     const dir = newProfileDir();
     dirs.push(dir);
     const a = await launchApp({ size: [1280, 800], mode: "shown", userDataDir: dir });
@@ -85,38 +83,32 @@ describe("the ending's hidden window", () => {
     const shownBoundMs = flushBoundMs(await a.slowIoMs());
     // the disk stalls: a change's write waits at the gate until the test lets it go
     await a.holdWrites(true);
-    await a.ui('void window.kinetic.state.update({ recent: ["/held/at/quit"] })');
+    await a.ui('void window.kinetic.state.update({ lastNewProjectParent: "/held/at/quit" })');
     // the page's calls are answered in order: once this one is, main has the update queued
     await a.ui("window.kinetic.state.get()");
-    app = undefined;
-    const quitting = a.quit();
-    // the shown bound has passed with the write still held: the old ending gave up here (the
-    // open bound covers it, the slow-disk mode on Windows included)
+    // the user's quit (the OS's close button): the ending starts, the window hides
+    expect(await a.closeWindow()).toBe(true);
+    // the shown bound has passed with the write still held: the quit waits on, hidden (the open
+    // bound covers the shown bound, the slow-disk mode on Windows included)
     expect(shownBoundMs).toBeLessThan(OPEN_WAIT_MS);
     await expect
       .poll(async () => (await a.endingNotes()).join("\n"), { timeout: OPEN_WAIT_MS })
       .toContain("Settings writes outlived the shown bound");
-    // a launch now hands its folder to the ending app and exits by itself (code 0)
+    expect((await a.windowShown()).visible).toBe(false);
+    // a launch now: it hands its folder over and exits, and the quit turns back
     const folder = join(repoRoot, "examples", "hello-short");
-    const electron = createRequire(import.meta.url)("electron") as unknown as string;
-    const code = await new Promise<number | null>((resolve) => {
-      const c = spawn(electron, [join(desktopDir, "dist", "main.cjs"), folder], {
-        stdio: "ignore",
-        env: { ...process.env, KINETIC_USER_DATA: dir },
-      });
-      c.on("exit", resolve);
-    });
-    expect(code).toBe(0);
+    expect(await launchSecond({ userDataDir: dir, folder })).toBe(0);
+    await expect
+      .poll(async () => await a.windowShown(), { timeout: OPEN_WAIT_MS })
+      .toEqual({ visible: true, hides: 1 });
+    await expect.poll(async () => await a.folders(), { timeout: OPEN_WAIT_MS }).toContain(folder);
+    // the held write still lands once the disk lets it go, and the app runs on
     await a.holdWrites(false);
-    // the quit throws when a write is still running at its bound: it landed
-    const answer = await quitting;
-    expect(answer.windowHides).toBe(1);
-    // the launch is started again once the app has exited, with its folder
-    expect(answer.relaunched).toHaveLength(1);
-    expect(answer.relaunched?.[0]?.args.at(-1)).toBe(folder);
+    await a.whenSettled();
     const saved = JSON.parse(readFileSync(join(dir, "state.json"), "utf8")) as {
-      recent?: string[];
+      lastNewProjectParent?: string;
     };
-    expect(saved.recent).toContain("/held/at/quit");
+    expect(saved.lastNewProjectParent).toBe("/held/at/quit");
+    expect(await a.ui("1 + 1")).toBe(2);
   });
 });
