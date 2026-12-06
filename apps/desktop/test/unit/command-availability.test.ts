@@ -19,8 +19,13 @@ import { registerDefaultCommands } from "../../src/ui/commands/defaults.js";
 import {
   type Command,
   getCommands,
+  installKeyHandler,
   isAvailable,
+  isShown,
+  matchShortcut,
   menuCommands,
+  registerCommand,
+  runCommand,
   unavailableReason,
 } from "../../src/ui/commands/registry.js";
 import { registerLayoutCommands } from "../../src/ui/layout/commands.js";
@@ -29,6 +34,7 @@ import { refreshRecent } from "../../src/ui/project.js";
 import { loadZoneLibrary, resetZoneLibrary } from "../../src/ui/safe-zones/library.js";
 import { COMMAND_AREAS } from "../../src/ui/shell/command-areas.js";
 import { useStore } from "../../src/ui/store.js";
+import { currentWindowKey, MAIN_WINDOW, setWindowScope } from "../../src/ui/window-scope.js";
 
 interface Row {
   /** "needs": `needsProject` (can't run with no project open); "free": runs without one. */
@@ -37,9 +43,13 @@ interface Row {
   requires?: readonly FactName[];
   /** The panel it needs on screen, if any. */
   panel?: string;
+  /** The windows it runs in (`Command.windows`): "main" for the dock's own; else every window. */
+  windows?: "main";
 }
 
 const needs: Row = { project: "needs" };
+/** A dock command: it needs a project and acts on the main window's dock only (plan Task 5). */
+const dock: Row = { project: "needs", windows: "main" };
 const free: Row = { project: "free" };
 
 /**
@@ -100,15 +110,16 @@ const TABLE: Readonly<Record<string, Row>> = {
   "view.safeZones.crop": needs,
   "view.safeZones.showOptional": needs,
   "view.safeZones.showFolder": free,
-  // Layout and Window (layout/commands.ts): the dock sits inert behind the start screen
-  "layout.preset.*": needs,
-  "layout.toggleFocus": needs,
-  "layout.savePreset": needs,
-  "layout.movePanel": needs,
-  "layout.moveTabLeft": needs,
-  "layout.moveTabRight": needs,
-  "layout.reset": needs,
-  "window.show.*": needs,
+  // Layout and Window (layout/commands.ts): the dock sits inert behind the start screen,
+  // and it is the main window's
+  "layout.preset.*": dock,
+  "layout.toggleFocus": dock,
+  "layout.savePreset": dock,
+  "layout.movePanel": dock,
+  "layout.moveTabLeft": dock,
+  "layout.moveTabRight": dock,
+  "layout.reset": dock,
+  "window.show.*": dock,
 };
 
 function rowOf(id: string): Row | undefined {
@@ -181,10 +192,17 @@ describe("every built-in command says when it can run (#174)", () => {
       project: c.needsProject === true ? "needs" : "free",
       requires: c.requires ?? [],
       panel: c.needsPanel,
+      windows: c.windows ?? "any",
     }));
     const expected = all.map((c) => {
       const row = rowOf(c.id) as Row;
-      return { id: c.id, project: row.project, requires: row.requires ?? [], panel: row.panel };
+      return {
+        id: c.id,
+        project: row.project,
+        requires: row.requires ?? [],
+        panel: row.panel,
+        windows: row.windows ?? "any",
+      };
     });
     expect(declared).toEqual(expected);
   });
@@ -248,5 +266,99 @@ describe("every built-in command says when it can run (#174)", () => {
     expect(unavailableReason(save)).toBe("Open a project first");
     useStore.setState({ project: { load: { project: {} } } as never });
     expect(isAvailable(save)).toBe(true);
+  });
+});
+
+describe("commands per window (plan Task 5)", () => {
+  const SETTINGS = "settings";
+  let current = MAIN_WINDOW;
+  let offScope: () => void = () => {};
+  const on = () => {
+    offScope = setWindowScope({
+      current: () => current,
+      kindOf: (k) => (k === MAIN_WINDOW ? MAIN_WINDOW : k.split(":")[0]),
+      documentOf: () => undefined,
+      focus: () => {},
+    });
+  };
+  afterEach(() => {
+    current = MAIN_WINDOW;
+    offScope();
+  });
+  const cmd = (id: string, o: Partial<Command> = {}): Command => ({
+    id,
+    title: id,
+    category: "View",
+    run: vi.fn(),
+    ...o,
+  });
+
+  it('a "main" command in another window is greyed with "Only in the main window"', () => {
+    on();
+    const c = cmd("t.main", { windows: "main" });
+    offs.push(registerCommand(c));
+    expect(isAvailable(c, MAIN_WINDOW)).toBe(true);
+    expect(isAvailable(c, SETTINGS)).toBe(false);
+    expect(unavailableReason(c, SETTINGS)).toBe("Only in the main window");
+    current = SETTINGS;
+    expect(isAvailable(c)).toBe(false);
+    expect(isShown(c)).toBe(true);
+  });
+
+  it('an "any" command runs in every window; a list of kinds runs only in those', async () => {
+    on();
+    const any = cmd("t.any");
+    const listed = cmd("t.listed", { windows: ["panel"] });
+    offs.push(registerCommand(any), registerCommand(listed));
+    for (const k of [MAIN_WINDOW, SETTINGS, "panel:1"]) expect(isAvailable(any, k), k).toBe(true);
+    expect(isAvailable(listed, "panel:1")).toBe(true);
+    expect(isAvailable(listed, MAIN_WINDOW)).toBe(false);
+    expect(unavailableReason(listed, MAIN_WINDOW)).toBeUndefined();
+    current = SETTINGS;
+    await runCommand("t.any");
+    expect(any.run).toHaveBeenCalledOnce();
+  });
+
+  it("one shortcut in disjoint scopes binds both, each in its own window; overlapping throws", () => {
+    on();
+    const inMain = cmd("t.k.main", { windows: "main", shortcut: "Ctrl+Alt+J" });
+    const inPanel = cmd("t.k.panel", { windows: ["panel"], shortcut: "Ctrl+Alt+J" });
+    offs.push(registerCommand(inMain), registerCommand(inPanel));
+    const key = { key: "j", code: "KeyJ", ctrlKey: true, altKey: true } as KeyboardEvent;
+    expect(matchShortcut(key, MAIN_WINDOW)?.id).toBe("t.k.main");
+    expect(matchShortcut(key, "panel:1")?.id).toBe("t.k.panel");
+    expect(matchShortcut(key, SETTINGS)).toBeUndefined();
+    expect(() => registerCommand(cmd("t.k.any", { shortcut: "Ctrl+Alt+J" }))).toThrow(
+      /already bound/,
+    );
+    expect(() =>
+      registerCommand(cmd("t.k.both", { windows: ["main", "panel"], shortcut: "Ctrl+Alt+J" })),
+    ).toThrow(/already bound/);
+  });
+
+  it("a shortcut runs in the window it was pressed in", async () => {
+    on();
+    let ranIn: string | undefined;
+    const c = cmd("t.where", {
+      shortcut: "Ctrl+Alt+H",
+      run: () => {
+        ranIn = currentWindowKey();
+      },
+    });
+    offs.push(registerCommand(c));
+    const win = new EventTarget();
+    offs.push(installKeyHandler(win as unknown as Window, "panel:1"));
+    const e = Object.assign(new Event("keydown", { cancelable: true }), {
+      key: "h",
+      code: "KeyH",
+      ctrlKey: true,
+      altKey: true,
+      shiftKey: false,
+      metaKey: false,
+      repeat: false,
+    });
+    win.dispatchEvent(e);
+    await Promise.resolve();
+    expect(ranIn).toBe("panel:1");
   });
 });

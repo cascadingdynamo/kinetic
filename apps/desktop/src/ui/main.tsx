@@ -1,6 +1,8 @@
 /** The UI window's page: mounts the shell frame into #root. Styles come from ui.css (look/). */
 // First: the test input hooks must see input before any app module's listeners (test hooks only).
+
 import { testInput } from "./test-input.js";
+import { MAIN_WINDOW } from "./window-scope.js";
 import "./look/index.css";
 import { createElement, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
@@ -102,7 +104,11 @@ exposeForTests("__kineticTest", {
   /** New Project: open it as File → New Project… will, and add a template to this page's
       registry (an `<owner>.<name>` id; main does not know it, so Create refuses it);
       `addTemplates(n)` adds `test.t1`… to the page's and main's registries (Create works). */
-  newProject: { open: () => setOverlay("newProject"), registerTemplate, addTemplates },
+  newProject: {
+    open: () => setOverlay("newProject", { in: MAIN_WINDOW }),
+    registerTemplate,
+    addTemplates,
+  },
   /** For a test panel's component (or tab badge), written in page script: React's createElement
       and useSyncExternalStore, and kit parts; and the focus fallback's topmost dialog, for a test
       on dialogs built in the page. */

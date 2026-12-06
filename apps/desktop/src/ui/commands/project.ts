@@ -3,6 +3,7 @@
  * ones through the recent projects provider (it claims `file.openRecent.*`), registered and
  * removed with them.
  */
+
 import { t, userText } from "../../shared/strings/index.js";
 import { registerCommandFamily } from "../palette/commands-provider.js";
 import {
@@ -14,6 +15,7 @@ import {
   subscribeRecent,
 } from "../project.js";
 import { useStore } from "../store.js";
+import { MAIN_WINDOW } from "../window-scope.js";
 import { setOverlay } from "./overlays.js";
 import { type Command, registerCommand } from "./registry.js";
 
@@ -34,7 +36,8 @@ export function registerProjectCommands(): () => void {
       category: "File",
       shortcut: "Ctrl+N",
       opens: true,
-      run: () => setOverlay("newProject"),
+      // the start screen's dialog: the main window's
+      run: () => setOverlay("newProject", { in: MAIN_WINDOW }),
     },
     {
       id: "file.open",

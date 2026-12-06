@@ -13,6 +13,7 @@
  *   ending (`endRun`, strict; it asks the page to save what it holds, shell/app-ending.ts) and
  *   starts Kinetic again. Never on its own.
  */
+
 import { useSyncExternalStore } from "react";
 import type { AnySettingDef } from "../../shared/settings/types.js";
 import { listText, t, type UiText, userText } from "../../shared/strings/index.js";
@@ -20,6 +21,7 @@ import { getOverlay } from "../commands/overlays.js";
 import { type ConfirmAfterwards, confirm, type HandedOff } from "../look/kit/confirm.js";
 import { onEnding } from "../shell/app-ending.js";
 import { useStore } from "../store.js";
+import { MAIN_WINDOW } from "../window-scope.js";
 import { sayFollowUp } from "./feedback.js";
 import {
   getValue,
@@ -97,7 +99,7 @@ export function promptAfterSettings(atOpen: readonly AnySettingDef[]): void {
   const then = undecided(atOpen);
   const same = now.length === then.length && now.every((d) => then.includes(d));
   if (now.length === 0 || same) return;
-  if (getOverlay() !== null) return;
+  if (getOverlay(MAIN_WINDOW) !== null) return;
   showRestartPrompt();
 }
 

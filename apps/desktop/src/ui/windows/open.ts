@@ -10,10 +10,11 @@
  */
 import type { KineticBridge } from "../../shared/bridge.js";
 import { type SavedPlace, WINDOW_KEY } from "../../shared/windows.js";
+import { MAIN_WINDOW, windowClosed } from "../window-scope.js";
 import { getWindowKind, onWindowKindRemoved, type WindowKind } from "./registry.js";
 
 /** The main window's key (never an extra window's). */
-export const MAIN_WINDOW = "main";
+export { MAIN_WINDOW };
 
 /** The page every extra window loads (served with the UI's CSP; no script of its own). */
 export const WINDOW_URL = "kinetic-ui://app/window.html";
@@ -164,11 +165,13 @@ export function createWindowLayer(deps: WindowLayerDeps): WindowLayer {
       // found by a read, which may be a render: unmounting a root inside a render is an error
       queueMicrotask(() => {
         unmount();
+        windowClosed(key);
         notify();
       });
       return;
     }
     unmount();
+    windowClosed(key);
     notify();
   };
 

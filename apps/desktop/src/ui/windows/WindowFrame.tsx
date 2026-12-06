@@ -1,9 +1,11 @@
 /**
  * What every extra window mounts (ADR 0016): the kind's component, plus the window's own key
- * handling, keystroke and focus tracking (each window's keys and focus are its own document's),
- * and `hostWindowContext`, so a component below that asks `useHostWindow()` gets this window. The frame is
- * plumbing only: the title area, the palette and toasts of a `"tool"` window come later (plan
- * Tasks 5, 6 and 9); a `"bare"` window (the clean preview) gets nothing but its component.
+ * handling (the shortcuts of this window's scope, `Command.windows`), keystroke and focus
+ * tracking (each window's keys and focus are its own document's), and `hostWindowContext`, so a
+ * component below that asks `useHostWindow()` gets this window. A `"tool"` window also gets its
+ * own command overlays (the palette, Ctrl+K), its own toasts and the blocked layer while a
+ * question in another window holds (`BlockedScrim`); its title area comes later (plan Tasks 6
+ * and 9). A `"bare"` window (the clean preview) gets its keys and the blocked layer only.
  */
 
 import { useEffect } from "react";
@@ -11,6 +13,10 @@ import { installKeyHandler } from "../commands/registry.js";
 import { trackFocusModality } from "../look/kit/focus-modality.js";
 import { hostWindowContext } from "../look/kit/host-window.js";
 import { trackKeystrokes } from "../look/kit/keystroke.js";
+import { BlockedScrim, useBlocked } from "../shell/BlockedScrim.js";
+import { Overlays } from "../shell/Overlays.js";
+import { Toasts } from "../shell/Toasts.js";
+import { useStore } from "../store.js";
 import type { WindowKind } from "./registry.js";
 import "./windows.css";
 
@@ -30,14 +36,21 @@ export function WindowFrame({
   useEffect(() => {
     trackFocusModality(win);
     trackKeystrokes(win);
-    return installKeyHandler(win);
-  }, [win]);
+    return installKeyHandler(win, windowKey);
+  }, [win, windowKey]);
+  const blocked = useBlocked(windowKey);
+  const toasts = useStore((s) => s.toasts);
+  const dismiss = useStore((s) => s.dismissToast);
   const Content = kind.component;
+  const tool = kind.chrome === "tool";
   return (
     <hostWindowContext.Provider value={win}>
-      <div className="k-window" data-chrome={kind.chrome}>
+      <div className="k-window" data-chrome={kind.chrome} inert={blocked}>
         <Content {...(props as object)} windowKey={windowKey} />
+        {tool && <Overlays windowKey={windowKey} />}
+        {tool && <Toasts toasts={toasts} onDismiss={dismiss} windowKey={windowKey} />}
       </div>
+      <BlockedScrim windowKey={windowKey} />
     </hostWindowContext.Provider>
   );
 }

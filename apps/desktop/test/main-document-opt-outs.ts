@@ -25,10 +25,8 @@ const APP_WIDE =
   "app-wide: the design tokens on <html> (copied to every window) and the reduced-motion " +
   "preference read the same in every window.";
 const START_SCREEN =
-  "the New Project dialog is the main window's (its start screen); dialogs in the window that " +
-  "asked come with plan Task 5.";
-const PALETTE =
-  "the palette is the main window's until plan Task 11 (the palette in every window).";
+  "the New Project dialog is the main window's (its start screen): it opens there whichever " +
+  "window asks (commands/project.ts).";
 const PREVIEW =
   "the Preview panel in another window (its full screen, pixels and focus) is plan Task 10 " +
   "(every panel works in a pop-out).";
@@ -39,7 +37,6 @@ const SETTINGS = "Settings moves into its own window in plan Task 6; its dialog 
 const SHELL =
   "the main window's own shell (the dock's compact hint and preset field, the file drop over " +
   "it, its status bar): drawn only in the main window.";
-const TOASTS = "toasts are raised in the window that is current from plan Task 5 on.";
 const MAIN_TIMERS =
   "a timer, not a window fact: main-realm timers keep time in every window " +
   "(backgroundThrottling off, ADR 0016).";
@@ -219,11 +216,6 @@ export const MAIN_DOCUMENT_OPT_OUTS: MainDocumentOptOut[] = [
     reason: START_SCREEN,
   },
   {
-    file: `${UI}/palette/Palette.tsx`,
-    line: 'const input = document.querySelector<HTMLInputElement>("[data-palette] input");',
-    reason: PALETTE,
-  },
-  {
     file: `${UI}/panels/preview/PreviewPanel.tsx`,
     line: "{createPortal(body, document.body)}",
     reason: PREVIEW,
@@ -378,20 +370,5 @@ export const MAIN_DOCUMENT_OPT_OUTS: MainDocumentOptOut[] = [
     file: `${UI}/shell/Toasts.tsx`,
     line: "clearTimeout: (h) => window.clearTimeout(h as number),",
     reason: MAIN_TIMERS,
-  },
-  {
-    file: `${UI}/shell/Toasts.tsx`,
-    line: 'const [on, setOn] = useState(() => document.body.hasAttribute("data-dragging"));',
-    reason: TOASTS,
-  },
-  {
-    file: `${UI}/shell/Toasts.tsx`,
-    line: 'const read = () => setOn(document.body.hasAttribute("data-dragging"));',
-    reason: TOASTS,
-  },
-  {
-    file: `${UI}/shell/Toasts.tsx`,
-    line: 'watch.observe(document.body, { attributes: true, attributeFilter: ["data-dragging"] });',
-    reason: TOASTS,
   },
 ];

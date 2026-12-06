@@ -24,7 +24,8 @@ export type OverlayId = keyof OverlayIds & string;
 export interface OverlayDef {
   id: OverlayId;
   /** Mounted for as long as it is registered; `open` while it is the open overlay. */
-  component: FC<{ open: boolean }>;
+  /** Drawn in each app window; `windowKey` is the window it is drawn in (its own overlay state). */
+  component: FC<{ open: boolean; windowKey: string }>;
 }
 
 const overlays = new Map<string, OverlayDef>();

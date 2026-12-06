@@ -7,14 +7,21 @@
  * can expire unseen: the timers pause and start again after the drop, and a toast raised during
  * the drag joins the stack only after it, so its announcement is heard (a hidden live region is
  * silent).
+ *
+ * Each app window shows its own toasts: a toast stays in the window it was raised in (`in`, the
+ * store) and goes with it (ADR 0016).
  */
 import { useEffect, useRef, useState } from "react";
+import { hostWindow, useHostDocument } from "../look/kit/host-window.js";
 import { Toast, type ToastAction, ToastStack, type ToastTone } from "../look/kit/Toast.js";
 import type { Text } from "../look/kit/text.js";
+import { MAIN_WINDOW } from "../window-scope.js";
 import { createToastTimers } from "./toast-timers.js";
 
 export interface ToastEntry {
   id: number;
+  /** The app window it shows in. */
+  in: string;
   text: Text<"toast">;
   tone?: ToastTone;
   /** A toast with actions waits for an answer: it does not time out. */
@@ -40,36 +47,53 @@ function usePause(reason: string, on: boolean): void {
 }
 
 export interface ToastsProps {
+  /** Every window's toasts; this window's are shown. */
   toasts: ToastEntry[];
   onDismiss: (id: number) => void;
+  /** The window it is drawn in. */
+  windowKey: string;
+}
+
+/** The toasts of the window `windowKey`. */
+export function toastsIn<T extends { in: string }>(toasts: readonly T[], windowKey: string): T[] {
+  return toasts.filter((t) => t.in === windowKey);
 }
 
 /** The toasts to show: during a drag only those already shown when it began (`held`). */
-export function shownToasts(toasts: ToastEntry[], held: ReadonlySet<number> | null): ToastEntry[] {
+export function shownToasts<T extends { id: number }>(
+  toasts: T[],
+  held: ReadonlySet<number> | null,
+): T[] {
   return held ? toasts.filter((t) => held.has(t.id)) : toasts;
 }
 
-/** True while a panel is dragged: the page marks the body `data-dragging` (layout/api.ts). */
+/** True while a panel is dragged in this window: the page marks its body `data-dragging`
+    (layout/api.ts; only the main window has the dock). */
 function useDragging(): boolean {
-  const [on, setOn] = useState(() => document.body.hasAttribute("data-dragging"));
+  const doc = useHostDocument();
+  const [on, setOn] = useState(() => doc.body.hasAttribute("data-dragging"));
   useEffect(() => {
-    const read = () => setOn(document.body.hasAttribute("data-dragging"));
-    const watch = new MutationObserver(read);
-    watch.observe(document.body, { attributes: true, attributeFilter: ["data-dragging"] });
+    const read = () => setOn(doc.body.hasAttribute("data-dragging"));
+    const watch = new (hostWindow(doc).MutationObserver)(read);
+    watch.observe(doc.body, { attributes: true, attributeFilter: ["data-dragging"] });
     read();
     return () => watch.disconnect();
-  }, []);
+  }, [doc]);
   return on;
 }
 
-export function Toasts({ toasts, onDismiss }: ToastsProps) {
+export function Toasts({ toasts: all, onDismiss, windowKey }: ToastsProps) {
+  const toasts = toastsIn(all, windowKey);
   const [hovered, setHovered] = useState(false);
   const dragging = useDragging();
   const held = useRef<Set<number> | null>(null);
   if (dragging && !held.current) held.current = new Set(toasts.map((t) => t.id));
   if (!dragging) held.current = null;
-  usePause("hover", hovered);
-  usePause("drag", dragging);
+  // one window's pointer or drag pauses every toast's timer (one clock, generous); each window
+  // pauses under its own name (the main window's are plain "hover" and "drag")
+  const tag = windowKey === MAIN_WINDOW ? "" : `:${windowKey}`;
+  usePause(`hover${tag}`, hovered);
+  usePause(`drag${tag}`, dragging);
   return (
     <ToastStack onPointerEnter={() => setHovered(true)} onPointerLeave={() => setHovered(false)}>
       {shownToasts(toasts, held.current).map((t) => (

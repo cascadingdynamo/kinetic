@@ -19,9 +19,15 @@
 
 import { mainWindow } from "./host-window.js";
 
-/** The keys held now, by `code` (the key's place, the same in all three events). */
-const held = new Set<string>();
-/** The keys whose rest is dropped, until each one's keyup. */
+/** The keys each window has seen go down and not up yet, by `code` (the key's place, the same in
+    all three events). A window's own: its blur clears only its keys. */
+const heldSets = new Set<Set<string>>();
+const tracked = new WeakSet<object>();
+/**
+ * The keys whose rest is dropped, until each one's keyup (or a new press of it): a keystroke's,
+ * not a window's, so its rest is dropped in whichever window it lands (a command that moved the
+ * focus to another window, review T2).
+ */
 const ending = new Set<string>();
 /**
  * A keypress with no `code` (some synthetic input) can't be matched to its key: only the first one
@@ -29,14 +35,20 @@ const ending = new Set<string>();
  * or keyup, too).
  */
 let codelessPending = false;
-const tracked = new WeakSet<object>();
 /** Modifiers act only with another key: theirs is never dropped (a drag may watch Shift's keyup). */
 const MODIFIERS = new Set(["Shift", "Control", "Alt", "AltGraph", "Meta", "CapsLock", "OS"]);
 
-/** Starts tracking on `win` (capture listeners, so they run before anything else). Idempotent. */
+/**
+ * Starts tracking on `win` (capture listeners, so they run before anything else). Idempotent.
+ * A keyup or a repeat in a window that never saw its key go down (the focus moved there mid-
+ * keystroke) is the rest of a keystroke that began elsewhere: its default is dropped, so Space
+ * let go over a button there clicks nothing.
+ */
 export function trackKeystrokes(win: Window): void {
   if (tracked.has(win)) return;
   tracked.add(win);
+  const held = new Set<string>();
+  heldSets.add(held);
   const drop = (e: Event) => {
     e.preventDefault();
     e.stopImmediatePropagation();
@@ -45,12 +57,14 @@ export function trackKeystrokes(win: Window): void {
     "keydown",
     (e) => {
       codelessPending = false;
+      const modifier = MODIFIERS.has(e.key);
+      if (e.repeat && !modifier && !held.has(e.code)) return drop(e);
       if (ending.has(e.code)) {
         if (e.repeat) return drop(e);
         // a new press (its keyup was missed): it acts
         ending.delete(e.code);
       }
-      if (!MODIFIERS.has(e.key)) held.add(e.code);
+      if (!modifier) held.add(e.code);
     },
     true,
   );
@@ -69,24 +83,30 @@ export function trackKeystrokes(win: Window): void {
     "keyup",
     (e) => {
       codelessPending = false;
-      held.delete(e.code);
+      const saw = held.delete(e.code);
       // its default (Space clicks a focused button) is dropped; listeners still hear the key go up
-      if (ending.delete(e.code)) e.preventDefault();
+      if (ending.delete(e.code) || (!saw && !MODIFIERS.has(e.key))) e.preventDefault();
     },
     true,
   );
   // keys let go while the window was away send no keyup here
   win.addEventListener("blur", () => {
     held.clear();
-    ending.clear();
     codelessPending = false;
   });
+  // a window that is gone holds nothing
+  win.addEventListener("pagehide", () => heldSets.delete(held));
 }
 
 /** Drops the rest of every keystroke under way: its keypress, its repeats, its keyup's default. */
 export function endHeldKeystrokes(): void {
-  for (const code of held) ending.add(code);
-  if (held.size === 0) return;
+  let any = false;
+  for (const held of heldSets)
+    for (const code of held) {
+      ending.add(code);
+      any = true;
+    }
+  if (!any) return;
   codelessPending = true;
   setTimeout(() => {
     codelessPending = false;

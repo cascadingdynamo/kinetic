@@ -8,40 +8,68 @@
  *
  * The same hold is the app's modality: while a question is open nothing else in the app is usable
  * (`modalOpen()`: the shortcut handler and the other global key listeners stand down; the native
- * modal dialog already blocks the pointer and the focus behind it). One place, so a second window
- * can join it later: it would register its holds here and report them to the others.
+ * modal dialog already blocks the pointer and the focus behind it). One place for every window:
+ * a hold remembers the window it was opened in (`heldIn()`), and every other window is blocked
+ * behind it (a scrim, its content inert: `shell/BlockedScrim.tsx`).
  *
  * Built once here, not by each caller: `confirm` registers its hold itself, and the shell tells
  * main while a hold is open (`onHeldChange`) so main holds the window's close too and sends the
  * page back a "close blocked" (`closeHeld()` again).
  */
+import { currentWindowKey } from "../../window-scope.js";
+
 interface Hold {
   focus: () => void;
+  /** The window it was opened in. */
+  in: string;
   /** Main holds the window's own close too (a question's hold); false for a hold that must never
       trap the window (see `holdClose`). */
   window: boolean;
 }
 const holds: Hold[] = [];
 const watchers = new Set<(held: boolean) => void>();
+const holdListeners = new Set<() => void>();
+const holdsChanged = () => {
+  for (const l of [...holdListeners]) l();
+};
 const windowHolds = () => holds.filter((h) => h.window).length;
 
 /**
- * Registers a hold: `focus` brings its question forward. Returns the release. A hold covers the
+ * Registers a hold: `focus` brings its question forward (its window too). Returns the release. A hold covers the
  * app's overlays, panels and shortcuts, and the window's own close too unless `window: false`:
  * a hold on work whose end is not in the page's hands (a create waiting on main) must not be able
  * to cancel the window's close and the quit for ever when main never answers; the close then runs
  * the one ending as usual.
  */
-export function holdClose(focus: () => void, o: { window?: boolean } = {}): () => void {
-  const hold: Hold = { focus, window: o.window !== false };
+export function holdClose(
+  focus: () => void,
+  o: { window?: boolean; in?: string } = {},
+): () => void {
+  const hold: Hold = { focus, in: o.in ?? currentWindowKey(), window: o.window !== false };
   const before = windowHolds();
   holds.push(hold);
   if (before === 0 && hold.window) for (const w of watchers) w(true);
+  holdsChanged();
   return () => {
     const i = holds.indexOf(hold);
     if (i < 0) return;
     holds.splice(i, 1);
     if (hold.window && windowHolds() === 0) for (const w of watchers) w(false);
+    holdsChanged();
+  };
+}
+
+/** The window the newest hold was opened in (`holdClose`'s `in`, else the window current then);
+    undefined while nothing holds. Every other window is blocked behind it. */
+export function heldIn(): string | undefined {
+  return holds.at(-1)?.in;
+}
+
+/** Calls `l` whenever a hold opens or ends (the blocked windows' scrims follow it). */
+export function subscribeHolds(l: () => void): () => void {
+  holdListeners.add(l);
+  return () => {
+    holdListeners.delete(l);
   };
 }
 

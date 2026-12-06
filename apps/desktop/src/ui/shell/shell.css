@@ -332,3 +332,12 @@
 .k-swap-word--off {
   visibility: hidden;
 }
+
+/* A window blocked by a question in another window (shell/BlockedScrim.tsx): a plain dim layer
+   over everything, nothing else in it. */
+.k-blocked {
+  position: fixed;
+  inset: 0;
+  z-index: var(--k-z-blocked);
+  background: var(--k-scrim);
+}

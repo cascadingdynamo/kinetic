@@ -231,7 +231,7 @@ describe("a palette entry per setting", () => {
     "every entry (project open: %s): its title finds it first, and it opens Settings on its section",
     async (open) => {
       projectOpen = open;
-      const shown = entries().filter(isAvailable);
+      const shown = entries().filter((c) => isAvailable(c));
       expect(shown.length).toBeGreaterThan(0);
       for (const c of shown) {
         const id = c.id.slice(settingCommandId("").length);

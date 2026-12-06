@@ -7,6 +7,7 @@
  * window layer is made here from the real bridge, `window.open` and the React mount.
  */
 import { onEndingInput } from "../shell/app-ending.js";
+import { MAIN_WINDOW, currentWindowKey as scopeCurrent, setWindowScope } from "../window-scope.js";
 import { mountWindow } from "./mount.js";
 import {
   type AppWindowRef,
@@ -15,9 +16,9 @@ import {
   type WindowLayer,
 } from "./open.js";
 
-export { MAIN_WINDOW } from "./open.js";
 export { registerWindowKind, type WindowKind } from "./registry.js";
 export type { AppWindowRef, OpenWindowOptions };
+export { MAIN_WINDOW };
 
 let layer: WindowLayer | undefined;
 
@@ -32,6 +33,13 @@ function windows(): WindowLayer {
     });
     // the ending blurs each window's focused field before the page saves (ADR 0016)
     onEndingInput(() => made.blurWindows());
+    // the shared parts (keys, overlays, toasts, questions) follow the window through this
+    setWindowScope({
+      current: () => made.currentWindowKey(),
+      kindOf: (key) => (key === MAIN_WINDOW ? MAIN_WINDOW : made.getWindow(key)?.kind),
+      documentOf: (key) => (key === MAIN_WINDOW ? document : made.getWindow(key)?.win.document),
+      focus: (key) => made.focusWindow(key),
+    });
     layer = made;
   }
   return layer;
@@ -60,9 +68,11 @@ export function listWindows(): readonly AppWindowRef[] {
 export function subscribeWindows(fn: () => void): () => void {
   return windows().subscribeWindows(fn);
 }
-/** The app window that had the focus last (`MAIN_WINDOW` when none has). */
+/** The app window the page acts in now: the one a key press is handled in, else the one that had
+    the focus last (`MAIN_WINDOW` when none has). */
 export function currentWindowKey(): string {
-  return windows().currentWindowKey();
+  windows();
+  return scopeCurrent();
 }
 export function keepOnTop(key: string): boolean {
   return windows().keepOnTop(key);

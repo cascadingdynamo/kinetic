@@ -8,6 +8,7 @@
  * sits first on the right side (before the sandbox warning), which grows leftward, so its coming
  * and going never moves another item.
  */
+
 import { useEffect, useRef, useState } from "react";
 import { useOverlay } from "../commands/overlays.js";
 import type { KineticApi, Unregister } from "../extension-api/index.js";
@@ -15,6 +16,7 @@ import { RestartIcon } from "../look/icons.js";
 import { Badge } from "../look/kit/Badge.js";
 import { BadgeGroup } from "../look/kit/BadgeGroup.js";
 import { Announce } from "../look/kit/VisuallyHidden.js";
+import { MAIN_WINDOW } from "../window-scope.js";
 import { pendingWords, showRestartPrompt, useRestartPending } from "./restart.js";
 
 function RestartStatus() {
@@ -23,7 +25,8 @@ function RestartStatus() {
   // What the live region says: a change made while Settings is open is not said (the restart
   // question says it when Settings closes); one made with it closed is (a value set back, an
   // agent's change).
-  const overlay = useOverlay();
+  // Settings opens in the main window (commands/overlays.ts, `openSettings`)
+  const overlay = useOverlay(MAIN_WINDOW);
   const known = useRef(words);
   const [spoken, setSpoken] = useState("");
   useEffect(() => {

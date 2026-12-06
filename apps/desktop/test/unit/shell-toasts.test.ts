@@ -105,3 +105,32 @@ describe("the toast timers", () => {
     expect(c).not.toHaveBeenCalled();
   });
 });
+
+describe("a toast stays in its window (plan Task 5)", () => {
+  it("is raised in the current window, shown only there, and goes with that window", async () => {
+    const { useStore } = await import("../../src/ui/store.js");
+    const { MAIN_WINDOW, setWindowScope, windowClosed } = await import(
+      "../../src/ui/window-scope.js"
+    );
+    const { toastsIn } = await import("../../src/ui/shell/Toasts.js");
+    let current = "panel:1";
+    const off = setWindowScope({
+      current: () => current,
+      kindOf: (k) => k,
+      documentOf: () => undefined,
+      focus: () => {},
+    });
+    useStore.setState({ toasts: [] });
+    useStore.getState().toast(userText("in the pop-out"));
+    current = MAIN_WINDOW;
+    useStore.getState().toast(userText("in main"));
+    const all = useStore.getState().toasts;
+    expect(toastsIn(all, "panel:1").map((t) => t.text)).toEqual(["in the pop-out"]);
+    expect(toastsIn(all, MAIN_WINDOW).map((t) => t.text)).toEqual(["in main"]);
+    // closing the window drops its toasts; none moves to main
+    windowClosed("panel:1");
+    expect(useStore.getState().toasts.map((t) => t.text)).toEqual(["in main"]);
+    off();
+    useStore.setState({ toasts: [] });
+  });
+});

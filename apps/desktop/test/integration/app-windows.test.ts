@@ -10,10 +10,16 @@ import { PNG } from "pngjs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   type AppHarness,
+  charOf,
+  clickOn,
+  EXAMPLE_PROJECT,
   INPUT_WAIT_MS,
+  type KeyModifier,
   launchApp,
   newProfileDir,
   OPEN_WAIT_MS,
+  press,
+  type WindowDriver,
 } from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
 import { realExtraWindows } from "./extra-windows.js";
@@ -409,5 +415,128 @@ describe("the window registry", () => {
     await app.win("test.one").input({ type: "keyDown", keyCode: "Shift" });
     await app.win("test.one").input({ type: "keyUp", keyCode: "Shift" });
     await app.waitFor(`${W}.current() === "test.one"`);
+  });
+});
+
+/** One key press in an extra window, as `press` sends one to the main window. */
+async function pressIn(w: WindowDriver, keyCode: string, modifiers: KeyModifier[] = []) {
+  const ch = charOf(keyCode, modifiers);
+  // raw-key: `press` drives the main window's page; this is the same press, sent to another window
+  await w.input({ type: "keyDown", keyCode, modifiers });
+  if (ch !== undefined) await w.input({ type: "char", keyCode: ch, modifiers });
+  await w.input({ type: "keyUp", keyCode, modifiers });
+}
+
+/** Opens a test window and gives it the focus (it is the current window then). */
+async function openFocused(a: AppHarness, key: string) {
+  await open(a, key);
+  // raw-key: a lone Shift sent to the extra window focuses it, as the user's click would
+  await a.win(key).input({ type: "keyDown", keyCode: "Shift" });
+  await a.win(key).input({ type: "keyUp", keyCode: "Shift" });
+  await a.waitFor(`${W}.current() === ${JSON.stringify(key)}`);
+}
+
+const PALETTE_OPEN = "!!document.querySelector('[data-palette] input')";
+const BLOCKED = "!!document.querySelector('[data-blocked]')";
+const STORE = "window.__kineticPreview.store.getState()";
+
+// keys, overlays, toasts and questions are each window's own (plan Task 5); input reaches an
+// extra window only where it is a real one
+describe.skipIf(!realExtraWindows())("each window's keys, overlays, toasts and questions", () => {
+  it("Ctrl+K in a pop-out opens the palette there and not in main; Escape closes it there", async () => {
+    app = await launchApp({ size: [800, 600] });
+    await openFocused(app, "test.one");
+    const w = app.win("test.one");
+    await pressIn(w, "K", ["control"]);
+    await vi.waitFor(async () => expect(await w.ui(PALETTE_OPEN)).toBe(true), {
+      timeout: INPUT_WAIT_MS,
+    });
+    expect(await app.ui(PALETTE_OPEN)).toBe(false);
+    // the field took the keyboard in that window
+    expect(await w.ui("document.activeElement?.matches('[data-palette] input') ?? false")).toBe(
+      true,
+    );
+    await pressIn(w, "Escape");
+    await vi.waitFor(async () => expect(await w.ui(PALETTE_OPEN)).toBe(false), {
+      timeout: INPUT_WAIT_MS,
+    });
+    // Ctrl+K in main is main's own
+    press(app, "K", ["control"]);
+    await app.waitFor(PALETTE_OPEN);
+    expect(await w.ui(PALETTE_OPEN)).toBe(false);
+  });
+
+  it("a question in Settings holds the main window's close and its keys", async () => {
+    app = await launchApp({ size: [1000, 700], folder: EXAMPLE_PROJECT });
+    await app.waitFor(`${STORE}.project?.name === "hello-short"`, {
+      timeoutMs: 15000,
+      label: "the project loaded",
+    });
+    await openFocused(app, "settings.test");
+    const w = app.win("settings.test");
+    // asked while the test window is current: it shows there
+    await app.ui(
+      "void window.__kineticTest.confirm({ title: 'Discard?', action: 'Discard' }).then((y) => { window.__answer = y; }); true",
+    );
+    await vi.waitFor(
+      async () =>
+        expect(await w.ui("!!document.querySelector('dialog[open] [data-confirm-cancel]')")).toBe(
+          true,
+        ),
+      { timeout: INPUT_WAIT_MS },
+    );
+    expect(await app.ui("!!document.querySelector('[data-confirm-cancel]')")).toBe(false);
+    // main is blocked: a dim layer, its content inert
+    await app.waitFor(BLOCKED);
+    expect(await app.ui("document.querySelector('.k-app').inert")).toBe(true);
+    expect(await w.ui(BLOCKED)).toBe(false);
+    // Ctrl+K and Space in main do nothing
+    press(app, "K", ["control"]);
+    press(app, "Space");
+    await app.settle();
+    expect(await app.ui(PALETTE_OPEN)).toBe(false);
+    expect(await app.ui(`${STORE}.playback.playing`)).toBe(false);
+    // main's X is held, and the question comes forward in its window
+    expect(await app.closeWindow()).toBe(true);
+    await app.waitFor(`${W}.closeBlocked.length > 0`);
+    await vi.waitFor(async () => expect(await w.focused()).toBe(true), { timeout: INPUT_WAIT_MS });
+    // a click on main's layer brings the question's window forward, the focus in the question
+    await clickOn(app, "[data-blocked]");
+    await vi.waitFor(async () => expect(await w.focused()).toBe(true), { timeout: INPUT_WAIT_MS });
+    expect(await w.ui("document.activeElement?.hasAttribute('data-confirm-cancel') ?? false")).toBe(
+      true,
+    );
+    // answered: main is free again
+    await w.ui("document.querySelector('[data-confirm-cancel]').click()");
+    await app.waitFor("window.__answer === false");
+    await app.waitFor(`!${BLOCKED}`);
+    expect(await app.ui("document.querySelector('.k-app').inert")).toBe(false);
+  });
+
+  it("a toast raised by a command run in a pop-out shows there, and goes with it", async () => {
+    app = await launchApp({ size: [800, 600] });
+    await app.ui(`window.__kineticTest.commands.registerCommand({
+      id: "test.toast",
+      title: "Toast",
+      category: "View",
+      shortcut: "Ctrl+Alt+T",
+      run: () => window.__kineticPreview.store.getState().toast("From the pop-out"),
+    }); true`);
+    await openFocused(app, "test.one");
+    const w = app.win("test.one");
+    const TOAST = "[...document.querySelectorAll('.k-toast-text')].map((t) => t.textContent)";
+    await pressIn(w, "T", ["control", "alt"]);
+    await vi.waitFor(async () => expect(await w.ui(TOAST)).toEqual(["From the pop-out"]), {
+      timeout: INPUT_WAIT_MS,
+    });
+    expect(await app.ui(TOAST)).toEqual([]);
+    // closing the window drops its toasts; none moves to main
+    await app.ui(`${W}.close("test.one")`);
+    await vi.waitFor(async () => expect(await app?.windows()).toEqual([]), {
+      timeout: INPUT_WAIT_MS,
+    });
+    expect(await app.ui(`${STORE}.toasts.length`)).toBe(0);
+    await app.settle();
+    expect(await app.ui(TOAST)).toEqual([]);
   });
 });

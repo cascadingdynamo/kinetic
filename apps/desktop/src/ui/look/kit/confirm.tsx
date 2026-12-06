@@ -15,8 +15,10 @@
  * applies after a restart). It is unticked to start; ticked, it runs once the action has, with the
  * dialog still busy (`settledAnswer`).
  *
- * Nothing needs mounting: the first call makes its own host in the page. One question at a time
- * (a second call waits for the first). Cancel has the focus first, so a stray Enter or Space does
+ * Nothing needs mounting: the first call makes its own host in the page. It shows in the app window
+ * that was current when it was asked (ADR 0016), and blocks every other window until answered
+ * (close-guard.ts, `heldIn`); a window that closes with its question open answers it Cancel. One
+ * question at a time (a second call waits for the first). Cancel has the focus first, so a stray Enter or Space does
  * nothing; Enter acts on the focused button only.
  *
  * "Don't ask again" appears only on `confirmEdit`, i.e. only for edits that Ctrl+Z can undo.
@@ -38,6 +40,12 @@ import { applyOp, type ChangeBy } from "../../history.js";
 import { saveSetting } from "../../settings/feedback.js";
 import { getValue } from "../../settings/registry.js";
 import { beginWork } from "../../settled.js";
+import {
+  currentWindowKey,
+  focusAppWindow,
+  onWindowClosed,
+  windowDocument,
+} from "../../window-scope.js";
 import { ConfirmDialog, type ConfirmDialogProps } from "./ConfirmDialog.js";
 import { holdClose } from "./close-guard.js";
 import { hostDocument } from "./host-window.js";
@@ -174,9 +182,8 @@ let last: Promise<unknown> = Promise.resolve();
 /** Each question is a new one: its box starts unticked, whatever the last one left. */
 let asked = 0;
 
-/** The question host in `doc`: questions show in the main window's document for now; the
-    window that asked comes with the per-window questions (plan Task 5). */
-function host(doc: Document = hostDocument(null)): { root: Root; el: HTMLElement } {
+/** The question host in `doc` (the document of the window that asked). */
+function host(doc: Document): { root: Root; el: HTMLElement } {
   const had = roots.get(doc);
   if (had) return had;
   const el = doc.createElement("div");
@@ -249,22 +256,59 @@ function Question({
   );
 }
 
-/** Shows the question; resolves with the answer once the dialog has closed (so the focus is back
-    and the page behind it is no longer inert before the caller acts or anything is said). */
-async function show(options: ConfirmOptions, optionLabel?: Text<"label">): Promise<Answer> {
-  const { root: r, el } = host();
+/** Shows the question in the window `at`; resolves with the answer once the dialog has closed (so
+    the focus is back and the page behind it is no longer inert before the caller acts or anything
+    is said). */
+async function show(
+  at: string,
+  options: ConfirmOptions,
+  optionLabel?: Text<"label">,
+): Promise<Answer> {
+  const doc = windowDocument(at) ?? hostDocument(null);
+  const { root: r, el } = host(doc);
   const key = ++asked;
-  // while it is open, whatever opened it can't close; a close attempt brings it forward
-  const release = holdClose(() => {
-    if (!el.contains(el.ownerDocument.activeElement))
-      el.querySelector<HTMLElement>("[data-confirm-cancel]")?.focus();
-  });
+  // while it is open, whatever opened it can't close; a close attempt brings it (and its window)
+  // forward
+  const release = holdClose(
+    () => {
+      focusAppWindow(at);
+      if (!el.contains(el.ownerDocument.activeElement))
+        el.querySelector<HTMLElement>("[data-confirm-cancel]")?.focus();
+    },
+    { in: at },
+  );
+  let gone = false;
   const answer = await new Promise<Answer>((resolve) => {
+    // its window closed under it (the ending, a crash of its kind): Cancel, and nothing to close
+    const offClosed = onWindowClosed((k) => {
+      if (k !== at) return;
+      gone = true;
+      offClosed();
+      resolve({ yes: false, ticked: false, says: [] });
+    });
     r.render(
-      <Question key={key} options={options} optionLabel={optionLabel} open onAnswer={resolve} />,
+      <Question
+        key={key}
+        options={options}
+        optionLabel={optionLabel}
+        open
+        onAnswer={(a) => {
+          offClosed();
+          resolve(a);
+        }}
+      />,
     );
   });
   release();
+  if (gone) {
+    roots.delete(doc);
+    try {
+      r.unmount();
+    } catch {
+      // its document is gone with the window
+    }
+    return answer;
+  }
   await new Promise<void>((closed) => {
     r.render(
       <Question
@@ -300,8 +344,9 @@ function queued<T>(run: () => Promise<T>): Promise<T> {
 
 /** Asks `options.title`; resolves true when the action is chosen, false for anything else. */
 export function confirm(options: ConfirmOptions): Promise<boolean> {
+  const at = currentWindowKey();
   return queued(async () => {
-    const { yes, error, says } = await show(options, options.afterwards?.label);
+    const { yes, error, says } = await show(at, options, options.afterwards?.label);
     if (error !== undefined) throw error;
     sayAll(says);
     return yes;
@@ -313,12 +358,14 @@ export function confirm(options: ConfirmOptions): Promise<boolean> {
     can't gate something else. */
 export function confirmEdit(options: ConfirmEditOptions): Promise<void> {
   const { edit, by = "you", askSetting: def, ...question } = options;
+  const at = currentWindowKey();
   return queued(async () => {
     if (def !== undefined && getValue(def.id) === false) {
       await applyOp(edit, by);
       return;
     }
     const { yes, ticked } = await show(
+      at,
       question,
       def !== undefined ? t("kit.confirm.dontAsk") : undefined,
     );

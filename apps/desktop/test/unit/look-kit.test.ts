@@ -807,6 +807,8 @@ export function extensionCssFindings(name: string, css: string): string[] {
 
 /** Opt-outs: `"<path>: <source line>": "<reason>"`. */
 const INTERACTIVE_OPT_OUTS: Record<string, OptOut> = {
+  "shell/BlockedScrim.tsx: <div":
+    "a pointer-only layer over a window blocked by a question elsewhere: its press brings the question forward; no role, as the window behind it is inert and the keyboard is in the question",
   "shell/MenuBar.tsx: <button":
     "the menu bar is one composite widget (roving arrow keys, click-to-close timing); becomes a kit MenuBar if a second menu bar appears",
   'palette/Palette.tsx: <div id={listId} role="listbox" aria-label={t("palette.list")} className="k-palette-list">':
@@ -1109,6 +1111,7 @@ describe("interactive elements", () => {
     expect(Object.keys(INTERACTIVE_OPT_OUTS).sort()).toEqual(
       [
         'palette/Palette.tsx: <div id={listId} role="listbox" aria-label={t("palette.list")} className="k-palette-list">',
+        "shell/BlockedScrim.tsx: <div",
         "shell/MenuBar.tsx: <button",
       ].sort(),
     );

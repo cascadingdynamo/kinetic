@@ -68,11 +68,15 @@ describe("a keystroke under way when an overlay opens", () => {
     expect(send(win, "keypress", ENTER)).toEqual({ reached: true, prevented: false });
   });
 
-  it("the window losing focus forgets what was held", () => {
+  // the key let go while the window was away sends no keyup here; the next press acts (the rest
+  // of the old keystroke may land in another window, so it is not forgotten on blur: review T2)
+  it("the window losing focus forgets what was held: the next press acts", () => {
     send(win, "keydown", ENTER);
     endHeldKeystrokes();
     win.dispatchEvent(new Event("blur"));
+    expect(send(win, "keydown", ENTER)).toEqual({ reached: true, prevented: false });
     expect(send(win, "keypress", ENTER)).toEqual({ reached: true, prevented: false });
+    expect(send(win, "keyup", ENTER)).toEqual({ reached: true, prevented: false });
   });
   it("a keypress without a code: only the first, in the same task, is dropped", () => {
     vi.useFakeTimers();
@@ -111,5 +115,55 @@ describe("a keystroke under way when an overlay opens", () => {
     expect(send(win, "keyup", A)).toEqual({ reached: true, prevented: false });
     expect(send(win, "keypress", ENTER)).toEqual({ reached: false, prevented: true });
     expect(send(win, "keyup", ENTER).prevented).toBe(true);
+  });
+});
+
+describe("a keystroke's rest stays in the window it started in (review T2)", () => {
+  let a: EventTarget;
+  let b: EventTarget;
+  beforeEach(() => {
+    a = new EventTarget();
+    b = new EventTarget();
+    trackKeystrokes(a as unknown as Window);
+    trackKeystrokes(b as unknown as Window);
+  });
+  afterEach(() => {
+    a.dispatchEvent(new Event("blur"));
+    b.dispatchEvent(new Event("blur"));
+  });
+
+  it("Enter held on a command that focuses another window acts nowhere there", () => {
+    send(a, "keydown", ENTER);
+    endHeldKeystrokes();
+    // the command focused window b: a blurs, the rest of the keystroke lands in b
+    a.dispatchEvent(new Event("blur"));
+    expect(send(b, "keypress", ENTER)).toEqual({ reached: false, prevented: true });
+    expect(send(b, "keydown", { ...ENTER, repeat: true })).toEqual({
+      reached: false,
+      prevented: true,
+    });
+    expect(send(b, "keyup", ENTER)).toEqual({ reached: true, prevented: true });
+    // a new press acts in b
+    expect(send(b, "keydown", ENTER)).toEqual({ reached: true, prevented: false });
+    expect(send(b, "keyup", ENTER)).toEqual({ reached: true, prevented: false });
+  });
+
+  it("the Space rule: a keyup in a window that never saw its keydown clicks nothing", () => {
+    const SPACE = { key: " ", code: "Space" };
+    send(a, "keydown", SPACE);
+    a.dispatchEvent(new Event("blur"));
+    expect(send(b, "keyup", SPACE)).toEqual({ reached: true, prevented: true });
+    // a modifier's keyup is never dropped
+    expect(send(b, "keyup", { key: "Shift", code: "ShiftLeft" })).toEqual({
+      reached: true,
+      prevented: false,
+    });
+  });
+
+  it("one window's blur leaves the other's keystroke under way", () => {
+    send(a, "keydown", ENTER);
+    b.dispatchEvent(new Event("blur"));
+    endHeldKeystrokes();
+    expect(send(a, "keypress", ENTER)).toEqual({ reached: false, prevented: true });
   });
 });
