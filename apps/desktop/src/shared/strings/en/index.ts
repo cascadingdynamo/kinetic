@@ -1,5 +1,7 @@
 import { appSettings } from "./app-settings.js";
 import { dock } from "./dock.js";
+import { engineComponents } from "./engine-components.js";
+import { engineModifiers } from "./engine-modifiers.js";
 import { errorsAndWrites } from "./errors-and-writes.js";
 import { layout } from "./layout.js";
 import { menus } from "./menus.js";
@@ -14,7 +16,8 @@ import { transferExtensions } from "./transfer-extensions.js";
 
 /**
  * The English strings by area file: the file name to its table. A key must be in one file only
- * (strings-split.test.ts names both files when it is in two); add a new area file here.
+ * (strings-split.test.ts names both files when it is in two); add a new area file here. The
+ * engine-* areas are generated from the built-ins' words (npm run docs:gen): edit the engine.
  */
 export const areas = {
   "app-settings": appSettings,
@@ -30,6 +33,8 @@ export const areas = {
   "output-checks": outputChecks,
   "new-project": newProject,
   palette: palette,
+  "engine-components": engineComponents,
+  "engine-modifiers": engineModifiers,
 } as const;
 
 /**
@@ -51,4 +56,6 @@ export const en = {
   ...outputChecks,
   ...newProject,
   ...palette,
+  ...engineComponents,
+  ...engineModifiers,
 } as const;
