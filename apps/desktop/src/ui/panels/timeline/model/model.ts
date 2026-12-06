@@ -6,10 +6,13 @@
  * is linear in the clips of the track it lands on, still well inside a pointer move's budget at
  * 5000 clips on one track (timeline-budget.test.ts).
  *
- * It reads a document as the operations do: what it can't read (a clip without an id or with a
- * fractional frame, a track of an unknown kind) is left out, never thrown over.
+ * The Timeline shows only what validation accepts; Live Checks names the rest. A clip it can't
+ * read (no id, a fractional or missing frame, a duration under 1, an id already used on an
+ * earlier track) and a track of an unknown kind are left out, never thrown over. Such a clip still
+ * takes up its frames where the operations would count it (`TrackBox.hidden`), so a drag's legal
+ * spot agrees with the refusal, and `unread` counts the clips left out.
  */
-import { eachKeyframeId } from "@kinetic/project";
+import { type ClipSpan, eachKeyframeId } from "@kinetic/project";
 import type { FrameRange } from "./frames.js";
 
 type Obj = Record<string, unknown>;
@@ -50,6 +53,12 @@ export interface TrackBox {
   /** Its clips by start. */
   readonly clips: readonly ClipBox[];
   /**
+   * The frames the track's unreadable clips still take up, as the operations count neighbours
+   * (`Number(from)`, `from + duration`), widened to whole frames: obstacles for a drag, never
+   * drawn or hit.
+   */
+  readonly hidden: readonly ClipSpan[];
+  /**
    * `reach[i]`: the latest end among `clips[0..i]`. It never goes down, so the first clip that
    * can reach into a range is found by a binary search even if a broken file overlaps clips.
    */
@@ -70,6 +79,8 @@ export interface TimelineModel {
   readonly edges: readonly Mark[];
   /** Every key a clip draws, by frame. */
   readonly keys: readonly Mark[];
+  /** How many clips the model couldn't read and left out (the trace of what it doesn't show). */
+  readonly unread: number;
 }
 
 /** The value path of a key at `path` in a clip (the walk's path, ending "keyframes", i, "id"). */
@@ -113,15 +124,35 @@ export function buildTimeline(doc: unknown): TimelineModel {
   const clips = new Map<string, ClipBox>();
   const edges: Mark[] = [];
   const keys: Mark[] = [];
+  let unread = 0;
   const raw = isObj(doc) && Array.isArray(doc.tracks) ? doc.tracks : [];
   for (const t of raw) {
     if (!isObj(t) || typeof t.id !== "string" || !Array.isArray(t.clips)) continue;
     if (t.kind !== "visual" && t.kind !== "audio") continue;
     const index = tracks.length;
     const boxes: ClipBox[] = [];
+    const hidden: ClipSpan[] = [];
     for (const c of t.clips) {
-      if (!isObj(c) || typeof c.id !== "string" || clips.has(c.id)) continue;
-      if (!isWhole(c.from, 0) || !isWhole(c.duration, 1)) continue;
+      if (
+        !isObj(c) ||
+        typeof c.id !== "string" ||
+        clips.has(c.id) ||
+        !isWhole(c.from, 0) ||
+        !isWhole(c.duration, 1)
+      ) {
+        unread++;
+        // the operations read a neighbour's frames with Number(): one that gives a span counts,
+        // widened to whole frames so a drag's spot stays whole (hard rule 1)
+        const from = isObj(c) ? Number(c.from) : Number.NaN;
+        const end = isObj(c) ? from + Number(c.duration) : Number.NaN;
+        if (end > from)
+          hidden.push({
+            id: isObj(c) ? String(c.id) : "",
+            from: Math.floor(from),
+            end: Math.ceil(end),
+          });
+        continue;
+      }
       const end = c.from + c.duration;
       const k = t.kind === "visual" ? keysOf(c, c.from, end) : { rows: [], keys: [] as KeyMark[] };
       const box: ClipBox = { id: c.id, track: index, from: c.from, end, ...k };
@@ -143,12 +174,13 @@ export function buildTimeline(doc: unknown): TimelineModel {
       locked: t.locked === true,
       index,
       clips: boxes,
+      hidden,
       reach,
     });
   }
   edges.sort(byFrame);
   keys.sort(byFrame);
-  return { tracks, clips, edges, keys };
+  return { tracks, clips, edges, keys, unread };
 }
 
 /** Counts the clips a query looks at (the windowing test's operation budget). */

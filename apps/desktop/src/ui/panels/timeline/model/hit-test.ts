@@ -2,20 +2,31 @@
  * What is under a point of the Timeline's lanes: a key's diamond, a clip's edge, a clip's body,
  * an empty stretch of a lane, or nothing. A diamond wins over the edge or body it sits on (it is
  * drawn on top), but only within `keyPx` of its centre both ways, so an edge stays grabbable
- * above and below a key at the clip's first frame.
+ * above and below a key at the clip's first frame. A diamond is whole: the left half of one on a
+ * clip's first frame, over the gap or the clip before, hits it too.
  *
  * An edge's grab zone is inside the clip, `edgePx` wide (a parameter: the density pick decides
  * it), shrunk to a third of the clip when the clip is narrower than three zones, so a short
  * clip's middle still moves it. Inside only: where two clips touch, the clip under the pointer
  * owns the edge, never its neighbour.
+ *
+ * On a broken file whose clips overlap, the clip that starts first owns the frames they share
+ * (`clipAtFrame`): one lying on top of a longer one can't be hit until the file is fixed.
  */
 import type { Point, View } from "../../../look/kit/viewport-math.js";
 import { frameUnderX, frameX, rawFrameAtX } from "./frames.js";
-import { keyY, type LaneDims, type LaneLayout, laneAtY } from "./lanes.js";
-import { type ClipBox, clipAtFrame, type TimelineModel } from "./model.js";
+import { keyY, type Lane, type LaneDims, type LaneLayout, laneAtY } from "./lanes.js";
+import { type ClipBox, clipAtFrame, type KeyMark, type TimelineModel } from "./model.js";
 
 export type Hit =
-  | { kind: "keyframe"; clip: string; key: string; track: string }
+  | {
+      kind: "keyframe";
+      clip: string;
+      key: string;
+      track: string;
+      /** The value the key keys, as the operations' value path (its row in an expanded clip). */
+      path: readonly string[];
+    }
   | { kind: "edge"; clip: string; edge: "start" | "end"; track: string }
   | { kind: "clip"; clip: string; track: string; frame: number }
   | { kind: "lane"; track: string; frame: number }
@@ -30,6 +41,18 @@ export interface HitOptions {
   expanded?: ReadonlySet<string>;
 }
 
+/** The index of the first of a clip's keys at or after `frame` (they are by frame). */
+function firstKeyFrom(keys: readonly KeyMark[], frame: number): number {
+  let lo = 0;
+  let hi = keys.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if ((keys[mid] as KeyMark).frame < frame) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
 /** The key of `c` on `row` (any row when undefined) whose diamond holds `x`, nearest first. */
 function keyNear(
   c: ClipBox,
@@ -37,19 +60,18 @@ function keyNear(
   x: number,
   keyPx: number,
   row: number | undefined,
-): string | undefined {
-  const lo = rawFrameAtX(v, x - keyPx);
+): KeyMark | undefined {
   const hi = rawFrameAtX(v, x + keyPx);
-  let best: { id: string; d: number } | undefined;
-  // a clip's keys are by frame: the ones in reach are a run
-  for (const k of c.keys) {
-    if (k.frame < lo) continue;
+  let best: { k: KeyMark; d: number } | undefined;
+  // the keys in reach are a run: find its start, stop past its end
+  for (let i = firstKeyFrom(c.keys, rawFrameAtX(v, x - keyPx)); i < c.keys.length; i++) {
+    const k = c.keys[i] as KeyMark;
     if (k.frame > hi) break;
     if (row !== undefined && k.row !== row) continue;
     const d = Math.abs(frameX(v, k.frame) - x);
-    if (d <= keyPx && (!best || d < best.d)) best = { id: k.id, d };
+    if (d <= keyPx && (!best || d < best.d)) best = { k, d };
   }
-  return best?.id;
+  return best?.k;
 }
 
 /** What is at viewport point `p` (x on the view, y from the lanes' top). */
@@ -66,22 +88,29 @@ export function hitTest(
   const track = li === undefined ? undefined : m.tracks[li];
   if (!lane || !track) return { kind: "none" };
   const frame = frameUnderX(v, p.x);
-  const empty: Hit = { kind: "lane", track: track.id, frame };
   const c = clipAtFrame(track, rawFrameAtX(v, p.x));
-  if (!c) return empty;
   const inRow = p.y - lane.y - dims.laneHeight;
-  if (inRow >= 0) {
-    // a value row: only an expanded clip has one
-    const row = Math.floor(inRow / dims.rowHeight);
-    if (!o.expanded?.has(c.id) || row >= c.rows.length) return empty;
-    const key = keyNear(c, v, p.x, o.keyPx, row);
-    if (key !== undefined && Math.abs(p.y - keyY(lane, dims, row)) <= o.keyPx)
-      return { kind: "keyframe", clip: c.id, key, track: track.id };
-    return { kind: "clip", clip: c.id, track: track.id, frame };
+  const row = inRow >= 0 ? Math.floor(inRow / dims.rowHeight) : undefined;
+  // a diamond: of the clip under the pointer, or of the next one when the pointer is within a
+  // diamond's reach of its start (the left half of a key on its first frame)
+  const next = clipAtFrame(track, rawFrameAtX(v, p.x + o.keyPx));
+  for (const k of next && next !== c ? [c, next] : [c]) {
+    const key = k && keyAt(k, lane, dims, v, p, o, row);
+    if (k && key)
+      return {
+        kind: "keyframe",
+        clip: k.id,
+        key: key.id,
+        track: track.id,
+        path: k.rows[key.row] ?? [],
+      };
   }
-  if (Math.abs(p.y - keyY(lane, dims)) <= o.keyPx) {
-    const key = keyNear(c, v, p.x, o.keyPx, undefined);
-    if (key !== undefined) return { kind: "keyframe", clip: c.id, key, track: track.id };
+  const empty: Hit = { kind: "lane", track: track.id, frame };
+  if (!c) return empty;
+  if (row !== undefined) {
+    // a value row: only an expanded clip has one
+    if (!o.expanded?.has(c.id) || row >= c.rows.length) return empty;
+    return { kind: "clip", clip: c.id, track: track.id, frame };
   }
   const x0 = frameX(v, c.from);
   const x1 = frameX(v, c.end);
@@ -89,4 +118,19 @@ export function hitTest(
   if (p.x - x0 < zone) return { kind: "edge", clip: c.id, edge: "start", track: track.id };
   if (x1 - p.x <= zone) return { kind: "edge", clip: c.id, edge: "end", track: track.id };
   return { kind: "clip", clip: c.id, track: track.id, frame };
+}
+
+/** The key of `c` whose diamond holds `p`: on the clip row, or on value row `row` when expanded. */
+function keyAt(
+  c: ClipBox,
+  lane: Lane,
+  dims: LaneDims,
+  v: View,
+  p: Point,
+  o: HitOptions,
+  row: number | undefined,
+): KeyMark | undefined {
+  if (row !== undefined && (!o.expanded?.has(c.id) || row >= c.rows.length)) return undefined;
+  if (Math.abs(p.y - keyY(lane, dims, row)) > o.keyPx) return undefined;
+  return keyNear(c, v, p.x, o.keyPx, row);
 }

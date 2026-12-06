@@ -143,6 +143,14 @@ describe("move", () => {
     const d = moveDrag(m, { clip: "b", from: 21, lane: 0 }, { ...on, playhead: 20 });
     expect(d).toMatchObject({ wanted: 20, from: 30, to: null });
   });
+  it("keeps clear of the frames an unreadable clip takes up, as the refusal does", () => {
+    const doc = timelineDoc();
+    const over = (doc.tracks as { clips: Record<string, unknown>[] }[])[1];
+    over?.clips.push({ id: "half", component: "Rect", from: 60.5, duration: 10, props: {} });
+    const d = moveDrag(buildTimeline(doc), { clip: "d", from: 62, lane: 1 }, off);
+    // half takes 60.5–70.5, so whole frames 60–71: d (10 frames) fits at 50 or at 71, the nearer
+    expect(d?.from).toBe(71);
+  });
   it("gives no call when nothing changes, and nothing for a locked clip or an unknown one", () => {
     expect(moveDrag(m, { clip: "a", from: 0.3, lane: 0 }, off)?.call).toBeNull();
     expect(moveDrag(m, { clip: "e", from: 150, lane: 3 }, off)).toBeNull();
@@ -203,6 +211,22 @@ describe("trim", () => {
     expect(clipIn(grown, "b")).toMatchObject({ from: 40 });
     expect(clipIn(grown, "b")).not.toHaveProperty("offset");
     expect(contentStart(grown)).toBe(40);
+  });
+  it("gives nothing when another clip already lies over it (a broken file)", () => {
+    const broken = buildTimeline({
+      tracks: [
+        {
+          id: "t",
+          kind: "visual",
+          clips: [
+            { id: "x", from: 0, duration: 1000 },
+            { id: "y", from: 100, duration: 10 },
+          ],
+        },
+      ],
+    });
+    expect(trimDrag(broken, { clip: "y", edge: "end", frame: 120 }, off)).toBeNull();
+    expect(trimToCall(broken, "y", "start", 90)).toBeNull();
   });
   it("gives nothing on a locked track", () => {
     expect(trimDrag(m, { clip: "e", edge: "end", frame: 220 }, off)).toBeNull();
@@ -282,7 +306,13 @@ describe("a click's selection (Task 24's helpers)", () => {
     expect(selectionAfterClick(s, edge, { ...plain, ctrl: true }).clips).toEqual([]);
   });
   it("selects a key with its clip", () => {
-    const hit = { kind: "keyframe", clip: "b", key: "k2", track: "main" } as const;
+    const hit = {
+      kind: "keyframe",
+      clip: "b",
+      key: "k2",
+      track: "main",
+      path: ["transform", "x"],
+    } as const;
     expect(selectionAfterClick(s, hit, plain)).toMatchObject({ clips: ["b"], keyframes: ["k2"] });
     expect(selectionAfterClick(s, hit, { ...plain, shift: true })).toMatchObject({
       clips: ["a", "b"],

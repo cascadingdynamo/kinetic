@@ -226,10 +226,7 @@ export function viewAt(
 
 /** The content point at the box's centre in `v` (the pan as `viewAt` takes it). */
 export function centerOf(v: View, port: Size): Point {
-  return {
-    x: z((port.w / 2 - v.offset.x) / v.scale),
-    y: z((port.h / 2 - v.offset.y) / v.scale),
-  };
+  return contentAt(v, { x: port.w / 2, y: port.h / 2 });
 }
 
 /**
@@ -264,10 +261,9 @@ export interface PinchStart {
 export function pinchView(s: PinchStart, mid: Point, dist: number, lim: Limits): View {
   const ratio = s.dist > 0 ? dist / s.dist : 1;
   const scale = zoomScale(s.view.scale, ratio, lim.min, lim.max);
-  const cx = (s.mid.x - s.view.offset.x) / s.view.scale;
-  const cy = (s.mid.y - s.view.offset.y) / s.view.scale;
+  const c = contentAt(s.view, s.mid);
   return {
     scale,
-    offset: { x: z(mid.x - cx * scale), y: lim.axis === "xy" ? z(mid.y - cy * scale) : 0 },
+    offset: { x: z(mid.x - c.x * scale), y: lim.axis === "xy" ? z(mid.y - c.y * scale) : 0 },
   };
 }

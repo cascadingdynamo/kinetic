@@ -87,7 +87,21 @@ describe("the model", () => {
   it("skips what it can't read instead of throwing", () => {
     const odd = buildTimeline({ tracks: [null, { id: "x", kind: "visual", clips: [1, {}] }] });
     expect(odd.tracks.map((t) => t.clips.length)).toEqual([0]);
+    expect(odd.unread).toBe(2);
     expect(buildTimeline(null).tracks).toEqual([]);
+  });
+  it("keeps the frames an unreadable clip takes up, as the operations count them", () => {
+    const doc = timelineDoc();
+    const main = (doc.tracks as { clips: Record<string, unknown>[] }[])[0];
+    main?.clips.push({ id: "half", component: "Rect", from: 40.5, duration: 10, props: {} });
+    main?.clips.push({ id: "a", component: "Rect", from: 120, duration: 5, props: {} });
+    const mm = buildTimeline(doc);
+    expect(mm.unread).toBe(2);
+    expect(mm.clips.has("half")).toBe(false);
+    expect(mm.tracks[0]?.hidden).toEqual([
+      { id: "half", from: 40, end: 51 },
+      { id: "a", from: 120, end: 125 },
+    ]);
   });
 });
 
@@ -163,6 +177,43 @@ describe("windowing", () => {
   }
 });
 
+describe("windowing a broken file", () => {
+  // x lies under y and z (a file the operations would refuse to write, opened anyway)
+  const broken = buildTimeline({
+    tracks: [
+      {
+        id: "t",
+        kind: "visual",
+        clips: [
+          { id: "x", from: 0, duration: 1000 },
+          { id: "y", from: 100, duration: 10 },
+          { id: "z", from: 500, duration: 10 },
+        ],
+      },
+    ],
+  });
+  const ids = (r: { id: string }[]) => r.map((c) => c.id);
+  it("finds a clip that starts before the window and ends after it", () => {
+    expect(ids(visibleClips(broken, { from: 200, to: 300 }, { first: 0, last: 0 }))).toEqual(["x"]);
+  });
+  it("finds overlapping clips together", () => {
+    expect(ids(visibleClips(broken, { from: 105, to: 120 }, { first: 0, last: 0 }))).toEqual([
+      "x",
+      "y",
+    ]);
+    expect(ids(visibleClips(broken, { from: 0, to: 1000 }, { first: 0, last: 0 }))).toEqual([
+      "x",
+      "y",
+      "z",
+    ]);
+  });
+  it("gives the frames two clips share to the one that starts first", () => {
+    const t = broken.tracks[0];
+    if (!t) throw new Error("track");
+    expect(clipAtFrame(t, 105)?.id).toBe("x");
+  });
+});
+
 describe("hit-testing", () => {
   const m = buildTimeline(timelineDoc());
   const lanes = layoutLanes(m, dims);
@@ -184,11 +235,23 @@ describe("hit-testing", () => {
     expect(at(412, 5)).toMatchObject({ kind: "clip", clip: "c" });
   });
   it("finds a key on its diamond before the body or an edge", () => {
-    expect(at(300, 20)).toEqual({ kind: "keyframe", clip: "b", key: "k2", track: "main" });
-    expect(at(242, 20)).toEqual({ kind: "keyframe", clip: "b", key: "k1", track: "main" });
+    expect(at(300, 20)).toEqual({
+      kind: "keyframe",
+      clip: "b",
+      key: "k2",
+      track: "main",
+      path: ["transform", "x"],
+    });
+    expect(at(242, 20)).toMatchObject({ kind: "keyframe", clip: "b", key: "k1" });
     expect(at(242, 5)).toMatchObject({ kind: "edge", edge: "start" });
     // k3 is past b's end: no diamond, no hit
     expect(at(480, 20)).toEqual({ kind: "lane", track: "main", frame: 120 });
+  });
+  it("finds a key on a clip's first frame by the half of its diamond outside the clip", () => {
+    // k1 is on b's first frame (x 240): its left half lies over the gap before b
+    expect(at(237, 20)).toMatchObject({ kind: "keyframe", clip: "b", key: "k1" });
+    expect(at(237, 5)).toEqual({ kind: "lane", track: "main", frame: 59 });
+    expect(at(233, 20)).toEqual({ kind: "lane", track: "main", frame: 58 });
   });
   it("finds a key on its own row in an expanded clip", () => {
     const ex = new Set(["b"]);
@@ -198,6 +261,7 @@ describe("hit-testing", () => {
       clip: "b",
       key: "k4",
       track: "main",
+      path: ["props", "w"],
     });
     expect(at(320, 90, l, { expanded: ex })).toMatchObject({ kind: "keyframe", key: "k5" });
     expect(at(330, 90, l, { expanded: ex })).toMatchObject({ kind: "clip", clip: "b" });

@@ -1,8 +1,9 @@
 /**
  * What a click on the Timeline selects, from what it hit (`hitTest`) and the keys held, through
  * the selection's own helpers (`shared/selection.ts`, Task 24): a plain click selects only what
- * it hit, Shift adds it, Ctrl toggles it. A key is selected with its clip, so the views that
- * follow the primary clip keep it. An empty lane focuses its track (where new clips go); a click
+ * it hit, Shift adds it, Ctrl toggles it. A plain or Shift click on a key selects its clip too,
+ * so the views that follow the primary clip keep it; Ctrl on a key toggles only the key (its clip
+ * stays as it was: key ids are unique in the project, so a key needs no clip to be named). An empty lane focuses its track (where new clips go); a click
  * below the lanes clears the selection. With Shift or Ctrl, a click on nothing keeps it.
  */
 import {

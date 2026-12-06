@@ -25,8 +25,14 @@ function editable(m: TimelineModel, id: string): { c: ClipBox; t: TrackBox } | n
   return c && t && !t.locked ? { c, t } : null;
 }
 
-/** The other clips of `t` than `id`. */
-const othersOn = (t: TrackBox, id: string) => t.clips.filter((x) => x.id !== id);
+/**
+ * What a clip `c` meets on `t`: the track's other clips and the frames its unreadable clips take
+ * up (the operations count those as neighbours too).
+ */
+const othersOn = (t: TrackBox, c: ClipBox): { from: number; end: number }[] => [
+  ...t.clips.filter((x) => x !== c),
+  ...t.hidden,
+];
 
 /** Whether a clip of track `from` may go onto `to`: same kind and not locked. */
 const mayGoOnto = (from: TrackBox, to: TrackBox | undefined): to is TrackBox =>
@@ -76,7 +82,7 @@ export function moveDrag(
   const lane = m.tracks[d.lane];
   const onto = mayGoOnto(t, lane) ? lane : t;
   const snapped = snapSpan(m, d.from, c.end - c.from, s, new Set([c.id]));
-  const from = nearestFreeStart(othersOn(onto, c.id), c.end - c.from, snapped.frame);
+  const from = nearestFreeStart(othersOn(onto, c), c.end - c.from, snapped.frame);
   return {
     track: onto.id,
     from,
@@ -95,14 +101,18 @@ export interface TrimPreview {
   call: OperationCall | null;
 }
 
-/** The trim call of an edge to `frame`, kept inside the room the track leaves it. */
+/**
+ * The trim call of an edge to `frame`, kept inside the room the track leaves it; null when there
+ * is none (a broken file where another clip already lies over this one: the operation refuses).
+ */
 function trimTo(
   c: ClipBox,
   t: TrackBox,
   edge: "start" | "end",
   frame: number,
-): { frame: number; call: OperationCall | null } {
-  const room = trimRoom(othersOn(t, c.id), edge, edge === "start" ? c.end : c.from);
+): { frame: number; call: OperationCall | null } | null {
+  const room = trimRoom(othersOn(t, c), edge, edge === "start" ? c.end : c.from);
+  if (room.hi < room.lo) return null;
   const at = Math.min(room.hi, Math.max(room.lo, frame));
   const now = edge === "start" ? c.from : c.end;
   return {
@@ -121,6 +131,7 @@ export function trimDrag(
   if (!at) return null;
   const snapped = snapFrame(m, d.frame, s);
   const trim = trimTo(at.c, at.t, d.edge, snapped.frame);
+  if (!trim) return null;
   return { ...trim, wanted: snapped.frame, to: landedOn(snapped, trim.frame) };
 }
 
@@ -142,7 +153,7 @@ export function nudgeCall(m: TimelineModel, clip: string, by: number): Operation
   const at = editable(m, clip);
   if (!at) return null;
   const { c, t } = at;
-  const from = nearestFreeStart(othersOn(t, c.id), c.end - c.from, wholeFrame(c.from + by));
+  const from = nearestFreeStart(othersOn(t, c), c.end - c.from, wholeFrame(c.from + by));
   return moveCall(c, t, t, from);
 }
 
@@ -161,7 +172,7 @@ export function trimToCall(
   if (!at) return null;
   const f = wholeFrame(frame);
   if (edge === "start" ? f >= at.c.end : f <= at.c.from) return null;
-  return trimTo(at.c, at.t, edge, f).call;
+  return trimTo(at.c, at.t, edge, f)?.call ?? null;
 }
 
 /** The index of the next (`dir` 1) or previous (-1) track from `index`, of `kind` if given. */
@@ -188,5 +199,5 @@ export function moveToTrackCall(m: TimelineModel, clip: string, dir: 1 | -1): Op
   while (i !== undefined && !mayGoOnto(t, m.tracks[i])) i = stepTrack(m, i, dir, t.kind);
   const onto = i === undefined ? undefined : m.tracks[i];
   if (!onto) return null;
-  return moveCall(c, t, onto, nearestFreeStart(othersOn(onto, c.id), c.end - c.from, c.from));
+  return moveCall(c, t, onto, nearestFreeStart(othersOn(onto, c), c.end - c.from, c.from));
 }
