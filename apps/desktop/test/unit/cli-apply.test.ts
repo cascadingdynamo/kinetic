@@ -279,6 +279,11 @@ describe("applyCalls", () => {
       },
     });
     expect(readFileSync(file(), "utf8")).toBe(TEXT);
+    // nor anything beside it: no .kinetic (lock, snapshot) for a write that never happens
+    expect(readdirSync(dir)).toEqual(["project.json"]);
+    // a batch that changes nothing neither
+    await applyCalls(dir, [{ type: "moveClip", payload: { clip: "box", from: 120 } }], ctx());
+    expect(readdirSync(dir)).toEqual(["project.json"]);
   });
 
   it("a batch that changes nothing writes nothing", async () => {

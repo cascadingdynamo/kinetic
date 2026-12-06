@@ -66,6 +66,7 @@ import {
   syncFolder,
   writeNewFile,
 } from "./keyed-file.js";
+import { LOCAL_DIR } from "./project-local.js";
 import {
   isOlderVersion,
   keyframeIdsFor,
@@ -502,33 +503,49 @@ export async function applyProjectBatch(
     } catch {
       // missing (or a dangling link): the read below says so
     }
+    const run = (dry: boolean, runCtx: OperationContext) =>
+      applyNow(
+        file,
+        named,
+        calls,
+        io,
+        checkInverse,
+        exact,
+        runCtx,
+        dry ? undefined : watch,
+        o.flip === true,
+        o.beforeWrite,
+        o.unheard ?? [],
+        dry,
+      );
+    // the lock lives in `.kinetic`: a project with none yet gets one only for a write. A change
+    // refused or changing nothing is answered from a read without the lock (a read is whole: the
+    // file is only ever renamed over), with its own ids, the write's left for the write
+    if (
+      !(await io.lstat(join(dir, LOCAL_DIR)).then(
+        () => true,
+        () => false,
+      ))
+    ) {
+      const dry = await run(true, { ...ctx, newId: createOperationContext().newId });
+      if (dry !== WOULD_WRITE) return dry;
+    }
     // another Kinetic (the app, `kinetic apply`) writing this project waits for this one, from
     // the read through the rename (`write-lock.ts`)
     try {
-      return await withWriteLock(
-        dir,
-        () =>
-          applyNow(
-            file,
-            named,
-            calls,
-            io,
-            checkInverse,
-            exact,
-            ctx,
-            watch,
-            o.flip === true,
-            o.beforeWrite,
-            o.unheard ?? [],
-          ),
-        { io, ...o.lock },
-      );
+      return await withWriteLock(dir, async () => (await run(false, ctx)) as ProjectBatchResult, {
+        io,
+        ...o.lock,
+      });
     } catch (e) {
       if (e instanceof WriteLocked) return refuse({ key: "project.write.locked" }, e.message);
       throw e;
     }
   });
 }
+
+/** `applyNow`'s answer in a dry run that got as far as the write. */
+const WOULD_WRITE = Symbol("would write");
 
 async function applyNow(
   file: string,
@@ -542,7 +559,9 @@ async function applyNow(
   flip: boolean,
   beforeWrite: BeforeWrite | undefined,
   unheard: readonly Touched[],
-): Promise<ProjectBatchResult> {
+  /** Stop where the write would start, answering `WOULD_WRITE` (nothing written, no backup). */
+  dry = false,
+): Promise<ProjectBatchResult | typeof WOULD_WRITE> {
   /** What other programs' saves touched: the ones the page hadn't heard of, and the ones this
       write's reads found. */
   const theirs: Touched[] = [...unheard];
@@ -608,6 +627,7 @@ async function applyNow(
     const verbatim =
       exact !== undefined && hashOf(bytes) === exact.after ? byHash.get(exact.before) : undefined;
     const next = verbatim ?? Buffer.from(r.text, "utf8");
+    if (dry) return WOULD_WRITE;
     // the backup is made after every check, just before the write (one copy per bytes); then
     // the snapshot, which never stops the change
     const first = async (): Promise<ProjectWriteRefusal | null> => {

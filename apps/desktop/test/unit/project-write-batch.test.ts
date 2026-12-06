@@ -3,7 +3,7 @@
  * batch, the undo calls in reverse order with the values it touched, byte-exact undo, and a batch
  * that changes nothing writes nothing (no history entry follows it).
  */
-import { readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { migrateText, type OperationCall } from "@kinetic/project";
@@ -63,6 +63,8 @@ describe("applyProjectBatch", () => {
   });
 
   it("checks the undo of every call in the batch", async () => {
+    // (in a project with no .kinetic yet, a run without the lock checks them once more first)
+    mkdirSync(join(dir, ".kinetic"));
     const seen: string[] = [];
     const r = await applyProjectBatch(dir, [move(3), move(5)], {}, (inv) => {
       seen.push(inv.type);
