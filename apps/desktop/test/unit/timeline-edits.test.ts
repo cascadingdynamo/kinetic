@@ -12,6 +12,7 @@ import {
 } from "@kinetic/project";
 import { describe, expect, it } from "vitest";
 import { EMPTY_SELECTION, replaceSelection } from "../../src/shared/selection.js";
+import { rulerMarks } from "../../src/ui/look/kit/scrubber-math.js";
 import {
   moveDrag,
   moveToTrackCall,
@@ -26,7 +27,12 @@ import { hitTest } from "../../src/ui/panels/timeline/model/hit-test.js";
 import { layoutLanes } from "../../src/ui/panels/timeline/model/lanes.js";
 import { buildTimeline, type TimelineModel } from "../../src/ui/panels/timeline/model/model.js";
 import { selectionAfterClick } from "../../src/ui/panels/timeline/model/select.js";
-import { type SnapContext, snapFrame, snapSpan } from "../../src/ui/panels/timeline/model/snap.js";
+import {
+  rulerGrid,
+  type SnapContext,
+  snapFrame,
+  snapSpan,
+} from "../../src/ui/panels/timeline/model/snap.js";
 import { timelineDoc } from "./helpers/timeline-doc.js";
 
 const m = buildTimeline(timelineDoc());
@@ -89,6 +95,20 @@ describe("snapping", () => {
     expect(snapFrame(m, 161.5, c)).toEqual({ frame: 161, to: { kind: "in", frame: 161 } });
     // a span snapped by its end to a playhead between frames starts on a whole frame
     expect(snapSpan(m, 140, 10, { ...on, playhead: 150.5 }, new Set(["c"])).frame).toBe(141);
+  });
+  it("takes its grid from the ruler's minor ticks at the zoom", () => {
+    // 30 fps: at 4 px a frame ticks every 2 frames, at 0.1 px every 2 seconds
+    expect(rulerGrid(4, 30, 300)).toBe(2);
+    expect(rulerGrid(0.1, 30, 3000)).toBe(60);
+    // the very step the ruler draws its minor ticks by
+    for (const width of [120, 600, 1500, 9000]) {
+      const marks = rulerMarks({ last: 300, fps: 30, width, labelPx: 40 });
+      expect(rulerGrid(width / 300, 30, 300)).toBe((marks.minor[1] ?? 0) - (marks.minor[0] ?? 0));
+    }
+    expect(snapFrame(m, 176.6, { ...on, grid: rulerGrid(4, 30, 300) }).to).toEqual({
+      kind: "grid",
+      frame: 176,
+    });
   });
   it("prefers the playhead at the same distance", () => {
     expect(snapFrame(m, 30.4, { ...on, playhead: 30 }).to?.kind).toBe("playhead");

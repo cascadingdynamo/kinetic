@@ -6,6 +6,7 @@
  * frame ≥ 0 (hard rule 1). The edges and keys are the model's sorted marks, so a snap looks at
  * the few marks within reach, not at every clip.
  */
+import { tickSteps } from "../../../look/kit/scrubber-math.js";
 import { wholeFrame } from "./frames.js";
 import type { Mark, TimelineModel } from "./model.js";
 
@@ -29,7 +30,7 @@ export interface SnapContext {
   playhead?: number;
   inPoint?: number;
   outPoint?: number;
-  /** A grid step in frames (a ruler tick, a second); none when absent. */
+  /** A grid step in frames (`rulerGrid`: the ruler's minor tick); none when absent. */
   grid?: number;
 }
 
@@ -140,4 +141,12 @@ export function snapSpan(
     return { frame: wholeFrame(end.to.frame - duration), to: end.to, edge: "end" };
   if (start.to) return { frame: start.frame, to: start.to, edge: "start" };
   return { frame: wholeFrame(raw), to: null };
+}
+
+/**
+ * The snapping grid at a zoom of `scale` pixels per frame: the ruler's minor tick step there
+ * (`tickSteps`, which the ruler draws by), so the grid a clip snaps to is the ticks on screen.
+ */
+export function rulerGrid(scale: number, fps: number, last: number): number {
+  return tickSteps(scale, fps, last).minor;
 }

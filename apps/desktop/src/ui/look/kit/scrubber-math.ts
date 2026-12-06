@@ -111,6 +111,28 @@ const every = (step: number, last: number): number[] => {
 };
 
 /**
+ * A ruler's tick steps in frames at `ppf` pixels per frame, for frames 0..last: the minor step,
+ * as close as TICK_GAP_PX allows on a step that lands on every second, and the major step, whole
+ * seconds MAJOR_GAP_PX apart at least. The Scrubber's ruler and the Timeline's (its zoom being
+ * `ppf`) tick by it, and the Timeline's snapping grid is its minor step, so a dragged clip snaps
+ * to the ticks the user sees.
+ */
+export function tickSteps(
+  ppf: number,
+  fps: number,
+  last: number,
+): { minor: number; major: number } {
+  const perSecond = framesPerSecond(fps);
+  const seconds = secondSteps(perSecond, Math.max(1, last));
+  const minor =
+    [...subSecondSteps(perSecond), ...seconds].find((s) => s * ppf >= TICK_GAP_PX) ??
+    (seconds.at(-1) as number);
+  const major =
+    seconds.find((s) => s % minor === 0 && s * ppf >= MAJOR_GAP_PX) ?? (seconds.at(-1) as number);
+  return { minor, major };
+}
+
+/**
  * Where a ruler `width` pixels wide over frames 0..last ticks and labels. Minor ticks are as
  * close as TICK_GAP_PX allows, on a step that lands on every second; major ticks are on whole
  * seconds, MAJOR_GAP_PX apart at least; labels sit on majors with room for `labelPx` (the
@@ -127,14 +149,7 @@ export function rulerMarks(o: {
   if (width <= 0) return { minor: [], major: [], labels: [] };
   if (last <= 0) return { minor: [0], major: [0], labels: [0] };
   const ppf = width / last;
-  const perSecond = framesPerSecond(o.fps);
-  const seconds = secondSteps(perSecond, last);
-  const minorStep =
-    [...subSecondSteps(perSecond), ...seconds].find((s) => s * ppf >= TICK_GAP_PX) ??
-    (seconds.at(-1) as number);
-  const majorStep =
-    seconds.find((s) => s % minorStep === 0 && s * ppf >= MAJOR_GAP_PX) ??
-    (seconds.at(-1) as number);
+  const { minor: minorStep, major: majorStep } = tickSteps(ppf, o.fps, last);
   const labelStep = labelStepFrom(majorStep, ppf, o.labelPx + LABEL_GAP_PX, last);
   return {
     minor: every(minorStep, last),
