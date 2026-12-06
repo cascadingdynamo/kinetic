@@ -285,6 +285,7 @@ Refused, for example, when:
 - neither by nor tracks is given: `{"clips":["box"]}` gives `Give the clips a number of frames (by), of tracks (tracks), or both`
 - a clip would overlap a clip that stays: `{"clips":["box"],"by":-90}` gives `Clip "box" would overlap clip "title" on track "Main". The nearest move that fits every clip is by -30.`
 - a clip or one of its keys would go before frame 0: `{"clips":["box"],"by":-1000}` gives `A clip or one of its keys would go before frame 0. The nearest move that fits every clip is by -30.`
+- there is no track that many places away: `{"clips":["box"],"tracks":5}` gives `Clip "box" is on track 2 of 4: there is no track 5 below it. tracks may be -1 to 2.`
 
 ## trimClip
 

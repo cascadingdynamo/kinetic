@@ -147,6 +147,7 @@ export const moveClips: Operation<MoveClipsPayload> = {
         when: "a clip or one of its keys would go before frame 0",
         payload: { clips: ["box"], by: -1000 },
       },
+      { when: "there is no track that many places away", payload: { clips: ["box"], tracks: 5 } },
     ],
   },
   schema: z.object({

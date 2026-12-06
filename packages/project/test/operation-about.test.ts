@@ -83,8 +83,33 @@ describe("every public operation's about", () => {
           expect("problem" in got ? got.problem : null, `${r.when}, retried`).toBeNull();
         }
       });
+      it("a refusal's accepted range clears that refusal at both of its ends", () => {
+        // a range ({ lo, hi }) is the values that fix this field's problem: either end may still
+        // meet another rule (a track there that is locked), but never the same refusal again
+        for (const r of runAbout(op).refusals) {
+          const fix = r.refusal;
+          const range = fix?.accepted as { lo?: unknown; hi?: unknown } | undefined;
+          if (!fix?.field || typeof range?.lo !== "number" || typeof range.hi !== "number")
+            continue;
+          for (const end of [range.lo, range.hi]) {
+            const payload = withAt(r.payload, fix.field.split("."), end);
+            const got = applyOperation(exampleProject(), { type, payload }, aboutContext());
+            const again = "problem" in got ? got.refusal?.code : undefined;
+            expect(again, `${r.when}, retried with ${fix.field} ${end}`).not.toBe(fix.code);
+          }
+        }
+      });
     });
   }
+
+  it("documents a refusal with an accepted range, so the range guard reaches one", () => {
+    const shapes = publicOperationTypes().flatMap((t) =>
+      runAbout(getOperation(t) as Operation<unknown>).refusals.map((r) => r.refusal?.accepted),
+    );
+    expect(shapes.some((a) => typeof (a as { lo?: unknown } | undefined)?.lo === "number")).toBe(
+      true,
+    );
+  });
 });
 
 describe("registerOperation enforces the about", () => {
