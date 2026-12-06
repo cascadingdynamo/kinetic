@@ -198,6 +198,10 @@ let unsaved: Unsaved[] = [];
 let undoneKept: (Unsaved & { undoneAt: number })[] = [];
 /** The last disk error's code, for the ending's message. */
 let unsavedCode = "";
+/** Nothing is unsaved any more: the last disk error's code says nothing about the next one. */
+function forgetCodeWhenSaved(): void {
+  if (unsaved.length === 0) unsavedCode = "";
+}
 
 function changed(): void {
   notifyAll(listeners, "history");
@@ -536,7 +540,10 @@ const keptTouched = (u: Unsaved): Touched[] =>
 async function saveUnsaved(mine: number, o: { say: boolean; ask: boolean }): Promise<boolean> {
   while (mine === era) {
     const u = unsaved[0];
-    if (!u) return true;
+    if (!u) {
+      forgetCodeWhenSaved();
+      return true;
+    }
     const mineTouched = keptTouched(u);
     const theirs = entries.filter(
       (e) =>
@@ -552,10 +559,15 @@ async function saveUnsaved(mine: number, o: { say: boolean; ask: boolean }): Pro
       // closed unanswered: it stays kept and unsaved, and the next Retry asks again
       if (answer === "dismissed") return false;
       if (answer !== true) {
-        // Keep Theirs: taken back as an Undo takes a kept change back, so Redo can put it back
+        // Keep Theirs: taken back as an Undo takes a kept change back, so Redo can put it back,
+        // unless a later kept change of its track is still there: Redo would put it after that
+        // one, out of order (a later change ends the redo of what came before it)
         unsaved.shift();
         settle(u.shown, false);
-        undoneKept.push({ ...u, undoneAt: clock });
+        const track = trackOf(u.o.by);
+        if (!unsaved.some((x) => trackOf(x.o.by) === track))
+          undoneKept.push({ ...u, undoneAt: clock });
+        forgetCodeWhenSaved();
         changed();
         continue;
       }
@@ -601,6 +613,7 @@ export function discardUnsaved(): Promise<void> {
     undoneKept = [];
     if (unsaved.length === 0) return;
     for (const u of unsaved.splice(0)) settle(u.shown, false);
+    forgetCodeWhenSaved();
     changed();
   });
 }
@@ -756,6 +769,7 @@ export function undo(track: Track = "you"): Promise<void> {
       unsaved.pop();
       settle(k.shown, false);
       undoneKept.push({ ...k, undoneAt: clock });
+      forgetCodeWhenSaved();
       changed();
       return;
     }
@@ -862,8 +876,12 @@ export function undoAuthors(): ChangeBy[] {
   return entries.filter((e) => e.undoneSeq === undefined).map((e) => e.by);
 }
 
+/** Whether Undo can take something back now: the track's own newest kept change (on the page,
+    no write), or its newest entry once nothing is unsaved. While changes are kept, an Undo of an
+    entry would first save them, which is what is failing: Retry Save is the way then. */
 export function canUndo(track: Track = "you"): boolean {
-  return undoStack(track).length > 0 || undoableKept(track) !== undefined;
+  if (undoableKept(track) !== undefined) return true;
+  return unsaved.length === 0 && undoStack(track).length > 0;
 }
 
 export function canRedo(track: Track = "you"): boolean {

@@ -462,6 +462,19 @@ describe("kept changes and the history (Task 20 review, fix round 1)", () => {
     expect(shownPrefs()).toEqual({ "test.prefs.a": 1 });
   });
 
+  it("Keep Theirs with a later kept change of the track after it: no Redo that would land out of order", async () => {
+    h.setConflictChooser(async () => false);
+    await keptUnderTheirs();
+    // a later change of the same track, kept behind it (the disk still fails)
+    failing = { key: "project.write.readOnly", code: "EACCES" };
+    await h.applyBatch([set("test.prefs.b", 2)], { by: "you" });
+    failing = undefined;
+    expect(await h.retrySave()).toBe(true);
+    expect(prefs()).toEqual({ "test.prefs.a": 5, "test.prefs.b": 2 });
+    // a=1 was older than b=2: putting it back now would put it after b
+    expect(h.canRedo("you")).toBe(false);
+  });
+
   it("…and saving mine writes it over theirs", async () => {
     h.setConflictChooser(async () => true);
     failing = { key: "project.write.readOnly", code: "EACCES" };
@@ -623,6 +636,30 @@ describe("Undo of a kept change (controller ruling)", () => {
     await h.redo();
     expect(shownPrefs()).toEqual({ "test.prefs.b": 2 });
     expect(h.unsavedCount()).toBe(1);
+  });
+
+  it("Undo taking back the last kept change forgets its code: the ending names a later one's own", async () => {
+    failing = { key: "project.write.readOnly", code: "EACCES" };
+    await h.applyBatch([set("test.prefs.a", 1)], { by: "you" });
+    await h.undo();
+    expect(h.unsavedCount()).toBe(0);
+    // a later failure with no code of its own (a code-less refusal kept on Retry): never EACCES
+    failing = { key: "project.write.ioFailed", code: "" };
+    await h.applyBatch([set("test.prefs.b", 2)], { by: "you" });
+    await expect(h.saveUnsavedForEnding()).rejects.toThrow("(disk error)");
+  });
+
+  it("Undo isn't offered when all it could do is try the failing save first", async () => {
+    await h.applyBatch([set("test.prefs.a", 1)], { by: "you" });
+    failing = { key: "project.write.readOnly", code: "EACCES" };
+    await h.applyBatch([set("test.prefs.b", 2)], { by: "ai" });
+    // your a is written, but the agents' b is kept after it: Undo would save b first, which fails
+    expect(h.canUndo("you")).toBe(false);
+    // the agents' own kept change: taken back on the page, no save needed
+    expect(h.canUndo("others")).toBe(true);
+    failing = undefined;
+    expect(await h.retrySave()).toBe(true);
+    expect(h.canUndo("you")).toBe(true);
   });
 
   it("an undone entry and an undone kept change redo newest first", async () => {
