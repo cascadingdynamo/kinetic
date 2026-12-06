@@ -35,7 +35,7 @@ import {
   type Verify,
 } from "@kinetic/project";
 import { agentBy, DEFAULT_AGENT } from "../shared/change-by.js";
-import { noteAgentWrite } from "./agent-write.js";
+import { MAX_LABEL, noteAgentWrite } from "./agent-write.js";
 import { ioOf } from "./atomic-file.js";
 import type { FileIo } from "./keyed-file.js";
 import { LOCAL_DIR, ProjectLocalPrefs } from "./project-local.js";
@@ -148,8 +148,6 @@ const whole = (
   total: 0,
 });
 
-/** At most this many characters of a batch's label are kept. */
-const MAX_LABEL = 200;
 
 /**
  * The calls of a batch file's text, or the refusal of the first call that can't run: an unknown
