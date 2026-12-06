@@ -138,6 +138,20 @@ describe("applyProjectOperation", () => {
     expect(after).toEqual([expect.stringContaining("from")]);
   });
 
+  it("a schema error elsewhere doesn't hide an error the change adds (r3 I1)", async () => {
+    const bad = SAMPLE.replace('"fps": 30', '"fps": "fast"');
+    writeFileSync(file(), bad);
+    const r = await applyProjectOperation(dir, {
+      type: "addClip",
+      payload: {
+        track: JSON.parse(SAMPLE).tracks[0].id,
+        clip: { component: "Rect", from: 900, duration: 10, props: { fill: 5 } },
+      },
+    });
+    expect(r).toMatchObject({ problem: { key: "project.write.refused" } });
+    expect(read()).toBe(bad);
+  });
+
   it("the exact undo of a change written to a file with errors is written back (#259)", async () => {
     const text = broken({ cap1: -5, cap3: -7 });
     writeFileSync(file(), text);

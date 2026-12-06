@@ -22,13 +22,139 @@ const toPath = (path: readonly PropertyKey[]): Path =>
 
 const numberAnimatable = propValueSchema(p.number());
 
-/** `components`: each component's declared props (a `ComponentRegistry`, or the operations' table). */
+type Components = ReadonlyMap<string, { props: Record<string, PropDef> }>;
+
+/**
+ * `components`: each component's declared props (a `ComponentRegistry`, or the operations' table).
+ *
+ * A file with schema errors doesn't load (`project` is null), but the rules pass still runs on the
+ * parts that parse (review r3 I1): `salvage` leaves each broken clip, asset or track out and gives
+ * a broken setting a stand-in, and the problems found there are added at their places in the
+ * file. So one bad value can't hide a new rule error elsewhere (main's "adds no new error" check
+ * compares these lists).
+ */
 export function validateProject(
   json: unknown,
-  components: ReadonlyMap<string, { props: Record<string, PropDef> }>,
+  components: Components,
   modifiers: ModifierRegistry,
   file?: string,
 ): { project: Project | null; problems: Problem[] } {
+  const first = validateOnce(json, components, modifiers, file);
+  if (first.project !== null || first.issues === undefined) return first;
+  const part = salvage(first.parsedFrom, first.issues);
+  if (part === null) return first;
+  const second = validateOnce(part.json, components, modifiers, file);
+  if (second.project === null) return first;
+  const seen = new Set(first.problems.map((x) => JSON.stringify(x)));
+  const more = second.problems
+    .map((x) => ({ ...x, path: part.placeInFile(x.path) }))
+    .filter((x) => !seen.has(JSON.stringify(x)));
+  return { project: null, problems: [...first.problems, ...more] };
+}
+
+/** A setting's stand-in while its own value is broken: valid, and no rule reads it as a fault. */
+const STAND_IN: Record<string, unknown> = {
+  width: 2,
+  height: 2,
+  fps: 30,
+  durationFrames: "fit",
+  background: "#000000",
+};
+
+/**
+ * `json` (the migrated file) without the members its schema `issues` are in, for the rules pass:
+ * a clip, an asset or a track with an issue is left out whole, a broken setting gets its stand-in
+ * (an unknown one goes), and another top-level member goes when the schema allows it to be absent.
+ * `placeInFile` maps a path in the part back to the file's. Null when the part can't be made (the
+ * document, its version, its tracks or assets list itself is broken).
+ */
+function salvage(
+  json: unknown,
+  issues: readonly { path: readonly PropertyKey[] }[],
+): { json: Record<string, unknown>; placeInFile: (path: Path) => Path } | null {
+  if (typeof json !== "object" || json === null || Array.isArray(json)) return null;
+  const doc = { ...(json as Record<string, unknown>) };
+  const dropTracks = new Set<number>();
+  const dropClips = new Map<number, Set<number>>();
+  const dropAssets = new Set<number>();
+  const settings = new Set<string>();
+  let wholeSettings = false;
+  for (const { path } of issues) {
+    const [top, a, b, c] = path;
+    if (typeof top !== "string" || top === "schemaVersion") return null;
+    if (top === "tracks" || top === "assets") {
+      if (typeof a !== "number") return null;
+      if (top === "assets") dropAssets.add(a);
+      else if (b === "clips" && typeof c === "number") {
+        const set = dropClips.get(a) ?? new Set<number>();
+        set.add(c);
+        dropClips.set(a, set);
+      } else dropTracks.add(a);
+    } else if (top === "settings") {
+      if (typeof a === "string") settings.add(a);
+      else wholeSettings = true;
+    } else delete doc[top];
+  }
+  const s = doc.settings;
+  if (wholeSettings || typeof s !== "object" || s === null || Array.isArray(s))
+    doc.settings = { ...STAND_IN };
+  else {
+    const fixed: Record<string, unknown> = { ...(s as Record<string, unknown>) };
+    for (const k of settings)
+      if (Object.hasOwn(STAND_IN, k)) fixed[k] = STAND_IN[k];
+      else delete fixed[k];
+    doc.settings = fixed;
+  }
+  if (!Array.isArray(doc.tracks) || !Array.isArray(doc.assets)) return null;
+  const trackAt: number[] = [];
+  const clipAt: number[][] = [];
+  doc.tracks = doc.tracks.flatMap((t, ti) => {
+    if (dropTracks.has(ti)) return [];
+    const drop = dropClips.get(ti);
+    const track = t as Record<string, unknown>;
+    const clips = Array.isArray(track.clips) ? track.clips : [];
+    const kept: number[] = [];
+    const out = clips.filter((_c, ci) => {
+      if (drop?.has(ci)) return false;
+      kept.push(ci);
+      return true;
+    });
+    trackAt.push(ti);
+    clipAt.push(kept);
+    return [{ ...track, clips: out }];
+  });
+  const assetAt: number[] = [];
+  doc.assets = doc.assets.filter((_a, ai) => {
+    if (dropAssets.has(ai)) return false;
+    assetAt.push(ai);
+    return true;
+  });
+  const placeInFile = (path: Path): Path => {
+    const [top, a, b, c, ...rest] = path;
+    if (top === "assets" && typeof a === "number")
+      return ["assets", assetAt[a] ?? a, ...path.slice(2)];
+    if (top !== "tracks" || typeof a !== "number") return path;
+    const ti = trackAt[a] ?? a;
+    if (b === "clips" && typeof c === "number")
+      return ["tracks", ti, "clips", clipAt[a]?.[c] ?? c, ...rest];
+    return ["tracks", ti, ...path.slice(2)];
+  };
+  return { json: doc, placeInFile };
+}
+
+/** One validation: the schema, then (when it parses) the rules pass. */
+function validateOnce(
+  json: unknown,
+  components: Components,
+  modifiers: ModifierRegistry,
+  file?: string,
+): {
+  project: Project | null;
+  problems: Problem[];
+  /** The schema's issues, when it didn't parse (and the migrated document they are in). */
+  issues?: readonly { path: readonly PropertyKey[] }[];
+  parsedFrom?: unknown;
+} {
   const problems: Problem[] = [];
   const add = (
     severity: Problem["severity"],
@@ -55,7 +181,7 @@ export function validateProject(
     for (const issue of parsed.error.issues) {
       add("error", "schema", issue.message, toPath(issue.path));
     }
-    return { project: null, problems };
+    return { project: null, problems, issues: parsed.error.issues, parsedFrom: migrated.json };
   }
   const project = parsed.data as unknown as Project;
 

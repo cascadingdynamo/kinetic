@@ -325,3 +325,34 @@ function cardRegistry() {
   });
   return new Map([["Card", Card]]);
 }
+
+/**
+ * A file with a schema error still gets the rules pass on the parts that parse (review r3 I1):
+ * a broken member is left out of that pass (a clip, an asset or a track whole; a setting is given a
+ * stand-in), so one bad value can't hide a new rule error elsewhere. The project still doesn't
+ * load; every problem keeps the place it has in the file.
+ */
+describe("a file with a schema error is still checked where it parses (r3 I1)", () => {
+  const errors = (j: Json) =>
+    validateProject(j, registry, BUILTIN_MODIFIERS)
+      .problems.filter((x) => x.severity === "error")
+      .map((x) => [x.code, x.path.join(".")]);
+
+  it("a broken setting doesn't hide a prop of the wrong kind", () => {
+    const j = minimal();
+    (j.settings as Json).fps = "fast";
+    setClips(j, [clip("a", 0, 30, { props: { size: "big" } })]);
+    expect(validateProject(j, registry, BUILTIN_MODIFIERS).project).toBeNull();
+    const found = errors(j);
+    expect(found).toContainEqual(["schema", "settings.fps"]);
+    expect(found.some(([, at]) => at === "tracks.0.clips.0.props.size")).toBe(true);
+  });
+
+  it("a broken clip is left out, and a later clip's problem keeps its place in the file", () => {
+    const j = minimal();
+    setClips(j, [clip("bad", -5, 30), clip("a", 40, 30), clip("b", 50, 30)]);
+    const found = errors(j);
+    expect(found).toContainEqual(["schema", "tracks.0.clips.0.from"]);
+    expect(found).toContainEqual(["clip-overlap", "tracks.0.clips.2"]);
+  });
+});
