@@ -7,8 +7,8 @@
  * system. Each cap is the kit's `Kbd` as a cap.
  *
  * Never truncated: each slot is at least its token wide (`--k-keycap-*-w`) and grows for a longer
- * word rather than cut it (a language's own "Shift", a "Page Down" key); in English every
- * modifier fits its slot, so only a long key name widens its row's key slot.
+ * word rather than cut it (a language's own "Shift"); in English every modifier and every key
+ * name (Page Down the longest) fits its slot, so every row of a list lines up.
  *
  * `aria-hidden`: the caps are a picture of the shortcut. The row that shows them says it as
  * `aria-keyshortcuts` (`ariaKeyShortcuts(formatShortcut(shortcut))`).

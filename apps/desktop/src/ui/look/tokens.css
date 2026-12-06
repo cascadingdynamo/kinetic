@@ -219,7 +219,7 @@
   --k-keycap-ctrl-w: 30px; /* the Ctrl slot */
   --k-keycap-alt-w: 26px; /* the Alt slot */
   --k-keycap-shift-w: 35px; /* the Shift slot */
-  --k-keycap-key-w: 48px; /* the key's slot, at least: Space and Home (31px of text on Linux) plus a one-glyph margin for other systems' fonts (Segoe UI); a longer key name widens it */
+  --k-keycap-key-w: 76px; /* the key's slot, at least: the longest English key word, Page Down (a 68.5px cap on Linux), plus a one-glyph margin for other systems' fonts (Segoe UI), so every row of a list lines up; only a longer translation widens it */
   /* a cut title fades out over its last 20px instead of ending in "…" (a mask: only the alpha
      counts, and --k-text is opaque) */
   --k-fade-end: linear-gradient(to right, var(--k-text) calc(100% - 20px), transparent);
