@@ -160,5 +160,10 @@ const bridge: KineticBridge = {
     snapshotCount: () => ipcRenderer.invoke("project:snapshotCount"),
     setLocalPref: (id, value) => ipcRenderer.invoke("project:setLocalPref", id, value),
   },
+  code: {
+    list: () => ipcRenderer.invoke("code:list"),
+    read: (file) => ipcRenderer.invoke("code:read", file),
+    apply: (change) => ipcRenderer.invoke("code:apply", change),
+  },
 };
 contextBridge.exposeInMainWorld("kinetic", bridge);

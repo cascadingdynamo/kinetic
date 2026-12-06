@@ -52,6 +52,7 @@ import {
 } from "../shared/templates/index.js";
 import { type FileIo, REAL_IO } from "./atomic-file.js";
 import { setCloseHeld } from "./close-hold.js";
+import { applyCodeChange, listCodeFiles, readCodeFile } from "./code-files.js";
 import { findClipSource, openInEditor } from "./editor.js";
 import { asWorker, HostDiagnosticsRelay } from "./host-diagnostics.js";
 import { IssuedCalls } from "./issued-calls.js";
@@ -243,6 +244,9 @@ const CHANNELS = [
   "project:localPrefs",
   "project:snapshotCount",
   "project:setLocalPref",
+  "code:list",
+  "code:read",
+  "code:apply",
   "diagnostics:lastSession",
   "diagnostics:dismissLastSession",
   "diagnostics:listReports",
@@ -532,6 +536,8 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   let snapshots: ProjectSnapshots | undefined;
   /** Project writes run one at a time, each reading the file the last one left. */
   let projectWrites: Promise<unknown> = Promise.resolve();
+  /** Code file changes run one at a time too, each on the files the last one left. */
+  let codeWrites: Promise<unknown> = Promise.resolve();
   let lastPayload: ProjectPayload | undefined;
   let listening = false;
   let pending: { dir: string; restore: boolean } | undefined;
@@ -1009,6 +1015,35 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     projectWrites = run.catch(() => {});
     return run;
   });
+  // ---- code files (plan Task 48A) ----
+  // The open project's files under components/ only (code-files.ts), for the app's own window;
+  // every refusal is a `Refusal` with a `code.*` code, never a throw (a throw: not the window).
+  const noProject = {
+    refusal: {
+      code: "code.noProject",
+      message: "No project is open, so there are no code files. Open a project first.",
+    },
+  };
+  ipcMain.handle("code:list", async (e) => {
+    requireUi(e, "code:list");
+    return session ? listCodeFiles(session.dir, services.io ?? REAL_IO) : [];
+  });
+  ipcMain.handle("code:read", async (e, file: unknown) => {
+    requireUi(e, "code:read");
+    return session ? readCodeFile(session.dir, file, services.io ?? REAL_IO) : noProject;
+  });
+  ipcMain.handle("code:apply", (e, change: unknown) => {
+    requireUi(e, "code:apply");
+    // the open it was asked in, as for project:applyBatch: after a close and an open of the same
+    // folder the page's history is new, so a change still queued from before is refused
+    const opened = session;
+    const run = codeWrites.then(async () => {
+      if (!opened || session !== opened) return noProject;
+      return applyCodeChange(opened.dir, change, services.io ?? REAL_IO);
+    });
+    codeWrites = run.catch(() => {});
+    return run;
+  });
   // ---- app ----
   // "Restart now": project writes already asked for land first, and those that arrive while it
   // saves land before the exit; settings writes are refused meanwhile.
@@ -1021,10 +1056,12 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
         project: session?.dir,
         writesDone: async () => {
           let seen: Promise<unknown>;
+          let code: Promise<unknown>;
           do {
             seen = projectWrites;
-            await seen;
-          } while (seen !== projectWrites);
+            code = codeWrites;
+            await Promise.all([seen, code]);
+          } while (seen !== projectWrites || code !== codeWrites);
         },
       });
     } finally {

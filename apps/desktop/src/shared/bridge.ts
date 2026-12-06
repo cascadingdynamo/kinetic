@@ -4,10 +4,11 @@
  * so it holds types only (no Node, no electron).
  */
 
-import type { OperationCall, Problem, Touched } from "@kinetic/project";
+import type { OperationCall, Problem, Refusal, Touched } from "@kinetic/project";
 import type { CrashReport, CrashSummary } from "../diagnostics/index.js";
 import type { ComponentInfo } from "../worker/describe-components.js";
 import type { DiagMessage, LoadPayload } from "../worker/protocol.js";
+import type { CodeAnswer, CodeChange, CodeFile } from "./code-files.js";
 import type { MachineFacts } from "./machine-facts.js";
 import type { Notice } from "./notices.js";
 import type { OutputEntry } from "./output-entry.js";
@@ -378,6 +379,20 @@ export interface KineticBridge {
         Rejects, storing nothing, when no project is open, the id or value is refused (as for
         `settings.set`), or the file can't be written (the message is a strings key). */
     setLocalPref(id: string, value: unknown): Promise<Record<string, unknown>>;
+  };
+  /**
+   * The open project's code files: the files under `components/` only (shared/code-files.ts,
+   * plan Task 48). A refusal is a `Refusal` with a `code.*` code (`code.noProject` with none
+   * open); rejects only when the caller isn't the app's own window.
+   */
+  code: {
+    /** The files under `components/`, as `components/...` names, sorted; [] with no project. */
+    list(): Promise<string[]>;
+    /** A code file's text and the hash of its bytes (the next change's `expect`). */
+    read(file: string): Promise<CodeFile | { refusal: Refusal }>;
+    /** One change (write, create, rename, delete), all or nothing, one at a time; its answer
+        holds the change that undoes it. */
+    apply(change: CodeChange): Promise<CodeAnswer>;
   };
 }
 
