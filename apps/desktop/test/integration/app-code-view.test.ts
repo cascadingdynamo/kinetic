@@ -208,6 +208,20 @@ describe("the shared code view", () => {
     expect(await text()).toBe("a漢");
   });
 
+  it("edit: closing the view mid-composition still hands back the outside text it held (25A re-review R3)", async () => {
+    await mount("edit", "a");
+    await app.ui("window.__cv.handle.focus(); true");
+    press(app, "End", ["control"]);
+    await app.settle();
+    await app.ime({ compose: "か" });
+    await app.settle();
+    expect(await app.ui(`window.__cv.handle.setDoc("outside")`)).toBe("held");
+    await app.ui("window.__cv.handle.destroy(); true");
+    const t = await told();
+    expect(t.held).toEqual(["outside"]);
+    expect(t.saves.at(-1)).toBe("aか");
+  });
+
   it("edit: closing the view saves the typing it hadn't saved yet (25A review I5)", async () => {
     await mount("edit", "abc");
     await app.ui("window.__cv.handle.focus(); true");

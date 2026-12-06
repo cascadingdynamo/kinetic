@@ -73,7 +73,8 @@ export interface CodeViewHandle {
   /** Tells and saves what is pending now, and stays open. */
   flush(): void;
   focus(): void;
-  /** Tells and saves what is pending, then removes the view. */
+  /** Tells and saves what is pending (and hands an outside text it held to `onOutsideHeld`),
+      then removes the view. */
   destroy(): void;
 }
 
@@ -213,6 +214,12 @@ export function createCodeView(parent: HTMLElement, o: CodeViewOptions): CodeVie
     destroy() {
       // pending typing is saved: no caller has to remember to flush first
       gate.flush();
+      // an outside text held for an open composition is handed back, never dropped
+      if (heldDoc !== undefined) {
+        const doc = heldDoc;
+        heldDoc = undefined;
+        o.onOutsideHeld?.(doc);
+      }
       gate.dispose();
       v.destroy();
       view = undefined;
