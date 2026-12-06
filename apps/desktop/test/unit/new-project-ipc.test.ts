@@ -3,10 +3,19 @@
  * template registry, `project:newDefaults` precedence, `project:create` (stores the folder,
  * opens the project, refuses a window that isn't the UI) and `project:chooseParent`.
  */
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ioOf, REAL_IO } from "../../src/main/atomic-file.js";
 import { whenBackupsWritten } from "../../src/main/keyed-file.js";
 
 type Handler = (e: unknown, ...args: unknown[]) => unknown;
@@ -55,6 +64,7 @@ vi.mock("../../src/main/project-session.js", () => {
 const { registerBridgeHandlers } = await import("../../src/main/ipc.js");
 const { readNewProjectRequest } = await import("../../src/main/templates/request.js");
 const { SettingsService, SettingsStores } = await import("../../src/main/settings.js");
+const { CreatesInFlight } = await import("../../src/main/templates/creates-in-flight.js");
 const { getTemplate } = await import("../../src/shared/templates/index.js");
 
 let home: string;
@@ -245,5 +255,87 @@ describe("StateSchema", () => {
     expect(StateSchema.parse({ version: 1, recent: [] }).lastNewProjectParent).toBeUndefined();
     expect(StateSchema.parse({ lastNewProjectParent: "/p" }).lastNewProjectParent).toBe("/p");
     expect(StateSchema.safeParse({ lastNewProjectParent: 5 }).success).toBe(false);
+  });
+});
+
+describe("project:create while the app ends", () => {
+  /** A bridge whose create stops after the build folder is made, until `release()`. */
+  function slowBridge() {
+    dispose();
+    const creates = new CreatesInFlight();
+    let release = () => {};
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    let reached = () => {};
+    const atGate = new Promise<void>((r) => {
+      reached = r;
+    });
+    const h = registerBridgeHandlers({
+      settings: service,
+      settingsNotices: [],
+      getWindow: () => ({ isDestroyed: () => false, webContents: wc }) as never,
+      documentsDir: docs,
+      resourceRoot: process.cwd(),
+      packaged: false,
+      creates,
+      io: ioOf({
+        writeNew: async (path, data) => {
+          reached();
+          await gate;
+          return REAL_IO.writeNew(path, data);
+        },
+      }),
+    });
+    dispose = () => h.dispose();
+    return { creates, release, atGate };
+  }
+  const parent = () => join(docs, "Kinetic");
+  const builds = () =>
+    existsSync(parent()) ? readdirSync(parent()).filter((n) => n.includes(".creating-")) : [];
+  const log = vi.fn();
+
+  it("the ending removes the build folder of a create still running; nothing is stored or opened", async () => {
+    const { creates, release, atGate } = slowBridge();
+    const made = call("project:create", req());
+    await atGate;
+    expect(builds()).toHaveLength(1);
+    await creates.settle({ io: REAL_IO, waitMs: 10, removeMs: 5000, log });
+    expect(builds()).toEqual([]);
+    release();
+    expect(await made).toMatchObject({ ok: false });
+    expect(builds()).toEqual([]);
+    expect(readdirSync(parent())).toEqual([]);
+    expect(service.state.get().lastNewProjectParent).toBeUndefined();
+    expect(opened).toEqual([]);
+  });
+
+  it("a create that finishes after the ending started stores and opens nothing", async () => {
+    const { creates, release, atGate } = slowBridge();
+    const made = call("project:create", req());
+    await atGate;
+    creates.close();
+    release();
+    expect(await made).toMatchObject({ ok: false, reason: "io" });
+    expect(service.state.get().lastNewProjectParent).toBeUndefined();
+    expect(opened).toEqual([]);
+  });
+
+  it("a create asked for after the ending started is refused before any disk step", async () => {
+    const { creates } = slowBridge();
+    creates.close();
+    expect(await call("project:create", req())).toMatchObject({ ok: false, reason: "io" });
+    expect(builds()).toEqual([]);
+  });
+
+  it("the ending doesn't wait on a create that finishes by itself", async () => {
+    const { creates, release, atGate } = slowBridge();
+    const made = call("project:create", req());
+    await atGate;
+    const settled = creates.settle({ io: REAL_IO, waitMs: 5000, removeMs: 5000, log });
+    release();
+    await settled;
+    expect(await made).toMatchObject({ ok: false });
+    expect(existsSync(join(parent(), "Film", "project.json"))).toBe(true);
   });
 });

@@ -15,7 +15,7 @@ import { BUILD_MARKER, isBuildFolderName } from "./build-folder.js";
 export const STALE_AFTER_MS = 60 * 60 * 1000;
 
 /** Removes `dir` and everything in it (a link is removed, never followed), deepest first. */
-async function removeTree(dir: string, io: FileIo): Promise<void> {
+export async function removeTree(dir: string, io: FileIo): Promise<void> {
   for (const name of await io.readdir(dir)) {
     const path = join(dir, name);
     const st = await io.lstat(path);

@@ -48,7 +48,9 @@ import { DEFAULT_EXPORT_NAME } from "./settings-transfer.js";
 import { installSmokeHook, readyWhenShellMounts, smokeExit, smokeKeysFromEnv } from "./smoke.js";
 import { startApp } from "./start.js";
 import { finishQuitWrites, flushBoundMs, LOG_SLICE_MS } from "./store-flush.js";
+import { CreatesInFlight } from "./templates/creates-in-flight.js";
 import { resourceRoot } from "./templates/resource-dir.js";
+import { sweepStaleBuilds } from "./templates/stale-builds.js";
 import { createUiWindow } from "./ui-window.js";
 
 export interface WindowAppOptions {
@@ -238,7 +240,11 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
       if (!quitEnding) runOn();
     },
   });
+  // New Project creates under way: the ending waits for them briefly, then removes their build
+  // folders (templates/creates-in-flight.ts)
+  const creates = new CreatesInFlight();
   handlers = registerBridgeHandlers({
+    creates,
     settings,
     settingsAtStart,
     restart: async (open) => {
@@ -282,6 +288,13 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     ...(o.testHooks ? { openFolder: async () => "", testHooks: true } : {}),
   });
   const bridge = handlers;
+  // build folders a crash left in the folder New Project used last (older than an hour)
+  const lastParent = settings.state.get().lastNewProjectParent;
+  if (lastParent) {
+    void sweepStaleBuilds(lastParent, io, Date.now(), (m) => diagnostics.log("warn", m)).catch(
+      () => {},
+    );
+  }
   settings.onSaveFailed = (e) => {
     diagnostics.log("warn", "Could not save settings", { error: String(e) });
     bridge.notify(SAVE_FAILED);
@@ -346,7 +359,17 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   const finishWrites = ({ strict, boundMs }: { strict: boolean; boundMs: number }) =>
     finishQuitWrites({
       saveBounds: () => saveBounds.saveNow(),
-      waits: [() => settings.whenWritten(), whenPrefsWritten],
+      waits: [
+        () => settings.whenWritten(),
+        whenPrefsWritten,
+        () =>
+          creates.settle({
+            io,
+            waitMs: boundMs / 4,
+            removeMs: boundMs / 4,
+            log: endingLog,
+          }),
+      ],
       log: endingLog,
       boundMs,
       strict,
@@ -364,6 +387,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   // on after all
   const duringEnding = endingWindow(window, saveBounds);
   const runOn = () => {
+    creates.reopen();
     markRunning(userData);
     duringEnding.runOn();
   };

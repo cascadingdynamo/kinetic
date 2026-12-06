@@ -16,6 +16,7 @@ import {
 } from "../../shared/templates/index.js";
 import { type FileIo, renameWithRetry, syncFolder } from "../atomic-file.js";
 import { BUILD_MARKER, buildFolderName, randomPart } from "./build-folder.js";
+import type { CreatesInFlight } from "./creates-in-flight.js";
 import { makeGenerated } from "./make-generated.js";
 import { type Made, makeResource } from "./make-resource.js";
 import { resourceFolder } from "./resource-dir.js";
@@ -33,6 +34,8 @@ export interface CreateOptions {
   now?: () => number;
   /** Where the stale sweep says what it could not remove or chose to keep. */
   log?: (message: string) => void;
+  /** Tells the app's ending which build folder this create works in (creates-in-flight.ts). */
+  inFlight?: CreatesInFlight;
 }
 
 export type { CreateResult, NewProjectRequest };
@@ -89,6 +92,7 @@ export async function createProject(
   if (def === undefined) return refuse("noTemplate", `No template ${req.templateId}`);
   if (typeof req.parent !== "string") return refuse("io", "The folder isn't text");
   if (!isAbsolute(req.parent)) return refuse("io", `The folder ${req.parent} isn't a full path`);
+  if (o.inFlight?.isClosed()) return refuse("io", "The app is ending");
   const size = { width: req.width, height: req.height };
   const target = join(req.parent, req.name);
 
@@ -117,6 +121,8 @@ export async function createProject(
   const build = join(req.parent, buildFolderName(req.name, random()));
   const made: Made = [];
   let targetRemoved = false;
+  const running = o.inFlight?.begin();
+  running?.building(build);
   try {
     await io.mkdir(build, false);
     made.push({ kind: "dir", path: build });
@@ -142,6 +148,8 @@ export async function createProject(
     // the user's empty folder comes back as it was
     if (targetRemoved) await io.mkdir(target, false).catch(() => {});
     return refuse("io", errorText(e));
+  } finally {
+    running?.finish();
   }
   await syncFolder(req.parent);
   return { ok: true, dir: target };

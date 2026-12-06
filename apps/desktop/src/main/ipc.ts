@@ -62,6 +62,7 @@ import {
   writeExportFile,
 } from "./settings-transfer.js";
 import { createProject, takenNames } from "./templates/create-project.js";
+import { CreatesInFlight } from "./templates/creates-in-flight.js";
 import { readNewProjectRequest } from "./templates/request.js";
 
 export interface BridgeServices {
@@ -88,6 +89,8 @@ export interface BridgeServices {
   /** The safe-zone library folder (`<userData>/library/safe-zones`); read-only. Without it the
       library is empty. */
   safeZonesDir?: string | undefined;
+  /** The creates running now (the ending settles them, templates/creates-in-flight.ts). */
+  creates?: CreatesInFlight | undefined;
   /** Tests only (`testHooks` on): `project:testRegisterTemplates` adds templates to main's registry. */
   testHooks?: boolean | undefined;
   /** Opens a folder in the file manager (default `shell.openPath`; tests replace it). */
@@ -528,13 +531,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       if (message === MISSING) await forgetRecent(dir);
       if (!isProjectError(e)) return { ok: false, message, dir };
       const cause = e instanceof ProjectError ? e.openCause : undefined;
-      return {
-        ok: false,
-        message,
-        project: true,
-        dir,
-        ...(cause ? { cause } : {}),
-      };
+      return { ok: false, message, project: true, dir, ...(cause ? { cause } : {}) };
     }
     if (!payload) return { ok: false, message: "Couldn't open this project", dir };
     if (!payload.load) {
@@ -655,6 +652,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     });
     return { parent: chosen, taken: [...taken] };
   });
+  const creates = services.creates ?? new CreatesInFlight();
   if (services.testHooks === true) {
     ipcMain.handle("project:testRegisterTemplates", (e, defs: unknown) => {
       requireUi(e, "project:testRegisterTemplates");
@@ -676,8 +674,13 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       resourceRoot,
       packaged: services.packaged ?? false,
       log: (message) => services.diagnostics?.log("warn", message),
+      inFlight: creates,
     });
     if (!made.ok) return made;
+    // the app ended while this ran: the project is made, but nothing is remembered or opened
+    if (creates.isClosed()) {
+      return { ok: false as const, reason: "io" as const, message: "The app is ending" };
+    }
     await services.settings.state
       .update({ lastNewProjectParent: req.parent })
       .catch((err: unknown) => {
@@ -797,10 +800,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
         op,
         services.io ?? {},
         (inverse) => {
-          const p = inverse.payload as {
-            id?: unknown;
-            value?: unknown;
-          } | null;
+          const p = inverse.payload as { id?: unknown; value?: unknown } | null;
           if (inverse.type !== "setProjectPref" || typeof p?.id !== "string") return null;
           try {
             checkScopedWrite("project", p.id, "value" in p ? { value: p.value } : undefined);
