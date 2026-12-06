@@ -47,8 +47,14 @@ function propRow(name: string, d: PropDef): string {
   if (m.options) limits.push(`options: ${m.options.join(", ")}`);
   if (m.assetKind) limits.push(`${m.assetKind} asset`);
   const def = d.default === "" ? "(none)" : `\`${JSON.stringify(d.default)}\``;
-  return `| ${name} | ${d.kind} | ${def} | ${limits.join("; ") || "-"} | ${d.animatable ? "yes" : "no"} |`;
+  const c = (v: string | undefined) => (v ? cell(v) : "-");
+  return `| ${name} | ${c(m.title)} | ${d.kind} | ${c(m.unit)} | ${def} | ${limits.join("; ") || "-"} | ${d.animatable ? "yes" : "no"} | ${c(m.description)} |`;
 }
+
+const PROP_TABLE = [
+  "| Prop | Title | Kind | Unit | Default | Limits | Animatable | Description |",
+  "|---|---|---|---|---|---|---|---|",
+];
 
 generators.push({
   out: "docs/generated/components.md",
@@ -61,14 +67,14 @@ generators.push({
       ...Object.entries(DRAW_TIME_FIELDS).map(([k, v]) => `| ${k} | ${v} |`),
       "",
       "# Built-in components\n",
+      "Title, unit and description are each prop's words: the Inspector's label and tooltip, and what agents read ([ax.md](../guide/ax.md#prop-and-modifier-words)).\n",
     ];
     for (const def of [...BUILTIN_COMPONENTS.values()].sort((a, b) =>
       a.name.localeCompare(b.name),
     )) {
       parts.push(
         `## ${def.name}\n`,
-        "| Prop | Kind | Default | Limits | Animatable |",
-        "|---|---|---|---|---|",
+        ...PROP_TABLE,
         ...Object.entries(def.props).map(([n, d]) => propRow(n, d)),
         "",
       );
@@ -82,8 +88,8 @@ generators.push({
     )) {
       parts.push(
         `## ${def.type}\n`,
-        "| Prop | Kind | Default | Limits | Animatable |",
-        "|---|---|---|---|---|",
+        `${def.summary}\n`,
+        ...PROP_TABLE,
         ...Object.entries(def.props).map(([n, d]) => propRow(n, d)),
         "",
       );

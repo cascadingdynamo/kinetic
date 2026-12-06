@@ -4,6 +4,7 @@
  * static part, run by `registerOperation`; `runAbout` (run-about.ts) runs the example and the
  * refusals on `exampleProject()`, for the generated doc and its guard test.
  */
+import { measuresTimeInSeconds, namesUnit, UNIT_WORDS } from "@kinetic/engine";
 import { z } from "zod";
 import { type Operation, VERIFY_KINDS } from "./types.js";
 
@@ -36,22 +37,8 @@ const typesOf = (f: FieldSchema): string[] => [
   ...(f.anyOf ?? []).flatMap(typesOf),
 ];
 
-/** The words a number member's description may name its unit with (Task 47): one fixed list, so
-    agents meet the same units everywhere. Time is whole frames (hard rule 1). */
-export const UNIT_WORDS = [
-  "frames",
-  "pixels",
-  "degrees",
-  "fraction 0–1",
-  "percent",
-  "place",
-  "frames per second",
-] as const;
-
-const UNIT = /\bframes?\b|\bpixels?\b|\bdegrees?\b|\bfraction 0[–-]1\b|\bpercent\b|\bplace\b/i;
-/** Seconds as a unit of time ("frames per second" is a rate, "the second half" an ordinal). */
-const SECONDS = /\bseconds\b|\bsecs?\b|\b\d+(\.\d+)? ?second\b|\bin second\b/i;
-const SECONDS_OK = /\bper second\b/gi;
+/** The unit words (Task 47) live in the engine, beside the props that use them too (Task 50). */
+export { UNIT_WORDS } from "@kinetic/engine";
 
 /**
  * Why `op`'s `about` doesn't describe it fully, one reason per gap; none for an internal
@@ -91,13 +78,13 @@ export function aboutProblems(op: Operation<unknown>): string[] {
     const d = fields[key];
     if (typeof d !== "string" || d.trim() === "")
       out.push(`${name}: the payload member "${key}" has no description`);
-    else if (SECONDS.test(d.replace(SECONDS_OK, "")))
+    else if (measuresTimeInSeconds(d))
       out.push(
         `${name}: the description of "${key}" measures time in seconds: Kinetic's time is whole frames`,
       );
     else if (
       typesOf(props[key] as FieldSchema).some((t) => t === "integer" || t === "number") &&
-      !UNIT.test(d)
+      !namesUnit(d)
     )
       out.push(
         `${name}: the description of "${key}" doesn't name its unit (one of: ${UNIT_WORDS.join(", ")})`,

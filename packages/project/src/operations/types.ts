@@ -56,7 +56,7 @@ export interface Operation<P> {
  * - `verify`: how to check the result (`VerifyKind`), with a sentence: what `ChangeResult.verify`
  *   starts from.
  * - `fields`: every payload member, described; a number names its unit from a fixed list
- *   (`UNIT_WORDS`: frames, pixels, degrees, fraction 0–1, percent, place, frames per second);
+ *   (`UNIT_WORDS`: frames, pixels, degrees, fraction 0–1, percent, place, frames per second, multiplier);
  *   time is never in seconds. The type makes a missing member a compile error; a guard also checks the members
  *   against the schema.
  * - `example`: a payload accepted on `exampleProject()` (a guard runs it).

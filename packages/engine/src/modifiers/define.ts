@@ -28,6 +28,8 @@ export type MarginFn<P> = (props: P) => number;
 
 export interface ModifierDef<P> {
   type: string;
+  /** One sentence on what it does to the clip, for agents, the docs and the Inspector. */
+  summary: string;
   props: Record<string, PropDef>;
   apply: ApplyFn<P>;
   /** Absent: 0. */
@@ -39,12 +41,16 @@ export type ModifierRegistry = ReadonlyMap<string, ModifierDef<any>>;
 
 export function defineModifier<P>(def: {
   type: string;
+  summary: string;
   props: Record<string, PropDef>;
   apply: ApplyFn<P>;
   margin?: MarginFn<P>;
 }): ModifierDef<P> {
   if (!/^[A-Z][A-Za-z0-9]*$/.test(def.type)) {
     throw new Error(`Modifier type "${def.type}" must be PascalCase (/^[A-Z][A-Za-z0-9]*$/)`);
+  }
+  if (typeof def.summary !== "string" || def.summary.trim() === "") {
+    throw new Error(`Modifier "${def.type}": summary is empty: say in a sentence what it does`);
   }
   if (typeof def.props !== "object" || def.props === null || Array.isArray(def.props)) {
     throw new Error(`Modifier "${def.type}": props must be an object of p.*() definitions`);
@@ -60,7 +66,12 @@ export function defineModifier<P>(def: {
   if (def.margin !== undefined && typeof def.margin !== "function") {
     throw new Error(`Modifier "${def.type}": margin must be a function`);
   }
-  const out: ModifierDef<P> = { type: def.type, props: def.props, apply: def.apply };
+  const out: ModifierDef<P> = {
+    type: def.type,
+    summary: def.summary,
+    props: def.props,
+    apply: def.apply,
+  };
   if (def.margin) out.margin = def.margin;
   return out;
 }

@@ -42,6 +42,23 @@ describe("describeComponents", () => {
       default: "",
       animatable: true,
       assetKind: "font",
+      title: "Font",
+      description: "The font the words are set in, from the project's assets.",
+    });
+  });
+
+  it("carries a prop's words (title, description, unit) for the Inspector and agents", () => {
+    const out = describeComponents(BUILTIN_COMPONENTS);
+    expect(out.Rect?.props.radius).toMatchObject({
+      title: "Corner Radius",
+      description: "How round the corners are; 0 keeps them square.",
+      unit: "pixels",
+    });
+    const Bare = defineComponent({ name: "Bare", props: { n: p.number() }, draw() {} });
+    expect(describeComponents(new Map([["Bare", Bare]])).Bare?.props.n).toEqual({
+      kind: "number",
+      default: 0,
+      animatable: true,
     });
   });
 
