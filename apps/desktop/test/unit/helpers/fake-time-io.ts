@@ -17,6 +17,11 @@
  * while a write is half done (a lock retry during a rename): move time with `advanceWhileHeld`,
  * then `release()`. `advance` and `advanceUntil` refuse to run while a step is held, by name.
  *
+ * `drain(quiet)` is for teardown, before `vi.useRealTimers()`: it lets every held step go and moves
+ * fake time until the app's work has ended. Switching to real time first drops the fake timers
+ * that work waits on (a delete tried again), so it would never end, and a wait for it in any later
+ * test of the file would hang (#188).
+ *
  * Needs `vi.useFakeTimers` with `setImmediate` and `Date` left real.
  */
 import { createHook } from "node:async_hooks";
@@ -83,6 +88,13 @@ export interface FakeTimeIo {
   advanceUntil(done: () => boolean, ms: number): Promise<boolean>;
   /** Runs `p` to its end, moving fake time on (a start's retries, a slowed step) only between file steps. */
   run<T>(p: Promise<T>, ms?: number): Promise<T>;
+  /**
+   * Teardown: lets every held step go, then moves fake time on until `quiet()` (the app's own
+   * "work ended" wait, asked again until it ends with the clock still) resolves. Fails by name
+   * when it has not after `ms` of fake time. Timers that have not fired stay: work they would
+   * start has not begun, and switching to real time drops them.
+   */
+  drain(quiet: () => Promise<unknown>, ms?: number): Promise<void>;
 }
 
 export function fakeTimeIo(
@@ -94,7 +106,7 @@ export function fakeTimeIo(
   const running = new Map<symbol, string>();
   /** The steps of `running` waiting at a gate: they wait for the test, not for the disk. */
   const heldSteps = new Map<symbol, string>();
-  const gates = new Map<string, { open: Promise<void>; arrive: () => void }>();
+  const gates = new Map<string, { opened: Promise<void>; arrive: () => void; open: () => void }>();
   const counted =
     <K extends keyof FileIo>(name: K) =>
     async (...args: Parameters<FileIo[K]>): Promise<Awaited<ReturnType<FileIo[K]>>> => {
@@ -105,7 +117,7 @@ export function fakeTimeIo(
         if (gate) {
           heldSteps.set(id, name);
           gate.arrive();
-          await gate.open;
+          await gate.opened;
         }
         heldSteps.delete(id);
         const step = base[name] as (...a: unknown[]) => Promise<Awaited<ReturnType<FileIo[K]>>>;
@@ -142,7 +154,10 @@ export function fakeTimeIo(
     const reached = new Promise<void>((r) => {
       arrive = r;
     });
-    const gate = { open: new Promise<void>((r) => (open = r)), arrive };
+    const opened = new Promise<void>((r) => {
+      open = r;
+    });
+    const gate = { opened, arrive, open };
     gates.set(step, gate);
     return {
       reached,
@@ -257,9 +272,36 @@ export function fakeTimeIo(
     return p;
   }
 
+  async function drain(quiet: () => Promise<unknown>, ms = 60_000): Promise<void> {
+    for (const gate of gates.values()) gate.open();
+    gates.clear();
+    let over = false;
+    const mark = setTimeout(() => {
+      over = true;
+    }, ms);
+    try {
+      for (;;) {
+        let ended = false;
+        const end = () => {
+          ended = true;
+        };
+        void quiet().then(end, end);
+        await settle();
+        // ended with the clock still: nothing a timer of the last step started is left running
+        if (ended) return;
+        if (over)
+          throw new Error(`drain: the app's work had not ended after ${ms} ms of fake time`);
+        await advanceUntil(() => ended || over, ms);
+      }
+    } finally {
+      clearTimeout(mark);
+    }
+  }
+
   return {
     io,
     run,
+    drain,
     busy: () => running.size,
     settle,
     hold,

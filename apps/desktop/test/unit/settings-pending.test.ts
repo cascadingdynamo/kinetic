@@ -31,43 +31,23 @@ beforeEach(() => {
   locked = new Set();
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 });
-/** Real time the cleanup waits for the app's last file work: well inside the 10 s hook timeout,
-    so a hang fails here, by name, and the folder still goes. */
-const CLEANUP_WAIT_MS = 3000;
-const realSetTimeout = setTimeout;
-const realClearTimeout = clearTimeout;
 afterEach(async () => {
-  // The folder goes whatever happened: a failed test can leave a lock check waiting on a fake
-  // timer that switching to real time drops, and waiting for it would leak the folder.
-  let ended = false;
-  let bound: ReturnType<typeof setTimeout> | undefined;
+  // The app's last work (a lock check, the merge it starts, a delete tried again, a backup write)
+  // ends on fake time, before real time comes back: switching first dropped the fake timer such
+  // work waited on, so it never ended, and every later test's wait for it hung (#188). The folder
+  // goes whatever happened.
   try {
-    ended = await Promise.race([
-      (async () => {
-        await settle();
-        vi.useRealTimers();
-        await Promise.all([whenLockChecksDone(), whenBackupsWritten()]);
-        return true;
-      })(),
-      new Promise<false>((r) => {
-        bound = realSetTimeout(() => r(false), CLEANUP_WAIT_MS);
-      }),
-    ]);
+    await drain(() => Promise.all([whenLockChecksDone(), whenBackupsWritten()]));
   } finally {
-    realClearTimeout(bound);
     vi.useRealTimers();
     if (existsSync(dir)) chmodSync(dir, 0o755);
     rmSync(dir, { recursive: true, force: true });
   }
-  if (!ended)
-    throw new Error(
-      `a file step, lock check or backup write still ran after ${CLEANUP_WAIT_MS} ms`,
-    );
 });
 
 /** The real file steps, counted (fake time waits for them); reads refused with EBUSY while the
     file's name is in `locked`. */
-const { io, settle, advance, advanceUntil, advanceWhileHeld, hold, run } = fakeTimeIo({
+const { io, advance, advanceUntil, advanceWhileHeld, hold, run, drain } = fakeTimeIo({
   readFile: async (path: string) => {
     for (const name of locked)
       if (path === join(dir, name)) throw Object.assign(new Error("busy"), { code: "EBUSY" });

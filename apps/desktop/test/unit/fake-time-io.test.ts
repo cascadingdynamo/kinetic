@@ -214,6 +214,70 @@ describe("fakeTimeIo", () => {
     await t.settle();
   });
 
+  // #188: a teardown that switched to real time while app work waited on a fake timer (a delete
+  // tried again) dropped that timer, so the work never ended and every later test's wait for it
+  // hung. drain ends that work on fake time first.
+  it("drain moves fake time until the app's work has ended, also work waiting on a fake timer", async () => {
+    const t = fakeTimeIo({ rm: async () => {} });
+    let retried = false;
+    const work = (async () => {
+      await new Promise((r) => setTimeout(r, 700)); // a delete tried again later
+      await t.io.rm("/x");
+      retried = true;
+    })();
+    await t.drain(() => work);
+    expect(retried).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("drain lets held steps go, so work stopped at a gate ends too", async () => {
+    const t = fakeTimeIo({ rename: async () => {} });
+    const gate = t.hold("rename");
+    const renaming = t.io.rename("/a", "/b");
+    await gate.reached;
+    await t.drain(() => renaming);
+    expect(t.busy()).toBe(0);
+    // a later hold on that step works as before
+    t.hold("rename").release();
+  });
+
+  it("drain waits for work that a step it waited on starts, and leaves later timers alone", async () => {
+    const t = fakeTimeIo({ readFile: async () => Buffer.from("") });
+    const tries = new Set<Promise<void>>();
+    const quiet = async () => {
+      while (tries.size > 0) await Promise.all([...tries]);
+    };
+    let read = 0;
+    // a watch: a try every 1 s, each one a read; tries in flight are what drain waits for
+    const schedule = () =>
+      setTimeout(() => {
+        const run = (async () => {
+          await t.io.readFile("/f");
+          read++;
+          await new Promise((r) => setTimeout(r, 300)); // and a retry inside the try
+          schedule();
+        })();
+        tries.add(run);
+        void run.finally(() => tries.delete(run));
+      }, 1000);
+    schedule();
+    await t.advance(1100); // a try is under way, waiting on its 300 ms retry
+    expect(tries.size).toBe(1);
+    await t.drain(quiet);
+    expect(tries.size).toBe(0);
+    expect(read).toBe(1);
+    expect(vi.getTimerCount()).toBe(1); // the next try, not started: switching to real time drops it
+  });
+
+  it("drain fails by name when the work never ends", async () => {
+    const t = fakeTimeIo();
+    const never = new Promise<void>(() => {});
+    setTimeout(() => {}, 120_000);
+    await expect(t.drain(() => never, 5000)).rejects.toThrow(
+      "drain: the app's work had not ended after 5000 ms of fake time",
+    );
+  });
+
   it("holds a second gate on the same step only after the first is released", async () => {
     const t = fakeTimeIo();
     const gate = t.hold("rename");
