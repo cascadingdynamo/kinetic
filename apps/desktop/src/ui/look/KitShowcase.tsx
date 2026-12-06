@@ -707,7 +707,7 @@ export function KitShowcase({
             <MoreButton count={3} label={u("3 more tabs")} expanded={false} onOpen={() => {}} />
           </span>
           {/* Sections shown in a pane beside them (the Settings dialog): a badge slot each, for
-              what a section holds (a search's matches, a lock), never a count of changed values */}
+              what a section holds (a search's matches), never a count of changed values */}
           <span data-kit-seclist className="k-kit-seclist">
             <SectionList
               label={u("Sections")}
@@ -718,11 +718,7 @@ export function KitShowcase({
                   badge: { icon: <SearchIcon />, count: 2, words: u("2 matches") },
                 },
                 { value: "editing", title: u("Editing") },
-                {
-                  value: "video",
-                  title: u("Video"),
-                  badge: { icon: <LockIcon />, words: u("Set in project.json") },
-                },
+                { value: "video", title: u("Video") },
               ]}
               value={section}
               onChange={setSection}

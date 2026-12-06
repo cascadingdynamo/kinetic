@@ -236,8 +236,9 @@ export const FOCUSABLE =
 
 /**
  * A row of the Project tab's Video section (project.json's `settings`, not registry settings):
- * the label, then a value (read-only, `data-readonly`) or controls. An editable one shows the history badge, as a project setting's row does: its
- * change is an operation that Ctrl+Z takes back. The same grid, every slot there.
+ * the label, then a value (read-only, `data-readonly`) or controls. An editable one shows the
+ * history badge, as a project setting's row does: its change is an operation that Ctrl+Z takes
+ * back. The same grid, every slot there.
  */
 export function FactRow({
   label,
