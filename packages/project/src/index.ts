@@ -141,6 +141,13 @@ export {
 export { type AboutRun, runAbout } from "./operations/run-about.js";
 export { valuePathProblem } from "./operations/values.js";
 export { parseProjectText } from "./parse.js";
+export {
+  type ClipSpan,
+  type FrameRoom,
+  nearestFreeStart,
+  splitRange,
+  trimRoom,
+} from "./placement.js";
 export { isPlainJson } from "./plain-json.js";
 export { hasErrors, type Problem, type ProblemCode } from "./problems.js";
 export {
