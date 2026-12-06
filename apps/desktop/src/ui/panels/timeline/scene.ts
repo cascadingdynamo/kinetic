@@ -1,6 +1,8 @@
 /**
  * What the Timeline panel draws, in pixels (plan Task 27): the lanes and the clips on screen for
- * a view, each clip's box and its diamonds, the selection and the playhead's keys. The model
+ * a view, each clip's box and its diamonds, and the selection. The playhead is not part of it:
+ * playing redraws only the playhead's own parts (the ruler, its line, the diamonds it is on),
+ * so a frame of playback costs the same at fit as zoomed in. The model
  * (`model/`) holds the project's time; this turns it into places, and the components only put
  * what it gives where it says (no geometry in a component).
  *
@@ -34,8 +36,6 @@ export interface DrawnKey {
   readonly frame: number;
   /** From the drawn clip's left edge. */
   readonly x: number;
-  /** A key sits at the playhead (the diamond is filled). */
-  readonly now: boolean;
 }
 
 export interface DrawnClip {
@@ -72,8 +72,6 @@ export interface Scene {
   readonly clips: readonly DrawnClip[];
   /** Every lane's height together: the scroll height. */
   readonly height: number;
-  /** The playhead's line, in the lanes' box. */
-  readonly playheadX: number;
 }
 
 export interface SceneInput {
@@ -85,7 +83,6 @@ export interface SceneInput {
   width: number;
   scrollTop: number;
   viewHeight: number;
-  playhead: number;
   selected: ReadonlySet<string>;
 }
 
@@ -100,8 +97,7 @@ export function timelineScene(o: SceneInput): Scene {
   );
   const lanes: DrawnLane[] = [];
   const clips: DrawnClip[] = [];
-  const playheadX = frameX(view, o.playhead);
-  if (!shown || !(view.scale > 0)) return { lanes, clips, height: layout.height, playheadX };
+  if (!shown || !(view.scale > 0)) return { lanes, clips, height: layout.height };
   for (let i = shown.first; i <= shown.last; i++) {
     const lane = layout.lanes[i];
     const t = model.tracks[i];
@@ -135,7 +131,7 @@ export function timelineScene(o: SceneInput): Scene {
       if (keys.at(-1)?.frame === k.frame) continue;
       const kx = frameX(view, k.frame) - x;
       if (kx < 0 || kx > w) continue;
-      keys.push({ frame: k.frame, x: kx, now: k.frame === o.playhead });
+      keys.push({ frame: k.frame, x: kx });
     }
     const t = model.tracks[c.track];
     clips.push({
@@ -152,5 +148,5 @@ export function timelineScene(o: SceneInput): Scene {
       keys,
     });
   }
-  return { lanes, clips, height: layout.height, playheadX };
+  return { lanes, clips, height: layout.height };
 }

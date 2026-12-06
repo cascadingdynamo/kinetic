@@ -1,7 +1,8 @@
 /**
  * What the Timeline panel draws (plan Task 27, `ui/panels/timeline/scene.ts`): every clip's box
  * and diamonds in pixels for a view, only the clips and lanes on screen (windowing), the
- * selection and the playhead's keys. The components only place what this gives.
+ * selection. The playhead is not part of it: playing redraws only the playhead's own parts
+ * (the ruler, its line and the diamonds it is on). The components only place what this gives.
  */
 import { describe, expect, it } from "vitest";
 import type { View } from "../../src/ui/look/kit/viewport-math.js";
@@ -15,7 +16,7 @@ const NONE: ReadonlySet<string> = new Set();
 
 function sceneOf(
   doc: unknown,
-  o: { view: View; width: number; height: number; scrollTop?: number; playhead?: number },
+  o: { view: View; width: number; height: number; scrollTop?: number },
   selected = NONE,
 ) {
   const model = buildTimeline(doc);
@@ -26,7 +27,6 @@ function sceneOf(
     width: o.width,
     scrollTop: o.scrollTop ?? 0,
     viewHeight: o.height,
-    playhead: o.playhead ?? 0,
     selected,
   });
 }
@@ -49,20 +49,15 @@ describe("the Timeline's scene", () => {
     expect(s.height).toBe(4 * 34);
   });
 
-  it("draws a clip's diamonds from its own left, the one at the playhead marked", () => {
-    const s = sceneOf(timelineDoc(), { view: view(4, 10), width: 2000, height: 600, playhead: 75 });
+  it("draws a clip's diamonds from its own left", () => {
+    const s = sceneOf(timelineDoc(), { view: view(4, 10), width: 2000, height: 600 });
     const b = s.clips.find((c) => c.id === "b");
     // keys at 60 and 75 on x, 75 on w, the Shadow's at 80: one diamond per frame in the clip row
     expect(b?.keys).toEqual([
-      { frame: 60, x: 0, now: false },
-      { frame: 75, x: 60, now: true },
-      { frame: 80, x: 80, now: false },
+      { frame: 60, x: 0 },
+      { frame: 75, x: 60 },
+      { frame: 80, x: 80 },
     ]);
-  });
-
-  it("places the playhead's line at its frame's x", () => {
-    const s = sceneOf(timelineDoc(), { view: view(4, 10), width: 2000, height: 600, playhead: 75 });
-    expect(s.playheadX).toBe(310);
   });
 
   it("keeps a clip's name in view when the clip starts left of it", () => {
@@ -122,9 +117,7 @@ describe("the Timeline's scene", () => {
     expect(c?.keys).toEqual([]);
     // from x = 50: its key at 20 is at its left, the one at 34 (x = 1450) is cut off
     const right = sceneOf(doc, { view: view(100, -1950), width: 400, height: 100 });
-    expect(right.clips.find((x) => x.id === "c0_1")?.keys).toEqual([
-      { frame: 20, x: 0, now: false },
-    ]);
+    expect(right.clips.find((x) => x.id === "c0_1")?.keys).toEqual([{ frame: 20, x: 0 }]);
   });
 
   it("gives a clip under a pixel wide room to be seen and hit", () => {

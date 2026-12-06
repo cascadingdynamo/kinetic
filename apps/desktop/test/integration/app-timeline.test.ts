@@ -37,6 +37,45 @@ function project(doc?: Record<string, unknown>): string {
   return dir;
 }
 
+/** `tracks` tracks of `per` Rect clips, 15 frames every 20. */
+const grid = (tracks: number, per: number) => ({
+  schemaVersion: 3,
+  settings: { width: 1080, height: 1920, fps: 30, durationFrames: per * 20, background: "#0b0820" },
+  assets: [],
+  tracks: Array.from({ length: tracks }, (_, t) => ({
+    id: `t${t}`,
+    name: `Track ${t}`,
+    kind: "visual",
+    clips: Array.from({ length: per }, (_, i) => ({
+      id: `c${t}_${i}`,
+      component: "Rect",
+      from: i * 20,
+      duration: 15,
+      props: {},
+    })),
+  })),
+});
+
+/** Frame gaps over `n` animation frames, and the long tasks (over 50 ms) among them. */
+const FRAME_STATS = (n: number) => `(async () => {
+  const long = [];
+  const ob = new PerformanceObserver((l) => { for (const e of l.getEntries()) long.push(e.duration); });
+  ob.observe({ type: "longtask", buffered: false });
+  const gaps = [];
+  let last = performance.now();
+  for (let i = 0; i < ${n}; i++) {
+    await new Promise((f) => requestAnimationFrame(f));
+    const now = performance.now();
+    gaps.push(now - last);
+    last = now;
+  }
+  for (let i = 0; i < 3; i++) await new Promise((f) => requestAnimationFrame(f));
+  ob.disconnect();
+  gaps.sort((x, y) => x - y);
+  return { long, p50: gaps[Math.floor(${n} / 2)], p95: gaps[Math.floor(${n} * 0.95)], max: gaps[${n} - 1],
+    clips: document.querySelectorAll('${TL} [data-clip]').length };
+})()`;
+
 /** 10 tracks of 50 Rect clips, 15 frames every 20: 500 clips over 1000 frames. */
 const BIG = {
   schemaVersion: 3,
@@ -188,6 +227,25 @@ describe("the Timeline panel", () => {
       `(() => { const b = document.querySelector('${TL} .k-tl-body'); b.scrollTop = b.scrollHeight; return 0 })()`,
     );
     await a.waitFor(`!!document.querySelector('${TL} [data-clip="c9_0"]')`);
+  });
+
+  it("plays a 4000-clip project at fit with no frame over 3× a 60 fps frame", async () => {
+    const a = await openTimeline(project(grid(40, 100)));
+    press(a, "Space");
+    await a.waitFor(`${STORE}.playback.playing`);
+    const stats = (await a.ui(FRAME_STATS(60))) as {
+      long: number[];
+      p50: number;
+      p95: number;
+      max: number;
+      clips: number;
+    };
+    console.log(
+      `timeline playback: frame p50 ${stats.p50.toFixed(1)} ms, p95 ${stats.p95.toFixed(1)} ms, max ${stats.max.toFixed(1)} ms, ${stats.clips} clips drawn`,
+    );
+    const out = process.env.KINETIC_TIMELINE_PERF_OUT;
+    if (out) writeFileSync(`${out}.play`, `${JSON.stringify(stats)}\n`);
+    expect(stats.long).toEqual([]);
   });
 
   it("pans a zoomed 500-clip project with no frame over 3× a 60 fps frame", async () => {

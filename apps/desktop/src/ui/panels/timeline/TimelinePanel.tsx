@@ -22,7 +22,9 @@
 import "./timeline.css";
 import {
   type CSSProperties,
+  memo,
   type PointerEvent as ReactPointerEvent,
+  useCallback,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -41,10 +43,11 @@ import { getProjectSelection, setProjectSelection } from "../../selection.js";
 import { useTimeFormat } from "../../settings/time-format.js";
 import { useStore } from "../../store.js";
 import { usePlayheadScrub } from "../playhead-scrub.js";
+import { frameX } from "./model/frames.js";
 import { hitTest } from "./model/hit-test.js";
 import { layoutLanes } from "./model/lanes.js";
 import { selectionAfterClick } from "./model/select.js";
-import { type DrawnLane, TIMELINE_DIMS, timelineScene } from "./scene.js";
+import { type DrawnClip, type DrawnLane, TIMELINE_DIMS, timelineScene } from "./scene.js";
 import { useTimelineModel } from "./use-model.js";
 import { setTimelineViewport } from "./viewport-handle.js";
 
@@ -70,10 +73,7 @@ function TimelineBody() {
   const doc = useStore((s) => s.project?.load.project);
   const frames = useStore((s) => s.project?.durationFrames ?? 1);
   const fps = useStore((s) => s.project?.fps ?? 30);
-  const playhead = useStore((s) => s.playback.frame);
   const selection = useStore((s) => s.selection);
-  const format = useTimeFormat();
-  const scrub = usePlayheadScrub(fps, format);
 
   const model = useTimelineModel(doc);
   const layout = useMemo(() => layoutLanes(model, TIMELINE_DIMS), [model]);
@@ -103,28 +103,62 @@ function TimelineBody() {
   useLayoutEffect(() => {
     const scroller = body.current;
     if (!scroller) return;
-    const measure = () => setShown({ h: scroller.clientHeight, top: scroller.scrollTop });
+    const measure = () =>
+      setShown((was) =>
+        was.h === scroller.clientHeight && was.top === scroller.scrollTop
+          ? was
+          : { h: scroller.clientHeight, top: scroller.scrollTop },
+      );
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(scroller);
-    scroller.addEventListener("scroll", measure, { passive: true });
+    // one measure an animation frame, however many scroll events come in it
+    let queued = 0;
+    const onScroll = () => {
+      if (queued) return;
+      queued = requestAnimationFrame(() => {
+        queued = 0;
+        measure();
+      });
+    };
+    scroller.addEventListener("scroll", onScroll, { passive: true });
     return () => {
       ro.disconnect();
-      scroller.removeEventListener("scroll", measure);
+      cancelAnimationFrame(queued);
+      scroller.removeEventListener("scroll", onScroll);
     };
   }, []);
 
-  const view: View = { scale: vp.scale, offset: vp.offset };
-  const scene = timelineScene({
-    model,
-    layout,
-    view,
-    width: vp.size.w,
-    scrollTop: shown.top,
-    viewHeight: shown.h,
-    playhead,
-    selected,
-  });
+  const view: View = useMemo(() => ({ scale: vp.scale, offset: vp.offset }), [vp.scale, vp.offset]);
+  // not the playhead: playing redraws only the ruler, the line and the clips it meets
+  const scene = useMemo(
+    () =>
+      timelineScene({
+        model,
+        layout,
+        view,
+        width: vp.size.w,
+        scrollTop: shown.top,
+        viewHeight: shown.h,
+        selected,
+      }),
+    [model, layout, view, vp.size.w, shown, selected],
+  );
+  // one function for every clip and every render, so a memoised clip stays as it was
+  const modelRef = useRef(model);
+  modelRef.current = model;
+  const onClipKey = useCallback((id: string, keys: { shift: boolean; ctrl: boolean }) => {
+    const m = modelRef.current.clips.get(id);
+    const track = m ? modelRef.current.tracks[m.track]?.id : undefined;
+    if (!m || !track) return;
+    setProjectSelection(
+      selectionAfterClick(
+        getProjectSelection(),
+        { kind: "clip", clip: id, track, frame: m.from },
+        keys,
+      ),
+    );
+  }, []);
 
   const onLanesDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
@@ -167,16 +201,7 @@ function TimelineBody() {
           </BadgeSlot>
         </div>
         <span className="k-tl-divider" aria-hidden="true" />
-        <Scrubber
-          frames={frames}
-          value={playhead}
-          fps={fps}
-          format={format}
-          ticks="auto"
-          label={t("timeline.playhead")}
-          window={{ scale: vp.scale, offset: vp.offset.x }}
-          {...scrub}
-        />
+        <Ruler frames={frames} fps={fps} scale={vp.scale} offset={vp.offset.x} />
       </div>
       <div className="k-tl-body" ref={body}>
         <div className="k-tl-rows" style={{ "--k-tl-height": scene.height } as CSSProperties}>
@@ -197,37 +222,9 @@ function TimelineBody() {
               <div key={l.id} className="k-tl-lane" style={{ "--k-tl-y": l.y } as CSSProperties} />
             ))}
             {scene.clips.map((c) => (
-              <TimelineClip
-                key={c.id}
-                id={c.id}
-                name={userText(c.name)}
-                label={userText(c.name)}
-                x={c.x}
-                w={c.w}
-                y={c.top}
-                nameX={c.nameX}
-                selected={c.selected}
-                enabled={c.enabled}
-                keys={c.keys}
-                onSelect={(keys) => {
-                  const m = model.clips.get(c.id);
-                  const track = m ? model.tracks[m.track]?.id : undefined;
-                  if (!m || !track) return;
-                  setProjectSelection(
-                    selectionAfterClick(
-                      getProjectSelection(),
-                      { kind: "clip", clip: c.id, track, frame: m.from },
-                      keys,
-                    ),
-                  );
-                }}
-              />
+              <Clip key={c.id} clip={c} onSelect={onClipKey} />
             ))}
-            <span
-              className="k-tl-playhead"
-              aria-hidden="true"
-              style={{ "--k-tl-x": scene.playheadX } as CSSProperties}
-            />
+            <PlayheadLine view={view} />
           </Viewport>
         </div>
         {empty && (
@@ -240,6 +237,67 @@ function TimelineBody() {
     </div>
   );
 }
+
+/** The ruler: the kit Scrubber through the lanes' window, the one part that follows the playhead
+    with the line and the diamonds it is on. */
+function Ruler(p: { frames: number; fps: number; scale: number; offset: number }) {
+  const playhead = useStore((s) => s.playback.frame);
+  const format = useTimeFormat();
+  const scrub = usePlayheadScrub(p.fps, format);
+  const window = useMemo(() => ({ scale: p.scale, offset: p.offset }), [p.scale, p.offset]);
+  return (
+    <Scrubber
+      frames={p.frames}
+      value={playhead}
+      fps={p.fps}
+      format={format}
+      ticks="auto"
+      label={t("timeline.playhead")}
+      window={window}
+      {...scrub}
+    />
+  );
+}
+
+/** The playhead's line through the lanes. */
+function PlayheadLine({ view }: { view: View }) {
+  const x = useStore((s) => frameX(view, s.playback.frame));
+  return (
+    <span className="k-tl-playhead" aria-hidden="true" style={{ "--k-tl-x": x } as CSSProperties} />
+  );
+}
+
+/**
+ * A drawn clip. One with keys follows the playhead only for whether it is on one of them (the
+ * store gives the same answer, so nothing draws, while the playhead is between its keys).
+ */
+const Clip = memo(function Clip({
+  clip: c,
+  onSelect,
+}: {
+  clip: DrawnClip;
+  onSelect: (id: string, keys: { shift: boolean; ctrl: boolean }) => void;
+}) {
+  const now = useStore((s) =>
+    c.keys.some((k) => k.frame === s.playback.frame) ? s.playback.frame : null,
+  );
+  return (
+    <TimelineClip
+      id={c.id}
+      name={userText(c.name)}
+      label={userText(c.name)}
+      x={c.x}
+      w={c.w}
+      y={c.top}
+      nameX={c.nameX}
+      selected={c.selected}
+      enabled={c.enabled}
+      keys={c.keys}
+      now={now}
+      onSelect={onSelect}
+    />
+  );
+});
 
 /** A track's header: its name, then the three held slots (hide, solo, lock). */
 function TrackHead({ lane }: { lane: DrawnLane }) {

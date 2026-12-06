@@ -787,9 +787,10 @@ export function KitShowcase({
                 selected
                 enabled
                 keys={[
-                  { frame: 0, x: 8, now: false },
-                  { frame: 12, x: 56, now: true },
+                  { frame: 0, x: 8 },
+                  { frame: 12, x: 56 },
                 ]}
+                now={12}
                 onSelect={() => {}}
               />
               <TimelineClip
