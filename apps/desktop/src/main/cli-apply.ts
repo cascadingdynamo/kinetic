@@ -91,6 +91,8 @@ function fixFor(key: string, dir: string): string | undefined {
     case "project.write.readOnlyDisk":
     case "project.write.backupFailed":
       return "Make the project folder and project.json writable, then apply again.";
+    case "project.write.undoImpossible":
+      return "Fix the value the message names in project.json by hand, then apply again.";
     case "project.write.busy":
       return "Close the program that holds project.json, then apply again.";
     case "project.write.gone":
@@ -383,8 +385,8 @@ function refusalOf(
     type: index === null ? null : (calls[index]?.type ?? null),
     at: index === null ? "" : `[${index}]`,
   };
-  if (index !== null && r.refusal) return { ...where, ...r.refusal };
-  const fix = index === null ? fixFor(r.problem.key, dir) : undefined;
+  const fix = fixFor(r.problem.key, dir);
+  if (index !== null && r.refusal) return { ...where, ...r.refusal, ...(fix ? { fix } : {}) };
   return {
     ...where,
     code: r.problem.key,

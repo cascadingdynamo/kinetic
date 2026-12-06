@@ -211,6 +211,31 @@ describe("applyCalls", () => {
     expect(readdirSync(dir)).toEqual(["project.json"]);
   });
 
+  it("a call whose undo is impossible is named, with its code and what to do", async () => {
+    writeFileSync(
+      file(),
+      `${JSON.stringify({ ...exampleProject(), prefs: { "test.prefs.big": 0 } }, null, 2).replace('"test.prefs.big": 0', '"test.prefs.big": 1e400')}\n`,
+    );
+    const r = await applyCalls(
+      dir,
+      [
+        { type: "moveClip", payload: { clip: "box", from: 200 } },
+        { type: "setProjectPref", payload: { id: "test.prefs.big" } },
+      ],
+      ctx(),
+    );
+    expect(r).toMatchObject({
+      ok: false,
+      refusal: {
+        index: 1,
+        type: "setProjectPref",
+        at: "[1]",
+        code: "setProjectPref.undoImpossible",
+        fix: expect.stringMatching(/project\.json/),
+      },
+    });
+  });
+
   it("--dry-run gives the same refusal the write would", async () => {
     const calls = [{ type: "removeClip", payload: { clip: "mark" } }];
     const dry = await applyCalls(dir, calls, ctx(), {}, undefined, { dryRun: true });

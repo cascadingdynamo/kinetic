@@ -555,9 +555,12 @@ function changeOf(
     return { ...refuse(key, r.problem), ...at, refusal: r.refusal };
   }
   let undo: string | null = null;
+  // the undo calls come in reverse order: the call of undo j is calls.length - 1 - j
+  let undoOf = 0;
   try {
-    for (const inv of r.inverse) {
+    for (const [j, inv] of r.inverse.entries()) {
       undo = checkInverse?.(inv) ?? null;
+      undoOf = Math.max(0, calls.length - 1 - j);
       if (undo !== null) break;
     }
   } catch (e) {
@@ -569,9 +572,12 @@ function changeOf(
   }
   if (undo !== null) {
     const reason = `This change couldn't be undone: ${undo}`;
+    const type = calls[undoOf]?.type ?? "change";
+    // named as the operations name their own (`<type>.undoImpossible`), with its call
     return {
       ...refuse({ key: "project.write.undoImpossible", id: prefIdOf(calls) }, reason),
-      refusal: { code: "change.undoImpossible", message: reason },
+      ...(calls.length > 1 ? { at: { index: undoOf, reason } } : {}),
+      refusal: { code: `${type}.undoImpossible`, message: reason },
     };
   }
   return { base, r };

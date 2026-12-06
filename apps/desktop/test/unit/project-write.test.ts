@@ -476,6 +476,23 @@ describe("applyProjectOperation", () => {
     expect(read()).toBe(hand);
   });
 
+  it("an undo main would refuse names its call: the operation's undoImpossible code, at its place", async () => {
+    writeFileSync(file(), SAMPLE);
+    // the second call's undo is the one refused
+    const r = await applyProjectBatch(
+      dir,
+      [set("test.prefs.a", 1), set("test.prefs.b", 2)],
+      {},
+      (inverse) => ((inverse.payload as { id: string }).id === "test.prefs.b" ? "no" : null),
+    );
+    expect(r).toMatchObject({
+      problem: { key: "project.write.undoImpossible" },
+      at: { index: 1, reason: expect.stringMatching(/couldn't be undone: no/) },
+      refusal: { code: "setProjectPref.undoImpossible" },
+    });
+    expect(read()).toBe(SAMPLE);
+  });
+
   it("a throwing inverse check is a problem, not a throw, and the next call still runs", async () => {
     writeFileSync(file(), SAMPLE);
     const r = await applyProjectOperation(dir, set("test.prefs.a", 1), {}, () => {
