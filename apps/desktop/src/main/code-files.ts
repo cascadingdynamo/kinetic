@@ -17,8 +17,10 @@
  * - **Atomic, through the one file seam** (`FileIo`): a write is a temp file, flushed, renamed
  *   over the file (retried while Windows reports it busy); a create is a temp file hard-linked to
  *   its name, which fails rather than replace a file there (a rename to the free name where links
- *   aren't allowed); a rename is a link then an unlink, the same way. A failed step leaves the
- *   file as it was and no temp file behind. The slow-disk mode and fault injection reach every step.
+ *   aren't allowed); a rename is a link then an unlink, the same way (`placeAtFree`, shared with
+ *   the settings files). A rename that only changes the case goes through a temp name first, so
+ *   a case-sensitive folder holding both names never loses one. A link is renamed only within
+ *   its folder. A failed step leaves the file as it was, no temp file and no folder it made. The slow-disk mode and fault injection reach every step.
  * - **Every change answers its undo** (`CodeApplied.undo`), itself a change whose own answer is
  *   the redo: the history keeps them (ui/history.ts, code entries).
  *
@@ -26,8 +28,8 @@
  * a rename or a link's creation can still be acted on; no portable call closes that gap. Two
  * Kinetics editing one component are told apart by `expect`, without the project's write lock.
  */
-import { createHash, randomBytes } from "node:crypto";
-import { basename, dirname, join } from "node:path";
+import { createHash } from "node:crypto";
+import { dirname, join, relative, sep } from "node:path";
 import { notFound, type Refusal } from "@kinetic/project";
 import {
   CODE_FOLDER,
@@ -39,14 +41,19 @@ import {
   MAX_CODE_BYTES,
   newCodeFileRefusal,
   sameCodeName,
+  shownName,
 } from "../shared/code-files.js";
 import {
   type FileIo,
+  isTempName,
+  placeAtFree,
   REAL_IO,
   type ReplaceStep,
   renameWithRetry,
   replaceIfUnchanged,
   syncFolder,
+  tempBeside,
+  unlinkWithRetry,
 } from "./atomic-file.js";
 import { isInside } from "./library.js";
 
@@ -64,18 +71,10 @@ type Refused = { refusal: Refusal };
 const isRefused = (v: unknown): v is Refused =>
   typeof v === "object" && v !== null && "refusal" in v;
 
-let tmpCount = 0;
-/** A temp file's name beside `path`, unique per call; a dot first, so it reads as hidden. */
-const tmpBeside = (path: string) =>
-  join(
-    dirname(path),
-    `.${basename(path)}.${process.pid}.${(++tmpCount).toString(36)}${randomBytes(4).toString("hex")}.tmp`,
-  );
-
 /** The refusal for a file step that failed with a system error (`doing`: "write", "read", ...). */
 function diskRefusal(e: unknown, file: string, doing: "read" | "write" | "delete" | "rename") {
   const code = errno(e) ?? "no code";
-  const said = `Couldn't ${doing} "${file}"`;
+  const said = `Couldn't ${doing} "${shownName(file)}"`;
   if (code === "ENOSPC" || code === "EDQUOT")
     return refused({
       code: "code.diskFull",
@@ -98,35 +97,35 @@ function diskRefusal(e: unknown, file: string, doing: "read" | "write" | "delete
     });
   return refused({
     code: "code.ioFailed",
-    message: `${said}: the disk refused (${code}). Check the disk, then make the change again first.`,
+    message: `${said}: the disk refused (${code}). Check the disk, then make the change again.`,
   });
 }
 
 const changedRefusal = (file: string): Refused =>
   refused({
     code: "code.changed",
-    message: `"${file}" changed on disk since it was read. Read it again first, then make the change on that text.`,
+    message: `"${shownName(file)}" changed on disk since it was read. Read it again first, then make the change on that text.`,
     field: "expect",
   });
 
 const outsideRefusal = (file: string, field = "file"): Refused =>
   refused({
     code: "code.outsideComponents",
-    message: `"${file}" leads outside "${CODE_FOLDER}/" through a link. Only files inside "${CODE_FOLDER}/" are code files.`,
+    message: `"${shownName(file)}" leads outside "${CODE_FOLDER}/" through a link. Only files inside "${CODE_FOLDER}/" are code files.`,
     field,
   });
 
 const notTextRefusal = (file: string, field = "file"): Refused =>
   refused({
     code: "code.notText",
-    message: `"${file}" is not text (UTF-8 without NUL bytes). Code files must be text.`,
+    message: `"${shownName(file)}" is not text (UTF-8 without NUL bytes). Code files must be text.`,
     field,
   });
 
 const tooLargeRefusal = (file: string, field = "file"): Refused =>
   refused({
     code: "code.tooLarge",
-    message: `"${file}" is over ${MAX_CODE_BYTES / 1024 / 1024} MiB. Code files must be at most ${MAX_CODE_BYTES} bytes.`,
+    message: `"${shownName(file)}" is over ${MAX_CODE_BYTES / 1024 / 1024} MiB. Code files must be at most ${MAX_CODE_BYTES} bytes.`,
     field,
   });
 
@@ -144,7 +143,8 @@ function textOf(bytes: Buffer, file: string): string | Refused {
 
 /** The bytes of `text` to write, or why they can't be. */
 function bytesOf(text: string, file: string): Buffer | Refused {
-  if (text.includes("\u0000")) return notTextRefusal(file, "text");
+  // a lone surrogate has no UTF-8: it would be written as U+FFFD, not the text asked for
+  if (text.includes("\u0000") || !text.isWellFormed()) return notTextRefusal(file, "text");
   const bytes = Buffer.from(text, "utf8");
   return bytes.length > MAX_CODE_BYTES ? tooLargeRefusal(file, "text") : bytes;
 }
@@ -167,8 +167,16 @@ async function rootsOf(dir: string, io: FileIo): Promise<Roots | Refused> {
     if (!isInside(root, components)) return outsideRefusal(CODE_FOLDER);
     return { root, components };
   } catch (e) {
-    if (errno(e) === "ENOENT") return { root, components: undefined };
-    return diskRefusal(e, CODE_FOLDER, "read");
+    if (errno(e) !== "ENOENT") return diskRefusal(e, CODE_FOLDER, "read");
+    // nothing there, or a link to nothing: that is no folder to make files in
+    const there = await io.lstat(join(root, CODE_FOLDER)).catch(() => undefined);
+    if (there?.isSymbolicLink())
+      return refused({
+        code: "code.badPath",
+        message: `"${CODE_FOLDER}" is a link to nothing. Point it at a folder inside the project, or remove it.`,
+        field: "file",
+      });
+    return { root, components: undefined };
   }
 }
 
@@ -181,7 +189,7 @@ async function missingRefusal(dir: string, file: string, io: FileIo, field = "fi
   return refused(
     notFound("code.missing", "code file", file, names, {
       field,
-      subject: `There is no "${file}".`,
+      subject: `There is no "${shownName(file)}".`,
       plural: "code files",
     }),
   );
@@ -227,7 +235,7 @@ async function existing(
     if (!info.isFile())
       return refused({
         code: "code.notFile",
-        message: `"${name}" is a folder, not a file. Give the path of a file inside it.`,
+        message: `"${shownName(name)}" is a folder, not a file. Give the path of a file inside it.`,
         field,
       });
     if (info.size > MAX_CODE_BYTES) return tooLargeRefusal(name, field);
@@ -272,7 +280,7 @@ export async function listCodeFiles(dir: string, io: FileIo = REAL_IO): Promise<
       if (out.length >= MAX_LISTED) return;
       const p = join(path, n);
       const rel = `${name}/${n}`;
-      if (codeFileRefusal(rel)) continue;
+      if (codeFileRefusal(rel) || isTempName(n)) continue;
       try {
         const info = await io.lstat(p);
         if (info.isDirectory()) await walk(p, rel);
@@ -290,22 +298,34 @@ export async function listCodeFiles(dir: string, io: FileIo = REAL_IO): Promise<
   return out.sort();
 }
 
+/** A new file's place: its path, and the folders made for it (deepest first), which a change
+    that then fails takes away again (`unmake`), so it is all or nothing. */
+interface Spot {
+  path: string;
+  made: string[];
+}
+
+/** Removes the folders a failed change made (each only while empty). */
+async function unmake(io: FileIo, spot: Spot): Promise<void> {
+  for (const d of spot.made) await io.rmdir(d).catch(() => {});
+}
+
 /**
  * Makes sure a new file can go at `file` (a name already checked): nothing there, and its folders
- * inside `components/` (made when missing, `components/` too). Gives its path.
+ * inside `components/` (made when missing, `components/` too). Gives its place.
  */
 async function freeSpot(
   file: string,
   io: FileIo,
   field: string,
   roots: Roots,
-): Promise<string | Refused> {
+): Promise<Spot | Refused> {
   const path = pathIn(roots.root, file);
   try {
     await io.lstat(path);
     return refused({
       code: "code.exists",
-      message: `"${file}" already exists. Use another name, or change that file instead.`,
+      message: `"${shownName(file)}" already exists. Use another name, or change that file instead.`,
       field,
     });
   } catch (e) {
@@ -318,6 +338,7 @@ async function freeSpot(
   // components/ is made): a folder link leading outside is never written through
   const within = (real: string, comps: string | undefined) =>
     comps !== undefined ? real === comps || isInside(comps, real) : real === roots.root;
+  const spot: Spot = { path, made: [] };
   let up = dirname(path);
   for (;;) {
     try {
@@ -327,6 +348,7 @@ async function freeSpot(
     } catch (e) {
       if (errno(e) !== "ENOENT") return diskRefusal(e, file, "write");
       if (up === roots.root || dirname(up) === up) break;
+      spot.made.push(up);
       up = dirname(up);
     }
   }
@@ -337,54 +359,20 @@ async function freeSpot(
     if (!isInside(roots.root, comps)) return outsideRefusal(CODE_FOLDER, field);
     if (!within(await io.realpath(dirname(path)), comps)) return outsideRefusal(file, field);
   } catch (e) {
+    await unmake(io, spot);
     if (errno(e) === "ENOTDIR" || errno(e) === "EEXIST") return outsideOrBad(file, field);
     return diskRefusal(e, file, "write");
   }
-  return path;
+  return spot;
 }
 
 /** A new name whose folder part is a file. */
 const outsideOrBad = (file: string, field: string): Refused =>
   refused({
     code: "code.badPath",
-    message: `"${file}" goes through a file as if it were a folder. Use a path whose folders are folders.`,
+    message: `"${shownName(file)}" goes through a file as if it were a folder. Use a path whose folders are folders.`,
     field,
   });
-
-/**
- * Puts `from` (a file) at `to`, never over a file there: a hard link then the unlink of `from`
- * (`keep`: leave `from`, for a temp file the caller removes), or where links aren't allowed a
- * rename to the name found free. "taken" when a file got there first.
- */
-async function placeAt(
-  io: FileIo,
-  from: string,
-  to: string,
-  keep: boolean,
-): Promise<"taken" | null> {
-  try {
-    await io.link(from, to);
-  } catch (e) {
-    if (errno(e) === "EEXIST") return "taken";
-    try {
-      await io.lstat(to);
-      return "taken";
-    } catch {
-      await renameWithRetry(io, from, to);
-      return null;
-    }
-  }
-  if (!keep) {
-    try {
-      await io.unlink(from);
-    } catch (e) {
-      // the file stays where it was: no second name for it left behind
-      await io.unlink(to).catch(() => {});
-      throw e;
-    }
-  }
-  return null;
-}
 
 /** The change in `v` (from the page or an agent), or why it isn't one. */
 function changeOf(v: unknown): CodeChange | Refused {
@@ -465,7 +453,10 @@ async function write(
   const r = await replaceIfUnchanged(f.real, f.bytes, next, io, failed);
   if (r === "changed") return changedRefusal(c.file);
   if (r !== "written") return r;
-  return { undo, touched: [{ file: c.file }], hash };
+  // through a link, the file changed has a name of its own: conflicts are told by both
+  const realName = relative(f.roots.root, f.real).split(sep).join("/");
+  const touched = [{ file: c.file }, ...(realName !== c.file ? [{ file: realName }] : [])];
+  return { undo, touched, hash };
 }
 
 async function create(
@@ -479,18 +470,19 @@ async function create(
   if (isRefused(bytes)) return bytes;
   const roots = await rootsOf(dir, io);
   if (isRefused(roots)) return roots;
-  const path = await freeSpot(c.file, io, "file", roots);
-  if (isRefused(path)) return path;
-  const tmp = tmpBeside(path);
+  const spot = await freeSpot(c.file, io, "file", roots);
+  if (isRefused(spot)) return spot;
+  const { path } = spot;
+  const tmp = tempBeside(path, true);
   try {
     await io.writeFile(tmp, bytes);
-    if ((await placeAt(io, tmp, path, true)) === "taken")
-      return refused({
-        code: "code.exists",
-        message: `"${c.file}" already exists. Use another name, or change that file instead.`,
-        field: "file",
-      });
+    if ((await placeAtFree(io, tmp, path, { keep: true })) === "taken") {
+      await unmake(io, spot);
+      return existsRefusal(c.file, "file");
+    }
   } catch (e) {
+    await io.rm(tmp).catch(() => {});
+    await unmake(io, spot);
     return diskRefusal(e, c.file, "write");
   } finally {
     await io.rm(tmp).catch(() => {});
@@ -513,13 +505,20 @@ async function remove(
   if (isRefused(f)) return f;
   if (f.hash !== c.expect) return changedRefusal(c.file);
   try {
-    await io.unlink(f.named);
+    await unlinkWithRetry(io, f.named);
   } catch (e) {
     return diskRefusal(e, c.file, "delete");
   }
   await syncFolder(dirname(f.named));
   return { undo: { kind: "create", file: c.file, text: f.text }, touched: [{ file: c.file }] };
 }
+
+const existsRefusal = (file: string, field: string): Refused =>
+  refused({
+    code: "code.exists",
+    message: `"${shownName(file)}" already exists. Use another name, or change that file instead.`,
+    field,
+  });
 
 async function rename(
   dir: string,
@@ -534,27 +533,53 @@ async function rename(
   if (f.hash !== c.expect) return changedRefusal(c.file);
   const undo: CodeChange = { kind: "rename", file: c.to, to: c.file, expect: f.hash };
   if (c.to === c.file) return { undo, touched: [], hash: f.hash };
-  let to: string;
+  let isLink: boolean;
+  try {
+    isLink = (await io.lstat(f.named)).isSymbolicLink();
+  } catch (e) {
+    return diskRefusal(e, c.file, "rename");
+  }
+  const to = pathIn(f.roots.root, c.to);
+  // a link's target is read from its own folder: moved, a relative one would lead elsewhere
+  if (isLink && dirname(to) !== dirname(f.named))
+    return refused({
+      code: "code.linkMove",
+      message: `"${shownName(c.file)}" is a link: in another folder it would lead elsewhere. Rename it in its own folder, or move the file it leads to instead.`,
+      field: "to",
+    });
+  // a link is moved by its name alone (a hard link of it would be its target on macOS)
+  const how = { link: !isLink };
   if (sameCodeName(c.file, c.to, ignoreCase)) {
-    // only the case changes: the same file by both names here, so a plain rename
-    to = pathIn(f.roots.root, c.to);
+    // only the case changes, and the names' rule says that is one file; but a case-sensitive
+    // folder (made by WSL, or a case-sensitive volume) may hold both: never rename onto `to`.
+    // The file goes to a temp name first, then to `to` only while nothing is there.
+    const tmp = tempBeside(f.named, true);
     try {
-      await renameWithRetry(io, f.named, to);
+      await renameWithRetry(io, f.named, tmp);
     } catch (e) {
       return diskRefusal(e, c.file, "rename");
+    }
+    let placed: "placed" | "taken" | Error;
+    try {
+      placed = await placeAtFree(io, tmp, to, how);
+    } catch (e) {
+      placed = e as Error;
+    }
+    if (placed !== "placed") {
+      // back to its own name (free: it was the file's a moment ago)
+      await placeAtFree(io, tmp, f.named, how);
+      return placed === "taken" ? existsRefusal(c.to, "to") : diskRefusal(placed, c.file, "rename");
     }
   } else {
     const spot = await freeSpot(c.to, io, "to", f.roots);
     if (isRefused(spot)) return spot;
-    to = spot;
     try {
-      if ((await placeAt(io, f.named, to, false)) === "taken")
-        return refused({
-          code: "code.exists",
-          message: `"${c.to}" already exists. Use another name, or change that file instead.`,
-          field: "to",
-        });
+      if ((await placeAtFree(io, f.named, spot.path, how)) === "taken") {
+        await unmake(io, spot);
+        return existsRefusal(c.to, "to");
+      }
     } catch (e) {
+      await unmake(io, spot);
       return diskRefusal(e, c.file, "rename");
     }
   }

@@ -82,7 +82,16 @@ const EXAMPLE = "components/Title.ts";
 // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what it finds
 const BAD_CHAR = /[<>:"|?*\\\u0000-\u001f]/;
 /** Names Windows keeps for devices, with any extension. */
-const DEVICE = /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(\..*)?$/i;
+const DEVICE = /^(con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³])(\..*)?$/i;
+
+/** The most characters of a name a refusal shows (a name may have 1024): its start and its end. */
+const SHOWN_NAME = 60;
+/** `file` as a refusal names it: whole when short, else its start, "…" and its end (the file's
+    own name), so every message stays within the refusal lint's length. */
+export function shownName(file: string): string {
+  if (file.length <= SHOWN_NAME) return file;
+  return `${file.slice(0, 20)}…${file.slice(file.length - (SHOWN_NAME - 21))}`;
+}
 
 const badPath = (file: string, field: string, why: string): Refusal => ({
   code: "code.badPath",
@@ -105,7 +114,7 @@ export function codeFileRefusal(file: unknown, field = "file"): Refusal | null {
       field,
       accepted: EXAMPLE,
     };
-  const shown = file.length > 80 ? `${file.slice(0, 80)}…` : file;
+  const shown = shownName(file);
   if (file.length > MAX_CODE_NAME)
     return badPath(shown, field, `is longer than ${MAX_CODE_NAME} characters`);
   if (file === "project.json" || file === "./project.json")
@@ -152,7 +161,7 @@ export function newCodeFileRefusal(file: unknown, field = "file"): Refusal | nul
   if (CODE_EXTENSIONS.includes(ext)) return null;
   return {
     code: "code.notCodeName",
-    message: `"${file}" isn't a code or text file name. Use one of ${CODE_EXTENSIONS.join(" ")}.`,
+    message: `"${shownName(file)}" isn't a code or text file name. Use one of ${CODE_EXTENSIONS.join(" ")}.`,
     field,
     accepted: CODE_EXTENSIONS,
   };

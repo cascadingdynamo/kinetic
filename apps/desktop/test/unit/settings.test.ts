@@ -972,6 +972,24 @@ describe("a settings file that can't be read", () => {
     expect(readdirSync(dir).sort()).toEqual(["settings.json"]);
   });
 
+  it("a move aside where links aren't allowed never renames over a name it couldn't look at (EIO)", async () => {
+    writeFileSync(file(), original);
+    writeFileSync(`${file()}.unreadable`, "kept");
+    const io = ioOf({
+      link: async () => {
+        throw Object.assign(new Error("no links"), { code: "EPERM" });
+      },
+      lstat: async () => {
+        throw Object.assign(new Error("flaky"), { code: "EIO" });
+      },
+    });
+    await expect(
+      moveToFree(io, file(), (n) => `${file()}.unreadable${n === 1 ? "" : `.${n}`}`),
+    ).rejects.toThrow("flaky");
+    expect(readFileSync(`${file()}.unreadable`, "utf8")).toBe("kept");
+    expect(readFileSync(file(), "utf8")).toBe(original);
+  });
+
   it("a read refused for a moment (a scanner, EBUSY) is tried again, and then loads", async () => {
     writeFileSync(file(), original);
     let refused = 0;

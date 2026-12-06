@@ -9,6 +9,7 @@
 import { createHash } from "node:crypto";
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -100,6 +101,7 @@ describe("code file names (pure, every OS)", () => {
     ["components/CON.ts", "code.badPath"],
     ["components/lib/nul", "code.badPath"],
     ["components/com1.txt", "code.badPath"],
+    ["components/CONIN$.ts", "code.badPath"],
     ["components/A.ts:stream", "code.badPath"],
     ["components/A\u0000.ts", "code.badPath"],
     ["components/a?.ts", "code.badPath"],
@@ -643,6 +645,203 @@ describe("the file seam (FileIo)", () => {
       ),
     );
     expect(await listCodeFiles(dir, io)).toEqual(["components/Title.ts"]);
+  });
+});
+
+describe("48A review fixes", () => {
+  const h1 = hash("export const a = 1;\n");
+  const fail = (code: string) => Object.assign(new Error(`${code} for the test`), { code });
+
+  it("a case-only rename never replaces another file (a case-sensitive folder on Windows or macOS)", async () => {
+    // the names' case rule says "the same file", but this disk holds two: nothing is replaced
+    put("components/title.ts", "precious\n");
+    const r = refusalOf(
+      await applyCodeChange(
+        dir,
+        { kind: "rename", file: "components/Title.ts", to: "components/title.ts", expect: h1 },
+        REAL_IO,
+        true,
+      ),
+    );
+    expect(r.code).toBe("code.exists");
+    expect(text("components/Title.ts")).toBe("export const a = 1;\n");
+    expect(text("components/title.ts")).toBe("precious\n");
+    expect(leftovers("components", ["Title.ts", "title.ts"])).toEqual([]);
+  });
+
+  it("where links aren't allowed, a name whose look fails (EIO) is never renamed over", async () => {
+    put("components/B.ts", "keep\n");
+    let looks = 0;
+    const io = ioOf({
+      link: async () => {
+        throw fail("EPERM");
+      },
+      lstat: async (p) => {
+        // the free-name check passes once (a flaky disk), then the look before the rename fails
+        if (p === at("components/B.ts") && ++looks === 1) throw fail("ENOENT");
+        if (p === at("components/B.ts")) throw fail("EIO");
+        return REAL_IO.lstat(p);
+      },
+    });
+    const r = refusalOf(
+      await applyCodeChange(
+        dir,
+        { kind: "rename", file: "components/Title.ts", to: "components/B.ts", expect: h1 },
+        io,
+      ),
+    );
+    expect(r.code).toBe("code.ioFailed");
+    expect(text("components/B.ts")).toBe("keep\n");
+    expect(text("components/Title.ts")).toBe("export const a = 1;\n");
+  });
+
+  it.skipIf(noLinks)(
+    "refuses to move a link to another folder; renames it in its own",
+    async () => {
+      put("components/lib/real.ts", "real\n");
+      symlinkSync("lib/real.ts", at("components/a.ts"));
+      const hr = hash("real\n");
+      const r = refusalOf(
+        await applyCodeChange(dir, {
+          kind: "rename",
+          file: "components/a.ts",
+          to: "components/deep/b.ts",
+          expect: hr,
+        }),
+      );
+      expect(r.code).toBe("code.linkMove");
+      expect(existsSync(at("components/deep"))).toBe(false);
+      expect(lstatSync(at("components/a.ts")).isSymbolicLink()).toBe(true);
+      const done = applied(
+        await applyCodeChange(dir, {
+          kind: "rename",
+          file: "components/a.ts",
+          to: "components/b.ts",
+          expect: hr,
+        }),
+      );
+      expect(lstatSync(at("components/b.ts")).isSymbolicLink()).toBe(true);
+      expect(text("components/b.ts")).toBe("real\n");
+      applied(await applyCodeChange(dir, done.undo));
+      expect(lstatSync(at("components/a.ts")).isSymbolicLink()).toBe(true);
+    },
+  );
+
+  it("a create or rename that fails takes away the folders it made", async () => {
+    const r = refusalOf(
+      await applyCodeChange(
+        dir,
+        { kind: "create", file: "components/n1/n2/A.ts", text: "a" },
+        ioOf({
+          writeFile: async () => {
+            throw fail("ENOSPC");
+          },
+        }),
+      ),
+    );
+    expect(r.code).toBe("code.diskFull");
+    expect(existsSync(at("components/n1"))).toBe(false);
+    const io = ioOf({
+      link: async () => {
+        throw fail("EIO");
+      },
+      rename: async () => {
+        throw fail("EIO");
+      },
+    });
+    refusalOf(
+      await applyCodeChange(
+        dir,
+        { kind: "rename", file: "components/Title.ts", to: "components/m1/T.ts", expect: h1 },
+        io,
+      ),
+    );
+    expect(existsSync(at("components/m1"))).toBe(false);
+    expect(text("components/Title.ts")).toBe("export const a = 1;\n");
+  });
+
+  it("refuses text with a lone surrogate (it can't be written as UTF-8)", async () => {
+    const w = refusalOf(
+      await applyCodeChange(dir, {
+        kind: "write",
+        file: "components/Title.ts",
+        text: "a\uD800b",
+        expect: h1,
+      }),
+    );
+    expect(w).toMatchObject({ code: "code.notText", field: "text" });
+    const c = refusalOf(
+      await applyCodeChange(dir, { kind: "create", file: "components/S.ts", text: "\uDC00" }),
+    );
+    expect(c.code).toBe("code.notText");
+    expect(text("components/Title.ts")).toBe("export const a = 1;\n");
+  });
+
+  it("names a long file shortly in every refusal (the refusal lint's length)", async () => {
+    const long = `components/${"a".repeat(250)}.ts`;
+    refusalOf(await applyCodeChange(dir, { kind: "delete", file: long, expect: h1 }));
+    put(long, "x");
+    refusalOf(await applyCodeChange(dir, { kind: "delete", file: long, expect: h1 }));
+    refusalOf(
+      await applyCodeChange(dir, { kind: "write", file: long, text: "\u0000", expect: hash("x") }),
+    );
+    refusalOf(
+      await applyCodeChange(dir, { kind: "create", file: `${long.slice(0, -3)}.exe`, text: "" }),
+    );
+  });
+
+  it("Windows' CONIN$ and CONOUT$ are device names too", () => {
+    for (const f of ["components/CONIN$", "components/conout$.ts"]) {
+      const r = codeFileRefusal(f);
+      expect(r?.code).toBe("code.badPath");
+      if (r) seen.push(r);
+    }
+  });
+
+  it("leaves temp files of writes in flight out of the list", async () => {
+    put("components/.Title.ts.4242.1a0b1c2d3.tmp", "x");
+    put("components/Title.ts.4242.2a0b1c2d3.tmp", "x");
+    expect(await listCodeFiles(dir)).toEqual(["components/Title.ts"]);
+  });
+
+  it.skipIf(noLinks)("a components link to nothing is a bad path, not a disk error", async () => {
+    const other = realTempDir("kinetic-code-");
+    writeFileSync(join(other, "project.json"), "{}");
+    symlinkSync(join(other, "gone"), join(other, "components"));
+    const r = refusalOf(await readCodeFile(other, "components/y.ts"));
+    expect(r.code).toBe("code.badPath");
+  });
+
+  it("an unlink Windows reports busy is tried again (a rename leaves one name)", async () => {
+    let tries = 0;
+    const io = ioOf({
+      unlink: async (p) => {
+        if (++tries === 1) throw fail("EBUSY");
+        await REAL_IO.unlink(p);
+      },
+    });
+    applied(
+      await applyCodeChange(
+        dir,
+        { kind: "rename", file: "components/Title.ts", to: "components/T2.ts", expect: h1 },
+        io,
+      ),
+    );
+    expect(readdirSync(at("components"))).toEqual(["T2.ts"]);
+  });
+
+  it.skipIf(noLinks)("a write through a link names the file it changed too", async () => {
+    put("components/b.ts", "b\n");
+    symlinkSync("b.ts", at("components/a.ts"));
+    const done = applied(
+      await applyCodeChange(dir, {
+        kind: "write",
+        file: "components/a.ts",
+        text: "b2\n",
+        expect: hash("b\n"),
+      }),
+    );
+    expect(done.touched).toEqual([{ file: "components/a.ts" }, { file: "components/b.ts" }]);
   });
 });
 
