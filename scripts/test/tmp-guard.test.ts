@@ -100,7 +100,7 @@ describe("vitest config", () => {
   it("guards every project's temp folder", () => {
     const config = readFileSync(join(__dirname, "../../vitest.config.ts"), "utf8");
     const projects = config.split("name:").length - 1;
-    expect(projects).toBe(3);
+    expect(projects).toBe(4);
     expect(config.split("scripts/test/tmp-guard.ts").length - 1).toBe(projects);
   });
 });

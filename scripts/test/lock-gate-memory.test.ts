@@ -230,6 +230,7 @@ describe("createGate with memory: each file starts only when its test app fits",
     let action = "go";
     const memory = gateMemory({
       memory: () => ({ available: roomFor(0), total: TOTAL }),
+      measured: () => true,
       env: {},
       platform: "linux",
       now: () => 0,
