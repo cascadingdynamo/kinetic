@@ -43,6 +43,59 @@ export function parseNumber(text: string, min = -Infinity, max = Infinity): numb
   return clampNumber(n, min, max);
 }
 
+/** What a commit needs from the field as it is now (its props, read at each use). */
+export interface NumberFieldNow {
+  value: number;
+  min: number;
+  max: number;
+  onChange: (value: number) => unknown;
+}
+
+/**
+ * The field's commits, as plain logic (unit-tested with no DOM): `commit` takes the text typed
+ * (on Enter, a blur or a step) and shows what it became; `newEdit` starts an edit (the focus came
+ * back, the value changed). A number this edit already sent is not sent again: the blur that
+ * follows an Enter (a question opening takes the focus) commits nothing. An answer of `false`
+ * (declined) shows the value again, unless the user went on editing or committed again since.
+ */
+export function createNumberCommits(o: {
+  now: () => NumberFieldNow;
+  /** The text shown now. */
+  text: () => string;
+  show: (text: string) => void;
+}): { commit(raw: string): void; newEdit(): void } {
+  /** The number this edit last sent, until a new edit. */
+  let sent: number | undefined;
+  /** Counts commits: an answer about an older one changes nothing. */
+  let commits = 0;
+  return {
+    newEdit() {
+      sent = undefined;
+    },
+    commit(raw) {
+      const { value, min, max, onChange } = o.now();
+      const n = parseNumber(raw, min, max);
+      if (n === undefined) {
+        o.show(String(value));
+        return;
+      }
+      o.show(String(n));
+      if (n === value || n === sent) return;
+      sent = n;
+      const mine = ++commits;
+      const answer = onChange(n);
+      if (!(answer instanceof Promise)) return;
+      void answer.then((taken: unknown) => {
+        // not taken: the field shows the value again (unless the user went on editing), so
+        // leaving it later commits nothing
+        if (taken !== false || commits !== mine || o.text() !== String(n)) return;
+        if (sent === n) sent = undefined;
+        o.show(String(o.now().value));
+      });
+    },
+  };
+}
+
 export function NumberField({
   label,
   value,
@@ -59,41 +112,22 @@ export function NumberField({
 }: NumberFieldProps) {
   const id = useId();
   const [text, setText] = useState(String(value));
-  /** The number this edit last committed, until the focus comes back or the value changes: the
-      blur that follows an Enter (a question opening takes the focus) doesn't commit it again. */
-  const sent = useRef<number | undefined>(undefined);
-  /** The value given now and the text shown, for an answer that comes later. */
-  const given = useRef(value);
-  given.current = value;
+  /** The props and text as they are now, for the commits (and answers that come later). */
+  const now = useRef<NumberFieldNow>({ value, min, max, onChange });
+  now.current = { value, min, max, onChange };
   const shown = useRef(text);
   shown.current = text;
-  /** Counts commits: an answer about an older one changes nothing. */
-  const commits = useRef(0);
+  const commits = useRef<ReturnType<typeof createNumberCommits> | null>(null);
+  commits.current ??= createNumberCommits({
+    now: () => now.current,
+    text: () => shown.current,
+    show: setText,
+  });
+  const { commit, newEdit } = commits.current;
   useEffect(() => {
-    sent.current = undefined;
+    newEdit();
     setText(String(value));
-  }, [value]);
-
-  const commit = (raw: string) => {
-    const n = parseNumber(raw, min, max);
-    if (n === undefined) {
-      setText(String(value));
-      return;
-    }
-    setText(String(n));
-    if (n === value || n === sent.current) return;
-    sent.current = n;
-    const mine = ++commits.current;
-    const answer = onChange(n);
-    if (!(answer instanceof Promise)) return;
-    void answer.then((taken: unknown) => {
-      // not taken: the field shows the value again (unless the user went on editing), so leaving
-      // it later commits nothing
-      if (taken !== false || commits.current !== mine || shown.current !== String(n)) return;
-      if (sent.current === n) sent.current = undefined;
-      setText(String(given.current));
-    });
-  };
+  }, [value, newEdit]);
 
   return (
     <div className="k-field">
@@ -114,9 +148,7 @@ export function NumberField({
           aria-labelledby={labelledBy}
           aria-describedby={idList(hint && labelledBy === undefined && `${id}-hint`, describedBy)}
           onChange={(e) => setText(e.target.value)}
-          onFocus={() => {
-            sent.current = undefined; // a new edit
-          }}
+          onFocus={newEdit}
           onBlur={() => commit(text)}
           onKeyDown={(e) => {
             if (e.key === "Enter") {
