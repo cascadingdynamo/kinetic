@@ -27,9 +27,14 @@
 import { createHook } from "node:async_hooks";
 import { vi } from "vitest";
 import { type FileIo, ioOf } from "../../../src/main/atomic-file.js";
+import { UNIT_HOOK_TIMEOUT_MS } from "../../helpers/unit-timeouts.js";
 
-/** Real time a settle waits at most for file work (a hung step fails the test, not this loop). */
-export const STEP_WAIT_MS = 10_000;
+/**
+ * Real time a settle waits at most for file work (a hung step fails the test, not this loop):
+ * half a hook's bound, so a step hung in a hook (a teardown's `drain`) fails naming the step
+ * before the runner's unnamed "Hook timed out".
+ */
+export const STEP_WAIT_MS = UNIT_HOOK_TIMEOUT_MS / 2;
 /** The most fake time one step moves, when no timer is due sooner. */
 export const MAX_STEP_MS = 1000;
 /** Real ticks that let the promise chains a step started (or ended) run on. */
@@ -183,7 +188,7 @@ export function fakeTimeIo(
       for (let i = 0; i < TICKS; i++) await realTick();
       if (!inFlight()) return;
       while (inFlight()) {
-        // timing-budget: a hang bound (10 s for one file step), not a speed claim
+        // timing-budget: a hang bound (STEP_WAIT_MS for file work), not a speed claim
         if (nowMs() - start >= stepWaitMs) {
           const steps =
             running.size > heldSteps.size

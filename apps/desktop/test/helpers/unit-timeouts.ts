@@ -1,0 +1,17 @@
+/**
+ * The unit and contract projects' time bounds, set in `vitest.config.ts` from here, so a test
+ * helper can keep its own hang bound below them: its named failure ("file step rename still
+ * running") must end the test before the runner's unnamed "Hook timed out" (fakeTimeIo's
+ * `STEP_WAIT_MS`).
+ */
+
+/**
+ * A unit test's bound. Several make throwaway git repos and spawn git dozens of times; on Windows
+ * a process start costs several times what it does on Linux, and on the CI runner the size
+ * report's test took 2.9 s in one run and over vitest's 5 s default in the next. The bound only
+ * catches a hung test, so Windows gets more room instead of a flaky failure.
+ */
+export const UNIT_TIMEOUT_MS = process.platform === "win32" ? 20_000 : 5000;
+
+/** A unit hook's bound (vitest's default, named here so helpers can stay under it). */
+export const UNIT_HOOK_TIMEOUT_MS = 10_000;
