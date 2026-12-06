@@ -61,6 +61,25 @@ describe("laterLaunches", () => {
     expect(open).toHaveBeenCalledWith(undefined);
   });
 
+  it("a launch with no folder after one with a folder keeps that folder: it opens when the app runs on", () => {
+    const { open, turnBack, l } = make();
+    l.ending();
+    l.arrived("/p/a");
+    l.arrived(undefined);
+    expect(turnBack).toHaveBeenCalledTimes(1);
+    l.runOn();
+    expect(open.mock.calls).toEqual([["/p/a"]]);
+  });
+
+  it("a launch with a folder after one without: its folder opens", () => {
+    const { open, l } = make();
+    l.ending();
+    l.arrived(undefined);
+    l.arrived("/p/b");
+    l.runOn();
+    expect(open.mock.calls).toEqual([["/p/b"]]);
+  });
+
   it("no launch during the ending: it is not turned back, and nothing opens when it runs on", () => {
     const { open, turnBack, l } = make();
     l.ending();

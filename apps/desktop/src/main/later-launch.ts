@@ -47,9 +47,10 @@ export function laterLaunches(o: {
       if (state === "running") o.open(folder);
       else if (state === "exiting" || o.canTurnBack?.() === false) o.lost(folder);
       else {
-        // the latest launch wins: it is what the user asked for last
+        // the latest launch with a folder wins (what the user asked for last); one without a
+        // folder (the app's own icon) only brings the app back, so it keeps a folder parked
         const first = parked === undefined;
-        parked = { folder };
+        if (first || folder !== undefined) parked = { folder };
         if (first) o.turnBack();
       }
     },
