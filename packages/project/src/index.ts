@@ -1,10 +1,23 @@
 export { assetPathProblem } from "./asset-path.js";
 export {
+  type ChangeResult,
+  changeResult,
+  type Named,
+  type Verify,
+  verifyOf,
+} from "./change-result.js";
+export {
   aspectLabel,
   findFormat,
   VIDEO_FORMATS,
   type VideoFormat,
 } from "./formats.js";
+export {
+  type FrameRange,
+  mergeRanges,
+  type TouchedScope,
+  touchedScope,
+} from "./frame-ranges.js";
 export {
   type EditResult,
   insertElementAt,
