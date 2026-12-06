@@ -44,9 +44,19 @@ class FakeWin {
   closed = false;
   readonly blurred: string[] = [];
   private readonly listeners = new Map<string, Set<() => void>>();
-  readonly document: { title: string; activeElement: { blur(): void } | null };
+  /** Whether the window has the system's focus now (`document.hasFocus()`). */
+  focused = false;
+  readonly document: {
+    title: string;
+    activeElement: { blur(): void } | null;
+    hasFocus(): boolean;
+  };
   constructor(readonly name: string) {
-    this.document = { title: "", activeElement: { blur: () => this.blurred.push(name) } };
+    this.document = {
+      title: "",
+      activeElement: { blur: () => this.blurred.push(name) },
+      hasFocus: () => this.focused,
+    };
   }
   addEventListener(ev: string, fn: () => void): void {
     const s = this.listeners.get(ev) ?? new Set<() => void>();
@@ -436,6 +446,20 @@ describe("the current window", () => {
     expect(s.layer.currentWindowKey()).toBe("acme.notes:1");
     s.main.fire("focus");
     expect(s.layer.currentWindowKey()).toBe("main");
+  });
+
+  it("is a new window that got the focus while it opened, before any focus event was heard", async () => {
+    // the window manager focuses a new window when it maps it: under load that can be before
+    // the page listens for "focus", and no later event says so (the app-windows flake)
+    const s = setup();
+    reg.registerWindowKind(kind("acme.notes"));
+    s.mount.mockImplementationOnce(async (win: Window) => {
+      (win as unknown as FakeWin).focused = true;
+      (win as unknown as FakeWin).fire("focus");
+      return () => {};
+    });
+    await s.layer.openWindow("acme.notes");
+    expect(s.layer.currentWindowKey()).toBe("acme.notes:1");
   });
 
   it("goes back to main when the current window closes", async () => {

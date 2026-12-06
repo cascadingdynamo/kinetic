@@ -262,6 +262,10 @@ export function createWindowLayer(deps: WindowLayerDeps): WindowLayer {
         }),
       ],
     });
+    // The window manager focuses a new window when it maps it, which can be before the listener
+    // above was added (under load: during the mount); no later event says so, and the keys
+    // pressed in it would act in the window that was current before.
+    if (win.document.hasFocus()) setCurrent(key);
     changed();
     return ref;
   };
