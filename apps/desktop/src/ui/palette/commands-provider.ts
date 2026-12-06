@@ -21,6 +21,7 @@ import {
   runCommand,
   subscribeCommands,
   unavailableReason,
+  waitsForProject,
 } from "../commands/registry.js";
 import { claimedElsewhere, type PaletteEntry, registerPaletteProvider } from "./entries.js";
 
@@ -72,9 +73,25 @@ export function commandEntry(c: Command): PaletteEntry {
   };
 }
 
+/**
+ * The palette's one availability rule for rows that wait for a project (menus are not affected:
+ * they still grey such commands). Owner, 2026-12-05: "Dimmed palette rows on the start screen:
+ * Leave them out until a project is open. Helps keep search feeling contextual. Do NOT have any
+ * sort of label or note stating a project needs to be open to see more settings. I may reverse
+ * this later depending on feedback." (#174.)
+ * `true`: a command that only needs a project is left out while none is open. `false` (the
+ * reversal, one line): it is listed dimmed with "Open a project first", as in 0.19.0. Other
+ * reasons (a panel off screen, a value out of range) always stay dimmed with their reason. A
+ * property, not a bare const, so a test can run both settings.
+ */
+export const paletteProjectRows = { hideWithoutProject: true };
+
 /** Whether the palette lists a command: it can run now, or it is worth showing with its reason
-    why not (`isShown`). */
-const listed = (c: Command): boolean => c.palette !== false && isShown(c);
+    why not (`isShown`), but not while it waits for a project and `hideWithoutProject` is on. */
+const listed = (c: Command): boolean =>
+  c.palette !== false &&
+  isShown(c) &&
+  !(paletteProjectRows.hideWithoutProject && waitsForProject(c));
 
 /** Registers the commands provider; returns a function that removes it. */
 export function registerCommandEntries(): () => void {

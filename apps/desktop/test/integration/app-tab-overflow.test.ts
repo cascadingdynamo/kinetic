@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   ANIMATIONS_DONE,
   type AppHarness,
+  clickOn,
   EXAMPLE_PROJECT,
   launchApp,
   newProfileDir,
@@ -53,7 +54,9 @@ const FOCUSED_ROW = "document.activeElement?.closest('[role^=menuitem]')?.textCo
 const FOCUSED_TAB =
   "document.activeElement?.matches('.dv-tab') ? document.activeElement.querySelector('.k-tab').dataset.panel : null";
 const shots = process.env.KINETIC_LOOK_SHOTS;
+/** A click at a measured point that is no element's centre (a corner, an offset into a row). */
 function click(a: AppHarness, x: number, y: number) {
+  // raw-click: a point inside an element, not its centre
   a.input({ type: "mouseDown", x, y, button: "left", clickCount: 1 });
   a.input({ type: "mouseUp", x, y, button: "left", clickCount: 1 });
 }
@@ -86,12 +89,14 @@ async function stacked(): Promise<AppHarness> {
  * `stacked`, then drags the group's right divider until the strip shows only `shown` tabs: the
  * narrow strip most tests start from. Returns the divider's place, to narrow it further.
  */
-async function narrowStrip(shown = 2): Promise<{ a: AppHarness; sash: [number, number] }> {
+type Narrow = { a: AppHarness; sash: [number, number] };
+async function narrowStrip(shown = 2): Promise<Narrow> {
   const a = await stacked();
   const strip = (await a.ui(rectOf(STRIP))) as Rect;
   const gap = 4;
   let x = Math.round(strip.x + strip.w + gap / 2);
   const y = Math.round(strip.y + 120);
+  // raw-click: the press on the group's divider, a measured point, then a drag
   a.input({ type: "mouseDown", x, y, button: "left", clickCount: 1 });
   // wide enough for every tab first, then narrower a few px at a time
   x += 300;
@@ -145,6 +150,7 @@ async function slide(
 ): Promise<[number, number]> {
   let [x] = sash;
   const y = sash[1];
+  // raw-click: the press on the divider, then slides it
   a.input({ type: "mouseDown", x, y, button: "left", clickCount: 1 });
   for (let i = 0; i < max && !(await done()); i++) {
     x += step;
@@ -176,7 +182,7 @@ describe("narrow tab strip (#93)", () => {
       await a.ui(`(() => { const p = document.elementFromPoint(${centre(c).join(",")});
         return !!p && !!p.closest('.k-tab-close') && ${close}.contains(p); })()`),
     ).toBe(true);
-    click(a, ...centre(c));
+    await clickOn(a, { js: close });
     await a.waitFor(`!${L}.openPanels().includes("timeline")`, { label: "its X closes it" });
     expect(await a.errors()).toEqual([]);
   });
@@ -314,7 +320,7 @@ describe("narrow tab strip (#93)", () => {
     const BARE = `${STRIP}.querySelector('.dv-tab.dv-active-tab').classList.contains('k-tab-bare')`;
     const COMPACT = `${STRIP}.querySelector('.k-tab-more').hasAttribute('data-more-compact')`;
     const openList = async () => {
-      click(a, ...centre((await a.ui(rectOf(MORE))) as Rect));
+      await clickOn(a, { js: MORE });
       await a.waitFor(`!!${MENU}`);
     };
     const closeList = async () => {
@@ -367,7 +373,7 @@ describe("narrow tab strip (#93)", () => {
     at = await slide(a, at, -1, async () => (await a.ui(BARE)) as boolean, 400);
     await openList();
     const row = `[...document.querySelectorAll('[role=menu] [role^=menuitem]')].find((b) => b.textContent === 'Live Checks')`;
-    click(a, ...centre((await a.ui(rectOf(row))) as Rect));
+    await clickOn(a, { js: row });
     await a.waitFor(`!${MENU}`);
     expect(await a.ui(ACTIVE)).toBe("checks");
     await openList();
@@ -376,7 +382,7 @@ describe("narrow tab strip (#93)", () => {
       [b.textContent, Math.round(b.querySelector('.k-menu-label').getBoundingClientRect().left), b.hasAttribute('aria-checked')])`;
     const before = (await a.ui(LABELS)) as [string, number, boolean][];
     const x = `[...document.querySelectorAll('[role=menu] .k-menu-remove')].find((b) => b.getAttribute('aria-label') === 'Close Live Checks')`;
-    click(a, ...centre((await a.ui(rectOf(x))) as Rect));
+    await clickOn(a, { js: x });
     await a.waitFor(`!${L}.openPanels().includes("checks")`, { label: "X closes Live Checks" });
     // the list stays open, every row still a choice, whatever the new shown tab's room: no label
     // moves (a check lies in the row's leading padding, never in front of its label)
@@ -565,7 +571,7 @@ describe("narrow tab strip (#93)", () => {
     // the mouse does not take the keyboard focus (Space plays after a click)
     expect(await a.ui(`document.activeElement === ${MORE}`)).toBe(false);
 
-    click(a, ...centre(m));
+    await clickOn(a, { js: MORE });
     await a.waitFor(`!!${MENU}`);
     const row = (await a.ui(
       rectOf(
@@ -584,7 +590,7 @@ describe("narrow tab strip (#93)", () => {
   it("the X closes that hidden tab and the list stays; Delete closes the focused row; the last one closes the list", async () => {
     const { a } = await narrowStrip(2);
     const m = (await a.ui(rectOf(MORE))) as Rect;
-    click(a, ...centre(m));
+    await clickOn(a, { js: MORE });
     await a.waitFor(`!!${MENU}`);
     // the X: labelled, no Tab stop, not read (the row reads once, as the tab's name), no tooltip
     const x = `[...document.querySelectorAll('[role=menu] .k-menu-remove')].find((b) => b.getAttribute('aria-label') === 'Close Output')`;
@@ -595,7 +601,7 @@ describe("narrow tab strip (#93)", () => {
     expect(xr.h).toBeGreaterThanOrEqual(24);
     // no tooltip: nothing wraps it in one, and it has no hover title
     expect(await a.ui(`!!${x}.closest('.k-tip-anchor') || ${x}.hasAttribute('title')`)).toBe(false);
-    click(a, ...centre(xr));
+    await clickOn(a, { js: x });
     await a.waitFor(`!${L}.openPanels().includes("output")`, { label: "X closes Output" });
     expect(await a.ui(ROWS)).toEqual(["Timeline"]);
     expect(await a.ui(`${MORE}.getAttribute('aria-label')`)).toBe("1 more tab");
@@ -657,6 +663,7 @@ describe("narrow tab strip (#93)", () => {
     const first = await read();
     let [x] = sash;
     const y = sash[1];
+    // raw-click: the press on the divider, then slides it
     a.input({ type: "mouseDown", x, y, button: "left", clickCount: 1 });
     for (let i = 0; i < 12; i++) {
       x -= 6;
@@ -677,7 +684,7 @@ describe("narrow tab strip (#93)", () => {
     const before = await read();
     const page = await a.ui(rectOf("document.querySelector('[data-dock]')"));
     const m = (await a.ui(rectOf(MORE))) as Rect;
-    click(a, ...centre(m));
+    await clickOn(a, { js: MORE });
     await a.waitFor(`!!${MENU}`);
     await a.waitFor(ANIMATIONS_DONE);
     expect(await read()).toEqual(before);
@@ -844,6 +851,7 @@ describe("a drop into a narrow strip past its last shown tab (#93)", () => {
   /** Picks up panel `id`'s tab and moves to `to` in small steps; resolves once a chip is drawn. */
   async function dragTo(a: AppHarness, id: string, to: [number, number]) {
     const from = (await a.ui(tabAt(id))) as [number, number];
+    // raw-click: the press on a tab's grab point, then a drag
     a.input({ type: "mouseDown", x: from[0], y: from[1], button: "left", clickCount: 1 });
     const n = 8;
     for (let i = 1; i <= n; i++) {
@@ -952,6 +960,7 @@ describe("a group's only tab in a narrow column (v0.7.2 regression)", () => {
     const g = (await a.ui(rectOf(GROUP))) as Rect;
     let x = Math.round(g.x - 2);
     const y = Math.round(g.y + 200);
+    // raw-click: the press on the divider, then resizes the group
     a.input({ type: "mouseDown", x, y, button: "left", clickCount: 1 });
     for (let i = 0; i < 400; i++) {
       const now = ((await a.ui(rectOf(GROUP))) as Rect).w;

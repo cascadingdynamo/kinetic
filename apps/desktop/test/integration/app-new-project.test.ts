@@ -22,6 +22,7 @@ import { expectSamePx } from "../helpers/same-px.js";
 import {
   ANIMATIONS_DONE,
   type AppHarness,
+  clickOn,
   INPUT_WAIT_MS,
   launchApp,
   newProfileDir,
@@ -151,24 +152,6 @@ async function start(
 /** Adds `test.t1`… to the page's registry and main's (Create can make them). */
 const addGenerated = (a: AppHarness, n: number) =>
   a.ui(`window.__kineticTest.newProject.addTemplates(${n}).then(() => true)`);
-
-/** Clicks the middle of `selector` as a pointer would, after checking that is what it reaches. */
-async function clickOn(a: AppHarness, selector: string): Promise<void> {
-  const at = (await a.ui(`(() => {
-    const e = document.querySelector(${JSON.stringify(selector)});
-    if (!e) return null;
-    const r = e.getBoundingClientRect();
-    const x = r.x + r.width / 2, y = r.y + r.height / 2;
-    return { x, y, hit: e.contains(document.elementFromPoint(x, y)) };
-  })()`)) as { x: number; y: number; hit: boolean } | null;
-  if (!at) throw new Error(`nothing to click: ${selector}`);
-  if (!at.hit) throw new Error(`something covers ${selector}`);
-  const zoom = await a.zoom();
-  const [x, y] = [at.x * zoom, at.y * zoom];
-  a.input({ type: "mouseMove", x, y });
-  a.input({ type: "mouseDown", x, y, button: "left", clickCount: 1 });
-  a.input({ type: "mouseUp", x, y, button: "left", clickCount: 1 });
-}
 
 const NO_START = "!document.querySelector('[data-start-screen]')";
 const NAME_FIELD = `${DIALOG}.querySelector('[data-np-name] input')`;

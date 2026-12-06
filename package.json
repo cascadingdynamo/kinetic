@@ -56,7 +56,7 @@
     "cli": "node apps/desktop/bin/kinetic.mjs",
     "desktop:dev": "npm run ensure:electron && npm run build -w @kinetic/desktop && node apps/desktop/bin/kinetic.mjs",
     "desktop:install-launcher": "npm run ensure:electron && npm run build -w @kinetic/desktop && node scripts/install-dev-launcher.mjs",
-    "package": "node scripts/package/package.mjs",
+    "package": "node scripts/heavy-lock.mjs --kind other node scripts/package/package.mjs",
     "package:icons": "node scripts/package/icons.mjs"
   }
 }

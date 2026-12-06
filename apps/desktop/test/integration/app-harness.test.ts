@@ -4,11 +4,14 @@
  * fail loudly instead of passing on a state that was already there; `whenSettled()` returns only
  * once what the app was writing is written.
  */
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { INTEGRATION_HOOK_TIMEOUT_MS } from "../helpers/test-timeouts.js";
 import {
   type AppHarness,
+  clickOn,
   EXAMPLE_PROJECT,
   FIRST_FRAME_WAIT_MS,
   INPUT_WAIT_MS,
@@ -52,14 +55,14 @@ const STALL_MARKER = `(() => {
   return true; })()`;
 const STALLED = "window.__stalled === true";
 
-/** Settles, and gives back how it failed (null if it did not) and how long it took. */
+/** Settles, and gives back how it failed (null if it did not). What ended it is in the message
+    (a crash, a reload, or the bound's "no answer from the page"), so no test times it (#121). */
 async function settleOutcome(a: AppHarness) {
-  const t = Date.now();
   const error = await a.settle().then(
     () => null,
     (e: unknown) => (e instanceof Error ? e.message : String(e)),
   );
-  return { error, ms: Date.now() - t };
+  return { error };
 }
 
 describe("slowDiskMismatch: the slow-disk canary every launch runs", () => {
@@ -144,6 +147,7 @@ describe("app harness", () => {
     const a = await start();
     await a.settle();
     expect(await a.ui("navigator.userActivation.hasBeenActive")).toBe(false);
+    // raw-click: a click on empty page, no element: the marker's effect on focus is under test
     a.input({ type: "mouseDown", x: 640, y: 400, button: "left", clickCount: 1 });
     a.input({ type: "mouseUp", x: 640, y: 400, button: "left", clickCount: 1 });
     await a.settle();
@@ -297,7 +301,6 @@ describe("app harness", () => {
 
   it("a page that never answers the launch's barrier fails the launch by name, before the test runner's timeout", async () => {
     const lines: string[] = [];
-    const t = Date.now();
     const error = await launchApp({
       size: [1280, 800],
       beforeFirstFrame: STALL_MARKER,
@@ -306,14 +309,16 @@ describe("app harness", () => {
       () => "launched",
       (e: unknown) => (e instanceof Error ? e.message : String(e)),
     );
-    const ms = Date.now() - t;
     // the message names the launch, the real bounds, and the step's own failure
     expect(error).toMatch(
       new RegExp(
         `^launch: no first frame \\(the page gets ${INPUT_WAIT_MS}ms to handle the barrier's marker, then ${FIRST_FRAME_WAIT_MS}ms to draw\\): .*settle: no answer from the page in ${INPUT_WAIT_MS + FIRST_FRAME_WAIT_MS + 2000}ms`,
       ),
     );
-    expect(ms).toBeLessThan(60_000); // vitest's testTimeout and hookTimeout
+    // Those bounds end before vitest's hookTimeout for integration tests (test-timeouts.ts, which
+    // vitest.config.ts reads), so a launch in a hook fails by name. Checked on the bounds, not
+    // the clock (#121): how long the launch took before its barrier is the machine's load.
+    expect(INPUT_WAIT_MS + FIRST_FRAME_WAIT_MS + 2000).toBeLessThan(INTEGRATION_HOOK_TIMEOUT_MS);
     expect(lines).toEqual([]);
   }, 90_000);
 
@@ -439,6 +444,7 @@ describe("app harness", () => {
         gpuHoldMs: hold,
         log: (l) => lines.push(l),
       });
+      // timing-budget: a lower bound the code itself makes (the GPU start is held this long)
       expect(Date.now() - t).toBeGreaterThanOrEqual(hold); // it waited for the first frame
       // and said so: a slow start stays visible in the run's output
       expect(app.firstFrameMs).toBeGreaterThanOrEqual(hold);
@@ -449,9 +455,9 @@ describe("app harness", () => {
           ),
         ),
       ]);
-      const after = Date.now();
+      // and the page it returned answers and draws: settle fails by name if it does not (#121:
+      // not timed; settle's own bounds decide, as everywhere else)
       await app.settle();
-      expect(Date.now() - after).toBeLessThan(INPUT_WAIT_MS);
     },
   );
 
@@ -461,9 +467,9 @@ describe("app harness", () => {
     const outcome = settleOutcome(a);
     await a.waitFor(STALLED, { label: "the barrier is waiting in the page" });
     await a.crashRenderer();
-    const { error, ms } = await outcome;
+    const { error } = await outcome;
+    // the crash ended it, not the bound (that one says "no answer from the page")
     expect(error).toMatch(/settle: the page's renderer is gone \(\w+\)/);
-    expect(ms).toBeLessThan(INPUT_WAIT_MS); // the crash ended it, not a bound
     // the app's crash recovery reloads the page; the barrier chain is not wedged
     await a.waitFor("!!window.__kineticTest?.input", {
       timeoutMs: OPEN_WAIT_MS,
@@ -472,15 +478,65 @@ describe("app harness", () => {
     await a.settle();
   });
 
+  // #197: under machine-wide memory pressure the OOM killer (earlyoom, on the dev machine) ends a
+  // test app's renderer; the app reloads the page, and the read in flight used to fail with
+  // Electron's own "Render frame was disposed", and later reads on the new page timed out.
+  it.skipIf(process.platform === "win32")(
+    "a renderer ended from outside the test fails the read in flight by name, and every later page step",
+    async () => {
+      // the loss goes to this test's own note file, not the run's: the run's summary must name
+      // only losses no test caused (#217)
+      const notesDir = mkdtempSync(join(tmpdir(), "kinetic-losses-"));
+      const notes = join(notesDir, "losses.jsonl");
+      const runNotes = process.env.KINETIC_RENDERER_LOSSES;
+      process.env.KINETIC_RENDERER_LOSSES = notes;
+      try {
+        const a = await start();
+        if (runNotes === undefined) delete process.env.KINETIC_RENDERER_LOSSES;
+        else process.env.KINETIC_RENDERER_LOSSES = runNotes;
+        const reading = a.ui("new Promise(() => { window.__reading = true; })").then(
+          () => "answered",
+          (e: unknown) => (e instanceof Error ? e.message : String(e)),
+        );
+        await a.waitFor("window.__reading === true", { label: "the read is running in the page" });
+        process.kill(await a.rendererPid(), "SIGTERM"); // what earlyoom sends first
+        const outside =
+          /the page's renderer was ended from outside the test \(\w+, exit code -?\d+/;
+        expect(await reading).toMatch(new RegExp(`eval: ${outside.source}`));
+        // the app's crash recovery reloads the page, but the test's state went with the old one
+        await expect(a.ui("1")).rejects.toThrow(outside);
+        await expect(a.settle()).rejects.toThrow(outside);
+        // noted for the integration runner's summary, under this file's name
+        const noted = readFileSync(notes, "utf8")
+          .trim()
+          .split("\n")
+          .map((l) => JSON.parse(l));
+        expect(noted).toEqual([
+          expect.objectContaining({ file: "app-harness.test.ts", reason: "killed" }),
+        ]);
+        // A quit straight away, while that reload is still loading the page: the page is not
+        // asked to save (it has nothing yet, and can't hear the ask), so the quit neither waits
+        // out its bound nor reports the save as missed ("settings writes still running at quit").
+        app = undefined;
+        await a.quit();
+      } finally {
+        if (runNotes === undefined) delete process.env.KINETIC_RENDERER_LOSSES;
+        else process.env.KINETIC_RENDERER_LOSSES = runNotes;
+        await app?.quit();
+        app = undefined;
+        rmSync(notesDir, { recursive: true, force: true });
+      }
+    },
+  );
+
   it("a reload during settle fails it by name, and later settles still work", async () => {
     const a = await start();
     await a.ui(STALL_MARKER);
     const outcome = settleOutcome(a);
     await a.waitFor(STALLED, { label: "the barrier is waiting in the page" });
     await a.reload();
-    const { error, ms } = await outcome;
+    const { error } = await outcome;
     expect(error).toMatch(/settle: the page navigated away/);
-    expect(ms).toBeLessThan(INPUT_WAIT_MS);
     await a.settle();
   });
 
@@ -537,5 +593,62 @@ describe("input from a test that has ended", () => {
     expect((late as Error).message).toMatch(/input after the test ended/);
     shared.input({ type: "mouseMove", x: 5, y: 5 }); // this test's own input still goes through
     await shared.settle();
+  });
+});
+
+describe("clickOn", () => {
+  /** A button at (x, y) that counts its clicks in `window.__hits`. */
+  const BUTTON = (id: string, x: number, y: number) => `(() => {
+    window.__hits = window.__hits ?? {};
+    const b = document.createElement("button");
+    b.id = ${JSON.stringify(id)};
+    b.textContent = ${JSON.stringify(id)};
+    b.style.cssText = "position:fixed;z-index:99999;width:80px;height:30px;left:${x}px;top:${y}px";
+    b.addEventListener("click", () => { window.__hits[${JSON.stringify(id)}] = (window.__hits[${JSON.stringify(id)}] ?? 0) + 1; });
+    document.body.append(b);
+    return true; })()`;
+  const HITS = "JSON.stringify(window.__hits ?? {})";
+
+  it("clicks the centre of an element, by selector or by expression, with the right button and twice", async () => {
+    const a = await start();
+    await a.ui(BUTTON("one", 300, 300));
+    await a.ui(`(() => { const b = document.getElementById("one");
+      b.addEventListener("contextmenu", () => { window.__hits.right = 1; });
+      b.addEventListener("dblclick", () => { window.__hits.dbl = 1; }); return true; })()`);
+    await clickOn(a, "#one");
+    await clickOn(a, { js: 'document.getElementById("one")' }, { button: "right" });
+    await clickOn(a, "#one", { clickCount: 2 });
+    await a.settle();
+    expect(JSON.parse((await a.ui(HITS)) as string)).toEqual({ one: 3, right: 1, dbl: 1 });
+  });
+
+  it("scrolls an element below the fold into view first", async () => {
+    const a = await start();
+    // a button far down inside a scrolling box: its centre is off the page until scrolled to
+    await a.ui(`(() => { const box = document.createElement("div");
+      box.style.cssText = "position:fixed;z-index:99998;left:500px;top:100px;width:200px;height:200px;overflow:auto";
+      box.innerHTML = '<div style="height:1000px"></div><button id="deep" style="height:30px">deep</button>';
+      document.body.append(box);
+      window.__hits = window.__hits ?? {};
+      document.getElementById("deep").addEventListener("click", () => { window.__hits.deep = 1; });
+      return true; })()`);
+    await clickOn(a, "#deep");
+    await a.settle();
+    expect(JSON.parse((await a.ui(HITS)) as string).deep).toBe(1);
+  });
+
+  it("fails at the click, naming what is there instead, when something covers the centre", async () => {
+    const a = await start();
+    await a.ui(BUTTON("under", 300, 300));
+    await a.ui(`(() => { const cover = document.createElement("div");
+      cover.id = "cover";
+      cover.style.cssText = "position:fixed;z-index:100000;left:290px;top:290px;width:120px;height:60px";
+      document.body.append(cover); return true; })()`);
+    await expect(clickOn(a, "#under")).rejects.toThrow(
+      /clickOn\(#under\).*would land on <div id="cover"/,
+    );
+    await expect(clickOn(a, "#nothing-here")).rejects.toThrow(/there is no such element/);
+    await a.settle();
+    expect(JSON.parse((await a.ui(HITS)) as string)).toEqual({});
   });
 });

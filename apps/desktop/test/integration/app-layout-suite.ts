@@ -13,6 +13,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   ANIMATIONS_DONE,
   type AppHarness,
+  clickOn,
   EXAMPLE_PROJECT,
   launchApp,
   newProfileDir,
@@ -37,6 +38,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const until = (a: AppHarness, js: string) => a.waitFor(js);
 function dblclick(a: AppHarness, x: number, y: number) {
   for (const clickCount of [1, 2]) {
+    // raw-click: a double click at a measured point of a divider, not at an element's centre
     a.input({ type: "mouseDown", x, y, button: "left", clickCount });
     a.input({ type: "mouseUp", x, y, button: "left", clickCount });
   }
@@ -68,9 +70,7 @@ const groupRect = (id: string) =>
      const g = t && t.closest('.dv-groupview'); if (!g) return null;
      const r = g.getBoundingClientRect(); if (!r.width) return null;
      return { x: r.left, y: r.top, w: r.width, h: r.height }; })()`;
-const tabCentre = (id: string) =>
-  `(() => { const r = document.querySelector('[data-dock] .k-tab[data-panel="${id}"]').getBoundingClientRect();
-     return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)]; })()`;
+const tabSelector = (id: string) => `[data-dock] .k-tab[data-panel="${id}"]`;
 const OPEN = `${L}.openPanels().slice().sort()`;
 /** The id of the group holding panel `id`, from the serialized layout. */
 const GROUP_OF = (id: string) =>
@@ -107,9 +107,7 @@ async function clickMenuItem(a: AppHarness, label: string) {
   expect(ok, `menu item "${label}"`).toBe(true);
 }
 async function rightClickTab(a: AppHarness, id: string) {
-  const [x, y] = (await a.ui(tabCentre(id))) as [number, number];
-  a.input({ type: "mouseDown", x, y, button: "right", clickCount: 1 });
-  a.input({ type: "mouseUp", x, y, button: "right", clickCount: 1 });
+  await clickOn(a, tabSelector(id), { button: "right" });
   await until(a, "!!document.querySelector('[role=menu]')");
 }
 const presets = (a: AppHarness) =>
@@ -134,16 +132,10 @@ async function chooseByKeys(a: AppHarness, label: string) {
 }
 /** Clicks a menu item with the mouse, at its centre. */
 async function clickMenuItemWithMouse(a: AppHarness, label: string) {
-  const [x, y] =
-    (await a.ui(`(() => { const b = [...document.querySelectorAll('[role=menu] [role=menuitem]')]
-    .find(b => b.firstChild.textContent === ${JSON.stringify(label)}); const r = b.getBoundingClientRect();
-    return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)]; })()`)) as [
-      number,
-      number,
-    ];
-  a.input({ type: "mouseMove", x, y });
-  a.input({ type: "mouseDown", x, y, button: "left", clickCount: 1 });
-  a.input({ type: "mouseUp", x, y, button: "left", clickCount: 1 });
+  await clickOn(a, {
+    js: `[...document.querySelectorAll('[role=menu] [role=menuitem]')]
+    .find(b => b.firstChild.textContent === ${JSON.stringify(label)})`,
+  });
 }
 const PLAYING = "window.__kineticPreview.store.getState().playback.playing";
 /** The drop with these words in the planner's list for panel `pid` (the menus' words). */
@@ -358,11 +350,6 @@ export const defineLayoutTests = (sizes: readonly (readonly [number, number])[])
       const a = await start();
       const closeBtn = (id: string) =>
         `document.querySelector('[data-dock] .k-tab[data-panel="${id}"] .k-tab-close button')`;
-      const centre = (id: string) =>
-        a.ui(`(() => { const r = ${closeBtn(id)}.getBoundingClientRect();
-        return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)]; })()`) as Promise<
-          [number, number]
-        >;
       // a double-click on the button is the button's own: the group is not maximised
       await a.ui(
         `${closeBtn("preview")}.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, button: 0 })), 0`,
@@ -370,10 +357,7 @@ export const defineLayoutTests = (sizes: readonly (readonly [number, number])[])
       await a.settle();
       expect(await a.ui(`${L}.isMaximized("preview")`)).toBe(false);
       expect(await a.ui(`${L}.openPanels().includes("preview")`)).toBe(true);
-      const [x, y] = await centre("checks");
-      a.input({ type: "mouseMove", x, y });
-      a.input({ type: "mouseDown", x, y, button: "left", clickCount: 1 });
-      a.input({ type: "mouseUp", x, y, button: "left", clickCount: 1 });
+      await clickOn(a, { js: closeBtn("checks") });
       await until(a, `!${L}.openPanels().includes("checks")`);
     });
 
@@ -489,15 +473,14 @@ export const defineLayoutTests = (sizes: readonly (readonly [number, number])[])
         `${tabOf(shown as string)}.querySelector('.k-tab-close button')`,
       );
       a.input({ type: "mouseMove", x: cx, y: cy });
+      // raw-click: a press on the close button that is dragged off it and released elsewhere
       a.input({ type: "mouseDown", x: cx, y: cy, button: "left", clickCount: 1 });
       for (let i = 1; i <= 6; i++) a.input({ type: "mouseMove", x: cx, y: cy + i * 40 });
       a.input({ type: "mouseUp", x: cx, y: cy + 240, button: "left", clickCount: 1 });
       await a.settle();
       expect(await a.ui(`${L}.openPanels().includes(${JSON.stringify(shown)})`)).toBe(true);
       // show the other tab, so the first one is hidden again
-      const [ox, oy] = await centre(`${tabOf(other as string)}.querySelector('.k-tab-title')`);
-      a.input({ type: "mouseDown", x: ox, y: oy, button: "left", clickCount: 1 });
-      a.input({ type: "mouseUp", x: ox, y: oy, button: "left", clickCount: 1 });
+      await clickOn(a, { js: `${tabOf(other as string)}.querySelector('.k-tab-title')` });
       await a.waitFor(`!${tabOf(shown as string)}.classList.contains('dv-active-tab')`, {
         label: "the first tab is hidden",
       });
@@ -547,17 +530,7 @@ export const defineLayoutTests = (sizes: readonly (readonly [number, number])[])
       return 0; })()`);
       expect(await a.ui(`${L}.openPanels().includes(${JSON.stringify(shown)})`)).toBe(true);
       // show the other tab with a mouse click, so the first is hidden
-      const [ox, oy] =
-        (await a.ui(`(() => { const r = ${tabOf(other as string)}.querySelector('.k-tab-title').getBoundingClientRect();
-      return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)]; })()`)) as number[];
-      a.input({
-        type: "mouseDown",
-        x: ox as number,
-        y: oy as number,
-        button: "left",
-        clickCount: 1,
-      });
-      a.input({ type: "mouseUp", x: ox as number, y: oy as number, button: "left", clickCount: 1 });
+      await clickOn(a, { js: `${tabOf(other as string)}.querySelector('.k-tab-title')` });
       a.input({ type: "mouseMove", x: 1, y: 1 });
       const closeOf = `getComputedStyle(${SHOWN}.querySelector('.k-tab-close'))`;
       await a.waitFor(
@@ -629,14 +602,12 @@ export const defineLayoutTests = (sizes: readonly (readonly [number, number])[])
     it("double-click tab maximises, again restores", async () => {
       const a = await start();
       const before = (await a.ui(groupRect("preview"))) as Rect;
-      const [x, y] = (await a.ui(tabCentre("preview"))) as [number, number];
-      dblclick(a, x, y);
+      await clickOn(a, tabSelector("preview"), { clickCount: 2 });
       await until(a, `${L}.isMaximized("preview")`);
       const max = (await a.ui(groupRect("preview"))) as Rect;
       expect(max.w).toBeGreaterThan(before.w);
       expect(await a.ui(groupRect("checks"))).toBeNull();
-      const [x2, y2] = (await a.ui(tabCentre("preview"))) as [number, number];
-      dblclick(a, x2, y2);
+      await clickOn(a, tabSelector("preview"), { clickCount: 2 });
       await until(a, `!${L}.isMaximized("preview")`);
       expect(off(await settledRect(a, "preview"), before)).toBeLessThanOrEqual(1);
     });
@@ -787,9 +758,7 @@ export const defineLayoutTests = (sizes: readonly (readonly [number, number])[])
 
     it("the move chooser: focusing Under Preview draws its planned slot; choosing it lands within 2 px", async () => {
       const a = await start();
-      const [x, y] = (await a.ui(tabCentre("checks"))) as [number, number];
-      a.input({ type: "mouseDown", x, y, button: "left", clickCount: 1 });
-      a.input({ type: "mouseUp", x, y, button: "left", clickCount: 1 });
+      await clickOn(a, tabSelector("checks"));
       await a.settle();
       await a.ui(
         `document.querySelector('[data-dock] .k-tab[data-panel="checks"]').closest('.dv-tab').focus()`,

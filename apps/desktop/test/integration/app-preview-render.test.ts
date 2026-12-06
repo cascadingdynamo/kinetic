@@ -208,6 +208,7 @@ describe("preview zoom and pan (kit Viewport)", () => {
     expect(kept.stage.x).toBeCloseTo(panned.stage.x - 50 / k, 0);
 
     // the middle button drags to pan too
+    // raw-click: a middle-button press on the stage, then a drag
     a.input({ type: "mouseDown", x: wx, y: wy, button: "middle", clickCount: 1 });
     a.input({ type: "mouseMove", x: wx + 30, y: wy, modifiers: ["middlebuttondown"] });
     a.input({ type: "mouseMove", x: wx + 40, y: wy + 10, modifiers: ["middlebuttondown"] });
@@ -228,6 +229,7 @@ describe("preview zoom and pan (kit Viewport)", () => {
     })()`);
     await a.drag([wx, wy], [wx + 70, wy + 30]);
     for (const n of [1, 2]) {
+      // raw-click: clicks on the stage at a measured point, over an overlay the test adds
       a.input({ type: "mouseDown", x: wx, y: wy, button: "left", clickCount: n });
       a.input({ type: "mouseUp", x: wx, y: wy, button: "left", clickCount: n });
     }
@@ -238,8 +240,10 @@ describe("preview zoom and pan (kit Viewport)", () => {
     await a.ui(`(document.querySelector("[data-test-nodrag]").remove(), 0)`);
 
     // double-click goes back to Fit, the picture where it was at the start
+    // raw-click: a click and a double click on the stage at a measured point
     a.input({ type: "mouseDown", x: wx, y: wy, button: "left", clickCount: 1 });
     a.input({ type: "mouseUp", x: wx, y: wy, button: "left", clickCount: 1 });
+    // raw-click: the second click of a double click at the same point
     a.input({ type: "mouseDown", x: wx, y: wy, button: "left", clickCount: 2 });
     a.input({ type: "mouseUp", x: wx, y: wy, button: "left", clickCount: 2 });
     await a.settle();

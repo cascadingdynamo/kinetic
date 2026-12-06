@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { migrateText } from "@kinetic/project";
 import { afterEach, describe, expect, it } from "vitest";
-import { type AppHarness, EXAMPLE_PROJECT, launchApp, press } from "./app-harness.js";
+import { type AppHarness, clickOn, EXAMPLE_PROJECT, launchApp, press } from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
 
 let app: AppHarness | undefined;
@@ -20,18 +20,6 @@ afterEach(async () => {
   app = undefined;
   for (const d of temps.splice(0)) removeTestDir(d);
 });
-
-/** Clicks the element's centre, as a pointer would (real events, real hit test). */
-async function click(a: AppHarness, selector: string) {
-  const r = (await a.ui(`(() => {
-    const r = document.querySelector(${JSON.stringify(selector)})?.getBoundingClientRect();
-    return r ? [r.x + r.width / 2, r.y + r.height / 2] : null;
-  })()`)) as [number, number] | null;
-  if (!r) throw new Error(`nothing to click: ${selector}`);
-  a.input({ type: "mouseMove", x: r[0], y: r[1] });
-  a.input({ type: "mouseDown", x: r[0], y: r[1], button: "left", clickCount: 1 });
-  a.input({ type: "mouseUp", x: r[0], y: r[1], button: "left", clickCount: 1 });
-}
 
 const FLAG = "test.prefs.flag";
 /** The setting a test extension would register: project scope, boolean. */
@@ -117,7 +105,7 @@ describe("project prefs, Undo and Redo", () => {
     await a.ui("window.__kineticTest.openSettings({ settingId: 'kinetic.editing.editorCommand' })");
     await a.waitFor("!!document.querySelector('[data-settings]')", { label: "Settings opened" });
     const field = "[data-settings] [data-setting='kinetic.editing.editorCommand'] input";
-    await click(a, field);
+    await clickOn(a, field);
     for (const ch of "abc") press(a, ch);
     await a.waitFor(`document.querySelector(${JSON.stringify(field)}).value === 'abc'`, {
       label: "typed into the field",

@@ -27,7 +27,7 @@ import { listOutput } from "./output/log.js";
 import { startPage } from "./page-start.js";
 import { zoneChooserWait } from "./panels/preview/Transport.js";
 import { getPanels, registerPanel } from "./panels/registry.js";
-import { PreviewWorker } from "./preview/worker-client.js";
+import { PreviewWorker, watchdogHold } from "./preview/worker-client.js";
 import { loadZoneLibrary } from "./safe-zones/library.js";
 import { reportSaveFailed } from "./settings/feedback.js";
 import { followInterfaceSize } from "./settings/interface-size.js";
@@ -62,6 +62,8 @@ exposeForTests("__kineticPreview", {
   reloadZoneLibrary: () => loadZoneLibrary(),
   /** The Safe Zones chooser's first-open wait (`firstMs`), for tests that must not race it. */
   zoneChooserWait,
+  /** The preview watchdog's hold (`until`), for tests that must not race its timer. */
+  watchdogHold,
 });
 // Every toast raised on this page, in order (test hooks only): a notice shown at launch times out
 // after TOAST_MS, which can pass before a test that waited for the first frame reads the screen.

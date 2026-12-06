@@ -17,6 +17,7 @@ import {
 import { layout } from "../../src/ui/layout/api.js";
 import { registerLayoutCommands } from "../../src/ui/layout/commands.js";
 import {
+  paletteProjectRows,
   registerCommandEntries,
   registerCommandFamily,
 } from "../../src/ui/palette/commands-provider.js";
@@ -265,18 +266,45 @@ describe("the commands provider", () => {
     off();
   });
 
-  it("a command that needs a project is listed dimmed with its reason while none is open (#174)", () => {
-    // Owner (#174): "i can click save layout currently for example without a project open"
-    useStore.setState({ project: null });
-    keep(registerCommand(cmd("test.needsProject", "Needs Project", { needsProject: true })));
-    const row = listEntries().find((e) => e.commandId === "test.needsProject");
-    expect(row?.unavailable).toBe("Open a project first");
-    useStore.setState({ project: { load: { project: {} } } as never });
-    expect(
-      listEntries().find((e) => e.commandId === "test.needsProject")?.unavailable,
-    ).toBeUndefined();
-    useStore.setState({ project: null });
-  });
+  for (const hide of [true, false]) {
+    it(`a command that needs a project, with none open and hideWithoutProject ${hide}: ${hide ? "left out" : "listed dimmed with its reason"}, and listed live once one opens (#174)`, () => {
+      // Owner (2026-12-05): leave such rows out until a project is open; may be reversed.
+      const was = paletteProjectRows.hideWithoutProject;
+      paletteProjectRows.hideWithoutProject = hide;
+      keep(() => {
+        paletteProjectRows.hideWithoutProject = was;
+        useStore.setState({ project: null });
+      });
+      useStore.setState({ project: null });
+      keep(registerCommand(cmd("test.needsProject", "Needs Project", { needsProject: true })));
+      keep(
+        registerCommand(
+          cmd("test.needsProjectPanel", "Needs Both", { needsProject: true, needsPanel: "x" }),
+        ),
+      );
+      keep(registerCommand(cmd("test.plainPanel", "Panel Only", { needsPanel: "x" })));
+      keep(
+        registerPanel({ id: "x", title: "X", component: () => null, defaultPlacement: "right" }),
+      );
+      const find = (id: string) => listEntries().find((e) => e.commandId === id);
+      if (hide) {
+        expect(find("test.needsProject")).toBeUndefined();
+        expect(find("test.needsProjectPanel")).toBeUndefined();
+      } else {
+        expect(find("test.needsProject")?.unavailable).toBe("Open a project first");
+      }
+      // other reasons stay dimmed with their reason
+      expect(find("test.plainPanel")?.unavailable).toBe("Needs the X panel on screen");
+      let heard = 0;
+      keep(subscribeLiveEntries(() => heard++));
+      useStore.setState({ project: { load: { project: {} } } as never });
+      expect(heard).toBeGreaterThan(0);
+      expect(find("test.needsProject")).toBeDefined();
+      expect(find("test.needsProject")?.unavailable).toBeUndefined();
+      useStore.setState({ project: null });
+      expect(find("test.needsProject") === undefined).toBe(hide);
+    });
+  }
 
   it("a command whose machine facts don't hold is not listed (#174)", () => {
     // Owner (#174): "sandbox guide can probably be hidden on windows too"
@@ -408,6 +436,8 @@ describe("today's sources as providers", () => {
       },
     });
     await loadSettings();
+    // panels and layouts need a project; the palette leaves them out without one
+    useStore.setState({ project: { load: { project: {} } } as never });
     // registerDefaultCommands registers the commands provider itself
     offCommandEntries();
     keep(registerDefaultCommands());

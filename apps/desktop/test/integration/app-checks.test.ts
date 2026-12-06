@@ -21,6 +21,7 @@ import { expectSamePx } from "../helpers/same-px.js";
 import {
   ANIMATIONS_DONE,
   type AppHarness,
+  clickOn,
   INPUT_WAIT_MS,
   launchApp,
   OPEN_WAIT_MS,
@@ -331,7 +332,7 @@ describe("checks", () => {
     });
   });
 
-  it("hanging draw() in playback: clip shows placeholder, playback continues, UI responds within 200 ms", async () => {
+  it("hanging draw() in playback: clip shows placeholder, playback continues, the UI thread keeps running", async () => {
     const { a } = await open("hang");
     await vi.waitFor(
       async () =>
@@ -345,6 +346,11 @@ describe("checks", () => {
     // project that had simply ended (playback stops at its last frame) read as "playback stopped".
     await a.ui(`${STORE}.setLoop(true)`);
     expect(await a.ui(`${STORE}.playback.loop`)).toBe(true);
+    // The watchdog waits for the test (its hold) once it fires: the checks below run while
+    // draw() hangs whatever the load, rather than racing the watchdog's 3 s timer.
+    await a.ui(
+      "window.__kineticPreview.watchdogHold.fired = 0, window.__kineticPreview.watchdogHold.until = new Promise((r) => { window.__releaseWatchdog = r; }), 0",
+    );
     press(a, "Space");
     await vi.waitFor(async () => expect(await a.ui(`${STORE}.playback.playing`)).toBe(true), {
       timeout: INPUT_WAIT_MS,
@@ -355,22 +361,36 @@ describe("checks", () => {
       label: "playback reached the hanging clip",
     });
     expect(await a.ui(`${STORE}.clipErrors.length`)).toBe(0); // still hanging, not yet stopped
-    // Measured in the page, on its own clock: the UI thread runs a task five times, 100 ms apart.
-    // A round trip from the test would also time the test runner and Electron's main process,
-    // which an oversubscribed CPU can stall for a second while the page itself stays responsive.
-    const slowest = await a.ui(`(async () => {
-      let worst = 0;
+    // the watchdog has fired and waits on its hold: the hang is past its timer, so the tasks
+    // below run while a stop is due, not merely before the timer
+    await a.waitFor("window.__kineticPreview.watchdogHold.fired > 0", {
+      label: "the held watchdog fired",
+      timeoutMs: OPEN_WAIT_MS,
+    });
+    // The UI thread never runs component code (spec: rendering runs in a worker), so it keeps
+    // running tasks while draw() hangs. Counted, not timed (#121): the page runs five tasks,
+    // 100 ms apart, and notes for each whether the clip had been stopped yet. All five run
+    // while the hang is live: the watchdog is held, so none can see the clip stopped, whatever
+    // the load. Were draw() on the UI thread, the page could run nothing until the hang ended,
+    // so this call would never answer. No latency bound in ms: load delays tasks, so it would
+    // judge the machine, not the code.
+    const stopped = (await a.ui(`(async () => {
+      const seen = [];
       for (let i = 0; i < 5; i++) {
-        const t = performance.now();
         await new Promise((r) => setTimeout(r, 0));
-        worst = Math.max(worst, performance.now() - t);
+        seen.push(${STORE}.clipErrors.length > 0);
         await new Promise((r) => setTimeout(r, 100));
       }
-      return worst;
-    })()`);
-    expect(slowest).toBeLessThan(200);
-    // the hang was still live while it was timed
-    expect(await a.ui(`${STORE}.clipErrors.length`)).toBe(0);
+      return seen;
+    })()`)) as boolean[];
+    expect(stopped, "all five tasks ran while draw() still hung").toEqual([
+      false,
+      false,
+      false,
+      false,
+      false,
+    ]);
+    await a.ui("window.__kineticPreview.watchdogHold.until = null, window.__releaseWatchdog(), 0");
 
     // The watchdog stops the clip: an error row appears, the picture shows the placeholder.
     await vi.waitFor(
@@ -620,11 +640,7 @@ describe("the check count in the status bar", () => {
   /** Clicks the check count with the mouse, then: Live Checks is open, docked, its tab shown, and
       the keyboard is in it (a pointer-started move: no focus ring). */
   async function clickOpens(a: AppHarness) {
-    const [x, y] = (await a.ui(`(() => { const r = ${BUTTON}.getBoundingClientRect();
-      return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)]; })()`)) as number[];
-    a.input({ type: "mouseMove", x: x as number, y: y as number });
-    a.input({ type: "mouseDown", x: x as number, y: y as number, button: "left", clickCount: 1 });
-    a.input({ type: "mouseUp", x: x as number, y: y as number, button: "left", clickCount: 1 });
+    await clickOn(a, { js: BUTTON });
     await a.waitFor(`!!${HOST} && ${HOST}.contains(document.activeElement)`, {
       label: "Live Checks is shown with the keyboard in it",
     });

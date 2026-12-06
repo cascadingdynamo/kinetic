@@ -9,6 +9,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   type AppHarness,
+  clickOn,
   EXAMPLE_PROJECT,
   INPUT_WAIT_MS,
   launchApp,
@@ -44,13 +45,6 @@ const layout = async (a: AppHarness) => ({
   total: await rect(a, TOTAL),
   timecode: await rect(a, TIMECODE),
 });
-function click(a: AppHarness, [x, y]: [number, number], count = 1) {
-  a.input({ type: "mouseMove", x, y });
-  for (let n = 1; n <= count; n++) {
-    a.input({ type: "mouseDown", x, y, button: "left", clickCount: n });
-    a.input({ type: "mouseUp", x, y, button: "left", clickCount: n });
-  }
-}
 const frame = async (a: AppHarness) => (await a.ui(`${STORE}.playback.frame`)) as number;
 const editing = (a: AppHarness) =>
   a.ui(`document.activeElement?.matches(${JSON.stringify(INPUT)})`);
@@ -155,7 +149,7 @@ describe("go to frame: the readout", () => {
     const rest = await layout(a);
     const focused = await a.ui("window.__before = document.activeElement; true");
     expect(focused).toBe(true);
-    click(a, await centre(a, VALUE));
+    await clickOn(a, VALUE);
     await a.settle(); // well under the hover delay: only the click can have opened the tip
     expect(await tipText(a)).toBe("Double-click to edit (G)");
     expect(await a.ui("document.querySelector('.k-inline-num-input') === null")).toBe(true);
@@ -202,7 +196,7 @@ describe("go to frame: the editor", () => {
     await a.waitFor(`${STORE}.playback.playing && ${STORE}.playback.frame > 3`, {
       label: "playing",
     });
-    click(a, await centre(a, VALUE), 2);
+    await clickOn(a, VALUE, { clickCount: 2 });
     await vi.waitFor(async () => expect(await editing(a)).toBe(true), { timeout: INPUT_WAIT_MS });
     expect(await a.ui(`${STORE}.playback.playing`)).toBe(false);
     const at = await frame(a);
@@ -275,7 +269,7 @@ describe("go to frame: the editor", () => {
     press(a, "G");
     await vi.waitFor(async () => expect(await editing(a)).toBe(true), { timeout: INPUT_WAIT_MS });
     typeText(a, "5");
-    click(a, await centre(a, "[data-preview-canvas]"));
+    await clickOn(a, "[data-preview-canvas]");
     await vi.waitFor(
       async () =>
         expect(await a.ui(`!!document.querySelector(${JSON.stringify(INPUT)})`)).toBe(false),

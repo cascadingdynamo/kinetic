@@ -31,43 +31,23 @@ beforeEach(() => {
   locked = new Set();
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 });
-/** Real time the cleanup waits for the app's last file work: well inside the 10 s hook timeout,
-    so a hang fails here, by name, and the folder still goes. */
-const CLEANUP_WAIT_MS = 3000;
-const realSetTimeout = setTimeout;
-const realClearTimeout = clearTimeout;
 afterEach(async () => {
-  // The folder goes whatever happened: a failed test can leave a lock check waiting on a fake
-  // timer that switching to real time drops, and waiting for it would leak the folder.
-  let ended = false;
-  let bound: ReturnType<typeof setTimeout> | undefined;
+  // The app's last work (a lock check, the merge it starts, a delete tried again, a backup write)
+  // ends on fake time, before real time comes back: switching first dropped the fake timer such
+  // work waited on, so it never ended, and every later test's wait for it hung (#188). The folder
+  // goes whatever happened.
   try {
-    ended = await Promise.race([
-      (async () => {
-        await settle();
-        vi.useRealTimers();
-        await Promise.all([whenLockChecksDone(), whenBackupsWritten()]);
-        return true;
-      })(),
-      new Promise<false>((r) => {
-        bound = realSetTimeout(() => r(false), CLEANUP_WAIT_MS);
-      }),
-    ]);
+    await drain(() => Promise.all([whenLockChecksDone(), whenBackupsWritten()]));
   } finally {
-    realClearTimeout(bound);
     vi.useRealTimers();
     if (existsSync(dir)) chmodSync(dir, 0o755);
     rmSync(dir, { recursive: true, force: true });
   }
-  if (!ended)
-    throw new Error(
-      `a file step, lock check or backup write still ran after ${CLEANUP_WAIT_MS} ms`,
-    );
 });
 
 /** The real file steps, counted (fake time waits for them); reads refused with EBUSY while the
     file's name is in `locked`. */
-const { io, settle, advance, advanceUntil } = fakeTimeIo({
+const { io, advance, advanceUntil, advanceWhileHeld, hold, run, drain } = fakeTimeIo({
   readFile: async (path: string) => {
     for (const name of locked)
       if (path === join(dir, name)) throw Object.assign(new Error("busy"), { code: "EBUSY" });
@@ -77,21 +57,6 @@ const { io, settle, advance, advanceUntil } = fakeTimeIo({
 const keyed = (values: Record<string, unknown>) =>
   `${JSON.stringify({ version: 2, values }, null, 2)}\n`;
 const json = (name: string) => JSON.parse(readFileSync(join(dir, name), "utf8"));
-
-/** Runs `p` to its end, moving fake time on (for the start's read retries) only between file steps. */
-async function run<T>(p: Promise<T>): Promise<T> {
-  let done = false;
-  void p.then(
-    () => {
-      done = true;
-    },
-    () => {
-      done = true;
-    },
-  );
-  await advanceUntil(() => done, 10_000);
-  return p;
-}
 
 const loadUser = () => run(KeyedFile.load(dir, "settings.json", io, { backup: true }));
 
@@ -130,6 +95,30 @@ describe("a settings file locked at the start", () => {
     expect(json("settings.json").values["a.b.c"]).toBe(9);
     await advance(40_000);
     expect(notices).toEqual([]);
+  });
+
+  // #130: the lock's retry fires while a pending write is half done (its rename held)
+  it("a retry that reads the freed file while a change is being written waits for that write, then merges it", async () => {
+    writeFileSync(join(dir, "settings.json"), keyed({ "a.b.c": 1 }));
+    locked.add("settings.json");
+    const r = await loadUser();
+    let reloaded = 0;
+    r.file.onReloaded = () => reloaded++;
+    const gate = hold("rename");
+    const setting = r.file.set("n.e.w", 3);
+    await gate.reached;
+    locked.clear();
+    // the 1 s try runs now, in the middle of the write: it reads the freed file, then waits its turn
+    await advanceWhileHeld(5000);
+    expect(reloaded).toBe(0);
+    expect(json("settings.json").values).toEqual({ "a.b.c": 1 });
+    gate.release();
+    await run(setting);
+    expect(await advanceUntil(() => reloaded > 0, 20_000)).toBe(true);
+    expect(r.file.values()).toEqual({ "a.b.c": 1, "n.e.w": 3 });
+    expect(json("settings.json").values).toEqual({ "a.b.c": 1, "n.e.w": 3 });
+    expect(existsSync(join(dir, "settings.json.pending"))).toBe(false);
+    expect(reloaded).toBe(1);
   });
 
   it("still locked after 30 s: one notice, however long it stays locked", async () => {

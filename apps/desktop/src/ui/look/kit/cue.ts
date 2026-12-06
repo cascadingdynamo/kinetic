@@ -13,12 +13,16 @@ const CUE_GRACE_MS = 60;
 
 /**
  * Calls `done` once when the cue's fade on `el` (or on its pseudo-element) ends: on `animationend`,
- * or `ms` plus a short grace later if that never comes. Returns a cancel that stops both.
+ * or `ms` plus a short grace later if that never comes. Returns a cancel that stops both. How
+ * the cue ended is left on `el` as `data-cue-end` (`animationend` or `timer`; none while one runs
+ * or when it was cancelled), so a test can tell a cue that ran its course from one cut short.
  */
 export function cueEnd(el: HTMLElement, ms: number, done: () => void): () => void {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const end = () => {
+  delete el.dataset.cueEnd;
+  const end = (via: "animationend" | "timer") => {
     cancel();
+    el.dataset.cueEnd = via;
     done();
   };
   const cancel = () => {
@@ -26,10 +30,10 @@ export function cueEnd(el: HTMLElement, ms: number, done: () => void): () => voi
     el.removeEventListener("animationend", onEnd);
   };
   const onEnd = (e: AnimationEvent) => {
-    if (e.target === el) end();
+    if (e.target === el) end("animationend");
   };
   el.addEventListener("animationend", onEnd);
-  timer = setTimeout(end, ms + CUE_GRACE_MS);
+  timer = setTimeout(() => end("timer"), ms + CUE_GRACE_MS);
   return cancel;
 }
 

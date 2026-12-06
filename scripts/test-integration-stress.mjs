@@ -7,8 +7,11 @@
 //                   disk on a CI runner does: the page draws no frame until then (issue #77).
 //                   Default 0
 //   --runs R        how many times to run the tests (default 3); every run is reported
-//   --min-mem-gb G  refuse to start, or to start another run, with less memory available
-//                   (default 2.5); 0 turns the check off
+//   --min-mem-gb G  the memory a run needs available, outright; 0 turns the check off. Default:
+//                   what an integration run waits for (its own processes and one test app,
+//                   jobMemoryMb, #217), which the lock waits for before the first run; each run
+//                   opens as many test apps at once as fit; the runner stops before a later run
+//                   with less
 //   --self-test     also print the busy-loop and thread counts (for the runner's own tests)
 //   --estimate MIN, --long "<reason>", --needed-by "<what waits on it>"   the heavy lock's hold
 //                   (#176): the estimate is the runs times the last run's time, with a margin
@@ -27,7 +30,7 @@
 // before the lock goes.
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { availableParallelism, freemem, constants as osConstants } from "node:os";
+import { availableParallelism, constants as osConstants } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
@@ -35,18 +38,22 @@ import {
   acquireHeavyLock,
   DEFAULT_ESTIMATE_MS,
   GAVE_UP,
+  jobMemoryMb,
   lastDuration,
   maxWaitS,
+  memoryGate,
+  memoryNeed,
+  memoryNow,
   parseHoldFlags,
   recordDuration,
   spawnGuarded,
   withMargin,
 } from "./heavy-lock.mjs";
 import { isMain } from "./is-main.mjs";
-import { killRecorded } from "./test-integration.mjs";
+import { killRecorded, runFileCount } from "./test-integration.mjs";
+import { listIntegrationFiles } from "./test-shards.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const GB = 2 ** 30;
 const USAGE =
   "usage: npm run test:integration:stress -- [files...] [--load N] [--runs R] [--min-mem-gb G] [--gpu-delay S]\n" +
   '         [--estimate MIN] [--long "<reason>"] [--needed-by "<what waits on it>"]';
@@ -58,7 +65,7 @@ export function parseArgs(all, { cpus, platform = process.platform }) {
     files: [],
     load: cpus,
     runs: 3,
-    minMemGb: 2.5,
+    minMemGb: null,
     gpuDelay: 0,
     selfTest: false,
     hold: flags,
@@ -128,21 +135,32 @@ export function runEnv(env, opts) {
 }
 
 /**
- * Whether there is memory enough for a run. The runner refuses rather than warns: each run
- * starts several Electron windows, and below the floor the out-of-memory killer ends test
- * processes (or other work on the machine), so a failed run would say nothing about races.
+ * Whether there is memory enough for a run (MB available against MB needed). The runner refuses
+ * rather than warns: each run starts several Electron windows, and below the need the
+ * out-of-memory killer ends test processes (or other work on the machine), so a failed run would
+ * say nothing about races.
  */
-export function memoryVerdict(availableBytes, minGb) {
-  const have = (availableBytes / GB).toFixed(1);
-  if (minGb <= 0 || availableBytes >= minGb * GB)
-    return { ok: true, message: `${have} GB available` };
+export function memoryVerdict(availableMb, needMb) {
+  if (needMb <= 0 || availableMb >= needMb)
+    return { ok: true, message: `${availableMb} MB available` };
   return {
     ok: false,
     message:
-      `not enough free memory: ${have} GB available, the floor is ${minGb} GB. Each run starts ` +
-      "Electron windows; with less, the out-of-memory killer ends processes and the failures " +
-      "say nothing about races. Free some memory, or pass --min-mem-gb G (0 turns this off).",
+      `not enough free memory: ${availableMb} MB available, a run needs ${needMb} MB. Each run ` +
+      "starts Electron windows; with less, the out-of-memory killer ends processes and the " +
+      "failures say nothing about races. Free some memory, or pass --min-mem-gb G (0 turns " +
+      "this off).",
   };
+}
+
+/**
+ * The MB of memory a run needs available: --min-mem-gb outright, else what an integration run
+ * waits for (the heavy lock's figure for its own processes and one test app, plus the
+ * out-of-memory killer's room): each run caps its test apps at what fits then (#217).
+ */
+export function stressNeedMb(opts, { totalMb, env = process.env, platform = process.platform }) {
+  if (opts.minMemGb !== null) return Math.round(opts.minMemGb * 1024);
+  return memoryNeed({ jobMb: jobMemoryMb("files", { files: 1 }), totalMb, env, platform }).needMb;
 }
 
 /**
@@ -262,9 +280,17 @@ if (isMain(import.meta.url)) {
   // One machine-wide lock for all the runs (each run sees it held and does not wait again);
   // the memory floor is checked once it is ours, so a waiting runner does not judge too early.
   // A stress session is long anyway: it waits as long as it takes, unless told otherwise.
+  const files = runFileCount(opts.files, listIntegrationFiles());
+  const needMb = stressNeedMb(opts, { totalMb: memoryNow().total });
+  // the lock waits for that much before the first run (#217)
+  if (opts.minMemGb !== null) process.env.KINETIC_MIN_MEM_MB = String(needMb);
   let lock;
   try {
     lock = await acquireHeavyLock({
+      memoryMb: jobMemoryMb("files", { files: 1 }),
+      // a stress session waits for memory as an integration run does (warns on Windows)
+      gate: memoryGate("suite"),
+      what: `a stress run of ${opts.files.length > 0 ? `${files} file${files === 1 ? "" : "s"}` : "the suite"}`,
       maxWait: maxWaitS(process.env, 0),
       units: true,
       key: `stress ${opts.runs} ${opts.files.join(" ")}`.trimEnd(),
@@ -279,7 +305,7 @@ if (isMain(import.meta.url)) {
     console.error(`stress: ${e.message}`);
     process.exit(e.code === "GAVE_UP" ? GAVE_UP : 2);
   }
-  const mem = memoryVerdict(freemem(), opts.minMemGb);
+  const mem = memoryVerdict(memoryNow().available, needMb);
   if (!mem.ok) {
     console.error(`stress: ${mem.message}`);
     process.exit(2);
@@ -325,7 +351,7 @@ if (isMain(import.meta.url)) {
   let refused = false;
   for (let i = 1; i <= opts.runs && !stopping; i++) {
     if (i > 1) {
-      const m = memoryVerdict(freemem(), opts.minMemGb);
+      const m = memoryVerdict(memoryNow().available, needMb);
       if (!m.ok) {
         console.error(`stress: stopped before run ${i}: ${m.message}`);
         refused = true;

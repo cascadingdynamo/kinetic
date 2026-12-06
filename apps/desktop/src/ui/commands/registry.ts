@@ -56,8 +56,9 @@ export interface Command {
   /**
    * true: it acts on the open project (Save Layout Preset…, Play, Show {panel}: the dock sits
    * inert behind the start screen). With no project open it can't run and its key does nothing;
-   * menus grey it and the palette shows it dimmed with "Open a project first" while its `when`
-   * passes (#174). A `when` that has no meaning without a project still hides it.
+   * menus grey it and the palette leaves it out until a project is open (owner, 2026-12-05; the
+   * switch is `paletteProjectRows` in `palette/commands-provider.ts`). A `when` that has no
+   * meaning without a project hides it.
    */
   needsProject?: true;
   /**
@@ -306,6 +307,11 @@ function appliesHere(c: Command): boolean {
 
 /** Whether a project is open: the one fact `needsProject` follows. */
 const projectOpen = (): boolean => useStore.getState().project !== null;
+
+/** Whether `c` can't run only because no project is open (`needsProject`, none open). */
+export function waitsForProject(c: Command): boolean {
+  return c.needsProject === true && !projectOpen();
+}
 
 /** Commands with `needsProject` registered now; while there are any, opening or closing a project
     is a change (the menus and the palette read availability again). */
