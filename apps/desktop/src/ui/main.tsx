@@ -98,6 +98,7 @@ exposeForTests("__kineticTest", {
       historyEntries().map((e) => ({
         by: e.by,
         track: e.track,
+        ...(e.title ? { title: e.title } : {}),
         touched: e.touched,
         done: e.undoneSeq === undefined,
       })),
