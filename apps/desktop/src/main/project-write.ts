@@ -352,6 +352,8 @@ export function projectBytesKept(): { count: number; bytes: number } {
 
 /** Writes in flight, by real file path: calls on one file in this process run one at a time. */
 const inFlight = new Map<string, Promise<unknown>>();
+/** Each folder's latest real-path lookup of `whileNoWrite`, so the next waits for it. */
+const resolving = new Map<string, Promise<string>>();
 
 /**
  * Runs `fn` when no write of this process runs on `<dir>/project.json`, and holds the next ones
@@ -364,12 +366,17 @@ export async function whileNoWrite<T>(
   fn: () => Promise<T>,
 ): Promise<T> {
   const io = ioOf(ioPart);
-  let file = join(dir, "project.json");
-  try {
-    file = await io.realpath(file);
-  } catch {
-    // missing (or a dangling link): `fn` finds out
-  }
+  const named = join(dir, "project.json");
+  // the lock is keyed by the real path (a project opened through a link shares it), and the real
+  // paths of one folder are found one after another, so calls take the lock in the order made,
+  // however long each lookup takes
+  const prev = resolving.get(named) ?? Promise.resolve();
+  const found = prev.then(() =>
+    io.realpath(named).catch(() => named /* missing (or a dangling link): `fn` finds out */),
+  );
+  resolving.set(named, found);
+  const file = await found;
+  if (resolving.get(named) === found) resolving.delete(named);
   const before = inFlight.get(file) ?? Promise.resolve();
   const run = before.then(fn);
   const settled = run.catch(() => {});
