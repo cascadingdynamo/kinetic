@@ -138,6 +138,17 @@ describe("applyProjectOperation", () => {
     expect(after).toEqual([expect.stringContaining("from")]);
   });
 
+  it("the exact undo of a change written to a file with errors is written back (#259)", async () => {
+    const text = broken({ cap1: -5, cap3: -7 });
+    writeFileSync(file(), text);
+    const r = await applyProjectOperation(dir, { type: "removeClip", payload: { clip: "cap1" } });
+    if (!("inverse" in r)) throw new Error(r.reason);
+    // it returns to bytes the file had, errors and all: never refused as adding one
+    const u = await applyProjectOperation(dir, r.inverse, {}, undefined, r.exact);
+    if (!("inverse" in u)) throw new Error(u.reason);
+    expect(read()).toBe(text);
+  });
+
   it("refuses a change that adds an error, naming it, and leaves the file as it was", async () => {
     const text = broken({ cap1: -5 });
     writeFileSync(file(), text);

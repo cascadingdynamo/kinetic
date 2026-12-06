@@ -37,9 +37,11 @@
  * milliseconds between the two can still be read, as with the rename gap above: no portable
  * call opens a file only if it is still the one checked.)
  */
+
 import { createHash, randomBytes } from "node:crypto";
 import { constants } from "node:fs";
 import { dirname, join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS } from "@kinetic/engine";
 import {
   applyBatchToText,
@@ -606,7 +608,10 @@ function changeOf(
   }
   const was = parseProjectText(base.text, "project.json");
   const now = parseProjectText(r.text, "project.json");
-  const added = "problem" in was || "problem" in now ? undefined : addedError(was.json, now.json);
+  // an undo that gives back exactly the document it returns to adds nothing: the file had it
+  const exactBack = returnsTo !== undefined && isDeepStrictEqual(r.after, returnsTo);
+  const added =
+    exactBack || "problem" in was || "problem" in now ? undefined : addedError(was.json, now.json);
   if (added) {
     const reason = `This change adds an error to project.json: ${added.message} (at ${added.path.join(".") || "the top"})`;
     return {
