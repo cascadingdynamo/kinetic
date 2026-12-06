@@ -27,6 +27,9 @@
  * another Kinetic is writing. An abort (`signal`: Ctrl+C in `kinetic apply`) ends the wait,
  * writing nothing.
  *
+ * The lock is between the processes of one computer: two computers writing one project in a
+ * shared network folder are not kept apart (pids, boots and clocks are each computer's own).
+ *
  * Removing a stale lock reads it again just before and removes it only when it still holds the
  * same bytes. (Another process taking the name in the instant between that read and the removal
  * can still lose its lock: no portable call removes a file only if it is still the one read. It
