@@ -63,6 +63,16 @@ export function sameSelection(a: Selection, b: Selection): boolean {
   return fa.clip === fb.clip && sameList(fa.path, fb.path);
 }
 
+/** Whether nothing is selected (no clip, keyframe, track or focused value). */
+export function isEmptySelection(s: Selection): boolean {
+  return (
+    s.clips.length === 0 &&
+    s.keyframes.length === 0 &&
+    s.track === undefined &&
+    s.focusedValue === undefined
+  );
+}
+
 /** Nothing selected. */
 export function clearSelection(): Selection {
   return EMPTY_SELECTION;
@@ -113,10 +123,12 @@ function hasValue(clip: Obj, visual: boolean, path: readonly string[]): boolean 
  * `s` without the ids `doc` (a project.json document, or null for none open) doesn't hold: a
  * removed clip, track or keyframe, and a focused value whose clip or path is gone (a keyframe or
  * value of a removed clip goes with it). Gives back `s` itself when nothing goes, so a change that
- * keeps every selected id notifies nobody.
+ * keeps every selected id notifies nobody, and `EMPTY_SELECTION` for any empty result. Every
+ * write to the store's selection passes through here, so an empty selection is always that one
+ * object and the store's reference check never sees empty → empty as a change.
  */
 export function pruneSelection(s: Selection, doc: unknown): Selection {
-  if (s === EMPTY_SELECTION) return s;
+  if (isEmptySelection(s)) return EMPTY_SELECTION;
   const tracks = isObj(doc) && Array.isArray(doc.tracks) ? doc.tracks.filter(isObj) : [];
   const trackIds = new Set<unknown>();
   const clips = new Map<unknown, { clip: Obj; visual: boolean }>();
@@ -151,5 +163,5 @@ export function pruneSelection(s: Selection, doc: unknown): Selection {
     ...(s.track !== undefined && !trackGone ? { track: s.track } : {}),
     ...(fv && !valueGone ? { focusedValue: fv } : {}),
   };
-  return sameSelection(next, EMPTY_SELECTION) ? EMPTY_SELECTION : next;
+  return isEmptySelection(next) ? EMPTY_SELECTION : next;
 }

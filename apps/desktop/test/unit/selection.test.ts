@@ -197,6 +197,13 @@ describe("pure helpers", () => {
     expect(pruneSelection(s, makeDoc())).toBe(s);
     expect(pruneSelection(EMPTY_SELECTION, makeDoc())).toBe(EMPTY_SELECTION);
   });
+
+  it("prune gives back the shared empty selection for any empty one", () => {
+    expect(pruneSelection(S({ clips: [] }), makeDoc())).toBe(EMPTY_SELECTION);
+    expect(pruneSelection(toggleInSelection(S({ clips: ["c1"] }), "clips", "c1"), null)).toBe(
+      EMPTY_SELECTION,
+    );
+  });
 });
 
 describe("the store's selection", () => {
@@ -327,6 +334,21 @@ describe("the store's selection", () => {
     expect(h.canUndo()).toBe(false);
     expect(applyBatchSpy).not.toHaveBeenCalled();
     expect(writes).toBe(0);
+  });
+
+  it("an empty selection is always the shared one: emptying then closing notifies nobody", async () => {
+    // the store's own copy of the module (the test reset the modules before importing it)
+    const shared = await import("../../src/shared/selection.js");
+    sel.setSelection(S({ clips: ["c1"] }));
+    sel.setSelection(replaceSelection("clips", []));
+    expect(sel.getSelection()).toBe(shared.EMPTY_SELECTION);
+    sel.setSelection(S({ clips: ["c1"] }));
+    sel.setSelection(toggleInSelection(sel.getSelection(), "clips", "c1"));
+    expect(sel.getSelection()).toBe(shared.EMPTY_SELECTION);
+    const fn = vi.fn();
+    sel.subscribeSelection(fn);
+    store.useStore.getState().closeProject();
+    expect(fn).not.toHaveBeenCalled();
   });
 
   it("closing the project clears the selection", () => {
