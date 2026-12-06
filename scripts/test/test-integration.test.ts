@@ -21,6 +21,8 @@ const {
   rendererLossSummary,
   lostFiles,
   runNotes,
+  splitArgs,
+  runKind,
   runWithOomRetry,
   handleSignal,
   resetSignalsForTest,
@@ -701,6 +703,19 @@ describe("running a file again after the out-of-memory killer took its test app 
       "dot",
       `--reporter=${RUN_NOTES_REPORTER}`,
     ]);
+  });
+
+  it("splitArgs: options and file filters as vitest reads them, for every part of the runner (M3)", () => {
+    expect(splitArgs(["--silent=false", "app-drag", "-t", "drags", "--maxWorkers=2"])).toEqual({
+      options: ["--silent=false", "-t", "drags", "--maxWorkers=2"],
+      filters: ["app-drag"],
+    });
+    // the plain word after a bare flag is its value, as vitest's own parser reads it (to vitest
+    // `--silent app-look` is `--silent=app-look`, refused): never a file to run, count or rerun
+    const odd = ["--silent", "app-look", "app-drag"];
+    expect(splitArgs(odd)).toEqual({ options: ["--silent", "app-look"], filters: ["app-drag"] });
+    expect(runKind(odd)).toBe("files");
+    expect(runFileCount(odd, ["app-look.test.ts", "app-drag.test.ts"])).toBe(1);
   });
 
   it("retryArgs: the run's options with only the files to run again, and no report file of its own", () => {

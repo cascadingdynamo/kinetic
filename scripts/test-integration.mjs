@@ -429,16 +429,29 @@ export function liveRefs() {
  * that is not the value of an option before it: `--reporter dot`, `-t name`), else "suite".
  */
 export function runKind(extra) {
+  return splitArgs(extra).filters.length > 0 ? "files" : "suite";
+}
+
+/**
+ * A run's vitest arguments as vitest reads them: `options` (each flag, with the plain word after
+ * a bare flag as its value) and `filters` (the file filters). vitest's own parser does the same:
+ * to it `--silent app-look` is `--silent=app-look`, which it refuses, so the plain word is never
+ * a file there either. The one reading of the arguments for every part of the runner. Pure.
+ */
+export function splitArgs(extra) {
+  const options = [];
+  const filters = [];
   for (let i = 0; i < extra.length; i++) {
     const a = extra[i];
-    if (a.startsWith("-")) {
-      // `--opt value` (not `--opt=value`): the value is not a file
-      if (!a.includes("=") && i + 1 < extra.length && !extra[i + 1].startsWith("-")) i++;
+    if (!a.startsWith("-")) {
+      filters.push(a);
       continue;
     }
-    return "files";
+    options.push(a);
+    if (!a.includes("=") && i + 1 < extra.length && !extra[i + 1].startsWith("-"))
+      options.push(extra[++i]);
   }
-  return "suite";
+  return { options, filters };
 }
 
 /**
@@ -507,15 +520,7 @@ export function capWorkers(extra, { mode, availableMb, totalMb, defaultWorkers, 
  * when none is given. What the memory a run needs scales with (#217). Pure.
  */
 export function runFileCount(extra, allFiles) {
-  const filters = [];
-  for (let i = 0; i < extra.length; i++) {
-    const a = extra[i];
-    if (a.startsWith("-")) {
-      if (!a.includes("=") && i + 1 < extra.length && !extra[i + 1].startsWith("-")) i++;
-      continue;
-    }
-    filters.push(a);
-  }
+  const { filters } = splitArgs(extra);
   if (filters.length === 0) return allFiles.length;
   return allFiles.filter((f) => filters.some((x) => f.includes(x))).length;
 }
@@ -649,18 +654,15 @@ export function withReport(extra) {
  * first attempt's stays as it was), then the files' paths. Pure.
  */
 export function retryArgs(extra, files) {
+  const { options } = splitArgs(extra);
   const out = [];
-  for (let i = 0; i < extra.length; i++) {
-    const a = extra[i];
+  for (let i = 0; i < options.length; i++) {
+    const a = options[i];
     if (isOutputJson(a)) {
       if (!a.includes("=")) i++;
       continue;
     }
-    if (a.startsWith("-")) {
-      out.push(a);
-      if (!a.includes("=") && i + 1 < extra.length && !extra[i + 1].startsWith("-"))
-        out.push(extra[++i]);
-    }
+    out.push(a);
   }
   return [...out, ...files.map((f) => join(INTEGRATION_DIR, f))];
 }
