@@ -41,12 +41,12 @@ export const settingsDialog = {
   "settings.dialog.resetAll": {
     text: "Reset All",
     slot: "menu",
-    note: "Item of the Settings window's ⋯ menu: puts every Kinetic setting of the shown tab (App or Project) back to its default; an extension's settings are left alone (each extension section has its own Reset {section}). The dialog's footer then offers Undo.",
+    note: "Item of the Settings window's ⋯ menu: puts every Kinetic setting of the shown tab (App or Project) back to its default; an extension's settings are left alone (each extension section has its own Reset {section}). Settings' footer then offers Undo.",
   },
   "settings.dialog.resetSection": {
     text: "Reset {section}",
     slot: "menu",
-    note: "Item of the Settings window's ⋯ menu, above Reset All: puts every setting of the shown section back to its default. {section} is the section's name (Appearance). The dialog's footer then offers Undo.",
+    note: "Item of the Settings window's ⋯ menu, above Reset All: puts every setting of the shown section back to its default. {section} is the section's name (Appearance). Settings' footer then offers Undo.",
   },
   "settings.dialog.resetSection.none": {
     text: "Every setting in {section} is at its default.",

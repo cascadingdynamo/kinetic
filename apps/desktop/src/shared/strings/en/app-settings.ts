@@ -6,32 +6,32 @@ export const appSettings = {
   "settings.section.appearance": {
     text: "Appearance",
     slot: "title",
-    note: "Settings dialog, App tab: section with the interface size and language.",
+    note: "Settings window, App tab: section with the interface size and language.",
   },
   "settings.section.editing": {
     text: "Editing",
     slot: "title",
-    note: "Settings dialog, App tab: section with the editor command.",
+    note: "Settings window, App tab: section with the editor command.",
   },
   "settings.section.layout": {
     text: "Layout",
     slot: "title",
-    note: "Settings dialog, App tab: section with the saved layout presets.",
+    note: "Settings window, App tab: section with the saved layout presets.",
   },
   "settings.section.preview": {
     text: "Preview",
     slot: "title",
-    note: "Settings dialog, App tab: section with what the Preview panel's safe-zone overlay shows.",
+    note: "Settings window, App tab: section with what the Preview panel's safe-zone overlay shows.",
   },
   "settings.section.output": {
     text: "Output",
     slot: "title",
-    note: "Settings dialog, App tab: section with how many log runs are kept and what a crash report includes.",
+    note: "Settings window, App tab: section with how many log runs are kept and what a crash report includes.",
   },
   "settings.section.video": {
     text: "Video",
     slot: "title",
-    note: "Settings dialog, Project tab: section with the project's video settings (size, fps, length).",
+    note: "Settings window, Project tab: section with the project's video settings (size, fps, length).",
   },
   // Core settings
   "settings.appearance.uiScale.title": {

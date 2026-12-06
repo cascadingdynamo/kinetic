@@ -45,7 +45,7 @@ export const palette = {
   "command.app.settings.does": {
     text: "Opens the Settings window",
     slot: "description",
-    note: "The line under the command palette's list: what Enter does on Settings (the Settings dialog opens).",
+    note: "The line under the command palette's list: what Enter does on Settings (the Settings window opens).",
   },
   "command.app.settings.export.does": {
     text: "Asks where to save your settings in the file picker",

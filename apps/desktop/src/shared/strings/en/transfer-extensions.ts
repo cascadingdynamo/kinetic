@@ -6,12 +6,12 @@ export const transferExtensions = {
   "command.app.settings.export": {
     text: "Export Settings…",
     slot: "menu",
-    note: "Command in the palette's Settings group and the Settings dialog's ⋯ menu: saves the user's own settings (interface size, language, layout presets…) to a file chosen next, to move them to another computer or keep as a backup. Settings tied to this computer are left out.",
+    note: "Command in the palette's Settings group and the Settings window's ⋯ menu: saves the user's own settings (interface size, language, layout presets…) to a file chosen next, to move them to another computer or keep as a backup. Settings tied to this computer are left out.",
   },
   "command.app.settings.import": {
     text: "Import Settings…",
     slot: "menu",
-    note: "Command in the palette's Settings group and the Settings dialog's ⋯ menu: reads a file made by Export Settings and sets the settings in it; a file is chosen next.",
+    note: "Command in the palette's Settings group and the Settings window's ⋯ menu: reads a file made by Export Settings and sets the settings in it; a file is chosen next.",
   },
   "settings.export.done": {
     text: "Settings exported",
@@ -51,7 +51,7 @@ export const transferExtensions = {
   "settings.import.nothing": {
     text: "Nothing to import: these settings already match",
     slot: "toast",
-    note: "Toast, or the Settings dialog's footer, after Import Settings when every setting in the chosen file already has the value it holds now. Nothing was written; there is no Undo.",
+    note: "Toast, or the Settings window's footer, after Import Settings when every setting in the chosen file already has the value it holds now. Nothing was written; there is no Undo.",
   },
   "settings.import.undo": {
     text: "Undo",
