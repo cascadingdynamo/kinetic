@@ -369,7 +369,8 @@ export class ProjectSession {
    * not the bytes kept. A valid one becomes the bytes kept and, when it changed a value, one
    * numbered outside change; an invalid one changes nothing here (the reload reports it).
    */
-  /** The id of the last agent note looked at (agent-write.ts): a note names one change. */
+  /** The id of the last agent note looked at (agent-write.ts), the one there at open first: a
+      note names one change. */
   private usedNote: string | undefined;
 
   private async observe(bytes: Buffer): Promise<OutsideChange | null> {
@@ -500,6 +501,9 @@ export class ProjectSession {
     } catch (e) {
       throw projectFsError(e, abs) ?? e;
     }
+    // a note already there names a change made before this open: never one the session tells
+    // (read after the load, so a note written meanwhile is marked too: outside, the safe side)
+    session.usedNote = (await readAgentNote(abs, io))?.id;
     session.start(loaded, send);
     send({
       dir: abs,

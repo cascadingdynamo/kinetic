@@ -61,7 +61,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-async function openCopy() {
+async function openCopy(beforeOpen?: (dir: string) => Promise<void>) {
   const parent = mkdtempSync(join(tmpdir(), "kinetic-outside-"));
   temps.push(parent);
   const dir = join(parent, "proj");
@@ -71,6 +71,7 @@ async function openCopy() {
   const v2 = migrateText(readFileSync(file, "utf8"));
   if ("problem" in v2) throw new Error(v2.problem.message);
   writeFileSync(file, v2.text);
+  await beforeOpen?.(dir);
   const got: ProjectPayload[] = [];
   const changes: OutsideChange[] = [];
   const s = await ProjectSession.open(dir, (p) => got.push(p), {
@@ -228,6 +229,30 @@ describe("an agent's note names only the change it made (Task 47 fix round 1)", 
     fw.emit(dir, "project.json");
     await until("the reload", () => reloads(got).length === 1);
     expect(changes.map((c) => c.by)).toEqual([undefined]);
+  });
+
+  it("a note written before the app opened names nothing: the state restored later is another program's", async () => {
+    let w = Buffer.alloc(0);
+    let x = Buffer.alloc(0);
+    // the app is closed: an agent writes W to X
+    const { dir, got, changes, s } = await openCopy(async (d) => {
+      w = readFileSync(join(d, "project.json"));
+      await applyCalls(d, [pref(10)], createOperationContext(), io, undefined, { agent: "A" });
+      x = readFileSync(join(d, "project.json"));
+    });
+    // the app opened at X; the user goes back to W in the app (its own write: no outside change)
+    const back = await write(
+      s,
+      [{ type: "replaceDocument", payload: { doc: JSON.parse(w.toString("utf8")) } }],
+      { before: x.toString("utf8"), after: w.toString("utf8") },
+    );
+    expect(back).toMatchObject({ write: 1 });
+    expect(readFileSync(join(dir, "project.json")).equals(w)).toBe(true);
+    // then a checkout restores X
+    saveOutside(dir, x);
+    await until("the reload", () => changes.length === 1);
+    expect(changes.map((c) => c.by)).toEqual([undefined]);
+    void got;
   });
 
   it("a note is used once: the same state restored later is another program's", async () => {
