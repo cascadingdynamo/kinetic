@@ -276,6 +276,28 @@ describe("the component table the page publishes (spec §4.1)", () => {
     expect(await written(3)).toBeNull();
   });
 
+  // review r3 R-m3: the page runs each change with the table it has when it asks, and its
+  // messages reach main in order, so main takes the table when the change arrives, not when
+  // its queued turn comes (a table published meanwhile would make main's write differ: a jump)
+  it("a change queued behind another runs with the table of when it was asked, as the page ran it", async () => {
+    expect(await call("project:open", project)).toEqual({ ok: true });
+    publish(project, box);
+    const first = call("project:applyBatch", [set(1)], { by: "you" });
+    await writeStarted(1);
+    const second = call("project:applyBatch", [set(2)], { by: "you" });
+    await turn();
+    // the Preview builds again and its components fail: a new table, after the second was asked
+    publish(project, null);
+    writes[0]?.finish();
+    await first;
+    await writeStarted(2);
+    writes[1]?.finish();
+    await second;
+    expect([...((tables[1] as ReadonlyMap<string, unknown> | null)?.keys() ?? [])]).toEqual([
+      "Box",
+    ]);
+  });
+
   it("a table for another folder, or from another window, is ignored; a new open starts with none", async () => {
     expect(await call("project:open", project)).toEqual({ ok: true });
     publish(join(project, "other"), box);

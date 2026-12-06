@@ -938,6 +938,10 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     // written where no Undo can take it back (hard rule 3)
     const opened = session;
     const snaps = snapshots;
+    // the component table as the change arrives: the page ran it with the table it had when it
+    // asked, and its messages come in order, so a table published while this waits its turn is
+    // for later changes (review r3 R-m3: one source for the page's run and main's write)
+    const table = components.get();
     const run = projectWrites.then(async () => {
       const s = session;
       if (!opened || s !== opened) return { problem: { key: "project.write.noProject" as const } };
@@ -953,7 +957,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
         // bytes to put back verbatim only with the very undo batch main issued them with
         issued.exactFor(calls, meta.exact),
         // the ids the page made, so main writes the clip the page shows
-        seededContext(createOperationContext(components.get()), meta.ids ?? []),
+        seededContext(createOperationContext(table), meta.ids ?? []),
         // another program's save it finds is told first; ours is numbered as it is written
         s.writeWatch(),
         // an undo or redo never writes over such a save unasked (the page asks again)
