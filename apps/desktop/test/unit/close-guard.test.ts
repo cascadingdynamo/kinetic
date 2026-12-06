@@ -114,4 +114,19 @@ describe("which window a question holds from (plan Task 5)", () => {
     unsub();
     off();
   });
+
+  // review F4: the window it was opened in is gone (closed under it): main is where it is
+  it("a hold from a window that is no longer open counts as main's", () => {
+    const off = setWindowScope({
+      current: () => MAIN_WINDOW,
+      kindOf: (k) => (k === "gone:1" ? undefined : k),
+      documentOf: () => undefined,
+      drawsUi: () => true,
+      focus: () => {},
+    });
+    const release = holdClose(vi.fn(), { in: "gone:1" });
+    expect(heldIn()).toBe(MAIN_WINDOW);
+    release();
+    off();
+  });
 });

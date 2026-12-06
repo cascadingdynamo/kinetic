@@ -6,10 +6,18 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const roots: { el: unknown }[] = [];
+/** The questions shown and not answered yet: each one's answer. */
+const open: ((a: { yes: boolean; ticked: boolean; says: never[] }) => void)[] = [];
 vi.mock("react-dom/client", () => ({
   createRoot: (el: unknown) => {
     roots.push({ el });
-    return { render: () => {}, unmount: () => {} };
+    return {
+      // an open question waits for its answer; a closing one has closed at once
+      render: (q: {
+        props: { open: boolean; onAnswer: (typeof open)[number]; onClosed?: () => void };
+      }) => (q.props.open ? open.push(q.props.onAnswer) : q.props.onClosed?.()),
+      unmount: () => {},
+    };
   },
 }));
 
@@ -28,7 +36,12 @@ function fakeDocument(name: string) {
 }
 
 let off: () => void = () => {};
-afterEach(() => off());
+afterEach(async () => {
+  // answer what is still open (Cancel), so the next question gets its turn
+  for (const a of open.splice(0)) a({ yes: false, ticked: false, says: [] });
+  await new Promise((r) => setTimeout(r, 0));
+  off();
+});
 
 describe("a question asked from another window", () => {
   it("mounts in that window's document and holds from there", async () => {
@@ -47,5 +60,22 @@ describe("a question asked from another window", () => {
     expect(main.appended).toHaveLength(0);
     expect(roots[0]?.el).toBe(settings.appended[0]);
     expect(heldIn()).toBe("settings");
+  });
+
+  // review F4: its window closed while the question waited its turn
+  it("asked from a window that is gone: mounts in main and holds from main", async () => {
+    const main = fakeDocument("main");
+    off = setWindowScope({
+      current: () => "settings",
+      kindOf: (k) => k,
+      documentOf: (k) => (k === MAIN_WINDOW ? (main as unknown as Document) : undefined),
+      drawsUi: () => true,
+      focus: () => {},
+    });
+    const before = roots.length;
+    void confirm({ title: "t" as never, action: "a" as never });
+    await vi.waitFor(() => expect(roots).toHaveLength(before + 1));
+    expect(main.appended).toHaveLength(1);
+    expect(heldIn()).toBe(MAIN_WINDOW);
   });
 });

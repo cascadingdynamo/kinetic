@@ -16,7 +16,7 @@
  * main while a hold is open (`onHeldChange`) so main holds the window's close too and sends the
  * page back a "close blocked" (`closeHeld()` again).
  */
-import { uiWindowKey } from "../../window-scope.js";
+import { MAIN_WINDOW, uiWindowKey, windowKindOf } from "../../window-scope.js";
 
 interface Hold {
   focus: () => void;
@@ -60,9 +60,12 @@ export function holdClose(
 }
 
 /** The window the newest hold was opened in (`holdClose`'s `in`, else the window current then);
-    undefined while nothing holds. Every other window is blocked behind it. */
+    main when that window is no longer open (review F4: nothing would draw it); undefined while
+    nothing holds. Every other window is blocked behind it. */
 export function heldIn(): string | undefined {
-  return holds.at(-1)?.in;
+  const at = holds.at(-1)?.in;
+  if (at === undefined || at === MAIN_WINDOW) return at;
+  return windowKindOf(at) === undefined ? MAIN_WINDOW : at;
 }
 
 /** Calls `l` whenever a hold opens or ends (the blocked windows' scrims follow it). */

@@ -40,7 +40,13 @@ import { applyOp, type ChangeBy } from "../../history.js";
 import { saveSetting } from "../../settings/feedback.js";
 import { getValue } from "../../settings/registry.js";
 import { beginWork } from "../../settled.js";
-import { focusAppWindow, onWindowClosed, uiWindowKey, windowDocument } from "../../window-scope.js";
+import {
+  focusAppWindow,
+  MAIN_WINDOW,
+  onWindowClosed,
+  uiWindowKey,
+  windowDocument,
+} from "../../window-scope.js";
 import { ConfirmDialog, type ConfirmDialogProps } from "./ConfirmDialog.js";
 import { holdClose } from "./close-guard.js";
 import { hostDocument } from "./host-window.js";
@@ -255,28 +261,30 @@ function Question({
     the focus is back and the page behind it is no longer inert before the caller acts or anything
     is said). */
 async function show(
-  at: string,
+  askedIn: string,
   options: ConfirmOptions,
   optionLabel?: Text<"label">,
 ): Promise<Answer> {
-  const doc = windowDocument(at) ?? hostDocument(null);
+  // its window closed while it waited its turn: it asks in main (review F4), never nowhere
+  const where = windowDocument(askedIn) ? askedIn : MAIN_WINDOW;
+  const doc = windowDocument(where) ?? hostDocument(null);
   const { root: r, el } = host(doc);
   const key = ++asked;
   // while it is open, whatever opened it can't close; a close attempt brings it (and its window)
   // forward
   const release = holdClose(
     () => {
-      focusAppWindow(at);
+      focusAppWindow(where);
       if (!el.contains(el.ownerDocument.activeElement))
         el.querySelector<HTMLElement>("[data-confirm-cancel]")?.focus();
     },
-    { in: at },
+    { in: where },
   );
   let gone = false;
   const answer = await new Promise<Answer>((resolve) => {
     // its window closed under it (the ending, a crash of its kind): Cancel, and nothing to close
     const offClosed = onWindowClosed((k) => {
-      if (k !== at) return;
+      if (k !== where) return;
       gone = true;
       offClosed();
       resolve({ yes: false, ticked: false, says: [] });
