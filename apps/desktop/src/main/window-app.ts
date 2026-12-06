@@ -62,6 +62,7 @@ import { createUiWindow, PARTITION } from "./ui-window.js";
 import {
   createWindowHost,
   type HostWindowLike,
+  lockDownNewContents,
   PLACE_DEBOUNCE_MS,
   type WindowHost,
 } from "./window-host.js";
@@ -434,10 +435,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   windowHost = host;
   // every new webContents of the page's session (a window the page opens) is locked down as it
   // is made, before Electron says which window it is (window-host.ts, lockDown)
-  const uiSession = window.webContents.session;
-  app.on("web-contents-created", (_e, contents) => {
-    if (contents !== window.webContents && contents.session === uiSession) host.lockDown(contents);
-  });
+  lockDownNewContents(app, window.webContents, host);
   // Not did-finish-load: a page can load and still fail to start the UI.
   readyWhenShellMounts(ipcMain, window.webContents, smoke);
   recoverFromRendererCrash(window, userData, diagnostics, handlers, () => host.closeAll());

@@ -209,6 +209,23 @@ function lock(wc: HostContentsLike, may: (url: string) => boolean): void {
     wc.on(ev, (e: { preventDefault(): void }) => e.preventDefault());
 }
 
+/**
+ * Locks down every new webContents of the main window's session as it is made (a window the
+ * page opens), before Electron says which window it is; the main window's own and other
+ * sessions' are left alone. The session is compared by identity: Electron hands out one
+ * `Session` per partition, which the integration test checks (`sameSession`).
+ */
+export function lockDownNewContents<C extends { session: unknown }>(
+  app: { on(ev: "web-contents-created", fn: (e: unknown, contents: C) => void): unknown },
+  main: C,
+  host: { lockDown(wc: C): void },
+): void {
+  const uiSession = main.session;
+  app.on("web-contents-created", (_e, contents) => {
+    if (contents !== main && contents.session === uiSession) host.lockDown(contents);
+  });
+}
+
 export function createWindowHost(deps: WindowHostDeps): WindowHost {
   const now = deps.now ?? Date.now;
   /** Prepared and not opened yet: the spec, and when it was prepared. */

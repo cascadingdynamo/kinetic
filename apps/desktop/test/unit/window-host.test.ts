@@ -8,6 +8,7 @@ import {
   CLOSE_ANSWER_MS,
   createWindowHost,
   type HostWindowLike,
+  lockDownNewContents,
   OPEN_WITHIN_MS,
   WINDOW_URL,
   type WindowHostDeps,
@@ -274,6 +275,23 @@ describe("handleOpen: only prepared windows, from the main window's page", () =>
       child.webContents.emit(ev, e, e.url);
       expect(e.preventDefault, ev).toHaveBeenCalled();
     }
+  });
+
+  it("the app's new webContents of the page's session are locked down; main's own and others' are not", () => {
+    const created: ((e: unknown, c: unknown) => void)[] = [];
+    const app = {
+      on: (ev: string, fn: (e: unknown, c: unknown) => void) =>
+        void (ev === "web-contents-created" && created.push(fn)),
+    };
+    const uiSession = {};
+    const main = { session: uiSession };
+    const lockDown = vi.fn();
+    lockDownNewContents(app, main, { lockDown });
+    expect(created).toHaveLength(1);
+    const child = { session: uiSession };
+    const other = { session: {} };
+    for (const c of [child, other, main]) created[0]?.({}, c);
+    expect(lockDown.mock.calls).toEqual([[child]]);
   });
 
   it("any new webContents of the page's session is locked down at creation, before adopt", () => {
