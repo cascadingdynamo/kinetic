@@ -218,7 +218,7 @@ function TimelineBody() {
               <Clip key={c.id} clip={c} fps={fps} format={format} onSelect={onClipKey} />
             ))}
             <PlayheadLine view={view} />
-            {/* T3 A: an outline where the pointer asks the clip to go, the snap as a line */}
+            {/* T3 A: an outline where the pointer asked, if it landed elsewhere; the snap line */}
             {show.ghost && (
               <span
                 className="k-tl-ghost"

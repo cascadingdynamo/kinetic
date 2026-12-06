@@ -1,9 +1,10 @@
 /**
  * A Timeline drag, step by step (plan Task 28; look pick T3 A): from where the pointer is, the
  * one call the drag would write (the edit geometry's, `model/edits.ts`) and what the panel shows
- * while it lasts. The clip jumps to the nearest legal spot (the call, previewed in the store), an
- * outline stays under the pointer (`ghost`: where it asked to go), a snap is an accent line
- * through the tracks (`snapX`), and a lane that refuses the clips is marked (`refused`).
+ * while it lasts. The clip jumps to the nearest legal spot (the call, previewed in the store); when
+ * that is somewhere other than where the pointer asked (after the snap and the whole frame), an
+ * outline stays there (`ghost`), so the jump shows its reason; a snap is an accent line through
+ * the tracks (`snapX`), and a lane that refuses the clips is marked (`refused`).
  *
  * A drag reads the model it started on: the store shows each step's preview, and the clips'
  * own places must not move under the pointer while it lasts.
@@ -31,7 +32,8 @@ export interface Drag {
 
 export interface DragStep {
   call: OperationCall | null;
-  /** A move: the outline where the pointer asks the clip to go, in the lanes' box. */
+  /** A move that landed elsewhere than asked: the outline where the pointer asks the clip to go
+      (snapped, on a whole frame), in the lanes' box; null when it landed there. */
   ghost: { x: number; w: number; y: number } | null;
   /** The snap's line, when the edit landed on what it snapped to. */
   snapX: number | null;
@@ -71,15 +73,16 @@ export function dragStep(
   if (!c) return { call: null, ghost: null, snapX: null, refused: null };
   const last = d.layout.lanes.length - 1;
   const lane = laneAtY(d.layout, p.y) ?? (p.y < 0 ? 0 : last);
-  const from = raw - d.grab;
-  const move = moveDrag(d.m, { clip: d.clip, from, lane, with: d.with }, s);
+  const move = moveDrag(d.m, { clip: d.clip, from: raw - d.grab, lane, with: d.with }, s);
+  const asked = d.layout.lanes[lane];
+  const elsewhere =
+    move !== null &&
+    (move.from !== move.wanted || (asked !== undefined && move.track !== asked.track));
   return {
     call: move?.call ?? null,
-    ghost: {
-      x: frameX(view, from),
-      w: framesPx(view, c.end - c.from),
-      y: d.layout.lanes[lane]?.y ?? 0,
-    },
+    ghost: elsewhere
+      ? { x: frameX(view, move.wanted), w: framesPx(view, c.end - c.from), y: asked?.y ?? 0 }
+      : null,
     snapX: snapX(move?.to ?? null),
     refused: move?.refused ?? null,
   };

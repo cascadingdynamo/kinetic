@@ -138,6 +138,18 @@ describe("Timeline edits", () => {
     expect(await a.ui(`!!document.querySelector('${TL} .k-tl-ghost')`)).toBe(false);
   });
 
+  it("draws no outline while the clip lands where the pointer asks", async () => {
+    const a = await open();
+    const d = await box(a, `${TL} [data-clip="d"]`);
+    const k = await ppf(a);
+    const c: [number, number] = [d.x + d.w / 2, d.y + d.h / 2];
+    let ghost = true;
+    await drag(a, c, [c[0] + 20 * k, c[1]], async () => {
+      ghost = (await a.ui(`!!document.querySelector('${TL} .k-tl-ghost')`)) as boolean;
+    });
+    expect(ghost).toBe(false);
+  });
+
   it("Esc mid-drag cancels it: nothing written, the clip back, the release does nothing", async () => {
     const a = await open();
     const d = await box(a, `${TL} [data-clip="d"]`);

@@ -1,7 +1,8 @@
 /**
  * A Timeline drag's step (panels/timeline/drag.ts, plan Task 28, look pick T3 A): from where the
  * pointer is, the one call the drag would write and what the panel shows: the clip jumps to the
- * nearest legal spot (the call), an outline stays under the pointer (`ghost`), and a snap is an
+ * nearest legal spot (the call), an outline stays where the pointer asked when that differs
+ * (`ghost`), and a snap is an
  * accent line through the tracks (`snapX`); a lane that refuses the clips is marked (`refused`).
  */
 import { describe, expect, it } from "vitest";
@@ -27,12 +28,14 @@ function drag(hit: Hit, with_: string[] = []): Drag {
 }
 
 describe("a Timeline drag", () => {
-  it("moves a clip: the call, the outline under the pointer", () => {
+  it("moves a clip: the call, and no outline where it lands as asked", () => {
     // d (over, 40–50) grabbed at frame 45, dragged to frame 70 on the same lane
     const d = drag({ kind: "clip", clip: "d", track: "over", frame: 45 });
     const s = dragStep(d, { x: 140, y: H + 5 }, view, snap);
     expect(s.call).toEqual({ type: "moveClip", payload: { clip: "d", from: 65 } });
-    expect(s.ghost).toEqual({ x: 130, w: 20, y: H });
+    expect(s.ghost).toBeNull();
+    // between frames: the rounding is no reason for an outline either
+    expect(dragStep(d, { x: 140.6, y: H + 5 }, view, snap).ghost).toBeNull();
     expect(s.snapX).toBeNull();
     expect(s.refused).toBeNull();
   });
@@ -50,6 +53,8 @@ describe("a Timeline drag", () => {
     const s = dragStep(d, { x: 2 * 62, y: H + 5 }, view, { ...snap, magnet: true, playhead: 60 });
     expect(s.call).toMatchObject({ payload: { from: 60 } });
     expect(s.snapX).toBe(120);
+    // it landed on what it snapped to: no outline beside it
+    expect(s.ghost).toBeNull();
   });
 
   it("marks a lane that refuses the clip and keeps it on its own track", () => {
@@ -58,6 +63,8 @@ describe("a Timeline drag", () => {
     const s = dragStep(d, { x: 2 * 44, y: 2 * H + 5 }, view, snap);
     expect(s.refused).toEqual({ track: "sound", why: "kind" });
     expect(s.call).toEqual({ type: "moveClip", payload: { clip: "d", from: 44 } });
+    // the outline on the lane the pointer asked for, where it asked
+    expect(s.ghost).toEqual({ x: 88, w: 20, y: 2 * H });
   });
 
   it("moves the other selected clips along, as one moveClips", () => {

@@ -103,7 +103,8 @@
   background: var(--k-accent);
   pointer-events: none;
 }
-/* T3 A: where the pointer asks the dragged clip to go (the clip itself jumps to the legal spot) */
+/* T3 A: where the pointer asked the dragged clip to go, while it landed elsewhere (the legal
+   spot): a thin solid line */
 .k-tl-ghost {
   position: absolute;
   top: calc(var(--k-tl-y) * var(--k-geom-px) + var(--k-tlclip-inset));
@@ -111,7 +112,7 @@
   width: calc(var(--k-tl-w) * var(--k-geom-px));
   height: calc(var(--k-tl-lane-h) - var(--k-tlclip-inset) * 2);
   box-sizing: border-box;
-  border: var(--k-line-w) dashed var(--k-dim);
+  border: var(--k-line-w) solid var(--k-track);
   border-radius: var(--k-radius-sm);
   pointer-events: none;
 }
