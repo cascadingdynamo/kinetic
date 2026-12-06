@@ -7,7 +7,7 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { INTEGRATION_HOOK_TIMEOUT_MS } from "../helpers/test-timeouts.js";
 import {
   type AppHarness,
@@ -75,6 +75,34 @@ describe("slowDiskMismatch: the slow-disk canary every launch runs", () => {
     expect(slowDiskMismatch({ KINETIC_SLOW_IO: "400" }, 400)).toBeUndefined();
     expect(slowDiskMismatch({}, 0)).toBeUndefined();
     expect(slowDiskMismatch({ KINETIC_SLOW_IO: "" }, 0)).toBeUndefined();
+  });
+});
+
+describe("off-screen frames (#260)", () => {
+  it("a page that paints all the time does not pile its dead frames up in the main process", async () => {
+    // the largest window the tests use: the bigger the frame, the faster dead ones pile up
+    app = await launchApp({ size: [2259, 1271] });
+    // a full-window change every frame: each frame is a whole 2259x1271 image (11 MB)
+    await app.ui(`(() => {
+      const d = document.createElement("div");
+      d.style.cssText = "position:fixed;inset:0;z-index:99999;pointer-events:none;background:#808080";
+      document.body.append(d);
+      d.animate([{ opacity: 0.1 }, { opacity: 0.2 }], { duration: 500, iterations: Infinity });
+      return true;
+    })()`);
+    const start = (await app.frames()).painted;
+    // 600 frames: 6.6 GB of images, many times what a test app may hold
+    await vi.waitFor(
+      async () => {
+        const painted = (await app?.frames())?.painted ?? 0;
+        if (painted - start < 600) throw new Error(`${painted - start} of 600 frames painted`);
+      },
+      // about 15 s at 40 frames a second; the harness's bound for frames
+      { timeout: FIRST_FRAME_WAIT_MS, interval: 250 },
+    );
+    const { peakMainMb } = await app.frames();
+    // the main process is about 250 MB at this size; one collection's worth of frames on top
+    expect(peakMainMb).toBeLessThan(500);
   });
 });
 

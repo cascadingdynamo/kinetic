@@ -5,6 +5,8 @@
  */
 import { appendFileSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
+import v8 from "node:v8";
+import vm from "node:vm";
 import {
   clipboard,
   app as electronApp,
@@ -58,6 +60,7 @@ type Cmd =
   | { id: number; cmd: "axNode"; selector: string }
   | { id: number; cmd: "crashRenderer" }
   | { id: number; cmd: "rendererPid" }
+  | { id: number; cmd: "frames" }
   | { id: number; cmd: "reload"; timeoutMs: number }
   | { id: number; cmd: "quit" };
 
@@ -175,6 +178,30 @@ const pageEvents: string[] = [];
 const notePage = (line: string) => {
   if (pageEvents.length < 20) pageEvents.push(line.slice(0, 500));
 };
+// Off-screen frames (#260): an off-screen page paints its frames into this process as images, and
+// V8 does not count an image's pixels as memory, so dead frames stay until a collection comes
+// for some other reason: up to a gigabyte at about 40 frames a second. So the driver counts the
+// frames' bytes and collects once every FRAME_COLLECT_BYTES of them (a few ms on main's small
+// heap). Measured on app-drag: the main process's peak went from 1066 MB to about 320 MB.
+const FRAME_COLLECT_BYTES = 128 * 1024 * 1024;
+v8.setFlagsFromString("--expose-gc");
+const collect = vm.runInNewContext("gc") as () => void;
+let framesPainted = 0;
+let frameBytes = 0;
+let peakMainMb = 0;
+electronApp.on("web-contents-created", (_e, wc) => {
+  if (!wc.isOffscreen()) return;
+  wc.on("paint", (_ev, _dirty, image) => {
+    framesPainted++;
+    const { width, height } = image.getSize();
+    frameBytes += width * height * 4;
+    if (frameBytes >= FRAME_COLLECT_BYTES) {
+      frameBytes = 0;
+      collect();
+    }
+    peakMainMb = Math.max(peakMainMb, Math.round(process.memoryUsage.rss() / 1048576));
+  });
+});
 electronApp.on("web-contents-created", (_e, wc) => {
   // the UI window's page only (the render host's page loads too)
   const ui = () => wc.getURL().startsWith(UI_URL);
@@ -706,6 +733,8 @@ startWindowApp({
         return { ok: true };
       case "rendererPid":
         return wc.getOSProcessId();
+      case "frames":
+        return { painted: framesPainted, peakMainMb };
       case "quit":
         throw new Error("quit is answered by the app's quit itself");
     }

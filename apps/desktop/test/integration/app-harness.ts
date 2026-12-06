@@ -353,6 +353,9 @@ export interface AppHarness {
   /** The UI window's renderer process id, for a test that ends it from outside the app (as the
       out-of-memory killer does), unlike `crashRenderer`, which the driver knows about. */
   rendererPid(): Promise<number>;
+  /** The off-screen frames painted so far, and the main process's peak memory while they were
+      (#260: dead frames must not pile up there). */
+  frames(): Promise<{ painted: number; peakMainMb: number }>;
   /** Sends the app a signal (SIGTERM as at logout) and waits for it to exit. */
   signal(sig: NodeJS.Signals): Promise<void>;
   /** Closes the window with no question open, as its close button does, and waits for the app
@@ -608,6 +611,9 @@ export async function launchApp(o: {
     },
     async rendererPid() {
       return await driver.call<number>({ cmd: "rendererPid" });
+    },
+    async frames() {
+      return await driver.call<{ painted: number; peakMainMb: number }>({ cmd: "frames" });
     },
     async signal(sig) {
       await driver.signal(sig);
