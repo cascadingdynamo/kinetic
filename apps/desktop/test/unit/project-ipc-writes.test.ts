@@ -331,6 +331,28 @@ describe("main hands out the undo calls (#205)", () => {
     );
   });
 
+  it("the undo of removing an asset that holds a -0 gets through: main checks it as project JSON (#264)", async () => {
+    expect(await call("project:open", project)).toEqual({ ok: true });
+    const putBack = {
+      type: "restoreAsset",
+      payload: { assets: [{ asset: { id: "a1", type: "image", path: "a.png", w: -0 }, index: 0 }] },
+    };
+    answers.push({ inverse: [putBack], touched: [{ path: ["assets"] }], exact: EXACT });
+    await write([{ type: "removeAsset", payload: { asset: "a1" } }]);
+    expect(await write([putBack], { by: "you", step: "undo" })).toMatchObject({ write: 2 });
+    // and a batch nested too deep is still refused plainly, before anything is written
+    const n = 100_000;
+    const deep = JSON.parse(`${"[".repeat(n)}${"]".repeat(n)}`) as unknown;
+    await expect(
+      call(
+        "project:applyBatch",
+        [{ type: "setProp", payload: { clip: "c1", path: ["props", "x"], value: deep } }],
+        { by: "you" },
+      ),
+    ).rejects.toThrow(/nested too deep/);
+    expect(writes).toHaveLength(2);
+  });
+
   it("an undo is given the outside saves the page hadn't heard of when it asked (heard)", async () => {
     expect(await call("project:open", project)).toEqual({ ok: true });
     answers.push({

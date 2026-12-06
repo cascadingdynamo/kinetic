@@ -5,7 +5,7 @@
  */
 
 import { MAX_PAYLOAD_DEPTH, tooDeepProblem } from "@kinetic/engine";
-import { isPlainJson, prefCallOf } from "@kinetic/project";
+import { isPlainJson, isWritableJson, prefCallOf } from "@kinetic/project";
 import { type Notice, sameNotice } from "../shared/notices.js";
 import { CORE_SETTINGS, LANGUAGE_ID } from "../shared/settings/core.js";
 import {
@@ -137,17 +137,38 @@ export const MAX_STATE_PATCH_BYTES = 1024 * 1024;
 
 const SCOPES: readonly FileScope[] = ["user", "machine"];
 
+/** How a value is checked: the rule its file is written with, and how deep it may nest. */
+export interface JsonRule {
+  /** The levels it may nest (`tooDeepAt`): what its file allows, less the levels above it there. */
+  maxDepth: number;
+  /** -0 allowed: true for project.json, whose text writer prints it; false for files written
+      with JSON.stringify (settings, state), where -0 would come back 0. */
+  zero: boolean;
+}
+
+/** A value written with JSON.stringify (settings, state). */
+export const PLAIN_VALUE: JsonRule = { maxDepth: MAX_PAYLOAD_DEPTH, zero: false };
+/** An operation's payload: the project's rule (-0 kept), as deep as `applyOperation` takes. */
+export const PROJECT_PAYLOAD: JsonRule = { maxDepth: MAX_PAYLOAD_DEPTH, zero: true };
+
 /**
  * Throws unless `value` is plain JSON (it comes back from JSON deep-equal: no undefined, NaN,
- * Infinity, Date, BigInt, Map...) of at most `cap` bytes. So what is stored is what a restart
- * reads, and a value that can't be written never reaches the file (nor uses up the once-a-session
- * save-failed notice).
+ * Infinity, Date, BigInt, Map...; -0 only under a rule that allows it) of at most `cap` bytes,
+ * nested no deeper than the rule's `maxDepth`. So what is stored is what a restart reads, and a
+ * value that can't be written never reaches the file (nor uses up the once-a-session save-failed
+ * notice).
  */
-export function checkPlainJson(value: unknown, cap: number, what: string): void {
+export function checkPlainJson(
+  value: unknown,
+  cap: number,
+  what: string,
+  rule: JsonRule = PLAIN_VALUE,
+): void {
   // first, so a value nested too deep gets that reason (#263), not "must be plain JSON"
-  const deep = tooDeepProblem(value, `${what}: the value`, MAX_PAYLOAD_DEPTH);
+  const deep = tooDeepProblem(value, `${what}: the value`, rule.maxDepth);
   if (deep !== null) throw new Error(deep);
-  if (!isPlainJson(value)) throw new Error(`${what}: the value must be plain JSON`);
+  if (!(rule.zero ? isWritableJson : isPlainJson)(value))
+    throw new Error(`${what}: the value must be plain JSON`);
   const json = JSON.stringify(value);
   if (Buffer.byteLength(json, "utf8") > cap)
     throw new Error(`${what}: the value is over ${cap / 1024} KiB`);

@@ -76,6 +76,7 @@ import {
   MAX_CORE_VALUE_BYTES,
   MAX_ID_LENGTH,
   MAX_STATE_PATCH_BYTES,
+  PROJECT_PAYLOAD,
   projectPrefProblem,
   type SettingsService,
 } from "./settings.js";
@@ -1118,11 +1119,12 @@ function batchOf(v: unknown): OperationCall[] {
       throw new Error("project:applyBatch expects calls of { type, payload }");
     return { type: x.type, payload: x.payload ?? null };
   });
-  checkPlainJson(
-    calls.map((c) => c.payload),
-    MAX_BATCH_BYTES,
-    "project:applyBatch",
-  );
+  // each payload by the project's rule (#264): an undo main issued may put back a -0 the file held
+  for (const c of calls)
+    checkPlainJson(c.payload, MAX_BATCH_BYTES, "project:applyBatch", PROJECT_PAYLOAD);
+  const bytes = Buffer.byteLength(JSON.stringify(calls.map((c) => c.payload)), "utf8");
+  if (bytes > MAX_BATCH_BYTES)
+    throw new Error(`project:applyBatch: the value is over ${MAX_BATCH_BYTES / 1024} KiB`);
   return calls;
 }
 
