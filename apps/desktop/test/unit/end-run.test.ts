@@ -129,6 +129,89 @@ describe("makeEndRun keeps one deadline for the whole ending", () => {
   });
 });
 
+describe("makeEndRun's hidden wait (#182)", () => {
+  /** The bounds the page's saves and the writes heard (the page moves the clock `pageMs`). */
+  const heardBy = async (o: {
+    strict?: boolean;
+    pageMs?: number;
+    hiddenBoundMs?: number;
+  }): Promise<{ page: number; writes: number; lateAfterMs?: number }> => {
+    let clock = 0;
+    const heard: { page: number; writes: number; lateAfterMs?: number } = { page: -1, writes: -1 };
+    await makeEndRun({
+      ...steps(),
+      boundMs: 10_000,
+      ...(o.hiddenBoundMs !== undefined ? { hiddenBoundMs: o.hiddenBoundMs } : {}),
+      now: () => clock,
+      savePage: async (ms) => {
+        heard.page = ms;
+        clock += o.pageMs ?? 0;
+        return true;
+      },
+      finishWrites: async (w) => {
+        heard.writes = w.boundMs;
+        if (w.lateAfterMs !== undefined) heard.lateAfterMs = w.lateAfterMs;
+        return true;
+      },
+    })({ strict: o.strict ?? false });
+    return heard;
+  };
+
+  it("a quit, its window hidden, gets the hidden wait as its deadline: the page's saves and the writes share it", async () => {
+    // the writes hear when the shown bound passes, for the log
+    expect(await heardBy({ hiddenBoundMs: 60_000 })).toEqual({
+      page: 60_000,
+      writes: 60_000,
+      lateAfterMs: 10_000,
+    });
+    // a page that took 3 s past the shown bound: the writes get the rest of the hidden deadline
+    expect(await heardBy({ hiddenBoundMs: 60_000, pageMs: 13_000 })).toEqual({
+      page: 60_000,
+      writes: 47_000,
+      lateAfterMs: 0,
+    });
+    // a page that took it all: the writes still get half
+    expect((await heardBy({ hiddenBoundMs: 60_000, pageMs: 60_000 })).writes).toBe(30_000);
+  });
+
+  it("a restart (strict) keeps the shown deadline: a failed one runs on with the change still in memory", async () => {
+    expect(await heardBy({ strict: true, hiddenBoundMs: 60_000, pageMs: 3000 })).toEqual({
+      page: 10_000,
+      writes: 7000,
+    });
+  });
+
+  it("without a hidden wait, the shown deadline, as before", async () => {
+    expect(await heardBy({ pageMs: 3000 })).toEqual({ page: 10_000, writes: 7000 });
+  });
+
+  it("a quit that joined a restart during its page's saves gives the writes the hidden wait (the app exits)", async () => {
+    const s = steps();
+    const heard: number[] = [];
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    const endRun = makeEndRun({
+      ...s,
+      boundMs: 10_000,
+      hiddenBoundMs: 60_000,
+      now: () => 0,
+      savePage: async () => {
+        await gate;
+        return true;
+      },
+      finishWrites: async (w) => {
+        heard.push(w.boundMs);
+        return true;
+      },
+    });
+    const restart = endRun({ strict: true });
+    const quit = endRun();
+    release();
+    await Promise.all([restart, quit]);
+    expect(heard).toEqual([60_000]);
+  });
+});
+
 describe("makeEndRun and the page's saves", () => {
   it("a page that couldn't save makes the run unwritten: a quit goes on, strict (a restart) throws", async () => {
     const lax = steps(true, false);
@@ -390,6 +473,50 @@ describe("holdQuitForWrites with endRun (the user's quit)", () => {
     await vi.waitFor(() => expect(quits).toBe(1));
     // the quit after the wait is told before the windows close (their close then passes)
     expect(s.order).toEqual(["agents", "page", "writes", "log", "clean", "let go"]);
+  });
+
+  it("tells `exiting` just before the quit after the ending, never when the app runs on", async () => {
+    let handler: ((e: { preventDefault(): void }) => void) | undefined;
+    let quits = 0;
+    const app = {
+      on: (_e: "before-quit", fn: (e: { preventDefault(): void }) => void) => {
+        handler = fn;
+      },
+      quit: () => {
+        let prevented = false;
+        handler?.({ preventDefault: () => (prevented = true) });
+        if (!prevented) quits++;
+      },
+    };
+    const s = steps();
+    holdQuitForWrites(app, makeEndRun(s), {
+      exiting: () => s.order.push("exiting"),
+      lettingGo: () => s.order.push("let go"),
+    });
+    app.quit();
+    await vi.waitFor(() => expect(quits).toBe(1));
+    expect(s.order).toEqual(["agents", "page", "writes", "log", "clean", "exiting", "let go"]);
+
+    // a question opened during the ending: the app runs on, so nothing is told
+    let held = false;
+    const exiting = vi.fn();
+    const resumed = vi.fn();
+    const b = { ...app };
+    let bHandler: ((e: { preventDefault(): void }) => void) | undefined;
+    b.on = (_e, fn) => {
+      bHandler = fn;
+    };
+    b.quit = () => bHandler?.({ preventDefault: () => {} });
+    holdQuitForWrites(
+      b,
+      async () => {
+        held = true;
+      },
+      { closeHeld: () => held, exiting, resumed },
+    );
+    b.quit();
+    await vi.waitFor(() => expect(resumed).toHaveBeenCalledTimes(1));
+    expect(exiting).not.toHaveBeenCalled();
   });
 
   it("an ending that throws is logged, and the quit still goes on", async () => {

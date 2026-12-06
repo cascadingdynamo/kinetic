@@ -1,6 +1,7 @@
 /**
  * The window app: what `kinetic` with no arguments (or a project folder) starts. One instance
- * only: a second launch hands its folder to the first and exits. Closing the window quits.
+ * only: a second launch hands its folder to the first and exits (during the first one's ending,
+ * it is started again once that one exits: later-launch.ts). Closing the window quits.
  */
 
 import { dirname, join } from "node:path";
@@ -11,7 +12,7 @@ import type { LastSession } from "../shared/bridge.js";
 import type { Notice } from "../shared/notices.js";
 import { coreSetting, coreSettings, LANGUAGE_ID } from "../shared/settings/core.js";
 import type { AppState } from "../shared/state-schema.js";
-import { REAL_IO, slowIo, traceIo } from "./atomic-file.js";
+import { type FileIo, REAL_IO, slowIo, traceIo } from "./atomic-file.js";
 import { beginSystemQuit, closeHeld, holdWindowClose } from "./close-hold.js";
 import {
   clearFatalCrash,
@@ -34,6 +35,7 @@ import {
   type SettingsFileDialogs,
   systemSettingsFileDialogs,
 } from "./ipc.js";
+import { laterLaunches } from "./later-launch.js";
 import { reportedAppVersion, slowIoMs } from "./launch-args.js";
 import { safeZonesDir } from "./library.js";
 import { listLocales, localesDirFor } from "./locales.js";
@@ -41,13 +43,20 @@ import { machineFacts } from "./machine-facts.js";
 import { type OutputRun, outputLimits, REPORT_OUTPUT_LINES, startOutputRun } from "./output-log.js";
 import { endingPage, savePage } from "./page-ending.js";
 import { whenPrefsWritten } from "./project-local.js";
-import { createRestart, RESTART_EXIT, type RelaunchPlan, relaunchPlan } from "./restart.js";
+import {
+  createRestart,
+  type LaunchFacts,
+  laterLaunchPlan,
+  RESTART_EXIT,
+  type RelaunchPlan,
+  relaunchPlan,
+} from "./restart.js";
 import { handleSessionEnd } from "./session-end.js";
 import { clampBounds, SettingsService, SettingsStores } from "./settings.js";
 import { DEFAULT_EXPORT_NAME } from "./settings-transfer.js";
 import { installSmokeHook, readyWhenShellMounts, smokeExit, smokeKeysFromEnv } from "./smoke.js";
 import { startApp } from "./start.js";
-import { finishQuitWrites, flushBoundMs, LOG_SLICE_MS } from "./store-flush.js";
+import { finishQuitWrites, flushBoundMs, hiddenWaitBoundMs, LOG_SLICE_MS } from "./store-flush.js";
 import { createUiWindow } from "./ui-window.js";
 
 export interface WindowAppOptions {
@@ -70,6 +79,8 @@ export interface WindowAppOptions {
   /** Tests: what "Restart now" does after saving, in place of relaunching and exiting (a test
       can't follow a new process); needs `testHooks`. */
   restartSeam?: RestartSeam;
+  /** Tests: wraps the stores' file io (a test holds a write at quit with it); needs `testHooks`. */
+  ioSeam?: (io: FileIo) => FileIo;
 }
 
 /** The two last steps of a restart (main/restart.ts), which tests replace. */
@@ -118,17 +129,25 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   // The folder travels as additionalData (resolved by the second launch), not re-parsed from
   // argv, which Electron may extend or reorder with Chromium switches.
   let handlers: BridgeHandlers | undefined;
+  // a launch during the ending waits for this run's exit (#147); the seam and facts are set below
+  let relaunchLater: (folder: string | undefined) => void = () => {};
+  const later = laterLaunches({
+    open: (folder) => {
+      if (folder !== undefined) {
+        o.onFolder?.(folder);
+        handlers?.openFolder(folder);
+      }
+      const win = currentWindow;
+      if (win && !win.isDestroyed()) {
+        if (win.isMinimized()) win.restore();
+        win.focus();
+      }
+    },
+    relaunch: (folder) => relaunchLater(folder),
+  });
   app.on("second-instance", (_e, _argv, _cwd, data) => {
     const folder = (data as { folder?: unknown } | null)?.folder;
-    if (typeof folder === "string") {
-      o.onFolder?.(folder);
-      handlers?.openFolder(folder);
-    }
-    const win = currentWindow;
-    if (win && !win.isDestroyed()) {
-      if (win.isMinimized()) win.restore();
-      win.focus();
-    }
+    later.arrived(typeof folder === "string" ? folder : undefined);
   });
   await app.whenReady();
   // The app draws its own menu bar; Electron's default native one (File Edit View Window Help)
@@ -139,7 +158,8 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   // the one file-I/O seam for the settings stores and the project writer; KINETIC_SLOW_IO slows it
   const slowMs = slowIoMs(process.env, app.isPackaged);
   // traced, so an ending that gives up at its bound names the write that held it
-  const traced = traceIo(slowMs > 0 ? slowIo(REAL_IO, slowMs) : REAL_IO);
+  const base = slowMs > 0 ? slowIo(REAL_IO, slowMs) : REAL_IO;
+  const traced = traceIo(o.testHooks === true && o.ioSeam ? o.ioSeam(base) : base);
   const io = traced.io;
   const stores = await SettingsStores.load(
     app.getPath("userData"),
@@ -195,15 +215,15 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   // "Restart now": the open project becomes the last project, which the next start reopens with
   // the saved layout; everything is written before the relaunch (main/restart.ts)
   let reopen: string | undefined;
-  const plan = (): RelaunchPlan =>
-    relaunchPlan({
-      argv: process.argv,
-      execPath: process.execPath,
-      defaultApp: process.defaultApp === true,
-      isPackaged: app.isPackaged,
-      env: launchEnv,
-      platform: process.platform,
-    });
+  const facts = (): LaunchFacts => ({
+    argv: process.argv,
+    execPath: process.execPath,
+    defaultApp: process.defaultApp === true,
+    isPackaged: app.isPackaged,
+    env: launchEnv,
+    platform: process.platform,
+  });
+  const plan = (): RelaunchPlan => relaunchPlan(facts());
   const seam: RestartSeam =
     o.testHooks === true && o.restartSeam
       ? o.restartSeam
@@ -213,6 +233,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
           },
           exit: (code) => app.exit(code),
         };
+  relaunchLater = (folder) => seam.relaunch(laterLaunchPlan(facts(), folder));
   let writesDone: () => Promise<void> = async () => {};
   /** A quit's ending is under way (it may have joined a restart's): the app is exiting. */
   let quitEnding = false;
@@ -228,7 +249,10 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     // an edit that arrived during the ending lands before the exit (project.json is written by it)
     settle: () => writesDone(),
     relaunch: () => seam.relaunch(plan()),
-    exit: () => seam.exit(plan().by === "parent" ? RESTART_EXIT : 0),
+    exit: () => {
+      later.exiting();
+      seam.exit(plan().by === "parent" ? RESTART_EXIT : 0);
+    },
     // failed after its ending: the app runs on (unless a quit is ending it anyway)
     resume: () => {
       if (!quitEnding) runOn();
@@ -332,12 +356,21 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   };
   // the ending's one deadline (store-flush.ts): the page's saves and the writes share it
   const endingBoundMs = flushBoundMs(slowMs);
-  const finishWrites = ({ strict, boundMs }: { strict: boolean; boundMs: number }) =>
+  const finishWrites = ({
+    strict,
+    boundMs,
+    lateAfterMs,
+  }: {
+    strict: boolean;
+    boundMs: number;
+    lateAfterMs?: number;
+  }) =>
     finishQuitWrites({
       saveBounds: () => saveBounds.saveNow(),
       waits: [() => settings.whenWritten(), whenPrefsWritten],
       log: endingLog,
       boundMs,
+      ...(lateAfterMs !== undefined ? { lateAfterMs } : {}),
       strict,
       // what is under way, and the slow steps that came before it (the ending's timeline)
       running: () => ({ now: traced.running(), before: traced.recent() }),
@@ -355,9 +388,12 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   const runOn = () => {
     markRunning(userData);
     duringEnding.runOn();
+    later.runOn();
   };
-  const endRun = makeEndRun({
+  const ending = makeEndRun({
     boundMs: endingBoundMs,
+    // a quit's writes wait on with the window hidden (#182)
+    hiddenBoundMs: hiddenWaitBoundMs(slowMs),
     hideWindow: () => duringEnding.hide(),
     // M3's agent work stops here first; nothing runs yet
     stopAgents: async () => {},
@@ -373,6 +409,11 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     // a restart's ending that failed, with no quit joined: the app runs on
     resumed: runOn,
   });
+  // every ending parks a launch that arrives meanwhile (#147)
+  const endRun: EndRun = (opts) => {
+    later.ending();
+    return ending(opts);
+  };
   // the close button is the quit: the ending runs while the page can still save (lettingGo: the
   // quit's own close after the ending passes)
   let quitting = false;
@@ -394,6 +435,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
       lettingGo: () => {
         quitting = true;
       },
+      exiting: () => later.exiting(),
     },
   );
   holdWindowClose(window, {
@@ -442,7 +484,16 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     slowIoMs: slowMs,
     endingNotes: () => [...endingNotes],
     endRun,
-    quit: (beforeExit) => exitAfterEnd({ endRun, beforeExit, exit: (code) => app.exit(code) }),
+    // the exit always follows beforeExit: a launch parked meanwhile is started again first
+    quit: (beforeExit) =>
+      exitAfterEnd({
+        endRun,
+        beforeExit: async (written, error) => {
+          later.exiting();
+          await beforeExit?.(written, error);
+        },
+        exit: (code) => app.exit(code),
+      }),
   };
 }
 

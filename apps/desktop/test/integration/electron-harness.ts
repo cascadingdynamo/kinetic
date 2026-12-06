@@ -29,7 +29,14 @@ export interface Driver {
   kill(): Promise<void>;
   /** Stops Electron and deletes `diagDir` (unless KEEP_TEST_DIAGNOSTICS is set). Resolves with
       how often the window was hidden (an app driver that counts it). */
-  quit(): Promise<{ windowHides: number | undefined }>;
+  quit(): Promise<QuitAnswer>;
+}
+
+/** What an app's quit answered: the window's hides, and the launches it started again as it
+    exited (`relaunched`, only when there were any: a launch parked during the ending, #147). */
+export interface QuitAnswer {
+  windowHides: number | undefined;
+  relaunched?: { execPath: string; args: string[] }[];
 }
 
 let built = false;
@@ -412,6 +419,7 @@ export async function startDriver(
       let written: boolean | undefined;
       let notes: string[] = [];
       let windowHides: number | undefined;
+      let relaunched: QuitAnswer["relaunched"];
       await endOrThrow(async () => {
         if (ended()) return undefined;
         type Answer = {
@@ -419,10 +427,12 @@ export async function startDriver(
           written?: boolean;
           notes?: string[];
           windowHides?: number;
+          relaunched?: QuitAnswer["relaunched"];
         };
         const r = await driver.call<Answer>({ cmd: "quit" }).catch(() => ({}) as Answer);
         written = r.written;
         windowHides = r.windowHides;
+        relaunched = r.relaunched;
         notes = r.notes ?? [];
         const t = setTimeout(() => child.kill("SIGKILL"), 5000);
         await exited;
@@ -437,7 +447,7 @@ export async function startDriver(
         throw new Error(
           `settings writes still running at quit: ${notes.join("; ") || "(no note)"}`,
         );
-      return { windowHides };
+      return { windowHides, ...(relaunched && relaunched.length > 0 ? { relaunched } : {}) };
     },
   };
   return driver;

@@ -67,6 +67,22 @@ export function relaunchPlan(f: LaunchFacts): RelaunchPlan {
   return { by: "self", execPath: f.execPath, args: kept };
 }
 
+/**
+ * How a launch parked during the ending starts again (`laterLaunches`, #147): always this
+ * executable (`relaunchPlan`'s rule, never the dev wrapper, which restarts only its own run and
+ * without the folder), with the launch's folder after it.
+ */
+export function laterLaunchPlan(
+  f: LaunchFacts,
+  folder: string | undefined,
+): Extract<RelaunchPlan, { by: "self" }> {
+  const env = { ...f.env };
+  delete env.KINETIC_RESTART_BY_PARENT;
+  const plan = relaunchPlan({ ...f, env });
+  if (plan.by !== "self") throw new Error("a later launch always starts this executable");
+  return { ...plan, args: [...plan.args, ...(folder !== undefined ? [folder] : [])] };
+}
+
 export interface RestartSteps {
   /** Before the ending: the project writes asked for land and the open project becomes the last
       one. Rejects to cancel the restart; then nothing has been ended. */

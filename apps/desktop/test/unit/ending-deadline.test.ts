@@ -1,12 +1,19 @@
 /**
  * The ending's one deadline (`makeEndRun`, main/end-run.ts) with the real bounded steps: the
- * page's saves and the writes share it, the log has its own slice after it. Fake time only: no
+ * page's saves and the writes share it (a quit's is the hidden wait, #182), the log has its own
+ * slice after it. Fake time only: no
  * file is touched here (the disk-race guard keeps fake time out of tests that use the disk).
  */
 import { describe, expect, it, vi } from "vitest";
 import { boundLogFlush, makeEndRun } from "../../src/main/end-run.js";
 import { savePage } from "../../src/main/page-ending.js";
-import { finishQuitWrites, flushBoundMs, LOG_SLICE_MS } from "../../src/main/store-flush.js";
+import {
+  endingBoundMs,
+  finishQuitWrites,
+  flushBoundMs,
+  hiddenWaitBoundMs,
+  LOG_SLICE_MS,
+} from "../../src/main/store-flush.js";
 
 describe("the ending's one deadline", () => {
   it("a page whose save waits on main's slow disk write isn't cut off while that write lands in time (#165)", async () => {
@@ -51,6 +58,87 @@ describe("the ending's one deadline", () => {
       await vi.advanceTimersByTimeAsync(boundMs);
       expect(await ended).toBe(true);
       expect(log).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a quit whose page waits on a main write stalled past the shown bound: both land in the hidden wait (#182)", async () => {
+    vi.useFakeTimers();
+    try {
+      const boundMs = flushBoundMs(0, "win32");
+      // one state.json write that takes twice the shown bound (#165's runners: 12.9 s)
+      let landed: () => void = () => {};
+      const write = new Promise<void>((r) => {
+        landed = r;
+      });
+      setTimeout(() => landed(), boundMs * 2);
+      let answer: (id: number, saved: boolean) => void = () => {};
+      const page = {
+        ask: (id: number) => {
+          void write.then(() => answer(id, true));
+          return true;
+        },
+        onAnswer: (fn: (id: number, saved: boolean) => void) => {
+          answer = fn;
+          return () => {};
+        },
+        onGone: () => () => {},
+      };
+      const log = vi.fn();
+      const ended = makeEndRun({
+        boundMs,
+        hiddenBoundMs: hiddenWaitBoundMs(0, "win32"),
+        stopAgents: async () => {},
+        savePage: (ms) => savePage(page, { boundMs: ms, log }),
+        finishWrites: ({ strict, boundMs: ms, lateAfterMs }) =>
+          finishQuitWrites({
+            saveBounds: () => {},
+            waits: [() => write],
+            log,
+            boundMs: ms,
+            ...(lateAfterMs !== undefined ? { lateAfterMs } : {}),
+            strict,
+          }),
+        flushLog: async () => {},
+        markClean: () => {},
+      })();
+      await vi.advanceTimersByTimeAsync(boundMs * 2);
+      expect(await ended).toBe(true);
+      expect(log).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("with a hung disk, a quit's whole ending stays within its bound (endingBoundMs)", async () => {
+    vi.useFakeTimers();
+    try {
+      const hung = () => new Promise<void>(() => {});
+      const log = () => {};
+      const ended = makeEndRun({
+        boundMs: flushBoundMs(0, "linux"),
+        hiddenBoundMs: hiddenWaitBoundMs(0, "linux"),
+        stopAgents: async () => {},
+        savePage: (ms) =>
+          savePage(
+            { ask: () => true, onAnswer: () => () => {}, onGone: () => () => {} },
+            { boundMs: ms, log },
+          ),
+        finishWrites: ({ strict, boundMs: ms }) =>
+          finishQuitWrites({ saveBounds: () => {}, waits: [hung], log, boundMs: ms, strict }),
+        flushLog: () => boundLogFlush(hung, { boundMs: LOG_SLICE_MS, timedOut: () => {} }),
+        markClean: () => {},
+      })();
+      let done = false;
+      void ended.then(() => {
+        done = true;
+      });
+      await vi.advanceTimersByTimeAsync(endingBoundMs(0, "linux") - 1000);
+      expect(done).toBe(false);
+      await vi.advanceTimersByTimeAsync(1000 + 1);
+      expect(done).toBe(true);
+      expect(await ended).toBe(false);
     } finally {
       vi.useRealTimers();
     }

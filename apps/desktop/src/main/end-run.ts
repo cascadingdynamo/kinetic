@@ -31,9 +31,14 @@ export interface EndRunSteps {
       still saves while hidden: its save is IPC and promises, no timer or frame), and a window
       frozen on screen while a slow page or disk is waited for looks hung (#165). */
   hideWindow?: () => void;
+  /** The deadline of an ending that exits (a quit, or a restart a quit has joined), its window
+      hidden (`hiddenWaitBoundMs`, #182): in place of `boundMs` for the page's saves and the
+      writes (the writes' floor is half of it). Unset: `boundMs`, as a restart's ending has. */
+  hiddenBoundMs?: number;
   /** The last writes within `boundMs` (`finishQuitWrites`): true once every one has landed.
-      `strict` (a restart): also true only when nothing is held in memory alone. */
-  finishWrites: (o: { strict: boolean; boundMs: number }) => Promise<boolean>;
+      `strict` (a restart): also true only when nothing is held in memory alone. `lateAfterMs`
+      (a hidden wait): the bound they would have had otherwise, for the log. */
+  finishWrites: (o: { strict: boolean; boundMs: number; lateAfterMs?: number }) => Promise<boolean>;
   flushLog: () => Promise<void>;
   markClean: () => void;
   /** A strict ending failed and nothing else is ending the app: the session runs on, so it is
@@ -57,7 +62,9 @@ export type EndRun = (o?: { strict?: boolean }) => Promise<boolean>;
  * that the writes step waits for too; cutting the page off sooner failed a quit whose writes all
  * landed in time (#165). The writes get what is left and never less than half, so a page that
  * doesn't answer can't take their time. The window is hidden first, so a hung disk holds the
- * ending out of sight: one and a half bounds plus the log's slice at most (`endingBoundMs`).
+ * ending out of sight. A quit's deadline is the hidden wait (`hiddenBoundMs`, #182): the process
+ * stays up, unseen, only while a save is still running, at most one and a half of it plus the
+ * log's slice (`endingBoundMs`).
  */
 export function makeEndRun(steps: EndRunSteps): EndRun {
   let current:
@@ -81,18 +88,43 @@ export function makeEndRun(steps: EndRunSteps): EndRun {
         quitJoined: !strict,
       };
       started.done = (async () => {
-        const deadline = now() + steps.boundMs;
-        const left = () => Math.max(0, deadline - now());
+        const start = now();
+        const shownDeadline = start + steps.boundMs;
+        const hiddenMs =
+          steps.hiddenBoundMs !== undefined
+            ? Math.max(steps.hiddenBoundMs, steps.boundMs)
+            : undefined;
+        const until = (deadline: number) => Math.max(0, deadline - now());
+        // A quit (or a restart a quit has joined) exits once its saves are done, and nobody sees
+        // it wait: the window is hidden first. So its saves get the hidden wait (#182), not
+        // lost at the shown bound. A restart keeps the shown bound: one that fails runs on,
+        // with the change still in memory and the window back.
+        const hidden = () => (started.quitJoined ? hiddenMs : undefined);
         try {
           steps.hideWindow?.();
           await steps.stopAgents();
           // the page's saves wait on main's disk like the writes do: the whole deadline is theirs
-          const pageSaved = await steps.savePage(left());
+          const pageHidden = hidden();
+          const pageSaved = await steps.savePage(
+            until(pageHidden !== undefined ? start + pageHidden : shownDeadline),
+          );
           // the writes' floor is half the bound, whatever came before them took. M3: the agents'
           // stop gets its own bounded slice before the deadline starts (it isn't part of it).
-          const writesMs = Math.max(left(), steps.boundMs / 2);
+          const writesHidden = hidden();
           const written =
-            (await steps.finishWrites({ strict: started.strict, boundMs: writesMs })) && pageSaved;
+            (await steps.finishWrites(
+              writesHidden !== undefined
+                ? {
+                    strict: started.strict,
+                    boundMs: Math.max(until(start + writesHidden), writesHidden / 2),
+                    // the shown bound, for the log: from then on the wait is the hidden one's
+                    lateAfterMs: until(shownDeadline),
+                  }
+                : {
+                    strict: started.strict,
+                    boundMs: Math.max(until(shownDeadline), steps.boundMs / 2),
+                  },
+            )) && pageSaved;
           await steps.flushLog();
           steps.markClean();
           return written;
@@ -201,6 +233,9 @@ export function holdQuitForWrites(
     failed?: (error: string) => void;
     /** The quit after the wait is let through: the windows' close that follows must pass. */
     lettingGo?: () => void;
+    /** The ending is over and the app quits now (not told when it runs on): a launch that
+        arrived meanwhile is started again (`laterLaunches`, #147). */
+    exiting?: () => void;
   } = {},
 ): void {
   const failed = o.failed ?? (() => {});
@@ -248,6 +283,11 @@ export function holdQuitForWrites(
             failed(String(error));
           }
           return;
+        }
+        try {
+          o.exiting?.();
+        } catch (error) {
+          failed(String(error));
         }
         finished = true;
         app.quit();

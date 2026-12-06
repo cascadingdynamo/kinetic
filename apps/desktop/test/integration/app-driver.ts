@@ -43,6 +43,8 @@ type Cmd =
   | { id: number; cmd: "nativeMenu" }
   | { id: number; cmd: "desktopName" }
   | { id: number; cmd: "slowIoMs" }
+  | { id: number; cmd: "holdWrites"; on: boolean }
+  | { id: number; cmd: "endingNotes" }
   | {
       id: number;
       cmd: "dragFiles";
@@ -113,6 +115,9 @@ const openDelayMs = Number(process.env.KINETIC_TEST_OPEN_DELAY_MS ?? 0);
 const delayOpen = !!folder && openDelayMs > 0;
 
 const folders: string[] = [];
+
+/** `holdWrites`: while set, each settings file write waits at this gate, as on a stalled disk. */
+let writesHeld: { released: Promise<void>; release: () => void } | undefined;
 
 /**
  * "Restart now" in place of a real relaunch, which the test would lose: each step as it ran, and,
@@ -294,6 +299,14 @@ startWindowApp({
   testHooks: process.env.KINETIC_TEST_HOOKS !== "0",
   ...(userDataDir ? { userDataDir } : {}),
   ...(folder && !delayOpen ? { folder } : {}),
+  // the stores' file writes wait at a gate while held (`holdWrites`), so a test holds one at quit
+  ioSeam: (io) => ({
+    ...io,
+    writeFile: async (path, data) => {
+      await writesHeld?.released;
+      return await io.writeFile(path, data);
+    },
+  }),
   restartSeam: {
     relaunch: (plan) =>
       restarts.push({
@@ -581,6 +594,18 @@ startWindowApp({
         return app.window.webContents.getZoomFactor();
       case "nativeMenu":
         return Menu.getApplicationMenu() !== null || app.window.isMenuBarVisible();
+      case "holdWrites":
+        if (c.on && !writesHeld) {
+          let release: () => void = () => {};
+          const released = new Promise<void>((r) => (release = r));
+          writesHeld = { released, release };
+        } else if (!c.on) {
+          writesHeld?.release();
+          writesHeld = undefined;
+        }
+        return { ok: true };
+      case "endingNotes":
+        return app.endingNotes();
       case "slowIoMs":
         return app.slowIoMs;
       case "desktopName":
@@ -689,6 +714,8 @@ startWindowApp({
                     written,
                     notes: app.endingNotes(),
                     windowHides: hides,
+                    // a launch parked during the ending, started again (the seam records it)
+                    relaunched: restarts.filter((r) => r.step === "relaunch").map((r) => r.plan),
                     pids: appPids(),
                   },
                 }

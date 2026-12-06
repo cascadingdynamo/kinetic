@@ -9,7 +9,7 @@ import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { KeyboardInputEvent, MouseInputEvent, MouseWheelInputEvent } from "electron";
 import { expect } from "vitest";
-import { startDriver, withNotes } from "./electron-harness.js";
+import { type QuitAnswer, startDriver, withNotes } from "./electron-harness.js";
 import { inputOrder } from "./input-order.js";
 import { charOf, type KeyModifier, keyFor } from "./key-chars.js";
 import { settledLoop } from "./settled-loop.js";
@@ -334,6 +334,11 @@ export interface AppHarness {
   desktopName(): Promise<string | null>;
   /** How long the app's file steps wait first (its slow-disk mode, from KINETIC_SLOW_IO); 0 when off. */
   slowIoMs(): Promise<number>;
+  /** On: every settings file write waits at a gate until off, as on a stalled disk (#182); for a
+      test that holds a write at quit. */
+  holdWrites(on: boolean): Promise<void>;
+  /** What the ending so far logged as going wrong or late (it answers during the ending too). */
+  endingNotes(): Promise<string[]>;
   /** Sends one phase of a native drag of these files or folders over the window. */
   dragFiles(
     phase: "dragEnter" | "dragOver" | "drop" | "dragCancel",
@@ -354,8 +359,9 @@ export interface AppHarness {
   /** Kills the app without letting it quit (as a crash or a power cut would). */
   kill(): Promise<void>;
   /** The app's own quit; resolves with how often the window was hidden by then (the ending
-      hides it first, when it was shown). */
-  quit(): Promise<{ windowHides: number | undefined }>;
+      hides it first, when it was shown), and the launches parked during the ending that it
+      started again as it exited (only when there were any: later-launch.ts). */
+  quit(): Promise<QuitAnswer>;
   userDataDir: string;
   /** The diagnostics folder this launch writes to. */
   diagnosticsDir: string;
@@ -563,6 +569,12 @@ export async function launchApp(o: {
     },
     async slowIoMs() {
       return await driver.call<number>({ cmd: "slowIoMs" });
+    },
+    async holdWrites(on) {
+      await driver.call({ cmd: "holdWrites", on });
+    },
+    async endingNotes() {
+      return await driver.call<string[]>({ cmd: "endingNotes" });
     },
     async dragFiles(phase, files) {
       await driver.call({ cmd: "dragFiles", phase, files });
