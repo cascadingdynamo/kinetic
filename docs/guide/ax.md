@@ -1,0 +1,75 @@
+# Agent experience (AX)
+
+Kinetic is edited by people and by AI agents. Every choice about what agents see is judged by one question: **does this make an unfamiliar agent more competent, efficient, independent or reliable?**
+
+Agent independence: the user gives the creative direction, Kinetic holds the technical knowledge. An agent should never have to ask the user a fact Kinetic knows (which clips there are, which frame is free, what a field's unit is): such questions are friction, and every refusal, result and description here exists to answer them. Questions of taste ("which colour?") and explicit "ask" gates are not friction; they stay with the user.
+
+The shapes below are shared by every agent-facing surface: `kinetic apply` now, the extension API and MCP later. Change them here, once.
+
+## The shapes
+
+- **Refusal** (`packages/project/src/operations/refusal.ts`): `{ code, message, field?, accepted? }`. `code` is stable and dotted (`clip.notFound`, `moveClip.badPayload`, `<type>.refused` for an operation's own plain reason); `message` is English for the agent, never shown to the user as is (the UI may translate by code later); `field` is the payload member at fault; `accepted` is what would work (the candidates, the nearest free frame, an example call). The shared helpers give it by class: a missing clip, track, modifier, key or asset names what there is; an overlap names the nearest free start; a payload of the wrong shape lists every issue, each field named once.
+- **ChangeResult** (`packages/project/src/change-result.ts`): `{ applied, changed, created, verify, warnings }` for every successful edit. `changed` and `created` are `{ id, name }` (so an agent learns the ids Kinetic made up), `warnings` are the validation warnings the change added.
+- **ChangeBy** (`apps/desktop/src/shared/change-by.ts`): who made a change. An agent is `agent:<name>`, never one "ai": the History names it. Agents' changes are on the others track; `kinetic apply --as <name>` writes as that agent (default `kinetic apply`), and a batch's `label` names the change.
+
+## Units
+
+Inside Kinetic, time is whole frames (hard rule 1), and every operation takes frames. Each number an operation takes names its unit from one fixed list (`UNIT_WORDS` in `packages/project/src/operations/about.ts`: frames, pixels, degrees, fraction 0–1, percent, place, frames per second); seconds are refused for time. Friendlier units for agents (seconds, "the middle") belong at the tool layer only, converted to frames before an operation runs, never in the operations themselves.
+
+## Checking a change
+
+Every operation says how to check its result (`about.verify`), and `ChangeResult.verify` narrows it to the change's scope (`packages/project/src/frame-ranges.ts`):
+
+| `verify.kind` | Meaning | What to do |
+|---|---|---|
+| `none` | A name, a label, a group, a pref: nothing draws differently | Nothing |
+| `frames` | `ranges`: the frames the change can show on, several when it touched clips far apart | Render those frames |
+| `project` | Size, frame rate, length, background or layer order | Render across the project |
+| `read` | An asset, an audio clip: nothing is drawn | Read the project back (`kinetic inspect`) |
+
+`kinetic validate` checks the project but draws nothing. Drawing errors (a draw that throws, an impure call, a missing asset) appear only on frames that are drawn, so after an edit render the frames it touched (`kinetic render-frame <dir> --frame <n> --out <file.png>`) and read its clip errors. `kinetic apply --dry-run` works a change out without writing it, with the same checks and refusals. There is no separate command that runs every check; it is revisited only if the evals show agents missing errors.
+
+## Enforced
+
+Checks that run in `npm run check:fast`, so they cost nothing per change.
+
+Hard (no exceptions):
+
+- **Every refusal has a code** and **no refusal shows a stack trace**: `refusalLint` over the real output of every documented refusal (`runAbout`), `packages/project/test/refusal-lint.test.ts`. `applyOperation` catches what an operation throws and gives its message only.
+- **Internal operations are unreachable**: `publicOperationTypes` (the operation registry) leaves them out and `kinetic apply` refuses them (`operation.internal`); `packages/project/test/operation-about.test.ts` and `apps/desktop/test/unit/cli-apply.test.ts`.
+- **Every change can be undone**: `applyOperation` refuses a change whose undo would be refused (hard rule 3), and the operation kit runs apply, undo and redo for every operation (`packages/project/test/operation-kit.ts`).
+
+Defaults (exceptions allowed, each with a written reason):
+
+- A refusal is about 200 characters at most, names the thing or field it is about, and says what would work.
+- An exception is written on the documented refusal, `exceptions: { fix: "<why>" }` (rules: `length`, `names`, `fix`), and counted against `EXCEPTIONS_BUDGET` in the lint's test. The budget only shrinks: lower it when an exception goes.
+
+Every public operation's `about` is checked by `aboutProblems` when it registers: a summary, `whenToUse` (naming the sibling operation where one exists: setProp vs setKeyframe, moveClip vs trimClip), `verify` (kind and a sentence), every payload member described with its unit, an example that is accepted and refusals that are refused. The [operations reference](../generated/operations.md) is generated from it.
+
+## Measured
+
+Planned: fresh-agent evals, tasks an unfamiliar agent does with only the generated docs and the tool output, scored on success, steps and questions asked. A small baseline comes first, after release 3; the checks above stay the floor.
+
+## Writing components
+
+Component drawing and project editing are separate topics: this section is only about what a component's `draw()` may use. The runnable examples teach it best: `examples/hello-short/components/TitleSlam.ts` (timing from clip time, `bounds`) and `examples/hello-short/components/BarChart.ts`. The rules in prose are in [components](components.md).
+
+A component draws in a worker, the same frame always the same way. Not here, use this instead:
+
+| Not here | Use this | Refused by |
+|---|---|---|
+| The DOM (`document`, `window`, `Image`, `FontFace`) | The canvas `ctx`; assets through `h.image(id)` and `h.font(id)` | `draw-threw` clip error on a drawn frame (they don't exist in the worker) |
+| `Date.now`, `new Date()`, `performance.now` | `time.frame`, `time.clipFrame`, `time.progress` | `impure-call` clip error on a drawn frame (`packages/engine/src/sandbox.ts`) |
+| `Math.random`, `crypto.getRandomValues`, `crypto.randomUUID` | `time.random(n)` (seeded by the clip) | `impure-call` |
+| Timers, `requestAnimationFrame`, an async `draw` | Draw synchronously from `time` | `impure-call`; a returned Promise is refused (`must be synchronous`) |
+| `fetch`, `XMLHttpRequest`, `WebSocket`, `importScripts` | Files in the project folder, as assets | `impure-call` |
+| Node built-ins, `electron` | Nothing: a component draws only | `component-build` problem when the component loads |
+| Canvas features a worker's canvas lacks (`drawFocusIfNeeded`, `scrollPathIntoView`) | Plain drawing calls | `draw-threw` on a drawn frame |
+| Seconds | Whole frames (`time.fps` converts a rate) | Told, not enforced |
+| State kept between frames (a counter in a module variable) | Work it out from `time` alone | Told, not enforced until the frame-order check ([#218](https://github.com/cascadingdynamo/kinetic/issues/218)) |
+
+Told, not enforced: seconds, state between frames. This list should only shrink.
+
+## Plugins (later)
+
+Plugins will ship their own AX through the manifest: docs, workflows, how to verify their results and eval tasks, within a per-plugin up-front budget, held to the same checks as the built-ins.

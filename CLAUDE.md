@@ -27,6 +27,11 @@ Kinetic is an open-source, programmable motion graphics editor built for humans 
 - Do it right the first time; groundwork before features is welcome. Plans and handoffs list "redo-better candidates" (code that could be simpler or clearer, with cost and benefit) for the owner to pick from.
 - Enforce these with tools, not ceremony: a guard, lint rule, shared helper or generator that runs in `check:fast` costs nothing per change; a new manual step, review round or gate is a last resort. When a guard makes a manual step redundant, propose dropping the step. Process that slows work without catching real problems is itself a redo-better candidate.
 
+## Agent rules (from the owner)
+- Every agent-facing choice answers one question: does this make an unfamiliar agent more competent, efficient, independent or reliable? Kinetic knows the facts; agents never ask the user them.
+- Refusals are one `Refusal` shape, edits give one `ChangeResult`, an agent's change is `agent:<name>`; operations describe `whenToUse` and `verify`. The AX checks run in `check:fast`.
+- Guide: `docs/guide/ax.md`.
+
 ## Plans (from the owner)
 - Every new task in a plan gets a `**Risk:**` line with a tier and a reason, decided when the task is written: `**Risk:** High|Medium|Low. <reason>`. `npm run docs:check` fails a task without one in plans dated after 2026-12-02.
 - Review depth follows the tier. High: full adversarial review until clean. Medium: full review plus one re-review. Low: a grouped review gate. Reviewers may fix trivial items themselves (`chore(review): …`).
