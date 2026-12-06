@@ -155,14 +155,19 @@ export function makeEndRun(steps: EndRunSteps): EndRun {
           // (#182), not lost at the shown bound. A restart keeps the shown bound: one that fails
           // runs on, the change still in memory and the window back; so does a system quit.
           const hiddenMs = started.quitJoined ? steps.hiddenBoundMs?.() : undefined;
+          // Turned back already (during the page's saves): the app runs on, so the writes step
+          // is skipped. The queued writes land anyway; its New Project step would close the
+          // creates again and abandon one still running, removing its folder.
           const written =
+            started.turned !== true &&
             (await unlessBack(
               steps.finishWrites(
                 hiddenMs !== undefined && hiddenMs > shownMs
                   ? { strict: started.strict, boundMs: hiddenMs, lateAfterMs: shownMs }
                   : { strict: started.strict, boundMs: shownMs },
               ),
-            )) && pageSaved;
+            )) &&
+            pageSaved;
           await steps.flushLog();
           steps.markClean();
           return written;

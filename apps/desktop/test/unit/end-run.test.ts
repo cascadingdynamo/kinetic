@@ -244,6 +244,28 @@ describe("makeEndRun turns back (#147)", () => {
     expect(s.order).toEqual(["agents", "page", "writes", "log", "clean"]);
   });
 
+  it("turned back during the page's saves, the writes step is skipped: it would close the creates again (#147)", async () => {
+    const s = steps();
+    let asked: () => void = () => {};
+    const pageAsked = new Promise<void>((r) => (asked = r));
+    const finishWrites = vi.fn(async () => true);
+    const endRun = makeEndRun({
+      ...s,
+      finishWrites,
+      savePage: async () => {
+        s.order.push("page");
+        asked();
+        return await new Promise<boolean>(() => {});
+      },
+    });
+    const quit = endRun();
+    await pageAsked;
+    endRun.turnBack();
+    expect(await quit).toBe(false);
+    expect(finishWrites).not.toHaveBeenCalled();
+    expect(s.order).toEqual(["agents", "page", "log", "clean"]);
+  });
+
   it("a turn back during the page's saves skips its wait too", async () => {
     const s = steps();
     let asked: () => void = () => {};
