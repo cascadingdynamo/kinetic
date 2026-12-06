@@ -18,7 +18,7 @@ import {
   ease,
   type LayerPool,
   p,
-  propDefProblem,
+  propProblem,
   type RenderAssets,
   renderFrame,
   resolveFrame,
@@ -135,8 +135,8 @@ function componentProblem(v: unknown): string | undefined {
     return `Component "${o.name}": bounds must be a function`;
   }
   for (const [key, pd] of Object.entries(o.props)) {
-    const why = propDefProblem(pd);
-    if (why) return `Component "${o.name}": prop "${key}" is not a prop definition (${why})`;
+    const why = propProblem(key, pd);
+    if (why) return `Component "${o.name}": ${why}`;
   }
   return undefined;
 }

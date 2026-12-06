@@ -56,6 +56,7 @@ export {
   type PropWords,
   p,
   propDefProblem,
+  propProblem,
   propValueSchema,
 } from "./props.js";
 export { seededRandom } from "./random.js";

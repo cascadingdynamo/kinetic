@@ -27,7 +27,7 @@ export const Caption = defineComponent<{
       default: 48,
       unit: "pixels",
       title: "Size",
-      description: "The font size.",
+      description: "How tall the letters are.",
     }),
     color: p.color({
       default: "#ffffff",

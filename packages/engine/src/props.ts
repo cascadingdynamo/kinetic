@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { parseColor } from "./color.js";
 import { EASING_NAMES } from "./easing.js";
-import { isUnitWord, measuresTimeInSeconds, UNIT_WORDS, type UnitWord } from "./units.js";
+import { isUnitWord, UNIT_WORDS, type UnitWord } from "./units.js";
 
 export type PropKind =
   | "text"
@@ -275,8 +275,35 @@ const PROP_KINDS: readonly string[] = Object.keys(PROP_KIND_TRAITS);
  * A problem inside a list item or object field is prefixed with its path (`item.w: ...`).
  */
 export function propDefProblem(v: unknown): string | undefined {
-  const r = checkPropDef(v, []);
+  const r = checkPropDef(v, []) ?? checkWords(v as PropDef, []);
   return r && (r.path.length > 0 ? `${r.path.join(".")}: ${r.why}` : r.why);
+}
+
+/**
+ * What `defineComponent` and `defineModifier` (and the render worker's re-check) say about prop
+ * `key`, or undefined: `prop "w" is not a prop definition (…)` when `v` isn't one, `prop "w": …`
+ * when it is one with a wrong word (a unit outside the list, an empty title).
+ */
+export function propProblem(key: string, v: unknown): string | undefined {
+  const at = (r: { path: string[]; why: string }) =>
+    r.path.length > 0 ? `${r.path.join(".")}: ${r.why}` : r.why;
+  const bad = checkPropDef(v, []);
+  if (bad) return `prop "${key}" is not a prop definition (${at(bad)})`;
+  const word = checkWords(v as PropDef, []);
+  return word && `prop "${key}": ${at(word)}`;
+}
+
+/** The first wrong word in a well-formed `def`, nested lists and objects included. */
+function checkWords(def: PropDef, path: string[]): { path: string[]; why: string } | undefined {
+  const why = metaProblem(def.kind, def.meta);
+  if (why) return { path, why };
+  if (def.kind === "list" && def.item) return checkWords(def.item, [...path, "item"]);
+  if (def.kind === "object" && def.shape)
+    for (const [k, sub] of Object.entries(def.shape)) {
+      const r = checkWords(sub, [...path, k]);
+      if (r) return r;
+    }
+  return undefined;
 }
 
 function checkPropDef(v: unknown, path: string[]): { path: string[]; why: string } | undefined {
@@ -303,8 +330,6 @@ function checkPropDef(v: unknown, path: string[]): { path: string[]; why: string
   ) {
     return fail("expected p.text(), p.number(), ...; got an object that is not one");
   }
-  const why = metaProblem(d.kind as PropKind, d.meta);
-  if (why) return fail(why);
   if (d.kind === "list") return checkPropDef(d.item, [...path, "item"]);
   if (d.kind === "object") {
     if (typeof d.shape !== "object" || d.shape === null) return fail("p.object() without a shape");
@@ -316,14 +341,17 @@ function checkPropDef(v: unknown, path: string[]): { path: string[]; why: string
   return undefined;
 }
 
-/** What is wrong with a prop's words (title, description, unit), if anything. All are optional. */
+/**
+ * What is wrong with a prop's words (title, description, unit), if anything. All are optional, and
+ * only their form is checked here: what they say (seconds for time) is held to the built-ins by
+ * the metadata guard, since a project component's words may well be about a clock's seconds hand.
+ */
 function metaProblem(kind: PropKind, meta: PropMeta): string | undefined {
   for (const k of ["title", "description"] as const) {
-    const v = meta[k];
+    const v: unknown = meta[k];
     if (v === undefined) continue;
-    if (typeof v !== "string" || v.trim() === "") return `its ${k} is empty`;
-    if (measuresTimeInSeconds(v))
-      return `its ${k} measures time in seconds: Kinetic's time is whole frames`;
+    if (typeof v !== "string") return `its ${k} must be text`;
+    if (v.trim() === "") return `its ${k} is empty`;
   }
   if (meta.unit !== undefined) {
     if (kind !== "number" && kind !== "int")

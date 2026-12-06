@@ -25,7 +25,7 @@ Title, unit and description are each prop's words: the Inspector's label and too
 |---|---|---|---|---|---|---|---|
 | text | Text | text | - | `"Caption"` | - | no | The words shown, on one line. |
 | font | Font | asset | - | (none) | font asset | yes | The font the words are set in, from the project's assets. |
-| size | Size | number | pixels | `48` | min 1 | yes | The font size. |
+| size | Size | number | pixels | `48` | min 1 | yes | How tall the letters are. |
 | color | Text Color | color | - | `"#ffffff"` | - | yes | The color of the words. |
 | boxColor | Box Color | color | - | `"#000000cc"` | - | yes | The color of the box behind the words. |
 | padding | Padding | number | pixels | `16` | min 0 | yes | The space between the words and the edge of the box. |
@@ -63,9 +63,9 @@ Title, unit and description are each prop's words: the Inspector's label and too
 |---|---|---|---|---|---|---|---|
 | text | Text | text | - | `"Text"` | - | no | The words shown, with their line breaks. |
 | font | Font | asset | - | (none) | font asset | yes | The font the words are set in, from the project's assets. |
-| size | Size | number | pixels | `64` | min 1 | yes | The font size. |
+| size | Size | number | pixels | `64` | min 1 | yes | How tall the letters are. |
 | color | Color | color | - | `"#ffffff"` | - | yes | The color of the words. |
-| align | Alignment | select | - | `"center"` | options: left, center, right | yes | Which side the lines line up on. |
+| align | Alignment | select | - | `"center"` | options: left, center, right | yes | Where each line sits: left, centered or right. |
 | maxWidth | Wrap Width | number | pixels | `0` | min 0 | yes | Lines wrap to fit this width; 0 never wraps. |
 | lineHeight | Line Height | number | multiplier | `1.2` | min 0.5 | yes | The space from one line to the next, as a multiple of the size. |
 
