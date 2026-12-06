@@ -430,7 +430,6 @@ describe("a change is made only if it can be undone (hard rule 3)", () => {
   const deep = `${"[".repeat(101)}1${"]".repeat(101)}`;
   const big = JSON.stringify("x".repeat(65 * 1024));
   const olds: [string, string][] = [
-    ["-0", "-0"],
     ["1e400", "1e400"],
     ["-1e400", "-1e400"],
   ];
@@ -468,7 +467,7 @@ describe("a change is made only if it can be undone (hard rule 3)", () => {
   }
 
   it("checks the undo on the parsed document too", () => {
-    const doc = { ...minimal(), prefs: { "acme.a.b": -0 } };
+    const doc = { ...minimal(), prefs: { "acme.a.b": Number.POSITIVE_INFINITY } };
     const r = applyOperation(doc, set("acme.a.b", 1));
     expect(r).toMatchObject({ kind: "undo-impossible" });
     expect(problem(r)).toMatch(/couldn't be undone/);

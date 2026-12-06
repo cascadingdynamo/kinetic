@@ -1,3 +1,4 @@
+import { holdsUnwritableNumber } from "../plain-json.js";
 import { writeDocumentChange } from "../text-diff.js";
 import { type Touched, touchedValues } from "../touched.js";
 import { withCheckCache } from "./check-cache.js";
@@ -5,7 +6,7 @@ import type { OperationContext } from "./context.js";
 import { asRefusal, type Reason, type Refusal, reasonText, schemaRefusal } from "./refusal.js";
 import { getOperation } from "./registry.js";
 import { assetPathsProblem, trackLockProblem } from "./rules.js";
-import { sameDocument } from "./self-check.js";
+import { firstDifference } from "./self-check.js";
 import type { Operation, OperationCall, ProjectDoc } from "./types.js";
 
 export { aboutProblems, type FieldSchema, payloadFields, UNIT_WORDS } from "./about.js";
@@ -214,7 +215,7 @@ function givesBack(
   } catch {
     return null;
   }
-  return sameDocument(current, returnsTo) ? { doc: current, inverse } : null;
+  return firstDifference(current, returnsTo) === null ? { doc: current, inverse } : null;
 }
 
 function batchOnce(
@@ -309,12 +310,15 @@ function undoProblem(
   } catch (e) {
     return e instanceof Error ? e.message : String(e);
   }
-  if (sameDocument(back, before)) return null;
+  const differs = firstDifference(back, before);
+  // a value JSON can't write (1e400 reads as Infinity) can't be put back, however exactly
+  if (differs === null && !holdsUnwritableNumber(parsed.data)) return null;
   const reason = op.validate(after, parsed.data, ctx);
   if (reason !== null) return reasonText(reason);
   const broken = resultProblem(op, after, parsed.data, back, ctx);
   if (broken !== null) return reasonText(broken);
-  return "it wouldn't give back the project as it was";
+  const where = differs !== null && differs.length > 0 ? ` (at ${differs.join(".")})` : "";
+  return `it wouldn't give back the project as it was${where}`;
 }
 
 /**

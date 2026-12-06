@@ -1,6 +1,8 @@
 /**
  * Random edits for the seeded tests (text-fuzz, check-scope equivalence): a call that fits the
  * document now, from most operations a user or agent makes. Many are refused, which is fine.
+ * Some values are -0 and some objects have an own "__proto__" key, as a hand-written file may
+ * (#264): every operation must keep them and its undo give them back.
  */
 import type { OperationCall, ProjectDoc } from "../src/index.js";
 
@@ -33,6 +35,11 @@ export function randomCall(doc: ProjectDoc, rnd: () => number, n: number): Opera
   const dur = (x: { c: Obj }) => Number(x.c.duration);
   const modsOf = (x: { c: Obj }) => (Array.isArray(x.c.modifiers) ? (x.c.modifiers as Obj[]) : []);
   const assets = (Array.isArray(doc.assets) ? doc.assets : []) as Obj[];
+  /** Now and then -0 instead of 0. */
+  const zero = () => (rnd() < 0.5 ? -0 : 0);
+  /** Now and then an extra member holding an own "__proto__" key, as JSON.parse makes it. */
+  const odd = (): Obj =>
+    rnd() < 0.3 ? { x: JSON.parse(`{"__proto__": {"a": ${rnd() < 0.5 ? "-0" : "1"}}}`) } : {};
   switch (int(0, 18)) {
     case 0:
       return one ? { type: "moveClip", payload: { clip: one.c.id, from: int(0, 300) } } : null;
@@ -68,7 +75,13 @@ export function randomCall(doc: ProjectDoc, rnd: () => number, n: number): Opera
             type: "addClip",
             payload: {
               track: t.id,
-              clip: { component: "Box", from: int(0, 400), duration: int(2, 20), props: {} },
+              clip: {
+                component: "Box",
+                from: int(0, 400),
+                duration: int(2, 20),
+                props: rnd() < 0.3 ? { size: zero() } : {},
+                ...odd(),
+              },
             },
           }
         : null;
@@ -110,7 +123,7 @@ export function randomCall(doc: ProjectDoc, rnd: () => number, n: number): Opera
               clip: v.c.id,
               path: ["transform", "x"],
               frame: from(v) + int(0, Math.max(0, dur(v) - 1)),
-              value: int(-50, 50),
+              value: rnd() < 0.2 ? zero() : int(-50, 50),
             },
           }
         : null;
@@ -132,7 +145,10 @@ export function randomCall(doc: ProjectDoc, rnd: () => number, n: number): Opera
         : null;
     }
     case 16:
-      return { type: "addAsset", payload: { asset: { type: "image", path: `img/x${n}.png` } } };
+      return {
+        type: "addAsset",
+        payload: { asset: { type: "image", path: `img/x${n}.png`, ...odd() } },
+      };
     case 17: {
       const a = pick(assets);
       return a ? { type: "removeAsset", payload: { asset: a.id } } : null;

@@ -2,6 +2,7 @@ import { z } from "zod";
 import { isPlainJson } from "../plain-json.js";
 import { sameDocument } from "./self-check.js";
 import type { Operation, OperationCall, ProjectDoc } from "./types.js";
+import { copyOf } from "./values.js";
 
 /**
  * `<owner>.<section>.<name>`. The settings registry (`apps/desktop/src/shared/settings/define.ts`)
@@ -94,7 +95,7 @@ function applyPref(doc: ProjectDoc, id: string, value: unknown): ProjectDoc {
     if (at < 0) return { ...doc };
     entries.splice(at, 1);
   } else {
-    const copy = JSON.parse(JSON.stringify(value)) as unknown;
+    const copy = copyOf(value);
     if (at < 0) entries.push([id, copy]);
     else entries[at] = [id, copy];
   }

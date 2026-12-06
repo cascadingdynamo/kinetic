@@ -16,6 +16,7 @@ export {
   type TextStyle,
 } from "./component.js";
 export { EASING_NAMES, type Easing, type EasingName, ease } from "./easing.js";
+export { copyJson } from "./json-walk.js";
 export {
   type Animatable,
   isKeyframed,

@@ -11,7 +11,7 @@
  * stop an edit here. (The value being written is printed recursively; `setProjectPref` caps its
  * depth at 100. `applyOperationToText` compares documents without recursion too.)
  */
-import { isPlainJson } from "./plain-json.js";
+import { isWritableJson } from "./plain-json.js";
 
 export type EditResult = { text: string } | { problem: string };
 
@@ -224,6 +224,8 @@ interface Print {
 
 /** Prints a plain-JSON value whose first line starts at `indent`. */
 function print(v: unknown, indent: string, p: Print): string {
+  // JSON.stringify writes -0 as 0; the file held "-0" (#264)
+  if (Object.is(v, -0)) return "-0";
   if (v === null || typeof v !== "object") return JSON.stringify(v);
   const inner = indent + p.unit;
   const isArray = Array.isArray(v);
@@ -854,7 +856,7 @@ function applyAll(
   const members = new Map<number, string>();
   let out = text;
   for (const e of edits) {
-    if ((e.op === "set" || e.op === "insert") && e.value !== undefined && !isPlainJson(e.value))
+    if ((e.op === "set" || e.op === "insert") && e.value !== undefined && !isWritableJson(e.value))
       return { problem: "The value is not plain JSON" };
     let r: Edited | { problem: string };
     // the array whose items' indexes the edit changes

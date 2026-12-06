@@ -1,7 +1,8 @@
 import { z } from "zod";
-import { isPlainJson } from "../plain-json.js";
+import { isWritableJson } from "../plain-json.js";
 import { isSettingId, prefsOf, prefUndo } from "./set-project-pref.js";
 import type { Operation, ProjectDoc } from "./types.js";
+import { copyOf } from "./values.js";
 
 export interface RestorePrefPayload {
   id: string;
@@ -38,7 +39,7 @@ export const restorePref: Operation<RestorePrefPayload> = {
     if (!isSettingId(p.id)) return `The pref id "${p.id}" is not <owner>.<section>.<name>`;
     if (doc.prefs !== undefined && prefsOf(doc) === undefined)
       return "prefs in project.json is not an object";
-    if (p.value !== undefined && !isPlainJson(p.value))
+    if (p.value !== undefined && !isWritableJson(p.value))
       return `The value of ${p.id} is not plain JSON`;
     return null;
   },
@@ -50,7 +51,7 @@ export const restorePref: Operation<RestorePrefPayload> = {
     if (was >= 0) entries.splice(was, 1);
     if (p.value !== undefined) {
       const place = Math.min(p.index ?? (was >= 0 ? was : entries.length), entries.length);
-      entries.splice(place, 0, [p.id, JSON.parse(JSON.stringify(p.value)) as unknown]);
+      entries.splice(place, 0, [p.id, copyOf(p.value)]);
     }
     if (entries.length === 0 && p.keep !== true) {
       const next: ProjectDoc = { ...doc };
