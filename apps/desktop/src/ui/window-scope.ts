@@ -75,6 +75,12 @@ export function drawsUi(key: string): boolean {
   return key === MAIN_WINDOW || scope.drawsUi(key);
 }
 
+/** The window named by the `runInWindow` running now (a key press or a palette row of that
+    window); undefined outside one (an extension, a button, an agent). */
+export function runningInWindow(): string | undefined {
+  return running;
+}
+
 /** Runs `fn` with `key` as the current window (a shortcut pressed in that window). */
 export function runInWindow<T>(key: string, fn: () => T): T {
   const prev = running;

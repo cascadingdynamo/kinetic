@@ -20,6 +20,8 @@ import {
   drawsUi,
   MAIN_WINDOW,
   runInWindow,
+  runningInWindow,
+  uiWindowKey,
   windowKindOf,
 } from "../window-scope.js";
 import { canonicalShortcut, eventToShortcut } from "./keys.js";
@@ -613,10 +615,22 @@ export function runVia(): "palette" | undefined {
  * a command that throws or rejects is reported and this still resolves. `via: "palette"`: the
  * palette ran it (`runVia`).
  */
+/**
+ * The window a run of `c` is checked in (review H1). A key press or a palette row names its own
+ * window (`runInWindow`): a main-window command there does nothing. Any other run (an extension,
+ * a button, an agent) is the app's: a main-window command is checked against main, anything else
+ * where the app's UI shows now (a bare window counts as main).
+ */
+function runWindowOf(c: Command): string {
+  const at = runningInWindow();
+  if (at !== undefined) return at;
+  return c.windows === "main" ? MAIN_WINDOW : uiWindowKey();
+}
+
 export async function runCommand(id: string, opts?: { via?: "palette" }): Promise<void> {
   const c = commands.get(id);
   if (!c) throw new Error(`No command "${id}"`);
-  if (!isAvailable(c)) return;
+  if (!isAvailable(c, runWindowOf(c))) return;
   const report = (e: unknown) => {
     try {
       reportError(c, e);

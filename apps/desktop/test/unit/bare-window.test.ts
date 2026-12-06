@@ -6,10 +6,20 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { getOverlay, openPaletteAsk, setOverlay } from "../../src/ui/commands/overlays.js";
-import { type Command, isAvailable, registerCommand } from "../../src/ui/commands/registry.js";
+import {
+  type Command,
+  isAvailable,
+  registerCommand,
+  runCommand,
+} from "../../src/ui/commands/registry.js";
 import { heldIn, holdClose } from "../../src/ui/look/kit/close-guard.js";
 import { useStore } from "../../src/ui/store.js";
-import { MAIN_WINDOW, setWindowScope, uiWindowKey } from "../../src/ui/window-scope.js";
+import {
+  MAIN_WINDOW,
+  runInWindow,
+  setWindowScope,
+  uiWindowKey,
+} from "../../src/ui/window-scope.js";
 import { standInOverlays } from "./overlay-stand-ins.js";
 
 standInOverlays();
@@ -23,9 +33,9 @@ afterEach(() => {
   off();
   useStore.setState({ toasts: [] });
 });
-const bareCurrent = () => {
+const bareCurrent = (current = BARE) => {
   off = setWindowScope({
-    current: () => BARE,
+    current: () => current,
     kindOf: (k) => (k === MAIN_WINDOW ? MAIN_WINDOW : k.split(":")[0]),
     documentOf: () => undefined,
     drawsUi: (k) => k !== BARE,
@@ -65,5 +75,41 @@ describe("a bare window current (review F1)", () => {
     expect(isAvailable(any, BARE)).toBe(false);
     expect(isAvailable(listed, BARE)).toBe(true);
     expect(isAvailable(any, MAIN_WINDOW)).toBe(true);
+  });
+});
+
+// review H1: a command run by no window's key or palette (an extension, a button, an agent) is
+// the app's: it is checked where the app's UI is, and a main-window command against main
+describe("running a command outside a window's keys and palette (review H1)", () => {
+  const cmd = (id: string, o: Partial<Command> = {}): Command => ({
+    id,
+    title: id,
+    category: "View",
+    run: vi.fn(),
+    ...o,
+  });
+
+  it('an "any" command run while a bare window is current runs', async () => {
+    bareCurrent();
+    const any = cmd("t.h1.any");
+    offs.push(registerCommand(any));
+    await runCommand(any.id);
+    expect(any.run).toHaveBeenCalledOnce();
+  });
+
+  it("a main-window command run while a tool window is current runs", async () => {
+    bareCurrent("settings:1");
+    const main = cmd("t.h1.main", { windows: "main" });
+    offs.push(registerCommand(main));
+    await runCommand(main.id);
+    expect(main.run).toHaveBeenCalledOnce();
+  });
+
+  it("a main-window command from that tool window's own key or palette row does nothing", async () => {
+    bareCurrent("settings:1");
+    const main = cmd("t.h1.mainkey", { windows: "main" });
+    offs.push(registerCommand(main));
+    await runInWindow("settings:1", () => runCommand(main.id));
+    expect(main.run).not.toHaveBeenCalled();
   });
 });
