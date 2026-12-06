@@ -11,7 +11,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { migrateText } from "@kinetic/project";
 import { afterEach, describe, expect, it } from "vitest";
-import { ANIMATIONS_DONE, type AppHarness, EXAMPLE_PROJECT, launchApp } from "./app-harness.js";
+import {
+  ANIMATIONS_DONE,
+  type AppHarness,
+  EXAMPLE_PROJECT,
+  launchApp,
+  press,
+} from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
 
 let app: AppHarness | undefined;
@@ -94,6 +100,42 @@ describe("disk errors keep the edit", () => {
     expect(await a.title()).toBe("hello-short – Kinetic");
     if (SHOTS) writeFileSync(join(SHOTS, "after-retry.png"), await a.capture());
   });
+
+  it.skipIf(noChmod)(
+    "Undo takes a kept edit back with no write while the disk still refuses; Redo keeps it again; Retry writes it",
+    async () => {
+      const { file, a } = await openCopy();
+      const before = readFileSync(file);
+      chmodSync(file, 0o444);
+      files.push(file);
+      expect(await a.ui(EDIT)).toBe(true);
+      await a.whenSettled();
+      expect(await a.ui(UNSAVED)).toBe(1);
+      const PREF = `window.__kineticPreview.store.getState().project.load.project.prefs?.["test.disk.n"] ?? null`;
+      // Ctrl+Z: the screen back, the file untouched, the badge and "(Not Saved)" gone
+      press(a, "Z", ["control"]);
+      await a.waitFor(`${UNSAVED} === 0`, { label: "the kept edit undone" });
+      await a.whenSettled();
+      expect(await a.ui(PREF)).toBe(null);
+      expect(readFileSync(file).equals(before)).toBe(true);
+      expect(await a.ui(`!!${BADGE}`)).toBe(false);
+      expect(await a.title()).toBe("hello-short – Kinetic");
+      // Ctrl+Shift+Z: kept again, unsaved, the badge back
+      press(a, "Z", ["control", "shift"]);
+      await a.waitFor(`${UNSAVED} === 1`, { label: "the kept edit redone" });
+      await a.whenSettled();
+      expect(await a.ui(PREF)).toBe(7);
+      expect(readFileSync(file).equals(before)).toBe(true);
+      expect(await a.ui(`!!${BADGE}`)).toBe(true);
+      expect(await a.title()).toBe("hello-short (Not Saved) – Kinetic");
+      // writable again: Retry Save writes it
+      chmodSync(file, 0o644);
+      await a.ui(`document.querySelector('[data-status="unsaved"] button').click()`);
+      await a.waitFor(`${UNSAVED} === 0`, { label: "the change saved" });
+      await a.whenSettled();
+      expect(JSON.parse(readFileSync(file, "utf8")).prefs).toEqual({ "test.disk.n": 7 });
+    },
+  );
 
   it.skipIf(noChmod)(
     "closing the window with an unsaved edit asks first; Quit Without Saving quits",

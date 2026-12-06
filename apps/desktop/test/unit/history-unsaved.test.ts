@@ -105,7 +105,9 @@ describe("a disk error keeps the change unsaved", () => {
     expect(shownPrefs()).toEqual({ "test.prefs.a": 1 });
     expect(prefs()).toBeUndefined();
     expect(h.unsavedCount()).toBe(1);
-    expect(h.canUndo()).toBe(false);
+    // Undo can take it back on the page alone (no write)
+    expect(h.canUndo()).toBe(true);
+    expect(h.historyEntries()).toHaveLength(0);
     expect(toasts()).toHaveLength(1);
     expect(toasts()[0]?.tone).toBe("bad");
     expect(toasts()[0]?.text.startsWith(what)).toBe(true);
@@ -172,18 +174,21 @@ describe("a disk error keeps the change unsaved", () => {
     expect(prefs()).toEqual({ "test.prefs.x": 9, "test.prefs.a": 1 });
   });
 
-  it("Undo while unsaved saves first; while that fails it does nothing and says why", async () => {
+  it("Undo while the other track's change is kept after this one's saves first; while that fails it does nothing and says why", async () => {
+    // prefs exists first, so the two changes touch separate values
+    file = file.replace('"tracks"', '"prefs": { "test.prefs.z": 0 },\n  "tracks"');
+    h.gatePayload(payload(), (p) => store.useStore.getState().applyPayload(p));
     await h.applyBatch([set("test.prefs.a", 1)], { by: "you" });
     failing = { key: "project.write.diskFull", code: "ENOSPC" };
-    await h.applyBatch([set("test.prefs.a", 2)], { by: "you" });
+    await h.applyBatch([set("test.prefs.b", 2)], { by: "ai" });
     const first = toasts()[0]?.id;
     await h.undo();
-    expect(shownPrefs()).toEqual({ "test.prefs.a": 2 });
+    expect(shownPrefs()).toEqual({ "test.prefs.z": 0, "test.prefs.a": 1, "test.prefs.b": 2 });
     expect(toasts()[0]?.id).not.toBe(first);
     failing = undefined;
     await h.undo();
-    // the unsaved change was written, then undone
-    expect(prefs()).toEqual({ "test.prefs.a": 1 });
+    // the unsaved change was written, then this track's change undone
+    expect(prefs()).toEqual({ "test.prefs.z": 0, "test.prefs.b": 2 });
     expect(h.unsavedCount()).toBe(0);
   });
 
@@ -343,9 +348,12 @@ describe("kept changes and the history (Task 20 review, fix round 1)", () => {
     expect(h.canRedo()).toBe(false);
     failing = undefined;
     await h.redo();
-    expect(prefs()).toEqual({ "test.prefs.x": 2 });
+    // nothing to redo: nothing written, the kept change stays
+    expect(asked).toHaveLength(3);
+    expect(prefs()).toBeUndefined();
     expect(shownPrefs()).toEqual({ "test.prefs.x": 2 });
-    expect(h.unsavedCount()).toBe(0);
+    expect(h.unsavedCount()).toBe(1);
+    expect(await h.retrySave()).toBe(true);
     expect(h.historyEntries().map((e) => e.calls)).toEqual([[set("test.prefs.x", 2)]]);
     await h.undo();
     expect(prefs()).toBeUndefined();
@@ -474,5 +482,87 @@ describe("a vanished project folder is one toast (Task 20 review)", () => {
     expect(toasts()).toHaveLength(1);
     // Output still names the code
     expect(outputLines()).toContainEqual(expect.stringContaining("(ENOENT)"));
+  });
+});
+
+describe("Undo of a kept change (controller ruling)", () => {
+  it("the disk read-only: Undo takes it back with no write, Redo keeps it again, Retry writes it", async () => {
+    failing = { key: "project.write.readOnly", code: "EACCES" };
+    await h.applyBatch([set("test.prefs.a", 1)], { by: "you" });
+    const before = file;
+    expect(h.unsavedCount()).toBe(1);
+    await h.undo();
+    // no write tried, the file as it was, the screen back, nothing unsaved (badge and title clear)
+    expect(asked).toHaveLength(1);
+    expect(file).toBe(before);
+    expect(shownPrefs()).toBeUndefined();
+    expect(h.unsavedCount()).toBe(0);
+    expect(h.canUndo()).toBe(false);
+    expect(h.canRedo()).toBe(true);
+    await h.redo();
+    expect(asked).toHaveLength(1);
+    expect(shownPrefs()).toEqual({ "test.prefs.a": 1 });
+    expect(h.unsavedCount()).toBe(1);
+    expect(h.canRedo()).toBe(false);
+    failing = undefined;
+    expect(await h.retrySave()).toBe(true);
+    expect(prefs()).toEqual({ "test.prefs.a": 1 });
+    expect(h.unsavedCount()).toBe(0);
+    expect(h.historyEntries().map((e) => e.calls)).toEqual([[set("test.prefs.a", 1)]]);
+  });
+
+  it("only the newest kept change, one at a time, in order; Redo puts them back in order", async () => {
+    failing = { key: "project.write.readOnly", code: "EACCES" };
+    await h.applyBatch([set("test.prefs.a", 1)], { by: "you" });
+    await h.applyBatch([set("test.prefs.b", 2)], { by: "you" });
+    await h.undo();
+    expect(shownPrefs()).toEqual({ "test.prefs.a": 1 });
+    expect(h.unsavedCount()).toBe(1);
+    await h.undo();
+    expect(shownPrefs()).toBeUndefined();
+    await h.redo();
+    await h.redo();
+    expect(shownPrefs()).toEqual({ "test.prefs.a": 1, "test.prefs.b": 2 });
+    expect(h.unsavedCount()).toBe(2);
+    failing = undefined;
+    expect(await h.retrySave()).toBe(true);
+    expect(asked.slice(-2)).toEqual([[set("test.prefs.a", 1)], [set("test.prefs.b", 2)]]);
+  });
+
+  it("a new change ends the redo of a kept change Undo took back", async () => {
+    failing = { key: "project.write.readOnly", code: "EACCES" };
+    await h.applyBatch([set("test.prefs.a", 1)], { by: "you" });
+    await h.undo();
+    await h.applyBatch([set("test.prefs.b", 2)], { by: "you" });
+    expect(h.canRedo()).toBe(false);
+    await h.redo();
+    expect(shownPrefs()).toEqual({ "test.prefs.b": 2 });
+    expect(h.unsavedCount()).toBe(1);
+  });
+
+  it("an undone entry and an undone kept change redo newest first", async () => {
+    await h.applyBatch([set("test.prefs.a", 1)], { by: "you" });
+    failing = { key: "project.write.readOnly", code: "EACCES" };
+    await h.applyBatch([set("test.prefs.b", 2)], { by: "you" });
+    await h.undo(); // the kept b, on the page
+    failing = undefined;
+    await h.undo(); // the written a, through main
+    expect(prefs()).toBeUndefined();
+    await h.redo();
+    expect(prefs()).toEqual({ "test.prefs.a": 1 });
+    expect(h.unsavedCount()).toBe(0);
+    await h.redo();
+    expect(shownPrefs()).toEqual({ "test.prefs.a": 1, "test.prefs.b": 2 });
+    expect(h.unsavedCount()).toBe(1);
+  });
+
+  it("the other track's kept change after it: Undo saves first, as before (the order on disk stays)", async () => {
+    failing = { key: "project.write.readOnly", code: "EACCES" };
+    await h.applyBatch([set("test.prefs.a", 1)], { by: "you" });
+    await h.applyBatch([set("test.prefs.b", 2)], { by: "ai" });
+    expect(h.canUndo("others")).toBe(true);
+    await h.undo("you");
+    expect(h.unsavedCount()).toBe(2);
+    expect(shownPrefs()).toEqual({ "test.prefs.a": 1, "test.prefs.b": 2 });
   });
 });

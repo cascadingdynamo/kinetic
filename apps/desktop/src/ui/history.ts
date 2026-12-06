@@ -190,6 +190,10 @@ interface Unsaved {
   shown: Pending;
 }
 let unsaved: Unsaved[] = [];
+/** Kept changes Undo took back without a write (never written, so nothing on disk to undo),
+    oldest first; Redo puts the newest of its track back as kept. `undoneAt`: the clock when
+    undone, to order them among the undone entries. A new change of the track drops its own. */
+let undoneKept: (Unsaved & { undoneAt: number })[] = [];
 /** The last disk error's code, for the ending's message. */
 let unsavedCode = "";
 
@@ -464,12 +468,14 @@ export function applyBatch(calls: OperationCall[], o: BatchOptions): Promise<boo
     if (mine !== era) return false;
     const shown = early ?? runOptimistic(calls, ids);
     const u: Unsaved = { calls, o, at, seq: clock, shown };
+    // a new change on a track ends that track's redo: the kept changes Undo took back too
+    const track = trackOf(o.by);
+    undoneKept = undoneKept.filter((k) => trackOf(k.o.by) !== track);
     // while changes are unsaved this one waits behind them, untried, so the order on disk stays;
     // Retry Save, Undo, Redo and the ending write them (never one more ~2 s try of a held file
     // on every edit)
     if (unsaved.length > 0) {
-      unsaved.push(u);
-      changed();
+      keep(u);
       return true;
     }
     const w = await write(calls, { by: o.by, step: "change" }, mine, shown, ids, keepsChange);
@@ -478,8 +484,7 @@ export function applyBatch(calls: OperationCall[], o: BatchOptions): Promise<boo
     if ("kept" in w) {
       // the project became unsaved: the one toast for it (the badge and title show the state),
       // unless the folder is gone and the reload already said so (one toast for one event)
-      unsaved.push(u);
-      changed();
+      keep(u);
       if (!(w.kept.key === "project.write.gone" && folderGone()))
         useStore.getState().toast(projectWriteText(w.kept), "bad");
       return true;
@@ -490,6 +495,15 @@ export function applyBatch(calls: OperationCall[], o: BatchOptions): Promise<boo
     }
     return true;
   });
+}
+
+/** Keeps `u` unsaved: a new change of its track, so the track's undone entries can't be redone
+    (as when a change is written, `record`). */
+function keep(u: Unsaved): void {
+  const track = trackOf(u.o.by);
+  entries = entries.filter((e) => e.track !== track || e.undoneSeq === undefined);
+  unsaved.push(u);
+  changed();
 }
 
 /** A refusal about the change itself (a bad value, an undo that couldn't be written back): a
@@ -572,6 +586,7 @@ export function retrySave(): Promise<boolean> {
     wrote is an entry, never dropped from the screen). */
 export function discardUnsaved(): Promise<void> {
   return enqueue(async () => {
+    undoneKept = [];
     if (unsaved.length === 0) return;
     for (const u of unsaved.splice(0)) settle(u.shown, false);
     changed();
@@ -704,9 +719,34 @@ async function undoEntries(track: Track, chosen: Entry[], mine: number): Promise
   changed();
 }
 
-/** Takes back the last change on `track`. A refused undo stays, so it can be tried again. */
+/** The track's newest kept change when it is the newest of all (nothing kept after it was run on
+    top of it): Undo takes it back on the page alone. */
+const undoableKept = (track: Track): Unsaved | undefined => {
+  const last = unsaved.at(-1);
+  return last && trackOf(last.o.by) === track ? last : undefined;
+};
+
+/** The newest kept change of `track` Undo took back, when it is the track's next Redo (undone
+    after any undone entry). */
+const redoableKept = (track: Track) => {
+  const k = undoneKept.filter((x) => trackOf(x.o.by) === track).at(-1);
+  const e = redoStack(track).at(-1);
+  return k && (!e || (e.undoneSeq ?? 0) <= k.undoneAt) ? k : undefined;
+};
+
+/** Takes back the last change on `track`. A refused undo stays, so it can be tried again. A kept
+    change (a disk error kept it, never written) is taken back on the page alone: no write, so it
+    works while the disk still fails; its Redo puts it back, kept. */
 export function undo(track: Track = "you"): Promise<void> {
   return enqueueFlip(async () => {
+    const k = undoableKept(track);
+    if (k) {
+      unsaved.pop();
+      settle(k.shown, false);
+      undoneKept.push({ ...k, undoneAt: clock });
+      changed();
+      return;
+    }
     // the unsaved changes first: an undo comes after them on disk too
     if (!(await saveUnsaved(era, { say: true, ask: true }))) return;
     const top = undoStack(track).at(-1);
@@ -730,6 +770,27 @@ export function undoTo(entryId: number): Promise<void> {
 export function redo(track: Track = "you"): Promise<void> {
   return enqueueFlip(async () => {
     const mine = era;
+    const k = redoableKept(track);
+    if (k) {
+      // as any Redo: refused when the other track changed its values since it was undone
+      const mineTouched = keptTouched(k);
+      const since = entries.some(
+        (o) =>
+          o.track !== track &&
+          o.undoneSeq === undefined &&
+          o.seq > k.undoneAt &&
+          touchesOverlap(mineTouched, o.touched),
+      );
+      if (since) {
+        useStore.getState().toast(t("history.redo.changedSince"), "bad");
+        return;
+      }
+      // back as it was: kept, written with the next Retry Save (or Undo, Redo, the ending)
+      undoneKept.splice(undoneKept.indexOf(k), 1);
+      const { undoneAt: _, ...u } = k;
+      keep({ ...u, shown: runOptimistic(k.calls, k.shown.ids) });
+      return;
+    }
     if (!redoStack(track).at(-1)) return;
     // the unsaved changes first; a kept change of this track, once written, ends its redo (as
     // any new change does), so the entry is read only after them
@@ -790,10 +851,11 @@ export function undoAuthors(): ChangeBy[] {
 }
 
 export function canUndo(track: Track = "you"): boolean {
-  return undoStack(track).length > 0;
+  return undoStack(track).length > 0 || undoableKept(track) !== undefined;
 }
 
 export function canRedo(track: Track = "you"): boolean {
+  if (redoableKept(track)) return true;
   // a kept change of this track ends its redo once written, as a saved one does now
   return redoStack(track).length > 0 && !unsaved.some((u) => trackOf(u.o.by) === track);
 }
@@ -805,6 +867,7 @@ export function clearHistory(): void {
   entries = [];
   pending = [];
   unsaved = [];
+  undoneKept = [];
   unsavedCode = "";
   base = undefined;
   held = undefined;
