@@ -297,7 +297,7 @@ export function nudgeCall(m: TimelineModel, clip: string, by: number): Operation
   const at = editable(m, clip);
   if (!at) return null;
   const { c, t } = at;
-  const from = nearestFreeStart(othersOn(t, c), c.end - c.from, wholeFrame(c.from + by));
+  const from = nearestFreeStart(othersOn(t, c), c.end - c.from, wholeFrame(c.from + by), c.lead);
   return moveCall(c, t, t, from);
 }
 
@@ -343,5 +343,5 @@ export function moveToTrackCall(m: TimelineModel, clip: string, dir: 1 | -1): Op
   while (i !== undefined && !mayGoOnto(t, m.tracks[i])) i = stepTrack(m, i, dir, t.kind);
   const onto = i === undefined ? undefined : m.tracks[i];
   if (!onto) return null;
-  return moveCall(c, t, onto, nearestFreeStart(othersOn(onto, c), c.end - c.from, c.from));
+  return moveCall(c, t, onto, nearestFreeStart(othersOn(onto, c), c.end - c.from, c.from, c.lead));
 }

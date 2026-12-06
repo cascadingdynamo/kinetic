@@ -11,7 +11,8 @@ import { describeOperation, testContext } from "./operation-kit.js";
 type Obj = Record<string, unknown>;
 
 /**
- * t1: c1 0–30 and c2 30–60 side by side (c2 with keys), c3 100–110; t2: c4 0–20; t3 empty;
+ * t1: c1 0–30 and c2 30–60 side by side (c2 with keys), c3 100–110 (a key 5 frames before its
+ * start); t2: c4 0–20; t3 empty;
  * a4 (audio): s1 0–40; t5 (locked): c9 0–10.
  */
 function doc(): ProjectDoc {
@@ -25,7 +26,9 @@ function doc(): ProjectDoc {
       clips: [
         clip("c1", 0, 30),
         clip("c2", 30, 30, { transform: { x: { keyframes: [kf("k1", 30, 0), kf("k2", 59, 9)] } } }),
-        clip("c3", 100, 10),
+        clip("c3", 100, 10, {
+          transform: { y: { keyframes: [kf("k3", 95, 0), kf("k4", 105, 9)] } },
+        }),
       ],
     },
     { id: "t2", name: "Over", kind: "visual", clips: [clip("c4", 0, 20)] },
@@ -131,6 +134,16 @@ describe("moveClips's refusals", () => {
     if (!("refusal" in r)) throw new Error("not refused");
     // by 50 puts c2 at 80–110, over c3 (100–110): by 40 is the latest that fits, by 110 the next
     expect(r.refusal).toMatchObject({ code: "clip.overlap", field: "by", accepted: 40 });
+  });
+  it("counts a key before a clip's start: it may not go before frame 0 either", () => {
+    const r = applyOperation(
+      doc(),
+      { type: "moveClips", payload: { clips: ["c3"], by: -100 } },
+      ctx(),
+    );
+    if (!("refusal" in r)) throw new Error("not refused");
+    // c3's key k3 sits at 95, so by -95 at most; c1 and c2 hold 0–60, so by -40 is what fits
+    expect(r.refusal).toMatchObject({ code: "moveClips.beforeZero", field: "by", accepted: -40 });
   });
   it("past the first or last track names the steps every clip can take", () => {
     const r = applyOperation(

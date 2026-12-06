@@ -309,6 +309,27 @@ describeOperation(moveClip, {
   ],
 });
 
+describe("moveClip and a key before the clip's start", () => {
+  it("refuses a start that would put the key before frame 0, naming the nearest that fits", () => {
+    // c2 (60–90) has k1 at 50, 10 frames before its start: it starts at 10 at the earliest,
+    // and c1 holds 0–30, so 30 is the nearest free start for it
+    const r = applyOperation(
+      doc(),
+      { type: "moveClip", payload: { clip: "c2", from: 5 } },
+      testContext(),
+    );
+    if (!("refusal" in r)) throw new Error("not refused");
+    expect(r.refusal).toMatchObject({ field: "from", accepted: 30 });
+    expect(r.problem).toMatch(/before frame 0/);
+    const ok = applyOperation(
+      doc(),
+      { type: "moveClip", payload: { clip: "c2", from: 30 } },
+      testContext(),
+    );
+    expect("doc" in ok).toBe(true);
+  });
+});
+
 describeOperation(trimClip, {
   applies: [
     {

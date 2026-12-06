@@ -163,6 +163,21 @@ describe("move", () => {
     const d = moveDrag(m, { clip: "b", from: 21, lane: 0 }, { ...on, playhead: 20 });
     expect(d).toMatchObject({ wanted: 20, from: 30, to: null });
   });
+  it("keeps a key before the clip's start at frame 0 or later, as the refusal does", () => {
+    // d (40–50) with a key at 35, left there by a trim: d starts at 5 at the earliest
+    const doc = timelineDoc();
+    const over = (doc.tracks as { clips: Record<string, unknown>[] }[])[1];
+    const d0 = over?.clips[0] as Record<string, unknown>;
+    d0.transform = { x: { keyframes: [{ id: "kd", frame: 35, value: 0 }] } };
+    const mm = buildTimeline(doc);
+    expect(mm.clips.get("d")?.lead).toBe(5);
+    const d = moveDrag(mm, { clip: "d", from: 0, lane: 1 }, off);
+    expect(d?.from).toBe(5);
+    const r = applyOperation(doc, { type: "moveClip", payload: { clip: "d", from: 0 } }, ctx());
+    expect("refusal" in r && r.refusal.accepted).toBe(5);
+    expect(nudgeCall(mm, "d", -45)?.payload).toMatchObject({ from: 5 });
+    expect(applied(doc, d?.call ?? null)).toBeTruthy();
+  });
   it("keeps clear of the frames an unreadable clip takes up, as the refusal does", () => {
     const doc = timelineDoc();
     const over = (doc.tracks as { clips: Record<string, unknown>[] }[])[1];
@@ -490,8 +505,6 @@ describe("whole frames everywhere, and never a refusal (property)", () => {
     const applies = (doc: ProjectDoc, call: OperationCall | null | undefined, at: string) => {
       if (!call) return;
       const got = applyOperation(doc, call, ctx());
-      // the one known gap: a key before its clip's start can be pushed before frame 0 (Task 27C)
-      if ("problem" in got && /would be before frame 0/.test(got.problem)) return;
       if ("problem" in got)
         throw new Error(`${at}: ${JSON.stringify(call)} refused: ${got.problem}`);
     };
