@@ -27,6 +27,16 @@ export const history = {
     slot: "aria",
     note: "Accessible name of a change in the History list. {name}: what the change did ('Move Clip'); {source}: who made it ('You', 'Agent: Claude', 'Another program'); {time}: the clock time it was made ('12:04').",
   },
+  "history.row.tip": {
+    text: "{name} at {time}",
+    slot: "tooltip",
+    note: "Tooltip of a change's name in the History list, shown only when the name is cut short or the panel is too narrow for the time. Placeholders as in the row's name.",
+  },
+  "history.toolbar": {
+    text: "Undo Buttons",
+    slot: "aria",
+    note: "Accessible name of the History panel's toolbar: its Undo and Undo Others' Change buttons.",
+  },
   "history.row.undone": {
     text: "{name} at {time}, {source}, undone",
     slot: "status",

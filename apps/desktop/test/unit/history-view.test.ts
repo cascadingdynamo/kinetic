@@ -1,16 +1,20 @@
 /**
  * The History panel's rows (`ui/panels/history/history-view.ts`, Task 23 Part 2): one timeline of
  * both tracks, newest first; each row's source (icon kind and name, agent names from `agentOf`),
- * its name, and which rows a click on one would undo (its track back to it, as `undoTo` does).
+ * its name, its clock time, and the rows held in place while the pointer or the keyboard is in the
+ * list (arrivals and removals wait until it leaves).
  */
 import { describe, expect, it } from "vitest";
 import type { Entry } from "../../src/ui/history.js";
 import {
   entryName,
+  type HistoryRow,
+  heldRows,
   historyRows,
+  rowTime,
   sourceName,
   sourceOf,
-  wouldUndo,
+  timeChars,
 } from "../../src/ui/panels/history/history-view.js";
 
 let nextId = 1;
@@ -107,20 +111,32 @@ describe("historyRows", () => {
   });
 });
 
-describe("wouldUndo", () => {
-  it("is the entry and every later done one on its track, never the other track's", () => {
-    const a = entry({ by: "you", seq: 1 });
-    const b = entry({ by: "agent:Claude", seq: 2 });
-    const c = entry({ by: "you", seq: 3 });
-    const d = entry({ by: "you", seq: 5, undoneSeq: 6 });
-    const all = [a, b, c, d];
-    expect([...wouldUndo(all, a.id)].sort()).toEqual([a.id, c.id].sort());
-    expect([...wouldUndo(all, b.id)]).toEqual([b.id]);
+describe("rowTime and timeChars", () => {
+  it("writes the hour without a leading zero, and reserves the widest time of the format", () => {
+    const nine = new Date(2026, 11, 6, 9, 5).getTime();
+    expect(rowTime(nine)).toMatch(/^9:05\sAM$/);
+    // "12:59 PM": the widest a time of this format gets
+    expect(timeChars()).toBe(8);
   });
+});
 
-  it("is nothing for an undone entry or an unknown id", () => {
-    const d = entry({ by: "you", seq: 5, undoneSeq: 6 });
-    expect(wouldUndo([d], d.id).size).toBe(0);
-    expect(wouldUndo([d], 999).size).toBe(0);
+describe("heldRows", () => {
+  const row = (id: number, done = true): HistoryRow => ({
+    id,
+    track: "you",
+    source: "you",
+    sourceName: "You" as never,
+    name: `Change ${id}` as never,
+    at: 0,
+    done,
+  });
+  it("keeps the shown rows in their places: an arrival waits, a removed row stays, not a control", () => {
+    const shown = [row(3), row(2, false), row(1)];
+    // an agent's change arrived (4) and a new change of yours dropped your undone row (2)
+    const live = [row(4), row(3), row(1, false)];
+    expect(heldRows(shown, live)).toEqual([row(3), row(2, false), row(1, false)]);
+  });
+  it("a removed row that was done shows undone: there is nothing to choose any more", () => {
+    expect(heldRows([row(2), row(1)], [row(1)])).toEqual([row(2, false), row(1)]);
   });
 });

@@ -1,8 +1,10 @@
 /**
  * The History panel in the real window (Task 23 Part 2; look picks H1 B, H2 A): both tracks in one
  * list, newest first, each row naming its source; the toolbar's Undo and Undo Others' Change,
- * disabled while their track is empty; focusing or pointing at a row strikes through what choosing
- * it would undo, and choosing it undoes its track back to it in one step. No row moves meanwhile.
+ * disabled while their track is empty; the keyboard on a row, or the pointer, strikes through what
+ * choosing it would undo, and choosing it undoes its track back to it in one step. No row moves
+ * meanwhile: a change that arrives while the pointer or the keyboard is in the list waits until it
+ * leaves. The list is one tab stop with arrow keys; a cut name shows its words in a tooltip.
  */
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -11,7 +13,7 @@ import { migrateText } from "@kinetic/project";
 import { afterEach, describe, expect, it } from "vitest";
 import { copyExample } from "../helpers/example.js";
 import { expectSamePx } from "../helpers/same-px.js";
-import { type AppHarness, launchApp } from "./app-harness.js";
+import { type AppHarness, clickOn, launchApp, press, tabInto } from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
 
 let app: AppHarness | undefined;
@@ -30,10 +32,30 @@ const L = "window.__kineticLayout";
 const ROWS = "[...document.querySelectorAll('[data-panel-body=history] .k-history-row')]";
 const ROW_STATE = `${ROWS}.map((r) => [r.dataset.track, r.dataset.done, r.dataset.struck ?? ""])`;
 const ROW_BOXES = `${ROWS}.map((r) => { const b = r.getBoundingClientRect(); return [b.left, b.top, b.width, b.height]; })`;
+const LIST = "[data-panel-body=history] .k-history-scroll";
+const PLAYING = "window.__kineticPreview.store.getState().playback.playing";
 const UNDO = (track: string) =>
   `document.querySelector('[data-panel-body=history] [data-history-undo=${track}]')`;
 const set = (id: string, value: number, by: string) =>
   `${H}.applyBatch([{ type: "setProjectPref", payload: { id: "test.hist.${id}", value: ${value} } }], { by: ${JSON.stringify(by)} })`;
+
+/** Rests the real pointer on the centre of `js`'s element (window coordinates: zoomed). */
+async function pointAt(a: AppHarness, js: string): Promise<{ x: number; y: number }> {
+  const c = (await a.ui(`(() => { const r = (${js}).getBoundingClientRect();
+    return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`)) as { x: number; y: number };
+  const zoom = await a.zoom();
+  const at = { x: Math.round(c.x * zoom), y: Math.round(c.y * zoom) };
+  a.input({ type: "mouseMove", ...at });
+  await a.settle();
+  return at;
+}
+
+/** The id of the History row under a window point. */
+async function rowAt(a: AppHarness, at: { x: number; y: number }): Promise<unknown> {
+  const z = await a.zoom();
+  return a.ui(`document.elementFromPoint(${at.x / z}, ${at.y / z})
+    ?.closest('.k-history-row')?.dataset.historyId ?? null`);
+}
 
 async function openWithHistory(): Promise<AppHarness> {
   const dir = mkdtempSync(join(tmpdir(), "kinetic-history-"));
@@ -91,10 +113,18 @@ describe("History panel", () => {
     ).toBe("Choose a change to undo it and the later ones on its side.");
     expect(await a.ui(`!${UNDO("you")}.disabled && !${UNDO("others")}.disabled`)).toBe(true);
 
-    // focusing the oldest of yours strikes through it and your later one, never the agent's
+    // the list is one tab stop, on the newest row; the arrow keys move between rows
     const before = await a.ui(ROW_BOXES);
-    await a.ui(`${ROWS}[2].querySelector('button').focus(), 0`);
+    await tabInto(a, LIST);
+    expect(await a.ui(`document.activeElement === ${ROWS}[0].querySelector('button')`)).toBe(true);
+    expect(await a.ui(`${ROWS}.map((r) => r.querySelector('button').tabIndex)`)).toEqual([
+      0, -1, -1,
+    ]);
+    press(a, "Down");
+    press(a, "Down");
+    // the keyboard on the oldest of yours strikes through it and your later one, never the agent's
     await a.waitFor(`${ROWS}[2].dataset.struck === "true"`, { label: "the row struck" });
+    expect(await a.ui(`document.activeElement === ${ROWS}[2].querySelector('button')`)).toBe(true);
     expect(await a.ui(ROW_STATE)).toEqual([
       ["you", "true", "true"],
       ["others", "true", ""],
@@ -102,8 +132,8 @@ describe("History panel", () => {
     ]);
     expectSamePx(await a.ui(ROW_BOXES), before, "rows while one is aimed at");
 
-    // choosing it undoes both of yours in one step; the rows stay, undone, in place
-    await a.ui(`${ROWS}[2].querySelector('button').click(), 0`);
+    // Enter chooses it: both of yours undone in one step; the rows stay, undone, in place
+    press(a, "Enter");
     await a.waitFor(`${H}.entries().filter((e) => e.by === "you" && !e.done).length === 2`, {
       label: "your two changes undone",
     });
@@ -125,5 +155,105 @@ describe("History panel", () => {
     await a.waitFor(`${H}.entries().every((e) => !e.done)`, { label: "every change undone" });
     await a.waitFor(`${UNDO("others")}.disabled`, { label: "Undo Others' Change disabled" });
     expectSamePx(await a.ui(ROW_BOXES), before, "rows after Undo Others' Change");
+  });
+
+  it("after a click nothing stays struck, and Space plays without undoing", async () => {
+    const a = await openWithHistory();
+    expect(await a.ui(set("a", 1, "you"))).toBe(true);
+    expect(await a.ui(set("b", 1, "agent:Claude"))).toBe(true);
+    expect(await a.ui(set("c", 1, "you"))).toBe(true);
+    await a.whenSettled();
+    await a.waitFor(`${ROWS}.length === 3`, { label: "three rows" });
+
+    // the real pointer on the oldest of yours strikes it and your later one
+    await pointAt(a, `${ROWS}[2]`);
+    await a.waitFor(`${ROWS}[2].dataset.struck === "true"`, { label: "the pointed-at row struck" });
+    expect(await a.ui(ROW_STATE)).toEqual([
+      ["you", "true", "true"],
+      ["others", "true", ""],
+      ["you", "true", "true"],
+    ]);
+
+    // a click undoes them; the keyboard's focus moves on, but nothing points at the agent's row,
+    // so nothing is struck there
+    await clickOn(a, { js: `${ROWS}[2].querySelector('button')` });
+    await a.waitFor(`${H}.entries().filter((e) => e.by === "you" && !e.done).length === 2`, {
+      label: "your two changes undone",
+    });
+    await a.whenSettled();
+    expect(await a.ui(ROW_STATE)).toEqual([
+      ["you", "false", ""],
+      ["others", "true", ""],
+      ["you", "false", ""],
+    ]);
+
+    // after a mouse click, Space plays: the focused row is not chosen
+    const count = await a.ui(`${H}.entries().filter((e) => e.done).length`);
+    press(a, "Space");
+    await a.waitFor(PLAYING, { label: "playing" });
+    await a.ui("window.__kineticPreview.store.getState().pause(), 0");
+    await a.whenSettled();
+    expect(await a.ui(`${H}.entries().filter((e) => e.done).length`)).toBe(count);
+  });
+
+  it("a change that arrives under the pointer waits until it leaves the list: no row moves", async () => {
+    const a = await openWithHistory();
+    for (const [id, by] of [
+      ["a", "you"],
+      ["b", "agent:Claude"],
+      ["c", "you"],
+      ["d", "agent:Claude"],
+    ] as const)
+      expect(await a.ui(set(id, 1, by))).toBe(true);
+    // your newest undone: a new change of yours drops it
+    await a.ui(`${UNDO("you")}.click(), 0`);
+    await a.waitFor(`${H}.entries().filter((e) => !e.done).length === 1`, { label: "one undone" });
+    await a.whenSettled();
+    await a.waitFor(`${ROWS}.length === 4`, { label: "four rows" });
+
+    const at = await pointAt(a, `${ROWS}[2]`);
+    const under = await rowAt(a, at);
+    expect(under).not.toBe(null);
+    const before = await a.ui(ROW_BOXES);
+    const ids = await a.ui(`${ROWS}.map((r) => r.dataset.historyId)`);
+
+    // an agent's change arrives and a change of yours drops your undone row
+    expect(await a.ui(set("e", 1, "agent:Claude"))).toBe(true);
+    expect(await a.ui(set("f", 1, "you"))).toBe(true);
+    await a.waitFor(`${H}.entries().length === 5`, { label: "the history changed" });
+    await a.whenSettled();
+    expect(await a.ui(`${ROWS}.map((r) => r.dataset.historyId)`)).toEqual(ids);
+    expect(await rowAt(a, at)).toBe(under);
+    expectSamePx(await a.ui(ROW_BOXES), before, "rows while the pointer is in the list");
+
+    // the pointer leaves: the list shows them
+    await pointAt(a, UNDO("you"));
+    await a.waitFor(`${ROWS}.length === 5`, { label: "the held changes shown" });
+    expect(await a.ui(`${ROWS}.map((r) => [r.dataset.track, r.dataset.done])`)).toEqual([
+      ["you", "true"],
+      ["others", "true"],
+      ["others", "true"],
+      ["others", "true"],
+      ["you", "true"],
+    ]);
+  });
+
+  it("a narrow panel gives the time's room to the name, and a cut name shows its words", async () => {
+    const a = await openWithHistory();
+    expect(await a.ui(set("a", 1, "agent:Claude"))).toBe(true);
+    await a.whenSettled();
+    await a.waitFor(`${ROWS}.length === 1`, { label: "one row" });
+    const TIME = `${ROWS}[0].querySelector('.k-history-time')`;
+    const NAME = `${ROWS}[0].querySelector('.k-history-name')`;
+    expect(await a.ui(`${TIME}.getBoundingClientRect().width > 0`)).toBe(true);
+
+    await a.ui(`document.querySelector('[data-panel-body=history]').style.width = '180px', 0`);
+    await a.waitFor(`${TIME}.getBoundingClientRect().width === 0`, { label: "the time gives way" });
+    await a.waitFor(`${NAME}.scrollWidth > ${NAME}.clientWidth`, { label: "the name is cut" });
+    await pointAt(a, NAME);
+    await a.waitFor("!!document.querySelector('[role=tooltip]')", { label: "the name's tooltip" });
+    expect(await a.ui("document.querySelector('[role=tooltip]').textContent")).toMatch(
+      /^Change Project Setting at \d{1,2}:\d{2}/,
+    );
   });
 });

@@ -1,8 +1,9 @@
 /**
  * What the History panel shows, from the history's entries (ui/history.ts): one timeline of both
  * tracks, newest first; each row's source (you, an agent by its name, another program, an
- * extension), its name, and which rows choosing one would undo (its track back to it, the rule
- * `undoTo` follows). Pure, so it is tested without a window.
+ * extension), its name and clock time, and the rows held in place while the pointer or the keyboard
+ * is in the list. Which rows choosing one would undo is `undoToReach` (ui/history.ts), the rule
+ * `undoTo` follows. Pure, so it is tested without a window.
  */
 import { currentLocale, t, type UiText, userText } from "../../../shared/strings/index.js";
 import { agentOf, type ChangeBy, type Entry, type Track } from "../../history.js";
@@ -95,20 +96,31 @@ export function historyRows(entries: readonly Entry[]): HistoryRow[] {
   }));
 }
 
-/** The ids choosing entry `id` would undo: it and every later done entry of its track. */
-export function wouldUndo(entries: readonly Entry[], id: number): Set<number> {
-  const target = entries.find((e) => e.id === id && e.undoneSeq === undefined);
-  if (!target) return new Set();
-  return new Set(
-    entries
-      .filter((e) => e.track === target.track && e.undoneSeq === undefined && e.seq >= target.seq)
-      .map((e) => e.id),
-  );
+/**
+ * The rows to show while the pointer or the keyboard is in the list: the rows shown, in their
+ * places, with each one's state now. A change that arrived waits; a row that went (a new change
+ * dropped an undone one) stays, as not a control, so no row moves under the pointer. The panel
+ * shows `live` again once the pointer and the keyboard leave.
+ */
+export function heldRows(shown: readonly HistoryRow[], live: readonly HistoryRow[]): HistoryRow[] {
+  const now = new Map(live.map((r) => [r.id, r]));
+  return shown.map((r) => now.get(r.id) ?? (r.done ? { ...r, done: false } : r));
 }
 
-/** A row's clock time in the current language ("12:04"). */
+const timeFormat = () =>
+  new Intl.DateTimeFormat(currentLocale(), { hour: "numeric", minute: "2-digit" });
+
+/** A row's clock time in the current language ("9:04 AM", "09:04" where clocks write it so). */
 export function rowTime(at: number): UiText<"data"> {
-  return userText(
-    new Intl.DateTimeFormat(currentLocale(), { hour: "2-digit", minute: "2-digit" }).format(at),
+  return userText(timeFormat().format(at));
+}
+
+/** The characters the widest time of the current language's format takes ("12:59 PM": 8, "23:59":
+    5): the time column's width, so it holds no more room than its format needs. */
+export function timeChars(): number {
+  const f = timeFormat();
+  return Math.max(
+    f.format(new Date(2026, 0, 1, 12, 59)).length,
+    f.format(new Date(2026, 0, 1, 23, 59)).length,
   );
 }
