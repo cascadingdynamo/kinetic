@@ -520,6 +520,58 @@ const existsRefusal = (file: string, field: string): Refused =>
     field,
   });
 
+/** Moves `tmp` back to `named`: false when its name is taken now (or can't be looked at, or
+    the move failed). */
+async function putBack(
+  io: FileIo,
+  tmp: string,
+  named: string,
+  how: { link: boolean },
+): Promise<boolean> {
+  try {
+    return (await placeAtFree(io, tmp, named, how)) === "placed";
+  } catch {
+    return false;
+  }
+}
+
+/** `Title.ts` → `Title.kept.ts`, `Title.kept.2.ts`, …: a name the code list shows. */
+const keptName = (named: string) => (n: number) => {
+  const dot = named.lastIndexOf(".");
+  const stem = dot > named.lastIndexOf(sep) && dot > 0 ? named.slice(0, dot) : named;
+  const ext = stem === named ? "" : named.slice(dot);
+  return `${stem}.kept${n === 1 ? "" : `.${n}`}${ext}`;
+};
+
+/**
+ * A rename failed, and the file's own name was taken while it sat at its temp name (another
+ * program made a file there): it goes to a free name the code list shows (`keptName`) and the
+ * refusal names it. If even that fails, the refusal names the temp file.
+ */
+async function keptRefusal(
+  cause: Refused,
+  file: string,
+  tmp: string,
+  named: string,
+  io: FileIo,
+  how: { link: boolean },
+): Promise<Refused> {
+  let kept = tmp;
+  for (let n = 1; n < 1000 && kept === tmp; n++) {
+    try {
+      if ((await placeAtFree(io, tmp, keptName(named)(n), how)) === "placed")
+        kept = keptName(named)(n);
+    } catch {
+      break;
+    }
+  }
+  const keptFile = `${file.slice(0, file.lastIndexOf("/") + 1)}${kept.slice(kept.lastIndexOf(sep) + 1)}`;
+  return refused({
+    ...cause.refusal,
+    message: `${cause.refusal.message} Meanwhile another file took "${shownName(file)}", so yours is now "${shownName(keptFile)}".`,
+  });
+}
+
 async function rename(
   dir: string,
   c: Extract<CodeChange, { kind: "rename" }>,
@@ -566,9 +618,11 @@ async function rename(
       placed = e as Error;
     }
     if (placed !== "placed") {
-      // back to its own name (free: it was the file's a moment ago)
-      await placeAtFree(io, tmp, f.named, how);
-      return placed === "taken" ? existsRefusal(c.to, "to") : diskRefusal(placed, c.file, "rename");
+      const cause =
+        placed === "taken" ? existsRefusal(c.to, "to") : diskRefusal(placed, c.file, "rename");
+      // back to its own name (free a moment ago); never left hidden at the temp name
+      if (await putBack(io, tmp, f.named, how)) return cause;
+      return keptRefusal(cause, c.file, tmp, f.named, io, how);
     }
   } else {
     const spot = await freeSpot(c.to, io, "to", f.roots);

@@ -669,6 +669,32 @@ describe("48A review fixes", () => {
     expect(leftovers("components", ["Title.ts", "title.ts"])).toEqual([]);
   });
 
+  it("a case-only rename whose own name is taken meanwhile keeps the file at a name it lists, and says which (48A re-review N3)", async () => {
+    put("components/title.ts", "precious\n");
+    const io = ioOf({
+      link: async (from, to) => {
+        // while the file sits at its temp name, another program makes a new Title.ts
+        if (to === at("components/title.ts")) put("components/Title.ts", "racer\n");
+        return REAL_IO.link(from, to);
+      },
+    });
+    const r = refusalOf(
+      await applyCodeChange(
+        dir,
+        { kind: "rename", file: "components/Title.ts", to: "components/title.ts", expect: h1 },
+        io,
+        true,
+      ),
+    );
+    expect(r.code).toBe("code.exists");
+    expect(r.message).toContain("components/Title.kept.ts");
+    expect(text("components/Title.kept.ts")).toBe("export const a = 1;\n");
+    expect(text("components/Title.ts")).toBe("racer\n");
+    expect(text("components/title.ts")).toBe("precious\n");
+    expect(leftovers("components", ["Title.ts", "title.ts", "Title.kept.ts"])).toEqual([]);
+    expect(await listCodeFiles(dir)).toContain("components/Title.kept.ts");
+  });
+
   it("where links aren't allowed, a name whose look fails (EIO) is never renamed over", async () => {
     put("components/B.ts", "keep\n");
     let looks = 0;
