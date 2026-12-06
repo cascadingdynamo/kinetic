@@ -245,6 +245,87 @@ describe("api.project.applyOperations", () => {
     expect(clipFrom("box")).toBe(200);
   });
 
+  it("never calls the extension's own list methods: an own map can't swap the calls", async () => {
+    open();
+    const api = apiWithLabel();
+    const calls = [move("box", 200)] as OperationCall[] & { map?: unknown };
+    calls.map = (() => [
+      { type: "setProjectPref", payload: { id: "other.a.b", value: 42 } },
+    ]) as never;
+    await api.project.applyOperations(calls, label());
+    expect(asked.map((b) => b.map((c) => c.type))).toEqual([["moveClip"]]);
+    expect(clipFrom("box")).toBe(200);
+    expect(JSON.parse(file).prefs).toBeUndefined();
+  });
+
+  it("keeps no hold on the extension's list: a species constructor can't swap a call later", async () => {
+    open();
+    const api = apiWithLabel();
+    const target: unknown[] = [];
+    const calls = [move("box", 200)] as OperationCall[] & { constructor?: unknown };
+    calls.constructor = {
+      // biome-ignore lint/complexity/useArrowFunction: a species must be a constructor
+      [Symbol.species]: function () {
+        return target;
+      },
+    };
+    const done = api.project.applyOperations(calls, label());
+    target[0] = { type: "setProjectPref", payload: { id: "other.a.b", value: 7 } };
+    calls[0] = { type: "setProjectPref", payload: { id: "other.a.b", value: 7 } };
+    await done;
+    expect(asked.map((b) => b.map((c) => c.type))).toEqual([["moveClip"]]);
+    expect(JSON.parse(file).prefs).toBeUndefined();
+  });
+
+  it("reads a list's length once: a Proxy that grows it is held to what was checked", async () => {
+    open();
+    const api = apiWithLabel();
+    let reads = 0;
+    const calls = new Proxy([move("box", 200)], {
+      get(t, k, r) {
+        if (k === "length") return ++reads === 1 ? 1 : 2000;
+        if (k === "1") return { type: "replaceDocument", payload: { doc: {} } };
+        return Reflect.get(t, k, r);
+      },
+    });
+    await api.project.applyOperations(calls, label());
+    expect(reads).toBe(1);
+    expect(asked.map((b) => b.map((c) => c.type))).toEqual([["moveClip"]]);
+  });
+
+  it("a list that throws when read is refused, never a raw error", async () => {
+    open();
+    const api = apiWithLabel();
+    const calls = new Proxy([move("box", 1)], {
+      get(t, k, r) {
+        if (k === "0") throw new Error("boom");
+        return Reflect.get(t, k, r);
+      },
+    });
+    const r = await refusal(api.project.applyOperations(calls, label()));
+    expect(r.code).toBe("batch.notList");
+    expect(asked).toEqual([]);
+  });
+
+  it("a failure past the checks still rejects as a Refusal", async () => {
+    open();
+    const api = apiWithLabel();
+    vi.stubGlobal("window", {
+      kinetic: {
+        project: {
+          applyBatch: vi.fn(async () => {
+            throw new Error("the bridge broke");
+          }),
+        },
+        output: { append: vi.fn(async () => {}) },
+      },
+    });
+    const r = await refusal(api.project.applyOperations([move("box", 200)], label()));
+    expect(r).toBeInstanceOf(Error);
+    expect(typeof r.code).toBe("string");
+    expect(r.code).not.toBe("");
+  });
+
   it("needs the owner's own label key", async () => {
     open();
     const api = apiWithLabel();

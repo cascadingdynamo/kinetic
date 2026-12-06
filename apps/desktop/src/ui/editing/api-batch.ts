@@ -10,6 +10,7 @@ import {
   publicOperationTypes,
   type Refusal,
 } from "@kinetic/project";
+import { copyList } from "../extension-api/copy-list.js";
 import type { ApiRefusal } from "../extension-api/index.js";
 
 const obj = (v: unknown): Record<string, unknown> | null =>
@@ -25,6 +26,12 @@ export const badLabel = (owner: string): Refusal => ({
   code: "batch.badLabel",
   message: `Name the change with { label: "${owner}.<key>" }, a strings key of the owner's with English text`,
   field: "label",
+});
+
+/** A batch that failed past the checks (the bridge, main), as a refusal. */
+export const batchFailed = (e: unknown): Refusal => ({
+  code: "batch.failed",
+  message: `The change failed: ${e instanceof Error ? e.message : String(e)}`,
 });
 
 /** The most calls one `applyOperations` batch may hold. */
@@ -46,25 +53,36 @@ export function refusalError(r: Refusal & { index?: number }): Error & ApiRefusa
  * (project settings go through `settings.set`, which checks the setting's owner and kind).
  */
 export function checkedCalls(calls: unknown): OperationCall[] {
-  if (!Array.isArray(calls))
+  // one copy, by index, before anything else: the extension's list is never read again
+  const copy = copyList(calls, MAX_BATCH);
+  if ("problem" in copy && copy.problem === "tooLong")
+    throw refusalError({
+      code: "batch.tooLong",
+      message: `A batch has at most ${MAX_BATCH} calls; this one has ${copy.length}`,
+    });
+  if ("problem" in copy)
     throw refusalError({
       code: "batch.notList",
       message: "The calls must be a list, each { type: <operation>, payload: { … } }",
     });
-  if (calls.length === 0)
+  const list = copy.list;
+  if (list.length === 0)
     throw refusalError({
       code: "batch.empty",
       message: "The batch has no calls: nothing to apply",
     });
-  if (calls.length > MAX_BATCH)
-    throw refusalError({
-      code: "batch.tooLong",
-      message: `A batch has at most ${MAX_BATCH} calls; this one has ${calls.length}`,
-    });
   const pub = publicOperationTypes();
-  return calls.map((item, index) => {
+  return list.map((item, index) => {
     const o = obj(item);
-    const type = o?.type;
+    // each member read once; a getter that throws makes it no call
+    let type: unknown;
+    let payload: unknown;
+    try {
+      type = o?.type;
+      payload = o?.payload;
+    } catch {
+      type = undefined;
+    }
     if (!o || typeof type !== "string")
       throw refusalError({
         code: "batch.notCall",
@@ -89,7 +107,6 @@ export function checkedCalls(calls: unknown): OperationCall[] {
         index,
       });
     }
-    const payload = o.payload;
     if (!obj(payload))
       throw refusalError({
         code: "batch.noPayload",

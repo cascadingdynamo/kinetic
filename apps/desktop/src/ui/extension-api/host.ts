@@ -43,7 +43,13 @@ import {
   registerExtensionCommand,
   runCommand,
 } from "../commands/registry.js";
-import { badLabel, checkedCalls, READ_ONLY, refusalError } from "../editing/api-batch.js";
+import {
+  badLabel,
+  batchFailed,
+  checkedCalls,
+  READ_ONLY,
+  refusalError,
+} from "../editing/api-batch.js";
 import { BUILT_IN_EXTENSIONS } from "../extensions/index.js";
 import {
   applyBatchResult,
@@ -76,6 +82,7 @@ import {
 import { registerStatusItem, statusItems } from "../shell/status-items.js";
 import { type StoreState, useStore } from "../store.js";
 import { videoSizeOf } from "../video-size.js";
+import { copyList } from "./copy-list.js";
 import {
   type ApiAsset,
   type ApiCategory,
@@ -298,14 +305,14 @@ function subscribeSelection(onChange: () => void): Unregister {
 
 /** A path into props: 1 to 16 non-empty names (`api.words`), copied. */
 function checkedPath(path: unknown): string[] {
+  const copy = copyList(path, 16);
   if (
-    !Array.isArray(path) ||
-    path.length < 1 ||
-    path.length > 16 ||
-    !path.every((x) => typeof x === "string" && x !== "" && x.length <= 200)
+    !("list" in copy) ||
+    copy.list.length < 1 ||
+    !copy.list.every((x) => typeof x === "string" && x !== "" && x.length <= 200)
   )
     throw new Error('A prop path is a list of 1 to 16 names, such as ["radius"]');
-  return [...(path as string[])];
+  return copy.list as string[];
 }
 
 function checkedName(what: string, v: unknown): string {
@@ -695,8 +702,9 @@ function checkedKind(owner: string, id: string, v: unknown): Exclude<SettingKind
       );
     return { type, maxLength };
   }
-  const options = k.options;
-  if (!Array.isArray(options) || options.length === 0 || options.length > MAX_OPTIONS)
+  const copy = copyList(k.options, MAX_OPTIONS);
+  const options = "list" in copy ? copy.list : [];
+  if (options.length === 0)
     throw new Error(`Setting "${id}": an enum needs 1 to ${MAX_OPTIONS} options`);
   return {
     type,
@@ -738,15 +746,10 @@ function settingOf(owner: string, raw: unknown): AnySettingDef {
     !(CORE_SECTION_IDS.has(section) || section.startsWith(`${owner}.`))
   )
     throw new Error(`Setting "${id}": section must be the owner's own or one of Kinetic's`);
-  const keywords = s.keywords;
-  if (
-    keywords !== undefined &&
-    !(
-      Array.isArray(keywords) &&
-      keywords.length <= MAX_KEYWORDS &&
-      keywords.every((w) => typeof w === "string" && w.length <= 64)
-    )
-  )
+  const rawKeywords = s.keywords;
+  const keywordCopy = rawKeywords === undefined ? undefined : copyList(rawKeywords, MAX_KEYWORDS);
+  const keywords = keywordCopy && "list" in keywordCopy ? keywordCopy.list : undefined;
+  if (keywordCopy !== undefined && !keywords?.every((w) => typeof w === "string" && w.length <= 64))
     throw new Error(`Setting "${id}": keywords are up to ${MAX_KEYWORDS} short words`);
   const { applies, agent, description: rawDescription } = s;
   const title = ownKey(owner, `Setting "${id}": title`, s.title);
@@ -762,7 +765,7 @@ function settingOf(owner: string, raw: unknown): AnySettingDef {
     default: s.default,
     title,
     ...(description !== undefined ? { description } : {}),
-    ...(keywords !== undefined ? { keywords: Object.freeze([...(keywords as string[])]) } : {}),
+    ...(keywords !== undefined ? { keywords: Object.freeze(keywords as string[]) } : {}),
     ...(applies !== undefined
       ? { applies: oneOf(`Setting "${id}": applies`, applies, ["live", "restart"] as const) }
       : {}),
@@ -939,10 +942,16 @@ function buildApi(owner: string, deps: HostDeps, name?: string): { api: KineticA
         const snap = currentSnapshot();
         if (!snap) throw refusalError(NO_PROJECT);
         if (snap.readOnly !== null) throw refusalError(READ_ONLY);
-        const r = await applyBatchResult(list, {
-          by: `extension:${owner}`,
-          label: label as StringKey,
-        });
+        let r: Awaited<ReturnType<typeof applyBatchResult>>;
+        try {
+          r = await applyBatchResult(list, {
+            by: `extension:${owner}`,
+            label: label as StringKey,
+          });
+        } catch (e) {
+          // always the documented shape: whatever broke past the checks is a refusal too
+          throw refusalError(batchFailed(e));
+        }
         if (!r.ok) throw refusalError(r.refusal);
         return deepFreeze(r.result) as ApiChangeResult;
       },
