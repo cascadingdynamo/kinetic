@@ -65,15 +65,21 @@ export function clipContentSections(
   return Object.freeze([section("component", clip.component, def?.props, ["props"])]);
 }
 
-/** One section per modifier of the clip, in its order: titled by type, fields at its value paths. */
+/**
+ * One section per modifier of the clip, in its order: titled by type, fields at its value paths.
+ * Section ids are unique: a repeated modifier id (a malformed project; validation reports it) gives
+ * one section, the first, which is the one an edit by that id finds.
+ */
 export function clipModifierSections(
   clip: {
     readonly modifiers?: ReadonlyArray<{ readonly id: string; readonly type: string }>;
   },
   modifiers: ModifierRegistry,
 ): readonly ContentSection[] {
+  const seen = new Set<string>();
+  const unique = (clip.modifiers ?? []).filter((m) => !seen.has(m.id) && seen.add(m.id));
   return Object.freeze(
-    (clip.modifiers ?? []).map((m) =>
+    unique.map((m) =>
       section(m.id, m.type, lookup(modifiers, m.type)?.props, ["modifiers", m.id, "props"]),
     ),
   );

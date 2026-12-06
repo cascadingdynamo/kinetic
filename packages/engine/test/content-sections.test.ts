@@ -123,4 +123,21 @@ describe("clipModifierSections", () => {
     ).toEqual([{ id: "g", title: "Glow", known: false, fields: [] }]);
     expect(clipModifierSections({}, BUILTIN_MODIFIERS)).toEqual([]);
   });
+
+  it("a repeated id (a malformed project): one section, the first, as an edit by id finds it", () => {
+    const list = clipModifierSections(
+      {
+        modifiers: [
+          { id: "m", type: "Shadow" },
+          { id: "n", type: "Blur" },
+          { id: "m", type: "Blur" },
+        ],
+      },
+      BUILTIN_MODIFIERS,
+    );
+    expect(list.map((s) => [s.id, s.title])).toEqual([
+      ["m", "Shadow"],
+      ["n", "Blur"],
+    ]);
+  });
 });
