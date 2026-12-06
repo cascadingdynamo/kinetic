@@ -713,10 +713,20 @@ const fileList = (files) => files.join(", ");
  * with RERUN_VAR "0" (a stress run's) never reruns.
  */
 export async function runWithOomRetry(launch, extra, mode, o = {}) {
-  const { memory = memoryNow, log, onWait, logEvent: note = logEvent, env = process.env } = o;
+  const {
+    memory = memoryNow,
+    log,
+    onWait,
+    logEvent: note = logEvent,
+    env = process.env,
+    platform = process.platform,
+  } = o;
+  // no out-of-memory killer to rerun after in CI or on Windows (it pages instead), as the
+  // memory checks are off there: the run's reporters stay as they are
+  const off = mode === "skip" || platform === "win32";
   const attempt = async (args) => {
     const losses = scratchPath("renderer-losses", "jsonl");
-    const notes = mode === "skip" ? null : scratchPath("run-notes", "jsonl");
+    const notes = off ? null : scratchPath("run-notes", "jsonl");
     // the test apps note renderer losses they did not cause here, for the run's summary
     process.env[LOSSES_VAR] = losses;
     const code = await launch(notes ? withReport(args) : args, {
@@ -729,7 +739,7 @@ export async function runWithOomRetry(launch, extra, mode, o = {}) {
     return { code, lost: lostFiles(text), notes: notes ? runNotes(readOr(notes)) : null };
   };
   const first = await attempt(extra);
-  const files = mode === "skip" || ending ? null : oomRetry(first);
+  const files = off || ending ? null : oomRetry(first);
   if (!files) return { code: first.code };
   // every rerun decision lasts in the lock's log (~/.cache/kinetic/heavy-lock.log): a machine
   // that loses test apps every run shows there, not only in a scrolled-back console

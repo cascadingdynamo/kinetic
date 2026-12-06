@@ -620,7 +620,7 @@ describe("running a file again after the out-of-memory killer took its test app 
       const { appendFileSync } = await import("node:fs");
       for (const f of a.lost ?? [])
         appendFileSync(vars.KINETIC_RENDERER_LOSSES as string, `${loss(f)}\n`);
-      if (a.notes) appendFileSync(vars.KINETIC_RUN_NOTES as string, `${a.notes}\n`);
+      if (a.notes && vars.KINETIC_RUN_NOTES) appendFileSync(vars.KINETIC_RUN_NOTES, `${a.notes}\n`);
       return a.code;
     };
     return { launch, calls };
@@ -686,6 +686,21 @@ describe("running a file again after the out-of-memory killer took its test app 
     expect(calls).toHaveLength(1);
     expect(result).toEqual({ code: 1 });
     expect(events).toEqual(["off: a stress run counts every failure"]);
+  });
+
+  it("runWithOomRetry: never on Windows, as the memory checks there (M5)", async () => {
+    resetSignalsForTest();
+    const { launch, calls } = fakeLaunch([lostDrag, { code: 0 }]);
+    const result = await runWithOomRetry(launch, ["app-drag"], "unlocked", {
+      memory: () => ({ available: 100_000, total: 100_000 }),
+      log: () => {},
+      logEvent: () => {},
+      env: {},
+      platform: "win32",
+    });
+    removeScratch();
+    expect(calls).toEqual([["app-drag"]]); // no run-notes reporter either
+    expect(result).toEqual({ code: 1 });
   });
 
   it("the out-of-memory loss's words are the ones a lost page step fails with", () => {
