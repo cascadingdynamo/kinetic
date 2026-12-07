@@ -38,11 +38,22 @@ function headerBadges(entry: InspectorSectionEntry, selection: ProjectSelection)
     b.findings > 0 ? t("inspector.section.findings", { count: b.findings }) : undefined;
   const animated =
     b.animated > 0 ? t("inspector.section.animated", { count: b.animated }) : undefined;
-  const words: Text<"status"> | "" =
-    findings && animated
-      ? t("inspector.section.both", { findings, animated })
-      : (findings ?? animated ?? "");
+  const count = b.clips ?? 0;
+  const clips = count > 1 ? t("inspector.section.clips", { count }) : undefined;
+  // each badge's words, joined in the badges' order
+  const words: Text<"status"> | "" = [clips, findings, animated].reduce<Text<"status"> | "">(
+    (all, w) =>
+      w === undefined
+        ? all
+        : all === ""
+          ? w
+          : t("inspector.section.join", { before: all, next: w }),
+    "",
+  );
   const badges = [
+    clips !== undefined ? (
+      <Badge key="clips" name="clips" tone="dim" icon={<SelectClipIcon />} count={count} />
+    ) : null,
     b.findings > 0 ? (
       <Badge
         key="findings"

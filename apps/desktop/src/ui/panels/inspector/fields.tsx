@@ -14,12 +14,15 @@ import type { OperationCall, Problem } from "@kinetic/project";
 import { type ReactNode, useId, useRef, useState } from "react";
 import { t, userText } from "../../../shared/strings/index.js";
 import type { ApiPropDef } from "../../extension-api/index.js";
-import { AlertIcon, ErrorIcon } from "../../look/icons.js";
+import { AlertIcon, ErrorIcon, MoreIcon, PlusIcon } from "../../look/icons.js";
 import { Badge } from "../../look/kit/Badge.js";
 import { BadgeGroup } from "../../look/kit/BadgeGroup.js";
+import { Button } from "../../look/kit/Button.js";
 import { ColorField, type ColorPart } from "../../look/kit/ColorField.js";
 import { Fieldset } from "../../look/kit/Fieldset.js";
+import { IconButton } from "../../look/kit/IconButton.js";
 import { InlineNumber } from "../../look/kit/InlineNumber.js";
+import { Menu } from "../../look/kit/Menu.js";
 import { Select } from "../../look/kit/Select.js";
 import { TextField } from "../../look/kit/TextField.js";
 import { Toggle } from "../../look/kit/Toggle.js";
@@ -32,7 +35,10 @@ import {
   controlOf,
   type FieldPath,
   fieldFindings,
+  itemDefault,
   KEPT_PLACES,
+  type ListChange,
+  listEdit,
   mergeColor,
   mergeKey,
   NUMBER_CHARS,
@@ -255,6 +261,43 @@ export function TextRow({
   );
 }
 
+/** A choice row of the host's own (the audio clip's asset): one of `options` for every clip,
+    the mixed mark when they differ; an id the list doesn't hold is still shown, as it is. */
+export function ChoiceRow({
+  name,
+  values,
+  options,
+  findings,
+  onPick,
+}: {
+  name: Text<"label">;
+  /** Each selected clip's value. */
+  values: readonly string[];
+  options: readonly string[];
+  findings: readonly Problem[];
+  onPick: (value: string) => void;
+}) {
+  const id = useId();
+  const s = shared(values);
+  const v = values[0] ?? "";
+  const list = options.map((o) => ({ value: o, label: userText(o) }));
+  if (!s.mixed && v !== "" && !options.includes(v)) list.unshift({ value: v, label: userText(v) });
+  return (
+    <div className="k-insp-row k-insp-row--named">
+      <NameCell id={id} name={name} />
+      <Select
+        label={name}
+        labelledBy={id}
+        value={v}
+        mixed={s.mixed}
+        options={list}
+        onChange={onPick}
+      />
+      <FindingSlot findings={findings} />
+    </div>
+  );
+}
+
 /** The kit control a row of `def`'s kind gets, or null for an object or a list (members). */
 function control(
   def: ApiPropDef,
@@ -393,26 +436,34 @@ export function ValueRows({
     merge,
   );
 
-  if (kindOf === "object" || kindOf === "list") {
-    const first = values[0];
-    const parts =
-      kindOf === "object"
-        ? Object.entries(def.shape ?? {}).map(([k, d]) => ({ key: k, def: d }))
-        : def.item
-          ? (Array.isArray(first) ? first : []).map((_, i) => ({
-              key: String(i),
-              def: { ...(def.item as ApiPropDef), words: { title: String(i + 1) } } as ApiPropDef,
-            }))
-          : [];
+  if (kindOf === "list")
     return (
       <div className="k-insp-group" data-depth={depth}>
         <Fieldset legend={name as unknown as Text<"title">}>
-          {parts.map((p) => (
+          <ListItems
+            def={def}
+            prop={prop}
+            member={member}
+            ctx={ctx}
+            depth={depth}
+            lists={values}
+            // each clip's own list changes (a clip without that item keeps its list)
+            change={(c) => commitCalls(callsEach(values.map((v) => listEdit(v, c))))}
+          />
+        </Fieldset>
+      </div>
+    );
+
+  if (kindOf === "object")
+    return (
+      <div className="k-insp-group" data-depth={depth}>
+        <Fieldset legend={name as unknown as Text<"title">}>
+          {Object.entries(def.shape ?? {}).map(([k, d]) => (
             <ValueRows
-              key={p.key}
-              def={p.def as ApiPropDef}
+              key={k}
+              def={d}
               prop={prop}
-              member={[...member, p.key]}
+              member={[...member, k]}
               ctx={ctx}
               depth={depth + 1}
             />
@@ -420,7 +471,6 @@ export function ValueRows({
         </Fieldset>
       </div>
     );
-  }
 
   if (kindOf === "number") {
     const { unit, factor } = shownUnit(def.words.unit);
@@ -473,6 +523,101 @@ export function ValueRows({
       {body}
       <FindingSlot findings={findings} />
     </div>
+  );
+}
+
+/** Where a menu opened from a button goes: under it, its right edge at the button's. */
+export const under = (el: Element): MenuAt => {
+  const r = el.getBoundingClientRect();
+  return { x: r.right, y: r.bottom };
+};
+export type MenuAt = { x: number; y: number };
+
+/**
+ * A list's items (review I3): each item's rows with a ⋯ menu (Move Up, Move Down, Remove), then
+ * Add Item, which appends the item's default. Several clips show the first clip's items; an edit
+ * changes each clip's own list (`listEdit`), one batch.
+ */
+function ListItems({
+  def,
+  prop,
+  member,
+  ctx,
+  depth,
+  lists,
+  change,
+}: {
+  def: ApiPropDef;
+  prop: FieldPath;
+  member: readonly string[];
+  ctx: RowContext;
+  depth: number;
+  /** Each clip's list. */
+  lists: readonly unknown[];
+  change: (c: ListChange) => void;
+}) {
+  const [menu, setMenu] = useState<{ at: MenuAt; i: number } | null>(null);
+  const item = def.item;
+  if (!item) return null;
+  const first = Array.isArray(lists[0]) ? lists[0] : [];
+  const listName = def.words.title as Text<"label">;
+  const more = (i: number) => t("inspector.item.more", { list: listName, index: i + 1 });
+  return (
+    <>
+      {first.map((_, i) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: an item is its place in the list
+        <div key={i} className="k-insp-item">
+          <div className="k-insp-itembody">
+            <ValueRows
+              def={{ ...item, words: { title: String(i + 1) } } as ApiPropDef}
+              prop={prop}
+              member={[...member, String(i)]}
+              ctx={ctx}
+              depth={depth + 1}
+            />
+          </div>
+          <IconButton
+            icon={<MoreIcon />}
+            size="sm"
+            label={more(i)}
+            aria-haspopup="menu"
+            aria-expanded={menu?.i === i}
+            onClick={(e) => setMenu({ at: under(e.currentTarget), i })}
+          />
+        </div>
+      ))}
+      <div className="k-insp-itemadd">
+        <Button
+          size="sm"
+          variant="ghost"
+          icon={<PlusIcon />}
+          onClick={() => change({ add: itemDefault(item) })}
+        >
+          {t("inspector.item.add")}
+        </Button>
+      </div>
+      {menu && (
+        <Menu
+          at={menu.at}
+          align="end"
+          label={more(menu.i)}
+          onClose={() => setMenu(null)}
+          items={[
+            {
+              label: t("inspector.item.moveUp"),
+              disabled: menu.i === 0,
+              onSelect: () => change({ move: menu.i, by: -1 }),
+            },
+            {
+              label: t("inspector.item.moveDown"),
+              disabled: menu.i === first.length - 1,
+              onSelect: () => change({ move: menu.i, by: 1 }),
+            },
+            { label: t("inspector.item.remove"), onSelect: () => change({ remove: menu.i }) },
+          ]}
+        />
+      )}
+    </>
   );
 }
 

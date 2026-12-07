@@ -21,7 +21,8 @@ import type { Text } from "../../look/kit/text.js";
 import { pageComponents, subscribePageComponents } from "../../page-components.js";
 import { useTimeFormat } from "../../settings/time-format.js";
 import { allProblems, useStore } from "../../store.js";
-import { NumberRow, type RowContext, TextRow, ValueRows } from "./fields.js";
+import { ChoiceRow, NumberRow, type RowContext, TextRow, ValueRows } from "./fields.js";
+import { commitCalls } from "./inspector-edit.js";
 import {
   clipTime,
   durationCalls,
@@ -45,6 +46,7 @@ export const BUILTIN_SECTIONS = {
   transform: "inspector.transform",
   content: "inspector.content",
   modifiers: "inspector.modifiers",
+  audio: "inspector.audio",
 } as const;
 
 type Doc = Record<string, unknown> | null | undefined;
@@ -52,6 +54,7 @@ const docOf = (): Doc => useStore.getState().project?.load.project as Doc;
 
 const clipsNow = (s: ProjectSelection) => selectedClips(docOf(), s.clips);
 const allVisual = (c: readonly SelectedClip[]) => c.length > 0 && c.every((x) => x.visual);
+const allAudio = (c: readonly SelectedClip[]) => c.length > 0 && c.every((x) => !x.visual);
 const numberOr = (v: unknown, d: number) => (typeof v === "number" ? v : d);
 
 /** The one component every selected clip draws, or undefined. */
@@ -225,6 +228,45 @@ function ContentSection() {
   );
 }
 
+/** An audio clip's own values (review I3): its volume (a multiplier shown as a percentage, up to
+    200%) and the audio asset it plays, each through `setAudioClip`. */
+function AudioSection() {
+  const ctx = useRowContext(useSelection());
+  const ids = ctx.clips.map((c) => c.clip.id);
+  const volumes = ctx.clips.map((c) => numberOr(c.clip.volume, 1) * 100);
+  const sounds = ctx.clips.map((c) => String(c.clip.asset ?? ""));
+  return (
+    <>
+      <NumberRow
+        name={t("inspector.audio.volume")}
+        unit={t("inspector.unit.percent")}
+        values={volumes}
+        min={0}
+        max={200}
+        step={1}
+        decimals={shownDecimals(volumes, 1)}
+        merge={mergeKey(ids, ["volume"])}
+        findings={fieldFindings(ctx.problems, ids, ["volume"])}
+        callsFor={(next) =>
+          ids.map((clip, i) => ({
+            type: "setAudioClip",
+            payload: { clip, volume: (next[i] ?? 100) / 100 },
+          }))
+        }
+      />
+      <ChoiceRow
+        name={t("inspector.audio.asset")}
+        values={sounds}
+        options={ctx.assets.filter((a) => a.type === "audio").map((a) => a.id)}
+        findings={fieldFindings(ctx.problems, ids, ["asset"])}
+        onPick={(asset) =>
+          commitCalls(ids.map((clip) => ({ type: "setAudioClip", payload: { clip, asset } })))
+        }
+      />
+    </>
+  );
+}
+
 function ModifiersSection() {
   const ctx = useRowContext(useSelection());
   const only = ctx.clips[0];
@@ -258,7 +300,7 @@ function badges(
 const memberOf = (root: unknown, k: string): unknown =>
   typeof root === "object" && root !== null ? (root as Record<string, unknown>)[k] : undefined;
 
-/** Registers the four; returns the function that removes them. */
+/** Registers the five; returns the function that removes them. */
 export function registerBuiltInInspectorSections(api: KineticApi): () => void {
   const offs = [
     registerInspectorSection({
@@ -270,8 +312,10 @@ export function registerBuiltInInspectorSections(api: KineticApi): () => void {
       component: ClipSection,
       api,
       host: {
-        badgesOf: (s) =>
-          badges(s, () => ["name", "from", "duration"].map((k) => ({ path: [k], raw: null }))),
+        badgesOf: (s) => ({
+          ...badges(s, () => ["name", "from", "duration"].map((k) => ({ path: [k], raw: null }))),
+          clips: clipsNow(s).length,
+        }),
       },
     }),
     registerInspectorSection({
@@ -309,6 +353,20 @@ export function registerBuiltInInspectorSections(api: KineticApi): () => void {
               raw: memberOf(x.clip.props, f.path[1] ?? ""),
             })),
           ),
+      },
+    }),
+    registerInspectorSection({
+      id: BUILTIN_SECTIONS.audio,
+      owner: "inspector",
+      title: t("inspector.section.audio"),
+      // where a visual clip's content is: what the clip plays
+      order: 300,
+      appliesTo: (s) => allAudio(clipsNow(s)),
+      component: AudioSection,
+      api,
+      host: {
+        badgesOf: (s) =>
+          badges(s, () => ["volume", "asset"].map((k) => ({ path: [k], raw: null }))),
       },
     }),
     registerInspectorSection({

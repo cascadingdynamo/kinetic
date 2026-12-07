@@ -22,7 +22,7 @@ import { Toggle } from "../../look/kit/Toggle.js";
 import type { Text } from "../../look/kit/text.js";
 import { VisuallyHidden } from "../../look/kit/VisuallyHidden.js";
 import { modifierWords } from "../../prop-words.js";
-import { type RowContext, ValueRows } from "./fields.js";
+import { type MenuAt, type RowContext, under, ValueRows } from "./fields.js";
 import { inspectorFolds } from "./fold-memory.js";
 import { commitCalls } from "./inspector-edit.js";
 import {
@@ -38,13 +38,7 @@ import {
 /** A modifier type's fold, remembered for the session. */
 export const modifierFoldKey = (type: string) => `inspector.modifier.${type}`;
 
-type At = { x: number; y: number };
-
-/** Where a menu opened from a button goes: under it, its right edge at the button's. */
-const under = (el: Element): At => {
-  const r = el.getBoundingClientRect();
-  return { x: r.right, y: r.bottom };
-};
+type At = MenuAt;
 
 function ModifierBlock({
   clip,

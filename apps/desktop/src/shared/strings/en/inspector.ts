@@ -18,10 +18,50 @@ export const inspector = {
     slot: "title",
     note: "Header of the Inspector section with where the clip is drawn: position, scale, rotation, opacity.",
   },
+  "inspector.section.audio": {
+    text: "Audio",
+    slot: "title",
+    note: "Header of the Inspector section with an audio clip's own values: its volume and the sound it plays.",
+  },
+  "inspector.audio.volume": {
+    text: "Volume",
+    slot: "label",
+    note: "Inspector field of an audio clip: how loud it plays, as a percentage (100% is as recorded, up to 200%).",
+  },
+  "inspector.audio.asset": {
+    text: "Sound",
+    slot: "label",
+    note: "Inspector field of an audio clip: which of the project's audio files it plays.",
+  },
   "inspector.section.modifiers": {
     text: "Modifiers",
     slot: "title",
     note: "Header of the Inspector section with the clip's effects (Shadow, Blur), drawn in their order.",
+  },
+  "inspector.item.add": {
+    text: "Add Item",
+    slot: "button",
+    note: "Button at the end of a list value in the Inspector (a chart's bars): adds one item at the end, with its default values.",
+  },
+  "inspector.item.more": {
+    text: "More for {list} {index}",
+    slot: "aria",
+    note: "Accessible name and tooltip of the ⋯ button on one item of a list value in the Inspector; {list} is the list's name (Items), {index} the item's place (1, 2). It opens Move Up, Move Down and Remove.",
+  },
+  "inspector.item.moveUp": {
+    text: "Move Up",
+    slot: "menu",
+    note: "Item of a list item's ⋯ menu in the Inspector: moves the item one place earlier in its list.",
+  },
+  "inspector.item.moveDown": {
+    text: "Move Down",
+    slot: "menu",
+    note: "Item of a list item's ⋯ menu in the Inspector: moves the item one place later in its list.",
+  },
+  "inspector.item.remove": {
+    text: "Remove",
+    slot: "menu",
+    note: "Item of a list item's ⋯ menu in the Inspector: takes the item out of its list (Undo puts it back).",
   },
   "inspector.modifier.add": {
     text: "Add Modifier",
@@ -68,10 +108,15 @@ export const inspector = {
     slot: "status",
     note: "Words of the keyframe badge on an Inspector section's header: how many of its values change over time.",
   },
-  "inspector.section.both": {
-    text: "{findings}, {animated}",
+  "inspector.section.clips": {
+    text: "{count, plural, one {# clip selected} other {# clips selected}}",
     slot: "status",
-    note: "Both badge words of an Inspector section's header together: the findings count, then the animated values count.",
+    note: "Words of the count badge on the Inspector's Clip header when several clips are selected: every edit there changes them all.",
+  },
+  "inspector.section.join": {
+    text: "{before}, {next}",
+    slot: "status",
+    note: "Joins the badge words of an Inspector section's header, in the badges' order (clips selected, Live Checks findings, animated values).",
   },
   "inspector.field.finding": {
     text: "{severity}: {message}",

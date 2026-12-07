@@ -53,6 +53,24 @@
 .k-insp-group > .k-insp-row:not(:first-child) {
   padding-left: var(--k-space-3);
 }
+/* a list's item: its rows, then its ⋯ menu (I3) */
+.k-insp-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--k-space-1);
+  padding-left: var(--k-space-3);
+}
+.k-insp-itembody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--k-space-1);
+  min-width: 0;
+}
+.k-insp-itemadd {
+  display: flex;
+  padding-left: var(--k-space-3);
+}
 .k-insp-finding {
   display: inline-flex;
   justify-content: center;

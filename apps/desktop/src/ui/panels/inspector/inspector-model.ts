@@ -444,3 +444,43 @@ function placesOf(n: number): number {
 export function shownDecimals(values: readonly number[], step: number): number {
   return Math.max(placesOf(step), ...values.map(placesOf));
 }
+
+/** A new list item (review I3): the item's default; else an object of its members' defaults, or
+    the plainest value of its kind (the least it may be, the first choice). */
+export function itemDefault(def: ApiPropDef): unknown {
+  if (def.default !== null && def.default !== undefined) return def.default;
+  switch (def.kind) {
+    case "object":
+      return Object.fromEntries(
+        Object.entries(def.shape ?? {}).map(([k, d]) => [k, itemDefault(d)]),
+      );
+    case "list":
+      return [];
+    case "number":
+    case "int":
+      return def.min ?? 0;
+    case "boolean":
+      return false;
+    case "select":
+      return def.options?.[0] ?? "";
+    default:
+      return "";
+  }
+}
+
+/** One edit of a list's items: add one at the end, move one a place, remove one. */
+export type ListChange = { add: unknown } | { move: number; by: -1 | 1 } | { remove: number };
+
+/** `list` after `change` (a copy); a place the list doesn't have leaves it as it is. */
+export function listEdit(list: unknown, change: ListChange): unknown[] {
+  const items = Array.isArray(list) ? [...list] : [];
+  if ("add" in change) return [...items, change.add];
+  if ("remove" in change) {
+    if (change.remove >= 0 && change.remove < items.length) items.splice(change.remove, 1);
+    return items;
+  }
+  const to = change.move + change.by;
+  if (change.move < 0 || change.move >= items.length || to < 0 || to >= items.length) return items;
+  [items[change.move], items[to]] = [items[to], items[change.move]];
+  return items;
+}

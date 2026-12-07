@@ -15,6 +15,8 @@ import {
   durationCalls,
   type FieldPath,
   fieldFindings,
+  itemDefault,
+  listEdit,
   mergeColor,
   mergeKey,
   nextShown,
@@ -321,5 +323,32 @@ describe("mergeKey: one history entry for a run of edits to one value (review I6
     const k = mergeKey(["a"], ["transform", "x"]);
     expect(mergeKey(["a"], ["transform", "y"])).not.toBe(k);
     expect(mergeKey(["a", "b"], ["transform", "x"])).not.toBe(k);
+  });
+});
+
+describe("list items: add, move, remove (review I3)", () => {
+  const num = { ...def("number"), default: 5 } as ApiPropDef;
+  const obj = {
+    ...def("object"),
+    default: null,
+    shape: { label: { ...def("text"), default: "" }, value: { ...def("number"), default: 0 } },
+  } as unknown as ApiPropDef;
+  it("a new item is the item's default, or an object of its members' defaults", () => {
+    expect(itemDefault(num)).toBe(5);
+    expect(itemDefault(obj)).toEqual({ label: "", value: 0 });
+    expect(itemDefault({ ...def("text"), default: null } as ApiPropDef)).toBe("");
+    expect(itemDefault({ ...def("number"), default: null, min: 2 } as ApiPropDef)).toBe(2);
+    expect(itemDefault({ ...def("boolean"), default: null } as ApiPropDef)).toBe(false);
+    expect(
+      itemDefault({ ...def("select"), default: null, options: ["a", "b"] } as ApiPropDef),
+    ).toBe("a");
+  });
+  it("adds at the end, moves one place, removes one; a list without that place stays", () => {
+    expect(listEdit([1, 2], { add: 9 })).toEqual([1, 2, 9]);
+    expect(listEdit([1, 2, 3], { move: 0, by: 1 })).toEqual([2, 1, 3]);
+    expect(listEdit([1, 2, 3], { move: 2, by: 1 })).toEqual([1, 2, 3]);
+    expect(listEdit([1, 2, 3], { remove: 1 })).toEqual([1, 3]);
+    expect(listEdit([1], { remove: 3 })).toEqual([1]);
+    expect(listEdit("not a list", { add: 1 })).toEqual([1]);
   });
 });

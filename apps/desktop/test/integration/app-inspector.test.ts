@@ -203,6 +203,14 @@ describe("the Inspector", () => {
     await a.waitFor(`!!${numberInput("inspector.clip", "Duration")}`, { label: "Duration" });
     // different starts: the mixed mark, named so
     expect(await a.ui(`${numberInput("inspector.clip", "Start")}?.value`)).toBe("–");
+    // several clips: a count badge on Clip's header says how many (I5); its words name it
+    const COUNT = `document.querySelector('${section("inspector.clip")} .k-fold [data-badge="clips"]')`;
+    expect(await a.ui(`${COUNT}?.querySelector(".k-badge-count")?.textContent`)).toBe("2");
+    expect(
+      await a.ui(
+        `document.getElementById(document.querySelector('${section("inspector.clip")} .k-fold-btn').getAttribute("aria-describedby"))?.textContent`,
+      ),
+    ).toContain("2 clips selected");
     // one name per clip: none for several
     expect(
       await a.ui(
@@ -213,6 +221,9 @@ describe("the Inspector", () => {
     await typeInto(a, "inspector.clip", "Duration", "1");
     await a.waitFor(`${T}.history.entries().length === ${before + 1}`, { label: "one entry" });
     await a.whenSettled();
+    // one clip: no count
+    await select(a, ["cap1"]);
+    await a.waitFor(`!${COUNT}`, { label: "no count for one clip" });
     // one second at 30 fps, each clip from its own start
     expect([clipOf(file, "cap1").duration, clipOf(file, "cap2").duration]).toEqual([30, 30]);
     await a.ui(`${T}.history.undo()`);
@@ -367,6 +378,78 @@ export default defineComponent<{ on: boolean; mode: string; font: string }>({
     expect([clipOf(file, "cap1").props.padding, clipOf(file, "cap2").props.padding]).toEqual([
       11, 31,
     ]);
+  });
+
+  it("a list's items: Add Item appends the default, the ⋯ menu moves and removes; each one change of yours (I3)", async () => {
+    const { a, file } = await openCopy();
+    await select(a, ["chart"]);
+    const ITEMS = `${section("inspector.content")} .k-insp-item`;
+    await a.waitFor(`document.querySelectorAll('${ITEMS}').length === 5`, { label: "5 items" });
+    await a.whenSettled();
+    const labels = () => clipOf(file, "chart").props.items.map((x: { label: string }) => x.label);
+    const was = labels();
+    const step = async (js: string, label: string) => {
+      const n = (await a.ui(`${T}.history.entries().length`)) as number;
+      await a.ui(`(${js}).scrollIntoView({ block: "center" })`);
+      await a.settle();
+      await clickOn(a, { js });
+      await a.waitFor(`${T}.history.entries().length === ${n + 1}`, { label });
+      await a.whenSettled();
+    };
+    const menuItem = (words: string) =>
+      `[...document.querySelectorAll('[role="menu"] .k-menu-item')].find((b) => b.textContent.includes(${JSON.stringify(words)}))`;
+    const openMore = async (i: number) => {
+      const btn = `document.querySelectorAll('${ITEMS}')[${i}].querySelector('[aria-haspopup="menu"]')`;
+      await a.ui(`${btn}.scrollIntoView({ block: "center" })`);
+      await a.settle();
+      await clickOn(a, { js: btn });
+      await a.waitFor(`!!document.querySelector('[role="menu"]')`, { label: "the ⋯ menu" });
+    };
+    await step(
+      `[...document.querySelectorAll('${section("inspector.content")} button')].find((b) => b.textContent === "Add Item")`,
+      "Add Item: one entry",
+    );
+    expect(clipOf(file, "chart").props.items.at(-1)).toEqual({ label: "", value: 0 });
+    await openMore(0);
+    // the first item can't move up
+    expect(await a.ui(`${menuItem("Move Up")}.getAttribute("aria-disabled")`)).toBe("true");
+    await step(menuItem("Move Down"), "Move Down: one entry");
+    expect(labels().slice(0, 2)).toEqual([was[1], was[0]]);
+    await openMore(5);
+    await step(menuItem("Remove"), "Remove: one entry");
+    expect(labels()).toEqual([was[1], was[0], ...was.slice(2)]);
+  });
+
+  it("an audio clip shows its Volume and Sound, each one change of yours (I3)", async () => {
+    const { a, file } = await openCopy((doc) => {
+      const assets = doc.assets as Record<string, unknown>[];
+      assets.push({ id: "beep", type: "audio", path: "assets/beep.wav" });
+      assets.push({ id: "boop", type: "audio", path: "assets/boop.wav" });
+      (doc.tracks as unknown[]).push({
+        id: "music",
+        name: "Music",
+        kind: "audio",
+        clips: [{ id: "s1", asset: "beep", from: 0, duration: 30 }],
+      });
+    });
+    await select(a, ["s1"]);
+    await a.waitFor(`!!${numberInput("inspector.audio", "Volume")}`, { label: "Volume" });
+    expect(await sections(a)).toEqual(["inspector.clip", "inspector.audio"]);
+    expect(await a.ui(`${numberInput("inspector.audio", "Volume")}.value`)).toBe("100");
+    let n = (await a.ui(`${T}.history.entries().length`)) as number;
+    await typeInto(a, "inspector.audio", "Volume", "50");
+    await a.waitFor(`${T}.history.entries().length === ${n + 1}`, { label: "one entry" });
+    await a.whenSettled();
+    expect(clipOf(file, "s1").volume).toBe(0.5);
+    n = (await a.ui(`${T}.history.entries().length`)) as number;
+    const SOUND = `document.querySelector('${section("inspector.audio")} select')`;
+    expect(await a.ui(`[...${SOUND}.options].map((o) => o.value)`)).toEqual(["beep", "boop"]);
+    await a.ui(
+      `(() => { const s = ${SOUND}; Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(s, "boop"); s.dispatchEvent(new Event("change", { bubbles: true })); return 0; })()`,
+    );
+    await a.waitFor(`${T}.history.entries().length === ${n + 1}`, { label: "one entry" });
+    await a.whenSettled();
+    expect(clipOf(file, "s1").asset).toBe("boop");
   });
 
   it("folds: a header folds its section; Alt folds them all, the clicked header stays put; each kind remembers", async () => {

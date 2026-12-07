@@ -44,6 +44,8 @@ export interface SectionBadges {
   findings: number;
   worst?: "error" | "warning";
   animated: number;
+  /** Several clips selected: how many (Clip's header; review I5). */
+  clips?: number;
 }
 
 const sections = new Map<string, InspectorSectionEntry>();
