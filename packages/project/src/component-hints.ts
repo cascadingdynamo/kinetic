@@ -13,9 +13,9 @@
  * - Strings other than colors and the text given to `fillText` / `strokeText` (canvas modes such
  *   as "center", easing names, comparisons): not values a person tunes.
  * - Comments; literals inside `p.*()` calls (prop defaults), `for (...)` headers, index brackets
- *   (`a[3]`), `.random(...)` seeds and template literals (`${...}` code and `330px` text alike),
- *   except a template that starts as a color and keeps a fixed channel in its own text
- *   (`rgba(255, 90, 54, ${a})`; not `rgb(${c}, ${c}, ${c})`, whose channels are all computed).
+ *   (`a[3]`), `.random(...)` seeds and template literals with `${...}` in them, colors too: one
+ *   computed channel (`hsl(${h}, 80%, 50%)`, `rgba(255, 90, 54, ${a})`) makes a color the code
+ *   sets, not a fixed one. A template with nothing computed (`#123456` in backticks) is a string.
  * - Fully transparent colors ("transparent", `rgba(0,0,0,0)`, `#0000`): a technical end point.
  * - Anything outside `draw`: a named constant at the module's top level is the deliberate way to
  *   keep a fixed value (the Example project's components do so).
@@ -36,8 +36,6 @@ interface Tok {
   value?: string;
   /** A template with `${...}` in it. */
   subst?: boolean;
-  /** A template's own text, every `${...}` left out. */
-  fixed?: string;
   /** How many template `${...}` this token is nested in. */
   inTpl: number;
   line: number;
@@ -129,7 +127,7 @@ function lex(src: string): Tok[] {
       i = k + 1;
     } else if (c === "`") {
       const chunk = templateChunk(i + 1);
-      push("tpl", i, chunk.end, { value: chunk.text, subst: chunk.opens, fixed: chunk.text });
+      push("tpl", i, chunk.end, { value: chunk.text, subst: chunk.opens });
       if (chunk.opens) {
         tplStack.push(0);
         tplHeads.push({ tok: toks[toks.length - 1] as Tok, start: i });
@@ -140,8 +138,6 @@ function lex(src: string): Tok[] {
       tplStack.pop();
       const chunk = templateChunk(i + 1);
       newlinesIn(i, chunk.end);
-      const open = tplHeads[tplHeads.length - 1];
-      if (open) open.tok.fixed = (open.tok.fixed ?? "") + chunk.text;
       if (chunk.opens) tplStack.push(0);
       else {
         // the whole template is the head token's text, as written
@@ -447,12 +443,9 @@ export function drawLiterals(source: string): {
       ) {
         hint("text", t);
       }
-    } else if (t.kind === "tpl" && t.inTpl === 0) {
-      const head = (t.value ?? "").trim();
-      // a function color is fixed only when its own text keeps a channel: `rgba(255, 90, 54, ${a})`
-      const fixedChannel = /\d/.test((t.fixed ?? head).slice(head.indexOf("(") + 1));
-      if ((FN_COLOR.test(head) && fixedChannel) || /^#[0-9a-f]{2,}/i.test(head)) hint("color", t);
     }
+    // a template with `${...}` in it is never "the fixed color": a computed channel (the hue of
+    // `hsl(${h}, 80%, 50%)`, the alpha of `rgba(255, 90, 54, ${a})`) makes it a color the code sets
   }
   return { component: name, hints };
 }

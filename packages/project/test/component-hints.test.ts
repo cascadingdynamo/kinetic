@@ -50,10 +50,18 @@ describe("drawLiterals: what is a hint", () => {
     ]);
   });
 
-  it("flags a template that starts as a color", () => {
-    // biome-ignore lint/suspicious/noTemplateCurlyInString: source text holding a template
-    const tpl = "`rgba(255, 90, 54, ${props.alpha})`";
-    expect(literals(`    ctx.fillStyle = ${tpl};`)).toEqual([`color ${tpl}`]);
+  it("a color template with any channel computed is not a fixed color (N3)", () => {
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: source text holding templates
+    const alpha = "`rgba(255, 90, 54, ${props.alpha})`";
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: source text holding templates
+    const hex = "`#ff5a${props.blue}`";
+    // a template with nothing computed is a written color like a string
+    const plain = "`#123456`";
+    expect(
+      literals(
+        `    ctx.fillStyle = ${alpha};\n    ctx.strokeStyle = ${hex};\n    ctx.shadowColor = ${plain};`,
+      ),
+    ).toEqual([`color ${plain}`]);
   });
 
   it("leaves 0, 1, 2, -1 and simple fractions alone", () => {
@@ -288,13 +296,13 @@ export default defineComponent({
     expect(literals("    const a = 0.95 + 0.01;")).toEqual(["number 0.95", "number 0.01"]);
   });
 
-  it("a color template with every channel computed is not a fixed color", () => {
+  it("a color template with every channel or only the hue computed is not a fixed color", () => {
     // biome-ignore lint/suspicious/noTemplateCurlyInString: source text holding templates
     const computed = "`rgb(${c}, ${c}, ${c})`";
     // biome-ignore lint/suspicious/noTemplateCurlyInString: source text holding templates
     const partly = "`hsl(${h}, 50%, 40%)`";
-    expect(literals(`    ctx.fillStyle = ${computed};\n    ctx.strokeStyle = ${partly};`)).toEqual([
-      `color ${partly}`,
-    ]);
+    expect(literals(`    ctx.fillStyle = ${computed};\n    ctx.strokeStyle = ${partly};`)).toEqual(
+      [],
+    );
   });
 });
