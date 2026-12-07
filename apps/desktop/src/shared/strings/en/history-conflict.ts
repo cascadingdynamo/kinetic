@@ -168,6 +168,88 @@ export const historyConflict = {
     slot: "description",
     note: "Line under the question when undoing the change of an AI agent that gave no name also undoes the user's later change to the same values.",
   },
+  // The same lines when the later side removed or added the clips the changes share
+  // ({values}: those clips, a list such as 'Clip “Logo”'): the verb says what it did
+  "history.conflict.body.agent.removed": {
+    text: "{agent} removed {values} after you. Undoing yours also undoes {agent}'s.",
+    slot: "description",
+    note: "Line under the conflict question when undoing the user's change also undoes an agent's later change, which removed the clip(s) {values} ({agent}: the agent's name).",
+  },
+  "history.conflict.body.agent.added": {
+    text: "{agent} added {values} after you. Undoing yours also undoes {agent}'s.",
+    slot: "description",
+    note: "Line under the conflict question when undoing the user's change also undoes an agent's later change, which added the clip(s) {values} ({agent}: the agent's name).",
+  },
+  "history.conflict.body.outside.removed": {
+    text: "Another program removed {values} from project.json after you. Undoing yours also undoes its save.",
+    slot: "description",
+    note: "Line under the conflict question when undoing the user's change also undoes another program's later save of project.json, which removed the clip(s) {values}.",
+  },
+  "history.conflict.body.outside.added": {
+    text: "Another program added {values} to project.json after you. Undoing yours also undoes its save.",
+    slot: "description",
+    note: "Line under the conflict question when undoing the user's change also undoes another program's later save of project.json, which added the clip(s) {values}.",
+  },
+  "history.conflict.body.agents.removed": {
+    text: "{count, plural, other {Agents removed {values} after you. Undoing yours also undoes their # changes.}}",
+    slot: "description",
+    note: "Line under the conflict question when undoing the user's change also undoes later changes by several agents or other programs, which removed the clip(s) {values}. {count}: how many of their changes.",
+  },
+  "history.conflict.body.agents.added": {
+    text: "{count, plural, other {Agents added {values} after you. Undoing yours also undoes their # changes.}}",
+    slot: "description",
+    note: "Line under the conflict question when undoing the user's change also undoes later changes by several agents or other programs, which added the clip(s) {values}. {count}: how many of their changes.",
+  },
+  "history.conflict.body.someAgent.removed": {
+    text: "An agent removed {values} after you. Undoing yours also undoes the agent's.",
+    slot: "description",
+    note: "Line under the conflict question when undoing the user's change also undoes the later change of an AI agent that gave no name, which removed the clip(s) {values}.",
+  },
+  "history.conflict.body.someAgent.added": {
+    text: "An agent added {values} after you. Undoing yours also undoes the agent's.",
+    slot: "description",
+    note: "Line under the conflict question when undoing the user's change also undoes the later change of an AI agent that gave no name, which added the clip(s) {values}.",
+  },
+  "history.conflict.body.afterAgent.removed": {
+    text: "You removed {values} after {agent}. Undoing {agent}'s also undoes yours.",
+    slot: "description",
+    note: "Line under the conflict question when undoing an agent's change also undoes the user's later change, which removed the clip(s) {values} ({agent}: the agent's name).",
+  },
+  "history.conflict.body.afterAgent.added": {
+    text: "You added {values} after {agent}. Undoing {agent}'s also undoes yours.",
+    slot: "description",
+    note: "Line under the conflict question when undoing an agent's change also undoes the user's later change, which added the clip(s) {values} ({agent}: the agent's name).",
+  },
+  "history.conflict.body.afterOutside.removed": {
+    text: "You removed {values} after another program saved project.json. Undoing its save also undoes yours.",
+    slot: "description",
+    note: "Line under the conflict question when undoing another program's save of project.json also undoes the user's later change, which removed the clip(s) {values}.",
+  },
+  "history.conflict.body.afterOutside.added": {
+    text: "You added {values} after another program saved project.json. Undoing its save also undoes yours.",
+    slot: "description",
+    note: "Line under the conflict question when undoing another program's save of project.json also undoes the user's later change, which added the clip(s) {values}.",
+  },
+  "history.conflict.body.afterAgents.removed": {
+    text: "You removed {values} after changes by agents. Undoing the agents' also undoes yours.",
+    slot: "description",
+    note: "Line under the conflict question when undoing several agents' (or other programs') changes also undoes the user's later changes, which removed the clip(s) {values}.",
+  },
+  "history.conflict.body.afterAgents.added": {
+    text: "You added {values} after changes by agents. Undoing the agents' also undoes yours.",
+    slot: "description",
+    note: "Line under the conflict question when undoing several agents' (or other programs') changes also undoes the user's later changes, which added the clip(s) {values}.",
+  },
+  "history.conflict.body.afterSomeAgent.removed": {
+    text: "You removed {values} after a change by an agent. Undoing the agent's also undoes yours.",
+    slot: "description",
+    note: "Line under the conflict question when undoing the change of an AI agent that gave no name also undoes the user's later change, which removed the clip(s) {values}.",
+  },
+  "history.conflict.body.afterSomeAgent.added": {
+    text: "You added {values} after a change by an agent. Undoing the agent's also undoes yours.",
+    slot: "description",
+    note: "Line under the conflict question when undoing the change of an AI agent that gave no name also undoes the user's later change, which added the clip(s) {values}.",
+  },
   "history.conflict.action": {
     text: "Undo {count, plural, =2 {Both} other {All #}}",
     slot: "button",

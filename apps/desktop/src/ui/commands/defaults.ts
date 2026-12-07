@@ -11,7 +11,7 @@ import {
   setNameSource,
   undo,
 } from "../history.js";
-import { agentNameOf, entryName, valuesText } from "../history-names.js";
+import { agentNameOf, entryName, laterClipChange, valuesText } from "../history-names.js";
 import { ask } from "../look/kit/confirm.js";
 import { pageNames } from "../page-names.js";
 import { registerCommandEntries } from "../palette/commands-provider.js";
@@ -41,6 +41,66 @@ function sourceOfAll(bys: readonly ChangeBy[]): { agent: string | null } | "outs
   return agent !== undefined ? { agent } : "mixed";
 }
 
+type Line = (v: Parameters<typeof t>[1]) => UiText<"description">;
+/**
+ * The conflict body's lines: by who made the agents' side (yours undone first, or theirs:
+ * `after…`), each with the verb for what the later side did to the values both touched: changed
+ * them, or removed or added each of them as a whole clip (`laterClipChange`).
+ */
+const BODY: Record<
+  "agent" | "outside" | "agents" | "someAgent",
+  Record<"yours" | "theirs", Record<"changed" | "removed" | "added", Line>>
+> = {
+  agent: {
+    yours: {
+      changed: (v) => t("history.conflict.body.agent", v),
+      removed: (v) => t("history.conflict.body.agent.removed", v),
+      added: (v) => t("history.conflict.body.agent.added", v),
+    },
+    theirs: {
+      changed: (v) => t("history.conflict.body.afterAgent", v),
+      removed: (v) => t("history.conflict.body.afterAgent.removed", v),
+      added: (v) => t("history.conflict.body.afterAgent.added", v),
+    },
+  },
+  outside: {
+    yours: {
+      changed: (v) => t("history.conflict.body.outside", v),
+      removed: (v) => t("history.conflict.body.outside.removed", v),
+      added: (v) => t("history.conflict.body.outside.added", v),
+    },
+    theirs: {
+      changed: (v) => t("history.conflict.body.afterOutside", v),
+      removed: (v) => t("history.conflict.body.afterOutside.removed", v),
+      added: (v) => t("history.conflict.body.afterOutside.added", v),
+    },
+  },
+  agents: {
+    yours: {
+      changed: (v) => t("history.conflict.body.agents", v),
+      removed: (v) => t("history.conflict.body.agents.removed", v),
+      added: (v) => t("history.conflict.body.agents.added", v),
+    },
+    theirs: {
+      changed: (v) => t("history.conflict.body.afterAgents", v),
+      removed: (v) => t("history.conflict.body.afterAgents.removed", v),
+      added: (v) => t("history.conflict.body.afterAgents.added", v),
+    },
+  },
+  someAgent: {
+    yours: {
+      changed: (v) => t("history.conflict.body.someAgent", v),
+      removed: (v) => t("history.conflict.body.someAgent.removed", v),
+      added: (v) => t("history.conflict.body.someAgent.added", v),
+    },
+    theirs: {
+      changed: (v) => t("history.conflict.body.afterSomeAgent", v),
+      removed: (v) => t("history.conflict.body.afterSomeAgent.removed", v),
+      added: (v) => t("history.conflict.body.afterSomeAgent.added", v),
+    },
+  },
+};
+
 /**
  * The question Undo asks when it would take the other track's later changes back too, or a Retry
  * Save asks when a kept change would replace later saves of the same values. It names both edits
@@ -51,11 +111,12 @@ export function conflictQuestion(
   c: Conflict,
   doc: unknown = useStore.getState().project?.load.project,
 ): Parameters<typeof ask>[0] {
-  // a value the changes removed is named from their documents from before
-  const src = pageNames(
-    doc,
-    [...c.chosen, ...c.others].map((e) => e.before).filter((d) => d !== undefined),
-  );
+  // values are named as the changes' rows name them: from the names each kept from before it
+  // (a clip removed or renamed since keeps the name it had then), then from the document shown
+  const [earliest, ...befores] = [...c.chosen, ...c.others]
+    .map((e) => e.before)
+    .filter((d) => d !== undefined);
+  const src = earliest === undefined ? pageNames(doc) : pageNames(earliest, [...befores, doc]);
   const values = valuesText(c.values, src);
   const [first] = c.chosen;
   const name = first ? entryName(first, src) : t("history.op.other");
@@ -104,25 +165,22 @@ export function conflictQuestion(
         : by.agent === null
           ? t("history.conflict.title.afterSomeAgent", { name, later })
           : t("history.conflict.title.afterAgent", { name, later, agent: by.agent });
-  let body: UiText<"description">;
-  if (yours)
-    body =
-      by === "outside"
-        ? t("history.conflict.body.outside", { values })
-        : by === "mixed"
-          ? t("history.conflict.body.agents", { count: c.others.length, values })
-          : by.agent === null
-            ? t("history.conflict.body.someAgent", { values })
-            : t("history.conflict.body.agent", { values, agent: by.agent });
-  else
-    body =
-      by === "outside"
-        ? t("history.conflict.body.afterOutside", { values })
-        : by === "mixed"
-          ? t("history.conflict.body.afterAgents", { values })
-          : by.agent === null
-            ? t("history.conflict.body.afterSomeAgent", { values })
-            : t("history.conflict.body.afterAgent", { values, agent: by.agent });
+  // the later side's verb: "removed" or "added" when that is all it did to the shared values
+  const who =
+    by === "outside"
+      ? "outside"
+      : by === "mixed"
+        ? "agents"
+        : by.agent === null
+          ? "someAgent"
+          : "agent";
+  const body = BODY[who][yours ? "yours" : "theirs"][
+    laterClipChange(c.values, c.others) ?? "changed"
+  ]({
+    values,
+    count: c.others.length,
+    ...(typeof by === "object" && by.agent !== null ? { agent: by.agent } : {}),
+  });
   return {
     title,
     body,

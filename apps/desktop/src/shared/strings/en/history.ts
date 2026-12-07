@@ -107,7 +107,7 @@ export const history = {
   "history.op.removeClip": {
     text: "Remove Clip",
     slot: "label",
-    note: "History row: a clip was removed.",
+    note: "History row: several clips were removed at once.",
   },
   "history.op.removeKeyframe": {
     text: "Remove Keyframes",
@@ -247,7 +247,7 @@ export const history = {
   "history.op.removeClipNamed": {
     text: "Remove Clip {clip}",
     slot: "label",
-    note: "History row: a save from another process that removed one clip. {clip}: the clip's name as it was before (its id when it had none), unquoted.",
+    note: "History row: one clip was removed, in Kinetic or by a save from another process. {clip}: the clip's name as it was before (its id when it had none), unquoted.",
   },
   "history.op.addClipNamed": {
     text: "Add Clip {clip}",

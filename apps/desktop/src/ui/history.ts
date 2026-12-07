@@ -70,6 +70,7 @@ import {
   entryName,
   type Named,
   type NameSource,
+  namesBefore,
   redoRefusedText,
 } from "./history-names.js";
 import { notifyAll } from "./listeners.js";
@@ -115,8 +116,9 @@ export interface Entry {
   target: "project";
   /** The values it changed (main's answer): what conflicts are told by. */
   touched: Touched[];
-  /** The document before it (the page's copy; for a save from another process, the one its undo
-      puts back), kept when it was recorded: what its name is read from (`Named.before`). */
+  /** What names it (`namesBefore`: only what it refers to, as it was before it; read from the
+      page's copy, or for a save from another process the document its undo puts back), kept
+      when it was recorded (`Named.before`). */
   before?: unknown;
   exact?: Exact;
   /** When it was made (ms), for merging. */
@@ -229,6 +231,8 @@ interface Unsaved {
       it, of the same values, would be written over (Retry asks first). */
   seq: number;
   shown: Pending;
+  /** What names it, kept when it was kept (`namesBefore`; `shown.before` changes with reloads). */
+  names?: unknown;
 }
 let unsaved: Unsaved[] = [];
 /** Kept changes Undo took back without a write (never written, so nothing on disk to undo),
@@ -426,7 +430,7 @@ function record(
   w: Written,
   o: BatchOptions,
   at: number,
-  before: ProjectDoc | undefined,
+  before: unknown,
 ): void {
   const track = trackOf(o.by);
   const last = undoStack(track).at(-1);
@@ -463,7 +467,7 @@ function record(
     ...(o.label ? { label: o.label } : {}),
     target: "project",
     touched: w.touched,
-    ...(before ? { before } : {}),
+    before: namesBefore(before, calls, w.touched),
     ...(w.exact ? { exact: w.exact } : {}),
     at,
     seq: clock,
@@ -503,7 +507,7 @@ export function recordOutside(c: ProjectOutsideChange): void {
       track: "others",
       target: "project",
       touched: c.touched,
-      before: docBeforeSave(c.inverse),
+      before: namesBefore(docBeforeSave(c.inverse), [], c.touched),
       exact: c.exact,
       at: Date.now(),
       seq: c.write,
@@ -568,6 +572,7 @@ export function applyBatch(calls: OperationCall[], o: BatchOptions): Promise<boo
 function keep(u: Unsaved): void {
   const track = trackOf(u.o.by);
   entries = entries.filter((e) => e.track !== track || e.undoneSeq === undefined);
+  u.names ??= namesBefore(u.shown.before, u.calls, keptTouched(u));
   unsaved.push(u);
   changed();
 }
@@ -618,7 +623,7 @@ async function saveUnsaved(mine: number, o: { say: boolean; ask: boolean }): Pro
           {
             by: u.o.by,
             calls: u.calls,
-            before: u.shown.before,
+            before: u.names,
             ...(u.o.label ? { label: u.o.label } : {}),
           },
         ],
@@ -656,7 +661,7 @@ async function saveUnsaved(mine: number, o: { say: boolean; ask: boolean }): Pro
       return false;
     }
     unsaved.shift();
-    if (w && w.touched.length > 0) record(u.calls, w, u.o, u.at, u.shown.before);
+    if (w && w.touched.length > 0) record(u.calls, w, u.o, u.at, u.names);
     changed();
   }
   return false;
@@ -905,7 +910,12 @@ export function redo(track: Track = "you"): Promise<void> {
           touchesOverlap(mineTouched, o.touched),
       );
       if (since) {
-        const kept = { by: k.o.by, calls: k.calls, ...(k.o.label ? { label: k.o.label } : {}) };
+        const kept = {
+          by: k.o.by,
+          calls: k.calls,
+          before: k.names,
+          ...(k.o.label ? { label: k.o.label } : {}),
+        };
         useStore.getState().toast(redoRefusedText(kept, since, names()), "bad");
         return;
       }

@@ -26,9 +26,10 @@ export interface Named {
   /** The values it changed: what names a save from another process (`kinetic apply`), which
       has no calls. */
   readonly touched?: readonly Touched[];
-  /** The document as it was before the change, kept when the entry was recorded: its names come
-      from it, so a clip removed later (or by this change) keeps its name, component and
-      modifiers. Absent: names come from the `NameSource`'s document. */
+  /** What names it, kept when the entry was recorded (`namesBefore`): the clips, tracks and
+      assets it refers to as they were before the change, so a clip removed later (or by this
+      change) or renamed since keeps its name, component and modifiers. Absent: names come from
+      the `NameSource`'s document. */
   readonly before?: unknown;
 }
 
@@ -201,7 +202,13 @@ const OP_NAMES: Record<
   muteCheck: () => t("history.op.muteCheck"),
   unmuteCheck: () => t("history.op.unmuteCheck"),
   removeAsset: () => t("history.op.removeAsset"),
-  removeClip: () => t("history.op.removeClip"),
+  removeClip: (calls, src) => {
+    const ids = new Set(calls.map(clipIdOf));
+    const [id] = ids;
+    return ids.size === 1 && id !== undefined
+      ? t("history.op.removeClipNamed", { clip: clipName(src, id) })
+      : t("history.op.removeClip");
+  },
   removeKeyframe: (calls, src) => {
     const value = oneValue(calls, src);
     return value !== undefined
@@ -298,14 +305,8 @@ function savedName(
   before: unknown,
 ): UiText | undefined {
   if (touched.length === 0 || touched.some(isWhole)) return undefined;
-  // a clip that entered or left a track touches that track's clips too: the clip says it all
-  const clipIds = new Set(touched.flatMap((v) => ("clip" in v && v.clip ? [v.clip] : [])));
-  const values = touched.filter(
-    (v) =>
-      "file" in v ||
-      v.clip !== undefined ||
-      !(v.path[0] === "tracks" && v.path[2] === "clips" && clipIds.has(v.path[3] as string)),
-  );
+  const values = clipsSayAll(touched);
+  const clipIds = new Set(values.flatMap((v) => ("clip" in v && v.clip ? [v.clip] : [])));
   const names = new Set(values.map((v) => touchedName(v, src) as string));
   const [first] = values;
   if (first === undefined) return undefined;
@@ -318,6 +319,18 @@ function savedName(
   )
     return t("history.op.changeClip", { clip: clipName(src, clip) });
   return t("history.op.several", { count: names.size });
+}
+
+/** `values` without the track's member a clip that entered or left it brings along: the clip
+    says it all (so a removed clip is "Clip “Logo”", not also "Track “One”"). */
+function clipsSayAll(values: readonly Touched[]): Touched[] {
+  const clipIds = new Set(values.flatMap((v) => ("clip" in v && v.clip ? [v.clip] : [])));
+  return values.filter(
+    (v) =>
+      "file" in v ||
+      v.clip !== undefined ||
+      !(v.path[0] === "tracks" && v.path[2] === "clips" && clipIds.has(v.path[3] as string)),
+  );
 }
 
 /** The name of a save that touched one value, unquoted (`savedName`). */
@@ -402,7 +415,7 @@ export const VALUES_NAMED = 3;
 
 /** Values as one list for a sentence: each named once, up to `VALUES_NAMED`, then how many more. */
 export function valuesText(values: readonly Touched[], src: NameSource = {}): UiText {
-  const names = [...new Set(values.map((v) => touchedName(v, src) as string))];
+  const names = [...new Set(clipsSayAll(values).map((v) => touchedName(v, src) as string))];
   const shown: string[] = names.slice(0, VALUES_NAMED);
   if (names.length > VALUES_NAMED)
     shown.push(t("history.value.more", { count: names.length - VALUES_NAMED }));
@@ -431,4 +444,89 @@ export function docBeforeSave(inverse: readonly OperationCall[]): unknown {
   return inverse.length === 1 && only?.type === "replaceDocument" && isObj(only.payload)
     ? only.payload.doc
     : undefined;
+}
+
+/** Only `keys` of `o`, those it has. */
+const pick = (o: Obj, keys: readonly string[]): Obj =>
+  Object.fromEntries(keys.filter((k) => Object.hasOwn(o, k)).map((k) => [k, o[k]]));
+
+/**
+ * What an entry keeps to name itself (re-review S1): from `doc`, the document before the change,
+ * only the clips, tracks and assets `calls` and `touched` refer to, each with only what a name is
+ * read from (a clip's name, component and modifiers' id, type and name; a track's name; an
+ * asset's path). Document-shaped, so the lookups here read it as they read a document; its size
+ * follows the entry's, never the project's, and it shares nothing with the document. Every entry
+ * keeps it the same way: a change made in Kinetic, a kept change, a save from another process.
+ * Undefined when there is no document.
+ */
+export function namesBefore(
+  doc: unknown,
+  calls: readonly OperationCall[],
+  touched: readonly Touched[],
+): unknown {
+  if (!isObj(doc)) return undefined;
+  const clips = new Set<string>();
+  const tracks = new Set<string>();
+  const assets = new Set<string>();
+  for (const c of calls) {
+    const clip = clipIdOf(c);
+    if (clip !== undefined) clips.add(clip);
+    const track = isObj(c.payload) ? str(c.payload.track) : undefined;
+    if (track !== undefined) tracks.add(track);
+  }
+  for (const v of touched) {
+    if ("file" in v) continue;
+    if (v.clip !== undefined) clips.add(v.clip);
+    const [first, second] = v.path;
+    if (first === "tracks" && typeof second === "string") tracks.add(second);
+    if (first === "assets" && typeof second === "string") assets.add(second);
+  }
+  const keptTracks = (Array.isArray(doc.tracks) ? doc.tracks : [])
+    .filter(isObj)
+    .flatMap((track) => {
+      const kept = (Array.isArray(track.clips) ? track.clips : [])
+        .filter((c): c is Obj => isObj(c) && clips.has(str(c.id) ?? ""))
+        .map((c) => ({
+          ...pick(c, ["id", "name", "component"]),
+          modifiers: (Array.isArray(c.modifiers) ? c.modifiers : [])
+            .filter(isObj)
+            .map((m) => pick(m, ["id", "type", "name"])),
+        }));
+      return kept.length > 0 || tracks.has(str(track.id) ?? "")
+        ? [{ ...pick(track, ["id", "name"]), clips: kept }]
+        : [];
+    });
+  const keptAssets = (Array.isArray(doc.assets) ? doc.assets : [])
+    .filter((a): a is Obj => isObj(a) && assets.has(str(a.id) ?? ""))
+    .map((a) => pick(a, ["id", "path"]));
+  return { tracks: keptTracks, assets: keptAssets };
+}
+
+/**
+ * How the later changes `others` changed the shared values `values` when each is a whole clip
+ * they removed, or each one they added (the latest of them that touched it decides, by whether
+ * the clip was in its document from before): "removed" or "added". Undefined when any value is
+ * another kind, or they differ: those read as changed. The track a removed or added clip left or
+ * joined goes with it (`clipsSayAll`).
+ */
+export function laterClipChange(
+  values: readonly Touched[],
+  others: readonly Named[],
+): "removed" | "added" | undefined {
+  const said = clipsSayAll(values);
+  const whole = said.flatMap((v) =>
+    !("file" in v) && v.clip !== undefined && v.path.length === 0 ? [{ clip: v.clip }] : [],
+  );
+  if (whole.length === 0 || whole.length < said.length) return undefined;
+  const kinds = new Set(
+    whole.map((v) => {
+      const last = others.findLast((o) =>
+        (o.touched ?? []).some((u) => !("file" in u) && u.clip === v.clip && u.path.length === 0),
+      );
+      if (last?.before === undefined) return undefined;
+      return clipIn(last.before, v.clip) !== undefined ? "removed" : "added";
+    }),
+  );
+  const [only] = kinds;
+  return kinds.size === 1 ? only : undefined;
 }
