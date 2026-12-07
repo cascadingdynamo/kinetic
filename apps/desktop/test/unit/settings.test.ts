@@ -80,6 +80,21 @@ describe("StateStore.load", () => {
     expect(readFileSync(join(dir, "state.json.corrupt"), "utf8")).toBe("{ not json");
   });
 
+  it("a folder reached by another spelling (a link, an 8.3 short name): the copy beside the file is named by its name", async () => {
+    // Windows' temp folder is a short name (RUNNER~1) that realpath spells long; a linked folder
+    // is the same class on any OS: the copy is beside the file however its folder is spelled
+    mkdirSync(join(dir, "real"));
+    const linked = join(dir, "linked");
+    symlinkSync(join(dir, "real"), linked, "junction");
+    writeFileSync(join(linked, "state.json"), "{ not json");
+    const r = await StateStore.load(linked);
+    expect(r.notice).toEqual({
+      key: "settings.notice.reset",
+      file: "state.json",
+      kept: "state.json.corrupt",
+    });
+  });
+
   it.skipIf(noChmod)(
     "a state file that can't be read (permission denied) → defaults + notice, never a throw",
     async () => {
@@ -513,11 +528,16 @@ describe("safe file writes", () => {
 });
 
 describe("SettingsStores.load", () => {
-  it("gives a notice shared by two files once (S2)", async () => {
+  it("gives one notice per damaged file, each naming its file (S2; copy round fix 1: M4)", async () => {
+    // the reset notices name their file, so two files reset at one start are two facts: both
+    // are said (one of them used to be dropped as a repeat), an identical notice still once
     writeFileSync(join(dir, "settings.json"), "{ not json");
     writeFileSync(join(dir, "machine.json"), "{ not json");
     const r = await SettingsStores.load(dir);
-    expect(r.notices).toEqual([expect.objectContaining({ key: "settings.notice.reset" })]);
+    expect(r.notices).toEqual([
+      expect.objectContaining({ key: "settings.notice.reset", file: "settings.json" }),
+      expect.objectContaining({ key: "settings.notice.reset", file: "machine.json" }),
+    ]);
   });
 
   it("a fresh folder → three empty stores, no notice, no bad ids", async () => {

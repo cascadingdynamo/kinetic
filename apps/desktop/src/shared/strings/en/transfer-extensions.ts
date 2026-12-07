@@ -49,7 +49,7 @@ export const transferExtensions = {
     note: "Warning toast: the chosen file held no setting that could be imported; the Output panel says why for each.",
   },
   "settings.import.nothing": {
-    text: "Nothing to import: these settings already match",
+    text: "Nothing to import: your settings already match the file",
     slot: "toast",
     note: "Toast, or the Settings dialog's footer, after Import Settings when every setting in the chosen file already has the value it holds now. Nothing was written; there is no Undo.",
   },

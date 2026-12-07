@@ -170,7 +170,11 @@ describe("the folder", () => {
 
 describe("a create that failed", () => {
   it("says each reason but taken in its own words", () => {
-    expect(reasonMessage("io", "Intro")).toBe("Couldn't make the folder Intro.");
+    expect(reasonMessage("io", "Intro")).toBe("Couldn't make the folder “Intro”.");
+    expect(reasonMessage("io", "My Intro")).toBe("Couldn't make the folder “My Intro”.");
+    // no name to give (fix 1: M8): never "the folder ."
+    expect(reasonMessage("io", "")).toBe("Couldn't make the project folder.");
+    expect(reasonMessage("badName", "")).toBe("Couldn't make the project folder.");
     expect(reasonMessage("badName", "Intro")).toBe(
       t("newProject.error.badName", { folder: "Intro" }),
     );

@@ -52,7 +52,10 @@ export const PENDING_SUFFIX = ".pending";
 export const APPLIED_FIELD = "pendingApplied";
 /** Said once if a file is still locked this long after the start (ms). */
 export const LOCKED_NOTICE_AFTER_MS = 30_000;
-export const LOCKED_NOTICE: Notice = { key: "settings.notice.locked" };
+/** Another program has held `file` for `LOCKED_NOTICE_AFTER_MS`: the notice names it. */
+export function lockedNotice(file: string): Notice {
+  return { key: "settings.notice.locked", file: basename(file) };
+}
 /** A settings file changed elsewhere while it was locked: the changes made meanwhile are in
     `kept` (the set-aside pending file, or the pending file itself when it couldn't move). */
 export function staleNotice(file: string, kept: string): Notice {

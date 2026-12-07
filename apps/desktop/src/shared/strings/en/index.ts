@@ -3,6 +3,7 @@ import { dock } from "./dock.js";
 import { errorsAndWrites } from "./errors-and-writes.js";
 import { history } from "./history.js";
 import { historyConflict } from "./history-conflict.js";
+import { historyRewind } from "./history-rewind.js";
 import { layout } from "./layout.js";
 import { menus } from "./menus.js";
 import { newProject } from "./new-project.js";
@@ -34,6 +35,7 @@ export const areas = {
   palette: palette,
   history: history,
   "history-conflict": historyConflict,
+  "history-rewind": historyRewind,
 } as const;
 
 /**
@@ -57,4 +59,5 @@ export const en = {
   ...palette,
   ...history,
   ...historyConflict,
+  ...historyRewind,
 } as const;

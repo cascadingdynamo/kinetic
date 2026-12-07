@@ -29,7 +29,7 @@ import {
   applyPending,
   type FileStamp,
   isStale,
-  LOCKED_NOTICE,
+  lockedNotice,
   newRecord,
   PendingLock,
   type PendingLog,
@@ -204,7 +204,7 @@ export class StateStore {
         record,
         pending.kind === "apply",
         (bytes) => this.writes.run(() => this.lockFreed(bytes)),
-        () => this.onLateNotice?.(LOCKED_NOTICE),
+        () => this.onLateNotice?.(lockedNotice(this.path)),
       );
       return undefined;
     }

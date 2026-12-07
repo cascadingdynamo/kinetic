@@ -870,7 +870,9 @@ describe("refusals that no question can take back (#282 fix round 1)", () => {
     expect(title()?.props.h).toBe(1);
     expect(toasts().map((t) => t.tone)).toEqual(["bad"]);
     // whose the undone change is tells it from the refused one of the same name (m2)
-    expect(toasts()[0]?.text).toBe("Couldn't redo “Change h” while your “Change h” is undone");
+    expect(toasts()[0]?.text).toBe(
+      "Couldn't redo “Change Height” while your “Change Height” is undone",
+    );
     await h.redo("you");
     expect(title()?.props.h).toBe(2);
     await h.redo("others");

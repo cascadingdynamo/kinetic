@@ -79,7 +79,15 @@ import {
   projectWriteText,
 } from "../shared/project-write.js";
 import type { StringKey } from "../shared/strings/index.js";
-import { entryName, type Named, redoAfterUndoneText, redoRefusedText } from "./history-names.js";
+import {
+  docBeforeSave,
+  entryName,
+  type Named,
+  type NameSource,
+  namesBefore,
+  redoAfterUndoneText,
+  redoRefusedText,
+} from "./history-names.js";
 import { notifyAll } from "./listeners.js";
 import { appendOutput } from "./output/log.js";
 import { allProblems, useStore } from "./store.js";
@@ -123,6 +131,10 @@ export interface Entry {
   target: "project";
   /** The values it changed (main's answer): what conflicts are told by. */
   touched: Touched[];
+  /** What names it (`namesBefore`: only what it refers to, as it was before it; read from the
+      page's copy, or for a save from another process the document its undo puts back), kept
+      when it was recorded (`Named.before`). */
+  before?: unknown;
   exact?: Exact;
   /** When it was made (ms), for merging. */
   at: number;
@@ -181,9 +193,10 @@ function sharedValues(mine: readonly Touched[], others: readonly Entry[]): Touch
   });
 }
 
-/** Answers true to undo both (or write the kept change over theirs), false to leave them (Keep
-    Both; Keep Theirs, which takes the kept change back as an Undo would), "dismissed" when the
-    question was closed unanswered (nothing changes; a kept change stays kept). */
+/** Answers true to undo them all (Undo Both, Undo All #; or Replace: write the kept change over
+    the later saves), false for the safe button (Cancel, which undoes nothing; or Undo Unsaved
+    Change, which takes the kept change back as an Undo would), "dismissed" when the question was
+    closed unanswered (nothing changes; a kept change stays kept). */
 export type ConflictChooser = (c: Conflict) => Promise<boolean | "dismissed">;
 
 export type GestureId = number;
@@ -307,6 +320,8 @@ interface Unsaved {
       it, of the same values, would be written over (Retry asks first). */
   seq: number;
   shown: Pending;
+  /** What names it, kept when it was kept (`namesBefore`; `shown.before` changes with reloads). */
+  names?: unknown;
 }
 let unsaved: Unsaved[] = [];
 /** Kept changes Undo took back without a write (never written, so nothing on disk to undo),
@@ -534,7 +549,9 @@ async function write(
     // a refused change is named as its row would be; an undo's or redo's calls name nothing
     sayWriteProblem(
       r.problem,
-      meta.step === "change" ? entryName({ by: meta.by, calls }) : undefined,
+      meta.step === "change"
+        ? entryName({ by: meta.by, calls, before: p.before }, names())
+        : undefined,
     );
     return null;
   }
@@ -550,7 +567,13 @@ async function write(
 }
 
 /** `at`: when it was asked (merging is timed from the asks, never from the answers). */
-function record(calls: OperationCall[], w: Written, o: BatchOptions, at: number): void {
+function record(
+  calls: OperationCall[],
+  w: Written,
+  o: BatchOptions,
+  at: number,
+  before: unknown,
+): void {
   const track = trackOf(o.by);
   const last = undoStack(track).at(-1);
   if (
@@ -595,6 +618,7 @@ function record(calls: OperationCall[], w: Written, o: BatchOptions, at: number)
     ...(o.label ? { label: o.label } : {}),
     target: "project",
     touched: w.touched,
+    before: namesBefore(before, calls, w.touched),
     ...(w.exact ? { exact: w.exact } : {}),
     at,
     seq: clock,
@@ -606,8 +630,10 @@ function record(calls: OperationCall[], w: Written, o: BatchOptions, at: number)
 const namedOf = (e: Entry): Named => ({
   by: e.by,
   calls: e.calls,
+  touched: e.touched,
   ...(e.label ? { label: e.label } : {}),
   ...(e.title ? { title: e.title } : {}),
+  ...(e.before !== undefined ? { before: e.before } : {}),
 });
 
 /** Adds `e` in main's order (an outside edit can be told after a later write's answer), with its
@@ -670,6 +696,7 @@ export function recordOutside(c: ProjectOutsideChange): void {
       track: "others",
       target: "project",
       touched: c.touched,
+      before: namesBefore(docBeforeSave(c.inverse), [], c.touched),
       exact: c.exact,
       at: Date.now(),
       seq: c.write,
@@ -723,7 +750,7 @@ export function applyBatch(calls: OperationCall[], o: BatchOptions): Promise<boo
       return true;
     }
     if (w.touched.length > 0) {
-      record(calls, w, o, at);
+      record(calls, w, o, at, shown.before);
       changed();
     }
     return true;
@@ -735,6 +762,7 @@ export function applyBatch(calls: OperationCall[], o: BatchOptions): Promise<boo
 function keep(u: Unsaved): void {
   const track = trackOf(u.o.by);
   endRedo(track);
+  u.names ??= namesBefore(u.shown.before, u.calls, keptTouched(u));
   unsaved.push(u);
   changed();
 }
@@ -781,14 +809,21 @@ async function saveUnsaved(mine: number, o: { say: boolean; ask: boolean }): Pro
         kind: "retry",
         track: trackOf(u.o.by),
         others: theirs,
-        chosen: [{ by: u.o.by, calls: u.calls, ...(u.o.label ? { label: u.o.label } : {}) }],
+        chosen: [
+          {
+            by: u.o.by,
+            calls: u.calls,
+            before: u.names,
+            ...(u.o.label ? { label: u.o.label } : {}),
+          },
+        ],
         values: sharedValues(mineTouched, theirs),
       });
       if (mine !== era || unsaved[0] !== u) return false;
       // closed unanswered: it stays kept and unsaved, and the next Retry asks again
       if (answer === "dismissed") return false;
       if (answer !== true) {
-        // Keep Theirs: taken back as an Undo takes a kept change back, so Redo can put it back,
+        // Undo Unsaved Change: taken back as an Undo takes a kept change back, so Redo can put it back,
         // unless a later kept change of its track is still there: Redo would put it after that
         // one, out of order (a later change ends the redo of what came before it)
         unsaved.shift();
@@ -816,7 +851,7 @@ async function saveUnsaved(mine: number, o: { say: boolean; ask: boolean }): Pro
       return false;
     }
     unsaved.shift();
-    if (w && w.touched.length > 0) record(u.calls, w, u.o, u.at);
+    if (w && w.touched.length > 0) record(u.calls, w, u.o, u.at, u.names);
     changed();
   }
   return false;
@@ -1711,8 +1746,13 @@ export function redo(track: Track = "you"): Promise<void> {
           touchesOverlap(mineTouched, o.touched),
       );
       if (since) {
-        const kept = { by: k.o.by, calls: k.calls, ...(k.o.label ? { label: k.o.label } : {}) };
-        useStore.getState().toast(redoRefusedText(kept, since), "bad");
+        const kept = {
+          by: k.o.by,
+          calls: k.calls,
+          before: k.names,
+          ...(k.o.label ? { label: k.o.label } : {}),
+        };
+        useStore.getState().toast(redoRefusedText(kept, since, names()), "bad");
         return;
       }
       // back as it was: kept, written with the next Retry Save (or Undo, Redo, the ending)
@@ -1771,9 +1811,30 @@ export function redo(track: Track = "you"): Promise<void> {
 function redoRefused(e: Entry, l: Later): void {
   const text =
     l.e && l.e.undoneSeq === undefined
-      ? redoRefusedText(namedOf(e), l.e)
-      : redoAfterUndoneText(namedOf(e), l.named);
+      ? redoRefusedText(namedOf(e), l.e, names())
+      : redoAfterUndoneText(namedOf(e), l.named, names());
   useStore.getState().toast(text, "bad");
+}
+
+/** Where the Redo refusal reads names from: the document shown and the project's components,
+    until the app adds setting titles (`setNameSource`, from `commands/defaults.ts`). */
+const pageDocNames = (): NameSource => ({
+  doc: useStore.getState().project?.load.project,
+  components,
+});
+let names: () => NameSource = pageDocNames;
+
+/** Sets where the history's messages read names from (`ui/page-names.ts`). */
+export function setNameSource(fn: () => NameSource): Unregister {
+  names = fn;
+  return () => {
+    if (names === fn) names = pageDocNames;
+  };
+}
+
+/** The open project's component table as the page has it (null: none, or they didn't build). */
+export function pageComponents(): ComponentTable | null {
+  return components;
 }
 
 /** Sets what Undo asks when the other track changed the same values (the app wires the kit's
@@ -1872,7 +1933,10 @@ export function onOperationApplied(fn: (call: OperationCall) => void): Unregiste
 /** The open project's component table (the Preview publishes it after each load), for the page's
     own run of each change; null: none (they didn't build). */
 export function setPageComponents(table: ComponentTable | null): void {
+  if (table === components) return;
   components = table;
+  // rows name props by their components' titles: named again with the table (re-review N1)
+  changed();
 }
 
 // ---- payloads ----

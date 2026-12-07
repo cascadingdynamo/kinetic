@@ -70,14 +70,19 @@ export const startCrash = {
     note: "Read by screen readers when a folder is dragged over the window (the overlay says 'Open Project').",
   },
   "drop.several.what": {
-    text: "Can't open {count, plural, one {# item} other {# items at once}}.",
+    text: "Can't open {count, plural, other {# items at once}}.",
     slot: "errorWhat",
-    note: "Warning toast, first sentence, after several files or folders were dropped on the window. {count}: how many were dropped.",
+    note: "Warning toast, first sentence, after several files or folders were dropped on the window. {count}: how many were dropped (2 or more).",
+  },
+  "drop.empty.what": {
+    text: "The drop held no files.",
+    slot: "errorWhat",
+    note: "Warning toast, first sentence, when something dropped on the window said it carried files but gave none to read. Followed by 'Drop one project folder.'",
   },
   "drop.several.fix": {
     text: "Drop one project folder.",
     slot: "errorFix",
-    note: "Follows 'Can't open several items.'",
+    note: "Follows 'Can't open 3 items at once.' and 'The drop held no files.'",
   },
   "drop.file.what": {
     text: "That's a file.",

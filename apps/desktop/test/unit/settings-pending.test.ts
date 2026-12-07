@@ -128,7 +128,7 @@ describe("a settings file locked at the start", () => {
     const notices: unknown[] = [];
     r.file.onLateNotice = (n) => notices.push(n);
     await advance(70_000);
-    expect(notices).toEqual([{ key: "settings.notice.locked" }]);
+    expect(notices).toEqual([{ key: "settings.notice.locked", file: "settings.json" }]);
     r.file.stop();
   });
 
@@ -215,7 +215,8 @@ describe("the settings service with a locked file", () => {
     service.onChanged((scope, id) => changed.push([scope, id]));
     service.onNotice((n) => notices.push(n));
     await advance(35_000);
-    expect(notices).toEqual([{ key: "settings.notice.locked" }]);
+    // once, naming the first file held
+    expect(notices).toEqual([{ key: "settings.notice.locked", file: "settings.json" }]);
     locked.delete("settings.json");
     // the next try (at 61 s) reads it
     expect(await advanceUntil(() => changed.length > 0, 60_000)).toBe(true);
@@ -363,7 +364,7 @@ describe("late notices from the settings service", () => {
     expect(await advanceUntil(() => notices.length === 2, 60_000)).toBe(true);
     service.stop();
     expect(notices).toEqual([
-      { key: "settings.notice.locked" },
+      { key: "settings.notice.locked", file: "settings.json" },
       expect.objectContaining({ key: "settings.notice.pendingStale" }),
     ]);
   });

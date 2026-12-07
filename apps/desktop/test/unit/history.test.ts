@@ -962,6 +962,249 @@ describe("the conflict question names both edits (copy round, release 3)", () =>
     });
   });
 
+  /** An agent's change made as `kinetic apply` makes it: another process writes project.json
+      and notes the agent, so the page records it with no calls, by what it touched. */
+  function agentSaves(by: `agent:${string}`, opacityValue: number) {
+    const before = JSON.parse(file) as Record<string, unknown>;
+    const doc = structuredClone(before) as unknown as Doc;
+    (clip(doc, "c1") as Record<string, unknown>).transform = { opacity: opacityValue };
+    file = `${JSON.stringify(doc, null, 2)}\n`;
+    writes++;
+    h.recordOutside({
+      write: writes,
+      by,
+      inverse: [{ type: "replaceDocument", payload: { doc: before } }],
+      touched: [{ clip: "c1", path: ["transform", "opacity"] }],
+      exact: { before: "a".repeat(64), after: "b".repeat(64) },
+    });
+  }
+
+  it("an agent's kinetic apply after yours, with no label: named by the value it changed (fix 1: C1)", async () => {
+    await h.applyOp(opacity(0.5), "you");
+    agentSaves("agent:Claude", 0.9);
+    expect(await question("you")).toEqual({
+      title: "Undo “Change Opacity” and Claude's “Change Opacity”?",
+      body: "Claude changed Opacity of “Title” after you. Undoing yours also undoes Claude's.",
+      action: "Undo Both",
+      cancel: "Cancel",
+    });
+  });
+
+  it("Undo Agent Change on a kinetic apply you changed after names both (fix 1: C1)", async () => {
+    agentSaves("agent:Claude", 0.9);
+    await h.applyOp(opacity(0.2), "you");
+    expect(await question("others")).toEqual({
+      title: "Undo Claude's “Change Opacity” and your “Change Opacity”?",
+      body: "You changed Opacity of “Title” after Claude. Undoing Claude's also undoes yours.",
+      action: "Undo Both",
+      cancel: "Cancel",
+    });
+  });
+
+  it("kinetic apply without --as is an unnamed agent: no command name in a sentence (fix 1: I3)", async () => {
+    await h.applyOp(opacity(0.5), "you");
+    agentSaves("agent:kinetic apply", 0.9);
+    expect(await question("you")).toEqual({
+      title: "Undo “Change Opacity” and the agent's “Change Opacity”?",
+      body: "An agent changed Opacity of “Title” after you. Undoing yours also undoes the agent's.",
+      action: "Undo Both",
+      cancel: "Cancel",
+    });
+  });
+
+  it("an unnamed agent's change first, then yours (fix 1: I3)", async () => {
+    agentSaves("agent:kinetic apply", 0.9);
+    await h.applyOp(opacity(0.2), "you");
+    expect(await question("others")).toEqual({
+      title: "Undo the agent's “Change Opacity” and your “Change Opacity”?",
+      body: "You changed Opacity of “Title” after an agent did. Undoing the agent's also undoes yours.",
+      action: "Undo Both",
+      cancel: "Cancel",
+    });
+  });
+
+  it("a Redo a kinetic apply blocks names the agent's change by its value (fix 1: C1, I3)", async () => {
+    await h.applyOp(opacity(0.5), "you");
+    await h.undo("you");
+    agentSaves("agent:Claude", 0.9);
+    await h.redo("you");
+    expect(store.useStore.getState().toasts.at(-1)?.text).toBe(
+      "Couldn't redo “Change Opacity”: undo Claude's “Change Opacity” first",
+    );
+  });
+
+  it("a Redo an unnamed agent's kinetic apply blocks says the agent's (fix 1: I3)", async () => {
+    await h.applyOp(opacity(0.5), "you");
+    await h.undo("you");
+    agentSaves("agent:kinetic apply", 0.8);
+    await h.redo("you");
+    expect(store.useStore.getState().toasts.at(-1)?.text).toBe(
+      "Couldn't redo “Change Opacity”: undo the agent's “Change Opacity” first",
+    );
+  });
+
+  it("you change Logo's width, Claude's kinetic apply removes Logo: named from before, no nested quotes (re-review N1)", async () => {
+    const d = structuredClone(DOC) as unknown as Doc;
+    (clip(d, "c1") as Record<string, unknown>).name = "Logo";
+    file = `${JSON.stringify(d, null, 2)}\n`;
+    h.gatePayload(payload({ reason: "open", writes: 0 }), deliver);
+    await h.applyOp(setW("c1", 7), "you");
+    // Claude deletes the Logo from another process; main tells the save, then the reload
+    const before = JSON.parse(file) as Record<string, unknown>;
+    const after = structuredClone(before) as unknown as Doc;
+    after.tracks[0]!.clips = after.tracks[0]!.clips.filter((c) => c.id !== "c1");
+    file = `${JSON.stringify(after, null, 2)}\n`;
+    writes++;
+    const r = applyBatchToText(
+      JSON.stringify(before),
+      [{ type: "replaceDocument", payload: { doc: after } }],
+      createOperationContext(),
+    );
+    if ("problem" in r) throw new Error(r.problem);
+    h.recordOutside({
+      write: writes,
+      by: "agent:Claude",
+      inverse: [{ type: "replaceDocument", payload: { doc: before } }],
+      touched: r.touched,
+      exact: { before: "a".repeat(64), after: "b".repeat(64) },
+    });
+    h.gatePayload(payload(), deliver);
+    expect(clip(shown(), "c1")).toBeUndefined();
+    const { historyRows } = await import("../../src/ui/panels/history/history-view.js");
+    const { pageNames } = await import("../../src/ui/page-names.js");
+    expect(historyRows(h.historyEntries(), pageNames()).map((row) => row.name)).toEqual([
+      "Remove Clip Logo",
+      "Change Width",
+    ]);
+    expect(await question("you")).toEqual({
+      title: "Undo “Change Width” and Claude's “Remove Clip Logo”?",
+      body: "Claude removed Clip “Logo” after you. Undoing yours also undoes Claude's.",
+      action: "Undo Both",
+      cancel: "Cancel",
+    });
+  });
+
+  it("the History renders again when the component table arrives: rows name props by its titles (re-review N1)", () => {
+    const heard = vi.fn();
+    const off = h.subscribeHistory(heard);
+    h.setPageComponents(new Map());
+    expect(heard).toHaveBeenCalledTimes(1);
+    h.setPageComponents(h.pageComponents());
+    expect(heard).toHaveBeenCalledTimes(1);
+    off();
+  });
+
+  it("your earlier row keeps the removed clip's titles when an agent removes it in Kinetic (re-review N1)", async () => {
+    await h.applyOp(setW("c1", 7), "you");
+    await h.applyOp({ type: "removeClip", payload: { clip: "c1" } }, "agent:Claude");
+    const { historyRows } = await import("../../src/ui/panels/history/history-view.js");
+    const { pageNames } = await import("../../src/ui/page-names.js");
+    expect(historyRows(h.historyEntries(), pageNames()).map((row) => row.name)).toEqual([
+      "Remove Clip Title",
+      "Change Width",
+    ]);
+  });
+
+  /** Claude's `kinetic apply` from another process: `edit` changes a copy of the file's
+      document; main tells the save (touched as main works it out), then the reload arrives. */
+  function claudeSaves(edit: (d: Doc) => void) {
+    const before = JSON.parse(file) as Record<string, unknown>;
+    const after = structuredClone(before) as unknown as Doc;
+    edit(after);
+    file = `${JSON.stringify(after, null, 2)}\n`;
+    writes++;
+    const r = applyBatchToText(
+      JSON.stringify(before),
+      [{ type: "replaceDocument", payload: { doc: after } }],
+      createOperationContext(),
+    );
+    if ("problem" in r) throw new Error(r.problem);
+    h.recordOutside({
+      write: writes,
+      by: "agent:Claude",
+      inverse: [{ type: "replaceDocument", payload: { doc: before } }],
+      touched: r.touched,
+      exact: { before: "a".repeat(64), after: "b".repeat(64) },
+    });
+    h.gatePayload(payload(), deliver);
+  }
+  const rows = async () => {
+    const { historyRows } = await import("../../src/ui/panels/history/history-view.js");
+    const { pageNames } = await import("../../src/ui/page-names.js");
+    return historyRows(h.historyEntries(), pageNames()).map((row) => row.name);
+  };
+  const removeC1: OperationCall = { type: "removeClip", payload: { clip: "c1" } };
+
+  it("an agent removes the clip in Kinetic: its row names it, the body says removed (fix 3: m2, m3)", async () => {
+    await h.applyOp(setW("c1", 7), "you");
+    await h.applyOp(removeC1, "agent:Claude");
+    expect(await rows()).toEqual(["Remove Clip Title", "Change Width"]);
+    expect(await question("you")).toEqual({
+      title: "Undo “Change Width” and Claude's “Remove Clip Title”?",
+      body: "Claude removed Clip “Title” after you. Undoing yours also undoes Claude's.",
+      action: "Undo Both",
+      cancel: "Cancel",
+    });
+  });
+
+  it("you remove the clip after an agent changed it: Undo Agent Change says you removed it (fix 3: m2)", async () => {
+    await h.applyOp(setW("c1", 7), "agent:Claude");
+    await h.applyOp(removeC1, "you");
+    expect(await question("others")).toEqual({
+      title: "Undo Claude's “Change Width” and your “Remove Clip Title”?",
+      body: "You removed Clip “Title” after Claude. Undoing Claude's also undoes yours.",
+      action: "Undo Both",
+      cancel: "Cancel",
+    });
+  });
+
+  it("Claude's save adds back the clip you removed: the body says added (fix 3: m2)", async () => {
+    const removed = clip(disk(), "c1");
+    await h.applyOp(removeC1, "you");
+    claudeSaves((d) => {
+      d.tracks[0]!.clips.unshift(structuredClone(removed));
+    });
+    expect(await rows()).toEqual(["Add Clip Title", "Remove Clip Title"]);
+    expect(await question("you")).toEqual({
+      title: "Undo “Remove Clip Title” and Claude's “Add Clip Title”?",
+      body: "Claude added Clip “Title” after you. Undoing yours also undoes Claude's.",
+      action: "Undo Both",
+      cancel: "Cancel",
+    });
+  });
+
+  it("a later change that renamed the clip: row and body use the name from the time of the change (fix 3: m4)", async () => {
+    await h.applyOp(opacity(0.5), "you");
+    claudeSaves((d) => {
+      const c = clip(d, "c1") as Record<string, unknown>;
+      c.name = "Banner";
+      c.transform = { opacity: 0.9 };
+    });
+    expect(await rows()).toEqual(["Change Clip Title", "Change Opacity"]);
+    expect(await question("you")).toEqual({
+      title: "Undo “Change Opacity” and Claude's “Change Clip Title”?",
+      body: "Claude changed Opacity of “Title” after you. Undoing yours also undoes Claude's.",
+      action: "Undo Both",
+      cancel: "Cancel",
+    });
+  });
+
+  it("an entry's naming data holds only the clips it names, in Kinetic and from another process (fix 3: S1)", async () => {
+    await h.applyOp(setW("c1", 7), "you");
+    claudeSaves((d) => {
+      (clip(d, "c1") as Record<string, unknown>).transform = { opacity: 0.9 };
+    });
+    await h.applyOp(removeC1, "agent:Claude");
+    const kept = h.historyEntries().map((e) => JSON.stringify(e.before ?? null));
+    expect(kept).toHaveLength(3);
+    for (const k of kept) {
+      expect(k).toContain('"c1"');
+      expect(k).toContain('"Title"');
+      expect(k).not.toContain('"c2"');
+      expect(k).not.toContain('"props"');
+    }
+  });
+
   it("a Redo the other track blocks names both changes", async () => {
     await h.applyOp(opacity(0.5), "you");
     await h.undo("you");
@@ -971,4 +1214,31 @@ describe("the conflict question names both edits (copy round, release 3)", () =>
       "Couldn't redo “Change Opacity”: undo Claude's “Change Opacity” first",
     );
   });
+});
+
+describe("History naming data stays bounded (fix 3: S1)", () => {
+  it("1,000 entries on a large project keep a few hundred bytes each, not the document", async () => {
+    const d = structuredClone(DOC) as unknown as Doc;
+    const big = "x".repeat(1500);
+    d.tracks[0]!.clips = Array.from({ length: 20 }, (_, i) => ({
+      id: `c${i}`,
+      component: "Rect",
+      from: i * 10,
+      duration: 10,
+      props: { w: 1, h: 1, note: big } as never,
+    }));
+    file = `${JSON.stringify(d, null, 2)}\n`;
+    h.gatePayload(payload({ reason: "open", writes: 0 }), deliver);
+    expect(file.length).toBeGreaterThan(25_000);
+    for (let i = 0; i < 1000; i++) {
+      await h.applyOp(setW(`c${i % 20}`, i + 2), "you");
+      // main's reload after each write: a fresh document, sharing nothing with the last
+      if (i % 10 === 9) h.gatePayload(payload(), deliver);
+    }
+    const sizes = h.historyEntries().map((e) => JSON.stringify(e.before ?? null).length);
+    expect(sizes).toHaveLength(1000);
+    expect(Math.max(...sizes)).toBeLessThan(300);
+    expect(sizes.reduce((a, b) => a + b, 0)).toBeLessThan(300_000);
+    // 1,000 writes through the real history take seconds; a slow CI disk or Windows runner more
+  }, 30_000);
 });

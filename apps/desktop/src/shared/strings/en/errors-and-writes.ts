@@ -228,14 +228,14 @@ export const errorsAndWrites = {
   },
   // The open project's local settings, .kinetic/prefs.json (main/project-local.ts)
   "project.local.notice.damaged": {
-    text: ".kinetic/prefs.json is damaged; using default settings",
+    text: ".kinetic/prefs.json is damaged; using project defaults",
     slot: "toast",
-    note: "Warning toast when a project opens: its .kinetic/prefs.json (settings kept only on this computer, such as the last safe-zone set) isn't valid. Kinetic leaves the file as it is and uses defaults until it is fixed.",
+    note: "Warning toast when a project opens: its .kinetic/prefs.json (settings kept only on this computer, such as the last safe-zone set) isn't valid. Kinetic leaves the file as it is, and this project's computer-only settings use their defaults until it is fixed; nothing else resets.",
   },
   "project.local.notice.unreadable": {
-    text: "Couldn't read .kinetic/prefs.json; using default settings",
+    text: "Couldn't read .kinetic/prefs.json; using project defaults",
     slot: "toast",
-    note: "Warning toast when a project opens: its .kinetic/prefs.json couldn't be opened (no permission, say). Defaults are in use and the file isn't written.",
+    note: "Warning toast when a project opens: its .kinetic/prefs.json couldn't be opened (no permission, say). This project's computer-only settings use their defaults and the file isn't written; nothing else resets.",
   },
   "project.local.save.what": {
     text: "Couldn't save .kinetic/prefs.json.",

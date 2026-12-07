@@ -583,7 +583,7 @@ describe("the conflict question's words", () => {
   it("Retry over another program's save names the kept change and the value it saved", async () => {
     expect(await retryQuestion("you", "outside")).toEqual({
       title: "Replace another program's save with “Change Project Setting”?",
-      body: "“Change Project Setting” failed to save. Then another program saved Project Setting test.prefs.a to project.json.",
+      body: "“Change Project Setting” failed to save. Then another program saved Project Setting “test.prefs.a” to project.json.",
       action: "Replace",
       cancel: "Undo Unsaved Change",
     });
@@ -593,6 +593,66 @@ describe("the conflict question's words", () => {
     const q = await retryQuestion("agent:Claude", "outside");
     expect(q?.title).toBe("Replace another program's save with “Change Project Setting”?");
     expect(q?.action).toBe("Replace");
+  });
+});
+
+describe("a kept change's name is frozen when it is kept (fix 3: m1, S1)", () => {
+  it("Retry names the removed clip as it was, and keeps only that clip's names", async () => {
+    const doc = {
+      ...DOC,
+      tracks: [
+        {
+          id: "t1",
+          name: "One",
+          kind: "visual",
+          clips: [
+            { id: "c1", name: "Logo", component: "Rect", from: 0, duration: 5, props: { w: 1 } },
+            { id: "c2", name: "Other", component: "Rect", from: 5, duration: 5, props: { w: 2 } },
+          ],
+        },
+      ],
+    };
+    file = `${JSON.stringify(doc, null, 2)}\n`;
+    h.gatePayload(payload({ reason: "reload" }), (p) => store.useStore.getState().applyPayload(p));
+    const { conflictQuestion } = await import("../../src/ui/commands/defaults.js");
+    let asked: ReturnType<typeof conflictQuestion> | undefined;
+    let before: unknown;
+    h.setConflictChooser(async (c) => {
+      before = c.chosen[0]?.before;
+      asked = conflictQuestion(c, store.useStore.getState().project?.load.project);
+      return "dismissed";
+    });
+    failing = { key: "project.write.readOnly", code: "EACCES" };
+    await h.applyBatch([{ type: "removeClip", payload: { clip: "c1" } }], { by: "you" });
+    failing = undefined;
+    // another program renames the clip meanwhile; its save is told, then the reload arrives
+    const old = JSON.parse(file) as typeof doc;
+    const renamed = structuredClone(old);
+    renamed.tracks[0]!.clips[0]!.name = "Banner";
+    const r = applyBatchToText(
+      file,
+      [{ type: "replaceDocument", payload: { doc: renamed } }],
+      createOperationContext(),
+    );
+    if ("problem" in r) throw new Error(r.problem);
+    file = r.text;
+    writes++;
+    h.recordOutside({
+      write: writes,
+      inverse: [{ type: "replaceDocument", payload: { doc: old } }],
+      touched: r.touched,
+      exact: { before: "a".repeat(64), after: "b".repeat(64) },
+    });
+    h.gatePayload(payload(), (p) => store.useStore.getState().applyPayload(p));
+    await h.retrySave();
+    expect(asked).toEqual({
+      title: "Replace another program's save with “Remove Clip Logo”?",
+      body: "“Remove Clip Logo” failed to save. Then another program saved Clip “Logo” to project.json.",
+      action: "Replace",
+      cancel: "Undo Unsaved Change",
+    });
+    expect(JSON.stringify(before)).toContain('"Logo"');
+    expect(JSON.stringify(before)).not.toContain('"c2"');
   });
 });
 

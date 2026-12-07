@@ -193,5 +193,8 @@ const REASONS: Record<OtherReason, (folder: string) => ErrorWords> = {
     under the name field), naming the project's `folder`. Never main's `message`: that is for
     Output. */
 export function reasonMessage(reason: OtherReason, folder: string): ErrorWords {
+  // no name to give: the folder, unnamed, never "the folder ."
+  if (folder === "" && (reason === "io" || reason === "badName"))
+    return t("newProject.error.ioNoName");
   return REASONS[reason](folder);
 }

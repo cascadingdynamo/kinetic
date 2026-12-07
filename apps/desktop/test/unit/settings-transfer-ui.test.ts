@@ -517,7 +517,7 @@ describe("the question before an import", () => {
     expect(ask).not.toHaveBeenCalled();
     expect(bridge.importApply).not.toHaveBeenCalled();
     expect(toasts().map((t) => [t.text, t.actions?.length ?? 0])).toEqual([
-      ["Nothing to import: these settings already match", 0],
+      ["Nothing to import: your settings already match the file", 0],
     ]);
   });
 });

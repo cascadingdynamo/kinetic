@@ -7,7 +7,7 @@
  * and run one at a time. Loading never throws (ADR 0009).
  */
 import { constants } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { Notice } from "../shared/notices.js";
 import {
   type FileIo,
@@ -29,7 +29,7 @@ import {
   applyPending,
   type FileStamp,
   isStale,
-  LOCKED_NOTICE,
+  lockedNotice,
   newRecord,
   PendingLock,
   type PendingLog,
@@ -57,11 +57,25 @@ export {
 } from "./atomic-file.js";
 
 /** A broken file was reset to defaults: `name` is the file, `kept` its broken bytes' copy
-    (`<name>.corrupt`), when that copy could be written. */
-export function resetNotice(name: string, kept?: string): Notice {
-  return kept === undefined
-    ? { key: "settings.notice.resetNotKept", file: name }
-    : { key: "settings.notice.reset", file: name, kept: basename(kept) };
+    (`<name>.corrupt`), when that copy could be written. The copy is named by its name when it is
+    in `folder`, the file's folder as `realpath` spells it (`realFolder`; `kept` comes from the
+    file's real path too, so a short name or a linked folder never reads as elsewhere), else by its
+    path (a linked file's copy goes beside the link's target). */
+export function resetNotice(name: string, kept?: string, folder?: string): Notice {
+  if (kept === undefined) return { key: "settings.notice.resetNotKept", file: name };
+  const beside = folder === undefined || dirname(kept) === folder;
+  return { key: "settings.notice.reset", file: name, kept: beside ? basename(kept) : kept };
+}
+
+/** The folder `file` is in, spelled as `io.realpath` spells the file's real path (a Windows 8.3
+    short name expanded, a linked folder resolved), so paths from both compare; as given when it
+    can't be resolved. */
+async function realFolder(file: string, io: FileIo): Promise<string> {
+  try {
+    return await io.realpath(dirname(file));
+  } catch {
+    return dirname(file);
+  }
 }
 /** A broken file was set aside and its backup (`<name>.backup`) is in use instead. */
 export const BACKUP_NOTICE: Notice = { key: "settings.notice.backupUsed" };
@@ -220,9 +234,17 @@ export async function readJsonFile<T>(
     try {
       await io.rm(target);
     } catch {
-      return { kind: "reset", notice: resetNotice(name, kept), memoryOnly: true };
+      return {
+        kind: "reset",
+        notice: resetNotice(name, kept, await realFolder(file, io)),
+        memoryOnly: true,
+      };
     }
-    return { kind: "reset", notice: resetNotice(name, kept), memoryOnly: false };
+    return {
+      kind: "reset",
+      notice: resetNotice(name, kept, await realFolder(file, io)),
+      memoryOnly: false,
+    };
   }
   try {
     // over the broken file (through a symlink, to its target): the rename replaces it, so the
@@ -635,7 +657,7 @@ export class KeyedFile {
         record,
         pending.kind === "apply",
         (bytes) => this.writes.run(() => this.lockFreed(bytes)),
-        () => this.onLateNotice?.(LOCKED_NOTICE),
+        () => this.onLateNotice?.(lockedNotice(this.path)),
       );
       return undefined;
     }

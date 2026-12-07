@@ -116,12 +116,12 @@ export const appSettings = {
     note: "Warning toast at start: a settings or app state file couldn't be used, and the copy Kinetic kept from the last clean start is in use, but the file couldn't be replaced (a read-only or locked folder), so changes made now stay until Kinetic closes.",
   },
   "settings.notice.locked": {
-    text: "Another program holds the settings file; changes save after",
+    text: "Another program holds {file}; changes save when it's free",
     slot: "toast",
-    note: "Warning toast, at most once a session: another program (often an antivirus scanner or a sync tool) has held a settings file for 30 seconds. Kinetic keeps the changes made meanwhile in a separate file and puts them in the settings file once it can read it again.",
+    note: "Warning toast, at most once a session per file: another program (often an antivirus scanner or a sync tool) has held a settings file for 30 seconds. Kinetic keeps the changes made meanwhile in a separate file and puts them in the settings file once the other program lets it go. {file}: the settings file's name ('settings.json').",
   },
   "settings.notice.pendingStale": {
-    text: "{file} changed while busy; your changes from then are in {kept}",
+    text: "{file} changed on disk; changes you made meanwhile are in {kept}",
     slot: "toast",
     note: "Warning toast, at most once a session: while a settings file was held by another program, Kinetic kept the changes made meanwhile in a separate file; then the settings file was changed by something else (another copy or version of Kinetic, an editor). Kinetic uses that file as it is and keeps the earlier changes in a separate file (.pending.stale) instead of applying them. {file}: the settings file's name ('settings.json'); {kept}: the file the earlier changes are in ('settings.json.pending.stale').",
   },

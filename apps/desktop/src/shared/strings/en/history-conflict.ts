@@ -42,7 +42,7 @@ export const historyConflict = {
   "history.value.modifierProp": {
     text: "{prop} of {modifier}",
     slot: "label",
-    note: "Name of an effect's value. {prop}: the value as the effect names it ('blur'); {modifier}: the effect's id in the project ('shadow').",
+    note: "Name of an effect's value ('Blur of Shadow'). {prop}: the value's title as the effect declares it ('Blur'); {modifier}: the effect's type ('Shadow'). Each is the key or id in the project only when Kinetic doesn't know the effect.",
   },
   "history.value.ofClip": {
     text: "{value} of “{clip}”",
@@ -75,9 +75,9 @@ export const historyConflict = {
     note: "A track (its name, or its locked, hidden or muted state), in the conflict question's list. {track}: the track's name.",
   },
   "history.value.pref": {
-    text: "Project Setting {setting}",
+    text: "Project Setting “{setting}”",
     slot: "label",
-    note: "A setting kept in the project, in the conflict question's list. {setting}: the setting's id ('kinetic.preview.safeZones').",
+    note: "A setting kept in the project, in the conflict question's list. {setting}: the setting's title ('Safe Zones'); its id only when no installed extension declares it.",
   },
   "history.value.asset": {
     text: "Asset {asset}",
@@ -144,78 +144,116 @@ export const historyConflict = {
     note: "Line under the question when undoing another program's save also undoes the user's later change to the same values.",
   },
   "history.conflict.body.afterAgents": {
-    text: "You changed {values} after agents did. Undoing their changes also undoes yours.",
+    text: "You changed {values} after agents did. Undoing the agents' also undoes yours.",
     slot: "description",
     note: "Line under the question when undoing several agents' (or other programs') changes also undoes the user's later changes to the same values.",
+  },
+  "history.conflict.title.someAgent": {
+    text: "Undo “{name}” and the agent's “{later}”?",
+    slot: "confirm",
+    note: "Title of the question Undo (Ctrl+Z) asks when an AI agent that gave no name (kinetic apply without --as) changed a value of the user's change {name} later: undoing it also undoes the agent's {later}.",
+  },
+  "history.conflict.title.afterSomeAgent": {
+    text: "Undo the agent's “{name}” and your “{later}”?",
+    slot: "confirm",
+    note: "Title of the question Undo Agent Change asks when the user changed a value of the change {name} of an AI agent that gave no name later: undoing the agent's change also undoes the user's {later}.",
+  },
+  "history.conflict.body.someAgent": {
+    text: "An agent changed {values} after you. Undoing yours also undoes the agent's.",
+    slot: "description",
+    note: "Line under the question when undoing the user's change also undoes a later change to the same values by an AI agent that gave no name.",
+  },
+  "history.conflict.body.afterSomeAgent": {
+    text: "You changed {values} after an agent did. Undoing the agent's also undoes yours.",
+    slot: "description",
+    note: "Line under the question when undoing the change of an AI agent that gave no name also undoes the user's later change to the same values.",
+  },
+  // The same lines when the later side removed or added the clips the changes share
+  // ({values}: those clips, a list such as 'Clip “Logo”'): the verb says what it did
+  "history.conflict.body.agent.removed": {
+    text: "{agent} removed {values} after you. Undoing yours also undoes {agent}'s.",
+    slot: "description",
+    note: "Line under the conflict question when undoing the user's change also undoes an agent's later change, which removed the clip(s) {values} ({agent}: the agent's name).",
+  },
+  "history.conflict.body.agent.added": {
+    text: "{agent} added {values} after you. Undoing yours also undoes {agent}'s.",
+    slot: "description",
+    note: "Line under the conflict question when undoing the user's change also undoes an agent's later change, which added the clip(s) {values} ({agent}: the agent's name).",
+  },
+  "history.conflict.body.outside.removed": {
+    text: "Another program removed {values} from project.json after you. Undoing yours also undoes its save.",
+    slot: "description",
+    note: "Line under the conflict question when undoing the user's change also undoes another program's later save of project.json, which removed the clip(s) {values}.",
+  },
+  "history.conflict.body.outside.added": {
+    text: "Another program added {values} to project.json after you. Undoing yours also undoes its save.",
+    slot: "description",
+    note: "Line under the conflict question when undoing the user's change also undoes another program's later save of project.json, which added the clip(s) {values}.",
+  },
+  "history.conflict.body.agents.removed": {
+    text: "{count, plural, other {Agents removed {values} after you. Undoing yours also undoes their # changes.}}",
+    slot: "description",
+    note: "Line under the conflict question when undoing the user's change also undoes later changes by several agents or other programs, which removed the clip(s) {values}. {count}: how many of their changes.",
+  },
+  "history.conflict.body.agents.added": {
+    text: "{count, plural, other {Agents added {values} after you. Undoing yours also undoes their # changes.}}",
+    slot: "description",
+    note: "Line under the conflict question when undoing the user's change also undoes later changes by several agents or other programs, which added the clip(s) {values}. {count}: how many of their changes.",
+  },
+  "history.conflict.body.someAgent.removed": {
+    text: "An agent removed {values} after you. Undoing yours also undoes the agent's.",
+    slot: "description",
+    note: "Line under the conflict question when undoing the user's change also undoes the later change of an AI agent that gave no name, which removed the clip(s) {values}.",
+  },
+  "history.conflict.body.someAgent.added": {
+    text: "An agent added {values} after you. Undoing yours also undoes the agent's.",
+    slot: "description",
+    note: "Line under the conflict question when undoing the user's change also undoes the later change of an AI agent that gave no name, which added the clip(s) {values}.",
+  },
+  "history.conflict.body.afterAgent.removed": {
+    text: "You removed {values} after {agent}. Undoing {agent}'s also undoes yours.",
+    slot: "description",
+    note: "Line under the conflict question when undoing an agent's change also undoes the user's later change, which removed the clip(s) {values} ({agent}: the agent's name).",
+  },
+  "history.conflict.body.afterAgent.added": {
+    text: "You added {values} after {agent}. Undoing {agent}'s also undoes yours.",
+    slot: "description",
+    note: "Line under the conflict question when undoing an agent's change also undoes the user's later change, which added the clip(s) {values} ({agent}: the agent's name).",
+  },
+  "history.conflict.body.afterOutside.removed": {
+    text: "You removed {values} after another program saved project.json. Undoing its save also undoes yours.",
+    slot: "description",
+    note: "Line under the conflict question when undoing another program's save of project.json also undoes the user's later change, which removed the clip(s) {values}.",
+  },
+  "history.conflict.body.afterOutside.added": {
+    text: "You added {values} after another program saved project.json. Undoing its save also undoes yours.",
+    slot: "description",
+    note: "Line under the conflict question when undoing another program's save of project.json also undoes the user's later change, which added the clip(s) {values}.",
+  },
+  "history.conflict.body.afterAgents.removed": {
+    text: "You removed {values} after changes by agents. Undoing the agents' also undoes yours.",
+    slot: "description",
+    note: "Line under the conflict question when undoing several agents' (or other programs') changes also undoes the user's later changes, which removed the clip(s) {values}.",
+  },
+  "history.conflict.body.afterAgents.added": {
+    text: "You added {values} after changes by agents. Undoing the agents' also undoes yours.",
+    slot: "description",
+    note: "Line under the conflict question when undoing several agents' (or other programs') changes also undoes the user's later changes, which added the clip(s) {values}.",
+  },
+  "history.conflict.body.afterSomeAgent.removed": {
+    text: "You removed {values} after a change by an agent. Undoing the agent's also undoes yours.",
+    slot: "description",
+    note: "Line under the conflict question when undoing the change of an AI agent that gave no name also undoes the user's later change, which removed the clip(s) {values}.",
+  },
+  "history.conflict.body.afterSomeAgent.added": {
+    text: "You added {values} after a change by an agent. Undoing the agent's also undoes yours.",
+    slot: "description",
+    note: "Line under the conflict question when undoing the change of an AI agent that gave no name also undoes the user's later change, which added the clip(s) {values}.",
   },
   "history.conflict.action": {
     text: "Undo {count, plural, =2 {Both} other {All #}}",
     slot: "button",
     note: "Button of the conflict question: undoes all the changes it names, the latest first, as one step. {count}: how many (2 or more). Next to Cancel, which undoes nothing.",
-  },
-  // The question Undo asks when it can't undo the change on its own and takes back every write
-  // since instead (#282 fix round 3, `rewindOf` in ui/history.ts): the file goes back to exactly
-  // how it was before {name}, so a change undone since then comes back as done. Its own question,
-  // never the Undo Both one: it names what it undoes and, apart, what comes back.
-  "history.rewind.title.you": {
-    text: "Rewind to before “{name}”?",
-    slot: "confirm",
-    note: "Title of the question Undo (Ctrl+Z) asks when it takes back every change and undo made since the user's change {name}, putting project.json back exactly as it was before it. {name}: that change, as its History row names it.",
-  },
-  "history.rewind.title.agent": {
-    text: "Rewind to before {agent}'s “{name}”?",
-    slot: "confirm",
-    note: "Title of the question Undo Agent Change asks when it takes back every change and undo made since the agent {agent}'s change {name}, putting project.json back exactly as it was before it.",
-  },
-  "history.rewind.title.outside": {
-    text: "Rewind to before another program's save?",
-    slot: "confirm",
-    note: "Title of the question Undo Agent Change asks when it takes back every change and undo made since another program saved project.json, putting the file back exactly as it was before that save.",
-  },
-  "history.rewind.back.you": {
-    text: "Also undoes your “{name}”.",
-    slot: "description",
-    note: "One line of the rewind question per change it undoes besides the one in the title: the user's change {name}, as its History row names it.",
-  },
-  "history.rewind.back.agent": {
-    text: "Also undoes {agent}'s “{name}”.",
-    slot: "description",
-    note: "One line of the rewind question per change it undoes besides the one in the title: the agent {agent}'s change {name}.",
-  },
-  "history.rewind.back.outside": {
-    text: "Also undoes another program's save.",
-    slot: "description",
-    note: "One line of the rewind question per change it undoes besides the one in the title: a save of project.json by another program.",
-  },
-  "history.rewind.back.more": {
-    text: "{count, plural, one {Also undoes # more change.} other {Also undoes # more changes.}}",
-    slot: "description",
-    note: "Last undo line of the rewind question when it names only the first three changes it undoes. {count}: how many it doesn't name.",
-  },
-  "history.rewind.returns.you": {
-    text: "Your “{undone}” comes back, because it was undone after “{name}”.",
-    slot: "description",
-    note: "One line of the rewind question per change it makes again: the user undid {undone} after {name} was made, and rewinding to before {name} takes that undo back too, so {undone} is done again. {name}: the change in the title.",
-  },
-  "history.rewind.returns.agent": {
-    text: "{agent}'s “{undone}” comes back, because it was undone after “{name}”.",
-    slot: "description",
-    note: "One line of the rewind question per change it makes again: the agent {agent}'s change {undone} was undone after {name} was made, and rewinding to before {name} takes that undo back too, so {undone} is done again.",
-  },
-  "history.rewind.returns.outside": {
-    text: "Another program's save comes back, because it was undone after “{name}”.",
-    slot: "description",
-    note: "One line of the rewind question per change it makes again: another program's save of project.json was undone after {name} was made, and rewinding to before {name} takes that undo back too, so the save is in the file again.",
-  },
-  "history.rewind.returns.more": {
-    text: "{count, plural, one {# more change comes back.} other {# more changes come back.}}",
-    slot: "description",
-    note: "Last comes-back line of the rewind question when it names only the first three changes it makes again. {count}: how many it doesn't name.",
-  },
-  "history.rewind.action": {
-    text: "Rewind",
-    slot: "button",
-    note: "Button of the rewind question: takes back every change and undo since the change in the title, as one step (Redo puts them back). Next to Cancel, which changes nothing.",
   },
   // The question Retry Save (or Undo, which saves first) asks when a change a disk error kept
   // unsaved would now replace values another program saved to project.json since
@@ -223,6 +261,11 @@ export const historyConflict = {
     text: "Replace {agent}'s save with “{name}”?",
     slot: "confirm",
     note: "Title of the question when the kept change {name} would replace an AI agent's save of project.json (its kinetic apply). {agent}: the agent's name.",
+  },
+  "history.conflict.retry.title.someAgent": {
+    text: "Replace an agent's save with “{name}”?",
+    slot: "confirm",
+    note: "Title of the question when the kept change {name} would replace a save of project.json by an AI agent that gave no name (kinetic apply without --as).",
   },
   "history.conflict.retry.title.outside": {
     text: "Replace another program's save with “{name}”?",
@@ -238,6 +281,11 @@ export const historyConflict = {
     text: "“{name}” failed to save. Then {agent} saved {values} to project.json.",
     slot: "description",
     note: "Line under the question: a disk error kept the change {name} unsaved, and the agent {agent} saved the same values meanwhile. {values}: those values, a list.",
+  },
+  "history.conflict.retry.body.someAgent": {
+    text: "“{name}” failed to save. Then an agent saved {values} to project.json.",
+    slot: "description",
+    note: "Line under the question: a disk error kept the change {name} unsaved, and an AI agent that gave no name saved the same values meanwhile. {values}: those values, a list.",
   },
   "history.conflict.retry.body.outside": {
     text: "“{name}” failed to save. Then another program saved {values} to project.json.",
@@ -266,6 +314,11 @@ export const historyConflict = {
     slot: "toast",
     note: "Toast when Redo is refused because the agent {agent} changed one of its values after the undo. Nothing changed.",
   },
+  "history.redo.changedSince.someAgent": {
+    text: "Couldn't redo “{name}”: undo the agent's “{later}” first",
+    slot: "toast",
+    note: "Toast when Redo is refused because an AI agent that gave no name (kinetic apply without --as) changed one of its values after the undo. {later}: the agent's change. Nothing changed.",
+  },
   "history.redo.changedSince.outside": {
     text: "Couldn't redo “{name}”: undo another program's save first",
     slot: "toast",
@@ -275,23 +328,5 @@ export const historyConflict = {
     text: "Couldn't redo “{name}”: undo your “{later}” first",
     slot: "toast",
     note: "Toast when Redo Agent Change is refused because the user changed one of its values after the undo. Nothing changed.",
-  },
-  // The toasts when Redo is refused because another change, made before it, was undone after it
-  // and changed values the redo would set (#282): redoing that one first makes it possible.
-  // {name}: the change Redo would make again; {later}: the change that is undone
-  "history.redo.undoneSince.you": {
-    text: "Couldn't redo “{name}” while your “{later}” is undone",
-    slot: "toast",
-    note: "Toast when Redo is refused because the user's change {later}, made before {name}, was undone after it and its undo changed values the redo would set. Nothing changed. Redoing {later} first makes it possible again.",
-  },
-  "history.redo.undoneSince.agent": {
-    text: "Couldn't redo “{name}” while {agent}'s “{later}” is undone",
-    slot: "toast",
-    note: "Toast when Redo is refused because the agent {agent}'s change {later}, made before {name}, was undone after it and its undo changed values the redo would set. Nothing changed. Redoing {later} first makes it possible again.",
-  },
-  "history.redo.undoneSince.outside": {
-    text: "Couldn't redo “{name}” while another program's save is undone",
-    slot: "toast",
-    note: "Toast when Redo is refused because another program's save of project.json, made before {name}, was undone after it and its undo changed values the redo would set. Nothing changed. Redoing that save first makes it possible again.",
   },
 } as const satisfies Record<string, StringEntry>;

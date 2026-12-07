@@ -55,6 +55,7 @@ import { RowButton } from "../../look/kit/RowButton.js";
 import { Tooltip } from "../../look/kit/Tooltip.js";
 import { useIsCut } from "../../look/kit/use-is-cut.js";
 import { VisuallyHidden } from "../../look/kit/VisuallyHidden.js";
+import { pageNames } from "../../page-names.js";
 import {
   type HistoryRow,
   heldRows,
@@ -149,7 +150,7 @@ export function HistoryPanel() {
   // the rows shown, and the history they are of: a project opened or closed forgets them
   const shown = useRef<{ era: number; rows: HistoryRow[] } | null>(null);
   const era = historyEra();
-  const live = historyRows(entries);
+  const live = historyRows(entries, pageNames());
   const held = pointerIn || keysIn ? shown.current : null;
   const rows = held !== null && held.era === era ? heldRows(held.rows, live) : live;
   useLayoutEffect(() => {
