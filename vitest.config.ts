@@ -1,4 +1,4 @@
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
 import {
   INTEGRATION_HOOK_TIMEOUT_MS,
   INTEGRATION_TIMEOUT_MS,
@@ -6,6 +6,10 @@ import {
   UNIT_TIMEOUT_MS,
 } from "./apps/desktop/test/helpers/test-timeouts.ts";
 import DurationSequencer from "./scripts/test/duration-sequencer.ts";
+import { integrationFiles, PASS_VAR } from "./scripts/test-shards.mjs";
+
+// the integration runner's pass (#297): the files that run alone, or every other file
+const integration = integrationFiles(process.env[PASS_VAR]);
 
 export default defineConfig({
   test: {
@@ -63,11 +67,14 @@ export default defineConfig({
       {
         test: {
           name: "integration",
-          include: ["apps/desktop/test/integration/**/*.test.ts"],
+          include: integration.include,
+          exclude: [...configDefaults.exclude, ...integration.exclude],
           passWithNoTests: true,
           // test-gate-setup marks each test's end, so a timed-out body's late input is refused (test-gate.ts);
           // lock-gate makes each file ask the runner before it starts: the heavy lock's boundary (#176)
+          // files-ran notes each file that starts, for the runner's check that a filter found one
           setupFiles: [
+            "apps/desktop/test/integration/files-ran.ts",
             "apps/desktop/test/integration/test-gate-setup.ts",
             "apps/desktop/test/integration/lock-gate.ts",
           ],

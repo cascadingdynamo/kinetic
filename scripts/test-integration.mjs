@@ -44,9 +44,12 @@ import { isMain } from "./is-main.mjs";
 import { GATE_VAR, serveGate } from "./lock-gate.mjs";
 import { RUN_NOTES_VAR } from "./test/run-notes.mjs";
 import {
+  ALONE_SUFFIX,
+  balancedShard,
   expandBalancedShard,
   INTEGRATION_DIR,
   listIntegrationFiles,
+  PASS_VAR,
   readDurations,
 } from "./test-shards.mjs";
 
@@ -165,7 +168,7 @@ const FORWARDED =
 let onSignal = (sig) => process.exit(128 + osConstants.signals[sig]);
 /** The signal that asked the run to end, once one has: no further attempt starts (runWithOomRetry). */
 let ending = null;
-const signalOwner = (fn) => {
+export const signalOwner = (fn) => {
   onSignal = (sig) => {
     ending ??= sig;
     fn(sig);
@@ -206,7 +209,7 @@ function groupAlive(pgid) {
   }
 }
 
-async function runDirect(lock, extra, env = process.env, realDisplay = false) {
+async function runDirect(lock, extra, shard, env = process.env, realDisplay = false) {
   const runs = [];
   const launch = (args, vars) =>
     new Promise((resolve) => {
@@ -222,7 +225,7 @@ async function runDirect(lock, extra, env = process.env, realDisplay = false) {
         resolve(exitCodeFor(code, sig));
       });
     });
-  const { code, retried } = await runWithOomRetry(launch, extra, lock.mode);
+  const { code, retried } = await runPasses(launch, extra, lock.mode, { shard });
   exitRun(lock, runs, code, retried);
 }
 
@@ -461,7 +464,7 @@ export function splitArgs(extra) {
  * it waits only when even one does not. Resolves to the lock: every child of the run is guarded
  * with it (#163).
  */
-async function prepareRun(kind, key, hold, files) {
+async function prepareRun(kind, key, hold) {
   const since = Date.now();
   const opts = {
     kind,
@@ -476,7 +479,7 @@ async function prepareRun(kind, key, hold, files) {
     ...(hold.neededBy ? { neededBy: hold.neededBy } : {}),
     // the lock waits for the memory one test app needs before it starts (#217)
     memoryMb: jobMemoryMb("files", { files: 1 }),
-    what: jobName(kind, kind === "files" ? files : undefined),
+    what: jobName(kind),
   };
   try {
     return await acquireHeavyLock(opts);
@@ -515,14 +518,81 @@ export function capWorkers(extra, { mode, availableMb, totalMb, defaultWorkers, 
 }
 
 /**
- * How many of `allFiles` a run with these vitest arguments runs: those a file filter (a plain
- * argument, as `runKind` reads them) is part of the path of, as vitest matches them; every file
- * when none is given. What the memory a run needs scales with (#217). Pure.
+ * A file that must run with no other test app open beside it (#297): its name ends in
+ * `.alone.test.ts`. A frame ceiling measures the machine as much as the app, and with 5 or 6
+ * other test apps sharing the CPU every frame doubled. alone-files.test.ts keeps every file with
+ * a frame ceiling one of these.
  */
-export function runFileCount(extra, allFiles) {
-  const { filters } = splitArgs(extra);
-  if (filters.length === 0) return allFiles.length;
-  return allFiles.filter((f) => filters.some((x) => f.includes(x))).length;
+export const isAloneFile = (f) => f.endsWith(ALONE_SUFFIX);
+
+export { PASS_VAR };
+
+/**
+ * vitest's location filter, `<file>:<line>` (its parseFilter): the file part, else null. vitest
+ * takes such a filter as one whole file path and refuses a run where no file is that path. Pure.
+ */
+const locationFile = (f) => /^(.*):\d+$/.exec(f)?.[1] ?? null;
+
+/** `x/timing.json` -> `x/timing.alone.json`: the alone pass's report, beside the first's. */
+const aloneReport = (p) => p.replace(/(\.[^./\\]*)?$/, ".alone$1");
+
+/**
+ * The vitest passes of a run, in order (#297): `together`, the run's files but the alone ones,
+ * in parallel as always; then `alone`, the alone files only, one at a time
+ * (`--no-file-parallelism`), with the run's options but no worker cap and each report file of its
+ * own (`<name>.alone.<ext>`). PASS_VAR in `vars` names the pass, and vitest.config.ts gives the
+ * project that pass's files; both passes get the run's file filters as they are, and vitest
+ * matches them, so which files a filter takes is only ever vitest's reading. The one exception
+ * is vitest's own: a line filter (`<file>:<line>`) names one whole file, and vitest refuses a run
+ * that leaves that file out, so it goes only to the pass that holds its file. A run with filters
+ * leaves out a pass none of them is for. The filters come first: after a bare flag vitest would
+ * read a plain word as the flag's value (`--bail app-look` is `--bail=app-look`, splitArgs); a balanced shard (`shard`: the files the runner chose
+ * for it) leaves out a pass with none of its files. A pass vitest finds no file for passes
+ * (passWithNoTests); runPasses fails a run whose filters no pass found a file for.
+ * [{ name, args, vars }]. Pure.
+ */
+export function planPasses(extra, { shard } = {}) {
+  const { options, filters } = splitArgs(extra);
+  const isFor = (aloneFiles) => (f) => {
+    const file = locationFile(f);
+    return file === null || isAloneFile(file) === aloneFiles;
+  };
+  const wanted = (aloneFiles) =>
+    shard
+      ? shard.some((f) => isAloneFile(f) === aloneFiles)
+      : filters.length === 0 || filters.some(isFor(aloneFiles));
+  const passes = [];
+  if (wanted(false)) {
+    passes.push({
+      name: "together",
+      args: [...filters.filter(isFor(false)), ...options],
+      vars: { [PASS_VAR]: "together" },
+    });
+  }
+  if (wanted(true)) {
+    const args = [];
+    for (let i = 0; i < options.length; i++) {
+      const a = options[i];
+      const bare = !a.includes("=") && i + 1 < options.length && !options[i + 1].startsWith("-");
+      if (/^--max-?[wW]orkers\b/.test(a)) {
+        if (bare) i++;
+        continue;
+      }
+      if (isReportFile(a)) {
+        const at = a.indexOf("=");
+        if (at !== -1) args.push(`${a.slice(0, at)}=${aloneReport(a.slice(at + 1))}`);
+        else if (bare) args.push(a, aloneReport(options[++i]));
+        continue;
+      }
+      args.push(a);
+    }
+    passes.push({
+      name: "alone",
+      args: [...filters.filter(isFor(true)), ...args, "--no-file-parallelism"],
+      vars: { [PASS_VAR]: "alone" },
+    });
+  }
+  return passes;
 }
 
 /**
@@ -650,7 +720,8 @@ export function oomRetry({ code, lost, notes }) {
     : null;
 }
 
-const isOutputJson = (a) => a === "--outputFile.json" || a.startsWith("--outputFile.json=");
+/** A report file option: `--outputFile`, or `--outputFile.<reporter>`, with `=` or bare. */
+const isReportFile = (a) => /^--outputFile(\.[\w-]+)?(=|$)/.test(a);
 
 /**
  * The vitest arguments with the run-notes reporter added beside the run's own reporters
@@ -662,22 +733,23 @@ export function withReport(extra) {
 }
 
 /**
- * The vitest arguments to run `files` (file names) again: the run's options without its file
- * filters (plain arguments, as runKind reads them) and without a report file of its own (the
- * first attempt's stays as it was), then the files' paths. Pure.
+ * The vitest arguments to run `files` (file names) again: the files' paths, then the run's
+ * options without its file filters (plain arguments, as runKind reads them) and without a report
+ * file of its own (the first attempt's stays as it was). The paths come first, so a bare flag
+ * (the alone pass's `--no-file-parallelism`) never takes one as its value. Pure.
  */
 export function retryArgs(extra, files) {
   const { options } = splitArgs(extra);
   const out = [];
   for (let i = 0; i < options.length; i++) {
     const a = options[i];
-    if (isOutputJson(a)) {
-      if (!a.includes("=")) i++;
+    if (isReportFile(a)) {
+      if (!a.includes("=") && i + 1 < options.length && !options[i + 1].startsWith("-")) i++;
       continue;
     }
     out.push(a);
   }
-  return [...out, ...files.map((f) => join(INTEGRATION_DIR, f))];
+  return [...files.map((f) => join(INTEGRATION_DIR, f)), ...out];
 }
 
 /** Set to "0" (the stress runner does), a run never runs its lost files again. */
@@ -733,6 +805,7 @@ export async function runWithOomRetry(launch, extra, mode, o = {}) {
     logEvent: note = logEvent,
     env = process.env,
     platform = process.platform,
+    vars = {},
   } = o;
   // no out-of-memory killer to rerun after in CI or on Windows (it pages instead), as the
   // memory checks are off there: the run's reporters stay as they are
@@ -743,6 +816,7 @@ export async function runWithOomRetry(launch, extra, mode, o = {}) {
     // the test apps note renderer losses they did not cause here, for the run's summary
     process.env[LOSSES_VAR] = losses;
     const code = await launch(notes ? withReport(args) : args, {
+      ...vars,
       [LOSSES_VAR]: losses,
       ...(notes ? { [RUN_NOTES_VAR]: notes } : {}),
     });
@@ -819,6 +893,44 @@ export async function runWithOomRetry(launch, extra, mode, o = {}) {
   return { code: again.code, retried: true };
 }
 
+/** Names the file each test file that starts notes itself in (files-ran.ts), for runPasses. */
+export const FILES_RAN_VAR = "KINETIC_FILES_RAN";
+
+/**
+ * Runs a run's passes (planPasses) in turn through `launch`, each with its own out-of-memory
+ * rerun (runWithOomRetry), inside the run's one hold of the heavy lock (#297). The alone pass
+ * runs even when the first failed, so one run reports every failure; a signal stops it. A run
+ * with file filters that started no file in any pass (each test file notes its start,
+ * files-ran.ts) fails, rather than passing having run nothing. Resolves the first failing
+ * pass's code (0 when all pass) and whether any pass was run again. `shard`: a balanced shard's
+ * files (planPasses).
+ */
+export async function runPasses(launch, extra, mode, o = {}) {
+  const { shard, log = (l) => console.error(l) } = o;
+  const ran = scratchPath("files-ran", "txt");
+  let code = 0;
+  let retried = false;
+  for (const pass of planPasses(extra, { shard })) {
+    if (ending) break;
+    if (pass.name === "alone") {
+      const which = shard ? fileList(shard.filter(isAloneFile)) : `the *${ALONE_SUFFIX} files`;
+      log(`\nnext, one at a time with no other test app open (frame ceilings, #297): ${which}`);
+    }
+    const vars = { ...pass.vars, [FILES_RAN_VAR]: ran };
+    const r = await runWithOomRetry(launch, pass.args, mode, { ...o, vars });
+    if (code === 0) code = r.code;
+    retried ||= Boolean(r.retried);
+  }
+  // a signal that lands as a pass passes ends the run all the same: never a pass without the rest
+  if (ending && code === 0) code = 128 + (osConstants.signals[ending] ?? 2);
+  const { filters } = splitArgs(extra);
+  if (code === 0 && filters.length > 0 && !readOr(ran).trim()) {
+    log(`\nno integration test file matches ${filters.join(" ")}: nothing was run`);
+    code = 1;
+  }
+  return { code, retried };
+}
+
 /** The time-history key of an integration run with these (vitest) arguments. */
 export const runKey = (extra) => `integration ${extra.join(" ")}`.trimEnd();
 
@@ -833,7 +945,7 @@ function connects(path) {
   });
 }
 
-async function runKwin(lock, kwin, extra) {
+async function runKwin(lock, kwin, extra, shard) {
   const runtime = process.env.XDG_RUNTIME_DIR;
   const reaped = reapStale(runtime);
   if (reaped) console.error(`removed ${reaped} leftover virtual display run(s)`);
@@ -912,7 +1024,7 @@ async function runKwin(lock, kwin, extra) {
       console.error(
         "virtual display did not start; KINETIC_VDISPLAY=fallback: using the real display",
       );
-      return runDirect(lock, extra, process.env, true);
+      return runDirect(lock, extra, shard, process.env, true);
     }
     console.error(
       `virtual display did not start, so no tests were run (windows would flash on your screen).\n${kwinErr.trim()}\nSet KINETIC_VDISPLAY=0 to run on the real display, or =fallback to do so only on failure.`,
@@ -946,11 +1058,11 @@ async function runKwin(lock, kwin, extra) {
         resolve(exitCodeFor(code, sig));
       });
     });
-  const { code, retried } = await runWithOomRetry(launch, extra, lock.mode);
+  const { code, retried } = await runPasses(launch, extra, lock.mode, { shard });
   done(code, retried);
 }
 
-async function runXvfb(lock, xvfb, extra) {
+async function runXvfb(lock, xvfb, extra, shard) {
   console.error(`tests run on a virtual X display (xvfb-run -s "${XVFB_SERVER_ARGS}")`);
   const { WAYLAND_DISPLAY: _w, ...env } = process.env;
   const runs = [];
@@ -983,7 +1095,7 @@ async function runXvfb(lock, xvfb, extra) {
         resolve(exitCodeFor(code, sig));
       });
     });
-  const { code, retried } = await runWithOomRetry(launch, extra, lock.mode);
+  const { code, retried } = await runPasses(launch, extra, lock.mode, { shard });
   exitRun(lock, runs, code, retried);
 }
 
@@ -992,6 +1104,7 @@ if (isMain(import.meta.url)) {
   let kind;
   let key;
   let extra;
+  let shard;
   try {
     const parsed = parseHoldFlags(process.argv.slice(2));
     hold = parsed.flags;
@@ -1006,11 +1119,12 @@ if (isMain(import.meta.url)) {
       readDurations(),
       INTEGRATION_DIR,
     );
+    shard = balancedShard(parsed.rest, listIntegrationFiles(), readDurations());
   } catch (e) {
     console.error(e.message);
     process.exit(2);
   }
-  const lock = await prepareRun(kind, key, hold, runFileCount(extra, listIntegrationFiles()));
+  const lock = await prepareRun(kind, key, hold);
   takeSignals();
   {
     const mem = memoryNow();
@@ -1049,7 +1163,7 @@ if (isMain(import.meta.url)) {
     console.error("no tests were run.");
     process.exit(1);
   }
-  if (choice.mode === "kwin") await runKwin(lock, findOnPath("kwin_wayland"), extra);
-  else if (choice.mode === "xvfb") await runXvfb(lock, findOnPath("xvfb-run"), extra);
-  else await runDirect(lock, extra, process.env, process.env.KINETIC_VDISPLAY === "0");
+  if (choice.mode === "kwin") await runKwin(lock, findOnPath("kwin_wayland"), extra, shard);
+  else if (choice.mode === "xvfb") await runXvfb(lock, findOnPath("xvfb-run"), extra, shard);
+  else await runDirect(lock, extra, shard, process.env, process.env.KINETIC_VDISPLAY === "0");
 }
