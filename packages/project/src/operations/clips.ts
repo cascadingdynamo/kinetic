@@ -130,15 +130,18 @@ export function noTrack(doc: ProjectDoc, id: string, field = "track"): Refusal {
   };
 }
 
-/** The refusal when `t` is locked, or null (`trackLockProblem` gives it for every operation). */
+/**
+ * The refusal when `t` is locked, or null (`trackLockProblem` gives it for every operation). A
+ * lock is the user's intent, not a fact Kinetic can settle for an agent: it carries no call to
+ * run (`accepted`), only the track (`track`, its id) and a message telling the agent to ask the
+ * user first. The app reads the track to show its lock toggle as the cause.
+ */
 export function lockedProblem(t: Track): Refusal | null {
   return t.locked === true
     ? {
         code: "track.locked",
-        message: `Track "${trackName(t)}" is locked. Unlock it to change its clips.`,
-        // the call that unlocks it: an agent runs it (or asks first); the app reads the track
-        // from it to show its lock toggle as the cause (`lockedTrackOfRefusal`)
-        accepted: { type: "setTrackMeta", payload: { track: t.id, locked: false } },
+        message: `The user locked track "${trackName(t)}", so its clips can't change. Ask the user first; unlock it only if they say so.`,
+        track: t.id,
       }
     : null;
 }
@@ -148,9 +151,7 @@ export function lockedProblem(t: Track): Refusal | null {
  * rule's), or undefined for any other refusal. The one reader of that refusal's shape.
  */
 export function lockedTrackOfRefusal(r: Refusal): string | undefined {
-  if (r.code !== "track.locked" || !isObj(r.accepted)) return undefined;
-  const payload = r.accepted.payload;
-  return isObj(payload) && typeof payload.track === "string" ? payload.track : undefined;
+  return r.code === "track.locked" && typeof r.track === "string" ? r.track : undefined;
 }
 
 /**

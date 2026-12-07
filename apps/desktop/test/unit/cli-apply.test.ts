@@ -468,9 +468,10 @@ describe("applyCalls", () => {
         type: "removeClip",
         at: "[1]",
         code: "track.locked",
-        message: 'Track "Locked" is locked. Unlock it to change its clips.',
-        // the call that unlocks it, for the agent to run or ask about (#55)
-        accepted: { type: "setTrackMeta", payload: { track: "locked", locked: false } },
+        // a lock is the user's: the agent is told to ask, and is handed no unlock call (#55)
+        message:
+          'The user locked track "Locked", so its clips can\'t change. Ask the user first; unlock it only if they say so.',
+        track: "locked",
       },
     });
     expect(readFileSync(file(), "utf8")).toBe(TEXT);

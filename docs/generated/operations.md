@@ -206,7 +206,7 @@ Example:
 Refused, for example, when:
 
 - it would overlap another clip on the track: `{"track":"main","clip":{"component":"Rect","from":100,"duration":30,"props":{}}}` gives `Clip "c_new1" would overlap clip "box" on track "Main". The nearest free start is frame 90.`
-- the track is locked: `{"track":"locked","clip":{"component":"Rect","from":0,"duration":30,"props":{}}}` gives `Track "Locked" is locked. Unlock it to change its clips.`
+- the track is locked: `{"track":"locked","clip":{"component":"Rect","from":0,"duration":30,"props":{}}}` gives `The user locked track "Locked", so its clips can't change. Ask the user first; unlock it only if they say so.`
 - the track doesn't exist: `{"track":"nope","clip":{"component":"Rect","from":0,"duration":30,"props":{}}}` gives `There is no track "nope". Tracks: background (Background), main (Main), locked (Locked), audio (Music).`
 
 ## removeClip
@@ -230,7 +230,7 @@ Example:
 Refused, for example, when:
 
 - there is no such clip: `{"clip":"nope"}` gives `There is no clip "nope". Clips on track Background: bg; on track Main: title, box; on track Locked: mark; on track Music: song.`
-- the clip is on a locked track: `{"clip":"mark"}` gives `Track "Locked" is locked. Unlock it to change its clips.`
+- the clip is on a locked track: `{"clip":"mark"}` gives `The user locked track "Locked", so its clips can't change. Ask the user first; unlock it only if they say so.`
 
 ## moveClip
 
@@ -529,7 +529,7 @@ Example:
 
 Refused, for example, when:
 
-- the track is locked: `{"track":"locked"}` gives `Track "Locked" is locked. Unlock it to change its clips.`
+- the track is locked: `{"track":"locked"}` gives `The user locked track "Locked", so its clips can't change. Ask the user first; unlock it only if they say so.`
 - there is no such track: `{"track":"nope"}` gives `There is no track "nope". Tracks: background (Background), main (Main), locked (Locked), audio (Music).`
 
 ## reorderTracks
@@ -558,7 +558,7 @@ Refused, for example, when:
 
 Renames a track, or sets its locked, hidden (visual tracks) or muted (audio tracks) flag. A locked track's clips can't be changed. Undo puts them back.
 
-When to use it: To rename a track or set its locked, hidden or muted flag. To change the layer order use reorderTracks.
+When to use it: To rename a track or set its locked, hidden or muted flag. A lock is the user's: unlock a track only when the user asks. To change the layer order use reorderTracks.
 
 To check the result (verify `frames`): A name or a lock draws nothing; hiding a track changes the frames of its clips: render those.
 

@@ -507,24 +507,26 @@ describe("a locked track", () => {
     it(`refuses ${type} on its clips, with the lock as the reason`, () => {
       const r = applyOperation(doc(), { type, payload }, testContext());
       expect(r).toMatchObject({
-        problem: 'Track "Locked" is locked. Unlock it to change its clips.',
+        problem:
+          'The user locked track "Locked", so its clips can\'t change. Ask the user first; unlock it only if they say so.',
       });
     });
   }
 
-  it("names the track and gives the call that unlocks it, in a batch too (#55)", () => {
+  it("names the track and tells an agent to ask the user, never handing it the unlock call (#55)", () => {
     const one = applyOperation(
       doc(),
       { type: "removeClip", payload: { clip: "c3" } },
       testContext(),
     );
-    expect(one).toMatchObject({
-      refusal: {
-        code: "track.locked",
-        accepted: { type: "setTrackMeta", payload: { track: "t2", locked: false } },
-      },
-    });
+    expect(one).toMatchObject({ refusal: { code: "track.locked", track: "t2" } });
     if (!("refusal" in one)) throw new Error("not refused");
+    // a lock is the user's intent: nothing ready to run, the agent asks the user first
+    expect(one.refusal.accepted).toBeUndefined();
+    expect(one.refusal.field).toBeUndefined();
+    expect(one.refusal.message).toMatch(/user locked track "[^"]+"/);
+    expect(one.refusal.message).toMatch(/Ask the user first/);
+    expect(JSON.stringify(one.refusal)).not.toMatch(/setTrackMeta|locked: ?false/);
     expect(lockedTrackOfRefusal(one.refusal)).toBe("t2");
     const batch = applyBatch(
       doc(),
@@ -537,8 +539,17 @@ describe("a locked track", () => {
     if (!("refusal" in batch)) throw new Error("not refused");
     expect(lockedTrackOfRefusal(batch.refusal)).toBe("t2");
     expect(lockedTrackOfRefusal({ code: "clip.notFound", message: "x" })).toBeUndefined();
-    // a malformed accepted (a hand-made refusal) names no track
+    // a hand-made refusal without the track names none
     expect(lockedTrackOfRefusal({ code: "track.locked", message: "x" })).toBeUndefined();
+    expect(
+      lockedTrackOfRefusal({ code: "clip.notFound", message: "x", track: "t2" }),
+    ).toBeUndefined();
+  });
+
+  it("setTrackMeta tells agents to unlock only when the user asks (#55)", () => {
+    expect(getOperation("setTrackMeta")?.about?.whenToUse).toMatch(
+      /unlock .*only when the user asks/i,
+    );
   });
 
   it("refuses a clip moved onto it", () => {
@@ -548,7 +559,8 @@ describe("a locked track", () => {
       testContext(),
     );
     expect(r).toMatchObject({
-      problem: 'Track "Locked" is locked. Unlock it to change its clips.',
+      problem:
+        'The user locked track "Locked", so its clips can\'t change. Ask the user first; unlock it only if they say so.',
     });
   });
 

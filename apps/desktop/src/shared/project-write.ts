@@ -182,7 +182,7 @@ export function projectWriteParts(
           change === undefined
             ? t("project.write.trackLocked.what", { track: p.name })
             : t("project.write.trackLockedNamed.what", { name: change, track: p.name }),
-        fix: t("project.write.trackLocked.fix"),
+        fix: t("project.write.trackLocked.fix", { track: p.name }),
       };
     case "project.write.upgradeFailed":
       return { what: saveWhat(), fix: t("project.write.upgradeFailed.fix") };

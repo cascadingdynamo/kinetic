@@ -635,12 +635,16 @@ function trackStates(
   }));
 }
 
-/** One line for a track with a toggle on: what it does to the video and to edits. */
+/** One line for a track with a toggle on: what it does to the video and to edits. A lock is the
+    user's, so the line names no call that undoes it (#55): the agent asks the user first. */
 function trackStateLine(t: TrackState): string {
   const what = [
     ...(t.hidden ? ["hidden: its clips are not drawn in the Preview or the export"] : []),
     ...(t.muted ? ["muted: its clips are not heard in the Preview or the export"] : []),
-    ...(t.locked ? ["locked: changes to its clips are refused"] : []),
+    ...(t.hidden || t.muted ? ["setTrackMeta changes it"] : []),
+    ...(t.locked
+      ? ["locked by the user: changes to its clips are refused; ask the user before unlocking it"]
+      : []),
   ];
-  return `track ${t.id} "${t.name}" is ${what.join("; ")} (setTrackMeta changes it)`;
+  return `track ${t.id} "${t.name}" is ${what.join("; ")}`;
 }

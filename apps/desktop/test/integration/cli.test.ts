@@ -232,7 +232,7 @@ describe("track toggles (#55)", () => {
     });
     const text = await cli("validate", dir);
     expect(text.stdout).toContain(
-      'note: track titles "Titles" is hidden: its clips are not drawn in the Preview or the export; locked: changes to its clips are refused (setTrackMeta changes it)',
+      'note: track titles "Titles" is hidden: its clips are not drawn in the Preview or the export; setTrackMeta changes it; locked by the user: changes to its clips are refused; ask the user before unlocking it',
     );
   });
 });
