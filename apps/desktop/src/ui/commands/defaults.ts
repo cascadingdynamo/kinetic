@@ -11,7 +11,7 @@ import {
   setConflictChooser,
   undo,
 } from "../history.js";
-import { entryName, valuesText } from "../history-names.js";
+import { entryName, rewindBackText, rewindReturnsText, valuesText } from "../history-names.js";
 import { ask } from "../look/kit/confirm.js";
 import { registerCommandEntries } from "../palette/commands-provider.js";
 import { registerSettingCommands, registerSettingEntries } from "../settings/palette.js";
@@ -74,6 +74,7 @@ export function conflictQuestion(
       cancel: t("history.conflict.retry.leave"),
     };
   }
+  if (c.kind === "rewind") return rewindQuestion(c, first);
   const total = c.chosen.length + c.others.length;
   const count = total - 1;
   const yours = c.track === "you";
@@ -110,6 +111,42 @@ export function conflictQuestion(
     title,
     body,
     action: t("history.conflict.action", { count: total }),
+    cancel: t("kit.confirm.cancel"),
+  };
+}
+
+/** The most changes a line of the rewind question names, each kind; the rest are counted. */
+const REWIND_NAMED = 3;
+
+/**
+ * The question an undo asks when it rewinds (#282 fix round 3, `rewindOf`): the file goes back to
+ * before the chosen change, so the title says that, one line names each other change it undoes,
+ * and apart, each change undone since that comes back as done (re-review 2, I1).
+ */
+function rewindQuestion(c: Conflict, first: Conflict["chosen"][number] | undefined) {
+  const name = first ? entryName(first) : t("history.op.other");
+  const agent = first ? agentOf(first.by) : undefined;
+  const title =
+    first?.by === "outside"
+      ? t("history.rewind.title.outside")
+      : agent !== undefined
+        ? t("history.rewind.title.agent", { agent, name })
+        : t("history.rewind.title.you", { name });
+  const returning = c.returning ?? [];
+  const body: UiText<"description">[] = [
+    ...c.others.slice(0, REWIND_NAMED).map(rewindBackText),
+    ...(c.others.length > REWIND_NAMED
+      ? [t("history.rewind.back.more", { count: c.others.length - REWIND_NAMED })]
+      : []),
+    ...(first ? returning.slice(0, REWIND_NAMED).map((e) => rewindReturnsText(e, first)) : []),
+    ...(returning.length > REWIND_NAMED
+      ? [t("history.rewind.returns.more", { count: returning.length - REWIND_NAMED })]
+      : []),
+  ];
+  return {
+    title,
+    ...(body.length > 0 ? { body } : {}),
+    action: t("history.rewind.action"),
     cancel: t("kit.confirm.cancel"),
   };
 }

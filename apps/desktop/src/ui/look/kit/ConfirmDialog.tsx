@@ -19,8 +19,9 @@ export interface ConfirmDialogProps {
   open: boolean;
   /** The question, ending in "?". */
   title: Text<"confirm">;
-  /** What happens if it is confirmed (the title alone may say it). */
-  body?: Text<"description"> | undefined;
+  /** What happens if it is confirmed (the title alone may say it); a list shows one line each
+      (the rewind question: each change it undoes, each that comes back). */
+  body?: Text<"description"> | readonly Text<"description">[] | undefined;
   /** The action's button, named. */
   action: Text<"button">;
   /** "danger" styles the action as the destructive one (as `Button`'s). */
@@ -111,10 +112,20 @@ export function ConfirmDialog({
         </>
       }
     >
-      {body !== undefined && (
+      {typeof body === "string" ? (
         <p id={bodyId} className="k-confirm-text">
           {body}
         </p>
+      ) : (
+        body !== undefined && (
+          <div id={bodyId} className="k-confirm-lines">
+            {body.map((line) => (
+              <p key={line} className="k-confirm-text">
+                {line}
+              </p>
+            ))}
+          </div>
+        )
       )}
       {/* the busy words, read once when the action starts (the disabled button is not) */}
       <Announce>{busy ?? ""}</Announce>

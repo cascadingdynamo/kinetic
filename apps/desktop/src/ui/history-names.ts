@@ -237,3 +237,21 @@ export function redoAfterUndoneText(e: Named, undone: Named): UiText<"toast"> {
   if (undone.by === "outside") return t("history.redo.undoneSince.outside", { name });
   return t("history.redo.undoneSince.you", { name, later: entryName(undone) });
 }
+
+/** A line of the rewind question (#282 fix round 3): `e`, done now, is undone too. */
+export function rewindBackText(e: Named): UiText<"description"> {
+  const agent = agentOf(e.by);
+  if (agent !== undefined) return t("history.rewind.back.agent", { agent, name: entryName(e) });
+  if (e.by === "outside") return t("history.rewind.back.outside");
+  return t("history.rewind.back.you", { name: entryName(e) });
+}
+
+/** A line of the rewind question: `e`, undone after `chosen` was made, comes back as done. */
+export function rewindReturnsText(e: Named, chosen: Named): UiText<"description"> {
+  const name = entryName(chosen);
+  const agent = agentOf(e.by);
+  if (agent !== undefined)
+    return t("history.rewind.returns.agent", { agent, undone: entryName(e), name });
+  if (e.by === "outside") return t("history.rewind.returns.outside", { name });
+  return t("history.rewind.returns.you", { undone: entryName(e), name });
+}

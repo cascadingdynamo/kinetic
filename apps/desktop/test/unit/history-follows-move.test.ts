@@ -25,6 +25,7 @@ import {
 } from "./helpers/relative-time.js";
 
 type History = typeof import("../../src/ui/history.js");
+type Conflict = import("../../src/ui/history.js").Conflict;
 type Store = typeof import("../../src/ui/store.js");
 
 let file: string;
@@ -881,7 +882,7 @@ describe("refusals that no question can take back (#282 fix round 1)", () => {
  * Re-review 1, N2: following can leave a knot, an undo whose followed calls are refused while the
  * change they follow is undone (its redo refused in turn). CLAUDE.md rule 3: every change stays
  * undoable, so that undo rewinds instead: every write since the change is taken back, each by the
- * calls its entry held right after it, asked first with the Undo All question.
+ * calls its entry held right after it, asked first with its own question (fix round 3).
  */
 describe("an undo following can't make rewinds instead (#282 fix round 2)", () => {
   const clipB: OperationCall = {
@@ -906,19 +907,32 @@ describe("an undo following can't make rewinds instead (#282 fix round 2)", () =
     expect([title()?.from, title()?.duration]).toEqual([95, 20]);
   }
 
-  it("asks Undo All, naming what it takes back; Leave It changes nothing", async () => {
+  it("asks to rewind, naming what it undoes and what comes back as done; Cancel changes nothing", async () => {
     await knot();
     const was = file;
     const asked = chooser(false);
     await h.undo("others");
     expect(asked).toHaveBeenCalledTimes(1);
-    const c = asked.mock.calls[0]?.[0] as { others: { calls: OperationCall[] }[] };
-    expect(c.others.map((e) => e.calls[0])).toEqual([trimStart(45), moveB(45)]);
+    const c = asked.mock.calls[0]?.[0] as Conflict;
+    // re-review 2, I1: a rewind has its own question; your undone trim comes back, done
+    expect(c.kind).toBe("rewind");
+    expect(c.others.map((e) => e.calls[0])).toEqual([moveB(45)]);
+    expect(c.returning?.map((e) => e.calls[0])).toEqual([trimStart(45)]);
+    const { conflictQuestion } = await import("../../src/ui/commands/defaults.js");
+    expect(conflictQuestion(c, JSON.parse(file))).toEqual({
+      title: "Rewind to before test's “Move Clip”?",
+      body: [
+        "Also undoes your “Move Clip”.",
+        "Your “Trim Clip” comes back, because it was undone after “Move Clip”.",
+      ],
+      action: "Rewind",
+      cancel: "Cancel",
+    });
     expect(file).toBe(was);
     expect(toasts()).toEqual([]);
   });
 
-  it("Undo All goes back to the file before the agent's move: your trim's undo is taken back too", async () => {
+  it("Rewind goes back to the file before the agent's move: your trim's undo is taken back too", async () => {
     await knot();
     chooser(true);
     await h.undo("others");
@@ -942,6 +956,104 @@ describe("an undo following can't make rewinds instead (#282 fix round 2)", () =
     await h.undo("others");
     await h.redo("others");
     expect([title()?.from, title()?.duration]).toEqual([100, 15]);
+  });
+});
+
+/**
+ * Re-review 2, I2: an undo whose own calls a later change refuses (your move's undo would put the
+ * title onto a clip the agent added there since) is no knot: Undo Both pulls only the change in
+ * the way, never every change since.
+ */
+describe("a refused undo takes only what is in the way along (#282 fix round 3)", () => {
+  const addAt = (id: string, from: number, track = "t1"): OperationCall => ({
+    type: "addClip",
+    payload: { track, clip: { id, component: "Rect", from, duration: 10, props: { w: 1, h: 1 } } },
+  });
+  const hOf = (clip: string, value: number): OperationCall => ({
+    type: "setProp",
+    payload: { clip, path: ["props", "h"], value },
+  });
+  const clips = () =>
+    (
+      JSON.parse(file) as {
+        tracks: { id: string; clips: { id: string; from: number; props: { h: number } }[] }[];
+      }
+    ).tracks.flatMap((t) => t.clips.map((c) => [t.id, c.id, c.from, c.props.h]));
+
+  it("undoing your move back onto the agent's new clip asks about that clip only", async () => {
+    await you(addTitle(), addAt("far", 200, "t2"));
+    await you(move(60));
+    await agent(addAt("c", 40));
+    await agent(hOf("far", 7));
+    await you(hOf("far", 3));
+    await agent(addAt("z", 0, "t2"));
+    const asked = chooser(true);
+    const moveEntry = h.historyEntries().find((e) => e.calls[0]?.type === "moveClip");
+    await h.undoTo(moveEntry?.id ?? -1);
+    expect(asked).toHaveBeenCalledTimes(1);
+    const c = asked.mock.calls[0]?.[0] as Conflict;
+    expect(c.kind).toBeUndefined();
+    expect(c.others.map((e) => e.calls[0])).toEqual([addAt("c", 40)]);
+    // the title is back at 40 and c is gone; your later h of far is undone with your move (it is
+    // yours, back to the move), so far keeps the agent's 7; z stays
+    expect(clips()).toEqual([
+      ["t1", "title", 40, 1],
+      ["t2", "z", 0, 1],
+      ["t2", "far", 200, 7],
+    ]);
+    expect(toasts()).toEqual([]);
+    // and from there everything still undoes to the start
+    for (let n = 0; n < 10 && (h.canUndo("you") || h.canUndo("others")); n++)
+      await h.undo(h.canUndo("others") ? "others" : "you");
+    expect(clips()).toEqual([]);
+  });
+});
+
+/**
+ * Re-review 2, m2: a plan over thousands of writes runs on the page's thread. The undo shows the
+ * history's busy state once its plan has taken about 200 ms (the app's root shows it as the
+ * progress cursor), and an undo pressed again while it shows is dropped, never run twice.
+ */
+describe("a long undo plan shows it is busy (#282 fix round 3)", () => {
+  it("busy after about 200 ms of planning, idle after; pressed again meanwhile, nothing more runs", async () => {
+    await you(addTitle());
+    for (let i = 0; i < 6; i++) await you(setH(i + 2));
+    const seen: boolean[] = [];
+    const off = h.subscribeHistory(() => seen.push(h.historyBusy()));
+    // every reading of the clock is 50 ms later: the plan looks slow
+    let now = 0;
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => (now += 50));
+    let again: Promise<void> | undefined;
+    const firstBusy = new Promise<void>((done) => {
+      const offBusy = h.subscribeHistory(() => {
+        if (!h.historyBusy() || again) return;
+        // pressed again while it shows
+        again = h.undoTo(h.historyEntries()[0]?.id ?? -1);
+        offBusy();
+        done();
+      });
+    });
+    const run = h.undoTo(h.historyEntries()[0]?.id ?? -1);
+    await firstBusy;
+    await run;
+    await again;
+    clock.mockRestore();
+    off();
+    expect(seen).toContain(true);
+    expect(h.historyBusy()).toBe(false);
+    // one write: the undo of all seven, not a second one
+    expect(metas.filter((m) => m.step === "undo")).toHaveLength(1);
+    expect(title()).toBeUndefined();
+  });
+
+  it("a quick plan never shows busy", async () => {
+    await you(addTitle());
+    await you(setH(2));
+    const seen: boolean[] = [];
+    const off = h.subscribeHistory(() => seen.push(h.historyBusy()));
+    await h.undo("you");
+    off();
+    expect(seen).not.toContain(true);
   });
 });
 

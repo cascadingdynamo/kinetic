@@ -153,6 +153,70 @@ export const historyConflict = {
     slot: "button",
     note: "Button of the conflict question: undoes all the changes it names, the latest first, as one step. {count}: how many (2 or more). Next to Cancel, which undoes nothing.",
   },
+  // The question Undo asks when it can't undo the change on its own and takes back every write
+  // since instead (#282 fix round 3, `rewindOf` in ui/history.ts): the file goes back to exactly
+  // how it was before {name}, so a change undone since then comes back as done. Its own question,
+  // never the Undo Both one: it names what it undoes and, apart, what comes back.
+  "history.rewind.title.you": {
+    text: "Rewind to before “{name}”?",
+    slot: "confirm",
+    note: "Title of the question Undo (Ctrl+Z) asks when it takes back every change and undo made since the user's change {name}, putting project.json back exactly as it was before it. {name}: that change, as its History row names it.",
+  },
+  "history.rewind.title.agent": {
+    text: "Rewind to before {agent}'s “{name}”?",
+    slot: "confirm",
+    note: "Title of the question Undo Agent Change asks when it takes back every change and undo made since the agent {agent}'s change {name}, putting project.json back exactly as it was before it.",
+  },
+  "history.rewind.title.outside": {
+    text: "Rewind to before another program's save?",
+    slot: "confirm",
+    note: "Title of the question Undo Agent Change asks when it takes back every change and undo made since another program saved project.json, putting the file back exactly as it was before that save.",
+  },
+  "history.rewind.back.you": {
+    text: "Also undoes your “{name}”.",
+    slot: "description",
+    note: "One line of the rewind question per change it undoes besides the one in the title: the user's change {name}, as its History row names it.",
+  },
+  "history.rewind.back.agent": {
+    text: "Also undoes {agent}'s “{name}”.",
+    slot: "description",
+    note: "One line of the rewind question per change it undoes besides the one in the title: the agent {agent}'s change {name}.",
+  },
+  "history.rewind.back.outside": {
+    text: "Also undoes another program's save.",
+    slot: "description",
+    note: "One line of the rewind question per change it undoes besides the one in the title: a save of project.json by another program.",
+  },
+  "history.rewind.back.more": {
+    text: "{count, plural, one {Also undoes # more change.} other {Also undoes # more changes.}}",
+    slot: "description",
+    note: "Last undo line of the rewind question when it names only the first three changes it undoes. {count}: how many it doesn't name.",
+  },
+  "history.rewind.returns.you": {
+    text: "Your “{undone}” comes back, because it was undone after “{name}”.",
+    slot: "description",
+    note: "One line of the rewind question per change it makes again: the user undid {undone} after {name} was made, and rewinding to before {name} takes that undo back too, so {undone} is done again. {name}: the change in the title.",
+  },
+  "history.rewind.returns.agent": {
+    text: "{agent}'s “{undone}” comes back, because it was undone after “{name}”.",
+    slot: "description",
+    note: "One line of the rewind question per change it makes again: the agent {agent}'s change {undone} was undone after {name} was made, and rewinding to before {name} takes that undo back too, so {undone} is done again.",
+  },
+  "history.rewind.returns.outside": {
+    text: "Another program's save comes back, because it was undone after “{name}”.",
+    slot: "description",
+    note: "One line of the rewind question per change it makes again: another program's save of project.json was undone after {name} was made, and rewinding to before {name} takes that undo back too, so the save is in the file again.",
+  },
+  "history.rewind.returns.more": {
+    text: "{count, plural, one {# more change comes back.} other {# more changes come back.}}",
+    slot: "description",
+    note: "Last comes-back line of the rewind question when it names only the first three changes it makes again. {count}: how many it doesn't name.",
+  },
+  "history.rewind.action": {
+    text: "Rewind",
+    slot: "button",
+    note: "Button of the rewind question: takes back every change and undo since the change in the title, as one step (Redo puts them back). Next to Cancel, which changes nothing.",
+  },
   // The question Retry Save (or Undo, which saves first) asks when a change a disk error kept
   // unsaved would now replace values another program saved to project.json since
   "history.conflict.retry.title.agent": {
