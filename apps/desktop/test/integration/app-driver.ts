@@ -712,7 +712,14 @@ startWindowApp({
   /** One step on an extra window (`a.win(key)`): its own page, its input, its pixels. */
   const winStep = async (key: string, o: WinOp): Promise<unknown> => {
     const w = app.windows.byKey(key) as BrowserWindow | undefined;
-    if (!w || w.isDestroyed()) throw new Error(`win(${key}): no such window`);
+    if (!w || w.isDestroyed()) {
+      // the rest of a key press whose key down closed the window (Escape in Settings): the
+      // release goes nowhere, as a user's does. `press` sends its parts without waiting, so a
+      // throw here would be an unhandled rejection after the test (Windows closes at once)
+      if (o.op === "input" && (o.ev.type === "keyUp" || o.ev.type === "char"))
+        return { ok: true, gone: true };
+      throw new Error(`win(${key}): no such window`);
+    }
     const cwc = w.webContents;
     switch (o.op) {
       case "own":
