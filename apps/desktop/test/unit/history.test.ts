@@ -771,16 +771,18 @@ describe("what an undo writes decides its conflicts (fix round 1)", () => {
     expect((clip(disk(), "c1").props as Record<string, unknown>).o).toEqual({ a: 2, b: 5 });
   });
 
-  it("a nudge, the agent's change of the same value, a nudge: no merge, and Ctrl+Z asks at the first", async () => {
+  it("a nudge, the agent's move of the same clip, a nudge: no merge, and Ctrl+Z at the first follows the agent's move (#282)", async () => {
     await h.applyBatch([move("c1", 1)], { by: "you", merge: "c1.from" });
     await h.applyBatch([move("c1", 5)], { by: "agent:test" });
     await h.applyBatch([move("c1", 6)], { by: "you", merge: "c1.from" });
     expect(h.historyEntries().map((e) => e.by)).toEqual(["you", "agent:test", "you"]);
     await h.undo("you");
     expect(clip(disk(), "c1").from).toBe(5);
+    // moves add up: your first nudge (+1) goes, the agent's (+4) stays, no question
     const asked = ask();
     await h.undo("you");
-    expect(asked).toHaveBeenCalledTimes(1);
+    expect(asked).not.toHaveBeenCalled();
+    expect(clip(disk(), "c1").from).toBe(4);
   });
 
   it("merging is timed from when each change was asked, not answered", async () => {

@@ -14,6 +14,9 @@
  * other track touched one of the same values, Undo asks (`setConflictChooser`): undo both, the
  * later one first, as one write, or leave it. Redo runs the undo's own undo calls, so it never
  * makes new ids; a value the other track changed since the undo refuses the redo with a toast.
+ * A later whole-clip move on the other track is not asked about (owner, #282): the undo or redo
+ * follows it, its calls moved by the same frames (`rebaseCalls`), so the clip stays where it was
+ * moved; a call that can't follow (it takes the clip out, a whole document) still asks.
  *
  * **Gestures** (`beginGesture`): a drag shows each move in the store without writing, and commits
  * one batch (one write, one entry) or cancels with nothing written. **Merging**: repeated changes
@@ -40,12 +43,17 @@
  * history lasts while the project is open (`clearHistory` on open and close).
  */
 import {
+  clashesWith,
   createOperationContext,
+  isShiftMarker,
+  mergeTouched,
   type OperationCall,
   type ProjectDoc,
+  rebaseCalls,
   recordingContext,
   applyBatch as runOnDoc,
   seededContext,
+  shiftsOf,
   type Touched,
   touchedValues,
   touchesOverlap,
@@ -153,7 +161,8 @@ export interface Conflict {
 /** The values of `others` that `mine` reaches, each once; all of theirs when none overlaps one
     directly (a chain: a later change reaches it through another). */
 function sharedValues(mine: readonly Touched[], others: readonly Entry[]): Touched[] {
-  const theirs = others.flatMap((o) => o.touched);
+  // a move's marker names nothing its start doesn't already (`SHIFT`)
+  const theirs = others.flatMap((o) => o.touched).filter((v) => !isShiftMarker(v));
   const shared = theirs.filter((v) => touchesOverlap([v], mine));
   const seen = new Set<string>();
   return (shared.length > 0 ? shared : theirs).filter((v) => {
@@ -428,7 +437,7 @@ function record(calls: OperationCall[], w: Written, o: BatchOptions, at: number)
     // them with, and a merged undo is several.
     last.calls = [...last.calls, ...calls];
     last.inverse = [...w.inverse, ...last.inverse];
-    last.touched = [...last.touched, ...w.touched];
+    last.touched = mergeTouched(last.touched, w.touched);
     delete last.exact;
     last.at = at;
     last.seq = clock;
@@ -725,8 +734,26 @@ const redoStack = (track: Track) =>
 const reach = (e: Entry): Touched[] => [...e.touched, ...undoReach(e.inverse)];
 
 /**
+ * Whether flipping `e` now would take back part of `later`, a change made after it: they share a
+ * value (`clashesWith`), or `later` moved a clip whole and `e`'s calls can't follow the move
+ * (`rebaseCalls`). A later whole-clip move alone is followed, never asked about (#282).
+ */
+const clashes = (e: Entry, later: Entry): boolean =>
+  clashesWith(reach(e), later.touched) || rebaseCalls(e.inverse, shiftsOf(later.touched)) === null;
+
+/** The whole-clip moves of `later` added up by clip: what a flip rebases its calls by. */
+function movesOf(later: readonly Entry[]): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const o of later)
+    for (const [clip, d] of shiftsOf(o.touched)) out.set(clip, (out.get(clip) ?? 0) + d);
+  for (const [clip, d] of out) if (d === 0) out.delete(clip);
+  return out;
+}
+
+/**
  * `chosen`, and every later done entry (any track) that changed a value the undo of one of them
- * writes: such an undo would take that later change back too.
+ * writes: such an undo would take that later change back too. A later whole-clip move is not
+ * one: the undo follows it (`clashes`).
  */
 function closure(chosen: Entry[]): Entry[] {
   const set = [...chosen];
@@ -734,8 +761,7 @@ function closure(chosen: Entry[]): Entry[] {
   const later = entries
     .filter((e) => e.undoneSeq === undefined && e.seq > first && !set.includes(e))
     .sort((a, b) => a.seq - b.seq);
-  for (const e of later)
-    if (set.some((s) => s.seq < e.seq && touchesOverlap(reach(s), e.touched))) set.push(e);
+  for (const e of later) if (set.some((s) => s.seq < e.seq && clashes(s, e))) set.push(e);
   return set;
 }
 
@@ -756,11 +782,23 @@ async function undoEntries(track: Track, chosen: Entry[], mine: number): Promise
     if (now.length === all.length) break;
     all = now;
   }
-  // the latest first, as one write
+  // the latest first, as one write; each entry's calls follow the whole-clip moves made after it
+  // that stay (#282)
   const order = [...all].sort((a, b) => b.seq - a.seq);
-  const calls = order.flatMap((e) => e.inverse);
-  // byte for byte only for one entry: main checks the file is as it left it
-  const single = order.length === 1 ? order[0]?.exact : undefined;
+  const stays = entries.filter((e) => e.undoneSeq === undefined && !all.includes(e));
+  let rebased = false;
+  const calls: OperationCall[] = [];
+  for (const e of order) {
+    const moves = movesOf(stays.filter((o) => o.seq > e.seq));
+    const own = rebaseCalls(e.inverse, moves);
+    // `clashes` already asked about any it can't follow
+    if (!own) return;
+    if (moves.size > 0) rebased = true;
+    calls.push(...own);
+  }
+  // byte for byte only for one entry as it left the file: main checks the bytes are still its
+  // own; calls moved to follow a later move are not the ones main issued them with
+  const single = order.length === 1 && !rebased ? order[0]?.exact : undefined;
   const authors = [...new Set(order.map((e) => e.by))];
   const w = await write(
     calls,
@@ -894,29 +932,31 @@ export function redo(track: Track = "you"): Promise<void> {
     if (!(await saveUnsaved(mine, { say: true, ask: true }))) return;
     const e = redoStack(track).at(-1);
     if (!e || mine !== era) return;
-    const since = entries.find(
+    // the other track's changes since the undo, but an earlier change undone in the same write
+    // and redone first: their first order
+    const madeSince = entries.filter(
       (o) =>
         o.track !== track &&
         o.undoneSeq === undefined &&
         o.seq > (e.undoneSeq ?? 0) &&
-        // an earlier change undone in the same write and redone first: their first order
         !(
           o.undoneWith &&
           e.undoneWith &&
           o.undoneWith.group === e.undoneWith.group &&
           o.undoneWith.seq < e.undoneWith.seq
-        ) &&
-        touchesOverlap(reach(e), o.touched),
+        ),
     );
+    const since = madeSince.find((o) => clashes(e, o));
     if (since) {
       useStore.getState().toast(redoRefusedText(e, since), "bad");
       return;
     }
-    const w = await write(
-      e.inverse,
-      { by: e.by, step: "redo", ...(e.exact ? { exact: e.exact } : {}) },
-      mine,
-    );
+    // it follows the whole-clip moves made since (#282)
+    const moves = movesOf(madeSince);
+    const redoCalls = rebaseCalls(e.inverse, moves);
+    if (!redoCalls) return;
+    const exact = moves.size === 0 ? e.exact : undefined;
+    const w = await write(redoCalls, { by: e.by, step: "redo", ...(exact ? { exact } : {}) }, mine);
     if (!w || "kept" in w || mine !== era) return;
     e.inverse = w.inverse;
     if (w.touched.length > 0) e.touched = w.touched;

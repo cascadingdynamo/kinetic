@@ -29,6 +29,8 @@ describe("applyBatchToText", () => {
     expect(r.touched).toEqual([
       { clip: "c1", path: ["from"] },
       { clip: "c1", path: ["props", "size"] },
+      // the move, named as a whole-clip move (#282)
+      { clip: "c1", path: ["#shift", "5"] },
     ]);
     const back = applyBatchToText(r.text, r.inverse, ctx());
     if ("problem" in back) throw new Error(back.problem);
