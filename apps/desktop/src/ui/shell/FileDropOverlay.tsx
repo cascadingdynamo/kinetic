@@ -63,7 +63,11 @@ export function FileDropOverlay() {
       const items = e.dataTransfer.items;
       const item = items.length === 1 ? items[0] : undefined;
       if (!item) {
-        refuse(t("drop.several.what", { count: items.length }), t("drop.several.fix"), "warn");
+        const what =
+          items.length === 0
+            ? t("drop.empty.what")
+            : t("drop.several.what", { count: items.length });
+        refuse(what, t("drop.several.fix"), "warn");
         return;
       }
       const file = item.getAsFile();

@@ -65,7 +65,7 @@ import {
   projectWriteText,
 } from "../shared/project-write.js";
 import { type StringKey, t } from "../shared/strings/index.js";
-import { entryName, type Named, redoRefusedText } from "./history-names.js";
+import { entryName, type Named, type NameSource, redoRefusedText } from "./history-names.js";
 import { notifyAll } from "./listeners.js";
 import { appendOutput } from "./output/log.js";
 import { allProblems, useStore } from "./store.js";
@@ -164,9 +164,10 @@ function sharedValues(mine: readonly Touched[], others: readonly Entry[]): Touch
   });
 }
 
-/** Answers true to undo both (or write the kept change over theirs), false to leave them (Keep
-    Both; Keep Theirs, which takes the kept change back as an Undo would), "dismissed" when the
-    question was closed unanswered (nothing changes; a kept change stays kept). */
+/** Answers true to undo them all (Undo Both, Undo All #; or Replace: write the kept change over
+    the later saves), false for the safe button (Cancel, which undoes nothing; or Undo Unsaved
+    Change, which takes the kept change back as an Undo would), "dismissed" when the question was
+    closed unanswered (nothing changes; a kept change stays kept). */
 export type ConflictChooser = (c: Conflict) => Promise<boolean | "dismissed">;
 
 export type GestureId = number;
@@ -601,7 +602,7 @@ async function saveUnsaved(mine: number, o: { say: boolean; ask: boolean }): Pro
       // closed unanswered: it stays kept and unsaved, and the next Retry asks again
       if (answer === "dismissed") return false;
       if (answer !== true) {
-        // Keep Theirs: taken back as an Undo takes a kept change back, so Redo can put it back,
+        // Undo Unsaved Change: taken back as an Undo takes a kept change back, so Redo can put it back,
         // unless a later kept change of its track is still there: Redo would put it after that
         // one, out of order (a later change ends the redo of what came before it)
         unsaved.shift();
@@ -879,7 +880,7 @@ export function redo(track: Track = "you"): Promise<void> {
       );
       if (since) {
         const kept = { by: k.o.by, calls: k.calls, ...(k.o.label ? { label: k.o.label } : {}) };
-        useStore.getState().toast(redoRefusedText(kept, since), "bad");
+        useStore.getState().toast(redoRefusedText(kept, since, names()), "bad");
         return;
       }
       // back as it was: kept, written with the next Retry Save (or Undo, Redo, the ending)
@@ -909,7 +910,7 @@ export function redo(track: Track = "you"): Promise<void> {
         touchesOverlap(reach(e), o.touched),
     );
     if (since) {
-      useStore.getState().toast(redoRefusedText(e, since), "bad");
+      useStore.getState().toast(redoRefusedText(e, since, names()), "bad");
       return;
     }
     const w = await write(
@@ -926,6 +927,27 @@ export function redo(track: Track = "you"): Promise<void> {
     e.seq = clock;
     changed();
   });
+}
+
+/** Where the Redo refusal reads names from: the document shown and the project's components,
+    until the app adds setting titles (`setNameSource`, from `commands/defaults.ts`). */
+const pageDocNames = (): NameSource => ({
+  doc: useStore.getState().project?.load.project,
+  components,
+});
+let names: () => NameSource = pageDocNames;
+
+/** Sets where the history's messages read names from (`ui/page-names.ts`). */
+export function setNameSource(fn: () => NameSource): Unregister {
+  names = fn;
+  return () => {
+    if (names === fn) names = pageDocNames;
+  };
+}
+
+/** The open project's component table as the page has it (null: none, or they didn't build). */
+export function pageComponents(): ComponentTable | null {
+  return components;
 }
 
 /** Sets what Undo asks when the other track changed the same values (the app wires the kit's

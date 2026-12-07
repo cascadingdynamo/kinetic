@@ -133,10 +133,20 @@ export const SLOT_AVOID: Partial<Record<Slot, { pattern: RegExp; why: string }[]
  */
 export const VAGUE: { pattern: RegExp; why: string; slots?: readonly Slot[] }[] = [
   {
-    pattern: /\bthe same (values?|things?|items?|settings?|changes?)\b/i,
+    pattern: /\bthe same (values?|things?|items?|settings?|changes?|edits?)\b/i,
     why: 'name the values (a placeholder), not "the same" ones',
   },
-  { pattern: /\b(this|that|their|the other) change\b/i, why: "name the change (a placeholder)" },
+  {
+    // the class, not one sentence: any demonstrative or "their" standing in for a change or a
+    // value the app could name ("those values", "that edit", "their changes")
+    pattern:
+      /\b(this|that|these|those|their|the other) (changes?|edits?|values?|settings?|items?)\b/i,
+    why: "name the change or the values (a placeholder)",
+  },
+  {
+    pattern: /\b(undoing|undoes|undo) it\b/i,
+    why: "name what is undone (a placeholder or whose: “yours”, “{agent}'s”), not “it”",
+  },
   { pattern: /\btheirs\b/i, why: "say whose: name the agent or program" },
   {
     pattern: /\b(mine|theirs|yours|ours)\b/i,
@@ -153,7 +163,8 @@ export const VAGUE: { pattern: RegExp; why: string; slots?: readonly Slot[] }[] 
     why: "name the thing, the place or who",
   },
   { pattern: /\b(may|might|could) (have|be|not)\b/i, why: "a hedge: state the fact" },
-  { pattern: /\bin case\b/i, why: "a hedge: state the cause" },
+  // not "in case-sensitive order"
+  { pattern: /\bin case\b(?!-)/i, why: "a hedge: state the cause" },
   { pattern: /\b(possibly|perhaps|probably|maybe)\b/i, why: "a hedge: state the fact" },
   {
     pattern: /\b(won['’]t|can['’]t|couldn['’]t) be saved\b/i,
@@ -186,7 +197,12 @@ export const TERMS: { pattern: RegExp; use: string }[] = [
     use: '"see Output"',
   },
   { pattern: /\bgone\b/i, use: '"missing"' },
-  { pattern: /\bKeys?\b/, use: '"Keyframe" (an animation key); "key" only for a keyboard key' },
+  {
+    // the animation sense only: a verb on a Key ("Add Key", "Delete Keys"); "API Key", "License
+    // Key" and "Hot Key" are other things an extension's setting may need
+    pattern: /\b(Add|Remove|Change|Set|Move|Delete|Copy|Paste|Clear) Keys?\b/,
+    use: '"Keyframe" (an animation key); "key" only for a keyboard key',
+  },
   { pattern: /^Enter an?\b/, use: '"Type a…", as every other text field' },
   {
     pattern: /\bothers['’]|\bby others\b|\ban agent or another program\b/i,
@@ -201,9 +217,19 @@ const OTHER_APOSTROPHES = /[’‘ʼ]/;
 
 /**
  * A confirmation whose object is a pronoun or a demonstrative, with no placeholder naming the
- * thing: "Undo both changes?", "Save over their change?".
+ * thing: "Undo both changes?", "Save over their change?". A placeholder elsewhere in the question
+ * doesn't excuse it ("Undo both edits? {x}"); only one that follows the word within its clause,
+ * three words at most ("Replace this layout “{name}”?").
  */
-const CONFIRM_STAND_IN = /\b(both|their|these|those|this|that|it|them)\b/i;
+const CONFIRM_STAND_IN = /\b(both|their|these|those|this|that|it|them)\b/gi;
+const NAMED_AFTER = /^(?:\s+[^\s?.!;:{“]+){0,3}\s*“?\{/;
+
+/** True when a stand-in word in `text` has no placeholder naming its thing right after it. */
+function unnamedStandIn(text: string): boolean {
+  for (const m of text.matchAll(CONFIRM_STAND_IN))
+    if (!NAMED_AFTER.test(text.slice(m.index + m[0].length))) return true;
+  return false;
+}
 
 /** Not capitalised in Title Case unless first or last. */
 export const SMALL_WORDS: readonly string[] = [
@@ -786,7 +812,7 @@ function rawFindings(
       add("terms", `one term per thing (${term.pattern}): use ${term.use}`);
   if (OTHER_APOSTROPHES.test(text))
     add("apostrophe", `one apostrophe character: use ${APOSTROPHE} (straight)`);
-  if (slot === "confirm" && CONFIRM_STAND_IN.test(text) && !/\{/.test(text))
+  if (slot === "confirm" && unnamedStandIn(text))
     add("confirm-names", "a question names its object (a placeholder), not a pronoun");
   if (slot !== "console" && QUOTED_NAME.test(text) && !COMMAND_LINE.test(text))
     add("quotes", "straight quotes: quote a name with “ and ”");

@@ -920,7 +920,7 @@ describe("settings dialog", () => {
         await pickMore(app, "Import Settings");
         await until(
           app,
-          "document.querySelector('[data-settings-said=done]')?.textContent?.startsWith('Nothing to import: these settings already match')",
+          "document.querySelector('[data-settings-said=done]')?.textContent?.startsWith('Nothing to import: your settings already match the file')",
         );
         expect(await app.ui(NOT_ASKING)).toBe(true);
         expect(await app.ui("!!document.querySelector('[data-settings-undo]')")).toBe(false);

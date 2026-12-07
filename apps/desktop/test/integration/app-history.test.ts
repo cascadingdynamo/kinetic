@@ -23,7 +23,7 @@ import {
   slowWritesMs,
   tabInto,
 } from "./app-harness.js";
-import { removeTestDir } from "./electron-harness.js";
+import { removeTestDir, runCli } from "./electron-harness.js";
 
 let app: AppHarness | undefined;
 const temps: string[] = [];
@@ -131,7 +131,9 @@ describe("History panel", { timeout: HISTORY_TIMEOUT_MS }, () => {
     expect(
       await a.ui(`(() => { const b = ${ROWS}[2].querySelector('button');
         return document.getElementById(b.getAttribute('aria-describedby'))?.textContent; })()`),
-    ).toBe("Choose a change to undo it and the later changes on its side: yours or the agents'.");
+    ).toBe(
+      "Choosing a row undoes its change and every later one on its track: yours or the agents'.",
+    );
     expect(await a.ui(`!${UNDO("you")}.disabled && !${UNDO("others")}.disabled`)).toBe(true);
 
     // the list is one tab stop, on the newest row; the arrow keys move between rows
@@ -384,13 +386,37 @@ describe("History panel", { timeout: HISTORY_TIMEOUT_MS }, () => {
     );
   });
 
-  it("Undo over an agent's later change asks with both named, and Cancel undoes nothing (copy round, release 3)", async () => {
+  it("Undo over an agent's later kinetic apply asks with both named, and Cancel undoes nothing (copy round, release 3; fix 1: C1)", async () => {
     const a = await openWithHistory();
-    const opacity = (value: number, by: string) =>
-      `${H}.applyBatch([{ type: "setProp", payload: { clip: "title", path: ["transform", "opacity"], value: ${value} } }], { by: ${JSON.stringify(by)} })`;
-    expect(await a.ui(opacity(0.5, "you"))).toBe(true);
-    expect(await a.ui(opacity(0.25, "agent:Claude"))).toBe(true);
-    await a.waitFor(`${ROWS}.length === 2`, { label: "both changes listed" });
+    expect(
+      await a.ui(
+        `${H}.applyBatch([{ type: "setProp", payload: { clip: "title", path: ["transform", "opacity"], value: 0.5 } }], { by: "you" })`,
+      ),
+    ).toBe(true);
+    await a.whenSettled();
+    // the agent's change as a real agent makes it: kinetic apply, from another process, with no
+    // label, so the page records a save with no calls, named by what it touched
+    const dir = mkdtempSync(join(tmpdir(), "kinetic-apply-"));
+    temps.push(dir);
+    const batch = join(dir, "batch.json");
+    writeFileSync(
+      batch,
+      JSON.stringify({
+        calls: [
+          {
+            type: "setProp",
+            payload: { clip: "title", path: ["transform", "opacity"], value: 0.25 },
+          },
+        ],
+      }),
+    );
+    const r = await runCli(["apply", opened, batch, "--as", "Claude", "--json"], {
+      cwd: dir,
+      env: { KINETIC_DIAGNOSTICS_DIR: join(dir, "diagnostics") },
+    });
+    expect(r.code, r.stderr).toBe(0);
+    await a.waitFor(`${ROWS}.length === 2`, { label: "both changes listed", timeoutMs: 30_000 });
+    expect(await a.ui(`${ROWS}[0].textContent`)).toContain("Change Opacity");
     await a.ui(`${UNDO("you")}.click(), 0`);
     const DIALOG = "document.querySelector('[data-confirm-host] dialog[open]')";
     await a.waitFor(`!!${DIALOG}`, { label: "the conflict question" });

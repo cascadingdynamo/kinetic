@@ -103,7 +103,7 @@ export const newProject = {
     note: "New Project dialog: the button that makes the project and opens it.",
   },
   "newProject.error.empty": {
-    text: "Type a name.",
+    text: "Type a name for the project.",
     slot: "errorWhat",
     note: "Error line under the New Project dialog's Name field when it is empty or only spaces.",
   },
@@ -133,12 +133,17 @@ export const newProject = {
     note: "Error line under the New Project dialog's Name field: the chosen folder already has a folder of this name, and Kinetic never writes over one.",
   },
   "newProject.error.io": {
-    text: "Couldn't make the folder {folder}.",
+    text: "Couldn't make the folder “{folder}”.",
     slot: "errorWhat",
     note: "New Project dialog's error line when making the project failed (no permission for the folder, a full disk). {folder}: the new project's folder name. The exact cause goes to the Output panel (in English).",
   },
+  "newProject.error.ioNoName": {
+    text: "Couldn't make the project folder.",
+    slot: "errorWhat",
+    note: "New Project dialog's error line when making the project failed and the dialog has no name to give for its folder (the form was closed meanwhile). The exact cause goes to the Output panel (in English).",
+  },
   "newProject.error.badName": {
-    text: "{folder} can't be a folder name on this computer.",
+    text: "“{folder}” can't be a folder name on this computer.",
     slot: "errorWhat",
     note: "New Project dialog's error line when the system refused the folder name while making the project. {folder}: the name.",
   },

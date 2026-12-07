@@ -7,7 +7,7 @@
  */
 import { currentLocale, type UiText, userText } from "../../../shared/strings/index.js";
 import { agentOf, type ChangeBy, type Entry, type Track } from "../../history.js";
-import { entryName, sourceName } from "../../history-names.js";
+import { entryName, type NameSource, sourceName } from "../../history-names.js";
 
 export { entryName, sourceName };
 
@@ -33,14 +33,14 @@ export function sourceOf(by: ChangeBy): Source {
   return agentOf(by) !== undefined ? "agent" : "extension";
 }
 
-/** Every entry as a row, newest first. */
-export function historyRows(entries: readonly Entry[]): HistoryRow[] {
+/** Every entry as a row, newest first; `src`: where names are read from (`ui/page-names.ts`). */
+export function historyRows(entries: readonly Entry[], src: NameSource = {}): HistoryRow[] {
   return [...entries].reverse().map((e) => ({
     id: e.id,
     track: e.track,
     source: sourceOf(e.by),
     sourceName: sourceName(e.by),
-    name: entryName(e),
+    name: entryName(e, src),
     at: e.at,
     done: e.undoneSeq === undefined,
   }));

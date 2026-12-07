@@ -42,7 +42,7 @@ export const historyConflict = {
   "history.value.modifierProp": {
     text: "{prop} of {modifier}",
     slot: "label",
-    note: "Name of an effect's value. {prop}: the value as the effect names it ('blur'); {modifier}: the effect's id in the project ('shadow').",
+    note: "Name of an effect's value ('Blur of Shadow'). {prop}: the value's title as the effect declares it ('Blur'); {modifier}: the effect's type ('Shadow'). Each is the key or id in the project only when Kinetic doesn't know the effect.",
   },
   "history.value.ofClip": {
     text: "{value} of “{clip}”",
@@ -75,9 +75,9 @@ export const historyConflict = {
     note: "A track (its name, or its locked, hidden or muted state), in the conflict question's list. {track}: the track's name.",
   },
   "history.value.pref": {
-    text: "Project Setting {setting}",
+    text: "Project Setting “{setting}”",
     slot: "label",
-    note: "A setting kept in the project, in the conflict question's list. {setting}: the setting's id ('kinetic.preview.safeZones').",
+    note: "A setting kept in the project, in the conflict question's list. {setting}: the setting's title ('Safe Zones'); its id only when no installed extension declares it.",
   },
   "history.value.asset": {
     text: "Asset {asset}",
@@ -144,9 +144,29 @@ export const historyConflict = {
     note: "Line under the question when undoing another program's save also undoes the user's later change to the same values.",
   },
   "history.conflict.body.afterAgents": {
-    text: "You changed {values} after agents did. Undoing their changes also undoes yours.",
+    text: "You changed {values} after agents did. Undoing the agents' also undoes yours.",
     slot: "description",
     note: "Line under the question when undoing several agents' (or other programs') changes also undoes the user's later changes to the same values.",
+  },
+  "history.conflict.title.someAgent": {
+    text: "Undo “{name}” and the agent's “{later}”?",
+    slot: "confirm",
+    note: "Title of the question Undo (Ctrl+Z) asks when an AI agent that gave no name (kinetic apply without --as) changed a value of the user's change {name} later: undoing it also undoes the agent's {later}.",
+  },
+  "history.conflict.title.afterSomeAgent": {
+    text: "Undo the agent's “{name}” and your “{later}”?",
+    slot: "confirm",
+    note: "Title of the question Undo Agent Change asks when the user changed a value of the change {name} of an AI agent that gave no name later: undoing the agent's change also undoes the user's {later}.",
+  },
+  "history.conflict.body.someAgent": {
+    text: "An agent changed {values} after you. Undoing yours also undoes the agent's.",
+    slot: "description",
+    note: "Line under the question when undoing the user's change also undoes a later change to the same values by an AI agent that gave no name.",
+  },
+  "history.conflict.body.afterSomeAgent": {
+    text: "You changed {values} after an agent did. Undoing the agent's also undoes yours.",
+    slot: "description",
+    note: "Line under the question when undoing the change of an AI agent that gave no name also undoes the user's later change to the same values.",
   },
   "history.conflict.action": {
     text: "Undo {count, plural, =2 {Both} other {All #}}",
@@ -159,6 +179,11 @@ export const historyConflict = {
     text: "Replace {agent}'s save with “{name}”?",
     slot: "confirm",
     note: "Title of the question when the kept change {name} would replace an AI agent's save of project.json (its kinetic apply). {agent}: the agent's name.",
+  },
+  "history.conflict.retry.title.someAgent": {
+    text: "Replace an agent's save with “{name}”?",
+    slot: "confirm",
+    note: "Title of the question when the kept change {name} would replace a save of project.json by an AI agent that gave no name (kinetic apply without --as).",
   },
   "history.conflict.retry.title.outside": {
     text: "Replace another program's save with “{name}”?",
@@ -174,6 +199,11 @@ export const historyConflict = {
     text: "“{name}” failed to save. Then {agent} saved {values} to project.json.",
     slot: "description",
     note: "Line under the question: a disk error kept the change {name} unsaved, and the agent {agent} saved the same values meanwhile. {values}: those values, a list.",
+  },
+  "history.conflict.retry.body.someAgent": {
+    text: "“{name}” failed to save. Then an agent saved {values} to project.json.",
+    slot: "description",
+    note: "Line under the question: a disk error kept the change {name} unsaved, and an AI agent that gave no name saved the same values meanwhile. {values}: those values, a list.",
   },
   "history.conflict.retry.body.outside": {
     text: "“{name}” failed to save. Then another program saved {values} to project.json.",
@@ -201,6 +231,11 @@ export const historyConflict = {
     text: "Couldn't redo “{name}”: undo {agent}'s “{later}” first",
     slot: "toast",
     note: "Toast when Redo is refused because the agent {agent} changed one of its values after the undo. Nothing changed.",
+  },
+  "history.redo.changedSince.someAgent": {
+    text: "Couldn't redo “{name}”: undo the agent's “{later}” first",
+    slot: "toast",
+    note: "Toast when Redo is refused because an AI agent that gave no name (kinetic apply without --as) changed one of its values after the undo. {later}: the agent's change. Nothing changed.",
   },
   "history.redo.changedSince.outside": {
     text: "Couldn't redo “{name}”: undo another program's save first",

@@ -581,7 +581,7 @@ describe("the conflict question's words", () => {
   it("Retry over another program's save names the kept change and the value it saved", async () => {
     expect(await retryQuestion("you", "outside")).toEqual({
       title: "Replace another program's save with “Change Project Setting”?",
-      body: "“Change Project Setting” failed to save. Then another program saved Project Setting test.prefs.a to project.json.",
+      body: "“Change Project Setting” failed to save. Then another program saved Project Setting “test.prefs.a” to project.json.",
       action: "Replace",
       cancel: "Undo Unsaved Change",
     });

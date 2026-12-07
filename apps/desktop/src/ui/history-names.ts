@@ -2,12 +2,16 @@
  * How the history names things, in one place: an entry ("Change Opacity"), who made it (the
  * History's tooltip form, "Agent: Claude"), and the values a change touched ("Opacity of
  * “Title”"). The History panel's rows and the conflict question (`commands/defaults.ts`) both read
- * them, so a dialog names a change exactly as its row does. Pure: the document to read clip and
- * track names from is passed in.
+ * them, so a dialog names a change exactly as its row does. Names, never keys or ids: a prop by
+ * the title its component declares, a modifier by its type, a project setting by its title; the
+ * key or id only when no definition says more. Pure: what to read names from (`NameSource`) is
+ * passed in.
  */
+import { BUILTIN_COMPONENTS, getModifier, type PropDef } from "@kinetic/engine";
 import type { OperationCall, Touched } from "@kinetic/project";
 import type { ProjectChangeBy as ChangeBy } from "../shared/bridge.js";
-import { agentOf } from "../shared/change-by.js";
+import { agentOf, DEFAULT_AGENT } from "../shared/change-by.js";
+import type { ComponentTable } from "../shared/component-table.js";
 import { listText, type StringKey, t, type UiText, userText } from "../shared/strings/index.js";
 
 /**
@@ -19,11 +23,36 @@ export interface Named {
   readonly calls: readonly OperationCall[];
   readonly label?: StringKey;
   readonly title?: string;
+  /** The values it changed: what names a save from another process (`kinetic apply`), which
+      has no calls. */
+  readonly touched?: readonly Touched[];
+}
+
+/**
+ * Where names come from: the document (clip, track and asset names, each clip's component and
+ * modifiers), the open project's own components (their props' titles; the built-ins are known
+ * here), and a project setting's title by its id (the settings registry's). Each is optional: what
+ * is missing falls back to the key or id.
+ */
+export interface NameSource {
+  readonly doc?: unknown;
+  readonly components?: ComponentTable | null;
+  readonly settingTitle?: (id: string) => string | undefined;
 }
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
 const str = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);
+
+/**
+ * The agent's name in `by` for a sentence: undefined when no agent made it, null when the agent
+ * gave none (`kinetic apply` without `--as` writes as `DEFAULT_AGENT`, a command, not a name to
+ * start a sentence with or to put in the possessive): such a change is "the agent's".
+ */
+export function agentNameOf(by: ChangeBy): string | null | undefined {
+  const agent = agentOf(by);
+  return agent === DEFAULT_AGENT ? null : agent;
+}
 
 /** Who made a change, as the History's source icon's tooltip says it. */
 export function sourceName(by: ChangeBy): UiText<"tooltip"> {
@@ -45,35 +74,90 @@ const TRANSFORM_NAMES: Record<string, () => UiText<"label">> = {
   anchorY: () => t("history.value.anchorY"),
 };
 
+/** The item of `list` (an array of objects with ids) with this id. */
+const byId = (list: unknown, id: string): Obj | undefined =>
+  Array.isArray(list) ? list.find((x): x is Obj => isObj(x) && x.id === id) : undefined;
+
+/** The clip with this id in `doc`, on any track. */
+function clipOf(doc: unknown, id: string | undefined): Obj | undefined {
+  if (id === undefined) return undefined;
+  const tracks = isObj(doc) && Array.isArray(doc.tracks) ? doc.tracks : [];
+  for (const track of tracks) {
+    const c = isObj(track) ? byId(track.clips, id) : undefined;
+    if (c) return c;
+  }
+  return undefined;
+}
+
+/** The title a definition gives its prop `key`, if it gives one. */
+function titleIn(props: Record<string, PropDef> | undefined, key: string): UiText | undefined {
+  const title = props && Object.hasOwn(props, key) ? props[key]?.meta.title : undefined;
+  return title ? userText(title) : undefined;
+}
+
+/** A modifier of `clip` by its type ("Shadow"), else its id; and its props' definitions. */
+function modifierNamed(
+  clip: Obj | undefined,
+  id: string,
+): { name: UiText; props?: Record<string, PropDef> } {
+  const m = clip ? byId(clip.modifiers, id) : undefined;
+  const type = str(m?.type);
+  if (type === undefined) return { name: userText(id) };
+  return { name: userText(type), props: getModifier(type)?.props as Record<string, PropDef> };
+}
+
 /**
  * A clip value's name by its path in a value operation's payload: a transform key by its name
- * ("Opacity"), a component prop as the component declares it ("fill"), a modifier's prop with its
- * modifier ("blur of shadow"). Undefined for a path of another shape.
+ * ("Opacity"), a component prop by the title its component declares ("Vertical Offset"), a
+ * modifier's prop by its title with the modifier's type ("Blur of Shadow"). The prop's key or the
+ * modifier's id only when the clip or its definition can't be found. Undefined for a path of
+ * another shape.
  */
-export function valueName(path: readonly unknown[]): UiText | undefined {
+export function valueName(
+  path: readonly unknown[],
+  clipId?: string,
+  src: NameSource = {},
+): UiText | undefined {
   const [where, a, , b] = path.map(str);
   if (where === "transform" && a !== undefined) return TRANSFORM_NAMES[a]?.() ?? userText(a);
-  if (where === "props" && a !== undefined) return userText(a);
-  if (where === "modifiers" && a !== undefined && b !== undefined)
-    return t("history.value.modifierProp", { prop: b, modifier: a });
+  const clip = clipOf(src.doc, clipId);
+  if (where === "props" && a !== undefined) {
+    const component = str(clip?.component);
+    const def =
+      component === undefined
+        ? undefined
+        : (BUILTIN_COMPONENTS.get(component) ?? src.components?.get(component));
+    return titleIn(def?.props as Record<string, PropDef> | undefined, a) ?? userText(a);
+  }
+  if (where === "modifiers" && a !== undefined && b !== undefined) {
+    const modifier = modifierNamed(clip, a);
+    const prop = titleIn(modifier.props, b) ?? userText(b);
+    return t("history.value.modifierProp", { prop, modifier: modifier.name });
+  }
   return undefined;
 }
 
 const pathOf = (c: OperationCall): readonly unknown[] =>
   isObj(c.payload) && Array.isArray(c.payload.path) ? c.payload.path : [];
+const clipIdOf = (c: OperationCall): string | undefined =>
+  isObj(c.payload) ? str(c.payload.clip) : undefined;
 
 /**
  * The one value all of `calls` changed, or undefined when they changed different values (or
- * one without a value path).
+ * one without a value path). Paths only, not clips: Opacity changed on three clips at once is
+ * still "Opacity"; the first call's clip names it.
  */
-function oneValue(calls: readonly OperationCall[]): UiText | undefined {
+function oneValue(calls: readonly OperationCall[], src: NameSource): UiText | undefined {
   const paths = new Set(calls.map((c) => JSON.stringify(pathOf(c))));
   const [first] = calls;
-  return paths.size === 1 && first ? valueName(pathOf(first)) : undefined;
+  return paths.size === 1 && first ? valueName(pathOf(first), clipIdOf(first), src) : undefined;
 }
 
 /** An edit operation's name in the History, by its type and payloads (the internal ones have none). */
-const OP_NAMES: Record<string, (calls: readonly OperationCall[]) => UiText<"label">> = {
+const OP_NAMES: Record<
+  string,
+  (calls: readonly OperationCall[], src: NameSource) => UiText<"label">
+> = {
   addAsset: () => t("history.op.addAsset"),
   addClip: () => t("history.op.addClip"),
   addModifier: () => t("history.op.addModifier"),
@@ -84,42 +168,48 @@ const OP_NAMES: Record<string, (calls: readonly OperationCall[]) => UiText<"labe
   unmuteCheck: () => t("history.op.unmuteCheck"),
   removeAsset: () => t("history.op.removeAsset"),
   removeClip: () => t("history.op.removeClip"),
-  removeKeyframe: (calls) => {
-    const value = oneValue(calls);
+  removeKeyframe: (calls, src) => {
+    const value = oneValue(calls, src);
     return value !== undefined
-      ? t("history.op.removeKeyframeOf", { value })
+      ? t("history.op.removeKeyframeOf", { value, count: calls.length })
       : t("history.op.removeKeyframe");
   },
   removeModifier: () => t("history.op.removeModifier"),
   removeTrack: () => t("history.op.removeTrack"),
   reorderTracks: () => t("history.op.reorderTracks"),
-  setAnimated: (calls) => {
-    const value = oneValue(calls);
-    return value !== undefined
-      ? t("history.op.setAnimatedOf", { value })
-      : t("history.op.setAnimated");
+  setAnimated: (calls, src) => {
+    const value = oneValue(calls, src);
+    const on = new Set(calls.map((c) => isObj(c.payload) && c.payload.animated === true));
+    if (value === undefined || on.size !== 1) return t("history.op.setAnimated");
+    return on.has(true)
+      ? t("history.op.animate", { value })
+      : t("history.op.stopAnimating", { value });
   },
   setClipGroup: () => t("history.op.setClipGroup"),
   setClipMeta: () => t("history.op.setClipMeta"),
-  setKeyframe: (calls) => {
-    const value = oneValue(calls);
+  setKeyframe: (calls, src) => {
+    const value = oneValue(calls, src);
     return value !== undefined
-      ? t("history.op.setKeyframeOf", { value })
+      ? t("history.op.setKeyframeOf", { value, count: calls.length })
       : t("history.op.setKeyframe");
   },
-  setModifierEnabled: (calls) => {
-    const ids = new Set(calls.map((c) => (isObj(c.payload) ? str(c.payload.modifier) : undefined)));
+  setModifierEnabled: (calls, src) => {
+    const ids = new Set(
+      calls.map((c) => (isObj(c.payload) ? `${clipIdOf(c)}/${str(c.payload.modifier)}` : "")),
+    );
     const on = new Set(calls.map((c) => isObj(c.payload) && c.payload.enabled === true));
-    const [modifier] = ids;
-    if (ids.size !== 1 || on.size !== 1 || modifier === undefined)
+    const [first] = calls;
+    const id = first && isObj(first.payload) ? str(first.payload.modifier) : undefined;
+    if (ids.size !== 1 || on.size !== 1 || id === undefined)
       return t("history.op.setModifierEnabled");
+    const modifier = modifierNamed(clipOf(src.doc, clipIdOf(first as OperationCall)), id).name;
     return on.has(true)
       ? t("history.op.modifierOn", { modifier })
       : t("history.op.modifierOff", { modifier });
   },
   setProjectPref: () => t("history.op.setProjectPref"),
-  setProp: (calls) => {
-    const value = oneValue(calls);
+  setProp: (calls, src) => {
+    const value = oneValue(calls, src);
     if (value !== undefined) return t("history.op.setProp", { value });
     const count = new Set(calls.map((c) => JSON.stringify(pathOf(c)))).size;
     // one value without a value path: an op this version can't name
@@ -134,32 +224,58 @@ const OP_NAMES: Record<string, (calls: readonly OperationCall[]) => UiText<"labe
 /**
  * How the History names an entry: an agent's own words (`title`), else its label, else what its
  * calls did (one kind by its name, naming the value when they all changed one, several kinds by
- * how many changes), else plainly. The one place a row's name comes from (the Inspector branch's
- * `historyLabel` takes over the first two steps when it merges: extension labels and their kept
- * English text).
+ * how many changes), else, for a save from another process (no calls: an agent's
+ * `kinetic apply`), what it touched (`savedName`), else plainly. The one place a row's name comes
+ * from (the Inspector branch's `historyLabel` takes over the first two steps when it merges:
+ * extension labels and their kept English text).
  */
-export function entryName(e: Named): UiText {
+export function entryName(e: Named, src: NameSource = {}): UiText {
   if (e.title !== undefined) return userText(e.title);
   if (e.label !== undefined) return t(e.label);
   const types = new Set(e.calls.map((c) => c.type));
   if (types.size > 1) return t("history.op.several", { count: e.calls.length });
   const [only] = types;
-  if (only !== undefined) return OP_NAMES[only]?.(e.calls) ?? t("history.op.other");
-  return e.by === "outside" ? t("history.op.outside") : t("history.op.other");
+  if (only !== undefined) return OP_NAMES[only]?.(e.calls, src) ?? t("history.op.other");
+  if (e.by === "outside") return t("history.op.outside");
+  return savedName(e.touched ?? [], src) ?? t("history.op.other");
 }
 
-/** The item of `list` (an array of objects with ids) with this id. */
-const byId = (list: unknown, id: string): Obj | undefined =>
-  Array.isArray(list) ? list.find((x): x is Obj => isObj(x) && x.id === id) : undefined;
+/**
+ * A save's name by the values it touched: one value as "Change Opacity" (a clip value by its own
+ * name, as a call that set it is named; anything else by its name in the conflict question,
+ * "Change Timing of “Title”"), several values of one clip as "Change “Title”", else how many
+ * values. Undefined when it touched nothing.
+ */
+function savedName(touched: readonly Touched[], src: NameSource): UiText | undefined {
+  const names = new Set(touched.map((v) => touchedName(v, src) as string));
+  const [first] = touched;
+  if (first === undefined) return undefined;
+  if (names.size === 1) {
+    const value =
+      "clip" in first && first.clip !== undefined
+        ? (valueOfClip(first.path, first.clip, src) ?? touchedName(first, src))
+        : touchedName(first, src);
+    return t("history.op.changeValue", { value });
+  }
+  const clips = new Set(touched.map((v) => ("clip" in v ? v.clip : undefined)));
+  const [clip] = clips;
+  if (clips.size === 1 && clip !== undefined)
+    return t("history.op.changeClip", { clip: clipName(src.doc, clip) });
+  return t("history.op.several", { count: names.size });
+}
 
 /** A clip's name as the project gives it, else its id. */
 function clipName(doc: unknown, id: string): string {
-  const tracks = isObj(doc) && Array.isArray(doc.tracks) ? doc.tracks : [];
-  for (const track of tracks) {
-    const c = isObj(track) ? byId(track.clips, id) : undefined;
-    if (c) return str(c.name) || id;
-  }
-  return id;
+  return str(clipOf(doc, id)?.name) || id;
+}
+
+/** A value of a clip by its own name (a whole modifier by its type), or undefined for one of
+    another kind (timing, track, the whole clip). */
+function valueOfClip(path: readonly string[], clip: string, src: NameSource): UiText | undefined {
+  const [first, second] = path;
+  return first === "modifiers" && path[2] !== "props" && second !== undefined
+    ? modifierNamed(clipOf(src.doc, clip), second).name
+    : valueName(path, clip, src);
 }
 
 /** The fields of a clip that say when it plays. */
@@ -167,19 +283,17 @@ const TIMING = new Set(["from", "duration"]);
 
 /**
  * A touched value's name ("Opacity of “Title”", "Track “Music”", "Video Settings",
- * project.json): a clip by its name in `doc`, else its id; each name the same however deep the
- * path goes inside it (a keyframe of Opacity is Opacity).
+ * project.json): a clip by its name, else its id; each name the same however deep the path goes
+ * inside it (a keyframe of Opacity is Opacity).
  */
-export function touchedName(touched: Touched, doc: unknown): UiText {
+export function touchedName(touched: Touched, src: NameSource = {}): UiText {
   if ("file" in touched) return userText(touched.file.split(/[\\/]/).at(-1) ?? touched.file);
   const { clip, path } = touched;
+  const { doc } = src;
   const [first, second] = path;
   if (clip !== undefined) {
     const name = clipName(doc, clip);
-    const value =
-      first === "modifiers" && path[2] !== "props" && second !== undefined
-        ? userText(second)
-        : valueName(path);
+    const value = valueOfClip(path, clip, src);
     if (value !== undefined) return t("history.value.ofClip", { value, clip: name });
     if (first !== undefined && TIMING.has(first)) return t("history.value.timing", { clip: name });
     if (first === "#place") return t("history.value.place", { clip: name });
@@ -191,7 +305,7 @@ export function touchedName(touched: Touched, doc: unknown): UiText {
     return t("history.value.track", { track: str(byId(tracks, second)?.name) || second });
   }
   if (first === "prefs" && second !== undefined)
-    return t("history.value.pref", { setting: second });
+    return t("history.value.pref", { setting: src.settingTitle?.(second) || second });
   if (first === "assets" && second !== undefined) {
     const assets = isObj(doc) ? doc.assets : undefined;
     return t("history.value.asset", { asset: str(byId(assets, second)?.path) || second });
@@ -204,8 +318,8 @@ export function touchedName(touched: Touched, doc: unknown): UiText {
 export const VALUES_NAMED = 3;
 
 /** Values as one list for a sentence: each named once, up to `VALUES_NAMED`, then how many more. */
-export function valuesText(values: readonly Touched[], doc: unknown): UiText {
-  const names = [...new Set(values.map((v) => touchedName(v, doc) as string))];
+export function valuesText(values: readonly Touched[], src: NameSource = {}): UiText {
+  const names = [...new Set(values.map((v) => touchedName(v, src) as string))];
   const shown: string[] = names.slice(0, VALUES_NAMED);
   if (names.length > VALUES_NAMED)
     shown.push(t("history.value.more", { count: names.length - VALUES_NAMED }));
@@ -216,11 +330,13 @@ export function valuesText(values: readonly Touched[], doc: unknown): UiText {
  * The toast when Redo is refused because `later`, on the other track, changed a value the redo
  * would set since `e` was undone: names both, and says to undo `later` first.
  */
-export function redoRefusedText(e: Named, later: Named): UiText<"toast"> {
-  const name = entryName(e);
-  const agent = agentOf(later.by);
+export function redoRefusedText(e: Named, later: Named, src: NameSource = {}): UiText<"toast"> {
+  const name = entryName(e, src);
+  const agent = agentNameOf(later.by);
+  if (agent === null)
+    return t("history.redo.changedSince.someAgent", { name, later: entryName(later, src) });
   if (agent !== undefined)
-    return t("history.redo.changedSince.agent", { name, agent, later: entryName(later) });
+    return t("history.redo.changedSince.agent", { name, agent, later: entryName(later, src) });
   if (later.by === "outside") return t("history.redo.changedSince.outside", { name });
-  return t("history.redo.changedSince.you", { name, later: entryName(later) });
+  return t("history.redo.changedSince.you", { name, later: entryName(later, src) });
 }

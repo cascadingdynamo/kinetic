@@ -204,7 +204,7 @@ export const settingsDialog = {
     note: "Tooltip of the badge (a puzzle piece) on a setting that an extension added. {extension} is the extension's id, shown as is.",
   },
   "settings.row.invalid": {
-    text: "Not a value this setting can use.",
+    text: "Kinetic can't use what you typed.",
     slot: "errorWhat",
     note: "Error line under a setting's text field when the typed value can't be used (and no more precise message exists). It is not saved.",
   },

@@ -17,7 +17,7 @@ export type Notice =
   | { key: "settings.notice.resetNotKept"; file: string }
   | { key: "settings.notice.backupUsed" }
   | { key: "settings.notice.backupUnsaved" }
-  | { key: "settings.notice.locked" }
+  | { key: "settings.notice.locked"; file: string }
   | { key: "settings.notice.pendingStale"; file: string; kept: string }
   | { key: "settings.notice.unreadable"; reason?: string }
   | { key: "settings.notice.notUpdated"; reason?: string }
@@ -30,9 +30,13 @@ export type Notice =
   // from the page itself (ui/settings/language.ts): `language` is that language's own name
   | { key: "settings.notice.languageUnavailable"; language: string };
 
-/** The same notice (its log reason aside): one already waiting isn't queued twice. */
+/** The file a notice names, if it names one. */
+const fileOf = (n: Notice): string | undefined => ("file" in n ? n.file : undefined);
+
+/** The same notice (its log reason aside): one already waiting isn't queued twice. The same kind
+    about two files (settings.json and state.json both reset at one start) is two notices. */
 export function sameNotice(a: Notice, b: Notice): boolean {
-  return a.key === b.key;
+  return a.key === b.key && fileOf(a) === fileOf(b);
 }
 
 /** The toast text of a notice, in the current language. */
@@ -47,7 +51,7 @@ export function noticeText(n: Notice): UiText<"toast"> {
     case "settings.notice.backupUnsaved":
       return t("settings.notice.backupUnsaved");
     case "settings.notice.locked":
-      return t("settings.notice.locked");
+      return t("settings.notice.locked", { file: n.file });
     case "settings.notice.pendingStale":
       return t("settings.notice.pendingStale", { file: n.file, kept: n.kept });
     case "settings.notice.unreadable":

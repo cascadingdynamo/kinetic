@@ -957,6 +957,87 @@ describe("the conflict question names both edits (copy round, release 3)", () =>
     });
   });
 
+  /** An agent's change made as `kinetic apply` makes it: another process writes project.json
+      and notes the agent, so the page records it with no calls, by what it touched. */
+  function agentSaves(by: `agent:${string}`, opacityValue: number) {
+    const before = JSON.parse(file) as Record<string, unknown>;
+    const doc = structuredClone(before) as unknown as Doc;
+    (clip(doc, "c1") as Record<string, unknown>).transform = { opacity: opacityValue };
+    file = `${JSON.stringify(doc, null, 2)}\n`;
+    writes++;
+    h.recordOutside({
+      write: writes,
+      by,
+      inverse: [{ type: "replaceDocument", payload: { doc: before } }],
+      touched: [{ clip: "c1", path: ["transform", "opacity"] }],
+      exact: { before: "a".repeat(64), after: "b".repeat(64) },
+    });
+  }
+
+  it("an agent's kinetic apply after yours, with no label: named by the value it changed (fix 1: C1)", async () => {
+    await h.applyOp(opacity(0.5), "you");
+    agentSaves("agent:Claude", 0.9);
+    expect(await question("you")).toEqual({
+      title: "Undo “Change Opacity” and Claude's “Change Opacity”?",
+      body: "Claude changed Opacity of “Title” after you. Undoing yours also undoes Claude's.",
+      action: "Undo Both",
+      cancel: "Cancel",
+    });
+  });
+
+  it("Undo Agent Change on a kinetic apply you changed after names both (fix 1: C1)", async () => {
+    agentSaves("agent:Claude", 0.9);
+    await h.applyOp(opacity(0.2), "you");
+    expect(await question("others")).toEqual({
+      title: "Undo Claude's “Change Opacity” and your “Change Opacity”?",
+      body: "You changed Opacity of “Title” after Claude. Undoing Claude's also undoes yours.",
+      action: "Undo Both",
+      cancel: "Cancel",
+    });
+  });
+
+  it("kinetic apply without --as is an unnamed agent: no command name in a sentence (fix 1: I3)", async () => {
+    await h.applyOp(opacity(0.5), "you");
+    agentSaves("agent:kinetic apply", 0.9);
+    expect(await question("you")).toEqual({
+      title: "Undo “Change Opacity” and the agent's “Change Opacity”?",
+      body: "An agent changed Opacity of “Title” after you. Undoing yours also undoes the agent's.",
+      action: "Undo Both",
+      cancel: "Cancel",
+    });
+  });
+
+  it("an unnamed agent's change first, then yours (fix 1: I3)", async () => {
+    agentSaves("agent:kinetic apply", 0.9);
+    await h.applyOp(opacity(0.2), "you");
+    expect(await question("others")).toEqual({
+      title: "Undo the agent's “Change Opacity” and your “Change Opacity”?",
+      body: "You changed Opacity of “Title” after an agent did. Undoing the agent's also undoes yours.",
+      action: "Undo Both",
+      cancel: "Cancel",
+    });
+  });
+
+  it("a Redo a kinetic apply blocks names the agent's change by its value (fix 1: C1, I3)", async () => {
+    await h.applyOp(opacity(0.5), "you");
+    await h.undo("you");
+    agentSaves("agent:Claude", 0.9);
+    await h.redo("you");
+    expect(store.useStore.getState().toasts.at(-1)?.text).toBe(
+      "Couldn't redo “Change Opacity”: undo Claude's “Change Opacity” first",
+    );
+  });
+
+  it("a Redo an unnamed agent's kinetic apply blocks says the agent's (fix 1: I3)", async () => {
+    await h.applyOp(opacity(0.5), "you");
+    await h.undo("you");
+    agentSaves("agent:kinetic apply", 0.8);
+    await h.redo("you");
+    expect(store.useStore.getState().toasts.at(-1)?.text).toBe(
+      "Couldn't redo “Change Opacity”: undo the agent's “Change Opacity” first",
+    );
+  });
+
   it("a Redo the other track blocks names both changes", async () => {
     await h.applyOp(opacity(0.5), "you");
     await h.undo("you");

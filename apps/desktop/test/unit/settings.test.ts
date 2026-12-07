@@ -513,11 +513,16 @@ describe("safe file writes", () => {
 });
 
 describe("SettingsStores.load", () => {
-  it("gives a notice shared by two files once (S2)", async () => {
+  it("gives one notice per damaged file, each naming its file (S2; copy round fix 1: M4)", async () => {
+    // the reset notices name their file, so two files reset at one start are two facts: both
+    // are said (one of them used to be dropped as a repeat), an identical notice still once
     writeFileSync(join(dir, "settings.json"), "{ not json");
     writeFileSync(join(dir, "machine.json"), "{ not json");
     const r = await SettingsStores.load(dir);
-    expect(r.notices).toEqual([expect.objectContaining({ key: "settings.notice.reset" })]);
+    expect(r.notices).toEqual([
+      expect.objectContaining({ key: "settings.notice.reset", file: "settings.json" }),
+      expect.objectContaining({ key: "settings.notice.reset", file: "machine.json" }),
+    ]);
   });
 
   it("a fresh folder → three empty stores, no notice, no bad ids", async () => {
