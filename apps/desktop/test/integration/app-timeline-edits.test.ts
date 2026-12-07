@@ -5,8 +5,10 @@
  * history entry: one Undo puts it back. A
  * drag over a taken spot shows an outline under the pointer while the clip waits at the nearest
  * legal spot, and lands there. The length fits the final clip (the default): a drag of the last
- * clip changes it while it lasts, and the lanes hold still (release fix C1). Set KINETIC_SHOTS_DIR
- * to save timeline-tail.png, timeline-drag-past-end.png and timeline-dropped-past-end.png there.
+ * clip changes it while it lasts, and the lanes hold still (release fix C1); so do keys, an outside
+ * save and Delete that change it, until Zoom to Fit (re-review I1). Set KINETIC_SHOTS_DIR
+ * to save timeline-tail.png, timeline-drag-past-end.png, timeline-dropped-past-end.png and
+ * timeline-frame0-zoomed.png there.
  */
 import { writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -48,8 +50,12 @@ const EDITS = timelineProject([
   { id: "held", name: "Held", kind: "visual", locked: true, clips: [] },
 ]);
 
+/** The project folder the last open() made (for an outside save). */
+let projectDir = "";
+
 async function open(): Promise<AppHarness> {
   const dir = copyExample();
+  projectDir = dir;
   dirs.push(dirname(dir));
   writeFileSync(join(dir, "project.json"), JSON.stringify(EDITS, null, 2));
   const a = await launchApp({ size: [1280, 800], folder: dir });
@@ -340,6 +346,69 @@ describe("Timeline edits", () => {
     expect(await clipOf(a, 0, 1)).toMatchObject({ id: "b", from: 80 });
   });
 
+  it("at Fit, nudges, an outside save and Delete of the last clip move nothing else; Zoom to Fit then fits", async () => {
+    const a = await open();
+    const shownBoxes = async () => ({
+      a: await box(a, `${TL} [data-clip="a"]`),
+      d: await box(a, `${TL} [data-clip="d"]`),
+    });
+    const same = (x: Box, y: Box) => {
+      expect(x.x).toBeCloseTo(y.x, 0);
+      expect(x.w).toBeCloseTo(y.w, 0);
+    };
+    const first = await shownBoxes();
+    const b0 = await box(a, `${TL} [data-clip="b"]`);
+    const k = first.a.w / 30;
+    await clickOn(a, `${TL} [data-clip="b"]`);
+    await a.waitFor(`${STORE}.selection.clips.join() === "b"`);
+    // ten nudges right, each one longer project (the length fits b): a and d stay put
+    for (let i = 1; i <= 10; i++) {
+      press(a, "ArrowRight", ["alt"]);
+      await a.waitFor(`${DOC}.tracks[0].clips[1].from === ${60 + i}`);
+      await a.settle();
+      const now = await shownBoxes();
+      same(now.a, first.a);
+      same(now.d, first.d);
+    }
+    expect(await a.ui(`${STORE}.project.length`)).toBe(100);
+    expect(
+      Math.abs((await box(a, `${TL} [data-clip="b"]`)).x - (b0.x + 10 * k)),
+    ).toBeLessThanOrEqual(1);
+    // and back left: the project shortens, the lanes keep their room and scale
+    for (let i = 9; i >= 0; i--) {
+      press(a, "ArrowLeft", ["alt"]);
+      await a.waitFor(`${DOC}.tracks[0].clips[1].from === ${60 + i}`);
+    }
+    await a.whenSettled();
+    await a.settle();
+    same((await shownBoxes()).a, first.a);
+    // another program saves b far past the end: the lanes grow without moving
+    const doc = JSON.parse(JSON.stringify(EDITS));
+    doc.tracks[0].clips[1].from = 200;
+    writeFileSync(join(projectDir, "project.json"), JSON.stringify(doc, null, 2));
+    await a.waitFor(`${DOC}.tracks[0].clips[1].from === 200`);
+    await a.settle();
+    same((await shownBoxes()).a, first.a);
+    same((await shownBoxes()).d, first.d);
+    await a.ui(`window.__kineticTest.api.runCommand('timeline.zoomFit').then(() => 0)`);
+    await a.settle();
+    const fitted = await shownBoxes();
+    // Zoom to Fit fitted the grown project once: b (200–230) is in view, a is narrower
+    expect(fitted.a.w).toBeLessThan(first.a.w - 1);
+    const lanes = await box(a, `${TL} .k-tl-lanes`);
+    const b = await box(a, `${TL} [data-clip="b"]`);
+    expect(b.x + b.w).toBeLessThanOrEqual(lanes.x + lanes.w);
+    // Delete b, the last clip: the project ends at d's end now; nothing moves
+    await clickOn(a, `${TL} [data-clip="b"]`);
+    await a.waitFor(`${STORE}.selection.clips.join() === "b"`);
+    press(a, "Delete");
+    await a.waitFor(`${DOC}.tracks[0].clips.length === 1`);
+    await a.whenSettled();
+    await a.settle();
+    same((await shownBoxes()).a, fitted.a);
+    same((await shownBoxes()).d, fitted.d);
+  });
+
   it("shows a locked track's padlock whole, inside its header", async () => {
     const a = await open();
     const head = await box(a, `${TL} .k-tl-head[data-track="held"]`);
@@ -357,6 +426,30 @@ describe("Timeline edits", () => {
     await a.waitFor(`${DOC}.tracks[0].clips[1].duration !== 30`);
     expect(Math.abs((await clipOf(a, 0, 1)).duration - 40)).toBeLessThanOrEqual(1);
     expect((await clipOf(a, 0, 1)).from).toBe(60);
+  });
+
+  it("trims the start of a clip at frame 0 from the lanes' left edge, zoomed in", async () => {
+    const a = await open();
+    const run = (id: string) => a.ui(`window.__kineticTest.api.runCommand('${id}').then(() => 0)`);
+    for (let i = 0; i < 3; i++) await run("timeline.zoomIn");
+    for (let i = 0; i < 20; i++) await run("timeline.panLeft");
+    await a.settle();
+    const lanes = await box(a, `${TL} .k-tl-lanes`);
+    const clip = await box(a, `${TL} [data-clip="a"]`);
+    // frame 0 is the lanes' left edge: a starts there, whole
+    expect(clip.x).toBeCloseTo(lanes.x, 0);
+    if (SHOTS) {
+      const r = await box(a, TL);
+      writeFileSync(
+        join(SHOTS, "timeline-frame0-zoomed.png"),
+        await a.capture({ x: r.x, y: r.y, width: r.w, height: r.h }),
+      );
+    }
+    const k = clip.w / 30;
+    const edge: [number, number] = [clip.x + 2, clip.y + clip.h / 2];
+    await drag(a, edge, [edge[0] + 5 * k, edge[1]]);
+    await a.waitFor(`${DOC}.tracks[0].clips[0].from !== 0`);
+    expect(await clipOf(a, 0, 0)).toMatchObject({ id: "a", from: 5, duration: 25 });
   });
 
   it("splits with S, nudges with Alt+Arrow and deletes with Delete, each one Undo", async () => {

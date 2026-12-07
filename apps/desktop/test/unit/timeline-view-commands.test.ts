@@ -20,6 +20,7 @@ beforeEach(() => {
   shown.clear();
   shown.add("timeline");
   offScreen = setOnScreenQuery((id) => shown.has(id));
+  // a fake store with a fixed length: the commands only need a project open
   useStore.setState({ project: { length: 300, fps: 30 } as never });
   off = registerTimelineCommands();
 });

@@ -5,6 +5,9 @@
  * ids the page sent (`seededContext`), as main does.
  */
 
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { defineComponent, p } from "@kinetic/engine";
 import {
   applyBatchToText,
@@ -329,6 +332,27 @@ describe("gestures", () => {
     expect(h.gestureInProgress()).toBe(false);
     expect(heard).toHaveBeenCalledTimes(8);
     off();
+  });
+
+  it("changes the gesture only through setGesture (re-review N1: the Timeline's extent listens)", () => {
+    // A direct `gesture = …` elsewhere would change it without telling subscribeGesture's
+    // listeners, and the Timeline would hold its extent for ever. Comments are left out.
+    const src = readFileSync(
+      join(dirname(fileURLToPath(import.meta.url)), "../../src/ui/history.ts"),
+      "utf8",
+    )
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/\/\/.*$/gm, "");
+    const assigns = [
+      ...src.matchAll(/(?<![\w.$])gesture\s*(?:(?:\?\?|\|\||&&|[-+*/|&])?=(?!=)|\+\+|--)/g),
+    ];
+    expect(assigns).toHaveLength(1);
+    const body = src.slice(src.indexOf("function setGesture("));
+    const end = body.indexOf("\n}\n");
+    expect(end).toBeGreaterThan(0);
+    const at = src.indexOf("function setGesture(");
+    expect(assigns[0]?.index).toBeGreaterThan(at);
+    expect(assigns[0]?.index).toBeLessThan(at + end);
   });
 
   it("100 previews give one write and one entry", async () => {

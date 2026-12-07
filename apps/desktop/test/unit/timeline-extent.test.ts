@@ -6,7 +6,13 @@
  * the pointer.
  */
 import { describe, expect, it } from "vitest";
-import { fitView } from "../../src/ui/look/kit/viewport-math.js";
+import {
+  centerOf,
+  fitView,
+  type Point,
+  type View,
+  viewAt,
+} from "../../src/ui/look/kit/viewport-math.js";
 import { type Drag, dragStep, startDrag } from "../../src/ui/panels/timeline/drag.js";
 import {
   extentOf,
@@ -63,18 +69,32 @@ describe("the Timeline's extent", () => {
     h = holdExtent(h, 300, false);
     expect(h.extent).toBe(500);
     expect(h.grew).toBe(0);
-    // a later change from elsewhere (a key's edit, an undo) follows the project again
+    // a later change from elsewhere (a key's edit, an undo) doesn't take the room away either
     h = holdExtent(h, 320, false);
-    expect(h.extent).toBe(320);
+    expect(h.extent).toBe(500);
   });
 
-  it("follows the project outside gestures, both ways", () => {
+  it("outside gestures it grows with the project (and says so) but never shrinks", () => {
     let h = holdExtent(null, 500, false);
     h = holdExtent(h, 700, false);
-    expect(h.extent).toBe(700);
+    expect(h).toMatchObject({ extent: 700, grew: 1, from: 500 });
     h = holdExtent(h, 200, false);
-    expect(h.extent).toBe(200);
-    expect(h.grew).toBe(0);
+    expect(h).toMatchObject({ extent: 700, live: 200, grew: 1 });
+    // growing again within the room it kept changes nothing
+    h = holdExtent(h, 650, false);
+    expect(h).toMatchObject({ extent: 700, grew: 1 });
+    expect(holdExtent(h, 650, false)).toBe(h);
+  });
+
+  it("shrinks to the project only when Zoom to Fit asks (a new refit), and only once", () => {
+    let h = holdExtent(holdExtent(null, 500, false), 900, false);
+    h = holdExtent(h, 300, false);
+    expect(h.extent).toBe(900);
+    h = holdExtent(h, 300, false, 1);
+    expect(h).toMatchObject({ extent: 300, live: 300, refit: 1 });
+    // not a growth: the panel keeps Fit and fits the project again
+    expect(h.grew).toBe(1);
+    expect(holdExtent(h, 300, false, 1)).toBe(h);
   });
 
   it("a cancelled gesture leaves the extent as it was", () => {
@@ -127,5 +147,85 @@ describe("a drag of the last clip with the length fitting it", () => {
     }
     // the tail is on screen: the clip can be dropped past the old end without leaving the box
     expect((210 + 40) * view.scale).toBeLessThan(port.w);
+  });
+});
+
+describe("an edit of the last clip outside a gesture at Fit (re-review I1)", () => {
+  // the length fits the final clip, e (200–210, on the locked track: these are the edits'
+  // results, as a key, an agent or an outside save would leave them)
+  const port = { w: 800, h: 100 };
+  const fps = 30;
+  const liveWith = (eFrom: number, eDuration: number) => {
+    const doc = timelineDoc();
+    const tracks = (doc.tracks as Record<string, unknown>[]).map((t) =>
+      t.id !== "held"
+        ? t
+        : {
+            ...t,
+            clips: [{ id: "e", component: "Rect", from: eFrom, duration: eDuration, props: {} }],
+          },
+    );
+    const end = lastEndOf(buildTimeline({ ...doc, tracks }));
+    return extentOf({ length: end, lastEnd: end, fps });
+  };
+
+  /** The panel's view, as TimelinePanel keeps it: Fit, or a set scale and centre. When the extent
+      grows at Fit, its layout effect sets the view shown before (scale and centre) before paint. */
+  type Shown = { held: HeldExtent; scale: number | "fit"; center: Point | null };
+  const viewOf = (s: Shown): View =>
+    s.scale === "fit"
+      ? fitView(port, { w: s.held.extent, h: 1 }, 0, "x")
+      : viewAt(s.scale, s.center, port, { w: s.held.extent, h: 1 }, "x");
+  function change(s: Shown, live: number, refit = s.held.refit): Shown {
+    const held = holdExtent(s.held, live, false, refit);
+    if (held.grew === s.held.grew || s.scale !== "fit") {
+      // Zoom to Fit hands back "fit" with the refit
+      return { held, scale: refit !== s.held.refit ? "fit" : s.scale, center: s.center };
+    }
+    const was = viewOf(s);
+    return { held, scale: was.scale, center: { x: centerOf(was, port).x, y: 0 } };
+  }
+
+  const start: Shown = {
+    held: holdExtent(null, liveWith(200, 10), false),
+    scale: "fit",
+    center: null,
+  };
+
+  for (const [what, from, duration] of [
+    ["a nudge right (Alt+Arrow)", 201, 10],
+    ["a nudge left", 199, 10],
+    ["a trim of its end (] or a key's edit)", 200, 9],
+    ["a longer trim", 200, 14],
+    ["an agent's move far past the end", 400, 10],
+    ["a Delete (the end goes back to the clips before)", 0, 1],
+  ] as const) {
+    it(`${what}: the lanes keep their scale and place`, () => {
+      const s = change(start, liveWith(from, duration));
+      const before = viewOf(start);
+      const now = viewOf(s);
+      expect(s.held.extent).toBeGreaterThanOrEqual(start.held.extent);
+      expect(now.scale).toBeCloseTo(before.scale, 12);
+      expect(now.offset.x).toBeCloseTo(before.offset.x, 9);
+    });
+  }
+
+  it("one nudge a press, ten times: nothing moves; Zoom to Fit then fits the project once", () => {
+    let s = start;
+    const first = viewOf(s);
+    for (let i = 1; i <= 10; i++) {
+      s = change(s, liveWith(200 + i, 10));
+      expect(viewOf(s).scale).toBeCloseTo(first.scale, 12);
+      expect(viewOf(s).offset.x).toBeCloseTo(0, 9);
+    }
+    // back left: the room stays, and so does the view
+    for (let i = 9; i >= 0; i--) s = change(s, liveWith(200 + i, 10));
+    expect(s.held.extent).toBe(liveWith(210, 10));
+    expect(viewOf(s).scale).toBeCloseTo(first.scale, 12);
+    // Zoom to Fit: the project's own extent, fitted (here the one it started with)
+    s = change(s, s.held.live, s.held.refit + 1);
+    expect(s.held.extent).toBe(start.held.extent);
+    expect(s.scale).toBe("fit");
+    expect(viewOf(s).scale).toBeCloseTo(first.scale, 12);
   });
 });

@@ -67,13 +67,15 @@ const MAX_PPF = 64;
 
 export function TimelinePanel() {
   const project = useStore((s) => s.project);
+  // each opened project gets a fresh body: Fit, and the extent of that project (`extent.ts`)
+  const opens = useStore((s) => s.opens);
   if (!project)
     return (
       <div className="k-panel" data-panel-body="timeline">
         <EmptyState title={t("timeline.empty.title")} />
       </div>
     );
-  return <TimelineBody />;
+  return <TimelineBody key={opens} />;
 }
 
 function TimelineBody() {
@@ -90,12 +92,14 @@ function TimelineBody() {
   const selected = useMemo(() => new Set(selection.clips), [selection.clips]);
 
   // The lanes' extent: the project's end and a tail of room after it, held still while a gesture
-  // lasts (a drag's preview changes the length when it fits the final clip) and grown, never
-  // shrunk, when one ends (`extent.ts`).
+  // lasts (a drag's preview changes the length when it fits the final clip), grown when the
+  // project needs more room, and shrunk only by Zoom to Fit (`refit`) or a fresh panel
+  // (`extent.ts`).
   const gesturing = useSyncExternalStore(subscribeGesture, gestureInProgress);
   const lastEnd = useMemo(() => lastEndOf(model), [model]);
+  const [refit, setRefit] = useState(0);
   const held = useRef<HeldExtent | null>(null);
-  held.current = holdExtent(held.current, extentOf({ length, lastEnd, fps }), gesturing);
+  held.current = holdExtent(held.current, extentOf({ length, lastEnd, fps }), gesturing, refit);
   const { extent, grew } = held.current;
 
   // The time area's zoom and pan: this panel's own, while it is mounted.
@@ -116,9 +120,15 @@ function TimelineBody() {
   useLayoutEffect(() => {
     if (vp.fitScale > 0 && Number.isFinite(vp.fitScale)) setFloor(Math.min(vp.fitScale, MAX_PPF));
   }, [vp.fitScale]);
+  // Zoom to Fit also fits the extent to the project again: the one way it shrinks while shown
+  const fit = vp.fit;
+  const fitAll = useCallback(() => {
+    setRefit((n) => n + 1);
+    fit();
+  }, [fit]);
   useLayoutEffect(
-    () => setTimelineViewport({ zoomBy: vp.zoomBy, stepBy: vp.stepBy, fit: vp.fit }),
-    [vp.zoomBy, vp.stepBy, vp.fit],
+    () => setTimelineViewport({ zoomBy: vp.zoomBy, stepBy: vp.stepBy, fit: fitAll }),
+    [vp.zoomBy, vp.stepBy, fitAll],
   );
 
   // The part of the lanes the page shows (their width is the Viewport's box).
@@ -154,10 +164,11 @@ function TimelineBody() {
   }, []);
 
   const view: View = useMemo(() => ({ scale: vp.scale, offset: vp.offset }), [vp.scale, vp.offset]);
-  // A gesture's end grew the extent: at Fit the lanes would shrink under the pointer that just let
-  // go, so the view keeps its scale and place instead (zoomed in by as much; Fit gives the whole
-  // again). Before paint: the rescaled view is never drawn. Frame 0 sits at the box's left edge at
-  // Fit and zoomed in alike (the kit's Fit on axis x), so nothing moves.
+  // The extent grew (a gesture's end, a key's edit, an undo, an agent's edit, an outside save): at
+  // Fit every lane would shrink, so the view keeps its scale and place instead (zoomed in by as
+  // much; Zoom to Fit gives the whole again). Before paint: the rescaled view is never drawn.
+  // Frame 0 sits at the box's left edge at Fit and zoomed in alike (the kit's Fit on axis x), so
+  // nothing moves.
   const shownView = useRef({ view, size: vp.size, scale });
   useLayoutEffect(() => {
     const was = shownView.current;

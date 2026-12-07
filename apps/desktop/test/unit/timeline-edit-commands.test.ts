@@ -39,6 +39,9 @@ beforeEach(() => {
   batches.length = 0;
   offScreen = setOnScreenQuery(() => false);
   useStore.setState({
+    // a fake store: `length` is set by hand and never derived from the document (which says
+    // "fit"), so these rows don't cover a length that follows the final clip; the Timeline's
+    // extent tests (timeline-extent.test.ts) and the integration edits do
     project: { length: 300, fps: 30, load: { project: timelineDoc() } } as never,
   });
   select();

@@ -8,10 +8,14 @@
  * - It holds still for the whole of a gesture. A drag's preview changes the shown project's
  *   length when the length fits the final clip (the default), and an extent that followed it
  *   would rescale the lanes under the pointer at every step.
- * - When a gesture ends, the extent grows if the project now needs more room, and never shrinks:
- *   shrinking would rescale the lanes under the pointer that just let go. `grew` counts the
- *   growths, so the panel can keep the view where it was (`from` is the extent before). Any later
- *   change outside a gesture (a key's edit, an undo, a reload) is followed both ways.
+ * - It never shrinks while the panel shows the project: a shorter extent at Fit would rescale
+ *   every lane, under the pointer that just let go of a drag, at each Alt+Arrow nudge or Delete,
+ *   or while an agent or another program edits the project (re-review I1). It shrinks to the
+ *   project's own only when Zoom to Fit asks (`refit`), or with a fresh panel (a remount; opening
+ *   a project remounts it).
+ * - It grows whenever the project needs more room, outside a gesture (a gesture's end, a key's
+ *   edit, an undo, an agent's edit, an outside save). `grew` counts the growths, so the panel can
+ *   keep the view's scale and place at Fit (`from` is the extent before).
  */
 import type { TimelineModel } from "./model/model.js";
 
@@ -39,22 +43,30 @@ export interface HeldExtent {
   /** The extent the project asked for when this was last followed (outside a gesture). */
   readonly live: number;
   readonly gesture: boolean;
-  /** How many times a gesture's end grew the extent. */
+  /** How many times the extent grew. */
   readonly grew: number;
   /** The extent before the last growth. */
   readonly from: number;
+  /** Which Zoom to Fit this follows: a new one fits the extent to the project again. */
+  readonly refit: number;
 }
 
-/** The extent after the project asks for `live`, with a gesture in progress or not. Gives back
-    `prev` itself when nothing changed, so a second render with the same inputs is a no-op. */
-export function holdExtent(prev: HeldExtent | null, live: number, gesture: boolean): HeldExtent {
-  if (!prev) return { extent: live, live, gesture, grew: 0, from: live };
+/** The extent after the project asks for `live`, with a gesture in progress or not, and the
+    panel's Zoom to Fit count. Gives back `prev` itself when nothing changed, so a second render
+    with the same inputs is a no-op. */
+export function holdExtent(
+  prev: HeldExtent | null,
+  live: number,
+  gesture: boolean,
+  refit = 0,
+): HeldExtent {
+  // a fresh panel, or Zoom to Fit: the project's own extent (not a growth: Fit fits it)
+  if (!prev || prev.refit !== refit)
+    return { extent: live, live, gesture, grew: prev?.grew ?? 0, from: live, refit };
+  // a gesture: hold still, whatever its preview does to the length
   if (gesture) return prev.gesture ? prev : { ...prev, gesture };
-  if (prev.gesture) {
-    // the gesture just ended: grow if needed, never shrink
-    if (live <= prev.extent) return { ...prev, live, gesture };
-    return { extent: live, live, gesture, grew: prev.grew + 1, from: prev.extent };
-  }
-  if (live === prev.live) return prev;
-  return { ...prev, extent: live, live };
+  // outside a gesture (or at its end): grow if needed, never shrink
+  if (live > prev.extent)
+    return { extent: live, live, gesture, grew: prev.grew + 1, from: prev.extent, refit };
+  return live === prev.live && !prev.gesture ? prev : { ...prev, live, gesture };
 }
