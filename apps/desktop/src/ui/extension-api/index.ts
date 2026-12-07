@@ -16,7 +16,7 @@ import type { FC } from "react";
  * Once released, bumped on every change to this file (the renames before the first release kept
  * 0.1.0: nothing outside the repo used it). While 0.x, any minor may break.
  */
-export const KINETIC_API_VERSION = "0.6.0";
+export const KINETIC_API_VERSION = "0.7.0";
 
 /** Removes what a register call added (or ends a subscription). Calling it again does nothing. */
 export type Unregister = () => void;
@@ -59,7 +59,8 @@ export interface ApiStringEntry {
 export type ApiPlacement = "left" | "centre" | "right" | "bottom";
 export type ApiCategory = "File" | "View" | "Window" | "Playback" | "Help" | "Layout";
 export type ApiTone = "info" | "ok" | "warn" | "bad";
-export type ApiSeverity = "error" | "warning";
+/** A suggestion (since 0.7.0) is advice, such as "make it a prop": counted apart, never failing. */
+export type ApiSeverity = "error" | "warning" | "suggestion";
 
 export interface ApiPanel {
   /** Must start with "<owner>." */
@@ -126,6 +127,8 @@ export interface ApiCheckSource {
 export interface ApiCheckCounts {
   readonly errors: number;
   readonly warnings: number;
+  /** Since 0.7.0. */
+  readonly suggestions: number;
 }
 
 export interface ApiStatusItem {
@@ -268,7 +271,7 @@ export interface KineticApi {
     subscribe(onChange: () => void): Unregister;
   };
   checks: {
-    /** Errors and warnings across every check source. The same object until they change. */
+    /** Errors, warnings and suggestions across every check source. The same object until they change. */
     counts(): ApiCheckCounts;
     subscribe(onChange: () => void): Unregister;
   };

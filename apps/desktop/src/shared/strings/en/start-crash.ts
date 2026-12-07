@@ -360,4 +360,30 @@ export const startCrash = {
     slot: "status",
     note: "Crash report viewer, the value of Where: the background process that renders frames.",
   },
+  // A project that didn't open, on the start screen (E16; main sends the cause)
+  "start.failed.what": {
+    text: "Couldn't open {folder}.",
+    slot: "errorWhat",
+    note: "Start screen, under the Open button or in a recent project's row, when a project didn't open (E16); {folder} is the folder's name.",
+  },
+  "start.failed.noProjectJson": {
+    text: "Pick a folder with a project.json file.",
+    slot: "errorFix",
+    note: "After 'Couldn't open {folder}.' (E16): the folder has no project.json.",
+  },
+  "start.failed.missing": {
+    text: "Check that the folder still exists.",
+    slot: "errorFix",
+    note: "After 'Couldn't open {folder}.': the folder is gone.",
+  },
+  "start.failed.unreadable": {
+    text: "Check that Kinetic can read the folder.",
+    slot: "errorFix",
+    note: "After 'Couldn't open {folder}.': the folder or a file in it can't be read (permissions, a link that loops).",
+  },
+  "start.failed.errors": {
+    text: "Fix the errors that Output lists.",
+    slot: "errorFix",
+    note: "After 'Couldn't open {folder}.': the project's files have errors; Output lists each one.",
+  },
 } as const satisfies Record<string, StringEntry>;

@@ -5,22 +5,34 @@
  * that line in the editor. Severity is a badge (icon shape and colour); the word is for screen readers.
  */
 import "./checks.css";
-import { useSyncExternalStore } from "react";
+import { type ReactElement, useSyncExternalStore } from "react";
 import { t, type UiText, userText } from "../../shared/strings/index.js";
 import { type CheckEntry, checkCounts, listChecks, subscribeChecks } from "../checks/registry.js";
-import { AlertIcon, ErrorIcon } from "../look/icons.js";
-import { Badge } from "../look/kit/Badge.js";
+import { AlertIcon, ErrorIcon, InfoIcon } from "../look/icons.js";
+import { Badge, type BadgeTone } from "../look/kit/Badge.js";
 import { BadgeGroup } from "../look/kit/BadgeGroup.js";
 import { EmptyState } from "../look/kit/EmptyState.js";
 import { RowButton } from "../look/kit/RowButton.js";
 import { Tooltip } from "../look/kit/Tooltip.js";
 import { VisuallyHidden } from "../look/kit/VisuallyHidden.js";
 
-const severityWord = (severity: "error" | "warning"): UiText<"status"> =>
-  severity === "error" ? t("checks.severity.error") : t("checks.severity.warning");
+type Severity = CheckEntry["severity"];
+
+const SEVERITY: Record<
+  Severity,
+  { word: () => UiText<"status">; tone: BadgeTone; icon: () => ReactElement }
+> = {
+  error: { word: () => t("checks.severity.error"), tone: "bad", icon: () => <ErrorIcon /> },
+  warning: { word: () => t("checks.severity.warning"), tone: "warn", icon: () => <AlertIcon /> },
+  suggestion: {
+    word: () => t("checks.severity.suggestion"),
+    tone: "dim",
+    icon: () => <InfoIcon />,
+  },
+};
 
 interface RowProps {
-  severity: "error" | "warning";
+  severity: Severity;
   message: string;
   where: string;
   /** Present when the row can open a file. */
@@ -29,16 +41,13 @@ interface RowProps {
 }
 
 function Row({ severity, message, where, onOpen, attrs }: RowProps) {
-  const label = severityWord(severity);
+  const sev = SEVERITY[severity];
+  const label = sev.word();
   const body = (
     <>
       <span className="k-check-sev">
         <Tooltip title={label}>
-          <Badge
-            name={severity}
-            tone={severity === "error" ? "bad" : "warn"}
-            icon={severity === "error" ? <ErrorIcon /> : <AlertIcon />}
-          />
+          <Badge name={severity} tone={sev.tone} icon={sev.icon()} />
         </Tooltip>
       </span>
       <VisuallyHidden>{label}</VisuallyHidden>
@@ -75,18 +84,28 @@ function Row({ severity, message, where, onOpen, attrs }: RowProps) {
   );
 }
 
-function summary(errors: number, warnings: number): UiText<"status"> {
-  if (errors > 0 && warnings > 0) return t("checks.summary.both", { errors, warnings });
-  return errors > 0
-    ? t("checks.summary.errors", { errors })
-    : t("checks.summary.warnings", { warnings });
+/** The summary's words: one message per combination of the counts that aren't 0. */
+function summary(errors: number, warnings: number, suggestions: number): UiText<"status"> {
+  if (suggestions === 0) {
+    if (errors > 0 && warnings > 0) return t("checks.summary.both", { errors, warnings });
+    return errors > 0
+      ? t("checks.summary.errors", { errors })
+      : t("checks.summary.warnings", { warnings });
+  }
+  if (errors > 0 && warnings > 0) return t("checks.summary.all", { errors, warnings, suggestions });
+  if (errors > 0) return t("checks.summary.errorsSuggestions", { errors, suggestions });
+  if (warnings > 0) return t("checks.summary.warningsSuggestions", { warnings, suggestions });
+  return t("checks.summary.suggestions", { suggestions });
 }
 
-/** Ungrouped rows first (errors before warnings, otherwise in source order), then groups in order of first appearance. */
+const RANK: Record<Severity, number> = { error: 0, warning: 1, suggestion: 2 };
+
+/** Ungrouped rows first (errors, then warnings, then suggestions, otherwise in source order),
+    then groups in order of first appearance. */
 function arrange(list: readonly CheckEntry[]) {
   const ungrouped = list
     .filter((p) => p.group === undefined)
-    .sort((a, b) => Number(b.severity === "error") - Number(a.severity === "error"));
+    .sort((a, b) => RANK[a.severity] - RANK[b.severity]);
   const groups = new Map<string, { title: string; rows: CheckEntry[] }>();
   for (const p of list) {
     if (p.group === undefined) continue;
@@ -112,7 +131,7 @@ function rowFor(p: CheckEntry, key: string) {
 
 export function ChecksPanel() {
   const list = useSyncExternalStore(subscribeChecks, listChecks);
-  const { errors, warnings } = checkCounts();
+  const { errors, warnings, suggestions } = checkCounts();
   if (list.length === 0) {
     return (
       <div className="k-panel" data-panel-body="checks">
@@ -127,7 +146,7 @@ export function ChecksPanel() {
         <BadgeGroup
           place="inline"
           announce={false}
-          label={summary(errors, warnings)}
+          label={summary(errors, warnings, suggestions)}
           badges={[
             errors > 0 ? (
               <Badge key="error" name="error" tone="bad" icon={<ErrorIcon />} count={errors} />
@@ -139,6 +158,15 @@ export function ChecksPanel() {
                 tone="warn"
                 icon={<AlertIcon />}
                 count={warnings}
+              />
+            ) : null,
+            suggestions > 0 ? (
+              <Badge
+                key="suggestion"
+                name="suggestion"
+                tone="dim"
+                icon={<InfoIcon />}
+                count={suggestions}
               />
             ) : null,
           ]}

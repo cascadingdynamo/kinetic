@@ -120,6 +120,36 @@ describe("formatProblems", () => {
       ].join("\n"),
     );
   });
+
+  it("puts suggestions after a file's errors", () => {
+    const problems: Problem[] = [
+      {
+        severity: "suggestion",
+        code: "literal-in-draw",
+        message: "Card's draw uses the fixed number 40.",
+        path: [],
+        file: "components/Card.ts",
+        line: 7,
+        column: 3,
+      },
+      {
+        severity: "error",
+        code: "component-build",
+        message: "Unexpected ;",
+        path: [],
+        file: "components/Card.ts",
+        line: 1,
+        column: 1,
+      },
+    ];
+    expect(formatProblems(problems)).toBe(
+      [
+        "components/Card.ts",
+        "  error    components/Card.ts:1:1  Unexpected ; (component-build)",
+        "  suggestion  components/Card.ts:7:3  Card's draw uses the fixed number 40. (literal-in-draw)",
+      ].join("\n"),
+    );
+  });
 });
 
 describe("the command table", () => {

@@ -65,10 +65,26 @@ describe("built-in check sources", () => {
       group: { id: "c1", title: "Clip “c1”" },
     }));
   it("counts match the old status count: errors = error checks + clip errors", () =>
-    expect(checkCounts()).toEqual({ errors: 2, warnings: 1 }));
+    expect(checkCounts()).toEqual({ errors: 2, warnings: 1, suggestions: 0 }));
+  it("a make-it-a-prop suggestion is a suggestion entry that opens its file and counts on its own", () => {
+    const hint: Problem = {
+      severity: "suggestion",
+      code: "literal-in-draw",
+      message: "Card's draw uses the fixed number 40.",
+      path: [],
+      file: "components/Card.ts",
+      line: 7,
+      column: 3,
+    };
+    useStore.setState({ problems: [schema, hint] });
+    const entry = listChecks().find((p) => p.code === "literal-in-draw");
+    expect(entry).toMatchObject({ severity: "suggestion", where: "components/Card.ts:7:3" });
+    expect(entry?.open).toBeTypeOf("function");
+    expect(checkCounts()).toEqual({ errors: 2, warnings: 1, suggestions: 1 });
+  });
   it("follows the store", () => {
     useStore.setState({ clipErrors: [] });
-    expect(checkCounts()).toEqual({ errors: 1, warnings: 1 });
+    expect(checkCounts()).toEqual({ errors: 1, warnings: 1, suggestions: 0 });
   });
   it("registers through the API, so an id without the owner prefix would throw", () => {
     expect(() => registerBuiltInCheckSources(createKineticApi("other"))).toThrow();

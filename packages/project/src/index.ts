@@ -7,6 +7,13 @@ export {
   verifyOf,
 } from "./change-result.js";
 export {
+  componentHints,
+  drawLiterals,
+  type LiteralHint,
+  type LiteralKind,
+  literalHintMessage,
+} from "./component-hints.js";
+export {
   aspectLabel,
   findFormat,
   VIDEO_FORMATS,

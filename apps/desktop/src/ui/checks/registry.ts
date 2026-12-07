@@ -23,7 +23,7 @@ export function registerCheckSource(s: ApiCheckSource): () => void {
 function checkOf(p: unknown): ApiCheck | null {
   if (typeof p !== "object" || p === null) return null;
   const { severity, message, code, where, group, open } = p as Record<string, unknown>;
-  if (severity !== "error" && severity !== "warning") return null;
+  if (severity !== "error" && severity !== "warning" && severity !== "suggestion") return null;
   if (typeof message !== "string") return null;
   if (code !== undefined && typeof code !== "string") return null;
   if (where !== undefined && typeof where !== "string") return null;
@@ -69,8 +69,10 @@ function current() {
   const list = sources
     .list()
     .flatMap((s) => read(s).map((p): CheckEntry => ({ ...p, sourceId: s.id })));
-  const errors = list.filter((p) => p.severity === "error").length;
-  cache = { version, list, counts: { errors, warnings: list.length - errors } };
+  const n: Record<ApiCheck["severity"], number> = { error: 0, warning: 0, suggestion: 0 };
+  for (const p of list) n[p.severity]++;
+  const counts = { errors: n.error, warnings: n.warning, suggestions: n.suggestion };
+  cache = { version, list, counts };
   return cache;
 }
 

@@ -7,6 +7,7 @@ A component is a props schema plus a `draw(ctx, props, time, h)` function. Built
 - Use `time.frame` and `time.random(seed)`; never `Math.random`, `Date`, `performance.now`, timers, `fetch`, `crypto.getRandomValues` or `crypto.randomUUID`. Calling one throws, is reported as an `impure-call` clip error even if you catch it, and the clip draws a red placeholder.
 - `props` is a frozen copy; mutating it throws.
 - Load assets only through `h.image(id)` and `h.font(id)`; a missing asset draws a placeholder (no fallback font). `h.font(id)` returns a CSS family name; use it quoted, e.g. `` ctx.font = `64px "${h.font("title")}"` ``.
+- A value someone would change per clip (a color, a text, a size, a timing) is a prop, read from `props`. Live Checks and `kinetic validate` suggest it for a fixed color, drawn text or number written into `draw` ("make it a prop", [app shell](app-shell.md#check-sources)); a layout fixed by design goes in a named constant at the file's top, as in `examples/hello-short/components/TitleSlam.ts`.
 - Unbalanced `ctx.save()` calls are unwound after the clip, but balance them yourself.
 - A clip with modifiers (Shadow, Blur...) is drawn on its own transparent layer first, so `ctx.globalCompositeOperation` (multiply, screen, destination-out...) inside `draw` mixes only with what the same clip drew, not with the clips below; the finished clip then lands on the frame normally. Without modifiers it mixes with the frame as usual.
 

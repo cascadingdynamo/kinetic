@@ -1,3 +1,6 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { bundleComponents } from "../../src/main/bundle-components.js";
@@ -64,5 +67,66 @@ describe("bundleComponents", () => {
     expect(r.code).toBeNull();
     expect(r.problems[0]?.code).toBe("component-build");
     expect(r.problems[0]?.message).toContain("Could not resolve");
+  });
+
+  describe("the make-it-a-prop hint", () => {
+    const LIVE = `import { defineComponent, p } from "kinetic";
+export default defineComponent({
+  name: "Live",
+  props: { size: p.number({ default: 64 }) },
+  draw(ctx, props) {
+    ctx.fillStyle = "#ff0000";
+    ctx.fillText("LIVE", 0, props.size);
+  },
+});
+`;
+    const project = (files: Record<string, string>): string => {
+      const dir = mkdtempSync(join(tmpdir(), "kinetic-hints-"));
+      mkdirSync(join(dir, "components"));
+      for (const [name, text] of Object.entries(files))
+        writeFileSync(join(dir, "components", name), text);
+      return dir;
+    };
+
+    it("adds a suggestion per literal in a built component's draw, located in its file", async () => {
+      const dir = project({ "Live.ts": LIVE });
+      try {
+        const r = await bundleComponents(dir);
+        expect(r.code).not.toBeNull();
+        expect(r.problems.map((p) => [p.severity, p.code, p.file, p.line, p.message])).toEqual([
+          [
+            "suggestion",
+            "literal-in-draw",
+            "components/Live.ts",
+            6,
+            'Live\'s draw uses the fixed color "#ff0000". Make it a prop with p.color() so each clip can set it in the Inspector',
+          ],
+          [
+            "suggestion",
+            "literal-in-draw",
+            "components/Live.ts",
+            7,
+            'Live\'s draw uses the fixed text "LIVE". Make it a prop with p.text() so each clip can set it in the Inspector',
+          ],
+        ]);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it("adds none when the components don't build (the build error is the one to fix)", async () => {
+      const dir = project({ "Live.ts": LIVE, "Bad.ts": "export default (;" });
+      try {
+        const r = await bundleComponents(dir);
+        expect(r.code).toBeNull();
+        expect(r.problems.every((p) => p.code === "component-build")).toBe(true);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it("the ok fixture raises none (the example: clip-content-time.test.ts)", async () => {
+      expect((await bundleComponents(fx("ok"))).problems).toEqual([]);
+    });
   });
 });

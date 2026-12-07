@@ -73,6 +73,41 @@ describe("validate", () => {
     console.info(`validate took ${r.ms} ms`);
   });
 
+  it("lists a make-it-a-prop suggestion in the agent's list without failing", async () => {
+    const dir = join(tmpRoot, "hint");
+    cpSync(join(fixtures, "ok"), dir, { recursive: true });
+    writeFileSync(
+      join(dir, "components", "Live.ts"),
+      `import { defineComponent, p } from "kinetic";
+export default defineComponent({
+  name: "Live",
+  props: { size: p.number({ default: 64 }) },
+  draw(ctx, props) {
+    ctx.fillStyle = "#ff0000";
+  },
+});
+`,
+    );
+    const r = await cli("validate", dir, "--json");
+    expect(r.code, r.stderr).toBe(0);
+    expect(json(r)).toMatchObject({
+      ok: true,
+      problems: [
+        {
+          severity: "suggestion",
+          code: "literal-in-draw",
+          file: "components/Live.ts",
+          line: 6,
+          message:
+            'Live\'s draw uses the fixed color "#ff0000". Make it a prop with p.color() so each clip can set it in the Inspector',
+        },
+      ],
+    });
+    const text = await cli("validate", dir);
+    expect(text.code).toBe(0);
+    expect(text.stdout).toContain("0 errors, 0 warnings, 1 suggestion");
+  });
+
   it("reports a JSON syntax error as file:line:col", async () => {
     const dir = project("bad-json", {
       "project.json": '{\n  "schemaVersion": 1,\n  "settings": { oops }\n}\n',

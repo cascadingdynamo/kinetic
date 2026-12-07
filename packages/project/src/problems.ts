@@ -23,10 +23,12 @@ export type ProblemCode =
   | "unknown-clip"
   | "renamed-v1-key"
   | "renamed-v2-key"
-  | "upgrade-mismatch";
+  | "upgrade-mismatch"
+  | "literal-in-draw";
 
 export interface Problem {
-  severity: "error" | "warning";
+  /** A suggestion is advice (the "make it a prop" hint): it never fails a command or a write. */
+  severity: "error" | "warning" | "suggestion";
   code: ProblemCode;
   message: string;
   path: (string | number)[];

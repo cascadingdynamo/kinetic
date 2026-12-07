@@ -34,17 +34,23 @@ function source(id: string, checks: ApiCheck[] = []) {
 
 const err = (message: string): ApiCheck => ({ severity: "error", message });
 const warn = (message: string): ApiCheck => ({ severity: "warning", message });
+const hint = (message: string): ApiCheck => ({ severity: "suggestion", message });
 
 describe("api.checks.counts", () => {
-  it("is { errors: 0, warnings: 0 } with no sources", () => {
-    expect(createKineticApi("ext").checks.counts()).toEqual({ errors: 0, warnings: 0 });
+  it("is { errors: 0, warnings: 0, suggestions: 0 } with no sources", () => {
+    expect(createKineticApi("ext").checks.counts()).toEqual({
+      errors: 0,
+      warnings: 0,
+      suggestions: 0,
+    });
   });
 
-  it("sums errors and warnings across sources", () => {
+  it("sums errors, warnings and suggestions across sources", () => {
     const api = createKineticApi("ext");
     offs.push(api.registerCheckSource(source("ext.a", [err("a1"), warn("a2")]).src));
     offs.push(api.registerCheckSource(source("ext.b", [err("b1"), err("b2")]).src));
-    expect(api.checks.counts()).toEqual({ errors: 3, warnings: 1 });
+    offs.push(api.registerCheckSource(source("ext.c", [hint("c1"), hint("c2")]).src));
+    expect(api.checks.counts()).toEqual({ errors: 3, warnings: 1, suggestions: 2 });
     // The same object until something changes (safe as a React snapshot).
     expect(api.checks.counts()).toBe(api.checks.counts());
   });
@@ -61,7 +67,7 @@ describe("api.checks.subscribe", () => {
     a.set([err("now broken")]);
     expect(spy).toHaveBeenCalledOnce();
     expect(api.checks.counts()).not.toBe(before);
-    expect(api.checks.counts()).toEqual({ errors: 1, warnings: 0 });
+    expect(api.checks.counts()).toEqual({ errors: 1, warnings: 0, suggestions: 0 });
     off();
     a.set([]);
     expect(spy).toHaveBeenCalledOnce();
@@ -120,7 +126,7 @@ describe("api.registerCheckSource", () => {
     const ok = source("ext.ok", [err("still here")]);
     offs.push(api.registerCheckSource(ok.src));
     expect(listChecks().map((p) => [p.sourceId, p.message])).toEqual([["ext.ok", "still here"]]);
-    expect(checkCounts()).toEqual({ errors: 1, warnings: 0 });
+    expect(checkCounts()).toEqual({ errors: 1, warnings: 0, suggestions: 0 });
     // Logged once per change, not on every read.
     listChecks();
     expect(send).toHaveBeenCalledOnce();
@@ -170,7 +176,7 @@ describe("api.registerCheckSource", () => {
     const ok = source("ext.ok", [warn("still here")]);
     offs.push(api.registerCheckSource(ok.src));
     expect(listChecks().map((p) => [p.sourceId, p.message])).toEqual([["ext.ok", "still here"]]);
-    expect(checkCounts()).toEqual({ errors: 0, warnings: 1 });
+    expect(checkCounts()).toEqual({ errors: 0, warnings: 1, suggestions: 0 });
     // Each junk source is logged once for this version, not on every read.
     listChecks();
     expect(send).toHaveBeenCalledTimes(junk.length);
@@ -195,7 +201,7 @@ describe("api.registerCheckSource", () => {
     offs.push(api.checks.subscribe(spy));
     off();
     expect(listChecks()).toEqual([]);
-    expect(api.checks.counts()).toEqual({ errors: 0, warnings: 0 });
+    expect(api.checks.counts()).toEqual({ errors: 0, warnings: 0, suggestions: 0 });
     expect(spy).toHaveBeenCalledOnce();
     // It stopped listening to the source too.
     expect(a.listeners.size).toBe(0);
