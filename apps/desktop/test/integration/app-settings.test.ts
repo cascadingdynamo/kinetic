@@ -1849,3 +1849,70 @@ describe("a question inside an action (Task 21 review)", () => {
     await until(app, NOT_ASKING);
   });
 });
+
+/**
+ * The row grid of a section, by class (the owner, 2026-12-06): no label is cut for a value (the
+ * label column gives up room when the values need it, never below its longest label; a label
+ * longer than the column's cap is cut at the cap, as before), every row's value
+ * starts at one left edge, and the last used column (the resets, else the badges) ends at the
+ * pane's edge, but for the focus ring's 4 px before the scrollbar gutter. "ok" or what is wrong.
+ */
+const ROW_GRID = `(() => {
+  const pane = document.querySelector('[data-settings] .k-settings-pane');
+  const edge = pane.getBoundingClientRect().left + pane.clientWidth - 4;
+  const rows = [...pane.querySelectorAll('.k-settings-row')];
+  if (rows.length === 0) return 'no rows';
+  // a label is cut only at the label column's cap (its width with room to spare: a long
+  // translation, or a narrow dialog's narrower column), never for a value
+  const grid = pane.querySelector('.k-settings-rows');
+  const probe = document.createElement('div');
+  probe.style.cssText = 'position: absolute; width: var(--k-settings-label-col)';
+  grid.append(probe);
+  const cap = probe.getBoundingClientRect().width;
+  probe.remove();
+  for (const l of pane.querySelectorAll('.k-settings-label'))
+    if (l.scrollWidth > l.clientWidth && Math.abs(l.closest('.k-settings-label-cell').getBoundingClientRect().width - cap) >= 1)
+      return 'label cut below the cap: ' + l.textContent;
+  const lefts = new Set(rows.map((r) => Math.round(r.children[1].getBoundingClientRect().left)));
+  if (lefts.size !== 1) return 'values start at ' + [...lefts].join(', ');
+  for (const r of rows) {
+    const used = [...r.querySelectorAll('.k-settings-states .k-badge-group, .k-settings-reset')]
+      .filter((e) => e.getClientRects().length > 0)
+      .map((e) => e.getBoundingClientRect().right);
+    const right = Math.max(...used);
+    if (Math.abs(right - edge) >= 1) return 'last column ends at ' + right + ', the edge is ' + edge;
+  }
+  return 'ok';
+})()`;
+
+describe("the settings row grid", () => {
+  it.each([1, 2])(
+    "at Interface Size %dx in 1280×800 no App section cuts a label for a value, its values share a left edge and its last column is at the edge",
+    async (zoom) => {
+      app = await launchApp({ size: [1280, 800] });
+      if (zoom !== 1) {
+        const base = (await app.ui("window.devicePixelRatio")) as number;
+        await app.ui(`window.kinetic.window.setZoom(${zoom})`);
+        await app.waitFor(`Math.abs(window.devicePixelRatio / ${base} - ${zoom}) < 0.05`, {
+          label: "the interface size applied",
+        });
+      }
+      await openDialog(app);
+      const sections = (await app.ui(
+        "[...document.querySelectorAll('[data-settings] .k-seclist-item')].map(e => e.dataset.value)",
+      )) as string[];
+      expect(sections.length).toBeGreaterThan(1);
+      for (const id of sections) {
+        await clickOn(app, `[data-settings] .k-seclist-item[data-value=${id}]`);
+        await until(
+          app,
+          `document.querySelector('[data-settings] .k-settings-pane')?.dataset.section === '${id}'`,
+        );
+        await app.settle();
+        expect([id, await app.ui(ROW_GRID)]).toEqual([id, "ok"]);
+        expect([id, await app.ui(NO_OVERFLOW)]).toEqual([id, "ok"]);
+        await shot(app, `grid-${zoom}x-${id}`, "r3");
+      }
+    },
+  );
+});

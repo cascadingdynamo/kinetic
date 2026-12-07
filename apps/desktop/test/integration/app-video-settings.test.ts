@@ -106,7 +106,8 @@ async function closeAndUndo(a: AppHarness) {
 /**
  * The Length row's layout (the owner, 2026-12-06): "Length" in the label column as Size's is;
  * the value column holds two rows, the choice on the first and the time box under it, both from
- * the left edge the other rows' values start at; the reset slot on the first row. The choice
+ * the left edge the other rows' values start at; the badges (the last column: Video rows have no
+ * reset) on the first row. The choice
  * shows whole: as wide as its longest choice (a copy at its natural width says how wide that
  * is), and the choice and the box stay left of the row's badge slots.
  */
@@ -123,7 +124,7 @@ const LENGTH_LAYOUT = `(() => {
   const box = row.querySelector('.k-inline-num-box').getBoundingClientRect();
   const r = s.getBoundingClientRect();
   const label = row.querySelector('.k-settings-label-cell').getBoundingClientRect();
-  const reset = row.querySelector('.k-settings-reset').getBoundingClientRect();
+  const badges = row.querySelector('.k-settings-states').getBoundingClientRect();
   // Size's row: the first other row with number boxes
   const size = [...document.querySelectorAll('.k-settings-pane .k-settings-row')].find(
     (e) => e !== row && e.querySelector('.k-inline-num-box'),
@@ -131,24 +132,35 @@ const LENGTH_LAYOUT = `(() => {
   const sizeLabel = size.querySelector('.k-settings-label-cell').getBoundingClientRect();
   const valueLeft = size.querySelector('.k-inline-num-box').getBoundingClientRect().left;
   const near = (x, y) => Math.abs(x - y) < 1;
+  // the last used column (badges; Video rows have no reset) ends at the pane's edge, but for the
+  // focus ring's 4 px before the scrollbar gutter
+  const pane = row.closest('.k-settings-pane');
+  const edge = pane.getBoundingClientRect().left + pane.clientWidth - 4;
+  const used = [...row.querySelectorAll('.k-settings-states .k-badge-group, .k-settings-reset')]
+    .filter((e) => e.getClientRects().length > 0)
+    .map((e) => e.getBoundingClientRect().right);
   return {
+    labelsWhole: [...pane.querySelectorAll('.k-settings-label')].every((l) => l.scrollWidth <= l.clientWidth),
+    atEdge: near(Math.max(...used), edge),
     whole: r.width + 0.5 >= natural,
     inRow: r.right <= end + 0.5 && box.right <= end + 0.5,
     labelInColumn: near(label.left, sizeLabel.left) && near(label.right, sizeLabel.right),
     labelOnFirstRow: label.top < r.bottom && label.bottom > r.top,
     sameLeft: near(r.left, valueLeft) && near(box.left, valueLeft),
     boxUnderChoice: box.top >= r.bottom - 0.5,
-    resetOnFirstRow: reset.top < r.bottom && reset.bottom > r.top && reset.bottom <= box.top + 0.5,
+    badgesOnFirstRow: badges.top < r.bottom && badges.bottom > r.top && badges.bottom <= box.top + 0.5,
   };
 })()`;
 const LAID_OUT = {
+  labelsWhole: true,
+  atEdge: true,
   whole: true,
   inRow: true,
   labelInColumn: true,
   labelOnFirstRow: true,
   sameLeft: true,
   boxUnderChoice: true,
-  resetOnFirstRow: true,
+  badgesOnFirstRow: true,
 };
 
 /** The project's length at `fps`, rescaled from `s` as a frame rate change does (#107). */
@@ -278,25 +290,18 @@ describe("Video settings in Settings", () => {
 
   // the owner, 2026-12-06: "Length" in the label column, the choice and under it the time box in
   // the value column, at every width and Interface Size (no switch when they don't fit)
-  // At 2x in 1280x800 the value column is narrower than "Match Length to Final Clip" (about 185
-  // of 201 px), so the choice is cut there: the layout is checked, whole is not.
+  // the label column gives up room when the values need it (the owner, 2026-12-06), so the
+  // choice shows whole at 2x too
   it.each([
-    [1, [1280, 800], true],
-    [2, [1280, 800], false],
-    [1, [2259, 1271], true],
-  ] as [number, [number, number], boolean][])(
+    [1, [1280, 800]],
+    [2, [1280, 800]],
+    [1, [2259, 1271]],
+  ] as [number, [number, number]][])(
     "at Interface Size %dx in a %j window the Length row holds its choice over its time box in the value column, and a change moves nothing",
-    async (zoom, size, fits) => {
+    async (zoom, size) => {
       const { a } = await openVideo(zoom, size);
       await a.whenSettled();
-      const laidOut = async () => {
-        const got = (await a.ui(LENGTH_LAYOUT)) as Record<string, boolean>;
-        if (!fits) delete got.whole;
-        return got;
-      };
-      const want: Record<string, boolean> = { ...LAID_OUT };
-      if (!fits) delete want.whole;
-      expect(await laidOut()).toEqual(want);
+      expect(await a.ui(LENGTH_LAYOUT)).toEqual(LAID_OUT);
       const rows = await a.ui(ROWS);
       await a.ui(`document.querySelector('.k-settings-pane .k-settings-length select').focus()`);
       press(a, "Up");
@@ -307,7 +312,14 @@ describe("Video settings in Settings", () => {
         ),
       ).toBe("fit");
       expect(await a.ui(ROWS)).toEqual(rows);
-      expect(await laidOut()).toEqual(want);
+      expect(await a.ui(LENGTH_LAYOUT)).toEqual(LAID_OUT);
+      // a wide window changes nothing: the label column keeps its full width
+      if (size[0] === 2259)
+        expect(
+          await a.ui(
+            "Math.round(document.querySelector('.k-settings-pane .k-settings-label-cell').getBoundingClientRect().width)",
+          ),
+        ).toBe(140);
       await shot(a, `length-${zoom}x-${size[0]}`);
     },
   );
@@ -317,9 +329,16 @@ describe("Video settings in Settings", () => {
     const { a } = await openVideo(
       1,
       [1280, 800],
-      ".k-settings-pane .k-settings-row { grid-template-columns: 120px 1200px 60px 30px !important; }",
+      ".k-settings-pane .k-settings-rows { grid-template-columns: 120px 1200px auto !important; }",
     );
     await a.whenSettled();
-    expect(await a.ui(LENGTH_LAYOUT)).toEqual(LAID_OUT);
+    // (the pane scrolls sideways here, so the edge is not checked)
+    expect(await a.ui(LENGTH_LAYOUT)).toMatchObject({
+      whole: true,
+      labelInColumn: true,
+      sameLeft: true,
+      boxUnderChoice: true,
+      badgesOnFirstRow: true,
+    });
   });
 });

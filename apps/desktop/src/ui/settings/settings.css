@@ -31,7 +31,8 @@
 .k-settings-pane {
   flex: 1 1 auto;
   min-width: 0;
-  padding: var(--k-space-2) var(--k-space-2) var(--k-space-2) var(--k-space-4);
+  /* on the right only the focus ring's room, so the last column ends at the gutter */
+  padding: var(--k-space-2) var(--k-space-1) var(--k-space-2) var(--k-space-4);
   overflow-y: auto;
   scrollbar-gutter: stable;
 }
@@ -48,15 +49,51 @@
   font-weight: var(--k-weight-strong);
 }
 
-/* One row: label | control | badges | reset; every slot always there. */
+/* A section's rows (.k-settings-rows) share one grid: label | value | badges | reset; each row
+   spans it as a subgrid, so every row's columns line up. Its columns never depend on a value:
+   - The label column is the full label width (narrower in a narrow dialog) when there is room.
+     When the values need more (a large Interface Size), it gives up room, down to the section's
+     longest label: a label is never cut for a value. A label longer than that width (a long
+     translation, or a narrow dialog's narrower column) is cut at it, its tooltip saying it whole.
+   - The value column takes the rest, never less than its widest row's least width (the Length
+     choice's longest choice).
+   - The badge and reset columns are as wide as the slots the section's rows can ever use: every
+     row keeps each of those slots (empty or not), so a badge or a reset coming and going moves
+     nothing; a slot no row of the section can use takes no room (a Video row has no reset cell).
+     The last one ends at the pane's edge (the pane keeps the focus ring's room). */
+.k-settings-rows {
+  --k-settings-label-col: clamp(var(--k-settings-label-w-narrow), 19cqi, var(--k-settings-label-w));
+  display: grid;
+  grid-template-columns: minmax(max-content, var(--k-settings-label-col)) minmax(min-content, 1fr) auto auto;
+  column-gap: var(--k-space-2);
+}
+/* rows with no reset cell at all (Video's) leave the reset column out */
+.k-settings-rows:not(:has(.k-settings-reset)) {
+  grid-template-columns: minmax(max-content, var(--k-settings-label-col)) minmax(min-content, 1fr) auto;
+}
+.k-settings-rows:not(:has(.k-settings-slot[data-slot="restart"][data-used]))
+  .k-settings-slot[data-slot="restart"],
+.k-settings-rows:not(:has(.k-settings-slot[data-slot="place"][data-used]))
+  .k-settings-slot[data-slot="place"],
+.k-settings-rows:not(:has(.k-settings-slot[data-slot="extension"][data-used]))
+  .k-settings-slot[data-slot="extension"] {
+  display: none;
+}
 .k-settings-row {
   display: grid;
-  grid-template-columns:
-    clamp(var(--k-settings-label-w-narrow), 19cqi, var(--k-settings-label-w))
-    minmax(0, 1fr) calc(3 * var(--k-badge-icon-slot-w)) var(--k-control-h);
-  column-gap: var(--k-space-2);
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
   align-items: start;
   padding: var(--k-space-1) 0;
+}
+.k-settings-label-cell {
+  max-width: var(--k-settings-label-col);
+}
+.k-settings-reset[data-used] {
+  width: var(--k-control-h);
+}
+.k-settings-slot {
+  display: flex;
 }
 .k-settings-label-cell,
 .k-settings-control,

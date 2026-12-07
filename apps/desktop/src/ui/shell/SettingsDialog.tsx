@@ -319,13 +319,17 @@ function SettingsBody({
         ?.scrollIntoView({ block: "start" });
   };
   let body: ReactNode;
+  // each section's rows share one grid (settings.css, .k-settings-rows)
   if (!searching)
-    body =
-      current?.section.id === VIDEO ? (
-        <VideoRows facts={facts} />
-      ) : (
-        current?.rows.map((def) => <SettingRow key={def.id} def={def} />)
-      );
+    body = current && (
+      <div className="k-settings-rows">
+        {current.section.id === VIDEO ? (
+          <VideoRows facts={facts} />
+        ) : (
+          current.rows.map((def) => <SettingRow key={def.id} def={def} />)
+        )}
+      </div>
+    );
   else if (total === 0)
     body = <EmptyState icon={<SearchIcon />} title={t("settings.search.none")} />;
   else
@@ -341,13 +345,15 @@ function SettingsBody({
           <h3 id={`${paneId}-group-${s.id}`} className="k-settings-group-title">
             {keyText(s.title)}
           </h3>
-          {s.id === VIDEO ? (
-            <VideoRows facts={foundFacts} />
-          ) : (
-            rows
-              .filter((d) => foundIds.has(d.id))
-              .map((def) => <SettingRow key={def.id} def={def} />)
-          )}
+          <div className="k-settings-rows">
+            {s.id === VIDEO ? (
+              <VideoRows facts={foundFacts} />
+            ) : (
+              rows
+                .filter((d) => foundIds.has(d.id))
+                .map((def) => <SettingRow key={def.id} def={def} />)
+            )}
+          </div>
         </section>
       );
     });
