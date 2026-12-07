@@ -13,6 +13,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { migrateText } from "@kinetic/project";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { FRAME_ROOM_PX } from "../../src/main/window-host.js";
 import { copyExample } from "../helpers/example.js";
 import {
   type AppHarness,
@@ -404,8 +405,17 @@ describe.skipIf(!realExtraWindows())("Settings in its own window (#120)", () => 
     await a.waitFor(`${value(FLAG)} === true`, { label: "Ctrl+Y in the pop-out redid it" });
   });
 
-  it("at 200% Interface Size the window's minimum doubles with it, and Settings fits there (review I6)", async () => {
+  it("at 200% Interface Size the window's minimum doubles with it, and Settings fits there (review I6)", async (ctx) => {
     app = await launchApp({ size: [1280, 800] });
+    // a display with room for 1120×840 and a frame (on a smaller one the minimum is kept to its
+    // work area: window-host's minFor, checked by the unit tests); Windows CI's is 1024×768
+    const area = (await app.ui(
+      "window.kinetic.windows.displays().then(ds => { const d = ds.find(x => x.hasMain) ?? ds[0]; return [d.workArea.width, d.workArea.height]; })",
+    )) as [number, number];
+    if (area[0] < 1120 + FRAME_ROOM_PX || area[1] < 840 + FRAME_ROOM_PX)
+      ctx.skip(
+        `the display's work area is ${area[0]}x${area[1]}, too small for 1120x840 and a frame`,
+      );
     await app.ui(
       'window.__kineticTest.settings.setValue("kinetic.appearance.uiScale", 2).then(() => 0)',
     );

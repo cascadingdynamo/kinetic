@@ -290,6 +290,14 @@ export interface WindowDriver {
     width: number;
     height: number;
   }>;
+  /** The page area's size (the window less the frame the system draws around it, if any). */
+  contentSize(): Promise<{ width: number; height: number }>;
+  /** Resizes the page area, the window's place kept, as a user would; resolves with its size
+      after (another size when the window manager gave one). */
+  setContentSize(size: { width: number; height: number }): Promise<{
+    width: number;
+    height: number;
+  }>;
   focused(): Promise<boolean>;
   /** The URL its webContents shows. */
   url(): Promise<string>;
@@ -786,6 +794,8 @@ export async function launchApp(o: {
         destroy: async () => void (await step({ op: "destroy" })),
         bounds: () => step({ op: "bounds" }),
         setBounds: (bounds) => step({ op: "setBounds", bounds }),
+        contentSize: () => step({ op: "contentSize" }),
+        setContentSize: (size) => step({ op: "setContentSize", size }),
         focused: () => step({ op: "focused" }),
         url: () => step({ op: "url" }),
         prefs: () => step({ op: "prefs" }),

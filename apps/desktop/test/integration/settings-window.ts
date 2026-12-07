@@ -51,11 +51,12 @@ export async function openSettingsOn(a: AppHarness, id?: string): Promise<Window
   return await settingsWindow(a);
 }
 
-/** Gives Settings' window this size, its place kept, and waits until its page has drawn at it.
+/** Gives Settings' page area this size (the window grows by the frame the system draws, if any),
+    its place kept, and waits until its page has drawn at it.
     Throws when the window manager gave another size (a display too small, say): a layout check
     at a size it never got would pass without testing anything (review M3). */
 export async function sizeSettings(s: WindowDriver, width: number, height: number) {
-  const got = await s.setBounds({ ...(await s.bounds()), width, height });
+  const got = await s.setContentSize({ width, height });
   if (got.width !== width || got.height !== height)
     throw new Error(
       `sizeSettings: asked for ${width}×${height}, the window manager gave ${got.width}×${got.height}`,

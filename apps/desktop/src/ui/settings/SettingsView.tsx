@@ -50,6 +50,7 @@ import { Button } from "../look/kit/Button.js";
 import { modalOpen } from "../look/kit/close-guard.js";
 import { confirm } from "../look/kit/confirm.js";
 import { cueFocus } from "../look/kit/cue.js";
+import { DIALOG_SURFACE_CLASS } from "../look/kit/Dialog.js";
 import { DialogFoot } from "../look/kit/DialogFoot.js";
 import { EmptyState } from "../look/kit/EmptyState.js";
 import { HeaderRow } from "../look/kit/HeaderRow.js";
@@ -211,7 +212,7 @@ export function SettingsView({ windowKey }: { windowKey: string }) {
   }, [asked, win]);
 
   return (
-    <div className="k-settings-window">
+    <div className={`k-settings-window ${DIALOG_SURFACE_CLASS}`}>
       <div className="k-settings-tabs">
         <SegmentedControl
           label={t("settings.dialog.tabs")}

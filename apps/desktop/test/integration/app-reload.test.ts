@@ -114,6 +114,9 @@ describe("hot reload", () => {
     const dir = await openCopy();
     await app?.ui(`${STORE}.setFrame(${FRAME})`);
     const before = await app?.ui(HASH);
+    // the open's snapshot runs on after the open: on Windows a folder with a file still being
+    // written in it can't be renamed (EPERM, seen once in CI)
+    await app?.snapshotsTaken();
     renameSync(dir, `${dir}-renamed`);
     await vi.waitFor(
       async () =>

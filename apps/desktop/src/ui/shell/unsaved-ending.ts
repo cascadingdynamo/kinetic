@@ -61,15 +61,14 @@ export async function confirmLoseUnsaved(kind: "quit" | "close"): Promise<boolea
 
 /** Main held the close of window `key`: an open question comes forward; else, with changes
     unsaved, the main window's close (the quit) asks first and closes the window again once they
-    are dropped. Another window's close is never the quit (ADR 0016): main holds it for the one
-    page's hold, and it goes on as its X does (`requestCloseWindow`). */
+    are dropped. Another window's close is never the quit (ADR 0016): main holds it only because
+    the one page's hold covers every window, so it goes on as its X does (`requestCloseWindow`). */
 export async function closeBlocked(key: string = MAIN_WINDOW): Promise<void> {
-  if (closeHeld()) return;
+  if (closeHeld() || unsavedCount() === 0) return;
   if (key !== MAIN_WINDOW) {
     await requestCloseWindow(key);
     return;
   }
-  if (unsavedCount() === 0) return;
   if (!(await confirmLoseUnsaved("quit"))) return;
   // main must know before the close comes back: the window's close then quits the app
   await report();

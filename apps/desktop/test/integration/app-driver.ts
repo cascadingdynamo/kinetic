@@ -84,6 +84,8 @@ type WinOp =
   | { op: "destroy" }
   | { op: "bounds" }
   | { op: "setBounds"; bounds: { x: number; y: number; width: number; height: number } }
+  | { op: "contentSize" }
+  | { op: "setContentSize"; size: { width: number; height: number } }
   | { op: "focused" }
   | { op: "url" }
   | { op: "prefs" }
@@ -129,6 +131,34 @@ const noteLoss = (reason: string, exitCode: number): void => {
     how often it asks again meanwhile. */
 const SET_BOUNDS_WAIT_MS = 5000;
 const SET_BOUNDS_AGAIN_MS = 250;
+/**
+ * Resizes a window (`ask`) until `read` gives the size wanted, then returns what it reads. A
+ * window manager applies a move or resize after the call returns, and a new window's late first
+ * configure (Wayland, kwin under load) can put its opening size back; Electron says nothing when
+ * it is done. So the size is asked for again, as a user would, until the window holds it: the
+ * page then reads its new size and the move's save is due. A manager that gives another size:
+ * what it gave, after SET_BOUNDS_WAIT_MS.
+ */
+async function resizedTo<B extends { width: number; height: number }>(
+  read: () => B,
+  ask: () => void,
+  want: { width: number; height: number },
+): Promise<B> {
+  const until = Date.now() + SET_BOUNDS_WAIT_MS;
+  let asked = 0;
+  for (;;) {
+    const b = read();
+    if (b.width === want.width && b.height === want.height) return b;
+    // timing-budget: a hang bound for a window manager that resizes otherwise, not a speed claim
+    if (Date.now() > until) return b;
+    // timing-budget: how often to ask again, not a speed claim
+    if (Date.now() >= asked + SET_BOUNDS_AGAIN_MS) {
+      ask();
+      asked = Date.now();
+    }
+    await new Promise((r) => setTimeout(r, 10)); // wait-loop
+  }
+}
 /** Attaches the DevTools protocol to the window's page once, for the commands that use it. */
 const attachDebugger = (wc: Electron.WebContents) => {
   if (!wc.debugger.isAttached()) wc.debugger.attach("1.3");
@@ -718,26 +748,25 @@ startWindowApp({
         return { ok: true };
       case "bounds":
         return w.getBounds();
-      case "setBounds": {
-        // A window manager applies a move or resize after the call returns, and a new window's
-        // late first configure (Wayland, kwin under load) can put its opening size back; Electron
-        // says nothing when it is done. So the size is asked for again, as a user would, until
-        // the window holds it: the page then reads its new size and the move's save is due. A
-        // manager that gives another size: what it gave, after SET_BOUNDS_WAIT_MS.
-        const until = Date.now() + SET_BOUNDS_WAIT_MS;
-        let asked = 0;
-        for (;;) {
-          const b = w.getBounds();
-          if (b.width === o.bounds.width && b.height === o.bounds.height) return b;
-          // timing-budget: a hang bound for a window manager that resizes otherwise, not a speed claim
-          if (Date.now() > until) return b;
-          // timing-budget: how often to ask again, not a speed claim
-          if (Date.now() >= asked + SET_BOUNDS_AGAIN_MS) {
-            w.setBounds(o.bounds);
-            asked = Date.now();
-          }
-          await new Promise((r) => setTimeout(r, 10)); // wait-loop
-        }
+      case "setBounds":
+        return await resizedTo(
+          () => w.getBounds(),
+          () => w.setBounds(o.bounds),
+          o.bounds,
+        );
+      case "contentSize": {
+        const b = w.getContentBounds();
+        return { width: b.width, height: b.height };
+      }
+      case "setContentSize": {
+        // the page area: the frame around it is the system's (Windows draws one, a Wayland or X
+        // test display none), so a size meant for the page is asked as one
+        const b = await resizedTo(
+          () => w.getContentBounds(),
+          () => w.setContentSize(o.size.width, o.size.height),
+          o.size,
+        );
+        return { width: b.width, height: b.height };
       }
       case "focused":
         return w.isFocused() || cwc.isFocused();

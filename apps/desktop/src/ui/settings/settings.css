@@ -209,6 +209,10 @@
 }
 
 .k-settings-states {
+  /* its badge slots keep their width: an `auto` column whose cell may shrink to 0 would give up
+     its room before the label column does, and the badges would run out of it (long
+     translations in Settings' window at its least size) */
+  min-width: max-content;
   justify-content: flex-start;
 }
 

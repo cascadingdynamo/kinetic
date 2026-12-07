@@ -493,31 +493,52 @@ inWindow("Settings", () => {
   });
 
   // a window too narrow to hold this label beside its switch (in a wider one the label column
-  // takes the room the label needs: the owner, 2026-12-06)
+  // takes the room the label needs: the owner, 2026-12-06); a translated label, longer than an
+  // English one may be (32 characters), which all fit at Settings' least size
   it("a label cut by a narrower window gets its whole words as a tooltip; first open measures too", async () => {
-    app = await launchApp({ size: [1280, 800] });
-    const s = await openSettingsOn(app, SYSTEM);
-    const label = `${row(SYSTEM)} .k-settings-label`;
-    const cut = `(() => { const e = document.querySelector('${label}'); return !!e && e.scrollWidth > e.clientWidth; })()`;
-    await until(s, `!!document.querySelector('${label}')`);
-    await s.waitFor(ANIMATIONS_DONE, { label: "the open animation finished" });
-    expect(await s.ui(cut)).toBe(false);
-    await sizeSettings(s, 560, 700);
-    await until(s, cut);
-    // the label now wears its tooltip (the pointer comes after, as a hover would)
-    const tipped = `!!document.querySelector('${label}')?.closest('.k-tip-anchor')`;
-    await until(s, tipped);
-    await hover(s, label);
-    await until(s, `(${tooltip}) === 'Include System Info'`);
-    // closed, then opened again at its kept narrow size: measured once it shows
-    press(s, "Escape");
-    await until(app, SETTINGS_CLOSED);
-    const again = await openSettingsOn(app, SYSTEM);
-    await until(again, `!!document.querySelector('${label}')`);
-    expect(await again.ui(cut)).toBe(true);
-    await until(again, tipped);
-    await hover(again, label);
-    await until(again, `(${tooltip}) === 'Include System Info'`);
+    const WORDS = "Systeminformationen in jeden Fehlerbericht aufnehmen";
+    const fixtures = join(dirname(fileURLToPath(import.meta.url)), "../fixtures/locales");
+    const locales = mkdtempSync(join(tmpdir(), "kinetic-locales-"));
+    const xx = JSON.parse(readFileSync(join(fixtures, "xx.json"), "utf8"));
+    writeFileSync(
+      join(locales, "xx.json"),
+      JSON.stringify({ ...xx, "settings.output.reportIncludeSystem.title": WORDS }),
+    );
+    const dir = newProfileDir();
+    writeFileSync(
+      join(dir, "settings.json"),
+      JSON.stringify({ version: 2, values: { "kinetic.appearance.language": "xx" } }),
+    );
+    try {
+      app = await launchApp({ size: [1280, 800], userDataDir: dir, localesDir: locales });
+      const s = await openSettingsOn(app, SYSTEM);
+      await sizeSettings(s, 1400, 900);
+      const label = `${row(SYSTEM)} .k-settings-label`;
+      const cut = `(() => { const e = document.querySelector('${label}'); return !!e && e.scrollWidth > e.clientWidth; })()`;
+      await until(s, `!!document.querySelector('${label}')`);
+      expect(await s.ui(cut)).toBe(false);
+      await sizeSettings(s, SETTINGS_MIN.width, SETTINGS_MIN.height);
+      await until(s, cut);
+      // the label now wears its tooltip (the pointer comes after, as a hover would)
+      const tipped = `!!document.querySelector('${label}')?.closest('.k-tip-anchor')`;
+      await until(s, tipped);
+      await hover(s, label);
+      await until(s, `(${tooltip}) === ${JSON.stringify(WORDS)}`);
+      // closed, then opened again at its kept narrow size: measured once it shows
+      press(s, "Escape");
+      await until(app, SETTINGS_CLOSED);
+      const again = await openSettingsOn(app, SYSTEM);
+      await until(again, `!!document.querySelector('${label}')`);
+      expect(await again.ui(cut)).toBe(true);
+      await until(again, tipped);
+      await hover(again, label);
+      await until(again, `(${tooltip}) === ${JSON.stringify(WORDS)}`);
+    } finally {
+      await app?.quit();
+      app = undefined;
+      removeTestDir(dir);
+      removeTestDir(locales);
+    }
   });
 
   it("Undo in the footer, then Escape at once: the undone reset never comes back as a toast", async () => {
@@ -1155,7 +1176,10 @@ inWindow("Settings", () => {
       JSON.stringify({ version: 2, values: { "kinetic.appearance.language": "xx" } }),
     );
     try {
-      for (const size of SIZES) {
+      // Settings' window at its least size: the label column is as wide as the longest label until
+      // the values need the room, so a label is cut only in a window too narrow for both (the
+      // dialog this test was written for had a fixed width, which cut it at any window size)
+      for (const size of [[SETTINGS_MIN.width, SETTINGS_MIN.height]] as const) {
         app = await launchApp({ size: [1280, 800], userDataDir: dir, localesDir: locales });
         const s = await openSettingsOn(app, INCLUDE);
         await sizeSettings(s, size[0], size[1]);
@@ -1225,6 +1249,9 @@ inWindow("Settings", () => {
         app = undefined;
       }
     } finally {
+      // a failed check leaves the app running: its profile can't be removed while it runs
+      await app?.quit();
+      app = undefined;
       removeTestDir(dir);
       removeTestDir(locales);
     }
@@ -1788,16 +1815,27 @@ inWindow("the cue on a setting", () => {
   it("a setting low in a scrolled section: the ring sits over the control's own focus box (within 1 px)", async () => {
     app = await launchApp({ size: [1280, 800] });
     await app.reducedMotion(false);
-    // a short Settings window, so the Output section has to scroll to bring its last setting into
-    // view: sized, closed, then opened from the palette at its kept size
+    // a section taller than Settings' window at its least size (an extension's, of 14 rows: each
+    // of Kinetic's fits there), so it has to scroll to bring its last setting into view; the
+    // window sized, closed, then opened from the palette at its kept size
+    await app.ui(`(() => { const api = window.__kineticTest.api;
+      const strings = { "test.tall.title": { text: "Tall", slot: "title", note: "A settings section." } };
+      for (let n = 1; n <= 14; n++)
+        strings["test.tall.row" + n + ".title"] = { text: n === 14 ? "Zebra Stripes" : "Row " + n, slot: "label", note: "A settings row." };
+      api.registerStrings("en", strings);
+      api.registerSettingsSection({ id: "test.tall", title: "test.tall.title", tab: "app" });
+      for (let n = 1; n <= 14; n++)
+        api.registerSetting({ id: "test.tall.row" + n, section: "test.tall", scope: "user",
+          kind: { type: "boolean" }, default: false, title: "test.tall.row" + n + ".title" });
+      return 0; })()`);
     const first = await openSettingsWindow(app);
     await sizeSettings(first, SETTINGS_MIN.width, SETTINGS_MIN.height);
     press(first, "Escape");
     await until(app, SETTINGS_CLOSED);
-    const id = "kinetic.output.reportIncludeSystem";
+    const id = "test.tall.row14";
     press(app, "K", ["control"]);
     await until(app, "!!document.querySelector('[data-palette] input')");
-    typeText(app, "include system info");
+    typeText(app, "zebra stripes");
     await until(
       app,
       "document.querySelector('[data-palette] .k-menu-row--active .k-menu-row-name')?.textContent?.length > 0",
@@ -1909,7 +1947,7 @@ inWindow("a question inside an action (Task 21 review)", () => {
       await clickOn(s, `${row(KEPT)} input[inputmode=decimal]`);
       for (let i = 0; i < 8; i++) press(s, "Down");
       await until(
-        app,
+        s,
         `document.querySelector('${row(KEPT)} input[inputmode=decimal]')?.value === '32'`,
       );
       await s.settle();
@@ -2104,7 +2142,7 @@ inWindow("the settings row grid", () => {
         for (const id of sections) {
           await clickOn(s, `[data-settings] .k-seclist-item[data-value=${id}]`);
           await until(
-            app,
+            s,
             `document.querySelector('[data-settings] .k-settings-pane')?.dataset.section === '${id}'`,
           );
           await s.settle();

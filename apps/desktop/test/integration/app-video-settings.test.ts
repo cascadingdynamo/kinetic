@@ -201,7 +201,7 @@ const LAID_OUT = {
  */
 const BOXES_SEEN = `(() => {
   const pane = document.querySelector('[data-settings] .k-settings-pane');
-  const dialogBg = getComputedStyle(pane.closest('[data-settings]')).backgroundColor;
+  const dialogBg = getComputedStyle(pane.closest('.k-settings-window')).backgroundColor;
   const height = (() => {
     const probe = document.createElement('div');
     probe.style.height = 'var(--k-num-field-h)';

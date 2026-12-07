@@ -30,6 +30,10 @@ import { IconButton } from "./IconButton.js";
 import { endHeldKeystrokes } from "./keystroke.js";
 import type { Text } from "./text.js";
 
+/** The class for a window drawn as a dialog (Settings' window): the kit's fields on it look as
+    they do in a dialog (kit.css: InlineNumber's box takes a dialog field's fill). */
+export const DIALOG_SURFACE_CLASS = "k-dialog-surface";
+
 export interface DialogProps {
   open: boolean;
   title: Text<"title" | "confirm">;
