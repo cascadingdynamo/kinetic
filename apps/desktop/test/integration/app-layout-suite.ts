@@ -285,7 +285,7 @@ export const defineLayoutTests = (sizes: readonly (readonly [number, number])[])
       const dir = tmpUserData();
       writeFileSync(join(dir, "settings.json"), "{ not json");
       const a = await start(dir);
-      const NOTICE = `${RAISED}.filter((t) => t.includes("Settings were damaged"))`;
+      const NOTICE = `${RAISED}.filter((t) => t.includes("settings.json was damaged; reset to defaults"))`;
       await until(a, `${NOTICE}.length >= 1`);
       expect(await a.ui(`${NOTICE}.length`)).toBe(1);
       expect(await a.ui("window.kinetic.settings.notice()")).toBeNull();
