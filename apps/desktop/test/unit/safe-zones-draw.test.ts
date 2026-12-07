@@ -467,7 +467,7 @@ describe("the chooser's menu (safeZonesMenu)", () => {
     const by = (m: Item[], l: string) => m.find((i) => i.label === l) as Item;
     expect(by(on, "Crop Marks").hint).toBe("Mark where taller phones crop the sides.");
     expect(by(on, "Show Optional Areas").hint).toBe(
-      "Hatch areas that only sometimes cover the video.",
+      "Also hatch areas the chosen app covers only in some states, such as a shop sticker or a taller caption.",
     );
     expect(by(on, "Crop Marks").disabled).toBeFalsy();
     const none = items(menu({ set: null, viewer: null, crop: true }));

@@ -5,9 +5,11 @@
  * is in the list. Which rows choosing one would undo is `undoToReach` (ui/history.ts), the rule
  * `undoTo` follows. Pure, so it is tested without a window.
  */
-import { currentLocale, t, type UiText, userText } from "../../../shared/strings/index.js";
-import { historyLabel } from "../../extension-api/host.js";
+import { currentLocale, type UiText, userText } from "../../../shared/strings/index.js";
 import { agentOf, type ChangeBy, type Entry, type Track } from "../../history.js";
+import { entryName, type NameSource, sourceName } from "../../history-names.js";
+
+export { entryName, sourceName };
 
 export type Source = "you" | "agent" | "outside" | "extension";
 
@@ -31,69 +33,14 @@ export function sourceOf(by: ChangeBy): Source {
   return agentOf(by) !== undefined ? "agent" : "extension";
 }
 
-export function sourceName(by: ChangeBy): UiText<"tooltip"> {
-  const agent = agentOf(by);
-  if (agent !== undefined) return t("history.source.agent", { name: agent });
-  if (by === "you") return t("history.source.you");
-  if (by === "outside") return t("history.source.outside");
-  return t("history.source.extension", { name: by.slice("extension:".length) });
-}
-
-/** An edit operation's name in the History, by its type (the internal ones have none). */
-const OP_NAMES: Record<string, () => UiText<"label">> = {
-  addAsset: () => t("history.op.addAsset"),
-  addClip: () => t("history.op.addClip"),
-  addModifier: () => t("history.op.addModifier"),
-  addTrack: () => t("history.op.addTrack"),
-  moveClip: () => t("history.op.moveClip"),
-  moveModifier: () => t("history.op.moveModifier"),
-  muteCheck: () => t("history.op.muteCheck"),
-  unmuteCheck: () => t("history.op.unmuteCheck"),
-  removeAsset: () => t("history.op.removeAsset"),
-  removeClip: () => t("history.op.removeClip"),
-  removeKeyframe: () => t("history.op.removeKeyframe"),
-  removeModifier: () => t("history.op.removeModifier"),
-  removeTrack: () => t("history.op.removeTrack"),
-  reorderTracks: () => t("history.op.reorderTracks"),
-  setAnimated: () => t("history.op.setAnimated"),
-  setClipGroup: () => t("history.op.setClipGroup"),
-  setClipMeta: () => t("history.op.setClipMeta"),
-  setKeyframe: () => t("history.op.setKeyframe"),
-  setModifierEnabled: () => t("history.op.setModifierEnabled"),
-  setProjectPref: () => t("history.op.setProjectPref"),
-  setProp: () => t("history.op.setProp"),
-  setTrackMeta: () => t("history.op.setTrackMeta"),
-  splitClip: () => t("history.op.splitClip"),
-  trimClip: () => t("history.op.trimClip"),
-  updateSettings: () => t("history.op.updateSettings"),
-};
-
-/**
- * How the History names an entry: an agent's own words (`title`), else its label (`historyLabel`:
- * Kinetic's or an extension's key in the language shown, or its kept English text once the
- * extension's strings are gone), else what its calls did (one kind by its name, several kinds
- * together), else plainly. The one place a row's name comes from.
- */
-export function entryName(
-  e: Pick<Entry, "by" | "calls" | "label" | "labelText" | "title">,
-): UiText {
-  const own = historyLabel(e);
-  if (own !== undefined) return userText(own);
-  const types = new Set(e.calls.map((c) => c.type));
-  if (types.size > 1) return t("history.op.several");
-  const [only] = types;
-  if (only !== undefined) return OP_NAMES[only]?.() ?? t("history.op.other");
-  return e.by === "outside" ? t("history.op.outside") : t("history.op.other");
-}
-
-/** Every entry as a row, newest first. */
-export function historyRows(entries: readonly Entry[]): HistoryRow[] {
+/** Every entry as a row, newest first; `src`: where names are read from (`ui/page-names.ts`). */
+export function historyRows(entries: readonly Entry[], src: NameSource = {}): HistoryRow[] {
   return [...entries].reverse().map((e) => ({
     id: e.id,
     track: e.track,
     source: sourceOf(e.by),
     sourceName: sourceName(e.by),
-    name: entryName(e),
+    name: entryName(e, src),
     at: e.at,
     done: e.undoneSeq === undefined,
   }));

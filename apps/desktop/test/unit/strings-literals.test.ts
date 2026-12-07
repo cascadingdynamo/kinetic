@@ -89,6 +89,8 @@ const OPT_OUTS: Record<string, OptOut> = {
     "a Refusal's message: English for the extension or agent that asked (ax.md); the user sees main's problem as its own toast",
   "prop-words.ts: return Object.hasOwn(en, key) ? (t(key as StringKey) as string) : english;":
     "a built-in's words key, built only by shared/strings/engine-words.ts (the generator's builder too), read only when Kinetic has it",
+  "history-names.ts: Object.hasOwn(en, key) ? t(key as StringKey) : undefined;":
+    "a history entry's label key, read only when Kinetic's strings have it (an extension's key goes through NameSource.keyText)",
   "smoke-texts.ts: out[key] = t(key as StringKey);":
     "the release smoke check names the keys at run time and reads their shown text; not shown to anyone",
   'look/kit/Menu.tsx: .join(" ");': CLASS_LIST,

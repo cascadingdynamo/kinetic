@@ -118,7 +118,7 @@ function suggestCompactOnce(
 ): () => void {
   if (dismissed) return () => {};
   let asked = false;
-  const suggestion = t("layout.compact.suggest");
+  const suggestion = t("layout.compact.suggest", { width: COMPACT_BELOW });
   const check = () => {
     if (asked || useStore.getState().project === null || window.innerWidth >= COMPACT_BELOW) return;
     asked = true;

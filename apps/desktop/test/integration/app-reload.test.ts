@@ -123,7 +123,7 @@ describe("hot reload", () => {
       { timeout: INPUT_WAIT_MS },
     );
     expect(await app?.ui(`${STORE}.problems.map(p => p.message)`)).toContain(
-      "Project folder is gone.",
+      "Project folder is missing.",
     );
     expect(await app?.ui(`${STORE}.project !== null`)).toBe(true);
     expect(await app?.ui(HASH)).toBe(before);

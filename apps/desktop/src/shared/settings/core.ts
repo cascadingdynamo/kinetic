@@ -240,7 +240,6 @@ export const CORE_SETTINGS: AnySettingDef[] = [
     kind: { type: "boolean" },
     default: false,
     title: "settings.preview.scrubBar.show.title",
-    description: "settings.preview.scrubBar.show.description",
     keywords: ["scrub bar", "time ruler", "timeline", "playhead"],
     applies: "live",
     agent: "allowed",

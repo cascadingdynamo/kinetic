@@ -4,6 +4,7 @@ import { engineComponents } from "./engine-components.js";
 import { engineModifiers } from "./engine-modifiers.js";
 import { errorsAndWrites } from "./errors-and-writes.js";
 import { history } from "./history.js";
+import { historyConflict } from "./history-conflict.js";
 import { inspector } from "./inspector.js";
 import { layout } from "./layout.js";
 import { menus } from "./menus.js";
@@ -39,6 +40,7 @@ export const areas = {
   "engine-components": engineComponents,
   "engine-modifiers": engineModifiers,
   history: history,
+  "history-conflict": historyConflict,
 } as const;
 
 /**
@@ -64,4 +66,5 @@ export const en = {
   ...engineComponents,
   ...engineModifiers,
   ...history,
+  ...historyConflict,
 } as const;

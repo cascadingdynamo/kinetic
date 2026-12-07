@@ -109,7 +109,7 @@ describe("store", () => {
     s().applyPayload(payload());
     s().applyPayload(payload({ load: null, reason: "gone" }));
     expect(s().project).not.toBeNull();
-    expect(s().problems.map((p) => p.message)).toContain("Project folder is gone.");
+    expect(s().problems.map((p) => p.message)).toContain("Project folder is missing.");
     expect(s().problems.map((p) => p.code)).toContain("project-folder-gone");
   });
 

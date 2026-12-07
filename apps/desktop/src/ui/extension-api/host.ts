@@ -71,6 +71,7 @@ import {
   subscribeHistory,
   unsavedCount,
 } from "../history.js";
+import { labelName } from "../history-names.js";
 import {
   inspectorSections,
   registerInspectorSection as registerRuntimeInspectorSection,
@@ -691,18 +692,17 @@ export function englishText(key: string): string | undefined {
 const withText = (labelText: string | undefined) => (labelText === undefined ? {} : { labelText });
 
 /**
- * How the History names an entry: an agent's own words (`title`), else its label's text in the
- * current language (Kinetic's or an extension's key), else the label's English text kept when it
- * was recorded (the extension stopped and its strings went). Undefined: no name.
+ * How the History names an entry of its own (`labelName` in `history-names.ts`, the one rule):
+ * an agent's own words (`title`), else its label's text in the current language (Kinetic's or a
+ * running extension's key), else the label's English text kept when it was recorded (the
+ * extension stopped and its strings went). Undefined: no name.
  */
 export function historyLabel(e: {
   readonly label?: string;
   readonly labelText?: string;
   readonly title?: string;
 }): string | undefined {
-  if (e.title !== undefined) return e.title;
-  if (e.label === undefined) return undefined;
-  return extensionText(e.label) ?? e.labelText;
+  return labelName(e, extensionText);
 }
 
 /**

@@ -95,7 +95,7 @@ export function saveFailedParts(def: AnySettingDef, error: unknown): FailedParts
   if (def.scope === "project") return undefined;
   if (def.scope === "project-local") {
     const problem = projectWriteProblemOf(ipcMessage(error));
-    if (problem) return projectWriteParts(problem);
+    if (problem) return projectWriteParts(problem, keyText(def.title));
   }
   return {
     what: t("settings.save.failed.what", { setting: keyText(def.title) }),

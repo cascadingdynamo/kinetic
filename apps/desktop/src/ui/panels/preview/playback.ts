@@ -28,9 +28,11 @@ const DROP_HOLD_MS = 1000;
 export interface PreviewUiState {
   full: boolean;
   error: string | null;
+  /** The frame that failed to draw; null when the project failed to load in the Preview. */
+  errorFrame: number | null;
 }
 
-let ui: PreviewUiState = { full: false, error: null };
+let ui: PreviewUiState = { full: false, error: null, errorFrame: null };
 const uiListeners = new Set<() => void>();
 function setUi(next: Partial<PreviewUiState>): void {
   const merged = { ...ui, ...next };
@@ -139,7 +141,7 @@ function sync(s: StoreState, prev: StoreState): void {
         },
         (e: unknown) => {
           if (w !== worker || loaded !== load) return;
-          setUi({ error: messageOf(e) });
+          setUi({ error: messageOf(e), errorFrame: null });
           publishComponents(dir, null);
         },
       );
@@ -259,7 +261,7 @@ function pump(): void {
       if (!isSuperseded(e)) {
         // Show it and move on: the next frame is asked for as usual.
         failedFrame = want;
-        setUi({ error: messageOf(e) });
+        setUi({ error: messageOf(e), errorFrame: want });
       }
       pump();
     },

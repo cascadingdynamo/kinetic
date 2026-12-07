@@ -28,7 +28,7 @@ const launch = async (o: Parameters<typeof launchApp>[0]) => {
 };
 
 const START = "!!document.querySelector('[data-start-screen]')";
-const HINT = "The Compact layout fits this window better";
+const HINT = "This window is under 1,400 px wide; Compact fits it";
 /** On screen now / ever raised on this page (a toast can time out before the test looks). */
 const SHOWN = `[...document.querySelectorAll('.k-toasts .k-toast-text')].filter(t => t.textContent === ${JSON.stringify(HINT)}).length`;
 const RAISED = `window.__kineticTest.toasts().filter(t => t === ${JSON.stringify(HINT)}).length`;

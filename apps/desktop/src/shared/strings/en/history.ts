@@ -5,7 +5,7 @@ export const history = {
   "panel.history.title": {
     text: "History",
     slot: "title",
-    note: "Name of a panel (the list of changes to the project, the user's and others', newest first; a click undoes back to one): its dock tab, Window > Show {panel}, the move menus.",
+    note: "Name of a panel (the list of changes to the project, the user's and agents', newest first; a click undoes back to one): its dock tab, Window > Show {panel}, the move menus.",
   },
   "history.list": {
     text: "Changes, Newest First",
@@ -13,9 +13,9 @@ export const history = {
     note: "Accessible name of the History panel's list of changes.",
   },
   "history.list.hint": {
-    text: "Choose a change to undo it and the later ones on its side.",
+    text: "Choosing a row undoes its change and every later one on its track: yours or the agents'.",
     slot: "description",
-    note: "Accessible description of the History list: choosing a row undoes that change and every later change of the same side (the user's own, or agents' and other programs'), as one step. Read by screen readers only.",
+    note: "Accessible description of the History list: choosing a row undoes that change and every later change of its track, as one step: the user's own changes for the user's, agents' changes (saves by other programs count as agents') for an agent's. Read by screen readers only.",
   },
   "history.empty.title": {
     text: "No changes yet",
@@ -35,7 +35,7 @@ export const history = {
   "history.toolbar": {
     text: "Undo Buttons",
     slot: "aria",
-    note: "Accessible name of the History panel's toolbar: its Undo and Undo Others' Change buttons.",
+    note: "Accessible name of the History panel's toolbar: its Undo and Undo Agent Change buttons.",
   },
   "history.row.undone": {
     text: "{name} at {time}, {source}, undone",
@@ -107,12 +107,17 @@ export const history = {
   "history.op.removeClip": {
     text: "Remove Clip",
     slot: "label",
-    note: "History row: a clip was removed.",
+    note: "History row: several clips were removed at once.",
   },
   "history.op.removeKeyframe": {
-    text: "Remove Key",
+    text: "Remove Keyframes",
     slot: "label",
-    note: "History row: an animation key (keyframe) was removed.",
+    note: "History row: keyframes of several values were removed in one step.",
+  },
+  "history.op.removeKeyframeOf": {
+    text: "{count, plural, one {Remove {value} Keyframe} other {Remove # {value} Keyframes}}",
+    slot: "label",
+    note: "History row: keyframes of one value were removed. {value}: the value's name ('Opacity', a component's prop by its title, 'Offset Y', or an effect's, 'Blur of Shadow'); {count}: how many keyframes.",
   },
   "history.op.removeModifier": {
     text: "Remove Modifier",
@@ -132,7 +137,17 @@ export const history = {
   "history.op.setAnimated": {
     text: "Change Animation",
     slot: "label",
-    note: "History row: a value became keyframed (animated), or static again.",
+    note: "History row: several values became keyframed (animated), or static again, in one step.",
+  },
+  "history.op.animate": {
+    text: "Animate {value}",
+    slot: "label",
+    note: "History row: a value became keyframed (animated). {value}: the value's name ('Opacity', a component's prop by its title, 'Offset Y', or an effect's, 'Blur of Shadow').",
+  },
+  "history.op.stopAnimating": {
+    text: "Stop Animating {value}",
+    slot: "label",
+    note: "History row: a keyframed value became one fixed value again. {value}: the value's name ('Opacity', a component's prop by its title, 'Offset Y', or an effect's, 'Blur of Shadow').",
   },
   "history.op.setClipGroup": {
     text: "Change Group",
@@ -145,14 +160,29 @@ export const history = {
     note: "History row: a clip's name, color label or on/off state changed.",
   },
   "history.op.setKeyframe": {
-    text: "Change Key",
+    text: "Change Keyframes",
     slot: "label",
-    note: "History row: an animation key (keyframe) was added or changed.",
+    note: "History row: keyframes of several values were added or changed in one step.",
+  },
+  "history.op.setKeyframeOf": {
+    text: "{count, plural, one {Change {value} Keyframe} other {Change # {value} Keyframes}}",
+    slot: "label",
+    note: "History row: keyframes of one value were added or changed. {value}: the value's name ('Opacity', a component's prop by its title, 'Offset Y', or an effect's, 'Blur of Shadow'); {count}: how many keyframes.",
   },
   "history.op.setModifierEnabled": {
-    text: "Change Modifier",
+    text: "Turn Modifiers Off and On",
     slot: "label",
-    note: "History row: a clip's effect (modifier) was turned off or on.",
+    note: "History row: several of a clip's effects (modifiers) were turned off or on in one step.",
+  },
+  "history.op.modifierOn": {
+    text: "Turn {modifier} On",
+    slot: "label",
+    note: "History row: a clip's effect (modifier) was turned on. {modifier}: the modifier's type ('Shadow'; its id in the project only when the type is unknown).",
+  },
+  "history.op.modifierOff": {
+    text: "Turn {modifier} Off",
+    slot: "label",
+    note: "History row: a clip's effect (modifier) was turned off. {modifier}: the modifier's type ('Shadow'; its id in the project only when the type is unknown).",
   },
   "history.op.setProjectPref": {
     text: "Change Project Setting",
@@ -160,9 +190,14 @@ export const history = {
     note: "History row: a setting kept in the project changed.",
   },
   "history.op.setProp": {
-    text: "Change Value",
+    text: "Change {value}",
     slot: "label",
-    note: "History row: a clip's value (a prop, position, an effect's value) changed.",
+    note: "History row: one of a clip's values changed. {value}: the value's name: Kinetic's own ('Opacity', 'X Position'), a component's prop by the title its component declares ('Offset Y'), or an effect's ('Blur of Shadow').",
+  },
+  "history.op.setProps": {
+    text: "{count, plural, one {Change # Value} other {Change # Values}}",
+    slot: "label",
+    note: "History row: several of a clip's values changed in one step. {count}: how many values.",
   },
   "history.op.setTrackMeta": {
     text: "Change Track",
@@ -185,14 +220,54 @@ export const history = {
     note: "History row: the project's size, frame rate, length or background changed.",
   },
   "history.op.several": {
-    text: "Several Changes",
+    text: "{count, plural, one {# Change} other {# Changes}}",
     slot: "label",
-    note: "History row: one step that made changes of different kinds together.",
+    note: "History row: one step that made changes of different kinds together. {count}: how many changes.",
+  },
+  "history.op.changeValue": {
+    text: "Change {value}",
+    slot: "label",
+    note: "History row: a save from another process (an AI agent's kinetic apply without its own words, or another program) that changed one value. {value}: the value's name ('Opacity', 'Offset Y', 'Video Settings'). Entry names hold no quotes: the sentences that embed them quote them.",
+  },
+  "history.op.changeTiming": {
+    text: "Change Timing of {clip}",
+    slot: "label",
+    note: "History row: a save from another process that changed when one clip plays (its start frame or length). {clip}: the clip's name (its id when it has none), unquoted: sentences quote the whole row name.",
+  },
+  "history.op.changePlace": {
+    text: "Change Track of {clip}",
+    slot: "label",
+    note: "History row: a save from another process that moved one clip to another track. {clip}: the clip's name, unquoted.",
+  },
+  "history.op.changeClip": {
+    text: "Change Clip {clip}",
+    slot: "label",
+    note: "History row: a save from another process that changed one clip (several of its values, or its name or on/off state). {clip}: the clip's name (its id when it has none), unquoted: sentences quote the whole row name.",
+  },
+  "history.op.removeClipNamed": {
+    text: "Remove Clip {clip}",
+    slot: "label",
+    note: "History row: one clip was removed, in Kinetic or by a save from another process. {clip}: the clip's name as it was before (its id when it had none), unquoted.",
+  },
+  "history.op.addClipNamed": {
+    text: "Add Clip {clip}",
+    slot: "label",
+    note: "History row: a save from another process that added one clip. {clip}: the new clip's name (its id when it has none), unquoted.",
+  },
+  "history.op.changeTrack": {
+    text: "Change Track {track}",
+    slot: "label",
+    note: "History row: a save from another process that changed one track (its name, or its locked, hidden or muted state). {track}: the track's name, unquoted.",
+  },
+  "history.op.changePref": {
+    text: "Change Project Setting {setting}",
+    slot: "label",
+    note: "History row: a save from another process that changed one setting kept in the project. {setting}: the setting's title ('Safe Zones'), its id only when nothing declares it; unquoted.",
   },
   "history.op.outside": {
     text: "Saved Outside Kinetic",
     slot: "label",
-    note: "History row: another program saved project.json and changed it.",
+    note: "History row: another program saved project.json and changed nothing Kinetic can name one by one (the whole file, or nothing it tracks).",
   },
   "history.op.other": {
     text: "Change",

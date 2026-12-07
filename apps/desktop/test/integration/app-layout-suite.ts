@@ -185,7 +185,7 @@ export const defineLayoutTests = (sizes: readonly (readonly [number, number])[])
       expect(tl.w).toBeGreaterThan(pr.w + pv.w + ins.w - 4); // full width
       expect(
         await a.ui("document.querySelector('[data-placeholder=timeline]').textContent"),
-      ).toContain("Arrives in milestone 3");
+      ).toContain("Not in this version");
       await shot(a, `task-7-edit-${width}x${height}.png`);
     });
 
@@ -285,7 +285,7 @@ export const defineLayoutTests = (sizes: readonly (readonly [number, number])[])
       const dir = tmpUserData();
       writeFileSync(join(dir, "settings.json"), "{ not json");
       const a = await start(dir);
-      const NOTICE = `${RAISED}.filter((t) => t.includes("Settings were damaged"))`;
+      const NOTICE = `${RAISED}.filter((t) => t.includes("settings.json was damaged; reset to defaults"))`;
       await until(a, `${NOTICE}.length >= 1`);
       expect(await a.ui(`${NOTICE}.length`)).toBe(1);
       expect(await a.ui("window.kinetic.settings.notice()")).toBeNull();
