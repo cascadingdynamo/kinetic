@@ -32,7 +32,7 @@ import {
   exitAfterEnd,
   holdQuitForWrites,
   makeEndRun,
-  TurnedBack,
+  TurnedBackError,
 } from "./end-run.js";
 import {
   type BridgeHandlers,
@@ -292,7 +292,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     // it); a launch that came meanwhile turns the restart back (#147): the app runs on
     settle: async () => {
       await writesDone();
-      if (later.turnedBack()) throw new TurnedBack();
+      if (later.turnedBack()) throw new TurnedBackError();
     },
     relaunch: () => {
       endRun.aboutToExit();
@@ -319,7 +319,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
         return undefined;
       } catch (e) {
         // a launch turned it back (#147): nothing failed; the app runs on, the folder opens
-        if (e instanceof TurnedBack) {
+        if (e instanceof TurnedBackError) {
           diagnostics.log("info", "Restart: a launch turned it back, so the app keeps running");
           return "cancelled";
         }

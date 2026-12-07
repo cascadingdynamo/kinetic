@@ -12,8 +12,10 @@ import { codeOf, withoutCode } from "./coded-error.js";
 export const PROJECT_MARK = "[project] ";
 
 /** Electron's wrapper of a failed `invoke`: main sends the error's `toString()`, so the
-    thrown class's own name follows it (`Error: `, `CodedError: `, `ProjectError: `, any other). */
-const WRAPPER = /^Error invoking remote method '[^']*': (?:[A-Za-z_$][\w$]*: )?/;
+    thrown class's own name follows it (`Error: `, `CodedError: `, `ProjectError: `…). Only a name
+    ending in `Error` goes, so a thrown string ("Folder: gone") keeps its words; every error name
+    in the source ends in `Error` (ipc-unwrap.test.ts guards it). */
+const WRAPPER = /^Error invoking remote method '[^']*': (?:(?:[A-Za-z_$][\w$]*)?Error: )?/;
 
 /** An expected, user-actionable failure. Its `message` carries `PROJECT_MARK`; show `ipcMessage`. */
 export class ProjectError extends Error {
@@ -31,7 +33,7 @@ export class ProjectError extends Error {
 export type OpenCause = "missing" | "noProjectJson" | "unreadable" | "errors";
 
 /** A failure's message as main threw it: without Electron's wrapper and the thrown class's
-    name, whatever that name is (#322). Every reader of a failed call's message goes through it. */
+    name (#322). Every reader of a failed call's message goes through it. */
 export function unwrapIpc(e: unknown): string {
   return (e instanceof Error ? e.message : String(e)).replace(WRAPPER, "");
 }

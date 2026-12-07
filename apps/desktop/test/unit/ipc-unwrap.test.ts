@@ -1,8 +1,10 @@
 /**
  * Errors from main keep their kind, code and words in the window whatever their class's `name`
- * (#322): Electron sends `<name>: <message>`, so one unwrap (`unwrapIpc`) must drop any name, not
- * only `Error`. The guards: every error class in the source has a name that unwrap handles, and
- * tests build Electron's wrapper only through `acrossIpc`.
+ * (#322): Electron sends `<name>: <message>`, so one unwrap (`unwrapIpc`) drops the thrown class's
+ * name. It drops only a name ending in `Error` (`Error`, `TypeError`, `CodedError`, DOMException's
+ * `AbortError`…), so a thrown string or other value keeps its words ("Folder: gone"). The guards:
+ * every error name the source gives (class field, `this.name`, an instance's `name`, a
+ * DOMException's) ends in `Error`, and tests build Electron's wrapper only through `acrossIpc`.
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
@@ -31,22 +33,33 @@ function files(dir: string, out: string[] = []): string[] {
   return out;
 }
 
+const packages = join(root, "packages");
 const sources = [
   join(root, "apps", "desktop", "src"),
-  join(root, "packages", "engine", "src"),
-  join(root, "packages", "project", "src"),
+  ...readdirSync(packages)
+    .map((p) => join(packages, p, "src"))
+    .filter((d) => statSync(d, { throwIfNoEntry: false })?.isDirectory() === true),
 ].flatMap((d) => files(d));
 
-/** Every name an error class gives itself: `this.name = "…"` or a `name = "…"` field. */
+/** Every name the source gives an error, in every file (a subclass of any base, an instance):
+    `this.name = …`, a class field `name = …`, `x.name = "…"`, `Object.assign(…, { name: … })`,
+    and a DOMException's name argument. */
 function errorNames(): { file: string; name: string }[] {
   const found: { file: string; name: string }[] = [];
+  const patterns = [
+    /\bthis\.name\s*=\s*([^;\n]+)/g,
+    /^\s*(?:(?:override|readonly|public|declare)\s+)+name(?:\s*:\s*\w+)?\s*=\s*([^;\n]+)/gm,
+    /^\s*name\s*=\s*(["'][^"'\n]*["'])\s*;/gm, // a class field without a modifier (not JSX)
+    /\b(?!this\b)[\w$\]\)]+\.name\s*=(?!=)\s*(["'`][^;\n]*)/g,
+    /Object\.assign\([^;]*?\{[^}]*?\bname\s*:\s*([^,}\n]+)/g,
+    /new\s+DOMException\s*\([^,)]*,\s*([^)\n]+)\)/g,
+  ];
   for (const f of sources) {
     const text = readFileSync(f, "utf8");
-    if (!/\bextends\s+\w*Error\b/.test(text)) continue;
-    for (const m of text.matchAll(
-      /(?:this\.name|^\s*(?:(?:override|readonly|public)\s+)+name(?:\s*:\s*\w+)?|^\s*name(?=\s*=\s*["']))\s*=\s*([^;\n]+)/gm,
-    )) {
-      found.push({ file: relative(root, f), name: (m[1] ?? "").trim() });
+    for (const re of patterns) {
+      for (const m of text.matchAll(re)) {
+        found.push({ file: relative(root, f), name: (m[1] ?? "").trim() });
+      }
     }
   }
   return found;
@@ -91,6 +104,22 @@ describe("errors from main after IPC (#322)", () => {
     expect(ipcMessage("plain words")).toBe("plain words");
   });
 
+  it("a thrown string or other non-Error keeps all its words", () => {
+    expect(ipcMessage(acrossIpc("Folder: gone"))).toBe("Folder: gone");
+    expect(ipcMessage(acrossIpc({ toString: () => "Note: hi" }))).toBe("Note: hi");
+    expect(isProjectError(acrossIpc("Folder: gone"))).toBe(false);
+    expect(ipcCode(acrossIpc("Folder: gone"))).toBeNull();
+  });
+
+  it("a name ending in Error goes, DOMException's AbortError too; any other name stays", () => {
+    expect(ipcMessage(acrossIpc(new DOMException("The wait was stopped", "AbortError")))).toBe(
+      "The wait was stopped",
+    );
+    expect(ipcMessage(acrossIpc(named("", "Folder: gone")))).toBe("Folder: gone");
+    // why the guard below wants every name to end in `Error`
+    expect(ipcMessage(acrossIpc(named("TurnedBack", "x")))).toBe("TurnedBack: x");
+  });
+
   it("a batch that failed in main is refused with main's words, not Electron's wrapper", () => {
     expect(
       batchFailed(acrossIpc(new ProjectError("Folder is gone"), "project:applyBatch")),
@@ -101,12 +130,20 @@ describe("errors from main after IPC (#322)", () => {
     const found = errorNames();
     // the scan finds the classes it is meant to (a broken scan must not pass by finding none)
     expect(found.map((f) => f.name)).toEqual(
-      expect.arrayContaining(['"CodedError"', '"ProjectError"', '"LocalPrefsError"']),
+      expect.arrayContaining([
+        '"CodedError"',
+        '"ProjectError"',
+        '"LocalPrefsError"',
+        '"MessageError"',
+        '"AbortError"',
+      ]),
     );
     for (const { file, name } of found) {
       const literal = /^"([^"]*)"$|^'([^']*)'$/.exec(name);
       expect(literal, `${file}: an error's name must be a plain string (${name})`).not.toBeNull();
       const n = literal?.[1] ?? literal?.[2] ?? "";
+      if (n === "") continue; // no name: Electron sends the words alone (validate.ts clears a track's)
+      expect(n, `${file}: an error's name must end in "Error" (${n})`).toMatch(/Error$/);
       const sent = named(n, `${PROJECT_MARK}words of ${n}`);
       expect(isProjectError(acrossIpc(sent)), `${file}: ${n}`).toBe(true);
       expect(ipcMessage(acrossIpc(sent)), `${file}: ${n}`).toBe(`words of ${n}`);
