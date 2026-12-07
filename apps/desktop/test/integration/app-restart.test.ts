@@ -369,7 +369,7 @@ describe("the restart prompt and badge", () => {
       );
       // with Settings closed, main's own notice of the failed write still shows (owner ruling)
       expect(await app.ui("window.__kineticTest.toasts()")).toContain(
-        "Couldn't save settings; recent changes revert on restart",
+        "Couldn't save settings; unsaved changes revert on restart",
       );
       // nothing lost: the value in use, on disk, and still waiting
       expect(await app.ui(`window.__kineticTest.settings.getValue("${RUNS}")`)).toBe(20);
