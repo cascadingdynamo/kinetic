@@ -125,6 +125,14 @@ const TABLE: Readonly<Record<string, Row>> = {
   "view.panDownPage": { project: "needs", panel: "preview" },
   // the Code panel (panels/code/commands.ts): pins the file it shows
   "code.pin": { project: "needs", panel: "code" },
+  // the Code Editor (code-editor/commands.ts): Edit opens it from any window; the rest act in it
+  "code.edit": needs,
+  "codeEditor.goToFile": { project: "needs", windows: ["code-editor"] },
+  "codeEditor.newFile": { project: "needs", windows: ["code-editor"] },
+  "codeEditor.renameFile": { project: "needs", windows: ["code-editor"] },
+  "codeEditor.deleteFile": { project: "needs", windows: ["code-editor"] },
+  "codeEditor.closeFile": { project: "needs", windows: ["code-editor"] },
+  "codeEditor.keepOnTop": { project: "needs", windows: ["code-editor"] },
   // safe zones (panels/preview/safe-zones.ts): the project's video; the library folder is not
   "view.safeZones.none": needs,
   "view.safeZones.set.*": needs,

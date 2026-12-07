@@ -327,6 +327,8 @@ export interface WindowDriver {
   zoom(): Promise<number>;
   /** As the harness's `axNode`, in this window's accessibility tree. */
   axNode(selector: string): Promise<{ ignored: boolean; reasons: string[]; name: unknown } | null>;
+  /** As the harness's `ime`, to this window's focused element. */
+  ime(step: { compose: string } | { commit: string }): Promise<void>;
 }
 
 /** What `frames()` gives: off-screen frames painted, their bytes, main's memory (MB) now and at
@@ -835,6 +837,7 @@ export async function launchApp(o: {
         prefs: () => step({ op: "prefs" }),
         zoom: () => step({ op: "zoom" }),
         axNode: (selector) => step({ op: "axNode", selector }),
+        ime: async (s) => void (await step({ op: "ime", ...s })),
       };
     },
     windows: () => order.readOther(() => driver.call<string[]>({ cmd: "windows" })),

@@ -3,7 +3,7 @@
  * clean preview, later the Code Editor) registers once here with its id, title, component, size
  * and where its place is kept; `openWindow` (open.ts) opens windows of a registered kind.
  *
- * Kinetic's own kinds have bare ids (`settings`, `panel`, `clean-preview`; no other bare id is
+ * Kinetic's own kinds have bare ids (`settings`, `panel`, `clean-preview`, `code-editor`; no other bare id is
  * taken); any other kind is `<owner>.<name>`. A kind's id is part of its windows' keys, so it is
  * lower case and 58 characters at most. Its sizes are ones main accepts (200 to 10000, the
  * minimum within the default).
@@ -12,7 +12,12 @@ import type { ComponentType } from "react";
 import type { UiText } from "../../shared/strings/index.js";
 
 /** The bare ids Kinetic's own kinds may take; every other kind is `<owner>.<name>`. */
-export const BUILT_IN_WINDOW_KINDS: readonly string[] = ["settings", "panel", "clean-preview"];
+export const BUILT_IN_WINDOW_KINDS: readonly string[] = [
+  "settings",
+  "panel",
+  "clean-preview",
+  "code-editor",
+];
 
 /** The longest kind id: its windows' keys (`<id>:<n>`) must stay within main's 64 characters. */
 export const MAX_KIND_ID = 58;

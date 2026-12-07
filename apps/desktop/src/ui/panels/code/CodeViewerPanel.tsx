@@ -11,14 +11,15 @@
  * before the path whether pinned or not, and the "Read only" badge stays in every state. A pinned
  * file that is deleted keeps the header (its name struck through) and shows "File not found" with
  * Unpin in the body: said once, in the body. A file it can't show says why, when the cause is
- * known, and offers Try Again when the cause may pass. Edit (open in the Code Editor window)
- * arrives with Task 48; until then there is no control for it.
+ * known, and offers Try Again when the cause may pass. Edit (the pencil, Edit in Code Editor)
+ * opens the file in the Code Editor window (Task 48).
  */
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { MAX_CODE_BYTES } from "../../../shared/code-files.js";
 import { t, userText } from "../../../shared/strings/index.js";
 import { type CodeViewHandle, loadCodeView } from "../../code/load.js";
-import { CodeIcon, FileMissingIcon, LockIcon, PinIcon } from "../../look/icons.js";
+import { CommandButton } from "../../commands/CommandButton.js";
+import { CodeIcon, EditIcon, FileMissingIcon, LockIcon, PinIcon } from "../../look/icons.js";
 import { Badge } from "../../look/kit/Badge.js";
 import { BadgeGroup } from "../../look/kit/BadgeGroup.js";
 import { Button } from "../../look/kit/Button.js";
@@ -72,12 +73,14 @@ export function CodeViewerPanel() {
             ]}
           />
         </span>
+        <CommandButton id="code.edit" size="sm" icon={<EditIcon />} />
         <IconButton
           size="sm"
           icon={<PinIcon />}
           label={t("command.code.pin")}
           pressed={pinned !== null}
           onClick={() => codeViewer.setPinned(pinned === null)}
+          data-code-pin=""
         />
       </div>
       <div className="code-viewer-body">

@@ -1,3 +1,4 @@
+import { registerCodeEditorCommands } from "../code-editor/commands.js";
 import { registerProjectCommands } from "../commands/project.js";
 import { registerCodeViewerCommands } from "../panels/code/commands.js";
 import { registerPlaybackCommands } from "../panels/preview/commands.js";
@@ -13,5 +14,6 @@ export const COMMAND_AREAS: readonly (() => () => void)[] = [
   registerProjectCommands,
   registerPlaybackCommands,
   registerCodeViewerCommands,
+  registerCodeEditorCommands,
   registerTimelineCommands,
 ];

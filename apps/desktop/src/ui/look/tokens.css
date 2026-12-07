@@ -313,6 +313,9 @@
   --k-tlclip-pad: 6px; /* the clip's name from its left edge */
   --k-tlclip-edge: 6px; /* an edge's grab zone (the Timeline's EDGE_PX): the resize cursor shows there */
   --k-tlclip-name-w: 88px; /* the clip's name label (a longer name ends in …) */
+  --k-filetab-name-w: 128px; /* a FileTabs tab's name (a longer one ends in …) */
+  --k-filetab-slot: 18px; /* a FileTabs tab's dirty dot or close X, kept while empty */
+  --k-codegoto-w: 168px; /* the Code Editor's Go to File button at the end of its tab row */
   --k-tlclip-name-top: 2px; /* the name's line from the clip's top */
   --k-tlclip-name-line: 13px;
   --k-tlclip-keys-top: 15px; /* the diamonds' row from the clip's top: their centre is 24 px into

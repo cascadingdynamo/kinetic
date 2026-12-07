@@ -26,6 +26,7 @@ import {
   CodeIcon,
   CollapseIcon,
   ComputerIcon,
+  EditIcon,
   ErrorIcon,
   ExpandIcon,
   ExtensionIcon,
@@ -34,6 +35,7 @@ import {
   FolderIcon,
   HistoryIcon,
   InfoIcon,
+  KeepOnTopIcon,
   KeyframeIcon,
   LayoutIcon,
   LockIcon,
@@ -73,6 +75,7 @@ import { Dialog } from "./kit/Dialog.js";
 import { DialogFoot } from "./kit/DialogFoot.js";
 import { EmptyState } from "./kit/EmptyState.js";
 import { Fieldset } from "./kit/Fieldset.js";
+import { FileTabs } from "./kit/FileTabs.js";
 import { FoldHeader } from "./kit/FoldHeader.js";
 import { HeaderRow } from "./kit/HeaderRow.js";
 import { IconButton } from "./kit/IconButton.js";
@@ -441,6 +444,7 @@ export function KitShowcase({
   const [fullScreen, setFullScreen] = useState(true);
   const [quality, setQuality] = useState<"draft" | "half" | "full">("half");
   const [section, setSection] = useState<"appearance" | "editing" | "video">("appearance");
+  const [fileTab, setFileTab] = useState<"title" | "chart">("title");
   const [scope, setScope] = useState<"app" | "project">("app");
   const [template, setTemplate] = useState("blank");
   const [manyTemplate, setManyTemplate] = useState<string>("Product reveal, vertical");
@@ -773,6 +777,31 @@ export function KitShowcase({
           <MoreButton count={2} label={u("2 more tabs")} expanded={false} onOpen={() => {}} />
           <span {...{ [MORE_COMPACT]: "" }}>
             <MoreButton count={3} label={u("3 more tabs")} expanded={false} onOpen={() => {}} />
+          </span>
+          {/* Open files, one shown (the Code Editor): a fixed-width name, one slot for the dirty
+              dot or the close X */}
+          <span data-kit-filetabs>
+            <FileTabs
+              label={u("Open files")}
+              value={fileTab}
+              onChange={setFileTab}
+              onClose={() => {}}
+              tabs={[
+                {
+                  value: "title",
+                  name: u("TitleSlam.ts"),
+                  icon: <CodeIcon size="sm" />,
+                  tip: u("components/TitleSlam.ts"),
+                },
+                {
+                  value: "chart",
+                  name: u("BarChart.ts"),
+                  icon: <CodeIcon size="sm" />,
+                  tip: u("components/BarChart.ts: not saved yet"),
+                  dirty: true,
+                },
+              ]}
+            />
           </span>
           {/* Sections shown in a pane beside them (the Settings dialog): a badge slot each, for
               what a section holds (a search's matches), never a count of changed values */}
@@ -1206,6 +1235,12 @@ export function KitShowcase({
           </Tile>
           <Tile name="CodeIcon">
             <CodeIcon />
+          </Tile>
+          <Tile name="EditIcon">
+            <EditIcon />
+          </Tile>
+          <Tile name="KeepOnTopIcon">
+            <KeepOnTopIcon />
           </Tile>
           <Tile name="MagnetIcon">
             <MagnetIcon />

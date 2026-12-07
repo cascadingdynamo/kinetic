@@ -3,6 +3,7 @@
   "files": {
     "app-checks-filters.test.ts": 90,
     "app-checks.test.ts": 193,
+    "app-code-editor.test.ts": 60,
     "app-code-view.test.ts": 30,
     "app-code-viewer.test.ts": 30,
     "app-commands.test.ts": 196,

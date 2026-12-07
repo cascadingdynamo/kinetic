@@ -8,6 +8,7 @@ import { createElement, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { registerBuiltInTemplates, registerTemplate } from "../shared/templates/index.js";
 import { loadCodeView } from "./code/load.js";
+import { registerCodeEditorWindow } from "./code-editor/window.js";
 import { registerDefaultCommands } from "./commands/defaults.js";
 import { openSettings, setOverlay } from "./commands/overlays.js";
 import { commandTestDoor } from "./commands/test-door.js";
@@ -112,6 +113,8 @@ exposeForTests("__kineticTest", {
         track: e.track,
         ...(e.title ? { title: e.title } : {}),
         touched: e.touched,
+        // project.json, or a code file's change (Task 48)
+        target: e.target,
         done: e.undoneSeq === undefined,
       })),
   },
@@ -176,9 +179,10 @@ exposeForTests("__kineticTest", {
 // never take their keys; they live as long as the page.
 registerDefaultCommands();
 // The command overlays (the palette, the shortcut list, New Project), before the shell mounts
-// them, and Settings' window (Ctrl+, opens it).
+// them, Settings' window (Ctrl+, opens it) and the Code Editor's window (Edit in Code Editor).
 registerBuiltInOverlays();
 registerSettingsWindow();
+registerCodeEditorWindow();
 // Kinetic's own templates, for New Project (main fills its own copy of the registry).
 registerBuiltInTemplates();
 // An open question (the kit's `confirm`) holds the window's close too: main cancels the close and

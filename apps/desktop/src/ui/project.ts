@@ -146,6 +146,28 @@ export function failOpenRequest(r: Omit<OpenFailure, "ok">): void {
   failOpen("file.open", t("command.file.open"), r);
 }
 
+/** Steps that run before the open project closes for another (or none): true to go on. */
+const leaving = new Set<() => Promise<boolean>>();
+
+/**
+ * Adds a step that runs before the open project closes (Close Project, opening another): the
+ * Code Editor saves its typing there, and asks when a save was refused. A step that answers false
+ * keeps the project open. Returns its removal.
+ */
+export function onProjectLeaving(step: () => Promise<boolean>): () => void {
+  leaving.add(step);
+  return () => {
+    leaving.delete(step);
+  };
+}
+
+/** Runs the leaving steps in turn; false as soon as one keeps the project open. */
+async function readyToLeave(): Promise<boolean> {
+  if (useStore.getState().project === null) return true;
+  for (const step of [...leaving]) if (!(await step())) return false;
+  return true;
+}
+
 /** Opens the page asked for that haven't answered: an open payload meanwhile is expected. */
 let opening = 0;
 
@@ -155,7 +177,9 @@ export async function openProjectFolder(
   slot: StartSlot = "actions",
 ): Promise<boolean> {
   clearStartFailure();
-  // opening another project closes this one: changes a disk error kept unsaved ask first
+  // opening another project closes this one: the Code Editor's typing is saved, and changes a
+  // disk error kept unsaved ask first
+  if (!(await readyToLeave())) return false;
   if (!(await confirmLoseUnsaved("close"))) return false;
   opening++;
   try {
@@ -184,6 +208,7 @@ export async function chooseAndOpenProject(): Promise<void> {
 }
 
 export async function closeProject(): Promise<void> {
+  if (!(await readyToLeave())) return;
   if (!(await confirmLoseUnsaved("close"))) return;
   await window.kinetic.project.close();
   clearHistory();

@@ -1,0 +1,370 @@
+/**
+ * The Code Editor window's files (plan Task 48): its tabs, the dirty mark, saving through the
+ * shared history (one entry per save, on your track), and what the shared history's Undo and
+ * Redo change in a file it shows (`createEditorSession`, `ui/code-editor/session.ts`).
+ */
+import type { Refusal } from "@kinetic/project";
+import { describe, expect, it, vi } from "vitest";
+import type { CodeAnswer, CodeChange, CodeFile } from "../../src/shared/code-files.js";
+import { createEditorSession, type SessionDeps } from "../../src/ui/code-editor/session.js";
+
+/** A disk of code files behind a fake `applyCodeChange` that checks `expect` as main does. */
+function disk(files: Record<string, string>) {
+  const hashOf = (text: string) => `h:${text}`;
+  const applied = new Set<(c: CodeChange) => void>();
+  const calls: CodeChange[] = [];
+  /** Holds the next apply until released (a save in flight). */
+  let gate: Promise<void> | undefined;
+  let refuseNext: Refusal | undefined;
+  const refused = (code: string): { refusal: Refusal } => ({ refusal: { code, message: code } });
+  const deps: SessionDeps = {
+    read: async (file): Promise<CodeFile | { refusal: Refusal }> =>
+      files[file] === undefined
+        ? refused("code.missing")
+        : { file, text: files[file] as string, hash: hashOf(files[file] as string) },
+    apply: async (change): Promise<CodeAnswer> => {
+      calls.push(change);
+      if (gate) await gate;
+      if (refuseNext) {
+        const r = refuseNext;
+        refuseNext = undefined;
+        return { refusal: r };
+      }
+      const now = files[change.file];
+      if ("expect" in change && (now === undefined || hashOf(now) !== change.expect))
+        return refused(now === undefined ? "code.missing" : "code.changed");
+      let undo: CodeChange;
+      let hash: string | undefined;
+      if (change.kind === "write") {
+        undo = {
+          kind: "write",
+          file: change.file,
+          text: now as string,
+          expect: hashOf(change.text),
+        };
+        files[change.file] = change.text;
+        hash = hashOf(change.text);
+      } else if (change.kind === "create") {
+        if (now !== undefined) return refused("code.exists");
+        files[change.file] = change.text;
+        hash = hashOf(change.text);
+        undo = { kind: "delete", file: change.file, expect: hash };
+      } else if (change.kind === "rename") {
+        if (files[change.to] !== undefined) return refused("code.exists");
+        files[change.to] = now as string;
+        delete files[change.file];
+        hash = hashOf(now as string);
+        undo = { kind: "rename", file: change.to, to: change.file, expect: hash };
+      } else {
+        delete files[change.file];
+        undo = { kind: "create", file: change.file, text: now as string };
+      }
+      for (const fn of applied) fn(change);
+      return { undo, touched: [{ file: change.file }], ...(hash ? { hash } : {}) };
+    },
+    onApplied: (fn) => {
+      applied.add(fn);
+      return () => applied.delete(fn);
+    },
+    say: vi.fn(),
+  };
+  /** Another writer (the shared history's Undo, another program through it). */
+  const outside = (change: CodeChange, text?: string) => {
+    if (change.kind === "write") files[change.file] = text ?? change.text;
+    if (change.kind === "delete") delete files[change.file];
+    if (change.kind === "create") files[change.file] = change.text;
+    if (change.kind === "rename") {
+      files[change.to] = files[change.file] as string;
+      delete files[change.file];
+    }
+    for (const fn of applied) fn(change);
+  };
+  return {
+    files,
+    deps,
+    calls,
+    outside,
+    hold() {
+      let release = () => {};
+      gate = new Promise((r) => {
+        release = r;
+      });
+      return () => {
+        gate = undefined;
+        release();
+      };
+    },
+    refuseNext(code: string) {
+      refuseNext = { code, message: `${code} message` };
+    },
+  };
+}
+const settle = () => new Promise((r) => setTimeout(r, 0));
+const T = "components/Title.ts";
+const L = "components/Logo.ts";
+
+describe("the Code Editor's tabs", () => {
+  it("opens a file as the active tab, once however often it is asked", async () => {
+    const d = disk({ [T]: "a", [L]: "b" });
+    const s = createEditorSession(d.deps);
+    await s.open(T);
+    await s.open(L);
+    await s.open(T);
+    expect(s.get().tabs.map((t) => t.file)).toEqual([T, L]);
+    expect(s.get().active).toBe(T);
+    expect(s.get().tabs[0]).toMatchObject({ file: T, text: "a", dirty: false, save: "saved" });
+  });
+
+  it("refuses a file it can't read, with main's refusal, and opens no tab", async () => {
+    const d = disk({});
+    const s = createEditorSession(d.deps);
+    expect(await s.open(T)).toMatchObject({ refusal: { code: "code.missing" } });
+    expect(s.get().tabs).toEqual([]);
+  });
+
+  it("closing the active tab makes its neighbour active (the next, else the one before)", async () => {
+    const d = disk({ [T]: "a", [L]: "b", "components/c.ts": "c" });
+    const s = createEditorSession(d.deps);
+    await s.open(T);
+    await s.open(L);
+    await s.open("components/c.ts");
+    s.activate(L);
+    await s.close(L);
+    expect(s.get().active).toBe("components/c.ts");
+    await s.close("components/c.ts");
+    expect(s.get().active).toBe(T);
+    await s.close(T);
+    expect(s.get().active).toBeNull();
+  });
+
+  it("typing marks the tab dirty; saving the same text again clears it with no write", async () => {
+    const d = disk({ [T]: "a" });
+    const s = createEditorSession(d.deps);
+    await s.open(T);
+    s.typed(T, "ab");
+    expect(s.get().tabs[0]?.dirty).toBe(true);
+    s.typed(T, "a");
+    expect(s.get().tabs[0]?.dirty).toBe(false);
+    await s.save(T, "a");
+    expect(d.calls).toEqual([]);
+  });
+});
+
+describe("saving", () => {
+  it("a save is one write of the text, on the bytes it read, by you", async () => {
+    const d = disk({ [T]: "a" });
+    const apply = vi.spyOn(d.deps, "apply");
+    const s = createEditorSession(d.deps);
+    await s.open(T);
+    s.typed(T, "ab");
+    await s.save(T, "ab");
+    expect(apply).toHaveBeenCalledWith({ kind: "write", file: T, text: "ab", expect: "h:a" });
+    expect(d.files[T]).toBe("ab");
+    expect(s.get().tabs[0]).toMatchObject({ dirty: false, save: "saved" });
+    // the next save goes on from the bytes this one wrote
+    s.typed(T, "abc");
+    await s.save(T, "abc");
+    expect(d.files[T]).toBe("abc");
+  });
+
+  it("typing that comes while a save is in flight stays dirty, and saves go one at a time, the latest text last", async () => {
+    const d = disk({ [T]: "a" });
+    const s = createEditorSession(d.deps);
+    await s.open(T);
+    const release = d.hold();
+    s.typed(T, "ab");
+    const first = s.save(T, "ab");
+    await settle();
+    expect(s.get().tabs[0]?.save).toBe("saving");
+    s.typed(T, "abc");
+    const second = s.save(T, "abc");
+    s.typed(T, "abcd");
+    const third = s.save(T, "abcd");
+    expect(d.calls).toHaveLength(1);
+    release();
+    await Promise.all([first, second, third]);
+    // the middle text was never written: the latest one took its place
+    expect(d.calls.map((c) => (c.kind === "write" ? c.text : ""))).toEqual(["ab", "abcd"]);
+    expect(d.files[T]).toBe("abcd");
+    expect(s.get().tabs[0]).toMatchObject({ dirty: false, save: "saved" });
+  });
+
+  it("a refused save keeps the typing (dirty, failed), says so once, and the next pause tries again", async () => {
+    const d = disk({ [T]: "a" });
+    const s = createEditorSession(d.deps);
+    await s.open(T);
+    s.typed(T, "ab");
+    d.refuseNext("code.diskFull");
+    await s.save(T, "ab");
+    expect(s.get().tabs[0]).toMatchObject({ dirty: true, save: "failed", text: "ab" });
+    expect(d.deps.say).toHaveBeenCalledTimes(1);
+    expect(d.deps.say).toHaveBeenCalledWith(T, expect.objectContaining({ code: "code.diskFull" }));
+    // a second failure in a row says nothing more: the badge holds the state
+    d.refuseNext("code.diskFull");
+    await s.save(T, "ab");
+    expect(d.deps.say).toHaveBeenCalledTimes(1);
+    await s.save(T, "ab");
+    expect(d.files[T]).toBe("ab");
+    expect(s.get().tabs[0]).toMatchObject({ dirty: false, save: "saved" });
+  });
+
+  it("settled() waits for every save in flight and answers whether all typing is saved", async () => {
+    const d = disk({ [T]: "a" });
+    const s = createEditorSession(d.deps);
+    await s.open(T);
+    const release = d.hold();
+    s.typed(T, "ab");
+    void s.save(T, "ab");
+    let done: boolean | undefined;
+    void s.settled().then((ok) => {
+      done = ok;
+    });
+    await settle();
+    expect(done).toBeUndefined();
+    release();
+    await settle();
+    await settle();
+    expect(done).toBe(true);
+    s.typed(T, "abc");
+    d.refuseNext("code.ioFailed");
+    await s.save(T, "abc");
+    expect(await s.settled()).toBe(false);
+  });
+
+  it("settled() first asks the mounted view to hand over its typing (flush)", async () => {
+    const d = disk({ [T]: "a" });
+    const s = createEditorSession(d.deps);
+    await s.open(T);
+    s.setFlusher(() => {
+      s.typed(T, "a!");
+      void s.save(T, "a!");
+    });
+    expect(await s.settled()).toBe(true);
+    expect(d.files[T]).toBe("a!");
+  });
+});
+
+describe("what the shared history changes", () => {
+  it("an Undo of a file a tab shows puts the file's text there in place (shown is told)", async () => {
+    const d = disk({ [T]: "a" });
+    const s = createEditorSession(d.deps);
+    const shown = vi.fn();
+    s.onShown(shown);
+    await s.open(T);
+    d.outside({ kind: "write", file: T, text: "old", expect: "x" });
+    await settle();
+    await settle();
+    expect(s.get().tabs[0]).toMatchObject({ text: "old", dirty: false });
+    expect(shown).toHaveBeenCalledWith(T, "old");
+    // the next save goes on from those bytes
+    s.typed(T, "old!");
+    await s.save(T, "old!");
+    expect(d.files[T]).toBe("old!");
+  });
+
+  it("its own saves are not read back (typing after a save in flight is never replaced)", async () => {
+    const d = disk({ [T]: "a" });
+    const s = createEditorSession(d.deps);
+    const shown = vi.fn();
+    s.onShown(shown);
+    const read = vi.spyOn(d.deps, "read");
+    await s.open(T);
+    s.typed(T, "ab");
+    await s.save(T, "ab");
+    await settle();
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(shown).not.toHaveBeenCalled();
+  });
+
+  it("a file deleted under a tab marks it gone; brought back, it shows again", async () => {
+    const d = disk({ [T]: "a" });
+    const s = createEditorSession(d.deps);
+    await s.open(T);
+    d.outside({ kind: "delete", file: T, expect: "h:a" });
+    await settle();
+    await settle();
+    expect(s.get().tabs[0]?.gone).toBe(true);
+    d.outside({ kind: "create", file: T, text: "back" });
+    await settle();
+    await settle();
+    expect(s.get().tabs[0]).toMatchObject({ gone: false, text: "back" });
+  });
+
+  it("a rename moves the tab to the new name (an Undo of a rename too)", async () => {
+    const d = disk({ [T]: "a" });
+    const s = createEditorSession(d.deps);
+    await s.open(T);
+    d.outside({ kind: "rename", file: T, to: L, expect: "h:a" });
+    await settle();
+    await settle();
+    expect(s.get().tabs.map((t) => t.file)).toEqual([L]);
+    expect(s.get().active).toBe(L);
+  });
+
+  it("a tab keeps its id across a rename (the view goes on showing it in place)", async () => {
+    const d = disk({ [T]: "a" });
+    const s = createEditorSession(d.deps);
+    await s.open(T);
+    const id = s.get().tabs[0]?.id;
+    d.outside({ kind: "rename", file: T, to: L, expect: "h:a" });
+    await settle();
+    expect(s.get().tabs[0]?.id).toBe(id);
+  });
+});
+
+describe("create, rename and delete", () => {
+  it("create makes the file and opens it; a taken name is refused and opens nothing new", async () => {
+    const d = disk({ [T]: "a" });
+    const s = createEditorSession(d.deps);
+    expect(await s.create(L)).toEqual({ ok: true });
+    expect(d.files[L]).toBe("");
+    expect(s.get().active).toBe(L);
+    expect(await s.create(T)).toMatchObject({ refusal: { code: "code.exists" } });
+    expect(s.get().tabs.map((t) => t.file)).toEqual([L]);
+  });
+
+  it("rename saves the typing first, then renames the file and its tab", async () => {
+    const d = disk({ [T]: "a" });
+    const s = createEditorSession(d.deps);
+    await s.open(T);
+    s.setFlusher(() => {
+      s.typed(T, "typed");
+      void s.save(T, "typed");
+    });
+    expect(await s.rename(T, L)).toEqual({ ok: true });
+    expect(d.files).toEqual({ [L]: "typed" });
+    expect(s.get().tabs.map((t) => t.file)).toEqual([L]);
+    expect(s.get().active).toBe(L);
+  });
+
+  it("rename and delete act on a file with no tab too (its hash read from the disk)", async () => {
+    const d = disk({ [T]: "a", [L]: "b" });
+    const s = createEditorSession(d.deps);
+    const M = "components/Moved.ts";
+    expect(await s.rename(T, M)).toEqual({ ok: true });
+    expect(await s.remove(L)).toEqual({ ok: true });
+    expect(d.files).toEqual({ [M]: "a" });
+    expect(await s.remove("components/None.ts")).toMatchObject({
+      refusal: { code: "code.missing" },
+    });
+  });
+
+  it("delete removes the file and closes its tab", async () => {
+    const d = disk({ [T]: "a", [L]: "b" });
+    const s = createEditorSession(d.deps);
+    await s.open(T);
+    await s.open(L);
+    expect(await s.remove(L)).toEqual({ ok: true });
+    expect(d.files[L]).toBeUndefined();
+    expect(s.get().tabs.map((t) => t.file)).toEqual([T]);
+    expect(s.get().active).toBe(T);
+  });
+
+  it("reset closes every tab (another project, the window closed)", async () => {
+    const d = disk({ [T]: "a" });
+    const s = createEditorSession(d.deps);
+    await s.open(T);
+    s.reset();
+    expect(s.get()).toEqual({ tabs: [], active: null });
+  });
+});

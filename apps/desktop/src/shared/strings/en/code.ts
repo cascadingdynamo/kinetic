@@ -1,6 +1,6 @@
 import type { StringEntry } from "../types.js";
 
-/** English strings, area: the code views (the Code viewer and the Code Editor window): CodeMirror's own words, the Code panel's, and the toasts of a refused Undo or Redo of a code change. Merged with the other areas in ./index.ts. */
+/** English strings, area: the code views (the Code viewer; the Code Editor window's own words are in ./code-editor.ts): CodeMirror's own words, the Code panel's, and the toasts of a refused Undo or Redo of a code change. Merged with the other areas in ./index.ts. */
 export const code = {
   "code.view.foldLine": {
     text: "Fold lines",

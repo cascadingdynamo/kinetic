@@ -42,7 +42,8 @@ const NAME = `(${IN(".code-viewer-name")}?.textContent ?? null)`;
     own link from its content element to its view, as `EditorView.findFromDOM` follows it. */
 const DOC = `(${IN(".cm-content")}?.cmTile?.root?.view?.state.doc.toString() ?? null)`;
 const EMPTY = `(${IN(".k-empty-title")}?.textContent ?? null)`;
-const PIN = IN(".code-viewer-head .k-iconbtn");
+const PIN = IN("[data-code-pin]");
+const EDIT = `[data-command="code.edit"]`;
 const PRESSED = `(${PIN}?.getAttribute("aria-pressed") ?? null)`;
 /** Selects these clips, as a click on the timeline will (the last one is the primary clip). */
 const select = async (...clips: string[]) => {
@@ -58,7 +59,7 @@ const shown = (file: string) =>
     label: `the Code panel shows ${file}`,
   });
 /** The header's parts and the body's box: none of them may move between states. */
-const BOXES = `JSON.stringify([".code-viewer-head", ".code-viewer-path", ".code-viewer-state", ".code-viewer-head .k-iconbtn", ".code-viewer-body"].map((s) => {
+const BOXES = `JSON.stringify([".code-viewer-head", ".code-viewer-path", ".code-viewer-state", "[data-code-pin]", '[data-command="code.edit"]', ".code-viewer-body"].map((s) => {
   const r = ${PANEL}.querySelector(s).getBoundingClientRect();
   return [s, Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)];
 }))`;
@@ -151,15 +152,19 @@ describe("the Code panel", () => {
       ignored: false,
       name: TITLE,
     });
-    expect(await app.axNode(".code-viewer-head .k-iconbtn")).toMatchObject({
+    expect(await app.axNode(".code-viewer [data-code-pin]")).toMatchObject({
       ignored: false,
       name: "Pin Code File",
+    });
+    expect(await app.axNode(`.code-viewer ${EDIT}`)).toMatchObject({
+      ignored: false,
+      name: "Edit in Code Editor",
     });
     expect(await app.ui(`${PRESSED}`)).toBe("false");
     // in a narrow panel the path gives way: the badge and Pin stay whole inside the panel
     expect(
       await app.ui(`(() => { const p = ${PANEL}.getBoundingClientRect();
-        return [".code-viewer-state", ".code-viewer-head .k-iconbtn"].every((s) => {
+        return [".code-viewer-state", "[data-code-pin]", '[data-command="code.edit"]'].every((s) => {
           const r = ${PANEL}.querySelector(s).getBoundingClientRect();
           return r.left >= p.left && r.right <= p.right; }); })()`),
     ).toBe(true);

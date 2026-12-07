@@ -504,3 +504,23 @@ export function BellOffIcon({ size }: IconProps) {
     </Svg>
   );
 }
+
+/** Keep on top: a window raised above another. */
+export function KeepOnTopIcon({ size }: IconProps) {
+  return (
+    <Svg size={size}>
+      <path d="M2.5 6.5v7h7" />
+      <path d="M5.5 2.5h8v8h-8z" />
+    </Svg>
+  );
+}
+
+/** Edit: a pencil. */
+export function EditIcon({ size }: IconProps) {
+  return (
+    <Svg size={size}>
+      <path d="m10.5 2.5 3 3-8 8h-3v-3z" />
+      <path d="m9 4 3 3" />
+    </Svg>
+  );
+}

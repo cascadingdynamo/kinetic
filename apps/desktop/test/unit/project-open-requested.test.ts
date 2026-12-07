@@ -107,3 +107,19 @@ describe("an open main was asked for (second launch)", () => {
     expect(sent.filter((m) => m.type === "log")).toEqual([]);
   });
 });
+
+describe("leaving steps (the Code Editor's typing, plan Task 48)", () => {
+  it("run before another project opens; one that answers false keeps this one", async () => {
+    const { onProjectLeaving } = await import("../../src/ui/project.js");
+    push(payload());
+    const step = vi.fn(async () => false);
+    const offStep = onProjectLeaving(step);
+    requested("/q");
+    await vi.waitFor(() => expect(step).toHaveBeenCalled());
+    expect(open).not.toHaveBeenCalled();
+    offStep();
+    requested("/q");
+    await vi.waitFor(() => expect(open).toHaveBeenCalledWith("/q"));
+    expect(step).toHaveBeenCalledTimes(1);
+  });
+});

@@ -1,0 +1,78 @@
+/* The Code Editor window (CodeEditorView.tsx; look picks C3 A, C4 A): the tab row, the code, the
+   status bar. Every part keeps its size in every state: nothing moves when a tab is dirty,
+   hovered, closed or the file is gone. The code sits on --k-code-bg (the editor's own surface;
+   the read-only viewer is one step darker, C1 A). */
+.k-code-editor {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--k-panel);
+}
+
+/* ---------- the row: tabs, then Go to File and Keep on Top ---------- */
+.k-ce-row {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--k-space-1);
+  height: var(--k-tab-h);
+  padding-right: var(--k-space-1);
+  background: var(--k-bg);
+  border-bottom: var(--k-line-w) solid var(--k-line);
+}
+.k-ce-tabs {
+  flex: 1;
+  align-self: stretch;
+}
+.k-ce-goto-box {
+  display: flex;
+  flex: none;
+  align-items: center;
+}
+.k-ce-goto {
+  min-width: var(--k-codegoto-w);
+}
+.k-ce-goto-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.k-ce-goto-key {
+  flex: none;
+  margin-left: auto;
+}
+
+/* ---------- the code, and what lies over it ---------- */
+.k-ce-body {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--k-code-bg);
+}
+.k-ce-code {
+  flex: 1;
+  min-height: 0;
+}
+.k-ce-over {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  background: var(--k-panel);
+}
+
+/* ---------- the status bar ---------- */
+.k-ce-status {
+  display: flex;
+  flex: none;
+  align-items: center;
+  height: var(--k-status-h);
+  padding: 0 var(--k-space-2);
+  border-top: var(--k-line-w) solid var(--k-line);
+  background: var(--k-panel);
+}
