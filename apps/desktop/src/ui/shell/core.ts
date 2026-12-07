@@ -6,6 +6,7 @@
  * (`registerExtensionCommand`).
  */
 import { registerBuiltInCheckSources } from "../checks/builtin-sources.js";
+import { startChecksGrace } from "../checks/grace.js";
 import { createKineticApi } from "../extension-api/host.js";
 import { registerOutputStatus } from "../output/status.js";
 import { registerBuiltInInspectorSections } from "../panels/inspector/builtin-sections.js";
@@ -32,6 +33,7 @@ export function startCore(): () => void {
     offs.push(registerOutputStatus(createKineticApi("output")));
     offs.push(registerRestartStatus(createKineticApi("settings")));
     offs.push(registerBuiltInCheckSources(createKineticApi("checks")));
+    offs.push(startChecksGrace());
     offs.push(registerBuiltInInspectorSections(createKineticApi("inspector")));
     offs.push(registerSnapshotsKeptGuard());
   } catch (e) {

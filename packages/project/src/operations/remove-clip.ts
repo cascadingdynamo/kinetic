@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { withMutesBack, withoutGoneMutes } from "./clip-mutes.js";
 import { findClip, idField, noClip, withClips } from "./clips.js";
 import type { Operation } from "./types.js";
 
@@ -6,11 +7,13 @@ export interface RemoveClipPayload {
   clip: string;
 }
 
-/** Removes a clip. The inverse adds it back as it was, at the same place. */
+/** Removes a clip, with its muted checks (`clip-mutes.ts`). The inverse adds it back as it was,
+    at the same place, and its muted checks with it. */
 export const removeClip: Operation<RemoveClipPayload> = {
   type: "removeClip",
   about: {
-    summary: "Removes a clip. Undo puts it back, at the same place, with the same ids.",
+    summary:
+      "Removes a clip and the checks muted for it. Undo puts both back, at the same place, with the same ids.",
     whenToUse: "To take a clip out. To hide it but keep it use setClipMeta with enabled false.",
     verify: { kind: "frames", why: "Render the frames the clip covered." },
     fields: { clip: "The id of the clip to remove." },
@@ -29,11 +32,14 @@ export const removeClip: Operation<RemoveClipPayload> = {
   apply(doc, p) {
     const at = findClip(doc, p.clip) as NonNullable<ReturnType<typeof findClip>>;
     const clips = at.track.clips.filter((_, i) => i !== at.ci);
-    return withClips(doc, new Map([[at.ti, clips]]));
+    return withoutGoneMutes(doc, withClips(doc, new Map([[at.ti, clips]])));
   },
 
-  invert(before, p) {
+  invert(before, p, after) {
     const at = findClip(before, p.clip) as NonNullable<ReturnType<typeof findClip>>;
-    return { type: "addClip", payload: { track: at.track.id, index: at.ci, clip: at.clip } };
+    return withMutesBack(before, after, {
+      type: "addClip",
+      payload: { track: at.track.id, index: at.ci, clip: at.clip },
+    });
   },
 };

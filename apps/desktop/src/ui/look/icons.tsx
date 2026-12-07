@@ -443,3 +443,33 @@ export function KeyframeIcon({
     </Svg>
   );
 }
+
+/** Choose what a list shows: a funnel (Live Checks' filters). */
+export function FilterIcon({ size }: IconProps) {
+  return (
+    <Svg size={size}>
+      <path d="M2.5 3h11L9.25 8.25v4.5l-2.5 1v-5.5z" />
+    </Svg>
+  );
+}
+
+/** Heard again (unmute a check): a bell. */
+export function BellIcon({ size }: IconProps) {
+  return (
+    <Svg size={size}>
+      <path d="M4 11V7.25a4 4 0 0 1 8 0V11l1 1.25H3z" />
+      <path d="M6.75 14h2.5" />
+    </Svg>
+  );
+}
+
+/** Muted (a check no longer counted for a clip): the bell, crossed out. */
+export function BellOffIcon({ size }: IconProps) {
+  return (
+    <Svg size={size}>
+      <path d="M4 11V7.25a4 4 0 0 1 6.9-2.75M12 7.5V11l1 1.25H5.5" />
+      <path d="M6.75 14h2.5" />
+      <path d="m2.5 13.5 11-11" />
+    </Svg>
+  );
+}

@@ -120,6 +120,73 @@ describe("formatProblems", () => {
       ].join("\n"),
     );
   });
+
+  it("lists a muted finding too, marked with its clip and reason (#15)", () => {
+    const problems: Problem[] = [
+      {
+        severity: "warning",
+        code: "unknown-prop",
+        message: 'Unknown transform key "wobble"',
+        path: ["tracks", 0, "clips", 0, "transform", "wobble"],
+        clipId: "c1",
+        muted: { reason: "kept for the next version" },
+      },
+    ];
+    expect(formatProblems(problems)).toBe(
+      [
+        "project.json",
+        '  warning  project.json  tracks[0].clips[0].transform.wobble  Unknown transform key "wobble" (unknown-prop, muted for clip c1: kept for the next version)',
+      ].join("\n"),
+    );
+  });
+
+  it("marks a suggestion muted for its component file with the file", () => {
+    const problems: Problem[] = [
+      {
+        severity: "suggestion",
+        code: "literal-in-draw",
+        message: 'Title\'s draw uses the fixed color "#e11"',
+        path: [],
+        file: "components/Title.ts",
+        line: 4,
+        column: 2,
+        muted: { reason: "the brand red" },
+      },
+    ];
+    expect(formatProblems(problems)).toContain(
+      "(literal-in-draw, muted for file components/Title.ts: the brand red)",
+    );
+  });
+
+  it("puts suggestions after a file's errors", () => {
+    const problems: Problem[] = [
+      {
+        severity: "suggestion",
+        code: "literal-in-draw",
+        message: "Card's draw uses the fixed number 40.",
+        path: [],
+        file: "components/Card.ts",
+        line: 7,
+        column: 3,
+      },
+      {
+        severity: "error",
+        code: "component-build",
+        message: "Unexpected ;",
+        path: [],
+        file: "components/Card.ts",
+        line: 1,
+        column: 1,
+      },
+    ];
+    expect(formatProblems(problems)).toBe(
+      [
+        "components/Card.ts",
+        "  error    components/Card.ts:1:1  Unexpected ; (component-build)",
+        "  suggestion  components/Card.ts:7:3  Card's draw uses the fixed number 40. (literal-in-draw)",
+      ].join("\n"),
+    );
+  });
 });
 
 describe("the command table", () => {

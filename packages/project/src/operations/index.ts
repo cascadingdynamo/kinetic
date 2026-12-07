@@ -57,6 +57,7 @@ export { type ReplaceDocumentPayload, replaceDocument } from "./replace-document
 export { type RestoreAssetPayload, restoreAsset } from "./restore-asset.js";
 export { type RestoreMembersPayload, restoreMembers } from "./restore-members.js";
 export { type RestorePrefPayload, restorePref } from "./restore-pref.js";
+export { type RestoreRemovedPayload, restoreRemoved } from "./restore-removed.js";
 export {
   type RestoreTimingPayload,
   restoreTiming,

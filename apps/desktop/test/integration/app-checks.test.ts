@@ -194,6 +194,55 @@ describe("checks", () => {
     );
   });
 
+  it("a fixed value in a component's draw is a suggestion row; the status count still passes", async () => {
+    const dir = copyFixture("ok");
+    writeFileSync(
+      join(dir, "components", "Live.ts"),
+      `import { defineComponent, p } from "kinetic";
+export default defineComponent({
+  name: "Live",
+  props: { size: p.number({ default: 64 }) },
+  draw(ctx, props) {
+    ctx.fillStyle = "#ff0000";
+  },
+});
+`,
+    );
+    const a = await launchApp({ size: [1280, 800], folder: dir });
+    app = a;
+    await vi.waitFor(async () => expect(await a.ui(`!!${STORE}.project`)).toBe(true), {
+      timeout: OPEN_WAIT_MS,
+    });
+    const button = "document.querySelector('[data-status=checks] button')";
+    await vi.waitFor(
+      async () =>
+        expect(await a.ui(`${button}.getAttribute('aria-label')`)).toBe("All checks pass"),
+      { timeout: OPEN_WAIT_MS },
+    );
+    await a.ui(`${button}.click()`);
+    const row = "[data-panel-body=checks] [data-check=literal-in-draw]";
+    await vi.waitFor(
+      async () =>
+        expect(await a.ui(`document.querySelector('${row}')?.dataset.severity`)).toBe("suggestion"),
+      { timeout: INPUT_WAIT_MS },
+    );
+    expect(await a.ui(`document.querySelector('${row} .k-check-message').textContent`)).toBe(
+      'Live\'s draw uses the fixed color "#ff0000". Make it a prop with p.color() so each clip can set it in the Inspector',
+    );
+    expect(await a.ui(`document.querySelector('${row} .k-check-where').textContent`)).toBe(
+      "components/Live.ts:6:21",
+    );
+    const summary = "document.querySelector('.k-checks-summary [data-badge-group]')";
+    expect(await a.ui(`${summary}.querySelector('.k-visually-hidden').textContent`)).toBe(
+      "1 suggestion",
+    );
+    expect(
+      await a.ui(
+        `[...${summary}.querySelectorAll('[data-badge]')].map(b => b.dataset.badge + b.textContent)`,
+      ),
+    ).toEqual(["suggestion1"]);
+  });
+
   it("the Live Checks summary is a badge group with the words in its label", async () => {
     const { a } = await open("ok");
     await a.ui(
@@ -226,10 +275,13 @@ describe("checks", () => {
         return seen;
       })()`),
     ).toEqual(["2", "1"]);
-    // No second live region: the old summary line is gone and the panel does not repeat the bar.
+    // No second count region: the panel does not repeat the bar. Its one live region speaks
+    // only when a filter changes, so it is empty here.
     expect(
-      await a.ui("document.querySelectorAll('[data-panel-body=checks] [role=status]').length"),
-    ).toBe(0);
+      await a.ui(
+        "[...document.querySelectorAll('[data-panel-body=checks] [role=status]')].map(e => e.textContent)",
+      ),
+    ).toEqual([""]);
     expect(
       await a.ui("document.querySelectorAll('[data-status=checks] [role=status]').length"),
     ).toBe(1);

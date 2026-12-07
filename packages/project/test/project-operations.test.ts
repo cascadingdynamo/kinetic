@@ -370,6 +370,17 @@ describeOperation(muteCheck, {
       payload: { check: "tiny-text", clip: "c3", reason: "a credit line" },
       check: (after) => expect(mutedOf(after)).toHaveLength(1),
     },
+    {
+      name: "a suggestion for a component file (its own list, made last)",
+      doc,
+      payload: { check: "literal-in-draw", file: "components/Title.ts", reason: "the brand red" },
+      check: (after) => {
+        expect((after.checks as Obj).mutedFiles).toEqual([
+          { check: "literal-in-draw", file: "components/Title.ts", reason: "the brand red" },
+        ]);
+        expect(mutedOf(after)).toEqual(mutedOf(doc()));
+      },
+    },
   ],
   refuses: [
     {
@@ -385,6 +396,30 @@ describeOperation(muteCheck, {
       problem: /clip "zz"/,
     },
     { name: "no check id", doc, payload: { check: "", clip: "c1", reason: "x" }, problem: /check/ },
+    {
+      name: "an empty reason",
+      doc,
+      payload: { check: "offscreen", clip: "c2", reason: "  " },
+      problem: /reason must say why/,
+    },
+    {
+      name: "both a clip and a file",
+      doc,
+      payload: { check: "offscreen", clip: "c2", file: "components/A.ts", reason: "x" },
+      problem: /not both/,
+    },
+    {
+      name: "neither a clip nor a file",
+      doc,
+      payload: { check: "offscreen", reason: "x" },
+      problem: /Give clip/,
+    },
+    {
+      name: "a file outside the components folder",
+      doc,
+      payload: { check: "literal-in-draw", file: "../x/Title.ts", reason: "x" },
+      problem: /component file/,
+    },
   ],
 });
 
@@ -405,6 +440,18 @@ describeOperation(unmuteCheck, {
       },
       payload: { check: "offscreen", clip: "c1" },
       check: (after) => expect(mutedOf(after)?.map((m) => m.check)).toEqual(["tiny-text"]),
+    },
+    {
+      name: "a suggestion muted for a file (its list goes, the clip list stays)",
+      doc: () => {
+        const d = doc();
+        (d.checks as Obj).mutedFiles = [
+          { check: "literal-in-draw", file: "components/Title.ts", reason: "r" },
+        ];
+        return d;
+      },
+      payload: { check: "literal-in-draw", file: "components/Title.ts" },
+      check: (after) => expect(after.checks).toEqual(doc().checks),
     },
   ],
   refuses: [
@@ -461,6 +508,10 @@ const LOCKED_CALLS: Record<string, unknown> = {
   trimClip: { clip: "c3", edge: "end", frame: 20 },
   splitClip: { clip: "c3", at: 10 },
   replaceClips: { remove: ["c3"], put: [] },
+  restoreRemoved: {
+    call: { type: "addClip", payload: { track: "t2", clip: clip("c9", 40, 5) } },
+    checks: [],
+  },
   setProp: { clip: "c3", path: ["props", "size"], value: 1 },
   setKeyframe: { clip: "c3", path: ["transform", "x"], key: "k9", frame: 0, value: 3 },
   removeKeyframe: { clip: "c3", path: ["transform", "x"], key: "k9" },
@@ -564,6 +615,8 @@ const INTERNAL: Record<string, string> = {
   replaceClips: "the undo of splits and other changes to several clips; puts whole clips back",
   restoreValue: "the undo of the value operations; checks no prop definition",
   restoreMembers: "the undo of the meta, modifier, settings and check operations",
+  restoreRemoved:
+    "the undo of a removal that took muted checks with the clips; puts whole clips and the checks back",
   restoreTiming: "the undo of a frame rate change: the settings and every clip as they were",
   restoreValues:
     "the undo of an agent's save from another process, worked out value by value from the two documents (#282)",
