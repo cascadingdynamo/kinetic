@@ -888,6 +888,11 @@ export default defineComponent<{ on: boolean; mode: string; font: string }>({
       await select(a, ["cap1"]);
       await a.waitFor(`!document.querySelector('[role="menu"]')`, { label: "the menu closed" });
       expect(await a.ui(`!!document.querySelector('${add}')`)).toBe(true);
+      // and closed stays closed: selecting the first clip again doesn't bring the menu back
+      await select(a, ["underline"]);
+      await a.waitFor(`!!document.querySelector('${add}')`, { label: "Add Modifier again" });
+      await a.ui(`new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))`);
+      expect(await a.ui(`!!document.querySelector('[role="menu"]')`)).toBe(false);
     });
 
     it("Add Modifier opens with a find field; typing narrows the list, Enter adds the first (I9)", async () => {
