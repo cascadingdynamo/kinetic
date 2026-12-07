@@ -4,6 +4,7 @@ import {
   closeHeld,
   holdExtraWindowClose,
   holdWindowClose,
+  keptChanges,
   setCloseHeld,
 } from "../../src/main/close-hold.js";
 
@@ -205,5 +206,16 @@ describe("closeHeld", () => {
       },
     };
     expect(closeHeld(gone as never)).toBe(false);
+  });
+});
+
+describe("the changes the page keeps unsaved (Task 20 review)", () => {
+  it("are told with the hold, for the Windows session end's log", () => {
+    const { win, wc } = fakeWindow();
+    expect(keptChanges(win as never)).toBe(0);
+    setCloseHeld(wc as never, true, 3);
+    expect(keptChanges(win as never)).toBe(3);
+    setCloseHeld(wc as never, false);
+    expect(keptChanges(win as never)).toBe(0);
   });
 });

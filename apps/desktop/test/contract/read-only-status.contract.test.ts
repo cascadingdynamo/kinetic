@@ -58,6 +58,7 @@ describe("read-only-status extension", () => {
     expect(statusItems("right").map((i) => i.id)).toEqual([
       "sandbox-status.status",
       "read-only-status.status",
+      "unsaved.status",
       "check-count.status",
     ]);
   });

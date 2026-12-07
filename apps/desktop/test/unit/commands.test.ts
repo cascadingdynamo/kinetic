@@ -6,6 +6,7 @@ import {
   getCommandsVersion,
   installKeyHandler,
   isAvailable,
+  isShown,
   matchShortcut,
   menuCommands,
   RESERVED_SHORTCUTS,
@@ -484,6 +485,31 @@ describe("palette-only commands (owner, Task 11 re-review)", () => {
   });
 });
 
+describe("the two Undo tracks (plan Task 18)", () => {
+  it("Ctrl+Z is your track; Ctrl+Alt+Z and Ctrl+Alt+Shift+Z work agents' and other programs'", async () => {
+    vi.stubGlobal("window", { kinetic: {} });
+    try {
+      const { registerDefaultCommands } = await import("../../src/ui/commands/defaults.js");
+      undo.push(registerDefaultCommands());
+      const keys = Object.fromEntries(getCommands().map((c) => [c.id, c.shortcut]));
+      expect(keys["app.undo"]).toBe("Ctrl+Z");
+      expect(keys["history.undoOthers"]).toBe("Ctrl+Alt+Z");
+      expect(keys["history.redoOthers"]).toBe("Ctrl+Alt+Shift+Z");
+      // nothing to undo yet: each is unavailable until its own track has an entry
+      const others = getCommands().find((c) => c.id === "history.undoOthers");
+      expect(others && isAvailable(others)).toBe(false);
+      expect(menuCommands("Edit").map((c) => c.id)).toEqual([
+        "app.undo",
+        "app.redo",
+        "history.undoOthers",
+        "history.redoOthers",
+      ]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
 describe("Full Screen's check", () => {
   it("asks main once when a burst of resizes ends, not on every resize", async () => {
     vi.useFakeTimers();
@@ -532,6 +558,21 @@ describe("the shortcut list (?)", () => {
     expect(section?.[1]).not.toContain("aria-label=");
     expect(labelledBy).toBeDefined();
     expect(section?.[2]).toContain(`id="${labelledBy}"`);
+  });
+
+  it("with no shortcuts, says so with the kit's EmptyState, not the palette's class (#204)", async () => {
+    reg(cmd("s.plain"));
+    const { createElement } = await import("react");
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const { t } = await import("../../src/shared/strings/index.js");
+    const { ShortcutList } = await import("../../src/ui/commands/ShortcutList.js");
+    const html = renderToStaticMarkup(
+      createElement(ShortcutList, { open: true, windowKey: "main" }),
+    );
+    expect(html).not.toContain("k-palette");
+    expect(html).toMatch(
+      new RegExp(`class="k-empty"[^>]*>\\s*<h2 class="k-empty-title">${t("shortcuts.none")}<`),
+    );
   });
 });
 
@@ -639,6 +680,35 @@ describe("commands that need a project (needsProject, #174)", () => {
     const removed = getCommandsVersion();
     useStore.setState({ project: null });
     expect(getCommandsVersion()).toBe(removed);
+  });
+});
+
+describe("a command that can't run right now says why (unavailable, #273)", () => {
+  const get = (id: string) => {
+    const c = getCommands().find((x) => x.id === id);
+    if (!c) throw new Error(`${id} not registered`);
+    return c;
+  };
+  it("while its reason is given it can't run, its key does nothing, and the reason shows", async () => {
+    let why: string | undefined = "Add a clip to play";
+    const run = vi.fn();
+    reg(
+      cmd("test.play", {
+        shortcut: "Shift+P",
+        run,
+        unavailable: () => why as never,
+      }),
+    );
+    expect(isAvailable(get("test.play"))).toBe(false);
+    expect(unavailableReason(get("test.play"))).toBe("Add a clip to play");
+    expect(isShown(get("test.play"))).toBe(true);
+    expect(matchShortcut(key("P", { shiftKey: true }))).toBeUndefined();
+    await runCommand("test.play");
+    expect(run).not.toHaveBeenCalled();
+    why = undefined;
+    expect(isAvailable(get("test.play"))).toBe(true);
+    await runCommand("test.play");
+    expect(run).toHaveBeenCalledTimes(1);
   });
 });
 

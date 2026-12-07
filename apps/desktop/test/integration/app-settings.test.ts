@@ -8,6 +8,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { snapshotName } from "../../src/main/snapshots.js";
+import { copyExample, removeExampleCopy } from "../helpers/example.js";
 import {
   ANIMATIONS_DONE,
   type AppHarness,
@@ -16,6 +18,7 @@ import {
   EXAMPLE_PROJECT,
   INPUT_WAIT_MS,
   launchApp,
+  needsFullSize,
   newProfileDir,
   press,
   typeText,
@@ -29,6 +32,7 @@ import {
   openSettingsOn,
   openSettingsWindow,
   SETTINGS_CLOSED,
+  SETTINGS_MIN,
   SETTINGS_OPEN,
   SETTINGS_SHOWN,
   settingsWindow,
@@ -260,12 +264,16 @@ inWindow.each(SIZES)("Settings' window at %i×%i", (w, h) => {
     const { frame: project } = (await s.ui(LAYOUT)) as Layout;
     for (const k of ["dialog", "head", "bar", "nav", "pane", "said", "foot"])
       expect(project[k], k).toBe(appLayout.frame[k]);
+    // Video: size (two boxes), frame rate and length edited in place, background shown
+    const boxes = (await s.ui(
+      "[...document.querySelectorAll('[data-settings] .k-settings-pane [role=spinbutton]')].map(e => e.value)",
+    )) as string[];
+    expect(boxes.map(Number).every((n) => Number.isInteger(n) && n > 0)).toBe(true);
+    expect(boxes).toHaveLength(4);
     const video = (await s.ui(
       "[...document.querySelectorAll('[data-settings] .k-settings-value')].map(e => e.textContent)",
     )) as string[];
-    expect(video[0]).toMatch(/^\d+ × \d+$/);
-    expect(video[1]).toMatch(/^\d+ fps$/);
-    expect(video[2]).toMatch(/^\d+ frames \(/);
+    expect(video[0]).toMatch(/^#[0-9a-f]{6}/i);
     await shot(s, `project-${w}`);
     await clickOn(s, ".k-settings-tabs [role=radio][data-value=app]");
     await until(s, "document.querySelector('[data-settings]')?.dataset.tab === 'app'");
@@ -484,6 +492,8 @@ inWindow("Settings", () => {
     }
   });
 
+  // a window too narrow to hold this label beside its switch (in a wider one the label column
+  // takes the room the label needs: the owner, 2026-12-06)
   it("a label cut by a narrower window gets its whole words as a tooltip; first open measures too", async () => {
     app = await launchApp({ size: [1280, 800] });
     const s = await openSettingsOn(app, SYSTEM);
@@ -1394,9 +1404,12 @@ inWindow("settings search (plan Task 17)", () => {
       await clickOn(a, SEARCH_INPUT);
       await typeEach(a, "fps");
       await until(a, `JSON.stringify(${GROUPS}) === '["video"]'`);
+      // the Frame Rate row, with its box
       expect(
-        await a.ui("[...document.querySelectorAll('.k-settings-pane [data-readonly]')].length"),
-      ).toBe(1);
+        await a.ui(
+          "[...document.querySelectorAll('.k-settings-pane .k-settings-row')].map(r => r.querySelectorAll('[role=spinbutton]').length)",
+        ),
+      ).toEqual([1]);
       // an empty field: Escape closes Settings
       press(a, "Escape");
       await until(a, `document.querySelector('${SEARCH_INPUT}').value === ''`);
@@ -1759,4 +1772,355 @@ inWindow("the cue on a setting", () => {
       removeTestDir(dir);
     }
   });
+});
+
+inWindow("the cue on a setting", () => {
+  it("Settings opened by hand (Ctrl+,) has no cue: no ring is drawn over any control", async () => {
+    app = await launchApp({ size: [1280, 800] });
+    await app.reducedMotion(false);
+    const s = await openSettingsWindow(app);
+    await s.settle();
+    expect(await s.ui("document.querySelectorAll('[data-cue-ring]').length")).toBe(0);
+    // the focus is in the search field, as on every open without a target
+    expect(await s.ui("!!document.activeElement?.closest('[data-settings-search]')")).toBe(true);
+  });
+
+  it("a setting low in a scrolled section: the ring sits over the control's own focus box (within 1 px)", async () => {
+    app = await launchApp({ size: [1280, 800] });
+    await app.reducedMotion(false);
+    // a short Settings window, so the Output section has to scroll to bring its last setting into
+    // view: sized, closed, then opened from the palette at its kept size
+    const first = await openSettingsWindow(app);
+    await sizeSettings(first, SETTINGS_MIN.width, SETTINGS_MIN.height);
+    press(first, "Escape");
+    await until(app, SETTINGS_CLOSED);
+    const id = "kinetic.output.reportIncludeSystem";
+    press(app, "K", ["control"]);
+    await until(app, "!!document.querySelector('[data-palette] input')");
+    typeText(app, "include system info");
+    await until(
+      app,
+      "document.querySelector('[data-palette] .k-menu-row--active .k-menu-row-name')?.textContent?.length > 0",
+    );
+    press(app, "Enter");
+    // read while the cue runs: not after the open's animations
+    const s = await settingsWindow(app, { animations: false });
+    const control = `document.querySelector('[data-settings] [data-setting="${id}"] input, [data-settings] [data-setting="${id}"] button')`;
+    await until(s, `document.activeElement === ${control}`);
+    const read = `new Promise((resolve) => { const poll = () => { if (document.querySelector('[data-cue-ring]')) resolve(measure()); else requestAnimationFrame(poll); };
+      const measure = () => {
+      const ring = document.querySelector('[data-cue-ring]');
+      const pane = document.querySelector('.k-settings-pane');
+      if (!ring) return null;
+      const a = ring.getBoundingClientRect();
+      const b = document.activeElement.getBoundingClientRect();
+      return { scrolled: pane.scrollTop, room: pane.scrollHeight + '/' + pane.clientHeight, dx: a.left - b.left, dy: a.top - b.top, dw: a.width - b.width, dh: a.height - b.height };
+      }; poll(); })`;
+    const got = (await s.ui(read)) as {
+      scrolled: number;
+      room: string;
+      dx: number;
+      dy: number;
+      dw: number;
+      dh: number;
+    } | null;
+    expect(got, "the ring is drawn").not.toBeNull();
+    expect(got?.scrolled, `the pane scrolled (${got?.room})`).toBeGreaterThan(0);
+    for (const d of [got?.dx, got?.dy, got?.dw, got?.dh])
+      expect(Math.abs(d ?? 99)).toBeLessThanOrEqual(1);
+  });
+});
+
+inWindow("a question inside an action (Task 21 review)", () => {
+  const KEPT = "kinetic.project.snapshotsKept";
+  /** The open questions' titles, bottom first (each host holds one). */
+  const TITLES = `[...document.querySelectorAll('[data-confirm-host] dialog[open] h2')].map(e => e.textContent)`;
+  /** Answers the top question with its action button. */
+  async function actOnTop(a: Page) {
+    await a.waitFor(ANIMATIONS_DONE, { label: "the question finished opening" });
+    await a.ui(`(() => {
+      // the mark on a question answered before goes first: only the top one has it
+      for (const e of document.querySelectorAll('[data-test-top-ok]')) e.removeAttribute('data-test-top-ok');
+      const top = [...document.querySelectorAll('[data-confirm-host] dialog[open]')].at(-1);
+      top?.querySelector('[data-confirm-ok]')?.setAttribute('data-test-top-ok', '');
+      return 0;
+    })()`);
+    await clickOn(a, "[data-test-top-ok]");
+  }
+
+  it("Reset All with a guarded setting asks the guard's question over it and completes", async () => {
+    const proj = copyExample();
+    try {
+      app = await launchApp({ size: [1280, 800], folder: proj });
+      const k = "window.__kineticTest.settings";
+      // raising Snapshots Kept asks nothing; then the project has more snapshots than the default
+      await app.ui(`${k}.setValue("${KEPT}", 40).then(() => 0)`);
+      await until(app, `${k}.getValue("${KEPT}") === 40`);
+      const snaps = join(proj, ".kinetic", "snapshots");
+      const now = Date.now();
+      for (let n = 100; n < 135; n++)
+        mkdirSync(join(snaps, snapshotName(n, now)), { recursive: true });
+      await until(app, "window.kinetic.project.snapshotCount().then(n => n > 30)");
+      const s = await openSettingsWindow(app);
+      await clickOn(s, ".k-settings-tabs [role=radio][data-value=project]");
+      await until(s, "document.querySelector('[data-settings]')?.dataset.tab === 'project'");
+      await pickMore(s, "Reset All");
+      await until(s, `${TITLES}.length === 1`);
+      await actOnTop(s);
+      // the reset asks Snapshots Kept's guard: shown over the busy Reset All, not queued behind it
+      await until(s, `${TITLES}.length === 2`);
+      expect(await s.ui(TITLES)).toEqual(["Reset all settings?", "Delete old snapshots?"]);
+      await actOnTop(s);
+      await until(s, NOT_ASKING);
+      await until(app, `${k}.getValue("${KEPT}") === 30`);
+      // Settings is still open and usable: Escape closes it
+      expect(await app.ui(SETTINGS_OPEN)).toBe(true);
+      press(s, "Escape");
+      await until(app, SETTINGS_CLOSED);
+    } finally {
+      await app?.quit();
+      app = undefined;
+      removeExampleCopy(proj);
+    }
+  });
+
+  it("a guarded number asks once per edit, never once per arrow step (field and slider)", async () => {
+    const proj = copyExample();
+    try {
+      app = await launchApp({ size: [1280, 800], folder: proj });
+      const k = "window.__kineticTest.settings";
+      await app.ui(`${k}.setValue("${KEPT}", 40).then(() => 0)`);
+      await until(app, `${k}.getValue("${KEPT}") === 40`);
+      const snaps = join(proj, ".kinetic", "snapshots");
+      const now = Date.now();
+      for (let n = 100; n < 135; n++)
+        mkdirSync(join(snaps, snapshotName(n, now)), { recursive: true });
+      await until(app, "window.kinetic.project.snapshotCount().then(n => n >= 35)");
+      // the 35 made here and the open's own, which runs on after the open: on a slow disk it can
+      // end after the 35 are counted, and the question then names one more
+      await app.snapshotsTaken();
+      const count = (await app.ui("window.kinetic.project.snapshotCount()")) as number;
+      const s = await openSettingsWindow(app);
+      await clickOn(s, ".k-settings-tabs [role=radio][data-value=project]");
+      await until(s, "document.querySelector('[data-settings]')?.dataset.tab === 'project'");
+      await clickOn(s, "[data-settings] .k-seclist-item[data-value=snapshots]");
+      await until(s, `!!document.querySelector('${row(KEPT)} input[inputmode=decimal]')`);
+      // the field: eight steps down, below the snapshots there, ask nothing
+      await clickOn(s, `${row(KEPT)} input[inputmode=decimal]`);
+      for (let i = 0; i < 8; i++) press(s, "Down");
+      await until(
+        app,
+        `document.querySelector('${row(KEPT)} input[inputmode=decimal]')?.value === '32'`,
+      );
+      await s.settle();
+      expect(await s.ui(TITLES)).toEqual([]);
+      expect(await app.ui(`${k}.getValue("${KEPT}")`)).toBe(40);
+      // Enter ends the edit: one question, counted with the next snapshot
+      press(s, "Enter");
+      await until(s, `${TITLES}.length === 1`);
+      expect(
+        await s.ui("document.querySelector('[data-confirm-host] dialog[open]')?.textContent"),
+      ).toContain(`The ${count + 1 - 32} oldest snapshots`);
+      await answer(s, "cancel");
+      await until(app, `${k}.getValue("${KEPT}") === 40`);
+      // the slider: arrow presses move it and ask nothing; leaving it asks once
+      await clickOn(s, `${row(KEPT)} input[inputmode=decimal]`);
+      press(s, "Tab", ["shift"]);
+      await until(s, "document.activeElement?.type === 'range'");
+      // the declined edit put the field back: leaving it asked nothing
+      expect(
+        await s.ui(`document.querySelector('${row(KEPT)} input[inputmode=decimal]')?.value`),
+      ).toBe("40");
+      for (let i = 0; i < 8; i++) press(s, "Down");
+      await until(s, `document.querySelector('${row(KEPT)} input[type=range]')?.value === '32'`);
+      await s.settle();
+      expect(await s.ui(TITLES)).toEqual([]);
+      press(s, "Tab");
+      await until(s, `${TITLES}.length === 1`);
+      await answer(s, "cancel");
+      await until(s, NOT_ASKING);
+      expect(await s.ui(TITLES)).toEqual([]);
+    } finally {
+      await app?.quit();
+      app = undefined;
+      removeExampleCopy(proj);
+    }
+  });
+
+  it("a confirm asked inside another's action is answered, and the first one finishes", async () => {
+    app = await launchApp({ size: [1280, 800] });
+    await app.ui(`(() => {
+      const k = window.__kineticTest;
+      window.__nested = [];
+      k.confirm({
+        title: "Outer?", action: "Go", busy: "Going",
+        run: async () => {
+          window.__nested.push(await k.confirm({ title: "Inner?", action: "Yes" }));
+          return true;
+        },
+      }).then((v) => window.__nested.push(v));
+      return 0;
+    })()`);
+    await until(app, `${TITLES}.length === 1`);
+    await actOnTop(app);
+    await until(app, `${TITLES}.length === 2`);
+    await actOnTop(app);
+    await until(app, "window.__nested.length === 2");
+    expect(await app.ui("window.__nested")).toEqual([true, true]);
+    await until(app, NOT_ASKING);
+  });
+});
+
+/**
+ * The row grid of a section, by class (the owner, 2026-12-06): no label is cut while there is
+ * room (the label column is as wide as the longest label needs, and gives up room only when the
+ * values truly need it), every row's value
+ * starts at one left edge, and the last used column (the resets, else the badges) ends at the
+ * pane's edge, but for the focus ring's 4 px before the scrollbar gutter. "ok" or what is wrong.
+ */
+const ROW_GRID = `(() => {
+  const pane = document.querySelector('[data-settings] .k-settings-pane');
+  const edge = pane.getBoundingClientRect().left + pane.clientWidth - 4;
+  const rows = [...pane.querySelectorAll('.k-settings-row')];
+  if (rows.length === 0) return 'no rows';
+  for (const l of pane.querySelectorAll('.k-settings-label'))
+    if (l.scrollWidth > l.clientWidth) return 'label cut: ' + l.textContent;
+  const lefts = new Set(rows.map((r) => Math.round(r.children[1].getBoundingClientRect().left)));
+  if (lefts.size !== 1) return 'values start at ' + [...lefts].join(', ');
+  for (const r of rows) {
+    const used = [...r.querySelectorAll('.k-settings-states .k-badge-group, .k-settings-reset')]
+      .filter((e) => e.getClientRects().length > 0)
+      .map((e) => e.getBoundingClientRect().right);
+    const right = Math.max(...used);
+    if (Math.abs(right - edge) >= 1) return 'last column ends at ' + right + ', the edge is ' + edge;
+  }
+  return 'ok';
+})()`;
+
+/**
+ * "ok" when every row's value starts, to the eye, at one x (±1 px): the leftmost thing seen in
+ * the value cell, a bordered or filled box's border box (a select, a slider, a swatch, a switch)
+ * or a borderless value's first character (a number, a text), measured with a Range. A fill the
+ * same colour as the pane is not seen. Else the rows and their starts.
+ */
+const VISIBLE_STARTS = `(() => {
+  const pane = document.querySelector('[data-settings] .k-settings-pane');
+  const seen = (c) => c && c !== 'transparent' && !/rgba\\([^)]*,\\s*0\\)$/.test(c);
+  // what the pane shows behind its rows: the first fill up from it
+  let paneBg = 'transparent';
+  for (let e = pane; e && !seen(paneBg); e = e.parentElement) paneBg = getComputedStyle(e).backgroundColor;
+  const shown = (el) => {
+    for (let e = el; e && e !== pane; e = e.parentElement) {
+      const st = getComputedStyle(e);
+      if (st.visibility === 'hidden' || st.display === 'none' || st.opacity === '0') return false;
+      if (e.classList.contains('k-visually-hidden')) return false;
+    }
+    return true;
+  };
+  const starts = [];
+  for (const row of pane.querySelectorAll('.k-settings-row')) {
+    const cell = row.children[1];
+    let x = Infinity;
+    const walker = document.createTreeWalker(cell, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+    for (let n = walker.currentNode; n; n = walker.nextNode()) {
+      if (n.nodeType === Node.TEXT_NODE) {
+        const i = n.data.search(/\\S/);
+        if (i < 0 || !shown(n.parentElement)) continue;
+        const r = document.createRange();
+        r.setStart(n, i);
+        r.setEnd(n, i + 1);
+        const b = r.getBoundingClientRect();
+        if (b.width > 0) x = Math.min(x, b.left);
+        continue;
+      }
+      if (!shown(n)) continue;
+      const st = getComputedStyle(n);
+      const b = n.getBoundingClientRect();
+      if (b.width <= 1 || b.height <= 1) continue;
+      const border = parseFloat(st.borderLeftWidth) > 0 && seen(st.borderLeftColor);
+      const fill = seen(st.backgroundColor) && st.backgroundColor !== paneBg;
+      const drawn = n.matches('input[type=range]');
+      if (border || fill || drawn) x = Math.min(x, b.left);
+      if (n.matches('input:not([type=range])') && n.value) {
+        // an input's text: its padding and alignment decide where its first character is
+        const pad = parseFloat(st.paddingLeft) + parseFloat(st.borderLeftWidth);
+        const c = document.createElement('canvas').getContext('2d');
+        c.font = st.font;
+        const w = c.measureText(n.value).width;
+        const inner = b.width - pad - parseFloat(st.paddingRight) - parseFloat(st.borderRightWidth);
+        const left = st.textAlign === 'right' || st.textAlign === 'end' ? b.left + pad + inner - w : b.left + pad;
+        x = Math.min(x, left);
+      }
+    }
+    starts.push([row.querySelector('.k-settings-label')?.textContent, Math.round(x * 10) / 10]);
+  }
+  const xs = starts.map((s) => s[1]);
+  return Math.max(...xs) - Math.min(...xs) <= 1 ? 'ok' : JSON.stringify(starts);
+})()`;
+
+/** "ok" when no section name in the list is cut, or the first one cut. */
+const NAV_WHOLE = `(() => {
+  for (const e of document.querySelectorAll('[data-settings] .k-seclist-title'))
+    if (e.scrollWidth > e.clientWidth) return 'cut: ' + e.textContent;
+  return 'ok';
+})()`;
+const NAV_WIDTH =
+  "Math.round(document.querySelector('[data-settings] .k-settings-nav').getBoundingClientRect().width * 100) / 100";
+
+inWindow("the settings row grid", () => {
+  it.for([1, 2])(
+    "at Interface Size %dx (Settings 760×560 at 1x, 1280×840 at 2x) no App or Project label or section name is cut, values share a left edge, the last column is at the edge, and the section list keeps its width",
+    async (zoom, ctx) => {
+      app = await launchApp({ size: [1280, 800], folder: EXAMPLE_PROJECT });
+      // what is measured is room in a 1280×800 window: not in one a smaller screen shrank
+      await needsFullSize(app, [1280, 800], ctx);
+      await app.waitFor("!!window.__kineticPreview.store.getState().project", {
+        label: "the project opened",
+      });
+      if (zoom !== 1) {
+        const base = (await app.ui("window.devicePixelRatio")) as number;
+        await app.ui(`window.kinetic.window.setZoom(${zoom})`);
+        await app.waitFor(`Math.abs(window.devicePixelRatio / ${base} - ${zoom}) < 0.05`, {
+          label: "the interface size applied",
+        });
+      }
+      const s = await openSettingsWindow(app);
+      // the width the dialog had in a 1280×800 main window: 760 at 1x, 640 at 2x (the height at
+      // 2x is Settings' minimum there)
+      if (zoom === 1) await sizeSettings(s, 760, 560);
+      else await sizeSettings(s, 1280, 2 * SETTINGS_MIN.height);
+      const navWidth = await s.ui(NAV_WIDTH);
+      for (const tab of ["app", "project"]) {
+        await clickOn(s, `.k-settings-tabs [role=radio][data-value=${tab}]`);
+        await until(s, `document.querySelector('[data-settings]')?.dataset.tab === '${tab}'`);
+        await s.settle();
+        expect([tab, await s.ui(NAV_WHOLE)]).toEqual([tab, "ok"]);
+        // the list is as wide on both tabs: switching moves nothing
+        expect([tab, await s.ui(NAV_WIDTH)]).toEqual([tab, navWidth]);
+        const sections = (await s.ui(
+          "[...document.querySelectorAll('[data-settings] .k-seclist-item')].map(e => e.dataset.value)",
+        )) as string[];
+        expect(sections.length).toBeGreaterThan(1);
+        for (const id of sections) {
+          await clickOn(s, `[data-settings] .k-seclist-item[data-value=${id}]`);
+          await until(
+            app,
+            `document.querySelector('[data-settings] .k-settings-pane')?.dataset.section === '${id}'`,
+          );
+          await s.settle();
+          expect([id, await s.ui(NAV_WIDTH)]).toEqual([id, navWidth]);
+          if (
+            await s.ui(
+              "!!document.querySelector('[data-settings] .k-settings-pane .k-settings-row')",
+            )
+          ) {
+            expect([id, await s.ui(ROW_GRID)]).toEqual([id, "ok"]);
+            expect([id, await s.ui(VISIBLE_STARTS)]).toEqual([id, "ok"]);
+            expect([id, await s.ui(NO_OVERFLOW)]).toEqual([id, "ok"]);
+          }
+          await shot(s, `grid-${zoom}x-${id}`, "r3");
+        }
+      }
+    },
+  );
 });

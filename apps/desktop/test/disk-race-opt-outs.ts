@@ -20,12 +20,6 @@ const IT = "apps/desktop/test/integration";
 const OTHER_TESTS_FS =
   "not a race: the fake-time test touches no file; node:fs (or the store) is for other tests " +
   "in the file.";
-const PROJECT_WATCH =
-  "debt: ProjectSession's real work (fs.watch events, the existence check, the reload's reads " +
-  "and esbuild bundle) does not go through FileIo, so fakeTimeIo cannot count it. `until()` " +
-  "waits on the effect, bounded in real time; the fixed advances only check that nothing " +
-  "happens (no 'gone', nothing after close), which a slow disk cannot make fail. " +
-  "Issue #129 (a watch and io seam for ProjectSession) removes these.";
 const CRASH_REPORTS =
   "debt: main writes a crash report from the page's error event or the renderer's death, " +
   "which whenSettled does not count (and after a renderer crash the page cannot answer it); " +
@@ -78,23 +72,6 @@ export const DISK_RACE_OPT_OUTS: DiskRaceOptOut[] = [
     file: `${UNIT}/smoke-hook.test.ts`,
     line: "vi.advanceTimersByTime(1);",
     reason: OTHER_TESTS_FS,
-  },
-  {
-    file: `${UNIT}/project-session.test.ts`,
-    line: "await vi.advanceTimersByTimeAsync(stepMs);",
-    reason: PROJECT_WATCH,
-  },
-  {
-    file: `${UNIT}/project-session.test.ts`,
-    line: "await vi.advanceTimersByTimeAsync(1000);",
-    next: 'expect(got.some((p) => p.reason === "gone")).toBe(false);',
-    reason: PROJECT_WATCH,
-  },
-  {
-    file: `${UNIT}/project-session.test.ts`,
-    line: "await vi.advanceTimersByTimeAsync(1000);",
-    next: "expect(s.isWatching).toBe(false);",
-    reason: PROJECT_WATCH,
   },
   {
     file: `${IT}/app-checks.test.ts`,

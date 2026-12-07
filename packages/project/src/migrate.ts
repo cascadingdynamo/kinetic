@@ -1,4 +1,5 @@
 import { type Member, type ObjectSpan, readJsonText, type TextEdit } from "./json-edit.js";
+import { sameDocument } from "./operations/self-check.js";
 import { parseProjectText } from "./parse.js";
 import type { Problem } from "./problems.js";
 import { CURRENT_SCHEMA_VERSION } from "./schema.js";
@@ -33,11 +34,36 @@ export const V1_COLLIDING_KEYS = {
   project: ["checks"],
   track: ["locked", "hidden", "muted"],
   clip: ["name", "label", "enabled", "group", "modifiers"],
+  audioClip: ["name", "label", "enabled", "group", "modifiers"],
 } as const;
+
+/**
+ * Keys a v2 file could hold as unknown members on a clip that v3 gives a meaning (content time,
+ * ADR 0014). The upgrade moves each aside (`v2_<key>`), as for v1. By the clip's kind (its
+ * track's): an audio clip has only `offset`, so its `seed` and `contentLength` stay as they were,
+ * unknown members, with no warning.
+ */
+export const V2_COLLIDING_KEYS = {
+  project: [],
+  track: [],
+  clip: ["offset", "contentLength", "seed"],
+  audioClip: ["offset"],
+} as const;
+
+/** The colliding keys of a clip on a track of `kind` (its `kind` member, as read). */
+const clipKeys = (
+  colliding: typeof V1_COLLIDING_KEYS | typeof V2_COLLIDING_KEYS,
+  kind: unknown,
+): readonly string[] => (kind === "audio" ? colliding.audioClip : colliding.clip);
 
 /** Where a colliding v1 key moves: `v1_<key>`, or `v1_<key>_2`, `_3`, ... when that is taken. */
 export function renamedV1Key(key: string, taken: ReadonlySet<string>): string {
-  const base = `v1_${key}`;
+  return renamedOldKey(1, key, taken);
+}
+
+/** Where a key colliding in format `from` moves: `v<from>_<key>`, or `..._2`, `_3`, ... */
+function renamedOldKey(from: 1 | 2, key: string, taken: ReadonlySet<string>): string {
+  const base = `v${from}_${key}`;
   if (!taken.has(base)) return base;
   let n = 2;
   while (taken.has(`${base}_${n}`)) n++;
@@ -46,10 +72,13 @@ export function renamedV1Key(key: string, taken: ReadonlySet<string>): string {
 
 /**
  * Brings a parsed document to the current version, in memory (the file is not touched; writing
- * the upgrade is the writer's job). v1 to v2: every keyframe gains an `id` from `newId`, as its
- * first key, `schemaVersion` becomes 2, and each key of `V1_COLLIDING_KEYS` is renamed in place
- * (a `renamed-v1-key` warning each, at the key's path in the file). The input is never changed. Shapes the upgrade does
- * not recognize are left as they are, for validation to report.
+ * the upgrade is the writer's job), one step at a time. v1 to v2: every keyframe gains an `id`
+ * from `newId`, as its first key, `schemaVersion` becomes 2, and each key of `V1_COLLIDING_KEYS`
+ * is renamed in place (a `renamed-v1-key` warning each, at the key's path in the file). v2 to v3
+ * (ADR 0014): `schemaVersion` becomes 3 and each key of `V2_COLLIDING_KEYS` is renamed in place
+ * (`renamed-v2-key`); nothing else changes, since absent content-time members mean their
+ * defaults. The input is never changed. Shapes the upgrade does not recognize are left as they
+ * are, for validation to report.
  */
 export function migrate(
   json: unknown,
@@ -81,7 +110,9 @@ export function migrate(
     };
   }
   const problems: Problem[] = [];
-  const doc = v === 1 ? v1ToV2(json, newId, problems) : json;
+  let doc: unknown = json;
+  if (v === 1) doc = v1ToV2(json, newId, problems);
+  if (v <= 2) doc = v2ToV3(doc, problems);
   return { json: doc, fromVersion: v, problems };
 }
 
@@ -111,6 +142,70 @@ function uniqueIds(newId: () => string): () => string {
   };
 }
 
+type ColliderLevel = (
+  o: Obj,
+  colliding: readonly string[],
+  path: Problem["path"],
+  inner: (key: string, value: unknown) => unknown,
+  clipId?: string,
+) => Obj;
+
+/**
+ * One level of an upgrade from format `from`: `o` rebuilt with its colliding keys renamed in
+ * place (a warning each in `problems`) and `inner` applied to the rest.
+ */
+function renamingLevel(from: 1 | 2, problems: Problem[]): ColliderLevel {
+  return (o, colliding, path, inner, clipId) => {
+    const taken = new Set(Object.keys(o));
+    return rebuild(o, (key, value) => {
+      if (!colliding.includes(key)) return [key, inner(key, value)];
+      const to = renamedOldKey(from, key, taken);
+      taken.add(to);
+      const pr: Problem = {
+        severity: "warning",
+        code: from === 1 ? "renamed-v1-key" : "renamed-v2-key",
+        message: `Renamed "${key}" to "${to}" when upgrading to format ${from + 1}, which uses "${key}" for something else`,
+        path: [...path, key],
+      };
+      if (clipId !== undefined) pr.clipId = clipId;
+      problems.push(pr);
+      return [to, value];
+    });
+  };
+}
+
+/**
+ * v2 to v3 (ADR 0014): only the version and the colliding clip keys change. `v2ToV3Text` walks
+ * the same way and must stay in step with this.
+ */
+function v2ToV3(doc: unknown, problems: Problem[]): unknown {
+  if (!isObj(doc)) return doc;
+  const level = renamingLevel(2, problems);
+  const clip = (c: unknown, path: Problem["path"], kind: unknown): unknown =>
+    isObj(c)
+      ? level(
+          c,
+          clipKeys(V2_COLLIDING_KEYS, kind),
+          path,
+          (_k, v) => v,
+          typeof c.id === "string" ? c.id : undefined,
+        )
+      : c;
+  const track = (t: unknown, ti: number): unknown =>
+    isObj(t)
+      ? level(t, V2_COLLIDING_KEYS.track, ["tracks", ti], (k, v) =>
+          k === "clips" && Array.isArray(v)
+            ? v.map((c: unknown, ci) => clip(c, ["tracks", ti, "clips", ci], t.kind))
+            : v,
+        )
+      : t;
+  return level(doc, V2_COLLIDING_KEYS.project, [], (k, v) => {
+    if (k === "schemaVersion") return 3;
+    if (k === "tracks" && Array.isArray(v)) return v.map(track);
+    return v;
+  });
+}
+
 /**
  * v1 keyframes live in clips' `props` and `transform` values. A keyframe that already has an
  * `id` (v1 never allowed one) keeps it, where it is; validation checks it like any other.
@@ -129,36 +224,12 @@ function v1ToV2(doc: Obj, newId: () => string, problems: Problem[]): Obj {
   };
   const values = (o: unknown): unknown => (isObj(o) ? rebuild(o, (k, v) => [k, withIds(v)]) : o);
 
-  /** `o` rebuilt with its colliding keys renamed in place and `inner` applied to the rest. */
-  const level = (
-    o: Obj,
-    colliding: readonly string[],
-    path: Problem["path"],
-    inner: (key: string, value: unknown) => unknown,
-    clipId?: string,
-  ): Obj => {
-    const taken = new Set(Object.keys(o));
-    return rebuild(o, (key, value) => {
-      if (!colliding.includes(key)) return [key, inner(key, value)];
-      const to = renamedV1Key(key, taken);
-      taken.add(to);
-      const pr: Problem = {
-        severity: "warning",
-        code: "renamed-v1-key",
-        message: `Renamed "${key}" to "${to}" when upgrading to format 2, which uses "${key}" for something else`,
-        path: [...path, key],
-      };
-      if (clipId !== undefined) pr.clipId = clipId;
-      problems.push(pr);
-      return [to, value];
-    });
-  };
-
-  const clip = (c: unknown, path: Problem["path"]): unknown =>
+  const level = renamingLevel(1, problems);
+  const clip = (c: unknown, path: Problem["path"], kind: unknown): unknown =>
     isObj(c)
       ? level(
           c,
-          V1_COLLIDING_KEYS.clip,
+          clipKeys(V1_COLLIDING_KEYS, kind),
           path,
           (k, v) => (k === "props" || k === "transform" ? values(v) : v),
           typeof c.id === "string" ? c.id : undefined,
@@ -168,7 +239,7 @@ function v1ToV2(doc: Obj, newId: () => string, problems: Problem[]): Obj {
     isObj(t)
       ? level(t, V1_COLLIDING_KEYS.track, ["tracks", ti], (k, v) =>
           k === "clips" && Array.isArray(v)
-            ? v.map((c: unknown, ci) => clip(c, ["tracks", ti, "clips", ci]))
+            ? v.map((c: unknown, ci) => clip(c, ["tracks", ti, "clips", ci], t.kind))
             : v,
         )
       : t;
@@ -182,10 +253,11 @@ function v1ToV2(doc: Obj, newId: () => string, problems: Problem[]): Obj {
 /**
  * Brings project text to the current version by minimal edits, for writing back to the file:
  * every other byte stays as the user wrote it (indent, line endings, spacing, key order, a BOM,
- * the final newline). v1 to v2: each keyframe gains `"id"` as its first member, written in that
- * object's own style; `schemaVersion`'s value becomes `2`; each key of `V1_COLLIDING_KEYS` is
- * renamed where it stands (every copy of a key written twice). Text already at the current
- * version comes back unchanged.
+ * the final newline), one step at a time. v1 to v2: each keyframe gains `"id"` as its first
+ * member, written in that object's own style; `schemaVersion`'s value becomes `2`; each key of
+ * `V1_COLLIDING_KEYS` is renamed where it stands (every copy of a key written twice). v2 to v3:
+ * `schemaVersion`'s value becomes `3` and each key of `V2_COLLIDING_KEYS` is renamed the same
+ * way. Text already at the current version comes back unchanged.
  *
  * The result parses to exactly what `migrate` gives with the same `newId` (same ids, same key
  * order); that is checked before returning, and a mismatch is an `upgrade-mismatch` problem
@@ -209,28 +281,42 @@ export function migrateText(
     return { text, fromVersion: mem.fromVersion, problems: mem.problems };
   }
   const refuse = (why: string): { problem: Problem } => ({
-    problem: bad("upgrade-mismatch", `Couldn't write the upgrade to format 2 (${why})`, []),
+    problem: bad(
+      "upgrade-mismatch",
+      `Couldn't write the upgrade to format ${CURRENT_SCHEMA_VERSION} (${why})`,
+      [],
+    ),
   });
-  let out: string;
+  let out = text;
   let next = 0;
   try {
-    out = v1ToV2Text(text, () => {
-      const id = drawn[next++];
-      if (id === undefined) throw new Error("ran out of keyframe ids");
-      return id;
+    if (mem.fromVersion === 1) {
+      out = stepText(out, 1, () => {
+        const id = drawn[next++];
+        if (id === undefined) throw new Error("ran out of keyframe ids");
+        return id;
+      });
+    }
+    out = stepText(out, 2, () => {
+      throw new Error("the upgrade from format 2 makes no ids");
     });
   } catch (e) {
     return refuse(e instanceof Error ? e.message : String(e));
   }
   const check = parseProjectText(out);
-  if ("problem" in check || JSON.stringify(check.json) !== JSON.stringify(mem.json)) {
+  // exactly, -0 and key order included (JSON text would call -0 and 0 the same)
+  if ("problem" in check || !sameDocument(check.json, mem.json)) {
     return refuse("the edited text does not match the upgrade");
   }
   return { text: out, fromVersion: mem.fromVersion, problems: mem.problems };
 }
 
-/** `v1ToV2` as text edits: the same walk, over byte spans instead of parsed values. */
-function v1ToV2Text(text: string, newId: () => string): string {
+/**
+ * One upgrade step as text edits: `v1ToV2` (from 1) or `v2ToV3` (from 2), the same walk, over
+ * byte spans instead of parsed values.
+ */
+function stepText(text: string, from: 1 | 2, newId: () => string): string {
+  const colliding = from === 1 ? V1_COLLIDING_KEYS : V2_COLLIDING_KEYS;
   const doc = readJsonText(text);
   const uniqueId = uniqueIds(newId);
   const edits: TextEdit[] = [];
@@ -273,27 +359,33 @@ function v1ToV2Text(text: string, newId: () => string): string {
         inner(key, m);
         continue;
       }
-      const to = renamedV1Key(key, taken);
+      const to = renamedOldKey(from, key, taken);
       taken.add(to);
       for (const c of copies(o, key)) {
         edits.push({ from: c.keyStart, to: c.keyEnd, text: JSON.stringify(to) });
       }
     }
   };
-  const clip = (c: ObjectSpan): void =>
-    level(c, V1_COLLIDING_KEYS.clip, (k, m) => {
-      if ((k === "props" || k === "transform") && isAt(m, "{")) {
+  const clip = (c: ObjectSpan, kind: unknown): void =>
+    level(c, clipKeys(colliding, kind), (k, m) => {
+      if (from === 1 && (k === "props" || k === "transform") && isAt(m, "{")) {
         for (const [, v] of parsedMembers(doc.objectAt(m.valueStart))) withIds(v);
       }
     });
+  /** The value of `o`'s `key` as JSON.parse reads it (the last copy), or undefined. */
+  const memberValue = (o: ObjectSpan, key: string): unknown => {
+    const m = parsedMembers(o).find(([k]) => k === key)?.[1];
+    return m ? JSON.parse(text.slice(m.valueStart, m.valueEnd)) : undefined;
+  };
   const track = (t: ObjectSpan): void =>
-    level(t, V1_COLLIDING_KEYS.track, (k, m) => {
-      if (k === "clips" && isAt(m, "[")) for (const c of objects(m)) clip(c);
+    level(t, colliding.track, (k, m) => {
+      if (k === "clips" && isAt(m, "["))
+        for (const c of objects(m)) clip(c, memberValue(t, "kind"));
     });
-  level(doc.root, V1_COLLIDING_KEYS.project, (k, m) => {
+  level(doc.root, colliding.project, (k, m) => {
     if (k === "schemaVersion") {
       for (const c of copies(doc.root, k)) {
-        edits.push({ from: c.valueStart, to: c.valueEnd, text: "2" });
+        edits.push({ from: c.valueStart, to: c.valueEnd, text: String(from + 1) });
       }
     } else if (k === "tracks" && isAt(m, "[")) for (const t of objects(m)) track(t);
   });

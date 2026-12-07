@@ -9,6 +9,8 @@ import { randomBytes } from "node:crypto";
 import { readlinkSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import * as fsp from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
+import { MAX_JSON_DEPTH, tooDeepAt, tooDeepProblem } from "@kinetic/engine";
+import { fitFileName } from "../shared/file-name.js";
 
 /**
  * The one seam for the app's file work: the settings stores, the migration and the project
@@ -212,7 +214,12 @@ const RECENT_STEPS = 16;
     ignored. Throws on text that isn't JSON. Every reader of the settings files uses it. */
 export function parseJsonText(text: string | Uint8Array): unknown {
   const s = typeof text === "string" ? text : Buffer.from(text).toString("utf8");
-  return JSON.parse(s.startsWith("\uFEFF") ? s.slice(1) : s);
+  const json: unknown = JSON.parse(s.startsWith("\uFEFF") ? s.slice(1) : s);
+  // a file nested too deep is unreadable like one that isn't JSON (#263): the walks after this
+  // (checks, migrations, structured cloning to the page) would overflow on it
+  const deep = tooDeepProblem(json, "The file", MAX_JSON_DEPTH);
+  if (deep !== null) throw new SyntaxError(deep);
+  return json;
 }
 
 /**
@@ -268,22 +275,131 @@ function linkTargetSync(path: string): string | undefined {
 
 let tmpCount = 0;
 
+/**
+ * A temp file's name beside `path`, unique per call (two writes at once never share one):
+ * `<name>.<pid>.<n><hex>.tmp`, with a dot first when `hidden` (a file being made, not replaced).
+ * `isTempName` knows them, so a listing leaves out writes in flight. The name is cut short
+ * beside a long one (a settings export's, from the save dialog; #257), so nothing looks a temp
+ * file up by its full name.
+ */
+export function tempBeside(path: string, hidden = false): string {
+  const unique = `${process.pid}.${(++tmpCount).toString(36)}${randomBytes(4).toString("hex")}`;
+  return join(
+    dirname(path),
+    fitFileName(`${hidden ? "." : ""}${basename(path)}`, `.${unique}.tmp`),
+  );
+}
+
+/** Whether a file name is one `tempBeside` makes. */
+export function isTempName(name: string): boolean {
+  return /\.\d+\.[0-9a-z]+[0-9a-f]{8}\.tmp$/.test(name);
+}
+
 /** Codes a rename gets on Windows while an antivirus scanner or indexer holds the file open. */
 const BUSY = new Set(["EPERM", "EBUSY", "EACCES"]);
 /** Waits between tries of a busy rename: about 2 s in all, as long as a Windows antivirus scan
     or the indexer can hold a freshly written file. Project writes use the same retry. */
 export const RENAME_RETRY_MS = [50, 100, 200, 400, 600, 700];
 
-export async function renameWithRetry(io: FileIo, from: string, to: string): Promise<void> {
+/** Unlinks `path`, trying again for about 2 s while it is busy (as `renameWithRetry`): EBUSY, and
+    on Windows also EACCES and EPERM (a scanner's hold). Elsewhere those mean "not allowed" and
+    fail at once. */
+export async function unlinkWithRetry(
+  io: FileIo,
+  path: string,
+  unlink: (path: string) => Promise<void> = (p) => io.unlink(p),
+): Promise<void> {
   for (let attempt = 0; ; attempt++) {
     try {
-      await io.rename(from, to);
+      await unlink(path);
       return;
     } catch (e) {
       const wait = RENAME_RETRY_MS[attempt];
-      if (wait === undefined || !BUSY.has((e as NodeJS.ErrnoException).code ?? "")) throw e;
+      const code = (e as NodeJS.ErrnoException).code ?? "";
+      const busy = process.platform === "win32" ? BUSY.has(code) : code === "EBUSY";
+      if (wait === undefined || !busy) throw e;
       await new Promise((r) => setTimeout(r, wait));
     }
+  }
+}
+
+/**
+ * Puts `from` at `to`, never over anything there (the one step every "move to a free name" uses):
+ * a hard link, then the unlink of `from` (`keep`: leave `from`, a temp file the caller removes).
+ * Where hard links aren't allowed (FAT, exFAT, SMB, Linux's protected hard links for a file the
+ * user doesn't own) a rename, only once a look at `to` finds nothing there (`ENOENT`): any other
+ * answer to that look throws, since the name may hold a file. "taken" when something is at `to`.
+ * A failed unlink of `from` takes `to` away again, so the file never keeps two names; both
+ * unlinks are tried again while Windows reports the file busy. `link: false` goes straight to
+ * the look and the rename (a symlink moved by its name: macOS's `link` would follow it).
+ * Throws the step's error.
+ */
+export async function placeAtFree(
+  io: FileIo,
+  from: string,
+  to: string,
+  o: { keep?: boolean; link?: boolean; unlink?: (path: string) => Promise<void> } = {},
+): Promise<"placed" | "taken"> {
+  try {
+    if (o.link === false) throw Object.assign(new Error("moved by its name"), { code: "ENOLINK" });
+    await io.link(from, to);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "EEXIST") return "taken";
+    try {
+      await io.lstat(to);
+      return "taken";
+    } catch (look) {
+      if ((look as NodeJS.ErrnoException).code !== "ENOENT") throw look;
+    }
+    await renameWithRetry(io, from, to);
+    return "placed";
+  }
+  if (!o.keep) {
+    try {
+      await unlinkWithRetry(io, from, o.unlink);
+    } catch (e) {
+      await unlinkWithRetry(io, to).catch(() => {});
+      throw e;
+    }
+  }
+  return "placed";
+}
+
+/** Thrown by `renameWithRetry` when its `recheck` saw the target change: nothing was renamed. */
+export class TargetChanged extends Error {
+  constructor() {
+    super("the file changed on disk while its replacement waited");
+  }
+}
+
+/**
+ * Renames `from` over `to`, trying again for about 2 s while the target is busy (a Windows
+ * scanner, an editor that holds the file while it saves). `recheck`, given, runs before each try
+ * after the first: "changed" stops with `TargetChanged` (another program saved the file meanwhile:
+ * the caller must not write over it), "unknown" (it couldn't be read) skips that try.
+ */
+export async function renameWithRetry(
+  io: FileIo,
+  from: string,
+  to: string,
+  recheck?: () => Promise<"same" | "changed" | "unknown">,
+): Promise<void> {
+  let last: unknown;
+  for (let attempt = 0; ; attempt++) {
+    const seen = attempt > 0 && recheck ? await recheck() : "same";
+    if (seen === "changed") throw new TargetChanged();
+    if (seen === "same") {
+      try {
+        await io.rename(from, to);
+        return;
+      } catch (e) {
+        if (!BUSY.has((e as NodeJS.ErrnoException).code ?? "")) throw e;
+        last = e;
+      }
+    }
+    const wait = RENAME_RETRY_MS[attempt];
+    if (wait === undefined) throw last ?? new TargetChanged();
+    await new Promise((r) => setTimeout(r, wait));
   }
 }
 
@@ -307,13 +423,24 @@ export async function syncFolder(dir: string): Promise<void> {
  * old one. A symlinked file is written through to its target, so the link stays (a dotfiles
  * setup), and the file keeps its mode.
  */
+/**
+ * The text of a JSON file Kinetic writes (settings, state, pending changes): two-space indent and
+ * a final newline. Throws, writing nothing, for data nested so deep that `parseJsonText` would
+ * refuse the file (#263): one value must never make its whole file unreadable at the next start.
+ */
+export function jsonFileText(data: unknown): string {
+  if (tooDeepAt(data, MAX_JSON_DEPTH) !== null)
+    throw new Error(`The file would be nested too deep (over ${MAX_JSON_DEPTH} levels)`);
+  return `${JSON.stringify(data, null, 2)}\n`;
+}
+
 export async function writeJsonAtomic(
   dir: string,
   name: string,
   data: unknown,
   io: FileIo,
 ): Promise<void> {
-  await writeTextAtomic(join(dir, name), `${JSON.stringify(data, null, 2)}\n`, io);
+  await writeTextAtomic(join(dir, name), jsonFileText(data), io);
 }
 
 /**
@@ -344,7 +471,7 @@ export async function writeTextAtomic(
     // a new file: the default mode
   }
   // unique per write: two writes at once never share a temp file
-  const tmp = `${file}.${process.pid}.${(++tmpCount).toString(36)}${randomBytes(4).toString("hex")}.tmp`;
+  const tmp = tempBeside(file);
   try {
     await io.writeFile(tmp, text);
     if (mode !== undefined) await io.chmod(tmp, mode).catch(() => {});
@@ -393,7 +520,7 @@ export function writeJsonSync(
   }
   const tmp = `${file}.${process.pid}.sync.tmp`;
   try {
-    writeFileSync(tmp, `${JSON.stringify(data, null, 2)}\n`);
+    writeFileSync(tmp, jsonFileText(data));
     for (let attempt = 0; ; attempt++) {
       try {
         io.renameSync(tmp, file);
@@ -427,28 +554,7 @@ export async function moveToFree(
 ): Promise<string> {
   for (let n = 1; n < 1000; n++) {
     const to = nameOf(n);
-    try {
-      await io.link(from, to);
-    } catch (e) {
-      const code = (e as NodeJS.ErrnoException).code;
-      if (code === "EEXIST") continue;
-      // no hard links here (or not for this file): a rename, to a name nothing holds
-      try {
-        await io.lstat(to);
-        continue;
-      } catch {
-        await renameWithRetry(io, from, to);
-        return to;
-      }
-    }
-    try {
-      await unlink(from);
-    } catch (e) {
-      // the original stays where it was: no second name for it left behind
-      await io.unlink(to).catch(() => {});
-      throw e;
-    }
-    return to;
+    if ((await placeAtFree(io, from, to, { unlink })) === "placed") return to;
   }
   throw new Error(`no free name for ${from}`);
 }

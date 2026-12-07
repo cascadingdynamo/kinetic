@@ -121,7 +121,7 @@ describe("sections and rows", () => {
   it("the Project tab always shows Video (read-only facts), then sections with rows", () => {
     expect(
       tabView("project", listSections("project"), listSettings()).map((v) => v.section.id),
-    ).toEqual(["video"]);
+    ).toEqual(["video", "snapshots"]);
     const app = tabView("app", listSections("app"), listSettings());
     expect(app.find((v) => v.section.id === "appearance")?.rows.map((d) => d.id)).toEqual([
       UI_SCALE.id,
@@ -234,7 +234,7 @@ describe("a row never marks a value as changed from its default", () => {
   it("a setting at its default has no reset button, its slot kept", () => {
     const out = html();
     expect(out).not.toMatch(/data-reset/);
-    expect(out).toMatch(/<span class="k-settings-reset"><\/span>/);
+    expect(out).toMatch(/<span class="k-settings-reset"( data-used="true")?><\/span>/);
   });
   it("the reset button shows only on hover or with the focus in the row, its slot kept", () => {
     const css = readFileSync(
@@ -423,7 +423,7 @@ describe("a setting with no row reset (the language)", () => {
       await loadSettings();
       const out = renderToStaticMarkup(createElement(SettingRow, { def: NO_RESET }));
       expect(out).not.toMatch(/data-reset/);
-      expect(out).toMatch(/<span class="k-settings-reset"><\/span>/);
+      expect(out).toMatch(/<span class="k-settings-reset"( data-used="true")?><\/span>/);
       expect(renderToStaticMarkup(createElement(SettingRow, { def: INCLUDE }))).toMatch(
         /data-reset/,
       );

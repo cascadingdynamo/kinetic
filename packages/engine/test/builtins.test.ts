@@ -21,6 +21,7 @@ function run(component: string, props: object) {
   const def = BUILTIN_COMPONENTS.get(component);
   const it: DrawItem = {
     clipId: "c",
+    seed: "c",
     component,
     props: { ...defaultProps(def as never), ...props },
     transform: defaultTransform(W, H),
@@ -101,6 +102,7 @@ describe("built-ins", () => {
         items: [
           {
             clipId: "c",
+            seed: "c",
             component: "Image",
             props: { ...defaultProps(def as never), asset: "z" },
             transform: defaultTransform(W, H),

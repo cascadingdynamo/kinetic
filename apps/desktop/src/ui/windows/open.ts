@@ -8,6 +8,7 @@
  * Built on its dependencies (main's bridge, `window.open`, the mount), so every rule is
  * unit-tested; index.ts makes the page's one layer from the real ones.
  */
+import { isPlainJson } from "@kinetic/project";
 import type { KineticBridge } from "../../shared/bridge.js";
 import { type SavedPlace, WINDOW_KEY } from "../../shared/windows.js";
 import { MAIN_WINDOW, windowClosed } from "../window-scope.js";
@@ -95,21 +96,6 @@ function report(error: unknown): void {
     queueMicrotask(() => {
       throw error;
     });
-}
-
-/** JSON-like data: null, booleans, finite numbers, strings, arrays and plain objects of them. */
-export function isPlainData(v: unknown, seen = new Set<object>()): boolean {
-  if (v === null || typeof v === "boolean" || typeof v === "string") return true;
-  if (typeof v === "number") return Number.isFinite(v);
-  if (typeof v !== "object" || seen.has(v)) return false;
-  seen.add(v);
-  const proto = Object.getPrototypeOf(v);
-  const ok = Array.isArray(v)
-    ? v.every((x) => isPlainData(x, seen))
-    : (proto === Object.prototype || proto === null) &&
-      Object.values(v).every((x) => isPlainData(x, seen));
-  seen.delete(v);
-  return ok;
 }
 
 interface Entry {
@@ -280,7 +266,7 @@ export function createWindowLayer(deps: WindowLayerDeps): WindowLayer {
     async openWindow<P>(kindId: string, o: OpenWindowOptions<P> = {}) {
       const kind = getWindowKind(kindId);
       if (!kind) throw new Error(`openWindow: no window kind "${kindId}"`);
-      if (o.props !== undefined && !isPlainData(o.props))
+      if (o.props !== undefined && !isPlainJson(o.props))
         throw new Error(`openWindow("${kindId}"): props must be plain data (JSON-like)`);
       // a given key is the kind's own (`<id>:…`), so no two kinds' keys ever meet
       if (!kind.single && o.key !== undefined && !o.key.startsWith(`${kind.id}:`))

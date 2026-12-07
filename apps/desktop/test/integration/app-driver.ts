@@ -5,6 +5,8 @@
  */
 import { appendFileSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
+import v8 from "node:v8";
+import vm from "node:vm";
 import {
   BrowserWindow,
   clipboard,
@@ -17,13 +19,14 @@ import {
   type WebContents,
 } from "electron";
 import { SHELL_MOUNTED_CHANNEL } from "../../src/main/smoke.js";
+import { ProjectSnapshots } from "../../src/main/snapshots.js";
 import { StateStore } from "../../src/main/state.js";
 import { TEST_HIDDEN_WAIT_MS } from "../../src/main/store-flush.js";
 import { UI_URL } from "../../src/main/ui-window.js";
 import { startWindowApp } from "../../src/main/window-app.js";
 import { BARRIER_INPUT, barrierIds } from "../../src/ui/test-hooks.js";
 import { realExtraWindows } from "./extra-windows.js";
-import { trackMainWork, workTracker } from "./main-settled.js";
+import { trackMainWork, trackSnapshots, workTracker } from "./main-settled.js";
 import { rendererLoss } from "./renderer-loss.js";
 
 type AppInput = MouseInputEvent | MouseWheelInputEvent | KeyboardInputEvent;
@@ -49,6 +52,8 @@ type Cmd =
   | { id: number; cmd: "holdWrites"; on: boolean; file?: string }
   | { id: number; cmd: "launchArrives"; folder?: string }
   | { id: number; cmd: "endingNotes" }
+  | { id: number; cmd: "releaseLibraryReads" }
+  | { id: number; cmd: "snapshotsTaken"; timeoutMs: number }
   | {
       id: number;
       cmd: "dragFiles";
@@ -61,6 +66,7 @@ type Cmd =
   | { id: number; cmd: "crashRenderer" }
   | { id: number; cmd: "focusMain" }
   | { id: number; cmd: "rendererPid" }
+  | { id: number; cmd: "frames" }
   | { id: number; cmd: "reload"; timeoutMs: number }
   | { id: number; cmd: "windows" }
   | { id: number; cmd: "allWindows" }
@@ -235,6 +241,32 @@ const pageEvents: string[] = [];
 const notePage = (line: string) => {
   if (pageEvents.length < 20) pageEvents.push(line.slice(0, 500));
 };
+// Off-screen frames (#260): an off-screen page paints its frames into this process as images, and
+// V8 does not count an image's pixels as memory, so dead frames stay until a collection comes
+// for some other reason: up to a gigabyte at about 40 frames a second. So the driver counts the
+// frames' bytes and collects once every FRAME_COLLECT_BYTES of them (a few ms on main's small
+// heap). Measured on app-drag: the main process's peak went from 1066 MB to about 320 MB.
+const FRAME_COLLECT_BYTES = 128 * 1024 * 1024;
+v8.setFlagsFromString("--expose-gc");
+const collect = vm.runInNewContext("gc") as () => void;
+let framesPainted = 0;
+let paintedBytes = 0;
+let frameBytes = 0;
+let peakMainMb = 0;
+electronApp.on("web-contents-created", (_e, wc) => {
+  if (!wc.isOffscreen()) return;
+  wc.on("paint", (_ev, _dirty, image) => {
+    framesPainted++;
+    const { width, height } = image.getSize();
+    paintedBytes += width * height * 4;
+    frameBytes += width * height * 4;
+    if (frameBytes >= FRAME_COLLECT_BYTES) {
+      frameBytes = 0;
+      collect();
+    }
+    peakMainMb = Math.max(peakMainMb, Math.round(process.memoryUsage.rss() / 1048576));
+  });
+});
 electronApp.on("web-contents-created", (_e, wc) => {
   // the UI window's page only (the render host's page loads too)
   const ui = () => wc.getURL().startsWith(UI_URL);
@@ -315,6 +347,9 @@ const mountedAfter = (seen: number) =>
 // Main's work in progress, for the harness's whenSettled(): counted from before the app starts.
 const mainWork = workTracker();
 trackMainWork(mainWork, ipcMain, StateStore);
+// The project snapshots, apart: whenSettled() does not wait for them (snapshotsTaken() does).
+const snapshotWork = workTracker();
+trackSnapshots(snapshotWork, ProjectSnapshots);
 
 /**
  * The app's processes: Chromium's (browser, GPU, network service, renderers) and, on Windows, the
@@ -330,13 +365,23 @@ function appPids(): number[] {
 
 // Test-only: reads of the safe zones library answer later, as a slow disk would. A list of ms:
 // the first read waits the first value, each later read the next, the last value repeats (the
-// chooser's first open must still show the user's sets while the launch's read is out).
+// chooser's first open must still show the user's sets while the launch's read is out). "hold"
+// in place of a number: that read waits until the test lets it go (`releaseLibraryReads`), so
+// "while the launch's read is still out" never races how long the launch took.
 // Installed after trackMainWork, so it wraps outermost: the delay counts as main's work, and
 // whenSettled() waits it out.
 const libraryDelays = (process.env.KINETIC_TEST_LIBRARY_DELAY_MS ?? "")
   .split(",")
   .filter((v) => v !== "")
-  .map(Number);
+  .map((v) => (v === "hold" ? "hold" : Number(v)));
+let libraryReleased = false;
+let releaseLibrary: () => void = () => {};
+const libraryHeld = new Promise<void>((r) => {
+  releaseLibrary = () => {
+    libraryReleased = true;
+    r();
+  };
+});
 if (libraryDelays.length > 0) {
   let reads = 0;
   const handle = ipcMain.handle.bind(ipcMain);
@@ -347,7 +392,11 @@ if (libraryDelays.length > 0) {
         ? listener
         : async (...args) => {
             const ms = libraryDelays[Math.min(reads++, libraryDelays.length - 1)] ?? 0;
-            await new Promise((r) => setTimeout(r, ms));
+            if (ms === "hold") {
+              if (!libraryReleased) await libraryHeld;
+            } else {
+              await new Promise((r) => setTimeout(r, ms));
+            }
             return await listener(...args);
           },
     );
@@ -755,6 +804,9 @@ startWindowApp({
         await mainWork.idle(c.timeoutMs);
         return { started: mainWork.started(), labels: mainWork.labelsSince(c.since) };
       case "capture":
+        // what the page shows now, top layer included (a modal dialog, a popover): two frames
+        // drawn first, so the picture is never the frame from before the dialog opened
+        await framesDrawn(wc);
         return (await wc.capturePage(c.rect)).toPNG().toString("base64");
       case "resize":
         app.window.setSize(c.width, c.height);
@@ -791,6 +843,12 @@ startWindowApp({
         return { ok: true };
       case "endingNotes":
         return app.endingNotes();
+      case "releaseLibraryReads":
+        releaseLibrary();
+        return { ok: true };
+      case "snapshotsTaken":
+        await snapshotWork.idle(c.timeoutMs);
+        return { ok: true };
       // a second launch's hand-over as main hears it (the event a real one sends, at a moment the
       // test picks: app-shell and app-ending-window send real ones)
       case "launchArrives":
@@ -874,6 +932,13 @@ startWindowApp({
         return wc.getBackgroundThrottling();
       case "win":
         return await winStep(c.key, c.op);
+      case "frames":
+        return {
+          painted: framesPainted,
+          bytes: paintedBytes,
+          mainMb: Math.round(process.memoryUsage.rss() / 1048576),
+          peakMainMb,
+        };
       case "quit":
         throw new Error("quit is answered by the app's quit itself");
     }
@@ -941,3 +1006,15 @@ startWindowApp({
     send({ ready: true, pids: appPids() });
   });
 });
+
+/** Resolves once the page has drawn two frames since the call (at most ~1 s: a page that draws
+    none, hidden or gone, is captured as it is). */
+async function framesDrawn(wc: Electron.WebContents): Promise<void> {
+  try {
+    await wc.executeJavaScript(
+      "new Promise((done) => { AbortSignal.timeout(1000).addEventListener('abort', () => done(0)); requestAnimationFrame(() => requestAnimationFrame(() => done(0))); })",
+    );
+  } catch {
+    // no page to wait for: capture what there is
+  }
+}

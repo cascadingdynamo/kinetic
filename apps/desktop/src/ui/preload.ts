@@ -1,6 +1,11 @@
 /** Sandboxed preload of the UI window: the only door from the page to the app (`window.kinetic`). */
 import { contextBridge, ipcRenderer, webUtils } from "electron";
-import type { KineticBridge, OpenFailure, ProjectPayload } from "../shared/bridge.js";
+import type {
+  KineticBridge,
+  OpenFailure,
+  ProjectOutsideChange,
+  ProjectPayload,
+} from "../shared/bridge.js";
 import { DIAGNOSTICS_CHANNEL, DIAGNOSTICS_WORKER_CHANNEL } from "../shared/diagnostics-channel.js";
 import { factsFromArgv } from "../shared/machine-facts.js";
 import type { Notice } from "../shared/notices.js";
@@ -80,13 +85,18 @@ const bridge: KineticBridge = {
   },
   output: {
     append: (entry) => ipcRenderer.invoke("output:append", entry),
+    onLine(cb) {
+      const on = (_e: unknown, line: unknown) => cb(line);
+      ipcRenderer.on("output:line", on);
+      return () => ipcRenderer.off("output:line", on);
+    },
   },
   window: {
     setZoom: (factor) => ipcRenderer.invoke("window:setZoom", factor),
     setFullScreen: (on) => ipcRenderer.invoke("window:setFullScreen", on),
     isFullScreen: () => ipcRenderer.invoke("window:isFullScreen"),
     setTitle: (title) => ipcRenderer.invoke("window:setTitle", title),
-    setCloseHeld: (held) => ipcRenderer.invoke("window:setCloseHeld", held),
+    setCloseHeld: (held, unsaved) => ipcRenderer.invoke("window:setCloseHeld", held, unsaved),
     onCloseBlocked(cb) {
       const on = (_e: unknown, key?: unknown) => cb(typeof key === "string" ? key : "main");
       ipcRenderer.on("window:closeBlocked", on);
@@ -140,6 +150,13 @@ const bridge: KineticBridge = {
         ipcRenderer.off("project:payload", on);
       };
     },
+    onOutside(cb) {
+      const on = (_e: unknown, c: ProjectOutsideChange) => cb(c);
+      ipcRenderer.on("project:outside", on);
+      return () => {
+        ipcRenderer.off("project:outside", on);
+      };
+    },
     onError(cb) {
       const on = (_e: unknown, failure: OpenFailure) => cb(failure);
       ipcRenderer.on("project:error", on);
@@ -147,13 +164,24 @@ const bridge: KineticBridge = {
         ipcRenderer.off("project:error", on);
       };
     },
+    onOpenRequested(cb) {
+      const on = (_e: unknown, dir: unknown) => {
+        if (typeof dir === "string") cb(dir);
+      };
+      ipcRenderer.on("project:openRequested", on);
+      return () => {
+        ipcRenderer.off("project:openRequested", on);
+      };
+    },
     revealFolder: () => ipcRenderer.invoke("project:revealFolder"),
     openInEditor: (file, line) => ipcRenderer.invoke("project:openInEditor", file, line),
     locateClip: (clip) => ipcRenderer.invoke("project:locateClip", clip),
     // Only the path of a file the user dropped; the page never gets other file access.
     pathForFile: (file) => webUtils.getPathForFile(file),
-    applyOperation: (call, exact) => ipcRenderer.invoke("project:applyOperation", call, exact),
+    applyBatch: (calls, meta) => ipcRenderer.invoke("project:applyBatch", calls, meta),
+    publishComponents: (dir, components) => ipcRenderer.send("project:components", dir, components),
     localPrefs: () => ipcRenderer.invoke("project:localPrefs"),
+    snapshotCount: () => ipcRenderer.invoke("project:snapshotCount"),
     setLocalPref: (id, value) => ipcRenderer.invoke("project:setLocalPref", id, value),
   },
 };

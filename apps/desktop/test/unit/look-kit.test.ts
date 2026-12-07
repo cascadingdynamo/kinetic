@@ -878,10 +878,7 @@ export function foreignClassFindings(
 }
 
 /** Opt-outs: a class that is truly another folder's contract. Reason required; stale ones fail. */
-const FOREIGN_CLASS_OPT_OUTS: Record<string, OptOut> = {
-  'commands/ShortcutList.tsx: <p className="k-palette-empty">{t("shortcuts.none")}</p>':
-    "#204: ShortcutList shows the kit's EmptyState instead (b729e672 on fix/bug-batch-215-206-204); this entry goes stale once that is merged",
-};
+const FOREIGN_CLASS_OPT_OUTS: Record<string, OptOut> = {};
 
 const KIT_CSS_OPT_OUTS: Record<string, OptOut> = {
   "layout/layout.css: body.k-dragging, body.k-dragging *":
@@ -1556,6 +1553,8 @@ const RESTYLE_OPT_OUTS: Record<string, OptOut> = {
   "shell/shell.css: .k-start-recent-item":
     "RowButton has no look of its own by design: the caller lays out the row it wraps",
   "panels/checks.css: .k-check-row--press":
+    "RowButton has no look of its own by design: the caller lays out the row it wraps",
+  "panels/history/history.css: .k-history-cells":
     "RowButton has no look of its own by design: the caller lays out the row it wraps",
   "shell/shell.css: .k-start-notice":
     "an overlay Notice under the start actions: its width is the space it is placed in, so nothing shifts",

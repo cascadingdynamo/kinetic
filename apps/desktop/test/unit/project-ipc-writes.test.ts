@@ -1,25 +1,28 @@
 /**
- * `project:applyOperation` in main (`ipc.ts`) writes only to the project open when the call
+ * `project:applyBatch` in main (`ipc.ts`) writes only to the project open when the call
  * arrived (hard rule 3). A change asked for while project A was open, still queued behind an
  * earlier write when A is closed and the same folder opened again, belongs to no history of the
  * new open (the page cleared it), so it is refused as "no project", never written where no Undo
  * can take it back. The project session and the file write are faked; the handlers are real.
  */
-import { mkdtempSync, rmSync } from "node:fs";
+
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { whenBackupsWritten } from "../../src/main/keyed-file.js";
+import { listSnapshots, snapshotName } from "../../src/main/snapshots.js";
 
 type Handler = (e: unknown, ...args: unknown[]) => unknown;
 const handlers = new Map<string, Handler>();
+const listeners = new Map<string, Handler>();
 
 vi.mock("electron", () => ({
   ipcMain: {
     handle: (channel: string, fn: Handler) => handlers.set(channel, fn),
     removeHandler: (channel: string) => handlers.delete(channel),
-    on: () => {},
-    removeAllListeners: () => {},
+    on: (channel: string, fn: Handler) => listeners.set(channel, fn),
+    removeAllListeners: (channel: string) => listeners.delete(channel),
   },
   BrowserWindow: { fromWebContents: () => undefined },
   clipboard: { writeText: () => {} },
@@ -27,17 +30,31 @@ vi.mock("electron", () => ({
   shell: {},
 }));
 
+/** Where the open session tells of another program's save (`tellOutside` in a test). */
+let tellOutside: (c: unknown) => void = () => {};
+
 /** A session that opens at once (no bundling) and counts its writes as the real one does. */
 vi.mock("../../src/main/project-session.js", () => {
   class FakeSession {
     private writes = 0;
     constructor(readonly dir: string) {}
-    static async open(dir: string, send: (p: unknown) => void) {
+    static async open(
+      dir: string,
+      send: (p: unknown) => void,
+      o: { onOutside?: (c: unknown) => void } = {},
+    ) {
       send({ dir, name: "p", load: {}, problems: [], changed: [], reason: "open", writes: 0 });
-      return new FakeSession(dir);
+      const s = new FakeSession(dir);
+      tellOutside = (c) => o.onOutside?.({ ...(c as object), write: ++s.writes });
+      return s;
     }
+    /** project.json as the open read it (a test's own bytes, so they differ from the file). */
+    readonly openedBytes = Buffer.from('{ "schemaVersion": 2, "read": "at open" }');
     noteWrite() {
       return ++this.writes;
+    }
+    writeWatch() {
+      return { read: () => {}, wrote: () => this.noteWrite() };
     }
     close() {}
   }
@@ -48,31 +65,75 @@ vi.mock("../../src/main/project-session.js", () => {
 const writes: { dir: string; finish: () => void }[] = [];
 /** Calls waiting for the n-th write to start (`writeStarted`). */
 const reached: { n: number; go: () => void }[] = [];
+/** The component table each write ran with (its context's `components`). */
+const tables: unknown[] = [];
+/** Each write's context (the ids it makes) and calls. */
+const contexts: { newId(p: string): string }[] = [];
+const batches: unknown[][] = [];
+/** The exact bytes' hashes each write was given (its third argument after the calls). */
+const exacts: unknown[] = [];
+/** Each write's options (its eighth argument: flip, unheard, beforeWrite). */
+const options: {
+  flip?: boolean;
+  unheard?: unknown[];
+  beforeWrite?: (w: { bytes: Buffer; upgrade: boolean }) => Promise<void>;
+}[] = [];
+/** What the next writes answer (default: one pref undo, one value touched, written). */
+const answers: unknown[] = [];
+const EXACT = { before: "a".repeat(64), after: "b".repeat(64) };
+const PREF_UNDO = { type: "setProjectPref", payload: { id: "a.b.c" } };
 vi.mock("../../src/main/project-write.js", () => ({
   forgetProjectBytes: vi.fn(),
-  applyProjectOperation: vi.fn(
-    (dir: string) =>
+  outsideExact: () => EXACT,
+  applyProjectBatch: vi.fn(
+    (dir: string, calls: unknown[], ...rest: unknown[]) =>
       new Promise((resolve) => {
-        writes.push({
-          dir,
-          finish: () => resolve({ inverse: { type: "setProjectPref", payload: { id: "a.b.c" } } }),
-        });
+        const ctx = rest[3] as { components?: unknown; newId(p: string): string };
+        const watch = rest[4] as { wrote(b: Buffer): number } | undefined;
+        exacts.push(rest[2]);
+        options.push((rest[5] ?? {}) as (typeof options)[number]);
+        tables.push(ctx?.components);
+        contexts.push(ctx);
+        batches.push(calls);
+        const answer = answers.shift() ?? {
+          inverse: [PREF_UNDO],
+          touched: [{ path: ["prefs"] }],
+          exact: EXACT,
+        };
+        // a written answer is numbered by the session, as the real write's watch does
+        const written = (a: unknown) =>
+          typeof a === "object" && a !== null && "exact" in a
+            ? { ...a, write: watch?.wrote(Buffer.alloc(0)) }
+            : a;
+        writes.push({ dir, finish: () => resolve(written(answer)) });
         for (const r of reached.filter((r) => r.n <= writes.length)) r.go();
       }),
   ),
 }));
 
+/** What main recorded for crash reports. */
+const recorded: unknown[] = [];
 const { registerBridgeHandlers } = await import("../../src/main/ipc.js");
 const { SettingsService, SettingsStores } = await import("../../src/main/settings.js");
 
 let home: string;
 let project: string;
 let dispose: () => void;
+/** Resolves once the snapshots asked for so far have ended. */
+let snapshotsTaken: () => Promise<void>;
+/** Main's own open request (launch folder, second launch, last project). */
+let openFolder: (dir: string, o?: { restore?: boolean }) => void;
 /** What the restart service did, in order; `restartSave` is its save (set per test). */
 const steps: string[] = [];
 let restartSave: (open: { writesDone: () => Promise<void> }) => Promise<void> = async () => {};
 const mainFrame = {};
-const wc = { mainFrame, isDestroyed: () => false, send: () => {} };
+/** What main sent the page, in order. */
+const sent: { channel: string; data: unknown }[] = [];
+const wc = {
+  mainFrame,
+  isDestroyed: () => false,
+  send: (channel: string, data: unknown) => void sent.push({ channel, data }),
+};
 const ui = { sender: wc, senderFrame: mainFrame };
 const call = (channel: string, ...args: unknown[]) => {
   const h = handlers.get(channel);
@@ -90,10 +151,19 @@ const turn = async () => {
 
 beforeEach(async () => {
   handlers.clear();
+  listeners.clear();
+  tables.length = 0;
+  contexts.length = 0;
+  batches.length = 0;
+  exacts.length = 0;
+  options.length = 0;
+  answers.length = 0;
+  recorded.length = 0;
   steps.length = 0;
   restartSave = async () => {};
   writes.length = 0;
   reached.length = 0;
+  sent.length = 0;
   home = mkdtempSync(join(tmpdir(), "kinetic-ipc-writes-"));
   project = mkdtempSync(join(tmpdir(), "kinetic-ipc-project-"));
   const service = new SettingsService(await SettingsStores.load(home, {}));
@@ -105,20 +175,25 @@ beforeEach(async () => {
       await restartSave(open);
       return undefined;
     },
+    diagnostics: { log: () => {}, recordOperation: (op: unknown) => recorded.push(op) } as never,
   });
   dispose = () => h.dispose();
+  snapshotsTaken = () => h.whenSnapshotsTaken();
+  openFolder = (dir, o) => h.openFolder(dir, o);
 });
 afterEach(async () => {
+  // a snapshot still running writes into the folder removed below
+  await snapshotsTaken();
   dispose();
   await whenBackupsWritten();
   rmSync(home, { recursive: true, force: true });
   rmSync(project, { recursive: true, force: true });
 });
 
-describe("project:applyOperation and the open project", () => {
+describe("project:applyBatch and the open project", () => {
   it("each write is numbered within its open", async () => {
     expect(await call("project:open", project)).toEqual({ ok: true });
-    const first = call("project:applyOperation", set(1));
+    const first = call("project:applyBatch", [set(1)], { by: "you" });
     await writeStarted(1);
     writes[0]?.finish();
     expect(await first).toMatchObject({ write: 1 });
@@ -126,10 +201,10 @@ describe("project:applyOperation and the open project", () => {
 
   it("a change asked for before the same folder was opened again is refused, not written", async () => {
     expect(await call("project:open", project)).toEqual({ ok: true });
-    const first = call("project:applyOperation", set(1));
+    const first = call("project:applyBatch", [set(1)], { by: "you" });
     await writeStarted(1);
     // asked while the first open is current, queued behind the first write
-    const second = call("project:applyOperation", set(2));
+    const second = call("project:applyBatch", [set(2)], { by: "you" });
     await turn();
     await call("project:close");
     expect(await call("project:open", project)).toEqual({ ok: true });
@@ -157,7 +232,7 @@ describe("app:restart and the writes around it", () => {
     await turn();
     expect(steps).toEqual(["saved"]);
     // an edit (an agent's, a late keystroke) arrives mid-save: it is taken, not lost
-    const edit = call("project:applyOperation", set(1));
+    const edit = call("project:applyBatch", [set(1)], { by: "you" });
     await turn();
     await expect(call("settings:set", "user", "kinetic.output.runsKept", 20)).rejects.toThrow(
       "Kinetic is restarting",
@@ -180,5 +255,431 @@ describe("app:restart and the writes around it", () => {
     await expect(
       call("settings:set", "user", "kinetic.output.runsKept", 20),
     ).resolves.not.toThrow();
+  });
+});
+
+describe("the component table the page publishes (spec §4.1)", () => {
+  const box = { Box: { props: { size: { kind: "number", animatable: true, default: 0 } } } };
+  const publish = (dir: unknown, components: unknown) =>
+    listeners.get("project:components")?.(ui, dir, components);
+  const written = async (n: number) => {
+    const r = call("project:applyBatch", [set(n)], { by: "you" });
+    await writeStarted(n);
+    writes[n - 1]?.finish();
+    await r;
+    return tables[n - 1] as ReadonlyMap<string, unknown> | null | undefined;
+  };
+
+  it("operations run with the open project's latest table, null before it and after a failed build", async () => {
+    expect(await call("project:open", project)).toEqual({ ok: true });
+    expect(await written(1)).toBeNull();
+    publish(project, box);
+    expect([...((await written(2))?.keys() ?? [])]).toEqual(["Box"]);
+    publish(project, null);
+    expect(await written(3)).toBeNull();
+  });
+
+  // review r3 R-m3: the page runs each change with the table it has when it asks, and its
+  // messages reach main in order, so main takes the table when the change arrives, not when
+  // its queued turn comes (a table published meanwhile would make main's write differ: a jump)
+  it("a change queued behind another runs with the table of when it was asked, as the page ran it", async () => {
+    expect(await call("project:open", project)).toEqual({ ok: true });
+    publish(project, box);
+    const first = call("project:applyBatch", [set(1)], { by: "you" });
+    await writeStarted(1);
+    const second = call("project:applyBatch", [set(2)], { by: "you" });
+    await turn();
+    // the Preview builds again and its components fail: a new table, after the second was asked
+    publish(project, null);
+    writes[0]?.finish();
+    await first;
+    await writeStarted(2);
+    writes[1]?.finish();
+    await second;
+    expect([...((tables[1] as ReadonlyMap<string, unknown> | null)?.keys() ?? [])]).toEqual([
+      "Box",
+    ]);
+  });
+
+  it("a table for another folder, or from another window, is ignored; a new open starts with none", async () => {
+    expect(await call("project:open", project)).toEqual({ ok: true });
+    publish(join(project, "other"), box);
+    expect(await written(1)).toBeNull();
+    listeners.get("project:components")?.({ sender: {}, senderFrame: {} }, project, box);
+    expect(await written(2)).toBeNull();
+    publish(project, box);
+    expect(await call("project:open", project)).toEqual({ ok: true });
+    expect(await written(3)).toBeNull();
+  });
+});
+
+describe("main hands out the undo calls (#205)", () => {
+  const restore = {
+    type: "restoreValue",
+    payload: { clip: "c1", path: ["props", "size"], value: 3, index: 0 },
+  };
+  /** Writes `calls` and lets the write finish; resolves with the answer. */
+  const write = async (calls: unknown[], meta: object = { by: "you" }) => {
+    const n = writes.length + 1;
+    const r = call("project:applyBatch", calls, meta);
+    await writeStarted(n);
+    writes[n - 1]?.finish();
+    return r;
+  };
+
+  it("an internal operation main didn't issue is refused before anything is written", async () => {
+    expect(await call("project:open", project)).toEqual({ ok: true });
+    await expect(call("project:applyBatch", [restore], { by: "you" })).rejects.toThrow(
+      /internal operation/,
+    );
+    await expect(
+      call("project:applyBatch", [{ type: "replaceDocument", payload: { doc: {} } }], {
+        by: "agent:test",
+      }),
+    ).rejects.toThrow(/internal operation/);
+    expect(writes).toHaveLength(0);
+  });
+
+  it("the undo calls a write answered with may be run, until the project closes", async () => {
+    expect(await call("project:open", project)).toEqual({ ok: true });
+    answers.push({
+      inverse: [restore],
+      touched: [{ clip: "c1", path: ["props", "size"] }],
+      exact: EXACT,
+    });
+    await write([{ type: "setProp", payload: { clip: "c1", path: ["props", "size"], value: 9 } }]);
+    expect(await write([restore], { by: "you", step: "undo" })).toMatchObject({ write: 2 });
+    await call("project:close");
+    expect(await call("project:open", project)).toEqual({ ok: true });
+    await expect(call("project:applyBatch", [restore], { by: "you" })).rejects.toThrow(
+      /internal operation/,
+    );
+  });
+
+  it("the undo of removing an asset that holds a -0 gets through: main checks it as project JSON (#264)", async () => {
+    expect(await call("project:open", project)).toEqual({ ok: true });
+    const putBack = {
+      type: "restoreAsset",
+      payload: { assets: [{ asset: { id: "a1", type: "image", path: "a.png", w: -0 }, index: 0 }] },
+    };
+    answers.push({ inverse: [putBack], touched: [{ path: ["assets"] }], exact: EXACT });
+    await write([{ type: "removeAsset", payload: { asset: "a1" } }]);
+    expect(await write([putBack], { by: "you", step: "undo" })).toMatchObject({ write: 2 });
+    // and a batch nested too deep is still refused plainly, before anything is written
+    const n = 100_000;
+    const deep = JSON.parse(`${"[".repeat(n)}${"]".repeat(n)}`) as unknown;
+    await expect(
+      call(
+        "project:applyBatch",
+        [{ type: "setProp", payload: { clip: "c1", path: ["props", "x"], value: deep } }],
+        { by: "you" },
+      ),
+    ).rejects.toThrow(/nested too deep/);
+    expect(writes).toHaveLength(2);
+  });
+
+  it("an undo is given the outside saves the page hadn't heard of when it asked (heard)", async () => {
+    expect(await call("project:open", project)).toEqual({ ok: true });
+    answers.push({
+      inverse: [restore],
+      touched: [{ clip: "c1", path: ["props", "size"] }],
+      exact: EXACT,
+    });
+    await write([{ type: "setProp", payload: { clip: "c1", path: ["props", "size"], value: 9 } }]);
+    const touched = [{ clip: "c1", path: ["props", "size"] }];
+    const undoTheirs = { type: "replaceDocument", payload: { doc: { schemaVersion: 2 } } };
+    tellOutside({ inverse: [undoTheirs], touched }); // write 2
+    answers.push({ problem: { key: "project.write.changedOutside" }, reason: "theirs" });
+    // asked before the page heard of write 2: main hands the writer that save's values
+    await write([restore], { by: "you", step: "undo", heard: 1 });
+    expect(options.at(-1)).toMatchObject({ flip: true, unheard: touched });
+    // asked after: nothing it hasn't heard of
+    await write([restore], { by: "you", step: "undo", heard: 2 });
+    expect(options.at(-1)).toMatchObject({ flip: true, unheard: [] });
+  });
+
+  it("a Retry of a kept change is given them too: never written over a save the page hasn't heard of", async () => {
+    expect(await call("project:open", project)).toEqual({ ok: true });
+    const touched = [{ path: ["prefs", "a.b.c"] }];
+    tellOutside({ inverse: [], touched }); // write 1
+    answers.push({ problem: { key: "project.write.changedOutside" }, reason: "theirs" });
+    await write([set(1)], { by: "you", step: "change", retry: true, heard: 0 });
+    expect(options.at(-1)).toMatchObject({ flip: true, unheard: touched });
+    // an ordinary change is never refused so
+    await write([set(2)], { by: "you", step: "change", heard: 0 });
+    expect(options.at(-1)).toMatchObject({ flip: false });
+  });
+
+  it("heard must be a write number", async () => {
+    expect(await call("project:open", project)).toEqual({ ok: true });
+    await expect(call("project:applyBatch", [set(1)], { by: "you", heard: -1 })).rejects.toThrow(
+      /heard/,
+    );
+  });
+
+  it("another program's save is told to the page, numbered, and its undo may be run once told", async () => {
+    expect(await call("project:open", project)).toEqual({ ok: true });
+    const undo = { type: "replaceDocument", payload: { doc: { schemaVersion: 2 } } };
+    await expect(call("project:applyBatch", [undo], { by: "outside" })).rejects.toThrow(
+      /internal operation/,
+    );
+    const touched = [
+      { path: ["settings", "fps"] },
+      { clip: "c1", path: ["from"] },
+      { path: ["tracks", "t1", "name"] },
+    ];
+    tellOutside({ before: Buffer.from("a"), after: Buffer.from("b"), inverse: [undo], touched });
+    expect(sent.filter((m) => m.channel === "project:outside").map((m) => m.data)).toEqual([
+      { write: 1, inverse: [undo], touched, exact: EXACT },
+    ]);
+    // the record says what happened: another program's save, and what it touched (not its undo)
+    expect(recorded.at(-1)).toEqual({
+      op: "outsideSave",
+      ids: ["c1", "t1"],
+      by: "outside",
+      step: "change",
+    });
+    // its undo is a write main issued, numbered after it
+    expect(await write([undo], { by: "outside", step: "undo" })).toMatchObject({ write: 2 });
+  });
+
+  it("an unknown operation, a malformed batch or meta is refused", async () => {
+    expect(await call("project:open", project)).toEqual({ ok: true });
+    await expect(
+      call("project:applyBatch", [{ type: "nope", payload: {} }], { by: "you" }),
+    ).rejects.toThrow();
+    await expect(call("project:applyBatch", [], { by: "you" })).rejects.toThrow();
+    await expect(call("project:applyBatch", set(1), { by: "you" })).rejects.toThrow();
+    await expect(call("project:applyBatch", [set(1)], { by: "me!" })).rejects.toThrow();
+    await expect(call("project:applyBatch", [set(1)], { by: "you", ids: [1] })).rejects.toThrow();
+    expect(writes).toHaveLength(0);
+  });
+});
+
+describe("what a write answers and records", () => {
+  it("the ids the page made are the ones main's write makes", async () => {
+    expect(await call("project:open", project)).toEqual({ ok: true });
+    const r = call("project:applyBatch", [set(1)], { by: "you", ids: ["c_abc12345", "k_zz"] });
+    await writeStarted(1);
+    expect(contexts[0]?.newId("c")).toBe("c_abc12345");
+    expect(contexts[0]?.newId("k")).toBe("k_zz");
+    expect(contexts[0]?.newId("c")).toMatch(/^c_[0-9a-z]{8}$/);
+    writes[0]?.finish();
+    await r;
+  });
+
+  it("a written change is recorded for crash reports: types, ids and source, never values", async () => {
+    expect(await call("project:open", project)).toEqual({ ok: true });
+    const r = call(
+      "project:applyBatch",
+      [{ type: "setProp", payload: { clip: "c1", path: ["props", "text"], value: "private" } }],
+      { by: "agent:test", step: "change" },
+    );
+    await writeStarted(1);
+    writes[0]?.finish();
+    await r;
+    expect(recorded).toEqual([{ op: "setProp", ids: ["c1"], by: "agent:test", step: "change" }]);
+  });
+
+  it("a batch that changed nothing has no write number and records nothing", async () => {
+    expect(await call("project:open", project)).toEqual({ ok: true });
+    answers.push({ inverse: [PREF_UNDO], touched: [] });
+    const r = call("project:applyBatch", [set(1)], { by: "you" });
+    await writeStarted(1);
+    writes[0]?.finish();
+    const answer = await r;
+    expect(answer).toEqual({ inverse: [PREF_UNDO], touched: [] });
+    expect(recorded).toEqual([]);
+  });
+});
+
+describe("issued writes only (#205, Task 18 fix round 1)", () => {
+  const restore = {
+    type: "restoreValue",
+    payload: { clip: "c1", path: ["props", "size"], value: 3, index: 0 },
+  };
+  const change = { type: "setProp", payload: { clip: "c1", path: ["props", "size"], value: 9 } };
+  const OTHER = { before: "c".repeat(64), after: "d".repeat(64) };
+  const write = async (calls: unknown[], meta: object = { by: "you" }) => {
+    const n = writes.length + 1;
+    const r = call("project:applyBatch", calls, meta);
+    await writeStarted(n);
+    writes[n - 1]?.finish();
+    return r;
+  };
+  const issueRestore = async () => {
+    answers.push({
+      inverse: [restore],
+      touched: [{ clip: "c1", path: ["props", "size"] }],
+      exact: EXACT,
+    });
+    await write([change]);
+  };
+
+  it("bytes to put back verbatim are honoured only with the undo batch they were issued with", async () => {
+    expect(await call("project:open", project)).toEqual({ ok: true });
+    // a public change claiming remembered bytes: written as the change, never as those bytes
+    await write([set(1)], { by: "you", exact: EXACT });
+    expect(exacts.at(-1)).toBeUndefined();
+    await issueRestore();
+    // the issued undo with other bytes' hashes: run as the operation
+    await write([restore], { by: "you", step: "undo", exact: OTHER });
+    expect(exacts.at(-1)).toBeUndefined();
+    await issueRestore();
+    await write([restore], { by: "you", step: "undo", exact: EXACT });
+    expect(exacts.at(-1)).toEqual(EXACT);
+  });
+
+  it("an issued call is used up by its write: sent again, it is refused", async () => {
+    expect(await call("project:open", project)).toEqual({ ok: true });
+    await issueRestore();
+    await write([restore], { by: "you", step: "undo" });
+    await expect(call("project:applyBatch", [restore], { by: "you" })).rejects.toThrow(
+      /internal operation/,
+    );
+    // issued twice, it may run twice
+    await issueRestore();
+    await issueRestore();
+    await write([restore], { by: "you", step: "undo" });
+    await write([restore], { by: "you", step: "undo" });
+    await expect(call("project:applyBatch", [restore], { by: "you" })).rejects.toThrow(
+      /internal operation/,
+    );
+  });
+
+  it("one issued undo sent twice at once runs once (fix round 2)", async () => {
+    expect(await call("project:open", project)).toEqual({ ok: true });
+    await issueRestore();
+    const n = writes.length + 1;
+    const first = call("project:applyBatch", [restore], { by: "you", step: "undo" });
+    const second = call("project:applyBatch", [restore], { by: "you", step: "undo" });
+    await writeStarted(n);
+    writes[n - 1]?.finish();
+    await first;
+    await expect(second).rejects.toThrow(/internal operation/);
+    expect(writes).toHaveLength(n);
+  });
+
+  it("an issued undo that changed nothing is used up too (fix round 2)", async () => {
+    expect(await call("project:open", project)).toEqual({ ok: true });
+    await issueRestore();
+    answers.push({ inverse: [restore], touched: [] });
+    await write([restore], { by: "you", step: "undo" });
+    // its own undo (the same call) is issued again, the one it ran is spent: once, not twice
+    await expect(call("project:applyBatch", [restore, restore], { by: "you" })).rejects.toThrow(
+      /internal operation/,
+    );
+  });
+
+  it("a batch naming one issued call twice is refused", async () => {
+    expect(await call("project:open", project)).toEqual({ ok: true });
+    await issueRestore();
+    await expect(call("project:applyBatch", [restore, restore], { by: "you" })).rejects.toThrow(
+      /internal operation/,
+    );
+  });
+
+  it("an open during a write: that write's undo calls belong to no later open", async () => {
+    expect(await call("project:open", project)).toEqual({ ok: true });
+    answers.push({
+      inverse: [restore],
+      touched: [{ clip: "c1", path: ["props", "size"] }],
+      exact: EXACT,
+    });
+    const first = call("project:applyBatch", [change], { by: "you" });
+    await writeStarted(1);
+    expect(await call("project:open", project)).toEqual({ ok: true });
+    writes[0]?.finish();
+    await first;
+    await expect(call("project:applyBatch", [restore], { by: "you" })).rejects.toThrow(
+      /internal operation/,
+    );
+  });
+});
+
+describe("snapshots of the open project (plan Task 21)", () => {
+  const outputLines = () => sent.filter((m) => m.channel === "output:line").map((m) => m.data);
+
+  it("opening a project takes one; the newest N are kept, as its .kinetic/prefs.json says", async () => {
+    writeFileSync(join(project, "project.json"), '{ "schemaVersion": 2 }');
+    mkdirSync(join(project, ".kinetic", "snapshots", snapshotName(1, 1000)), { recursive: true });
+    mkdirSync(join(project, ".kinetic", "snapshots", snapshotName(2, 2000)));
+    writeFileSync(
+      join(project, ".kinetic", "prefs.json"),
+      JSON.stringify({ version: 2, values: { "kinetic.project.snapshotsKept": 2 } }),
+    );
+    expect(await call("project:open", project)).toEqual({ ok: true });
+    await snapshotsTaken();
+    const names = await listSnapshots(project);
+    expect(names).toHaveLength(2);
+    expect(names[0]).toBe(snapshotName(2, 2000));
+    // what the Snapshots Kept guard asks before a lower count deletes some
+    expect(await call("project:snapshotCount")).toBe(2);
+    expect(outputLines()).toEqual([]);
+  });
+
+  it("the open snapshot holds project.json as the open read it, not as it is later", async () => {
+    writeFileSync(join(project, "project.json"), '{ "schemaVersion": 2, "saved": "after" }');
+    expect(await call("project:open", project)).toEqual({ ok: true });
+    await snapshotsTaken();
+    const [name] = await listSnapshots(project);
+    expect(
+      readFileSync(join(project, ".kinetic", "snapshots", name as string, "project.json"), "utf8"),
+    ).toBe('{ "schemaVersion": 2, "read": "at open" }');
+  });
+
+  it("each write gets the open project's snapshot step", async () => {
+    writeFileSync(join(project, "project.json"), '{ "schemaVersion": 1 }');
+    expect(await call("project:open", project)).toEqual({ ok: true });
+    await snapshotsTaken();
+    const edit = call("project:applyBatch", [set(1)], { by: "you" });
+    await writeStarted(1);
+    // a migration write: the writer hands it the bytes it read
+    await options[0]?.beforeWrite?.({ bytes: Buffer.from("v1 bytes"), upgrade: true });
+    writes[0]?.finish();
+    expect(await edit).toMatchObject({ write: 1 });
+    // taken beside the write, never inside its lock
+    await snapshotsTaken();
+    expect(await listSnapshots(project)).toHaveLength(2);
+  });
+
+  it("one that can't be taken is one Output line; the change is still written", async () => {
+    writeFileSync(join(project, "project.json"), '{ "schemaVersion": 2 }');
+    writeFileSync(join(project, ".kinetic"), "a file in the way");
+    expect(await call("project:open", project)).toEqual({ ok: true });
+    await snapshotsTaken();
+    expect(outputLines()).toEqual([
+      {
+        level: "warn",
+        source: "Project",
+        text: "Snapshot not taken: .kinetic is a file, not a folder",
+      },
+    ]);
+    const edit = call("project:applyBatch", [set(1)], { by: "you" });
+    await writeStarted(1);
+    await options[0]?.beforeWrite?.({ bytes: Buffer.from("{}"), upgrade: true });
+    writes[0]?.finish();
+    expect(await edit).toMatchObject({ write: 1 });
+    await snapshotsTaken();
+    expect(outputLines()).toHaveLength(2);
+  });
+});
+
+describe("an open main is asked for while the page runs (a second launch, Task 20 review)", () => {
+  it("goes to the page, which opens it as its own Open does (asking about unsaved changes)", async () => {
+    expect(await call("project:open", project)).toEqual({ ok: true });
+    listeners.get("project:listening")?.({ sender: wc });
+    sent.length = 0;
+    openFolder("/somewhere/else");
+    await turn();
+    expect(sent).toEqual([{ channel: "project:openRequested", data: "/somewhere/else" }]);
+  });
+
+  it("before the page listens, it waits and opens when the page starts, as before", async () => {
+    openFolder(project);
+    await turn();
+    expect(sent.filter((m) => m.channel === "project:openRequested")).toEqual([]);
+    listeners.get("project:listening")?.({ sender: wc });
+    await vi.waitFor(() => expect(sent.some((m) => m.channel === "project:payload")).toBe(true));
   });
 });

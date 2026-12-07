@@ -99,6 +99,11 @@ export const menus = {
     slot: "menu",
     note: "File menu item and command: shows the project's folder in the system's file manager.",
   },
+  "command.project.retrySave": {
+    text: "Retry Save",
+    slot: "menu",
+    note: "File menu item and command, shown while changes couldn't be saved to project.json (a full or read-only disk, a busy file, a missing folder): writes them again, in order. The error toast names it ('…, then choose Retry Save.'), so keep the two the same.",
+  },
   "command.file.openRecent": {
     text: "Open Recent: {project}",
     slot: "menu",
@@ -211,6 +216,11 @@ export const menus = {
     text: "{project} (Errors) – Kinetic",
     slot: "title",
     note: "Window title while the open project has errors (Live Checks lists them); {project} is its folder name.",
+  },
+  "app.window.titleUnsaved": {
+    text: "{project} (Not Saved) – Kinetic",
+    slot: "title",
+    note: "Window title while changes on screen couldn't be saved to project.json (a full or read-only disk, a busy file, a missing folder), as office apps mark an unsaved document; {project} is its folder name. Shown instead of the errors title. The status bar shows the same state as a badge.",
   },
   "app.window.titleReadOnly": {
     text: "{project} (Read-Only) – Kinetic",

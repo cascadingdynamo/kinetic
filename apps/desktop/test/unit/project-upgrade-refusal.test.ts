@@ -6,6 +6,7 @@ import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { EXAMPLE_SOURCE } from "../helpers/example.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
 
 vi.mock("@kinetic/project", async (importOriginal) => {
@@ -25,10 +26,7 @@ vi.mock("@kinetic/project", async (importOriginal) => {
 
 const { applyProjectOperation } = await import("../../src/main/project-write.js");
 
-const V1 = readFileSync(
-  join(dirname(fileURLToPath(import.meta.url)), "../../../../examples/hello-short/project.json"),
-  "utf8",
-);
+const V1 = readFileSync(join(EXAMPLE_SOURCE, "project.json"), "utf8");
 
 const dirs: string[] = [];
 afterEach(async () => {
@@ -50,6 +48,7 @@ describe("an upgrade that can't be written", () => {
       reason: expect.stringContaining("Couldn't write the upgrade to format 2"),
     });
     expect(readFileSync(join(dir, "project.json"), "utf8")).toBe(V1);
-    expect(readdirSync(dir)).toEqual(["project.json"]);
+    // `.kinetic` holds the write lock
+    expect(readdirSync(dir).filter((n) => n !== ".kinetic")).toEqual(["project.json"]);
   });
 });

@@ -1,0 +1,146 @@
+/**
+ * Where a change can show (Task 47), from the values it touched (`touchedValues`, touched.ts):
+ * the frames to render to check it, or that it needs the whole project rendered, or only a read
+ * back. `ChangeResult.verify` (change-result.ts) is made from this and the operations' own
+ * `about.verify`.
+ *
+ * - A visual clip's value: the frames the clip covers before and after (both, so a move checks
+ *   where it left too). Its name, colour label and group draw nothing.
+ * - A track added or removed: its visual clips' frames; its name or lock draw nothing; anything
+ *   else of a visual track (hidden): its clips' frames. A track's place in the order: the project.
+ * - Settings (size, frame rate, length, background), a top-level order, the whole document: the
+ *   project.
+ * - Audio clips, assets, code files and members Kinetic doesn't draw from: a read back.
+ * - Prefs and muted checks: nothing.
+ *
+ * Ranges are inclusive (`to` is the last frame), merged where they touch, and kept inside the
+ * project's length.
+ */
+import { projectLength } from "@kinetic/engine";
+import type { ProjectDoc } from "./operations/types.js";
+import type { Touched } from "./touched.js";
+
+/** Frames `from` to `to`, both included. */
+export interface FrameRange {
+  from: number;
+  to: number;
+}
+
+export interface TouchedScope {
+  /** Something every frame may show (settings, layer order, the whole document). */
+  project: boolean;
+  /** Something no frame shows but the project holds (an asset, an audio clip): read it back. */
+  read: boolean;
+  /** The frames the change can show on, merged and in order. */
+  ranges: FrameRange[];
+}
+
+type Obj = Record<string, unknown>;
+const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** Clip members that draw nothing. */
+const CLIP_META = new Set(["name", "label", "group"]);
+/** Track members that draw nothing. */
+const TRACK_META = new Set(["name", "locked"]);
+/** Top-level members that draw nothing. */
+const SILENT = new Set(["prefs", "checks", "#order"]);
+
+interface Placed {
+  visual: boolean;
+  span: FrameRange | null;
+}
+
+/** Every clip by id: whether its track is visual, and the frames it covers. */
+function clipsOf(doc: ProjectDoc): Map<string, Placed> {
+  const out = new Map<string, Placed>();
+  for (const t of Array.isArray(doc.tracks) ? doc.tracks : []) {
+    if (!isObj(t) || !Array.isArray(t.clips)) continue;
+    for (const c of t.clips) {
+      if (!isObj(c) || typeof c.id !== "string") continue;
+      const from = Number(c.from);
+      const duration = Number(c.duration);
+      const ok = Number.isInteger(from) && Number.isInteger(duration) && duration > 0;
+      out.set(c.id, {
+        visual: t.kind === "visual",
+        span: ok ? { from, to: from + duration - 1 } : null,
+      });
+    }
+  }
+  return out;
+}
+
+function trackOf(doc: ProjectDoc, id: string): Obj | undefined {
+  const t = (Array.isArray(doc.tracks) ? doc.tracks : []).find((x) => isObj(x) && x.id === id);
+  return isObj(t) ? t : undefined;
+}
+
+/** Merges ranges that overlap or touch, in order, inside 0..`last`. */
+export function mergeRanges(ranges: readonly FrameRange[], last = Infinity): FrameRange[] {
+  const sorted = ranges
+    .map((r) => ({ from: Math.max(0, r.from), to: Math.min(last, r.to) }))
+    .filter((r) => r.to >= r.from)
+    .sort((a, b) => a.from - b.from);
+  const out: FrameRange[] = [];
+  for (const r of sorted) {
+    const prev = out.at(-1);
+    if (prev && r.from <= prev.to + 1) prev.to = Math.max(prev.to, r.to);
+    else out.push({ ...r });
+  }
+  return out;
+}
+
+/** Where the change from `before` to `after`, which touched `touched`, can show. */
+export function touchedScope(
+  before: ProjectDoc,
+  after: ProjectDoc,
+  touched: readonly Touched[],
+): TouchedScope {
+  const was = clipsOf(before);
+  const now = clipsOf(after);
+  let project = false;
+  let read = false;
+  const ranges: FrameRange[] = [];
+  const clipFrames = (id: string) => {
+    for (const p of [was.get(id), now.get(id)]) {
+      if (!p) continue;
+      if (!p.visual) read = true;
+      else if (p.span) ranges.push(p.span);
+    }
+  };
+  const trackFrames = (id: string) => {
+    for (const doc of [before, after]) {
+      const t = trackOf(doc, id);
+      if (!t) continue;
+      if (t.kind !== "visual") {
+        read = true;
+        continue;
+      }
+      const clips = Array.isArray(t.clips) ? t.clips : [];
+      if (clips.length === 0) read = true;
+      for (const c of clips) if (isObj(c) && typeof c.id === "string") clipFrames(c.id);
+    }
+  };
+  for (const t of touched) {
+    if ("file" in t) {
+      read = true;
+      continue;
+    }
+    const [head, id, member] = t.path;
+    if (t.clip !== undefined) {
+      if (head !== undefined && CLIP_META.has(head) && t.path.length === 1) continue;
+      clipFrames(t.clip);
+      continue;
+    }
+    if (head === undefined || head === "settings") project = true;
+    else if (head === "tracks") {
+      if (id === "#order") project = true;
+      else if (id === undefined) project = true;
+      else if (member === undefined) trackFrames(id);
+      else if (member === "clips" || TRACK_META.has(member)) continue;
+      else trackFrames(id);
+    } else if (!SILENT.has(head)) read = true;
+  }
+  const length = projectLength(after);
+  const last = length > 0 ? length - 1 : Infinity;
+  return { project, read, ranges: project ? [] : mergeRanges(ranges, last) };
+}

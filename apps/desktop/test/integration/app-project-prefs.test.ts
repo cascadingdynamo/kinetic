@@ -2,15 +2,16 @@
  * Project prefs in the real window (plan Task 10): a project-scope setting is written to
  * project.json as an operation, Ctrl+Z takes it back, Ctrl+Shift+Z puts it back, and the Edit menu
  * holds Undo and Redo. Ctrl+Z in a text field undoes the typing, never the project. The project is
- * a copy of hello-short in a temp folder, upgraded to format 2 first so that only the prefs change
+ * a copy of hello-short in a temp folder, upgraded to the current format first so that only the prefs change
  * (the upgrade on a first change is app-project-upgrade.test.ts).
  */
-import { cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { migrateText } from "@kinetic/project";
 import { afterEach, describe, expect, it } from "vitest";
-import { type AppHarness, clickOn, EXAMPLE_PROJECT, launchApp, press } from "./app-harness.js";
+import { copyExample } from "../helpers/example.js";
+import { type AppHarness, clickOn, launchApp, press } from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
 import { realExtraWindows } from "./extra-windows.js";
 import { openSettingsOn } from "./settings-window.js";
@@ -35,7 +36,7 @@ async function openCopy(): Promise<{ file: string; original: string; a: AppHarne
   const dir = mkdtempSync(join(tmpdir(), "kinetic-prefs-"));
   temps.push(dir);
   const proj = join(dir, "hello-short");
-  cpSync(EXAMPLE_PROJECT, proj, { recursive: true });
+  copyExample(proj);
   const file = join(proj, "project.json");
   const v2 = migrateText(readFileSync(file, "utf8"));
   if ("problem" in v2) throw new Error(v2.problem.message);
@@ -76,8 +77,14 @@ describe("project prefs, Undo and Redo", () => {
     );
     await a.waitFor("!!document.querySelector('[role=menu]')", { label: "the Edit menu opened" });
     const items = (await a.ui(menuItems)) as [string, boolean][];
-    expect(items.map(([label]) => label)).toEqual(["Undo", "Redo"]);
-    expect(items.map(([, off]) => off)).toEqual([false, true]);
+    // your track, then agents' and other programs' (plan Task 18), which has nothing yet
+    expect(items.map(([label]) => label)).toEqual([
+      "Undo",
+      "Redo",
+      "Undo Others' Change",
+      "Redo Others' Change",
+    ]);
+    expect(items.map(([, off]) => off)).toEqual([false, true, true, true]);
     press(a, "Escape");
     await a.waitFor("!document.querySelector('[role=menu]')", { label: "the menu closed" });
     await a.settle();

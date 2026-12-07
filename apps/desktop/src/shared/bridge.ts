@@ -4,8 +4,9 @@
  * so it holds types only (no Node, no electron).
  */
 
-import type { OperationCall, Problem } from "@kinetic/project";
+import type { OperationCall, Problem, Touched } from "@kinetic/project";
 import type { CrashReport, CrashSummary } from "../diagnostics/index.js";
+import type { ComponentInfo } from "../worker/describe-components.js";
 import type { DiagMessage, LoadPayload } from "../worker/protocol.js";
 import type { MachineFacts } from "./machine-facts.js";
 import type { Notice } from "./notices.js";
@@ -29,6 +30,61 @@ export interface ProjectWriteExact {
   after: string;
 }
 
+/** Who asked for a change to the project (spec §4.3): the history's `ChangeBy` (change-by.ts):
+    you, an agent by its name, another program, or an extension by its owner id. */
+export type ProjectChangeBy = "you" | "outside" | `agent:${string}` | `extension:${string}`;
+
+/** What a batch carries besides its calls (`project.applyBatch`). */
+export interface ProjectBatchMeta {
+  by: ProjectChangeBy;
+  /** Whether it is a change, or the undo or redo of one (for crash reports). */
+  step?: "change" | "undo" | "redo";
+  /** A kept change written by Retry Save (or before an Undo, Redo or the next change): as an
+      undo, refused (`changedOutside`) when it would write over another program's save the page
+      hadn't heard of, so the page hears it first and asks. */
+  retry?: boolean;
+  /** From an earlier answer: undo byte for byte while project.json is as that write left it. */
+  exact?: ProjectWriteExact;
+  /** The ids the page made running the batch on its own copy, in order: main's write makes the
+      same ones, so the page shows what main wrote. */
+  ids?: string[];
+  /** Everyone whose changes an undo of both tracks takes back (for crash reports); `by` is the
+      latest of them. */
+  authors?: ProjectChangeBy[];
+  /** The last write number the page has heard of (its own answers and `project:outside`): an
+      undo or redo is refused (`changedOutside`) when another program saved the same values
+      after it, so the page records that save first and asks. */
+  heard?: number;
+}
+
+/** Main's answer to a batch: the undo calls (reverse order), the values it touched, and, when it
+    was written, its number within the open project and its bytes' hashes. A batch that changed
+    nothing has `touched` empty and no `write`: nothing was written. */
+export type ProjectBatchAnswer =
+  | { inverse: OperationCall[]; touched: Touched[]; write?: number; exact?: ProjectWriteExact }
+  /** `code`: the system's error code when the disk refused (ENOSPC, EACCES, …): the page keeps
+      the change, unsaved (`keepsChange`), and Output names the code. */
+  | { problem: ProjectWriteProblem; reason?: string; code?: string };
+
+/**
+ * Another program's save of project.json, as main told it apart from its own writes (plan Task
+ * 19, spec §4.3): the page records one `outside` entry. `write`: its number among main's writes
+ * (`ProjectPayload.writes`), which orders it; `inverse`: the call that undoes it (the document
+ * before, put back whole); `touched`: the values it changed; `exact`: the bytes' hashes, so its
+ * undo writes the bytes from before while the file is still as the save left it.
+ */
+export interface ProjectOutsideChange {
+  write: number;
+  inverse: OperationCall[];
+  touched: Touched[];
+  exact: ProjectWriteExact;
+  /** The agent whose write it was (`kinetic apply`, which notes its writes, agent-write.ts);
+      absent for another program's save. */
+  by?: `agent:${string}`;
+  /** The agent's own words for the change (a batch's `label`). */
+  label?: string;
+}
+
 export interface ProjectPayload {
   dir: string;
   name: string;
@@ -41,8 +97,9 @@ export interface ProjectPayload {
       read; {} when it has none or they aren't an object. Absent when it couldn't be read: the page
       keeps the prefs it has, as it keeps the last good project. */
   prefs?: Record<string, unknown>;
-  /** How many of the app's own writes to project.json (`project.applyOperation`) had finished
-      before this payload's files were read, counted per open. A payload read before the newest
+  /** How many of the app's own writes to project.json (`project.applyBatch`) and of the other
+      programs' saves it told the page of (`ProjectOutsideChange`) came before this payload's
+      project.json was read, counted per open. A payload read before the newest
       write the page has had answered is older than what the page shows: its `prefs` are not
       used. Main asks for a reload after every write and tries a failed one once more; if that
       fails too, the next change to the files reloads. Absent on a payload that read nothing. */
@@ -218,6 +275,9 @@ export interface KineticBridge {
     /** Sends one Output entry to main, which saves it to this run's file. Rejects a malformed
         entry; long text is cut (text 4 KB, detail 16 KB). */
     append(entry: OutputEntry): Promise<void>;
+    /** Lines main adds to Output (a snapshot that wasn't taken); the page checks each
+        (`parseOutputLine`) and appends it. Returns the unsubscribe. */
+    onLine(cb: (line: unknown) => void): () => void;
   };
   window: {
     /** Sets the interface size (zoom factor, 0.8 to 2). Rejects other values. */
@@ -228,7 +288,7 @@ export interface KineticBridge {
     setTitle(title: string): Promise<void>;
     /** Tells main whether a question is open in the page: while true, main holds the window's
         close (the OS's close) and sends `onCloseBlocked` instead. */
-    setCloseHeld(held: boolean): Promise<void>;
+    setCloseHeld(held: boolean, unsaved?: number): Promise<void>;
     /** Calls `cb` when main held a close of an app window while a question is open, with that
         window's key ("main" for the main window); returns the unsubscribe function. */
     onCloseBlocked(cb: (key: string) => void): () => void;
@@ -301,9 +361,15 @@ export interface KineticBridge {
     testRegisterTemplates?(defs: TemplateDef[]): Promise<void>;
     /** Calls `cb` for each project payload; returns the unsubscribe function. */
     onPayload(cb: (p: ProjectPayload) => void): () => void;
+    /** Calls `cb` with each save of project.json by another program (`ProjectOutsideChange`). */
+    onOutside(cb: (c: ProjectOutsideChange) => void): () => void;
     /** Calls `cb` with the failure when a project opened by the app itself (launch folder,
         second launch, last project) could not open. */
     onError(cb: (failure: OpenFailure) => void): () => void;
+    /** Calls `cb` with a folder the app was asked to open while the page runs (a second launch
+        with a folder): the page opens it as its own Open does, asking first about unsaved
+        changes. */
+    onOpenRequested(cb: (dir: string) => void): () => void;
     /** Shows the open project's folder in the file manager. */
     revealFolder(): Promise<void>;
     /**
@@ -321,24 +387,25 @@ export interface KineticBridge {
     /** The path of a file or folder the user dropped on the window ("" if it has none). */
     pathForFile(file: File): string;
     /**
-     * Runs an operation on the open project's project.json (an undoable change, hard rule 3) and
-     * gives the call that undoes it. Refused with a problem to show (`projectWriteText`) when no
-     * project is open, project.json has errors or can't be written, or the operation refuses;
-     * `reason` is the plain English cause for Output and the diagnostics log, never the toast.
-     * Rejects (nothing written) for a malformed call. `write` numbers the write within the open
-     * project (see `ProjectPayload.writes`). `exact` (from an earlier answer, given back with its
-     * inverse) makes an undo byte for byte while project.json is as that write left it. Docs:
-     * docs/guide/settings.md.
+     * Runs a batch of operations on the open project's project.json, all or nothing, written once
+     * (an undoable change, hard rule 3), and gives the calls that undo it. Refused with a problem
+     * to show (`projectWriteText`) when no project is open, project.json has errors or can't be
+     * written, or an operation refuses; `reason` is the plain English cause for Output and the
+     * diagnostics log, never the toast. Rejects (nothing written) for a malformed batch, an
+     * unknown operation, or an internal one (an undo step) that main didn't hand out as an undo
+     * of this open project (#205). Docs: docs/guide/settings.md.
      */
-    applyOperation(
-      call: OperationCall,
-      exact?: ProjectWriteExact,
-    ): Promise<
-      | { inverse: OperationCall; write: number; exact?: ProjectWriteExact }
-      | { problem: ProjectWriteProblem; reason?: string }
-    >;
+    applyBatch(calls: OperationCall[], meta: ProjectBatchMeta): Promise<ProjectBatchAnswer>;
+    /**
+     * Tells main the props the components of the project at `dir` declare, as the Preview's worker
+     * loaded them (null: they didn't build), for the operations' component table (spec §4.1).
+     * Ignored unless `dir` is the open project.
+     */
+    publishComponents(dir: string, components: Record<string, ComponentInfo> | null): void;
     /** The open project's project-local prefs (`.kinetic/prefs.json`), as stored; {} when none. */
     localPrefs(): Promise<Record<string, unknown>>;
+    /** How many snapshots the open project has (0 with none open). */
+    snapshotCount(): Promise<number>;
     /** Stores one project-local pref (undefined removes it) and gives every value now stored.
         Rejects, storing nothing, when no project is open, the id or value is refused (as for
         `settings.set`), or the file can't be written (the message is a strings key). */

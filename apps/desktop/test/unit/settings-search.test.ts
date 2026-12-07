@@ -47,6 +47,7 @@ const LANGUAGE = "kinetic.appearance.language";
 const EDITOR = "kinetic.editing.editorCommand";
 const TIME_FORMAT = "kinetic.editing.timeFormat";
 const RUNS = "kinetic.output.runsKept";
+const SNAPSHOTS_KEPT = "kinetic.project.snapshotsKept";
 const RUN_SIZE = "kinetic.output.runSizeMb";
 const INCLUDE = "kinetic.output.reportIncludeOutput";
 const SYSTEM = "kinetic.output.reportIncludeSystem";
@@ -217,6 +218,7 @@ describe("a palette entry per setting", () => {
         INCLUDE,
         SYSTEM,
         SHOW_OPTIONAL,
+        SNAPSHOTS_KEPT,
         SHOW_RULER,
       ].map(settingCommandId),
     );

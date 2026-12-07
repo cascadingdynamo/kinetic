@@ -1,10 +1,13 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { basename, delimiter, join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { rendererLoss } from "../../apps/desktop/test/integration/renderer-loss.js";
 // @ts-expect-error plain .mjs script
 import { MEMORY_MB } from "../heavy-lock.mjs";
 // @ts-expect-error plain .mjs script
 import * as wrapper from "../test-integration.mjs";
+
+const RUN_NOTES_REPORTER = join(import.meta.dirname, "run-notes-reporter.ts");
 
 const {
   XVFB_SERVER_ARGS,
@@ -17,6 +20,19 @@ const {
   xvfbEnv,
   reapStale,
   rendererLossSummary,
+  lostFiles,
+  runNotes,
+  splitArgs,
+  runKind,
+  runWithOomRetry,
+  handleSignal,
+  resetSignalsForTest,
+  removeScratch,
+  recordsTime,
+  oomRetry,
+  OUTSIDE_LOSS,
+  retryArgs,
+  withReport,
   capWorkers,
   runFileCount,
   runtimeIsPrivate,
@@ -551,5 +567,268 @@ describe("a test file's own display left by a run killed outright (review m4)", 
     );
     reapStale("/r", w.d);
     expect(w.removed).toEqual([]);
+  });
+});
+
+describe("running a file again after the out-of-memory killer took its test app (#217)", () => {
+  const loss = (file: string, reason = "killed") =>
+    JSON.stringify({ file, reason, exitCode: 9, availableMb: 382 });
+
+  it("lostFiles: the files that lost a renderer to an outside kill, once each", () => {
+    const text = [
+      loss("app-drag.test.ts"),
+      loss("app-drag.test.ts"),
+      "not json",
+      loss("app-crash.test.ts", "crashed"), // the renderer's own crash: a bug, never retried
+      loss("app-look.test.ts"),
+    ].join("\n");
+    expect(lostFiles(text)).toEqual(["app-drag.test.ts", "app-look.test.ts"]);
+    expect(lostFiles("")).toEqual([]);
+  });
+
+  // what the run-notes reporter and a failed teardown write (run-notes.mjs), one JSON line each
+  // as a page step fails once its renderer was killed (renderer-loss.ts)
+  const OUTSIDE =
+    "eval: the page's renderer was ended from outside the test (killed, exit code 15, 382 MB " +
+    "of memory available then); the app reloaded the page";
+  // each failed file with the errors it holds: by default only the out-of-memory loss
+  const run = (
+    failed: string[],
+    o: { unhandled?: number; reason?: string; errors?: Record<string, string[]> } = {},
+  ) =>
+    JSON.stringify({
+      kind: "run",
+      reason: o.reason ?? "failed",
+      unhandled: o.unhandled ?? 0,
+      failed,
+      errors: Object.fromEntries(failed.map((f) => [f, o.errors?.[f] ?? [OUTSIDE, OUTSIDE]])),
+    });
+  const teardown = (message: string) => JSON.stringify({ kind: "teardown", message });
+  // the last teardown's note: every teardown before it ended cleanly (N1)
+  const done = JSON.stringify({ kind: "teardown-done" });
+
+  it("runNotes: the run's end and any failed teardown; no run line when vitest never got there", () => {
+    const notes = runNotes(
+      [run(["app-drag.test.ts"]), "not json", teardown("tests left 1 temp folder"), done].join(
+        "\n",
+      ),
+    );
+    expect(notes.run).toEqual({
+      reason: "failed",
+      unhandled: 0,
+      failed: ["app-drag.test.ts"],
+      errors: { "app-drag.test.ts": [OUTSIDE, OUTSIDE] },
+    });
+    expect(notes.teardown).toEqual(["tests left 1 temp folder"]);
+    expect(notes.done).toBe(true);
+    expect(runNotes("")).toEqual({ run: null, teardown: [], done: false });
+  });
+
+  it("oomRetry: only a failed run fully explained by files whose test app the killer took", () => {
+    const lost = ["app-drag.test.ts"];
+    const notes = (...lines: string[]) => runNotes(lines.join("\n"));
+    const drag = run(["app-drag.test.ts"]);
+    expect(oomRetry({ code: 1, lost, notes: notes(drag, done) })).toEqual(["app-drag.test.ts"]);
+    // N1: no note that every teardown ended (one threw on its own, not through failTeardown):
+    // a failure no file shows may be there, so no rerun
+    expect(oomRetry({ code: 1, lost, notes: notes(drag) })).toBeNull();
+    // vitest ends a run with failed tests by 1: any other code (a crash, a signal) can't tell
+    expect(oomRetry({ code: 2, lost, notes: notes(drag, done) })).toBeNull();
+    // a failure elsewhere says something about the code: no retry hides it
+    expect(
+      oomRetry({
+        code: 1,
+        lost,
+        notes: notes(run(["app-drag.test.ts", "app-look.test.ts"]), done),
+      }),
+    ).toBeNull();
+    // C1: an unhandled error, or a teardown that failed (a temp folder a test left, dist changed
+    // during the run), is a failure no test file shows: it is never retried away
+    expect(
+      oomRetry({ code: 1, lost, notes: notes(run(["app-drag.test.ts"], { unhandled: 1 }), done) }),
+    ).toBeNull();
+    expect(
+      oomRetry({ code: 1, lost, notes: notes(drag, teardown("tests left 1 temp folder"), done) }),
+    ).toBeNull();
+    // a run cut short, or one whose end vitest never reported, can't tell
+    expect(
+      oomRetry({
+        code: 1,
+        lost,
+        notes: notes(run(["app-drag.test.ts"], { reason: "interrupted" })),
+      }),
+    ).toBeNull();
+    expect(oomRetry({ code: 1, lost, notes: notes() })).toBeNull();
+    expect(oomRetry({ code: 0, lost, notes: notes(run([], { reason: "passed" })) })).toBeNull();
+    expect(oomRetry({ code: 1, lost: [], notes: notes(drag) })).toBeNull();
+    expect(oomRetry({ code: 1, lost, notes: notes(run([])) })).toBeNull();
+  });
+
+  it("oomRetry: a lost file reruns only when every error in it is the out-of-memory loss (I1)", () => {
+    const lost = ["app-drag.test.ts"];
+    const drag = (errors: string[]) =>
+      runNotes(
+        [run(["app-drag.test.ts"], { errors: { "app-drag.test.ts": errors } }), done].join("\n"),
+      );
+    expect(oomRetry({ code: 1, lost, notes: drag([OUTSIDE]) })).toEqual(["app-drag.test.ts"]);
+    // a real failure earlier in the file (a flaky assertion), then the loss: the failure surfaces
+    expect(oomRetry({ code: 1, lost, notes: drag(["expected 3 to be 4", OUTSIDE]) })).toBeNull();
+    // a file that failed with nothing to show for it can't tell
+    expect(oomRetry({ code: 1, lost, notes: drag([]) })).toBeNull();
+    // N3: the loss as a page step fails with it, also inside the driver's error, not an
+    // assertion that quotes the words
+    const wrapped = `driver error: {"name":"Error","message":"settle${OUTSIDE.slice(4)}"}`;
+    expect(oomRetry({ code: 1, lost, notes: drag([wrapped]) })).toEqual(["app-drag.test.ts"]);
+    const quoted = `expected '${OUTSIDE}' to match /x/`;
+    expect(oomRetry({ code: 1, lost, notes: drag([quoted]) })).toBeNull();
+  });
+
+  /**
+   * A fake vitest launch: each attempt writes the renderer losses and run notes the real one
+   * would (to the files the runner names in `vars`) and resolves its exit code.
+   */
+  const fakeLaunch = (attempts: Array<{ code: number; lost?: string[]; notes?: string }>) => {
+    const calls: string[][] = [];
+    const launch = async (args: string[], vars: Record<string, string>) => {
+      calls.push(args);
+      const a = attempts.shift() ?? { code: 0 };
+      const { appendFileSync } = await import("node:fs");
+      for (const f of a.lost ?? [])
+        appendFileSync(vars.KINETIC_RENDERER_LOSSES as string, `${loss(f)}\n`);
+      if (a.notes && vars.KINETIC_RUN_NOTES) appendFileSync(vars.KINETIC_RUN_NOTES, `${a.notes}\n`);
+      return a.code;
+    };
+    return { launch, calls };
+  };
+  const lostDrag = {
+    code: 1,
+    lost: ["app-drag.test.ts"],
+    notes: `${run(["app-drag.test.ts"])}\n${done}`,
+  };
+
+  it("runWithOomRetry: a signal during the wait for memory ends it at once, with no second attempt (I2)", async () => {
+    resetSignalsForTest();
+    const { launch, calls } = fakeLaunch([lostDrag, { code: 0 }]);
+    let readings = 0;
+    const result = await runWithOomRetry(launch, ["app-drag"], "flock", {
+      platform: "linux",
+      // never enough: only the signal can end the wait
+      memory: () => {
+        readings++;
+        return { available: 0, total: 10_000 };
+      },
+      log: () => {},
+      onWait: () => setTimeout(() => handleSignal("SIGINT"), 20),
+    });
+    resetSignalsForTest();
+    removeScratch();
+    expect(calls).toHaveLength(1);
+    expect(result.code).toBe(130);
+    // the need's reading, then the wait's first: the signal ended the pause, not its 2 s step
+    expect(readings).toBe(2);
+  });
+
+  it("runWithOomRetry: a rerun is noted in the lock's log, and the run's time is not recorded (I3, M1)", async () => {
+    resetSignalsForTest();
+    const { launch, calls } = fakeLaunch([lostDrag, { code: 0 }]);
+    const events: Array<[string, Record<string, unknown>]> = [];
+    const result = await runWithOomRetry(launch, ["app-drag"], "flock", {
+      platform: "linux",
+      memory: () => ({ available: 100_000, total: 100_000 }),
+      log: () => {},
+      logEvent: (_env: unknown, event: string, fields: Record<string, unknown>) =>
+        events.push([event, fields]),
+      env: {},
+    });
+    removeScratch();
+    expect(calls).toHaveLength(2);
+    expect(result).toEqual({ code: 0, retried: true });
+    expect(events).toEqual([
+      ["oom-rerun", expect.objectContaining({ files: "app-drag.test.ts", result: "passed" })],
+    ]);
+    // M1: attempt 1, the wait and attempt 2 under one run's key would skew its estimate
+    expect(recordsTime(result)).toBe(false);
+    expect(recordsTime({ code: 0 })).toBe(true);
+    expect(recordsTime({ code: 1 })).toBe(false);
+  });
+
+  it("runWithOomRetry: a stress run never reruns: it counts every failure (I3 ruling)", async () => {
+    resetSignalsForTest();
+    const { launch, calls } = fakeLaunch([lostDrag, { code: 0 }]);
+    const events: string[] = [];
+    const result = await runWithOomRetry(launch, ["app-drag"], "held", {
+      platform: "linux",
+      memory: () => ({ available: 100_000, total: 100_000 }),
+      log: () => {},
+      logEvent: (_env: unknown, _event: string, fields: { result: string }) =>
+        events.push(fields.result),
+      env: { KINETIC_OOM_RERUN: "0" },
+    });
+    removeScratch();
+    expect(calls).toHaveLength(1);
+    expect(result).toEqual({ code: 1 });
+    expect(events).toEqual(["off: a stress run counts every failure"]);
+  });
+
+  it("runWithOomRetry: never on Windows, as the memory checks there (M5)", async () => {
+    resetSignalsForTest();
+    const { launch, calls } = fakeLaunch([lostDrag, { code: 0 }]);
+    const result = await runWithOomRetry(launch, ["app-drag"], "unlocked", {
+      memory: () => ({ available: 100_000, total: 100_000 }),
+      log: () => {},
+      logEvent: () => {},
+      env: {},
+      platform: "win32",
+    });
+    removeScratch();
+    expect(calls).toEqual([["app-drag"]]); // no run-notes reporter either
+    expect(result).toEqual({ code: 1 });
+  });
+
+  it("the out-of-memory loss's words are the ones a lost page step fails with", () => {
+    // a page step fails with `<step>: <message>` (app-driver.ts, pageLost)
+    expect(`eval: ${rendererLoss("killed", 15, 180).message}`).toMatch(OUTSIDE_LOSS);
+    expect(`eval: ${rendererLoss("killed", 15, null).message}`).toMatch(OUTSIDE_LOSS);
+    expect(`eval: ${rendererLoss("crashed", 15, 180).message}`).not.toMatch(OUTSIDE_LOSS);
+  });
+
+  it("withReport: adds the run-notes reporter beside the run's own reporters", () => {
+    expect(withReport(["app-drag"])).toEqual([
+      "app-drag",
+      "--reporter=default",
+      `--reporter=${RUN_NOTES_REPORTER}`,
+    ]);
+    expect(withReport(["--reporter", "dot"])).toEqual([
+      "--reporter",
+      "dot",
+      `--reporter=${RUN_NOTES_REPORTER}`,
+    ]);
+  });
+
+  it("splitArgs: options and file filters as vitest reads them, for every part of the runner (M3)", () => {
+    expect(splitArgs(["--silent=false", "app-drag", "-t", "drags", "--maxWorkers=2"])).toEqual({
+      options: ["--silent=false", "-t", "drags", "--maxWorkers=2"],
+      filters: ["app-drag"],
+    });
+    // the plain word after a bare flag is its value, as vitest's own parser reads it (to vitest
+    // `--silent app-look` is `--silent=app-look`, refused): never a file to run, count or rerun
+    const odd = ["--silent", "app-look", "app-drag"];
+    expect(splitArgs(odd)).toEqual({ options: ["--silent", "app-look"], filters: ["app-drag"] });
+    expect(runKind(odd)).toBe("files");
+    expect(runFileCount(odd, ["app-look.test.ts", "app-drag.test.ts"])).toBe(1);
+  });
+
+  it("retryArgs: the run's options with only the files to run again, and no report file of its own", () => {
+    expect(
+      retryArgs(
+        ["--silent=false", "app-drag", "-t", "drags", "app-look", "--outputFile.json=timing.json"],
+        ["app-drag.test.ts"],
+      ),
+    ).toEqual([
+      "--silent=false",
+      "-t",
+      "drags",
+      join("apps", "desktop", "test", "integration", "app-drag.test.ts"),
+    ]);
   });
 });

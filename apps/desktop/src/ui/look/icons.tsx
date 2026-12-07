@@ -312,12 +312,53 @@ export function HistoryIcon({ size }: IconProps) {
   );
 }
 
+/** Made by you (a History row): a person. */
+export function PersonIcon({ size }: IconProps) {
+  return (
+    <Svg size={size}>
+      <circle cx="8" cy="5.5" r="2.5" />
+      <path d="M3 13.5c.8-2.6 2.7-4 5-4s4.2 1.4 5 4" />
+    </Svg>
+  );
+}
+
+/** Made by an AI agent (a History row, Undo Others' Change): a four-point spark. */
+export function AgentIcon({ size }: IconProps) {
+  return (
+    <Svg size={size}>
+      <path d="M8 2.25 9.5 6.5l4.25 1.5L9.5 9.5 8 13.75 6.5 9.5 2.25 8 6.5 6.5z" />
+    </Svg>
+  );
+}
+
+/** Saved by another program (a History row): a file with an arrow coming in. */
+export function OutsideIcon({ size }: IconProps) {
+  return (
+    <Svg size={size}>
+      <path d="M4 1.5h5l3 3v10H4z" />
+      <path d="M9 1.5v3h3" />
+      <path d="M6 10.5h3.5M8 9l1.5 1.5L8 12" />
+    </Svg>
+  );
+}
+
 /** Not editable here: a padlock. */
 export function LockIcon({ size }: IconProps) {
   return (
     <Svg size={size}>
       <rect x="3.5" y="7" width="9" height="6.5" rx="1" />
       <path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" />
+    </Svg>
+  );
+}
+
+/** Not saved: a floppy disk (the status bar's unsaved changes, in the "bad" tone). */
+export function UnsavedIcon({ size }: IconProps) {
+  return (
+    <Svg size={size}>
+      <path d="M3 2.5h7.5l2.5 2.5v8.5H3z" />
+      <path d="M5.5 2.5v3h4v-3" />
+      <path d="M5 13.5v-4h6v4" />
     </Svg>
   );
 }

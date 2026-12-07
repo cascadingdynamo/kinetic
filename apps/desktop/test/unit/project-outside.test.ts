@@ -1,0 +1,380 @@
+/**
+ * Outside edits in main (plan Task 19, spec §4.3): a change to project.json that isn't one of the
+ * app's own writes becomes one outside change (its undo `replaceDocument` with the document from
+ * before, the values it touched, and a number among the app's writes); an invalid one becomes
+ * none. Ours are told from others' by their bytes, under the writes' own lock: never by timing.
+ * Runs on the session's seam (issue #129): fake time, a fake watch, a bundler of the test's own.
+ */
+import { cpSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { createOperationContext, migrateText, type OperationCall } from "@kinetic/project";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { noteAgentWrite } from "../../src/main/agent-write.js";
+import type { FileIo } from "../../src/main/atomic-file.js";
+import { applyCalls } from "../../src/main/cli-apply.js";
+import type { BundleComponents } from "../../src/main/project-folder.js";
+import { ProjectSession } from "../../src/main/project-session.js";
+import {
+  applyProjectBatch,
+  forgetProjectBytes,
+  type OutsideChange,
+  outsideExact,
+} from "../../src/main/project-write.js";
+import type { ProjectPayload } from "../../src/shared/bridge.js";
+import { type FakeTimeIo, fakeTimeIo } from "./helpers/fake-time-io.js";
+import { type FakeWatch, fakeWatch } from "./helpers/fake-watch.js";
+
+const fx = (name: string): string => fileURLToPath(new URL(`../fixtures/${name}`, import.meta.url));
+const temps: string[] = [];
+const sessions: ProjectSession[] = [];
+let fw: FakeWatch;
+let ft: FakeTimeIo;
+/** The io the session and the writes use: `ft.io`, with a test's step run first (`before`). */
+let before: Partial<Record<keyof FileIo, (path: string) => void>>;
+let io: FileIo;
+
+const bundle: BundleComponents = async () => ({ code: "", problems: [] });
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  fw = fakeWatch();
+  ft = fakeTimeIo();
+  before = {};
+  const hooked = <K extends keyof FileIo>(name: K): FileIo[K] =>
+    (async (...args: unknown[]) => {
+      before[name]?.(String(args[0]));
+      return (ft.io[name] as (...a: unknown[]) => unknown)(...args);
+    }) as FileIo[K];
+  io = {
+    ...ft.io,
+    readFile: hooked("readFile"),
+    writeFile: hooked("writeFile"),
+    rename: hooked("rename"),
+  };
+  forgetProjectBytes();
+});
+afterEach(() => {
+  for (const s of sessions.splice(0)) s.close();
+  for (const d of temps.splice(0)) rmSync(d, { recursive: true, force: true });
+  vi.useRealTimers();
+});
+
+async function openCopy(beforeOpen?: (dir: string) => Promise<void>) {
+  const parent = mkdtempSync(join(tmpdir(), "kinetic-outside-"));
+  temps.push(parent);
+  const dir = join(parent, "proj");
+  cpSync(fx("ok"), dir, { recursive: true });
+  const file = join(dir, "project.json");
+  // format 2, as the page has it: the document in the undo is the file's own
+  const v2 = migrateText(readFileSync(file, "utf8"));
+  if ("problem" in v2) throw new Error(v2.problem.message);
+  writeFileSync(file, v2.text);
+  await beforeOpen?.(dir);
+  const got: ProjectPayload[] = [];
+  const changes: OutsideChange[] = [];
+  const s = await ProjectSession.open(dir, (p) => got.push(p), {
+    io,
+    watch: fw.watch,
+    bundle,
+    onOutside: (c) => changes.push(c),
+  });
+  sessions.push(s);
+  return { dir, file, got, changes, s, original: readFileSync(file) };
+}
+
+/** Another program saves `text` as editors do (a temp file, then a rename); the watch hears it. */
+function saveOutside(dir: string, text: string | Buffer): void {
+  writeFileSync(join(dir, "project.json.tmp"), text);
+  renameSync(join(dir, "project.json.tmp"), join(dir, "project.json"));
+  fw.emit(dir, "project.json");
+}
+
+/** The fixture's text with its first clip's size set to `n`. */
+const withSize = (text: string, n: number) => text.replace(/"size": \d+/, `"size": ${n}`);
+const firstClip = (text: string) =>
+  (JSON.parse(text) as { tracks: { clips: { id: string }[] }[] }).tracks[0]?.clips[0]?.id;
+
+async function until(what: string, done: () => boolean, ms = 60_000) {
+  if (!(await ft.advanceUntil(done, ms))) throw new Error(`still waiting for ${what}`);
+}
+const reloads = (got: ProjectPayload[]) => got.filter((p) => p.reason === "reload");
+/** A pref write by the app, through main's writer and the session's watch of it. */
+const pref = (n: number): OperationCall => ({
+  type: "setProjectPref",
+  payload: { id: "test.own.n", value: n },
+});
+const write = (
+  s: ProjectSession,
+  calls: OperationCall[],
+  exact?: { before: string; after: string },
+) =>
+  applyProjectBatch(s.dir, calls, io, undefined, exact, createOperationContext(), s.writeWatch());
+
+/** An undo or redo through main's writer, as ipc.ts sends one. */
+const flip = (s: ProjectSession, calls: OperationCall[]) =>
+  applyProjectBatch(
+    s.dir,
+    calls,
+    io,
+    undefined,
+    undefined,
+    createOperationContext(),
+    s.writeWatch(),
+    {
+      flip: true,
+    },
+  );
+
+describe("an undo that finds an outside save (Task 19 fix round 1)", () => {
+  it("one that touched what the undo writes refuses it as changed outside, and is told first", async () => {
+    const { dir, file, changes, s } = await openCopy();
+    const r = await write(s, [pref(1)]);
+    if ("problem" in r) throw new Error(r.reason);
+    // another program sets the same pref before the page heard of it (no watch event yet)
+    const doc = JSON.parse(readFileSync(file, "utf8"));
+    doc.prefs["test.own.n"] = 5;
+    writeFileSync(file, `${JSON.stringify(doc, null, 2)}\n`);
+    const u = await flip(s, r.inverse);
+    expect(u).toMatchObject({ problem: { key: "project.write.changedOutside" } });
+    expect(changes).toHaveLength(1);
+    expect(JSON.parse(readFileSync(file, "utf8")).prefs["test.own.n"]).toBe(5);
+    void dir;
+  });
+
+  it("one that touched other values lets the undo run", async () => {
+    const { file, changes, s, original } = await openCopy();
+    const r = await write(s, [pref(1)]);
+    if ("problem" in r) throw new Error(r.reason);
+    const doc = JSON.parse(readFileSync(file, "utf8"));
+    doc.tracks[0].clips[0].props.size = 77;
+    writeFileSync(file, `${JSON.stringify(doc, null, 2)}\n`);
+    const u = await flip(s, r.inverse);
+    expect(u).toMatchObject({ write: expect.any(Number) });
+    expect(changes).toHaveLength(1);
+    expect(JSON.parse(readFileSync(file, "utf8")).prefs?.["test.own.n"]).toBeUndefined();
+    void original;
+  });
+});
+
+describe("an agent's write from another process (Task 47)", () => {
+  it("kinetic apply's write is told as its agent's change, with the batch's label", async () => {
+    const { dir, got, changes } = await openCopy();
+    const r = await applyCalls(dir, [pref(3)], createOperationContext(), io, undefined, {
+      agent: "Claude",
+      label: "Make it pop",
+    });
+    expect(r).toMatchObject({ ok: true, written: true });
+    fw.emit(dir, "project.json");
+    await until("the reload", () => reloads(got).length === 1);
+    expect(changes).toHaveLength(1);
+    expect(changes[0]).toMatchObject({ by: "agent:Claude", label: "Make it pop" });
+  });
+
+  it("without a name it is told as kinetic apply's", async () => {
+    const { dir, got, changes } = await openCopy();
+    await applyCalls(dir, [pref(4)], createOperationContext(), io);
+    fw.emit(dir, "project.json");
+    await until("the reload", () => reloads(got).length === 1);
+    expect(changes[0]).toMatchObject({ by: "agent:kinetic apply" });
+    expect(changes[0]).not.toHaveProperty("label");
+  });
+
+  it("a later save by another program is not the agent's, though its note is still there", async () => {
+    const { dir, got, changes, original } = await openCopy();
+    await applyCalls(dir, [pref(5)], createOperationContext(), io, undefined, { agent: "Claude" });
+    fw.emit(dir, "project.json");
+    await until("the agent's reload", () => reloads(got).length === 1);
+    saveOutside(dir, withSize(readFileSync(join(dir, "project.json"), "utf8"), 222));
+    await until("the outside reload", () => reloads(got).length === 2);
+    expect(changes.map((c) => c.by ?? "outside")).toEqual(["agent:Claude", "outside"]);
+    void original;
+  });
+
+  it("a note for other bytes, or a broken note, names no agent", async () => {
+    const { dir, got, changes, original } = await openCopy();
+    await noteAgentWrite(
+      dir,
+      { before: original, next: Buffer.from("other bytes") },
+      "agent:Claude",
+      undefined,
+      io,
+    );
+    saveOutside(dir, withSize(original.toString("utf8"), 111));
+    await until("the reload", () => reloads(got).length === 1);
+    writeFileSync(join(dir, ".kinetic", "agent-write.json"), "{ nope");
+    saveOutside(dir, withSize(original.toString("utf8"), 112));
+    await until("the second reload", () => reloads(got).length === 2);
+    expect(changes.map((c) => c.by)).toEqual([undefined, undefined]);
+  });
+});
+
+describe("an agent's note names only the change it made (Task 47 fix round 1)", () => {
+  it("another program's save the watch hadn't told, then the agent's write: all outside", async () => {
+    const { dir, got, changes, original } = await openCopy();
+    // E saves (no watch event yet), then the agent writes over E's save
+    writeFileSync(join(dir, "project.json"), withSize(original.toString("utf8"), 333));
+    await applyCalls(dir, [pref(6)], createOperationContext(), io, undefined, { agent: "B" });
+    fw.emit(dir, "project.json");
+    await until("the reload", () => reloads(got).length === 1);
+    expect(changes).toHaveLength(1);
+    expect(changes[0]?.by).toBeUndefined();
+  });
+
+  it("two agents back to back before the watch hears: outside, not the second agent's", async () => {
+    const { dir, got, changes } = await openCopy();
+    await applyCalls(dir, [pref(7)], createOperationContext(), io, undefined, { agent: "A" });
+    await applyCalls(dir, [pref(8)], createOperationContext(), io, undefined, { agent: "B" });
+    fw.emit(dir, "project.json");
+    await until("the reload", () => reloads(got).length === 1);
+    expect(changes.map((c) => c.by)).toEqual([undefined]);
+  });
+
+  it("a note written before the app opened names nothing: the state restored later is another program's", async () => {
+    let w = Buffer.alloc(0);
+    let x = Buffer.alloc(0);
+    // the app is closed: an agent writes W to X
+    const { dir, got, changes, s } = await openCopy(async (d) => {
+      w = readFileSync(join(d, "project.json"));
+      await applyCalls(d, [pref(10)], createOperationContext(), io, undefined, { agent: "A" });
+      x = readFileSync(join(d, "project.json"));
+    });
+    // the app opened at X; the user goes back to W in the app (its own write: no outside change)
+    const back = await write(
+      s,
+      [{ type: "replaceDocument", payload: { doc: JSON.parse(w.toString("utf8")) } }],
+      { before: x.toString("utf8"), after: w.toString("utf8") },
+    );
+    expect(back).toMatchObject({ write: 1 });
+    expect(readFileSync(join(dir, "project.json")).equals(w)).toBe(true);
+    // then a checkout restores X
+    saveOutside(dir, x);
+    await until("the reload", () => changes.length === 1);
+    expect(changes.map((c) => c.by)).toEqual([undefined]);
+    void got;
+  });
+
+  it("a note is used once: the same state restored later is another program's", async () => {
+    const { dir, got, changes, original } = await openCopy();
+    await applyCalls(dir, [pref(9)], createOperationContext(), io, undefined, { agent: "A" });
+    const agentBytes = readFileSync(join(dir, "project.json"));
+    fw.emit(dir, "project.json");
+    await until("the agent's reload", () => reloads(got).length === 1);
+    // a checkout puts the file back as it was, then restores the agent's state
+    saveOutside(dir, original);
+    await until("the second reload", () => reloads(got).length === 2);
+    saveOutside(dir, agentBytes);
+    await until("the third reload", () => reloads(got).length === 3);
+    expect(changes.map((c) => c.by)).toEqual(["agent:A", undefined, undefined]);
+  });
+});
+
+describe("outside edits", () => {
+  it("a valid outside save → one outside change: the document before as its undo, the values it touched, numbered", async () => {
+    const { dir, got, changes, original } = await openCopy();
+    const next = withSize(original.toString("utf8"), 321);
+    saveOutside(dir, next);
+    await until("the reload", () => reloads(got).length === 1);
+    expect(changes).toHaveLength(1);
+    const c = changes[0] as OutsideChange;
+    expect(c.write).toBe(1);
+    expect(reloads(got)[0]?.writes).toBe(1);
+    expect(c.before.equals(original)).toBe(true);
+    expect(c.after.toString("utf8")).toBe(next);
+    expect(c.inverse).toEqual([
+      { type: "replaceDocument", payload: { doc: JSON.parse(original.toString("utf8")) } },
+    ]);
+    expect(c.touched).toEqual([{ clip: firstClip(next), path: ["props", "size"] }]);
+  });
+
+  it("its undo writes the bytes from before exactly while the file is as the edit left it, and is no outside change", async () => {
+    const { dir, file, got, changes, s, original } = await openCopy();
+    saveOutside(dir, withSize(original.toString("utf8"), 321));
+    await until("the outside change", () => changes.length === 1);
+    const c = changes[0] as OutsideChange;
+    const r = await write(s, c.inverse, outsideExact(c));
+    expect(r).toMatchObject({ write: 2 });
+    expect(readFileSync(file).equals(original)).toBe(true);
+    fw.emit(dir, "project.json");
+    await until("the reload after the undo", () => reloads(got).some((p) => p.writes === 2));
+    expect(changes).toHaveLength(1);
+  });
+
+  it("an invalid save: the reload reports it and there is no change; the next valid one goes back to the last good bytes", async () => {
+    const { dir, got, changes, original } = await openCopy();
+    const text = original.toString("utf8");
+    saveOutside(dir, text.slice(0, 40));
+    await until("the broken reload", () => reloads(got).length === 1);
+    expect(reloads(got)[0]?.load).toBeNull();
+    expect(changes).toEqual([]);
+    saveOutside(dir, withSize(text, 9));
+    await until("the good reload", () => reloads(got).length === 2);
+    expect(changes).toHaveLength(1);
+    expect(changes[0]?.before.equals(original)).toBe(true);
+  });
+
+  it("a save that changes only spacing is no change", async () => {
+    const { dir, got, changes, original } = await openCopy();
+    saveOutside(dir, JSON.stringify(JSON.parse(original.toString("utf8"))));
+    await until("the reload", () => reloads(got).length === 1);
+    expect(changes).toEqual([]);
+  });
+
+  it("own write never becomes an outside entry under load: the watch hears every step of every write", async () => {
+    const { dir, file, got, changes, s } = await openCopy();
+    // each step of a write is heard as a change of project.json, and its reload is due at once:
+    // a reload's read lands between any two steps of the writes, as on a loaded machine
+    for (const step of ["readFile", "writeFile", "rename"] as const)
+      before[step] = (path) => {
+        if (path.startsWith(dir)) fw.emit(dir, "project.json");
+      };
+    const answers = Array.from({ length: 20 }, (_, i) => write(s, [pref(i)]));
+    let done = 0;
+    for (const a of answers) void a.then(() => done++);
+    await until("every write", () => done === answers.length);
+    before = {};
+    fw.emit(dir, "project.json");
+    await until("the reload after the last write", () =>
+      reloads(got).some((p) => p.writes === answers.length),
+    );
+    expect(changes).toEqual([]);
+    expect((await Promise.all(answers)).map((r) => ("write" in r ? r.write : r))).toEqual(
+      answers.map((_, i) => i + 1),
+    );
+    expect(JSON.parse(readFileSync(file, "utf8")).prefs).toEqual({ "test.own.n": 19 });
+  });
+
+  it("an outside save between a write's read and its rename: the write runs again on it, after the outside change", async () => {
+    const { dir, file, changes, s, original } = await openCopy();
+    let once = false;
+    before.writeFile = () => {
+      if (once) return;
+      once = true;
+      saveOutside(dir, withSize(original.toString("utf8"), 77));
+    };
+    const r = await write(s, [pref(1)]);
+    expect(r).toMatchObject({ write: 2 });
+    expect(changes.map((c) => c.write)).toEqual([1]);
+    const doc = JSON.parse(readFileSync(file, "utf8"));
+    expect(doc.prefs).toEqual({ "test.own.n": 1 });
+    expect(doc.tracks[0].clips[0].props.size).toBe(77);
+  });
+
+  it("outside saves landing as a reload reads are told once each, in order, chained", async () => {
+    const { dir, changes, original } = await openCopy();
+    const text = original.toString("utf8");
+    const last = withSize(text, 3);
+    // the next save lands as the reload of the one before reads project.json
+    let next = 2;
+    before.readFile = (path) => {
+      if (path.endsWith("project.json") && next <= 3) saveOutside(dir, withSize(text, next++));
+    };
+    saveOutside(dir, withSize(text, 1));
+    await until("the last save told", () => changes.at(-1)?.after.toString("utf8") === last);
+    expect(changes.map((c) => c.write)).toEqual(changes.map((_, i) => i + 1));
+    expect(changes[0]?.before.equals(original)).toBe(true);
+    for (let i = 1; i < changes.length; i++)
+      expect(changes[i]?.before.equals(changes[i - 1]?.after as Buffer)).toBe(true);
+  });
+});

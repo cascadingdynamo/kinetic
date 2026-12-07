@@ -7,16 +7,16 @@
  * still asking (R8). The window is a real one only on the private display or GitHub's Windows
  * runner (extra-windows.ts); elsewhere these skip.
  */
-import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { migrateText } from "@kinetic/project";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { copyExample } from "../helpers/example.js";
 import {
   type AppHarness,
   clickOn,
-  EXAMPLE_PROJECT,
   INPUT_WAIT_MS,
   launchApp,
   newProfileDir,
@@ -61,7 +61,7 @@ async function openProjectCopy(): Promise<{ a: AppHarness; file: string }> {
   const dir = mkdtempSync(join(tmpdir(), "kinetic-settings-window-"));
   temps.push(dir);
   const proj = join(dir, "hello-short");
-  cpSync(EXAMPLE_PROJECT, proj, { recursive: true });
+  copyExample(proj);
   const file = join(proj, "project.json");
   const v2 = migrateText(readFileSync(file, "utf8"));
   if ("problem" in v2) throw new Error(v2.problem.message);

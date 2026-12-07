@@ -23,6 +23,7 @@ import { TextField } from "../look/kit/TextField.js";
 import { Toggle } from "../look/kit/Toggle.js";
 import type { Text } from "../look/kit/text.js";
 import { resetSetting, saveSetting } from "./feedback.js";
+import { settingGuard } from "./guards.js";
 import { previewInterfaceSize, UI_SCALE_ID } from "./interface-size.js";
 import { controlKind, keyText, numberText, percentUnit } from "./text.js";
 import { recorded } from "./undo.js";
@@ -138,6 +139,8 @@ function NumberControl({ def: anyDef, labelId, describedBy }: ControlProps) {
   const shown = toShown(def, draft ?? value);
   const scale = shownScale(def);
   const live = def.id === UI_SCALE_ID;
+  // a change that asks first (a guard) asks once per edit: arrow steps only move the value shown
+  const guarded = settingGuard(def.id) !== undefined;
 
   const move = (s: number) => {
     const v = fromShown(def, s);
@@ -175,6 +178,7 @@ function NumberControl({ def: anyDef, labelId, describedBy }: ControlProps) {
         valueText={(s) => numberText(def, fromShown(def, s))}
         onChange={move}
         onCommit={commit}
+        keysCommit={!guarded}
       />
       <div className="k-settings-number-field">
         <NumberField
@@ -185,11 +189,12 @@ function NumberControl({ def: anyDef, labelId, describedBy }: ControlProps) {
           min={toShown(def, def.kind.min)}
           max={toShown(def, def.kind.max)}
           step={toShown(def, def.kind.step)}
+          stepsCommit={!guarded}
           {...(unit !== undefined ? { unit } : {})}
           onChange={(s) => {
             const v = fromShown(def, s);
             if (live) previewInterfaceSize(v);
-            if (v !== value) void commitValue(def, v);
+            return v !== value ? commitValue(def, v) : undefined;
           }}
         />
       </div>

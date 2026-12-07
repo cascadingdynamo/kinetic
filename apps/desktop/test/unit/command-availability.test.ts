@@ -69,10 +69,11 @@ const TABLE: Readonly<Record<string, Row>> = {
   "app.restart": free,
   "app.settings.export": free,
   "app.settings.import": free,
-  // the project's history; the Settings window's Ctrl+Z is Settings' own
-  // every window but Settings, whose Ctrl+Z is its own (review I4)
+  // the project's history, in every window but Settings, whose Ctrl+Z is its own (review I4)
   "app.undo": { project: "needs", windows: { except: ["settings"] } },
   "app.redo": { project: "needs", windows: { except: ["settings"] } },
+  "history.undoOthers": needs, // the other track of the project's history
+  "history.redoOthers": needs,
   "settings.undo": { project: "free", windows: ["settings"] }, // settings/undo.ts
   "settings.redo": { project: "free", windows: ["settings"] },
   "settings.open.*": free, // Project-tab settings are hidden by their when without a project
@@ -82,6 +83,7 @@ const TABLE: Readonly<Record<string, Row>> = {
   "file.close": needs,
   "file.revealFolder": needs,
   "file.openRecent.*": free,
+  "project.retrySave": needs, // writes the open project's unsaved changes
   // Playback and the Preview's view (panels/preview/commands.ts): all act on the project's video
   "playback.toggle": needs,
   "playback.stepBack": needs,

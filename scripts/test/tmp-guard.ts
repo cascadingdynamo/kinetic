@@ -14,6 +14,7 @@ import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 // @ts-expect-error plain .mjs script
 import { liveRefs, procStart } from "../test-integration.mjs";
+import { failTeardown } from "./run-notes.mjs";
 
 export const RUNS_DIR_NAME = "kinetic-test-runs";
 /** tsx names its cache tsx-<uid>, or tsx-<user name> where there are no uids (Windows). */
@@ -166,7 +167,7 @@ export function startRun(
     } catch (e) {
       problems.push(`could not remove the run's temp folder ${dir}: ${(e as Error).message}`);
     }
-    if (problems.length) throw new Error(problems.join("\n"));
+    if (problems.length) failTeardown(problems.join("\n"));
   };
 }
 

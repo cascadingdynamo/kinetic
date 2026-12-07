@@ -22,7 +22,7 @@ export interface LoadAsset {
 }
 
 export interface LoadPayload {
-  /** project.json content (parsed JSON; a version 1 file as upgraded in memory, see
+  /** project.json content (parsed JSON; an older file as upgraded in memory, see
       `main/project-upgrade.ts`) */
   project: unknown;
   componentCode: string;
@@ -66,7 +66,8 @@ export type ToWorker =
 
 // ---- worker -> host page (or the UI window's preview) ----
 export type FromWorker =
-  /** `components`: every registered component's props, as plain data (for inspect jobs). */
+  /** `components`: every registered component's props, as plain data (inspect jobs, and main's
+      component table for operations). */
   | { type: "loaded"; problems: Problem[]; components: Record<string, ComponentInfo> }
   | { type: "drawing"; clipId: string; component: string; frame: number }
   /** All clips of the frame are drawn (disarms the per-clip watchdog). */
@@ -109,7 +110,13 @@ export type HostReply =
   | { type: "heartbeat" }
   /** The watchdog disabled this clip; main remembers it until the component code changes. */
   | { type: "skipped"; jobId: number; clipId: string }
-  | { type: "loaded"; jobId: number; problems: Problem[] }
+  /** `components`: as the worker described them; main publishes its component table from it. */
+  | {
+      type: "loaded";
+      jobId: number;
+      problems: Problem[];
+      components: Record<string, ComponentInfo>;
+    }
   | { type: "inspected"; jobId: number; components: Record<string, ComponentInfo> }
   | {
       type: "frame";

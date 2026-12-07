@@ -11,12 +11,16 @@ interface Pending {
   reject: (e: Error) => void;
 }
 const pending: Pending[] = [];
+/** What the fake worker's next load answers (or the error it fails with). */
+let loadAnswer: () => Promise<unknown> = () => Promise.resolve({ problems: [], components: {} });
+/** What the page published to main: [dir, components]. */
+const published: unknown[][] = [];
 
 vi.mock("../../src/ui/preview/worker-client.js", () => ({
   isSuperseded: () => false,
   PreviewWorker: class {
     load() {
-      return Promise.resolve({ problems: [] });
+      return loadAnswer();
     }
     frame(n: number) {
       return new Promise((resolve, reject) => {
@@ -58,6 +62,11 @@ async function step(ms: number) {
 }
 
 beforeEach(async () => {
+  loadAnswer = () => Promise.resolve({ problems: [], components: {} });
+  published.length = 0;
+  vi.stubGlobal("window", {
+    kinetic: { project: { publishComponents: (...a: unknown[]) => published.push(a) } },
+  });
   now = 1000;
   rafs = [];
   pending.length = 0;
@@ -162,5 +171,43 @@ describe("preview playback engine", () => {
     const want = pending[0]?.frame;
     await answer();
     expect(want).toBeGreaterThan(1);
+  });
+});
+
+describe("the component table the Preview publishes to main (spec §4.1)", () => {
+  const box = { Box: { source: "project", props: {} } };
+  const reload = async () => {
+    st().applyPayload({
+      dir: "/p",
+      name: "p",
+      load: {
+        project: { settings: { fps: 30, durationFrames: 450 } },
+        componentCode: "// changed",
+        assets: [],
+      },
+      problems: [],
+      changed: ["components/Box.ts"],
+      reason: "reload",
+    });
+    await flush();
+  };
+
+  it("publishes each load's component descriptions for the open project", async () => {
+    loadAnswer = () => Promise.resolve({ problems: [], components: box });
+    await reload();
+    expect(published.at(-1)).toEqual(["/p", box]);
+  });
+
+  it("publishes none after a load with a component build error", async () => {
+    const problem = { severity: "error", code: "component-build", message: "x", path: [] };
+    loadAnswer = () => Promise.resolve({ problems: [problem], components: box });
+    await reload();
+    expect(published.at(-1)).toEqual(["/p", null]);
+  });
+
+  it("publishes none when the load fails", async () => {
+    loadAnswer = () => Promise.reject(new Error("stalled"));
+    await reload();
+    expect(published.at(-1)).toEqual(["/p", null]);
   });
 });

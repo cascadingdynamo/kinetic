@@ -12,7 +12,10 @@
  * position, so a loop wrap is not a drop; a new anchor such as a seek skips the check).
  */
 import { useSyncExternalStore } from "react";
+import { componentTable } from "../../../shared/component-table.js";
+import { type ComponentInfo, componentsBuilt } from "../../../worker/describe-components.js";
 import type { LoadPayload } from "../../../worker/protocol.js";
+import { setPageComponents } from "../../history.js";
 import { layout } from "../../layout/index.js";
 import { isSuperseded, PreviewWorker } from "../../preview/worker-client.js";
 import { type StoreState, useStore } from "../../store.js";
@@ -126,13 +129,18 @@ function sync(s: StoreState, prev: StoreState): void {
     } else {
       worker ??= new PreviewWorker();
       const w = worker;
+      const dir = s.project?.dir ?? "";
       w.load(load).then(
         // Schema, props and asset-decoding problems are found only here: into Live Checks.
         (r) => {
-          if (w === worker && loaded === load) store().setWorkerProblems(load, r.problems);
+          if (w !== worker || loaded !== load) return;
+          store().setWorkerProblems(load, r.problems);
+          publishComponents(dir, componentsBuilt(r.problems) ? r.components : null);
         },
         (e: unknown) => {
-          if (w === worker && loaded === load) setUi({ error: messageOf(e) });
+          if (w !== worker || loaded !== load) return;
+          setUi({ error: messageOf(e) });
+          publishComponents(dir, null);
         },
       );
     }
@@ -154,6 +162,17 @@ function sync(s: StoreState, prev: StoreState): void {
     if (p.dropping) store().setDropping(false);
   }
   pump();
+}
+
+/**
+ * Tells main which props the open project's components declare (or null: they didn't build), for
+ * the operations' component table (spec §4.1): in the app they compile only in this worker.
+ */
+function publishComponents(dir: string, components: Record<string, ComponentInfo> | null): void {
+  // the page runs each change on its own copy first, with the same table (ui/history.ts)
+  setPageComponents(components ? componentTable(components) : null);
+  if (typeof window === "undefined") return;
+  window.kinetic?.project?.publishComponents(dir, components);
 }
 
 function reanchor(frame: number): void {
@@ -186,7 +205,7 @@ function tick(): void {
     nowMs: now,
     fps: project.fps,
     speed: s.playback.speed,
-    duration: project.durationFrames,
+    duration: project.length,
     loop: s.playback.loop,
   });
   if (s.playback.dropping && performance.now() - lastDropMs > DROP_HOLD_MS) s.setDropping(false);

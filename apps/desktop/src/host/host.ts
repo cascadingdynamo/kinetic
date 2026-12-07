@@ -147,7 +147,7 @@ class Run {
         this.stallGuard(this.job.type === "render" ? "starting the frame" : "starting the encoder");
         if (this.problems === undefined) {
           this.problems = m.problems;
-          this.reply({ type: "loaded", jobId, problems: m.problems });
+          this.reply({ type: "loaded", jobId, problems: m.problems, components: m.components });
         }
         if (this.job.type === "inspect") {
           this.reply({ type: "inspected", jobId, components: m.components });

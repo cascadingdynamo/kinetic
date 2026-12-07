@@ -13,7 +13,7 @@ import type { UiText } from "../../shared/strings/index.js";
 import { installCommandErrorReporter } from "../command-errors.js";
 import { installKeyHandler } from "../commands/registry.js";
 import { mainWindow } from "../look/kit/host-window.js";
-import { watchChecksForOutput } from "../output/events.js";
+import { watchChecksForOutput, watchMainForOutput } from "../output/events.js";
 import { startPlayback } from "../panels/preview/playback.js";
 import { connectProject } from "../project.js";
 import { takeLanguageNotice } from "../settings/language.js";
@@ -31,6 +31,7 @@ export function startShell(toast: (text: UiText<"toast">, tone: "warn") => void)
   const offPlayback = startPlayback();
   const offErrors = installCommandErrorReporter();
   const offOutputEvents = watchChecksForOutput();
+  const offMainOutput = watchMainForOutput();
   const offKeys = installKeyHandler(mainWindow(), MAIN_WINDOW);
   // the user's close of an extra window (its X, Alt+F4) asks its kind what it means
   const offWindows = startWindows();
@@ -60,6 +61,7 @@ export function startShell(toast: (text: UiText<"toast">, tone: "warn") => void)
     offWindows();
     offErrors();
     offOutputEvents();
+    offMainOutput();
     offPlayback();
   };
 }

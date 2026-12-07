@@ -2,7 +2,8 @@
  * ConfirmDialog: the question a dialog asks before an action that changes a lot at once. A kit
  * `Dialog` with a title that asks (verb + object), one line saying what happens, and two buttons:
  * the action, named, and Cancel. Focus starts on Cancel, so a stray Enter or Space does nothing;
- * Escape, the X and Cancel all call `onCancel` and change nothing. Ask only where Undo is not
+ * Escape, the X and Cancel all call `onCancel` and change nothing (`onDismiss`, when given, hears
+ * Escape and the X instead: for a question whose safe button is itself a choice). Ask only where Undo is not
  * enough on its own (docs/guide/copy.md). Features ask with `confirm()` (./confirm.tsx), which
  * shows this and answers true or false.
  */
@@ -43,6 +44,8 @@ export interface ConfirmDialogProps {
   inline?: boolean | undefined;
   onConfirm: () => void;
   onCancel: () => void;
+  /** Escape and the X, when they mean "not now" rather than the safe button. Default `onCancel`. */
+  onDismiss?: (() => void) | undefined;
 }
 
 export function ConfirmDialog({
@@ -58,6 +61,7 @@ export function ConfirmDialog({
   busyWords = [],
   onConfirm,
   onCancel,
+  onDismiss,
 }: ConfirmDialogProps) {
   // the action and every busy word, each once: all laid out in one grid cell, all but the one
   // shown hidden (not read), so the button is as wide as the widest from the start
@@ -71,7 +75,7 @@ export function ConfirmDialog({
       title={title}
       // the sentence is the dialog's description: a screen reader hears it with the title
       {...(body !== undefined ? { describedBy: bodyId } : {})}
-      onClose={busy ? stay : onCancel}
+      onClose={busy ? stay : (onDismiss ?? onCancel)}
       closeDisabled={busy !== undefined}
       role="alertdialog"
       busy={busy !== undefined}

@@ -1,6 +1,9 @@
-/** Deterministic [0,1) random: FNV-1a hash of `${clipId}:${seed}` seeds mulberry32. */
-export function seededRandom(clipId: string, seed: number): number {
-  const s = `${clipId}:${seed}`;
+/**
+ * Deterministic [0,1) random: FNV-1a hash of `${clipSeed}:${seed}` seeds mulberry32. `clipSeed`
+ * is the clip's `seed`, else its id (ADR 0014).
+ */
+export function seededRandom(clipSeed: string, seed: number): number {
+  const s = `${clipSeed}:${seed}`;
   let h = 0x811c9dc5;
   for (let i = 0; i < s.length; i++) {
     h ^= s.charCodeAt(i);

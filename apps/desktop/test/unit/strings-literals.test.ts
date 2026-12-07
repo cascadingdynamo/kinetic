@@ -81,6 +81,8 @@ const OPT_OUTS: Record<string, OptOut> = {
     EXTENSION_ERROR,
   "extension-api/host.ts: if (!english) return t(key as StringKey, vals) as string as ApiText;":
     "an extension's own key, known only at run time (api.t checks its owner prefix); Kinetic's strings hold the in-tree extensions' keys",
+  "panels/history/history-view.ts: if (e.label !== undefined) return t(e.label);":
+    "a history entry's label: a StringKey its change was recorded with (BatchOptions.label), typed as one, so only Kinetic's own keys reach it",
   "smoke-texts.ts: out[key] = t(key as StringKey);":
     "the release smoke check names the keys at run time and reads their shown text; not shown to anyone",
   'look/kit/Menu.tsx: .join(" ");': CLASS_LIST,
@@ -169,6 +171,9 @@ const OPT_OUTS: Record<string, OptOut> = {
   'extensions/check-count/index.ts: title: "Check count",': EXTENSION_NAME,
   'extensions/sandbox-status/index.ts: title: "Sandbox status",': EXTENSION_NAME,
   'extensions/read-only-status/index.ts: title: "Read-only status",': EXTENSION_NAME,
+  'extensions/unsaved/index.ts: title: "Unsaved changes",': EXTENSION_NAME,
+  'history.ts: `${n} project ${n === 1 ? "change" : "changes"} not saved to project.json (${unsavedCode || "disk error"})`,':
+    "the Error the page's ending step rejects with: it goes to the diagnostics log (app-ending.ts), never on screen",
   'checks/builtin-sources.ts: if (p.file === undefined) return p.path.length > 0 ? p.path.join(".") : "";':
     "a JSON path into project.json (fps.value), shown verbatim like a file name",
 };

@@ -16,6 +16,7 @@ type Cmd =
   | { id: number; cmd: "hang-host-then-render"; dir: string; frame: number }
   | { id: number; cmd: "render-with-own-host"; dir: string; frame: number; stallTimeoutMs: number }
   | { id: number; cmd: "hold-cold-host-then-render"; dir: string; frame: number; holdMs: number }
+  | { id: number; cmd: "component-table"; dir: string }
   | { id: number; cmd: "quit" };
 
 const send = (m: unknown) => process.send?.(m);
@@ -37,6 +38,28 @@ app.whenReady().then(async () => {
 
   const handle = async (c: Cmd): Promise<unknown> => {
     switch (c.cmd) {
+      case "component-table": {
+        // the table main runs operations with, as published by the last load of the project
+        const published: string[] = [];
+        const off = host.onComponentTable((dir) => published.push(dir));
+        try {
+          await host.renderFrame(await loadProjectFolder(c.dir), 0);
+        } finally {
+          off();
+        }
+        const table = host.componentTable(c.dir);
+        return {
+          published: published.length,
+          table: table
+            ? Object.fromEntries(
+                [...table].map(([name, { props }]) => [
+                  name,
+                  Object.fromEntries(Object.entries(props).map(([k, d]) => [k, d.kind])),
+                ]),
+              )
+            : null,
+        };
+      }
       case "render": {
         const started = Date.now();
         const r = await host.renderFrame(await loadProjectFolder(c.dir), c.frame);

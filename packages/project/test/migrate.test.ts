@@ -6,6 +6,7 @@ import {
   defineComponent,
   type PropDef,
   p,
+  projectLength,
   type ResolvableProject,
   resolveFrame,
 } from "@kinetic/engine";
@@ -18,6 +19,7 @@ import {
   type Problem,
   renamedV1Key,
   V1_COLLIDING_KEYS,
+  V2_COLLIDING_KEYS,
   validateProject,
 } from "../src/index.js";
 import { clip, minimal, minimalV1, registry } from "./fixtures.js";
@@ -74,12 +76,12 @@ function v1WithKeyframes(): Json {
 
 describe("migrate", () => {
   it("passes the current version through", () => {
-    const j = { schemaVersion: 2, x: 1 };
-    expect(CURRENT_SCHEMA_VERSION).toBe(2);
-    expect(migrate(j)).toEqual({ json: j, fromVersion: 2, problems: [] });
+    const j = { schemaVersion: 3, x: 1 };
+    expect(CURRENT_SCHEMA_VERSION).toBe(3);
+    expect(migrate(j)).toEqual({ json: j, fromVersion: 3, problems: [] });
   });
 
-  it("upgrades v1 in memory: every keyframe gains an id, first, and the version becomes 2", () => {
+  it("upgrades v1 in memory: every keyframe gains an id, first, and the version becomes current", () => {
     const before = v1WithKeyframes();
     const snapshot = structuredClone(before);
     const r = migrate(before, counter());
@@ -98,14 +100,14 @@ describe("migrate", () => {
     expect(c.transform).toEqual({ x: { keyframes: [{ id: "k_2", frame: 0, value: 0 }] }, y: 5 });
     const size = (c.props as Json).size as { keyframes: Json[] };
     expect(Object.keys(size.keyframes[1] as Json)).toEqual(["id", "frame", "value", "easing"]);
-    expect((r.json as Json).schemaVersion).toBe(2);
+    expect((r.json as Json).schemaVersion).toBe(3);
     expect(before).toEqual(snapshot); // the input is never changed
   });
 
-  it("upgrades a v1 file into one that validates as v2", () => {
+  it("upgrades a v1 file into one that validates as current", () => {
     const r = validateProject(v1WithKeyframes(), registry, BUILTIN_MODIFIERS);
     expect(r.problems).toEqual([]);
-    expect(r.project?.schemaVersion).toBe(2);
+    expect(r.project?.schemaVersion).toBe(3);
     expect(validateProject(minimalV1(), registry, BUILTIN_MODIFIERS).project).toEqual(
       validateProject(minimal(), registry, BUILTIN_MODIFIERS).project,
     );
@@ -116,7 +118,7 @@ describe("migrate", () => {
     const json: unknown = JSON.parse(readFileSync(file, "utf8"));
     expect((json as Json).schemaVersion).toBe(1);
     const r = validateProject(json, BUILTIN_COMPONENTS, BUILTIN_MODIFIERS);
-    expect(r.project?.schemaVersion).toBe(2);
+    expect(r.project?.schemaVersion).toBe(3);
     // The example's own components are built by the app; here only they may be unknown.
     const others = r.problems.filter((x) => x.code !== "unknown-component");
     expect(others).toEqual([]);
@@ -151,7 +153,7 @@ describe("migrate", () => {
   });
 
   it("refuses a newer version as newer-version", () => {
-    const r = migrate({ schemaVersion: 3 });
+    const r = migrate({ schemaVersion: 4 });
     expect("problem" in r && r.problem).toMatchObject({
       code: "newer-version",
       severity: "error",
@@ -180,6 +182,7 @@ describe("v1 keys that v2 gives a meaning", () => {
       project: ["checks"],
       track: ["locked", "hidden", "muted"],
       clip: ["name", "label", "enabled", "group", "modifiers"],
+      audioClip: ["name", "label", "enabled", "group", "modifiers"],
     });
   });
 
@@ -267,13 +270,15 @@ describe("v1 keys that v2 gives a meaning", () => {
     expect(Object.keys(r.json as Json).slice(0, 2)).toEqual(["__proto__", "v1_checks"]);
   });
 
-  it("never renames in a v2 file", () => {
+  it("never renames in a v2 or v3 file", () => {
     const j = { ...minimal(), checks: { muted: [] } };
-    expect(migrate(j)).toEqual({ json: j, fromVersion: 2, problems: [] });
+    expect(migrate(j)).toEqual({ json: j, fromVersion: 3, problems: [] });
+    const v2 = { ...j, schemaVersion: 2 };
+    expect(migrate(v2)).toEqual({ json: j, fromVersion: 2, problems: [] });
   });
 });
 
-describe("migrateText: v1 to v2 as minimal text edits", () => {
+describe("migrateText: v1 to current as minimal text edits", () => {
   const dir = new URL("./fixtures/v1/", import.meta.url);
   const goldenDir = new URL("./fixtures/v1-migrated/", import.meta.url);
   const fixtures = readdirSync(dir)
@@ -291,7 +296,7 @@ describe("migrateText: v1 to v2 as minimal text edits", () => {
   /** The original text back: the inserted ids, the version digit and the renames undone. */
   function undo(text: string, problems: Problem[]): string {
     let s = text.replace(/"id"[ \t]*:[ \t]*"k_\d+",[ \t\r\n]*/g, "");
-    s = s.replace(/("schemaVersion"[ \t]*:[ \t]*)2/, "$11");
+    s = s.replace(/("schemaVersion"[ \t]*:[ \t]*)3/, "$11");
     for (const pr of problems) {
       const to = /to "([^"]+)"/.exec(pr.message)?.[1];
       const from = pr.path.at(-1);
@@ -358,11 +363,11 @@ describe("migrateText: v1 to v2 as minimal text edits", () => {
         expect(r.problems).toEqual(mem.problems);
       });
 
-      it("validates as v2 with no errors, and needs no further upgrade", () => {
+      it("validates as current with no errors, and needs no further upgrade", () => {
         const r = migrated(read(name));
         const json = parse(r.text);
-        expect((json as Json).schemaVersion).toBe(2);
-        expect(migrate(json)).toEqual({ json, fromVersion: 2, problems: [] });
+        expect((json as Json).schemaVersion).toBe(3);
+        expect(migrate(json)).toEqual({ json, fromVersion: 3, problems: [] });
         const v = validateProject(json, stubRegistry(json), BUILTIN_MODIFIERS);
         expect(v.problems.filter((x) => x.severity === "error")).toEqual([]);
         expect(v.project).not.toBeNull();
@@ -380,7 +385,7 @@ describe("migrateText: v1 to v2 as minimal text edits", () => {
         const before = asV1EngineSaw(parse(text)) as ResolvableProject;
         const after = parse(migrated(text).text) as ResolvableProject;
         const reg = stubRegistry(before);
-        const last = before.settings.durationFrames - 1;
+        const last = projectLength(before) - 1;
         for (const f of [0, Math.floor(last / 2), last]) {
           expect(resolveFrame(after, reg, f)).toEqual(resolveFrame(before, reg, f));
         }
@@ -395,9 +400,9 @@ describe("migrateText: v1 to v2 as minimal text edits", () => {
     });
   }
 
-  it("gives a v2 file back unchanged", () => {
+  it("gives a current file back unchanged", () => {
     const text = `${JSON.stringify(minimal(), null, 2)}\n`;
-    expect(migrateText(text)).toEqual({ text, fromVersion: 2, problems: [] });
+    expect(migrateText(text)).toEqual({ text, fromVersion: 3, problems: [] });
   });
 
   it("refuses a newer version, a bad version, broken JSON and a non-object", () => {
@@ -405,7 +410,7 @@ describe("migrateText: v1 to v2 as minimal text edits", () => {
       const r = migrateText(text);
       return "problem" in r ? r.problem.code : undefined;
     };
-    expect(code('{ "schemaVersion": 3 }')).toBe("newer-version");
+    expect(code('{ "schemaVersion": 4 }')).toBe("newer-version");
     expect(code('{ "schemaVersion": 0 }')).toBe("unsupported-version");
     expect(code('{ "schemaVersion": 1')).toBe("json-syntax");
     expect(code("[1]")).toBe("schema");
@@ -441,7 +446,7 @@ describe("migrateText: v1 to v2 as minimal text edits", () => {
     const one = (body: string, want: string) => {
       const r = migrateText(pretty(body), counter());
       if ("problem" in r) throw new Error(r.problem.message);
-      expect(r.text).toBe(pretty(want).replace('"schemaVersion": 1', '"schemaVersion": 2'));
+      expect(r.text).toBe(pretty(want).replace('"schemaVersion": 1', '"schemaVersion": 3'));
     };
     one('{"frame":0}', '{"id":"k_0","frame":0}');
     one('{ "frame": 0 }', '{ "id": "k_0", "frame": 0 }');
@@ -494,7 +499,7 @@ describe("migrateText: v1 to v2 as minimal text edits", () => {
     });
     const r = migrateText(text, counter());
     if ("problem" in r) throw new Error(r.problem.message);
-    expect(r.text).toBe(text.replace('"schemaVersion":1', '"schemaVersion":2'));
+    expect(r.text).toBe(text.replace('"schemaVersion":1', '"schemaVersion":3'));
   });
 
   it("keeps a keyframe's own id where it is, and gives it no new one (in memory too)", () => {
@@ -527,5 +532,176 @@ describe("migrateText: v1 to v2 as minimal text edits", () => {
     const r = migrateText(read("one-line.json"));
     if ("problem" in r) throw new Error(r.problem.message);
     expect(r.text.match(/"id":"k_[0-9a-z]{8}"/g)).toHaveLength(4);
+  });
+});
+
+describe("v2 to v3: clip content time (ADR 0014)", () => {
+  const sample = new URL("./fixtures/v2/sample.json", import.meta.url);
+  const golden = new URL("./fixtures/v2-migrated/sample.json", import.meta.url);
+  const text = (): string => readFileSync(sample, "utf8");
+  const clipOf = (doc: unknown, ti: number, ci: number): Json =>
+    ((((doc as Json).tracks as Json[])[ti] as Json).clips as Json[])[ci] as Json;
+
+  it("lists the clip keys v3 gives a meaning", () => {
+    expect(V2_COLLIDING_KEYS).toEqual({
+      project: [],
+      track: [],
+      clip: ["offset", "contentLength", "seed"],
+      audioClip: ["offset"],
+    });
+  });
+
+  it("an audio clip's seed and contentLength mean nothing in v3: kept as they are, no warning", () => {
+    const v2 = {
+      ...minimal(),
+      schemaVersion: 2,
+      assets: [{ id: "snd", type: "audio", path: "a.wav" }],
+      tracks: [
+        {
+          id: "a1",
+          name: "Sound",
+          kind: "audio",
+          clips: [
+            {
+              id: "s1",
+              asset: "snd",
+              from: 0,
+              duration: 30,
+              seed: "x",
+              contentLength: 5,
+              offset: 2,
+            },
+          ],
+        },
+      ],
+    };
+    const r = migrate(v2);
+    if (!("json" in r)) throw new Error("expected json");
+    expect(clipOf(r.json, 0, 0)).toEqual({
+      id: "s1",
+      asset: "snd",
+      from: 0,
+      duration: 30,
+      seed: "x",
+      contentLength: 5,
+      v2_offset: 2,
+    });
+    expect(r.problems.map((x) => x.path.join("."))).toEqual(["tracks.0.clips.0.offset"]);
+    // the text upgrade does the same
+    const m = migrateText(`${JSON.stringify(v2, null, 2)}\n`);
+    if ("problem" in m) throw new Error(m.problem.message);
+    expect(JSON.parse(m.text)).toEqual(r.json);
+    expect(m.problems).toEqual(r.problems);
+  });
+
+  it("changes only the version of a v2 file without those keys: old files gain nothing", () => {
+    const v2 = { ...minimal(), schemaVersion: 2 };
+    const r = migrate(v2);
+    expect(r).toEqual({ json: { ...v2, schemaVersion: 3 }, fromVersion: 2, problems: [] });
+    const t = `${JSON.stringify(v2, null, 2)}\n`;
+    const m = migrateText(t);
+    if ("problem" in m) throw new Error(m.problem.message);
+    expect(m.text).toBe(t.replace('"schemaVersion": 2', '"schemaVersion": 3'));
+  });
+
+  it("moves a v2 clip's leftover offset, contentLength and seed aside, in place, and warns", () => {
+    const r = migrate(JSON.parse(text()));
+    if (!("json" in r)) throw new Error("expected json");
+    expect(Object.keys(clipOf(r.json, 0, 0))).toEqual([
+      "id",
+      "component",
+      "from",
+      "duration",
+      "v2_offset",
+      "v2_seed",
+      "after",
+      "props",
+    ]);
+    expect(clipOf(r.json, 0, 1)).toMatchObject({ v2_contentLength: "mine", v2_contentLength_2: 3 });
+    expect(clipOf(r.json, 1, 0)).toMatchObject({ v2_offset: -4 });
+    expect(r.problems.map((x) => [x.code, x.severity, x.clipId, x.path.join(".")])).toEqual([
+      ["renamed-v2-key", "warning", "title", "tracks.0.clips.0.offset"],
+      ["renamed-v2-key", "warning", "title", "tracks.0.clips.0.seed"],
+      ["renamed-v2-key", "warning", "box", "tracks.0.clips.1.contentLength"],
+      ["renamed-v2-key", "warning", "s1", "tracks.1.clips.0.offset"],
+    ]);
+    expect(r.problems[0]?.message).toBe(
+      'Renamed "offset" to "v2_offset" when upgrading to format 3, which uses "offset" for something else',
+    );
+  });
+
+  it("writes the upgrade of an old sample file as minimal text edits (golden file)", () => {
+    const r = migrateText(text());
+    if ("problem" in r) throw new Error(r.problem.message);
+    expect(r.fromVersion).toBe(2);
+    expect(r.text).toBe(readFileSync(golden, "utf8"));
+    const mem = migrate(JSON.parse(text()));
+    if (!("json" in mem)) throw new Error("expected json");
+    expect(JSON.parse(r.text)).toEqual(mem.json);
+    expect(r.problems).toEqual(mem.problems);
+  });
+
+  /**
+   * A v2 file the shipped app wrote (review M3): Kinetic v0.19.2's own code, not a hand-made
+   * one. Made with that release's packages (`git archive v0.19.2 packages examples/hello-short`,
+   * run with tsx): its `migrateText` upgraded the shipped example (format 1) on its first change,
+   * a `setProjectPref` of an extension's project setting, written by its `applyOperationToText`,
+   * as the app's first edit of an old project wrote it. (v0.8.0 read format 1 only, so it can't
+   * have written one; v0.19.2 is the last release on format 2.)
+   */
+  it("a v2 file the shipped app wrote gains only the version", () => {
+    const shipped = readFileSync(
+      new URL("./fixtures/v2/hello-short-v0.19.2.json", import.meta.url),
+      "utf8",
+    );
+    const m = migrateText(shipped);
+    if ("problem" in m) throw new Error(m.problem.message);
+    expect([m.fromVersion, m.problems]).toEqual([2, []]);
+    expect(m.text).toBe(shipped.replace('"schemaVersion": 2', '"schemaVersion": 3'));
+    const mem = migrate(JSON.parse(shipped));
+    if (!("json" in mem)) throw new Error("expected json");
+    expect(JSON.parse(m.text)).toEqual(mem.json);
+  });
+
+  it("the upgraded sample validates with no errors and draws what format 2 drew", () => {
+    const before = JSON.parse(text()) as Json;
+    const r = validateProject(before, registry, BUILTIN_MODIFIERS);
+    expect(r.problems.filter((x) => x.severity === "error")).toEqual([]);
+    expect(r.project?.schemaVersion).toBe(3);
+    // format 2 drew a clip from its start: its own leftover members meant nothing
+    const asV2Saw = structuredClone(before);
+    for (const t of asV2Saw.tracks as Json[])
+      for (const c of t.clips as Json[]) for (const k of V2_COLLIDING_KEYS.clip) delete c[k];
+    for (const f of [0, 30, 59, 60, 119]) {
+      expect(resolveFrame(r.project as never, registry, f)).toEqual(
+        resolveFrame(asV2Saw as never, registry, f),
+      );
+    }
+  });
+
+  it("a v1 file goes through both steps: a v1 clip's offset is moved aside as v2_offset", () => {
+    const v1 = minimalV1();
+    Object.assign(clipOf(v1, 0, 0), { offset: 5, enabled: false });
+    const r = migrate(v1);
+    if (!("json" in r)) throw new Error("expected json");
+    expect(clipOf(r.json, 0, 0)).toMatchObject({ v2_offset: 5, v1_enabled: false });
+    expect(r.problems.map((x) => x.code)).toEqual(["renamed-v1-key", "renamed-v2-key"]);
+    const t = migrateText(JSON.stringify(v1));
+    if ("problem" in t) throw new Error(t.problem.message);
+    expect(JSON.parse(t.text)).toEqual(r.json);
+  });
+});
+
+describe("migrateText keeps a hand-written -0 (#264 review)", () => {
+  it("an upgrade from format 1 or 2 writes -0 as the file held it, and checks it exactly", () => {
+    for (const schemaVersion of [1, 2]) {
+      const text = `{"schemaVersion": ${schemaVersion}, "tracks": [{"id": "t", "clips": [{"id": "c", "props": {"x": -0, "a": {"keyframes": [{"frame": 0, "value": -0}]}}}]}]}`;
+      const r = migrateText(text, counter());
+      if ("problem" in r) throw new Error(r.problem.message);
+      expect(r.text.match(/-0\b/g)).toHaveLength(2);
+      const clipOf = (t: string) => JSON.parse(t).tracks[0].clips[0];
+      expect(Object.is(clipOf(r.text).props.x, -0)).toBe(true);
+      expect(Object.is(clipOf(r.text).props.a.keyframes[0].value, -0)).toBe(true);
+    }
   });
 });

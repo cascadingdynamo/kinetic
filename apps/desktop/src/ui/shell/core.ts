@@ -9,6 +9,7 @@ import { registerBuiltInCheckSources } from "../checks/builtin-sources.js";
 import { createKineticApi } from "../extension-api/host.js";
 import { registerOutputStatus } from "../output/status.js";
 import { registerRestartStatus } from "../settings/restart-status.js";
+import { registerSnapshotsKeptGuard } from "../settings/snapshots-kept-guard.js";
 import { COMMAND_AREAS } from "./command-areas.js";
 
 let failure: { error: unknown } | undefined;
@@ -30,6 +31,7 @@ export function startCore(): () => void {
     offs.push(registerOutputStatus(createKineticApi("output")));
     offs.push(registerRestartStatus(createKineticApi("settings")));
     offs.push(registerBuiltInCheckSources(createKineticApi("checks")));
+    offs.push(registerSnapshotsKeptGuard());
   } catch (e) {
     failure = { error: e };
     for (const off of offs.reverse()) off();

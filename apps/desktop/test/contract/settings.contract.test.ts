@@ -43,8 +43,9 @@ function fakeBridge() {
   };
   const prefs: Record<string, unknown> = {};
   const project = {
-    applyOperation: vi.fn(
-      async (call: { type: string; payload: { id: string; value?: unknown } }) => {
+    applyBatch: vi.fn(
+      async (calls: { type: string; payload: { id: string; value?: unknown } }[]) => {
+        const call = calls[0] as (typeof calls)[0];
         const { id } = call.payload;
         const had = Object.hasOwn(prefs, id);
         const before = prefs[id];
@@ -52,7 +53,8 @@ function fakeBridge() {
         else delete prefs[id];
         writes += 1;
         return {
-          inverse: { type: "setProjectPref", payload: had ? { id, value: before } : { id } },
+          inverse: [{ type: "setProjectPref", payload: had ? { id, value: before } : { id } }],
+          touched: [{ path: ["prefs"] }],
           write: writes,
         };
       },
@@ -389,19 +391,29 @@ describe("api.settings.set", () => {
     // Undo needs an open project (needsProject, #174)
     useStore.setState({ project: { load: { project: {} } } as never });
     await api.settings.set("ext.look.flag", true);
-    expect(bridge.project.applyOperation).toHaveBeenCalledWith({
-      type: "setProjectPref",
-      payload: { id: "ext.look.flag", value: true },
-    });
+    expect(bridge.project.applyBatch).toHaveBeenCalledWith(
+      [
+        {
+          type: "setProjectPref",
+          payload: { id: "ext.look.flag", value: true },
+        },
+      ],
+      expect.anything(),
+    );
     expect(api.settings.get("ext.look.flag")).toBe(true);
     expect(bridge.settings.set).not.toHaveBeenCalled();
     // the history says who made the change: this extension, not the user (I4)
     expect(undoAuthors()).toEqual(["extension:ext"]);
     await runCommand("app.undo");
-    expect(bridge.project.applyOperation).toHaveBeenLastCalledWith({
-      type: "setProjectPref",
-      payload: { id: "ext.look.flag" },
-    });
+    expect(bridge.project.applyBatch).toHaveBeenLastCalledWith(
+      [
+        {
+          type: "setProjectPref",
+          payload: { id: "ext.look.flag" },
+        },
+      ],
+      expect.anything(),
+    );
     expect(bridge.prefs).toEqual({});
     expect(api.settings.get("ext.look.flag")).toBe(false);
     un();

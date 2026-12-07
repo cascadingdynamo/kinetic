@@ -37,6 +37,7 @@ const TIMERS: Record<string, string> = {
   CLOSED_CHECK_MS: "how often a loading extra window is checked for having closed",
   SMOKE_SETTINGS_MS: "how long the release smoke check gives Settings' window to open and draw",
   SMOKE_SETTINGS_POLL_MS: "how often the release smoke check looks for Settings drawn",
+  MERGE_WINDOW_MS: "how close together repeated changes to one value join one undo step",
   RESIZE_SETTLE_MS:
     "how long the window must stop resizing before Full Screen's check is asked of main again",
   AUTOSAVE_MS: "how long after the last edit before the project is saved",

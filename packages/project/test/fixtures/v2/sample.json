@@ -1,0 +1,20 @@
+{
+  "schemaVersion" : 2,
+  "settings": { "width": 1080, "height": 1920, "fps": 30, "durationFrames": 120, "background": "#101010" },
+  "assets": [ { "id": "a", "type": "audio", "path": "assets/a.wav" } ],
+  "tracks": [
+    {
+      "id": "main", "name": "Main", "kind": "visual",
+      "clips": [
+        { "id": "title", "component": "Box", "from": 0, "duration": 60,
+          "offset": 12, "seed": "left over", "after": true,
+          "props": { "size": { "keyframes": [ { "id": "k_a", "frame": 0, "value": 10 }, { "id": "k_b", "frame": 59, "value": 90, "easing": "easeOutCubic" } ] } } },
+        { "id": "box", "component": "Box", "from": 60, "duration": 60, "v2_contentLength": "mine", "contentLength": 3, "props": {} }
+      ]
+    },
+    {
+      "id": "sound", "name": "Sound", "kind": "audio",
+      "clips": [ { "id": "s1", "asset": "a", "from": 0, "duration": 30, "offset": -4 } ]
+    }
+  ]
+}

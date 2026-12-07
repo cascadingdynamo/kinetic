@@ -54,6 +54,19 @@ describe("parseArgs", () => {
     });
   });
 
+  it("parses apply: a project folder and a batch file", () => {
+    expect(parseArgs(["apply", "p", "edits.json", "--json"])).toEqual({
+      ok: true,
+      command: "apply",
+      positionals: { dir: "p", batch: "edits.json" },
+      options: { json: true },
+    });
+    expect(parseArgs(["apply", "p"])).toMatchObject({
+      ok: false,
+      message: "apply: missing <batch>",
+    });
+  });
+
   it("checks the diagnostics action", () => {
     expect(parseArgs(["diagnostics", "show", "abc"])).toMatchObject({
       ok: true,

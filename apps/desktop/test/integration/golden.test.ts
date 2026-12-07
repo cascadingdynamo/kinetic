@@ -15,13 +15,14 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PNG } from "pngjs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { EXAMPLE_SOURCE } from "../helpers/example.js";
 import { type Driver, startDriver } from "./electron-harness.js";
 import { fixtureWithFont } from "./fixture-with-font.js";
 import { compareFrame, GOLDEN_SALT, localSetHint, planFrame, stampFile } from "./golden-compare.js";
 import { machineId } from "./machine-id.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const example = join(here, "..", "..", "..", "..", "examples", "hello-short");
+const example = EXAMPLE_SOURCE;
 const root = join(here, "..", "golden");
 const FRAMES = [0, 45, 200, 420];
 /** A v2 project: a hidden track and a disabled clip must leave only the red badge. */

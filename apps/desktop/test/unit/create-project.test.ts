@@ -35,6 +35,7 @@ import {
   resourceRoot,
 } from "../../src/main/templates/resource-dir.js";
 import { registerBuiltInTemplates } from "../../src/shared/templates/index.js";
+import { copyExample, EXAMPLE_SOURCE } from "../helpers/example.js";
 
 const REPO = resolve(__dirname, "../../../..");
 const noChmod = process.platform === "win32" || process.getuid?.() === 0;
@@ -50,7 +51,7 @@ beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "kinetic-newproj-"));
   res = join(root, "res");
   const example = join(res, "templates", "example");
-  cpSync(join(REPO, "examples", "hello-short"), example, { recursive: true });
+  copyExample(example); // never a dev checkout's own .kinetic
   // local state a dev checkout may hold: never copied into a new project
   mkdirSync(join(example, ".kinetic"));
   writeFileSync(join(example, ".kinetic", "local.json"), "{}");
@@ -92,7 +93,7 @@ function loads(dir: string) {
   if ("problem" in parsed) throw new Error(parsed.problem.message);
   return parsed.json as {
     schemaVersion: number;
-    settings: { width: number; height: number; fps: number; durationFrames: number };
+    settings: { width: number; height: number; fps: number; durationFrames: number | "fit" };
     tracks: { kind: string; clips: unknown[] }[];
   };
 }
@@ -121,7 +122,12 @@ describe("createProject: Blank", () => {
     const v = validateProject(json, BUILTIN_COMPONENTS, BUILTIN_MODIFIERS);
     expect(hasErrors(v.problems)).toBe(false);
     expect(json.schemaVersion).toBe(CURRENT_SCHEMA_VERSION);
-    expect(json.settings).toMatchObject({ width: 1280, height: 720, fps: 30, durationFrames: 150 });
+    expect(json.settings).toMatchObject({
+      width: 1280,
+      height: 720,
+      fps: 30,
+      durationFrames: "fit",
+    });
     expect(json.tracks).toEqual([expect.objectContaining({ kind: "visual", clips: [] })]);
     expect(leftovers(parent)).toEqual([]);
   });
@@ -184,7 +190,7 @@ describe("createProject: Review fixes (Task 2)", () => {
 });
 
 describe("createProject: Example", () => {
-  it("copies the folder, at the requested size and format v2, without local state or backups", async () => {
+  it("copies the folder, at the requested size and the current format, without local state or backups", async () => {
     const r = await createProject(example(), opts());
     expect(r.ok).toBe(true);
     const dir = join(parent, "Example");
@@ -202,7 +208,7 @@ describe("createProject: Example", () => {
     expect(leftovers(parent)).toEqual([]);
   });
 
-  it("writes project.json once, already at the requested size and format v2", async () => {
+  it("writes project.json once, already at the requested size and the current format", async () => {
     const { io, calls } = recording();
     const r = await createProject(example(), opts(io));
     expect(r.ok).toBe(true);
@@ -319,6 +325,8 @@ describe("createProject: refused before any disk step", () => {
   it.each([
     ["a bad name", blank({ name: "a:b" }), "badName"],
     ["a reserved name", blank({ name: "con" }), "badName"],
+    // #215: 100 characters, but 300 bytes: no folder could hold it
+    ["a name too long in bytes", blank({ name: "汉".repeat(100) }), "badName"],
     ["an odd width", blank({ width: 1081 }), "badSize"],
     ["a size too small", blank({ height: 8 }), "badSize"],
     ["a size too large", blank({ width: 7682 }), "badSize"],
@@ -431,9 +439,9 @@ describe("resource folders", () => {
   it("dev: the repo, through DEV_RESOURCE_PATHS", () => {
     const r = resourceRoot({ isPackaged: false, resourcesPath: "/x", repoRoot: REPO });
     expect(r).toBe(REPO);
-    expect(DEV_RESOURCE_PATHS["templates/example"]).toBe("examples/hello-short");
+    expect(join(REPO, DEV_RESOURCE_PATHS["templates/example"] as string)).toBe(EXAMPLE_SOURCE);
     const dir = resourceFolder(r, "templates/example", false);
-    expect(dir).toBe(join(REPO, "examples", "hello-short"));
+    expect(dir).toBe(EXAMPLE_SOURCE);
     expect(existsSync(join(dir, "project.json"))).toBe(true);
   });
 

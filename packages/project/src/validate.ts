@@ -1,5 +1,4 @@
 import {
-  type ComponentRegistry,
   isKeyframed,
   KEYFRAME_KEYS,
   KEYFRAMES_KEYS,
@@ -10,9 +9,11 @@ import {
   TRANSFORM_KEYS,
 } from "@kinetic/engine";
 import type { z } from "zod";
+import { assetUses } from "./asset-uses.js";
+import { eachKeyframeId } from "./keyframe-ids.js";
 import { migrate } from "./migrate.js";
 import { hasErrors, type Problem, type ProblemCode } from "./problems.js";
-import { type Modifier, type Project, projectSchema } from "./schema.js";
+import { CURRENT_SCHEMA_VERSION, type Modifier, type Project, projectSchema } from "./schema.js";
 
 type Path = (string | number)[];
 
@@ -21,12 +22,308 @@ const toPath = (path: readonly PropertyKey[]): Path =>
 
 const numberAnimatable = propValueSchema(p.number());
 
+type Components = ReadonlyMap<string, { props: Record<string, PropDef> }>;
+
+/**
+ * `components`: each component's declared props (a `ComponentRegistry`, or the operations' table).
+ *
+ * A file with schema errors doesn't load (`project` is null), but the rules pass still runs on
+ * every part that parses (review r3 I1, R-m2): `salvage` gives each broken member a stand-in (a
+ * clip with a bad start, a track with a bad name are still checked), leaves out only an item whose
+ * identity is broken, and the problems found there are added at their places in the file. A
+ * schemaVersion that isn't a version is read as the current one. So one bad value can't hide a
+ * new rule error elsewhere (main's "adds no new error" check compares these lists).
+ */
 export function validateProject(
   json: unknown,
-  components: ComponentRegistry,
+  components: Components,
   modifiers: ModifierRegistry,
   file?: string,
 ): { project: Project | null; problems: Problem[] } {
+  const first = validateOnce(json, components, modifiers, file);
+  if (first.project !== null) return first;
+  // a schemaVersion that isn't a version at all (not a whole number, or below 1): the rest is read
+  // as the current format, so its rules still run (review r3 R-m2); a newer one stays unread
+  const versionless = first.issues === undefined && unversioned(json);
+  const again = versionless
+    ? validateOnce(
+        { ...(json as Json), schemaVersion: CURRENT_SCHEMA_VERSION },
+        components,
+        modifiers,
+        file,
+      )
+    : first;
+  if (again.project !== null) return withRules(first, again.problems);
+  if (again.issues === undefined) return first;
+  // each broken member gets a stand-in, so the rest of its clip or track is checked; where that
+  // still doesn't parse, each broken clip, asset or track is left out whole (the first way)
+  for (const fine of [true, false]) {
+    const part = salvage(again.parsedFrom, again.issues, fine);
+    if (part === null) continue;
+    const second = validateOnce(part.json, components, modifiers, file);
+    if (second.project === null) continue;
+    const more = second.problems
+      .filter((x) => !part.standsIn(x))
+      .map((x) => ({ ...x, path: part.placeInFile(x.path) }));
+    return withRules(first, [...again.problems, ...more]);
+  }
+  return versionless ? withRules(first, again.problems) : first;
+}
+
+type Json = Record<string, unknown>;
+
+/** Whether `json`'s schemaVersion isn't a version at all (`migrate` refuses it). */
+function unversioned(json: unknown): boolean {
+  if (typeof json !== "object" || json === null || Array.isArray(json)) return false;
+  const v = (json as Json).schemaVersion;
+  return typeof v !== "number" || !Number.isInteger(v) || v < 1;
+}
+
+/** `first`'s problems, then each of `more` it doesn't have (each once). */
+function withRules(
+  first: { problems: Problem[] },
+  more: readonly Problem[],
+): { project: null; problems: Problem[] } {
+  const seen = new Set(first.problems.map((x) => JSON.stringify(x)));
+  const added = more.filter((x) => {
+    const k = JSON.stringify(x);
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+  return { project: null, problems: [...first.problems, ...added] };
+}
+
+/** A setting's stand-in while its own value is broken: valid, and no rule reads it as a fault. */
+const STAND_IN: Record<string, unknown> = {
+  width: 2,
+  height: 2,
+  fps: 30,
+  durationFrames: "fit",
+  background: "#000000",
+};
+
+/** What says what an item is: broken, the item is left out whole (its rules depend on it). */
+const TRACK_IDENTITY = new Set(["kind", "clips"]);
+const CLIP_IDENTITY = new Set(["component", "asset"]);
+
+const isJson = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
+const whole = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+
+/**
+ * `json` (the migrated file) made to parse for the rules pass, from its schema `issues`. Fine
+ * (review r3 R-m2): a broken member gets a stand-in and the rest of its item is still checked.
+ * A clip's start or length is put at the nearest valid frame (a start before the video at 0, its
+ * end kept), or past the track's last clip when it isn't a number at all (its overlap and range
+ * rules are then skipped: `standsIn`); a broken id gets one no other item has; a track's name
+ * becomes empty; a broken prop, transform key or modifier is left out; any other member goes. A
+ * clip whose component or sound, or a track whose kind or clip list, is broken is left out whole.
+ * Not fine (the first way, when the fine part still doesn't parse): each clip, asset or track an
+ * issue is in is left out whole. Either way a broken setting gets its stand-in (an unknown one
+ * goes), an asset with an issue is left out, and another top-level member goes when the schema
+ * allows it to be absent. `placeInFile` maps a path in the part back to the file's. Null when the
+ * part can't be made (the document, its tracks or assets list itself is broken).
+ */
+function salvage(
+  json: unknown,
+  issues: readonly { path: readonly PropertyKey[] }[],
+  fine: boolean,
+): {
+  json: Json;
+  placeInFile: (path: Path) => Path;
+  standsIn: (p: Problem) => boolean;
+} | null {
+  if (!isJson(json)) return null;
+  const doc: Json = { ...json };
+  const dropTracks = new Set<number>();
+  const dropClips = new Map<number, Set<number>>();
+  const dropAssets = new Set<number>();
+  /** Fine: the broken members of each track (by its place in the file) and of each clip. */
+  const trackFix = new Map<number, Set<string>>();
+  const clipFix = new Map<string, { member: string; inside: PropertyKey | undefined }[]>();
+  const settings = new Set<string>();
+  let wholeSettings = false;
+  const dropClip = (ti: number, ci: number) => {
+    const set = dropClips.get(ti) ?? new Set<number>();
+    set.add(ci);
+    dropClips.set(ti, set);
+  };
+  for (const { path } of issues) {
+    const [top, a, b, c, d, e] = path;
+    if (typeof top !== "string") return null;
+    if (top === "schemaVersion") doc.schemaVersion = CURRENT_SCHEMA_VERSION;
+    else if (top === "tracks" || top === "assets") {
+      if (typeof a !== "number") return null;
+      if (top === "assets") dropAssets.add(a);
+      else if (b === "clips" && typeof c === "number") {
+        if (!fine || typeof d !== "string" || CLIP_IDENTITY.has(d)) dropClip(a, c);
+        else {
+          const k = `${a}/${c}`;
+          clipFix.set(k, [...(clipFix.get(k) ?? []), { member: d, inside: e }]);
+        }
+      } else if (!fine || typeof b !== "string" || TRACK_IDENTITY.has(b)) dropTracks.add(a);
+      else trackFix.set(a, (trackFix.get(a) ?? new Set<string>()).add(b));
+    } else if (top === "settings") {
+      if (typeof a === "string") settings.add(a);
+      else wholeSettings = true;
+    } else delete doc[top];
+  }
+  const s = doc.settings;
+  if (wholeSettings || !isJson(s)) doc.settings = { ...STAND_IN };
+  else {
+    const fixed: Json = { ...s };
+    for (const k of settings)
+      if (Object.hasOwn(STAND_IN, k)) fixed[k] = STAND_IN[k];
+      else delete fixed[k];
+    doc.settings = fixed;
+  }
+  if (!Array.isArray(doc.tracks) || !Array.isArray(doc.assets)) return null;
+  const trackAt: number[] = [];
+  const clipAt: number[][] = [];
+  /** Kept modifiers of a fixed clip, by its place in the file (`ti/ci`): their file indexes. */
+  const modifierAt = new Map<string, number[]>();
+  /** Clips put past their track's last clip (`ti/ci` in the file): their timing isn't known. */
+  const placed = new Set<string>();
+  doc.tracks = doc.tracks.flatMap((t, ti) => {
+    if (dropTracks.has(ti) || !isJson(t)) return [];
+    const drop = dropClips.get(ti);
+    const track: Json = { ...t };
+    for (const m of trackFix.get(ti) ?? []) {
+      if (m === "id") track.id = `\u0000track ${ti}`;
+      else if (m === "name") track.name = "";
+      else delete track[m];
+    }
+    const clips = Array.isArray(track.clips) ? track.clips : [];
+    const kept: number[] = [];
+    const out: unknown[] = [];
+    const late: Json[] = [];
+    clips.forEach((c, ci) => {
+      if (drop?.has(ci)) return;
+      const fixes = clipFix.get(`${ti}/${ci}`);
+      let clip = c;
+      if (fixes && isJson(c)) {
+        const fixed = fixClip(c, fixes, `${ti} ${ci}`);
+        clip = fixed.clip;
+        if (fixed.modifiersKept) modifierAt.set(`${ti}/${ci}`, fixed.modifiersKept);
+        if (fixed.placeLate) {
+          placed.add(`${ti}/${ci}`);
+          late.push(fixed.clip);
+        }
+      }
+      kept.push(ci);
+      out.push(clip);
+    });
+    // a start that isn't a number: past every other clip of the track, so it meets none
+    const end = Math.max(
+      0,
+      ...out.map((c) =>
+        isJson(c) && whole(c.from) && whole(c.duration) ? c.from + c.duration : 0,
+      ),
+    );
+    for (const c of late) c.from = end;
+    trackAt.push(ti);
+    clipAt.push(kept);
+    return [{ ...track, clips: out }];
+  });
+  const assetAt: number[] = [];
+  doc.assets = doc.assets.filter((_a, ai) => {
+    if (dropAssets.has(ai)) return false;
+    assetAt.push(ai);
+    return true;
+  });
+  const clipInFile = (path: Path): { ti: number; ci: number } | null => {
+    const [top, a, b, c] = path;
+    if (top !== "tracks" || typeof a !== "number" || b !== "clips" || typeof c !== "number")
+      return null;
+    return { ti: trackAt[a] ?? a, ci: clipAt[a]?.[c] ?? c };
+  };
+  const placeInFile = (path: Path): Path => {
+    const [top, a] = path;
+    if (top === "assets" && typeof a === "number")
+      return ["assets", assetAt[a] ?? a, ...path.slice(2)];
+    if (top !== "tracks" || typeof a !== "number") return path;
+    const at = clipInFile(path);
+    if (at === null) return ["tracks", trackAt[a] ?? a, ...path.slice(2)];
+    const rest = path.slice(4);
+    const mods = modifierAt.get(`${at.ti}/${at.ci}`);
+    if (mods && rest[0] === "modifiers" && typeof rest[1] === "number")
+      return [
+        "tracks",
+        at.ti,
+        "clips",
+        at.ci,
+        "modifiers",
+        mods[rest[1]] ?? rest[1],
+        ...rest.slice(2),
+      ];
+    return ["tracks", at.ti, "clips", at.ci, ...rest];
+  };
+  // a clip put past the others: its overlap and range rules would judge a stand-in, not the file
+  const standsIn = (p: Problem): boolean => {
+    if (p.code !== "clip-overlap" && p.code !== "clip-out-of-range") return false;
+    const at = clipInFile(p.path);
+    return at !== null && placed.has(`${at.ti}/${at.ci}`);
+  };
+  return { json: doc, placeInFile, standsIn };
+}
+
+/** A clip's members fixed as `salvage` (fine) says; `tag` makes a stand-in id no item has. */
+function fixClip(
+  c: Json,
+  fixes: readonly { member: string; inside: PropertyKey | undefined }[],
+  tag: string,
+): { clip: Json; placeLate: boolean; modifiersKept?: number[] } {
+  const clip: Json = { ...c };
+  let placeLate = false;
+  const dropMods = new Set<number>();
+  for (const { member, inside } of fixes) {
+    if (member === "id") clip.id = `\u0000clip ${tag}`;
+    else if (member === "from") {
+      if (!whole(c.from)) {
+        placeLate = true;
+        clip.from = 0;
+      } else {
+        // the nearest valid start, the end kept where it was (at least 1 frame on)
+        const from = Math.max(0, Math.round(c.from));
+        clip.from = from;
+        if (whole(c.duration)) clip.duration = Math.max(1, Math.round(c.from + c.duration) - from);
+      }
+    } else if (member === "duration")
+      clip.duration = whole(c.duration) ? Math.max(1, Math.round(c.duration)) : 1;
+    else if ((member === "props" || member === "transform") && inside !== undefined) {
+      const held = clip[member];
+      if (isJson(held)) {
+        const rest = { ...held };
+        delete rest[String(inside)];
+        clip[member] = rest;
+      }
+    } else if (member === "props") clip.props = {};
+    else if (member === "modifiers" && typeof inside === "number") dropMods.add(inside);
+    else delete clip[member];
+  }
+  if (dropMods.size === 0 || !Array.isArray(clip.modifiers)) return { clip, placeLate };
+  const modifiersKept: number[] = [];
+  clip.modifiers = clip.modifiers.filter((_m, mi) => {
+    if (dropMods.has(mi)) return false;
+    modifiersKept.push(mi);
+    return true;
+  });
+  return { clip, placeLate, modifiersKept };
+}
+
+/** One validation: the schema, then (when it parses) the rules pass. */
+function validateOnce(
+  json: unknown,
+  components: Components,
+  modifiers: ModifierRegistry,
+  file?: string,
+): {
+  project: Project | null;
+  problems: Problem[];
+  /** The schema's issues, when it didn't parse (and the migrated document they are in). */
+  issues?: readonly { path: readonly PropertyKey[] }[];
+  parsedFrom?: unknown;
+} {
   const problems: Problem[] = [];
   const add = (
     severity: Problem["severity"],
@@ -53,7 +350,7 @@ export function validateProject(
     for (const issue of parsed.error.issues) {
       add("error", "schema", issue.message, toPath(issue.path));
     }
-    return { project: null, problems };
+    return { project: null, problems, issues: parsed.error.issues, parsedFrom: migrated.json };
   }
   const project = parsed.data as unknown as Project;
 
@@ -88,7 +385,9 @@ export function validateProject(
   const keyframeIds = new Set<string>();
   const groups = new Map<string, { path: Path; clipId: string }[]>();
   const clipIds = new Set<string>();
+  // only a set length can end before a clip (one that matches the final clip never does)
   const { durationFrames } = project.settings;
+  const setLength = typeof durationFrames === "number" ? durationFrames : undefined;
 
   // H.264 export needs even sizes; the preview still works, so this is only a warning.
   for (const key of ["width", "height"] as const) {
@@ -135,11 +434,11 @@ export function validateProject(
 
     t.clips.forEach((c, ci) => {
       const cp: Path = ["tracks", ti, "clips", ci];
-      if (c.from + c.duration > durationFrames) {
+      if (setLength !== undefined && c.from + c.duration > setLength) {
         add(
           "warning",
           "clip-out-of-range",
-          `Clip "${c.id}" ends at frame ${c.from + c.duration}, past the project end (${durationFrames})`,
+          `Clip "${c.id}" ends at frame ${c.from + c.duration}, past the project end (${setLength})`,
           cp,
           c.id,
         );
@@ -171,6 +470,7 @@ export function validateProject(
         transform?: Record<string, unknown>;
         modifiers?: Modifier[];
       };
+      checkKeyframeIds(vc, cp, c.id);
       checkTransform(vc.transform, [...cp, "transform"], c.id);
       checkProps(vc, cp, c.id);
       checkModifiers(vc.modifiers, [...cp, "modifiers"], c.id);
@@ -202,17 +502,14 @@ export function validateProject(
   });
 
   /**
-   * Keyframe rules the value schema can't see: frames strictly increase, and (format v2) every
-   * keyframe has an id (a non-empty string) that no other keyframe in the project has. This is
-   * the one place ids are checked: the value schemas accept any id, and don't cover every value.
+   * Format v2: every keyframe has an id (a non-empty string) that no other keyframe in the project
+   * has. This is the one place ids are checked (the value schemas accept any id, and don't cover
+   * every value); the keys are found by the walk the operations' id rule uses too
+   * (`eachKeyframeId`), so both count the same ids.
    */
-  function checkKeyframes(value: unknown, path: Path, clipId: string): void {
-    if (!isKeyframed(value as never)) return;
-    const kfs = (value as { keyframes: unknown[] }).keyframes;
-    kfs.forEach((kf, i) => {
-      if (typeof kf !== "object" || kf === null) return;
-      const kid = (kf as { id?: unknown }).id;
-      const idPath = [...path, "keyframes", i, "id"];
+  function checkKeyframeIds(clip: Record<string, unknown>, cp: Path, clipId: string): void {
+    eachKeyframeId(clip, (kid, rel) => {
+      const idPath = [...cp, ...rel];
       if (kid === undefined) {
         add("error", "invalid-prop", 'Keyframe has no "id"', idPath, clipId);
       } else if (typeof kid !== "string" || kid === "") {
@@ -223,6 +520,12 @@ export function validateProject(
         keyframeIds.add(kid);
       }
     });
+  }
+
+  /** The keyframe rule the value schema can't see: frames strictly increase. */
+  function checkKeyframes(value: unknown, path: Path, clipId: string): void {
+    if (!isKeyframed(value as never)) return;
+    const kfs = (value as { keyframes: unknown[] }).keyframes;
     let prev = Number.NEGATIVE_INFINITY;
     kfs.forEach((kf, i) => {
       const frame = (kf as { frame?: unknown } | null)?.frame;
@@ -360,25 +663,16 @@ export function validateProject(
         reportZod(r.error, path, clipId, isKeyframed(value as never));
         continue;
       }
-      if (pd.kind !== "asset") continue;
-      // A keyframed asset names one asset per keyframe; check each where it is written.
-      const uses: [unknown, Path][] = isKeyframed(value as never)
-        ? (value as { keyframes: { value: unknown }[] }).keyframes.map((k, i) => [
-            k.value,
-            [...path, "keyframes", i, "value"],
-          ])
-        : [[value, path]];
-      for (const [name, at] of uses) {
-        if (typeof name !== "string" || name === "") continue;
-        const asset = assetById.get(name);
-        const want = pd.meta.assetKind;
-        if (!asset) add("error", "unknown-asset", `Unknown asset "${name}"`, at, clipId);
+      for (const use of assetUses(pd, value, path)) {
+        const asset = assetById.get(use.id);
+        const want = use.def.meta.assetKind;
+        if (!asset) add("error", "unknown-asset", `Unknown asset "${use.id}"`, use.path, clipId);
         else if (want && asset.type !== want)
           add(
             "error",
             "asset-kind-mismatch",
-            `Asset "${name}" is ${asset.type}, expected ${want}`,
-            at,
+            `Asset "${use.id}" is ${asset.type}, expected ${want}`,
+            use.path,
             clipId,
           );
       }

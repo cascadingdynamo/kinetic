@@ -46,3 +46,13 @@ export function parseOutputEntry(v: unknown): OutputEntry | null {
     ...(o.detail !== undefined ? { detail: o.detail.slice(0, OUTPUT_DETAIL_MAX) } : {}),
   };
 }
+
+/** A line main sends to Output (`output.onLine`): its level, source and text, checked as an entry
+    is; null when it isn't one. */
+export function parseOutputLine(v: unknown): Omit<OutputEntry, "id" | "time"> | null {
+  if (typeof v !== "object" || v === null || Array.isArray(v)) return null;
+  const e = parseOutputEntry({ ...(v as object), id: 0, time: 0 });
+  if (!e) return null;
+  const { id: _id, time: _time, ...line } = e;
+  return line;
+}

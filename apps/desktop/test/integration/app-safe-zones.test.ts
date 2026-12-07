@@ -5,10 +5,11 @@
  * Show Safe Zones Folder, and no content shift. At 1280×800 and 2259×1271. Each test opens its
  * own copy of hello-short, so a remembered set never leaks into another test or the repo.
  */
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { copyExample } from "../helpers/example.js";
 import {
   ANIMATIONS_DONE,
   type AppHarness,
@@ -76,7 +77,7 @@ function projectCopy(name = "hello-short"): string {
   const dir = mkdtempSync(join(tmpdir(), "kinetic-zones-"));
   dirs.push(dir);
   const proj = join(dir, name);
-  cpSync(EXAMPLE_PROJECT, proj, { recursive: true });
+  copyExample(proj);
   return proj;
 }
 
@@ -367,7 +368,7 @@ describe("safe zones: library and keyboard", () => {
   const MENU_SHOWN = `!!${MENU} && getComputedStyle(${MENU}).visibility !== "hidden"`;
   /** The editor, with two user sets and the library's reads held `delays` ms (first read, then
       each later one; see launchApp's libraryDelayMs). */
-  const slowLibrary = async (delays: number[]) => {
+  const slowLibrary = async (delays: (number | "hold")[]) => {
     const files = { "a.json": userSet("Mine A"), "b.json": userSet("Mine B") };
     const { dir, lib } = profile(files);
     const a = await launchApp({
@@ -395,11 +396,14 @@ describe("safe zones: library and keyboard", () => {
   };
 
   it("the first open shows your sets while the launch's library read is still out, and no row moves after", async () => {
-    // The launch's read takes 4 s; the chooser's own read on open 400 ms (over FRESH_WAIT_MS,
-    // inside FIRST_WAIT_MS). It used to open with the built-ins alone and keep them.
-    const a = await slowLibrary([4000, 400]);
+    // The launch's read is held until the menu is open (a clock would race the launch, which
+    // on a slow disk takes longer than any wait chosen here); the chooser's own read on open
+    // 400 ms (over FRESH_WAIT_MS, inside FIRST_WAIT_MS). It used to open with the built-ins
+    // alone and keep them.
+    const a = await slowLibrary(["hold", 400]);
     const first = await firstLook(a);
     // the launch's read lands later: the open menu stays as it was
+    await a.releaseLibraryReads();
     await a.whenSettled();
     expect(await a.ui(LOOK)).toBe(first);
   }, 90000);
@@ -424,9 +428,10 @@ describe("safe zones: library and keyboard", () => {
   }, 90000);
 
   it("two clicks while the chooser waits: one busy spell, one open, and no row moves", async () => {
-    // The launch's read 4 s, the first click's read 300 ms, any later read 1.4 s: a second click
-    // that read again would bring in the set added below into the open menu.
-    const a = await slowLibrary([4000, 300, 1400]);
+    // The launch's read held (until after both clicks), the first click's read 300 ms, any
+    // later read 1.4 s: a second click that read again would bring in the set added below into
+    // the open menu.
+    const a = await slowLibrary(["hold", 300, 1400]);
     // every change of the button's busy state, in order
     await a.ui(`(() => { window.__busy = []; const b = ${BUTTON};
       new MutationObserver(() => window.__busy.push(b.getAttribute('aria-busy'))).observe(b, { attributeFilter: ['aria-busy'] });
@@ -438,6 +443,8 @@ describe("safe zones: library and keyboard", () => {
     const first = (await a.ui(LOOK)) as string;
     expect(first).toContain("Mine A");
     writeFileSync(join(a.lib, "c.json"), JSON.stringify(userSet("Mine C")));
+    // the launch's read lands now, with the set added: the open menu stays as it was
+    await a.releaseLibraryReads();
     await a.whenSettled();
     expect(await a.ui(LOOK)).toBe(first);
     expect(await a.ui("window.__busy")).toEqual(["true", null]);

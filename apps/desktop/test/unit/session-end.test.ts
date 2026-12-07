@@ -48,6 +48,28 @@ describe("Windows logoff and shutdown (session-end)", () => {
     expect(calls).toEqual(["mark", "settings", "project", "diagnostics"]);
   });
 
+  it("logs the project changes a disk error kept unsaved, before the log is written", () => {
+    const win = new EventEmitter();
+    const calls: string[] = [];
+    const logged: unknown[] = [];
+    handleSessionEnd({
+      platform: "win32",
+      window: win,
+      ...deps(calls, {
+        keptChanges: () => 2,
+        log: (message: string, data: Record<string, unknown>) => {
+          calls.push("log");
+          logged.push([message, data]);
+        },
+      }),
+    });
+    win.emit("session-end");
+    expect(calls).toEqual(["mark", "settings", "project", "log", "diagnostics"]);
+    expect(logged).toEqual([
+      ["Ending: project changes not saved to project.json (Windows session end)", { count: 2 }],
+    ]);
+  });
+
   it("on Linux and macOS it adds no listener (will-quit and SIGTERM cover them)", () => {
     for (const platform of ["linux", "darwin"] as const) {
       const win = new EventEmitter();

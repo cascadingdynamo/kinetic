@@ -1,5 +1,6 @@
 import type { ComponentRegistry, DrawTime } from "./component.js";
 import { type Animatable, resolveAnimatable } from "./keyframes.js";
+import { type LengthSetting, projectLength } from "./length.js";
 import type { ModifierRegistry } from "./modifiers/define.js";
 import { BUILTIN_MODIFIERS } from "./modifiers/registry.js";
 import { PROP_KIND_TRAITS, type PropDef, p, propValueSchema } from "./props.js";
@@ -13,6 +14,12 @@ export interface ResolvableClip {
   duration: number;
   props: Record<string, unknown>;
   transform?: Partial<Record<keyof Transform, Animatable<number>>>;
+  /** Content frames skipped at the clip's start (ADR 0014). Absent means 0. */
+  offset?: number;
+  /** The length of the content the clip shows a part of (ADR 0014). Absent means offset + duration. */
+  contentLength?: number;
+  /** The clip's random identity for `time.random` (ADR 0014). Absent means the clip's id. */
+  seed?: string;
   /** Absent means true. A disabled clip is not drawn or heard. */
   enabled?: boolean;
   /** Applied in order; a disabled one (enabled: false) is left out. */
@@ -30,6 +37,8 @@ export interface ResolvableAudioClip {
   asset: string;
   from: number;
   duration: number;
+  /** Frames of the sound skipped at the clip's start (ADR 0014). Absent means 0. */
+  offset?: number;
   volume?: number;
   enabled?: boolean;
 }
@@ -39,7 +48,8 @@ export interface ResolvableProject {
     width: number;
     height: number;
     fps: number;
-    durationFrames: number;
+    /** A frame count, or "fit" (the length matches the final clip): read it with `projectLength`. */
+    durationFrames: LengthSetting;
     background: string;
   };
   tracks: ReadonlyArray<
@@ -76,6 +86,8 @@ export interface DrawItem {
   props: Record<string, unknown>;
   transform: Transform;
   time: Omit<DrawTime, "random">;
+  /** What `time.random` is seeded by: the clip's `seed`, else its id (ADR 0014). */
+  seed: string;
   /** The clip's enabled, known modifiers in order, props resolved for this frame. */
   modifiers?: ResolvedModifier[];
   /**
@@ -135,6 +147,21 @@ function resolveProps(
   return props;
 }
 
+/**
+ * A clip's code time at `frame` (ADR 0014): its content frame (`frame - from + offset`), the
+ * content's length (`contentLength`, else `offset + duration`) and how far through it is. Split
+ * and trim keep these, so code animation draws the same frames through them.
+ */
+export function contentTime(
+  clip: Pick<ResolvableClip, "from" | "duration" | "offset" | "contentLength">,
+  frame: number,
+): { clipFrame: number; clipDuration: number; progress: number } {
+  const offset = clip.offset ?? 0;
+  const clipFrame = frame - clip.from + offset;
+  const clipDuration = clip.contentLength ?? offset + clip.duration;
+  return { clipFrame, clipDuration, progress: clipFrame / clipDuration };
+}
+
 /** Pure: what is on screen at `frame`, in draw order (track 0 first). */
 export function resolveFrame(
   project: ResolvableProject,
@@ -142,11 +169,12 @@ export function resolveFrame(
   frame: number,
   modifierDefs: ModifierRegistry = BUILTIN_MODIFIERS,
 ): DrawList {
-  const { width, height, fps, durationFrames, background } = project.settings;
-  if (!Number.isInteger(frame) || frame < 0 || frame >= durationFrames) {
-    throw new RangeError(
-      `frame must be an integer in [0, ${durationFrames - 1}] (durationFrames=${durationFrames}), got ${frame}`,
-    );
+  const { width, height, fps, background } = project.settings;
+  // a project of length 0 (no clips, its length matching the final clip) still shows frame 0,
+  // its background
+  const last = Math.max(projectLength(project), 1) - 1;
+  if (!Number.isInteger(frame) || frame < 0 || frame > last) {
+    throw new RangeError(`frame must be an integer in [0, ${last}], got ${frame}`);
   }
   const items: DrawItem[] = [];
   for (const track of project.tracks) {
@@ -182,18 +210,17 @@ export function resolveFrame(
         modifiers.push({ type: m.type, props: mp });
       }
 
-      const clipFrame = frame - clip.from;
+      const time = contentTime(clip, frame);
       items.push({
         clipId: clip.id,
         component: clip.component,
         props,
         transform,
         ...(clip.modifiers ? { modifiers } : {}),
+        seed: clip.seed ?? clip.id,
         time: {
           frame,
-          clipFrame,
-          clipDuration: clip.duration,
-          progress: clipFrame / clip.duration,
+          ...time,
           fps,
           width,
           height,

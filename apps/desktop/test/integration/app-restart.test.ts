@@ -6,10 +6,11 @@
  * instead of doing it (`app.restarts()`). The tests that open Settings need its window to be a
  * real one (extra-windows.ts).
  */
-import { chmodSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { copyExample } from "../helpers/example.js";
 import {
   ANIMATIONS_DONE,
   type AppHarness,
@@ -438,7 +439,7 @@ describe("the restart prompt and badge", () => {
     const dir = mkdtempSync(join(tmpdir(), "kinetic-restart-"));
     temps.push(dir);
     const proj = join(dir, "hello-short");
-    cpSync(EXAMPLE_PROJECT, proj, { recursive: true });
+    copyExample(proj);
     app = await launchApp({ size: [1280, 800], folder: proj });
     await app.waitFor("!!window.__kineticPreview.store.getState().project", {
       label: "the project opened",
@@ -452,9 +453,9 @@ describe("the restart prompt and badge", () => {
     // main takes the restart first, then the edit, while it saves
     await app.ui(`Promise.all([
       window.kinetic.app.restart(),
-      window.kinetic.project.applyOperation({
+      window.kinetic.project.applyBatch([{
         type: "setProjectPref", payload: { id: "test.restart.flag", value: true },
-      }),
+      }], { by: "you" }),
     ]).then(() => 0)`);
     const steps = await app.restarts();
     expect(steps.map((s) => s.step)).toEqual(["relaunch", "exit"]);

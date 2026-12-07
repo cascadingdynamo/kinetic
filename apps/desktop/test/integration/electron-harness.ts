@@ -31,6 +31,9 @@ export interface Driver {
   /** Closes the window as the OS's close button does and waits for the app to quit by itself
       (the user's own quit: `window-all-closed`, then the before-quit hold). */
   closeToQuit(): Promise<void>;
+  /** Runs `start` (an act in the page that should end the app, such as a question's Quit
+      button) and waits for the app to exit by itself; the hang guard kills one that doesn't. */
+  endsBy(start: () => Promise<unknown>): Promise<void>;
   /** Kills Electron the hard way (no clean exit); the diagnostics folder is kept. */
   kill(): Promise<void>;
   /** Stops Electron and deletes `diagDir` (unless KEEP_TEST_DIAGNOSTICS is set). Resolves with
@@ -52,6 +55,45 @@ export function buildOnce(): void {
     stdio: "inherit",
   });
   built = true;
+}
+
+/** One run of the CLI (`electron dist/main.cjs <command> ...`, as the `kinetic` command runs it). */
+export interface CliRun {
+  code: number | null;
+  stdout: string;
+  stderr: string;
+  ms: number;
+}
+
+/**
+ * Runs the real CLI in `cwd` with extra environment variables (`undefined` removes one); resolves
+ * when it exits, with its output.
+ */
+export function runCli(
+  args: string[],
+  o: { cwd: string; env?: Record<string, string | undefined> },
+): Promise<CliRun> {
+  buildOnce();
+  const electron = createRequire(import.meta.url)("electron") as unknown as string;
+  const started = Date.now();
+  const child = spawn(electron, [join(desktopDir, "dist", "main.cjs"), ...args], {
+    cwd: o.cwd,
+    stdio: ["ignore", "pipe", "pipe"],
+    env: Object.fromEntries(
+      Object.entries({ ...process.env, ...o.env }).filter(([, v]) => v !== undefined),
+    ),
+  });
+  let stdout = "";
+  let stderr = "";
+  child.stdout?.on("data", (d: Buffer) => {
+    stdout += d.toString();
+  });
+  child.stderr?.on("data", (d: Buffer) => {
+    stderr += d.toString();
+  });
+  return new Promise((resolve) => {
+    child.on("close", (code) => resolve({ code, stdout, stderr, ms: Date.now() - started }));
+  });
 }
 
 /**
@@ -460,6 +502,15 @@ export async function startDriver(
         // may exit before the answer arrives (a pending call is then rejected): both fine. A
         // close that stays held never exits, and the hang guard kills the app.
         await driver.call({ cmd: "closeWindow" }).catch((error: unknown) => {
+          if (!ended()) throw error;
+        });
+      });
+    },
+    async endsBy(start) {
+      await endBy(async () => {
+        if (ended()) return;
+        // the app may exit before the act's answer arrives (a pending call is then rejected)
+        await start().catch((error: unknown) => {
           if (!ended()) throw error;
         });
       });

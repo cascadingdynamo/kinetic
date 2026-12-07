@@ -555,7 +555,8 @@ export function lockPlan({ env, platform, flock }) {
   };
 }
 
-const duration = (ms) => {
+/** A wait's length as the wait lines say it: `45 s`, `5 min 0 s`. */
+export const duration = (ms) => {
   const s = Math.round(ms / 1000);
   return s >= 60 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${s} s`;
 };
@@ -1585,8 +1586,14 @@ export async function acquireHeavyLock({
  * one-file run, sampled every 2 s). The one place these numbers live.
  */
 export const MEMORY_MB = {
-  /** One Electron test app at its peak: main, GPU, utility and renderer processes (340), and its
-      test file's own display (a kwin of its own, about 80: own-display.ts; 2026-12-06). */
+  /**
+   * One Electron test app (main, GPU, utility and renderer processes), as the apps open at a
+   * run's peak use it on average: what counts when a run opens several (340). One app alone can
+   * peak higher: measured after #260 (a full run, 463 apps), the average with 3 or more open was
+   * 237 MB (most samples) to 357 MB, while single apps peaked at 270 MB (half of them) to 567 MB,
+   * and app-drag's at 2259x1271 at 628 MB. Plus its test file's own display (a kwin of its own,
+   * about 80: own-display.ts; 2026-12-06).
+   */
   app: 420,
   /** The rest of an integration run: vitest and its workers, the build, the virtual display. */
   run: 380,
@@ -1638,6 +1645,16 @@ export function memoryNow(env = process.env) {
     if (m.available !== null && m.total !== null) return m;
   } catch {}
   return { available: Math.floor(freemem() / 2 ** 20), total: Math.floor(totalmem() / 2 ** 20) };
+}
+
+/** Whether memoryNow reads /proc/meminfo (true) or falls back to os.freemem(), which reads low. */
+export function memoryMeasured(env = process.env) {
+  try {
+    const m = meminfoMb(readFileSync(env.KINETIC_TEST_MEMINFO || "/proc/meminfo", "utf8"));
+    return m.available !== null && m.total !== null;
+  } catch {
+    return false;
+  }
 }
 
 /** The memory available now, in MB. */
@@ -1699,6 +1716,26 @@ export function workerCap({
   if (raw !== undefined && raw !== "") return null;
   const room = availableMb - oomReserveMb(totalMb, platform) - MEMORY_MB.run;
   return Math.max(1, Math.min(defaultWorkers, Math.floor(room / MEMORY_MB.app)));
+}
+
+/**
+ * How many more test apps fit now, in a run that is already going: the whole apps above the
+ * out-of-memory killer's room (the run's own processes, and the apps it has open, are already in
+ * the reading). The integration runner asks it before each test file starts (lock-gate.mjs), so
+ * memory that other work takes mid-run holds new files back instead of losing a test app to the
+ * killer. Null where the run's start check is off: KINETIC_MIN_MEM_MB set outright, or Windows
+ * (no such killer). Pure.
+ */
+export function appsThatFit({
+  availableMb,
+  totalMb,
+  env = process.env,
+  platform = process.platform,
+}) {
+  const raw = env.KINETIC_MIN_MEM_MB;
+  if ((raw !== undefined && raw !== "") || platform === "win32") return null;
+  const room = availableMb - oomReserveMb(totalMb, platform);
+  return Math.max(0, Math.floor(room / MEMORY_MB.app));
 }
 
 /** The one line a job that does not wait for memory prints when it is short. Pure. */
@@ -1782,11 +1819,15 @@ export async function waitForMemory({
   log = (line) => console.error(line),
   now = Date.now,
   pause = (ms) => new Promise((r) => setTimeout(r, ms)),
+  stop = () => false,
 }) {
   if (need.needMb <= 0) return { ok: true, message: "memory check off" };
   const start = now();
   let lastReport = null;
   for (;;) {
+    // a signal (Ctrl-C) asks the wait to end: it does, before another reading or pause
+    if (stop())
+      return { ok: false, stopped: true, message: `stopped waiting for memory for ${what}` };
     const have = memory().available;
     if (have >= need.needMb) return { ok: true, message: `${have} MB available` };
     const t = now();

@@ -458,9 +458,10 @@ describe("the scrub bar and the time format", () => {
     expect(secondLabels[0]).toBe("0s");
     for (const l of secondLabels) expect(l).toMatch(/^\d+s$/);
     expect(evenlySpaced(secondLabels.map((l) => Number.parseInt(l, 10)))).toBe(true);
-    // seconds: the widest time is "14.97s", six characters
+    // seconds: the room is an hour's time, "3600.00s", eight characters, though this project's
+    // widest is "14.97s", so a length that follows the clips never widens it (review r3 m1)
     const seconds = await timeRoom(a);
-    expect(seconds.chars).toBe(6);
+    expect(seconds.chars).toBe(8);
     expect(seconds.width).toBeCloseTo(seconds.reserved, 1);
     expect(seconds.fits).toBe(true);
     await lastFrameFits(a, "14.97s");
@@ -472,7 +473,8 @@ describe("the scrub bar and the time format", () => {
     expect(await ticks(a)).toEqual(before);
     expect((await layout(a)).ruler).toEqual(rest.ruler);
     expect((await layout(a)).play).toEqual(rest.play);
-    // timecode: "00:00:14:29", eleven characters (wider than seconds: the accepted reflow)
+    // timecode: an hour's "01:00:00:00", eleven characters (wider than seconds: the accepted
+    // reflow)
     const timecode = await timeRoom(a);
     expect(timecode.chars).toBe(11);
     expect(timecode.width).toBeCloseTo(timecode.reserved, 1);

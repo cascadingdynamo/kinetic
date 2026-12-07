@@ -1,10 +1,11 @@
 /**
- * The project commands: new, open, open recent, close, show the folder. The palette draws the recent
- * ones through the recent projects provider (it claims `file.openRecent.*`), registered and
- * removed with them.
+ * The project commands: new, open, open recent, close, show the folder, retry a failed save. The
+ * palette draws the recent ones through the recent projects provider (it claims
+ * `file.openRecent.*`), registered and removed with them.
  */
 
 import { t, userText } from "../../shared/strings/index.js";
+import { retrySave, unsavedCount } from "../history.js";
 import { registerCommandFamily } from "../palette/commands-provider.js";
 import {
   chooseAndOpenProject,
@@ -79,6 +80,21 @@ export function registerProjectCommands(): () => void {
       opens: true,
       when: isOpen,
       run: () => window.kinetic.project.revealFolder(),
+    },
+    {
+      // plan Task 20: writes the changes a disk error kept unsaved (the status bar's badge runs
+      // it too)
+      id: "project.retrySave",
+      get title() {
+        return t("command.project.retrySave");
+      },
+      get does() {
+        return t("command.project.retrySave.does");
+      },
+      category: "File",
+      needsProject: true,
+      when: () => unsavedCount() > 0,
+      run: async () => void (await retrySave()),
     },
   ];
   const offs = defs.map(registerCommand);

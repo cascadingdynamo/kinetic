@@ -3,12 +3,13 @@
  * from the settings registry (plan Task 16, the section list). The top row holds App | Project
  * (Project greyed out with its reason while no project is open); the line under it holds the ⋯ menu (Reset {section}, Reset
  * All, Export Settings…, Import Settings…); the tab's sections are on
- * the left, each with a badge slot (Video's lock; while searching, the match count; never a count
- * of changed settings); the chosen section's rows
+ * the left, each with a badge slot (while searching, the match count; never a count of changed
+ * settings); the chosen section's rows
  * are on the right, in a pane that scrolls with a kept gutter. A section with no row is hidden
  * (the Layout section's presets are a `json` setting with no control: the Layout menu manages
  * them). The Project tab's Video section shows the project's size, frame rate, duration and
- * background, read-only until M3 brings `updateSettings`.
+ * background; size and frame rate are edited there as `updateSettings` operations
+ * (`settings/video.tsx`).
  * Every change applies at once (no Save); the window's X or Escape closes it (no Done: one way to
  * close, as in any window). Ctrl+Z and Ctrl+Shift+Z undo and redo the settings changed here
  * (settings/undo.ts). `openSettings({ settingId })` opens it (or brings it forward) on that
@@ -36,8 +37,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import type { AnySettingDef, SectionDef, Tab } from "../../shared/settings/types.js";
-import { t, type UiText, userText } from "../../shared/strings/index.js";
-import { formatTime, type TimeFormat } from "../../shared/time-format.js";
+import { t, type UiText } from "../../shared/strings/index.js";
 import {
   getSettingsTarget,
   settingsAskedCount,
@@ -45,7 +45,7 @@ import {
 } from "../commands/overlays.js";
 import { runCommand } from "../commands/registry.js";
 import { sendDiag } from "../diagnostics.js";
-import { AlertIcon, CheckIcon, ErrorIcon, LockIcon, MoreIcon, SearchIcon } from "../look/icons.js";
+import { AlertIcon, CheckIcon, ErrorIcon, MoreIcon, SearchIcon } from "../look/icons.js";
 import { Button } from "../look/kit/Button.js";
 import { modalOpen } from "../look/kit/close-guard.js";
 import { confirm } from "../look/kit/confirm.js";
@@ -66,13 +66,14 @@ import { requestCloseWindow } from "../windows/index.js";
 import { type Feedback, resetSayLater, resetWithUndo, routeFeedback } from "./feedback.js";
 import { getValue, isChanged, listSections, listSettings, subscribeSettings } from "./registry.js";
 import { restartAfterwards } from "./restart.js";
-import { FOCUSABLE, ReadOnlyRow, SettingRow } from "./SettingRow.js";
-import { isEmptyQuery, matchesWords, parseQuery, searchSettings, textsOf } from "./search.js";
+import { FOCUSABLE, SettingRow } from "./SettingRow.js";
+import { isEmptyQuery, searchSettings } from "./search.js";
 import { fromExtension, keyText, rowsOf, visibleSections } from "./text.js";
 import { useTimeFormat } from "./time-format.js";
+import { factMatches, VideoRows, videoFacts } from "./video.js";
 import { inSettings, SETTINGS_WINDOW } from "./window-key.js";
 
-/** The Project tab's section of read-only video facts (not settings until M3). */
+/** The Project tab's Video section: project.json's settings, not registry settings (`settings/video.tsx`). */
 const VIDEO = "video";
 
 let version = 0;
@@ -265,6 +266,11 @@ function SettingsBody({
   const pane = useRef<HTMLDivElement>(null);
   const project = useStore((s) => s.project);
   const shown = tabView(tab, listSections(tab), listSettings());
+  // the section list is as wide on both tabs (its longest name across them): switching tabs
+  // moves nothing
+  const allTitles = (["app", "project"] as const).flatMap((t) =>
+    tabView(t, listSections(t), listSettings()).map(({ section: s }) => keyText(s.title)),
+  );
   const current = shown.find((s) => s.section.id === section) ?? shown[0];
   const allRows = shown.flatMap((s) => s.rows);
   const searching = !isEmptyQuery(query);
@@ -275,8 +281,8 @@ function SettingsBody({
   const foundFacts = searching ? facts.filter((f) => factMatches(query, f)) : facts;
   const countOf = (id: string) => (id === VIDEO ? foundFacts.length : (found.perSection[id] ?? 0));
   const total = shown.reduce((n, s) => n + countOf(s.section.id), 0);
-  // A section's badge says what it holds (search matches, the locked Video facts), never how many
-  // of its settings differ from their defaults (owner, 2026-12-03).
+  // A section's badge says what it holds (search matches), never how many of its settings differ
+  // from their defaults (owner, 2026-12-03).
   const items: SectionListItem<string>[] = shown.map(({ section: s }) => {
     const matches = countOf(s.id);
     return {
@@ -290,9 +296,7 @@ function SettingsBody({
               words: t("settings.search.matches", { count: matches }),
             }
           : null
-        : s.id === VIDEO
-          ? { icon: <LockIcon />, words: t("settings.dialog.section.locked") }
-          : null,
+        : null,
     };
   });
   // A new query starts at the top of what it found.
@@ -309,13 +313,17 @@ function SettingsBody({
         ?.scrollIntoView({ block: "start" });
   };
   let body: ReactNode;
+  // each section's rows share one grid (settings.css, .k-settings-rows)
   if (!searching)
-    body =
-      current?.section.id === VIDEO ? (
-        <VideoRows facts={facts} />
-      ) : (
-        current?.rows.map((def) => <SettingRow key={def.id} def={def} />)
-      );
+    body = current && (
+      <div className="k-settings-rows">
+        {current.section.id === VIDEO ? (
+          <VideoRows facts={facts} />
+        ) : (
+          current.rows.map((def) => <SettingRow key={def.id} def={def} />)
+        )}
+      </div>
+    );
   else if (total === 0)
     body = <EmptyState icon={<SearchIcon />} title={t("settings.search.none")} />;
   else
@@ -331,13 +339,15 @@ function SettingsBody({
           <h3 id={`${paneId}-group-${s.id}`} className="k-settings-group-title">
             {keyText(s.title)}
           </h3>
-          {s.id === VIDEO ? (
-            <VideoRows facts={foundFacts} />
-          ) : (
-            rows
-              .filter((d) => foundIds.has(d.id))
-              .map((def) => <SettingRow key={def.id} def={def} />)
-          )}
+          <div className="k-settings-rows">
+            {s.id === VIDEO ? (
+              <VideoRows facts={foundFacts} />
+            ) : (
+              rows
+                .filter((d) => foundIds.has(d.id))
+                .map((def) => <SettingRow key={def.id} def={def} />)
+            )}
+          </div>
         </section>
       );
     });
@@ -378,6 +388,7 @@ function SettingsBody({
               value={current.section.id}
               onChange={choose}
               panel={paneId}
+              sizeFor={allTitles}
             />
           )}
         </div>
@@ -591,89 +602,6 @@ function FooterSaid({ said, onUndone }: { said: Said; onUndone: () => void }) {
       <Announce urgent nth={said.urgent}>
         {f?.kind === "failed" ? t("app.error.toast", { what: f.error.what, fix: f.error.fix }) : ""}
       </Announce>
-    </>
-  );
-}
-
-/** One of the project's video facts: its label key, its label and its value in words. */
-interface VideoFact {
-  id: string;
-  titleKey: string;
-  label: UiText<"label">;
-  value: string;
-  /** A colour swatch before the value (the background). */
-  swatch?: string;
-}
-
-/** The project's video facts, read-only until M3 (`updateSettings`); none without a project. */
-function videoFacts(
-  project: ReturnType<typeof useStore.getState>["project"],
-  format: TimeFormat,
-): VideoFact[] {
-  const settings = (project?.load.project as { settings?: Record<string, unknown> } | undefined)
-    ?.settings;
-  if (!project || !settings) return [];
-  const num = (k: string) => (typeof settings[k] === "number" ? (settings[k] as number) : 0);
-  const background = typeof settings.background === "string" ? settings.background : "";
-  return [
-    {
-      id: "size",
-      titleKey: "settings.video.size.title",
-      label: t("settings.video.size.title"),
-      value: t("settings.video.size.value", {
-        // sizes read as 1920 × 1080, never with a thousands separator
-        width: String(num("width")),
-        height: String(num("height")),
-      }),
-    },
-    {
-      id: "fps",
-      titleKey: "settings.video.fps.title",
-      label: t("settings.video.fps.title"),
-      value: t("settings.video.fps.value", { fps: project.fps }),
-    },
-    {
-      id: "duration",
-      titleKey: "settings.video.duration.title",
-      label: t("settings.video.duration.title"),
-      // in frames as the time format, the time would only repeat the count
-      value:
-        format === "frames"
-          ? t("settings.video.duration.alone", { frames: project.durationFrames })
-          : t("settings.video.duration.value", {
-              frames: project.durationFrames,
-              time: formatTime(project.durationFrames, project.fps, format),
-            }),
-    },
-    {
-      id: "background",
-      titleKey: "settings.video.background.title",
-      label: t("settings.video.background.title"),
-      value: userText(background),
-      swatch: background,
-    },
-  ];
-}
-
-/** A video fact is found by its label (shown and English) and its value; no filter finds it
-    (none is a setting: never changed, never applied after a restart, never an extension's). */
-function factMatches(query: string, fact: VideoFact): boolean {
-  const q = parseQuery(query);
-  if (q.changed || q.restart || q.owners.length > 0) return false;
-  return matchesWords(q.words, [fact.label, ...textsOf(fact.titleKey), fact.value]);
-}
-
-function VideoRows({ facts }: { facts: readonly VideoFact[] }) {
-  return (
-    <>
-      {facts.map((f) => (
-        <ReadOnlyRow key={f.id} label={f.label}>
-          {f.swatch !== undefined && (
-            <span className="k-settings-swatch" style={{ backgroundColor: f.swatch }} />
-          )}
-          {f.value}
-        </ReadOnlyRow>
-      ))}
     </>
   );
 }

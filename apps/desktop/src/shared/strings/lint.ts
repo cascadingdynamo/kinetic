@@ -145,7 +145,7 @@ export const SMALL_WORDS: readonly string[] = [
 ];
 
 /** Units, always lower case, Title Case included ("Export at 24 fps", copy.md Numbers and units). */
-export const UNITS: readonly string[] = ["fps", "px", "ms"];
+export const UNITS: readonly string[] = ["fps", "px", "ms", "s", "fr"];
 
 /**
  * Units people write in capitals by habit ("FPS"): in capitals they are still the unit, and the
@@ -221,6 +221,7 @@ export const KEY_NAMES: readonly string[] = [
 export const PROPER_NOUNS: readonly string[] = [
   "Kinetic",
   "English",
+  "Asian",
   "Kate",
   "VS Code",
   "TikTok",
@@ -351,6 +352,7 @@ export const BUTTON_VERBS: readonly string[] = [
   "Reload",
   "Reopen",
   "Restart",
+  "Quit",
   "Replace",
   "Remove",
   "Keep",

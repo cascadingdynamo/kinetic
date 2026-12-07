@@ -54,6 +54,14 @@ export function formatTime(
   return `${pad(hh, 2)}:${pad(mm, 2)}:${pad(ss, 2)}:${pad(ff, String(perSecond - 1).length)}`;
 }
 
+/** A time readout holds room for at least this long a project (an hour), so a length that follows
+    the clips never widens it as an edit crosses a digit; a longer project widens it once. */
+export const READOUT_SECONDS = 60 * 60;
+
+/** The frame a readout holds room for: the last frame, or an hour's worth when that is more. */
+export const readoutFrame = (last: number, fps: number): number =>
+  Math.max(last, READOUT_SECONDS * fps);
+
 /**
  * The characters the widest time from frame 0 to `last` takes in `format`: a readout holds this
  * much room, so its width never follows the time (every format is widest at its last frame).

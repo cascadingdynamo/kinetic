@@ -137,6 +137,20 @@ describe("resolveFrame", () => {
     expect(() => resolveFrame(pr, registry, 300)).toThrow(RangeError);
     expect(() => resolveFrame(pr, registry, 1.5)).toThrow(/0.*299/);
   });
+
+  it("a length that ends with the last clip: its frames; with no clips, frame 0 is the background (#273)", () => {
+    const fit = (tracks: ResolvableProject["tracks"]): ResolvableProject => ({
+      ...proj(tracks),
+      settings: { ...proj().settings, durationFrames: "fit" },
+    });
+    const empty = resolveFrame(fit([]), registry, 0);
+    expect(empty.items).toEqual([]);
+    expect(empty.background).toBe("#111111");
+    expect(() => resolveFrame(fit([]), registry, 1)).toThrow(RangeError);
+    const one = fit([vt([c("a", 10, 20)])]);
+    expect(resolveFrame(one, registry, 29).items).toHaveLength(1);
+    expect(() => resolveFrame(one, registry, 30)).toThrow(/0.*29/);
+  });
 });
 
 describe("resolveFrame leftover keys", () => {

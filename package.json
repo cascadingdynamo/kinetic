@@ -32,7 +32,7 @@
     "typecheck": "tsc -b --force && tsc -p packages/engine/tsconfig.test.json && tsc -p packages/project/tsconfig.test.json && tsc -p scripts/tsconfig.json",
     "lint": "biome check .",
     "arch": "depcruise packages apps --config .dependency-cruiser.cjs",
-    "test": "vitest run --project unit --project contract",
+    "test": "vitest run --project unit --project contract --project windows-host",
     "test:contract": "vitest run --project contract",
     "pretest:integration": "npm run ensure:electron",
     "test:integration": "node scripts/test-integration.mjs",

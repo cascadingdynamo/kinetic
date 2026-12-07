@@ -42,11 +42,23 @@ function sortedKeys(o: object): Obj {
 
 function clip(c: VisualClip | AudioClip): Obj {
   if ("component" in c) {
-    return ordered(c, ["id", "component", "from", "duration", "props", "transform"], (k, v) =>
-      k === "props" || k === "transform" ? sortedKeys(v as object) : v,
+    return ordered(
+      c,
+      [
+        "id",
+        "component",
+        "from",
+        "duration",
+        "offset",
+        "contentLength",
+        "seed",
+        "props",
+        "transform",
+      ],
+      (k, v) => (k === "props" || k === "transform" ? sortedKeys(v as object) : v),
     );
   }
-  return ordered(c, ["id", "asset", "from", "duration", "volume"], same);
+  return ordered(c, ["id", "asset", "from", "duration", "offset", "volume"], same);
 }
 
 function track(t: Track): Obj {
@@ -55,7 +67,9 @@ function track(t: Track): Obj {
   );
 }
 
-/** Stable text form: fixed key order (`prefs` after `tracks`, its keys sorted), 2-space indent, trailing newline. */
+/** Stable text form: fixed key order (`prefs` after `tracks`, its keys sorted), 2-space indent,
+    trailing newline. For projects Kinetic makes (templates), which hold no -0: JSON.stringify
+    writes it as 0. Changes to a file go through the text writer, which keeps it (#264). */
 export function serializeProject(proj: Project): string {
   const out = ordered(proj, ["schemaVersion", "settings", "assets", "tracks", "prefs"], (k, v) => {
     if (k === "settings")

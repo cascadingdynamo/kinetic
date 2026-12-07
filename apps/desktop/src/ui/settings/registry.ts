@@ -14,7 +14,8 @@
  * project as a `setProjectPref` operation through the history (`ui/history.ts`), so Ctrl+Z takes it
  * back (hard rule 3).
  */
-import { isPlainJson } from "@kinetic/project";
+
+import { isPlainJson, prefCallOf } from "@kinetic/project";
 import { ipcMessage } from "../../shared/project-error.js";
 import {
   CORE_SECTIONS,
@@ -27,6 +28,7 @@ import type { AnySettingDef, Scope, SectionDef, Tab } from "../../shared/setting
 import { sendDiag } from "../diagnostics.js";
 import { applyOp, type ChangeBy, onOperationApplied } from "../history.js";
 import { notifyAll } from "../listeners.js";
+import { checkSettingGuard, settingGuard } from "./guards.js";
 
 export type Unregister = () => void;
 
@@ -216,12 +218,14 @@ export async function setValue(id: string, value: unknown, by: ChangeBy = "you")
   if (!isPlainJson(value)) throw new SettingRefused(`${id}: the value must be plain JSON`);
   const r = schemaOf(def).safeParse(value);
   if (!r.success) throw new SettingRefused(r.error.issues[0]?.message ?? `${id}: bad value`);
+  if (settingGuard(id)) await checkSettingGuard(id, value);
   await writeTo(def.scope, id, { value }, by);
 }
 
 /** Removes the stored value, so the default applies (in the project: an undoable operation). */
 export async function resetValue(id: string): Promise<void> {
   const def = settingOf(id);
+  if (settingGuard(id)) await checkSettingGuard(id, def.default);
   await writeTo(def.scope, id, undefined);
 }
 
@@ -348,10 +352,9 @@ export function clearProjectValues(): void {
 
 // An undo or redo of a pref shows its value at once; the watcher's reload confirms it.
 onOperationApplied((call) => {
-  if (call.type !== "setProjectPref" || !projectOpen) return;
-  const p = call.payload as { id?: unknown; value?: unknown };
-  if (typeof p?.id !== "string") return;
-  const next = Object.hasOwn(p, "value") ? { value: p.value } : undefined;
+  const p = prefCallOf(call);
+  if (p === null || !projectOpen) return;
+  const next = "value" in p ? { value: p.value } : undefined;
   stored = withValue(stored, "project", p.id, next);
   announce();
 });

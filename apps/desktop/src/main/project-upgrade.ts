@@ -1,10 +1,11 @@
 /**
  * Old and newer project files, as main reads them (plan Task 6; spec §4.4).
  *
- * A version 1 project is upgraded in memory when it is read (`upgradeForReading`) and written as
- * version 2 only on its first change (`project-write.ts`, after a backup). Until then every read
- * of it would mint new keyframe ids, so an id the page holds would not survive the write:
- * `keyframeIdsFor` gives the same ids for the same content at every read and to the writer.
+ * A project in an older format (1 or 2) is upgraded in memory when it is read
+ * (`upgradeForReading`) and written in the current format only on its first change
+ * (`project-write.ts`, after a backup). Until then every read of a version 1 file would mint new
+ * keyframe ids, so an id the page holds would not survive the write: `keyframeIdsFor` gives the
+ * same ids for the same content at every read and to the writer.
  *
  * A project newer than this app (`readOnlyOf`) opens read-only: the writer refuses every change.
  */
@@ -50,9 +51,10 @@ const versionOf = (json: unknown): unknown =>
     ? (json as { schemaVersion?: unknown }).schemaVersion
     : undefined;
 
-/** Whether parsed project content is version 1, the one the writer upgrades. */
-export function isVersion1(json: unknown): boolean {
-  return versionOf(json) === 1;
+/** Whether parsed project content is in an older format (1 or 2), one the writer upgrades. */
+export function isOlderVersion(json: unknown): boolean {
+  const v = versionOf(json);
+  return typeof v === "number" && Number.isInteger(v) && v >= 1 && v < CURRENT_SCHEMA_VERSION;
 }
 
 /** "newer-version" when the content is from a newer Kinetic (the project is read-only), else undefined. */
@@ -64,12 +66,12 @@ export function readOnlyOf(json: unknown): "newer-version" | undefined {
 }
 
 /**
- * A version 1 project's content brought to the current version in memory, with the ids of
- * `keyframeIdsFor` and the upgrade's warnings (`renamed-v1-key`); anything else as it is, with no
- * problems (validation reports what is wrong with it). The file is not touched.
+ * An older project's content brought to the current version in memory, with the ids of
+ * `keyframeIdsFor` and the upgrade's warnings (`renamed-v1-key`, `renamed-v2-key`); anything else
+ * as it is, with no problems (validation reports what is wrong with it). The file is not touched.
  */
 export function upgradeForReading(json: unknown): { json: unknown; problems: Problem[] } {
-  if (!isVersion1(json)) return { json, problems: [] };
+  if (!isOlderVersion(json)) return { json, problems: [] };
   const m = migrate(json, keyframeIdsFor(json));
   if ("problem" in m) return { json, problems: [] };
   return { json: m.json, problems: m.problems };

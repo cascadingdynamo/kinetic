@@ -15,6 +15,14 @@
  * 10 warm-up rounds give a 3 times slower drag 2.4 to 3.7 times the cost of one.)
  */
 
+/**
+ * The timeout for a test that measures with `relativeCost`: a hang bound, never a speed claim.
+ * Each call runs about 21 rounds of the work and a 15 ms calibration loop; under another suite's
+ * load the ratio holds but the wall time grows several times, past vitest's 5 s default (nine
+ * edit-budget tests and a seam-planner test timed out at a load average of 15 to 36).
+ */
+export const RELATIVE_COST_HANG_MS = 120_000;
+
 export interface RelativeCostOptions {
   /** Rounds of work and calibration whose ratios are counted (default 11). */
   rounds?: number;
@@ -30,8 +38,20 @@ export interface RelativeCostOptions {
 let sink: unknown;
 
 /**
+ * What the calibration loop takes on a Steam Deck (the spec's budgets are a Deck's), in ms: the
+ * one number that turns a millisecond budget into loops. Measured on a Steam Deck OLED under
+ * Node 26 (the median of 270 loops after 30 warm-up ones: 5.8 to 7.0 ms; the 15 ms recorded
+ * before was an older engine's, and made every budget about 2.5 times stricter than the spec).
+ * An engine of another major runs the loop at another speed: re-measure it then, on a Deck, and
+ * change both constants (relative-time.test.ts fails until CALIBRATION_NODE_MAJOR matches).
+ */
+export const CALIBRATION_DECK_MS = 6;
+/** The Node major CALIBRATION_DECK_MS was measured under. */
+export const CALIBRATION_NODE_MAJOR = 26;
+
+/**
  * A fixed amount of the kind of work UI logic does: small objects, a Map, an array sort. About
- * 15 ms on a Steam Deck; only the ratio to it matters, never its own time.
+ * CALIBRATION_DECK_MS on a Steam Deck; only the ratio to it matters, never its own time.
  */
 export function calibrationLoop(): number {
   const m = new Map<number, { a: number; b: string }>();
