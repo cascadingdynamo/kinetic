@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { setLocale, userText as u } from "../../src/shared/strings/index.js";
 import { CardPicker, focusFellOut, heldAfterBlur } from "../../src/ui/look/kit/CardPicker.js";
+import { ColorField } from "../../src/ui/look/kit/ColorField.js";
 import { CARD_COLUMNS } from "../../src/ui/look/kit/card-grid-math.js";
 import { DialogFoot } from "../../src/ui/look/kit/DialogFoot.js";
 import { HeaderRow } from "../../src/ui/look/kit/HeaderRow.js";
@@ -842,6 +843,42 @@ describe("mixed values (several clips, different values: review C1, I2 A)", () =
       new RegExp(`<option value="" disabled="" selected="">${MIXED_MARK}</option>`),
     );
     expect(html).not.toMatch(/value="left" selected/);
+  });
+});
+
+describe("a mixed mark is heard as Mixed, in every kind of control (review R5)", () => {
+  /** The words of the element the markup's control (`tag`) names as its description. */
+  const described = (html: string, tag: string): string[] => {
+    const ids = new RegExp(`<${tag}[^>]*aria-describedby="([^"]+)"`).exec(html)?.[1] ?? "";
+    return ids.split(" ").map((id) => new RegExp(`id="${id}"[^>]*>([^<]*)<`).exec(html)?.[1] ?? "");
+  };
+  it("a text field", () => {
+    const html = renderToStaticMarkup(
+      h(TextField, { label: u("Text"), value: "", mixed: true, onChange: () => {} }),
+    );
+    expect(described(html, "input")).toContain("Mixed");
+    const one = renderToStaticMarkup(
+      h(TextField, { label: u("Text"), value: "a", onChange: () => {} }),
+    );
+    expect(one).not.toContain("Mixed");
+  });
+  it("a select", () => {
+    const html = renderToStaticMarkup(
+      h(Select, {
+        label: u("Align"),
+        value: "left",
+        mixed: true,
+        options: [{ value: "left", label: u("Left") }],
+        onChange: () => {},
+      }),
+    );
+    expect(described(html, "select")).toContain("Mixed");
+  });
+  it("a colour's hex box", () => {
+    const html = renderToStaticMarkup(
+      h(ColorField, { name: u("Fill"), value: "#ff0000", mixed: true, onChange: () => {} }),
+    );
+    expect(described(html, 'input class="k-colorfield-hex"')).toContain("Mixed");
   });
 });
 

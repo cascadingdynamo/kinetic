@@ -671,7 +671,7 @@ function InlineNumberField(props: InlineNumberFieldProps) {
           aria-valuemax={Number.isFinite(max) ? max : undefined}
           aria-valuetext={
             showsMixed
-              ? t("kit.inlineNumber.mixed")
+              ? t("kit.mixed")
               : unit
                 ? t("kit.inlineNumber.valueText", { value: formatted, unit })
                 : format

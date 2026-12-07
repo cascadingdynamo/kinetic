@@ -23,6 +23,7 @@ import { ErrorIcon } from "../icons.js";
 import { idList } from "./ids.js";
 import { Kbd } from "./Kbd.js";
 import { MIXED_MARK } from "./mixed.js";
+import { mixedNote, mixedNoteId } from "./mixed-note.js";
 import { Tooltip } from "./Tooltip.js";
 import type { Text } from "./text.js";
 import { useIsCut } from "./use-is-cut.js";
@@ -148,7 +149,7 @@ export function TextField({
           : {})}
       aria-labelledby={labelledBy}
       aria-invalid={error ? true : undefined}
-      aria-describedby={idList(note && `${id}-note`, describedBy)}
+      aria-describedby={idList(note && `${id}-note`, mixed && mixedNoteId(id), describedBy)}
       onChange={(e) => onChange(e.target.value)}
       onBlur={onBlur}
       onKeyDown={(e) => {
@@ -218,6 +219,7 @@ export function TextField({
           {end !== undefined && <span className="k-field-end">{end}</span>}
         </div>
       )}
+      {mixedNote(id, mixed)}
       {reserveError ? (
         <span
           id={note ? `${id}-note` : undefined}

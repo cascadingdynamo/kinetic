@@ -84,6 +84,10 @@ async function typeInto(a: AppHarness, id: string, name: string, text: string) {
   await a.settle();
 }
 
+/** The words of the elements that describe the element `js` finds (its aria-describedby). */
+const DESCRIBED = (js: string) =>
+  `(${js}).getAttribute("aria-describedby")?.split(" ").map((id) => document.getElementById(id)?.textContent ?? "").join(" ") ?? ""`;
+
 /** The props of the clips `ids`, as project.json holds them. */
 const propsOf = (file: string, ids: string[]) => ids.map((id) => clipOf(file, id).props);
 
@@ -242,6 +246,8 @@ describe("the Inspector", () => {
     await a.waitFor(`!!${TEXT}`, { label: "the Text field" });
     // neither clip's text: an empty box with the mixed mark
     expect(await a.ui(`[${TEXT}.value, ${TEXT}.placeholder]`)).toEqual(["", "–"]);
+    // and a screen reader hears Mixed, as a number field says (R5)
+    expect(await a.ui(DESCRIBED(TEXT))).toContain("Mixed");
     // leaving it empty changes nothing
     await clickOn(a, { js: TEXT });
     press(a, "Tab");
@@ -308,12 +314,14 @@ export default defineComponent<{ on: boolean; mode: string; font: string }>({
       "checkbox",
       "mixed",
     ]);
-    for (const name of ["Mode", "Font"])
+    for (const name of ["Mode", "Font"]) {
       expect(
         await a.ui(
           `[${row(name)}.querySelector("select").value, ${row(name)}.querySelector("select").selectedOptions[0].textContent]`,
         ),
       ).toEqual(["", "–"]);
+      expect(await a.ui(DESCRIBED(`${row(name)}.querySelector("select")`))).toContain("Mixed");
+    }
     const entries = () => a.ui(`${T}.history.entries().length`) as Promise<number>;
     const choose = async (name: string, value: string) => {
       const n = await entries();

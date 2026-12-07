@@ -41,7 +41,9 @@ import {
 } from "./color-field-logic.js";
 import { errorTip, type FieldError } from "./error-tip.js";
 import { InlineNumber } from "./InlineNumber.js";
+import { idList } from "./ids.js";
 import { MIXED_MARK } from "./mixed.js";
+import { mixedNote, mixedNoteId } from "./mixed-note.js";
 import { Tooltip } from "./Tooltip.js";
 import type { Text } from "./text.js";
 import { useIsCut } from "./use-is-cut.js";
@@ -176,7 +178,7 @@ export function ColorField({
           placeholder={mixed ? MIXED_MARK : undefined}
           aria-label={t("kit.colorField.hex")}
           aria-invalid={bad || undefined}
-          aria-describedby={bad ? errorId : undefined}
+          aria-describedby={idList(bad && errorId, mixed && mixedNoteId(nameId))}
           disabled={disabled}
           value={shown}
           onChange={(e) => setHex(typeHex(e.target.value))}
@@ -192,6 +194,7 @@ export function ColorField({
             }
           }}
         />
+        {mixedNote(nameId, mixed)}
         <InlineNumber
           name={t("kit.colorField.alpha")}
           unit={t("kit.colorField.alphaUnit")}

@@ -6,6 +6,7 @@ import { useId } from "react";
 import { ChevronDownIcon } from "../icons.js";
 import { idList } from "./ids.js";
 import { MIXED_MARK } from "./mixed.js";
+import { mixedNote, mixedNoteId } from "./mixed-note.js";
 import type { Text } from "./text.js";
 
 export interface SelectOption<T extends string> {
@@ -61,7 +62,11 @@ export function Select<T extends string>({
           value={mixed ? "" : value}
           disabled={disabled}
           aria-labelledby={labelledBy}
-          aria-describedby={idList(hint && labelledBy === undefined && `${id}-hint`, describedBy)}
+          aria-describedby={idList(
+            hint && labelledBy === undefined && `${id}-hint`,
+            mixed && mixedNoteId(id),
+            describedBy,
+          )}
           onChange={(e) => onChange(e.target.value as T)}
         >
           {mixed && (
@@ -78,6 +83,7 @@ export function Select<T extends string>({
         <span className="k-select-chevron" aria-hidden="true">
           <ChevronDownIcon />
         </span>
+        {mixedNote(id, mixed)}
       </div>
       {hint && labelledBy === undefined && (
         <span id={`${id}-hint`} className="k-field-hint">
