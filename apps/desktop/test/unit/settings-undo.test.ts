@@ -351,6 +351,80 @@ describe("overlapping changes to one setting (review N1)", () => {
     expect(held.get("t")).toBe(false);
   });
 
+  /** A write that puts its value in place at once and then fails (main refused it). Like the
+      registry, it is not rolled back: a newer write to the setting already shows. */
+  const failingWrite = (id: string, v: unknown) => {
+    let fail: () => void = () => {};
+    const landed = new Promise<boolean>((r) => {
+      fail = () => r(false);
+    });
+    const write = () => {
+      held.set(id, v);
+      return landed;
+    };
+    return { write, fail };
+  };
+
+  it("a failed write that was not the newest hands its `before` on: undos reach the first value (review-t7 minor 1)", async () => {
+    fake();
+    held.set("x", 1);
+    const a = pendingWrite("x", 2);
+    const b = failingWrite("x", 3);
+    const c = pendingWrite("x", 4);
+    const ra = recordAction(["x"], a.write, { ok: (ok) => ok });
+    const rb = recordAction(["x"], b.write, { ok: (ok) => ok });
+    const rc = recordAction(["x"], c.write, { ok: (ok) => ok });
+    a.land();
+    b.fail();
+    c.land();
+    await Promise.all([ra, rb, rc]);
+    expect((await undoSetting()).skipped).toEqual([]);
+    expect(held.get("x")).toBe(2);
+    expect((await undoSetting()).skipped).toEqual([]);
+    expect(held.get("x")).toBe(1);
+  });
+
+  it("the first of three fails, the later ones landed already: undos still reach the first value", async () => {
+    fake();
+    held.set("x", 1);
+    const a = failingWrite("x", 2);
+    const b = pendingWrite("x", 3);
+    const c = pendingWrite("x", 4);
+    const ra = recordAction(["x"], a.write, { ok: (ok) => ok });
+    const rb = recordAction(["x"], b.write, { ok: (ok) => ok });
+    const rc = recordAction(["x"], c.write, { ok: (ok) => ok });
+    b.land();
+    c.land();
+    await Promise.all([rb, rc]);
+    a.fail();
+    await ra;
+    await undoSetting();
+    expect(held.get("x")).toBe(3);
+    await undoSetting();
+    expect(held.get("x")).toBe(1);
+    expect(canUndoSetting()).toBe(false);
+  });
+
+  it("a write that throws hands its `before` on the same way", async () => {
+    fake();
+    held.set("x", 1);
+    let reject: (e: Error) => void = () => {};
+    const ra = recordAction(["x"], () => {
+      held.set("x", 2);
+      return new Promise<boolean>((_, r) => {
+        reject = r;
+      });
+    });
+    const b = pendingWrite("x", 3);
+    const rb = recordAction(["x"], b.write, { ok: (ok) => ok });
+    reject(new Error("disk"));
+    await expect(ra).rejects.toThrow("disk");
+    b.land();
+    await rb;
+    await undoSetting();
+    expect(held.get("x")).toBe(1);
+  });
+
   it("an action whose values arrive only when it lands (an import) is recorded with them", async () => {
     fake();
     held.set("y", 1);
@@ -425,5 +499,47 @@ describe("undo steps that fail or race (review m1, m2)", () => {
     await footer;
     expect(held.get("a")).toBe(2);
     expect(held.get("t")).toBe(true);
+  });
+
+  it("the footer's Undo after a partial failure finishes its entry (review-t7 minor 2)", async () => {
+    let failB = true;
+    off = setSettingStore({
+      snap: (id): SettingSnap => (held.has(id) ? { value: held.get(id) } : undefined),
+      set: async (id, v) => {
+        if (id === "b" && failB) throw new Error("disk");
+        held.set(id, v);
+      },
+      reset: async (id) => {
+        held.delete(id);
+      },
+    });
+    held.set("a", 2);
+    held.set("b", 2);
+    const entry = recordSettingChange([
+      { id: "a", before: { value: 1 }, after: { value: 2 } },
+      { id: "b", before: { value: 1 }, after: { value: 2 } },
+    ]);
+    await expect(undoSettingEntry(entry)).rejects.toThrow("disk");
+    failB = false;
+    const r = await undoSettingEntry(entry);
+    expect(r.skipped).toEqual([]);
+    expect([held.get("a"), held.get("b")]).toEqual([1, 1]);
+    expect(canUndoSetting()).toBe(false);
+  });
+
+  it("the footer's Undo of an entry whose settings all changed since stops there: the older entry stays", async () => {
+    fake();
+    held.set("b", 2);
+    recordSettingChange({ id: "b", before: { value: 1 }, after: { value: 2 } });
+    held.set("a", 2);
+    const entry = recordSettingChange({ id: "a", before: { value: 1 }, after: { value: 2 } });
+    held.set("a", 9);
+    const r = await undoSettingEntry(entry);
+    expect(r.skipped).toEqual(["a"]);
+    expect(held.get("b")).toBe(2);
+    expect(writes).toEqual([]);
+    // Ctrl+Z still undoes the older one
+    await undoSetting();
+    expect(held.get("b")).toBe(1);
   });
 });

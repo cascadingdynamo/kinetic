@@ -60,6 +60,17 @@ let store: SettingStore = REGISTRY;
 let done: SettingsUndoEntry[] = [];
 /** When each entry's action started: entries keep that order, however their writes land. */
 const startedAt = new WeakMap<SettingsUndoEntry, number>();
+/** An entry an undo that failed partway replaced with what is left of it (m1): the footer's
+    offer still names the first, and its Undo finishes the second (review-t7 minor 2). */
+const replacedBy = new WeakMap<SettingsUndoEntry, SettingsUndoEntry>();
+const current = (e: SettingsUndoEntry): SettingsUndoEntry => {
+  let c = e;
+  for (let n = replacedBy.get(c); n; n = replacedBy.get(c)) c = n;
+  return c;
+};
+/** What each action still writing held before it started, by the order it started in: a failed
+    write hands its `before` on to the next action on the same setting (`handOn`). */
+const pending = new Map<number, Map<string, SettingSnap>>();
 let actions = 0;
 let undone: SettingsUndoEntry[] = [];
 /** The window's life: a write that started in an earlier one is not recorded. */
@@ -125,17 +136,32 @@ export async function recordAction<T>(
   const at = life;
   const order = ++actions;
   const before = snapshot(ids);
-  const landed = write();
+  pending.set(order, before);
+  let landed: Promise<T>;
+  try {
+    landed = write();
+  } catch (error) {
+    pending.delete(order);
+    throw error;
+  }
   // what the action put in place itself (the registry's write shows its value at once)
   const put = snapshot(ids);
   inFlight.add(landed);
   let answer: T;
   try {
     answer = await landed;
+  } catch (error) {
+    if (at === life) handOn(order, before, put);
+    throw error;
   } finally {
     inFlight.delete(landed);
+    pending.delete(order);
   }
-  if (at !== life || (o.ok && !o.ok(answer))) return answer;
+  if (at !== life) return answer;
+  if (o.ok && !o.ok(answer)) {
+    handOn(order, before, put);
+    return answer;
+  }
   const changes = ids
     .map((id) => {
       const b = before.get(id);
@@ -148,6 +174,57 @@ export async function recordAction<T>(
     o.entry?.(entry);
   }
   return answer;
+}
+
+/**
+ * A write that failed (started as `order`) while a later action on the same setting had started:
+ * the registry keeps the later value, so what the failed one put in place shows until then and the
+ * later action took it as its `before`. That action gets the failed one's `before` instead, so its
+ * undo reaches past the value that was never stored (review-t7 minor 1). A failed write that was
+ * the newest is rolled back by the registry, and nothing is handed on.
+ */
+function handOn(
+  order: number,
+  before: ReadonlyMap<string, SettingSnap>,
+  put: ReadonlyMap<string, SettingSnap>,
+): void {
+  for (const [id, b] of before) {
+    if (same(b, put.get(id))) continue;
+    let next: { order: number; take: (s: SettingSnap) => void } | undefined;
+    for (const [o, snaps] of pending) {
+      if (o > order && snaps.has(id) && (!next || o < next.order))
+        next = { order: o, take: (s) => snaps.set(id, s) };
+    }
+    for (const e of done) {
+      const o = startedAt.get(e) ?? 0;
+      const c = e.changes.find((x) => x.id === id);
+      if (c && o > order && (!next || o < next.order))
+        next = {
+          order: o,
+          take: (s) => {
+            c.before = s;
+          },
+        };
+    }
+    next?.take(b);
+  }
+  // a landed entry whose change now ends where it starts changes nothing
+  const kept = done
+    .map((e) => ({ e, changes: e.changes.filter((c) => !same(c.before, c.after)) }))
+    .filter(({ e, changes }) => changes.length > 0 || e.undo !== undefined);
+  if (
+    kept.length !== done.length ||
+    kept.some(({ e, changes }) => changes.length !== e.changes.length)
+  ) {
+    done = kept.map(({ e, changes }) => {
+      if (changes.length === e.changes.length) return e;
+      const n: SettingsUndoEntry = { ...e, changes };
+      startedAt.set(n, startedAt.get(e) ?? 0);
+      replacedBy.set(e, n);
+      return n;
+    });
+    changed();
+  }
 }
 
 /** `recordAction` for one setting's write that answers whether it landed. */
@@ -211,7 +288,7 @@ async function stepNow(
   await Promise.allSettled([...inFlight]);
   const skipped: string[] = [];
   // the footer's Undo of one entry: only while it is still the newest, after the waits (m2)
-  if (only && done.at(-1) !== only) return { skipped };
+  if (only && done.at(-1) !== current(only)) return { skipped };
   for (;;) {
     const from = dir === "undo" ? done : undone;
     const to = dir === "undo" ? undone : done;
@@ -240,7 +317,8 @@ async function stepNow(
     if (live.length === 0) {
       // what an earlier, failed step already wrote back makes this one's step
       settle(moved);
-      if (moved.length > 0) break;
+      // the footer's Undo undoes its own entry or nothing, never the one before (minor 2)
+      if (moved.length > 0 || only) break;
       continue;
     }
     if (ownWay) await back(() => e.undo?.());
@@ -261,6 +339,7 @@ async function stepNow(
             moved: [...moved, ...written],
           };
           startedAt.set(rest, startedAt.get(e) ?? 0);
+          replacedBy.set(e, rest);
           from[from.length - 1] = rest;
           changed();
         }
@@ -285,7 +364,7 @@ export function redoSetting(): Promise<Skipped> {
 
 /** The footer's Undo of `entry`: the same undo, while `entry` is still the newest. */
 export async function undoSettingEntry(entry: SettingsUndoEntry): Promise<Skipped> {
-  if (done.at(-1) !== entry) return { skipped: [] };
+  if (done.at(-1) !== current(entry)) return { skipped: [] };
   // asked again once the writes in flight have landed: a newer action may have come (m2)
   return await step("undo", entry);
 }
@@ -310,6 +389,7 @@ export function clearSettingsUndo(): void {
   life++;
   // what still lands from the closed window is not recorded, so nothing waits for it
   inFlight.clear();
+  pending.clear();
   done = [];
   undone = [];
   changed();
