@@ -24,13 +24,13 @@ export const timeline = {
   },
   "timeline.locked": {
     text: "Locked",
-    slot: "tooltip",
-    note: "Tooltip of the padlock badge in a track's header: the track is locked, so its clips can't be changed.",
+    slot: "status",
+    note: "Words of the padlock badge in a track's header: the track is locked, so its clips can't be changed.",
   },
   "timeline.selected": {
-    text: "{count} clips selected",
-    slot: "tooltip",
-    note: "Tooltip of the badge in the Timeline's top-left corner, shown when more than one clip is selected; {count} is how many (2 or more).",
+    text: "{count, plural, one {# clip selected} other {# clips selected}}",
+    slot: "status",
+    note: "Words of the badge in the Timeline's top-left corner (its tooltip, and read aloud when the count changes), shown when more than one clip is selected; {count} is how many (2 or more). The only place the selected-clip count shows.",
   },
   "command.timeline.zoomIn": {
     text: "Zoom Timeline In",
@@ -110,10 +110,10 @@ export const timeline = {
   "command.clip.delete": {
     text: "Delete Clips",
     slot: "menu",
-    note: "Command and menu item (Delete): removes the selected clips from the video.",
+    note: "Command and menu item (Delete): deletes the selected clips from the video.",
   },
   "command.clip.delete.does": {
-    text: "Removes the selected clips",
+    text: "Deletes the selected clips",
     slot: "description",
     note: "The line under the command palette's list: what Enter does on Delete Clips.",
   },
@@ -163,7 +163,7 @@ export const timeline = {
     note: "Command and menu item ([): the selected clips start at the playhead; the part before it is cut off.",
   },
   "command.clip.trimStartToPlayhead.does": {
-    text: "Cuts off the selected clips before the playhead",
+    text: "Cuts off the part of the selected clips before the playhead",
     slot: "description",
     note: "The line under the command palette's list: what Enter does on Trim Start to Playhead.",
   },
@@ -173,27 +173,27 @@ export const timeline = {
     note: "Command and menu item (]): the selected clips end at the playhead; the part after it is cut off.",
   },
   "command.clip.trimEndToPlayhead.does": {
-    text: "Cuts off the selected clips after the playhead",
+    text: "Cuts off the part of the selected clips after the playhead",
     slot: "description",
     note: "The line under the command palette's list: what Enter does on Trim End to Playhead.",
   },
   "command.clip.toPreviousTrack": {
     text: "Move to Track Above",
     slot: "menu",
-    note: "Command and menu item: the selected clips go to the next track up that can hold them, at the same time where it is free.",
+    note: "Command (Alt+ArrowUp): the selected clips go to the nearest track above of the same kind (video or audio) that isn't locked, at the free spot nearest their time.",
   },
   "command.clip.toPreviousTrack.does": {
-    text: "Moves the selected clips to the next track up that can take them",
+    text: "Moves the selected clips up to the nearest track of their kind that isn't locked",
     slot: "description",
     note: "The line under the command palette's list: what Enter does on Move to Track Above.",
   },
   "command.clip.toNextTrack": {
     text: "Move to Track Below",
     slot: "menu",
-    note: "Command and menu item: the selected clips go to the next track down that can hold them, at the same time where it is free.",
+    note: "Command (Alt+ArrowDown): the selected clips go to the nearest track below of the same kind (video or audio) that isn't locked, at the free spot nearest their time.",
   },
   "command.clip.toNextTrack.does": {
-    text: "Moves the selected clips to the next track down that can take them",
+    text: "Moves the selected clips down to the nearest track of their kind that isn't locked",
     slot: "description",
     note: "The line under the command palette's list: what Enter does on Move to Track Below.",
   },
