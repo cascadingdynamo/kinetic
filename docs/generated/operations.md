@@ -236,7 +236,7 @@ Refused, for example, when:
 
 Moves a clip in time, to another track of the same kind, or both. Its keys move with it. Undo moves it back.
 
-When to use it: To change when a clip starts or which track it is on, keeping its length. To change its length use trimClip.
+When to use it: To change when a clip starts or which track it is on, keeping its length. To change its length use trimClip. A clip with a group (such as a linked sound) moves with its group only in the app's selection: to keep them together, name every clip of the group in moveClips.
 
 To check the result (verify `frames`): Render the frames it left and the frames it covers now.
 
@@ -492,7 +492,7 @@ Refused, for example, when:
 
 Puts clips in one group (they select and move together), or takes them out of their group. Undo puts each back.
 
-When to use it: To make clips select and move together in the app, or to ungroup them. It changes no drawing; to move clips use moveClip.
+When to use it: To make clips select and move together in the app, or to ungroup them. It changes no drawing. Groups exist only in the app's selection: operations change only the clips you name, so to move a group, give every clip with its group id to moveClips.
 
 To check the result (verify `none`): Groups change no frame: nothing to render.
 

@@ -20,7 +20,7 @@ export const setClipGroup: Operation<SetClipGroupPayload> = {
     summary:
       "Puts clips in one group (they select and move together), or takes them out of their group. Undo puts each back.",
     whenToUse:
-      "To make clips select and move together in the app, or to ungroup them. It changes no drawing; to move clips use moveClip.",
+      "To make clips select and move together in the app, or to ungroup them. It changes no drawing. Groups exist only in the app's selection: operations change only the clips you name, so to move a group, give every clip with its group id to moveClips.",
     verify: { kind: "none", why: "Groups change no frame: nothing to render." },
     fields: {
       clips: "The ids of the clips, each once.",
