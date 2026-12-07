@@ -62,6 +62,7 @@ export interface HostWindowLike extends PlaceWindow {
   on(ev: string, fn: Listener): unknown;
   isVisible(): boolean;
   isMinimized(): boolean;
+  isFullScreen(): boolean;
   show(): void;
   hide(): void;
   focus(): void;
@@ -83,6 +84,16 @@ export type OpenAnswer =
 
 /** What every window shows before the page paints (the main window's background). */
 const CHILD_LOOK = { backgroundColor: WINDOW_BACKGROUND } as const;
+
+/**
+ * Room kept for a window's frame (title bar and borders, in DIPs) when a default size is the page
+ * area (`useContentSize`): a page area that leaves less than this of the work area opens with the
+ * whole window's size instead, so its frame can't push it past the screen (review-t7 minor 3).
+ */
+export const FRAME_ROOM_PX = 64;
+
+/** The window states in which the system, not the app, decides where a window is. */
+const LEAVING_STATES = ["leave-full-screen", "unmaximize", "restore"] as const;
 
 /** The child's BrowserWindow options (a subset of Electron's). */
 export type ChildOptions = typeof CHILD_LOOK & ChildShape;
@@ -167,8 +178,10 @@ export interface WindowHost {
   setZoom(factor: number): void;
   /**
    * The connected displays changed (one was removed): a window no user can reach any more (left
-   * off every display, or only a sliver on one) moves onto a connected one, the main window too.
-   * Only where the app places windows; a maximized window is the system's to move.
+   * off every display, or only a sliver on one) moves onto a connected one, the main window too,
+   * and an extra window takes the minimum size of the display it is on now. Only where the app
+   * places windows; a maximized, full-screen or minimized window is the system's to move, and is
+   * checked the same way when it leaves that state (review-t7 minor 4).
    */
   displaysChanged(): void;
   /** The main window's place tracker, for the ending's save and hold. */
@@ -309,6 +322,35 @@ export function createWindowHost(deps: WindowHostDeps): WindowHost {
     };
   }
 
+  /** An extra window's minimum for the display it is on now (after a move or a zoom). */
+  function fitMin(l: Live): ReturnType<typeof minFor> {
+    const fit = minFor(l.spec, l.win.getNormalBounds());
+    l.win.setMinimumSize(fit.width, fit.height);
+    return fit;
+  }
+
+  /** Moves `win` onto a connected display when no user can reach it (see `displaysChanged`). */
+  function bringBack(win: HostWindowLike): void {
+    if (deps.placement() !== "app") return;
+    if (win.isDestroyed() || win.isMaximized() || win.isFullScreen() || win.isMinimized()) return;
+    const displays = deps.displays();
+    if (displays.length === 0) return;
+    const b = win.getNormalBounds();
+    if (reachable(b, displays)) return;
+    const p = placeOf(b, displays, deps.primaryId(), "app");
+    win.setBounds({
+      x: p.x ?? b.x,
+      y: p.y ?? b.y,
+      width: p.width ?? b.width,
+      height: p.height ?? b.height,
+    });
+  }
+
+  /** A window leaving full screen, maximized or minimized is checked as on a display change. */
+  function watchStates(win: HostWindowLike): void {
+    for (const ev of LEAVING_STATES) win.on(ev, () => bringBack(win));
+  }
+
   const host: WindowHost = {
     prepare(spec) {
       const key = spec.key;
@@ -357,16 +399,35 @@ export function createWindowHost(deps: WindowHostDeps): WindowHost {
           ? (place as Rect)
           : undefined,
       );
+      // a default size is the page area, when the frame has room beside it on the display;
+      // otherwise (and for a saved place, as the main one) the whole window's, within the area
+      const want = {
+        width: Math.max(spec.size.width, Math.round(spec.min.width * zoom)),
+        height: Math.max(spec.size.height, Math.round(spec.min.height * zoom)),
+      };
+      const area = fit.area;
+      const pageSized =
+        place.width === undefined &&
+        (!area ||
+          (want.width + FRAME_ROOM_PX <= area.width && want.height + FRAME_ROOM_PX <= area.height));
+      const size =
+        place.width !== undefined && place.height !== undefined
+          ? { width: place.width, height: place.height }
+          : pageSized || !area
+            ? spec.size
+            : {
+                width: Math.min(want.width, area.width),
+                height: Math.min(want.height, area.height),
+              };
       const o: ChildOptions = {
         show: false,
         title: spec.title,
         ...CHILD_LOOK,
-        width: place.width ?? spec.size.width,
-        height: place.height ?? spec.size.height,
+        width: size.width,
+        height: size.height,
         minWidth: fit.width,
         minHeight: fit.height,
-        // a default size is the page area; a saved place is the whole window (as the main one)
-        ...(place.width === undefined ? { useContentSize: true } : {}),
+        ...(pageSized ? { useContentSize: true } : {}),
         ...(place.x !== undefined && place.y !== undefined ? { x: place.x, y: place.y } : {}),
         ...(full ? { fullscreen: true } : {}),
         // no preload (no `window.kinetic` in the child), no zoomFactor (zoom is per origin: a
@@ -419,6 +480,7 @@ export function createWindowHost(deps: WindowHostDeps): WindowHost {
               ...(deps.displayOf ? { displayOf: deps.displayOf } : {}),
             });
       live.set(key, { win, spec, place: tracker });
+      watchStates(win);
       // the empty window page has no title of its own: the one main gave stays until the page
       // names the window (its document's title)
       win.on("page-title-updated", (e: { preventDefault(): void }, title: string) => {
@@ -494,8 +556,7 @@ export function createWindowHost(deps: WindowHostDeps): WindowHost {
       for (const l of live.values()) {
         if (l.win.isDestroyed()) continue;
         const b = l.win.getNormalBounds();
-        const { width: w, height: h, area } = minFor(l.spec, b);
-        l.win.setMinimumSize(w, h);
+        const { width: w, height: h, area } = fitMin(l);
         // A window now smaller than its minimum grows to it: a window manager need not apply a
         // new minimum to a window already open (kwin often doesn't). Only as far as required: a
         // window is never shrunk back when the size goes down (the user may have sized it).
@@ -514,21 +575,12 @@ export function createWindowHost(deps: WindowHostDeps): WindowHost {
     },
 
     displaysChanged() {
-      if (deps.placement() !== "app") return;
-      const displays = deps.displays();
-      if (displays.length === 0) return;
       const main = deps.main();
-      for (const win of [...(main ? [main] : []), ...[...live.values()].map((l) => l.win)]) {
-        if (win.isDestroyed() || win.isMaximized()) continue;
-        const b = win.getNormalBounds();
-        if (reachable(b, displays)) continue;
-        const p = placeOf(b, displays, deps.primaryId(), "app");
-        win.setBounds({
-          x: p.x ?? b.x,
-          y: p.y ?? b.y,
-          width: p.width ?? b.width,
-          height: p.height ?? b.height,
-        });
+      if (main) bringBack(main);
+      for (const l of live.values()) {
+        bringBack(l.win);
+        // the display it is on now may be smaller than the one it was made for
+        if (!l.win.isDestroyed()) fitMin(l);
       }
     },
 
@@ -595,6 +647,7 @@ export function createWindowHost(deps: WindowHostDeps): WindowHost {
     // first as well (closeAll), so none waits for the commit.
     wc.on("did-navigate", closeAll);
     wc.on("render-process-gone", closeAll);
+    watchStates(main);
   }
   return host;
 }

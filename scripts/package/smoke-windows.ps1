@@ -55,6 +55,7 @@ Write-Host "installed: $exe"
 $env:KINETIC_SMOKE = '1'
 $env:KINETIC_USER_DATA = $profileDir
 $p = Start-Process -FilePath $exe -RedirectStandardOutput $out -RedirectStandardError $err -PassThru
+$null = $p.Handle # held now, so ExitCode is still readable after WaitForExit
 if (-not $p.WaitForExit(120000)) {
   Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
   Fail 'the app did not exit within 120 s'

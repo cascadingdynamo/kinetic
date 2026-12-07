@@ -50,12 +50,14 @@ function fakeWindow(contents = fakeContents()) {
     minimized: false,
     onTop: false,
     maximized: false,
+    fullscreen: false,
     bounds: { x: 0, y: 0, width: 600, height: 400 },
     said: [] as string[],
     isDestroyed: () => w.destroyed,
     isVisible: () => w.visible,
     isMinimized: () => w.minimized,
     isMaximized: () => w.maximized,
+    isFullScreen: () => w.fullscreen,
     getNormalBounds: () => ({ ...w.bounds }),
     restore: vi.fn(() => {
       w.minimized = false;
@@ -452,6 +454,68 @@ describe("a display removed (Task 7)", () => {
     expect(main.bounds.x + main.bounds.width).toBeLessThanOrEqual(1920);
   });
 
+  it("a full-screen or minimized window is left alone; it is brought back when it leaves that state (review-t7 minor 4)", () => {
+    let displays = [left, right];
+    const off = { x: 2100, y: 100, width: 700, height: 500 };
+    const { host, open, main } = setup({ displays: () => displays });
+    host.prepare(SPEC);
+    const s = open("settings");
+    s.bounds = { ...off };
+    s.fullscreen = true;
+    main.bounds = { ...off };
+    main.minimized = true;
+    displays = [left];
+    host.displaysChanged();
+    expect(s.setBounds).not.toHaveBeenCalled();
+    expect(main.setBounds).not.toHaveBeenCalled();
+    // Chromium puts back its own pre-full-screen rect: still on the display that is gone
+    s.fullscreen = false;
+    s.emit("leave-full-screen");
+    expect(s.bounds.x + s.bounds.width).toBeLessThanOrEqual(1920);
+    main.minimized = false;
+    main.emit("restore");
+    expect(main.bounds.x + main.bounds.width).toBeLessThanOrEqual(1920);
+  });
+
+  it("a maximized window un-maximized later, its normal place on a display that is gone, comes back", () => {
+    let displays = [left, right];
+    const { host, open } = setup({ displays: () => displays });
+    host.prepare(SPEC);
+    const s = open("settings");
+    s.bounds = { x: 2100, y: 100, width: 700, height: 500 };
+    s.maximized = true;
+    displays = [left];
+    host.displaysChanged();
+    expect(s.setBounds).not.toHaveBeenCalled();
+    s.maximized = false;
+    s.emit("unmaximize");
+    expect(s.setBounds).toHaveBeenCalledTimes(1);
+    expect(s.bounds.x + s.bounds.width).toBeLessThanOrEqual(1920);
+    // a window still reachable when it leaves a state stays where it is
+    s.emit("unmaximize");
+    expect(s.setBounds).toHaveBeenCalledTimes(1);
+  });
+
+  it("a window moved onto a smaller display gets that display's minimum (review-t7 minor 3)", () => {
+    const laptop = { id: 1, workArea: { x: 0, y: 0, width: 1366, height: 740 } };
+    const big = { id: 2, workArea: { x: 1366, y: 0, width: 2560, height: 1400 } };
+    let displays = [laptop, big];
+    const { host, open } = setup({
+      displays: () => displays,
+      displayOf: (r) => (r.x >= 1366 ? 2 : 1),
+    });
+    host.setZoom(2);
+    host.prepare({ ...SPEC, min: { width: 560, height: 420 } });
+    const s = open("settings");
+    s.bounds = { x: 1500, y: 100, width: 1200, height: 900 };
+    host.setZoom(2);
+    expect(s.min).toEqual([1120, 840]);
+    displays = [laptop];
+    host.displaysChanged();
+    expect(s.min).toEqual([1120, 740]);
+    expect(s.bounds.height).toBeLessThanOrEqual(740);
+  });
+
   it("a maximized window is left to the system, as is every window when the system places them", () => {
     let displays = [left, right];
     const off = { x: 2100, y: 100, width: 700, height: 500 };
@@ -692,6 +756,42 @@ describe("a window's minimum never passes its display (review m6)", () => {
     expect(s.bounds.height).toBe(740);
     // moved up, as far as it must, so its foot stays on screen
     expect(s.bounds.y).toBe(0);
+  });
+
+  it("a first open at 200% on a 768-high screen fits whole: size and minimum are the window's, not its page's", () => {
+    const { host } = setup({ displays: () => [laptop], displayOf: () => 1 });
+    host.setZoom(2);
+    host.prepare({ ...SPEC, min: { width: 560, height: 420 } });
+    const r = host.handleOpen(urlOf("settings"), "settings");
+    if (r.action !== "allow") throw new Error("denied");
+    const o = r.overrideBrowserWindowOptions;
+    // a content-size minimum of the area's height would put the frame past it (Windows' title bar)
+    expect(o.useContentSize).toBeUndefined();
+    expect(o.width).toBeLessThanOrEqual(1366);
+    expect(o.height).toBeLessThanOrEqual(740);
+    expect(o.minHeight).toBeLessThanOrEqual(o.height);
+  });
+
+  it("a default size larger than the work area is clamped to it", () => {
+    const { host } = setup({ displays: () => [laptop], displayOf: () => 1 });
+    host.prepare({ ...SPEC, size: { width: 1600, height: 1000 } });
+    const r = host.handleOpen(urlOf("settings"), "settings");
+    if (r.action !== "allow") throw new Error("denied");
+    const o = r.overrideBrowserWindowOptions;
+    expect(o.useContentSize).toBeUndefined();
+    expect(o).toMatchObject({ width: 1366, height: 740 });
+  });
+
+  it("a default size with room for the frame stays the page's size", () => {
+    const { host } = setup({ displays: () => [laptop], displayOf: () => 1 });
+    host.prepare(SPEC);
+    const r = host.handleOpen(urlOf("settings"), "settings");
+    if (r.action !== "allow") throw new Error("denied");
+    expect(r.overrideBrowserWindowOptions).toMatchObject({
+      width: 720,
+      height: 560,
+      useContentSize: true,
+    });
   });
 
   it("a window opened at 200% asks for no minimum larger than its display", () => {

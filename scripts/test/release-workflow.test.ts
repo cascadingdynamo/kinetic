@@ -524,6 +524,9 @@ describe("release workflow", () => {
     expect(ps1).toContain("KINETIC_SMOKE");
     expect(ps1).toContain("settingsWindow");
     expect(ps1).toContain("/S");
+    // the launch's handle is taken at once, so its exit code is still there after WaitForExit
+    // (review-t7 I1 point 4): .NET reads it through the handle the process object holds
+    expect(ps1).toMatch(/\$p = Start-Process [^\n]*-PassThru\r?\n\$null = \$p\.Handle[^\n]*\r?\n/);
   });
 
   it("builds on Ubuntu 24.04 with wine, verifies, then uploads", () => {
