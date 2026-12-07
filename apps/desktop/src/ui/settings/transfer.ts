@@ -20,7 +20,7 @@ import { confirm } from "../look/kit/confirm.js";
 import { appendOutput } from "../output/log.js";
 import { carryWindow, runningInWindow } from "../window-scope.js";
 import { sayDone, sayFailed, undoAndSay } from "./feedback.js";
-import { listSettings, settleSettings } from "./registry.js";
+import { askMainToWrite, listSettings, settleSettings } from "./registry.js";
 import { restartAfterwards } from "./restart.js";
 import { recordSettingChange, snapOf, undoSettingEntry } from "./undo.js";
 import { SETTINGS_WINDOW } from "./window-key.js";
@@ -118,7 +118,12 @@ async function undoImport(r: ImportResult): Promise<void> {
   const back = carryWindow();
   let left: readonly string[];
   try {
-    ({ left } = await window.kinetic.settings.restore(r.previous));
+    // main's changes are this undo's, named so by Settings' undo (`askMainToWrite`)
+    ({ left } = await askMainToWrite(
+      r.previous.map((p) => p.id),
+      "importUndo",
+      () => window.kinetic.settings.restore(r.previous),
+    ));
   } catch {
     back(() => sayFailed(settingsFileParts(RESTORE_FAILED)));
     return;
@@ -217,7 +222,9 @@ export async function importSettingsFromFile(): Promise<void> {
       // whether it changed anything (stale, refused or nothing usable: no, so nothing restarts)
       // and what to say, once the question (if any) has closed
       const apply = async (): Promise<{ changed: boolean; say: () => void }> => {
-        const answer = await window.kinetic.settings.importApply(token);
+        const answer = await askMainToWrite(current.changes, "import", () =>
+          window.kinetic.settings.importApply(token),
+        );
         if ("stale" in answer) {
           next.stale = answer.stale;
           kept = answer.stale.token;

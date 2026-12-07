@@ -5,12 +5,20 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { undoSettings } from "../../src/ui/settings/feedback.js";
-import { loadSettings, registerSetting, setValue } from "../../src/ui/settings/registry.js";
+import {
+  askMainToWrite,
+  lastWriterOf,
+  loadSettings,
+  registerSetting,
+  settleSettings,
+  setValue,
+} from "../../src/ui/settings/registry.js";
 import { clearSettingsUndo, recorded } from "../../src/ui/settings/undo.js";
 import { inSettings } from "../../src/ui/settings/window-key.js";
 import { useStore } from "../../src/ui/store.js";
 
 const ID = "kinetic.editing.testNamed";
+const OTHER = "kinetic.editing.testNamedOther";
 const files: Record<"user" | "machine", Record<string, unknown>> = { user: {}, machine: {} };
 let announce: () => void = () => {};
 const bridge = {
@@ -29,9 +37,23 @@ const bridge = {
 
 beforeEach(async () => {
   files.user = {};
+  files.machine = {};
   useStore.setState({ toasts: [] });
   vi.stubGlobal("window", { kinetic: { settings: bridge, window: { setZoom: async () => {} } } });
   await loadSettings();
+  try {
+    registerSetting({
+      id: OTHER,
+      section: "editing",
+      scope: "user",
+      kind: { type: "boolean" },
+      default: false,
+      title: "settings.appearance.uiScale.title",
+      since: "0.7.0",
+    });
+  } catch {
+    // registered by an earlier test of this file
+  }
   try {
     registerSetting({
       id: ID,
@@ -71,13 +93,47 @@ describe("who changed a user setting since Settings' change (review I3)", () => 
     expect(said()).toEqual(["Language not undone: the extension “grid” changed it"]);
   });
 
-  it("main changed it (an import): the app can't tell who, and says so plainly", async () => {
+  it("another program changed settings.json: named so (the owner's wording)", async () => {
     await changeInSettings();
     files.user[ID] = false;
     announce();
-    await vi.waitFor(() => expect(useStore.getState().toasts).toEqual([]));
-    await new Promise((r) => setTimeout(r, 0));
+    await settleSettings();
     await undoSettings();
-    expect(said()).toEqual(["Language not undone: changed since this window's change"]);
+    expect(said()).toEqual(["Language not undone: another program changed settings.json"]);
+  });
+
+  it("an import run from the main window, and its undo there, are named", async () => {
+    await changeInSettings();
+    await askMainToWrite([ID], "import", async () => {
+      files.user[ID] = false;
+      announce();
+    });
+    await undoSettings();
+    expect(said()).toEqual(["Language not undone: an import in the main window changed it"]);
+    useStore.setState({ toasts: [] });
+    await changeInSettings();
+    await askMainToWrite([ID], "importUndo", async () => {
+      files.user[ID] = false;
+      announce();
+    });
+    await undoSettings();
+    expect(said()).toEqual(["Language not undone: you undid an import in the main window"]);
+  });
+
+  it("settings left by different actors: each named, one sentence each", async () => {
+    await changeInSettings();
+    await inSettings(() => recorded(OTHER, () => setValue(OTHER, true).then(() => true)));
+    await setValue(ID, false);
+    await setValue(OTHER, false, "agent:Claude");
+    await undoSettings();
+    expect(said()).toEqual([
+      "Interface Size not undone: Claude changed it after. Language not undone: you changed it in the main window",
+    ]);
+  });
+
+  it("Settings' own undo is written as Settings' (re-review minor 4)", async () => {
+    await changeInSettings();
+    await inSettings(() => undoSettings());
+    expect(lastWriterOf(ID)).toEqual({ by: "you", window: "settings" });
   });
 });

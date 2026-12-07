@@ -179,9 +179,9 @@ export const settingsDialog = {
     note: "The Reset All button of the 'Reset all settings?' question while the settings are reset; it can't be pressed then.",
   },
   "settings.undo.notUndone": {
-    text: "{count, plural, one {{names} not undone: changed since this window's change} other {{names} not undone: changed since this window's change}}",
+    text: "{count, plural, one {{names} not undone: it was changed after your change here} other {{names} not undone: they were changed after your change here}}",
     slot: "toast",
-    note: "Said in the Settings window's footer when Ctrl+Z (or Undo) leaves settings alone because they were changed after the change made in Settings: their newer value is kept. {names} lists the settings' names, joined as the language joins a list (Language and Runs Kept); {count} is how many. Used when the app can't tell who changed them (an import run from the main window, say).",
+    note: "Said in the Settings window's footer when Ctrl+Z (or Undo) leaves settings alone because they were changed after the change made in Settings: their newer value is kept. {names} lists the settings' names, joined as the language joins a list (Language and Runs Kept); {count} is how many. The last resort, when the app can't tell who changed them (a change it has no record of any more); \"here\" is the Settings window.",
   },
   "settings.undo.notUndone.main": {
     text: "{count, plural, one {{names} not undone: you changed it in the main window} other {{names} not undone: you changed them in the main window}}",
@@ -202,6 +202,26 @@ export const settingsDialog = {
     text: "{count, plural, one {{names} not undone: the extension “{extension}” changed it} other {{names} not undone: the extension “{extension}” changed them}}",
     slot: "toast",
     note: "Said in the Settings window's footer when Ctrl+Z (or Undo) leaves settings alone because they were changed after the change made in Settings: their newer value is kept. {names} lists the settings' names, joined as the language joins a list (Language and Runs Kept); {count} is how many. An extension changed them; {extension} is its id.",
+  },
+  "settings.undo.notUndone.import": {
+    text: "{count, plural, one {{names} not undone: an import in the main window changed it} other {{names} not undone: an import in the main window changed them}}",
+    slot: "toast",
+    note: "Said in the Settings window's footer when Ctrl+Z (or Undo) leaves settings alone because they were changed after the change made in Settings: their newer value is kept. {names} lists the settings' names, joined as the language joins a list (Language and Runs Kept); {count} is how many. An import of settings run from the main window (Import Settings…) changed them. Owner's wording.",
+  },
+  "settings.undo.notUndone.importUndo": {
+    text: "{count, plural, one {{names} not undone: you undid an import in the main window} other {{names} not undone: you undid an import in the main window}}",
+    slot: "toast",
+    note: "Said in the Settings window's footer when Ctrl+Z (or Undo) leaves settings alone because they were changed after the change made in Settings: their newer value is kept. {names} lists the settings' names, joined as the language joins a list (Language and Runs Kept); {count} is how many. The Undo of a settings import, run from the main window (the import's message), put them back to how they were before it.",
+  },
+  "settings.undo.notUndone.file": {
+    text: "{count, plural, one {{names} not undone: another program changed {file}} other {{names} not undone: another program changed {file}}}",
+    slot: "toast",
+    note: "Said in the Settings window's footer when Ctrl+Z (or Undo) leaves settings alone because they were changed after the change made in Settings: their newer value is kept. {names} lists the settings' names, joined as the language joins a list (Language and Runs Kept); {count} is how many. Another program (an editor, a sync tool) changed Kinetic's settings file; {file} is its file name, shown as is (settings.json, machine.json). Owner's wording.",
+  },
+  "settings.undo.notUndone.then": {
+    text: "{all}. {next}",
+    slot: "toast",
+    note: "Joins two of the footer's 'not undone' sentences when Ctrl+Z left settings that different people or programs changed: {all} is the sentence (or sentences) so far, {next} the next one, each naming its settings and who changed them (Language not undone: you changed it in the main window. Runs Kept not undone: Claude changed it after). Keep the full stop and space between them, as the language writes sentences.",
   },
   "settings.undo.notUndone.outside": {
     text: "{count, plural, one {{names} not undone: another program saved project.json} other {{names} not undone: another program saved project.json}}",

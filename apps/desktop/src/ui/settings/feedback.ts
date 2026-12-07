@@ -15,12 +15,19 @@
 import { ipcMessage } from "../../shared/project-error.js";
 import { projectWriteParts, projectWriteProblemOf } from "../../shared/project-write.js";
 import type { AnySettingDef } from "../../shared/settings/types.js";
-import { listText, t, type UiText } from "../../shared/strings/index.js";
+import { listText, t, type UiText, userText } from "../../shared/strings/index.js";
 import { agentOf, type ChangeBy, lastChangeTo } from "../history.js";
 import { useStore } from "../store.js";
 import { carryWindow, MAIN_WINDOW, runningInWindow } from "../window-scope.js";
 import { SettingDeclined } from "./guards.js";
-import { isChanged, lastWriterOf, listSettings, resetValue, setValue } from "./registry.js";
+import {
+  isChanged,
+  lastWriterOf,
+  listSettings,
+  resetValue,
+  type SettingWriter,
+  setValue,
+} from "./registry.js";
 import { keyText } from "./text.js";
 import {
   recordAction,
@@ -219,7 +226,10 @@ type Changer =
   | { kind: "undid" }
   | { kind: "agent"; name: string }
   | { kind: "extension"; id: string }
-  | { kind: "outside" };
+  | { kind: "outside" }
+  | { kind: "import" }
+  | { kind: "importUndo" }
+  | { kind: "file"; file: string };
 
 const changerOf = (by: ChangeBy, undone: boolean): Changer | undefined => {
   if (undone) return { kind: "undid" };
@@ -231,25 +241,39 @@ const changerOf = (by: ChangeBy, undone: boolean): Changer | undefined => {
   return undefined;
 };
 
-/**
- * Who changed setting `id` since Settings' change, when the app can tell: a project setting (and
- * a value of Settings' undo that is no registry setting: a Video value) by the history's newest entry on it; a user, machine or
- * project-local one by this page's own last write to it, unless that was Settings' own or main
- * changed it since (an import). Undefined: it can't tell.
- */
-function changerOfSetting(id: string, scope: string | undefined): Changer | undefined {
-  const fact = undoFactOf(id);
-  if (fact || scope === "project") {
-    const last = lastChangeTo(fact ? [...fact.path] : ["prefs", id]);
-    return last && changerOf(last.by, last.undone);
-  }
-  const w = lastWriterOf(id);
-  if (!w) return undefined;
+/** The changer a user or machine setting's last writer names: undefined for Settings' own
+    writes (its window's own change, an import run there). */
+function changerOfWriter(w: SettingWriter): Changer | undefined {
+  if (w.by === "file") return { kind: "file", file: w.file };
+  if (w.by === "import" || w.by === "importUndo")
+    return w.window === MAIN_WINDOW ? { kind: w.by } : undefined;
   if (w.by === "you" && w.window !== MAIN_WINDOW) return undefined;
   return changerOf(w.by, false);
 }
 
-/** The footer's words for `names` left alone, naming who changed them when all were one. */
+/**
+ * Who changed setting `id` since Settings' change, when the app can tell: a project setting (and
+ * a value of Settings' undo that is no registry setting: a Video value) by the history's newest
+ * entry on it written after Settings' change (`since`, I7); a user or machine one by its last
+ * writer as this page knows it (its own writes, an import or its undo it asked main for, another
+ * program's change to the file). Undefined: it can't tell.
+ */
+function changerOfSetting(
+  id: string,
+  scope: string | undefined,
+  since: number | undefined,
+): Changer | undefined {
+  const fact = undoFactOf(id);
+  if (fact || scope === "project") {
+    if (since === undefined) return undefined;
+    const last = lastChangeTo(fact ? fact.path : ["prefs", id], since);
+    return last && changerOf(last.by, last.undone);
+  }
+  const w = lastWriterOf(id);
+  return w && changerOfWriter(w);
+}
+
+/** The footer's words for `names` left alone, naming who changed them. */
 function notUndoneText(count: number, names: string, who: Changer | undefined): UiText<"toast"> {
   switch (who?.kind) {
     case "main":
@@ -257,29 +281,54 @@ function notUndoneText(count: number, names: string, who: Changer | undefined): 
     case "undid":
       return t("settings.undo.notUndone.undid", { count, names });
     case "agent":
-      return t("settings.undo.notUndone.agent", { count, names, agent: who.name });
+      return t("settings.undo.notUndone.agent", { count, names, agent: userText(who.name) });
     case "extension":
-      return t("settings.undo.notUndone.extension", { count, names, extension: who.id });
+      return t("settings.undo.notUndone.extension", { count, names, extension: userText(who.id) });
     case "outside":
       return t("settings.undo.notUndone.outside", { count, names });
+    case "import":
+      return t("settings.undo.notUndone.import", { count, names });
+    case "importUndo":
+      return t("settings.undo.notUndone.importUndo", { count, names });
+    case "file":
+      return t("settings.undo.notUndone.file", { count, names, file: userText(who.file) });
     default:
       return t("settings.undo.notUndone", { count, names });
   }
 }
 
-/** Runs an undo or redo of Settings' list and says, in the window it ran in, which settings it
-    left because they were changed after, and by whom when the app can tell (review I3). */
+/**
+ * Runs an undo or redo of Settings' list and says, in the window it ran in, which settings it
+ * left because they were changed after, and by whom (review I3): one sentence per actor, in the
+ * order the settings were left (the owner's wording, 2026-12-07: name each setting's actor).
+ */
 export async function undoAndSay(run: () => Promise<Skipped>): Promise<void> {
   const back = carryWindow();
-  const { skipped } = await run();
+  const { skipped, since, laterOwn } = await run();
   if (skipped.length === 0) return;
   const byId = new Map(listSettings().map((d) => [d.id, d]));
-  const names = listText(skipped.map((id) => nameOfSkipped(id, byId.get(id))));
-  const who = skipped.map((id) => changerOfSetting(id, byId.get(id)?.scope));
-  const first = who[0];
-  const one =
-    first && who.every((w) => JSON.stringify(w) === JSON.stringify(first)) ? first : undefined;
-  back(() => sayDone(notUndoneText(skipped.length, names, one), "warn"));
+  const own = new Set(laterOwn);
+  const groups = new Map<string, { who: Changer | undefined; ids: string[] }>();
+  for (const id of skipped) {
+    const who: Changer | undefined = own.has(id)
+      ? { kind: "main" }
+      : changerOfSetting(id, byId.get(id)?.scope, since?.get(id));
+    const key = JSON.stringify(who ?? null);
+    const g = groups.get(key);
+    if (g) g.ids.push(id);
+    else groups.set(key, { who, ids: [id] });
+  }
+  const lines = [...groups.values()].map((g) =>
+    notUndoneText(
+      g.ids.length,
+      listText(g.ids.map((id) => nameOfSkipped(id, byId.get(id)))),
+      g.who,
+    ),
+  );
+  const [first, ...rest] = lines;
+  if (first === undefined) return;
+  const text = rest.reduce((all, next) => t("settings.undo.notUndone.then", { all, next }), first);
+  back(() => sayDone(text, "warn"));
 }
 
 /** A skipped setting's name: its title, or a Video value's row name. */

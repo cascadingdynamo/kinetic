@@ -20,6 +20,7 @@
  *
  * A text field keeps its own Ctrl+Z (the key handler leaves text entry alone).
  */
+import { type EntryStep, historyClock } from "../history.js";
 import { useStore } from "../store.js";
 import { carryWindow } from "../window-scope.js";
 import { getValue, listSettings, resetValue, setValue, storedValue } from "./registry.js";
@@ -63,13 +64,31 @@ export interface SettingsUndoEntry {
       stays where it was with the rest (review m1), and the next step finishes it. */
   moved?: readonly SettingChange[];
   /** Its own way back (an import: main's restore of what it changed, where that still holds; a
-      Video edit: the history's undo of its entry); such an entry can't be redone. Default: each
-      setting's `before` written back. */
-  undo?: () => Promise<void>;
+      Video edit: the history's undo of its entry), answering what it did (`OwnWay`; nothing:
+      done). Default: each setting's `before` written back. */
+  undo?: () => Promise<OwnWay | undefined | void>;
+  /** Its own way forward again, beside `undo` (a Video edit: the history's redo of its entry).
+      An entry with `undo` and no `redo` (an import) can't be redone: Ctrl+Shift+Z is off at it. */
+  redo?: () => Promise<OwnWay>;
+  /** Whether `redo` can run now (a Video edit: while its entry is the history's next Redo);
+      Ctrl+Shift+Z is off at it otherwise (re-review minor 1: never a silent skip). */
+  canRedo?: () => boolean;
+  /** The history's clock when its change (or its last undo or redo here) landed: who changed a
+      project value after it is read from the history after this (`lastChangeTo`, I7). */
+  since?: number;
   /** What it is one of (a Video edit: its history entry): an action recorded with the same link
       right after it joins it, as the history merged them (a quick run of arrow steps). */
   link?: unknown;
 }
+
+/**
+ * What an entry's own way back or forward did (the history's `EntryStep`): "done"; "kept": nothing
+ * changed and the entry stays where it is, to be tried again (a question's Cancel, a refused
+ * write: whoever refused said why; re-review I5); "gone": it can't any more, so the entry is left
+ * as a setting changed elsewhere is; "laterOwn": a later change of yours in the main window is in
+ * the way, so the value is left and that is said (I6).
+ */
+export type OwnWay = EntryStep;
 
 /** How settings are read and written here (the settings registry; tests use a fake). */
 export interface SettingStore {
@@ -156,16 +175,24 @@ export async function recordAction<T>(
   write: () => Promise<T>,
   o: {
     ok?: (answer: T) => boolean;
-    undo?: () => Promise<void>;
+    undo?: SettingsUndoEntry["undo"];
+    redo?: SettingsUndoEntry["redo"];
+    canRedo?: SettingsUndoEntry["canRedo"];
     /** Its link, read once it has landed (`SettingsUndoEntry.link`). */
     link?: () => unknown;
+    /** The history's clock its change was written at, read once it has landed (default: the
+        clock then). */
+    since?: () => number | undefined;
+    /** What the settings held before, when the action already shows its values as it starts (a
+        scrub's moves): read now otherwise. */
+    before?: ReadonlyMap<string, SettingSnap>;
     /** Told the entry it recorded (the footer's Undo undoes that one). */
     entry?: (e: SettingsUndoEntry) => void;
   } = {},
 ): Promise<T> {
   const at = life;
   const order = ++actions;
-  const before = snapshot(ids);
+  const before = o.before ? new Map(o.before) : snapshot(ids);
   pending.set(order, before);
   let landed: Promise<T>;
   try {
@@ -200,7 +227,13 @@ export async function recordAction<T>(
     })
     .filter((c) => !same(c.before, c.after));
   if (changes.length > 0) {
-    const entry = record(changes, o.undo, order, o.link?.());
+    const entry = record(changes, order, {
+      ...(o.undo ? { undo: o.undo } : {}),
+      ...(o.redo ? { redo: o.redo } : {}),
+      ...(o.canRedo ? { canRedo: o.canRedo } : {}),
+      link: o.link?.(),
+      since: o.since?.() ?? historyClock(),
+    });
     o.entry?.(entry);
   }
   return answer;
@@ -269,21 +302,26 @@ export function recorded(id: string, write: () => Promise<boolean>): Promise<boo
 /** Notes an action's changes (after its writes landed); it drops what could be redone. */
 export function recordSettingChange(
   changes: SettingChange | readonly SettingChange[],
-  undo?: () => Promise<void>,
+  undo?: SettingsUndoEntry["undo"],
 ): SettingsUndoEntry {
-  return record(Array.isArray(changes) ? changes : [changes as SettingChange], undo, ++actions);
+  return record(Array.isArray(changes) ? changes : [changes as SettingChange], ++actions, {
+    ...(undo ? { undo } : {}),
+    since: historyClock(),
+  });
 }
 
 /** Puts an entry on the list in the order its action started (`order`). */
 function record(
   changes: readonly SettingChange[],
-  undo: (() => Promise<void>) | undefined,
   order: number,
-  link?: unknown,
+  o: Omit<SettingsUndoEntry, "changes" | "moved">,
 ): SettingsUndoEntry {
-  const last = done.at(-1);
-  if (link !== undefined && last?.link === link) {
-    // joined as the history joined them: one entry from the first's `before` to this `after`
+  const { link } = o;
+  // joined as the history joined them: one entry from the first's `before` to this `after`; the
+  // newest with the same link, even with another action between them (re-review minor 5)
+  const at = link === undefined ? -1 : done.findLastIndex((e) => e.link === link);
+  const last = done[at];
+  if (last) {
     const joined: SettingsUndoEntry = {
       ...last,
       changes: [
@@ -293,19 +331,17 @@ function record(
         }),
         ...changes.filter((x) => !last.changes.some((c) => c.id === x.id)),
       ],
+      ...(o.since !== undefined ? { since: o.since } : {}),
     };
     startedAt.set(joined, startedAt.get(last) ?? order);
     replacedBy.set(last, joined);
-    done[done.length - 1] = joined;
+    done[at] = joined;
     undone = [];
     changed();
     return joined;
   }
-  const entry: SettingsUndoEntry = {
-    changes,
-    ...(undo ? { undo } : {}),
-    ...(link !== undefined ? { link } : {}),
-  };
+  const entry: SettingsUndoEntry = { changes };
+  for (const [k, v] of Object.entries(o)) if (v !== undefined) Object.assign(entry, { [k]: v });
   startedAt.set(entry, order);
   const later = done.findIndex((e) => (startedAt.get(e) ?? 0) > order);
   if (later < 0) done.push(entry);
@@ -321,6 +357,10 @@ const write = (id: string, snap: SettingSnap): Promise<void> =>
 /** The settings that were changed elsewhere, so an undo or redo left them alone. */
 export interface Skipped {
   skipped: readonly string[];
+  /** For each skipped one, the history's clock when Settings' change of it landed (`since`). */
+  since?: ReadonlyMap<string, number>;
+  /** The skipped ones a later change of yours in the main window held (`OwnWay` "laterOwn"). */
+  laterOwn?: readonly string[];
 }
 
 /**
@@ -346,33 +386,51 @@ async function stepNow(
 ): Promise<Skipped> {
   await Promise.allSettled([...inFlight]);
   const skipped: string[] = [];
+  const since = new Map<string, number>();
+  const laterOwn: string[] = [];
+  const answer = (): Skipped => ({
+    skipped,
+    ...(since.size > 0 ? { since } : {}),
+    ...(laterOwn.length > 0 ? { laterOwn } : {}),
+  });
   // the footer's Undo of one entry: only while it is still the newest, after the waits (m2)
-  if (only && done.at(-1) !== current(only)) return { skipped };
+  if (only && done.at(-1) !== current(only)) return answer();
   for (;;) {
     const from = dir === "undo" ? done : undone;
     const to = dir === "undo" ? undone : done;
     const e = from.at(-1);
     if (!e) break;
     const moved = e.moved ?? [];
-    const ownWay = dir === "undo" && e.undo !== undefined;
+    // its own way, when it has one: an entry with an undo of its own and no redo can't be redone
+    // (Ctrl+Shift+Z is off at it, `canRedoSetting`), so a redo stops at it, never skipping it
+    if (dir === "redo" && e.undo && !e.redo) break;
+    const ownWay = dir === "undo" ? e.undo : e.redo;
     const holds = (c: SettingChange) => same(snapOf(c.id), dir === "undo" ? c.after : c.before);
     const live = e.changes.filter(holds);
-    for (const c of e.changes) if (!holds(c)) skipped.push(c.id);
+    const skip = (cs: readonly SettingChange[], own = false) => {
+      for (const c of cs) {
+        skipped.push(c.id);
+        if (e.since !== undefined) since.set(c.id, e.since);
+        if (own) laterOwn.push(c.id);
+      }
+    };
+    skip(e.changes.filter((c) => !holds(c)));
     /** The entry leaves `from`; what this step changed goes to `to` as one entry. */
     const settle = (changes: readonly SettingChange[]) => {
       from.pop();
       if (changes.length > 0) {
         const { moved: _m, ...rest } = e;
-        const kept: SettingsUndoEntry = { ...rest, changes };
+        // who changes them after this step is read from the history after it (I7)
+        const kept: SettingsUndoEntry = {
+          ...rest,
+          changes,
+          ...(e.since !== undefined ? { since: historyClock() } : {}),
+        };
         startedAt.set(kept, startedAt.get(e) ?? 0);
         to.push(kept);
       }
       changed();
     };
-    if (dir === "redo" && e.undo) {
-      settle([]);
-      continue;
-    }
     if (live.length === 0) {
       // what an earlier, failed step already wrote back makes this one's step
       settle(moved);
@@ -380,12 +438,23 @@ async function stepNow(
       if (moved.length > 0 || only) break;
       continue;
     }
-    if (ownWay) await back(() => e.undo?.());
-    else {
+    if (ownWay) {
+      const did = (await back(() => ownWay())) ?? "done";
+      // nothing changed (a question's Cancel, a refused write): the entry stays, to try again (I5)
+      if (did === "kept") break;
+      if (did === "gone" || did === "laterOwn") {
+        // left as a setting changed elsewhere is, and said (I6: your later change in main)
+        skip(live, did === "laterOwn");
+        settle(moved);
+        if (moved.length > 0 || only) break;
+        continue;
+      }
+    } else {
       const written: SettingChange[] = [];
       try {
+        // written as from this window: who wrote it last is Settings' (re-review minor 4)
         for (const c of live) {
-          await write(c.id, dir === "undo" ? c.before : c.after);
+          await back(() => write(c.id, dir === "undo" ? c.before : c.after));
           written.push(c);
         }
       } catch (error) {
@@ -408,7 +477,7 @@ async function stepNow(
     settle([...moved, ...live]);
     break;
   }
-  return { skipped };
+  return answer();
 }
 
 /** Undoes the newest entry (see `step`). */
@@ -438,9 +507,15 @@ export function canUndoSetting(): boolean {
   return done.length > 0 || busy();
 }
 
-/** Whether Ctrl+Shift+Z has something to redo: an entry, or an undo still landing. */
+/** Whether Ctrl+Shift+Z has something to redo: an entry it can redo now (not one with its own
+    way back and none forward, an import; a Video edit while the history can redo it), or an undo
+    still landing. */
 export function canRedoSetting(): boolean {
-  return undone.length > 0 || busy();
+  if (busy()) return true;
+  const e = undone.at(-1);
+  if (!e) return false;
+  if (!e.undo) return true;
+  return e.redo !== undefined && (e.canRedo?.() ?? true);
 }
 
 /** Forgets every change and any write still in flight (the Settings window opened or closed). */

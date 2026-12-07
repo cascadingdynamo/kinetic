@@ -24,8 +24,11 @@ import {
   applyBatch,
   beginGesture,
   cancelGesture,
+  canRedoEntry,
   commitGesture,
+  historyClock,
   previewGesture,
+  redoEntry,
   undoEntry,
 } from "../history.js";
 import { type CommitVia, InlineNumber } from "../look/kit/InlineNumber.js";
@@ -36,7 +39,7 @@ import { useStore } from "../store.js";
 import { FactRow } from "./SettingRow.js";
 import { matchesWords, parseQuery, textsOf } from "./search.js";
 import { useTimeFormat } from "./time-format.js";
-import { recordAction, recordSettingChange, registerUndoFact } from "./undo.js";
+import { recordAction, registerUndoFact, type SettingSnap } from "./undo.js";
 import { inSettings } from "./window-key.js";
 
 /** A video setting edited in the Video section (`durationFrames`: a set length, #273). */
@@ -102,26 +105,36 @@ for (const name of Object.keys(UNDO_NAMES) as VideoValue[])
 /**
  * Runs a Video edit (`run`, given what tells the history's entry) as one entry of Settings' undo
  * too: Ctrl+Z in Settings' window takes it back with the history's undo of that entry, while the
- * value is still the one the edit left (review I1). A quick run of arrow steps the history joined
- * is one entry here as well. Resolves with `run`'s answer.
+ * value is still the one the edit left (review I1), and Ctrl+Shift+Z makes it again with the
+ * history's redo of it while that is the history's next Redo. What each did is the entry's answer
+ * (re-review I5: a declined or refused undo keeps it). A quick run of arrow steps the history
+ * joined is one entry here as well. `from`: what it held before, for an edit that already shows its
+ * value as it starts (a scrub). Resolves with `run`'s answer.
  */
 function recordedEdit(
   name: VideoValue,
   run: (entry: (id: number) => void) => Promise<boolean>,
+  from?: { snap: SettingSnap },
 ): Promise<boolean> {
   let linked: number | undefined;
+  let since: number | undefined;
+  const id = videoUndoId(name);
   return recordAction(
-    [videoUndoId(name)],
+    [id],
     () =>
-      run((id) => {
-        linked = id;
+      run((entry) => {
+        linked = entry;
+        // the clock as the history records it: who changed it after is read from here (I7)
+        since = historyClock();
       }),
     {
       ok: (ok) => ok && linked !== undefined,
       link: () => linked,
-      undo: async () => {
-        if (linked !== undefined) await undoEntry(linked);
-      },
+      since: () => since,
+      undo: () => (linked === undefined ? Promise.resolve("gone") : undoEntry(linked)),
+      redo: () => (linked === undefined ? Promise.resolve("gone") : redoEntry(linked)),
+      canRedo: () => linked !== undefined && canRedoEntry(linked),
+      ...(from ? { before: new Map([[id, from.snap]]) } : {}),
     },
   );
 }
@@ -198,31 +211,16 @@ export function startVideoScrub(name: VideoValue): VideoScrub {
       last = videoValueOf(name, n);
       previewGesture(id, last === from ? [] : [callOf(name, last)]);
     },
-    async end(kept) {
+    end(kept) {
       if (kept && last !== from) {
-        // the moves already show, so Settings' undo is told the start value itself
-        let linked: number | undefined;
-        const to = last;
-        const ok = await commitGesture(id, {
-          by: "you",
-          entry: (e) => {
-            linked = e;
-          },
+        // the moves already show, so Settings' undo is told the start value itself; recorded as
+        // the commit starts, so a Ctrl+Z pressed while it lands waits for it (re-review minor 6)
+        return recordedEdit(name, (entry) => commitGesture(id, { by: "you", entry }), {
+          snap: from === undefined ? undefined : { value: from },
         });
-        const entry = linked;
-        if (ok && entry !== undefined)
-          recordSettingChange(
-            {
-              id: videoUndoId(name),
-              before: from === undefined ? undefined : { value: from },
-              after: { value: to },
-            },
-            () => undoEntry(entry),
-          );
-        return ok;
       }
       cancelGesture(id);
-      return kept;
+      return Promise.resolve(kept);
     },
   };
 }

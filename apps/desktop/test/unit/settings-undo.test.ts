@@ -259,6 +259,105 @@ describe("Settings' undo", () => {
   });
 });
 
+describe("an entry's own way back and forward (re-review I5, I6, minor 1)", () => {
+  it("an own-way undo that did nothing (Keep Both, a refused write) keeps its entry, to try again", async () => {
+    fake();
+    held.set("a", 2);
+    held.set("b", 2);
+    recordSettingChange({ id: "b", before: { value: 1 }, after: { value: 2 } });
+    let answer: "kept" | "done" = "kept";
+    const tries: string[] = [];
+    const entry = recordSettingChange(
+      { id: "a", before: { value: 1 }, after: { value: 2 } },
+      async () => {
+        tries.push(answer);
+        if (answer === "done") held.set("a", 1);
+        return answer;
+      },
+    );
+    expect(await undoSetting()).toEqual({ skipped: [] });
+    // nothing changed, and the change before it is not undone in its place
+    expect(held.get("a")).toBe(2);
+    expect(held.get("b")).toBe(2);
+    expect(newestSettingEntry()).toBe(entry);
+    expect(canRedoSetting()).toBe(false);
+    answer = "done";
+    await undoSetting();
+    expect(tries).toEqual(["kept", "done"]);
+    expect(held.get("a")).toBe(1);
+    expect(held.get("b")).toBe(2);
+  });
+
+  it("gone: left as a setting changed elsewhere is, and the undo goes on to the next", async () => {
+    fake();
+    held.set("a", 2);
+    held.set("b", 2);
+    recordSettingChange({ id: "b", before: { value: 1 }, after: { value: 2 } });
+    recordSettingChange({ id: "a", before: { value: 1 }, after: { value: 2 } }, async () => "gone");
+    expect((await undoSetting()).skipped).toEqual(["a"]);
+    expect(held.get("b")).toBe(1);
+    expect(canUndoSetting()).toBe(false);
+  });
+
+  it("laterOwn: the value is left, and named as your later change in the main window", async () => {
+    fake();
+    held.set("a", 2);
+    recordSettingChange(
+      { id: "a", before: { value: 1 }, after: { value: 2 } },
+      async () => "laterOwn",
+    );
+    const r = await undoSetting();
+    expect(r.skipped).toEqual(["a"]);
+    expect(r.laterOwn).toEqual(["a"]);
+    expect(held.get("a")).toBe(2);
+  });
+
+  it("redo stops at an entry that can't be redone (an import): Ctrl+Shift+Z is off there, never skipping it", async () => {
+    fake();
+    held.set("a", 2);
+    held.set("b", 2);
+    recordSettingChange({ id: "a", before: { value: 1 }, after: { value: 2 } }, async () => {
+      held.set("a", 1);
+    });
+    recordSettingChange({ id: "b", before: { value: 1 }, after: { value: 2 } });
+    await undoSetting();
+    await undoSetting();
+    expect(canRedoSetting()).toBe(false);
+    writes.length = 0;
+    await redoSetting();
+    expect(writes).toEqual([]);
+    expect(held.get("b")).toBe(1);
+  });
+
+  it("an entry with its own way forward is redone by it, while it can be", async () => {
+    fake();
+    let can = true;
+    const ways: string[] = [];
+    await recordAction(["a"], async () => held.set("a", 2), {
+      undo: async () => {
+        ways.push("undo");
+        held.delete("a");
+        return "done";
+      },
+      redo: async () => {
+        ways.push("redo");
+        held.set("a", 2);
+        return "done";
+      },
+      canRedo: () => can,
+    });
+    await undoSetting();
+    can = false;
+    expect(canRedoSetting()).toBe(false);
+    can = true;
+    expect(canRedoSetting()).toBe(true);
+    await redoSetting();
+    expect(ways).toEqual(["undo", "redo"]);
+    expect(held.get("a")).toBe(2);
+    expect(canUndoSetting()).toBe(true);
+  });
+});
+
 describe("Settings' undo and the open project", () => {
   it("a project closing, or another opening, drops the entries that changed a project setting", async () => {
     const { useStore } = await import("../../src/ui/store.js");
