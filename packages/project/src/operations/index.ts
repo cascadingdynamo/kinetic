@@ -52,6 +52,7 @@ export { type ReplaceDocumentPayload, replaceDocument } from "./replace-document
 export { type RestoreMembersPayload, restoreMembers } from "./restore-members.js";
 export { type RestoreValuePayload, restoreValue } from "./restore-value.js";
 export { type SetAnimatedPayload, setAnimated } from "./set-animated.js";
+export { type SetAudioClipPayload, setAudioClip } from "./set-audio-clip.js";
 export { type SetClipGroupPayload, setClipGroup } from "./set-clip-group.js";
 export { type SetClipMetaPayload, setClipMeta } from "./set-clip-meta.js";
 export { type SetKeyframePayload, setKeyframe } from "./set-keyframe.js";

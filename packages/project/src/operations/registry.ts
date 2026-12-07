@@ -17,6 +17,7 @@ import { replaceDocument } from "./replace-document.js";
 import { restoreMembers } from "./restore-members.js";
 import { restoreValue } from "./restore-value.js";
 import { setAnimated } from "./set-animated.js";
+import { setAudioClip } from "./set-audio-clip.js";
 import { setClipGroup } from "./set-clip-group.js";
 import { setClipMeta } from "./set-clip-meta.js";
 import { setKeyframe } from "./set-keyframe.js";
@@ -46,6 +47,7 @@ const operations = new Map<string, Operation<unknown>>(
     setAnimated,
     restoreValue,
     setClipMeta,
+    setAudioClip,
     setClipGroup,
     addTrack,
     removeTrack,

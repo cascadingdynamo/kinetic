@@ -434,6 +434,31 @@ Refused, for example, when:
 
 - nothing to change is given: `{"clip":"box"}` gives `Give the clip a name, label or enabled to change`
 
+## setAudioClip
+
+Sets an audio clip's volume (0 to 2, 1 as recorded) or the audio asset it plays. Undo puts them back.
+
+When to use it: To make an audio clip louder or quieter, or to play another sound in its place. To move or trim it use moveClip or trimClip.
+
+To check the result (verify `read`): Sound isn't in the frames: read the clip back, or export and listen.
+
+| Field | Type | Required | Meaning |
+|---|---|---|---|
+| `clip` | text | yes | The id of an audio clip. |
+| `volume` | number or null | no | A multiplier from 0 to 2, where 1 is the sound as recorded; null takes it out (as recorded). |
+| `asset` | text | no | The id of one of the project's audio assets. |
+
+Example:
+
+```json
+{"type":"setAudioClip","payload":{"clip":"song","volume":0.5}}
+```
+
+Refused, for example, when:
+
+- nothing to change is given: `{"clip":"song"}` gives `Give the clip a volume or asset to change`
+- the clip is not an audio clip: `{"clip":"title","volume":0.5}` gives `Clip "title" is not an audio clip: give the id of a clip on an audio track`
+
 ## setClipGroup
 
 Puts clips in one group (they select and move together), or takes them out of their group. Undo puts each back.

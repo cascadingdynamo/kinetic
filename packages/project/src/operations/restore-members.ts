@@ -27,7 +27,7 @@ export interface RestoreMembersPayload {
 
 /** The members each kind of target may have put back: never values, clips or modifier props. */
 const RESTORABLE: Record<TargetKind, readonly string[]> = {
-  clip: ["name", "label", "enabled", "group", "modifiers"],
+  clip: ["name", "label", "enabled", "group", "modifiers", "volume", "asset"],
   modifier: ["enabled"],
   track: ["name", "locked", "hidden", "muted"],
   settings: ["width", "height", "fps", "durationFrames", "background"],
