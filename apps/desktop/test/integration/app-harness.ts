@@ -393,9 +393,11 @@ export interface AppHarness {
   snapshotsTaken(): Promise<void>;
   /**
    * Moves (renames) a project folder the app has opened, as a user would in the file manager:
-   * first waits for its snapshots (`snapshotsTaken()`), since on Windows the open's snapshot,
-   * still copying into `<project>/.kinetic/snapshots/`, makes the rename fail with EPERM. The one
-   * way an integration test moves a folder (scripts/test/no-bare-folder-move.test.ts).
+   * first waits for main's work (`whenSettled()`: a write or read still running) and for the
+   * snapshots (`snapshotsTaken()`), since on Windows a file the app still has open inside the
+   * folder makes the rename fail with EPERM (#310: the open's snapshot, still copying into
+   * `<project>/.kinetic/snapshots/`). The one way an integration test moves a folder
+   * (scripts/test/no-bare-folder-move.test.ts).
    */
   moveFolder(from: string, to: string): Promise<void>;
   /** Lets go every safe zones library read `libraryDelayMs` holds ("hold"), and later ones. */
@@ -650,6 +652,7 @@ export async function launchApp(o: {
       await driver.call({ cmd: "snapshotsTaken", timeoutMs });
     },
     async moveFolder(from, to) {
+      await harness.whenSettled();
       await harness.snapshotsTaken();
       renameSync(from, to);
     },
