@@ -45,17 +45,17 @@ export const timeline = {
   "timeline.track.silenced.visual": {
     text: "{count, plural, one {Not drawn in the Preview: {names} is soloed} other {Not drawn in the Preview: {names} are soloed}}",
     slot: "description",
-    note: "Read by a screen reader as the description of a visual track's header while another visual track is soloed, so this one isn't drawn in the Preview (the export still draws it). On screen its Hide Track toggle shows the struck-through eye, unpressed. {names}: the soloed tracks' names, joined as the language joins a list; {count}: how many.",
+    note: "Read by a screen reader as the description of a visual track's header while another visual track is soloed, so this one isn't drawn in the Preview (the export still draws it). On screen its name is dim; its Hide Track toggle shows only its own flag (a plain eye, unpressed), since solo changes nothing in the project. {names}: the soloed tracks' names, joined as the language joins a list; {count}: how many.",
   },
   "timeline.track.silenced.audio": {
     text: "{count, plural, one {Not heard in the Preview: {names} is soloed} other {Not heard in the Preview: {names} are soloed}}",
     slot: "description",
-    note: "As the visual one, for an audio track: another audio track is soloed, so this one isn't heard in the Preview (the export still plays it). Its Mute Track toggle shows the crossed-out speaker, unpressed.",
+    note: "As the visual one, for an audio track: another audio track is soloed, so this one isn't heard in the Preview (the export still plays it). Its name is dim; its Mute Track toggle shows only its own flag (a plain speaker, unpressed).",
   },
   "timeline.solo.status": {
-    text: "{count, plural, one {{names} is soloed: only it plays in the Preview. Exports ignore solo} other {{names} are soloed: only they play in the Preview. Exports ignore solo}}",
+    text: "{count, plural, one {{names} is soloed: the Preview skips others of its kind. Click to end solo} other {{names} are soloed: the Preview skips others of their kind. Click to end solo}}",
     slot: "status",
-    note: "Status bar badge (headphones and the count of soloed tracks), its tooltip and the button's accessible name, while any track is soloed (Solo Track in the Timeline's headers). Clicking it runs Turn Off Solo. {names}: the soloed tracks' names, joined as the language joins a list; {count}: how many. Exports and project.json never have solo.",
+    note: "Status bar badge (headphones and the count of soloed tracks), its tooltip and the button's accessible name, while any track is soloed (Solo Track in the Timeline's headers). Each kind solos on its own: a soloed visual track keeps the other visual tracks out of the Preview, and audio still plays (and the other way round). Only the Preview skips them: exports and project.json never have solo. Clicking the badge runs Turn Off Solo at once (solo has no undo), so the words end with what the click does. {names}: the soloed tracks' names, joined as the language joins a list; {count}: how many.",
   },
   "command.timeline.soloOff": {
     text: "Turn Off Solo",

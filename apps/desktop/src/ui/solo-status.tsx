@@ -2,9 +2,10 @@
  * The status bar's solo badge (#55): solo makes the Preview differ from the export on purpose,
  * and lasts across sessions (prefs.json), so while any track is soloed the status bar says so in
  * one place, with the Timeline closed too (a lasting state, as read-only is): headphones and the
- * count of soloed tracks. Its words name the soloed tracks and say exports ignore solo; they are
- * the tooltip and the button's name. Clicking runs Turn Off Solo. Nothing is announced: the
- * toggle the user pressed already says its state.
+ * count of soloed tracks. Its words name the soloed tracks, say the Preview (only) skips the
+ * others of their kind, and end with what the click does; they are the tooltip and the button's
+ * name. Clicking runs Turn Off Solo at once, and solo has no undo, hence the words name the
+ * action. Nothing is announced: the toggle the user pressed already says its state.
  *
  * Its slot is there whenever a project is open, so the badge coming and going moves nothing. It
  * sits right of every item that comes and goes during a run (the restart badge, -10; the sandbox

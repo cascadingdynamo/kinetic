@@ -445,10 +445,12 @@ function silencedWords(kind: string, by: readonly string[]): string {
  * its track, so a screen reader says which track a toggle is on, and each toggle's state is its
  * pressed state. A cue (a lock refused a change) outlines the lock toggle once.
  *
- * The Hide (Mute) toggle's picture is whether the Preview draws (plays) the track: a plain eye
- * (speaker), struck through while the track is hidden (pressed) or while another track's solo
- * keeps it out (`silenced`, unpressed), so that is never told by the dim name's colour alone. The
- * group's description says it in words: which soloed tracks keep it out.
+ * The Hide (Mute) toggle's picture is the track's own flag only: a plain eye (speaker), struck
+ * through only while the track is hidden (muted, pressed). Another track's solo never changes it
+ * (as in a DAW, solo leaves the other tracks' mute buttons alone): a struck eye there would invite
+ * a click that hides the track in the export too. Solo's effect shows in the dim name, in the
+ * group's description (`silenced`: which soloed tracks keep it out) and in the status bar's solo
+ * badge, so it is never told by the name's colour alone.
  */
 const TrackHead = memo(function TrackHead({
   lane,
@@ -465,8 +467,8 @@ const TrackHead = memo(function TrackHead({
   const cue = useLockCue(lane.id);
   const describedBy = useId();
   const audio = lane.kind === "audio";
-  const struck = lane.off || silenced !== "";
-  const OffIcon = audio ? (struck ? SpeakerOffIcon : SpeakerIcon) : struck ? EyeOffIcon : EyeIcon;
+  const [Plain, Struck] = audio ? [SpeakerIcon, SpeakerOffIcon] : [EyeIcon, EyeOffIcon];
+  const FlagIcon = lane.off ? Struck : Plain;
   return (
     // biome-ignore lint/a11y/useSemanticElements: a group of toggles named for its track, no form
     <div
@@ -489,8 +491,8 @@ const TrackHead = memo(function TrackHead({
       <span className="k-tl-slot">
         <IconButton
           size="sm"
-          icon={<OffIcon />}
-          data-icon={lane.off ? "off" : silenced !== "" ? "silenced" : "on"}
+          icon={<FlagIcon />}
+          data-icon={lane.off ? "off" : "on"}
           label={audio ? t("timeline.track.mute") : t("timeline.track.hide")}
           pressed={lane.off}
           data-toggle={audio ? "mute" : "hide"}

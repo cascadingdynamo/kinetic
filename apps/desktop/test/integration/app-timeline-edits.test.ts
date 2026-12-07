@@ -10,7 +10,7 @@
  * to save timeline-tail.png, timeline-drag-past-end.png, timeline-dropped-past-end.png and
  * timeline-frame0-zoomed.png there, track-toggles-off.png and track-toggles-on.png (the
  * track headers before and after Hide, Lock and Solo, #55), solo-headers.png and
- * solo-status-bar.png (a soloed track: the others' struck eyes, the status bar's badge) and
+ * solo-status-bar.png (a soloed track: the others' plain eyes and dim names, the status bar's badge) and
  * timeline-frame0-end.png (the playhead's line at frame 0 and the project's end, #301).
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -526,22 +526,33 @@ describe("Timeline edits", () => {
     await a.whenSettled();
     expect(await box(a, SOLO)).toEqual(slot);
     const said = `document.querySelector('${SOLO} button').getAttribute("aria-label")`;
+    // its words: the per-kind rule, and what the click does (solo has no undo)
     expect(await a.ui(said)).toBe(
-      "Main is soloed: only it plays in the Preview. Exports ignore solo",
+      "Main is soloed: the Preview skips others of its kind. Click to end solo",
     );
     expect(await a.ui(`document.querySelector('${SOLO} .k-badge-count').textContent`)).toBe("1");
-    // the other visual tracks: struck eye (unpressed), and the header says why
+    // the other visual tracks: a dim name and the header's description say why; their Hide
+    // Track shows only their own flag, a plain eye, unpressed (review R-I1: a struck eye
+    // invited a click that hides the track in the export too)
     const over = `${TL} .k-tl-head[data-track="over"]`;
-    expect(await a.ui(`document.querySelector('${over} [data-toggle="hide"]').dataset.icon`)).toBe(
-      "silenced",
-    );
+    const overIcon = `document.querySelector('${over} [data-toggle="hide"]').dataset.icon`;
+    expect(await a.ui(overIcon)).toBe("on");
     expect(await a.ui(pressed("over", "hide"))).toBe("false");
+    expect(await a.ui(`document.querySelector('${over}').dataset.shown`)).toBe("off");
     expect(
       await a.ui(`document.getElementById(document.querySelector('${over}')
         .getAttribute("aria-describedby")).textContent`),
     ).toBe("Not drawn in the Preview: Main is soloed");
     await shotOf(a, `${TL}`, "solo-headers.png");
     await shotOf(a, ".k-statusbar", "solo-status-bar.png");
+    // its click does what it says: hides Over, in project.json, and only then strikes the eye
+    await clickOn(a, `${over} [data-toggle="hide"]`);
+    await a.waitFor(`${pressed("over", "hide")} === "true"`);
+    expect(await a.ui(overIcon)).toBe("off");
+    await a.whenSettled(); // the hide's write is done
+    expect(
+      JSON.parse(readFileSync(join(projectDir, "project.json"), "utf8")).tracks[1].hidden,
+    ).toBe(true);
     // the Timeline closed: the badge stays (the Preview still shows only Main)
     await a.ui(`window.__kineticLayout.closePanel("timeline"); 0`);
     await a.waitFor(`!document.querySelector('${TL}')`);
