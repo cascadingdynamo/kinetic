@@ -73,6 +73,16 @@ export const inspector = {
     slot: "aria",
     note: "Accessible name of the list Add Modifier opens: the effects that can be added to the clip.",
   },
+  "inspector.modifier.find": {
+    text: "Find a modifier",
+    slot: "placeholder",
+    note: "Placeholder of the field at the top of Add Modifier's list: typing keeps the effects whose name holds the text.",
+  },
+  "inspector.modifier.findLabel": {
+    text: "Find a Modifier",
+    slot: "aria",
+    note: "Accessible name of the field at the top of Add Modifier's list that narrows the list of effects.",
+  },
   "inspector.modifier.more": {
     text: "More for {name}",
     slot: "aria",

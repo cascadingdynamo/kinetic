@@ -27,6 +27,7 @@ import {
   clipTime,
   durationCalls,
   fieldFindings,
+  hasKeys,
   mergeKey,
   pathKey,
   type SelectedClip,
@@ -83,9 +84,11 @@ const modifierSectionsOf = (c: SelectedClip): ApiClipSections["modifiers"] =>
 /** What every row reads, from the store. */
 function useRowContext(selection: ProjectSelection): RowContext {
   const doc = useStore((s) => s.project?.load.project) as Doc;
-  const frame = useStore((s) => s.playback.frame);
   const problems = useStore(allProblems);
   const clips = selectedClips(doc, selection.clips);
+  // the playhead only for a value that moves with it: still clips don't redraw in playback (M9)
+  const keyed = hasKeys(clips.map((c) => c.clip));
+  const frame = useStore((s) => (keyed ? s.playback.frame : 0));
   const assets = (Array.isArray(doc?.assets) ? doc.assets : []).flatMap((a) =>
     typeof a?.id === "string" ? [{ id: a.id as string, type: String(a.type ?? "") }] : [],
   );

@@ -550,6 +550,23 @@ textarea {
   color: var(--k-dim);
 }
 /* Choosers. A fixed width: the menu never follows its labels. */
+/* A menu with a filter field (Menu's `filter`): the field stays at the top, only the list
+   scrolls, and its scrollbar's room is always held so filtering never moves the rows sideways. */
+.k-menu--filter {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.k-menu--filter > .k-searchfield {
+  flex: none;
+  margin-bottom: var(--k-space-1);
+}
+.k-menu--filter > .k-menu-list {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
 .k-menu--chooser {
   width: var(--k-menu-chooser-w);
   min-width: var(--k-menu-chooser-w);
@@ -1134,8 +1151,11 @@ textarea {
 .k-select-wrap {
   position: relative;
   display: flex;
+  min-width: 0;
 }
 .k-select {
+  /* narrower than its longest choice when the room is (review I2): the choice is cut */
+  min-width: 0;
   appearance: none;
   padding-right: var(--k-space-6);
   background-color: var(--k-panel-2);
@@ -1268,7 +1288,8 @@ textarea {
   --k-num-box-edges: calc(var(--k-space-2) + 2 * var(--k-space-1) + 2 * var(--k-line-w));
   --k-num-box-w: calc(var(--k-inline-num-ch) * 1ch + var(--k-num-unit-w) + var(--k-num-box-edges));
   display: inline-grid;
-  grid-template-columns: var(--k-num-name-w) var(--k-num-box-w);
+  /* the name gives way first when the room is short (review I2): it ends in … */
+  grid-template-columns: minmax(0, var(--k-num-name-w)) var(--k-num-box-w);
   align-items: center;
   gap: var(--k-space-2);
   width: auto;
@@ -1379,17 +1400,25 @@ textarea {
 
 /* InlineNumber's field vocabulary: the name column, then swatch, hex box and alpha in one row of
    --k-num-field-h parts, so a colour row is as tall as a number row. */
+/* The name's column, then the parts. Narrow (a docked Inspector, 200% Interface Size), the
+   parts wrap under the name and the alpha under the hex, so nothing scrolls sideways (review I2). */
 .k-colorfield {
-  display: grid;
-  grid-template-columns: var(--k-num-name-w) minmax(0, 1fr);
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--k-space-2);
+  gap: var(--k-space-1) var(--k-space-2);
+}
+.k-colorfield > :first-child {
+  flex: 0 1 var(--k-num-name-w);
+  min-width: 0;
 }
 .k-colorfield-parts {
   display: flex;
+  flex: 1 1 0;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--k-space-2);
-  min-width: 0;
+  gap: var(--k-space-1) var(--k-space-2);
+  min-width: min-content;
 }
 .k-colorfield-swatch {
   position: relative;

@@ -15,6 +15,7 @@ import {
   durationCalls,
   type FieldPath,
   fieldFindings,
+  hasKeys,
   itemDefault,
   listEdit,
   mergeColor,
@@ -31,6 +32,7 @@ import {
   valueCalls,
   withMember,
 } from "../../src/ui/panels/inspector/inspector-model.js";
+import { keyTitle } from "../../src/ui/prop-words.js";
 
 const def = (kind: ApiPropDef["kind"]): ApiPropDef => ({
   kind,
@@ -142,6 +144,24 @@ describe("createFoldMemory", () => {
     m.setAll(["inspector.clip", "inspector.transform"], false);
     expect(m.folded("inspector.clip")).toBe(false);
     expect(heard).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe("createFoldMemory: a fold of its own before its kind's (review M2)", () => {
+  it("one block folds alone; its kind's last fold is where a block never folded starts", () => {
+    const m = createFoldMemory();
+    const kind = "inspector.modifier.Shadow";
+    m.toggle("mod.a", kind);
+    expect(m.folded("mod.a", kind)).toBe(true);
+    // a Shadow never folded starts as the last Shadow fold left it
+    expect(m.folded("mod.b", kind)).toBe(true);
+    // opening b leaves a folded: each block keeps its own state once it has one
+    m.toggle("mod.b", kind);
+    expect(m.folded("mod.b", kind)).toBe(false);
+    expect(m.folded("mod.a", kind)).toBe(true);
+    expect(m.folded("mod.c", kind)).toBe(false);
+    m.setAll(["mod.a", "mod.b", kind], false);
+    expect(m.folded("mod.a", kind)).toBe(false);
   });
 });
 
@@ -350,5 +370,26 @@ describe("list items: add, move, remove (review I3)", () => {
     expect(listEdit([1, 2, 3], { remove: 1 })).toEqual([1, 3]);
     expect(listEdit([1], { remove: 3 })).toEqual([1]);
     expect(listEdit("not a list", { add: 1 })).toEqual([1]);
+  });
+});
+
+describe("keyTitle: a prop with no title shows its code name in Title Case (review M6)", () => {
+  it("splits camelCase, snake_case and kebab-case into capitalised words", () => {
+    expect(keyTitle("items")).toBe("Items");
+    expect(keyTitle("barGrowFrames")).toBe("Bar Grow Frames");
+    expect(keyTitle("snake_case_name")).toBe("Snake Case Name");
+    expect(keyTitle("kebab-name")).toBe("Kebab Name");
+    expect(keyTitle("x")).toBe("X");
+    expect(keyTitle("HTMLColor")).toBe("HTML Color");
+  });
+});
+
+describe("hasKeys: whether a part of a clip holds an animated value (review M9)", () => {
+  const keyed = { keyframes: [{ id: "k", frame: 0, value: 1 }] };
+  it("finds a keyframed value at any depth", () => {
+    expect(hasKeys({ w: keyed })).toBe(true);
+    expect(hasKeys([{ props: { x: keyed } }])).toBe(true);
+    expect(hasKeys({ w: 3, items: [{ v: 1 }] })).toBe(false);
+    expect(hasKeys(undefined)).toBe(false);
   });
 });

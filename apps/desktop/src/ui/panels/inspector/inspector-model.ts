@@ -135,9 +135,20 @@ export function withMember(root: unknown, path: readonly string[], value: unknow
   return { ...obj, [head]: withMember(obj[head], rest, value) };
 }
 
+/** Whether `v` holds a keyframed value at any depth: a clip whose values all stand still needs
+    no redraw as the playhead moves (review M9). */
+export function hasKeys(v: unknown): boolean {
+  if (Array.isArray(v)) return v.some(hasKeys);
+  if (typeof v !== "object" || v === null) return false;
+  if (Array.isArray((v as { keyframes?: unknown }).keyframes)) return true;
+  return Object.values(v).some(hasKeys);
+}
+
 export interface FoldMemory {
-  folded(kind: string): boolean;
-  toggle(kind: string): void;
+  /** Whether `kind` is folded: its own fold, else `fallback`'s (a modifier block's type). */
+  folded(kind: string, fallback?: string): boolean;
+  /** Folds or opens `kind`; `fallback` takes the same state, where a new block of it starts. */
+  toggle(kind: string, fallback?: string): void;
   /** Folds (true) or opens every kind given: Alt+click on a header. */
   setAll(kinds: readonly string[], folded: boolean): void;
   subscribe(l: () => void): () => void;
@@ -145,26 +156,31 @@ export interface FoldMemory {
   version(): number;
 }
 
-/** Each section kind's fold, by kind (a section id): one per app session. */
+/**
+ * Each section kind's fold, by kind (a section id), for one app session. A modifier block folds
+ * on its own (review M2: two Shadows no longer fold together); its type's last fold is where a
+ * block that was never folded starts.
+ */
 export function createFoldMemory(): FoldMemory {
-  const folded = new Set<string>();
+  const state = new Map<string, boolean>();
   const listeners = new Set<() => void>();
   let v = 0;
   const changed = () => {
     v++;
     for (const l of [...listeners]) l();
   };
+  const folded = (kind: string, fallback?: string): boolean =>
+    state.get(kind) ?? (fallback !== undefined ? (state.get(fallback) ?? false) : false);
   return {
-    folded: (kind) => folded.has(kind),
-    toggle(kind) {
-      if (!folded.delete(kind)) folded.add(kind);
+    folded,
+    toggle(kind, fallback) {
+      const next = !folded(kind, fallback);
+      state.set(kind, next);
+      if (fallback !== undefined) state.set(fallback, next);
       changed();
     },
     setAll(kinds, f) {
-      for (const k of kinds) {
-        if (f) folded.add(k);
-        else folded.delete(k);
-      }
+      for (const k of kinds) state.set(k, f);
       changed();
     },
     subscribe(l) {

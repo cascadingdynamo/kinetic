@@ -1,6 +1,8 @@
 /* The Inspector panel (panels/inspector/InspectorPanel.tsx): folding sections of rows. */
 
 .k-inspector {
+  /* the rows' name column, wider than the kit's: a built-in prop's name is whole (M5) */
+  --k-num-name-w: var(--k-insp-name-w);
   /* a section growing past the panel moves nothing sideways */
   scrollbar-gutter: stable;
   /* the folds keep the clicked header in place themselves (FoldHeader); the browser's own
@@ -32,7 +34,7 @@
   min-height: var(--k-num-field-h);
 }
 .k-insp-row--named {
-  grid-template-columns: var(--k-num-name-w) minmax(0, 1fr) var(--k-badge-icon-slot-w);
+  grid-template-columns: minmax(0, var(--k-num-name-w)) minmax(0, 1fr) var(--k-badge-icon-slot-w);
 }
 .k-insp-name {
   overflow: hidden;
@@ -85,6 +87,14 @@
   flex-direction: column;
   gap: var(--k-space-1);
   padding-bottom: var(--k-space-2);
+}
+/* a switched-off modifier's rows are dimmed (review I9), still editable: full strength again
+   while the pointer or the keyboard is in them */
+.k-insp-modbody--off {
+  opacity: 0.6;
+}
+.k-insp-modbody--off:is(:hover, :focus-within) {
+  opacity: 1;
 }
 /* a folded body takes no room: display: flex would win over [hidden] */
 .k-insp-body[hidden],

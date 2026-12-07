@@ -92,6 +92,13 @@ const OPT_OUTS: Record<string, OptOut> = {
   "smoke-texts.ts: out[key] = t(key as StringKey);":
     "the release smoke check names the keys at run time and reads their shown text; not shown to anyone",
   'look/kit/Menu.tsx: .join(" ");': CLASS_LIST,
+  "look/kit/Menu.tsx: const q = query.trim().toLowerCase();":
+    "a filter's typed text folded for a case-blind match, never shown",
+  "look/kit/Menu.tsx: return String(e.label).toLowerCase().includes(q) ? [e] : [];":
+    "an item's label folded for a case-blind match, never shown",
+  "prop-words.ts: .map((w) => w[0]?.toUpperCase() + w.slice(1))":
+    "a prop's own code name (the user's text) in Title Case, shown only when it has no title",
+  'prop-words.ts: .join(" ");': "the words of a prop's own code name joined again (keyTitle)",
   'layout/Overlay.tsx: const cx = (...parts: (string | false)[]) => parts.filter(Boolean).join(" ");':
     CLASS_LIST,
   'look/kit/MoreButton.tsx: const cls = ["k-morebtn", empty && "k-morebtn--empty", className].filter(Boolean).join(" ");':

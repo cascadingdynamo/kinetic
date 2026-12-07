@@ -39,6 +39,21 @@ export interface Words {
 /** A title that is only the name asked about. */
 const fallbackTitle = (name: string): Words => ({ title: name, fallback: true });
 
+/**
+ * A code name as the Inspector shows a prop with no title of its own (review M6): its words in
+ * Title Case, split at camelCase, `_` and `-` ("barGrowFrames" reads "Bar Grow Frames"); a run of
+ * capitals stays one word ("HTMLColor" reads "HTML Color").
+ */
+export function keyTitle(name: string): string {
+  return name
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
+    .split(/[\s_-]+/)
+    .filter((w) => w !== "")
+    .map((w) => w[0]?.toUpperCase() + w.slice(1))
+    .join(" ");
+}
+
 const own = <T>(
   o: Readonly<Record<string, T>> | undefined,
   k: string | undefined,

@@ -24,7 +24,16 @@ import type {
   ApiSection,
   ApiWords,
 } from "../extension-api/index.js";
-import { modifierPropWords, modifierWords, propWords, type Words } from "../prop-words.js";
+import {
+  keyTitle,
+  modifierPropWords,
+  modifierWords,
+  propWords,
+  type Words,
+} from "../prop-words.js";
+
+/** A prop with no title of its own shows its code name in Title Case (review M6). */
+const shownTitle = (w: Words): Words => (w.fallback ? { ...w, title: keyTitle(w.title) } : w);
 
 const isObj = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
@@ -54,7 +63,7 @@ function propDefOf(
     kind: d.kind as ApiPropKind,
     animatable: d.animatable,
     default: json(d.default),
-    words: own(wordsAt(path)),
+    words: own(shownTitle(wordsAt(path))),
     ...(typeof m.min === "number" ? { min: m.min } : {}),
     ...(typeof m.max === "number" ? { max: m.max } : {}),
     ...(typeof m.step === "number" ? { step: m.step } : {}),

@@ -380,6 +380,32 @@ export default defineComponent<{ on: boolean; mode: string; font: string }>({
     ]);
   });
 
+  it("at 240 px nothing scrolls sideways and every row's badge slot is in view (I2)", async () => {
+    const { a } = await openCopy((doc) => {
+      for (const t of doc.tracks as { clips: { id: string; props: Record<string, unknown> }[] }[])
+        for (const c of t.clips)
+          if (c.id === "cap1") Object.assign(c.props, { boxColor: "#ff000080", padding: 10 });
+    });
+    await select(a, ["cap1"]);
+    await a.waitFor(`!!document.querySelector('${section("inspector.content")} .k-colorfield')`, {
+      label: "the colour row",
+    });
+    // the panel's body as narrow as a docked Inspector gets (the dock's own sizing aside)
+    await a.ui(
+      `(() => { const p = document.querySelector('[data-panel-body="inspector"]'); p.style.width = "240px"; p.style.flex = "none"; return 0; })()`,
+    );
+    await a.settle();
+    const geo = (await a.ui(`(() => {
+      const p = document.querySelector('[data-panel-body="inspector"]');
+      const right = p.getBoundingClientRect().right;
+      const out = [...p.querySelectorAll(".k-insp-row, .k-insp-finding, .k-colorfield-parts > *")]
+        .filter((e) => e.getBoundingClientRect().right > right + 0.5)
+        .map((e) => e.className);
+      return { scroll: p.scrollWidth - p.clientWidth, out };
+    })()`)) as { scroll: number; out: string[] };
+    expect(geo).toEqual({ scroll: 0, out: [] });
+  });
+
   it("a list's items: Add Item appends the default, the ⋯ menu moves and removes; each one change of yours (I3)", async () => {
     const { a, file } = await openCopy();
     await select(a, ["chart"]);
@@ -649,23 +675,27 @@ export default defineComponent<{ on: boolean; mode: string; font: string }>({
       expect(last).toMatchObject({ by: "you" });
     });
 
-    it("Add Modifier lists the types; a typed letter finds one, Enter adds it last", async () => {
+    it("Add Modifier opens with a find field; typing narrows the list, Enter adds the first (I9)", async () => {
       const { a, file } = await openCopy(withModifiers);
       await select(a, ["underline"]);
       const add = `${MODS} .k-insp-modadd button`;
       await a.waitFor(`!!document.querySelector('${add}')`, { label: "Add Modifier" });
       await clickIn(a, add);
       await a.waitFor(`!!document.querySelector('[role="menu"]')`, { label: "the list" });
-      expect(
-        await a.ui(
+      const shown = () =>
+        a.ui(
           `[...document.querySelectorAll('[role="menu"] .k-menu-item')].map((b) => b.textContent)`,
-        ),
-      ).toEqual(["Blur", "Shadow"]);
-      const n = await entries(a);
-      press(a, "s");
-      await a.waitFor(`document.activeElement?.textContent === "Shadow"`, {
-        label: "the type-ahead",
+        );
+      expect(await shown()).toEqual(["Blur", "Shadow"]);
+      await a.waitFor(`document.activeElement?.placeholder === "Find a modifier"`, {
+        label: "the find field has the focus",
       });
+      const n = await entries(a);
+      for (const k of ["h", "a"]) press(a, k);
+      await a.waitFor(`document.querySelectorAll('[role="menu"] .k-menu-item').length === 1`, {
+        label: "narrowed",
+      });
+      expect(await shown()).toEqual(["Shadow"]);
       press(a, "Enter");
       await a.waitFor(`${T}.history.entries().length === ${n + 1}`, { label: "added" });
       await a.whenSettled();

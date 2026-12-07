@@ -2,11 +2,12 @@
  * The Inspector's Modifiers section (plan Task 32; look pick I3 A): one clip's modifiers as
  * stacked blocks in their drawing order, each a sub-header (the kit's FoldHeader, level 2) with
  * its on/off switch and a ⋯ menu (Move Up, Move Down, Reset, Remove), then its values as rows.
- * Add Modifier at the end lists every modifier type (the menu's type-ahead finds one by name).
+ * Add Modifier at the end lists every modifier type under a "Find a modifier" field (review I9:
+ * typing narrows the list, Enter adds the first one shown).
  * Every action is one batch through the history, as yours.
  *
- * A block folds like a section; each modifier type remembers its fold for the session, and
- * Alt+click folds or opens every block. Shown for one visual clip only: modifiers are each clip's
+ * A block folds like a section, on its own (review M2); its type's last fold is where a new
+ * block of that type starts, for the session. Alt+click folds or opens every block. Shown for one visual clip only: modifiers are each clip's
  * own list, so several clips have no list in common.
  */
 import { modifierTypes } from "@kinetic/engine";
@@ -37,6 +38,9 @@ import {
 
 /** A modifier type's fold, remembered for the session. */
 export const modifierFoldKey = (type: string) => `inspector.modifier.${type}`;
+/** One block's own fold: its clip's and its id. */
+const blockFoldKey = (clip: string, id: string) =>
+  `inspector.modifier.${JSON.stringify([clip, id])}`;
 
 type At = MenuAt;
 
@@ -58,8 +62,9 @@ function ModifierBlock({
   const bodyId = useId();
   const nameId = useId();
   const [menu, setMenu] = useState<At | null>(null);
-  const key = modifierFoldKey(m.type);
-  const open = !inspectorFolds.folded(key);
+  const kind = modifierFoldKey(m.type);
+  const key = blockFoldKey(clip, m.id);
+  const open = !inspectorFolds.folded(key, kind);
   const title = (section?.words.title ?? m.type) as Text<"title">;
   const up = moveCall(clip, list, m.id, -1);
   const down = moveCall(clip, list, m.id, 1);
@@ -92,10 +97,14 @@ function ModifierBlock({
         extra={extra}
         onToggle={(all) => {
           if (all) inspectorFolds.setAll(kinds, open);
-          else inspectorFolds.toggle(key);
+          else inspectorFolds.toggle(key, kind);
         }}
       />
-      <div id={bodyId} className="k-insp-modbody" hidden={!open}>
+      <div
+        id={bodyId}
+        className={m.enabled ? "k-insp-modbody" : "k-insp-modbody k-insp-modbody--off"}
+        hidden={!open}
+      >
         {open &&
           (section?.fields ?? []).map((f) => (
             <ValueRows key={JSON.stringify(f.path)} def={f} prop={f.path} ctx={ctx} />
@@ -147,7 +156,10 @@ export function ModifiersBody({
   if (!only) return null;
   const clip = only.clip.id;
   const list = modifiersOf(only.clip);
-  const kinds = [...new Set(list.map((m) => modifierFoldKey(m.type)))];
+  // Alt+click: every block here, and their types (where a new block starts)
+  const kinds = [
+    ...new Set(list.flatMap((m) => [blockFoldKey(clip, m.id), modifierFoldKey(m.type)])),
+  ];
   return (
     <>
       {list.map((m) => (
@@ -178,6 +190,10 @@ export function ModifiersBody({
           at={adding}
           align="end"
           label={t("inspector.modifier.list")}
+          filter={{
+            label: t("inspector.modifier.findLabel"),
+            placeholder: t("inspector.modifier.find"),
+          }}
           onClose={() => setAdding(null)}
           items={modifierTypes().map((type) => {
             const w = modifierWords(type);
