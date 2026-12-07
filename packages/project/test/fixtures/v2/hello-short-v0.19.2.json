@@ -1,0 +1,540 @@
+{
+  "schemaVersion": 2,
+  "settings": {
+    "width": 1080,
+    "height": 1920,
+    "fps": 30,
+    "durationFrames": 450,
+    "background": "#0b0820"
+  },
+  "assets": [
+    {
+      "id": "inter",
+      "type": "font",
+      "path": "assets/fonts/Inter-Bold.ttf"
+    }
+  ],
+  "tracks": [
+    {
+      "id": "background",
+      "name": "Background",
+      "kind": "visual",
+      "clips": [
+        {
+          "id": "bg",
+          "component": "Gradient",
+          "from": 0,
+          "duration": 450,
+          "props": {
+            "angle": {
+              "keyframes": [
+                {
+                  "id": "k_fixture001",
+                  "frame": 0,
+                  "value": 150
+                },
+                {
+                  "id": "k_fixture002",
+                  "frame": 449,
+                  "value": 210
+                }
+              ]
+            },
+            "from": "#1c1145",
+            "to": "#07060f"
+          }
+        }
+      ]
+    },
+    {
+      "id": "main",
+      "name": "Main",
+      "kind": "visual",
+      "clips": [
+        {
+          "id": "title",
+          "component": "TitleSlam",
+          "from": 0,
+          "duration": 90,
+          "props": {
+            "accent": "#ff5a36",
+            "color": "#f5f2eb",
+            "exitEasing": "easeInCubic",
+            "exitFrames": 14,
+            "font": "inter",
+            "ink": "#140e2b",
+            "kicker": "MY STEAM DECK",
+            "kickerStartFrame": 20,
+            "shakeFrames": 12,
+            "slamFrames": 8,
+            "subtitle": "DECK GAMES",
+            "title": "TOP 5",
+            "wipeEasing": "smoothOut",
+            "wipeFrames": 14,
+            "wipeStartFrame": 12
+          }
+        },
+        {
+          "id": "chart",
+          "component": "BarChart",
+          "from": 90,
+          "duration": 270,
+          "props": {
+            "barGrowFrames": 30,
+            "delayFrames": 15,
+            "font": "inter",
+            "growEasing": "smoothOut",
+            "highlightColor": "#ff5a36",
+            "items": [
+              {
+                "label": "Elden Ring",
+                "value": 212
+              },
+              {
+                "label": "Hades II",
+                "value": 164
+              },
+              {
+                "label": "Balatro",
+                "value": 141
+              },
+              {
+                "label": "Stardew Valley",
+                "value": 118
+              },
+              {
+                "label": "Vampire Survivors",
+                "value": 87
+              }
+            ],
+            "staggerFrames": 36,
+            "textColor": "#f5f2eb",
+            "title": "HOURS PLAYED",
+            "unit": "h"
+          },
+          "transform": {
+            "opacity": {
+              "keyframes": [
+                {
+                  "id": "k_fixture003",
+                  "frame": 90,
+                  "value": 0,
+                  "easing": "easeOutCubic"
+                },
+                {
+                  "id": "k_fixture004",
+                  "frame": 104,
+                  "value": 1
+                },
+                {
+                  "id": "k_fixture005",
+                  "frame": 346,
+                  "value": 1,
+                  "easing": "easeInCubic"
+                },
+                {
+                  "id": "k_fixture006",
+                  "frame": 359,
+                  "value": 0
+                }
+              ]
+            },
+            "y": {
+              "keyframes": [
+                {
+                  "id": "k_fixture007",
+                  "frame": 90,
+                  "value": 90,
+                  "easing": "easeOutCubic"
+                },
+                {
+                  "id": "k_fixture008",
+                  "frame": 110,
+                  "value": 0
+                },
+                {
+                  "id": "k_fixture009",
+                  "frame": 346,
+                  "value": 0,
+                  "easing": "easeInCubic"
+                },
+                {
+                  "id": "k_fixture010",
+                  "frame": 359,
+                  "value": -60
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "outro",
+          "component": "Text",
+          "from": 360,
+          "duration": 90,
+          "props": {
+            "color": "#f5f2eb",
+            "font": "inter",
+            "lineHeight": 1.05,
+            "size": 124,
+            "text": "WHICH ONE’S\nYOUR #1?"
+          },
+          "transform": {
+            "opacity": {
+              "keyframes": [
+                {
+                  "id": "k_fixture011",
+                  "frame": 360,
+                  "value": 0,
+                  "easing": "easeOutCubic"
+                },
+                {
+                  "id": "k_fixture012",
+                  "frame": 374,
+                  "value": 1
+                },
+                {
+                  "id": "k_fixture013",
+                  "frame": 436,
+                  "value": 1,
+                  "easing": "easeInQuad"
+                },
+                {
+                  "id": "k_fixture014",
+                  "frame": 449,
+                  "value": 0
+                }
+              ]
+            },
+            "scale": {
+              "keyframes": [
+                {
+                  "id": "k_fixture015",
+                  "frame": 360,
+                  "value": 0.88,
+                  "easing": "easeOutBack"
+                },
+                {
+                  "id": "k_fixture016",
+                  "frame": 378,
+                  "value": 1
+                }
+              ]
+            },
+            "y": {
+              "keyframes": [
+                {
+                  "id": "k_fixture017",
+                  "frame": 360,
+                  "value": -10,
+                  "easing": "easeOutCubic"
+                },
+                {
+                  "id": "k_fixture018",
+                  "frame": 378,
+                  "value": -40
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "overlay",
+      "name": "Captions",
+      "kind": "visual",
+      "clips": [
+        {
+          "id": "cap1",
+          "component": "Caption",
+          "from": 105,
+          "duration": 60,
+          "props": {
+            "boxColor": "#f5f2eb",
+            "color": "#140e2b",
+            "font": "inter",
+            "padding": 26,
+            "size": 46,
+            "text": "Ranked by hours on my Deck",
+            "y": 590
+          },
+          "transform": {
+            "anchorX": 540,
+            "anchorY": 1550,
+            "opacity": {
+              "keyframes": [
+                {
+                  "id": "k_fixture019",
+                  "frame": 105,
+                  "value": 0,
+                  "easing": "easeOutQuad"
+                },
+                {
+                  "id": "k_fixture020",
+                  "frame": 110,
+                  "value": 1
+                },
+                {
+                  "id": "k_fixture021",
+                  "frame": 158,
+                  "value": 1,
+                  "easing": "easeInQuad"
+                },
+                {
+                  "id": "k_fixture022",
+                  "frame": 164,
+                  "value": 0
+                }
+              ]
+            },
+            "scale": {
+              "keyframes": [
+                {
+                  "id": "k_fixture023",
+                  "frame": 105,
+                  "value": 0.86,
+                  "easing": "easeOutBack"
+                },
+                {
+                  "id": "k_fixture024",
+                  "frame": 114,
+                  "value": 1
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "cap2",
+          "component": "Caption",
+          "from": 165,
+          "duration": 60,
+          "props": {
+            "boxColor": "#f5f2eb",
+            "color": "#140e2b",
+            "font": "inter",
+            "padding": 26,
+            "size": 46,
+            "text": "Balatro ate my whole winter",
+            "y": 590
+          },
+          "transform": {
+            "anchorX": 540,
+            "anchorY": 1550,
+            "opacity": {
+              "keyframes": [
+                {
+                  "id": "k_fixture025",
+                  "frame": 165,
+                  "value": 0,
+                  "easing": "easeOutQuad"
+                },
+                {
+                  "id": "k_fixture026",
+                  "frame": 170,
+                  "value": 1
+                },
+                {
+                  "id": "k_fixture027",
+                  "frame": 218,
+                  "value": 1,
+                  "easing": "easeInQuad"
+                },
+                {
+                  "id": "k_fixture028",
+                  "frame": 224,
+                  "value": 0
+                }
+              ]
+            },
+            "scale": {
+              "keyframes": [
+                {
+                  "id": "k_fixture029",
+                  "frame": 165,
+                  "value": 0.86,
+                  "easing": "easeOutBack"
+                },
+                {
+                  "id": "k_fixture030",
+                  "frame": 174,
+                  "value": 1
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "cap3",
+          "component": "Caption",
+          "from": 225,
+          "duration": 60,
+          "props": {
+            "boxColor": "#f5f2eb",
+            "color": "#140e2b",
+            "font": "inter",
+            "padding": 26,
+            "size": 46,
+            "text": "But nothing beats this one…",
+            "y": 590
+          },
+          "transform": {
+            "anchorX": 540,
+            "anchorY": 1550,
+            "opacity": {
+              "keyframes": [
+                {
+                  "id": "k_fixture031",
+                  "frame": 225,
+                  "value": 0,
+                  "easing": "easeOutQuad"
+                },
+                {
+                  "id": "k_fixture032",
+                  "frame": 230,
+                  "value": 1
+                },
+                {
+                  "id": "k_fixture033",
+                  "frame": 278,
+                  "value": 1,
+                  "easing": "easeInQuad"
+                },
+                {
+                  "id": "k_fixture034",
+                  "frame": 284,
+                  "value": 0
+                }
+              ]
+            },
+            "scale": {
+              "keyframes": [
+                {
+                  "id": "k_fixture035",
+                  "frame": 225,
+                  "value": 0.86,
+                  "easing": "easeOutBack"
+                },
+                {
+                  "id": "k_fixture036",
+                  "frame": 234,
+                  "value": 1
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "cap4",
+          "component": "Caption",
+          "from": 285,
+          "duration": 60,
+          "props": {
+            "boxColor": "#f5f2eb",
+            "color": "#140e2b",
+            "font": "inter",
+            "padding": 26,
+            "size": 46,
+            "text": "212 hours. Zero regrets.",
+            "y": 590
+          },
+          "transform": {
+            "anchorX": 540,
+            "anchorY": 1550,
+            "opacity": {
+              "keyframes": [
+                {
+                  "id": "k_fixture037",
+                  "frame": 285,
+                  "value": 0,
+                  "easing": "easeOutQuad"
+                },
+                {
+                  "id": "k_fixture038",
+                  "frame": 290,
+                  "value": 1
+                },
+                {
+                  "id": "k_fixture039",
+                  "frame": 338,
+                  "value": 1,
+                  "easing": "easeInQuad"
+                },
+                {
+                  "id": "k_fixture040",
+                  "frame": 344,
+                  "value": 0
+                }
+              ]
+            },
+            "scale": {
+              "keyframes": [
+                {
+                  "id": "k_fixture041",
+                  "frame": 285,
+                  "value": 0.86,
+                  "easing": "easeOutBack"
+                },
+                {
+                  "id": "k_fixture042",
+                  "frame": 294,
+                  "value": 1
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "underline",
+          "component": "Rect",
+          "from": 360,
+          "duration": 90,
+          "props": {
+            "fill": "#ff5a36",
+            "h": 10,
+            "radius": 5,
+            "w": {
+              "keyframes": [
+                {
+                  "id": "k_fixture043",
+                  "frame": 368,
+                  "value": 0,
+                  "easing": {
+                    "cubicBezier": [0.16, 1, 0.3, 1]
+                  }
+                },
+                {
+                  "id": "k_fixture044",
+                  "frame": 390,
+                  "value": 200
+                }
+              ]
+            }
+          },
+          "transform": {
+            "opacity": {
+              "keyframes": [
+                {
+                  "id": "k_fixture045",
+                  "frame": 436,
+                  "value": 1,
+                  "easing": "easeInQuad"
+                },
+                {
+                  "id": "k_fixture046",
+                  "frame": 449,
+                  "value": 0
+                }
+              ]
+            },
+            "y": 120
+          }
+        }
+      ]
+    }
+  ],
+  "prefs": {
+    "notes.project.text": "Draft 2"
+  }
+}

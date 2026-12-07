@@ -136,3 +136,14 @@ describe("Preview zoom and pan commands", () => {
     expect(h.stepBy).not.toHaveBeenCalled();
   });
 });
+
+describe("Play / Pause at length 0 (#273, review r3 I2)", () => {
+  const toggle = () => getCommands().find((c) => c.id === "playback.toggle");
+  it("can't play a project 0 frames long, but always pauses one that is playing", () => {
+    useStore.setState({ project: { length: 0, fps: 30 } as never });
+    useStore.setState((s) => ({ playback: { ...s.playback, playing: false } }));
+    expect(isAvailable(toggle() as never)).toBe(false);
+    useStore.setState((s) => ({ playback: { ...s.playback, playing: true } }));
+    expect(isAvailable(toggle() as never)).toBe(true);
+  });
+});

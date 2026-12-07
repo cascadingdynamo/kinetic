@@ -34,6 +34,9 @@ interface IconButtonBase
   pressed?: boolean;
   on?: boolean;
   size?: "sm" | "md" | "lg" | "row";
+  /** Why it can't be used now ("Add a clip to play"): it greys (`aria-disabled`, still a Tab stop
+      so the reason is heard), a click does nothing, and the reason is its tooltip and description. */
+  disabledReason?: Text<"tooltip" | "description">;
 }
 
 /** A shortcut shows in the tooltip, so a button without a tooltip takes no shortcut. `false`:
@@ -57,6 +60,7 @@ export function IconButton({
   on,
   size = "md",
   tooltip = true,
+  disabledReason,
   className,
   ...rest
 }: IconButtonProps) {
@@ -87,6 +91,9 @@ export function IconButton({
       aria-label={named}
       {...(pressed === undefined ? {} : { "aria-pressed": pressed })}
       {...rest}
+      {...(disabledReason === undefined
+        ? {}
+        : { "aria-disabled": true, onClick: undefined, onPointerDown: undefined })}
     >
       {text ?? <IconSizeProvider size={size === "lg" ? "lg" : undefined}>{icon}</IconSizeProvider>}
       {caption !== undefined && (
@@ -96,6 +103,12 @@ export function IconButton({
       )}
     </button>
   );
+  if (disabledReason !== undefined)
+    return (
+      <Tooltip title={disabledReason} describe>
+        {button}
+      </Tooltip>
+    );
   if (!tooltip) return button;
   return (
     <Tooltip title={cut ? named : label} shortcut={shortcut} describe={value === undefined}>

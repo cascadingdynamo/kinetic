@@ -257,6 +257,35 @@ describe("state:get and state:update", () => {
   });
 });
 
+describe("a value nested so deep its file wouldn't load again (#263 review)", () => {
+  /** An array nested `n` levels. */
+  const nested = (n: number) => JSON.parse(`${"[".repeat(n)}${"]".repeat(n)}`) as unknown;
+
+  it("is refused, and the files read back with every other value intact", async () => {
+    await start([]);
+    await call("settings:set", ui, "user", "kinetic.appearance.uiScale", 1.5);
+    await call("state:update", ui, { recent: ["/a"] });
+    await expect(call("settings:set", ui, "user", "acme.a.deep", nested(1010))).rejects.toThrow(
+      /nested too deep/,
+    );
+    await expect(call("state:update", ui, { layout: nested(1010) })).rejects.toThrow(
+      /nested too deep/,
+    );
+    // the deepest allowed still loads: a value sits two levels into its file (values.<id>, and
+    // set.<field> in a pending file), so 998 levels under it reach the 1000 a file may hold
+    await expect(call("state:update", ui, { layout: nested(999) })).rejects.toThrow(/too deep/);
+    await call("settings:set", ui, "user", "acme.a.deepest", nested(998));
+    await call("state:update", ui, { layout: nested(998) });
+    await whenBackupsWritten();
+    const stores = await SettingsStores.load(dir);
+    expect(stores.user.values()).toMatchObject({
+      "kinetic.appearance.uiScale": 1.5,
+      "acme.a.deepest": nested(998),
+    });
+    expect(stores.state.get()).toMatchObject({ recent: ["/a"], layout: nested(998) });
+  });
+});
+
 describe("settings:notice", () => {
   it("hands out each notice once, as a key, then null", async () => {
     const h = await start([{ key: "settings.notice.reset" }, { key: "settings.notice.badValues" }]);
@@ -459,11 +488,13 @@ describe("the project calls (plan Task 10)", () => {
     payload: value === undefined ? { id } : { id, value },
   });
 
-  it("with no project open: applyOperation answers noProject, setLocalPref rejects", async () => {
+  it("with no project open: applyBatch answers noProject, setLocalPref rejects", async () => {
     const h = await start([]);
     // the session-end flush has nothing to write
     expect(() => h.flushProjectPrefs()).not.toThrow();
-    expect(await call("project:applyOperation", ui, set("test.prefs.flag", true))).toEqual({
+    expect(
+      await call("project:applyBatch", ui, [set("test.prefs.flag", true)], { by: "you" }),
+    ).toEqual({
       problem: { key: "project.write.noProject" },
     });
     expect(await call("project:localPrefs", ui)).toEqual({});
@@ -475,7 +506,7 @@ describe("the project calls (plan Task 10)", () => {
   it("only the app's own window may write", async () => {
     await start([]);
     await expect(
-      call("project:applyOperation", other, set("test.prefs.flag", true)),
+      call("project:applyBatch", other, [set("test.prefs.flag", true)], { by: "you" }),
     ).rejects.toThrow("only available");
     await expect(call("project:setLocalPref", other, "test.view.zoom", 1)).rejects.toThrow(
       "only available",
@@ -484,12 +515,14 @@ describe("the project calls (plan Task 10)", () => {
 
   it("refuses a malformed call, a value that isn't plain JSON, and a core id of another scope", async () => {
     await start([]);
-    await expect(call("project:applyOperation", ui, { payload: {} })).rejects.toThrow();
     await expect(
-      call("project:applyOperation", ui, set("test.prefs.flag", Number.NaN)),
+      call("project:applyBatch", ui, [{ payload: {} }], { by: "you" }),
+    ).rejects.toThrow();
+    await expect(
+      call("project:applyBatch", ui, [set("test.prefs.flag", Number.NaN)], { by: "you" }),
     ).rejects.toThrow("plain JSON");
     await expect(
-      call("project:applyOperation", ui, set("kinetic.appearance.uiScale", 1.5)),
+      call("project:applyBatch", ui, [set("kinetic.appearance.uiScale", 1.5)], { by: "you" }),
     ).rejects.toThrow("user setting");
   });
 });

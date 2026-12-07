@@ -54,15 +54,16 @@ beforeEach(async () => {
       output: { append: async () => {} },
       project: {
         onError: () => () => {},
+        onOutside: () => () => {},
         onPayload: (cb: (p: ProjectPayload) => void) => {
           push = cb;
           return () => {};
         },
         localPrefs: async () => ({}),
-        applyOperation: vi.fn(async (call: OperationCall) => {
+        applyBatch: vi.fn(async (calls: OperationCall[]) => {
           const next = answers.shift();
           if (!next) throw new Error("no answer left for the test");
-          return next(call);
+          return next(calls[0] as OperationCall);
         }),
       },
     },
@@ -90,7 +91,8 @@ afterEach(() => {
 
 /** An answer main gives at once: the inverse, and the write's number. */
 const wrote = (inverse: OperationCall, write: number) => async () => ({
-  inverse,
+  inverse: [inverse],
+  touched: [{ path: ["prefs"] }],
   write,
 });
 
@@ -118,6 +120,20 @@ describe("a reload read before a write never puts an older value back", () => {
     push(payload({ prefs: {}, writes: 2 })); // read before the Redo
     expect(rt.getValue(FLAG)).toBe(true);
     push(payload({ prefs: { [FLAG]: true }, writes: 3 }));
+    expect(rt.getValue(FLAG)).toBe(true);
+  });
+
+  it("an Undo that is a restorePref shows its value at once too (#261)", async () => {
+    push(payload({ reason: "open", prefs: { [FLAG]: true }, writes: 0 }));
+    const restore: OperationCall = {
+      type: "restorePref",
+      payload: { id: FLAG, value: true, index: 0 },
+    };
+    answers.push(wrote(restore, 1));
+    await rt.setValue(FLAG, false);
+    expect(rt.getValue(FLAG)).toBe(false);
+    answers.push(wrote(set(false), 2));
+    await h.undo();
     expect(rt.getValue(FLAG)).toBe(true);
   });
 
@@ -150,7 +166,7 @@ describe("a reload read before a write never puts an older value back", () => {
     await Promise.resolve();
     // project B opens (its main session counts from 0), then A's answer arrives as write 9
     push(payload({ dir: "/b", name: "b", reason: "open", prefs: {}, writes: 0 }));
-    answer({ inverse: set(), write: 9 });
+    answer({ inverse: [set()], touched: [{ path: ["prefs"] }], write: 9 });
     await p;
     expect(rt.getValue(FLAG)).toBe(false); // A's change is not shown in B
     push(payload({ dir: "/b", name: "b", prefs: { [FLAG]: true }, writes: 0 }));

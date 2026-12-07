@@ -11,7 +11,7 @@ import { noticeText } from "../../shared/notices.js";
 import type { UiText } from "../../shared/strings/index.js";
 import { installCommandErrorReporter } from "../command-errors.js";
 import { installKeyHandler } from "../commands/registry.js";
-import { watchChecksForOutput } from "../output/events.js";
+import { watchChecksForOutput, watchMainForOutput } from "../output/events.js";
 import { startPlayback } from "../panels/preview/playback.js";
 import { connectProject } from "../project.js";
 import { takeLanguageNotice } from "../settings/language.js";
@@ -26,6 +26,7 @@ export function startShell(toast: (text: UiText<"toast">, tone: "warn") => void)
   const offPlayback = startPlayback();
   const offErrors = installCommandErrorReporter();
   const offOutputEvents = watchChecksForOutput();
+  const offMainOutput = watchMainForOutput();
   const offKeys = installKeyHandler(window);
   // What went wrong at start (a settings file reset, say): one toast per notice, each once. The
   // page's own language notice comes first.
@@ -48,6 +49,7 @@ export function startShell(toast: (text: UiText<"toast">, tone: "warn") => void)
     offKeys();
     offErrors();
     offOutputEvents();
+    offMainOutput();
     offPlayback();
   };
 }

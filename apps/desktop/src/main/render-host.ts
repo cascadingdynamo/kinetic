@@ -24,11 +24,12 @@ import { constants } from "node:fs";
 import { access, readFile, stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { ClipError } from "@kinetic/engine";
+import { type ClipError, projectLength } from "@kinetic/engine";
 import type { Problem } from "@kinetic/project";
 import { app, BrowserWindow, powerMonitor, type Session, session } from "electron";
 import { DIAGNOSTICS_CHANNEL, type Diagnostics, initDiagnostics } from "../diagnostics/index.js";
 import { RENDER_HOST_CSP } from "../host/csp.js";
+import { type ComponentTable, tableAfterLoad } from "../shared/component-table.js";
 import type { ComponentInfo } from "../worker/describe-components.js";
 import type {
   ClipBoundsMap,
@@ -63,6 +64,19 @@ export function registerRenderHostScheme(): void {
   registerSchemes();
 }
 if (typeof app?.isReady === "function" && !app.isReady()) registerRenderHostScheme();
+
+/**
+ * An export of a project 0 frames long (#273: its length matches the final clip, and it has
+ * none): there is nothing to write, so it is refused before anything starts.
+ */
+export class NothingToExportError extends Error {
+  constructor() {
+    super(
+      "nothing to export: the project is 0 frames long (it has no clips). Add a clip, or set a length.",
+    );
+    this.name = "NothingToExportError";
+  }
+}
 
 /**
  * The project cannot be rendered at all: project.json is missing, unparsable or fails schema
@@ -132,6 +146,9 @@ export class RenderHost {
   private readonly relay: HostDiagnosticsRelay;
   /** `${project dir}\0${clipId}` -> hash of the component code the watchdog stopped it with */
   private readonly skips = new Map<string, string>();
+  /** The component table of each project, from its last load (`componentTable`). */
+  private readonly tables = new Map<string, ComponentTable | null>();
+  private readonly tableListeners = new Set<(dir: string, table: ComponentTable | null) => void>();
   private nextJob = 1;
   private closed = false;
 
@@ -347,9 +364,13 @@ export class RenderHost {
     const p = this.pending.get(msg.jobId);
     if (!p) return;
     switch (msg.type) {
-      case "loaded":
+      case "loaded": {
         p.problems.push(...msg.problems);
+        const table = tableAfterLoad([...p.loadProblems, ...msg.problems], msg.components);
+        this.tables.set(p.project, table);
+        for (const l of [...this.tableListeners]) l(p.project, table);
         return;
+      }
       case "progress":
         this.heartbeat.warm();
         p.onProgress?.(msg.done, msg.total);
@@ -433,6 +454,21 @@ export class RenderHost {
   }
 
   /**
+   * The props each component of the project at `dir` declares, from the last time a job loaded it
+   * (spec §4.1: published after each compile, for the operations' context). Null when its
+   * components failed to compile, or no job has loaded it yet.
+   */
+  componentTable(dir: string): ComponentTable | null {
+    return this.tables.get(resolve(dir)) ?? null;
+  }
+
+  /** Calls `listener` each time a job loads a project, with its new table. Returns the unsubscribe. */
+  onComponentTable(listener: (dir: string, table: ComponentTable | null) => void): () => void {
+    this.tableListeners.add(listener);
+    return () => this.tableListeners.delete(listener);
+  }
+
+  /**
    * Loads the project in the worker without drawing: the full validation (props against the
    * components' schemas, assets) and a plain-data description of every component's props.
    */
@@ -484,6 +520,7 @@ export class RenderHost {
     onProgress?: (done: number, total: number) => void,
     signal?: AbortSignal,
   ): Promise<{ problems: Problem[]; clipErrors: ClipError[] }> {
+    if (p.json !== null && projectLength(p.json) === 0) throw new NothingToExportError();
     const out = resolve(outPath);
     const partial = `${out}.partial`;
     const folder = dirname(out);

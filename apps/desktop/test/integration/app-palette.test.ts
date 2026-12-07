@@ -315,8 +315,7 @@ describe("a held Enter on a menu item", () => {
     await until(app, "window.__runs === 1 && !document.querySelector('[role=menu]')");
     expect(await app.ui(FOCUSED_TEXT)).toBe("View");
     // from here on, count the key events that reach View, the opener the keyboard went back to:
-    // a repeat that got there would press it (and, past the menu bar's 300 ms guard against a
-    // click reopening the menu it just closed, open the menu again)
+    // a repeat that got there would press it (and open the menu again)
     await app.ui(`(() => { window.__atOpener = 0; const b = document.activeElement;
       for (const t of ["keydown", "keypress"]) b.addEventListener(t, () => window.__atOpener++);
       return 0; })()`);

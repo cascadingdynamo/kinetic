@@ -5,18 +5,13 @@
  * off, and every change refused with the notice's words. Each project is a copy of hello-short
  * in a temp folder.
  */
-import { cpSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { migrateText } from "@kinetic/project";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { copyExample } from "../helpers/example.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
-import {
-  type AppHarness,
-  EXAMPLE_PROJECT,
-  INPUT_WAIT_MS,
-  launchApp,
-  press,
-} from "./app-harness.js";
+import { type AppHarness, INPUT_WAIT_MS, launchApp, press } from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
 
 let app: AppHarness | undefined;
@@ -41,7 +36,7 @@ async function openCopy(
   const dir = realTempDir("kinetic-upgrade-");
   temps.push(dir);
   const proj = join(dir, "hello-short");
-  cpSync(EXAMPLE_PROJECT, proj, { recursive: true });
+  copyExample(proj);
   const file = join(proj, "project.json");
   writeFileSync(file, edit(readFileSync(file, "utf8")));
   const original = readFileSync(file, "utf8");
@@ -108,9 +103,24 @@ describe("an old project is upgraded on its first change", () => {
     );
     await a.whenSettled(); // the write is on disk before it is read
     expect(readFileSync(join(proj, "project.json.backup"), "utf8")).toBe(original);
+    // the snapshot taken on open holds the version 1 file and the components (plan Task 21); the
+    // one before the upgrade would hold the same, so the newest stands for it. The open's runs
+    // on after the open: on a slow disk it is still copying (a half-made folder) until now
+    await a.snapshotsTaken();
+    const snaps = join(proj, ".kinetic", "snapshots");
+    const names = readdirSync(snaps);
+    expect(names).toHaveLength(1);
+    const snap = join(snaps, names[0] ?? "");
+    expect(readFileSync(join(snap, "project.json"), "utf8")).toBe(original);
+    expect(readdirSync(join(snap, "components")).sort()).toEqual([
+      "BarChart.ts",
+      "TitleSlam.ts",
+      "lib",
+    ]);
+    expect(readdirSync(snap).sort()).toEqual(["components", "project.json"]);
     const changed = readFileSync(file, "utf8");
     expect(JSON.parse(changed).prefs).toEqual({ [FLAG]: true });
-    expect(JSON.parse(changed).schemaVersion).toBe(2);
+    expect(JSON.parse(changed).schemaVersion).toBe(3);
     // the ids the page held before the change are the ones written
     expect(idsIn(JSON.parse(changed))).toEqual(seen);
     // the upgrade edits only what it must: the same text migrateText gives with those ids
@@ -133,7 +143,7 @@ describe("an old project is upgraded on its first change", () => {
 describe("a project from a newer Kinetic", () => {
   it("a file newer than the app opens read-only with a notice", async () => {
     const { file, original, a } = await openCopy((v1) =>
-      v1.replace('"schemaVersion": 1', '"schemaVersion": 3'),
+      v1.replace('"schemaVersion": 1', '"schemaVersion": 99'),
     );
     const words = "This project is from a newer version of Kinetic. Update Kinetic to change it.";
     await a.waitFor("!!document.querySelector('[data-preview-readonly]')", {
@@ -184,7 +194,7 @@ describe("a project from a newer Kinetic", () => {
     });
     // any other edit is refused the same way (a clip property edit, through the same write)
     const prop = await a.ui(
-      `window.kinetic.project.applyOperation({ type: "setProp", payload: { clip: "title", prop: "text", value: "Hi" } })`,
+      `window.kinetic.project.applyBatch([{ type: "setProp", payload: { clip: "title", prop: "text", value: "Hi" } }], { by: "you" })`,
     );
     expect(prop).toMatchObject({ problem: { key: "project.readOnly.newer" } });
     await a.whenSettled();

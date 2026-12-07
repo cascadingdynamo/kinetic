@@ -7,7 +7,6 @@
 import { execFileSync } from "node:child_process";
 import {
   chmodSync,
-  cpSync,
   lstatSync,
   mkdirSync,
   readdirSync,
@@ -20,13 +19,15 @@ import {
 import { rename as realRename, writeFile as realWriteFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { migrateText } from "@kinetic/project";
+import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS } from "@kinetic/engine";
+import { CURRENT_SCHEMA_VERSION, migrateText, validateProject } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ioOf } from "../../src/main/atomic-file.js";
 import { buildLoadPayload } from "../../src/main/load-payload.js";
 import { loadProjectFolder } from "../../src/main/project-folder.js";
 import { keyframeIdsFor } from "../../src/main/project-upgrade.js";
 import {
+  applyProjectBatch,
   applyProjectOperation,
   backupBeforeUpgrade,
   forgetProjectBytes,
@@ -36,12 +37,13 @@ import {
 } from "../../src/main/project-write.js";
 import { checkScopedWrite } from "../../src/main/settings.js";
 import { defineSetting } from "../../src/shared/settings/define.js";
+import { copyExample, EXAMPLE_SOURCE } from "../helpers/example.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
 
-const example = join(
-  dirname(fileURLToPath(import.meta.url)),
-  "../../../../examples/hello-short/project.json",
-);
+/** The files beside project.json, but for `.kinetic` (the write lock's folder, `write-lock.ts`). */
+const besideIt = () => readdirSync(dir).filter((n) => n !== ".kinetic");
+
+const example = join(EXAMPLE_SOURCE, "project.json");
 /** The example as it ships: a version 1 file. */
 const V1 = readFileSync(example, "utf8");
 /** The example upgraded: what most tests start from, so only the operation changes the file. */
@@ -74,6 +76,21 @@ function withoutPrefs(text: string): string {
   return text.replace(/,\s*"prefs": \{[^}]*\}/, "");
 }
 
+/** SAMPLE with the clips named given a start before the video's (a hand-written error each). */
+function broken(starts: Record<string, number>): string {
+  const doc = JSON.parse(SAMPLE) as { tracks: { clips: { id: string; from: number }[] }[] };
+  for (const t of doc.tracks)
+    for (const c of t.clips) if (c.id in starts) c.from = starts[c.id] ?? 0;
+  return `${JSON.stringify(doc, null, 2)}\n`;
+}
+
+/** The validation errors of a project.json text, as "code at path". */
+function errorsOn(text: string): string[] {
+  return validateProject(JSON.parse(text), BUILTIN_COMPONENTS, BUILTIN_MODIFIERS)
+    .problems.filter((p) => p.severity === "error" && p.code !== "unknown-component")
+    .map((p) => `${p.code} ${p.message} at ${p.path.join(".")}`);
+}
+
 describe("applyProjectOperation", () => {
   it("adds the pref and leaves every other byte of a hand-written file alone", async () => {
     const tabs = SAMPLE.replace(/\n/g, "\r\n").replace(/ {2}/g, "\t");
@@ -102,12 +119,152 @@ describe("applyProjectOperation", () => {
     expect(read()).toBe(broken);
   });
 
-  it("refuses a project.json with schema errors, and leaves it as it was", async () => {
+  it("writes a change to a project.json with errors when it adds none (#259)", async () => {
     const bad = SAMPLE.replace('"fps": 30', '"fps": "fast"');
     writeFileSync(file(), bad);
     const r = await applyProjectOperation(dir, set("test.prefs.flag", true));
-    expect(r).toMatchObject({ problem: { key: "project.write.hasErrors" } });
+    expect("inverse" in r).toBe(true);
+    expect(JSON.parse(read()).prefs).toEqual({ "test.prefs.flag": true });
+  });
+
+  it("removing a broken hand-written clip is written: the errors only shrink (#259)", async () => {
+    writeFileSync(file(), broken({ cap1: -5, cap3: -7 }));
+    const before = errorsOn(read());
+    const r = await applyProjectOperation(dir, { type: "removeClip", payload: { clip: "cap1" } });
+    expect("inverse" in r).toBe(true);
+    const after = errorsOn(read());
+    // cap1's own error goes, and so does its overlap with cap3 (-5..55 and -7..53: r3 R-m2)
+    expect(after.length).toBeLessThan(before.length);
+    // the other broken clip's error is still there, at its new place
+    expect(after).toEqual([expect.stringContaining("from")]);
+  });
+
+  it("removing a clip before one with no id is written: its error didn't move (r3 m6)", async () => {
+    const doc = JSON.parse(SAMPLE) as { tracks: { clips: Record<string, unknown>[] }[] };
+    const clips = doc.tracks.find((t) => t.clips.some((c) => c.id === "cap1"))?.clips ?? [];
+    const last = clips[clips.length - 1];
+    if (last === undefined || last.id === "cap1") throw new Error("needs a clip after cap1");
+    delete last.id;
+    writeFileSync(file(), `${JSON.stringify(doc, null, 2)}\n`);
+    expect(errorsOn(read()).length).toBeGreaterThan(0);
+    const r = await applyProjectOperation(dir, { type: "removeClip", payload: { clip: "cap1" } });
+    expect("reason" in r ? r.reason : "written").toBe("written");
+  });
+
+  it("a schema error elsewhere doesn't hide an error the change adds (r3 I1)", async () => {
+    const bad = SAMPLE.replace('"fps": 30', '"fps": "fast"');
+    writeFileSync(file(), bad);
+    const r = await applyProjectOperation(dir, {
+      type: "addClip",
+      payload: {
+        track: JSON.parse(SAMPLE).tracks[0].id,
+        clip: { component: "Rect", from: 900, duration: 10, props: { fill: 5 } },
+      },
+    });
+    expect(r).toMatchObject({ problem: { key: "project.write.refused" } });
     expect(read()).toBe(bad);
+  });
+
+  it("the exact undo of a change written to a file with errors is written back (#259)", async () => {
+    const text = broken({ cap1: -5, cap3: -7 });
+    writeFileSync(file(), text);
+    const r = await applyProjectOperation(dir, { type: "removeClip", payload: { clip: "cap1" } });
+    if (!("inverse" in r)) throw new Error(r.reason);
+    // it returns to bytes the file had, errors and all: never refused as adding one
+    const u = await applyProjectOperation(dir, r.inverse, {}, undefined, r.exact);
+    if (!("inverse" in u)) throw new Error(u.reason);
+    expect(read()).toBe(text);
+  });
+
+  /**
+   * A non-exact undo (the file moved on since) is judged against the entry's own document from
+   * before, which main keeps by hash: it may add back exactly the errors that document had (by
+   * code and stable place), nothing new (review r3 R-I2, controller ruling).
+   */
+  describe("the undo of a change written to a file with errors, after another edit (R-I2)", () => {
+    const bg = (text: string, to: string) =>
+      text.replace(/"background": "[^"]*"/, `"background": "${to}"`);
+
+    it("is written: the broken clip back, the other edit kept, no other new error", async () => {
+      const text = broken({ cap1: -5, cap3: -7 });
+      writeFileSync(file(), text);
+      const r = await applyProjectOperation(dir, { type: "removeClip", payload: { clip: "cap1" } });
+      if (!("inverse" in r)) throw new Error(r.reason);
+      // another program's edit to another value
+      writeFileSync(file(), bg(read(), "#0b0821"));
+      const u = await applyProjectOperation(dir, r.inverse, {}, undefined, r.exact);
+      if (!("inverse" in u)) throw new Error(u.reason);
+      expect(read()).toBe(bg(text, "#0b0821"));
+      expect(errorsOn(read())).toEqual(errorsOn(text));
+    });
+
+    it("after another Kinetic write (a pref) too", async () => {
+      const text = broken({ cap1: -5, cap3: -7 });
+      writeFileSync(file(), text);
+      const r = await applyProjectOperation(dir, { type: "removeClip", payload: { clip: "cap1" } });
+      if (!("inverse" in r)) throw new Error(r.reason);
+      const p = await applyProjectOperation(dir, set("test.prefs.flag", true));
+      if (!("inverse" in p)) throw new Error(p.reason);
+      const u = await applyProjectOperation(dir, r.inverse, {}, undefined, r.exact);
+      if (!("inverse" in u)) throw new Error(u.reason);
+      expect(JSON.parse(read()).prefs).toEqual({ "test.prefs.flag": true });
+      expect(errorsOn(read())).toEqual(errorsOn(text));
+    });
+
+    it("an error its document from before didn't have is still refused (an overlap; r3 R-m2)", async () => {
+      const text = broken({ cap1: -5 });
+      writeFileSync(file(), text);
+      const r = await applyProjectOperation(dir, { type: "removeClip", payload: { clip: "cap1" } });
+      if (!("inverse" in r)) throw new Error(r.reason);
+      // another program puts a clip where cap1 was: putting cap1 back would overlap it, an
+      // error the document from before didn't have
+      const doc = JSON.parse(read()) as {
+        tracks: { id: string; clips: { id: string; from: number; duration: number }[] }[];
+      };
+      const home = JSON.parse(text).tracks.find((t: { clips: { id: string }[] }) =>
+        t.clips.some((c) => c.id === "cap1"),
+      );
+      const cap1 = home.clips.find((c: { id: string }) => c.id === "cap1");
+      const track = doc.tracks.find((t) => t.id === home.id);
+      if (!track) throw new Error("no track");
+      track.clips.unshift({ ...cap1, id: "squat", from: 0 });
+      const edited = `${JSON.stringify(doc, null, 2)}\n`;
+      writeFileSync(file(), edited);
+      const u = await applyProjectOperation(dir, r.inverse, {}, undefined, r.exact);
+      expect("inverse" in u).toBe(false);
+      expect(read()).toBe(edited);
+    });
+    it("the shared rules still hold: a track locked since refuses it", async () => {
+      const text = broken({ cap1: -5 });
+      writeFileSync(file(), text);
+      const r = await applyProjectOperation(dir, { type: "removeClip", payload: { clip: "cap1" } });
+      if (!("inverse" in r)) throw new Error(r.reason);
+      const home = (
+        JSON.parse(text) as { tracks: { id: string; clips: { id: string }[] }[] }
+      ).tracks.find((t) => t.clips.some((c) => c.id === "cap1"));
+      if (!home) throw new Error("no track");
+      const l = await applyProjectOperation(dir, {
+        type: "setTrackMeta",
+        payload: { track: home.id, locked: true },
+      });
+      if (!("inverse" in l)) throw new Error(l.reason);
+      const locked = read();
+      const u = await applyProjectOperation(dir, r.inverse, {}, undefined, r.exact);
+      expect("inverse" in u).toBe(false);
+      expect(read()).toBe(locked);
+    });
+  });
+
+  it("refuses a change that adds an error, naming it, and leaves the file as it was", async () => {
+    const text = broken({ cap1: -5 });
+    writeFileSync(file(), text);
+    const r = await applyProjectOperation(dir, {
+      type: "setProp",
+      payload: { clip: "cap2", path: ["props", "size"], value: "big" },
+    });
+    expect(r).toMatchObject({ problem: { key: "project.write.refused" } });
+    expect("reason" in r && r.reason).toMatch(/size/);
+    expect(read()).toBe(text);
   });
 
   it("writes a project whose clips use its own components (main doesn't build them)", async () => {
@@ -127,9 +284,9 @@ describe("applyProjectOperation", () => {
     expect(readFileSync(file()).equals(text)).toBe(true);
   });
 
-  it("refuses a missing project.json", async () => {
+  it("refuses a missing project.json as gone, with its code", async () => {
     const r = await applyProjectOperation(dir, set("test.prefs.flag", true));
-    expect(r).toMatchObject({ problem: { key: "project.write.unreadable" } });
+    expect(r).toMatchObject({ problem: { key: "project.write.gone" }, code: "ENOENT" });
   });
 
   it("keeps an edit made on disk after the app loaded the project, and adds the pref", async () => {
@@ -189,9 +346,9 @@ describe("applyProjectOperation", () => {
         throw Object.assign(new Error("no space"), { code: "ENOSPC" });
       },
     });
-    expect(r).toMatchObject({ problem: { key: "project.write.failed" } });
+    expect(r).toMatchObject({ problem: { key: "project.write.diskFull" }, code: "ENOSPC" });
     expect(read()).toBe(SAMPLE);
-    expect(readdirSync(dir)).toEqual(["project.json"]);
+    expect(besideIt()).toEqual(["project.json"]);
   });
 
   it("retries a rename Windows reports busy, then writes", async () => {
@@ -263,14 +420,14 @@ describe("applyProjectOperation", () => {
     );
     expect(r).toMatchObject({ problem: { key: "project.write.failed" } });
     expect(removed).toHaveLength(1);
-    expect(readdirSync(dir)).toEqual(["project.json"]);
+    expect(besideIt()).toEqual(["project.json"]);
   });
 
   it.skipIf(noChmod)("refuses a read-only project.json and leaves it alone", async () => {
     writeFileSync(file(), SAMPLE);
     chmodSync(file(), 0o444);
     const r = await applyProjectOperation(dir, set("test.prefs.flag", true));
-    expect(r).toMatchObject({ problem: { key: "project.write.readOnly" } });
+    expect(r).toMatchObject({ problem: { key: "project.write.readOnly" }, code: "EACCES" });
     expect(read()).toBe(SAMPLE);
     expect(statSync(file()).mode & 0o777).toBe(0o444);
   });
@@ -286,6 +443,96 @@ describe("applyProjectOperation", () => {
       expect(read()).toBe(SAMPLE);
     },
   );
+
+  // Task 20: each disk error has its own problem and its code (the page keeps the change unsaved)
+  const failing = (step: "writeFile" | "rename" | "access", code: string) =>
+    ioOf({
+      [step]: async () => {
+        throw Object.assign(new Error(code), { code });
+      },
+    });
+  it.each([
+    ["writeFile", "ENOSPC", "project.write.diskFull"],
+    ["writeFile", "EROFS", "project.write.readOnlyDisk"],
+    ["access", "EROFS", "project.write.readOnlyDisk"],
+    ["access", "EACCES", "project.write.readOnly"],
+    ["writeFile", "EIO", "project.write.ioFailed"],
+  ] as const)("a %s failing with %s is %s, nothing written", async (step, code, key) => {
+    writeFileSync(file(), SAMPLE);
+    const r = await applyProjectOperation(dir, set("test.prefs.flag", true), failing(step, code));
+    expect(r).toMatchObject({ problem: { key }, code });
+    expect(read()).toBe(SAMPLE);
+    expect(besideIt()).toEqual(["project.json"]);
+  });
+
+  it("a rename that stays busy through every retry is busy, nothing written", async () => {
+    writeFileSync(file(), SAMPLE);
+    let tries = 0;
+    const r = await applyProjectOperation(
+      dir,
+      set("test.prefs.flag", true),
+      ioOf({
+        rename: async () => {
+          tries++;
+          throw Object.assign(new Error("busy"), { code: "EBUSY" });
+        },
+      }),
+    );
+    expect(r).toMatchObject({ problem: { key: "project.write.busy" }, code: "EBUSY" });
+    expect(tries).toBeGreaterThan(1);
+    expect(read()).toBe(SAMPLE);
+    expect(besideIt()).toEqual(["project.json"]);
+  });
+
+  it("an editor saving while the rename is retried: the retry stops and the change runs on its text (fix round 1)", async () => {
+    writeFileSync(file(), SAMPLE);
+    const edited = SAMPLE.replace('"durationFrames": ', '"durationFrames": 1');
+    let renames = 0;
+    const r = await applyProjectOperation(
+      dir,
+      set("test.prefs.flag", true),
+      ioOf({
+        rename: async (from, to) => {
+          renames++;
+          if (renames === 1) {
+            // the editor holds the file while it saves: busy, and its new bytes land meanwhile
+            writeFileSync(file(), edited);
+            throw Object.assign(new Error("busy"), { code: "EBUSY" });
+          }
+          await realRename(from, to);
+        },
+      }),
+    );
+    expect("inverse" in r).toBe(true);
+    const now = JSON.parse(read());
+    // the editor's save is kept, and the change is on top of it
+    expect(now.settings.durationFrames).toBe(JSON.parse(edited).settings.durationFrames);
+    expect(now.prefs).toEqual({ "test.prefs.flag": true });
+    expect(readdirSync(dir).filter((n) => n.endsWith(".tmp"))).toEqual([]);
+  });
+
+  it("a vanished project folder is gone, with its code", async () => {
+    writeFileSync(file(), SAMPLE);
+    rmSync(dir, { recursive: true, force: true });
+    const r = await applyProjectOperation(dir, set("test.prefs.flag", true));
+    expect(r).toMatchObject({ problem: { key: "project.write.gone" }, code: "ENOENT" });
+    mkdirSync(dir);
+  });
+
+  it("a write that fails with no system code is refused, with no code (not kept)", async () => {
+    writeFileSync(file(), SAMPLE);
+    const r = await applyProjectOperation(
+      dir,
+      set("test.prefs.flag", true),
+      ioOf({
+        rename: async () => {
+          throw new Error("nope");
+        },
+      }),
+    );
+    expect(r).toMatchObject({ problem: { key: "project.write.failed" } });
+    expect(r).not.toHaveProperty("code");
+  });
 
   it.skipIf(noChmod)("keeps the file's mode", async () => {
     writeFileSync(file(), SAMPLE);
@@ -385,6 +632,23 @@ describe("applyProjectOperation", () => {
     expect(read()).toBe(hand);
   });
 
+  it("an undo main would refuse names its call: the operation's undoImpossible code, at its place", async () => {
+    writeFileSync(file(), SAMPLE);
+    // the second call's undo is the one refused
+    const r = await applyProjectBatch(
+      dir,
+      [set("test.prefs.a", 1), set("test.prefs.b", 2)],
+      {},
+      (inverse) => ((inverse.payload as { id: string }).id === "test.prefs.b" ? "no" : null),
+    );
+    expect(r).toMatchObject({
+      problem: { key: "project.write.undoImpossible" },
+      at: { index: 1, reason: expect.stringMatching(/couldn't be undone: no/) },
+      refusal: { code: "setProjectPref.undoImpossible" },
+    });
+    expect(read()).toBe(SAMPLE);
+  });
+
   it("a throwing inverse check is a problem, not a throw, and the next call still runs", async () => {
     writeFileSync(file(), SAMPLE);
     const r = await applyProjectOperation(dir, set("test.prefs.a", 1), {}, () => {
@@ -447,6 +711,29 @@ describe("undo is byte for byte while the file is as the change left it (I2)", (
     expect(read()).toBe(changed);
   });
 
+  it("a value Kinetic wouldn't write comes back: the undo is judged against the bytes it returns to (#259)", async () => {
+    // a pref deeper than Kinetic writes: setProjectPref's own rules refuse to set it again
+    const start = project(`{ "acme.a.b": ${"[".repeat(101)}1${"]".repeat(101)} }`);
+    const { undone } = await doThenUndo(start, set("acme.a.b", 1));
+    expect(undone).toBe(start);
+  });
+
+  it("a value Kinetic wouldn't write comes back out of order too: undo of the first of two changes (#261)", async () => {
+    // two-track undo: a later change to another pref stays, so the file isn't the kept bytes
+    const deep = `${"[".repeat(101)}1${"]".repeat(101)}`;
+    writeFileSync(file(), project(`{ "acme.a.b": ${deep}, "acme.a.c": 1 }`));
+    const first = await applyProjectOperation(dir, set("acme.a.b", 1));
+    if (!("inverse" in first)) throw new Error(first.reason);
+    const second = await applyProjectOperation(dir, set("acme.a.c", 2));
+    if (!("inverse" in second)) throw new Error(second.reason);
+    const u = await applyProjectOperation(dir, first.inverse, {}, undefined, first.exact);
+    if (!("inverse" in u)) throw new Error(u.reason);
+    const prefs = JSON.parse(read()).prefs;
+    expect(JSON.stringify(prefs["acme.a.b"])).toBe(deep);
+    expect(prefs["acme.a.c"]).toBe(2);
+    expect(Object.keys(prefs)).toEqual(["acme.a.b", "acme.a.c"]);
+  });
+
   it("an edit on disk since the change: undo falls back to the operation and keeps the edit", async () => {
     writeFileSync(file(), project('{ "acme.a.b": 1e5 }'));
     const r = await applyProjectOperation(dir, set("acme.a.b", 2));
@@ -507,7 +794,7 @@ function upgradedV1(): string {
 describe("a version 1 project is upgraded on its first change, after a backup", () => {
   it("opening a v1 project writes nothing (bytes and modified time unchanged, no backup)", async () => {
     const proj = join(dir, "hello-short");
-    cpSync(dirname(example), proj, { recursive: true });
+    copyExample(proj);
     const pj = join(proj, "project.json");
     const before = statSync(pj).mtimeMs;
     for (let i = 0; i < 2; i++) await buildLoadPayload(await loadProjectFolder(proj));
@@ -518,14 +805,16 @@ describe("a version 1 project is upgraded on its first change, after a backup", 
 
   it("the keyframe ids the page is sent are the same at every read and are the ones written", async () => {
     const proj = join(dir, "hello-short");
-    cpSync(dirname(example), proj, { recursive: true });
+    copyExample(proj);
     const first = await buildLoadPayload(await loadProjectFolder(proj));
     const again = await buildLoadPayload(await loadProjectFolder(proj));
     const seen = keyframeIds(first?.project);
     expect(seen.length).toBeGreaterThan(0);
     expect(seen.every((id) => /^k_[0-9a-z]{8}$/.test(id))).toBe(true);
     expect(keyframeIds(again?.project)).toEqual(seen);
-    expect((first?.project as { schemaVersion?: number } | undefined)?.schemaVersion).toBe(2);
+    expect((first?.project as { schemaVersion?: number } | undefined)?.schemaVersion).toBe(
+      CURRENT_SCHEMA_VERSION,
+    );
     const r = await applyProjectOperation(proj, set("test.prefs.flag", true));
     expect("inverse" in r).toBe(true);
     expect(keyframeIds(JSON.parse(readFileSync(join(proj, "project.json"), "utf8")))).toEqual(seen);
@@ -576,14 +865,14 @@ describe("a version 1 project is upgraded on its first change, after a backup", 
     });
     for (let i = 0; i < 2; i++) {
       const r = await applyProjectOperation(dir, set("test.prefs.flag", true), failRename);
-      expect(r).toMatchObject({ problem: { key: "project.write.failed" } });
+      expect(r).toMatchObject({ problem: { key: "project.write.ioFailed" }, code: "EIO" });
     }
     expect(read()).toBe(V1);
-    expect(readdirSync(dir).sort()).toEqual(["project.json", "project.json.backup"]);
+    expect(besideIt().sort()).toEqual(["project.json", "project.json.backup"]);
     expect(readFileSync(join(dir, "project.json.backup"), "utf8")).toBe(V1);
     // and the change that then works uses that backup too
     await applyProjectOperation(dir, set("test.prefs.flag", true));
-    expect(readdirSync(dir).sort()).toEqual(["project.json", "project.json.backup"]);
+    expect(besideIt().sort()).toEqual(["project.json", "project.json.backup"]);
   });
 
   it.skipIf(process.platform === "win32")(
@@ -628,7 +917,9 @@ describe("a version 1 project is upgraded on its first change, after a backup", 
       expect(readFileSync(backup, "utf8")).toBe(V1);
       expect(readdirSync(target)).toEqual(["project.json"]);
       expect(lstatSync(join(proj, "project.json")).isSymbolicLink()).toBe(true);
-      expect(JSON.parse(readFileSync(join(target, "project.json"), "utf8")).schemaVersion).toBe(2);
+      expect(JSON.parse(readFileSync(join(target, "project.json"), "utf8")).schemaVersion).toBe(
+        CURRENT_SCHEMA_VERSION,
+      );
     },
   );
 
@@ -644,13 +935,47 @@ describe("a version 1 project is upgraded on its first change, after a backup", 
         },
       }),
     );
+    // a disk error: the disk's own problem and code, so the page keeps the change (Task 20 review)
     expect(r).toEqual({
-      problem: { key: "project.write.backupFailed" },
-      reason: expect.stringContaining("the disk is full"),
+      problem: { key: "project.write.diskFull" },
+      reason: expect.stringContaining("Couldn't back up project.json"),
+      code: "ENOSPC",
     });
     expect(read()).toBe(V1);
     expect(statSync(file()).mtimeMs).toBe(before);
-    expect(readdirSync(dir)).toEqual(["project.json"]);
+    expect(besideIt()).toEqual(["project.json"]);
+  });
+
+  it("a backup that fails with no system code is backupFailed, not kept", async () => {
+    writeFileSync(file(), V1);
+    const r = await applyProjectOperation(
+      dir,
+      set("test.prefs.flag", true),
+      ioOf({
+        writeNew: async () => {
+          throw new Error("odd");
+        },
+      }),
+    );
+    expect(r).toEqual({
+      problem: { key: "project.write.backupFailed" },
+      reason: expect.stringContaining("Couldn't back up project.json"),
+    });
+  });
+
+  it("a read that fails with no system code is unreadable, not failed (Task 20 review)", async () => {
+    writeFileSync(file(), SAMPLE);
+    const r = await applyProjectOperation(
+      dir,
+      set("test.prefs.flag", true),
+      ioOf({
+        readFile: async () => {
+          throw new Error("odd");
+        },
+      }),
+    );
+    expect(r).toMatchObject({ problem: { key: "project.write.unreadable" } });
+    expect(r).not.toHaveProperty("code");
   });
 
   it("a read-only project.json is refused before any backup is made", async () => {
@@ -659,15 +984,16 @@ describe("a version 1 project is upgraded on its first change, after a backup", 
     chmodSync(file(), 0o444);
     const r = await applyProjectOperation(dir, set("test.prefs.flag", true));
     expect(r).toMatchObject({ problem: { key: "project.write.readOnly" } });
-    expect(readdirSync(dir)).toEqual(["project.json"]);
+    expect(besideIt()).toEqual(["project.json"]);
   });
 });
 
 describe("a project from a newer version is read-only", () => {
-  const V3 = SAMPLE.replace('"schemaVersion": 2', '"schemaVersion": 3');
+  // a version no Kinetic has written yet, so a later format bump keeps this test meaning "newer"
+  const NEWER = SAMPLE.replace(/"schemaVersion": \d+/, '"schemaVersion": 99');
 
   it("every operation is refused with project.readOnly.newer, and nothing is written", async () => {
-    writeFileSync(file(), V3);
+    writeFileSync(file(), NEWER);
     for (const call of [set("test.prefs.flag", true), set("test.prefs.flag")]) {
       const r = await applyProjectOperation(dir, call);
       expect(r).toEqual({
@@ -675,18 +1001,174 @@ describe("a project from a newer version is read-only", () => {
         reason: expect.stringContaining("newer"),
       });
     }
-    expect(read()).toBe(V3);
-    expect(readdirSync(dir)).toEqual(["project.json"]);
+    expect(read()).toBe(NEWER);
+    expect(besideIt()).toEqual(["project.json"]);
   });
 
   it("its load payload says so; a current or v1 project's doesn't", async () => {
     const proj = join(dir, "hello-short");
-    cpSync(dirname(example), proj, { recursive: true });
+    copyExample(proj);
     const v1 = await buildLoadPayload(await loadProjectFolder(proj));
     expect(v1?.readOnly).toBeUndefined();
-    writeFileSync(join(proj, "project.json"), V3);
-    const v3 = await buildLoadPayload(await loadProjectFolder(proj));
-    expect(v3?.readOnly).toBe("newer-version");
-    expect((v3?.project as { schemaVersion?: number } | undefined)?.schemaVersion).toBe(3);
+    writeFileSync(join(proj, "project.json"), NEWER);
+    const newer = await buildLoadPayload(await loadProjectFolder(proj));
+    expect(newer?.readOnly).toBe("newer-version");
+    expect((newer?.project as { schemaVersion?: number } | undefined)?.schemaVersion).toBe(99);
+  });
+});
+
+describe("the snapshot before a write (plan Task 21)", () => {
+  type Seen = { bytes: string; upgrade: boolean; onDisk: string };
+  /** A `beforeWrite` that records what it was given and what project.json held then. */
+  const watching = (seen: Seen[], o: { fails?: boolean } = {}) => ({
+    beforeWrite: async (w: { bytes: Buffer; upgrade: boolean }) => {
+      seen.push({ bytes: w.bytes.toString("utf8"), upgrade: w.upgrade, onDisk: read() });
+      if (o.fails) throw new Error("the snapshot broke");
+    },
+  });
+
+  it("a migration write: told it upgrades, with the version 1 bytes, before anything is written", async () => {
+    writeFileSync(file(), V1);
+    const seen: Seen[] = [];
+    const r = await applyProjectBatch(
+      dir,
+      [set("test.prefs.flag", true)],
+      {},
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      watching(seen),
+    );
+    expect("inverse" in r).toBe(true);
+    expect(seen).toEqual([{ bytes: V1, upgrade: true, onDisk: V1 }]);
+    // and the backup is there too, as before
+    expect(readFileSync(join(dir, "project.json.backup"), "utf8")).toBe(V1);
+  });
+
+  it("an ordinary change: told it doesn't upgrade, with the bytes it changes", async () => {
+    writeFileSync(file(), SAMPLE);
+    const seen: Seen[] = [];
+    await applyProjectBatch(
+      dir,
+      [set("test.prefs.flag", true)],
+      {},
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      watching(seen),
+    );
+    expect(seen).toEqual([{ bytes: SAMPLE, upgrade: false, onDisk: SAMPLE }]);
+  });
+
+  it("a refused change, or one that changes nothing, writes nothing and takes no snapshot", async () => {
+    writeFileSync(file(), SAMPLE);
+    const seen: Seen[] = [];
+    const bad = { type: "setProjectPref", payload: { id: "no" } };
+    const refused = await applyProjectBatch(
+      dir,
+      [bad],
+      {},
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      watching(seen),
+    );
+    expect("problem" in refused).toBe(true);
+    const noop = await applyProjectBatch(
+      dir,
+      [set("test.prefs.flag")],
+      {},
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      watching(seen),
+    );
+    expect(noop).toMatchObject({ touched: [] });
+    expect(seen).toEqual([]);
+  });
+
+  it.skipIf(noChmod)("a read-only project.json: refused before any snapshot", async () => {
+    writeFileSync(file(), SAMPLE);
+    chmodSync(file(), 0o444);
+    const seen: Seen[] = [];
+    const r = await applyProjectBatch(
+      dir,
+      [set("test.prefs.flag", true)],
+      {},
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      watching(seen),
+    );
+    expect(r).toMatchObject({ problem: { key: "project.write.readOnly" } });
+    expect(seen).toEqual([]);
+  });
+
+  it("a backup that fails: refused, and no snapshot is taken", async () => {
+    writeFileSync(file(), V1);
+    const seen: Seen[] = [];
+    const r = await applyProjectBatch(
+      dir,
+      [set("test.prefs.flag", true)],
+      ioOf({
+        writeNew: async () => {
+          throw new Error("odd");
+        },
+      }),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      watching(seen),
+    );
+    expect(r).toMatchObject({ problem: { key: "project.write.backupFailed" } });
+    expect(seen).toEqual([]);
+    expect(read()).toBe(V1);
+  });
+
+  it("a snapshot that fails never stops the change", async () => {
+    writeFileSync(file(), SAMPLE);
+    const seen: Seen[] = [];
+    const r = await applyProjectBatch(
+      dir,
+      [set("test.prefs.flag", true)],
+      {},
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      watching(seen, { fails: true }),
+    );
+    expect("inverse" in r).toBe(true);
+    expect(seen).toHaveLength(1);
+    expect(JSON.parse(read()).prefs).toEqual({ "test.prefs.flag": true });
+  });
+});
+
+describe("an undo over another program's save the page hadn't heard of (Task 20 review)", () => {
+  it("is refused (changedOutside) when that save changed what it writes; nothing is written", async () => {
+    writeFileSync(file(), SAMPLE);
+    const r = await applyProjectBatch(dir, [set("test.prefs.flag", true)]);
+    if (!("inverse" in r)) throw new Error(r.reason);
+    const before = read();
+    const flip = (unheard: { path: string[] }[]) =>
+      applyProjectBatch(dir, r.inverse, {}, undefined, undefined, undefined, undefined, {
+        flip: true,
+        unheard,
+      });
+    expect(await flip([{ path: ["prefs", "test.prefs.flag"] }])).toMatchObject({
+      problem: { key: "project.write.changedOutside" },
+    });
+    expect(read()).toBe(before);
+    // a save of other values: the undo is written
+    expect(await flip([{ path: ["settings", "fps"] }])).toMatchObject({
+      touched: expect.any(Array),
+    });
+    expect(JSON.parse(read()).prefs ?? {}).toEqual({});
   });
 });

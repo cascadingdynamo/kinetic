@@ -67,6 +67,21 @@ export const palette = {
     slot: "description",
     note: "The line under the command palette's list: what Enter does on Redo.",
   },
+  "command.history.undoOthers.does": {
+    text: "Takes back the last change an agent or another program made",
+    slot: "description",
+    note: "The line under the command palette's list: what Enter does on Undo Others' Change (the user's own changes are left alone).",
+  },
+  "command.history.redoOthers.does": {
+    text: "Puts back the last change by others that was undone",
+    slot: "description",
+    note: "The line under the command palette's list: what Enter does on Redo Others' Change ('others': AI agents and other programs).",
+  },
+  "command.project.retrySave.does": {
+    text: "Writes the unsaved changes to project.json again",
+    slot: "description",
+    note: "The line under the command palette's list: what Enter does on Retry Save (shown only while a disk error kept changes unsaved).",
+  },
   "command.help.sandboxGuide.does": {
     text: "Opens the guide to running Kinetic with the sandbox on",
     slot: "description",

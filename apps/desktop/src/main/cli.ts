@@ -5,11 +5,32 @@
  * Expected failures (usage errors, project problems, an unwritable output file) are reported and
  * exit 1 or 2. Anything else is a crash: a crash report is written and the exit code is 70.
  */
-import { writeFile } from "node:fs/promises";
-import { isAbsolute, resolve } from "node:path";
-import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS, type ClipError } from "@kinetic/engine";
-import { hasErrors, type Problem, type Project, validateProject } from "@kinetic/project";
+import { readFile, writeFile } from "node:fs/promises";
+import { isAbsolute, join, resolve } from "node:path";
+import {
+  BUILTIN_COMPONENTS,
+  BUILTIN_MODIFIERS,
+  type ClipError,
+  FIT_TO_CLIPS,
+  projectLength,
+} from "@kinetic/engine";
+import {
+  createOperationContext,
+  hasErrors,
+  type Problem,
+  type Project,
+  validateProject,
+} from "@kinetic/project";
 import { type Diagnostics, diagnosticsDir } from "../diagnostics/index.js";
+import { agentBy, DEFAULT_AGENT } from "../shared/change-by.js";
+import {
+  type ApplyRefusal,
+  type ApplyResult,
+  applyCalls,
+  formatApplied,
+  formatRefusal,
+  readBatch,
+} from "./cli-apply.js";
 import {
   commandHelp,
   EXIT,
@@ -19,7 +40,7 @@ import {
   usageText,
 } from "./cli-commands.js";
 import { type LoadedProject, loadProjectFolder } from "./project-folder.js";
-import { RenderBlockedError, RenderHost } from "./render-host.js";
+import { NothingToExportError, RenderBlockedError, RenderHost } from "./render-host.js";
 
 type Options = Record<string, string | true>;
 
@@ -150,6 +171,8 @@ class Cli {
       })),
     }));
     const code = exitFor(problems);
+    // the length as everything else reads it (#273): "fit" follows the clips
+    const length = project ? projectLength(project) : null;
     if (o.json) {
       await out(
         JSON.stringify({
@@ -157,6 +180,7 @@ class Cli {
           problems,
           clipErrors: [],
           settings: project?.settings ?? null,
+          length,
           tracks,
           components,
         }),
@@ -167,7 +191,7 @@ class Cli {
     if (project) {
       const s = project.settings;
       lines.push(
-        `${dir}: ${s.width}x${s.height}, ${s.fps} fps, ${s.durationFrames} frames (${sec(s.durationFrames)} s), background ${s.background}`,
+        `${dir}: ${s.width}x${s.height}, ${s.fps} fps, ${length} frames (${sec(length ?? 0)} s${s.durationFrames === FIT_TO_CLIPS ? ", matching the final clip" : ""}), background ${s.background}`,
         "",
         "Tracks (clip frames: from-to, to is exclusive):",
       );
@@ -217,9 +241,11 @@ class Cli {
     const frame = Number(frameText);
     const outFile = userPath(o.out as string);
     const loaded = await loadProjectFolder(userPath(pos.dir as string));
-    const total = structure(loaded)?.settings.durationFrames;
-    if (total !== undefined && frame >= total) {
-      throw new UsageError(`frame must be between 0 and ${total - 1}`);
+    const shape = structure(loaded);
+    // a project of length 0 still has frame 0: its background
+    const last = shape ? Math.max(projectLength(shape), 1) - 1 : undefined;
+    if (last !== undefined && frame > last) {
+      throw new UsageError(`frame must be between 0 and ${last}`);
     }
     let r: { png: Uint8Array; problems: Problem[]; clipErrors: ClipError[] };
     try {
@@ -298,6 +324,7 @@ class Cli {
         return STOP_EXIT[stoppedBy];
       }
       if (e instanceof RenderBlockedError) return this.blocked(e.problems, o, { type: "error" });
+      if (e instanceof NothingToExportError) throw new CommandError(e.message);
       if (e instanceof Error && e.message.startsWith("cannot write")) {
         throw new CommandError(e.message);
       }
@@ -307,7 +334,8 @@ class Cli {
     }
     if (tty) await out("");
     const renderSeconds = Math.round((Date.now() - started) / 100) / 10;
-    const seconds = settings ? settings.durationFrames / settings.fps : null;
+    const shape = structure(loaded);
+    const seconds = settings && shape ? projectLength(shape) / settings.fps : null;
     const code = exitFor(r.problems, r.clipErrors);
     if (o.json) {
       await out(
@@ -326,6 +354,108 @@ class Cli {
       await report(r.problems, r.clipErrors);
     }
     return code;
+  }
+
+  async apply(pos: Record<string, string>, o: Options): Promise<number> {
+    const agent = typeof o.as === "string" ? o.as : DEFAULT_AGENT;
+    if (agentBy(agent) === null)
+      throw new UsageError(
+        "--as must be 1 to 64 letters, digits, spaces or _ . : @ + -, not starting or ending with a space",
+      );
+    const dryRun = o["dry-run"] === true;
+    const batchFile = userPath(pos.batch as string);
+    let text: string;
+    try {
+      text = await readFile(batchFile, "utf8");
+    } catch (e) {
+      throw new CommandError(`cannot read ${batchFile}: ${(e as Error).message}`);
+    }
+    const base = { problems: [], clipErrors: [] };
+    const read = readBatch(text);
+    const total = "calls" in read ? read.calls.length : read.total;
+    const refused = async (refusal: ApplyRefusal) => {
+      if (o.json) await out(JSON.stringify({ ok: false, ...base, refused: refusal }));
+      else await err(formatRefusal(refusal, total));
+      return EXIT.problems;
+    };
+    if ("refusal" in read) return refused(read.refusal);
+    // Ctrl+C, a kill or a closed terminal: never half a write. Before the write starts (also while
+    // it waits for another Kinetic's) nothing is written; once it has, it ends (it is one atomic
+    // rename, a moment), then the command stops
+    let stoppedBy: StopSignal | undefined;
+    // a wait for another Kinetic's write ends at once (`write-lock.ts`), writing nothing
+    const stop = new AbortController();
+    const handlers = STOP_SIGNALS.map((sig) => {
+      const on = () => {
+        stoppedBy ??= sig;
+        stop.abort();
+      };
+      process.on(sig, on);
+      return [sig, on] as const;
+    });
+    let r: ApplyResult | undefined;
+    try {
+      // the operations see the project's own components' props, as the app's do: from a load in
+      // the render worker (none when they don't build: an operation that needs them says so)
+      const { loaded } = await this.inspectProject(pos.dir as string);
+      const table = this.host?.componentTable(loaded.dir) ?? null;
+      if (!stoppedBy)
+        r = await applyCalls(
+          loaded.dir,
+          read.calls,
+          createOperationContext(table),
+          {},
+          stop.signal,
+          { agent, dryRun, ...(read.label ? { label: read.label } : {}) },
+        ).catch((e: unknown) => {
+          if (stop.signal.aborted && e === stop.signal.reason) return undefined; // nothing written
+          throw e;
+        });
+    } finally {
+      for (const [sig, on] of handlers) process.off(sig, on);
+    }
+    if (stoppedBy) {
+      const written = r?.ok === true && r.written;
+      const snapshot = r?.ok === true ? (r.snapshot ?? null) : null;
+      const message = `apply stopped by ${stoppedBy}; ${written ? "the batch was written whole" : "nothing was written"}`;
+      // a write refused meanwhile says why too
+      const refusal = r?.ok === false ? r.refusal : undefined;
+      if (o.json)
+        await out(
+          JSON.stringify({
+            ok: false,
+            ...base,
+            stopped: stoppedBy,
+            written,
+            snapshot,
+            ...(refusal ? { refused: refusal } : {}),
+            error: message,
+          }),
+        );
+      else {
+        if (refusal) await err(formatRefusal(refusal, total));
+        await err(message);
+      }
+      return STOP_EXIT[stoppedBy];
+    }
+    if (!r) throw new Error("apply: no result");
+    if (!r.ok) return refused(r.refusal);
+    if (o.json)
+      await out(
+        JSON.stringify({
+          ok: true,
+          ...base,
+          // the shared ChangeResult: applied, changed, created, verify, warnings
+          ...r.result,
+          ...(read.label ? { label: read.label } : {}),
+          written: r.written,
+          ...(r.dryRun ? { dryRun: true, wouldWrite: r.wouldWrite === true } : {}),
+          // where to restore from: the project as it was before this write (or why there is none)
+          snapshot: r.snapshot ?? null,
+        }),
+      );
+    else await out(formatApplied(join(pos.dir as string, "project.json"), total, r));
+    return EXIT.ok;
   }
 
   async diagnostics(pos: Record<string, string>, o: Options): Promise<number> {
@@ -410,6 +540,8 @@ export async function runCli(argv: string[], diag: Diagnostics): Promise<number>
         return await cli.renderFrame(pos, o);
       case "export":
         return await cli.export(pos, o);
+      case "apply":
+        return await cli.apply(pos, o);
       case "diagnostics":
         return await cli.diagnostics(pos, o);
       default: {

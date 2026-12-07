@@ -8,7 +8,12 @@ import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { userText } from "../../src/shared/strings/index.js";
-import { InlineNumber, readEntry, typingBack } from "../../src/ui/look/kit/InlineNumber.js";
+import {
+  fieldCommits,
+  InlineNumber,
+  readEntry,
+  typingBack,
+} from "../../src/ui/look/kit/InlineNumber.js";
 import {
   BOX_SCRUB_PX,
   fieldKeyValue,
@@ -100,6 +105,45 @@ describe("typing", () => {
     expect(readEntry("abc", 0, 100, undefined, 1)).toBeUndefined();
     // without decimals, as the frame number has it
     expect(readEntry("42", 0, 100)).toBe(42);
+  });
+});
+
+describe("fieldCommits: each way in tells onCommit how the value came (via)", () => {
+  const field = (value: number, mixed = false) => {
+    const onCommit = vi.fn();
+    return { onCommit, c: fieldCommits(() => ({ value, mixed, onCommit })) };
+  };
+
+  it("typed, a key step and a scrub's move each name themselves", () => {
+    const { onCommit, c } = field(10);
+    c.typed(12);
+    c.step(11);
+    c.scrub(14);
+    expect(onCommit.mock.calls).toEqual([
+      [12, "typed"],
+      [11, "step"],
+      [14, "scrub"],
+    ]);
+  });
+
+  it("a typed value or a step equal to the value commits nothing; on a mixed field it does", () => {
+    const same = field(10);
+    same.c.typed(10);
+    same.c.step(10);
+    expect(same.onCommit).not.toHaveBeenCalled();
+    const mixed = field(10, true);
+    mixed.c.typed(10);
+    mixed.c.step(10);
+    expect(mixed.onCommit.mock.calls).toEqual([
+      [10, "typed"],
+      [10, "step"],
+    ]);
+  });
+
+  it("a scrub's move always commits (a cancel puts the start value back through it)", () => {
+    const { onCommit, c } = field(10);
+    c.scrub(10);
+    expect(onCommit).toHaveBeenCalledWith(10, "scrub");
   });
 });
 

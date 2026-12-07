@@ -4,21 +4,18 @@
  * shown, so `mode: "shown"` marks this one shown (it still draws off-screen) for the hide to act.
  */
 import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { flushBoundMs } from "../../src/main/store-flush.js";
 import {
   ANIMATIONS_DONE,
   type AppHarness,
+  EXAMPLE_PROJECT,
   launchApp,
   newProfileDir,
   OPEN_WAIT_MS,
 } from "./app-harness.js";
 import { launchSecond, removeTestDir } from "./electron-harness.js";
-
-const desktopDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
-const repoRoot = join(desktopDir, "..", "..");
 
 let app: AppHarness | undefined;
 const dirs: string[] = [];
@@ -96,7 +93,7 @@ describe("the ending's hidden window", () => {
       .toContain("Settings writes outlived the shown bound");
     expect((await a.windowShown()).visible).toBe(false);
     // a launch now: it hands its folder over and exits, and the quit turns back
-    const folder = join(repoRoot, "examples", "hello-short");
+    const folder = EXAMPLE_PROJECT;
     expect(await launchSecond({ userDataDir: dir, folder })).toBe(0);
     await expect
       .poll(async () => await a.windowShown(), { timeout: OPEN_WAIT_MS })
@@ -128,7 +125,7 @@ describe("the ending's hidden window", () => {
     );
     // its ending has started (the window hides first) and waits on the held write
     await expect.poll(async () => (await a.windowShown()).hides, { timeout: OPEN_WAIT_MS }).toBe(1);
-    const folder = join(repoRoot, "examples", "hello-short");
+    const folder = EXAMPLE_PROJECT;
     await a.launchArrives(folder);
     // answered as cancelled, not as a failure to save: nothing is said
     await expect

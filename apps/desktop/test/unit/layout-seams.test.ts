@@ -36,7 +36,7 @@ import {
   seamLines,
   slotShare,
 } from "../../src/ui/layout/seams.js";
-import { relativeCost } from "./helpers/relative-time.js";
+import { RELATIVE_COST_HANG_MS, relativeCost } from "./helpers/relative-time.js";
 
 const leaf = (id: string, tabs: string[], active?: string): DockLeaf => ({
   t: "leaf",
@@ -1074,7 +1074,7 @@ const DRAG_BUDGET_LOOPS = 2.5;
 const SLOWDOWN = 3;
 const SLOWDOWN_SEEN = 1.6;
 
-describe("speed", () => {
+describe("speed", { timeout: RELATIVE_COST_HANG_MS }, () => {
   // 12 groups: four columns of three
   const build = () => {
     let n = 0;

@@ -15,6 +15,7 @@ import {
   moveToFree,
   numberedName,
   parseJsonText,
+  placeAtFree,
   REAL_IO,
   RENAME_RETRY_MS,
   renameWithRetry,
@@ -75,6 +76,8 @@ export function reasonOf(e: unknown): string {
   if (code === "EROFS") return "the disk is read-only";
   if (code === "EISDIR") return "it is a folder";
   if (code === "ENOTDIR") return "its folder can't be used";
+  if (code === "EBUSY") return "another program is using it";
+  if (code === "ENOENT") return "it or its folder is missing";
   return code ? `error ${code}` : "unknown error";
 }
 
@@ -270,18 +273,12 @@ function refused(code: string): boolean {
   return process.platform !== "win32" && (code === "EACCES" || code === "EPERM");
 }
 
-/** Puts a moved file back at `to`, unless something is there now. Best effort. */
+/**
+ * Puts a moved file back at `to`, never over anything there now (`placeAtFree`: a name it can't
+ * look at counts as taken). Best effort: when it can't, the moved file stays where it is.
+ */
 async function moveBack(io: FileIo, from: string, to: string): Promise<void> {
-  try {
-    await io.link(from, to);
-    await io.unlink(from);
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "EEXIST") return;
-    await io
-      .lstat(to)
-      .catch(() => renameWithRetry(io, from, to))
-      .catch(() => {});
-  }
+  await placeAtFree(io, from, to).catch(() => {});
 }
 
 /**

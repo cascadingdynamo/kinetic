@@ -1,0 +1,335 @@
+/**
+ * The values a change touched (spec §4.3, plan Task 18): the history keeps them with each entry,
+ * so an Undo on one track can tell whether the other track changed one of the same values since.
+ *
+ * A clip is named by its id wherever it sits (`clip`), with the path inside it: `["from"]`,
+ * `["props", "size"]`, `["transform", "x", "keyframes", "k_1", "value"]`. A clip added or removed
+ * touches the whole clip (`path: []`); one moved to another track touches its `"#place"` only, not
+ * its values; one that enters or leaves a track also touches `["tracks", <track>, "clips", <clip>]`,
+ * so the track's own path holds it. Anything else is named by its path from the top (`["settings", "fps"]`,
+ * `["tracks", "t_1", "name"]`). The items of a list with ids are named by id; a list without ids
+ * is one value. A key order that changed touches the object's `"#order"`. A change that touched
+ * more than `MAX_TOUCHED` values touches the whole project (`{ path: [] }`). Code files are
+ * named by file (`{ file }`); the Code panel's entries use that form.
+ */
+import { FRAME_FIELD_PATHS, FRAME_PROP_PATHS } from "./frame-values.js";
+import type { ProjectDoc } from "./operations/types.js";
+
+export type Touched = { clip?: string; path: string[] } | { file: string };
+
+/** More touched values than this make one "the whole project" (a conflict with anything). */
+export const MAX_TOUCHED = 256;
+
+type Obj = Record<string, unknown>;
+type Out = Exclude<Touched, { file: string }>[];
+
+const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
+
+const same = (a: unknown, b: unknown): boolean =>
+  a === b || JSON.stringify(a) === JSON.stringify(b);
+
+/** The ids of a list whose items are all objects with a string id, each once; else null. */
+function idsOf(items: readonly unknown[]): string[] | null {
+  const ids: string[] = [];
+  const seen = new Set<string>();
+  for (const item of items) {
+    const id = isObj(item) ? item.id : undefined;
+    if (typeof id !== "string" || seen.has(id)) return null;
+    seen.add(id);
+    ids.push(id);
+  }
+  return ids;
+}
+
+/** True when the ids both lists hold come in a different order. */
+function reordered(a: readonly string[], b: readonly string[]): boolean {
+  const inB = new Set(b);
+  const inA = new Set(a);
+  const x = a.filter((k) => inB.has(k));
+  const y = b.filter((k) => inA.has(k));
+  return x.some((k, i) => k !== y[i]);
+}
+
+function push(out: Out, path: string[], clip: string | undefined): void {
+  out.push(clip === undefined ? { path } : { clip, path });
+}
+
+function diffValue(a: unknown, b: unknown, path: string[], clip: string | undefined, out: Out) {
+  if (a === b) return;
+  if (isObj(a) && isObj(b)) return diffObject(a, b, path, clip, out);
+  if (Array.isArray(a) && Array.isArray(b)) {
+    const ia = idsOf(a);
+    const ib = ia && idsOf(b);
+    if (ia && ib) return diffById(a as Obj[], b as Obj[], ia, ib, path, clip, out);
+  }
+  if (!same(a, b)) push(out, path, clip);
+}
+
+function diffObject(a: Obj, b: Obj, path: string[], clip: string | undefined, out: Out): void {
+  const ka = Object.keys(a);
+  const kb = Object.keys(b);
+  for (const k of ka) {
+    if (!Object.hasOwn(b, k)) push(out, [...path, k], clip);
+    else diffValue(a[k], b[k], [...path, k], clip, out);
+  }
+  for (const k of kb) if (!Object.hasOwn(a, k)) push(out, [...path, k], clip);
+  if (reordered(ka, kb)) push(out, [...path, "#order"], clip);
+}
+
+function diffById(
+  a: readonly Obj[],
+  b: readonly Obj[],
+  ia: string[],
+  ib: string[],
+  path: string[],
+  clip: string | undefined,
+  out: Out,
+): void {
+  const byId = new Map(b.map((item, i) => [ib[i] as string, item]));
+  const had = new Set(ia);
+  a.forEach((item, i) => {
+    const id = ia[i] as string;
+    const next = byId.get(id);
+    if (next === undefined) push(out, [...path, id], clip);
+    else diffValue(item, next, [...path, id], clip, out);
+  });
+  for (const id of ib) if (!had.has(id)) push(out, [...path, id], clip);
+  if (reordered(ia, ib)) push(out, [...path, "#order"], clip);
+}
+
+interface Placed {
+  clip: Obj;
+  track: string;
+}
+
+/** The clips of the tracks that changed, by id (a track the same object on both sides is skipped). */
+function clipsOf(tracks: readonly Obj[], ids: readonly string[], skip: Set<string>) {
+  const clips = new Map<string, Placed>();
+  tracks.forEach((track, i) => {
+    const id = ids[i] as string;
+    if (skip.has(id) || !Array.isArray(track.clips)) return;
+    for (const c of track.clips) {
+      if (isObj(c) && typeof c.id === "string") clips.set(c.id, { clip: c, track: id });
+    }
+  });
+  return clips;
+}
+
+/** Tracks with ids: their own members by path, their clips by clip id wherever they moved. */
+function diffTracks(a: Obj[], b: Obj[], ia: string[], ib: string[], out: Out): void {
+  const before = new Map(a.map((t, i) => [ia[i] as string, t]));
+  const after = new Map(b.map((t, i) => [ib[i] as string, t]));
+  const unchanged = new Set<string>();
+  for (const [id, t] of before) if (after.get(id) === t) unchanged.add(id);
+  for (const id of ia) if (!after.has(id)) out.push({ path: ["tracks", id] });
+  for (const id of ib) if (!before.has(id)) out.push({ path: ["tracks", id] });
+  for (const [id, t] of before) {
+    const next = after.get(id);
+    if (next === undefined || next === t) continue;
+    const { clips: _a, ...restA } = t;
+    const { clips: _b, ...restB } = next;
+    diffObject(restA, restB, ["tracks", id], undefined, out);
+    const ca = Array.isArray(t.clips) ? idsOf(t.clips) : null;
+    const cb = Array.isArray(next.clips) ? idsOf(next.clips) : null;
+    if (ca && cb && reordered(ca, cb)) out.push({ path: ["tracks", id, "clips", "#order"] });
+    else if ((!ca || !cb) && !same(t.clips, next.clips))
+      out.push({ path: ["tracks", id, "clips"] });
+  }
+  if (reordered(ia, ib)) out.push({ path: ["tracks", "#order"] });
+  const was = clipsOf(a, ia, unchanged);
+  const now = clipsOf(b, ib, unchanged);
+  // a clip that enters or leaves a track touches that track's clips too, by the clip's id: the
+  // track's own path holds it (an added track's undo takes the clips put in it since with it), and
+  // two different clips on one track stay apart
+  const member = (track: string, id: string) => out.push({ path: ["tracks", track, "clips", id] });
+  for (const [id, x] of was) {
+    const y = now.get(id);
+    if (y === undefined) {
+      out.push({ clip: id, path: [] });
+      member(x.track, id);
+      continue;
+    }
+    if (x.track !== y.track) {
+      out.push({ clip: id, path: ["#place"] });
+      member(x.track, id);
+      member(y.track, id);
+    }
+    diffValue(x.clip, y.clip, [], id, out);
+  }
+  for (const [id, y] of now) {
+    if (was.has(id)) continue;
+    out.push({ clip: id, path: [] });
+    member(y.track, id);
+  }
+}
+
+/**
+ * What changed from `before` to `after`: each value touched, as above. Empty when nothing changed,
+ * key order included (a no-op).
+ */
+export function touchedValues(before: ProjectDoc, after: ProjectDoc): Touched[] {
+  const out = changedValues(before, after);
+  return out.length > MAX_TOUCHED ? [{ path: [] }] : out;
+}
+
+/**
+ * Every value that differs from `before` to `after`, named as `touchedValues` names them, with no
+ * cap: what a value-by-value undo puts back (`restoreTimingCall`).
+ */
+export function changedValues(
+  before: ProjectDoc,
+  after: ProjectDoc,
+): Exclude<Touched, { file: string }>[] {
+  if (before === after) return [];
+  const out: Out = [];
+  const ta = before.tracks;
+  const tb = after.tracks;
+  const ia = Array.isArray(ta) ? idsOf(ta) : null;
+  const ib = Array.isArray(tb) ? idsOf(tb) : null;
+  if (ia && ib && ta !== tb) {
+    const { tracks: _a, ...restA } = before;
+    const { tracks: _b, ...restB } = after;
+    diffObject(restA, restB, [], undefined, out);
+    diffTracks(ta as Obj[], tb as Obj[], ia, ib, out);
+    // only "tracks" itself moved among the top keys (the rest's order diffObject saw)
+    if (
+      reordered(Object.keys(before), Object.keys(after)) &&
+      !reordered(Object.keys(restA), Object.keys(restB))
+    )
+      out.push({ path: ["#order"] });
+  } else {
+    diffObject(before, after, [], undefined, out);
+  }
+  return out;
+}
+
+const isFile = (t: Touched): t is { file: string } => "file" in t;
+
+/**
+ * In a reach (never in what a change touched): any clip id, or any one member name or list id but
+ * not a "#" one ("#order", "#place": an order or a place isn't a value inside).
+ */
+const ANY = "#any";
+
+const sameName = (a: string, b: string): boolean =>
+  a === b || (a === ANY && !b.startsWith("#")) || (b === ANY && !a.startsWith("#"));
+
+const sameClip = (a: string | undefined, b: string | undefined): boolean =>
+  a === b || (a !== undefined && b !== undefined && (a === ANY || b === ANY));
+
+function overlaps(x: Touched, y: Touched): boolean {
+  if (isFile(x) || isFile(y)) return isFile(x) && isFile(y) && x.file === y.file;
+  if (
+    (x.clip === undefined && x.path.length === 0) ||
+    (y.clip === undefined && y.path.length === 0)
+  )
+    return true;
+  if (!sameClip(x.clip, y.clip)) return false;
+  const n = Math.min(x.path.length, y.path.length);
+  for (let i = 0; i < n; i++) if (!sameName(x.path[i] as string, y.path[i] as string)) return false;
+  return true;
+}
+
+/**
+ * Every frame value of a project, as a reach: the rate, each member the schema marks
+ * (`FRAME_FIELD_PATHS`), each prop that may count frames (`FRAME_PROP_PATHS`), and each clip that
+ * enters or leaves a track (a clip's timing is in it). A clip's members are named inside any clip.
+ */
+const FRAME_REACH: readonly Touched[] = Object.freeze(
+  (() => {
+    const out: Touched[] = [{ path: ["settings", "fps"] }, { path: ["tracks", ANY, "clips"] }];
+    for (const f of [...FRAME_FIELD_PATHS, ...FRAME_PROP_PATHS]) {
+      const parts = f.split(".").map((k) => (k === "*" ? ANY : k));
+      if (parts[0] === "tracks" && parts[2] === "clips")
+        out.push({ clip: ANY, path: parts.slice(4) });
+      else out.push({ path: parts });
+    }
+    return out;
+  })(),
+);
+
+/** True when a value of `a` is a value of `b`, or holds one or sits inside one. */
+export function touchesOverlap(a: readonly Touched[], b: readonly Touched[]): boolean {
+  return a.some((x) => b.some((y) => overlaps(x, y)));
+}
+
+/**
+ * What running `calls` (an entry's undo, or while undone its redo) puts back whole, beyond the
+ * values it names leaf by leaf: a restored value at its path (`restoreValue` writes the whole
+ * value there, every key of an animated prop or every member of an object), every frame value
+ * of the project for a frame rate change's undo or redo (`restoreTiming`), each asset `restoreAsset` puts back, each clip a
+ * `replaceClips` takes out or puts in, each member a `restoreMembers` puts back, a pref, and the
+ * whole project for a whole document (`replaceDocument`). A later change to anything here is
+ * taken back by running them, so the history asks first (plan Task 18, fix round 1). Calls of
+ * other operations reach what their change touched, which the entry already names.
+ */
+export function undoReach(calls: readonly { type: string; payload: unknown }[]): Touched[] {
+  const out: Touched[] = [];
+  for (const c of calls) {
+    const p = (isObj(c.payload) ? c.payload : {}) as Obj;
+    switch (c.type) {
+      case "replaceDocument":
+        return [{ path: [] }];
+      case "restoreValue":
+        if (typeof p.clip === "string" && Array.isArray(p.path))
+          out.push({ clip: p.clip, path: p.path.map(String) });
+        break;
+      case "replaceClips": {
+        const ids = [
+          ...(Array.isArray(p.remove) ? p.remove : []),
+          ...(Array.isArray(p.put)
+            ? p.put.map((x) => (isObj(x) && isObj(x.clip) ? x.clip.id : undefined))
+            : []),
+        ];
+        for (const id of ids) if (typeof id === "string") out.push({ clip: id, path: [] });
+        break;
+      }
+      case "restoreMembers":
+        for (const r of Array.isArray(p.restore) ? p.restore : []) {
+          if (!isObj(r)) continue;
+          const at = memberBase(r.target);
+          if (!at) continue;
+          for (const m of Array.isArray(r.members) ? r.members : [])
+            if (isObj(m) && typeof m.name === "string")
+              out.push({ ...at, path: [...at.path, m.name] });
+        }
+        break;
+      case "restoreTiming":
+        for (const v of Array.isArray(p.values) ? p.values : [])
+          if (isObj(v) && Array.isArray(v.path))
+            out.push(
+              typeof v.clip === "string"
+                ? { clip: v.clip, path: v.path.map(String) }
+                : { path: v.path.map(String) },
+            );
+        // a rate change changes the meaning of every frame value, not only the ones it rewrote
+        // (review r3 R-I1): a later timing change anywhere makes the history ask first
+        out.push(...FRAME_REACH);
+        break;
+      case "restoreAsset": {
+        const ids = new Set<string>();
+        for (const a of Array.isArray(p.assets) ? p.assets : [])
+          if (isObj(a) && isObj(a.asset) && typeof a.asset.id === "string") ids.add(a.asset.id);
+        for (const id of ids) out.push({ path: ["assets", id] });
+        break;
+      }
+      case "setProjectPref":
+      case "restorePref":
+        if (typeof p.id === "string") out.push({ path: ["prefs", p.id] });
+        break;
+    }
+  }
+  return out;
+}
+
+/** Where a `restoreMembers` target's members sit, as `touchedValues` names them. */
+function memberBase(t: unknown): { clip?: string; path: string[] } | null {
+  if (t === "settings") return { path: ["settings"] };
+  if (t === "project") return { path: [] };
+  if (!isObj(t)) return null;
+  if (typeof t.clip === "string" && typeof t.modifier === "string")
+    return { clip: t.clip, path: ["modifiers", t.modifier] };
+  if (typeof t.clip === "string") return { clip: t.clip, path: [] };
+  if (typeof t.track === "string") return { path: ["tracks", t.track] };
+  return null;
+}

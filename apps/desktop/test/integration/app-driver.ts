@@ -18,12 +18,13 @@ import {
   type WebContents,
 } from "electron";
 import { SHELL_MOUNTED_CHANNEL } from "../../src/main/smoke.js";
+import { ProjectSnapshots } from "../../src/main/snapshots.js";
 import { StateStore } from "../../src/main/state.js";
 import { TEST_HIDDEN_WAIT_MS } from "../../src/main/store-flush.js";
 import { UI_URL } from "../../src/main/ui-window.js";
 import { startWindowApp } from "../../src/main/window-app.js";
 import { BARRIER_INPUT, barrierIds } from "../../src/ui/test-hooks.js";
-import { trackMainWork, workTracker } from "./main-settled.js";
+import { trackMainWork, trackSnapshots, workTracker } from "./main-settled.js";
 import { rendererLoss } from "./renderer-loss.js";
 
 type AppInput = MouseInputEvent | MouseWheelInputEvent | KeyboardInputEvent;
@@ -49,6 +50,8 @@ type Cmd =
   | { id: number; cmd: "holdWrites"; on: boolean; file?: string }
   | { id: number; cmd: "launchArrives"; folder?: string }
   | { id: number; cmd: "endingNotes" }
+  | { id: number; cmd: "releaseLibraryReads" }
+  | { id: number; cmd: "snapshotsTaken"; timeoutMs: number }
   | {
       id: number;
       cmd: "dragFiles";
@@ -284,6 +287,9 @@ const mountedAfter = (seen: number) =>
 // Main's work in progress, for the harness's whenSettled(): counted from before the app starts.
 const mainWork = workTracker();
 trackMainWork(mainWork, ipcMain, StateStore);
+// The project snapshots, apart: whenSettled() does not wait for them (snapshotsTaken() does).
+const snapshotWork = workTracker();
+trackSnapshots(snapshotWork, ProjectSnapshots);
 
 /**
  * The app's processes: Chromium's (browser, GPU, network service, renderers) and, on Windows, the
@@ -299,13 +305,23 @@ function appPids(): number[] {
 
 // Test-only: reads of the safe zones library answer later, as a slow disk would. A list of ms:
 // the first read waits the first value, each later read the next, the last value repeats (the
-// chooser's first open must still show the user's sets while the launch's read is out).
+// chooser's first open must still show the user's sets while the launch's read is out). "hold"
+// in place of a number: that read waits until the test lets it go (`releaseLibraryReads`), so
+// "while the launch's read is still out" never races how long the launch took.
 // Installed after trackMainWork, so it wraps outermost: the delay counts as main's work, and
 // whenSettled() waits it out.
 const libraryDelays = (process.env.KINETIC_TEST_LIBRARY_DELAY_MS ?? "")
   .split(",")
   .filter((v) => v !== "")
-  .map(Number);
+  .map((v) => (v === "hold" ? "hold" : Number(v)));
+let libraryReleased = false;
+let releaseLibrary: () => void = () => {};
+const libraryHeld = new Promise<void>((r) => {
+  releaseLibrary = () => {
+    libraryReleased = true;
+    r();
+  };
+});
 if (libraryDelays.length > 0) {
   let reads = 0;
   const handle = ipcMain.handle.bind(ipcMain);
@@ -316,7 +332,11 @@ if (libraryDelays.length > 0) {
         ? listener
         : async (...args) => {
             const ms = libraryDelays[Math.min(reads++, libraryDelays.length - 1)] ?? 0;
-            await new Promise((r) => setTimeout(r, ms));
+            if (ms === "hold") {
+              if (!libraryReleased) await libraryHeld;
+            } else {
+              await new Promise((r) => setTimeout(r, ms));
+            }
             return await listener(...args);
           },
     );
@@ -607,6 +627,9 @@ startWindowApp({
         await mainWork.idle(c.timeoutMs);
         return { started: mainWork.started(), labels: mainWork.labelsSince(c.since) };
       case "capture":
+        // what the page shows now, top layer included (a modal dialog, a popover): two frames
+        // drawn first, so the picture is never the frame from before the dialog opened
+        await framesDrawn(wc);
         return (await wc.capturePage(c.rect)).toPNG().toString("base64");
       case "resize":
         app.window.setSize(c.width, c.height);
@@ -643,6 +666,12 @@ startWindowApp({
         return { ok: true };
       case "endingNotes":
         return app.endingNotes();
+      case "releaseLibraryReads":
+        releaseLibrary();
+        return { ok: true };
+      case "snapshotsTaken":
+        await snapshotWork.idle(c.timeoutMs);
+        return { ok: true };
       // a second launch's hand-over as main hears it (the event a real one sends, at a moment the
       // test picks: app-shell and app-ending-window send real ones)
       case "launchArrives":
@@ -809,3 +838,15 @@ startWindowApp({
     send({ ready: true, pids: appPids() });
   });
 });
+
+/** Resolves once the page has drawn two frames since the call (at most ~1 s: a page that draws
+    none, hidden or gone, is captured as it is). */
+async function framesDrawn(wc: Electron.WebContents): Promise<void> {
+  try {
+    await wc.executeJavaScript(
+      "new Promise((done) => { AbortSignal.timeout(1000).addEventListener('abort', () => done(0)); requestAnimationFrame(() => requestAnimationFrame(() => done(0))); })",
+    );
+  } catch {
+    // no page to wait for: capture what there is
+  }
+}

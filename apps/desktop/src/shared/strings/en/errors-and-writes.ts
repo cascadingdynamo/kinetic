@@ -69,12 +69,77 @@ export const errorsAndWrites = {
   "project.write.hasErrors.fix": {
     text: "Fix its errors, then try again.",
     slot: "errorFix",
-    note: "Follows 'Couldn't save the change to project.json.': the file has errors (listed in Live Checks), so Kinetic doesn't write it.",
+    note: "Follows 'Couldn't save the change to project.json.': project.json can't be read as a project (not valid JSON), so Kinetic doesn't write it. A file with other errors (listed in Live Checks) can still be changed.",
+  },
+  "project.write.readOnly.what": {
+    text: "Couldn't save project.json: it's read-only.",
+    slot: "errorWhat",
+    note: "Error toast, first sentence: a change couldn't be written to the project's file project.json because the file, or the project folder it is in, is read-only (no permission). project.json is a file name: keep it as is.",
   },
   "project.write.readOnly.fix": {
-    text: "It's read-only. Make it writable, then try again.",
+    text: "Changes are kept: make it writable, then choose “Retry Save”.",
     slot: "errorFix",
-    note: "Follows 'Couldn't save the change to project.json.': the file, or the project folder it is in, is read-only.",
+    note: "Follows 'Couldn't save project.json: …' (the file is read-only). The change stays on screen, marked unsaved, and is written on the next change or with the command Retry Save (its menu name, keep it the same).",
+  },
+  "project.write.diskFull.what": {
+    text: "Couldn't save project.json: the disk is full.",
+    slot: "errorWhat",
+    note: "Error toast, first sentence: a change couldn't be written to the project's file project.json because the disk it is on is full. project.json is a file name: keep it as is.",
+  },
+  "project.write.diskFull.fix": {
+    text: "Changes are kept: free some space, then choose “Retry Save”.",
+    slot: "errorFix",
+    note: "Follows 'Couldn't save project.json: …' (the disk is full). The change stays on screen, marked unsaved, and is written on the next change or with the command Retry Save (its menu name, keep it the same).",
+  },
+  "project.write.readOnlyDisk.what": {
+    text: "Couldn't save project.json: the disk is read-only.",
+    slot: "errorWhat",
+    note: "Error toast, first sentence: a change couldn't be written to the project's file project.json because the whole disk is read-only (a locked USB stick, a read-only mount). project.json is a file name: keep it as is.",
+  },
+  "project.write.readOnlyDisk.fix": {
+    text: "Changes are kept: make the disk writable, then choose “Retry Save”.",
+    slot: "errorFix",
+    note: "Follows 'Couldn't save project.json: …' (the disk is read-only). The change stays on screen, marked unsaved, and is written on the next change or with the command Retry Save (its menu name, keep it the same).",
+  },
+  "project.write.busy.what": {
+    text: "Couldn't save project.json: another program is using it.",
+    slot: "errorWhat",
+    note: "Error toast, first sentence: a change couldn't be written to the project's file project.json because another program (an antivirus scanner, a sync tool) held the file through every retry. project.json is a file name: keep it as is.",
+  },
+  "project.write.busy.fix": {
+    text: "Changes are kept: close that program, then choose “Retry Save”.",
+    slot: "errorFix",
+    note: "Follows 'Couldn't save project.json: …' (another program holds it). The change stays on screen, marked unsaved, and is written on the next change or with the command Retry Save (its menu name, keep it the same).",
+  },
+  "project.write.locked.what": {
+    text: "Couldn't save project.json: another Kinetic is writing it.",
+    slot: "errorWhat",
+    note: "Error toast, first sentence: a change couldn't be written to the project's file project.json because another Kinetic (a second window, or the kinetic command line run by an agent) kept writing the same project for several seconds. project.json and Kinetic are names: keep them as they are.",
+  },
+  "project.write.locked.fix": {
+    text: "Changes are kept: choose “Retry Save” once it has finished.",
+    slot: "errorFix",
+    note: "Follows 'Couldn't save project.json: another Kinetic is writing it.' The change stays on screen, marked unsaved, and is written on the next change or with the command Retry Save (its menu name, keep it the same).",
+  },
+  "project.write.gone.what": {
+    text: "Couldn't save project.json: it or its folder is missing.",
+    slot: "errorWhat",
+    note: "Error toast, first sentence: a change couldn't be written to the project's file project.json because the file or the project folder is gone (a USB stick pulled out, the folder moved). project.json is a file name: keep it as is.",
+  },
+  "project.write.gone.fix": {
+    text: "Changes are kept: put the project back, then choose “Retry Save”.",
+    slot: "errorFix",
+    note: "Follows 'Couldn't save project.json: …' (it is missing). The change stays on screen, marked unsaved, and is written on the next change or with the command Retry Save (its menu name, keep it the same).",
+  },
+  "project.write.ioFailed.what": {
+    text: "Couldn't save project.json.",
+    slot: "errorWhat",
+    note: "Error toast, first sentence: a change couldn't be written to the project's file project.json because the system refused the write for another reason, named with its code in the Output panel. project.json is a file name: keep it as is.",
+  },
+  "project.write.ioFailed.fix": {
+    text: "Changes are kept: see Output, then choose “Retry Save”.",
+    slot: "errorFix",
+    note: "Follows 'Couldn't save project.json: …' (another disk error; Output names it). The change stays on screen, marked unsaved, and is written on the next change or with the command Retry Save (its menu name, keep it the same).",
   },
   "project.write.failed.fix": {
     text: "Check that its folder can be written to and the disk has space.",
@@ -192,5 +257,100 @@ export const errorsAndWrites = {
     text: "Redo",
     slot: "menu",
     note: "Edit menu item and command (Ctrl+Shift+Z): makes the change Undo took back again.",
+  },
+  "command.history.undoOthers": {
+    text: "Undo Others' Change",
+    slot: "menu",
+    note: "Edit menu item and command (Ctrl+Alt+Z): takes back the last change an AI agent or another program made to the project ('others': anyone but the user). Plain Undo (Ctrl+Z) takes back only the user's own changes.",
+  },
+  "command.history.redoOthers": {
+    text: "Redo Others' Change",
+    slot: "menu",
+    note: "Edit menu item and command (Ctrl+Alt+Shift+Z): makes the agent's or other program's change that 'Undo Others' Change' took back again.",
+  },
+  "project.unsaved.quit.title": {
+    text: "Quit without saving changes?",
+    slot: "confirm",
+    note: "Title of the question when the user quits (or closes the window) while changes couldn't be saved to project.json (a full or read-only disk, a busy file, a missing folder).",
+  },
+  "project.unsaved.close.title": {
+    text: "Close without saving changes?",
+    slot: "confirm",
+    note: "Title of the question when the user closes the project, or opens another one, while changes couldn't be saved to project.json (a full or read-only disk, a busy file, a missing folder).",
+  },
+  "project.unsaved.body": {
+    text: "{count, plural, one {# change couldn’t be saved to project.json. To keep it, cancel and choose “Retry Save”.} other {# changes couldn’t be saved to project.json. To keep them, cancel and choose “Retry Save”.}}",
+    slot: "description",
+    note: "Line under 'Quit without saving changes?' and 'Close without saving changes?'. {count}: how many changes are unsaved. Retry Save is the command's menu name: keep the two the same.",
+  },
+  "project.unsaved.quit.action": {
+    text: "Quit Without Saving",
+    slot: "button",
+    note: "Danger button of 'Quit without saving changes?': drops the unsaved changes and quits. Next to Cancel.",
+  },
+  "project.unsaved.close.action": {
+    text: "Close Without Saving",
+    slot: "button",
+    note: "Danger button of 'Close without saving changes?': drops the unsaved changes and closes the project (or opens the other one). Next to Cancel.",
+  },
+  "history.conflict.title": {
+    text: "Undo both changes?",
+    slot: "confirm",
+    note: "Title of the question Undo asks when a later change by someone else changed the same values as the change being undone (an AI agent or another program after the user's change, or the user after an agent's change).",
+  },
+  "history.conflict.body.you": {
+    text: "An agent or another program changed the same values after this change. Undoing it also undoes theirs.",
+    slot: "description",
+    note: "Line under 'Undo both changes?' when the user undoes their own change (Ctrl+Z) and an AI agent or another program changed the same values later.",
+  },
+  "history.conflict.body.others": {
+    text: "You changed the same values after this change. Undoing it also undoes yours.",
+    slot: "description",
+    note: "Line under 'Undo both changes?' when the user undoes an agent's or another program's change and they themselves changed the same values later.",
+  },
+  "history.conflict.action": {
+    text: "Undo Both",
+    slot: "button",
+    note: "Button of 'Undo both changes?': undoes the later change first, then the one asked for, as one step. Next to 'Keep Both'.",
+  },
+  "history.conflict.retry.title": {
+    text: "Save over their change?",
+    slot: "confirm",
+    note: "Title of the question Retry Save (or Undo, which saves first) asks when a change that couldn't be saved earlier (a disk error kept it on screen) would now replace values another program saved to project.json since.",
+  },
+  "history.conflict.retry.body": {
+    text: "Another program changed the same values while this change waited to be saved. Saving it now replaces theirs.",
+    slot: "description",
+    note: "Line under 'Save over their change?'. 'This change' is the user's or an agent's change that a disk error kept unsaved; 'another program' is an editor or tool that saved project.json meanwhile.",
+  },
+  "history.conflict.retry.body.agent": {
+    text: "Another program changed the same values while the agent’s change waited to be saved. Saving it now replaces theirs.",
+    slot: "description",
+    note: "Line under 'Save over their change?' when the waiting change is an AI agent's, not the user's: a disk error kept it unsaved, and an editor or tool saved project.json meanwhile.",
+  },
+  "history.conflict.retry.action.agent": {
+    text: "Save Agent’s",
+    slot: "button",
+    note: "Button of 'Save over their change?' when the waiting change is an AI agent's: writes the agent's change over the other program's values. Next to 'Keep Theirs'.",
+  },
+  "history.conflict.retry.action": {
+    text: "Save Mine",
+    slot: "button",
+    note: "Button of 'Save over their change?': writes the waiting change over the other program's values. Next to 'Keep Theirs'.",
+  },
+  "history.conflict.retry.leave": {
+    text: "Keep Theirs",
+    slot: "button",
+    note: "Cancel button of 'Save over their change?': the waiting change is taken back (Redo can put it back) and the other program's values stay.",
+  },
+  "history.conflict.leave": {
+    text: "Keep Both",
+    slot: "button",
+    note: "Cancel button of 'Undo both changes?': nothing is undone, both changes stay.",
+  },
+  "history.redo.changedSince": {
+    text: "Couldn't redo: the same values changed after the undo",
+    slot: "toast",
+    note: "Toast when Redo is refused: after the undo, someone else (an AI agent, another program, or the user on the other track) changed one of the values the redo would set. Nothing changed.",
   },
 } as const satisfies Record<string, StringEntry>;

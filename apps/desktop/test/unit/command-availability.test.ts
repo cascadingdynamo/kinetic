@@ -58,6 +58,8 @@ const TABLE: Readonly<Record<string, Row>> = {
   "app.settings.import": free,
   "app.undo": needs, // the project's history
   "app.redo": needs,
+  "history.undoOthers": needs, // the other track of the project's history
+  "history.redoOthers": needs,
   "settings.open.*": free, // Project-tab settings are hidden by their when without a project
   // File (commands/project.ts)
   "file.new": free, // the start screen's main button
@@ -65,6 +67,7 @@ const TABLE: Readonly<Record<string, Row>> = {
   "file.close": needs,
   "file.revealFolder": needs,
   "file.openRecent.*": free,
+  "project.retrySave": needs, // writes the open project's unsaved changes
   // Playback and the Preview's view (panels/preview/commands.ts): all act on the project's video
   "playback.toggle": needs,
   "playback.stepBack": needs,

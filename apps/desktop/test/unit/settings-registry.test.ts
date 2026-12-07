@@ -310,6 +310,7 @@ describe("the core settings", () => {
       ["kinetic.output.reportIncludeSystem", "user", "boolean", true, "live", "ask"],
       ["kinetic.preview.safeZones.showOptional", "user", "boolean", true, "live", "allowed"],
       ["kinetic.preview.safeZones.lastSet", "project-local", "json", null, "live", "allowed"],
+      ["kinetic.project.snapshotsKept", "project-local", "number", 30, "live", "ask"],
       ["kinetic.preview.scrubBar.show", "user", "boolean", false, "live", "allowed"],
     ]);
     expect(uiScale.kind).toEqual({ type: "number", min: 0.8, max: 2, step: 0.01, unit: "%" });
@@ -343,6 +344,7 @@ describe("the core settings", () => {
       "kinetic.output.reportIncludeSystem": ["crash report", "graphics", "operating system"],
       "kinetic.preview.safeZones.showOptional": ["safe zones", "hatching", "overlay"],
       "kinetic.preview.safeZones.lastSet": undefined,
+      "kinetic.project.snapshotsKept": ["backup", "history", "restore"],
       "kinetic.preview.scrubBar.show": ["scrub bar", "time ruler", "timeline", "playhead"],
     });
   });
@@ -362,6 +364,7 @@ describe("the core settings", () => {
       ["preview", "app"],
       ["output", "app"],
       ["video", "project"],
+      ["snapshots", "project"],
     ]);
     for (const tab of ["app", "project"]) {
       const orders = CORE_SECTIONS.filter((s) => s.tab === tab).map((s) => s.order);

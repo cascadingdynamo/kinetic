@@ -11,7 +11,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { rename as realRename } from "node:fs/promises";
+import { link as realLink, lstat as realLstat, rename as realRename } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -26,6 +26,7 @@ import {
 } from "../../src/main/keyed-file.js";
 import {
   addRecent,
+  checkPlainJson,
   clampBounds,
   SettingsService,
   SettingsStores,
@@ -972,6 +973,58 @@ describe("a settings file that can't be read", () => {
     expect(readdirSync(dir).sort()).toEqual(["settings.json"]);
   });
 
+  it("a move aside where links aren't allowed never renames over a name it couldn't look at (EIO)", async () => {
+    writeFileSync(file(), original);
+    writeFileSync(`${file()}.unreadable`, "kept");
+    const io = ioOf({
+      link: async () => {
+        throw Object.assign(new Error("no links"), { code: "EPERM" });
+      },
+      lstat: async () => {
+        throw Object.assign(new Error("flaky"), { code: "EIO" });
+      },
+    });
+    await expect(
+      moveToFree(io, file(), (n) => `${file()}.unreadable${n === 1 ? "" : `.${n}`}`),
+    ).rejects.toThrow("flaky");
+    expect(readFileSync(`${file()}.unreadable`, "utf8")).toBe("kept");
+    expect(readFileSync(file(), "utf8")).toBe(original);
+  });
+
+  it("moving the file back never renames over a name it couldn't look at (EIO) (#253)", async () => {
+    writeFileSync(join(dir, "settings.json.backup"), good);
+    writeFileSync(file(), original);
+    // the backup's write fails, and meanwhile something takes the file's name; links aren't
+    // allowed back there and a look at the name fails: the file there is kept, the moved one
+    // stays aside
+    let failed = false;
+    const r = await onPlatform("linux", () =>
+      load({
+        ...refusing("EACCES"),
+        rename: async (from: string, to: string) => {
+          if (from.endsWith(".tmp")) {
+            failed = true;
+            writeFileSync(file(), "newer");
+            throw Object.assign(new Error("io"), { code: "EIO" });
+          }
+          return realRename(from, to);
+        },
+        link: async (from: string, to: string) => {
+          if (failed && to === file())
+            throw Object.assign(new Error("no links"), { code: "EPERM" });
+          return realLink(from, to);
+        },
+        lstat: async (path: string) => {
+          if (failed && path === file()) throw Object.assign(new Error("flaky"), { code: "EIO" });
+          return realLstat(path);
+        },
+      }),
+    );
+    expect(r.notice).toEqual({ key: "settings.notice.backupUnsaved" });
+    expect(readFileSync(file(), "utf8")).toBe("newer");
+    expect(readFileSync(`${file()}.unreadable`, "utf8")).toBe(original);
+  });
+
   it("a read refused for a moment (a scanner, EBUSY) is tried again, and then loads", async () => {
     writeFileSync(file(), original);
     let refused = 0;
@@ -1082,4 +1135,15 @@ describe("a settings file that can't be read", () => {
     },
     10_000,
   );
+});
+
+describe("checkPlainJson", () => {
+  it("refuses a value nested far too deep with that reason, never overflowing (#263)", () => {
+    const n = 100_000;
+    const deep = JSON.parse(`${'{"a":'.repeat(n)}1${"}".repeat(n)}`) as unknown;
+    expect(() => checkPlainJson(deep, 1 << 30, "acme.a.b")).toThrow(
+      /^acme\.a\.b: the value is nested too deep \(over 998 levels\) \(at a\.a/,
+    );
+    expect(() => checkPlainJson({ a: [1] }, 1024, "acme.a.b")).not.toThrow();
+  });
 });

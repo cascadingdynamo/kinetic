@@ -1,0 +1,174 @@
+/**
+ * Outside edits in the real app (plan Task 19, Review Focus 2): the app's own writes and another
+ * program's saves of project.json, interleaved. Each of the app's writes is one `you` entry and
+ * never an outside one; each outside save reaches the history (alone or with the next), touches
+ * only what that program changed, and nothing is lost. Run under load by
+ * `test:integration:stress` (the reloads then land anywhere among the writes).
+ */
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { migrateText } from "@kinetic/project";
+import { afterEach, describe, expect, it } from "vitest";
+import { REAL_IO, renameWithRetry } from "../../src/main/atomic-file.js";
+import { copyExample } from "../helpers/example.js";
+import { INTEGRATION_TIMEOUT_MS } from "../helpers/test-timeouts.js";
+import { type AppHarness, launchApp, slowWritesMs } from "./app-harness.js";
+import { removeTestDir, runCli } from "./electron-harness.js";
+
+let app: AppHarness | undefined;
+const temps: string[] = [];
+afterEach(async () => {
+  await app?.quit();
+  app = undefined;
+  for (const d of temps.splice(0)) removeTestDir(d);
+});
+
+const OWN = "test.own.n";
+
+/** A copy of hello-short (upgraded to the current format, with the app's pref), opened in a fresh window;
+    its project.json path, document and bytes as opened. */
+async function openCopy(): Promise<{
+  file: string;
+  doc: { prefs: Record<string, number> };
+  original: Buffer;
+  a: AppHarness;
+}> {
+  const dir = mkdtempSync(join(tmpdir(), "kinetic-outside-"));
+  temps.push(dir);
+  const proj = join(dir, "hello-short");
+  copyExample(proj);
+  const file = join(proj, "project.json");
+  const v2 = migrateText(readFileSync(file, "utf8"));
+  if ("problem" in v2) throw new Error(v2.problem.message);
+  // the app's pref there from the start, so each of its writes changes that one value
+  const doc = JSON.parse(v2.text);
+  doc.prefs = { [OWN]: -1 };
+  writeFileSync(file, `${JSON.stringify(doc, null, 2)}\n`);
+  const original = readFileSync(file);
+  app = await launchApp({ size: [1280, 800] });
+  await app.ui(`window.kinetic.project.open(${JSON.stringify(proj)}).then(() => 0)`);
+  await app.waitFor("!!window.__kineticPreview.store.getState().project", {
+    label: "the project opened",
+  });
+  return { file, doc, original, a: app };
+}
+
+/**
+ * Another program's save, as editors make it: the whole document written to a temp file, renamed
+ * into place, again for a moment while the target is busy (Windows: a scanner or the indexer
+ * holding the file the app just wrote; editors retry as the app's own writes do). The test keeps
+ * the document itself (the app's own value in it as the app wrote it), so nothing reads the file
+ * while the app may be writing it.
+ */
+async function saveOutside(file: string, doc: object): Promise<void> {
+  writeFileSync(`${file}.tmp`, `${JSON.stringify(doc, null, 2)}\n`);
+  await renameWithRetry(REAL_IO, `${file}.tmp`, file);
+}
+
+type Seen = { by: string; track: string; title?: string; touched: { path: string[] }[] };
+const ENTRIES = "window.__kineticTest.history.entries()";
+const ROUNDS = 12;
+/**
+ * The first test's bound: the runner's, plus what its ROUNDS project writes, one after another,
+ * add in the slow-disk mode (KINETIC_SLOW_IO, which the launch checks the app takes).
+ */
+const ROUNDS_TIMEOUT_MS =
+  INTEGRATION_TIMEOUT_MS + slowWritesMs(ROUNDS, Number(process.env.KINETIC_SLOW_IO || 0));
+
+describe("outside edits", () => {
+  it(
+    "own write never becomes an outside entry under load",
+    async () => {
+      const { file, doc, a } = await openCopy();
+      for (let i = 0; i < ROUNDS; i++) {
+        // the app's write has landed when its answer comes; the outside save follows at once,
+        // before the reload the write asked for, or after it, as the load decides
+        await a.ui(
+          `window.__kineticTest.history.applyBatch([{ type: "setProjectPref", payload: { id: ${JSON.stringify(OWN)}, value: ${i} } }], { by: "you" })`,
+        );
+        doc.prefs[OWN] = i;
+        doc.prefs[`test.outside.k${i}`] = i;
+        await saveOutside(file, doc);
+      }
+      const keys = Array.from({ length: ROUNDS }, (_, i) => `test.outside.k${i}`);
+      // every outside save reaches the history: the last one with the reload its watch asks for
+      await a.waitFor(
+        `${ENTRIES}.filter((e) => e.by === "outside").flatMap((e) => e.touched.map((t) => t.path[1])).includes(${JSON.stringify(keys.at(-1))})`,
+        { label: "the last outside save in the history", timeoutMs: 30_000 },
+      );
+      await a.whenSettled();
+      const seen = (await a.ui(ENTRIES)) as Seen[];
+      const mine = seen.filter((e) => e.by === "you");
+      const theirs = seen.filter((e) => e.by === "outside");
+      expect(mine).toHaveLength(ROUNDS);
+      expect(mine.every((e) => e.track === "you")).toBe(true);
+      expect(mine.flatMap((e) => e.touched)).toEqual(
+        Array.from({ length: ROUNDS }, () => ({ path: ["prefs", OWN] })),
+      );
+      expect(theirs.every((e) => e.track === "others")).toBe(true);
+      expect(theirs.length).toBeGreaterThan(0);
+      expect(theirs.length).toBeLessThanOrEqual(ROUNDS);
+      // only what the other program changed, each of its saves once, none of the app's writes
+      expect(theirs.flatMap((e) => e.touched.map((t) => t.path.join("."))).sort()).toEqual(
+        keys.map((k) => `prefs.${k}`).sort(),
+      );
+      const prefs = JSON.parse(readFileSync(file, "utf8")).prefs;
+      expect(prefs[OWN]).toBe(ROUNDS - 1);
+      for (const [i, k] of keys.entries()) expect(prefs[k]).toBe(i);
+    },
+    ROUNDS_TIMEOUT_MS,
+  );
+
+  it("kinetic apply with the project open is one entry of its agent on others, which Undo takes back", async () => {
+    const { file, original, a } = await openCopy();
+    await a.whenSettled();
+    const dir = mkdtempSync(join(tmpdir(), "kinetic-apply-"));
+    temps.push(dir);
+    const batch = join(dir, "batch.json");
+    writeFileSync(
+      batch,
+      JSON.stringify({
+        label: "Name the chart",
+        calls: [
+          { type: "setClipMeta", payload: { clip: "chart", name: "Chart" } },
+          { type: "setProjectPref", payload: { id: "test.cli.applied", value: 1 } },
+        ],
+      }),
+    );
+    const r = await runCli(["apply", join(file, ".."), batch, "--as", "Claude", "--json"], {
+      cwd: dir,
+      env: { KINETIC_DIAGNOSTICS_DIR: join(dir, "diagnostics") },
+    });
+    expect(r.code, r.stderr).toBe(0);
+    await a.waitFor(`${ENTRIES}.some((e) => e.by === "agent:Claude")`, {
+      label: "the agent's entry",
+      timeoutMs: 30_000,
+    });
+    await a.whenSettled();
+    const seen = (await a.ui(ENTRIES)) as Seen[];
+    // the agent's, by name, on the others track: never another program's save
+    expect(seen.filter((e) => e.by === "outside")).toEqual([]);
+    const theirs = seen.filter((e) => e.by === "agent:Claude");
+    expect(theirs).toHaveLength(1);
+    expect(theirs[0]).toMatchObject({ track: "others", title: "Name the chart" });
+    expect(theirs[0]?.touched.map((t) => t.path.join(".")).sort()).toEqual(
+      ["name", "prefs.test.cli.applied"].sort(),
+    );
+    await a.ui("window.__kineticTest.history.undo('others')");
+    await a.whenSettled();
+    expect(readFileSync(file).equals(original)).toBe(true);
+  });
+
+  it("undo of an outside save puts back the bytes from before", async () => {
+    const { file, doc, original, a } = await openCopy();
+    await a.whenSettled();
+    await saveOutside(file, { ...doc, prefs: { ...doc.prefs, "test.outside.one": 1 } });
+    await a.waitFor(`${ENTRIES}.some((e) => e.by === "outside")`, {
+      label: "the outside entry",
+    });
+    await a.ui("window.__kineticTest.history.undo('others')");
+    await a.whenSettled();
+    expect(readFileSync(file).equals(original)).toBe(true);
+  });
+});

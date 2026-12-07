@@ -4,6 +4,12 @@
  */
 import { describe, expect, it } from "vitest";
 import { setTopLevelMember } from "../src/index.js";
+import {
+  insertElementAt,
+  removeElementAt,
+  replaceElementAt,
+  setMemberAt,
+} from "../src/json-edit.js";
 
 function ok(r: { text: string } | { problem: string }): string {
   if ("problem" in r) throw new Error(`unexpected problem: ${r.problem}`);
@@ -149,8 +155,14 @@ describe("setTopLevelMember", () => {
   });
 
   it("refuses a value that is not plain JSON", () => {
-    for (const v of [Number.NaN, Number.POSITIVE_INFINITY, new Date(0), { a: undefined }, -0])
+    for (const v of [Number.NaN, Number.POSITIVE_INFINITY, new Date(0), { a: undefined }])
       expect(problem(setTopLevelMember("{}", "prefs", v))).toBeTruthy();
+  });
+
+  it("writes -0 as -0, which reads back as -0 (#264)", () => {
+    const out = ok(setTopLevelMember("{}", "prefs", { a: [-0] }));
+    expect(out).toBe('{"prefs": {"a": [-0]}}');
+    expect(Object.is(JSON.parse(out).prefs.a[0], -0)).toBe(true);
   });
 
   it("keeps an own __proto__ key as data", () => {
@@ -177,5 +189,105 @@ describe("setTopLevelMember", () => {
 
     const deep = `{"a": ${"[".repeat(5000)}${"]".repeat(5000)}, "b": 1}`;
     expect(ok(setTopLevelMember(deep, "b", 2))).toBe(deep.replace('"b": 1', '"b": 2'));
+  });
+});
+
+describe("array edits: insertElementAt, removeElementAt, replaceElementAt", () => {
+  const track = (id: string) => ({ id, name: id.toUpperCase(), kind: "visual", clips: [] });
+  const withTracks = (ids: string[]) => ({ ...body, tracks: ids.map(track) });
+  /** Each regular layout, as a function of the document (the result must be the same layout). */
+  const layouts: Record<string, (d: object) => string> = {
+    "2-space LF": (d) => `${JSON.stringify(d, null, 2)}\n`,
+    "4-space LF": (d) => `${JSON.stringify(d, null, 4)}\n`,
+    tabs: (d) => `${JSON.stringify(d, null, "\t")}\n`,
+    "CRLF 2-space": (d) => `${JSON.stringify(d, null, 2).replaceAll("\n", "\r\n")}\r\n`,
+    "BOM, no final newline": (d) => `\uFEFF${JSON.stringify(d, null, 2)}`,
+    "one line": (d) => JSON.stringify(d),
+  };
+
+  for (const [name, write] of Object.entries(layouts)) {
+    it(`inserts first, in the middle and last, in the file's own layout (${name})`, () => {
+      const start = write(withTracks(["a", "c"]));
+      expect(ok(insertElementAt(start, ["tracks"], 0, track("z")))).toBe(
+        write(withTracks(["z", "a", "c"])),
+      );
+      expect(ok(insertElementAt(start, ["tracks"], 1, track("b")))).toBe(
+        write(withTracks(["a", "b", "c"])),
+      );
+      expect(ok(insertElementAt(start, ["tracks"], 2, track("d")))).toBe(
+        write(withTracks(["a", "c", "d"])),
+      );
+    });
+
+    it(`inserts into an empty array and next to a single item (${name})`, () => {
+      expect(ok(insertElementAt(write(withTracks([])), ["tracks"], 0, track("a")))).toBe(
+        write(withTracks(["a"])),
+      );
+      expect(ok(insertElementAt(write(withTracks(["a"])), ["tracks"], 1, track("b")))).toBe(
+        write(withTracks(["a", "b"])),
+      );
+      expect(ok(insertElementAt(write(withTracks(["b"])), ["tracks"], 0, track("a")))).toBe(
+        write(withTracks(["a", "b"])),
+      );
+    });
+
+    it(`removes the first, a middle and the last item, and the only one (${name})`, () => {
+      const start = write(withTracks(["a", "b", "c"]));
+      expect(ok(removeElementAt(start, ["tracks"], 0))).toBe(write(withTracks(["b", "c"])));
+      expect(ok(removeElementAt(start, ["tracks"], 1))).toBe(write(withTracks(["a", "c"])));
+      expect(ok(removeElementAt(start, ["tracks"], 2))).toBe(write(withTracks(["a", "b"])));
+      expect(ok(removeElementAt(write(withTracks(["a"])), ["tracks"], 0))).toBe(
+        write(withTracks([])),
+      );
+    });
+
+    it(`replaces an item in its own layout, and edits a member inside an item (${name})`, () => {
+      const start = write(withTracks(["a", "b"]));
+      const b2 = { ...track("b"), name: "Other", locked: true };
+      expect(ok(replaceElementAt(start, ["tracks"], 1, b2))).toBe(
+        write({ ...body, tracks: [track("a"), b2] }),
+      );
+      expect(ok(setMemberAt(start, ["tracks", 0, "name"], "Renamed"))).toBe(
+        write({ ...body, tracks: [{ ...track("a"), name: "Renamed" }, track("b")] }),
+      );
+    });
+  }
+
+  it("prints a new item on one line like its one-line neighbours, with their spacing", () => {
+    const text =
+      '{\n  "assets": [\n    { "id": "a", "path": "a.png" },\n    { "id": "b", "path": "b.png" }\n  ]\n}\n';
+    const out = ok(insertElementAt(text, ["assets"], 2, { id: "c", path: "c.png" }));
+    expect(inserted(text, out)).toBe(',\n    { "id": "c", "path": "c.png" }');
+    expect(ok(insertElementAt(text, ["assets"], 0, { id: "z", path: "z.png" }))).toBe(
+      '{\n  "assets": [\n    { "id": "z", "path": "z.png" },\n    { "id": "a", "path": "a.png" },\n    { "id": "b", "path": "b.png" }\n  ]\n}\n',
+    );
+  });
+
+  it("keeps a one-line value on one line when it is replaced", () => {
+    const text = '{\n  "settings": { "width": 1, "height": 2 },\n  "x": 1\n}\n';
+    expect(ok(setMemberAt(text, ["settings"], { height: 2, width: 3 }))).toBe(
+      '{\n  "settings": { "height": 2, "width": 3 },\n  "x": 1\n}\n',
+    );
+  });
+
+  it("removes an item and puts it back as the same bytes in a hand-spaced array", () => {
+    const text = '{"xs": [ 1 ,  2 ,  3 ]}';
+    const out = ok(removeElementAt(text, ["xs"], 1));
+    expect(out).toBe('{"xs": [ 1 ,  3 ]}');
+    expect(ok(insertElementAt(out, ["xs"], 1, 2))).toBe(text);
+  });
+
+  it("refuses a place that isn't there", () => {
+    const text = '{"xs": [1], "o": {}}';
+    expect(problem(insertElementAt(text, ["xs"], 3, 1))).toMatch(/No place 3/);
+    expect(problem(removeElementAt(text, ["xs"], 1))).toMatch(/No item 1/);
+    expect(problem(replaceElementAt(text, ["xs"], 4, 1))).toMatch(/No item 4/);
+    expect(problem(insertElementAt(text, ["o"], 0, 1))).toMatch(/No list/);
+    expect(problem(insertElementAt(text, ["nope"], 0, 1))).toMatch(/nope/);
+    expect(problem(setMemberAt(text, ["xs", 0, "a"], 1))).toMatch(/No object/);
+  });
+
+  it("refuses a key written twice in an object on the way to the item", () => {
+    expect(problem(setMemberAt('{"xs": [{"a": 1, "a": 2}]}', ["xs", 0, "a"], 3))).toMatch(/twice/);
   });
 });

@@ -104,6 +104,9 @@ export interface MenuProps {
   fixedSide?: boolean;
   /** The item the keyboard starts on when the menu opens from the keyboard (default 0). */
   start?: number;
+  /** The control that opened it (a menu bar title): a press on it doesn't close the menu, so
+      its own click can (a second click on the title closes the menu, as native menus do). */
+  opener?: HTMLElement | null;
 }
 
 const EDGE = 4;
@@ -123,6 +126,7 @@ export function Menu({
   align = "start",
   fixedSide = false,
   start = 0,
+  opener,
 }: MenuProps) {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; top: number; maxHeight: number } | null>(null);
@@ -213,7 +217,8 @@ export function Menu({
   useEffect(() => {
     if (inline) return;
     const away = (e: PointerEvent) => {
-      if (!ref.current?.contains(e.target as Node)) onClose();
+      const at = e.target as Node;
+      if (!ref.current?.contains(at) && !opener?.contains(at)) onClose();
     };
     window.addEventListener("pointerdown", away, true);
     window.addEventListener("blur", onClose);
@@ -221,7 +226,7 @@ export function Menu({
       window.removeEventListener("pointerdown", away, true);
       window.removeEventListener("blur", onClose);
     };
-  }, [onClose, inline]);
+  }, [onClose, inline, opener]);
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     setKeys(true);

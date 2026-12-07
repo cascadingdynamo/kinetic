@@ -5,6 +5,9 @@
  * - `confirm({ title, body?, action, variant? })` answers true (the action's button) or false
  *   (Cancel, Escape, the X). For anything that is not an undoable edit (Reset All, an import,
  *   files, snapshots). It has no `askSetting`: it always asks (a type test pins that).
+ * - `ask({ title, body?, action, cancel })` answers "action", "cancel" (the safe button) or
+ *   "dismiss" (Escape, the X): for a question whose safe button is itself a choice ("Keep
+ *   Theirs"), where closing it must mean "not now".
  * - `confirmEdit({ ..., edit, askSetting? })`: the confirmed thing is an edit that goes through
  *   the undo history, so Ctrl+Z takes it back. `edit` is the history's own `OperationCall`, which
  *   `confirmEdit` applies with `applyOp` when confirmed: nothing else can be passed, so an edit
@@ -16,7 +19,8 @@
  * dialog still busy (`settledAnswer`).
  *
  * Nothing needs mounting: the first call makes its own host in the page. One question at a time
- * (a second call waits for the first). Cancel has the focus first, so a stray Enter or Space does
+ * (a second call waits for the first), except one asked while a shown question's action runs: it
+ * is shown at once, over the busy one, never queued behind it (`question-queue.ts`). Cancel has the focus first, so a stray Enter or Space does
  * nothing; Enter acts on the focused button only.
  *
  * "Don't ask again" appears only on `confirmEdit`, i.e. only for edits that Ctrl+Z can undo.
@@ -40,6 +44,7 @@ import { getValue } from "../../settings/registry.js";
 import { beginWork } from "../../settled.js";
 import { ConfirmDialog, type ConfirmDialogProps } from "./ConfirmDialog.js";
 import { holdClose } from "./close-guard.js";
+import { createQuestionQueue } from "./question-queue.js";
 import type { Text } from "./text.js";
 
 /** Something to say once the question has closed (its modal made the rest of the page inert,
@@ -167,24 +172,30 @@ export type ConfirmEditOptions = Omit<ConfirmOptions, "run" | "busy" | "afterwar
   askSetting?: AskSetting;
 };
 
-let root: Root | null = null;
-let last: Promise<unknown> = Promise.resolve();
+/** A host per depth (`question-queue.ts`): a question asked inside another's action is shown in
+    its own host, after the other's, so its modal dialog is on top. */
+const hosts: { root: Root; el: HTMLElement }[] = [];
+const queue = createQuestionQueue();
 /** Each question is a new one: its box starts unticked, whatever the last one left. */
 let asked = 0;
 
-function host(): Root {
-  if (root) return root;
+function host(depth: number): { root: Root; el: HTMLElement } {
+  const had = hosts[depth];
+  if (had) return had;
   const el = document.createElement("div");
   el.dataset.confirmHost = "";
   document.body.append(el);
-  root = createRoot(el);
-  return root;
+  const made = { root: createRoot(el), el };
+  hosts[depth] = made;
+  return made;
 }
 
 /** How a question was answered: the action or not, the box, what to say once it has closed, and
     the action's error. */
 interface Answer {
   yes: boolean;
+  /** Closed by Escape or the X, not by a button. */
+  dismissed?: boolean;
   ticked: boolean;
   says: SayStep[];
   error?: unknown;
@@ -192,12 +203,15 @@ interface Answer {
 
 /** The open question: it keeps its own box. */
 function Question({
+  depth,
   options,
   optionLabel,
   open,
   onAnswer,
   onClosed,
 }: {
+  /** Its depth (`question-queue.ts`): its action's questions go over it. */
+  depth: number;
   options: ConfirmOptions;
   optionLabel: Text<"label"> | undefined;
   open: boolean;
@@ -211,7 +225,10 @@ function Question({
   const confirmed = async () => {
     if (!run) return onAnswer({ yes: true, ticked, says: [] });
     try {
-      const says = await settledAnswer({ run, afterwards }, ticked, setPhase);
+      // a question the action asks is shown over this one, never queued behind it
+      const says = await queue.duringAction(depth, () =>
+        settledAnswer({ run, afterwards }, ticked, setPhase),
+      );
       onAnswer({ yes: true, ticked, says });
     } catch (error) {
       onAnswer({ yes: true, ticked, says: [], error: error ?? new Error("failed") });
@@ -239,24 +256,35 @@ function Question({
       }
       onConfirm={() => void confirmed()}
       onCancel={() => onAnswer({ yes: false, ticked: false, says: [] })}
+      onDismiss={() => onAnswer({ yes: false, ticked: false, says: [], dismissed: true })}
     />
   );
 }
 
 /** Shows the question; resolves with the answer once the dialog has closed (so the focus is back
     and the page behind it is no longer inert before the caller acts or anything is said). */
-async function show(options: ConfirmOptions, optionLabel?: Text<"label">): Promise<Answer> {
-  const r = host();
+async function show(
+  depth: number,
+  options: ConfirmOptions,
+  optionLabel?: Text<"label">,
+): Promise<Answer> {
+  const { root: r, el } = host(depth);
   const key = ++asked;
   // while it is open, whatever opened it can't close; a close attempt brings it forward
   const release = holdClose(() => {
-    const host = document.querySelector("[data-confirm-host]");
-    if (!host?.contains(document.activeElement))
-      host?.querySelector<HTMLElement>("[data-confirm-cancel]")?.focus();
+    if (!el.contains(document.activeElement))
+      el.querySelector<HTMLElement>("[data-confirm-cancel]")?.focus();
   });
   const answer = await new Promise<Answer>((resolve) => {
     r.render(
-      <Question key={key} options={options} optionLabel={optionLabel} open onAnswer={resolve} />,
+      <Question
+        key={key}
+        depth={depth}
+        options={options}
+        optionLabel={optionLabel}
+        open
+        onAnswer={resolve}
+      />,
     );
   });
   release();
@@ -264,6 +292,7 @@ async function show(options: ConfirmOptions, optionLabel?: Text<"label">): Promi
     r.render(
       <Question
         key={key}
+        depth={depth}
         options={options}
         optionLabel={optionLabel}
         open={false}
@@ -286,20 +315,31 @@ function sayAll(says: readonly SayStep[]): void {
   }
 }
 
-/** One question at a time. */
-function queued<T>(run: () => Promise<T>): Promise<T> {
-  const mine = last.then(run);
-  last = mine.catch(() => {});
-  return mine;
+/** One question at a time (on its depth: see `question-queue.ts`). */
+function queued<T>(run: (depth: number) => Promise<T>): Promise<T> {
+  return queue.enqueue(run);
 }
 
 /** Asks `options.title`; resolves true when the action is chosen, false for anything else. */
 export function confirm(options: ConfirmOptions): Promise<boolean> {
-  return queued(async () => {
-    const { yes, error, says } = await show(options, options.afterwards?.label);
+  return queued(async (depth) => {
+    const { yes, error, says } = await show(depth, options, options.afterwards?.label);
     if (error !== undefined) throw error;
     sayAll(says);
     return yes;
+  });
+}
+
+/** Asks `options.title` telling the safe button ("cancel") from closing the question ("dismiss":
+    Escape, the X), for a question whose safe button is itself a choice. */
+export function ask(
+  options: Omit<ConfirmOptions, "run" | "busy" | "afterwards">,
+): Promise<"action" | "cancel" | "dismiss"> {
+  return queued(async (depth) => {
+    const { yes, dismissed } = await show(depth, options);
+    if (yes) return "action";
+    if (dismissed) return "dismiss";
+    return "cancel";
   });
 }
 
@@ -308,17 +348,22 @@ export function confirm(options: ConfirmOptions): Promise<boolean> {
     can't gate something else. */
 export function confirmEdit(options: ConfirmEditOptions): Promise<void> {
   const { edit, by = "you", askSetting: def, ...question } = options;
-  return queued(async () => {
+  return queued(async (depth) => {
+    // the edit and the saved box run as this question's action: a question they ask (a setting
+    // guard's) is shown over it, never queued behind it on this line, which waits for them
     if (def !== undefined && getValue(def.id) === false) {
-      await applyOp(edit, by);
+      await queue.duringAction(depth, () => applyOp(edit, by));
       return;
     }
     const { yes, ticked } = await show(
+      depth,
       question,
       def !== undefined ? t("kit.confirm.dontAsk") : undefined,
     );
     if (!yes) return;
-    if (ticked && def) await saveSetting(def, false);
-    await applyOp(edit, by);
+    await queue.duringAction(depth, async () => {
+      if (ticked && def) await saveSetting(def, false);
+      await applyOp(edit, by);
+    });
   });
 }

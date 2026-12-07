@@ -1,7 +1,8 @@
 /** The app-level commands. Later tasks register their own (playback, layout, ...) the same way. */
 
 import { t } from "../../shared/strings/index.js";
-import { canRedo, canUndo, redo, undo } from "../history.js";
+import { type Conflict, canRedo, canUndo, redo, setConflictChooser, undo } from "../history.js";
+import { ask, type confirm } from "../look/kit/confirm.js";
 import { registerCommandEntries } from "../palette/commands-provider.js";
 import { registerSettingCommands, registerSettingEntries } from "../settings/palette.js";
 import { restartKinetic, sayRestartFailed } from "../settings/restart.js";
@@ -17,6 +18,30 @@ import { type Command, commandStatesChanged, registerCommand } from "./registry.
  * window dragged to a new size sends many, and each answer would be a round trip to main).
  */
 let fullScreen = false;
+/**
+ * The question Undo asks when the other track changed the same values since (Undo Both, Keep
+ * Both), or a Retry Save asks when another program saved values a kept change would write over
+ * (Save Mine, Keep Theirs).
+ */
+export function conflictQuestion(c: Conflict): Parameters<typeof confirm>[0] {
+  if (c.kind === "retry") {
+    // the kept change is the user's, or an agent's (the others' track): never "mine" then
+    const agent = c.track !== "you";
+    return {
+      title: t("history.conflict.retry.title"),
+      body: agent ? t("history.conflict.retry.body.agent") : t("history.conflict.retry.body"),
+      action: agent ? t("history.conflict.retry.action.agent") : t("history.conflict.retry.action"),
+      cancel: t("history.conflict.retry.leave"),
+    };
+  }
+  return {
+    title: t("history.conflict.title"),
+    body: c.track === "you" ? t("history.conflict.body.you") : t("history.conflict.body.others"),
+    action: t("history.conflict.action"),
+    cancel: t("history.conflict.leave"),
+  };
+}
+
 /** How long the window must stop resizing before main is asked again. */
 const RESIZE_SETTLE_MS = 150;
 export const isFullScreen = (): boolean => fullScreen;
@@ -167,8 +192,9 @@ export function registerDefaultCommands(): () => void {
       category: "Edit",
       shortcut: "Ctrl+Z",
       needsProject: true,
-      when: canUndo,
-      run: undo,
+      // your own changes only: agents' and other programs' are the other track (below)
+      when: () => canUndo("you"),
+      run: () => undo("you"),
     },
     {
       id: "app.redo",
@@ -183,11 +209,47 @@ export function registerDefaultCommands(): () => void {
       // the Windows convention, harmless elsewhere
       altShortcuts: ["Ctrl+Y"],
       needsProject: true,
-      when: canRedo,
-      run: redo,
+      when: () => canRedo("you"),
+      run: () => redo("you"),
+    },
+    {
+      // the other track: changes by AI agents and other programs (spec §4.3, two tracks)
+      id: "history.undoOthers",
+      get title() {
+        return t("command.history.undoOthers");
+      },
+      get does() {
+        return t("command.history.undoOthers.does");
+      },
+      category: "Edit",
+      shortcut: "Ctrl+Alt+Z",
+      needsProject: true,
+      when: () => canUndo("others"),
+      run: () => undo("others"),
+    },
+    {
+      id: "history.redoOthers",
+      get title() {
+        return t("command.history.redoOthers");
+      },
+      get does() {
+        return t("command.history.redoOthers.does");
+      },
+      category: "Edit",
+      shortcut: "Ctrl+Alt+Shift+Z",
+      needsProject: true,
+      when: () => canRedo("others"),
+      run: () => redo("others"),
     },
   ];
   const offs = defs.map(registerCommand);
+  // Undo asks before it takes back the other track's later change to the same values
+  offs.push(
+    setConflictChooser(async (c) => {
+      const a = await ask(conflictQuestion(c));
+      return a === "action" ? true : a === "dismiss" ? "dismissed" : false;
+    }),
+  );
   // the palette lists every command through its commands provider (ui/palette/)
   offs.push(registerCommandEntries());
   // one command per setting (Settings group), following the registry, drawn in the palette by

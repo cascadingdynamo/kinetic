@@ -9,11 +9,18 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ANIMATIONS_DONE, type AppHarness, INPUT_WAIT_MS, launchApp } from "./app-harness.js";
+import {
+  ANIMATIONS_DONE,
+  type AppHarness,
+  EXAMPLE_PROJECT,
+  INPUT_WAIT_MS,
+  launchApp,
+} from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
 
 const desktopDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
-const example = join(desktopDir, "..", "..", "examples", "hello-short");
+/** This file's copy of the example (the app writes .kinetic/ into what it opens). */
+const example = EXAMPLE_PROJECT;
 
 let app: AppHarness | undefined;
 const temps: string[] = [];
@@ -152,6 +159,8 @@ describe("a project that won't open, with the start screen up", () => {
     await until(app, `!${START}`);
     await app.ui("window.__kineticTest.api.runCommand('file.close').then(() => 0)");
     await until(app, `${START} && !!document.querySelector('.k-start-recent-item')`);
+    // the open's snapshot runs on after the close: on Windows its open files hold the folder
+    await app.snapshotsTaken();
     renameSync(dir, `${dir}-renamed`);
     const before = await app.ui(PLACES);
     await app.ui("document.querySelector('.k-start-recent-item').focus(), 0");
@@ -175,6 +184,8 @@ describe("a project that won't open, with the start screen up", () => {
     await until(app, `!${START}`);
     await app.ui("window.__kineticTest.api.runCommand('file.close').then(() => 0)");
     await until(app, `${START} && !!document.querySelector('.k-start-recent-item')`);
+    // the open's snapshot runs on after the close: on Windows its open files hold the folder
+    await app.snapshotsTaken();
     renameSync(dir, `${dir}-renamed`);
     const RECTS = `JSON.stringify(['.k-start-recent-item', '.k-start-recent-list'].map(s => { const r = document.querySelector(s).getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round); }))`;
     const before = await app.ui(RECTS);

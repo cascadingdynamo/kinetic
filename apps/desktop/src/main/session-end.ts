@@ -17,6 +17,11 @@ export interface SessionEndDeps {
   flushProjectPrefs(): void;
   /** Writes the log lines still in memory. Synchronous. */
   flushDiagnostics(): void;
+  /** How many project changes the page keeps unsaved (a disk error): they can't be written now
+      (the page can't run), so the log says so. */
+  keptChanges?: () => number;
+  /** Writes a log line (kept in memory until `flushDiagnostics`). */
+  log?: (message: string, data: Record<string, unknown>) => void;
 }
 
 /** On Windows, ends the session cleanly when the user logs off or shuts down. */
@@ -31,7 +36,20 @@ export function handleSessionEnd(d: SessionEndDeps): void {
  * doesn't skip the others. All done when it returns. Never throws.
  */
 export function endSession(d: Omit<SessionEndDeps, "platform" | "window">): void {
-  for (const step of [d.markCleanExit, d.flushSettings, d.flushProjectPrefs, d.flushDiagnostics]) {
+  const keptLine = () => {
+    const count = d.keptChanges?.() ?? 0;
+    if (count > 0)
+      d.log?.("Ending: project changes not saved to project.json (Windows session end)", {
+        count,
+      });
+  };
+  for (const step of [
+    d.markCleanExit,
+    d.flushSettings,
+    d.flushProjectPrefs,
+    keptLine,
+    d.flushDiagnostics,
+  ]) {
     try {
       step();
     } catch {

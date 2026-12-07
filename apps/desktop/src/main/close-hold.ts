@@ -9,6 +9,8 @@
 import type { BrowserWindow, WebContents } from "electron";
 
 const held = new WeakSet<WebContents>();
+/** How many project changes each page keeps unsaved (a disk error), as it last told. */
+const kept = new WeakMap<WebContents, number>();
 /** The system (logout, shutdown, Ctrl+C) has asked the app to end: nothing is held any more. */
 let systemQuit = false;
 
@@ -27,10 +29,19 @@ export function systemQuitting(): boolean {
   return systemQuit;
 }
 
-/** The page says whether a question is open. */
-export function setCloseHeld(wc: WebContents, on: boolean): void {
+/** The page says whether a question is open (or changes are unsaved), and how many project
+    changes a disk error keeps unsaved (for the Windows session end's log, `keptChanges`). */
+export function setCloseHeld(wc: WebContents, on: boolean, unsaved = 0): void {
   if (on) held.add(wc);
   else held.delete(wc);
+  kept.set(wc, unsaved);
+}
+
+/** How many project changes `win`'s page last said it keeps unsaved (0 when gone). */
+export function keptChanges(win: BrowserWindow): number {
+  if (win.isDestroyed()) return 0;
+  const wc = win.webContents;
+  return wc.isDestroyed() ? 0 : (kept.get(wc) ?? 0);
 }
 
 /**

@@ -57,15 +57,15 @@ export default defineComponent<{
     highlightColor: p.color({ default: "#ff5a36" }),
     trackColor: p.color({ default: "#ffffff10" }),
     // Clip frames before the first row appears.
-    delayFrames: p.int({ min: 0, default: 15, animatable: false }),
+    delayFrames: p.int({ unit: "frames", min: 0, default: 15, animatable: false }),
     // Frames between one row's start and the next.
-    staggerFrames: p.int({ min: 0, default: 36, animatable: false }),
+    staggerFrames: p.int({ unit: "frames", min: 0, default: 36, animatable: false }),
     // Frames a bar takes to grow to its full length.
-    barGrowFrames: p.int({ min: 1, default: 30, animatable: false }),
+    barGrowFrames: p.int({ unit: "frames", min: 1, default: 30, animatable: false }),
     // How a bar grows; smoothOut is a long ease-out (fast start, gentle landing).
     growEasing: p.select({ options: EASINGS, default: "smoothOut" }),
     // How a row's rank and label fade in when the row starts.
-    revealFrames: p.int({ min: 1, default: 10, animatable: false }),
+    revealFrames: p.int({ unit: "frames", min: 1, default: 10, animatable: false }),
     revealEasing: p.select({ options: EASINGS, default: "easeOutCubic" }),
     revealOrder: p.select({ options: ["bottom-up", "top-down"], default: "bottom-up" }),
   },

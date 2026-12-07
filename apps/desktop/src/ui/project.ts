@@ -8,7 +8,14 @@ import type { OpenFailure, ProjectPayload } from "../shared/bridge.js";
 import { type OpenCause, ProjectError } from "../shared/project-error.js";
 import { t, type UiText, userText } from "../shared/strings/index.js";
 import { reportFailure } from "./command-errors.js";
-import { clearHistory, readBeforeLatestWrite } from "./history.js";
+import { sendDiag } from "./diagnostics.js";
+import {
+  clearHistory,
+  gatePayload,
+  recordOutside,
+  subscribeHistory,
+  unsavedCount,
+} from "./history.js";
 import type { ToastTone } from "./look/kit/Toast.js";
 import { appendOutput } from "./output/log.js";
 import {
@@ -17,6 +24,7 @@ import {
   setLocalValues,
   setProjectValues,
 } from "./settings/registry.js";
+import { confirmLoseUnsaved } from "./shell/unsaved-ending.js";
 import { allProblems, useStore } from "./store.js";
 
 // ---- recent projects (a copy of settings.recent, refreshed after every open or close) ----
@@ -138,12 +146,18 @@ export function failOpenRequest(r: Omit<OpenFailure, "ok">): void {
   failOpen("file.open", t("command.file.open"), r);
 }
 
+/** Opens the page asked for that haven't answered: an open payload meanwhile is expected. */
+let opening = 0;
+
 /** Opens a project folder. Resolves true when it opened. `slot`: where on the start screen. */
 export async function openProjectFolder(
   dir: string,
   slot: StartSlot = "actions",
 ): Promise<boolean> {
   clearStartFailure();
+  // opening another project closes this one: changes a disk error kept unsaved ask first
+  if (!(await confirmLoseUnsaved("close"))) return false;
+  opening++;
   try {
     const r = await window.kinetic.project.open(dir);
     if (!r.ok) failOpen("file.open", t("command.file.open"), r, slot, dir);
@@ -152,6 +166,7 @@ export async function openProjectFolder(
     reportFailure({ id: "file.open", title: t("command.file.open") }, e);
     return false;
   } finally {
+    opening--;
     void refreshRecent();
   }
 }
@@ -169,6 +184,7 @@ export async function chooseAndOpenProject(): Promise<void> {
 }
 
 export async function closeProject(): Promise<void> {
+  if (!(await confirmLoseUnsaved("close"))) return;
   await window.kinetic.project.close();
   clearHistory();
   clearProjectValues();
@@ -179,16 +195,24 @@ export async function closeProject(): Promise<void> {
 /**
  * The window's title: the project's name and Kinetic's, marked while the project is read-only
  * (a lasting state, as office apps mark a read-only document; it wins, since a newer file isn't
- * checked) or has errors.
+ * checked), has changes a disk error kept unsaved (plan Task 20; the status bar's badge says the
+ * same) or has errors.
  */
-export const titleFor = (name: string | null, hasErrors = false, readOnly = false): string =>
+export const titleFor = (
+  name: string | null,
+  hasErrors = false,
+  readOnly = false,
+  unsaved = false,
+): string =>
   name === null
     ? t("app.name")
     : readOnly
       ? t("app.window.titleReadOnly", { project: userText(name) })
-      : hasErrors
-        ? t("app.window.titleErrors", { project: userText(name) })
-        : t("app.window.title", { project: userText(name) });
+      : unsaved
+        ? t("app.window.titleUnsaved", { project: userText(name) })
+        : hasErrors
+          ? t("app.window.titleErrors", { project: userText(name) })
+          : t("app.window.title", { project: userText(name) });
 
 /**
  * The one toast after a payload: only a failure (the folder is gone, or a broken change is not
@@ -229,10 +253,33 @@ async function loadLocalPrefs(dir: string): Promise<void> {
 export function connectProject(): () => void {
   const { project: bridge, window: win } = window.kinetic;
   const offError = bridge.onError(failOpenRequest);
+  // a folder the app was asked to open (a second launch): opened as the user's own Open is
+  const offRequested = bridge.onOpenRequested?.((dir) => void openProjectFolder(dir)) ?? (() => {});
   const offPayload = bridge.onPayload((p) => {
-    // a newly opened project starts with an empty history and its own project-local prefs
+    // every open goes through the page's own (it asks about unsaved changes first): one it
+    // didn't ask for would drop them unasked, so it is logged
+    if (p.reason === "open" && opening === 0 && unsavedCount() > 0)
+      sendDiag({
+        type: "log",
+        payload: {
+          t: new Date().toISOString(),
+          level: "warn",
+          proc: "ui",
+          msg: "An open the page didn't ask for dropped unsaved project changes",
+          data: { count: unsavedCount() },
+        },
+      });
+    // a newly opened project starts with an empty history
+    if (p.reason === "open") clearHistory();
+    // the payload filter (spec §4.3): a payload read before the newest answered write is dropped,
+    // and the changes main hasn't answered yet stay on what it read
+    gatePayload(p, show);
+  });
+  // another program's save: one entry on the others track (plan Task 19)
+  const offOutside = bridge.onOutside(recordOutside);
+  function show(p: ProjectPayload): void {
+    // ... and its own project-local prefs
     if (p.reason === "open") {
-      clearHistory();
       clearProjectValues();
       // what its restart settings are using: the values it opened with
       markProjectOpen(p.prefs ?? {}, p.localPrefs);
@@ -241,9 +288,7 @@ export function connectProject(): () => void {
       if (p.localPrefs) setLocalValues(p.localPrefs);
       else void loadLocalPrefs(p.dir);
     }
-    // a payload read before the newest write (an Undo the page already shows) has older prefs;
-    // the reload main sends after that write brings them
-    if (p.prefs && !readBeforeLatestWrite(p.writes)) setProjectValues(p.prefs);
+    if (p.prefs) setProjectValues(p.prefs);
     useStore.getState().applyPayload(p);
     if (p.reason === "open") clearStartFailure();
     // Marks where a project began within this run (clearing the panel doesn't touch the run file).
@@ -251,28 +296,38 @@ export function connectProject(): () => void {
       appendOutput({ level: "info", source: "Project", text: `Opened ${p.name}` });
     for (const text of reloadLines(p)) appendOutput({ level: "info", source: "Project", text });
     const said = reloadToast(p);
-    if (said) useStore.getState().toast(said.text, said.tone);
+    // a gone folder a failed write already said (its toast is up) is one event: one toast
+    const saidByWrite =
+      p.reason === "gone" && useStore.getState().toasts.some((x) => x.key === "project.write.gone");
+    if (said && !saidByWrite) useStore.getState().toast(said.text, said.tone);
     void refreshRecent();
-  });
+  }
   const titleOf = (s: ReturnType<typeof useStore.getState>): string =>
     titleFor(
       s.project?.name ?? null,
       allProblems(s).some((p) => p.severity === "error"),
       // the same check as the badge's and the Preview notice's, so the three never disagree
       s.project?.load.readOnly === "newer-version",
+      unsavedCount() > 0,
     );
   let shown = titleOf(useStore.getState());
   void win.setTitle(shown).catch(() => {});
-  const offStore = useStore.subscribe((s) => {
-    const title = titleOf(s);
+  const retitle = () => {
+    const title = titleOf(useStore.getState());
     if (title === shown) return;
     shown = title;
     void win.setTitle(title).catch(() => {});
-  });
+  };
+  const offStore = useStore.subscribe(retitle);
+  // the unsaved state lives in the history, not the store
+  const offHistory = subscribeHistory(retitle);
   void refreshRecent();
   return () => {
     offStore();
+    offHistory();
     offPayload();
+    offOutside();
     offError();
+    offRequested();
   };
 }

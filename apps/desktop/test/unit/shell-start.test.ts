@@ -32,6 +32,7 @@ vi.mock("../../src/ui/command-errors.js", () => ({
 }));
 vi.mock("../../src/ui/output/events.js", () => ({
   watchChecksForOutput: step("watchChecksForOutput"),
+  watchMainForOutput: step("watchMainForOutput"),
 }));
 vi.mock("../../src/ui/output/status.js", () => ({
   registerOutputStatus: step("registerOutputStatus"),
@@ -89,6 +90,7 @@ describe("shell start", () => {
     expect(calls).toEqual(
       expect.arrayContaining([
         "watchChecksForOutput",
+        "watchMainForOutput",
         "settings.notice",
         "settings.onNotice",
         "installKeyHandler",
@@ -100,6 +102,7 @@ describe("shell start", () => {
     "startPlayback",
     "installKeyHandler",
     "watchChecksForOutput",
+    "watchMainForOutput",
     "settings.notice",
     "settings.onNotice",
   ])("sends no smoke signal when %s throws", (name) => {
@@ -132,6 +135,7 @@ describe("shell start", () => {
     // any extension starts, so an extension can't take their keys
     expect(calls).not.toContain("off registerDefaultCommands");
     expect(calls).toContain("off settings.onNotice");
+    expect(calls).toContain("off watchMainForOutput");
   });
 });
 

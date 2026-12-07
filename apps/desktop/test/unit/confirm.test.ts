@@ -105,6 +105,36 @@ describe("confirmEdit and its askSetting", () => {
     ).resolves.toBeUndefined();
     expect(applyOp).toHaveBeenCalledWith(EDIT, "you");
   });
+  it("a question the edit asks is not queued behind confirmEdit's own: no deadlock (review)", async () => {
+    await setValue(ASK.id, false);
+    const inner = { type: "setProjectPref", payload: { id: "kinetic.test.y", value: 2 } } as never;
+    // the edit asks again (as a setting guard would), and waits for that answer
+    applyOp.mockImplementationOnce(async () => {
+      await confirmEdit({
+        title: text("Inner?"),
+        action: text("Do"),
+        edit: inner,
+        askSetting: ASK,
+      });
+      return true;
+    });
+    const outer = confirmEdit({
+      title: text("Delete 3 clips?"),
+      action: text("Delete"),
+      edit: EDIT,
+      askSetting: ASK,
+    });
+    let stuck: ReturnType<typeof setTimeout> | undefined;
+    const deadlock = new Promise<never>((_, no) => {
+      stuck = setTimeout(
+        () => no(new Error("deadlock: the inner question waited for the outer")),
+        1000,
+      );
+    });
+    await Promise.race([outer, deadlock]).finally(() => clearTimeout(stuck));
+    expect(applyOp.mock.calls.map((c) => c[0])).toEqual([EDIT, inner]);
+  });
+
   it("only defineAskSetting makes an askSetting: another setting is a type error", () => {
     const plain: BooleanSetting = ASK;
     const never = () =>

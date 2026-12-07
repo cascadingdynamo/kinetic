@@ -402,7 +402,7 @@ describe("go to frame: review fixes", () => {
     await vi.waitFor(async () => expect(await editing(a)).toBe(false), { timeout: INPUT_WAIT_MS });
 
     await a.ui(
-      `window.__kineticPreview.store.setState((s) => ({ project: { ...s.project, durationFrames: 100000 } }))`,
+      `window.__kineticPreview.store.setState((s) => ({ project: { ...s.project, length: 100000 } }))`,
     );
     press(a, "G");
     await vi.waitFor(async () => expect(await editing(a)).toBe(true), { timeout: INPUT_WAIT_MS });

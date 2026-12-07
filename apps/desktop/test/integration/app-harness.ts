@@ -8,7 +8,8 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { KeyboardInputEvent, MouseInputEvent, MouseWheelInputEvent } from "electron";
-import { expect } from "vitest";
+import { afterAll, expect } from "vitest";
+import { copyExample, removeExampleCopy } from "../helpers/example.js";
 import { type QuitAnswer, startDriver, withNotes } from "./electron-harness.js";
 import { inputOrder } from "./input-order.js";
 import { charOf, type KeyModifier, keyFor } from "./key-chars.js";
@@ -27,16 +28,11 @@ export function newProfileDir(): string {
   return mkdtempSync(join(parent, "profile-"));
 }
 
-/** A project folder to open at launch, for tests that need the editor (not the start screen). */
-export const EXAMPLE_PROJECT = join(
-  dirname(fileURLToPath(import.meta.url)),
-  "..",
-  "..",
-  "..",
-  "..",
-  "examples",
-  "hello-short",
-);
+/** A project folder to open at launch, for tests that need the editor (not the start screen):
+    this test file's own copy of the example (`copyExample`), never the repo's, removed after the
+    file. A test that changes it makes its own copy. */
+export const EXAMPLE_PROJECT = copyExample();
+afterAll(() => removeExampleCopy(EXAMPLE_PROJECT));
 
 export type AppInput = MouseInputEvent | MouseWheelInputEvent | KeyboardInputEvent;
 
@@ -161,6 +157,29 @@ export const INPUT_WAIT_MS = 10_000;
  * loaded machine. Like INPUT_WAIT_MS, it only decides how long a real failure takes to report.
  */
 export const OPEN_WAIT_MS = 20_000;
+
+/**
+ * The file steps a snapshot of a project like the examples takes, one after another (about 35:
+ * the .kinetic folders, a look, size and read of each component, a folder look and write of
+ * each copy, the rename, the prune), with room: each is slowed in the slow-disk mode.
+ */
+export const SNAPSHOT_STEPS = 50;
+
+/**
+ * The file steps one project write takes, one after another (about 15: the folder look, the write
+ * lock's file and its check, the read, the access checks, the temp file and its mode, the read
+ * before the rename, the rename, the lock's release), with room: each is slowed in the slow-disk
+ * mode.
+ */
+export const PROJECT_WRITE_STEPS = 20;
+
+/**
+ * How much longer `writes` project writes take in the slow-disk mode (`slowMs` each file step,
+ * `app.slowIoMs()`): what a bound that waits them out adds. 0 on a normal disk.
+ */
+export function slowWritesMs(writes: number, slowMs: number): number {
+  return writes * PROJECT_WRITE_STEPS * slowMs;
+}
 
 /**
  * The bound on a launched page's first drawn frame: `launchApp` waits for it before it returns
@@ -351,6 +370,16 @@ export interface AppHarness {
   desktopName(): Promise<string | null>;
   /** How long the app's file steps wait first (its slow-disk mode, from KINETIC_SLOW_IO); 0 when off. */
   slowIoMs(): Promise<number>;
+  /**
+   * Resolves once every project snapshot asked for so far has ended (the open's own runs on after
+   * the open, and after its project closed; `whenSettled()` does not wait for it). Before a test
+   * reads the snapshots folder or moves the project's folder (on Windows, open files hold it).
+   * Bound: OPEN_WAIT_MS (what an open writes) plus, in the slow-disk mode, `SNAPSHOT_STEPS` slowed
+   * steps.
+   */
+  snapshotsTaken(): Promise<void>;
+  /** Lets go every safe zones library read `libraryDelayMs` holds ("hold"), and later ones. */
+  releaseLibraryReads(): Promise<void>;
   /** On: every settings file write waits at a gate until off, as on a stalled disk (#182); for a
       test that holds a write at quit. `file` (settings.json, say): only that file's writes. */
   holdWrites(on: boolean, file?: string): Promise<void>;
@@ -378,6 +407,9 @@ export interface AppHarness {
   /** Closes the window with no question open, as its close button does, and waits for the app
       to quit by itself (the last window gone quits it). */
   closeToQuit(): Promise<void>;
+  /** Runs `js` in the page (an act that should end the app: a question's Quit button) and waits
+      for the app to exit by itself. */
+  endsBy(js: string): Promise<void>;
   /** Kills the app without letting it quit (as a crash or a power cut would). */
   kill(): Promise<void>;
   /** The app's own quit; resolves with how often the window was hidden by then (the ending
@@ -426,8 +458,9 @@ export async function launchApp(o: {
   /** The file settings export and import use instead of a dialog (test hooks only). */
   settingsFile?: string;
   /** Reads of the safe zones library answer this much later (a slow disk): the first read waits
-      the first value, each later one the next, the last repeating. */
-  libraryDelayMs?: number[];
+      the first value, each later one the next, the last repeating. "hold": that read waits until
+      `releaseLibraryReads()`, however long the launch took. */
+  libraryDelayMs?: (number | "hold")[];
   /** Test of the harness only: its GPU process is held this long at its start (Linux). */
   gpuHoldMs?: number;
   /** Test of the harness only: JS run in the page before the launch waits for its first frame. */
@@ -591,6 +624,14 @@ export async function launchApp(o: {
     async slowIoMs() {
       return await driver.call<number>({ cmd: "slowIoMs" });
     },
+    async snapshotsTaken() {
+      const timeoutMs =
+        OPEN_WAIT_MS + SNAPSHOT_STEPS * (await driver.call<number>({ cmd: "slowIoMs" }));
+      await driver.call({ cmd: "snapshotsTaken", timeoutMs });
+    },
+    async releaseLibraryReads() {
+      await driver.call({ cmd: "releaseLibraryReads" });
+    },
     async holdWrites(on, file) {
       await driver.call({ cmd: "holdWrites", on, ...(file !== undefined ? { file } : {}) });
     },
@@ -637,6 +678,9 @@ export async function launchApp(o: {
     },
     async closeToQuit() {
       await driver.closeToQuit();
+    },
+    async endsBy(js) {
+      await driver.endsBy(() => evalUi(js));
     },
     async kill() {
       await driver.kill();
@@ -691,6 +735,29 @@ export async function launchApp(o: {
     throw e instanceof Error ? withNotes(e, notes) : e;
   }
   return harness;
+}
+
+/**
+ * Skips a test that needs its window at the size it asked for (`size`, window pixels) when the
+ * window came out smaller: Windows fits a window to its screen, and the Windows CI runner's is
+ * 1024x768, so a 1280x800 window there is narrower, and at Interface Size 2x half that again.
+ * Linux tests run on a 2600x1700 virtual display: there a smaller window is a broken setup, so
+ * the test goes on and fails by its own checks. Measured on the page (its CSS size times the
+ * zoom), so it may be called at any Interface Size.
+ */
+export async function needsFullSize(
+  a: Pick<AppHarness, "ui" | "zoom">,
+  size: readonly [number, number],
+  ctx: { skip: (note?: string) => void },
+): Promise<void> {
+  const zoom = await a.zoom();
+  const inner = (await a.ui("[window.innerWidth, window.innerHeight]")) as [number, number];
+  const got = inner.map((n) => Math.round(n * zoom));
+  const shrunk = (got[0] ?? 0) < size[0] - 1 || (got[1] ?? 0) < size[1] - 1;
+  if (shrunk && process.platform === "win32")
+    ctx.skip(
+      `the window came out ${got[0]}x${got[1]}, smaller than the ${size[0]}x${size[1]} asked for`,
+    );
 }
 
 /**

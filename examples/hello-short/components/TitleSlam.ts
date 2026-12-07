@@ -38,22 +38,22 @@ export default defineComponent<{
     // Subtitle text color (drawn on the accent box).
     ink: p.color({ default: "#140e2b" }),
     // The title shrinks from slamScale to 1 and lands at clip frame slamFrames.
-    slamFrames: p.int({ min: 1, default: 8, animatable: false }),
+    slamFrames: p.int({ unit: "frames", min: 1, default: 8, animatable: false }),
     slamScale: p.number({ min: 1, default: 1.8, animatable: false }),
     // easeInQuad accelerates into the "impact".
     slamEasing: p.select({ options: EASINGS, default: "easeInQuad" }),
     // Frames of camera shake after the impact.
-    shakeFrames: p.int({ min: 1, default: 12, animatable: false }),
+    shakeFrames: p.int({ unit: "frames", min: 1, default: 12, animatable: false }),
     // The subtitle's highlight box wipes in from wipeStartFrame over wipeFrames.
-    wipeStartFrame: p.int({ min: 0, default: 12, animatable: false }),
-    wipeFrames: p.int({ min: 1, default: 14, animatable: false }),
+    wipeStartFrame: p.int({ unit: "frames", min: 0, default: 12, animatable: false }),
+    wipeFrames: p.int({ unit: "frames", min: 1, default: 14, animatable: false }),
     wipeEasing: p.select({ options: EASINGS, default: "smoothOut" }),
     // The kicker fades and rises in from kickerStartFrame over kickerFrames.
-    kickerStartFrame: p.int({ min: 0, default: 20, animatable: false }),
-    kickerFrames: p.int({ min: 1, default: 12, animatable: false }),
+    kickerStartFrame: p.int({ unit: "frames", min: 0, default: 20, animatable: false }),
+    kickerFrames: p.int({ unit: "frames", min: 1, default: 12, animatable: false }),
     kickerEasing: p.select({ options: EASINGS, default: "easeOutCubic" }),
     // Length and easing of the exit at the end of the clip.
-    exitFrames: p.int({ min: 1, default: 14, animatable: false }),
+    exitFrames: p.int({ unit: "frames", min: 1, default: 14, animatable: false }),
     exitEasing: p.select({ options: EASINGS, default: "easeInCubic" }),
   },
   // The text once it has landed (bounds have no time, so the slam and exit are not in it): the

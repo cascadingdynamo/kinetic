@@ -1,7 +1,9 @@
 /**
  * Slider: pick a number in a range by dragging. A native range input with a label above and an
  * optional hint below. `onChange` runs on every move (apply it live); `onCommit` runs once the
- * user lets go: pointer up, key up or leaving the slider (save it there). `valueText` is what a
+ * user lets go: pointer up, key up or leaving the slider (save it there); with
+ * `keysCommit={false}` (a change that asks first: one question per edit, not per arrow press) key
+ * presses only move it, and it commits on pointer up or when focus leaves. `valueText` is what a
  * screen reader says ("120 percent"). `name` is a fuller accessible name when the visible label
  * leans on a heading ("Interface size" for "Size"); it must contain the label (WCAG 2.5.3).
  * `labelledBy` names it by an element outside it (a settings row's label): no label of its own.
@@ -21,6 +23,8 @@ export interface SliderProps {
   valueText: (v: number) => Text<"aria" | "label">;
   onChange: (v: number) => void;
   onCommit: () => void;
+  /** Whether each key press commits (default); false: only pointer up and leaving it do. */
+  keysCommit?: boolean;
   /** The id of the element that names it (a settings row's label column); its own label and
       hint are not shown then. */
   labelledBy?: string | undefined;
@@ -39,6 +43,7 @@ export function Slider({
   valueText,
   onChange,
   onCommit,
+  keysCommit = true,
   labelledBy,
   describedBy,
 }: SliderProps) {
@@ -64,7 +69,7 @@ export function Slider({
         aria-valuetext={valueText(value)}
         onChange={(e) => onChange(Number(e.target.value))}
         onPointerUp={onCommit}
-        onKeyUp={onCommit}
+        onKeyUp={keysCommit ? onCommit : undefined}
         onBlur={onCommit}
       />
       {hint && labelledBy === undefined && (

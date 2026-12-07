@@ -47,3 +47,9 @@ Applies: `live` takes effect at once, `restart` from the next launch. Row reset:
 ## Video (Project tab)
 
 No settings yet.
+
+## Snapshots (Project tab)
+
+| Setting | Id | Scope | Type | Default | Applies | Row reset | Agent |
+|---|---|---|---|---|---|---|---|
+| Snapshots Kept | `kinetic.project.snapshotsKept` | project-local | number, 1–200, step 1 | 30 | live |  | ask |

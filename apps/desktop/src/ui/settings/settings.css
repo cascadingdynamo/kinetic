@@ -11,27 +11,43 @@
   container-type: inline-size;
 }
 
+/* The section list and the pane. The list is as wide as its longest name (on either tab, so a
+   tab switch moves nothing; SectionList sizeFor) and never narrower than its own width
+   (narrower in a narrow dialog); the pane takes the rest, never less than its rows need. A name
+   is cut only when the window has no room for both, and the list never goes below its narrow
+   width. */
 .k-settings-main {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(var(--k-settings-nav-w-narrow), max-content) minmax(
+      min-content,
+      1fr
+    );
   flex: 1 1 auto;
   min-height: 0;
 }
-
-/* A narrow dialog (it is clamped to the window) narrows the section list and the label column
-   with it, down to their narrow widths, so every row's control keeps room for a segmented
-   choice (its cut segments end in …). From a dialog of about 740px on they are at full width. */
 .k-settings-nav {
-  flex: none;
-  width: clamp(var(--k-settings-nav-w-narrow), 25cqi, var(--k-settings-nav-w));
+  min-width: 0;
   padding: var(--k-space-2);
   overflow-y: auto;
   background: var(--k-panel);
 }
+/* the list's own width, as the least it asks for */
+.k-settings-nav::before {
+  content: "";
+  display: block;
+  width: calc(
+    clamp(var(--k-settings-nav-w-narrow), 25cqi, var(--k-settings-nav-w)) -
+    2 *
+    var(--k-space-2)
+  );
+  max-width: 100%; /* asks for it, never overflows when the list has less */
+  height: 0;
+}
 
 .k-settings-pane {
-  flex: 1 1 auto;
   min-width: 0;
-  padding: var(--k-space-2) var(--k-space-2) var(--k-space-2) var(--k-space-4);
+  /* on the right only the focus ring's room, so the last column ends at the gutter */
+  padding: var(--k-space-2) var(--k-space-1) var(--k-space-2) var(--k-space-4);
   overflow-y: auto;
   scrollbar-gutter: stable;
 }
@@ -48,15 +64,64 @@
   font-weight: var(--k-weight-strong);
 }
 
-/* One row: label | control | badges | reset; every slot always there. */
+/* A section's rows (.k-settings-rows) share one grid: label | value | badges | reset; each row
+   spans it as a subgrid, so every row's columns line up. Its columns never depend on a value:
+   - The label column is as wide as the section's longest label, and at least its own width
+     (narrower in a narrow dialog), so a wide window changes nothing. It gives up room only when
+     the values truly need it (the Length choice at a large Interface Size), never below its
+     narrow width: a label is cut, its tooltip saying it whole, only when the window has no room
+     for both.
+   - The value column takes the rest, never less than its widest row's least width (the Length
+     choice's longest choice).
+   - The badge and reset columns are as wide as the slots the section's rows can ever use: every
+     row keeps each of those slots (empty or not), so a badge or a reset coming and going moves
+     nothing; a slot no row of the section can use takes no room (a Video row has no reset cell).
+     The last one ends at the pane's edge (the pane keeps the focus ring's room). */
+.k-settings-rows {
+  --k-settings-label-col: clamp(var(--k-settings-label-w-narrow), 19cqi, var(--k-settings-label-w));
+  display: grid;
+  grid-template-columns: minmax(var(--k-settings-label-w-narrow), max-content) minmax(
+      min-content,
+      1fr
+    ) auto auto;
+  column-gap: var(--k-space-2);
+}
+/* rows with no reset cell at all (Video's) leave the reset column out */
+.k-settings-rows:not(:has(.k-settings-reset)) {
+  grid-template-columns: minmax(var(--k-settings-label-w-narrow), max-content) minmax(
+      min-content,
+      1fr
+    ) auto;
+}
+.k-settings-rows:not(:has(.k-settings-slot[data-slot="restart"][data-used]))
+  .k-settings-slot[data-slot="restart"],
+.k-settings-rows:not(:has(.k-settings-slot[data-slot="place"][data-used]))
+  .k-settings-slot[data-slot="place"],
+.k-settings-rows:not(:has(.k-settings-slot[data-slot="extension"][data-used]))
+  .k-settings-slot[data-slot="extension"] {
+  display: none;
+}
 .k-settings-row {
   display: grid;
-  grid-template-columns:
-    clamp(var(--k-settings-label-w-narrow), 19cqi, var(--k-settings-label-w))
-    minmax(0, 1fr) calc(3 * var(--k-badge-icon-slot-w)) var(--k-control-h);
-  column-gap: var(--k-space-2);
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
   align-items: start;
   padding: var(--k-space-1) 0;
+}
+/* the label column's own width, as the least its max-content asks for (no change in a wide
+   window); a zero-height item of the grid's first column */
+.k-settings-rows::before {
+  content: "";
+  grid-column: 1;
+  width: var(--k-settings-label-col);
+  max-width: 100%; /* asks for it, never overflows when the column has less */
+  height: 0;
+}
+.k-settings-reset[data-used] {
+  width: var(--k-control-h);
+}
+.k-settings-slot {
+  display: flex;
 }
 .k-settings-label-cell,
 .k-settings-control,
@@ -108,10 +173,11 @@
   min-height: var(--k-control-h);
 }
 
-/* A number: the slider takes the room, the field its fixed width. */
+/* A number: the slider takes the room (never less than its least width, which the label column
+   leaves it), the field its fixed width. */
 .k-settings-number {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) var(--k-settings-number-w);
+  grid-template-columns: minmax(var(--k-settings-slider-min-w), 1fr) var(--k-settings-number-w);
   align-items: center;
   gap: var(--k-space-2);
 }
@@ -133,4 +199,33 @@
 }
 .k-settings-row:not(:hover, :focus-within) .k-settings-reset {
   visibility: hidden;
+}
+
+/* The Video section's editable rows: quiet number boxes (the kit's InlineNumber), Size's two with
+   × between them, all of fixed width, so a value never moves anything. */
+.k-settings-facts {
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+}
+.k-settings-size {
+  display: flex;
+  align-items: center;
+  gap: var(--k-space-1);
+  min-width: 0;
+}
+/* Length (#273): two rows in the value column at every width and Interface Size, from the
+   left edge the other rows' values start at: the choice (as wide as its longest choice), and
+   under it the time box. Both keep their width whatever is chosen, so a change moves nothing. */
+.k-settings-length {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--k-space-1);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.k-settings-by {
+  color: var(--k-dim);
 }

@@ -15,9 +15,13 @@ import { describe, expect, it, vi } from "vitest";
 import {
   type FileIo,
   ioOf,
+  jsonFileText,
   numberedName,
+  parseJsonText,
+  placeAtFree,
   REAL_IO,
   slowIo,
+  unlinkWithRetry,
   writeTextAtomic,
 } from "../../src/main/atomic-file.js";
 
@@ -236,5 +240,126 @@ describe("REAL_IO.rmdir", () => {
     const rmdir = vi.fn(async () => {});
     await slowIo(ioOf({ rmdir }), 1).rmdir("/d");
     expect(rmdir).toHaveBeenCalledWith("/d");
+  });
+});
+
+describe("unlinkWithRetry", () => {
+  const withPlatform = async <T>(platform: string, fn: () => Promise<T>): Promise<T> => {
+    const was = Object.getOwnPropertyDescriptor(process, "platform") as PropertyDescriptor;
+    Object.defineProperty(process, "platform", { value: platform });
+    try {
+      return await fn();
+    } finally {
+      Object.defineProperty(process, "platform", was);
+    }
+  };
+  const refusing = (code: string, times = Number.POSITIVE_INFINITY) => {
+    let n = 0;
+    const unlink = vi.fn(async () => {
+      if (n++ < times) throw Object.assign(new Error(code), { code });
+    });
+    return unlink;
+  };
+
+  it.each(["EACCES", "EPERM"])(
+    "off Windows %s means not allowed: it fails at once, with no wait (48A re-review N5)",
+    async (code) => {
+      const unlink = refusing(code);
+      await withPlatform("linux", async () => {
+        await expect(unlinkWithRetry(ioOf({}), "/x/y", unlink)).rejects.toThrow(code);
+      });
+      expect(unlink).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each(["EACCES", "EPERM"])("on Windows %s is a scanner's hold: tried again", async (code) => {
+    const unlink = refusing(code, 2);
+    await withPlatform("win32", () => unlinkWithRetry(ioOf({}), "/x/y", unlink));
+    expect(unlink).toHaveBeenCalledTimes(3);
+  });
+
+  it("EBUSY is tried again everywhere", async () => {
+    const unlink = refusing("EBUSY", 1);
+    await withPlatform("linux", () => unlinkWithRetry(ioOf({}), "/x/y", unlink));
+    expect(unlink).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("placeAtFree", () => {
+  const fail = (code: string) => async () => {
+    throw Object.assign(new Error(code), { code });
+  };
+  const inDir = async (fn: (dir: string, from: string, to: string) => Promise<void>) => {
+    const dir = mkdtempSync(join(tmpdir(), "kinetic-place-"));
+    try {
+      const from = join(dir, "from.json");
+      writeFileSync(from, "mine");
+      await fn(dir, from, join(dir, "to.json"));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  const names = (dir: string) => ["from.json", "to.json"].filter((n) => existsSync(join(dir, n)));
+
+  it("places the file under the free name and leaves only that name (hard link, then by name)", async () => {
+    for (const link of [true, false]) {
+      await inDir(async (dir, from, to) => {
+        expect(await placeAtFree(REAL_IO, from, to, { link })).toBe("placed");
+        expect(names(dir)).toEqual(["to.json"]);
+        expect(readFileSync(to, "utf8")).toBe("mine");
+      });
+    }
+  });
+
+  it("a name that is taken is never written over: by the link's EEXIST, or a look that finds a file", async () => {
+    // the link's EEXIST answers alone: no look follows it (one that would fail here)
+    for (const io of [ioOf({ lstat: fail("EIO") }), ioOf({ link: fail("EXDEV") })]) {
+      await inDir(async (dir, from, to) => {
+        writeFileSync(to, "theirs");
+        expect(await placeAtFree(io, from, to)).toBe("taken");
+        expect(names(dir)).toEqual(["from.json", "to.json"]);
+        expect(readFileSync(from, "utf8")).toBe("mine");
+        expect(readFileSync(to, "utf8")).toBe("theirs");
+      });
+    }
+  });
+
+  it("a look that fails for another cause (EIO) throws and moves nothing (#253)", async () => {
+    await inDir(async (dir, from, to) => {
+      const rename = vi.fn(REAL_IO.rename);
+      const io = ioOf({ link: fail("EXDEV"), lstat: fail("EIO"), rename });
+      await expect(placeAtFree(io, from, to)).rejects.toThrow("EIO");
+      expect(rename).not.toHaveBeenCalled();
+      expect(names(dir)).toEqual(["from.json"]);
+    });
+  });
+
+  it("when the old name can't be removed, the new one is removed again: never two names", async () => {
+    await inDir(async (dir, from, to) => {
+      await expect(placeAtFree(REAL_IO, from, to, { unlink: fail("EIO") })).rejects.toThrow("EIO");
+      expect(names(dir)).toEqual(["from.json"]);
+      expect(readFileSync(from, "utf8")).toBe("mine");
+    });
+  });
+});
+
+describe("parseJsonText", () => {
+  it("refuses a file nested far too deep as unreadable, never overflowing (#263)", () => {
+    const n = 100_000;
+    expect(() => parseJsonText(`{"a": ${"[".repeat(n)}${"]".repeat(n)}}`)).toThrow(
+      /^The file is nested too deep \(over 1000 levels\) \(at a\.0\./,
+    );
+    expect(() => parseJsonText(`{"a": ${"[".repeat(n)}${"]".repeat(n)}}`)).toThrow(SyntaxError);
+    expect(parseJsonText('\uFEFF{"a": [[1]]}')).toEqual({ a: [[1]] });
+  });
+});
+
+describe("jsonFileText", () => {
+  it("refuses data nested so deep the file wouldn't read again; anything else as written (#263)", () => {
+    const nested = (n: number) => JSON.parse(`{"a": ${"[".repeat(n)}${"]".repeat(n)}}`) as unknown;
+    // the file's root is level 1: 999 arrays under it reach level 1000, the most parseJsonText takes
+    expect(parseJsonText(jsonFileText(nested(999)))).toEqual(nested(999));
+    expect(() => jsonFileText(nested(1000))).toThrow(/^The file would be nested too deep/);
+    expect(jsonFileText({ a: 1 })).toBe('{\n  "a": 1\n}\n');
   });
 });

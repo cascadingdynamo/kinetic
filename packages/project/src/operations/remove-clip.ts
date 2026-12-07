@@ -1,0 +1,39 @@
+import { z } from "zod";
+import { findClip, idField, noClip, withClips } from "./clips.js";
+import type { Operation } from "./types.js";
+
+export interface RemoveClipPayload {
+  clip: string;
+}
+
+/** Removes a clip. The inverse adds it back as it was, at the same place. */
+export const removeClip: Operation<RemoveClipPayload> = {
+  type: "removeClip",
+  about: {
+    summary: "Removes a clip. Undo puts it back, at the same place, with the same ids.",
+    whenToUse: "To take a clip out. To hide it but keep it use setClipMeta with enabled false.",
+    verify: { kind: "frames", why: "Render the frames the clip covered." },
+    fields: { clip: "The id of the clip to remove." },
+    example: { clip: "box" },
+    refusals: [
+      { when: "there is no such clip", payload: { clip: "nope" } },
+      { when: "the clip is on a locked track", payload: { clip: "mark" } },
+    ],
+  },
+  schema: z.object({ clip: idField }) as z.ZodType<RemoveClipPayload>,
+
+  validate(doc, p) {
+    return findClip(doc, p.clip) ? null : noClip(doc, p.clip);
+  },
+
+  apply(doc, p) {
+    const at = findClip(doc, p.clip) as NonNullable<ReturnType<typeof findClip>>;
+    const clips = at.track.clips.filter((_, i) => i !== at.ci);
+    return withClips(doc, new Map([[at.ti, clips]]));
+  },
+
+  invert(before, p) {
+    const at = findClip(before, p.clip) as NonNullable<ReturnType<typeof findClip>>;
+    return { type: "addClip", payload: { track: at.track.id, index: at.ci, clip: at.clip } };
+  },
+};

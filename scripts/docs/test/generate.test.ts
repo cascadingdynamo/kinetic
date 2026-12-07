@@ -1,5 +1,12 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import {
+  getOperation,
+  type Operation,
+  operationTypes,
+  publicOperationTypes,
+  runAbout,
+} from "@kinetic/project";
 import { describe, expect, it } from "vitest";
 import { FACT_NAMES, FACT_PROFILES } from "../../../apps/desktop/src/shared/machine-facts.ts";
 import { CORE_SETTINGS } from "../../../apps/desktop/src/shared/settings/core.ts";
@@ -12,6 +19,7 @@ import {
   machineFactsMarkdown,
   writeGenerated,
 } from "../generate.ts";
+import { operationsMarkdown } from "../operations-doc.ts";
 import { tempRepo } from "./helpers.ts";
 
 const gen = [{ out: "docs/generated/fake.md", generate: async () => "# Fake\n" }];
@@ -145,5 +153,54 @@ describe("machine facts doc", () => {
     ]);
     expect(md).toContain("| Command | `help.sandboxGuide` | `sandbox:off` | ubuntu-based |");
     expect(md).not.toContain("Nothing declares");
+  });
+});
+
+describe("operations.md", () => {
+  it("is registered", () => {
+    expect(generators.map((g) => g.out)).toContain("docs/generated/operations.md");
+  });
+
+  it("lists every public operation with its fields, an example and its real refusal reasons", () => {
+    const text = operationsMarkdown();
+    for (const type of publicOperationTypes()) {
+      const op = getOperation(type) as Operation<unknown>;
+      const at = text.indexOf(`\n## ${type}\n`);
+      expect(at, type).toBeGreaterThan(-1);
+      const next = text.indexOf("\n## ", at + 1);
+      const section = text.slice(at, next < 0 ? undefined : next);
+      for (const field of Object.keys(op.about?.fields ?? {}))
+        expect(section, `${type}.${field}`).toContain(`| \`${field}\` |`);
+      expect(section).toContain(JSON.stringify({ type, payload: op.about?.example }));
+      for (const r of runAbout(op).refusals) expect(section).toContain(`\`${r.reason}\``);
+    }
+  });
+
+  it("never documents an internal operation, but names them as refused", () => {
+    const text = operationsMarkdown();
+    for (const type of operationTypes().filter((t) => !publicOperationTypes().includes(t))) {
+      expect(text).not.toContain(`\n## ${type}\n`);
+      expect(text).toContain(`\`${type}\``);
+    }
+  });
+});
+
+describe("components doc", () => {
+  const doc = () => {
+    const g = generators.find((x) => x.out === "docs/generated/components.md");
+    if (!g) throw new Error("components.md has no generator");
+    return g.generate();
+  };
+
+  it("prints each prop's title, unit and description, and each modifier's summary", async () => {
+    const md = await doc();
+    expect(md).toContain(
+      "| radius | Corner Radius | number | pixels | `0` | min 0 | yes | How round the corners are; 0 keeps them square. |",
+    );
+    expect(md).toContain(
+      "| lineHeight | Line Height | number | multiplier | `1.2` | min 0.5 | yes | The space from one line to the next, as a multiple of the size. |",
+    );
+    expect(md).toContain('| fill | Fill | color | - | `"#ffffff"` | - | yes |');
+    expect(md).toContain("## Shadow\n\nAdds a drop shadow behind everything the clip draws.\n");
   });
 });

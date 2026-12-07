@@ -1,5 +1,6 @@
 export type ProblemCode =
   | "json-syntax"
+  | "json-too-deep"
   | "schema"
   | "unsupported-version"
   | "newer-version"
@@ -21,6 +22,7 @@ export type ProblemCode =
   | "group-single-clip"
   | "unknown-clip"
   | "renamed-v1-key"
+  | "renamed-v2-key"
   | "upgrade-mismatch";
 
 export interface Problem {

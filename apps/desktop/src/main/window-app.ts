@@ -13,7 +13,13 @@ import type { Notice } from "../shared/notices.js";
 import { coreSetting, coreSettings, LANGUAGE_ID } from "../shared/settings/core.js";
 import type { AppState } from "../shared/state-schema.js";
 import { type FileIo, REAL_IO, slowIo, traceIo } from "./atomic-file.js";
-import { beginSystemQuit, closeHeld, holdWindowClose, systemQuitting } from "./close-hold.js";
+import {
+  beginSystemQuit,
+  closeHeld,
+  holdWindowClose,
+  keptChanges,
+  systemQuitting,
+} from "./close-hold.js";
 import {
   clearFatalCrash,
   lastSession,
@@ -557,6 +563,8 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
       });
     },
     flushProjectPrefs: () => handlers.flushProjectPrefs(),
+    keptChanges: () => keptChanges(window),
+    log: (message, data) => diagnostics.log("warn", message, data),
     flushDiagnostics: () => diagnostics.flushSync(),
   });
   currentWindow = window;

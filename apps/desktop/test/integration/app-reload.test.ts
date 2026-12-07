@@ -2,10 +2,11 @@
  * Hot reload in the real window: edit the project on disk and the app keeps its frame, keeps the
  * last good preview when a change is broken, and survives its folder being renamed.
  */
-import { cpSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { copyExample } from "../helpers/example.js";
 import {
   type AppHarness,
   EXAMPLE_PROJECT,
@@ -23,12 +24,10 @@ afterEach(async () => {
   for (const d of temps.splice(0)) removeTestDir(d);
 });
 
-function copyExample(): string {
+function exampleCopy(): string {
   const root = mkdtempSync(join(tmpdir(), "kinetic-reload-"));
   temps.push(root);
-  const dir = join(root, "hello-short");
-  cpSync(EXAMPLE_PROJECT, dir, { recursive: true });
-  return dir;
+  return copyExample(join(root, "hello-short"));
 }
 
 const STORE = "window.__kineticPreview.store.getState()";
@@ -52,7 +51,7 @@ const HASH = `(async () => {
 })()`;
 
 async function openCopy(): Promise<string> {
-  const dir = copyExample();
+  const dir = exampleCopy();
   app = await launchApp({ size: [1280, 800], folder: dir, mode: "hidden" });
   await vi.waitFor(
     async () => expect(await app?.ui(`${STORE}.project?.name`)).toBe("hello-short"),

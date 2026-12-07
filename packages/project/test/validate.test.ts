@@ -265,7 +265,7 @@ describe("validateProject", () => {
   });
 
   it("rejects newer and unsupported versions with a null project", () => {
-    const r = validateProject({ ...minimal(), schemaVersion: 3 }, registry, BUILTIN_MODIFIERS);
+    const r = validateProject({ ...minimal(), schemaVersion: 4 }, registry, BUILTIN_MODIFIERS);
     expect(r.project).toBeNull();
     expect(r.problems[0]?.code).toBe("newer-version");
     const old = validateProject({ ...minimal(), schemaVersion: 0 }, registry, BUILTIN_MODIFIERS);
@@ -325,3 +325,82 @@ function cardRegistry() {
   });
   return new Map([["Card", Card]]);
 }
+
+/**
+ * A file with a schema error still gets the rules pass on the parts that parse (review r3 I1):
+ * a broken member is left out of that pass (a clip, an asset or a track whole; a setting is given a
+ * stand-in), so one bad value can't hide a new rule error elsewhere. The project still doesn't
+ * load; every problem keeps the place it has in the file.
+ */
+describe("a file with a schema error is still checked where it parses (r3 I1)", () => {
+  const errors = (j: Json) =>
+    validateProject(j, registry, BUILTIN_MODIFIERS)
+      .problems.filter((x) => x.severity === "error")
+      .map((x) => [x.code, x.path.join(".")]);
+
+  it("a broken setting doesn't hide a prop of the wrong kind", () => {
+    const j = minimal();
+    (j.settings as Json).fps = "fast";
+    setClips(j, [clip("a", 0, 30, { props: { size: "big" } })]);
+    expect(validateProject(j, registry, BUILTIN_MODIFIERS).project).toBeNull();
+    const found = errors(j);
+    expect(found).toContainEqual(["schema", "settings.fps"]);
+    expect(found.some(([, at]) => at === "tracks.0.clips.0.props.size")).toBe(true);
+  });
+
+  it("a broken clip is left out, and a later clip's problem keeps its place in the file", () => {
+    const j = minimal();
+    setClips(j, [clip("bad", -5, 30), clip("a", 40, 30), clip("b", 50, 30)]);
+    const found = errors(j);
+    expect(found).toContainEqual(["schema", "tracks.0.clips.0.from"]);
+    expect(found).toContainEqual(["clip-overlap", "tracks.0.clips.2"]);
+  });
+
+  // review r3 R-m2: the rules run on every part that parses, by class. A broken member gets a
+  // stand-in and the rest of its clip, track or file is still checked; a whole item is left out
+  // only when the member that says what it is (a track's kind, a clip's component) is broken.
+  it("a broken track member doesn't hide its clips' problems", () => {
+    const j = minimal();
+    setClips(j, [clip("a", 0, 30, { props: { size: "big" } })]);
+    ((j.tracks as Json[])[0] as Json).name = 5;
+    const found = errors(j);
+    expect(found).toContainEqual(["schema", "tracks.0.name"]);
+    expect(found.some(([, at]) => at === "tracks.0.clips.0.props.size")).toBe(true);
+  });
+
+  it("a broken clip start doesn't hide its props' problems", () => {
+    const j = minimal();
+    setClips(j, [clip("a", -3, 30, { props: { size: "big" } })]);
+    const found = errors(j);
+    expect(found).toContainEqual(["schema", "tracks.0.clips.0.from"]);
+    expect(found.some(([, at]) => at === "tracks.0.clips.0.props.size")).toBe(true);
+  });
+
+  it("a broken schemaVersion doesn't turn the rules off", () => {
+    const j = minimal();
+    j.schemaVersion = "3";
+    setClips(j, [clip("a", 0, 30, { props: { size: "big" } })]);
+    const found = errors(j);
+    expect(found).toContainEqual(["schema", "schemaVersion"]);
+    expect(found.some(([, at]) => at === "tracks.0.clips.0.props.size")).toBe(true);
+  });
+
+  it("a start before the video is checked from frame 0: an overlap it makes is seen", () => {
+    const j = minimal();
+    setClips(j, [clip("bad", -5, 60), clip("a", 30, 30)]);
+    const found = errors(j);
+    expect(found).toContainEqual(["schema", "tracks.0.clips.0.from"]);
+    expect(found).toContainEqual(["clip-overlap", "tracks.0.clips.1"]);
+  });
+
+  it("a start that isn't a number makes no overlap of its own, and its value isn't reported twice", () => {
+    const j = minimal();
+    setClips(j, [
+      clip("a", 0, 30),
+      clip("bad", "soon" as unknown as number, 30),
+      clip("b", 30, 30),
+    ]);
+    const found = errors(j);
+    expect(found).toEqual([["schema", "tracks.0.clips.1.from"]]);
+  });
+});

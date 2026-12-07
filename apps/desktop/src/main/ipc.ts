@@ -2,7 +2,14 @@
  * Main-side handlers for every `window.kinetic` call. One `ipcMain.handle` per channel, named
  * `<namespace>:<call>` to match the bridge in shared/bridge.ts. Each feature adds its own block here.
  */
+
 import { dirname, isAbsolute, join } from "node:path";
+import {
+  createOperationContext,
+  type OperationCall,
+  seededContext,
+  type Touched,
+} from "@kinetic/project";
 import {
   BrowserWindow,
   clipboard,
@@ -22,7 +29,15 @@ import {
   formatReportForCopy,
   redactReport,
 } from "../diagnostics/index.js";
-import type { FolderFailure, LastSession, OpenResult, ProjectPayload } from "../shared/bridge.js";
+import type {
+  FolderFailure,
+  LastSession,
+  OpenResult,
+  ProjectBatchMeta,
+  ProjectOutsideChange,
+  ProjectPayload,
+} from "../shared/bridge.js";
+import { CHANGE_BY } from "../shared/change-by.js";
 import { type Notice, sameNotice } from "../shared/notices.js";
 import { type OutputEntry, parseOutputEntry } from "../shared/output-entry.js";
 import { ipcMessage, isProjectError, ProjectError } from "../shared/project-error.js";
@@ -39,13 +54,21 @@ import { type FileIo, REAL_IO } from "./atomic-file.js";
 import { setCloseHeld } from "./close-hold.js";
 import { findClipSource, openInEditor } from "./editor.js";
 import { asWorker, HostDiagnosticsRelay } from "./host-diagnostics.js";
+import { IssuedCalls } from "./issued-calls.js";
 import { listSafeZoneSets } from "./library.js";
 import { showSafeZonesFolder } from "./library-folder.js";
 import { listLocales, loadLocale } from "./locales.js";
+import { operationRecord, outsideRecord } from "./operation-record.js";
 import type { OutputRun } from "./output-log.js";
+import { PageComponentTable } from "./page-component-table.js";
 import { LocalPrefsError, ProjectLocalPrefs } from "./project-local.js";
 import { ProjectSession } from "./project-session.js";
-import { applyProjectOperation, forgetProjectBytes } from "./project-write.js";
+import {
+  applyProjectBatch,
+  forgetProjectBytes,
+  type OutsideChange,
+  outsideExact,
+} from "./project-write.js";
 import {
   addRecent,
   checkPlainJson,
@@ -53,7 +76,10 @@ import {
   MAX_CORE_VALUE_BYTES,
   MAX_ID_LENGTH,
   MAX_STATE_PATCH_BYTES,
+  PROJECT_PAYLOAD,
+  projectPrefProblem,
   type SettingsService,
+  STATE_PATCH,
 } from "./settings.js";
 import {
   DEFAULT_EXPORT_NAME,
@@ -61,6 +87,7 @@ import {
   SettingsTransfer,
   writeExportFile,
 } from "./settings-transfer.js";
+import { listSnapshots, ProjectSnapshots, snapshotsKeptOf } from "./snapshots.js";
 import { createProject, takenNames } from "./templates/create-project.js";
 import { CreatesInFlight } from "./templates/creates-in-flight.js";
 import { readNewProjectRequest } from "./templates/request.js";
@@ -116,6 +143,8 @@ export interface BridgeServices {
     | undefined;
   /** The file-I/O seam the project writer uses (the real one, or the slow-disk mode's). */
   io?: FileIo | undefined;
+  /** The clock the snapshots are timed by (`snapshots.ts`); `Date.now` when left out. */
+  now?: (() => number) | undefined;
   /** The user's Documents folder: New Project's first parent is `<documents>/Kinetic`. */
   documentsDir?: string | undefined;
   /** Where resource templates are read from (`resourceRoot(...)`) and whether that is the
@@ -179,6 +208,8 @@ export interface BridgeHandlers {
    * waiting writes couldn't be saved (a restart then stops).
    */
   flushProjectPrefs(): boolean;
+  /** Resolves once every snapshot of the open project asked for so far has ended (tests). */
+  whenSnapshotsTaken(): Promise<void>;
   dispose(): void;
 }
 
@@ -214,8 +245,9 @@ const CHANNELS = [
   "project:revealFolder",
   "project:openInEditor",
   "project:locateClip",
-  "project:applyOperation",
+  "project:applyBatch",
   "project:localPrefs",
+  "project:snapshotCount",
   "project:setLocalPref",
   "diagnostics:lastSession",
   "diagnostics:dismissLastSession",
@@ -230,6 +262,9 @@ const CHANNELS = [
 
 const MISSING = "This folder doesn't exist";
 
+/** The most a published component description may weigh (plain JSON, UTF-8). */
+const MAX_COMPONENTS_BYTES = 4 * 1024 * 1024;
+
 const UI_SCALE = coreSetting("kinetic.appearance.uiScale", "number");
 const EDITOR = coreSetting("kinetic.editing.editorCommand", "string");
 
@@ -242,7 +277,7 @@ export function checkStatePatch(patch: unknown): Partial<AppState> {
     if (key === "version" || !Object.hasOwn(StateSchema.shape, key))
       throw new Error(`state:update: unknown field ${key}`);
   }
-  checkPlainJson(patch, MAX_STATE_PATCH_BYTES, "state:update");
+  checkPlainJson(patch, MAX_STATE_PATCH_BYTES, "state:update", STATE_PATCH);
   return patch as Partial<AppState>;
 }
 const CLIPBOARD_MAX = 1024 * 1024;
@@ -357,9 +392,14 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     e.sender.setZoomFactor(factor);
   });
   // a question is open in the page: the window's close is held (main/close-hold.ts)
-  ipcMain.handle("window:setCloseHeld", (e, held: unknown) => {
+  ipcMain.handle("window:setCloseHeld", (e, held: unknown, unsaved: unknown) => {
     if (typeof held !== "boolean") throw new Error("window:setCloseHeld expects true or false");
-    setCloseHeld(e.sender, held);
+    if (
+      unsaved !== undefined &&
+      (typeof unsaved !== "number" || !Number.isSafeInteger(unsaved) || unsaved < 0)
+    )
+      throw new Error("window:setCloseHeld: unsaved must be a count");
+    setCloseHeld(e.sender, held, unsaved ?? 0);
   });
   ipcMain.handle("window:setFullScreen", (e, on: unknown) => {
     if (typeof on !== "boolean") throw new Error("window:setFullScreen expects true or false");
@@ -492,6 +532,10 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   let local: Promise<ProjectLocalPrefs> | undefined;
   /** `local` once it has loaded, for the synchronous session-end flush. */
   let localNow: ProjectLocalPrefs | undefined;
+  /** The open project's latest outside saves, by number (`heard` in an undo's meta). */
+  const outsideSaves: { write: number; touched: Touched[] }[] = [];
+  /** The open project's snapshots (plan Task 21): one on open, then before writes when due. */
+  let snapshots: ProjectSnapshots | undefined;
   /** Project writes run one at a time, each reading the file the last one left. */
   let projectWrites: Promise<unknown> = Promise.resolve();
   let lastPayload: ProjectPayload | undefined;
@@ -499,6 +543,11 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   let pending: { dir: string; restore: boolean } | undefined;
   /** Each open takes a number; an open that is no longer the newest when it ends is dropped. */
   let latest = 0;
+  /** The open project's component table, as the page's Preview last published it. */
+  const components = new PageComponentTable();
+  /** The undo calls main answered writes of the open project with: the only internal
+      operations the page may run (#205). */
+  const issued = new IssuedCalls();
 
   const forgetRecent = (dir: string) => {
     const s = services.settings.state.get();
@@ -512,23 +561,58 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     });
   };
 
+  /**
+   * Tells the page of another program's save (plan Task 19): its exact undo's bytes are kept and
+   * its undo call becomes one main issued (#205), then the page records one outside entry.
+   */
+  function publishOutside(c: OutsideChange, wc: WebContents): void {
+    // kept by number, so an undo the page asked before it heard of this save never writes over it
+    outsideSaves.push({ write: c.write, touched: c.touched });
+    if (outsideSaves.length > MAX_OUTSIDE_KEPT) outsideSaves.shift();
+    const exact = outsideExact(c);
+    issued.remember(c.inverse, exact);
+    services.diagnostics?.recordOperation(outsideRecord(c.touched, c.by));
+    if (wc.isDestroyed()) return;
+    const change: ProjectOutsideChange = {
+      write: c.write,
+      inverse: c.inverse,
+      touched: c.touched,
+      exact,
+      ...(c.by ? { by: c.by } : {}),
+      ...(c.label ? { label: c.label } : {}),
+    };
+    wc.send("project:outside", change);
+  }
+
   async function openProject(dir: string, wc: WebContents): Promise<OpenResult> {
     const mine = ++latest;
     let payload: ProjectPayload | undefined;
     let next: ProjectSession;
     let opened = false;
+    /** Outside saves the new session saw before it became the open one: told after its open. */
+    const early: OutsideChange[] = [];
     try {
-      next = await ProjectSession.open(dir, (p) => {
-        if (!opened) {
-          payload = p; // the opening payload: held until this open is known to be the newest
-          return;
-        }
-        // Later payloads are the watcher's (reload, gone): straight to the page.
-        if (session !== next || wc.isDestroyed()) return;
-        // A page reload gets the last good project again, as an open.
-        if (p.load) lastPayload = { ...p, changed: [], reason: "open" };
-        wc.send("project:payload", p);
-      });
+      next = await ProjectSession.open(
+        dir,
+        (p) => {
+          if (!opened) {
+            payload = p; // the opening payload: held until this open is known to be the newest
+            return;
+          }
+          // Later payloads are the watcher's (reload, gone): straight to the page.
+          if (session !== next || wc.isDestroyed()) return;
+          // A page reload gets the last good project again, as an open.
+          if (p.load) lastPayload = { ...p, changed: [], reason: "open" };
+          wc.send("project:payload", p);
+        },
+        {
+          ...(services.io ? { io: services.io } : {}),
+          onOutside: (c) => {
+            if (!opened || session !== next) early.push(c);
+            else publishOutside(c, wc);
+          },
+        },
+      );
       opened = true;
     } catch (e) {
       const message = ipcMessage(e);
@@ -540,6 +624,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     if (!payload) return { ok: false, message: "Couldn't open this project", dir };
     if (!payload.load) {
       next.close();
+      early.length = 0;
       const first = payload.problems.find((p) => p.severity === "error");
       const where = first?.line !== undefined ? ` (line ${first.line})` : "";
       return {
@@ -556,19 +641,38 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     const loaded = await ProjectLocalPrefs.load(next.dir, services.io ?? {});
     if (mine !== latest || wc.isDestroyed()) {
       next.close();
+      // its outside saves belong to no history: never told, their undo never issued
+      early.length = 0;
       return { ok: true };
     }
     session?.close();
     forgetProjectBytes(); // the page's history starts empty for this project
+    issued.clear(); // and no undo handed out before belongs to it
+    outsideSaves.length = 0;
     session = next;
+    components.open(next.dir);
     if (loaded.notice) notifyUi(loaded.notice); // one toast
     localNow = loaded.prefs;
     local = Promise.resolve(loaded.prefs);
+    const snaps: ProjectSnapshots = new ProjectSnapshots(next.dir, {
+      ...(services.io ? { io: services.io } : {}),
+      ...(services.now ? { now: services.now } : {}),
+      kept: () => snapshotsKeptOf(loaded.prefs.values()),
+      // a snapshot still running when its project closed says nothing about the open one
+      onFailure: (reason, why) => {
+        if (snapshots === snaps) snapshotFailed(reason, why);
+      },
+    });
+    snapshots = snaps;
+    // never waited for: the project is open whether or not it can be taken; of the bytes the
+    // open read, so a save just after the open is not in the open's snapshot
+    void snapshots.take("open", next.openedBytes ?? undefined);
     lastPayload = payload;
     wc.send("project:payload", {
       ...payload,
       localPrefs: { ...loaded.prefs.values() },
     });
+    for (const c of early.splice(0)) publishOutside(c, wc);
     await services.settings.state
       .update({
         recent: addRecent(services.settings.state.get().recent, next.dir),
@@ -580,6 +684,21 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
         });
       });
     return { ok: true };
+  }
+
+  /** A snapshot that couldn't be taken: one Output line (and the log); nothing stops. */
+  function snapshotFailed(reason: string, why: string): void {
+    services.diagnostics?.log("warn", "A snapshot wasn't taken", { why, reason });
+    const wc = uiContents();
+    if (wc && !wc.isDestroyed())
+      wc.send("output:line", {
+        level: "warn",
+        source: "Project",
+        text:
+          why === "prune"
+            ? `Old snapshots not removed: ${reason}`
+            : `Snapshot not taken: ${reason}`,
+      });
   }
 
   const uiContents = (): WebContents | undefined => {
@@ -619,6 +738,18 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
         localNow ? { ...lastPayload, localPrefs: { ...localNow.values() } } : lastPayload,
       );
     }
+  });
+  // The page's Preview loaded the open project: its components' prop descriptions (or null when
+  // they didn't build), for the operations' component table (spec §4.1).
+  ipcMain.on("project:components", (e, dir: unknown, described: unknown) => {
+    if (!fromUiFrame(e)) return;
+    try {
+      if (described !== null) checkPlainJson(described, MAX_COMPONENTS_BYTES, "project:components");
+    } catch {
+      components.publish(dir, null);
+      return;
+    }
+    components.publish(dir, described);
   });
   ipcMain.handle("project:openDialog", async (e) => {
     const win = BrowserWindow.fromWebContents(e.sender);
@@ -736,9 +867,13 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     latest++;
     session?.close();
     forgetProjectBytes(); // no Undo can reach them now
+    issued.clear();
+    outsideSaves.length = 0;
     session = undefined;
+    components.open(undefined);
     local = undefined;
     localNow = undefined;
+    snapshots = undefined;
     lastPayload = undefined;
     await services.settings.state.update({ lastProject: undefined }).catch(() => {});
   });
@@ -786,51 +921,100 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     });
   });
 
-  // An undoable change to project.json (plan Task 10): one at a time, read fresh each time.
-  ipcMain.handle("project:applyOperation", (e, call: unknown, exactArg?: unknown) => {
-    requireUi(e, "project:applyOperation");
-    const exact = exactOf(exactArg);
-    const c = call as { type?: unknown; payload?: unknown } | null;
-    if (typeof c?.type !== "string" || c.type.length > MAX_ID_LENGTH)
-      throw new Error("project:applyOperation expects { type, payload }");
-    checkPlainJson(c.payload ?? null, MAX_CORE_VALUE_BYTES, "project:applyOperation");
-    const op = { type: c.type, payload: c.payload };
+  // An undoable change to project.json (plan Tasks 10 and 18): a batch, all or nothing, one at a
+  // time, read fresh each time.
+  ipcMain.handle("project:applyBatch", (e, callsArg: unknown, metaArg: unknown) => {
+    requireUi(e, "project:applyBatch");
+    const calls = batchOf(callsArg);
+    const meta = batchMetaOf(metaArg);
+    // an undo step or an outside edit's document only as main handed it out (#205); checked
+    // again in the write's turn, where the count is used up, so the same undo sent twice at once
+    // runs once
+    const asked = issued.refusal(calls);
+    if (asked) throw new Error(`project:applyBatch: ${asked}`);
     // a core project setting's value must pass its own schema, as settings:set checks
-    const pref = op.payload as { id?: unknown; value?: unknown } | null;
-    if (op.type === "setProjectPref" && typeof pref?.id === "string")
-      checkScopedWrite("project", pref.id, "value" in pref ? { value: pref.value } : undefined);
+    for (const op of calls) {
+      const problem = projectPrefProblem(op);
+      if (problem !== null) throw new Error(problem);
+    }
     // the open the call was asked in, not just its folder: after a close and an open of the same
     // folder the page has a new, empty history, so a change still queued from before would be
     // written where no Undo can take it back (hard rule 3)
     const opened = session;
+    const snaps = snapshots;
+    // the component table as the change arrives: the page ran it with the table it had when it
+    // asked, and its messages come in order, so a table published while this waits its turn is
+    // for later changes (review r3 R-m3: one source for the page's run and main's write)
+    const table = components.get();
     const run = projectWrites.then(async () => {
       const s = session;
       if (!opened || s !== opened) return { problem: { key: "project.write.noProject" as const } };
+      const refusal = issued.refusal(calls);
+      if (refusal) throw new Error(`project:applyBatch: ${refusal}`);
       const dir = s.dir;
       // hard rule 3: the undo of this change must pass the same check as this change
-      const r = await applyProjectOperation(
+      const r = await applyProjectBatch(
         dir,
-        op,
+        calls,
         services.io ?? {},
-        (inverse) => {
-          const p = inverse.payload as { id?: unknown; value?: unknown } | null;
-          if (inverse.type !== "setProjectPref" || typeof p?.id !== "string") return null;
-          try {
-            checkScopedWrite("project", p.id, "value" in p ? { value: p.value } : undefined);
-            return null;
-          } catch (err) {
-            return err instanceof Error ? err.message : String(err);
-          }
+        projectPrefProblem,
+        // bytes to put back verbatim only with the very undo batch main issued them with
+        issued.exactFor(calls, meta.exact),
+        // the ids the page made, so main writes the clip the page shows
+        seededContext(createOperationContext(table), meta.ids ?? []),
+        // another program's save it finds is told first; ours is numbered as it is written
+        s.writeWatch(),
+        // an undo or redo never writes over such a save unasked (the page asks again)
+        {
+          flip: meta.step === "undo" || meta.step === "redo" || meta.retry === true,
+          // other programs' saves the page hadn't heard of when it asked: the session's reload
+          // may have read them before this write, so its own read finds nothing new
+          unheard:
+            meta.heard === undefined
+              ? []
+              : outsideSaves.filter((o) => o.write > (meta.heard ?? 0)).flatMap((o) => o.touched),
+          // a snapshot first when one is due (every 10 minutes, before a migration write)
+          // never waited for inside the write's lock: the snapshot holds the bytes it is given
+          // (a slow copy must not hold up this write or the next)
+          ...(snaps
+            ? {
+                beforeWrite: async (w) => {
+                  void snaps.beforeWrite(w);
+                },
+              }
+            : {}),
         },
-        exact,
       );
+      if ("problem" in r) {
+        services.diagnostics?.log("warn", "A project change wasn't saved", {
+          types: calls.map((c) => c.type),
+          reason: r.reason,
+          ...(r.code ? { code: r.code } : {}),
+        });
+        // a disk error's code goes with it: the page keeps the change and Output names the code
+        return { problem: r.problem, reason: r.reason, ...(r.code ? { code: r.code } : {}) };
+      }
+      // an open (or close) during the write: its undo belongs to no history now (#205), so it is
+      // never issued to the project open after it
+      const current = session === s;
+      // nothing changed, so nothing was written: no number, no record, nothing used up
+      if (!r.exact) {
+        // the issued calls it ran are used up even so: a no-op's undo is issued in their place
+        if (current) {
+          issued.spend(calls);
+          issued.remember(r.inverse);
+        }
+        return { inverse: r.inverse, touched: r.touched };
+      }
+      // the issued calls it ran are used up; its own undo is issued with its bytes' hashes
+      if (current) {
+        issued.spend(calls);
+        issued.remember(r.inverse, r.exact);
+      }
+      const by = meta.authors ? meta.authors.join("+") : meta.by;
+      services.diagnostics?.recordOperation(operationRecord(calls, by, meta.step ?? "change"));
       // numbered by the session it was written for (see ProjectPayload.writes)
-      if ("inverse" in r) return { inverse: r.inverse, write: s.noteWrite(), exact: r.exact };
-      services.diagnostics?.log("warn", "A project change wasn't saved", {
-        type: op.type,
-        reason: r.reason,
-      });
-      return { problem: r.problem, reason: r.reason };
+      return { inverse: r.inverse, touched: r.touched, write: r.write, exact: r.exact };
     });
     projectWrites = run.catch(() => {});
     return run;
@@ -861,6 +1045,9 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     if (!local) return {};
     return { ...(await local).values() };
   });
+  ipcMain.handle("project:snapshotCount", async () =>
+    session ? (await listSnapshots(session.dir, services.io ?? {})).length : 0,
+  );
   ipcMain.handle("project:setLocalPref", async (e, id: unknown, value: unknown) => {
     requireUi(e, "project:setLocalPref");
     refuseWhileRestarting("project:setLocalPref");
@@ -899,13 +1086,21 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     openFolder(dir, opts = {}) {
       const restore = opts.restore ?? false;
       if (!listening) pending = { dir, restore };
-      else void runRequest(dir, restore);
+      else {
+        // the page opens it as its own Open does: changes a disk error kept unsaved ask first,
+        // never dropped by an open the user didn't see coming (a second launch with a folder)
+        const wc = uiContents();
+        if (wc && !wc.isDestroyed() && !restore) wc.send("project:openRequested", dir);
+        else void runRequest(dir, restore);
+      }
     },
+    whenSnapshotsTaken: () => snapshots?.whenIdle() ?? Promise.resolve(),
     dispose() {
       offChanged();
       offNotice();
       for (const c of CHANNELS) ipcMain.removeHandler(c);
       ipcMain.removeAllListeners("project:listening");
+      ipcMain.removeAllListeners("project:components");
       ipcMain.removeAllListeners(DIAGNOSTICS_CHANNEL);
       ipcMain.removeAllListeners(DIAGNOSTICS_WORKER_CHANNEL);
       relay.endAll();
@@ -916,6 +1111,86 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
 const HASH = /^[0-9a-f]{64}$/;
 /** An undo's byte hashes from the page (`ProjectWriteExact`), or undefined when absent; anything
     else is refused. */
+/** At most this many calls in one batch, and this many bytes of payloads in all. */
+const MAX_BATCH_CALLS = 10_000;
+const MAX_BATCH_BYTES = 32 * 1024 * 1024;
+/** At most this many ids the page made for one batch. */
+const MAX_BATCH_IDS = 10_000;
+const BY = CHANGE_BY;
+
+/** The calls of a batch, checked: a non-empty list of `{ type, payload }` with plain JSON. */
+function batchOf(v: unknown): OperationCall[] {
+  if (!Array.isArray(v) || v.length === 0 || v.length > MAX_BATCH_CALLS)
+    throw new Error("project:applyBatch expects a list of calls");
+  const calls = v.map((c: unknown) => {
+    const x = c as { type?: unknown; payload?: unknown } | null;
+    if (typeof x?.type !== "string" || x.type.length > MAX_ID_LENGTH)
+      throw new Error("project:applyBatch expects calls of { type, payload }");
+    return { type: x.type, payload: x.payload ?? null };
+  });
+  // each payload by the project's rule (#264): an undo main issued may put back a -0 the file held
+  for (const c of calls)
+    checkPlainJson(c.payload, MAX_BATCH_BYTES, "project:applyBatch", PROJECT_PAYLOAD);
+  const bytes = Buffer.byteLength(JSON.stringify(calls.map((c) => c.payload)), "utf8");
+  if (bytes > MAX_BATCH_BYTES)
+    throw new Error(`project:applyBatch: the value is over ${MAX_BATCH_BYTES / 1024} KiB`);
+  return calls;
+}
+
+function batchMetaOf(v: unknown): ProjectBatchMeta {
+  const m = v as {
+    by?: unknown;
+    step?: unknown;
+    exact?: unknown;
+    ids?: unknown;
+    authors?: unknown;
+    heard?: unknown;
+    retry?: unknown;
+  } | null;
+  if (typeof m?.by !== "string" || !BY.test(m.by))
+    throw new Error("project:applyBatch: by must name who made the change");
+  if (m.step !== undefined && m.step !== "change" && m.step !== "undo" && m.step !== "redo")
+    throw new Error("project:applyBatch: step must be change, undo or redo");
+  if (
+    m.ids !== undefined &&
+    (!Array.isArray(m.ids) ||
+      m.ids.length > MAX_BATCH_IDS ||
+      m.ids.some((id) => typeof id !== "string" || id.length > MAX_ID_LENGTH))
+  )
+    throw new Error("project:applyBatch: ids must be a list of ids");
+  if (
+    m.authors !== undefined &&
+    (!Array.isArray(m.authors) ||
+      m.authors.length > MAX_AUTHORS ||
+      m.authors.some((a) => typeof a !== "string" || !BY.test(a)))
+  )
+    throw new Error("project:applyBatch: authors must name who made the changes");
+  if (
+    m.heard !== undefined &&
+    (typeof m.heard !== "number" || !Number.isSafeInteger(m.heard) || m.heard < 0)
+  )
+    throw new Error("project:applyBatch: heard must be a write number");
+  if (m.retry !== undefined && typeof m.retry !== "boolean")
+    throw new Error("project:applyBatch: retry must be true or false");
+  const exact = exactOf(m.exact);
+  return {
+    by: m.by as ProjectBatchMeta["by"],
+    ...(m.step ? { step: m.step } : {}),
+    ...(exact ? { exact } : {}),
+    ...(m.ids ? { ids: m.ids as string[] } : {}),
+    ...(m.authors ? { authors: m.authors as ProjectBatchMeta["by"][] } : {}),
+    ...(m.heard !== undefined ? { heard: m.heard as number } : {}),
+    ...(m.retry === true ? { retry: true } : {}),
+  };
+}
+
+/** How many outside saves main keeps by number for `heard` (an undo asked further behind than
+    this is refused by its own write's read, as before). */
+const MAX_OUTSIDE_KEPT = 256;
+
+/** Authors one undo may name (each distinct; there are two tracks of a few kinds). */
+const MAX_AUTHORS = 16;
+
 function exactOf(v: unknown): { before: string; after: string } | undefined {
   if (v === undefined || v === null) return undefined;
   const x = v as { before?: unknown; after?: unknown };
@@ -925,6 +1200,6 @@ function exactOf(v: unknown): { before: string; after: string } | undefined {
     !HASH.test(x.before) ||
     !HASH.test(x.after)
   )
-    throw new Error("project:applyOperation: exact must be two SHA-256 hashes");
+    throw new Error("project:applyBatch: exact must be two SHA-256 hashes");
   return { before: x.before, after: x.after };
 }

@@ -66,6 +66,9 @@ import { Tooltip } from "./Tooltip.js";
 import type { Text } from "./text.js";
 import { useIsCut } from "./use-is-cut.js";
 
+/** How a value was entered: typed, a key step or a scrub's move (`onCommit`). */
+export type CommitVia = "typed" | "step" | "scrub";
+
 export interface InlineNumberHandle {
   /** Opens the editor (as a double-click would); open already, selects all again. `cue`: the
       ring fades in once, for an editor a command opened. */
@@ -79,8 +82,10 @@ interface SharedProps {
   /** Reads typed text; undefined means "not a value". Default: a number. Clamped to min..max
       and rounded to `decimals` after. */
   parse?: (text: string) => number | undefined;
-  /** A new value was entered (only called when it differs; a mixed field always calls it). */
-  onCommit: (value: number) => void;
+  /** A new value was entered (only called when it differs; a mixed field always calls it), and
+      how: typed (Enter, a click away), a key step (arrows, Page Up/Down, Home, End) or a scrub's
+      move. An owner that merges a run of steps into one change tells them apart by `via`. */
+  onCommit: (value: number, via: CommitVia) => void;
   /** The editor opened (or closed): a player pauses here, a layout can make room. */
   onEditingChange?: (editing: boolean) => void;
   /** Shown when the typed text is not a value: what is wrong, and what to type. */
@@ -181,6 +186,26 @@ export function readEntry(
   if (read === undefined) return undefined;
   const n = clampNumber(read, min, max);
   return decimals === undefined ? n : clampNumber(roundTo(n, decimals), min, max);
+}
+
+/**
+ * The field's one way to `onCommit`, saying how the value came (`via`). A typed value or a key
+ * step commits only when it differs from the value (a mixed field always: it sets them all); a
+ * scrub's move always (the scrub reports only changes, and a cancel puts the start value back
+ * through it). `now` reads the field's props at each call.
+ */
+export function fieldCommits(
+  now: () => {
+    value: number;
+    mixed: boolean;
+    onCommit: (value: number, via: CommitVia) => void;
+  },
+): Record<CommitVia, (n: number) => void> {
+  const keyed = (via: "typed" | "step") => (n: number) => {
+    const f = now();
+    if (n !== f.value || f.mixed) f.onCommit(n, via);
+  };
+  return { typed: keyed("typed"), step: keyed("step"), scrub: (n) => now().onCommit(n, "scrub") };
 }
 
 /** Where the focus goes back to once typing ends (Enter, Esc), or null: it stays in the field. */
@@ -300,7 +325,7 @@ function InlineNumberReadout({
       stopCue();
       return setInvalid(true);
     }
-    if (n !== value) onCommit(n);
+    if (n !== value) onCommit(n, "typed");
     end(true);
   };
 
@@ -479,10 +504,12 @@ function InlineNumberField(props: InlineNumberFieldProps) {
       giveFocusBack(to.el, to.how);
     else input.current?.blur();
   };
-  /** Commits `n` from the keyboard or typing (a mixed field always commits: it sets them all). */
-  const commit = (n: number) => {
-    if (n !== value || mixed) onCommit(n);
-  };
+  /** The field's props as they are now, for its commits. */
+  const now = useRef({ value, mixed, onCommit });
+  now.current = { value, mixed, onCommit };
+  const commits = useRef<ReturnType<typeof fieldCommits> | null>(null);
+  commits.current ??= fieldCommits(() => now.current);
+  const commit = commits.current;
   /** Commits typed text; false when it is not a value (the error tip shows, unless `quiet`). */
   const commitText = (typed: string, quiet = false): number | false | undefined => {
     if (typed.trim() === "") return undefined;
@@ -491,7 +518,7 @@ function InlineNumberField(props: InlineNumberFieldProps) {
       if (!quiet) setInvalid(true);
       return false;
     }
-    commit(n);
+    commit.typed(n);
     return n;
   };
 
@@ -512,7 +539,7 @@ function InlineNumberField(props: InlineNumberFieldProps) {
         },
         onValue: (n) => {
           setLive(n);
-          onCommit(n);
+          commit.scrub(n);
         },
         onEnd: (committed) => {
           abortScrub.current = null;
@@ -694,7 +721,7 @@ function InlineNumberField(props: InlineNumberFieldProps) {
             setDraft(null);
             setInvalid(false);
             reselect.current = true;
-            commit(n);
+            commit.step(n);
           }}
         />
         {unitCut && unit ? (

@@ -15,7 +15,7 @@
  * cause goes to the caller's log.
  */
 import { lstatSync, mkdirSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import type { Notice } from "../shared/notices.js";
 import type { ProjectWriteProblem } from "../shared/project-write.js";
 import {
@@ -43,7 +43,7 @@ export class LocalPrefsError extends Error {
 }
 
 /** What is at `path` without following a link: "missing", "dir", "file" or "link". */
-async function kindOf(
+export async function kindOf(
   io: Partial<FileIo>,
   path: string,
 ): Promise<"missing" | "dir" | "file" | "link"> {
@@ -139,6 +139,49 @@ async function writeKey(io: Partial<FileIo>, projectDir: string): Promise<string
     return join(await ioOf(io).realpath(projectDir), LOCAL_DIR);
   } catch {
     return resolve(projectDir, LOCAL_DIR);
+  }
+}
+
+/** What is in the way of a folder Kinetic writes in (`.kinetic`, `.kinetic/snapshots`): its
+    message names it ("`.kinetic` is a link"). */
+export class NotAFolder extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "NotAFolder";
+  }
+}
+
+/**
+ * Makes `folder` (a plain folder, one level) if needed: rejects with `NotAFolder` when a link or a
+ * file is in its place, so nothing is ever written through a link a shared project brings. One
+ * made meanwhile (another window) is fine.
+ */
+export async function ensurePlainFolder(io: Partial<FileIo>, folder: string): Promise<void> {
+  const kind = await kindOf(io, folder);
+  if (kind === "link" || kind === "file")
+    throw new NotAFolder(`${basename(folder)} is a ${kind}, not a folder`);
+  if (kind === "dir") return;
+  try {
+    await ioOf(io).mkdir(folder, false);
+  } catch (e) {
+    // made meanwhile (another window, another instance): look at what is there now
+    if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+  }
+  const now = await kindOf(io, folder);
+  if (now !== "dir") throw new NotAFolder(`${basename(folder)} is a ${now}, not a folder`);
+}
+
+/**
+ * Makes `<project>/.kinetic` (`folder`) and its `.gitignore` (`*`: never shared, whatever the
+ * project's own ignore file says) if needed; rejects with `NotAFolder` when a link or a file is
+ * in its place. Shared by the project-local prefs and the snapshots (`snapshots.ts`).
+ */
+export async function ensureLocalFolder(io: Partial<FileIo>, folder: string): Promise<void> {
+  await ensurePlainFolder(io, folder);
+  try {
+    await ioOf(io).writeNew(join(folder, ".gitignore"), "*\n");
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
   }
 }
 
@@ -258,32 +301,17 @@ export class ProjectLocalPrefs {
     }
   }
 
-  /** Makes `.kinetic` (and its `.gitignore`) if needed; refuses a link or a file in its place. */
+  /** Makes `.kinetic` (and its `.gitignore`) if needed; refuses a link or a file in its place,
+      and a `prefs.json` that is a link. */
   private async ensureFolder(): Promise<void> {
     try {
-      const kind = await kindOf(this.io, this.folder);
-      if (kind === "link" || kind === "file")
-        throw new LocalPrefsError("project.local.notFolder", `${LOCAL_DIR} is a ${kind}`);
-      if (kind === "missing") {
-        try {
-          await ioOf(this.io).mkdir(this.folder, false);
-        } catch (e) {
-          // made meanwhile (another window, another instance): look at what is there now
-          if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
-        }
-        const now = await kindOf(this.io, this.folder);
-        if (now !== "dir")
-          throw new LocalPrefsError("project.local.notFolder", `${LOCAL_DIR} is a ${now}`);
-      }
+      await ensureLocalFolder(this.io, this.folder);
       if ((await kindOf(this.io, join(this.folder, LOCAL_FILE))) === "link")
         throw new LocalPrefsError("project.local.notFolder", `${LOCAL_FILE} is a link`);
-      try {
-        await ioOf(this.io).writeNew(join(this.folder, ".gitignore"), "*\n");
-      } catch (e) {
-        if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
-      }
     } catch (e) {
-      throw e instanceof LocalPrefsError ? e : new LocalPrefsError("project.local.failed", e);
+      if (e instanceof LocalPrefsError) throw e;
+      if (e instanceof NotAFolder) throw new LocalPrefsError("project.local.notFolder", e.message);
+      throw new LocalPrefsError("project.local.failed", e);
     }
   }
 }

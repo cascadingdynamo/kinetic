@@ -33,6 +33,11 @@ export const appSettings = {
     slot: "title",
     note: "Settings dialog, Project tab: section with the project's video settings (size, fps, length).",
   },
+  "settings.section.snapshots": {
+    text: "Snapshots",
+    slot: "title",
+    note: "Settings dialog, Project tab: section about the copies of the project Kinetic keeps in its .kinetic folder (taken when the project opens and every 10 minutes while editing).",
+  },
   // Core settings
   "settings.appearance.uiScale.title": {
     text: "Interface Size",
@@ -159,6 +164,26 @@ export const appSettings = {
     text: "Runs Kept",
     slot: "label",
     note: "Settings row label: how many past app runs keep their Output log file.",
+  },
+  "settings.project.snapshotsKept.title": {
+    text: "Snapshots Kept",
+    slot: "label",
+    note: "Settings row label (Project tab): how many snapshots of this project are kept on this computer; older ones are deleted.",
+  },
+  "settings.project.snapshotsKept.lower.title": {
+    text: "Delete old snapshots?",
+    slot: "confirm",
+    note: "Question when the user lowers Snapshots Kept below how many snapshots the project has; the line under it says how many go.",
+  },
+  "settings.project.snapshotsKept.lower.body": {
+    text: "{count, plural, one {The oldest snapshot of this project is deleted with the next snapshot.} other {The # oldest snapshots of this project are deleted with the next snapshot.}}",
+    slot: "description",
+    note: "Line under 'Delete N snapshots?'. Snapshots are copies of the project kept on this computer; the oldest go when the next one is taken.",
+  },
+  "settings.project.snapshotsKept.lower.action": {
+    text: "Delete Snapshots",
+    slot: "button",
+    note: "Danger button of 'Delete N snapshots?': keeps the lower Snapshots Kept value. Next to Cancel, which keeps the old value.",
   },
   "settings.output.runSizeMb.title": {
     text: "Run Size Limit",

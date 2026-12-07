@@ -131,9 +131,12 @@
 }
 .k-timecode {
   /* exactly as wide as the last frame's time (--k-timecode-ch, set by Transport.tsx): a fixed
-     width, so no time's text (a glyph a hair wider than 1ch) can move what follows */
+     width, so no time's text (a glyph a hair wider than 1ch) can move what follows. The time sits
+     at the box's end, its digits all one width, so the room held for longer times is on the outer
+     edge, never a gap between the time and what follows (controller ruling, 2026-12-06) */
   flex: none;
   width: calc(var(--k-timecode-ch) * 1ch);
+  text-align: end;
   white-space: nowrap;
   color: var(--k-text);
   font-family: var(--k-font-mono);
@@ -147,6 +150,11 @@
   font-variant-numeric: tabular-nums;
 }
 .k-timecode-total {
+  /* as wide as " / " and the widest last frame (--k-total-ch, Transport.tsx): fixed, so a length
+     that follows the clips never widens it */
+  display: inline-block;
+  width: calc(var(--k-total-ch) * 1ch);
+  white-space: pre;
   color: var(--k-faint);
 }
 /* Frames as the time format: the frame number beside it is the time, so it is said once */

@@ -301,6 +301,35 @@ describe("RenderHost.renderFrame", () => {
   });
 });
 
+describe("RenderHost.componentTable (the operations' component table)", () => {
+  it("is published after each load: the project's components with their props", async () => {
+    const dir = makeProject({
+      components: {
+        Card: `import { defineComponent, p } from "kinetic";\nexport default defineComponent({ name: "Card", props: { title: p.text(), size: p.number({ min: 0 }) }, draw() {} });\n`,
+      },
+      clips: [[clip("c", "Card")]],
+    });
+    const r = await d.call<{ published: number; table: Record<string, Record<string, string>> }>({
+      cmd: "component-table",
+      dir,
+    });
+    expect(r.published).toBe(1);
+    expect(r.table.Card).toEqual({ title: "text", size: "number" });
+    expect(Object.keys(r.table)).toContain("Text");
+  });
+
+  it("is null when a component failed to compile", async () => {
+    const dir = makeProject({
+      components: {
+        Broken: `import { defineComponent, p } from "kinetic";\nexport default defineComponent({ name: "Broken", props: { title: p.text }, draw() {} });\n`,
+      },
+      clips: [[clip("b", "Broken")]],
+    });
+    const r = await d.call<{ published: number; table: unknown }>({ cmd: "component-table", dir });
+    expect(r).toEqual({ published: 1, table: null });
+  });
+});
+
 describe("component code containment", () => {
   it("blocks fetch in draw() (impure-call) and at module top level (failed request)", async () => {
     const dir = makeProject({

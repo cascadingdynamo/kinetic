@@ -19,6 +19,7 @@ const assets: RenderAssets = { images: new Map(), fonts: new Map() };
 function item(clipId: string, component: string, props: object = {}, tf: object = {}): DrawItem {
   return {
     clipId,
+    seed: clipId,
     component,
     props: props as Record<string, unknown>,
     transform: { ...defaultTransform(W, H), ...tf },
