@@ -206,7 +206,7 @@ function tick(): void {
     nowMs: now,
     fps: project.fps,
     speed: s.playback.speed,
-    duration: project.durationFrames,
+    duration: project.length,
     loop: s.playback.loop,
   });
   if (s.playback.dropping && performance.now() - lastDropMs > DROP_HOLD_MS) s.setDropping(false);

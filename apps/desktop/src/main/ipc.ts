@@ -76,8 +76,10 @@ import {
   MAX_CORE_VALUE_BYTES,
   MAX_ID_LENGTH,
   MAX_STATE_PATCH_BYTES,
+  PROJECT_PAYLOAD,
   projectPrefProblem,
   type SettingsService,
+  STATE_PATCH,
 } from "./settings.js";
 import {
   DEFAULT_EXPORT_NAME,
@@ -129,11 +131,15 @@ export interface BridgeServices {
    * as the one to reopen. `writesDone` resolves once every project write asked for so far has
    * finished (called before and after the ending, so an edit that arrives meanwhile lands before
    * the exit). While it runs, settings writes are
-   * refused. Rejects, with the app still running, if anything couldn't be saved. Without it
+   * refused. Rejects, with the app still running, if anything couldn't be saved; "cancelled",
+   * still running, when a launch turned it back (#147). Without it
    * `app:restart` rejects.
    */
   restart?:
-    | ((open: { project: string | undefined; writesDone: () => Promise<void> }) => Promise<void>)
+    | ((open: {
+        project: string | undefined;
+        writesDone: () => Promise<void>;
+      }) => Promise<"cancelled" | undefined>)
     | undefined;
   /** The file-I/O seam the project writer uses (the real one, or the slow-disk mode's). */
   io?: FileIo | undefined;
@@ -271,7 +277,7 @@ export function checkStatePatch(patch: unknown): Partial<AppState> {
     if (key === "version" || !Object.hasOwn(StateSchema.shape, key))
       throw new Error(`state:update: unknown field ${key}`);
   }
-  checkPlainJson(patch, MAX_STATE_PATCH_BYTES, "state:update");
+  checkPlainJson(patch, MAX_STATE_PATCH_BYTES, "state:update", STATE_PATCH);
   return patch as Partial<AppState>;
 }
 const CLIPBOARD_MAX = 1024 * 1024;
@@ -936,6 +942,10 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     // written where no Undo can take it back (hard rule 3)
     const opened = session;
     const snaps = snapshots;
+    // the component table as the change arrives: the page ran it with the table it had when it
+    // asked, and its messages come in order, so a table published while this waits its turn is
+    // for later changes (review r3 R-m3: one source for the page's run and main's write)
+    const table = components.get();
     const run = projectWrites.then(async () => {
       const s = session;
       if (!opened || s !== opened) return { problem: { key: "project.write.noProject" as const } };
@@ -951,7 +961,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
         // bytes to put back verbatim only with the very undo batch main issued them with
         issued.exactFor(calls, meta.exact),
         // the ids the page made, so main writes the clip the page shows
-        seededContext(createOperationContext(components.get()), meta.ids ?? []),
+        seededContext(createOperationContext(table), meta.ids ?? []),
         // another program's save it finds is told first; ours is numbered as it is written
         s.writeWatch(),
         // an undo or redo never writes over such a save unasked (the page asks again)
@@ -1024,7 +1034,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     if (!services.restart) throw new Error("app:restart is not available");
     restarting = true;
     try {
-      await services.restart({
+      return await services.restart({
         project: session?.dir,
         writesDone: async () => {
           let seen: Promise<unknown>;
@@ -1125,11 +1135,12 @@ function batchOf(v: unknown): OperationCall[] {
       throw new Error("project:applyBatch expects calls of { type, payload }");
     return { type: x.type, payload: x.payload ?? null };
   });
-  checkPlainJson(
-    calls.map((c) => c.payload),
-    MAX_BATCH_BYTES,
-    "project:applyBatch",
-  );
+  // each payload by the project's rule (#264): an undo main issued may put back a -0 the file held
+  for (const c of calls)
+    checkPlainJson(c.payload, MAX_BATCH_BYTES, "project:applyBatch", PROJECT_PAYLOAD);
+  const bytes = Buffer.byteLength(JSON.stringify(calls.map((c) => c.payload)), "utf8");
+  if (bytes > MAX_BATCH_BYTES)
+    throw new Error(`project:applyBatch: the value is over ${MAX_BATCH_BYTES / 1024} KiB`);
   return calls;
 }
 

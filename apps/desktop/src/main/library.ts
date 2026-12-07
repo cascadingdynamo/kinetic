@@ -23,6 +23,7 @@ import { constants } from "node:fs";
 import * as fsp from "node:fs/promises";
 import path from "node:path";
 import { serialize } from "node:v8";
+import { tooDeepAt } from "@kinetic/engine";
 import type { SafeZoneFile } from "../shared/bridge.js";
 
 export type { SafeZoneFile };
@@ -134,20 +135,7 @@ export function parseSafeZoneBytes(bytes: Uint8Array): { json: unknown } | { err
   } catch (e) {
     return { error: jsonReason(text, e) };
   }
-  return deeperThan(json, SAFE_ZONES_MAX_DEPTH) ? { error: TOO_DEEP } : { json };
-}
-
-/** True when `value` nests objects or arrays more than `max` levels deep. No recursion, so a
-    deep value can't overflow the stack here. */
-function deeperThan(value: unknown, max: number): boolean {
-  const stack: [unknown, number][] = [[value, 0]];
-  for (let top = stack.pop(); top; top = stack.pop()) {
-    const [v, depth] = top;
-    if (v === null || typeof v !== "object") continue;
-    if (depth + 1 > max) return true;
-    for (const child of Object.values(v)) stack.push([child, depth + 1]);
-  }
-  return false;
+  return tooDeepAt(json, SAFE_ZONES_MAX_DEPTH) !== null ? { error: TOO_DEEP } : { json };
 }
 
 /**

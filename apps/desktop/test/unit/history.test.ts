@@ -428,6 +428,33 @@ describe("two tracks", () => {
     expect(clip(disk(), "c2").props.w).toBe(2);
     expect(clip(disk(), "c1").from).toBe(40);
   });
+
+  it("undoToReach is what undoTo undoes: its track back to the entry, and the other track's later changes to the same values", async () => {
+    await h.applyBatch([setW("c1", 5)], { by: "you" });
+    const [first] = h.historyEntries();
+    await h.applyBatch([move("c2", 30)], { by: "agent:test" });
+    await h.applyBatch([setW("c1", 7)], { by: "agent:test" });
+    await h.applyBatch([setW("c2", 6)], { by: "you" });
+    const [, , agentSameValue, mine] = h.historyEntries();
+    const reach = h.undoToReach(first?.id ?? 0);
+    expect([...reach.chosen].sort()).toEqual([first?.id, mine?.id].sort());
+    expect([...reach.others]).toEqual([agentSameValue?.id]);
+    h.setConflictChooser(async () => true);
+    await h.undoTo(first?.id ?? 0);
+    const undone = h
+      .historyEntries()
+      .filter((e) => e.undoneSeq !== undefined)
+      .map((e) => e.id);
+    expect(undone.sort()).toEqual([...reach.chosen, ...reach.others].sort());
+  });
+
+  it("undoToReach is nothing for an undone entry or an unknown id", async () => {
+    await h.applyBatch([setW("c1", 5)], { by: "you" });
+    const [first] = h.historyEntries();
+    await h.undo("you");
+    expect(h.undoToReach(first?.id ?? 0).chosen.size).toBe(0);
+    expect(h.undoToReach(999).chosen.size).toBe(0);
+  });
 });
 
 describe("the payload filter (any project data)", () => {

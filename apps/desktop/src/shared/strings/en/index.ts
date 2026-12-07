@@ -3,6 +3,7 @@ import { dock } from "./dock.js";
 import { engineComponents } from "./engine-components.js";
 import { engineModifiers } from "./engine-modifiers.js";
 import { errorsAndWrites } from "./errors-and-writes.js";
+import { history } from "./history.js";
 import { inspector } from "./inspector.js";
 import { layout } from "./layout.js";
 import { menus } from "./menus.js";
@@ -37,6 +38,7 @@ export const areas = {
   inspector: inspector,
   "engine-components": engineComponents,
   "engine-modifiers": engineModifiers,
+  history: history,
 } as const;
 
 /**
@@ -61,4 +63,5 @@ export const en = {
   ...inspector,
   ...engineComponents,
   ...engineModifiers,
+  ...history,
 } as const;

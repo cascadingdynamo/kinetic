@@ -24,6 +24,13 @@ export {
 } from "./content-sections.js";
 export { EASING_NAMES, type Easing, type EasingName, ease } from "./easing.js";
 export {
+  copyJson,
+  MAX_JSON_DEPTH,
+  MAX_PAYLOAD_DEPTH,
+  tooDeepAt,
+  tooDeepProblem,
+} from "./json-walk.js";
+export {
   type Animatable,
   isKeyframed,
   type Keyframe,
@@ -36,6 +43,7 @@ export {
   type LayerPool,
   type PooledLayer,
 } from "./layers.js";
+export { FIT_TO_CLIPS, type LengthSetting, lastClipEnd, projectLength } from "./length.js";
 export {
   componentMetadataProblems,
   modifierMetadataProblems,

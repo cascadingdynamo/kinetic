@@ -12,7 +12,7 @@ import {
   launchApp,
   newProfileDir,
 } from "./app-harness.js";
-import { buildOnce, removeTestDir } from "./electron-harness.js";
+import { buildOnce, launchSecond, removeTestDir } from "./electron-harness.js";
 
 const desktopDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const _repoRoot = join(desktopDir, "..", "..");
@@ -133,18 +133,10 @@ describe("single instance", () => {
   it("a second launch hands its folder to the first and exits", async () => {
     const a = await launchApp({ size: [1280, 800] });
     try {
-      const electron = createRequire(import.meta.url)("electron") as unknown as string;
       const folder = EXAMPLE_PROJECT;
-      const code = await new Promise<number | null>((resolve) => {
-        const c = spawn(electron, [join(desktopDir, "dist", "main.cjs"), folder], {
-          stdio: "ignore",
-          env: { ...process.env, KINETIC_USER_DATA: a.userDataDir },
-        });
-        c.on("exit", resolve);
-      });
-      // It exits by itself, code 0 (a second instance that stayed open would end only at the
-      // test's timeout). No bound in ms (#121): how long Electron takes to start is the machine.
-      expect(code).toBe(0);
+      // It exits by itself, code 0 (one that stayed open is killed at the hang guard,
+      // SECOND_LAUNCH_MS, and fails here)
+      expect(await launchSecond({ userDataDir: a.userDataDir, folder })).toBe(0);
       await vi.waitFor(async () => expect(await a.folders()).toEqual([folder]), {
         timeout: INPUT_WAIT_MS,
       });

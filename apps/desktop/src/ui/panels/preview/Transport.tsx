@@ -22,11 +22,17 @@ import {
   formatTime,
   framesPerSecond,
   parseTime,
+  readoutFrame,
   type TimeFormat,
   timeChars,
 } from "../../../shared/time-format.js";
 import { formatShortcut } from "../../commands/keys.js";
-import { commandName, getCommands, runCommand } from "../../commands/registry.js";
+import {
+  commandName,
+  getCommands,
+  runCommand,
+  unavailableReason,
+} from "../../commands/registry.js";
 import {
   CollapseIcon,
   ExpandIcon,
@@ -121,10 +127,13 @@ function CommandButton({
   size?: "sm" | "md" | "lg";
 }) {
   const c = getCommands().find((x) => x.id === id);
+  // greyed with its reason when it can't run now (Play with no clips: "Add a clip to play")
+  const reason = c ? unavailableReason(c) : undefined;
   return (
     <IconButton
       icon={icon}
       label={label ?? (c ? commandName(c) : userText(id))}
+      {...(reason === undefined ? {} : { disabledReason: reason })}
       {...(c?.shortcut ? { shortcut: formatShortcut(c.shortcut) } : {})}
       {...(pressed === undefined ? {} : { pressed })}
       {...(size === undefined ? {} : { size })}
@@ -158,7 +167,7 @@ export function ScrubBar() {
   return (
     <div className="k-transport-scrub" data-scrub ref={box}>
       <Scrubber
-        frames={project?.durationFrames ?? 1}
+        frames={Math.max(project?.length ?? 1, 1)}
         value={frame}
         fps={fps}
         format={format}
@@ -201,9 +210,12 @@ export function ScrubBar() {
  */
 function FrameReadout({
   frame,
+  chars,
   onEditingChange,
 }: {
   frame: number;
+  /** Characters to hold room for: the widest frame the readout keeps room for. */
+  chars: number;
   onEditingChange: (editing: boolean) => void;
 }) {
   const editor = useRef<InlineNumberHandle>(null);
@@ -238,6 +250,7 @@ function FrameReadout({
       className="k-timecode-num"
       value={frame}
       {...field}
+      chars={chars}
       format={frameType.format}
       parse={fieldParse(frameType)}
       // Two commit paths, one result: G's request applies through its own `apply` (which sets the
@@ -390,7 +403,8 @@ export function Transport({ fitScale }: { fitScale: number }) {
   const { width, height } = useVideoSize();
   const format = useTimeFormat();
   const fps = project?.fps ?? 30;
-  const last = Math.max(0, (project?.durationFrames ?? 1) - 1);
+  const last = Math.max(0, (project?.length ?? 1) - 1);
+  const widest = readoutFrame(last, fps);
 
   const dpr = window.devicePixelRatio || 1;
   const zoomPct = Math.round((zoom === "fit" ? fitScale * dpr : zoom) * 100);
@@ -424,17 +438,28 @@ export function Transport({ fitScale }: { fitScale: number }) {
             (format === "frames" ? " k-transport-time--frames" : "")
           }
         >
-          {/* held as wide as the last frame's time, so a longer time never moves the number */}
+          {/* held as wide as an hour's time (or the project's, when longer): a longer time, or a
+              length that follows the clips, never moves or widens anything (readoutFrame) */}
           <span
             className="k-timecode"
             data-timecode
-            style={{ "--k-timecode-ch": timeChars(last, fps, format) } as CSSProperties}
+            style={{ "--k-timecode-ch": timeChars(widest, fps, format) } as CSSProperties}
           >
             {formatTime(frame, fps, format)}
           </span>
           <span className="k-timecode-frame" data-frame-readout>
-            <FrameReadout frame={frame} onEditingChange={setEditingFrame} />
-            <span className="k-timecode-total"> / {last}</span>
+            <FrameReadout
+              frame={frame}
+              chars={String(widest).length}
+              onEditingChange={setEditingFrame}
+            />
+            <span
+              className="k-timecode-total"
+              style={{ "--k-total-ch": String(widest).length + 3 } as CSSProperties}
+            >
+              {" "}
+              / {last}
+            </span>
           </span>
           {playing && speed !== 1 && <span className="k-transport-speed">{speed}×</span>}
         </div>

@@ -5,6 +5,7 @@
 import { t } from "../../shared/strings/index.js";
 import { OutputPanel } from "../output/OutputPanel.js";
 import { ChecksPanel } from "./Checks.js";
+import { HistoryPanel } from "./history/HistoryPanel.js";
 import { InspectorPanel } from "./inspector/InspectorPanel.js";
 import { Placeholder } from "./Placeholder.js";
 import { PreviewPanel } from "./preview/PreviewPanel.js";
@@ -48,6 +49,14 @@ export function registerBuiltInPanels(): void {
     },
     component: TimelinePlaceholder,
     defaultPlacement: "bottom",
+  });
+  registerPanel({
+    id: "history",
+    get title() {
+      return t("panel.history.title");
+    },
+    component: HistoryPanel,
+    defaultPlacement: "right",
   });
   registerPanel({
     id: "output",

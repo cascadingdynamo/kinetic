@@ -224,7 +224,7 @@ export function NumberRow({
         {...(format ? { format } : {})}
         error={error ?? { what: t("inspector.number.what"), fix }}
         onGestureStart={edit.onGestureStart}
-        onCommit={edit.onCommit}
+        onCommit={(n, _via, by) => edit.onCommit(n, by)}
         onGestureEnd={edit.onGestureEnd}
       />
       <FindingSlot findings={findings} />

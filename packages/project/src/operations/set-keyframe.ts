@@ -71,7 +71,7 @@ export const setKeyframe: Operation<SetKeyframePayload> = {
       },
       {
         when: "another key is already at that frame",
-        payload: { clip: "title", path: ["props", "size"], frame: 30, value: 80 },
+        payload: { clip: "title", path: ["props", "size"], frame: 10, value: 80 },
       },
     ],
   },

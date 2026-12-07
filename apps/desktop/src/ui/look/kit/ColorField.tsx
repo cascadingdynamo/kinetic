@@ -206,7 +206,7 @@ export function ColorField({
           disabled={disabled ?? false}
           compact
           scrub
-          onCommit={(pct, by) => onChange(withAlphaPercent(color, pct), "alpha", by)}
+          onCommit={(pct, _via, by) => onChange(withAlphaPercent(color, pct), "alpha", by)}
           {...(onGestureStart ? { onGestureStart } : {})}
           onGestureEnd={(kept) => onGestureEnd?.(kept)}
           error={{ what: t("kit.colorField.alphaWhat"), fix: t("kit.colorField.alphaFix") }}

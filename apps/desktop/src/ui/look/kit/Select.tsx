@@ -34,6 +34,9 @@ export interface SelectProps<T extends string> {
   labelledBy?: string | undefined;
   /** Ids of elements that describe it (a hint, an error). */
   describedBy?: string | undefined;
+  /** "content": as wide as its longest choice (never cut while there is room), not as wide as
+      its column; a choice that changes moves nothing. Default "column". */
+  width?: "column" | "content";
 }
 
 export function Select<T extends string>({
@@ -46,10 +49,11 @@ export function Select<T extends string>({
   disabled,
   labelledBy,
   describedBy,
+  width = "column",
 }: SelectProps<T>) {
   const id = useId();
   return (
-    <div className="k-field">
+    <div className={width === "content" ? "k-field k-field--content" : "k-field"}>
       {labelledBy === undefined && (
         <label className="k-field-label" htmlFor={id}>
           {label}

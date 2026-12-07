@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { isPlainJson } from "../plain-json.js";
-import type { Operation, ProjectDoc } from "./types.js";
+import { sameDocument } from "./self-check.js";
+import type { Operation, OperationCall, ProjectDoc } from "./types.js";
+import { copyOf } from "./values.js";
 
 /**
  * `<owner>.<section>.<name>`. The settings registry (`apps/desktop/src/shared/settings/define.ts`)
@@ -64,14 +66,89 @@ function shapeProblem(v: unknown): "cycle" | "deep" | "big" | null {
   return walk(v, 0);
 }
 
-function prefsOf(doc: ProjectDoc): Prefs | undefined {
+/** Why setProjectPref won't write `value` for pref `id`, or null (none: a removal). */
+function valueProblem(id: string, value: unknown): string | null {
+  if (value === undefined) return null;
+  const shape = shapeProblem(value);
+  if (shape === "cycle") return `The value of ${id} refers to itself`;
+  if (shape === "deep")
+    return `The value of ${id} is nested too deep (over ${MAX_PREF_DEPTH} levels)`;
+  if (shape === "big") return `The value of ${id} is over ${MAX_PREF_BYTES / 1024} KiB`;
+  if (!isPlainJson(value)) return `The value of ${id} is not plain JSON`;
+  if (utf8Bytes(JSON.stringify(value)) > MAX_PREF_BYTES)
+    return `The value of ${id} is over ${MAX_PREF_BYTES / 1024} KiB`;
+  return null;
+}
+
+export function prefsOf(doc: ProjectDoc): Prefs | undefined {
   return isObject(doc.prefs) ? doc.prefs : undefined;
+}
+
+/** setProjectPref's change: `id` set to `value` (in place, else last), or removed when `value`
+    is left out; removing the last pref removes `prefs`. */
+function applyPref(doc: ProjectDoc, id: string, value: unknown): ProjectDoc {
+  const old = prefsOf(doc);
+  // entries, not assignment: an own "__proto__" key stays data
+  const entries = Object.entries(old ?? {});
+  const at = entries.findIndex(([k]) => k === id);
+  if (value === undefined) {
+    if (at < 0) return { ...doc };
+    entries.splice(at, 1);
+  } else {
+    const copy = copyOf(value);
+    if (at < 0) entries.push([id, copy]);
+    else entries[at] = [id, copy];
+  }
+  const next: ProjectDoc = { ...doc };
+  if (entries.length === 0) delete next.prefs;
+  else next.prefs = Object.fromEntries(entries);
+  return next;
+}
+
+/**
+ * The call that takes `after` back to `before` for pref `id` exactly (#261): a setProjectPref of
+ * the old value (or its removal) when that gives `before` back and its rules take the value,
+ * else the internal restorePref, which also puts a removed pref back at its place, `prefs` back
+ * at its place among the document's members, keeps a hand-written empty `prefs`, and puts back a
+ * value over setProjectPref's limits.
+ */
+export function prefUndo(before: ProjectDoc, after: ProjectDoc, id: string): OperationCall {
+  const old = prefsOf(before);
+  const had = old !== undefined && Object.hasOwn(old, id);
+  const simple = had ? { id, value: old[id] } : { id };
+  // a setProjectPref when it gives `before` back and its own rules take the old value; a value
+  // over its limits (deeper than 100 levels, over 64 KiB) the file held goes back by restorePref,
+  // which doesn't hold it to them, so the undo also runs where main has no kept bytes (#261)
+  if (
+    valueProblem(id, simple.value) === null &&
+    sameDocument(applyPref(after, id, simple.value), before)
+  )
+    return { type: "setProjectPref", payload: simple };
+  const payload: Record<string, unknown> = { ...simple };
+  if (had) payload.index = Object.keys(old).indexOf(id);
+  if (old !== undefined) {
+    payload.keep = true;
+    payload.at = Object.keys(before).indexOf("prefs");
+  }
+  return { type: "restorePref", payload };
+}
+
+/**
+ * The pref a setProjectPref or restorePref call writes: its id, and its value when it sets one
+ * (no `value` member: it removes the pref); null for any other call or a payload without an id.
+ * One place for main's and the page's checks of pref calls.
+ */
+export function prefCallOf(call: OperationCall): { id: string; value?: unknown } | null {
+  if (call.type !== "setProjectPref" && call.type !== "restorePref") return null;
+  const p = call.payload as { id?: unknown; value?: unknown } | null;
+  if (typeof p?.id !== "string") return null;
+  return p.value === undefined ? { id: p.id } : { id: p.id, value: p.value };
 }
 
 /**
  * Sets one project pref (the `prefs` member of project.json), or removes it when `value` is left
- * out. Removing the last pref removes `prefs`. The inverse sets the old value, or removes the
- * pref if there was none.
+ * out. Removing the last pref removes `prefs`. The inverse (`prefUndo`) gives the document back
+ * exactly: the old value set again, or the pref removed if there was none, or restorePref.
  */
 export const setProjectPref: Operation<SetProjectPrefPayload> = {
   type: "setProjectPref",
@@ -100,41 +177,14 @@ export const setProjectPref: Operation<SetProjectPrefPayload> = {
       return `The pref id "${id}" is not <owner>.<section>.<name>, like "myext.view.zoom"`;
     if (doc.prefs !== undefined && !isObject(doc.prefs))
       return "prefs in project.json is not an object";
-    if (value === undefined) return null;
-    const shape = shapeProblem(value);
-    if (shape === "cycle") return `The value of ${id} refers to itself`;
-    if (shape === "deep")
-      return `The value of ${id} is nested too deep (over ${MAX_PREF_DEPTH} levels)`;
-    if (shape === "big") return `The value of ${id} is over ${MAX_PREF_BYTES / 1024} KiB`;
-    if (!isPlainJson(value)) return `The value of ${id} is not plain JSON`;
-    if (utf8Bytes(JSON.stringify(value)) > MAX_PREF_BYTES)
-      return `The value of ${id} is over ${MAX_PREF_BYTES / 1024} KiB`;
-    return null;
+    return valueProblem(id, value);
   },
 
   apply(doc, { id, value }) {
-    const old = prefsOf(doc);
-    // entries, not assignment: an own "__proto__" key stays data
-    const entries = Object.entries(old ?? {});
-    const at = entries.findIndex(([k]) => k === id);
-    if (value === undefined) {
-      if (at < 0) return { ...doc };
-      entries.splice(at, 1);
-    } else {
-      const copy = JSON.parse(JSON.stringify(value)) as unknown;
-      if (at < 0) entries.push([id, copy]);
-      else entries[at] = [id, copy];
-    }
-    const next: ProjectDoc = { ...doc };
-    if (entries.length === 0) delete next.prefs;
-    else next.prefs = Object.fromEntries(entries);
-    return next;
+    return applyPref(doc, id, value);
   },
 
-  invert(before, { id }) {
-    const old = prefsOf(before);
-    return old && Object.hasOwn(old, id)
-      ? { type: "setProjectPref", payload: { id, value: old[id] } }
-      : { type: "setProjectPref", payload: { id } };
+  invert(before, { id }, after) {
+    return prefUndo(before, after, id);
   },
 };

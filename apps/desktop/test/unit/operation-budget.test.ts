@@ -15,15 +15,15 @@ import {
 } from "@kinetic/project";
 import { describe, expect, it } from "vitest";
 import { EMPTY_SELECTION, pruneSelection } from "../../src/shared/selection.js";
-import { RELATIVE_COST_HANG_MS, relativeCost } from "./helpers/relative-time.js";
+import {
+  CALIBRATION_DECK_MS,
+  RELATIVE_COST_HANG_MS,
+  relativeCost,
+} from "./helpers/relative-time.js";
 
-/**
- * The calibration loop takes about 15 ms on a Steam Deck (helpers/relative-time.ts), so the
- * spec's 16 ms is about 1.07 loops and 50 ms about 3.33.
- */
-const LOOP_MS = 15;
-const STORE_BUDGET_LOOPS = 16 / LOOP_MS;
-const WRITE_BUDGET_LOOPS = 50 / LOOP_MS;
+/** The spec's 16 ms and 50 ms on a Steam Deck, in calibration loops (helpers/relative-time.ts). */
+const STORE_BUDGET_LOOPS = 16 / CALIBRATION_DECK_MS;
+const WRITE_BUDGET_LOOPS = 50 / CALIBRATION_DECK_MS;
 
 /** 5 visual tracks of 100 Rect clips each, every clip with a keyed transform and a modifier;
     an empty track and an audio track with one clip. */

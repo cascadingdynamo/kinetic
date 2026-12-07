@@ -7,7 +7,13 @@
  */
 import { readFile, writeFile } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
-import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS, type ClipError } from "@kinetic/engine";
+import {
+  BUILTIN_COMPONENTS,
+  BUILTIN_MODIFIERS,
+  type ClipError,
+  FIT_TO_CLIPS,
+  projectLength,
+} from "@kinetic/engine";
 import {
   createOperationContext,
   hasErrors,
@@ -35,7 +41,7 @@ import {
   usageText,
 } from "./cli-commands.js";
 import { type LoadedProject, loadProjectFolder } from "./project-folder.js";
-import { RenderBlockedError, RenderHost } from "./render-host.js";
+import { NothingToExportError, RenderBlockedError, RenderHost } from "./render-host.js";
 
 type Options = Record<string, string | true>;
 
@@ -166,6 +172,8 @@ class Cli {
       })),
     }));
     const code = exitFor(problems);
+    // the length as everything else reads it (#273): "fit" follows the clips
+    const length = project ? projectLength(project) : null;
     if (o.json) {
       await out(
         JSON.stringify({
@@ -173,6 +181,7 @@ class Cli {
           problems,
           clipErrors: [],
           settings: project?.settings ?? null,
+          length,
           tracks,
           components,
         }),
@@ -183,7 +192,7 @@ class Cli {
     if (project) {
       const s = project.settings;
       lines.push(
-        `${dir}: ${s.width}x${s.height}, ${s.fps} fps, ${s.durationFrames} frames (${sec(s.durationFrames)} s), background ${s.background}`,
+        `${dir}: ${s.width}x${s.height}, ${s.fps} fps, ${length} frames (${sec(length ?? 0)} s${s.durationFrames === FIT_TO_CLIPS ? ", matching the final clip" : ""}), background ${s.background}`,
         "",
         "Tracks (clip frames: from-to, to is exclusive):",
       );
@@ -223,9 +232,11 @@ class Cli {
     const frame = Number(frameText);
     const outFile = userPath(o.out as string);
     const loaded = await loadProjectFolder(userPath(pos.dir as string));
-    const total = structure(loaded)?.settings.durationFrames;
-    if (total !== undefined && frame >= total) {
-      throw new UsageError(`frame must be between 0 and ${total - 1}`);
+    const shape = structure(loaded);
+    // a project of length 0 still has frame 0: its background
+    const last = shape ? Math.max(projectLength(shape), 1) - 1 : undefined;
+    if (last !== undefined && frame > last) {
+      throw new UsageError(`frame must be between 0 and ${last}`);
     }
     let r: { png: Uint8Array; problems: Problem[]; clipErrors: ClipError[] };
     try {
@@ -304,6 +315,7 @@ class Cli {
         return STOP_EXIT[stoppedBy];
       }
       if (e instanceof RenderBlockedError) return this.blocked(e.problems, o, { type: "error" });
+      if (e instanceof NothingToExportError) throw new CommandError(e.message);
       if (e instanceof Error && e.message.startsWith("cannot write")) {
         throw new CommandError(e.message);
       }
@@ -313,7 +325,8 @@ class Cli {
     }
     if (tty) await out("");
     const renderSeconds = Math.round((Date.now() - started) / 100) / 10;
-    const seconds = settings ? settings.durationFrames / settings.fps : null;
+    const shape = structure(loaded);
+    const seconds = settings && shape ? projectLength(shape) / settings.fps : null;
     const code = exitFor(r.problems, r.clipErrors);
     if (o.json) {
       await out(

@@ -92,8 +92,9 @@ export interface WriteLockSeam {
   sleep?: (ms: number) => Promise<void>;
   /** Sets a file's times (ms): the heartbeat. */
   touch?: (path: string, ms: number) => Promise<void>;
-  /** Runs `fn` every `ms` until the returned stop is called (the heartbeat's timer). */
-  every?: (ms: number, fn: () => void) => () => void;
+  /** Runs `fn` every `ms` until the returned stop is called (the heartbeat's timer). `fn` gives
+      the beat's own promise (it never rejects), so a test awaits a beat instead of guessing. */
+  every?: (ms: number, fn: () => Promise<void>) => () => void;
   /** Ends the wait (Ctrl+C): rejects with the signal's reason, having run nothing. */
   signal?: AbortSignal;
 }
@@ -168,8 +169,8 @@ export async function withWriteLock<T>(
   const touch = o.touch ?? ((p: string, ms: number) => utimes(p, ms / 1000, ms / 1000));
   const every =
     o.every ??
-    ((ms: number, fn: () => void) => {
-      const t = setInterval(fn, ms);
+    ((ms: number, fn: () => Promise<void>) => {
+      const t = setInterval(() => void fn(), ms);
       t.unref();
       return () => clearInterval(t);
     });
@@ -243,17 +244,26 @@ export async function withWriteLock<T>(
     await sleep(o.pollMs ?? POLL_MS);
   }
   held.add(token);
-  // the lease: touched while held, only while it is still this write's
-  const stop = every(HEARTBEAT_MS, () => {
-    void io
+  // the lease: touched while held, only while it is still this write's. One beat at a time (one
+  // still running is the next one), and the release waits for it: a touch after the release
+  // would land on the name when it may be another write's
+  let beating: Promise<void> | null = null;
+  const beat = (): Promise<void> => {
+    beating ??= io
       .readFile(path)
       .then((bytes) => (bodyOf(bytes)?.token === token ? touch(path, now()) : undefined))
-      .catch(() => {});
-  });
+      .catch(() => {})
+      .finally(() => {
+        beating = null;
+      });
+    return beating;
+  };
+  const stop = every(HEARTBEAT_MS, beat);
   try {
     return await fn();
   } finally {
     stop();
+    await beating;
     held.delete(token);
     try {
       const b = bodyOf(await io.readFile(path));

@@ -270,7 +270,7 @@ function snapshotOf(p: NonNullable<StoreState["project"]>, unsaved: number): Pro
     width,
     height,
     fps: p.fps,
-    durationFrames: p.durationFrames,
+    durationFrames: p.length,
     tracks,
     assets,
     readOnly: p.load.readOnly ?? null,

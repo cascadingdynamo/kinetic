@@ -155,8 +155,14 @@ describe("setTopLevelMember", () => {
   });
 
   it("refuses a value that is not plain JSON", () => {
-    for (const v of [Number.NaN, Number.POSITIVE_INFINITY, new Date(0), { a: undefined }, -0])
+    for (const v of [Number.NaN, Number.POSITIVE_INFINITY, new Date(0), { a: undefined }])
       expect(problem(setTopLevelMember("{}", "prefs", v))).toBeTruthy();
+  });
+
+  it("writes -0 as -0, which reads back as -0 (#264)", () => {
+    const out = ok(setTopLevelMember("{}", "prefs", { a: [-0] }));
+    expect(out).toBe('{"prefs": {"a": [-0]}}');
+    expect(Object.is(JSON.parse(out).prefs.a[0], -0)).toBe(true);
   });
 
   it("keeps an own __proto__ key as data", () => {

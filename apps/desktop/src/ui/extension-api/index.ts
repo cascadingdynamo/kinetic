@@ -275,6 +275,8 @@ export interface ProjectSnapshot {
   readonly width: number | null;
   readonly height: number | null;
   readonly fps: number;
+  /** The project's length in frames, as Kinetic works it out (#273): a set length, or where the
+      latest clip ends when the length matches the final clip (0 with no clips). */
   readonly durationFrames: number;
   readonly tracks: readonly ApiTrack[];
   readonly assets: readonly ApiAsset[];

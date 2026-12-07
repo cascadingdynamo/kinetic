@@ -12,6 +12,7 @@
  */
 import * as fs from "node:fs";
 import * as fsp from "node:fs/promises";
+import { tooDeepAt } from "@kinetic/engine";
 import { CORE_SETTINGS, LANGUAGE_ID } from "../shared/settings/core.js";
 import { isSettingId, ownerOf, resolveValue } from "../shared/settings/define.js";
 import type { AnySettingDef } from "../shared/settings/types.js";
@@ -81,18 +82,6 @@ function put(target: Record<string, unknown>, key: string, value: unknown): void
   });
 }
 
-/** True when `v` nests deeper than `max` (an empty array or object is one level). Iterative. */
-function tooDeep(v: unknown, max: number): boolean {
-  const stack: [unknown, number][] = [[v, 0]];
-  while (stack.length > 0) {
-    const [x, depth] = stack.pop() as [unknown, number];
-    if (typeof x !== "object" || x === null) continue;
-    if (depth + 1 > max) return true;
-    for (const c of Object.values(x)) stack.push([c, depth + 1]);
-  }
-  return false;
-}
-
 const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 /** Whether a stored user value goes into the export. */
@@ -158,7 +147,7 @@ function verdict(
   // a well-formed language code is the user's choice even where this build has no file for it
   // (main loads it the same way; the page falls back to English with one notice)
   if (def?.id === LANGUAGE_ID && isLocaleCode(value)) return "apply";
-  if (tooDeep(value, MAX_IMPORT_DEPTH))
+  if (tooDeepAt(value, MAX_IMPORT_DEPTH) !== null)
     return { reason: `its value is nested too deep (over ${MAX_IMPORT_DEPTH} levels)` };
   try {
     if (bare) checkPlainJson(value, MAX_VALUE_BYTES, id);

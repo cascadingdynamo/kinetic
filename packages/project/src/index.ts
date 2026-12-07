@@ -18,6 +18,7 @@ export {
   type TouchedScope,
   touchedScope,
 } from "./frame-ranges.js";
+export { FRAME_FIELD_PATHS, frameFields, rescaleFrames } from "./frame-values.js";
 export {
   type EditResult,
   insertElementAt,
@@ -44,6 +45,7 @@ export {
   type AddClipPayload,
   type AddModifierPayload,
   type AddTrackPayload,
+  type ApplyBatchOptions,
   aboutProblems,
   addAsset,
   addClip,
@@ -57,6 +59,7 @@ export {
   createOperationContext,
   exampleProject,
   type FieldSchema,
+  FPS_RANGE,
   getOperation,
   type IdPrefix,
   isRefusal,
@@ -79,6 +82,7 @@ export {
   operationTypes,
   type ProjectDoc,
   payloadFields,
+  prefCallOf,
   publicOperationTypes,
   REFUSAL_RULES,
   type Reason,
@@ -92,7 +96,10 @@ export {
   type ReorderTracksPayload,
   type ReplaceClipsPayload,
   type ReplaceDocumentPayload,
+  type RestoreAssetPayload,
   type RestoreMembersPayload,
+  type RestorePrefPayload,
+  type RestoreTimingPayload,
   type RestoreValuePayload,
   reasonText,
   recordingContext,
@@ -106,7 +113,11 @@ export {
   reorderTracks,
   replaceClips,
   replaceDocument,
+  restoreAsset,
   restoreMembers,
+  restorePref,
+  restoreTiming,
+  restoreTimingCall,
   restoreValue,
   type SetAnimatedPayload,
   type SetAudioClipPayload,
@@ -143,7 +154,8 @@ export {
 export { type AboutRun, runAbout } from "./operations/run-about.js";
 export { valuePathProblem } from "./operations/values.js";
 export { parseProjectText } from "./parse.js";
-export { isPlainJson } from "./plain-json.js";
+export { isPlainJson, isWritableJson } from "./plain-json.js";
+export { problemKey, stablePath } from "./problem-place.js";
 export { hasErrors, type Problem, type ProblemCode } from "./problems.js";
 export {
   type Asset,
@@ -154,6 +166,7 @@ export {
   type Modifier,
   type MutedCheck,
   type Project,
+  projectSchema,
   type Settings,
   type Track,
   type VisualClip,

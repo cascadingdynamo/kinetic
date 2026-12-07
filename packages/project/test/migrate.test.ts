@@ -6,6 +6,7 @@ import {
   defineComponent,
   type PropDef,
   p,
+  projectLength,
   type ResolvableProject,
   resolveFrame,
 } from "@kinetic/engine";
@@ -384,7 +385,7 @@ describe("migrateText: v1 to current as minimal text edits", () => {
         const before = asV1EngineSaw(parse(text)) as ResolvableProject;
         const after = parse(migrated(text).text) as ResolvableProject;
         const reg = stubRegistry(before);
-        const last = before.settings.durationFrames - 1;
+        const last = projectLength(before) - 1;
         for (const f of [0, Math.floor(last / 2), last]) {
           expect(resolveFrame(after, reg, f)).toEqual(resolveFrame(before, reg, f));
         }
@@ -688,5 +689,19 @@ describe("v2 to v3: clip content time (ADR 0014)", () => {
     const t = migrateText(JSON.stringify(v1));
     if ("problem" in t) throw new Error(t.problem.message);
     expect(JSON.parse(t.text)).toEqual(r.json);
+  });
+});
+
+describe("migrateText keeps a hand-written -0 (#264 review)", () => {
+  it("an upgrade from format 1 or 2 writes -0 as the file held it, and checks it exactly", () => {
+    for (const schemaVersion of [1, 2]) {
+      const text = `{"schemaVersion": ${schemaVersion}, "tracks": [{"id": "t", "clips": [{"id": "c", "props": {"x": -0, "a": {"keyframes": [{"frame": 0, "value": -0}]}}}]}]}`;
+      const r = migrateText(text, counter());
+      if ("problem" in r) throw new Error(r.problem.message);
+      expect(r.text.match(/-0\b/g)).toHaveLength(2);
+      const clipOf = (t: string) => JSON.parse(t).tracks[0].clips[0];
+      expect(Object.is(clipOf(r.text).props.x, -0)).toBe(true);
+      expect(Object.is(clipOf(r.text).props.a.keyframes[0].value, -0)).toBe(true);
+    }
   });
 });

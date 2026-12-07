@@ -739,7 +739,7 @@ describe("api.project.get", () => {
         size: {
           keyframes: [
             { id: "k_in", frame: 0, value: 48, easing: "easeOutCubic" },
-            { id: "k_out", frame: 30, value: 96 },
+            { id: "k_out", frame: 10, value: 96 },
           ],
         },
       },

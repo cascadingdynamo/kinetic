@@ -38,9 +38,13 @@ class UnknownComponentError extends Error {
 }
 
 function deepFreeze<T>(v: T): T {
-  if (v !== null && typeof v === "object" && !Object.isFrozen(v)) {
-    Object.freeze(v);
-    for (const child of Object.values(v)) deepFreeze(child);
+  // a loop, not recursion: props nest as deep as the project lets them (#263)
+  const stack: unknown[] = [v];
+  while (stack.length > 0) {
+    const x = stack.pop();
+    if (x === null || typeof x !== "object" || Object.isFrozen(x)) continue;
+    Object.freeze(x);
+    for (const child of Object.values(x)) stack.push(child);
   }
   return v;
 }

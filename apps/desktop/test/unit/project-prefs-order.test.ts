@@ -123,6 +123,20 @@ describe("a reload read before a write never puts an older value back", () => {
     expect(rt.getValue(FLAG)).toBe(true);
   });
 
+  it("an Undo that is a restorePref shows its value at once too (#261)", async () => {
+    push(payload({ reason: "open", prefs: { [FLAG]: true }, writes: 0 }));
+    const restore: OperationCall = {
+      type: "restorePref",
+      payload: { id: FLAG, value: true, index: 0 },
+    };
+    answers.push(wrote(restore, 1));
+    await rt.setValue(FLAG, false);
+    expect(rt.getValue(FLAG)).toBe(false);
+    answers.push(wrote(set(false), 2));
+    await h.undo();
+    expect(rt.getValue(FLAG)).toBe(true);
+  });
+
   it("a plain write, then a reload read before it: the written value stays", async () => {
     push(payload({ reason: "open", prefs: {}, writes: 4 }));
     // an outside edit's reload, read before the set

@@ -23,6 +23,12 @@ export function beginSystemQuit(): void {
   systemQuit = true;
 }
 
+/** The system has asked the app to end (`beginSystemQuit`): its ending keeps the shown bound
+    (no hidden wait) and a launch can't turn it back. */
+export function systemQuitting(): boolean {
+  return systemQuit;
+}
+
 /** The page says whether a question is open (or changes are unsaved), and how many project
     changes a disk error keeps unsaved (for the Windows session end's log, `keptChanges`). */
 export function setCloseHeld(wc: WebContents, on: boolean, unsaved = 0): void {

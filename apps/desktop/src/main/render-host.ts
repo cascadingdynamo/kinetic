@@ -24,7 +24,7 @@ import { constants } from "node:fs";
 import { access, readFile, stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { ClipError } from "@kinetic/engine";
+import { type ClipError, projectLength } from "@kinetic/engine";
 import type { Problem } from "@kinetic/project";
 import { app, BrowserWindow, powerMonitor, type Session, session } from "electron";
 import { DIAGNOSTICS_CHANNEL, type Diagnostics, initDiagnostics } from "../diagnostics/index.js";
@@ -64,6 +64,19 @@ export function registerRenderHostScheme(): void {
   registerSchemes();
 }
 if (typeof app?.isReady === "function" && !app.isReady()) registerRenderHostScheme();
+
+/**
+ * An export of a project 0 frames long (#273: its length matches the final clip, and it has
+ * none): there is nothing to write, so it is refused before anything starts.
+ */
+export class NothingToExportError extends Error {
+  constructor() {
+    super(
+      "nothing to export: the project is 0 frames long (it has no clips). Add a clip, or set a length.",
+    );
+    this.name = "NothingToExportError";
+  }
+}
 
 /**
  * The project cannot be rendered at all: project.json is missing, unparsable or fails schema
@@ -507,6 +520,7 @@ export class RenderHost {
     onProgress?: (done: number, total: number) => void,
     signal?: AbortSignal,
   ): Promise<{ problems: Problem[]; clipErrors: ClipError[] }> {
+    if (p.json !== null && projectLength(p.json) === 0) throw new NothingToExportError();
     const out = resolve(outPath);
     const partial = `${out}.partial`;
     const folder = dirname(out);

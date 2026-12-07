@@ -14,6 +14,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { Notice } from "../shared/notices.js";
 import {
   type FileIo,
+  jsonFileText,
   moveToFree,
   numberedName,
   parseJsonText,
@@ -160,7 +161,7 @@ const pendingJson = (r: PendingRecord) => ({
 
 /** Writes the pending file beside `file` (atomic and flushed; onto that name itself). */
 export async function writePending(file: string, r: PendingRecord, io: FileIo): Promise<void> {
-  const text = `${JSON.stringify(pendingJson(r), null, 2)}\n`;
+  const text = jsonFileText(pendingJson(r));
   await writeTextAtomic(`${file}${PENDING_SUFFIX}`, text, io, { follow: false });
 }
 

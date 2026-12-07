@@ -1,6 +1,7 @@
 /** `isPlainJson`: one rule for the page and main, so the page never sends what main refuses. */
 import { describe, expect, it } from "vitest";
 import { isPlainJson } from "../src/index.js";
+import { holdsUnwritableNumber, isWritableJson } from "../src/plain-json.js";
 
 describe("isPlainJson", () => {
   it("accepts what JSON gives back unchanged", () => {
@@ -38,5 +39,15 @@ describe("isPlainJson", () => {
   it("accepts the same object twice when it isn't a cycle", () => {
     const shared = { a: 1 };
     expect(isPlainJson({ x: shared, y: shared })).toBe(true);
+  });
+});
+
+describe("isWritableJson and holdsUnwritableNumber (#264)", () => {
+  it("project.json takes -0 (the writer prints it), never a number JSON can't write", () => {
+    expect(isWritableJson({ a: [-0] })).toBe(true);
+    expect(isPlainJson({ a: [-0] })).toBe(false);
+    expect(isWritableJson(Number.POSITIVE_INFINITY)).toBe(false);
+    expect(holdsUnwritableNumber({ a: [1, { b: Number.NaN }] })).toBe(true);
+    expect(holdsUnwritableNumber({ a: [-0, undefined] })).toBe(false);
   });
 });

@@ -87,7 +87,7 @@ describe("changeResult", () => {
   });
 
   it("settings and layer order: the whole project", () => {
-    expect(resultOf([{ type: "updateSettings", payload: { fps: 60 } }]).verify).toEqual({
+    expect(resultOf([{ type: "updateSettings", payload: { width: 1280 } }]).verify).toEqual({
       kind: "project",
     });
     expect(

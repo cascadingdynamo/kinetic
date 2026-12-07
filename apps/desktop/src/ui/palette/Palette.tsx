@@ -44,6 +44,7 @@ import { Kbd } from "../look/kit/Kbd.js";
 import { endHeldKeystrokes } from "../look/kit/keystroke.js";
 import { MenuRow } from "../look/kit/MenuRow.js";
 import { TextField } from "../look/kit/TextField.js";
+import { cutFade, useIsCut } from "../look/kit/use-is-cut.js";
 import { useSetting } from "../settings/use-setting.js";
 import { isDeadAsk, useValueRequest, type ValueRequest } from "../values/registry.js";
 import { AskStage } from "./AskStage.js";
@@ -237,9 +238,14 @@ function PaletteBody({ close, at }: { close: () => void; at: PaletteListPlace | 
 function ActionLine({ entry }: { entry: ListedEntry | undefined }) {
   const words = entry === undefined ? "" : (entry.unavailable ?? entry.does());
   const acts = entry !== undefined && entry.unavailable === undefined;
+  // its end fades only when the words are cut (the kit's shared rule)
+  const wordsEl = useRef<HTMLSpanElement>(null);
+  const cut = useIsCut(wordsEl, [words]);
   return (
     <div className="k-palette-action" aria-hidden="true">
-      <span className="k-palette-action-words">{words}</span>
+      <span ref={wordsEl} className="k-palette-action-words" {...cutFade(cut)}>
+        {words}
+      </span>
       <span
         className={acts ? "k-palette-action-key" : "k-palette-action-key k-palette-action-key--off"}
       >

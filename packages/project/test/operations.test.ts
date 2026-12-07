@@ -3,7 +3,9 @@
  * original), on the parsed document and on the file's text.
  */
 import { describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import {
+  applyBatchToText,
   applyOperationToText as applyToTextWith,
   applyOperation as applyWith,
   createOperationContext,
@@ -13,7 +15,9 @@ import {
   MAX_PREF_BYTES,
   type OperationCall,
   type ProjectDoc,
+  prefCallOf,
   registerOperation,
+  restorePref,
   setProjectPref,
   setTopLevelMember,
 } from "../src/index.js";
@@ -63,6 +67,89 @@ describe("the operation registry", () => {
     expect(
       problem(applyOperation(minimal(), { type: "setProjectPref", payload: { value: 1 } })),
     ).toBeTruthy();
+  });
+});
+
+describe("setProjectPref's undo gives back the document exactly (#261)", () => {
+  const cases: [string, ProjectDoc, OperationCall][] = [
+    [
+      "a removed pref goes back at its place",
+      { ...minimal(), prefs: { "acme.a.a": 1, "acme.a.b": 2, "acme.a.c": 3 } },
+      set("acme.a.b"),
+    ],
+    ["a hand-written empty prefs stays", { ...minimal(), prefs: {} }, set("acme.a.b", 1)],
+    [
+      "prefs removed with its only pref goes back at its place among the members",
+      { schemaVersion: 3, prefs: { "acme.a.b": 1 }, ...minimal() },
+      set("acme.a.b"),
+    ],
+    [
+      "a changed pref keeps its place",
+      { ...minimal(), prefs: { "acme.a.a": 1, "acme.a.b": 2 } },
+      set("acme.a.a", 5),
+    ],
+  ];
+  for (const [name, doc, call] of cases)
+    it(name, () => {
+      const r = applied(doc, call);
+      const back = applied(r.doc, r.inverse);
+      expect(sameDocument(back.doc, doc), "undo didn't give back the document").toBe(true);
+      const again = applied(back.doc, back.inverse);
+      expect(sameDocument(again.doc, r.doc), "redo didn't give back the change").toBe(true);
+    });
+
+  it("an old value over the limits goes back by restorePref, which runs without kept bytes", () => {
+    const deep = JSON.parse(`${"[".repeat(101)}1${"]".repeat(101)}`) as unknown;
+    const doc = { ...minimal(), prefs: { "acme.a.b": deep, "acme.a.c": 1 } };
+    for (const call of [set("acme.a.b", 1), set("acme.a.b")]) {
+      const r = applied(doc, call);
+      expect(r.inverse.type).toBe("restorePref");
+      // the undo is accepted on its own, also after another change (two-track undo)
+      const later = applied(r.doc, set("acme.a.c", 2)).doc;
+      const back = applied(later, r.inverse).doc;
+      expect(back.prefs).toEqual({ "acme.a.b": deep, "acme.a.c": 2 });
+      expect(Object.keys(back.prefs as object)).toEqual(["acme.a.b", "acme.a.c"]);
+    }
+    // agents can't write such a value: restorePref is internal, setProjectPref refuses it
+    expect(getOperation("restorePref")?.internal).toBe(true);
+    expect(problem(applyOperation(minimal(), set("acme.a.b", deep)))).toMatch(/too deep/);
+  });
+
+  it("an undo that is exact as a setProjectPref stays one", () => {
+    const doc = { ...minimal(), prefs: { "acme.a.a": 1, "acme.a.b": 2 } };
+    expect(applied(doc, set("acme.a.b", 3)).inverse).toEqual(set("acme.a.b", 2));
+    expect(applied(doc, set("acme.a.b")).inverse).toEqual(set("acme.a.b", 2));
+    expect(applied(minimal(), set("acme.a.b", 1)).inverse).toEqual(set("acme.a.b"));
+  });
+});
+
+describe("prefCallOf: the pref a call writes (#261)", () => {
+  it("reads setProjectPref and restorePref, and nothing else", () => {
+    expect(prefCallOf(set("acme.a.b", 1))).toEqual({ id: "acme.a.b", value: 1 });
+    expect(prefCallOf(set("acme.a.b"))).toEqual({ id: "acme.a.b" });
+    expect(
+      prefCallOf({ type: "restorePref", payload: { id: "acme.a.b", value: 2, index: 0 } }),
+    ).toEqual({ id: "acme.a.b", value: 2 });
+    expect(prefCallOf({ type: "restorePref", payload: { id: "acme.a.b", keep: true } })).toEqual({
+      id: "acme.a.b",
+    });
+    expect(prefCallOf({ type: "updateSettings", payload: { fps: 30 } })).toBeNull();
+    expect(prefCallOf({ type: "setProjectPref", payload: { value: 1 } })).toBeNull();
+  });
+});
+
+describe("the undo check asks for the document back, not only an accepted undo (#261)", () => {
+  it("refuses a change whose undo is accepted but gives back another document", () => {
+    registerOperation<{ n: number }>({
+      type: "testUndoElsewhere",
+      internal: true,
+      schema: z.object({ n: z.number() }) as z.ZodType<{ n: number }>,
+      validate: () => null,
+      apply: (d, p) => ({ ...d, note: p.n }),
+      invert: () => ({ type: "testUndoElsewhere", payload: { n: 2 } }),
+    });
+    const r = applyOperation(minimal(), { type: "testUndoElsewhere", payload: { n: 1 } });
+    expect(r).toMatchObject({ kind: "undo-impossible", problem: /give back/ });
   });
 });
 
@@ -343,11 +430,8 @@ describe("a change is made only if it can be undone (hard rule 3)", () => {
   const deep = `${"[".repeat(101)}1${"]".repeat(101)}`;
   const big = JSON.stringify("x".repeat(65 * 1024));
   const olds: [string, string][] = [
-    ["-0", "-0"],
     ["1e400", "1e400"],
     ["-1e400", "-1e400"],
-    ["deeper than 100 levels", deep],
-    ["over 64 KiB", big],
   ];
   for (const [name, old] of olds) {
     it(`refuses to change or remove a pref whose old value is ${name}`, () => {
@@ -362,8 +446,28 @@ describe("a change is made only if it can be undone (hard rule 3)", () => {
     });
   }
 
+  // a value Kinetic wouldn't write, but its undo gives it back exactly: what the file held (#259)
+  for (const [name, old] of [
+    ["deeper than 100 levels", deep],
+    ["over 64 KiB", big],
+  ] as const) {
+    it(`changes or removes a pref whose old value is ${name}: its undo gives it back (#259)`, () => {
+      const start = `{\n  "prefs": {\n    "acme.a.b": ${old}\n  }\n}\n`;
+      for (const call of [set("acme.a.b", 1), set("acme.a.b")]) {
+        const r = applyOperationToText(start, call);
+        if ("problem" in r) throw new Error(r.problem);
+        const back = applyBatchToText(r.text, [r.inverse], ctx, {
+          returnsTo: JSON.parse(start),
+        });
+        if ("problem" in back) throw new Error(back.problem);
+        // the value comes back; main puts back the very bytes it kept
+        expect(JSON.parse(back.text)).toEqual(JSON.parse(start));
+      }
+    });
+  }
+
   it("checks the undo on the parsed document too", () => {
-    const doc = { ...minimal(), prefs: { "acme.a.b": -0 } };
+    const doc = { ...minimal(), prefs: { "acme.a.b": Number.POSITIVE_INFINITY } };
     const r = applyOperation(doc, set("acme.a.b", 1));
     expect(r).toMatchObject({ kind: "undo-impossible" });
     expect(problem(r)).toMatch(/couldn't be undone/);
@@ -404,15 +508,18 @@ describe("values that are expensive or odd", () => {
     expect(problem(applyOperation(minimal(), set("acme.a.b", x)))).toMatch(/64 KiB/);
     // The size check has no cache of its own (a shared array is counted each time it would be
     // written), so it reads one element per node until the 64 KiB node bound stops it (65 544
-    // now), instead of walking all 2^23 paths: at most one read per node, and one more per level.
+    // now), instead of walking all 2^23 paths: at most one read per node, and one more per level;
+    // the payload's depth check before it (#263) reads each array's two elements once.
     expect(reads).toBeGreaterThan(MAX_PREF_BYTES);
-    expect(reads).toBeLessThanOrEqual(MAX_PREF_BYTES + 22);
+    expect(reads).toBeLessThanOrEqual(MAX_PREF_BYTES + 22 + 2 * 22);
   });
 
-  it("writes a pref in a file nested 10 000 levels deep elsewhere", () => {
+  it("refuses a file nested 10 000 levels deep plainly, as loading it does (#263)", () => {
     const start = `{"schemaVersion": 1, "tracks": ${"[".repeat(10000)}${"]".repeat(10000)}}\n`;
-    const out = text(applyOperationToText(start, set("acme.a.b", 1)));
-    expect(out).toBe(start.replace("}\n", ', "prefs": {"acme.a.b": 1}}\n'));
+    expect(applyOperationToText(start, set("acme.a.b", 1))).toMatchObject({
+      refusal: { code: "project.tooDeep" },
+      problem: expect.stringMatching(/^project\.json is nested too deep \(over 1000 levels\)/),
+    });
   });
 
   it("replaces a pref's object whole when many of its keys change: no whole-file parse per key", () => {
@@ -520,6 +627,44 @@ describeOperation(setProjectPref, {
       doc: () => ({ ...minimal(), prefs: [] }),
       payload: { id: "acme.a.b", value: 1 },
       problem: /prefs/,
+    },
+  ],
+});
+
+describeOperation(restorePref, {
+  applies: [
+    {
+      name: "a pref put back at its place",
+      doc: () => ({ ...minimal(), prefs: { "acme.a.a": 1, "acme.a.c": 3 } }),
+      payload: { id: "acme.a.b", value: 2, index: 1 },
+      check: (after) =>
+        expect(Object.keys(after.prefs as object)).toEqual(["acme.a.a", "acme.a.b", "acme.a.c"]),
+    },
+    {
+      name: "prefs put back at its place among the members",
+      doc: minimal,
+      payload: { id: "acme.a.b", value: 2, at: 1 },
+      check: (after) => expect(Object.keys(after)[1]).toBe("prefs"),
+    },
+    {
+      name: "the last pref removed, keeping an empty prefs",
+      doc: () => ({ ...minimal(), prefs: { "acme.a.b": 1 } }),
+      payload: { id: "acme.a.b", keep: true },
+      check: (after) => expect(after.prefs).toEqual({}),
+    },
+  ],
+  refuses: [
+    {
+      name: "an id that isn't a setting id",
+      doc: minimal,
+      payload: { id: "zoom", value: 1 },
+      problem: /not <owner>/,
+    },
+    {
+      name: "prefs that isn't an object",
+      doc: () => ({ ...minimal(), prefs: [] }),
+      payload: { id: "acme.a.b", value: 1 },
+      problem: /not an object/,
     },
   ],
 });

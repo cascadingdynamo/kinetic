@@ -93,7 +93,7 @@ function loads(dir: string) {
   if ("problem" in parsed) throw new Error(parsed.problem.message);
   return parsed.json as {
     schemaVersion: number;
-    settings: { width: number; height: number; fps: number; durationFrames: number };
+    settings: { width: number; height: number; fps: number; durationFrames: number | "fit" };
     tracks: { kind: string; clips: unknown[] }[];
   };
 }
@@ -122,7 +122,12 @@ describe("createProject: Blank", () => {
     const v = validateProject(json, BUILTIN_COMPONENTS, BUILTIN_MODIFIERS);
     expect(hasErrors(v.problems)).toBe(false);
     expect(json.schemaVersion).toBe(CURRENT_SCHEMA_VERSION);
-    expect(json.settings).toMatchObject({ width: 1280, height: 720, fps: 30, durationFrames: 150 });
+    expect(json.settings).toMatchObject({
+      width: 1280,
+      height: 720,
+      fps: 30,
+      durationFrames: "fit",
+    });
     expect(json.tracks).toEqual([expect.objectContaining({ kind: "visual", clips: [] })]);
     expect(leftovers(parent)).toEqual([]);
   });
@@ -320,6 +325,8 @@ describe("createProject: refused before any disk step", () => {
   it.each([
     ["a bad name", blank({ name: "a:b" }), "badName"],
     ["a reserved name", blank({ name: "con" }), "badName"],
+    // #215: 100 characters, but 300 bytes: no folder could hold it
+    ["a name too long in bytes", blank({ name: "汉".repeat(100) }), "badName"],
     ["an odd width", blank({ width: 1081 }), "badSize"],
     ["a size too small", blank({ height: 8 }), "badSize"],
     ["a size too large", blank({ width: 7682 }), "badSize"],

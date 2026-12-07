@@ -613,7 +613,7 @@ describe("track flags and locks (Task 16 review)", () => {
       );
   });
 
-  it("a stray hidden flag on an audio track can't be taken out by Kinetic: its undo would put the error back", () => {
+  it("takes a stray hidden flag off an audio track: its undo gives back what the file held (#259)", () => {
     const d = doc();
     trackIn(d, "a3").hidden = true;
     const r = applyOperation(
@@ -621,10 +621,8 @@ describe("track flags and locks (Task 16 review)", () => {
       { type: "setTrackMeta", payload: { track: "a3", hidden: false } },
       testContext(),
     );
-    expect(r).toMatchObject({
-      kind: "undo-impossible",
-      problem: /Only a visual track can be hidden|only a visual track can be hidden/,
-    });
+    if ("problem" in r) throw new Error(r.problem);
+    expect(trackIn(r.doc, "a3").hidden).toBeUndefined();
   });
 
   it("addTrack takes a new locked track without clips, and its undo removes it", () => {

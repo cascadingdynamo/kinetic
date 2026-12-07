@@ -1,0 +1,286 @@
+/**
+ * Editable Video settings (#107, plan Task 23 Part 1): the Settings dialog's Size and Frame Rate
+ * rows change project.json's `settings` with `updateSettings` through the shared history. One
+ * edit is one entry, which Undo takes back: a typed value, a run of arrow steps (merged), a
+ * whole scrub (a gesture). A cancelled scrub writes nothing.
+ */
+import {
+  applyBatchToText,
+  createOperationContext,
+  type OperationCall,
+  seededContext,
+} from "@kinetic/project";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ProjectBatchMeta, ProjectPayload } from "../../src/shared/bridge.js";
+
+type History = typeof import("../../src/ui/history.js");
+type Store = typeof import("../../src/ui/store.js");
+type Video = typeof import("../../src/ui/settings/video.js");
+
+let file: string;
+let writes: number;
+let h: History;
+let store: Store;
+let video: Video;
+let batches: OperationCall[][];
+
+async function main(batch: OperationCall[], meta: ProjectBatchMeta) {
+  batches.push(batch);
+  const r = applyBatchToText(
+    file,
+    batch,
+    seededContext(createOperationContext(null), meta.ids ?? []),
+  );
+  if ("problem" in r) return { problem: { key: "project.write.refused" }, reason: r.problem };
+  file = r.text;
+  writes++;
+  return {
+    inverse: r.inverse,
+    touched: r.touched,
+    write: writes,
+    exact: { before: `h${writes - 1}`, after: `h${writes}` },
+  };
+}
+
+const doc = () => ({
+  schemaVersion: 3,
+  settings: { width: 1920, height: 1080, fps: 30, durationFrames: 300, background: "#000000" },
+  assets: [],
+  tracks: [],
+});
+const payload = (over: Partial<ProjectPayload> = {}): ProjectPayload => ({
+  dir: "/p",
+  name: "p",
+  load: { project: JSON.parse(file), componentCode: "", assets: [] },
+  problems: [],
+  changed: ["project.json"],
+  reason: "open",
+  prefs: {},
+  writes,
+  ...over,
+});
+const shown = () =>
+  (store.useStore.getState().project?.load.project as { settings: Record<string, unknown> })
+    ?.settings ?? {};
+const onDisk = () => (JSON.parse(file) as { settings: Record<string, unknown> }).settings;
+
+beforeEach(async () => {
+  file = `${JSON.stringify(doc(), null, 2)}\n`;
+  writes = 0;
+  batches = [];
+  vi.stubGlobal("window", {
+    kinetic: {
+      project: { applyBatch: vi.fn(main) },
+      output: { append: vi.fn(async () => {}) },
+    },
+  });
+  vi.resetModules();
+  h = await import("../../src/ui/history.js");
+  store = await import("../../src/ui/store.js");
+  video = await import("../../src/ui/settings/video.js");
+  h.gatePayload(payload({ writes: 0 }), (p) => store.useStore.getState().applyPayload(p));
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+describe("a typed or stepped value", () => {
+  it("is one updateSettings entry that Undo takes back", async () => {
+    expect(await video.setVideoValue("width", 1280)).toBe(true);
+    expect(batches).toEqual([[{ type: "updateSettings", payload: { width: 1280 } }]]);
+    expect(onDisk().width).toBe(1280);
+    expect(shown().width).toBe(1280);
+    expect(h.historyEntries()).toHaveLength(1);
+    expect(h.historyEntries()[0]?.track).toBe("you");
+    await h.undo();
+    expect(onDisk().width).toBe(1920);
+    expect(shown().width).toBe(1920);
+  });
+
+  it("each of size and frame rate is its own setting", async () => {
+    await video.setVideoValue("height", 720);
+    await video.setVideoValue("fps", 60);
+    expect(batches.map((b) => b[0]?.payload)).toEqual([{ height: 720 }, { fps: 60 }]);
+    expect(h.historyEntries()).toHaveLength(2);
+  });
+
+  it("arrow steps in a quick run join one entry", async () => {
+    await video.setVideoValue("fps", 31, "step");
+    await video.setVideoValue("fps", 32, "step");
+    await video.setVideoValue("fps", 33, "step");
+    expect(h.historyEntries()).toHaveLength(1);
+    await h.undo();
+    expect(onDisk().fps).toBe(30);
+  });
+
+  it("the same value again writes nothing", async () => {
+    await video.setVideoValue("width", 1920);
+    expect(batches).toEqual([]);
+    expect(h.historyEntries()).toHaveLength(0);
+  });
+
+  it("a size is always written whole and even, within the size bounds", async () => {
+    await video.setVideoValue("width", 1281);
+    expect(onDisk().width).toBe(1282);
+    await video.setVideoValue("height", 3);
+    expect(onDisk().height).toBe(16);
+    await video.setVideoValue("height", 99999);
+    expect(onDisk().height).toBe(7680);
+    await video.setVideoValue("fps", 999);
+    expect(onDisk().fps).toBe(240);
+  });
+});
+
+describe("a scrub", () => {
+  it("shows each move, writes once at the end, and is one entry", async () => {
+    const s = video.startVideoScrub("width");
+    s.move(1930);
+    s.move(1940);
+    expect(shown().width).toBe(1940);
+    expect(batches).toEqual([]);
+    expect(await s.end(true)).toBe(true);
+    expect(batches).toEqual([[{ type: "updateSettings", payload: { width: 1940 } }]]);
+    expect(h.historyEntries()).toHaveLength(1);
+    await h.undo();
+    expect(onDisk().width).toBe(1920);
+  });
+
+  it("cancelled (Esc, a lost pointer) writes nothing and shows the value from before", async () => {
+    const s = video.startVideoScrub("fps");
+    s.move(40);
+    expect(shown().fps).toBe(40);
+    await s.end(false);
+    expect(shown().fps).toBe(30);
+    expect(batches).toEqual([]);
+    expect(h.historyEntries()).toHaveLength(0);
+  });
+
+  it("that ends where it started writes nothing", async () => {
+    const s = video.startVideoScrub("fps");
+    s.move(40);
+    s.move(30);
+    await s.end(true);
+    expect(batches).toEqual([]);
+    expect(h.historyEntries()).toHaveLength(0);
+  });
+});
+
+describe("the field's handlers (what the kit's InlineNumber calls)", () => {
+  /** The kit's order for a scrub: start, a commit per move, end. */
+  it("a scrub through the handlers writes nothing until it ends, then once", async () => {
+    const f = video.videoFieldHandlers("fps");
+    f.onGestureStart();
+    f.onCommit(31, "scrub");
+    f.onCommit(35, "scrub");
+    expect(batches).toEqual([]);
+    expect(shown().fps).toBe(35);
+    await f.onGestureEnd(true);
+    expect(batches).toEqual([[{ type: "updateSettings", payload: { fps: 35 } }]]);
+    expect(h.historyEntries()).toHaveLength(1);
+  });
+
+  it("a cancelled scrub (the kit commits the start value again, then ends false) writes nothing", async () => {
+    const f = video.videoFieldHandlers("width");
+    f.onGestureStart();
+    f.onCommit(1940, "scrub");
+    f.onCommit(1920, "scrub");
+    await f.onGestureEnd(false);
+    expect(batches).toEqual([]);
+    expect(shown().width).toBe(1920);
+    expect(h.historyEntries()).toHaveLength(0);
+  });
+
+  it("after a scrub, a commit is a plain edit again", async () => {
+    const f = video.videoFieldHandlers("fps");
+    f.onGestureStart();
+    f.onCommit(31, "scrub");
+    await f.onGestureEnd(true);
+    await f.onCommit(40, "typed");
+    expect(batches).toHaveLength(2);
+    expect(h.historyEntries()).toHaveLength(2);
+  });
+
+  it("a typed value never joins a run of steps: each is its own entry", async () => {
+    const f = video.videoFieldHandlers("fps");
+    await f.onCommit(31, "step");
+    await f.onCommit(32, "step");
+    await f.onCommit(50, "typed");
+    await f.onCommit(60, "typed");
+    expect(h.historyEntries()).toHaveLength(3);
+    await h.undo();
+    expect(onDisk().fps).toBe(50);
+  });
+});
+
+describe("the rows", () => {
+  const html = () =>
+    renderToStaticMarkup(
+      createElement(video.VideoRows, {
+        facts: video.videoFacts(store.useStore.getState().project, "frames"),
+      }),
+    );
+
+  it("Size, Frame Rate and Length are editable; Background stays read-only", () => {
+    const out = html();
+    // size: two compact fields (Width, Height) named by their row; fps: one; length: one
+    expect(out.match(/role="spinbutton"/g)).toHaveLength(4);
+    // the boxes' names are their accessible names only (the row's label is the one shown)
+    expect(out).toMatch(/class="k-inline-num-name k-visually-hidden"[^>]*>Width</);
+    expect(out).toMatch(/class="k-inline-num-name k-visually-hidden"[^>]*>Height</);
+    expect(out).toMatch(/class="k-inline-num-name k-visually-hidden"[^>]*>Frame Rate</);
+    expect(out.match(/data-readonly/g)).toHaveLength(1);
+    // the editable rows say where a change goes: the project's undo history
+    expect(out.match(/data-badge="history"/g)).toHaveLength(3);
+    // Length: the two choices, the set one chosen, and the time box beside them
+    expect(out).toContain("Match Length to Final Clip");
+    expect(out).toContain("Set a Length");
+  });
+
+  it("no project open: no rows", () => {
+    store.useStore.getState().closeProject();
+    expect(html()).toBe("");
+  });
+});
+
+describe("the length (#273)", () => {
+  it("Match length to final clip is one entry; Undo puts the set length back", async () => {
+    expect(await video.setLengthMode("fit")).toBe(true);
+    expect(batches).toEqual([[{ type: "updateSettings", payload: { durationFrames: "fit" } }]]);
+    expect(onDisk().durationFrames).toBe("fit");
+    // no clips: 0 frames long
+    expect(store.useStore.getState().project?.length).toBe(0);
+    await h.undo();
+    expect(onDisk().durationFrames).toBe(300);
+  });
+
+  it("Set a length starts from the length it has now (at least 1 frame)", async () => {
+    await video.setLengthMode("fit");
+    await video.setLengthMode("set");
+    expect(onDisk().durationFrames).toBe(1);
+    expect(h.historyEntries()).toHaveLength(2);
+  });
+
+  it("the time box sets a length in frames, one entry; the same mode again writes nothing", async () => {
+    await video.setVideoValue("durationFrames", 450);
+    expect(onDisk().durationFrames).toBe(450);
+    await video.setLengthMode("set");
+    expect(h.historyEntries()).toHaveLength(1);
+  });
+
+  it("the mode follows the document: set, then matching the final clip", async () => {
+    expect(video.lengthModeIn(store.useStore.getState().project)).toBe("set");
+    await video.setLengthMode("fit");
+    expect(video.lengthModeIn(store.useStore.getState().project)).toBe("fit");
+  });
+
+  it("a typed length: a bare number is the box's unit; any time is read", () => {
+    expect(video.parseLength("12.5", 30, "seconds")).toBe(375);
+    expect(video.parseLength("300", 30, "frames")).toBe(300);
+    expect(video.parseLength("2s", 30, "frames")).toBe(60);
+    expect(video.parseLength("0:01.15", 30, "seconds")).toBe(45);
+    expect(video.parseLength("long", 30, "seconds")).toBeUndefined();
+  });
+});

@@ -84,7 +84,6 @@ export function MenuBar() {
   // Opening or closing a project changes which commands are available (e.g. Playback).
   const hasProject = useStore((s) => s.project !== null);
   const [open, setOpen] = useState<Open | null>(null);
-  const closedAt = useRef<{ category: CommandCategory; t: number } | null>(null);
   const buttons = useRef(new Map<CommandCategory, HTMLButtonElement>());
 
   const categories = useMemo(() => {
@@ -100,12 +99,7 @@ export function MenuBar() {
     const r = buttons.current.get(category)?.getBoundingClientRect();
     if (r) setOpen({ category, at: { x: r.left, y: r.bottom + 2 } });
   };
-  const close = () => {
-    setOpen((o) => {
-      if (o) closedAt.current = { category: o.category, t: performance.now() };
-      return null;
-    });
-  };
+  const close = () => setOpen(null);
   const step = (dir: 1 | -1) => {
     if (!open) return;
     const i = categories.indexOf(open.category);
@@ -138,13 +132,9 @@ export function MenuBar() {
           // A click does not move focus here, so after a menu closes Space plays again instead of
           // re-opening this menu (Tab and the keyboard still reach the titles).
           onMouseDown={(e) => e.preventDefault()}
-          onClick={() => {
-            const last = closedAt.current;
-            closedAt.current = null;
-            // The click that closes an open menu (pointerdown outside) must not reopen it.
-            if (last?.category === category && performance.now() - last.t < 300) return;
-            openMenu(category);
-          }}
+          // A press on the open menu's own title doesn't close it (Menu `opener`): this click
+          // does, so a second click on a title closes its menu and a click after Escape opens it.
+          onClick={() => (open?.category === category ? close() : openMenu(category))}
           onPointerEnter={() => {
             if (open && open.category !== category) openMenu(category);
           }}
@@ -159,6 +149,7 @@ export function MenuBar() {
           label={menuName(open.category)}
           items={menuBarItems(open.category)}
           onClose={close}
+          opener={buttons.current.get(open.category) ?? null}
         />
       )}
     </div>

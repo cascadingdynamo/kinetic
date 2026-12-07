@@ -16,6 +16,7 @@
  * Ranges are inclusive (`to` is the last frame), merged where they touch, and kept inside the
  * project's length.
  */
+import { projectLength } from "@kinetic/engine";
 import type { ProjectDoc } from "./operations/types.js";
 import type { Touched } from "./touched.js";
 
@@ -139,8 +140,7 @@ export function touchedScope(
       else trackFrames(id);
     } else if (!SILENT.has(head)) read = true;
   }
-  const settings = isObj(after.settings) ? after.settings : {};
-  const length = Number(settings.durationFrames);
-  const last = Number.isInteger(length) && length > 0 ? length - 1 : Infinity;
+  const length = projectLength(after);
+  const last = length > 0 ? length - 1 : Infinity;
   return { project, read, ranges: project ? [] : mergeRanges(ranges, last) };
 }

@@ -14,7 +14,10 @@ import { removeTrack } from "./remove-track.js";
 import { reorderTracks } from "./reorder-tracks.js";
 import { replaceClips } from "./replace-clips.js";
 import { replaceDocument } from "./replace-document.js";
+import { restoreAsset } from "./restore-asset.js";
 import { restoreMembers } from "./restore-members.js";
+import { restorePref } from "./restore-pref.js";
+import { restoreTiming } from "./restore-timing.js";
 import { restoreValue } from "./restore-value.js";
 import { setAnimated } from "./set-animated.js";
 import { setAudioClip } from "./set-audio-clip.js";
@@ -35,6 +38,7 @@ import { updateSettings } from "./update-settings.js";
 const operations = new Map<string, Operation<unknown>>(
   [
     setProjectPref,
+    restorePref,
     addClip,
     removeClip,
     moveClip,
@@ -60,7 +64,9 @@ const operations = new Map<string, Operation<unknown>>(
     restoreMembers,
     addAsset,
     removeAsset,
+    restoreAsset,
     updateSettings,
+    restoreTiming,
     muteCheck,
     unmuteCheck,
     replaceDocument,
@@ -73,6 +79,10 @@ const operations = new Map<string, Operation<unknown>>(
  */
 export function registerOperation<P>(op: Operation<P>): void {
   if (operations.has(op.type)) throw new Error(`An operation "${op.type}" is already registered`);
+  if (op.putsBackAssets && op.internal !== true)
+    throw new Error(
+      `Operation "${op.type}" sets putsBackAssets: only an internal operation (an undo) may put back asset paths the shared rule refuses`,
+    );
   const gaps = aboutProblems(op as Operation<unknown>);
   if (gaps.length > 0) throw new Error(gaps.join("; "));
   operations.set(op.type, op as Operation<unknown>);

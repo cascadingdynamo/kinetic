@@ -1,6 +1,6 @@
 /**
  * The undo calls main handed out (#205, plan Task 18). The page may ask for any public operation,
- * but an internal one (`restoreValue`, `restoreMembers`, `replaceClips`: undo steps;
+ * but an internal one (`restoreValue`, `restoreMembers`, `restoreAsset`, `restorePref`, `replaceClips`: undo steps;
  * `replaceDocument`: outside edits and snapshot restores) only when main itself issued exactly
  * that call, as the inverse of a write it answered (or of an outside save it told), to the project
  * open now. So the page can undo and redo what was written, and nothing else through those doors.
@@ -19,8 +19,11 @@ import { getOperation, type OperationCall } from "@kinetic/project";
 /** Enough for a long session of edits; each is a 64-character hash. */
 const LIMIT = 100_000;
 
-/** JSON with every object's keys sorted, so the same call hashes the same however it was built. */
+/** JSON with every object's keys sorted, so the same call hashes the same however it was built.
+    -0 is written "-0" (JSON.stringify writes 0): an undo putting back a -0 the file held is
+    another call than one putting back 0 (#264). */
 function canonical(v: unknown): string {
+  if (Object.is(v, -0)) return "-0";
   if (Array.isArray(v)) return `[${v.map(canonical).join(",")}]`;
   if (typeof v === "object" && v !== null) {
     const o = v as Record<string, unknown>;

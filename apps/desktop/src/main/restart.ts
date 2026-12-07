@@ -5,7 +5,7 @@
  * layout. Kept free of Electron, so the plan and the order are unit-tested; window-app.ts supplies
  * the real steps.
  */
-import type { EndRun } from "./end-run.js";
+import type { EndRunCall } from "./end-run.js";
 import { userArgs } from "./launch-args.js";
 
 /**
@@ -73,7 +73,7 @@ export interface RestartSteps {
   prepare(): Promise<void>;
   /** The session's one ending (`end-run.ts`), run strict: it throws when anything couldn't be
       saved. */
-  endRun: EndRun;
+  endRun: EndRunCall;
   /** After the ending: a project write that arrived meanwhile lands before the exit. */
   settle(): Promise<void>;
   /** Arranges the next run (it starts once this process has exited). */

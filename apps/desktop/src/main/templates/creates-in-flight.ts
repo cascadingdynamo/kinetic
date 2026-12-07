@@ -85,8 +85,8 @@ export class CreatesInFlight {
 
   /**
    * Waits up to `waitMs` for the running creates; those still working are then abandoned and
-   * their build folders removed (those finishing are waited for, within `removeMs`). Closes the
-   * tracker. Never rejects.
+   * their build folders removed (those finishing are waited for, within `removeMs`), unless the
+   * tracker was reopened meanwhile (the app runs on after all). Closes the tracker. Never rejects.
    */
   async settle(o: {
     io: FileIo;
@@ -105,7 +105,9 @@ export class CreatesInFlight {
       Promise.all(all.map((e) => e.over)).then(() => "done" as const),
       after(o.waitMs),
     ]);
-    if (first === "done") return;
+    // done, or reopened meanwhile (a launch turned the ending back, #147): the app runs on, so a
+    // create still working goes on and keeps its folder
+    if (first === "done" || !this.closed) return;
     // no await between reading a stage and changing it: a create that is working is abandoned
     // now, and its next step finds that out
     const abandoned: Entry[] = [];
