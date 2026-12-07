@@ -20,13 +20,15 @@ export type ProblemCode =
   | "invalid-prefs"
   | "unknown-modifier"
   | "group-single-clip"
-  | "unknown-clip"
+  | "muted-clip-gone"
   | "renamed-v1-key"
   | "renamed-v2-key"
-  | "upgrade-mismatch";
+  | "upgrade-mismatch"
+  | "literal-in-draw";
 
 export interface Problem {
-  severity: "error" | "warning";
+  /** A suggestion is advice (the "make it a prop" hint): it never fails a command or a write. */
+  severity: "error" | "warning" | "suggestion";
   code: ProblemCode;
   message: string;
   path: (string | number)[];
@@ -34,6 +36,9 @@ export interface Problem {
   file?: string;
   line?: number;
   column?: number;
+  /** Muted for its clip in project.json (`muteCheck`, #15), with the user's reason: agents see it
+      marked, never hidden (`markMuted`). Never on an error. */
+  muted?: { reason: string };
 }
 
 export function hasErrors(problems: Problem[]): boolean {

@@ -178,6 +178,16 @@ describe("undoReach: what undo calls put back whole (Task 18 fix round 1)", () =
       reach: [{ clip: "X", path: ["props", "w"] }],
     },
     replaceClips: { payload: { remove: ["X"], put: [] }, reach: [{ clip: "X", path: [] }] },
+    restoreRemoved: {
+      payload: {
+        call: {
+          type: "replaceClips",
+          payload: { remove: [], put: [{ track: "t", index: 0, clip: { id: "X" } }] },
+        },
+        checks: [{ name: "checks", value: {}, index: 4 }],
+      },
+      reach: [{ clip: "X", path: [] }, { path: ["checks"] }],
+    },
     restoreMembers: {
       payload: {
         restore: [{ target: "settings", members: [{ name: "fps", value: 30, index: 0 }] }],

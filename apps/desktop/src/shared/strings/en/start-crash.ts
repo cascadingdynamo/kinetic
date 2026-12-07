@@ -1,28 +1,7 @@
 import type { StringEntry } from "../types.js";
 
-/** English strings, area: Failed commands, the start screen, dropping a folder, the crash dialog and report viewer. Merged with the other areas in ./index.ts. */
+/** English strings, area: The start screen, dropping a folder, the crash dialog and report viewer. Merged with the other areas in ./index.ts. */
 export const startCrash = {
-  // Failed commands and the diagnostics folder (command-errors.ts, shell/CrashDialog.tsx)
-  "app.internalError.what": {
-    text: "Internal error.",
-    slot: "errorWhat",
-    note: "Warning toast, first sentence, when a command failed inside Kinetic (not the user's project). The next sentence says where the details are.",
-  },
-  "app.internalError.fix": {
-    text: "Choose “Show Diagnostics Folder” for the details.",
-    slot: "errorFix",
-    note: "Follows 'Internal error.': the failure was written to the diagnostics log, in the folder Show Diagnostics Folder opens.",
-  },
-  "app.diagnostics.show": {
-    text: "Show Diagnostics Folder",
-    slot: "button",
-    note: "Button on the internal-error toast and in the crash dialog: shows the folder with Kinetic's logs and crash reports in the file manager.",
-  },
-  "app.diagnostics.showFailed": {
-    text: "Couldn't show the diagnostics folder",
-    slot: "toast",
-    note: "Error toast when the file manager couldn't be asked to show the diagnostics folder.",
-  },
   // The start screen and dropping a folder (shell/StartScreen.tsx, shell/FileDropOverlay.tsx)
   "start.title": {
     text: "Open a Project",
@@ -374,5 +353,31 @@ export const startCrash = {
     text: "Render worker",
     slot: "status",
     note: "Crash report viewer, the value of Where: the background process that renders frames.",
+  },
+  // A project that didn't open, on the start screen (E16; main sends the cause)
+  "start.failed.what": {
+    text: "Couldn't open {folder}.",
+    slot: "errorWhat",
+    note: "Start screen, under the Open button or in a recent project's row, when a project didn't open (E16); {folder} is the folder's name.",
+  },
+  "start.failed.noProjectJson": {
+    text: "Pick a folder with a project.json file.",
+    slot: "errorFix",
+    note: "After 'Couldn't open {folder}.' (E16): the folder has no project.json.",
+  },
+  "start.failed.missing": {
+    text: "Check that the folder still exists.",
+    slot: "errorFix",
+    note: "After 'Couldn't open {folder}.': the folder is gone.",
+  },
+  "start.failed.unreadable": {
+    text: "Check that Kinetic can read the folder.",
+    slot: "errorFix",
+    note: "After 'Couldn't open {folder}.': the folder or a file in it can't be read (permissions, a link that loops).",
+  },
+  "start.failed.errors": {
+    text: "Fix the errors listed in Output.",
+    slot: "errorFix",
+    note: "After 'Couldn't open {folder}.': the project's files have errors; Output lists each one.",
   },
 } as const satisfies Record<string, StringEntry>;

@@ -64,6 +64,25 @@ afterAll(() => {
   removeTestDir(tmpRoot);
 });
 
+/** The ok fixture with a component whose draw has a fixed color (a make-it-a-prop hint). */
+function hintProject(name: string): string {
+  const dir = join(tmpRoot, name);
+  cpSync(join(fixtures, "ok"), dir, { recursive: true });
+  writeFileSync(
+    join(dir, "components", "Live.ts"),
+    `import { defineComponent, p } from "kinetic";
+export default defineComponent({
+  name: "Live",
+  props: { size: p.number({ default: 64 }) },
+  draw(ctx, props) {
+    ctx.fillStyle = "#ff0000";
+  },
+});
+`,
+  );
+  return dir;
+}
+
 describe("validate", () => {
   it("passes the example project", async () => {
     const r = await cli("validate", example, "--json");
@@ -71,6 +90,91 @@ describe("validate", () => {
     expect(json(r)).toMatchObject({ ok: true, problems: [], clipErrors: [] });
     // Starting the render host is most of this; see the task report if it grows.
     console.info(`validate took ${r.ms} ms`);
+  });
+
+  it("lists a make-it-a-prop suggestion in the agent's list without failing", async () => {
+    const dir = hintProject("hint");
+    const r = await cli("validate", dir, "--json");
+    expect(r.code, r.stderr).toBe(0);
+    expect(json(r)).toMatchObject({
+      ok: true,
+      problems: [
+        {
+          severity: "suggestion",
+          code: "literal-in-draw",
+          file: "components/Live.ts",
+          line: 6,
+          message:
+            'Live\'s draw uses the fixed color "#ff0000". Make it a prop with p.color() so each clip can set it in the Inspector',
+        },
+      ],
+    });
+    const text = await cli("validate", dir);
+    expect(text.code).toBe(0);
+    expect(text.stdout).toContain("0 errors, 0 warnings, 1 suggestion");
+  });
+
+  it("keeps a muted warning in the agent's list, marked with its reason (#15)", async () => {
+    const dir = join(tmpRoot, "muted");
+    cpSync(join(fixtures, "ok"), dir, { recursive: true });
+    const file = join(dir, "project.json");
+    const doc = JSON.parse(readFileSync(file, "utf8"));
+    doc.schemaVersion = 3;
+    doc.tracks[0].clips[0].transform = { wobble: 1 };
+    doc.checks = {
+      muted: [{ check: "unknown-prop", clip: "c1", reason: "kept for the next cut" }],
+    };
+    writeFileSync(file, JSON.stringify(doc, null, 2));
+    const r = await cli("validate", dir, "--json");
+    expect(r.code, r.stderr).toBe(0);
+    expect(json(r)).toMatchObject({
+      ok: true,
+      problems: [
+        {
+          severity: "warning",
+          code: "unknown-prop",
+          clipId: "c1",
+          muted: { reason: "kept for the next cut" },
+        },
+      ],
+    });
+    const text = await cli("validate", dir);
+    expect(text.stdout).toContain("(unknown-prop, muted for clip c1: kept for the next cut)");
+  });
+
+  it("marks a muted warning when the project can't be rendered too, and a hint muted for its file", async () => {
+    const dir = join(tmpRoot, "muted-blocked");
+    cpSync(join(fixtures, "ok"), dir, { recursive: true });
+    const file = join(dir, "project.json");
+    const doc = JSON.parse(readFileSync(file, "utf8"));
+    doc.schemaVersion = 3;
+    const first = doc.tracks[0].clips[0];
+    first.transform = { wobble: 1 };
+    // a second clip on top of the first: an error, so nothing can be rendered
+    doc.tracks[0].clips.push({ ...first, id: "c9", transform: {} });
+    doc.checks = { muted: [{ check: "unknown-prop", clip: first.id, reason: "kept" }] };
+    writeFileSync(file, JSON.stringify(doc, null, 2));
+    const r = await cli("validate", dir, "--json");
+    expect(r.code).not.toBe(0);
+    const wobble = (json(r) as { problems: { code: string; muted?: unknown }[] }).problems.find(
+      (p) => p.code === "unknown-prop",
+    );
+    expect(wobble?.muted).toEqual({ reason: "kept" });
+
+    const hint = hintProject("hint-muted");
+    const hintFile = join(hint, "project.json");
+    const hintDoc = JSON.parse(readFileSync(hintFile, "utf8"));
+    hintDoc.schemaVersion = 3; // format 1 keeps its own "checks" key
+    hintDoc.checks = {
+      mutedFiles: [
+        { check: "literal-in-draw", file: "components/Live.ts", reason: "the brand red" },
+      ],
+    };
+    writeFileSync(hintFile, JSON.stringify(hintDoc, null, 2));
+    const text = await cli("validate", hint);
+    expect(text.stdout).toContain(
+      "(literal-in-draw, muted for file components/Live.ts: the brand red)",
+    );
   });
 
   it("reports a JSON syntax error as file:line:col", async () => {

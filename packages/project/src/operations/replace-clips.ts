@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { withMutesBack, withoutGoneMutes } from "./clip-mutes.js";
 import {
   clipResultProblem,
   findClip,
@@ -71,8 +72,9 @@ function placeOf(clips: readonly unknown[], kept: readonly unknown[], clip: Obj)
 
 /**
  * Internal (the undo of a split, and of other changes to several clips at once): takes out the
- * clips named, then puts each clip given at its place. The inverse puts back exactly the clips
- * that were there, at their places, and takes out the ones that weren't.
+ * clips named, then puts each clip given at its place; a clip taken out and not put back takes its
+ * muted checks with it (`clip-mutes.ts`). The inverse puts back exactly the clips that were there,
+ * at their places, with those muted checks, and takes out the ones that weren't.
  */
 export const replaceClips: Operation<ReplaceClipsPayload> = {
   type: "replaceClips",
@@ -132,10 +134,10 @@ export const replaceClips: Operation<ReplaceClipsPayload> = {
       for (const x of list ?? []) kept.splice(x.index ?? placeOf(clips, kept, x.clip), 0, x.clip);
       changes.set(ti, kept as Obj[]);
     });
-    return withClips(doc, changes);
+    return withoutGoneMutes(doc, withClips(doc, changes));
   },
 
-  invert(before, p): OperationCall {
+  invert(before, p, after): OperationCall {
     const remove: string[] = [];
     const put: ReplaceClipsPayload["put"] = [];
     for (const id of idsOf(p)) {
@@ -143,6 +145,6 @@ export const replaceClips: Operation<ReplaceClipsPayload> = {
       if (at) put.push({ track: at.track.id, index: at.ci, clip: at.clip });
       else remove.push(id);
     }
-    return { type: "replaceClips", payload: { remove, put } };
+    return withMutesBack(before, after, { type: "replaceClips", payload: { remove, put } });
   },
 };

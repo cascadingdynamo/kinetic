@@ -444,6 +444,44 @@ describe("gestures", () => {
   });
 });
 
+describe("what you are editing (Live Checks' grace, #15)", () => {
+  beforeEach(open);
+
+  it("a gesture tells the clips each preview touches, then its end; your change tells its clips", async () => {
+    const seen: unknown[] = [];
+    const off = h.subscribeEditing((e) => seen.push(e));
+    const g = h.beginGesture();
+    h.previewGesture(g, [move("c2", 30)]);
+    h.previewGesture(g, [move("c2", 31), move("c1", 5)]);
+    await h.commitGesture(g, { by: "you" });
+    await h.applyBatch([move("c1", 9)], { by: "you" });
+    off();
+    await h.applyBatch([move("c1", 10)], { by: "you" });
+    expect(seen).toEqual([
+      { kind: "gesture", clips: ["c2"] },
+      { kind: "gesture", clips: ["c1", "c2"] },
+      { kind: "end" },
+      { kind: "change", clips: ["c1"] },
+    ]);
+  });
+
+  it("a cancelled gesture ends too; an agent's change, an undo and a change of no clip tell nothing", async () => {
+    const seen: unknown[] = [];
+    const off = h.subscribeEditing((e) => seen.push(e));
+    const g = h.beginGesture();
+    h.previewGesture(g, [move("c1", 40)]);
+    h.cancelGesture(g);
+    await h.applyBatch([move("c2", 50)], { by: "agent:Claude" });
+    await h.applyOp(set("test.prefs.flag", true), "you");
+    expect(seen).toEqual([{ kind: "gesture", clips: ["c1"] }, { kind: "end" }]);
+    await h.applyBatch([move("c1", 3)], { by: "you" });
+    seen.length = 0;
+    await h.undo();
+    off();
+    expect(seen).toEqual([]);
+  });
+});
+
 describe("two tracks", () => {
   beforeEach(open);
 

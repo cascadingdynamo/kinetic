@@ -1,6 +1,6 @@
 import type { StringEntry } from "../types.js";
 
-/** English strings, area: The Preview frame number, dock tabs, errors as toasts, project writes, local project settings, the Edit menu. Merged with the other areas in ./index.ts. */
+/** English strings, area: The Preview frame number, dock tabs, errors as toasts, project writes, local project settings, the Edit menu, failed commands and the diagnostics folder. Merged with the other areas in ./index.ts. */
 export const errorsAndWrites = {
   // Preview: the frame number in the transport (#29)
   "preview.frame.value": {
@@ -307,5 +307,26 @@ export const errorsAndWrites = {
     text: "Close Without Saving",
     slot: "button",
     note: "Danger button of 'Close without saving changes?': drops the unsaved changes and closes the project (or opens the other one). Next to Cancel.",
+  },
+  // Failed commands and the diagnostics folder (command-errors.ts, shell/CrashDialog.tsx)
+  "app.internalError.what": {
+    text: "Internal error.",
+    slot: "errorWhat",
+    note: "Warning toast, first sentence, when a command failed inside Kinetic (not the user's project). The next sentence says where the details are.",
+  },
+  "app.internalError.fix": {
+    text: "Choose “Show Diagnostics Folder” for the details.",
+    slot: "errorFix",
+    note: "Follows 'Internal error.': the failure was written to the diagnostics log, in the folder Show Diagnostics Folder opens.",
+  },
+  "app.diagnostics.show": {
+    text: "Show Diagnostics Folder",
+    slot: "button",
+    note: "Button on the internal-error toast and in the crash dialog: shows the folder with Kinetic's logs and crash reports in the file manager.",
+  },
+  "app.diagnostics.showFailed": {
+    text: "Couldn't show the diagnostics folder",
+    slot: "toast",
+    note: "Error toast when the file manager couldn't be asked to show the diagnostics folder.",
   },
 } as const satisfies Record<string, StringEntry>;

@@ -186,6 +186,14 @@ export const REBASE: Readonly<Record<string, Rule>> = {
   },
   addClip: (p, clip, d) =>
     isObj(p.clip) && p.clip.id === clip ? { ...p, clip: shiftedClip(p.clip, d) } : p,
+  // the undo of a change that took clips and their muted checks out (#15): its call (addClip,
+  // addTrack or replaceClips) carries the clips' frames and follows a move by its own rule; the
+  // `checks` it puts back hold no frame
+  restoreRemoved: (p, clip, d) => {
+    if (!isObj(p.call) || typeof p.call.type !== "string") return p;
+    const out = rebaseCalls([p.call as unknown as OperationCall], new Map([[clip, d]]));
+    return out === null ? null : { ...p, call: out[0] };
+  },
   restoreValues: (p, clip, d) => {
     if (!Array.isArray(p.values)) return p;
     return {
@@ -303,6 +311,8 @@ export const TAKES_CLIPS_OUT: ReadonlySet<string> = new Set([
   "removeClip",
   "removeTrack",
   "replaceClips",
+  // its call can be a replaceClips that takes clips out
+  "restoreRemoved",
   "replaceDocument",
   "splitClip",
 ]);

@@ -5,7 +5,7 @@
 // The run times live in scripts/integration-durations.json (seconds per file, from slow-disk CI
 // runs). A file missing from it counts as the average of the listed ones.
 //
-//   node scripts/test-integration.mjs --balanced-shard=2/3     run shard 2 of 3
+//   node scripts/test-integration.mjs --balanced-shard=2/4     run shard 2 of 4
 //   node scripts/test-shards.mjs guard --started <epoch s> --timeout-min 30
 //                                                              CI: warn above 75%, fail above 90%
 //   node scripts/test-shards.mjs refresh <vitest json>... | --run <CI run id>

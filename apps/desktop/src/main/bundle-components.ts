@@ -1,7 +1,7 @@
-import { readdir, realpath } from "node:fs/promises";
+import { readdir, readFile, realpath } from "node:fs/promises";
 import { builtinModules } from "node:module";
 import { join, relative, sep } from "node:path";
-import type { Problem } from "@kinetic/project";
+import { componentHints, type Problem } from "@kinetic/project";
 import type { Message, Plugin } from "esbuild";
 import { pointEsbuildAtBundledBinary } from "./esbuild-binary.js";
 
@@ -81,6 +81,17 @@ function toProblem(m: Message, fallbackFile: string | undefined): Problem {
   return problem;
 }
 
+/** The "make it a prop" suggestions of each component file (asked only after a clean build: a
+    file that doesn't build has its build error to fix first). A file gone since the build has none. */
+async function hints(dir: string, files: string[]): Promise<Problem[]> {
+  const out: Problem[] = [];
+  for (const f of files) {
+    const text = await readFile(join(dir, "components", f), "utf8").catch(() => null);
+    if (text !== null) out.push(...componentHints(text, `components/${f}`));
+  }
+  return out;
+}
+
 export async function bundleComponents(
   projectDir: string,
 ): Promise<{ code: string | null; problems: Problem[] }> {
@@ -118,7 +129,7 @@ export async function bundleComponents(
       plugins: [componentsPlugin(dir)],
     });
     const out = result.outputFiles?.[0]?.text;
-    return { code: out ?? null, problems: [] };
+    return { code: out ?? null, problems: await hints(dir, files) };
   } catch (e) {
     const errors = (e as { errors?: Message[] }).errors;
     if (!errors) throw e;
