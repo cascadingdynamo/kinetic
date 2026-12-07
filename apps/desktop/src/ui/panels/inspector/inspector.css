@@ -88,14 +88,6 @@
   gap: var(--k-space-1);
   padding-bottom: var(--k-space-2);
 }
-/* a switched-off modifier's rows are dimmed (review I9), still editable: full strength again
-   while the pointer or the keyboard is in them */
-.k-insp-modbody--off {
-  opacity: 0.6;
-}
-.k-insp-modbody--off:is(:hover, :focus-within) {
-  opacity: 1;
-}
 /* a folded body takes no room: display: flex would win over [hidden] */
 .k-insp-body[hidden],
 .k-insp-modbody[hidden] {

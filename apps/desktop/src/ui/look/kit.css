@@ -1403,6 +1403,18 @@ textarea {
   cursor: default;
 }
 
+/* ---------- Quiet (look/kit/Quiet.tsx) ---------- */
+/* A switched-off part that stays editable: its words one step down, its boxes as they are; full
+   strength while the pointer or the focus is in it. Colours only, so nothing moves. */
+.k-quiet {
+  display: contents;
+}
+.k-quiet[data-quiet]:not(:hover, :focus-within) {
+  --k-dim: var(--k-quiet-name);
+  --k-text: var(--k-quiet-value);
+  color: var(--k-quiet-value);
+}
+
 /* ---------- ColorField (look/kit/ColorField.tsx) ---------- */
 
 /* InlineNumber's field vocabulary: the name column, then swatch, hex box and alpha in one row of

@@ -781,6 +781,59 @@ export default defineComponent<{ on: boolean; mode: string; font: string }>({
       expect(ids(file)).toEqual(["Shadow", "Blur", "Shadow"]);
     });
 
+    it("a switched-off modifier's rows are quieter but readable and still look editable (R4)", async () => {
+      const { a } = await openCopy((doc) => {
+        withModifiers(doc);
+        for (const t of doc.tracks as { clips: Record<string, unknown>[] }[])
+          for (const c of t.clips)
+            if (c.id === "underline")
+              (c.modifiers as Record<string, unknown>[])[1] = {
+                id: "m2",
+                type: "Blur",
+                props: { radius: 2 },
+                enabled: false,
+              };
+      });
+      await select(a, ["underline"]);
+      await a.waitFor(`!!document.querySelector('${MODS} [data-modifier="m2"] .k-inline-num')`, {
+        label: "the Blur's rows",
+      });
+      await a.ui(`document.querySelector('${MODS}').scrollIntoView()`);
+      // the pointer away from the rows, nothing focused in them
+      await a.ui("document.activeElement?.blur?.() ?? 0");
+      await a.settle();
+      const look = (await a.ui(`(() => {
+        const rgb = (c) => c.match(/[\\d.]+/g).slice(0, 3).map(Number);
+        const lum = (c) => {
+          const [r, g, b] = rgb(c).map((v) => v / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+          return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        };
+        const bg = (e) => {
+          for (let x = e; x; x = x.parentElement) {
+            const c = getComputedStyle(x).backgroundColor;
+            if (!/rgba\\(.*, 0\\)$|transparent/.test(c)) return c;
+          }
+          return "rgb(0, 0, 0)";
+        };
+        const ratio = (fg, back) => { const [l1, l2] = [lum(fg), lum(back)].sort((x, y) => y - x); return (l1 + 0.05) / (l2 + 0.05); };
+        const opacity = (e) => { let o = 1; for (let x = e; x; x = x.parentElement) o *= Number(getComputedStyle(x).opacity); return o; };
+        const off = document.querySelector('${MODS} [data-modifier="m2"] .k-inline-num');
+        const on = document.querySelector('${MODS} [data-modifier="m1"] .k-inline-num');
+        const animated = [...document.querySelectorAll('${section("inspector.content")} .k-inline-num')].find((f) => f.querySelector(".k-inline-num-name")?.textContent === "Width");
+        const name = off.querySelector(".k-inline-num-name");
+        const value = off.querySelector("input");
+        const boxBg = (f) => getComputedStyle(f.querySelector(".k-inline-num-box")).backgroundColor;
+        return {
+          opacity: opacity(off),
+          name: ratio(getComputedStyle(name).color, bg(name)) >= 4.5,
+          value: ratio(getComputedStyle(value).color, bg(value)) >= 4.5,
+          quieter: getComputedStyle(name).color !== getComputedStyle(on.querySelector(".k-inline-num-name")).color,
+          box: boxBg(off) === boxBg(on) && boxBg(off) !== boxBg(animated),
+        };
+      })()`)) as Record<string, unknown>;
+      expect(look).toEqual({ opacity: 1, name: true, value: true, quieter: true, box: true });
+    });
+
     it("a modifier value's finding is on its row; an extension's section sits among Kinetic's and folds the same way", async () => {
       const { a } = await openCopy((doc) => withModifiers(doc, "lots"));
       await a.ui(`(() => {

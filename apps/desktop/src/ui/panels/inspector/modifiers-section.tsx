@@ -19,6 +19,7 @@ import { Button } from "../../look/kit/Button.js";
 import { FoldHeader } from "../../look/kit/FoldHeader.js";
 import { IconButton } from "../../look/kit/IconButton.js";
 import { Menu } from "../../look/kit/Menu.js";
+import { Quiet } from "../../look/kit/Quiet.js";
 import { Toggle } from "../../look/kit/Toggle.js";
 import type { Text } from "../../look/kit/text.js";
 import { VisuallyHidden } from "../../look/kit/VisuallyHidden.js";
@@ -100,15 +101,14 @@ function ModifierBlock({
           else inspectorFolds.toggle(key, kind);
         }}
       />
-      <div
-        id={bodyId}
-        className={m.enabled ? "k-insp-modbody" : "k-insp-modbody k-insp-modbody--off"}
-        hidden={!open}
-      >
-        {open &&
-          (section?.fields ?? []).map((f) => (
-            <ValueRows key={JSON.stringify(f.path)} def={f} prop={f.path} ctx={ctx} />
-          ))}
+      <div id={bodyId} className="k-insp-modbody" hidden={!open}>
+        {/* switched off: quieter, still editable (review I9, R4) */}
+        <Quiet on={!m.enabled}>
+          {open &&
+            (section?.fields ?? []).map((f) => (
+              <ValueRows key={JSON.stringify(f.path)} def={f} prop={f.path} ctx={ctx} />
+            ))}
+        </Quiet>
       </div>
       {menu && (
         <Menu

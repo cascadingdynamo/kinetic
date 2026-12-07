@@ -41,6 +41,12 @@
   --k-text: #e8e9ec;
   --k-dim: #a39d94; /* labels, secondary text */
   --k-faint: #8e887f; /* hints, units, placeholders, disabled: still 4.5:1 on bg/panel/panel-2 */
+  --k-quiet-name: var(
+    --k-faint
+  ); /* a switched-off part's names (Quiet), one step down from --k-dim */
+  --k-quiet-value: var(
+    --k-dim
+  ); /* a switched-off part's values (Quiet), one step down from --k-text */
   --k-accent: #ff6a4d;
   --k-ok: #3ecf8e;
   --k-warn: #f2b84b;

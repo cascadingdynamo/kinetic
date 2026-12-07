@@ -74,6 +74,7 @@ import { MenuRow, type MenuRowProps } from "./kit/MenuRow.js";
 import { MORE_COMPACT, MoreButton } from "./kit/MoreButton.js";
 import { Notice } from "./kit/Notice.js";
 import { NumberField } from "./kit/NumberField.js";
+import { Quiet } from "./kit/Quiet.js";
 import { RowButton } from "./kit/RowButton.js";
 import { Scrubber } from "./kit/Scrubber.js";
 import { SearchField } from "./kit/SearchField.js";
@@ -649,6 +650,17 @@ export function KitShowcase({
             disabled
             error={{ what: u("Not a number."), fix: u("Type 0 to 100.") }}
           />
+          <Quiet on>
+            <InlineNumber
+              name={u("Radius")}
+              value={4}
+              onCommit={() => {}}
+              min={0}
+              max={100}
+              unit={u("px")}
+              error={{ what: u("Not a number."), fix: u("Type 0 to 100.") }}
+            />
+          </Quiet>
         </div>
         <ColorKeyDemo />
         <h3 className="k-kit-head">Choices</h3>
