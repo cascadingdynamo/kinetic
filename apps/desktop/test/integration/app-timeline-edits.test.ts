@@ -465,8 +465,9 @@ describe("Timeline edits", () => {
     await a.settle();
     await shotOf(a, `${TL} .k-tl-heads`, "track-toggles-on.png");
     expect(await heads()).toEqual(before);
-    expect(await a.ui(ENTRIES)).toBe(n0 + 2);
+    // each entry lands with main's answer, after its toggle shows pressed: count once written
     await a.whenSettled(); // the toggles' writes are done
+    expect(await a.ui(ENTRIES)).toBe(n0 + 2);
     const on = JSON.parse(readFileSync(join(projectDir, "project.json"), "utf8"));
     expect(on.tracks[1].hidden).toBe(true);
     expect(on.tracks[0].locked).toBe(true);
