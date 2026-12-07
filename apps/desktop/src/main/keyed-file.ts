@@ -7,7 +7,7 @@
  * and run one at a time. Loading never throws (ADR 0009).
  */
 import { constants } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { Notice } from "../shared/notices.js";
 import {
   type FileIo,
@@ -35,7 +35,6 @@ import {
   type PendingLog,
   type PendingRecord,
   removePending,
-  STALE_NOTICE,
   setAsideStale,
   stampOf,
   startPending,
@@ -57,7 +56,13 @@ export {
   writeTextAtomic,
 } from "./atomic-file.js";
 
-export const RESET_NOTICE: Notice = { key: "settings.notice.reset" };
+/** A broken file was reset to defaults: `name` is the file, `kept` its broken bytes' copy
+    (`<name>.corrupt`), when that copy could be written. */
+export function resetNotice(name: string, kept?: string): Notice {
+  return kept === undefined
+    ? { key: "settings.notice.resetNotKept", file: name }
+    : { key: "settings.notice.reset", file: name, kept: basename(kept) };
+}
 /** A broken file was set aside and its backup (`<name>.backup`) is in use instead. */
 export const BACKUP_NOTICE: Notice = { key: "settings.notice.backupUsed" };
 /** As `BACKUP_NOTICE`, but the file couldn't be replaced: the backup's values stay in memory. */
@@ -196,12 +201,13 @@ export async function readJsonFile<T>(
   if (!setAside) return { kind: "broken" };
   // the broken bytes are kept first; until that copy is on the disk the file stays where it is
   let target: string;
+  let kept: string;
   try {
     target = await io.realpath(file);
-    await writeNewFile(numberedName(target, ".corrupt", 2), bytes, io);
+    kept = await writeNewFile(numberedName(target, ".corrupt", 2), bytes, io);
   } catch {
     const saved = backup ? await readBackup(file, parse, io) : undefined;
-    if (saved === undefined) return { kind: "reset", notice: RESET_NOTICE, memoryOnly: true };
+    if (saved === undefined) return { kind: "reset", notice: resetNotice(name), memoryOnly: true };
     return {
       kind: "restored",
       value: saved.value,
@@ -214,9 +220,9 @@ export async function readJsonFile<T>(
     try {
       await io.rm(target);
     } catch {
-      return { kind: "reset", notice: RESET_NOTICE, memoryOnly: true };
+      return { kind: "reset", notice: resetNotice(name, kept), memoryOnly: true };
     }
-    return { kind: "reset", notice: RESET_NOTICE, memoryOnly: false };
+    return { kind: "reset", notice: resetNotice(name, kept), memoryOnly: false };
   }
   try {
     // over the broken file (through a symlink, to its target): the rename replaces it, so the
@@ -633,7 +639,7 @@ export class KeyedFile {
       );
       return undefined;
     }
-    if (pending.kind === "stale") return STALE_NOTICE;
+    if (pending.kind === "stale") return pending.notice;
     if (pending.kind !== "apply") return undefined;
     const next = this.withPending(this.content, pending.record);
     if (!this.memoryOnly) {
@@ -671,10 +677,9 @@ export class KeyedFile {
       // not JSON: below
     }
     let next: KeyedContent;
-    let stale = false;
+    let stale: Notice | undefined;
     if (read && lock.written && (await isStale(lock.record, this.path, this.io))) {
-      await setAsideStale(this.path, this.io, this.log);
-      stale = true;
+      stale = await setAsideStale(this.path, this.io, this.log);
       next = read;
     } else if (read) next = lock.written ? this.withPending(read, lock.record) : read;
     else {
@@ -694,7 +699,7 @@ export class KeyedFile {
     if (lock.written && !stale) await removePending(this.path, this.io, this.log);
     this.lock = undefined;
     this.content = next;
-    if (stale) this.onLateNotice?.(STALE_NOTICE);
+    if (stale) this.onLateNotice?.(stale);
     try {
       this.onReloaded?.();
     } catch {

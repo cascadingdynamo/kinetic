@@ -1,12 +1,12 @@
 /**
  * The History panel in the real window (Task 23 Part 2; look picks H1 B, H2 A): both tracks in one
- * list, newest first, each row naming its source; the toolbar's Undo and Undo Others' Change,
+ * list, newest first, each row naming its source; the toolbar's Undo and Undo Agent Change,
  * disabled while their track is empty; the keyboard on a row, or the pointer, strikes through what
  * choosing it would undo, and choosing it undoes its track back to it in one step. No row moves
  * meanwhile: a change that arrives while the pointer or the keyboard is in the list waits until it
  * leaves. The list is one tab stop with arrow keys; a cut name shows its words in a tooltip.
  */
-import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { migrateText } from "@kinetic/project";
@@ -15,6 +15,7 @@ import { copyExample } from "../helpers/example.js";
 import { expectSamePx } from "../helpers/same-px.js";
 import { INTEGRATION_TIMEOUT_MS } from "../helpers/test-timeouts.js";
 import {
+  ANIMATIONS_DONE,
   type AppHarness,
   clickOn,
   launchApp,
@@ -130,7 +131,7 @@ describe("History panel", { timeout: HISTORY_TIMEOUT_MS }, () => {
     expect(
       await a.ui(`(() => { const b = ${ROWS}[2].querySelector('button');
         return document.getElementById(b.getAttribute('aria-describedby'))?.textContent; })()`),
-    ).toBe("Choose a change to undo it and the later ones on its side.");
+    ).toBe("Choose a change to undo it and the later changes on its side: yours or the agents'.");
     expect(await a.ui(`!${UNDO("you")}.disabled && !${UNDO("others")}.disabled`)).toBe(true);
 
     // the list is one tab stop, on the newest row; the arrow keys move between rows
@@ -170,11 +171,11 @@ describe("History panel", { timeout: HISTORY_TIMEOUT_MS }, () => {
     // the chosen row's button went with the undo: the keyboard is on the row still done
     expect(await a.ui(`document.activeElement === ${ROWS}[1].querySelector('button')`)).toBe(true);
 
-    // Undo Others' Change takes the agent's back
+    // Undo Agent Change takes the agent's back
     await a.ui(`${UNDO("others")}.click(), 0`);
     await a.waitFor(`${H}.entries().every((e) => !e.done)`, { label: "every change undone" });
-    await a.waitFor(`${UNDO("others")}.disabled`, { label: "Undo Others' Change disabled" });
-    expectSamePx(await a.ui(ROW_BOXES), before, "rows after Undo Others' Change");
+    await a.waitFor(`${UNDO("others")}.disabled`, { label: "Undo Agent Change disabled" });
+    expectSamePx(await a.ui(ROW_BOXES), before, "rows after Undo Agent Change");
   });
 
   it("after a click nothing stays struck, and Space plays without undoing", async () => {
@@ -381,5 +382,38 @@ describe("History panel", { timeout: HISTORY_TIMEOUT_MS }, () => {
     expect(await a.ui("document.querySelector('[role=tooltip]').textContent")).toMatch(
       /^Change Project Setting at \d{1,2}:\d{2}/,
     );
+  });
+
+  it("Undo over an agent's later change asks with both named, and Cancel undoes nothing (copy round, release 3)", async () => {
+    const a = await openWithHistory();
+    const opacity = (value: number, by: string) =>
+      `${H}.applyBatch([{ type: "setProp", payload: { clip: "title", path: ["transform", "opacity"], value: ${value} } }], { by: ${JSON.stringify(by)} })`;
+    expect(await a.ui(opacity(0.5, "you"))).toBe(true);
+    expect(await a.ui(opacity(0.25, "agent:Claude"))).toBe(true);
+    await a.waitFor(`${ROWS}.length === 2`, { label: "both changes listed" });
+    await a.ui(`${UNDO("you")}.click(), 0`);
+    const DIALOG = "document.querySelector('[data-confirm-host] dialog[open]')";
+    await a.waitFor(`!!${DIALOG}`, { label: "the conflict question" });
+    const text = (await a.ui(`${DIALOG}.textContent`)) as string;
+    expect(text).toContain("Undo “Change Opacity” and Claude's “Change Opacity”?");
+    expect(text).toContain(
+      "Claude changed Opacity of “title” after you. Undoing yours also undoes Claude's.",
+    );
+    expect(await a.ui(`${DIALOG}.querySelector('[data-confirm-ok]').textContent`)).toBe(
+      "Undo Both",
+    );
+    expect(await a.ui(`${DIALOG}.querySelector('[data-confirm-cancel]').textContent`)).toBe(
+      "Cancel",
+    );
+    const shots = process.env.KINETIC_SHOTS_DIR;
+    if (shots) {
+      await a.waitFor(ANIMATIONS_DONE, { label: "the dialog's fade-in finished" });
+      mkdirSync(shots, { recursive: true });
+      writeFileSync(join(shots, "history-conflict-dialog.png"), await a.capture());
+    }
+    await clickOn(a, "[data-confirm-cancel]");
+    await a.waitFor(`!${DIALOG}`, { label: "the question closed" });
+    await a.whenSettled();
+    expect(await a.ui(`${ROWS}.map((r) => r.dataset.done)`)).toEqual(["true", "true"]);
   });
 });

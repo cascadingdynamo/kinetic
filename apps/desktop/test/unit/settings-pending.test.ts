@@ -287,7 +287,7 @@ describe("a pending file applied once, and only onto the file it was made for", 
     expect(json("settings.json").values).toEqual({ "x.y.z": 9 });
     expect(existsSync(pendingOf())).toBe(false);
     expect(json("settings.json.pending.stale").set).toEqual({ "n.e.w": 3 });
-    expect(notices).toEqual([{ key: "settings.notice.pendingStale" }]);
+    expect(notices).toEqual([expect.objectContaining({ key: "settings.notice.pendingStale" })]);
   });
 
   it("the same at the next start: the pending file is set aside, with the notice", async () => {
@@ -301,7 +301,13 @@ describe("a pending file applied once, and only onto the file it was made for", 
     later(join(dir, "settings.json"), 60);
     locked.clear();
     const next = await loadUser();
-    expect(next.notices).toEqual([{ key: "settings.notice.pendingStale" }]);
+    expect(next.notices).toEqual([
+      {
+        key: "settings.notice.pendingStale",
+        file: "settings.json",
+        kept: "settings.json.pending.stale.2",
+      },
+    ]);
     expect(next.file.values()).toEqual({ "x.y.z": 9 });
     expect(existsSync(pendingOf())).toBe(false);
     expect(readFileSync(join(dir, "settings.json.pending.stale"), "utf8")).toBe("an earlier one");
@@ -358,7 +364,7 @@ describe("late notices from the settings service", () => {
     service.stop();
     expect(notices).toEqual([
       { key: "settings.notice.locked" },
-      { key: "settings.notice.pendingStale" },
+      expect.objectContaining({ key: "settings.notice.pendingStale" }),
     ]);
   });
 });

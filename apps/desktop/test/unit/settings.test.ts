@@ -71,7 +71,11 @@ describe("StateStore.load", () => {
   it("corrupt JSON → defaults, a notice, original kept as state.json.corrupt", async () => {
     writeFileSync(join(dir, "state.json"), "{ not json");
     const r = await StateStore.load(dir);
-    expect(r.notice).toEqual({ key: "settings.notice.reset" });
+    expect(r.notice).toEqual({
+      key: "settings.notice.reset",
+      file: "state.json",
+      kept: "state.json.corrupt",
+    });
     expect(r.store.get()).toEqual(DEFAULT_STATE);
     expect(readFileSync(join(dir, "state.json.corrupt"), "utf8")).toBe("{ not json");
   });
@@ -113,7 +117,7 @@ describe("StateStore.load", () => {
       chmodSync(dir, 0o500); // writing the .bad copy fails
       try {
         const r = await StateStore.load(dir);
-        expect(r.notice).toEqual({ key: "settings.notice.reset" });
+        expect(r.notice).toEqual({ key: "settings.notice.resetNotKept", file: "state.json" });
         await r.store.update({ recent: ["/a"] });
       } finally {
         chmodSync(dir, 0o700);
@@ -207,7 +211,7 @@ describe("StateStore: one bad field costs only itself (I2)", () => {
   it("a top level that isn't an object is still broken: kept as .corrupt", async () => {
     writeFileSync(join(dir, "state.json"), "[1, 2]");
     const { notice } = await StateStore.load(dir);
-    expect(notice).toEqual({ key: "settings.notice.reset" });
+    expect(notice).toEqual(expect.objectContaining({ key: "settings.notice.reset" }));
     expect(readdirSync(dir)).toContain("state.json.corrupt");
   });
 });
@@ -354,7 +358,7 @@ describe("KeyedFile", () => {
     for (const text of ["{ not json", JSON.stringify({ version: 2, values: [1] }), "[]"]) {
       writeFileSync(join(dir, "settings.json"), text);
       const { file, notice } = await KeyedFile.load(dir, "settings.json");
-      expect(notice).toEqual({ key: "settings.notice.reset" });
+      expect(notice).toEqual(expect.objectContaining({ key: "settings.notice.reset" }));
       expect(file.values()).toEqual({});
       expect(readFileSync(join(dir, "settings.json.corrupt"), "utf8")).toBe(text);
       // the broken file is gone, so the next start doesn't reset again (K7)
@@ -369,7 +373,7 @@ describe("KeyedFile", () => {
     chmodSync(dir, 0o500); // the .bad copy can't be written
     try {
       const { file, notice } = await KeyedFile.load(dir, "settings.json");
-      expect(notice).toEqual({ key: "settings.notice.reset" });
+      expect(notice).toEqual({ key: "settings.notice.resetNotKept", file: "settings.json" });
       await file.set("a.b.c", 1);
       expect(file.values()["a.b.c"]).toBe(1);
     } finally {
@@ -446,7 +450,7 @@ describe("safe file writes", () => {
     writeFileSync(target, "{ not json");
     symlinkSync(target, join(dir, "settings.json"));
     const { file, notice } = await KeyedFile.load(dir, "settings.json");
-    expect(notice).toEqual({ key: "settings.notice.reset" });
+    expect(notice).toEqual(expect.objectContaining({ key: "settings.notice.reset" }));
     expect(readFileSync(`${target}.corrupt`, "utf8")).toBe("{ not json");
     expect(lstatSync(join(dir, "settings.json")).isSymbolicLink()).toBe(true);
     await file.set("a.b.c", 1);
@@ -513,7 +517,7 @@ describe("SettingsStores.load", () => {
     writeFileSync(join(dir, "settings.json"), "{ not json");
     writeFileSync(join(dir, "machine.json"), "{ not json");
     const r = await SettingsStores.load(dir);
-    expect(r.notices).toEqual([{ key: "settings.notice.reset" }]);
+    expect(r.notices).toEqual([expect.objectContaining({ key: "settings.notice.reset" })]);
   });
 
   it("a fresh folder → three empty stores, no notice, no bad ids", async () => {
@@ -543,7 +547,7 @@ describe("SettingsStores.load", () => {
       "kinetic.editing.editorCommand",
       "kinetic.output.runsKept",
     ]);
-    expect(r.notices).toEqual([{ key: "settings.notice.badValues" }]);
+    expect(r.notices).toEqual([{ key: "settings.notice.badValues", count: 3 }]);
   });
 
   it("gives each kind of problem its own notice, never glued into one (M1)", async () => {
@@ -554,8 +558,8 @@ describe("SettingsStores.load", () => {
     writeFileSync(join(dir, "state.json"), "[]");
     const r = await SettingsStores.load(dir);
     expect(r.notices).toEqual([
-      { key: "settings.notice.reset" },
-      { key: "settings.notice.badValues" },
+      expect.objectContaining({ key: "settings.notice.reset" }),
+      expect.objectContaining({ key: "settings.notice.badValues" }),
     ]);
   });
 });
@@ -830,7 +834,7 @@ describe("the backup of each settings file", () => {
   it("no backup: defaults and the reset notice, as before", async () => {
     writeFileSync(join(dir, "settings.json"), "{ not json");
     const r = await SettingsStores.load(dir);
-    expect(r.notices).toEqual([{ key: "settings.notice.reset" }]);
+    expect(r.notices).toEqual([expect.objectContaining({ key: "settings.notice.reset" })]);
     expect(r.user.values()).toEqual({});
   });
 
@@ -838,7 +842,7 @@ describe("the backup of each settings file", () => {
     writeFileSync(join(dir, "settings.json.backup"), "{ also broken");
     writeFileSync(join(dir, "settings.json"), "{ not json");
     const r = await SettingsStores.load(dir);
-    expect(r.notices).toEqual([{ key: "settings.notice.reset" }]);
+    expect(r.notices).toEqual([expect.objectContaining({ key: "settings.notice.reset" })]);
     expect(r.user.values()).toEqual({});
     expect(readFileSync(join(dir, "settings.json.backup"), "utf8")).toBe("{ also broken");
   });

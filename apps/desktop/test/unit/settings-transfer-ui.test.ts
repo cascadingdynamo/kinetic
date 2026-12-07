@@ -161,7 +161,7 @@ describe("Import Settings…", () => {
     give(result({ applied: ["kinetic.appearance.uiScale"], previous, notSaved: true }));
     await transfer.importSettingsFromFile();
     const [toast] = toasts();
-    expect(toast?.text).toBe("Settings imported, but they can't be saved");
+    expect(toast?.text).toBe("Settings imported; they revert on restart");
     expect(toast?.tone).toBe("warn");
     expect(toast?.actions?.map((a) => a.label)).toEqual(["Undo"]);
   });
@@ -176,9 +176,7 @@ describe("Import Settings…", () => {
       }),
     );
     await transfer.importSettingsFromFile();
-    expect(toasts().map((t) => t.text)).toEqual([
-      "Some settings imported; Output lists the skipped ones",
-    ]);
+    expect(toasts().map((t) => t.text)).toEqual(["Settings imported; 1 skipped, see Output"]);
     expect(lines()).toEqual([
       "info Settings: Settings import kept acme.a.b for an extension that isn't installed",
       "warn Settings: Settings import skipped kinetic.editing.editorCommand: set on each computer",
@@ -189,7 +187,7 @@ describe("Import Settings…", () => {
     give(result({ skipped: [{ id: "kinetic.x.y", reason: "not a setting in this version" }] }));
     await transfer.importSettingsFromFile();
     expect(toasts().map((t) => [t.text, t.tone, t.actions])).toEqual([
-      ["No settings imported; the reasons are in Output", "warn", undefined],
+      ["No settings imported; see Output", "warn", undefined],
     ]);
     expect(lines()).toHaveLength(1);
   });
@@ -197,9 +195,7 @@ describe("Import Settings…", () => {
   it("an empty file: the same warning, and Output says the file held none", async () => {
     give(result({}));
     await transfer.importSettingsFromFile();
-    expect(toasts().map((t) => t.text)).toEqual([
-      "No settings imported; the reasons are in Output",
-    ]);
+    expect(toasts().map((t) => t.text)).toEqual(["No settings imported; see Output"]);
     expect(lines()).toEqual(["warn Settings: Settings import: the file holds no settings"]);
   });
 
@@ -306,7 +302,7 @@ describe("Output lines (Task 11 review I1, M4)", () => {
     toasts()[0]?.actions?.[0]?.run();
     await vi.waitFor(() =>
       expect(toasts().map((t) => t.text)).toContain(
-        "Import undone, except settings you changed since",
+        "Import undone, except 1 setting you changed since",
       ),
     );
     expect(lines()).toEqual([

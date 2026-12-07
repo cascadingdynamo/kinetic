@@ -88,7 +88,7 @@ describe("api.activate", () => {
     expect(has("broken")).toEqual(none);
     expect(has("fine")).toEqual(all);
     expect(useStore.getState().toasts).toMatchObject([
-      { text: "“Broken” didn't start; Output says why", tone: "warn" },
+      { text: "“Broken” didn't start; see Output", tone: "warn" },
     ]);
   });
 
@@ -134,7 +134,7 @@ describe("api.activate", () => {
     expect(has("late")).toEqual(none);
     expect(has("fine")).toEqual(all);
     expect(useStore.getState().toasts).toMatchObject([
-      { text: "“Late” didn't start; Output says why", tone: "warn" },
+      { text: "“Late” didn't start; see Output", tone: "warn" },
     ]);
   });
 

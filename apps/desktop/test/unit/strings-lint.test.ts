@@ -694,7 +694,8 @@ const EXEMPLARS: [string, Slot, string][] = [
   ["E18", "errorWhat", "Couldn't start the editor ({command})."],
   ["E18", "errorFix", "Check Editor Command in Settings."],
   ["E19", "errorWhat", "Internal error."],
-  ["E19", "errorFix", "Details are in Output."],
+  // E19's fix was "Details are in Output."; the owner's release-3 term decision made it "see Output"
+  ["E19", "errorFix", "See Output for the reason."],
   ["E19", "button", "Show Diagnostics Folder"],
   ["E20", "errorWhat", "That's a file."],
   ["E20", "errorFix", "Drop the project folder instead."],
@@ -723,6 +724,92 @@ describe("the owner's exemplars", () => {
 
   it.each(EXEMPLARS)("%s (%s) passes: %s", (id, slot, text) => {
     expect(lintEntry(`exemplar.${id.toLowerCase()}`, entry(slot, text))).toEqual([]);
+  });
+});
+
+/**
+ * Wordings the owner rejected (release 3): a rule change that lets one back in fails here. Each
+ * names the rule that must catch it.
+ */
+const REJECTED: [Slot, string, LintFinding["rule"]][] = [
+  [
+    "description",
+    "You changed the same values after this change. Undoing it also undoes yours.",
+    "vague",
+  ],
+  ["notice", "Changes last until you quit", "vague"],
+  ["toast", "Using your settings backup, but changes won't be saved", "vague"],
+  ["confirm", "Undo both changes?", "confirm-names"],
+  ["confirm", "Save over their change?", "confirm-names"],
+  ["button", "Keep Theirs", "vague"],
+];
+
+describe("the owner's rejected wordings", () => {
+  it.each(REJECTED)("%s fails: %s (%s)", (slot, text, rule) => {
+    expect(rules(slot, text)).toContain(rule);
+  });
+});
+
+describe("vague speak (copy.md, Voice)", () => {
+  it("rejects stand-ins for what the app knows", () => {
+    for (const text of [
+      "The same settings were changed.",
+      "Settings changed elsewhere.",
+      "Some settings use their defaults.",
+      "Undoing it also undoes theirs.",
+      "It may have been deleted.",
+      "Moves the view a little to the left.",
+      "Undo history starts fresh.",
+      "Showing the last good version.",
+      "Can't open several items.",
+    ])
+      expect(rules("description", text), text).toContain("vague");
+  });
+
+  it("rejects whose-words in names and questions only", () => {
+    expect(rules("button", "Save Mine")).toContain("vague");
+    expect(rules("description", "Undoing yours also undoes {agent}'s.")).not.toContain("vague");
+  });
+
+  it("passes the concrete forms", () => {
+    for (const text of [
+      "{agent} changed {values} after you. Undoing yours also undoes {agent}'s.",
+      "Couldn't read your settings; changes revert on restart.",
+      "Pans the Preview left by one step.",
+    ])
+      expect(rules("description", text), text).toEqual([]);
+  });
+});
+
+describe("one term per thing", () => {
+  it("asks for the chosen term", () => {
+    expect(rules("errorFix", "Details are in Output.")).toEqual(["terms"]);
+    expect(rules("toast", "Extension didn't start; Output says why")).toEqual(["terms"]);
+    expect(rules("errorWhat", "Project folder is gone.")).toEqual(["terms"]);
+    expect(rules("label", "Remove Key")).toEqual(["terms"]);
+    expect(rules("errorWhat", "Enter a name.")).toEqual(["terms"]);
+    expect(rules("menu", "Undo Others' Change")).toEqual(["terms"]);
+    expect(rules("description", "Takes back a change an agent or another program made")).toEqual([
+      "terms",
+    ]);
+  });
+
+  it("leaves the keyboard's keys and other uses alone", () => {
+    expect(rules("description", "Press the Tab key.")).toEqual([]);
+    expect(rules("menu", "Close Others")).toEqual([]);
+    expect(rules("errorFix", "See Output for the reason.")).toEqual([]);
+  });
+});
+
+describe("one apostrophe and named questions", () => {
+  it("rejects a curly apostrophe", () => {
+    expect(rules("toast", "Couldn’t save")).toEqual(["apostrophe"]);
+    expect(rules("toast", "Couldn't save")).toEqual([]);
+  });
+
+  it("asks a question that names its object", () => {
+    expect(rules("confirm", "Undo “{name}” and {agent}'s “{later}”?")).toEqual([]);
+    expect(rules("confirm", "Delete these clips?")).toContain("confirm-names");
   });
 });
 

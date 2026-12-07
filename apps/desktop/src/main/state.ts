@@ -35,7 +35,6 @@ import {
   type PendingLog,
   type PendingRecord,
   removePending,
-  STALE_NOTICE,
   setAsideStale,
   stampOf,
   startPending,
@@ -209,7 +208,7 @@ export class StateStore {
       );
       return undefined;
     }
-    if (pending.kind === "stale") return STALE_NOTICE;
+    if (pending.kind === "stale") return pending.notice;
     if (pending.kind !== "apply") return undefined;
     const raw = StateStore.withPending(this.raw(), pending.record);
     if (!this.memoryOnly) {
@@ -243,10 +242,9 @@ export class StateStore {
       // not JSON: below
     }
     let raw: Record<string, unknown>;
-    let stale = false;
+    let stale: Notice | undefined;
     if (read && lock.written && (await isStale(lock.record, this.path, this.io))) {
-      await setAsideStale(this.path, this.io, this.log);
-      stale = true;
+      stale = await setAsideStale(this.path, this.io, this.log);
       raw = read;
     } else if (read) raw = lock.written ? StateStore.withPending(read, lock.record) : read;
     else {
@@ -264,7 +262,7 @@ export class StateStore {
     if (lock.written && !stale) await removePending(this.path, this.io, this.log);
     this.lock = undefined;
     this.adopt(raw);
-    if (stale) this.onLateNotice?.(STALE_NOTICE);
+    if (stale) this.onLateNotice?.(stale);
     return true;
   }
 

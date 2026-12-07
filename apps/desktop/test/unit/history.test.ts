@@ -144,7 +144,7 @@ describe("history", () => {
     expect(toasts).toHaveLength(1);
     expect(toasts[0]?.tone).toBe("bad");
     expect(toasts[0]?.text).toBe(
-      "Couldn't save the change to project.json. Fix its errors, then try again.",
+      "Couldn't save “Change Project Setting” to project.json. Fix its errors, then try again.",
     );
   });
 
@@ -728,7 +728,7 @@ describe("what an undo writes decides its conflicts (fix round 1)", () => {
     await h.redo("you");
     expect(disk().tracks.find((t) => t.id === "t1")?.clips).toHaveLength(3);
     expect(store.useStore.getState().toasts.at(-1)?.text).toBe(
-      "Couldn't redo: the same values changed after the undo",
+      "Couldn't redo “Remove Track”: undo test's “Add Clip” first",
     );
   });
 
@@ -872,5 +872,98 @@ describe("the optimistic view never waits for an answer (fix round 1)", () => {
     expect(shown().tracks[0]?.clips[2]?.id).toBe(first);
     await h.commitGesture(g, { by: "you" });
     expect(disk().tracks[0]?.clips[2]?.id).toBe(first);
+  });
+});
+
+describe("the conflict question names both edits (copy round, release 3)", () => {
+  /** DOC with c1 named "Title", opened. */
+  function openNamed() {
+    const d = structuredClone(DOC) as unknown as { tracks: { clips: Record<string, unknown>[] }[] };
+    const c1 = d.tracks[0]?.clips[0] as Record<string, unknown>;
+    c1.name = "Title";
+    file = `${JSON.stringify(d, null, 2)}\n`;
+    h.gatePayload(payload({ reason: "open", writes: 0 }), deliver);
+  }
+  const opacity = (value: number): OperationCall => ({
+    type: "setProp",
+    payload: { clip: "c1", path: ["transform", "opacity"], value },
+  });
+  /** The question Undo asks (`track`), as the dialog shows it; Cancel answers it. */
+  async function question(track: "you" | "others") {
+    const { conflictQuestion } = await import("../../src/ui/commands/defaults.js");
+    let asked: ReturnType<typeof conflictQuestion> | undefined;
+    h.setConflictChooser(async (c) => {
+      asked = conflictQuestion(c, shown());
+      return false;
+    });
+    await h.undo(track);
+    return asked;
+  }
+  beforeEach(openNamed);
+
+  it("yours, then an agent's: the title names both, the body who changed what after whom", async () => {
+    await h.applyOp(opacity(0.5), "you");
+    await h.applyOp(opacity(0.2), "agent:Claude");
+    expect(await question("you")).toEqual({
+      title: "Undo “Change Opacity” and Claude's “Change Opacity”?",
+      body: "Claude changed Opacity of “Title” after you. Undoing yours also undoes Claude's.",
+      action: "Undo Both",
+      cancel: "Cancel",
+    });
+  });
+
+  it("an agent's, then yours: Undo Agent Change names the agent's first", async () => {
+    await h.applyOp(opacity(0.5), "agent:Claude");
+    await h.applyOp(opacity(0.2), "you");
+    expect(await question("others")).toEqual({
+      title: "Undo Claude's “Change Opacity” and your “Change Opacity”?",
+      body: "You changed Opacity of “Title” after Claude. Undoing Claude's also undoes yours.",
+      action: "Undo Both",
+      cancel: "Cancel",
+    });
+  });
+
+  it("three changes: the title counts the later ones, the button all of them", async () => {
+    await h.applyOp(opacity(0.5), "you");
+    await h.applyOp(opacity(0.2), "agent:Claude");
+    await h.applyOp(setW("c1", 7), "agent:Claude");
+    await h.applyOp(opacity(0.3), "agent:Claude");
+    const q = await question("you");
+    expect(q?.title).toBe("Undo “Change Opacity” and 2 later changes?");
+    expect(q?.body).toBe(
+      "Claude changed Opacity of “Title” after you. Undoing yours also undoes Claude's.",
+    );
+    expect(q?.action).toBe("Undo All 3");
+  });
+
+  it("another program's save after yours: named as another program", async () => {
+    await h.applyOp(opacity(0.5), "you");
+    const before = JSON.parse(file) as Record<string, unknown>;
+    const doc = structuredClone(before) as unknown as Doc;
+    (clip(doc, "c1") as Record<string, unknown>).transform = { opacity: 0.9 };
+    file = `${JSON.stringify(doc, null, 2)}\n`;
+    writes++;
+    h.recordOutside({
+      write: writes,
+      inverse: [{ type: "replaceDocument", payload: { doc: before } }],
+      touched: [{ clip: "c1", path: ["transform", "opacity"] }],
+      exact: { before: "a".repeat(64), after: "b".repeat(64) },
+    });
+    expect(await question("you")).toEqual({
+      title: "Undo “Change Opacity” and another program's save?",
+      body: "Another program saved Opacity of “Title” to project.json after you. Undoing yours also undoes its save.",
+      action: "Undo Both",
+      cancel: "Cancel",
+    });
+  });
+
+  it("a Redo the other track blocks names both changes", async () => {
+    await h.applyOp(opacity(0.5), "you");
+    await h.undo("you");
+    await h.applyOp(opacity(0.2), "agent:Claude");
+    await h.redo("you");
+    expect(store.useStore.getState().toasts.at(-1)?.text).toBe(
+      "Couldn't redo “Change Opacity”: undo Claude's “Change Opacity” first",
+    );
   });
 });

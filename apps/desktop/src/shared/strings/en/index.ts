@@ -2,6 +2,7 @@ import { appSettings } from "./app-settings.js";
 import { dock } from "./dock.js";
 import { errorsAndWrites } from "./errors-and-writes.js";
 import { history } from "./history.js";
+import { historyConflict } from "./history-conflict.js";
 import { layout } from "./layout.js";
 import { menus } from "./menus.js";
 import { newProject } from "./new-project.js";
@@ -32,6 +33,7 @@ export const areas = {
   "new-project": newProject,
   palette: palette,
   history: history,
+  "history-conflict": historyConflict,
 } as const;
 
 /**
@@ -54,4 +56,5 @@ export const en = {
   ...newProject,
   ...palette,
   ...history,
+  ...historyConflict,
 } as const;

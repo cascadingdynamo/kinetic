@@ -65,6 +65,7 @@ import {
   projectWriteText,
 } from "../shared/project-write.js";
 import { type StringKey, t } from "../shared/strings/index.js";
+import { entryName, type Named, redoRefusedText } from "./history-names.js";
 import { notifyAll } from "./listeners.js";
 import { appendOutput } from "./output/log.js";
 import { allProblems, useStore } from "./store.js";
@@ -141,6 +142,26 @@ export interface Conflict {
   /** The later entries on the other track that Undo would take back too (or that the kept change
       would write over). */
   others: readonly Entry[];
+  /** What is being undone, oldest first (Undo: the track's entries back to the one chosen;
+      Retry: the kept change), so the question can name it. */
+  chosen: readonly Named[];
+  /** The values `others` changed that undoing (or writing) `chosen` would set too, each once:
+      what the question says they share. */
+  values: readonly Touched[];
+}
+
+/** The values of `others` that `mine` reaches, each once; all of theirs when none overlaps one
+    directly (a chain: a later change reaches it through another). */
+function sharedValues(mine: readonly Touched[], others: readonly Entry[]): Touched[] {
+  const theirs = others.flatMap((o) => o.touched);
+  const shared = theirs.filter((v) => touchesOverlap([v], mine));
+  const seen = new Set<string>();
+  return (shared.length > 0 ? shared : theirs).filter((v) => {
+    const k = JSON.stringify(v);
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
 }
 
 /** Answers true to undo both (or write the kept change over theirs), false to leave them (Keep
@@ -225,8 +246,8 @@ const folderGone = (): boolean =>
 
 /** A write's problem, as its one toast, keyed by the problem (`project.ts` asks by key whether
     a gone folder was said already). */
-const sayWriteProblem = (p: ProjectWriteProblem): void =>
-  useStore.getState().toast(projectWriteText(p), "bad", undefined, p.key);
+const sayWriteProblem = (p: ProjectWriteProblem, change?: string): void =>
+  useStore.getState().toast(projectWriteText(p, change), "bad", undefined, p.key);
 
 /** Runs `job` after every change asked for before it. */
 function enqueue<T>(job: () => Promise<T>): Promise<T> {
@@ -369,7 +390,11 @@ async function write(
       return { kept: r.problem };
     }
     if (mine === era) settle(p, false);
-    sayWriteProblem(r.problem);
+    // a refused change is named as its row would be; an undo's or redo's calls name nothing
+    sayWriteProblem(
+      r.problem,
+      meta.step === "change" ? entryName({ by: meta.by, calls }) : undefined,
+    );
     return null;
   }
   if (mine !== era) return r;
@@ -565,7 +590,13 @@ async function saveUnsaved(mine: number, o: { say: boolean; ask: boolean }): Pro
     );
     if (theirs.length > 0) {
       if (!o.ask) return false;
-      const answer = await chooser({ kind: "retry", track: trackOf(u.o.by), others: theirs });
+      const answer = await chooser({
+        kind: "retry",
+        track: trackOf(u.o.by),
+        others: theirs,
+        chosen: [{ by: u.o.by, calls: u.calls, ...(u.o.label ? { label: u.o.label } : {}) }],
+        values: sharedValues(mineTouched, theirs),
+      });
       if (mine !== era || unsaved[0] !== u) return false;
       // closed unanswered: it stays kept and unsaved, and the next Retry asks again
       if (answer === "dismissed") return false;
@@ -713,7 +744,11 @@ async function undoEntries(track: Track, chosen: Entry[], mine: number): Promise
   let all = closure(chosen);
   for (;;) {
     const others = all.filter((e) => !chosen.includes(e));
-    if (others.length > 0 && (await chooser({ track, others })) !== true) return;
+    if (others.length > 0) {
+      const oldest = [...chosen].sort((a, b) => a.seq - b.seq);
+      const values = sharedValues(oldest.flatMap(reach), others);
+      if ((await chooser({ track, others, chosen: oldest, values })) !== true) return;
+    }
     if (mine !== era || all.some((e) => !entries.includes(e) || e.undoneSeq !== undefined)) return;
     // a change recorded while the question was open (an outside save) would be taken back
     // unasked: ask again, naming it too
@@ -835,7 +870,7 @@ export function redo(track: Track = "you"): Promise<void> {
     if (k) {
       // as any Redo: refused when the other track changed its values since it was undone
       const mineTouched = keptTouched(k);
-      const since = entries.some(
+      const since = entries.find(
         (o) =>
           o.track !== track &&
           o.undoneSeq === undefined &&
@@ -843,7 +878,8 @@ export function redo(track: Track = "you"): Promise<void> {
           touchesOverlap(mineTouched, o.touched),
       );
       if (since) {
-        useStore.getState().toast(t("history.redo.changedSince"), "bad");
+        const kept = { by: k.o.by, calls: k.calls, ...(k.o.label ? { label: k.o.label } : {}) };
+        useStore.getState().toast(redoRefusedText(kept, since), "bad");
         return;
       }
       // back as it was: kept, written with the next Retry Save (or Undo, Redo, the ending)
@@ -858,7 +894,7 @@ export function redo(track: Track = "you"): Promise<void> {
     if (!(await saveUnsaved(mine, { say: true, ask: true }))) return;
     const e = redoStack(track).at(-1);
     if (!e || mine !== era) return;
-    const since = entries.some(
+    const since = entries.find(
       (o) =>
         o.track !== track &&
         o.undoneSeq === undefined &&
@@ -873,7 +909,7 @@ export function redo(track: Track = "you"): Promise<void> {
         touchesOverlap(reach(e), o.touched),
     );
     if (since) {
-      useStore.getState().toast(t("history.redo.changedSince"), "bad");
+      useStore.getState().toast(redoRefusedText(e, since), "bad");
       return;
     }
     const w = await write(

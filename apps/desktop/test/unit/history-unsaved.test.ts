@@ -553,25 +553,44 @@ describe("kept changes and the history (Task 20 review, fix round 1)", () => {
 });
 
 describe("the conflict question's words", () => {
-  it("Undo asks to undo both; a Retry over another program's save asks to save over theirs", async () => {
+  /** A kept change of `by` to pref a, then another program's (or an agent's) save of a=5: the
+      question Retry Save asks, as the dialog shows it. */
+  async function retryQuestion(by: "you" | "agent:Claude", saver: "outside" | "agent:Claude") {
     const { conflictQuestion } = await import("../../src/ui/commands/defaults.js");
-    expect(conflictQuestion({ track: "you", others: [] })).toMatchObject({
-      title: "Undo both changes?",
-      action: "Undo Both",
-      cancel: "Keep Both",
+    let asked: ReturnType<typeof conflictQuestion> | undefined;
+    h.setConflictChooser(async (c) => {
+      asked = conflictQuestion(c, null);
+      return "dismissed";
     });
-    expect(conflictQuestion({ kind: "retry", track: "you", others: [] })).toMatchObject({
-      title: "Save over their change?",
-      action: "Save Mine",
-      cancel: "Keep Theirs",
+    failing = { key: "project.write.readOnly", code: "EACCES" };
+    await h.applyBatch([set("test.prefs.a", 1)], { by });
+    failing = undefined;
+    file = file.replace('"tracks"', '"prefs": { "test.prefs.a": 5 },\n  "tracks"');
+    writes++;
+    h.recordOutside({
+      write: writes,
+      inverse: [{ type: "replaceDocument", payload: { document: DOC } }],
+      touched: [{ path: ["prefs", "test.prefs.a"] }],
+      exact: { before: "a".repeat(64), after: "b".repeat(64) },
+      ...(saver === "outside" ? {} : { by: saver }),
     });
-    // an agent's kept change is not "mine"
-    expect(conflictQuestion({ kind: "retry", track: "others", others: [] })).toMatchObject({
-      title: "Save over their change?",
-      body: expect.stringContaining("the agent’s change"),
-      action: "Save Agent’s",
-      cancel: "Keep Theirs",
+    await h.retrySave();
+    return asked;
+  }
+
+  it("Retry over another program's save names the kept change and the value it saved", async () => {
+    expect(await retryQuestion("you", "outside")).toEqual({
+      title: "Replace another program's save with “Change Project Setting”?",
+      body: "“Change Project Setting” failed to save. Then another program saved Project Setting test.prefs.a to project.json.",
+      action: "Replace",
+      cancel: "Undo Unsaved Change",
     });
+  });
+
+  it("an agent's kept change reads the same: its name says what it is", async () => {
+    const q = await retryQuestion("agent:Claude", "outside");
+    expect(q?.title).toBe("Replace another program's save with “Change Project Setting”?");
+    expect(q?.action).toBe("Replace");
   });
 });
 
@@ -582,7 +601,7 @@ describe("a vanished project folder is one toast (Task 20 review)", () => {
     );
     store.useStore
       .getState()
-      .toast("Project folder is gone, showing the last good version" as never, "bad");
+      .toast("Project folder is missing; showing it as last loaded" as never, "bad");
     failing = { key: "project.write.gone", code: "ENOENT" };
     await h.applyBatch([set("test.prefs.a", 1)], { by: "you" });
     expect(h.unsavedCount()).toBe(1);

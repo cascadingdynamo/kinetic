@@ -3,7 +3,7 @@
  * `<namespace>:<call>` to match the bridge in shared/bridge.ts. Each feature adds its own block here.
  */
 
-import { dirname, isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import {
   createOperationContext,
   type OperationCall,
@@ -339,8 +339,14 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     const path = await pickers.chooseImport(winOf(e));
     if (!path) return { cancelled: true };
     const read = await readImportFile(path);
-    if ("problem" in read) return read;
-    return transfer.plan(read.text);
+    const r = "problem" in read ? read : transfer.plan(read.text);
+    // a file refused for its size or its count is named, as the user picked it
+    if (
+      "problem" in r &&
+      (r.problem.key === "settings.import.tooLarge" || r.problem.key === "settings.import.tooMany")
+    )
+      return { problem: { ...r.problem, file: basename(path) } };
+    return r;
   });
   ipcMain.handle("settings:importApply", async (e, token: unknown) => {
     requireUi(e, "settings:importApply");

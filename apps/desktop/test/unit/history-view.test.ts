@@ -21,7 +21,7 @@ let nextId = 1;
 function entry(over: Partial<Entry> & Pick<Entry, "by" | "seq">): Entry {
   return {
     id: nextId++,
-    calls: [{ type: "setProp", payload: {} }],
+    calls: [{ type: "setProp", payload: { clip: "c1", path: ["transform", "opacity"] } }],
     inverse: [],
     track: over.by === "outside" || over.by.startsWith("agent:") ? "others" : "you",
     target: "project",
@@ -30,6 +30,44 @@ function entry(over: Partial<Entry> & Pick<Entry, "by" | "seq">): Entry {
     ...over,
   };
 }
+
+describe("entry names say which value (copy round, release 3)", () => {
+  const named = (...calls: { type: string; payload: unknown }[]) =>
+    entryName(entry({ by: "you", seq: 1, calls }));
+  it("names the value a change set, keyed or animated", () => {
+    expect(named({ type: "setProp", payload: { path: ["props", "fill"] } })).toBe("Change fill");
+    expect(named({ type: "setProp", payload: { path: ["transform", "x"] } })).toBe(
+      "Change X Position",
+    );
+    expect(
+      named({ type: "setProp", payload: { path: ["modifiers", "shadow", "props", "blur"] } }),
+    ).toBe("Change blur of shadow");
+    expect(named({ type: "setKeyframe", payload: { path: ["transform", "opacity"] } })).toBe(
+      "Change Opacity Keyframe",
+    );
+    expect(named({ type: "removeKeyframe", payload: { path: ["props", "size"] } })).toBe(
+      "Remove size Keyframe",
+    );
+    expect(named({ type: "setAnimated", payload: { path: ["transform", "scale"] } })).toBe(
+      "Change Scale Animation",
+    );
+  });
+
+  it("counts the values when one step set several, and says on or off for a modifier", () => {
+    expect(
+      named(
+        { type: "setProp", payload: { path: ["transform", "x"] } },
+        { type: "setProp", payload: { path: ["transform", "y"] } },
+      ),
+    ).toBe("Change 2 Values");
+    expect(
+      named({ type: "setModifierEnabled", payload: { modifier: "shadow", enabled: false } }),
+    ).toBe("Turn shadow Off");
+    expect(
+      named({ type: "setModifierEnabled", payload: { modifier: "glow", enabled: true } }),
+    ).toBe("Turn glow On");
+  });
+});
 
 describe("sourceOf and sourceName", () => {
   it("tells you, an agent, another program and an extension apart", () => {
@@ -59,7 +97,7 @@ describe("entryName", () => {
   });
 
   it("else names what its calls do: one kind by its name, several kinds together", () => {
-    expect(entryName(entry({ by: "you", seq: 1 }))).toBe("Change Value");
+    expect(entryName(entry({ by: "you", seq: 1 }))).toBe("Change Opacity");
     expect(
       entryName(
         entry({
@@ -83,7 +121,7 @@ describe("entryName", () => {
           ],
         }),
       ),
-    ).toBe("Several Changes");
+    ).toBe("2 Changes");
   });
 
   it("names another program's save, and anything it can't name, plainly", () => {

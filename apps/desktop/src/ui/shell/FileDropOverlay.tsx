@@ -63,17 +63,18 @@ export function FileDropOverlay() {
       const items = e.dataTransfer.items;
       const item = items.length === 1 ? items[0] : undefined;
       if (!item) {
-        refuse(t("drop.several.what"), t("drop.several.fix"), "warn");
+        refuse(t("drop.several.what", { count: items.length }), t("drop.several.fix"), "warn");
         return;
       }
       const file = item.getAsFile();
       if (!file || !item.webkitGetAsEntry()?.isDirectory) {
-        refuse(t("drop.file.what"), t("drop.file.fix"), "warn");
+        const what = file ? t("drop.fileNamed.what", { file: file.name }) : t("drop.file.what");
+        refuse(what, t("drop.file.fix"), "warn");
         return;
       }
       const dir = window.kinetic.project.pathForFile(file);
       if (dir === "") {
-        refuse(t("drop.path.what"), t("drop.path.fix"), "bad");
+        refuse(t("drop.path.what", { folder: file.name }), t("drop.path.fix"), "bad");
         return;
       }
       void openProjectFolder(dir);

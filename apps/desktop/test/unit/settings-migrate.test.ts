@@ -310,7 +310,7 @@ describe("the v1 migration, with a real v0.6.0 file", () => {
   it("a v1 file with corrupt JSON keeps today's behaviour: .corrupt copy, defaults, notice", async () => {
     writeFileSync(join(dir, "settings.json"), "{ not json");
     const r = await loadSettled(dir);
-    expect(r.notices).toEqual([{ key: "settings.notice.reset" }]);
+    expect(r.notices).toEqual([expect.objectContaining({ key: "settings.notice.reset" })]);
     expect(r.user.values()).toEqual({});
     expect(readFileSync(join(dir, "settings.json.corrupt"), "utf8")).toBe("{ not json");
     expect(existsSync(join(dir, "settings.v1.json"))).toBe(false);
@@ -473,7 +473,7 @@ describe("a re-upgrade after a downgrade (new → v0.6 → new) keeps everything
     rmSync(join(dir, "settings.json.backup"));
     writeFileSync(join(dir, "settings.json"), "{ not json");
     const reset = await loadSettled(dir);
-    expect(reset.notices).toEqual([{ key: "settings.notice.reset" }]);
+    expect(reset.notices).toEqual([expect.objectContaining({ key: "settings.notice.reset" })]);
     expect(reset.user.values()).toEqual({});
     // a session that writes no user setting, then a restart
     const next = await loadSettled(dir);
@@ -689,7 +689,7 @@ describe("the safe-zone toggle moves from state.json to its setting (Task 18)", 
     writeFileSync(join(dir, "state.json"), JSON.stringify(STATE));
     writeFileSync(join(dir, "settings.json"), "{ not json");
     const r = await loadSettled(dir);
-    expect(r.notices).toEqual([{ key: "settings.notice.reset" }]);
+    expect(r.notices).toEqual([expect.objectContaining({ key: "settings.notice.reset" })]);
     expect(readJson("state.json").safeZonesShowOptional).toBe(false);
     // the next start finds a fresh settings.json and moves it
     const again = await loadSettled(dir);

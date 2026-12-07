@@ -103,7 +103,7 @@ export const newProject = {
     note: "New Project dialog: the button that makes the project and opens it.",
   },
   "newProject.error.empty": {
-    text: "Enter a name for the project.",
+    text: "Type a name.",
     slot: "errorWhat",
     note: "Error line under the New Project dialog's Name field when it is empty or only spaces.",
   },
@@ -118,9 +118,9 @@ export const newProject = {
     note: "Error line under the New Project dialog's Name field: Windows doesn't allow a folder name that ends with '.' or a space.",
   },
   "newProject.error.reserved": {
-    text: "Windows reserves this name for a device.",
+    text: "Windows reserves “{name}” for a device.",
     slot: "errorWhat",
-    note: "Error line under the New Project dialog's Name field: the name is one Windows keeps for devices (CON, NUL, COM1…), even with an extension, so no folder can have it.",
+    note: "Error line under the New Project dialog's Name field: the name is one Windows keeps for devices (CON, NUL, COM1…), even with an extension, so no folder can have it. {name}: the name as typed.",
   },
   "newProject.error.tooLong": {
     text: "A name can have at most 100 characters, fewer with emoji or Asian text.",
@@ -133,22 +133,22 @@ export const newProject = {
     note: "Error line under the New Project dialog's Name field: the chosen folder already has a folder of this name, and Kinetic never writes over one.",
   },
   "newProject.error.io": {
-    text: "Couldn't make the project's folder.",
+    text: "Couldn't make the folder {folder}.",
     slot: "errorWhat",
-    note: "New Project dialog's error line when making the project failed (no permission for the folder, a full disk). The exact cause goes to the Output panel (in English).",
+    note: "New Project dialog's error line when making the project failed (no permission for the folder, a full disk). {folder}: the new project's folder name. The exact cause goes to the Output panel (in English).",
   },
   "newProject.error.badName": {
-    text: "Kinetic can't use this name for a folder.",
+    text: "{folder} can't be a folder name on this computer.",
     slot: "errorWhat",
-    note: "New Project dialog's error line when Kinetic refused the name while making the project (it breaks the folder name rules).",
+    note: "New Project dialog's error line when the system refused the folder name while making the project. {folder}: the name.",
   },
   "newProject.error.badSize": {
-    text: "The size must be even numbers from 16 to 7680.",
+    text: "Width and height must be even numbers from 16 to 7680.",
     slot: "errorWhat",
     note: "New Project dialog's error line when Kinetic refused the video size while making the project: width and height must each be a whole even number of pixels from 16 to 7680.",
   },
   "newProject.error.noTemplate": {
-    text: "This template is no longer available.",
+    text: "The chosen template's extension was turned off; choose another.",
     slot: "errorWhat",
     note: "New Project dialog's error line when the chosen template was removed (its extension turned off) before the project was made.",
   },
