@@ -39,6 +39,7 @@ export {
   V1_COLLIDING_KEYS,
   V2_COLLIDING_KEYS,
 } from "./migrate.js";
+export { registryOf } from "./operations/clips.js";
 export {
   type AddAssetPayload,
   type AddClipPayload,
@@ -121,6 +122,7 @@ export {
   restoreTimingCall,
   restoreValue,
   type SetAnimatedPayload,
+  type SetAudioClipPayload,
   type SetClipGroupPayload,
   type SetClipMetaPayload,
   type SetKeyframePayload,
@@ -132,6 +134,7 @@ export {
   schemaRefusal,
   seededContext,
   setAnimated,
+  setAudioClip,
   setClipGroup,
   setClipMeta,
   setKeyframe,

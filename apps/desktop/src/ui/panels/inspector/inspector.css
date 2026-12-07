@@ -1,0 +1,129 @@
+/* The Inspector panel (panels/inspector/InspectorPanel.tsx): folding sections of rows. */
+
+.k-inspector {
+  /* the rows' name column, wider than the kit's: a built-in prop's name is whole (M5) */
+  --k-num-name-w: var(--k-insp-name-w);
+  /* narrow, its fields stack each name over its value (kit.css, R3) */
+  container-type: inline-size;
+  /* a section growing past the panel moves nothing sideways */
+  scrollbar-gutter: stable;
+  /* the folds keep the clicked header in place themselves (FoldHeader); the browser's own
+     anchoring would move the list a second time */
+  overflow-anchor: none;
+}
+.k-insp-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  color: var(--k-faint);
+}
+
+.k-insp-section + .k-insp-section {
+  border-top: var(--k-line-w) solid var(--k-line);
+}
+.k-insp-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--k-space-1);
+  padding: var(--k-space-2);
+}
+.k-insp-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--k-badge-icon-slot-w);
+  align-items: center;
+  gap: var(--k-space-2);
+  min-height: var(--k-num-field-h);
+}
+.k-insp-row--named {
+  grid-template-columns:
+    minmax(var(--k-num-name-min-w), var(--k-num-name-w)) minmax(0, 1fr)
+    var(--k-badge-icon-slot-w);
+}
+.k-insp-namecell {
+  display: grid;
+  min-width: 0;
+}
+/* The kit's narrow rule (kit.css, R3), for the Inspector's own rows: the name over its value,
+   the badge slot on the value's line. Container query conditions can't read a token: the same
+   31ch as the kit's (test/unit/look-narrow.test.ts keeps them one value). */
+@container (max-width: 31ch) {
+  .k-insp-row {
+    align-items: end;
+  }
+  .k-insp-row--named {
+    grid-template-columns: minmax(0, 1fr) var(--k-badge-icon-slot-w);
+  }
+  .k-insp-namecell {
+    grid-column: 1 / -1;
+  }
+}
+.k-insp-name {
+  overflow: hidden;
+  color: var(--k-dim);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.k-insp-group {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--k-space-1);
+}
+/* A group inside a group is indented; its rows' names are as much narrower (`--k-insp-depth`, set
+   by the group), so every value stays on the panel's column (review R7). */
+.k-insp-group {
+  --k-num-name-w: calc(var(--k-insp-name-w) - var(--k-insp-depth, 0) * var(--k-space-3));
+}
+.k-insp-group .k-insp-group {
+  padding-left: var(--k-space-3);
+}
+/* a list's item: a group under its number, its ⋯ menu at the end of that line (I3, R7) */
+.k-insp-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.k-insp-item > .k-insp-group,
+.k-insp-itemmore {
+  grid-area: 1 / 1;
+}
+.k-insp-itemmore {
+  /* first in the item (Tab order), drawn over the group laid in the same cell */
+  z-index: var(--k-z-raise);
+  display: inline-flex;
+  align-items: center;
+  justify-self: end;
+  align-self: start;
+  /* the number line's height: the button is centred on it */
+  height: calc(var(--k-leading) * var(--k-text-sm));
+}
+.k-insp-itemadd {
+  display: flex;
+  padding-left: var(--k-space-3);
+}
+.k-insp-finding {
+  display: inline-flex;
+  justify-content: center;
+}
+
+/* Modifiers (Task 32, I3 A): stacked blocks, a line between them, Add Modifier at the end */
+.k-insp-mod + .k-insp-mod {
+  border-top: var(--k-line-w) solid var(--k-line);
+}
+.k-insp-modbody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--k-space-1);
+  padding-bottom: var(--k-space-2);
+}
+/* a folded body takes no room: display: flex would win over [hidden] */
+.k-insp-body[hidden],
+.k-insp-modbody[hidden] {
+  display: none;
+}
+.k-insp-modadd {
+  display: flex;
+}

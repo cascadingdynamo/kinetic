@@ -5,6 +5,8 @@
 import { useId } from "react";
 import { ChevronDownIcon } from "../icons.js";
 import { idList } from "./ids.js";
+import { MIXED_MARK } from "./mixed.js";
+import { mixedNote, mixedNoteId } from "./mixed-note.js";
 import type { Text } from "./text.js";
 
 export interface SelectOption<T extends string> {
@@ -23,6 +25,9 @@ export interface SelectProps<T extends string> {
   options: SelectOption<T>[];
   onChange: (value: T) => void;
   hint?: Text<"description">;
+  /** Several values that differ: shows the mixed mark, an entry that can't be chosen, never one
+      of them. */
+  mixed?: boolean;
   disabled?: boolean;
   /** The id of the element that names it (a settings row's label column); its own label and
       hint are not shown then. */
@@ -40,6 +45,7 @@ export function Select<T extends string>({
   options,
   onChange,
   hint,
+  mixed = false,
   disabled,
   labelledBy,
   describedBy,
@@ -57,12 +63,21 @@ export function Select<T extends string>({
         <select
           id={id}
           className="k-input k-select"
-          value={value}
+          value={mixed ? "" : value}
           disabled={disabled}
           aria-labelledby={labelledBy}
-          aria-describedby={idList(hint && labelledBy === undefined && `${id}-hint`, describedBy)}
+          aria-describedby={idList(
+            hint && labelledBy === undefined && `${id}-hint`,
+            mixed && mixedNoteId(id),
+            describedBy,
+          )}
           onChange={(e) => onChange(e.target.value as T)}
         >
+          {mixed && (
+            <option value="" disabled>
+              {MIXED_MARK}
+            </option>
+          )}
           {options.map((o) => (
             <option key={o.value} value={o.value} disabled={o.disabled}>
               {o.label}
@@ -72,6 +87,7 @@ export function Select<T extends string>({
         <span className="k-select-chevron" aria-hidden="true">
           <ChevronDownIcon />
         </span>
+        {mixedNote(id, mixed)}
       </div>
       {hint && labelledBy === undefined && (
         <span id={`${id}-hint`} className="k-field-hint">

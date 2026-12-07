@@ -1,19 +1,15 @@
 /**
  * The built-in panels. Preview is the viewer, Live Checks lists what is wrong, the Timeline shows
- * the tracks and clips; the Inspector is a placeholder until milestone 3 adds it.
+ * the tracks and clips, the Inspector the selected clips' values.
  */
 import { t } from "../../shared/strings/index.js";
 import { OutputPanel } from "../output/OutputPanel.js";
 import { ChecksPanel } from "./Checks.js";
 import { HistoryPanel } from "./history/HistoryPanel.js";
-import { Placeholder } from "./Placeholder.js";
+import { InspectorPanel } from "./inspector/InspectorPanel.js";
 import { PreviewPanel } from "./preview/PreviewPanel.js";
 import { getPanel, registerPanel } from "./registry.js";
 import { TimelinePanel } from "./timeline/TimelinePanel.js";
-
-function InspectorPlaceholder() {
-  return <Placeholder id="inspector" />;
-}
 
 /** Registers the built-in panels once (safe to call again). */
 export function registerBuiltInPanels(): void {
@@ -39,7 +35,7 @@ export function registerBuiltInPanels(): void {
     get title() {
       return t("panel.inspector.title");
     },
-    component: InspectorPlaceholder,
+    component: InspectorPanel,
     defaultPlacement: "right",
   });
   registerPanel({

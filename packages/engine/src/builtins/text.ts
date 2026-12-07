@@ -55,14 +55,18 @@ export const Text = defineComponent<{
       default: 64,
       unit: "pixels",
       title: "Size",
-      description: "The font size.",
+      description: "How tall the letters are.",
     }),
-    color: p.color({ default: "#ffffff", title: "Color", description: "The color of the words." }),
+    color: p.color({
+      default: "#ffffff",
+      title: "Color",
+      description: "The letters' color; a Text clip draws no box behind them.",
+    }),
     align: p.select({
       options: ["left", "center", "right"],
       default: "center",
       title: "Alignment",
-      description: "Which side the lines line up on.",
+      description: "Where each line sits: left, centered or right.",
     }),
     maxWidth: p.number({
       min: 0,

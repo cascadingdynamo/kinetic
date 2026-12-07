@@ -84,3 +84,18 @@ export function describeComponents(registry: ComponentRegistry): Record<string, 
   }
   return out;
 }
+
+/**
+ * One prop as `kinetic inspect` prints it in text mode: kind (with its unit), default, limits and
+ * whether it can be keyframed: `radius: number (pixels), default 0, min 0, animatable`.
+ */
+export function propInfoLine(prop: string, d: PropInfo): string {
+  const limits = [
+    d.min !== undefined ? `min ${d.min}` : "",
+    d.max !== undefined ? `max ${d.max}` : "",
+    d.options ? `options ${d.options.join("|")}` : "",
+    d.assetKind ? `${d.assetKind} asset` : "",
+  ].filter(Boolean);
+  const kind = `${d.kind}${d.item ? ` of ${d.item.kind}` : ""}${d.unit ? ` (${d.unit})` : ""}`;
+  return `${prop}: ${kind}, default ${JSON.stringify(d.default)}${limits.length ? `, ${limits.join(", ")}` : ""}${d.animatable ? ", animatable" : ""}`;
+}

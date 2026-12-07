@@ -27,6 +27,9 @@ const OTHER = { pid: 4242, token: "theirs" };
 function lease(onPoll: (mono: number) => void = () => {}) {
   let mono = 0;
   const c = {
+    // a poll every 200 fake ms (not POLL_MS): a minute's wait is 300 polls of real file reads,
+    // not 2,400, so a loaded machine can't push a test past its time limit
+    pollMs: 200,
     offset: 0,
     now: () => Date.now() + c.offset,
     monotonic: () => mono,
@@ -202,9 +205,6 @@ describe("withWriteLock", () => {
       startOf: () => undefined,
       bootId: () => undefined,
       waitMs: 60_000,
-      // a poll a second: the property is the same (a beat every 2 s, never 5 s unchanged), in 60
-      // polls, not 2400 (at 25 ms, a loaded machine took past the test's 5 s)
-      pollMs: 1_000,
       ...c,
     });
     await expect(r).rejects.toThrow(WriteLocked);
@@ -228,7 +228,6 @@ describe("withWriteLock", () => {
       bootId: () => "boot-1",
       uptime: () => 600,
       waitMs: 30_000,
-      pollMs: 1_000, // as above: 30 polls, not 1200
       ...c,
     });
     await expect(r).rejects.toThrow(WriteLocked);

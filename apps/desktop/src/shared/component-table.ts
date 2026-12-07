@@ -87,7 +87,10 @@ function propDef(i: PropInfo, depth: number): PropDef | undefined {
 const text = (v: unknown): string | undefined =>
   typeof v === "string" && v.trim() !== "" ? v : undefined;
 
-/** The prop's words, where they are what the engine would accept; others are left out. */
+/**
+ * The prop's words in the form the engine accepts (non-empty text, a listed unit on a number);
+ * others are left out.
+ */
 function words(i: PropInfo, kind: PropDef["kind"]): PropMeta {
   const numeric = kind === "number" || kind === "int";
   return defined({

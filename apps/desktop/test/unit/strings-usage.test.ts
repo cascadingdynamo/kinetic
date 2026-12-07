@@ -10,6 +10,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { engineComponents } from "../../src/shared/strings/en/engine-components.js";
+import { engineModifiers } from "../../src/shared/strings/en/engine-modifiers.js";
 import { en } from "../../src/shared/strings/index.js";
 import { isUiScript, KEY_SHAPE, keyCalls, textLiterals, UI_DIR, uiFiles } from "./look-scan.js";
 
@@ -17,7 +19,12 @@ import { isUiScript, KEY_SHAPE, keyCalls, textLiterals, UI_DIR, uiFiles } from "
  * Keys allowed to be unused, each with its reason. A stale entry (a key that is used, or that
  * English no longer has) fails, so the list only shrinks.
  */
-const UNUSED_OK: Record<string, string> = {};
+const UNUSED_OK: Record<string, string> = Object.fromEntries(
+  [...Object.keys(engineComponents), ...Object.keys(engineModifiers)].map((k) => [
+    k,
+    "a built-in's words, generated from the engine: read by key only in ui/prop-words.ts (keys built by shared/strings/engine-words.ts); until the Inspector (M3 Task 31) shows them, nothing on screen uses them",
+  ]),
+);
 
 /** The keys one source uses, once each: `t("…")` keys, and key-shaped literals given as text. */
 export function usedKeys(src: string): string[] {
