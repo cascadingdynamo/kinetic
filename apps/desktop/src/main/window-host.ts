@@ -283,6 +283,32 @@ export function createWindowHost(deps: WindowHostDeps): WindowHost {
     ];
   });
 
+  /**
+   * A window's minimum size at the current UI size, never larger than the work area of the
+   * display it is on (`r`; else the primary): at 200% a minimum of 560×420 would ask 1120×840 of
+   * a screen 768 high (review m6). `area`: that work area, when known.
+   */
+  function minFor(
+    spec: WindowSpec,
+    r: Rect | undefined,
+  ): { width: number; height: number; area?: Rect } {
+    const displays = deps.displays();
+    const id = r ? deps.displayOf?.(r) : undefined;
+    const d =
+      displays.find((x) => x.id === id) ??
+      displays.find((x) => x.id === deps.primaryId()) ??
+      displays[0];
+    const width = Math.round(spec.min.width * zoom);
+    const height = Math.round(spec.min.height * zoom);
+    if (!d) return { width, height };
+    const area = d.workArea;
+    return {
+      width: Math.min(width, area.width),
+      height: Math.min(height, area.height),
+      area,
+    };
+  }
+
   const host: WindowHost = {
     prepare(spec) {
       const key = spec.key;
@@ -322,14 +348,23 @@ export function createWindowHost(deps: WindowHostDeps): WindowHost {
           : {}
         : placeOf(saved, displays, deps.primaryId(), placement);
       opening.set(key, { spec, place, at: now() });
+      const fit = minFor(
+        spec,
+        place.width !== undefined &&
+          place.height !== undefined &&
+          place.x !== undefined &&
+          place.y !== undefined
+          ? (place as Rect)
+          : undefined,
+      );
       const o: ChildOptions = {
         show: false,
         title: spec.title,
         ...CHILD_LOOK,
         width: place.width ?? spec.size.width,
         height: place.height ?? spec.size.height,
-        minWidth: Math.round(spec.min.width * zoom),
-        minHeight: Math.round(spec.min.height * zoom),
+        minWidth: fit.width,
+        minHeight: fit.height,
         // a default size is the page area; a saved place is the whole window (as the main one)
         ...(place.width === undefined ? { useContentSize: true } : {}),
         ...(place.x !== undefined && place.y !== undefined ? { x: place.x, y: place.y } : {}),
@@ -458,15 +493,23 @@ export function createWindowHost(deps: WindowHostDeps): WindowHost {
       zoom = factor;
       for (const l of live.values()) {
         if (l.win.isDestroyed()) continue;
-        const w = Math.round(l.spec.min.width * zoom);
-        const h = Math.round(l.spec.min.height * zoom);
+        const b = l.win.getNormalBounds();
+        const { width: w, height: h, area } = minFor(l.spec, b);
         l.win.setMinimumSize(w, h);
         // A window now smaller than its minimum grows to it: a window manager need not apply a
         // new minimum to a window already open (kwin often doesn't). Only as far as required: a
         // window is never shrunk back when the size goes down (the user may have sized it).
+        // Never past its display's work area (review m6), and moved as far as it must to stay on
+        // it, where main places windows itself.
         const [nowW = 0, nowH = 0] = l.win.getSize();
-        if (!l.win.isMaximized() && (nowW < w || nowH < h))
-          l.win.setSize(Math.max(nowW, w), Math.max(nowH, h));
+        if (l.win.isMaximized() || (nowW >= w && nowH >= h)) continue;
+        const width = Math.max(nowW, w);
+        const height = Math.max(nowH, h);
+        const x = area ? Math.max(area.x, Math.min(b.x, area.x + area.width - width)) : b.x;
+        const y = area ? Math.max(area.y, Math.min(b.y, area.y + area.height - height)) : b.y;
+        if (deps.placement() === "app" && (x !== b.x || y !== b.y))
+          l.win.setBounds({ x, y, width, height });
+        else l.win.setSize(width, height);
       }
     },
 

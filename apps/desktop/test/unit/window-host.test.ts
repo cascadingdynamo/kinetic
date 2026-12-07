@@ -677,3 +677,29 @@ describe("the ending", () => {
     expect(child.visible).toBe(true);
   });
 });
+
+describe("a window's minimum never passes its display (review m6)", () => {
+  const laptop = { id: 1, workArea: { x: 0, y: 0, width: 1366, height: 740 } };
+
+  it("at 200% the scaled minimum and the grow stop at the work area of the window's display", () => {
+    const { host, open } = setup({ displays: () => [laptop], displayOf: () => 1 });
+    host.prepare({ ...SPEC, min: { width: 560, height: 420 } });
+    const s = open("settings");
+    s.bounds = { x: 0, y: 100, width: 760, height: 560 };
+    host.setZoom(2);
+    expect(s.min).toEqual([1120, 740]);
+    expect(s.bounds.width).toBe(1120);
+    expect(s.bounds.height).toBe(740);
+    // moved up, as far as it must, so its foot stays on screen
+    expect(s.bounds.y).toBe(0);
+  });
+
+  it("a window opened at 200% asks for no minimum larger than its display", () => {
+    const { host } = setup({ displays: () => [laptop], displayOf: () => 1 });
+    host.setZoom(2);
+    host.prepare({ ...SPEC, min: { width: 560, height: 420 } });
+    const r = host.handleOpen(urlOf("settings"), "settings");
+    if (r.action !== "allow") throw new Error("denied");
+    expect(r.overrideBrowserWindowOptions).toMatchObject({ minWidth: 1120, minHeight: 740 });
+  });
+});
