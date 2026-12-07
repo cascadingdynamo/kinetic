@@ -33,30 +33,35 @@ export interface GestureEdit<A extends unknown[]> {
 export type NumberEdit = GestureEdit<[n: number, by?: number]>;
 
 /**
- * A field's handlers: `callsFor(...change)` are the calls one change makes (a number: set the
- * shown value `n` or, with `by`, move each clip's own value by that much). A change outside a
- * gesture writes at once, joining the entry of earlier ones with the same `merge` key within the
- * history's window; inside a gesture (a scrub, a picker drag) it only shows, and the gesture's
- * end writes it as one entry.
+ * A field's handlers. `callsNow()` gives the field's calls as of the document now:
+ * `callsFor(...change)` are the calls one change makes (a number: set the shown value `n` or,
+ * with `by`, move each clip's own value by that much). A change outside a gesture writes at once,
+ * joining the entry of earlier ones with the same `merge` key within the history's window.
+ *
+ * Inside a gesture (a scrub, a picker drag) a change only shows, and the gesture's end writes it
+ * as one entry. Its calls all come from the document as it was when the gesture began: `callsNow`
+ * is read once, at the start (review N1). A preview changes the shown document, so calls made from
+ * the values of now would add a mixed scrub's distance (measured from the start) on top of the
+ * last preview, once per move.
  */
 export function gestureEdit<A extends unknown[]>(
-  callsFor: (...change: A) => OperationCall[],
+  callsNow: () => (...change: A) => OperationCall[],
   /** The merge key (`mergeKey`) of what a change edits, read when it is written. */
   merge?: (...change: A) => string | undefined,
 ): GestureEdit<A> {
-  let gesture: GestureId | null = null;
+  let gesture: { id: GestureId; callsFor: (...change: A) => OperationCall[] } | null = null;
   return {
     onGestureStart() {
-      gesture = beginGesture();
+      gesture = { id: beginGesture(), callsFor: callsNow() };
     },
     onCommit(...change) {
-      if (gesture === null) commitCalls(callsFor(...change), merge?.(...change));
-      else previewGesture(gesture, callsFor(...change));
+      if (gesture === null) commitCalls(callsNow()(...change), merge?.(...change));
+      else previewGesture(gesture.id, gesture.callsFor(...change));
     },
     onGestureEnd(kept) {
-      const id = gesture;
+      const id = gesture?.id;
       gesture = null;
-      if (id === null) return;
+      if (id === undefined) return;
       if (kept) void commitGesture(id, { by: "you" });
       else cancelGesture(id);
     },

@@ -19,7 +19,7 @@ describe("gestureEdit's merge key", () => {
   it("is read for each change, from what the change is", () => {
     const call = { type: "setProp", payload: {} };
     const edit = gestureEdit(
-      (_v: string, _part: "rgb" | "alpha") => [call],
+      () => (_v: string, _part: "rgb" | "alpha") => [call],
       (_v, part) => `k:${part}`,
     );
     edit.onCommit("#000000", "rgb");
@@ -27,6 +27,34 @@ describe("gestureEdit's merge key", () => {
     expect(applyBatch.mock.calls.map((c) => (c as unknown[])[1])).toEqual([
       { by: "you", merge: "k:rgb" },
       { by: "you", merge: "k:alpha" },
+    ]);
+  });
+});
+
+describe("a gesture's calls", () => {
+  it("come from the document as it was when the gesture began (review N1)", async () => {
+    const { previewGesture } = await import("../../src/ui/history.js");
+    const preview = vi.mocked(previewGesture);
+    preview.mockClear();
+    // the field's calls of each render close over the values it shows, which a preview moves
+    let shown = 50;
+    const edit = gestureEdit(() => {
+      const values = shown;
+      return (by: number) => [{ type: "setProp", payload: { value: values + by } }];
+    });
+    edit.onGestureStart();
+    for (const by of [1, 2, 3]) {
+      edit.onCommit(by);
+      shown += by; // the preview re-renders the row with the moved value
+    }
+    edit.onGestureEnd(true);
+    expect(
+      preview.mock.calls.map((c) => (c[1] as { payload: { value: number } }[])[0]?.payload.value),
+    ).toEqual([51, 52, 53]);
+    // outside a gesture each change reads the field's calls of now
+    edit.onCommit(1);
+    expect((applyBatch.mock.calls.at(-1) as unknown[] | undefined)?.[0]).toEqual([
+      { type: "setProp", payload: { value: 57 } },
     ]);
   });
 });

@@ -603,6 +603,82 @@ export default defineComponent<{ on: boolean; mode: string; font: string }>({
     expect(volumes()).toEqual([2, 0.5]);
   });
 
+  /** Scrubs from the centre of the element `js` finds, one step (4 px) left at a time, `steps`
+      times, letting the page draw between moves (so each move sees the last one's preview). */
+  async function scrubLeft(a: AppHarness, js: string, steps: number) {
+    const zoom = await a.zoom();
+    const [x, y] = (await a.ui(
+      `(() => { const r = (${js}).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`,
+    )) as [number, number];
+    const at = (dx: number): [number, number] => [
+      Math.round((x + dx) * zoom),
+      Math.round(y * zoom),
+    ];
+    a.press(at(0));
+    for (let i = 1; i <= steps; i++) {
+      a.moveHeld(at(-4 * i));
+      await a.settle();
+    }
+    a.release(at(-4 * steps));
+    await a.settle();
+  }
+
+  it("a scrub on a mixed Volume moves each clip by the drag, once, as one entry (N1)", async () => {
+    const { a, file } = await openCopy((doc) => {
+      const assets = doc.assets as Record<string, unknown>[];
+      assets.push({ id: "beep", type: "audio", path: "assets/beep.wav" });
+      (doc.tracks as unknown[]).push({
+        id: "music",
+        name: "Music",
+        kind: "audio",
+        clips: [
+          { id: "s1", asset: "beep", from: 0, duration: 30, volume: 2 },
+          { id: "s2", asset: "beep", from: 40, duration: 30, volume: 0.5 },
+        ],
+      });
+    });
+    await select(a, ["s1", "s2"]);
+    const VOL = numberInput("inspector.audio", "Volume");
+    await a.waitFor(`${VOL}?.value === "–"`, { label: "a mixed Volume" });
+    await a.whenSettled();
+    const volumes = () => [clipOf(file, "s1").volume, clipOf(file, "s2").volume];
+    const n = (await a.ui(`${T}.history.entries().length`)) as number;
+    // three steps left from 200%/50%: each clip three steps down, not 1 + 2 + 3
+    await scrubLeft(a, `${VOL}.closest(".k-inline-num").querySelector(".k-inline-num-name")`, 3);
+    await a.waitFor(`${T}.history.entries().length === ${n + 1}`, { label: "one entry" });
+    await a.whenSettled();
+    expect(volumes()).toEqual([1.97, 0.47]);
+    await a.ui(`${T}.history.undo()`);
+    await a.whenSettled();
+    expect(volumes()).toEqual([2, 0.5]);
+  });
+
+  it("a scrub on mixed alphas moves each clip's own alpha by the drag, once, as one entry (N1)", async () => {
+    const { a, file } = await openCopy((doc) => {
+      for (const t of doc.tracks as { clips: { id: string; props: object }[] }[])
+        for (const c of t.clips) {
+          if (c.id === "cap1") Object.assign(c.props, { boxColor: "#ff000080" });
+          if (c.id === "cap2") Object.assign(c.props, { boxColor: "#00ff00" });
+        }
+    });
+    await select(a, ["cap1", "cap2"]);
+    const BOX = `[...document.querySelectorAll('${section("inspector.content")} .k-colorfield')].find((f) => f.querySelector(".k-inline-num-name")?.textContent === "Box Color")`;
+    await a.waitFor(`${BOX}?.querySelector(".k-inline-num-field").value === "–"`, {
+      label: "a mixed alpha",
+    });
+    await a.whenSettled();
+    const boxes = () => [clipOf(file, "cap1").props.boxColor, clipOf(file, "cap2").props.boxColor];
+    const n = (await a.ui(`${T}.history.entries().length`)) as number;
+    // 50% and 100%, three steps down: 47% and 97%; the colours stay each clip's own
+    await scrubLeft(a, `${BOX}.querySelector(".k-inline-num-box")`, 3);
+    await a.waitFor(`${T}.history.entries().length === ${n + 1}`, { label: "one entry" });
+    await a.whenSettled();
+    expect(boxes()).toEqual(["#ff000078", "#00ff00f7"]);
+    await a.ui(`${T}.history.undo()`);
+    await a.whenSettled();
+    expect(boxes()).toEqual(["#ff000080", "#00ff00"]);
+  });
+
   it("folds: a header folds its section; Alt folds them all, the clicked header stays put; each kind remembers", async () => {
     // a short window: the sections overflow the panel, so the list can scroll
     const { a } = await openCopy(undefined, [1400, 640]);

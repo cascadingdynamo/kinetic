@@ -124,7 +124,8 @@ function at(root: unknown, path: readonly string[]): unknown {
   return v;
 }
 
-/** A field's gesture handlers, made once, calling the row's latest `callsFor` and `merge`. */
+/** A field's gesture handlers, made once, calling the row's latest `callsFor` and `merge`; a
+    gesture keeps the `callsFor` of its start (`gestureEdit`, review N1). */
 export function useGestureEdit<A extends unknown[]>(
   callsFor: (...change: A) => OperationCall[],
   /** The merge key, or how a change gives its own (a colour's part: review R9). */
@@ -134,7 +135,7 @@ export function useGestureEdit<A extends unknown[]>(
   latest.current = { callsFor, merge };
   const edit = useRef<GestureEdit<A> | null>(null);
   edit.current ??= gestureEdit<A>(
-    (...change) => latest.current.callsFor(...change),
+    () => latest.current.callsFor,
     (...change) => {
       const m = latest.current.merge;
       return typeof m === "function" ? m(...change) : m;
