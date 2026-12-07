@@ -3,7 +3,7 @@
  * real pointer/keyboard input, capture pixels. Off-screen because on this machine automated
  * visible windows produce no animation frames, so pointer moves would never arrive.
  */
-import { appendFileSync, mkdirSync, mkdtempSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, renameSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -391,6 +391,13 @@ export interface AppHarness {
    * steps.
    */
   snapshotsTaken(): Promise<void>;
+  /**
+   * Moves (renames) a project folder the app has opened, as a user would in the file manager:
+   * first waits for its snapshots (`snapshotsTaken()`), since on Windows the open's snapshot,
+   * still copying into `<project>/.kinetic/snapshots/`, makes the rename fail with EPERM. The one
+   * way an integration test moves a folder (scripts/test/no-bare-folder-move.test.ts).
+   */
+  moveFolder(from: string, to: string): Promise<void>;
   /** Lets go every safe zones library read `libraryDelayMs` holds ("hold"), and later ones. */
   releaseLibraryReads(): Promise<void>;
   /** On: every settings file write waits at a gate until off, as on a stalled disk (#182); for a
@@ -641,6 +648,10 @@ export async function launchApp(o: {
       const timeoutMs =
         OPEN_WAIT_MS + SNAPSHOT_STEPS * (await driver.call<number>({ cmd: "slowIoMs" }));
       await driver.call({ cmd: "snapshotsTaken", timeoutMs });
+    },
+    async moveFolder(from, to) {
+      await harness.snapshotsTaken();
+      renameSync(from, to);
     },
     async releaseLibraryReads() {
       await driver.call({ cmd: "releaseLibraryReads" });
