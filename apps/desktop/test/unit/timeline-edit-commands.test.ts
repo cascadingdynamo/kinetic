@@ -66,6 +66,10 @@ const KEYS: [string, string][] = [
   ["clip.trimEndToPlayhead", "]"],
   ["clip.toPreviousTrack", "Alt+ArrowUp"],
   ["clip.toNextTrack", "Alt+ArrowDown"],
+  // Task 38: the ripple edits
+  ["clip.rippleDelete", "Shift+Delete"],
+  ["clip.rippleTrimStart", "Q"],
+  ["clip.rippleTrimEnd", "W"],
   ["timeline.magnet", "N"],
   ["timeline.zoomIn", "Alt+="],
   ["timeline.zoomOut", "Alt+-"],
@@ -114,6 +118,42 @@ describe("the Timeline's edit commands", () => {
     ]);
   });
 
+  it("delete and close the gap, as one entry", async () => {
+    select("b");
+    await runCommand("clip.rippleDelete");
+    expect(batches).toEqual([
+      {
+        calls: [
+          { type: "removeClip", payload: { clip: "b" } },
+          { type: "moveClips", payload: { clips: ["c"], by: -30 } },
+        ],
+      },
+    ]);
+  });
+
+  it("ripple trim the start or the end to the playhead, each one entry", async () => {
+    select("a");
+    playhead(20);
+    await runCommand("clip.rippleTrimEnd");
+    select("b");
+    playhead(70);
+    await runCommand("clip.rippleTrimStart");
+    expect(batches).toEqual([
+      {
+        calls: [
+          { type: "trimClip", payload: { clip: "a", edge: "end", frame: 20 } },
+          { type: "moveClips", payload: { clips: ["b", "c"], by: -10 } },
+        ],
+      },
+      {
+        calls: [
+          { type: "trimClip", payload: { clip: "b", edge: "start", frame: 70 } },
+          { type: "moveClips", payload: { clips: ["b", "c"], by: -10 } },
+        ],
+      },
+    ]);
+  });
+
   it("the Edit menu holds split, delete, the trims, off/on and grouping; nudges and track moves are keys and palette", () => {
     const clip = menuCommands("Edit")
       .map((c) => c.id)
@@ -123,6 +163,10 @@ describe("the Timeline's edit commands", () => {
       "clip.delete",
       "clip.trimStartToPlayhead",
       "clip.trimEndToPlayhead",
+      // Task 38: the ripple edits
+      "clip.rippleDelete",
+      "clip.rippleTrimStart",
+      "clip.rippleTrimEnd",
       // Task 37: the clip states; the colour labels are palette-only
       "clip.toggleEnabled",
       "clip.group",

@@ -67,6 +67,7 @@ import {
   registerValueHost,
   type ValueRequestInit,
 } from "../../values/index.js";
+import { useRangeBrackets } from "../play-range.js";
 import { usePlayheadScrub } from "../playhead-scrub.js";
 import { useVideoSize } from "./format.js";
 import { frameType, PLAYHEAD } from "./frame-kind.js";
@@ -135,6 +136,8 @@ export function ScrubBar() {
   }, []);
   const fps = project?.fps ?? 30;
   const scrub = usePlayheadScrub(fps, format);
+  // the play range's brackets (Task 38), while one is set
+  const range = useRangeBrackets();
   return (
     <div className="k-transport-scrub" data-scrub ref={box}>
       <Scrubber
@@ -145,6 +148,7 @@ export function ScrubBar() {
         ticks="auto"
         label={t("preview.playhead")}
         {...scrub}
+        {...range}
       />
     </div>
   );

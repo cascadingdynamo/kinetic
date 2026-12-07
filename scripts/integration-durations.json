@@ -40,6 +40,7 @@
     "app-tab-overflow.test.ts": 337,
     "app-timeline-clip-states.test.ts": 40,
     "app-timeline-edits.test.ts": 40,
+    "app-timeline-ripple.test.ts": 40,
     "app-timeline-frames.alone.test.ts": 20,
     "app-timeline.test.ts": 40,
     "app-values.test.ts": 316,

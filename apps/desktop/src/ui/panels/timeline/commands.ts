@@ -7,7 +7,9 @@
  * - Edit, on the selected clips, with or without the panel (a closed panel stays closed): split at
  *   the playhead (S) and delete (Delete), the keys ADR 0005 kept for them; nudge by 1 or 10
  *   frames (Alt+Arrow, Alt+Shift+Arrow); trim the start or the end to the playhead ([ and ]);
- *   move to the previous or next track it may go on (Alt+ArrowUp/Down).
+ *   move to the previous or next track it may go on (Alt+ArrowUp/Down); and the ripple edits
+ *   (Task 38): Delete and Close Gap (Shift+Delete) and ripple trim the start or the end to
+ *   the playhead (Q and W, as in Premiere), each moving the later clips of the track with it.
  *
  * The keys come from what ADR 0005's commands leave free: the plain arrows step frames, Ctrl
  * pans the Preview and = and - zoom it, so the Timeline's moves take Alt. Each edit is the
@@ -21,9 +23,12 @@ import { NOTCH_ZOOM } from "../../look/kit/viewport-math.js";
 import { useStore } from "../../store.js";
 import { magnetOn, setMagnet } from "./magnet.js";
 import { clipMetaCommands } from "./meta-commands.js";
+import { editPoint } from "./model/edit-points.js";
 import { moveToTrackCall, nudgeCall, splitCall, trimToCalls } from "./model/edits.js";
 import type { ClipBox } from "./model/model.js";
+import { rippleDeleteCalls, rippleTrimCalls } from "./model/ripple.js";
 import { type SelectedEdit, selectedEdit } from "./selected-edit.js";
+import { currentTimelineModel } from "./use-model.js";
 import { type TimelineViewport, timelineViewport } from "./viewport-handle.js";
 
 function def(
@@ -97,9 +102,14 @@ export function registerTimelineCommands(): () => void {
       { repeat: true },
     ),
   ];
-  const offs = [...defs, magnet(), ...editCommands(), ...clipMetaCommands()].map((d) =>
-    registerCommand(d),
-  );
+  const offs = [
+    ...defs,
+    magnet(),
+    editPointCommand("timeline.previousEditPoint", "ArrowUp", -1),
+    editPointCommand("timeline.nextEditPoint", "ArrowDown", 1),
+    ...editCommands(),
+    ...clipMetaCommands(),
+  ].map((d) => registerCommand(d));
   return () => {
     for (const off of offs) off();
   };
@@ -123,6 +133,39 @@ function magnet(): Command {
     shortcut: "N",
     checked: magnetOn,
     run: () => setMagnet(!magnetOn()),
+  };
+}
+
+/**
+ * Go to the previous or next edit point (Task 38, #51; `model/edit-points.ts`): Premiere's
+ * ArrowUp and ArrowDown, the plain Left and Right being frame steps. Playback pauses first, as a
+ * step does. Needs a project, not the panel; past the last edit point nothing moves.
+ */
+function editPointCommand(id: string, shortcut: string, dir: 1 | -1): Command {
+  const titleOf = () =>
+    dir === 1 ? t("command.timeline.nextEditPoint") : t("command.timeline.previousEditPoint");
+  return {
+    id,
+    get title() {
+      return titleOf();
+    },
+    get does() {
+      return dir === 1
+        ? t("command.timeline.nextEditPoint.does")
+        : t("command.timeline.previousEditPoint.does");
+    },
+    category: "Playback",
+    shortcut,
+    repeat: true,
+    needsProject: true,
+    run: () => {
+      const st = useStore.getState();
+      const last = Math.max(0, (st.project?.length ?? 1) - 1);
+      const to = editPoint(currentTimelineModel(), st.playback.frame, dir, last);
+      if (to === null) return;
+      if (st.playback.playing) st.pause();
+      st.setFrame(to);
+    },
   };
 }
 
@@ -214,6 +257,28 @@ function editCommands(): Command[] {
       titleOf: () => t("command.clip.trimEndToPlayhead"),
       doesOf: () => t("command.clip.trimEndToPlayhead.does"),
       calls: (clips, m) => trimToCalls(m, ids(clips), "end", playhead()),
+    }),
+    // Task 38: the ripple edits (`model/ripple.ts`), commands rather than a mode (owner answer 5)
+    selectedEdit({
+      id: "clip.rippleDelete",
+      shortcut: "Shift+Delete",
+      titleOf: () => t("command.clip.rippleDelete"),
+      doesOf: () => t("command.clip.rippleDelete.does"),
+      calls: (clips, m) => rippleDeleteCalls(m, ids(clips)),
+    }),
+    selectedEdit({
+      id: "clip.rippleTrimStart",
+      shortcut: "Q",
+      titleOf: () => t("command.clip.rippleTrimStart"),
+      doesOf: () => t("command.clip.rippleTrimStart.does"),
+      calls: (clips, m) => rippleTrimCalls(m, ids(clips), "start", playhead()),
+    }),
+    selectedEdit({
+      id: "clip.rippleTrimEnd",
+      shortcut: "W",
+      titleOf: () => t("command.clip.rippleTrimEnd"),
+      doesOf: () => t("command.clip.rippleTrimEnd.does"),
+      calls: (clips, m) => rippleTrimCalls(m, ids(clips), "end", playhead()),
     }),
     selectedEdit({
       id: "clip.toPreviousTrack",

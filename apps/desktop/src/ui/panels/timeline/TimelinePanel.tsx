@@ -49,6 +49,7 @@ import type { Point, View } from "../../look/kit/viewport-math.js";
 import { getProjectSelection, setProjectSelection } from "../../selection.js";
 import { useTimeFormat } from "../../settings/time-format.js";
 import { useStore } from "../../store.js";
+import { useRangeBrackets } from "../play-range.js";
 import { usePlayheadScrub } from "../playhead-scrub.js";
 import { clipLabel } from "./clip-label.js";
 import { extentOf, type HeldExtent, holdExtent, lastEndOf } from "./extent.js";
@@ -300,6 +301,8 @@ function Ruler(p: { frames: number; fps: number; scale: number; offset: number }
   const playhead = useStore((s) => s.playback.frame);
   const format = useTimeFormat();
   const scrub = usePlayheadScrub(p.fps, format);
+  // the play range's brackets (Task 38), while one is set
+  const range = useRangeBrackets();
   const window = useMemo(() => ({ scale: p.scale, offset: p.offset }), [p.scale, p.offset]);
   return (
     <Scrubber
@@ -311,6 +314,7 @@ function Ruler(p: { frames: number; fps: number; scale: number; offset: number }
       label={t("timeline.playhead")}
       window={window}
       {...scrub}
+      {...range}
     />
   );
 }

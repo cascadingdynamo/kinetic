@@ -8,6 +8,7 @@ import type { Text } from "../../look/kit/text.js";
 import { NOTCH_ZOOM } from "../../look/kit/viewport-math.js";
 import { canPlay, useStore } from "../../store.js";
 import { requestValue } from "../../values/index.js";
+import { activeRange, playRangeCommands } from "../play-range.js";
 import { defineFrameValues, PLAYHEAD } from "./frame-kind.js";
 import { getPreviewUi, setPreviewFull } from "./playback.js";
 import { registerSafeZoneCommands } from "./safe-zones.js";
@@ -29,8 +30,14 @@ function second(): number {
 
 export function togglePlayback(): void {
   const st = s();
-  // Play from the end starts again from the beginning (unless looping, which wraps anyway).
-  if (!st.playback.playing && !st.playback.loop && st.playback.frame >= last()) st.setFrame(0);
+  // Play from the end starts again from the beginning (unless looping, which wraps anyway); with
+  // a play range (Task 38), its ends stand for the project's, and Play from outside it starts at
+  // its in point
+  const r = activeRange();
+  const lo = r?.in ?? 0;
+  const hi = r?.out ?? last();
+  const f = st.playback.frame;
+  if (!st.playback.playing && (f < lo || f > hi || (!st.playback.loop && f >= hi))) st.setFrame(lo);
   st.togglePlay();
 }
 
@@ -263,6 +270,7 @@ export function registerPlaybackCommands(): () => void {
       run: () => s().setZoom(1),
     },
     ...viewportCommands(),
+    ...playRangeCommands(),
   ];
   const offs = defs.map((d) => registerCommand(withProject(d)));
   const offSafeZones = registerSafeZoneCommands();

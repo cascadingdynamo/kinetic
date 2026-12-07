@@ -19,6 +19,7 @@ import { layout } from "../../layout/index.js";
 import { setPageComponents } from "../../page-components.js";
 import { isSuperseded, PreviewWorker } from "../../preview/worker-client.js";
 import { type StoreState, useStore } from "../../store.js";
+import { activeRange } from "../play-range.js";
 import { isDropping, nextFrame, rawFrame } from "./clock.js";
 
 /** How long "Dropping frames" stays up after the last late frame, so it doesn't flicker. */
@@ -197,6 +198,12 @@ function clockRaw(): number | null {
   });
 }
 
+/** The play range as the clock takes it (Task 38), or none. */
+function clockRange(): { from: number; to: number } | undefined {
+  const r = activeRange();
+  return r ? { from: r.in, to: r.out } : undefined;
+}
+
 function tick(): void {
   raf = 0;
   const now = performance.now();
@@ -211,6 +218,7 @@ function tick(): void {
     speed: s.playback.speed,
     duration: project.length,
     loop: s.playback.loop,
+    range: clockRange(),
   });
   if (s.playback.dropping && performance.now() - lastDropMs > DROP_HOLD_MS) s.setDropping(false);
   raf = requestAnimationFrame(tick);
