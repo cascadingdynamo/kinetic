@@ -19,6 +19,22 @@ const item = (label: string) =>
   menuBarItems("View").find((e): e is MenuItemEntry => "label" in e && e.label === label);
 
 describe("menu bar items", () => {
+  it("a separator stands where the menu group changes, never at an end", () => {
+    const c = (id: string, menuGroup?: string) =>
+      registerCommand({
+        id,
+        title: id,
+        category: "Help",
+        ...(menuGroup ? { menuGroup } : {}),
+        run: () => {},
+      });
+    offs.push(c("zz.h1"), c("zz.h2"), c("zz.g1", "g"), c("zz.g2", "g"), c("zz.k1", "k"));
+    const shape = menuBarItems("Help")
+      .map((e) => ("label" in e ? e.label : "|"))
+      .filter((l) => l === "|" || l.startsWith("zz."));
+    expect(shape).toEqual(["zz.h1", "zz.h2", "|", "zz.g1", "zz.g2", "|", "zz.k1"]);
+  });
+
   it("a built-in command whose when throws is greyed, and the menu still builds", () => {
     vi.stubGlobal("window", { kinetic: { diagnostics: { send: () => {} } } });
     offs.push(

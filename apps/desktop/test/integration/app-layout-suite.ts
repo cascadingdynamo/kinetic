@@ -172,7 +172,7 @@ export const defineLayoutTests = (sizes: readonly (readonly [number, number])[])
     it("Edit preset at large size shows Live Checks, Preview, Inspector, Timeline", async () => {
       const a = await start();
       // panel contents render a moment after their tabs
-      await until(a, "!!document.querySelector('[data-placeholder=timeline]')");
+      await until(a, "!!document.querySelector('[data-panel-body=timeline]')");
       expect(await a.ui(OPEN)).toEqual(["checks", "inspector", "preview", "timeline"]);
       const [pr, pv, ins, tl] = (await Promise.all(
         ["checks", "preview", "inspector", "timeline"].map((id) => a.ui(groupRect(id))),
@@ -184,7 +184,7 @@ export const defineLayoutTests = (sizes: readonly (readonly [number, number])[])
       expect(tl.y).toBeGreaterThanOrEqual(pv.y + pv.h - 1);
       expect(tl.w).toBeGreaterThan(pr.w + pv.w + ins.w - 4); // full width
       expect(
-        await a.ui("document.querySelector('[data-placeholder=timeline]').textContent"),
+        await a.ui("document.querySelector('[data-placeholder=inspector]').textContent"),
       ).toContain("Not in this version");
       await shot(a, `task-7-edit-${width}x${height}.png`);
     });

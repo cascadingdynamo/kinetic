@@ -44,11 +44,10 @@ export { charOf, type KeyModifier } from "./key-chars.js";
  * the keypress does (Enter in the palette opened Settings, and its keypress closed it at once).
  * Sending key events any other way needs a `// raw-key: <reason>` line above (a unit test checks).
  */
-export function press(
-  a: Pick<AppHarness, "input">,
-  keyCode: string,
-  modifiers: KeyModifier[] = [],
-) {
+export function press(a: Pick<AppHarness, "input">, key: string, modifiers: KeyModifier[] = []) {
+  // Electron names the arrows "Up", "Right"...: the DOM's "ArrowRight" would send a key with no
+  // name (e.key ""), which no shortcut matches
+  const keyCode = key.startsWith("Arrow") ? key.slice("Arrow".length) : key;
   a.input({ type: "keyDown", keyCode, modifiers });
   const ch = charOf(keyCode, modifiers);
   if (ch !== undefined) a.input({ type: "char", keyCode: ch, modifiers });

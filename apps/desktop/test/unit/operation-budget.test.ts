@@ -68,6 +68,7 @@ const CALLS: Record<string, OperationCall["payload"]> = {
   addModifier: { clip: "c2_50", modifier: { type: "Shadow", props: { x: 2 } } },
   addTrack: { track: { id: "t9", name: "New", kind: "visual", clips: [] } },
   moveClip: { clip: "c2_50", from: 1001 },
+  moveClips: { clips: ["c2_50", "c2_51"], by: 1 },
   moveModifier: { clip: "c2_50", modifier: "m2_50b", index: 0 },
   muteCheck: { clip: "c2_50", check: "y", reason: "r" },
   removeAsset: { asset: "a0" },

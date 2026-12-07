@@ -31,18 +31,26 @@ interface Open {
 /**
  * One menu's items: every command of the category that shows in menus, greyed when it can't run
  * now (`isAvailable`, so a `when` that throws greys its item and breaks nothing). A command with
- * `checked` is an on/off item with a check while it is on (a `checked` that throws: off).
+ * `checked` is an on/off item with a check while it is on (a `checked` that throws: off). A
+ * separator parts the groups (`menuGroup`), where one item's group differs from the one before.
  */
 export function menuBarItems(category: CommandCategory): MenuEntry[] {
-  return menuCommands(category).map((c) => ({
-    label: commandName(c),
-    ...(c.shortcut ? { shortcut: formatShortcut(c.shortcut) } : {}),
-    ...(c.checked ? { checked: isChecked(c.checked), toggle: true } : {}),
-    disabled: !isAvailable(c),
-    onSelect: () => {
-      void runCommand(c.id);
-    },
-  }));
+  const out: MenuEntry[] = [];
+  let group: string | undefined;
+  for (const [i, c] of menuCommands(category).entries()) {
+    if (i > 0 && c.menuGroup !== group) out.push({ separator: true });
+    group = c.menuGroup;
+    out.push({
+      label: commandName(c),
+      ...(c.shortcut ? { shortcut: formatShortcut(c.shortcut) } : {}),
+      ...(c.checked ? { checked: isChecked(c.checked), toggle: true } : {}),
+      disabled: !isAvailable(c),
+      onSelect: () => {
+        void runCommand(c.id);
+      },
+    });
+  }
+  return out;
 }
 
 /** A command's on/off state; a `checked` that throws or answers anything but true is off. */

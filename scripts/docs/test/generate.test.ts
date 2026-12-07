@@ -176,6 +176,16 @@ describe("operations.md", () => {
     }
   });
 
+  it("prints a whole number's real bounds only, never the safe-integer limit", () => {
+    const text = operationsMarkdown();
+    expect(text).not.toMatch(/9007199254740991/);
+    // moveClips's by and tracks take any whole number (negative too)
+    const at = text.indexOf("\n## moveClips\n");
+    const section = text.slice(at, text.indexOf("\n## ", at + 1));
+    expect(section).toContain("| `by` | whole number | no |");
+    expect(section).toContain("| `indexes` | list of whole number 0 or more | no |");
+  });
+
   it("never documents an internal operation, but names them as refused", () => {
     const text = operationsMarkdown();
     for (const type of operationTypes().filter((t) => !publicOperationTypes().includes(t))) {

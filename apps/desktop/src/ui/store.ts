@@ -76,6 +76,9 @@ export interface StoreState {
   /** What is selected (`ui/selection.ts` reads and sets it): never an id the shown document
       lacks. Every document change drops the ids it removed; open and close empty it. */
   selection: ProjectSelection;
+  /** How many projects this window has opened (a payload with reason "open"; a reload doesn't
+      count): a view keyed on it starts afresh with each, as the Timeline's zoom and extent do. */
+  opens: number;
   applyPayload(p: ProjectPayload): void;
   /** Shows `doc` as the open project's project.json (the history's view of it); nothing when no
       project is open or it is already shown. fps and duration follow its settings. */
@@ -188,6 +191,7 @@ export const useStore = create<StoreState>()((set, get) => ({
   view: { zoom: "fit", center: null, safeZones: { set: null, viewer: null, crop: true } },
   toasts: [],
   selection: EMPTY_SELECTION,
+  opens: 0,
 
   applyPayload(p) {
     const load = p.load;
@@ -196,6 +200,7 @@ export const useStore = create<StoreState>()((set, get) => ({
       const { fps, length } = settings;
       set((s) => ({
         project: { dir: p.dir, name: p.name, load, fps, length },
+        opens: p.reason === "open" ? s.opens + 1 : s.opens,
         problems: p.problems,
         workerProblems: [],
         clipErrors: [],
