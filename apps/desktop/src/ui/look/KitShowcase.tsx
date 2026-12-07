@@ -865,10 +865,13 @@ export function KitShowcase({
               />
             </div>
           </div>
-          {/* Sections that fold (the Inspector): a band, the chevron first, badges always shown.
-              After the scrubbers, so the ruler keeps its width and its labels under the brackets */}
-          <FoldDemo />
           <ViewportDemo />
+        </div>
+        {/* Sections that fold (the Inspector): a band, the chevron first, badges always shown.
+            A row of its own, so the scrubbers' widths (and the ruler labels under the brackets)
+            never depend on it */}
+        <div className="k-kit-row">
+          <FoldDemo />
         </div>
       </section>
 

@@ -15,7 +15,15 @@ import { join } from "node:path";
 import { migrateText } from "@kinetic/project";
 import { afterEach, describe, expect, it } from "vitest";
 import { copyExample } from "../helpers/example.js";
-import { type AppHarness, clickOn, launchApp, press, typeText } from "./app-harness.js";
+import {
+  type AppHarness,
+  clickOn,
+  INPUT_WAIT_MS,
+  launchApp,
+  press,
+  slowWritesMs,
+  typeText,
+} from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
 
 let app: AppHarness | undefined;
@@ -170,7 +178,8 @@ describe("the Inspector", () => {
     press(a, "Up");
     press(a, "Up");
     await a.waitFor(`${ROT}.value === "3"`, { label: "three steps" });
-    await a.whenSettled();
+    // each step is written: three writes, each slowed on a slow disk
+    await a.whenSettled(INPUT_WAIT_MS + slowWritesMs(3, await a.slowIoMs()));
     expect(clipOf(file, "cap1").transform.rotation).toBe(3);
     expect(await a.ui(`${T}.history.entries().length`)).toBe(before + 1);
     press(a, "Escape");
@@ -598,14 +607,17 @@ export default defineComponent<{ on: boolean; mode: string; font: string }>({
     const n = (await a.ui(`${T}.history.entries().length`)) as number;
     await clickOn(a, { js: `${VOL}.closest(".k-inline-num-box")` });
     await a.waitFor(`document.activeElement === ${VOL}`, { label: "Volume focused" });
+    /** The volumes the page shows (its document, before main has written them). */
+    const shownVolumes = `${STORE}.project.load.project.tracks.flatMap((t) => t.clips).filter((c) => c.id === "s1" || c.id === "s2").map((c) => c.volume).join(",")`;
     // the first clip is at its 200% end: it stays there, the other moves one step
     press(a, "Up");
-    await a.waitFor(`${T}.history.entries().length === ${n + 1}`, { label: "one entry" });
-    await a.whenSettled();
-    expect(volumes()).toEqual([2, 0.51]);
-    // Shift steps ten from each clip's own value, not what the first clip had room for
+    await a.waitFor(`${shownVolumes} === "2,0.51"`, { label: "one step shown" });
+    // Shift steps ten from each clip's own value, not what the first clip had room for; pressed
+    // at once, as a user's next press comes, so both join one entry (merged within a second of
+    // the asks, however slow the disk writes them)
     press(a, "Down", ["shift"]);
-    await a.whenSettled();
+    await a.waitFor(`${shownVolumes} === "1.9,0.41"`, { label: "the Shift step shown" });
+    await a.whenSettled(INPUT_WAIT_MS + slowWritesMs(2, await a.slowIoMs()));
     expect(volumes()).toEqual([1.9, 0.41]);
     press(a, "Escape");
     // both steps were one entry: one Undo gives each clip its own value back, exactly (R10)
