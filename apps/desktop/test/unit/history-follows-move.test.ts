@@ -1703,7 +1703,11 @@ describe("long histories while an agent saves (#282 fix round 4)", () => {
       store.useStore.getState().applyPayload(p),
     );
   }
+  // counted per test: N3 renames too, and a count it left made N4 expect a rename that never came
   let renames = 0;
+  beforeEach(() => {
+    renames = 0;
+  });
   /** A save of the second track's name: nothing an undo of the title reaches. */
   const renameTrackTwo = () =>
     agentSave((d) => {
@@ -1833,6 +1837,9 @@ describe("long histories while an agent saves (#282 fix round 4)", () => {
       const first = h.historyEntries()[0];
       if (!first) throw new Error("no entry");
       chooser(true);
+      // the first save at the page's first turn, while the undo plans (its slices yield to it):
+      // on a quick runner the undo ended before 300 ms, and no save came while it ran
+      const opening = setTimeout(renameTrackTwo, 0);
       const timer = setInterval(renameTrackTwo, 300);
       try {
         const undone = h.undoTo(first.id);
@@ -1843,10 +1850,12 @@ describe("long histories while an agent saves (#282 fix round 4)", () => {
         ]);
         expect(r).toBe("done");
       } finally {
+        clearTimeout(opening);
         clearInterval(timer);
       }
       expect(h.historyBusy()).toBe(false);
       // everything undone, the agent's saves kept
+      expect(renames).toBeGreaterThan(0);
       expect(title()).toBeUndefined();
       expect(JSON.parse(file).tracks[1].name).toBe(`Two ${renames}`);
     },
