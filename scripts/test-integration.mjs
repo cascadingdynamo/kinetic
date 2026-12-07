@@ -331,6 +331,12 @@ function same(rec, needle, d) {
 export function reapStale(runtime, d = realDeps()) {
   if (!d.hasProc) return 0;
   let reaped = 0;
+  // a test file's display whose run left no record (or a record still current): its socket and
+  // lock go once the file's process is gone (review m4); a live one's are left be
+  for (const f of d.list(runtime)) {
+    const own = ownDisplayFile(f);
+    if (own && validPid(own.pid, d) && d.start(own.pid) === null) d.remove(join(runtime, f));
+  }
   for (const f of d.list(runtime)) {
     const writer = recordFile(f);
     if (writer === undefined) continue;
@@ -383,7 +389,23 @@ function killRun(runtime, f, r, socket, d) {
       .list(runtime)
       .filter((x) => x.startsWith(`${socket}.json`) && recordFile(x) !== undefined);
   } catch {}
-  for (const x of new Set([f, ...records, socket, `${socket}.lock`])) d.remove(join(runtime, x));
+  // and the displays of its test files (own-display.ts: `<socket>-<file's pid>`), whose own
+  // cleanup a kill skips (review m4)
+  let owns = [];
+  try {
+    owns = d.list(runtime).filter((x) => ownDisplayFile(x)?.run === socket);
+  } catch {}
+  for (const x of new Set([f, ...records, socket, `${socket}.lock`, ...owns]))
+    d.remove(join(runtime, x));
+}
+
+/**
+ * A test file's own display file (own-display.ts names it `<run socket>-<the file's pid>`, with
+ * a `.lock` beside it): the run's socket and the pid, or undefined for anything else.
+ */
+export function ownDisplayFile(f) {
+  const m = /^(kinetic-test-\d+-[0-9a-f]+)-(\d+)(\.lock)?$/.exec(f);
+  return m ? { run: m[1], pid: Number(m[2]) } : undefined;
 }
 
 /**
