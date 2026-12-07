@@ -19,7 +19,7 @@ import {
 import { createRequire } from "node:module";
 import { connect as netConnect } from "node:net";
 import { constants as osConstants, tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   acquireHeavyLock,
@@ -165,7 +165,7 @@ const FORWARDED =
 let onSignal = (sig) => process.exit(128 + osConstants.signals[sig]);
 /** The signal that asked the run to end, once one has: no further attempt starts (runWithOomRetry). */
 let ending = null;
-const signalOwner = (fn) => {
+export const signalOwner = (fn) => {
   onSignal = (sig) => {
     ending ??= sig;
     fn(sig);
@@ -514,20 +514,42 @@ export function capWorkers(extra, { mode, availableMb, totalMb, defaultWorkers, 
   };
 }
 
+/** The repo's root: vitest's root (vitest.config.ts), the folder its filters are read against. */
+const REPO_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
+const slash = (p) => p.split("\\").join("/");
+
 /**
  * The files of `allFiles` (names under INTEGRATION_DIR, with `/`) a run with these vitest
  * arguments includes: every file when it gives no file filter (a plain argument, as `runKind`
- * reads them), else those a filter is part of the path of, as vitest matches them. A filter may
- * be a bare name (`app-drag`), a repo path (a balanced shard's), `./`, Windows or absolute. The
- * one reading of which files a run has, for the memory it needs and its passes. Pure.
+ * reads them), else those vitest 5 matches (its `filterTestFiles`): a filter, or the filter read
+ * from `cwd` relative to `root`, is part of the file's repo path with case ignored, or an absolute
+ * filter starts the file's absolute path (a folder takes every file under it). Backslashes count
+ * as `/` on every system (vitest: on Windows only), which matches more, never less. The one
+ * reading of which files a run has, for the memory it needs and its passes. Pure.
  */
-export function runFiles(extra, allFiles) {
+export function runFiles(extra, allFiles, { root = REPO_ROOT, cwd = process.cwd() } = {}) {
   const { filters } = splitArgs(extra);
   if (filters.length === 0) return [...allFiles];
-  const norm = filters.map((x) => x.split("\\").join("/").replace(/^\.\//, ""));
-  return allFiles.filter((f) => {
-    const path = `${INTEGRATION_DIR}/${f}`;
-    return norm.some((x) => path.includes(x) || x.endsWith(`/${path}`));
+  const top = slash(root);
+  const patterns = filters.map((raw) => {
+    const f = slash(raw);
+    const rel = slash(relative(root, resolve(cwd, raw))) + (f.endsWith("/") ? "/" : "");
+    return {
+      f,
+      absolute: isAbsolute(raw) || /^[A-Za-z]:\//.test(f),
+      lower: f.toLowerCase(),
+      relLower: rel.toLowerCase(),
+    };
+  });
+  return allFiles.filter((name) => {
+    const path = `${INTEGRATION_DIR}/${name}`;
+    const low = path.toLowerCase();
+    return patterns.some(
+      (p) =>
+        (p.absolute && `${top}/${path}`.startsWith(p.f)) ||
+        low.includes(p.lower) ||
+        low.includes(p.relLower),
+    );
   });
 }
 
@@ -548,18 +570,20 @@ export function runFileCount(extra, allFiles) {
 export const isAloneFile = (f) => /\.alone\.test\.ts$/.test(f);
 
 /** `x/timing.json` -> `x/timing.alone.json`: the alone pass's report, beside the first's. */
-const aloneReport = (p) => (/\.json$/.test(p) ? p.replace(/\.json$/, ".alone.json") : `${p}.alone`);
+const aloneReport = (p) => p.replace(/(\.[^./\\]*)?$/, ".alone$1");
 
 /**
- * The vitest passes of a run, in order (#297): `together`, the run's files but the alone ones
- * (`--exclude` for each), in parallel as always; then `alone`, the alone files the run includes,
- * one at a time (`--no-file-parallelism`), with the run's options but no worker cap and its JSON
- * report to `<name>.alone.json`. A run of only alone files is the alone pass; one that includes
- * none (or no file at all) is the run as given. Each file the run includes is in exactly one
- * pass. [{ name, files, args }]. Pure.
+ * The vitest passes of a run, in order (#297): `together`, the run's files but the alone ones,
+ * in parallel as always, with `--exclude` for every alone file there is (so that one never runs
+ * beside others, even should `runFiles` read a filter otherwise than vitest); then `alone`, the
+ * alone files the run includes, one at a time (`--no-file-parallelism`), with the run's options
+ * but no worker cap and each report file of its own to `<name>.alone.<ext>`. A run of only alone
+ * files is the alone pass; one that includes none (or no file at all) is the first pass alone.
+ * Each file the run includes is in exactly one pass. `at`: runFiles' root and cwd.
+ * [{ name, files, args }]. Pure.
  */
-export function planPasses(extra, allFiles) {
-  const files = runFiles(extra, allFiles);
+export function planPasses(extra, allFiles, at) {
+  const files = runFiles(extra, allFiles, at);
   const alone = files.filter(isAloneFile);
   const together = files.filter((f) => !isAloneFile(f));
   const passes = [];
@@ -567,7 +591,7 @@ export function planPasses(extra, allFiles) {
     passes.push({
       name: "together",
       files: together,
-      args: [...extra, ...alone.map((f) => `--exclude=**/${f}`)],
+      args: [...extra, ...allFiles.filter(isAloneFile).map((f) => `--exclude=**/${f}`)],
     });
   }
   if (alone.length > 0) {
@@ -580,9 +604,9 @@ export function planPasses(extra, allFiles) {
         if (bare) i++;
         continue;
       }
-      if (isOutputJson(a)) {
-        if (a.includes("="))
-          args.push(`--outputFile.json=${aloneReport(a.slice(a.indexOf("=") + 1))}`);
+      if (isReportFile(a)) {
+        const at = a.indexOf("=");
+        if (at !== -1) args.push(`${a.slice(0, at)}=${aloneReport(a.slice(at + 1))}`);
         else if (bare) args.push(a, aloneReport(options[++i]));
         continue;
       }
@@ -722,7 +746,8 @@ export function oomRetry({ code, lost, notes }) {
     : null;
 }
 
-const isOutputJson = (a) => a === "--outputFile.json" || a.startsWith("--outputFile.json=");
+/** A report file option: `--outputFile`, or `--outputFile.<reporter>`, with `=` or bare. */
+const isReportFile = (a) => /^--outputFile(\.[\w-]+)?(=|$)/.test(a);
 
 /**
  * The vitest arguments with the run-notes reporter added beside the run's own reporters
@@ -743,8 +768,8 @@ export function retryArgs(extra, files) {
   const out = [];
   for (let i = 0; i < options.length; i++) {
     const a = options[i];
-    if (isOutputJson(a)) {
-      if (!a.includes("=")) i++;
+    if (isReportFile(a)) {
+      if (!a.includes("=") && i + 1 < options.length && !options[i + 1].startsWith("-")) i++;
       continue;
     }
     out.push(a);
@@ -912,6 +937,8 @@ export async function runPasses(launch, extra, mode, o = {}) {
     if (code === 0) code = r.code;
     retried ||= Boolean(r.retried);
   }
+  // a signal that lands as a pass passes ends the run all the same: never a pass without the rest
+  if (ending && code === 0) code = 128 + (osConstants.signals[ending] ?? 2);
   return { code, retried };
 }
 

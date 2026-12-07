@@ -26,6 +26,7 @@ const {
   runWithOomRetry,
   handleSignal,
   resetSignalsForTest,
+  signalOwner,
   removeScratch,
   recordsTime,
   oomRetry,
@@ -114,9 +115,34 @@ describe("runFiles: the files a run includes, as vitest matches its filters (#29
       "app-look.test.ts",
     ]);
     expect(
-      runFiles(["/home/u/kinetic/apps/desktop/test/integration/app-look.test.ts"], all),
+      runFiles(["/home/u/kinetic/apps/desktop/test/integration/app-look.test.ts"], all, at),
     ).toEqual(["app-look.test.ts"]);
     expect(runFileCount(["apps/desktop/test/integration/app-drag.test.ts"], all)).toBe(1);
+  });
+  // vitest 5's filterTestFiles: a filter is part of the repo path, case ignored, or an absolute
+  // filter is a prefix of the file's absolute path (#318 review, I1)
+  const root = "/home/u/kinetic";
+  const at = { root, cwd: root };
+  it("ignores case, as vitest does", () => {
+    expect(runFiles(["App-Look"], all, at)).toEqual(["app-look.test.ts"]);
+    expect(runFiles(["APPS/desktop/TEST/integration/sub"], all, at)).toEqual(["sub/x.test.ts"]);
+  });
+  it("takes an absolute folder as every file under it", () => {
+    expect(runFiles([`${root}/apps/desktop/test/integration/`], all, at)).toEqual(all);
+    expect(runFiles([`${root}/apps/desktop/test/integration/sub`], all, at)).toEqual([
+      "sub/x.test.ts",
+    ]);
+    expect(runFiles([`${root}/apps/desktop/test`], all, at)).toEqual(all);
+  });
+  it("reads a relative filter from where the run started, as vitest does", () => {
+    const sub = { root, cwd: `${root}/apps/desktop/test/integration/sub` };
+    expect(runFiles(["../app-look"], all, sub)).toEqual(["app-look.test.ts"]);
+    expect(runFiles(["./x"], all, sub)).toEqual(["sub/x.test.ts"]);
+  });
+  it("matches nothing for an absolute path outside the repo, as vitest does", () => {
+    expect(
+      runFiles(["/elsewhere/apps/desktop/test/integration/app-look.test.ts"], all, at),
+    ).toEqual([]);
   });
 });
 
@@ -168,13 +194,33 @@ describe("planPasses: files named *.alone.test.ts run after the rest, one at a t
     const [, bare] = planPasses(["--outputFile.json", "timing.json"], all);
     expect(bare.args.slice(0, 2)).toEqual(["--outputFile.json", "timing.alone.json"]);
   });
-  it("a run of only alone files is the alone pass; of none, the run as given", () => {
+  it("the alone pass writes every kind of report file beside the first's (M3)", () => {
+    const [, alone] = planPasses(
+      ["--outputFile=r.xml", "--outputFile.junit=t/j.xml", "--outputFile.html", "out/index", "a"],
+      all,
+    );
+    expect(alone.args.slice(0, 4)).toEqual([
+      "--outputFile=r.alone.xml",
+      "--outputFile.junit=t/j.alone.xml",
+      "--outputFile.html",
+      "out/index.alone",
+    ]);
+  });
+  const excluded = ["--exclude=**/frames.alone.test.ts", "--exclude=**/more.alone.test.ts"];
+  it("a run of only alone files is the alone pass; of none, the run with every alone file left out", () => {
     expect(planPasses(["frames"], all).map((p: { name: string }) => p.name)).toEqual(["alone"]);
     expect(planPasses(["a.test", "b.test"], all)).toEqual([
-      { name: "together", files: ["a.test.ts", "b.test.ts"], args: ["a.test", "b.test"] },
+      {
+        name: "together",
+        files: ["a.test.ts", "b.test.ts"],
+        args: ["a.test", "b.test", ...excluded],
+      },
     ]);
+  });
+  it("a filter that matches no file still leaves every alone file out (I1)", () => {
+    // should runFiles ever read a filter otherwise than vitest, no alone file runs beside others
     expect(planPasses(["nothing-like-it"], all)).toEqual([
-      { name: "together", files: [], args: ["nothing-like-it"] },
+      { name: "together", files: [], args: ["nothing-like-it", ...excluded] },
     ]);
   });
 });
@@ -204,6 +250,25 @@ describe("runPasses: one run, its passes in turn (#297)", () => {
     const late = [0, 3];
     expect((await runPasses(async () => late.shift(), [], "skip", quiet)).code).toBe(3);
     removeScratch();
+  });
+  it("a signal during the first pass ends the run with the signal's code, not 0 (M5)", async () => {
+    resetSignalsForTest();
+    signalOwner(() => {});
+    let calls = 0;
+    const r = await runPasses(
+      async () => {
+        calls++;
+        handleSignal("SIGTERM");
+        return 0;
+      },
+      [],
+      "skip",
+      quiet,
+    );
+    resetSignalsForTest();
+    removeScratch();
+    expect(calls).toBe(1);
+    expect(r.code).toBe(143);
   });
   it("says which files run alone before it starts them", async () => {
     const lines: string[] = [];
@@ -884,6 +949,15 @@ describe("running a file again after the out-of-memory killer took its test app 
     expect(splitArgs(odd)).toEqual({ options: ["--silent", "app-look"], filters: ["app-drag"] });
     expect(runKind(odd)).toBe("files");
     expect(runFileCount(odd, ["app-look.test.ts", "app-drag.test.ts"])).toBe(1);
+  });
+
+  it("retryArgs: no report file of any kind of its own (M3)", () => {
+    expect(
+      retryArgs(
+        ["--outputFile=r.xml", "--outputFile.junit", "j.xml", "--outputFile.html=o", "-t", "x"],
+        ["app-drag.test.ts"],
+      ),
+    ).toEqual(["-t", "x", join("apps", "desktop", "test", "integration", "app-drag.test.ts")]);
   });
 
   it("retryArgs: the run's options with only the files to run again, and no report file of its own", () => {
