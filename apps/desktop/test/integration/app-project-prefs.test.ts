@@ -86,7 +86,7 @@ describe("project prefs, Undo and Redo", () => {
       "Delete Clips",
       "Trim Start to Playhead",
       "Trim End to Playhead",
-      "Turn Clips Off/On",
+      "Turn Clips Off",
       "Group Clips",
       "Ungroup Clips",
     ]);

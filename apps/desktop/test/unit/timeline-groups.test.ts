@@ -52,6 +52,23 @@ describe("clip groups on the Timeline", () => {
     expect(s.clips).toEqual(["s", "a"]);
   });
 
+  it("a plain click on a clip whose group is the whole selection narrows to that clip", () => {
+    const group = selectionAfterClick(EMPTY_SELECTION, clipHit("a", "main"), plain, widen);
+    const one = selectionAfterClick(group, clipHit("a", "main"), plain, widen);
+    expect(one.clips).toEqual(["a"]);
+    // the other member too, and an edge's click the same
+    const edge = { kind: "edge", clip: "s", track: "sound", edge: "start" } as const;
+    expect(selectionAfterClick(group, edge, plain, widen).clips).toEqual(["s"]);
+    // a click on the lone clip goes back out to its group
+    expect(selectionAfterClick(one, clipHit("a", "main"), plain, widen).clips).toEqual(["s", "a"]);
+  });
+
+  it("a click still widens when the selection holds more than the group", () => {
+    const b = selectionAfterClick(EMPTY_SELECTION, clipHit("b", "main"), plain, widen);
+    const more = selectionAfterClick(b, clipHit("a", "main"), { ...plain, shift: true }, widen);
+    expect(selectionAfterClick(more, clipHit("a", "main"), plain, widen).clips).toEqual(["s", "a"]);
+  });
+
   it("Shift adds the whole group; Ctrl takes the whole group out, or puts it in", () => {
     const b = selectionAfterClick(EMPTY_SELECTION, clipHit("b", "main"), plain, widen);
     const both = selectionAfterClick(b, clipHit("c", "main"), { ...plain, shift: true }, widen);

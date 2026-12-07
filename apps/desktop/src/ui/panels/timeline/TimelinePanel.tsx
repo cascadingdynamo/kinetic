@@ -14,7 +14,8 @@
  *   the tracks up and down. Only what shows is drawn (`scene.ts`).
  * - A click selects what is under the pointer (`hitTest`, then `selectionAfterClick`: Shift adds,
  *   Ctrl toggles; an empty lane picks its track, below the lanes clears). The keyboard selects a
- *   focused clip with Enter or Space. With more than one clip selected, the corner shows a count.
+ *   focused clip with Enter or Space. A clip of a group selects its group; a second click (or
+ *   Enter) on it, its group then being the whole selection, selects it alone. With more than one clip selected, the corner shows a count.
  *
  * Nothing moves when the selection, the playhead or a badge changes: the corner's badge slot, the
  * header's slots and the ruler's row keep their room, and both scrolling parts keep a stable

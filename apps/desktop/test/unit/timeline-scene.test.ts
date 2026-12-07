@@ -57,6 +57,9 @@ describe("the Timeline's scene", () => {
   it("carries each clip's colour label, whether it is off, and whether it is grouped (Task 37)", () => {
     const doc = timelineDoc() as unknown as { tracks: { clips: Record<string, unknown>[] }[] };
     Object.assign(doc.tracks[0]?.clips[0] ?? {}, { label: "teal", enabled: false, group: "g" });
+    Object.assign(doc.tracks[1]?.clips[0] ?? {}, { group: "g" });
+    // a group of one (its other members deleted) is not called grouped
+    Object.assign(doc.tracks[0]?.clips[1] ?? {}, { group: "lone" });
     const s = sceneOf(doc, { view: view(4, 10), width: 2000, height: 600 });
     expect(s.clips.find((c) => c.id === "a")).toMatchObject({
       label: "teal",
@@ -64,6 +67,7 @@ describe("the Timeline's scene", () => {
       grouped: true,
     });
     const b = s.clips.find((c) => c.id === "b");
+    expect(b?.id).toBe(doc.tracks[0]?.clips[1]?.id);
     expect(b).toMatchObject({ enabled: true, grouped: false });
     expect(b?.label).toBeUndefined();
   });

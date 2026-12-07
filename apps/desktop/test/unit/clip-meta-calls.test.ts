@@ -40,8 +40,12 @@ describe("clip meta calls", () => {
     expect(enabledCalls([on("a"), off("b")], true)).toEqual([meta("b", { enabled: true })]);
   });
 
-  it("the toggle turns all off when any is on, else all on", () => {
-    expect(toggleEnabledCalls([on("a"), off("b")])).toEqual([meta("a", { enabled: false })]);
+  it("the toggle turns all off when all are on, else all on (a mix: on, as the mixed switch)", () => {
+    expect(toggleEnabledCalls([on("a"), on("b")])).toEqual([
+      meta("a", { enabled: false }),
+      meta("b", { enabled: false }),
+    ]);
+    expect(toggleEnabledCalls([on("a"), off("b")])).toEqual([meta("b", { enabled: true })]);
     expect(toggleEnabledCalls([off("a"), off("b")])).toEqual([
       meta("a", { enabled: true }),
       meta("b", { enabled: true }),

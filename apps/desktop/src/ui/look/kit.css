@@ -1847,7 +1847,8 @@ textarea {
 .k-tlclip--tint-gray {
   --k-tlclip-hue: var(--k-label-gray);
 }
-/* off: dimmed (the body sunk toward the panel, its tint kept) and hatched; the name one step down */
+/* off: dimmed (the body sunk toward the panel, its tint kept) and hatched; the name a step down
+   (--k-tlclip-off-name: 4.5:1 on the hatch lines too), the keys --k-dim */
 .k-tlclip--off .k-tlclip-body,
 .k-tlclip--off .k-tlclip-body:hover {
   color: var(--k-dim);
@@ -1857,6 +1858,9 @@ textarea {
     var(--k-panel)
   );
   background-image: var(--k-tlclip-hatch);
+}
+.k-tlclip--off .k-tlclip-name {
+  color: var(--k-tlclip-off-name);
 }
 .k-tlclip-name {
   position: absolute;

@@ -3,7 +3,7 @@
  * #11): a colour label is a quiet tint of the whole body (no border, no stripe) under which the
  * name keeps 4.5:1, an off clip is hatched and dimmed and its name still reads, a long name ends
  * in an ellipsis inside its fixed-width label with the whole name in the accessible name, grouped
- * clips select and drag together, and Shift+E, Ctrl+G and the Inspector's Color Label are one
+ * clips select and drag together (a second click goes in to one clip), and Shift+E, Ctrl+G and the Inspector's Color Label are one
  * entry each. Set KINETIC_SHOTS_DIR to save clip-states.png (the lanes) and inspector-clip-section.png
  * there.
  */
@@ -78,6 +78,23 @@ const contrast = (a: number[], b: number[]) => {
   return (hi + 0.05) / (lo + 0.05);
 };
 
+/** The off clip's fill at `sel` with one hatch line over it (`--k-tlclip-hatch-line`), as sRGB
+    bytes: where a line crosses the name. */
+const ON_LINE = `(sel) => {
+  const e = document.querySelector(sel);
+  const probe = document.createElement("div");
+  probe.style.backgroundColor = "var(--k-tlclip-hatch-line)";
+  e.append(probe);
+  const line = getComputedStyle(probe).backgroundColor;
+  probe.remove();
+  const c = document.createElement("canvas").getContext("2d");
+  c.fillStyle = getComputedStyle(e).backgroundColor;
+  c.fillRect(0, 0, 1, 1);
+  c.fillStyle = line;
+  c.fillRect(0, 0, 1, 1);
+  return [...c.getImageData(0, 0, 1, 1).data].slice(0, 3);
+}`;
+
 const body = (id: string) => `${TL} [data-clip="${id}"] .k-tlclip-body`;
 const rgbOf = (a: AppHarness, sel: string, prop: string) =>
   a.ui(`(${RGB})(${JSON.stringify(sel)}, ${JSON.stringify(prop)})`) as Promise<number[]>;
@@ -105,7 +122,7 @@ describe("clip states on the Timeline", () => {
     }
   });
 
-  it("hatches and dims an off clip, its tint kept and its name still 4.5:1", async () => {
+  it("hatches and dims an off clip, its tint kept and its name still 4.5:1, on the hatch lines too", async () => {
     const a = await open();
     for (const l of LABELS) {
       const sel = body(`off-${l}`);
@@ -119,6 +136,10 @@ describe("clip states on the Timeline", () => {
       expect(lum(bg), l).toBeLessThan(lum(await rgbOf(a, body(`on-${l}`), "backgroundColor")));
       const name = await rgbOf(a, `${sel} .k-tlclip-name`, "color");
       expect(contrast(name, bg), l).toBeGreaterThanOrEqual(4.5);
+      // where a hatch line crosses the name too
+      const line = (await a.ui(`(${ON_LINE})(${JSON.stringify(sel)})`)) as number[];
+      expect(line, l).not.toEqual(bg);
+      expect(contrast(name, line), `${l} on a hatch line`).toBeGreaterThanOrEqual(4.5);
     }
     if (SHOTS) {
       const r =
@@ -194,6 +215,19 @@ describe("clip states on the Timeline", () => {
     await a.ui("window.__kineticTest.api.runCommand('app.undo').then(() => 0)");
     await a.waitFor(
       `${DOC}.tracks[2].clips[2].from === 100 && ${DOC}.tracks[3].clips[0].from === 100`,
+    );
+  });
+
+  it("a second click on a grouped clip selects it alone, and the Inspector shows its Name", async () => {
+    const a = await open();
+    await a.ui("window.__kineticTest.api.runCommand('window.show.inspector').then(() => 0)");
+    await clickOn(a, `${TL} [data-clip="g1"]`);
+    await a.waitFor(`${STORE}.selection.clips.join() === "g2,g1"`);
+    await clickOn(a, `${TL} [data-clip="g1"]`);
+    await a.waitFor(`${STORE}.selection.clips.join() === "g1"`);
+    // the Name row is one clip's own: it shows again
+    await a.waitFor(
+      `[...document.querySelectorAll('[data-panel-body="inspector"] .k-insp-name')].some((e) => e.textContent === "Name")`,
     );
   });
 

@@ -16,6 +16,7 @@ import { MoreButton } from "../../src/ui/look/kit/MoreButton.js";
 import { MIXED_MARK } from "../../src/ui/look/kit/mixed.js";
 import { reservedChars } from "../../src/ui/look/kit/number-scrub.js";
 import { SearchField } from "../../src/ui/look/kit/SearchField.js";
+import { SectionSwitch } from "../../src/ui/look/kit/SectionSwitch.js";
 import {
   SegmentedControl,
   SegmentSelect,
@@ -824,6 +825,35 @@ describe("mixed values (several clips, different values: review C1, I2 A)", () =
       h(Toggle, { label: u("Loop"), checked: true, onChange: () => {} }),
     );
     expect(on).toMatch(/<button type="button" role="switch" aria-checked="true"/);
+  });
+
+  it("a section header's switch is named by the section's title and says what it turns on", () => {
+    const html = renderToStaticMarkup(
+      h(SectionSwitch, {
+        title: u("Clip"),
+        tip: u("Clip on: drawn and heard"),
+        checked: true,
+        onChange: () => {},
+      }),
+    );
+    const named = /aria-labelledby="([^"]+)"/.exec(html)?.[1];
+    expect(named).toBeTruthy();
+    // the title takes no room; the switch shows only its track
+    expect(html).toContain(`<span id="${named}" class="k-visually-hidden">Clip</span>`);
+    expect(html).toMatch(/role="switch" aria-checked="true"/);
+    // the tip, as the switch's tooltip (and its description)
+    expect(html).toContain("k-tip-anchor");
+    expect(html).toContain("Clip on: drawn and heard");
+    const mixed = renderToStaticMarkup(
+      h(SectionSwitch, {
+        title: u("Clip"),
+        tip: u("Clip on: drawn and heard"),
+        checked: true,
+        mixed: true,
+        onChange: () => {},
+      }),
+    );
+    expect(mixed).toMatch(/role="checkbox" aria-checked="mixed"/);
   });
 
   it("a select shows the mixed mark as an entry that can't be chosen", () => {

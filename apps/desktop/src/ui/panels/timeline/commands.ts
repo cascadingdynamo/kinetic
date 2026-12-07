@@ -14,18 +14,16 @@
  * geometry's call (`model/edits.ts`, the same answer a drag gets) written as one batch: one
  * history entry, nothing when nothing would change; repeated nudges of the same clips join one.
  */
-import type { OperationCall } from "@kinetic/project";
 import { t } from "../../../shared/strings/index.js";
 import { type Command, registerCommand } from "../../commands/registry.js";
-import { applyBatch } from "../../history.js";
 import type { Text } from "../../look/kit/text.js";
 import { NOTCH_ZOOM } from "../../look/kit/viewport-math.js";
 import { useStore } from "../../store.js";
 import { magnetOn, setMagnet } from "./magnet.js";
 import { clipMetaCommands } from "./meta-commands.js";
 import { moveToTrackCall, nudgeCall, splitCall, trimToCalls } from "./model/edits.js";
-import type { TimelineModel } from "./model/model.js";
-import { currentTimelineModel } from "./use-model.js";
+import type { ClipBox } from "./model/model.js";
+import { type SelectedEdit, selectedEdit } from "./selected-edit.js";
 import { type TimelineViewport, timelineViewport } from "./viewport-handle.js";
 
 function def(
@@ -107,15 +105,8 @@ export function registerTimelineCommands(): () => void {
   };
 }
 
-const selected = (): readonly string[] => useStore.getState().selection.clips;
 const playhead = (): number => useStore.getState().playback.frame;
-
-/** Writes `calls` as one entry; nothing when there are none. */
-function write(calls: readonly (OperationCall | null)[], merge?: string): Promise<void> {
-  const real = calls.filter((c): c is OperationCall => c !== null);
-  if (real.length === 0) return Promise.resolve();
-  return applyBatch(real, { by: "you", ...(merge ? { merge } : {}) }).then(() => {});
-}
+const ids = (clips: readonly ClipBox[]): string[] => clips.map((c) => c.id);
 
 function magnet(): Command {
   return {
@@ -135,137 +126,110 @@ function magnet(): Command {
   };
 }
 
-/**
- * An edit of the selected clips: needs a project and a selection, not the panel. `repeat`: a held
- * key repeats it. `menu: false`: the palette and its key only, so the Edit menu holds the edits
- * one reaches for there (split, delete, trim to the playhead), not the nudges and track moves
- * (the keyboard twins of a drag). In the menu they are a group of their own, apart from Undo and
- * Redo.
- */
-function edit(
-  id: string,
-  shortcut: string,
-  titleOf: () => string,
-  doesOf: () => Text<"description">,
-  run: (m: TimelineModel, clips: readonly string[]) => Promise<void>,
-  o: { repeat?: true; menu?: false } = {},
-): Command {
-  return {
-    id,
-    get title() {
-      return titleOf();
-    },
-    get does() {
-      return doesOf();
-    },
-    category: "Edit",
-    menuGroup: "clip",
-    shortcut,
-    ...o,
-    needsProject: true,
-    when: () => selected().length > 0,
-    run: () => run(currentTimelineModel(), selected()),
-  };
-}
-
 /** Repeated nudges of the same clips join one entry (the history's `merge`). */
 const NUDGE_MERGE = "timeline.nudge:";
+const sameClips = (clips: readonly ClipBox[]) => NUDGE_MERGE + ids(clips).sort().join();
 
-const nudge = (by: number) => (m: TimelineModel, clips: readonly string[]) => {
-  const [first, ...rest] = clips;
-  if (first === undefined) return Promise.resolve();
-  return write([nudgeCall(m, first, by, rest)], NUDGE_MERGE + [...clips].sort().join());
-};
-
-function editCommands(): Command[] {
-  return [
-    edit(
-      "clip.split",
-      "S",
-      () => t("command.clip.split"),
-      () => t("command.clip.split.does"),
-      (m, clips) => write(clips.map((c) => splitCall(m, c, playhead()))),
-    ),
-    edit(
-      "clip.delete",
-      "Delete",
-      () => t("command.clip.delete"),
-      () => t("command.clip.delete.does"),
-      (m, clips) =>
-        write(
-          clips
-            .filter((c) => m.clips.has(c))
-            .map((clip) => ({ type: "removeClip", payload: { clip } })),
-        ),
-    ),
-    edit(
-      "clip.nudgeLeft",
-      "Alt+ArrowLeft",
-      () => t("command.clip.nudgeLeft"),
-      () => t("command.clip.nudgeLeft.does"),
-      nudge(-1),
-      { repeat: true, menu: false },
-    ),
-    edit(
-      "clip.nudgeRight",
-      "Alt+ArrowRight",
-      () => t("command.clip.nudgeRight"),
-      () => t("command.clip.nudgeRight.does"),
-      nudge(1),
-      { repeat: true, menu: false },
-    ),
-    edit(
-      "clip.nudgeLeft10",
-      "Alt+Shift+ArrowLeft",
-      () => t("command.clip.nudgeLeft10"),
-      () => t("command.clip.nudgeLeft10.does"),
-      nudge(-10),
-      { repeat: true, menu: false },
-    ),
-    edit(
-      "clip.nudgeRight10",
-      "Alt+Shift+ArrowRight",
-      () => t("command.clip.nudgeRight10"),
-      () => t("command.clip.nudgeRight10.does"),
-      nudge(10),
-      { repeat: true, menu: false },
-    ),
-    edit(
-      "clip.trimStartToPlayhead",
-      "[",
-      () => t("command.clip.trimStartToPlayhead"),
-      () => t("command.clip.trimStartToPlayhead.does"),
-      (m, clips) => write(trimToCalls(m, clips, "start", playhead())),
-    ),
-    edit(
-      "clip.trimEndToPlayhead",
-      "]",
-      () => t("command.clip.trimEndToPlayhead"),
-      () => t("command.clip.trimEndToPlayhead.does"),
-      (m, clips) => write(trimToCalls(m, clips, "end", playhead())),
-    ),
-    edit(
-      "clip.toPreviousTrack",
-      "Alt+ArrowUp",
-      () => t("command.clip.toPreviousTrack"),
-      () => t("command.clip.toPreviousTrack.does"),
-      (m, clips) => toTrack(m, clips, -1),
-      { menu: false },
-    ),
-    edit(
-      "clip.toNextTrack",
-      "Alt+ArrowDown",
-      () => t("command.clip.toNextTrack"),
-      () => t("command.clip.toNextTrack.does"),
-      (m, clips) => toTrack(m, clips, 1),
-      { menu: false },
-    ),
-  ];
-}
+/** The selection moved by `by` frames as one `moveClips` (`nudgeCall`), one clip or several. */
+const nudge =
+  (by: number): SelectedEdit["calls"] =>
+  (clips, m) => {
+    const [first, ...rest] = ids(clips);
+    return first === undefined ? [] : [nudgeCall(m, first, by, rest)];
+  };
 
 /** The selection to the nearest tracks it may all go on (`moveToTrackCall`), one clip or several. */
-function toTrack(m: TimelineModel, clips: readonly string[], dir: 1 | -1): Promise<void> {
-  const [first, ...rest] = clips;
-  if (first === undefined) return Promise.resolve();
-  return write([moveToTrackCall(m, first, dir, rest)]);
+const toTrack =
+  (dir: 1 | -1): SelectedEdit["calls"] =>
+  (clips, m) => {
+    const [first, ...rest] = ids(clips);
+    return first === undefined ? [] : [moveToTrackCall(m, first, dir, rest)];
+  };
+
+/**
+ * The edits of the selected clips (`selectedEdit`). `repeat`: a held key repeats it. `menu:
+ * false`: the palette and its key only, so the Edit menu holds the edits one reaches for there
+ * (split, delete, trim to the playhead), not the nudges and track moves (the keyboard twins of a
+ * drag). In the menu they are a group of their own, apart from Undo and Redo.
+ */
+function editCommands(): Command[] {
+  const held = { repeat: true, menu: false, merge: sameClips } as const;
+  return [
+    selectedEdit({
+      id: "clip.split",
+      shortcut: "S",
+      titleOf: () => t("command.clip.split"),
+      doesOf: () => t("command.clip.split.does"),
+      calls: (clips, m) => clips.map((c) => splitCall(m, c.id, playhead())),
+    }),
+    selectedEdit({
+      id: "clip.delete",
+      shortcut: "Delete",
+      titleOf: () => t("command.clip.delete"),
+      doesOf: () => t("command.clip.delete.does"),
+      calls: (clips) => clips.map((c) => ({ type: "removeClip", payload: { clip: c.id } })),
+    }),
+    selectedEdit({
+      id: "clip.nudgeLeft",
+      shortcut: "Alt+ArrowLeft",
+      titleOf: () => t("command.clip.nudgeLeft"),
+      doesOf: () => t("command.clip.nudgeLeft.does"),
+      calls: nudge(-1),
+      ...held,
+    }),
+    selectedEdit({
+      id: "clip.nudgeRight",
+      shortcut: "Alt+ArrowRight",
+      titleOf: () => t("command.clip.nudgeRight"),
+      doesOf: () => t("command.clip.nudgeRight.does"),
+      calls: nudge(1),
+      ...held,
+    }),
+    selectedEdit({
+      id: "clip.nudgeLeft10",
+      shortcut: "Alt+Shift+ArrowLeft",
+      titleOf: () => t("command.clip.nudgeLeft10"),
+      doesOf: () => t("command.clip.nudgeLeft10.does"),
+      calls: nudge(-10),
+      ...held,
+    }),
+    selectedEdit({
+      id: "clip.nudgeRight10",
+      shortcut: "Alt+Shift+ArrowRight",
+      titleOf: () => t("command.clip.nudgeRight10"),
+      doesOf: () => t("command.clip.nudgeRight10.does"),
+      calls: nudge(10),
+      ...held,
+    }),
+    selectedEdit({
+      id: "clip.trimStartToPlayhead",
+      shortcut: "[",
+      titleOf: () => t("command.clip.trimStartToPlayhead"),
+      doesOf: () => t("command.clip.trimStartToPlayhead.does"),
+      calls: (clips, m) => trimToCalls(m, ids(clips), "start", playhead()),
+    }),
+    selectedEdit({
+      id: "clip.trimEndToPlayhead",
+      shortcut: "]",
+      titleOf: () => t("command.clip.trimEndToPlayhead"),
+      doesOf: () => t("command.clip.trimEndToPlayhead.does"),
+      calls: (clips, m) => trimToCalls(m, ids(clips), "end", playhead()),
+    }),
+    selectedEdit({
+      id: "clip.toPreviousTrack",
+      shortcut: "Alt+ArrowUp",
+      titleOf: () => t("command.clip.toPreviousTrack"),
+      doesOf: () => t("command.clip.toPreviousTrack.does"),
+      calls: toTrack(-1),
+      menu: false,
+    }),
+    selectedEdit({
+      id: "clip.toNextTrack",
+      shortcut: "Alt+ArrowDown",
+      titleOf: () => t("command.clip.toNextTrack"),
+      doesOf: () => t("command.clip.toNextTrack.does"),
+      calls: toTrack(1),
+      menu: false,
+    }),
+  ];
 }

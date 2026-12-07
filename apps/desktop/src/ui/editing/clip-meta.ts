@@ -34,9 +34,15 @@ export function enabledCalls(clips: readonly ClipMeta[], on: boolean): Operation
   return clips.filter((c) => c.enabled !== on).map((c) => meta(c.id, { enabled: on }));
 }
 
-/** Off when any is on, else on (Turn Clips Off/On). */
+/** Whether every clip is on (Turn Clips Off/On then turns them off). */
+export function allEnabled(clips: readonly ClipMeta[]): boolean {
+  return clips.every((c) => c.enabled);
+}
+
+/** Off when all are on, else all on: a mix goes on, the one rule of the Inspector's mixed switch
+    (the kit Toggle) and Shift+E (Turn Clips Off/On). */
 export function toggleEnabledCalls(clips: readonly ClipMeta[]): OperationCall[] {
-  return enabledCalls(clips, !clips.some((c) => c.enabled));
+  return enabledCalls(clips, !allEnabled(clips));
 }
 
 /** The label on each clip that has another; null takes it off. */

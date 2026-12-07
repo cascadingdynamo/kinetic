@@ -87,6 +87,7 @@ import { RowButton } from "./kit/RowButton.js";
 import { Scrubber } from "./kit/Scrubber.js";
 import { SearchField } from "./kit/SearchField.js";
 import { SectionList } from "./kit/SectionList.js";
+import { SectionSwitch } from "./kit/SectionSwitch.js";
 import { SegmentedControl, SegmentSelect } from "./kit/SegmentedControl.js";
 import { Select } from "./kit/Select.js";
 import { Slider } from "./kit/Slider.js";
@@ -282,9 +283,11 @@ function ViewportDemo() {
   );
 }
 
-/** Two folding section headers (the Inspector's): one open with a finding, one folded. */
+/** Folding section headers (the Inspector's): one open with a finding, one folded, and a
+    modifier's with its on/off switch (SectionSwitch). */
 function FoldDemo() {
   const [open, setOpen] = useState([true, false]);
+  const [shadowOn, setShadowOn] = useState(true);
   const toggle = (i: number) => (all: boolean) =>
     setOpen((o) => (all ? o.map(() => !o[i]) : o.map((v, j) => (j === i ? !v : v))));
   const keys = <KeyframeIcon shape="linear" mark="between" />;
@@ -315,6 +318,14 @@ function FoldDemo() {
         open={open[0] ?? true}
         onToggle={toggle(0)}
         controls="kit-fold-c"
+        extra={
+          <SectionSwitch
+            title={u("Shadow")}
+            tip={u("Shadow on: drawn on the clip")}
+            checked={shadowOn}
+            onChange={setShadowOn}
+          />
+        }
       />
     </div>
   );

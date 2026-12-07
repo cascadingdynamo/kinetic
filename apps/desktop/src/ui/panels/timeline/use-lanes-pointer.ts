@@ -10,7 +10,8 @@
  *
  * A press on a grouped clip selects its whole group (`groupOf`, #11), so the drag moves it as one.
  * A plain press on a clip that is already selected keeps the selection until release, so a drag
- * takes the whole selection along; a release with no drag then selects only that clip. A press
+ * takes the whole selection along; a release with no drag then selects only that clip (its
+ * group; the clip alone when its group was the whole selection, `selectionAfterClick`). A press
  * takes no focus (Space after a click still plays), and lets go of a focus inside the lanes (a
  * clip the keyboard focused earlier would otherwise get the next Space).
  */

@@ -12,16 +12,15 @@
  * - Every edit is one batch through the history, as yours (`inspector-edit.ts`).
  */
 import type { OperationCall } from "@kinetic/project";
-import { useId, useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 import type { ProjectSelection } from "../../../shared/selection.js";
 import { t } from "../../../shared/strings/index.js";
 import { clipMetaOf, enabledCalls, enabledState } from "../../editing/clip-meta.js";
 import type { ApiClipSections, ApiWords, KineticApi } from "../../extension-api/index.js";
 import { clipSectionsOf } from "../../extension-host/clip-sections.js";
 import { registerInspectorSection, type SectionBadges } from "../../inspector/sections.js";
-import { Toggle } from "../../look/kit/Toggle.js";
+import { SectionSwitch } from "../../look/kit/SectionSwitch.js";
 import type { Text } from "../../look/kit/text.js";
-import { VisuallyHidden } from "../../look/kit/VisuallyHidden.js";
 import { pageComponents, subscribePageComponents } from "../../page-components.js";
 import { useTimeFormat } from "../../settings/time-format.js";
 import { allProblems, useStore } from "../../store.js";
@@ -188,22 +187,17 @@ function ClipSection() {
     section's title; mixed when some are off. */
 function ClipOnOff({ selection }: { selection: ProjectSelection }) {
   const doc = useStore((s) => s.project?.load.project) as Doc;
-  const nameId = useId();
   const meta = selectedClips(doc, selection.clips).map((c) => clipMetaOf(c.clip));
   if (meta.length === 0) return null;
   const s = enabledState(meta);
-  const title = t("inspector.section.clip");
   return (
-    <>
-      <VisuallyHidden id={nameId}>{title}</VisuallyHidden>
-      <Toggle
-        label={title as unknown as Text<"label">}
-        labelledBy={nameId}
-        checked={s.on}
-        mixed={s.mixed}
-        onChange={(on) => commitCalls(enabledCalls(meta, on))}
-      />
-    </>
+    <SectionSwitch
+      title={t("inspector.section.clip")}
+      tip={t("inspector.clip.onOff.tip")}
+      checked={s.on}
+      mixed={s.mixed}
+      onChange={(on) => commitCalls(enabledCalls(meta, on))}
+    />
   );
 }
 

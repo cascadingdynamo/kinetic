@@ -9,7 +9,10 @@
  * Groups (#11, Task 37): `widen` gives the clips that select with a clip (`groupOf`: its group,
  * itself last). A clip's click then selects, adds or toggles them all, so a drag or a nudge of
  * the selection moves the group as one (`moveClips`). Ctrl on a selected clip of a group takes
- * the whole group out; on an unselected one it puts the whole group in.
+ * the whole group out; on an unselected one it puts the whole group in. A plain click on a clip
+ * whose group is already the whole selection goes in: only that clip (the "click again to go in"
+ * of Keynote and Figma), so one clip of a group, such as a linked sound, can be edited on its own;
+ * a plain click on the lone clip goes back out to its group.
  */
 import {
   addToSelection,
@@ -32,6 +35,14 @@ function toggleClips(s: ProjectSelection, clip: string, widen: Widen): ProjectSe
   return { ...s, clips: s.clips.filter((c) => !out.has(c)) };
 }
 
+/** The clips that select with `clip`, or only `clip` when they already are the whole selection. */
+function clicked(s: ProjectSelection, clip: string, widen: Widen): readonly string[] {
+  const all = widen(clip);
+  const whole =
+    all.length > 1 && all.length === s.clips.length && all.every((c) => s.clips.includes(c));
+  return whole ? [clip] : all;
+}
+
 export function selectionAfterClick(
   s: ProjectSelection,
   hit: Hit,
@@ -44,12 +55,15 @@ export function selectionAfterClick(
     case "edge":
       if (keys.ctrl) return toggleClips(s, hit.clip, widen);
       if (keys.shift) return addToSelection(s, "clips", widen(hit.clip));
-      return replaceSelection({ clips: [...widen(hit.clip)] });
+      return replaceSelection({ clips: [...clicked(s, hit.clip, widen)] });
     case "keyframe":
       if (keys.ctrl) return toggleInSelection(s, "keyframes", hit.key);
       if (keys.shift)
         return addToSelection(addToSelection(s, "clips", widen(hit.clip)), "keyframes", [hit.key]);
-      return replaceSelection({ clips: [...widen(hit.clip)], keyframes: [hit.key] });
+      return replaceSelection({
+        clips: [...widen(hit.clip)],
+        keyframes: [hit.key],
+      });
     case "lane":
       return adds ? s : replaceSelection({ track: hit.track });
     case "none":

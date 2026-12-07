@@ -99,11 +99,21 @@ describe("the clip meta commands", () => {
     expect(batches[1]).toEqual([meta("a", { enabled: true }), meta("b", { enabled: true })]);
   });
 
-  it("a mix of on and off clips: the ones on go off", async () => {
+  it("a mix of on and off clips: the ones off go on (as the Inspector's mixed switch)", async () => {
     open(docWith({ a: { enabled: false } }));
     select("a", "b");
     await runCommand("clip.toggleEnabled");
-    expect(batches).toEqual([[meta("b", { enabled: false })]]);
+    expect(batches).toEqual([[meta("a", { enabled: true })]]);
+  });
+
+  it("the title says what it will do: Off when all are on, else On", () => {
+    select("a", "b");
+    expect(command("clip.toggleEnabled")?.title).toBe("Turn Clips Off");
+    expect(command("clip.toggleEnabled")?.does).toBe("Turns the selected clips off");
+    open(docWith({ a: { enabled: false } }));
+    select("a", "b");
+    expect(command("clip.toggleEnabled")?.title).toBe("Turn Clips On");
+    expect(command("clip.toggleEnabled")?.does).toBe("Turns the selected clips on");
   });
 
   it("group the selected clips under a group id no clip uses; linked audio is a group of two", async () => {
@@ -113,6 +123,18 @@ describe("the clip meta commands", () => {
     expect(batches).toEqual([
       [{ type: "setClipGroup", payload: { clips: ["a", "s"], group: "group-2" } }],
     ]);
+  });
+
+  it("group does nothing when the selection already is exactly one group", async () => {
+    open(docWith({ a: { group: "g" }, s: { group: "g" } }));
+    select("a", "s");
+    expect(isAvailable(command("clip.group") as never)).toBe(false);
+    await runCommand("clip.group");
+    expect(batches).toEqual([]);
+    // part of a group (after going in to its clips) can still become a group of its own
+    open(docWith({ a: { group: "g" }, s: { group: "g" }, b: { group: "g" } }));
+    select("a", "s");
+    expect(isAvailable(command("clip.group") as never)).toBe(true);
   });
 
   it("ungroup takes every clip of the selected clips' groups out", async () => {

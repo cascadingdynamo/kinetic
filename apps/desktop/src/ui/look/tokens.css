@@ -135,6 +135,8 @@
   /* an off clip (Task 37): its body this strong over the panel, under a hatch of thin lines */
   --k-tlclip-off-strength: 30%;
   --k-tlclip-hatch-line: color-mix(in oklab, var(--k-text) 14%, transparent);
+  /* an off clip's name: a step below the text, so it keeps 4.5:1 where a hatch line crosses it */
+  --k-tlclip-off-name: color-mix(in oklab, var(--k-text) 50%, var(--k-dim));
   /* the dock (the Quiet look): a ring inside each group, a line under each tab strip, the
      active tab's underline (accent only in the focused group), and a sash lit in its gutter */
   --k-dock-ring: color-mix(in oklab, var(--k-line) 80%, transparent);

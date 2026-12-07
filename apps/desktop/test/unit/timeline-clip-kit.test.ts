@@ -2,7 +2,7 @@
  * The kit TimelineClip's states (plan Task 37): a colour label is a tint of the whole body (a class
  * the kit's CSS turns into a quiet mix of the label's hue, never a stripe), an off clip is hatched
  * and dimmed, and the name sits in its fixed-width label with the full name in the tooltip and
- * the accessible name. The computed look is pinned in app-timeline-edits.test.ts.
+ * the accessible name. The computed look is pinned in app-timeline-clip-states.test.ts.
  */
 import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";

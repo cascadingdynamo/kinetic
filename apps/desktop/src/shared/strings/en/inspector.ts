@@ -93,6 +93,16 @@ export const inspector = {
     slot: "status",
     note: "Read out by a screen reader as the user types in Add Modifier's find field. {count} is how many effects the list shows (1 or more).",
   },
+  "inspector.modifier.onOff.tip": {
+    text: "{name} on: drawn on the clip",
+    slot: "tooltip",
+    note: "Tooltip (and description) of the on/off switch in a modifier's header in the Inspector; {name} is the modifier (Shadow, Blur). Says what on means; off leaves it in the list, not drawn.",
+  },
+  "inspector.clip.onOff.tip": {
+    text: "Clip on: drawn and heard",
+    slot: "tooltip",
+    note: "Tooltip (and description) of the on/off switch in the Inspector's Clip section header: an off clip stays on the Timeline but is neither drawn nor heard.",
+  },
   "inspector.modifier.more": {
     text: "More for {name}",
     slot: "aria",

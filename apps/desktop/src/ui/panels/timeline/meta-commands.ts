@@ -7,30 +7,14 @@
  * (a closed panel stays closed) and writes one batch, one history entry, holding a call only for
  * a clip it changes.
  */
-import { CLIP_LABELS, type OperationCall } from "@kinetic/project";
+import { CLIP_LABELS } from "@kinetic/project";
 import { t } from "../../../shared/strings/index.js";
 import type { Command } from "../../commands/registry.js";
-import { labelCalls, toggleEnabledCalls } from "../../editing/clip-meta.js";
+import { allEnabled, labelCalls, toggleEnabledCalls } from "../../editing/clip-meta.js";
 import { labelName } from "../../editing/label-names.js";
-import { applyBatch } from "../../history.js";
-import type { Text } from "../../look/kit/text.js";
-import { useStore } from "../../store.js";
 import { type ClipBox, groupOf, type TimelineModel } from "./model/model.js";
+import { selectedBoxes, selectedEdit } from "./selected-edit.js";
 import { currentTimelineModel } from "./use-model.js";
-
-/** The selected clips the model shows, in selection order. */
-function selectedBoxes(m: TimelineModel): ClipBox[] {
-  return useStore.getState().selection.clips.flatMap((id) => {
-    const c = m.clips.get(id);
-    return c ? [c] : [];
-  });
-}
-
-/** Writes `calls` as one entry; nothing when there are none. */
-function write(calls: readonly OperationCall[]): Promise<void> {
-  if (calls.length === 0) return Promise.resolve();
-  return applyBatch([...calls], { by: "you" }).then(() => {});
-}
 
 /** `group-N`, the first N no clip of the model uses as its group. */
 export function freshGroupId(m: TimelineModel): string {
@@ -48,57 +32,40 @@ function groupedWith(m: TimelineModel, clips: readonly ClipBox[]): string[] {
   return [...out];
 }
 
-function clipCommand(
-  o: Pick<Command, "id" | "shortcut" | "menu"> & {
-    titleOf: () => string;
-    doesOf: () => Text<"description">;
-    when: (clips: ClipBox[], m: TimelineModel) => boolean;
-    calls: (clips: ClipBox[], m: TimelineModel) => OperationCall[];
-  },
-): Command {
-  const m = () => currentTimelineModel();
-  return {
-    id: o.id,
-    get title() {
-      return o.titleOf();
-    },
-    get does() {
-      return o.doesOf();
-    },
-    category: "Edit",
-    menuGroup: "clip",
-    ...(o.shortcut ? { shortcut: o.shortcut } : {}),
-    ...(o.menu === false ? { menu: false as const } : {}),
-    needsProject: true,
-    when: () => {
-      const model = m();
-      return o.when(selectedBoxes(model), model);
-    },
-    run: () => {
-      const model = m();
-      return write(o.calls(selectedBoxes(model), model));
-    },
-  };
+/** The selection is exactly one whole group: grouping it again would change nothing you see. */
+function isOneGroup(clips: readonly ClipBox[], m: TimelineModel): boolean {
+  const g = clips[0]?.group;
+  return (
+    g !== undefined &&
+    clips.every((c) => c.group === g) &&
+    groupOf(m, clips[0]?.id ?? "").length === clips.length
+  );
 }
 
-const any = (clips: ClipBox[]) => clips.length > 0;
+/** Turn Clips Off/On's next step: off when every selected clip is on. */
+const offNext = () => allEnabled(selectedBoxes(currentTimelineModel()));
 
 export function clipMetaCommands(): Command[] {
   return [
-    clipCommand({
+    selectedEdit({
       id: "clip.toggleEnabled",
       shortcut: "Shift+E",
-      titleOf: () => t("command.clip.toggleEnabled"),
-      doesOf: () => t("command.clip.toggleEnabled.does"),
-      when: any,
+      // says what it will do: off when every selected clip is on, else on (a mix goes on, as
+      // the Inspector's mixed switch does)
+      titleOf: () =>
+        offNext() ? t("command.clip.toggleEnabled.off") : t("command.clip.toggleEnabled.on"),
+      doesOf: () =>
+        offNext()
+          ? t("command.clip.toggleEnabled.off.does")
+          : t("command.clip.toggleEnabled.on.does"),
       calls: toggleEnabledCalls,
     }),
-    clipCommand({
+    selectedEdit({
       id: "clip.group",
       shortcut: "Ctrl+G",
       titleOf: () => t("command.clip.group"),
       doesOf: () => t("command.clip.group.does"),
-      when: (clips) => clips.length > 1,
+      when: (clips, m) => clips.length > 1 && !isOneGroup(clips, m),
       calls: (clips, m) => [
         {
           type: "setClipGroup",
@@ -106,7 +73,7 @@ export function clipMetaCommands(): Command[] {
         },
       ],
     }),
-    clipCommand({
+    selectedEdit({
       id: "clip.ungroup",
       shortcut: "Ctrl+Shift+G",
       titleOf: () => t("command.clip.ungroup"),
@@ -120,21 +87,19 @@ export function clipMetaCommands(): Command[] {
       },
     }),
     ...CLIP_LABELS.map((label) =>
-      clipCommand({
+      selectedEdit({
         id: `clip.color.${label}`,
         menu: false,
         titleOf: () => t("command.clip.color", { name: labelName(label) }),
         doesOf: () => t("command.clip.color.does", { name: labelName(label) }),
-        when: any,
         calls: (clips) => labelCalls(clips, label),
       }),
     ),
-    clipCommand({
+    selectedEdit({
       id: "clip.colorNone",
       menu: false,
       titleOf: () => t("command.clip.colorNone"),
       doesOf: () => t("command.clip.colorNone.does"),
-      when: any,
       calls: (clips) => labelCalls(clips, null),
     }),
   ];

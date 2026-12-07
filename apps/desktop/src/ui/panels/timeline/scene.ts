@@ -19,7 +19,7 @@ import type { ClipLabel } from "@kinetic/project";
 import type { View } from "../../look/kit/viewport-math.js";
 import { framesPx, frameX, rawFrameAtX } from "./model/frames.js";
 import { type LaneDims, type LaneLayout, lanesInY } from "./model/lanes.js";
-import { type TimelineModel, visibleClips } from "./model/model.js";
+import { groupOf, type TimelineModel, visibleClips } from "./model/model.js";
 
 /**
  * The look pick T1 A (compact): 34 px a track (`--k-tl-lane-h`), a value row 20 px when a clip is
@@ -154,7 +154,8 @@ export function timelineScene(o: SceneInput): Scene {
       end: c.end,
       ...(c.label ? { label: c.label } : {}),
       enabled: c.enabled,
-      grouped: c.group !== undefined,
+      // a group of one (its other clips deleted) is not called grouped
+      grouped: groupOf(model, c.id).length > 1,
       selected: o.selected.has(c.id),
       locked: t?.locked === true,
       x,

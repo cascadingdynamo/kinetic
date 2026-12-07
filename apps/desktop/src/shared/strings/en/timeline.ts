@@ -272,15 +272,25 @@ export const timeline = {
     slot: "label",
     note: "A clip's color label: the name of the color its Timeline body is tinted with. In the Inspector's Color Label list, the Timeline clip's accessible name and the Label Clips commands.",
   },
-  "command.clip.toggleEnabled": {
-    text: "Turn Clips Off/On",
+  "command.clip.toggleEnabled.off": {
+    text: "Turn Clips Off",
     slot: "menu",
-    note: "Command and menu item (Shift+E): turns the selected clips off (not drawn, not heard; still on the Timeline), or on again when every selected clip is off.",
+    note: "Command and menu item (Shift+E), shown while every selected clip is on: turns them off (not drawn, not heard; still on the Timeline). Its twin is Turn Clips On.",
   },
-  "command.clip.toggleEnabled.does": {
-    text: "Turns the selected clips off, or on again when all of them are off",
+  "command.clip.toggleEnabled.off.does": {
+    text: "Turns the selected clips off",
     slot: "description",
-    note: "The line under the command palette's list: what Enter does on Turn Clips Off/On.",
+    note: "The line under the command palette's list: what Enter does on Turn Clips Off.",
+  },
+  "command.clip.toggleEnabled.on": {
+    text: "Turn Clips On",
+    slot: "menu",
+    note: "Command and menu item (Shift+E), shown while any selected clip is off: turns every selected clip on (a mix of on and off goes all on, as the Inspector's mixed switch does).",
+  },
+  "command.clip.toggleEnabled.on.does": {
+    text: "Turns the selected clips on",
+    slot: "description",
+    note: "The line under the command palette's list: what Enter does on Turn Clips On.",
   },
   "command.clip.group": {
     text: "Group Clips",
