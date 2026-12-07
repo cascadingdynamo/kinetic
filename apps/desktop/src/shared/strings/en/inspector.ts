@@ -83,6 +83,16 @@ export const inspector = {
     slot: "aria",
     note: "Accessible name of the field at the top of Add Modifier's list that narrows the list of effects.",
   },
+  "inspector.modifier.noMatch": {
+    text: "No modifiers match",
+    slot: "emptyTitle",
+    note: "Shown under the find field of Add Modifier's list when no effect's name holds the typed text.",
+  },
+  "inspector.modifier.found": {
+    text: "{count, plural, one {# modifier matches} other {# modifiers match}}",
+    slot: "status",
+    note: "Read out by a screen reader as the user types in Add Modifier's find field. {count} is how many effects the list shows (1 or more).",
+  },
   "inspector.modifier.more": {
     text: "More for {name}",
     slot: "aria",

@@ -745,6 +745,22 @@ export default defineComponent<{ on: boolean; mode: string; font: string }>({
         label: "narrowed",
       });
       expect(await shown()).toEqual(["Shadow"]);
+      // the count is said; nothing matching shows a line and says it (R6)
+      const STATUS = `document.querySelector('.k-menu--filter [role="status"]')?.textContent`;
+      await a.waitFor(`${STATUS} === "1 modifier matches"`, { label: "the count said" });
+      press(a, "z");
+      await a.waitFor(`document.querySelectorAll('[role="menu"] .k-menu-item').length === 0`, {
+        label: "nothing matches",
+      });
+      expect(
+        await a.ui(`document.querySelector(".k-menu--filter .k-menu-empty")?.textContent`),
+      ).toBe("No modifiers match");
+      await a.waitFor(`${STATUS} === "No modifiers match"`, { label: "no match said" });
+      press(a, "Backspace");
+      await a.waitFor(`document.querySelectorAll('[role="menu"] .k-menu-item').length === 1`, {
+        label: "Shadow again",
+      });
+      expect(await a.ui(`!!document.querySelector(".k-menu--filter .k-menu-empty")`)).toBe(false);
       press(a, "Enter");
       await a.waitFor(`${T}.history.entries().length === ${n + 1}`, { label: "added" });
       await a.whenSettled();

@@ -561,6 +561,13 @@ textarea {
   flex: none;
   margin-bottom: var(--k-space-1);
 }
+/* nothing matches: one quiet line under the field, as the card picker's empty line */
+.k-menu-empty {
+  margin: 0;
+  padding: var(--k-space-1) var(--k-space-2);
+  color: var(--k-faint);
+  font-size: var(--k-text-sm);
+}
 .k-menu--filter > .k-menu-list {
   min-height: 0;
   overflow-y: auto;

@@ -3,7 +3,7 @@
  * text, case-blind; a group keeps its matches; separators go while a query is typed.
  */
 import { describe, expect, it } from "vitest";
-import { filterEntries, type MenuEntry } from "../../src/ui/look/kit/Menu.js";
+import { filterEntries, filterSaid, type MenuEntry } from "../../src/ui/look/kit/Menu.js";
 import type { Text } from "../../src/ui/look/kit/text.js";
 
 const item = (label: string): MenuEntry => ({ label: label as Text<"menu">, onSelect: () => {} });
@@ -29,5 +29,20 @@ describe("filterEntries", () => {
   });
   it("nothing matches: an empty list", () => {
     expect(filterEntries(list, "zz")).toEqual([]);
+  });
+});
+
+describe("filterSaid: what the find field's status says (review R6)", () => {
+  const words = {
+    noMatch: "No modifiers match" as Text<"emptyTitle">,
+    found: (count: number) => `${count} match` as Text<"status">,
+  };
+  it("nothing while the field is empty, so opening the menu says nothing", () => {
+    expect(filterSaid("", 5, words)).toBe("");
+    expect(filterSaid("  ", 5, words)).toBe("");
+  });
+  it("the count of items shown, or the no-match line", () => {
+    expect(filterSaid("lo", 2, words)).toBe("2 match");
+    expect(filterSaid("zz", 0, words)).toBe("No modifiers match");
   });
 });

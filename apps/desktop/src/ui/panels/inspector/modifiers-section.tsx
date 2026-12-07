@@ -193,6 +193,8 @@ export function ModifiersBody({
           filter={{
             label: t("inspector.modifier.findLabel"),
             placeholder: t("inspector.modifier.find"),
+            noMatch: t("inspector.modifier.noMatch"),
+            found: (count) => t("inspector.modifier.found", { count }),
           }}
           onClose={() => setAdding(null)}
           items={modifierTypes().map((type) => {

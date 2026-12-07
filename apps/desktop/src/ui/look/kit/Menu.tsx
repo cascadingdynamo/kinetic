@@ -37,7 +37,9 @@
  * the items (a kit SearchField, named by `filter.label`), which takes the focus when the menu
  * opens, however it was opened. Typing keeps the items whose label holds the text (case-blind);
  * Down goes to the first item shown, Up to the last, Enter runs the first, Escape empties the
- * field (then closes), Tab closes. The menu holds one fixed width (`--k-menu-chooser-w`), so
+ * field (then closes), Tab closes. Nothing matching shows `filter.noMatch` under the field, and a
+ * polite status says how many items show (`filter.found`), as Settings' and New Project's
+ * searches do. The menu holds one fixed width (`--k-menu-chooser-w`), so
  * filtering never changes it.
  */
 import {
@@ -59,6 +61,7 @@ import { TYPEAHEAD_MS, typeAheadIndex } from "./menu-typeahead.js";
 import { SearchField } from "./SearchField.js";
 import { Tooltip } from "./Tooltip.js";
 import { shownTip, type Text } from "./text.js";
+import { Announce } from "./VisuallyHidden.js";
 
 export interface MenuItemEntry {
   /** A command's name, the name of a thing it lists (a panel's title, a hidden tab's), or the
@@ -116,7 +119,27 @@ export interface MenuProps {
   /** The item the keyboard starts on when the menu opens from the keyboard (default 0). */
   start?: number;
   /** A search field above the items that keeps those whose label holds what is typed. */
-  filter?: { label: Text<"aria">; placeholder: Text<"placeholder"> };
+  filter?: FilterWords;
+}
+
+/** A filtered menu's words: its field's name and placeholder, the line shown when nothing
+    matches, and what its status says of the items shown (`found(count)`). */
+export interface FilterWords {
+  label: Text<"aria">;
+  placeholder: Text<"placeholder">;
+  noMatch: Text<"emptyTitle">;
+  found: (count: number) => Text<"status">;
+}
+
+/** What the find field's status says (review R6): nothing while it is empty, else how many
+    items show, or the no-match line. */
+export function filterSaid(
+  query: string,
+  count: number,
+  words: Pick<FilterWords, "noMatch" | "found">,
+): string {
+  if (query.trim() === "") return "";
+  return count === 0 ? words.noMatch : words.found(count);
 }
 
 /** The entries whose items' labels hold `query` (case-blind); a group keeps its matches,
@@ -377,6 +400,10 @@ export function Menu({
         <div id={listId} role="menu" aria-label={label} tabIndex={-1} className="k-menu-list">
           {entries}
         </div>
+        {all.length === 0 && query.trim() !== "" && (
+          <p className="k-menu-empty">{filter.noMatch}</p>
+        )}
+        <Announce>{filterSaid(query, all.length, filter)}</Announce>
       </div>
     );
   return (
