@@ -1388,6 +1388,18 @@ textarea {
   cursor: default;
 }
 
+/* On a dialog's surface (--k-panel-2, the box's own fill on a panel) the box takes the fill a
+   dialog's fields have (`.k-input`: --k-bg, --k-panel disabled), so it is seen there as it is
+   in the Inspector: the same component, height, border and corners, its edge where the value
+   starts (the Settings dialog's Video rows). */
+.k-dialog .k-inline-num--field .k-inline-num-box {
+  background: var(--k-bg);
+}
+.k-dialog .k-inline-num--field.k-inline-num--disabled .k-inline-num-box,
+.k-dialog .k-inline-num--field.k-inline-num--disabled .k-inline-num-box:hover {
+  background: var(--k-panel);
+}
+
 /* ---------- ColorField (look/kit/ColorField.tsx) ---------- */
 
 /* InlineNumber's field vocabulary: the name column, then swatch, hex box and alpha in one row of

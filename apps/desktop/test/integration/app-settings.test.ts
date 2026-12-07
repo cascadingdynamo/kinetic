@@ -1879,6 +1879,67 @@ const ROW_GRID = `(() => {
   return 'ok';
 })()`;
 
+/**
+ * "ok" when every row's value starts, to the eye, at one x (±1 px): the leftmost thing seen in
+ * the value cell, a bordered or filled box's border box (a select, a slider, a swatch, a switch)
+ * or a borderless value's first character (a number, a text), measured with a Range. A fill the
+ * same colour as the pane is not seen. Else the rows and their starts.
+ */
+const VISIBLE_STARTS = `(() => {
+  const pane = document.querySelector('[data-settings] .k-settings-pane');
+  const seen = (c) => c && c !== 'transparent' && !/rgba\\([^)]*,\\s*0\\)$/.test(c);
+  // what the pane shows behind its rows: the first fill up from it
+  let paneBg = 'transparent';
+  for (let e = pane; e && !seen(paneBg); e = e.parentElement) paneBg = getComputedStyle(e).backgroundColor;
+  const shown = (el) => {
+    for (let e = el; e && e !== pane; e = e.parentElement) {
+      const st = getComputedStyle(e);
+      if (st.visibility === 'hidden' || st.display === 'none' || st.opacity === '0') return false;
+      if (e.classList.contains('k-visually-hidden')) return false;
+    }
+    return true;
+  };
+  const starts = [];
+  for (const row of pane.querySelectorAll('.k-settings-row')) {
+    const cell = row.children[1];
+    let x = Infinity;
+    const walker = document.createTreeWalker(cell, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+    for (let n = walker.currentNode; n; n = walker.nextNode()) {
+      if (n.nodeType === Node.TEXT_NODE) {
+        const i = n.data.search(/\\S/);
+        if (i < 0 || !shown(n.parentElement)) continue;
+        const r = document.createRange();
+        r.setStart(n, i);
+        r.setEnd(n, i + 1);
+        const b = r.getBoundingClientRect();
+        if (b.width > 0) x = Math.min(x, b.left);
+        continue;
+      }
+      if (!shown(n)) continue;
+      const st = getComputedStyle(n);
+      const b = n.getBoundingClientRect();
+      if (b.width <= 1 || b.height <= 1) continue;
+      const border = parseFloat(st.borderLeftWidth) > 0 && seen(st.borderLeftColor);
+      const fill = seen(st.backgroundColor) && st.backgroundColor !== paneBg;
+      const drawn = n.matches('input[type=range]');
+      if (border || fill || drawn) x = Math.min(x, b.left);
+      if (n.matches('input:not([type=range])') && n.value) {
+        // an input's text: its padding and alignment decide where its first character is
+        const pad = parseFloat(st.paddingLeft) + parseFloat(st.borderLeftWidth);
+        const c = document.createElement('canvas').getContext('2d');
+        c.font = st.font;
+        const w = c.measureText(n.value).width;
+        const inner = b.width - pad - parseFloat(st.paddingRight) - parseFloat(st.borderRightWidth);
+        const left = st.textAlign === 'right' || st.textAlign === 'end' ? b.left + pad + inner - w : b.left + pad;
+        x = Math.min(x, left);
+      }
+    }
+    starts.push([row.querySelector('.k-settings-label')?.textContent, Math.round(x * 10) / 10]);
+  }
+  const xs = starts.map((s) => s[1]);
+  return Math.max(...xs) - Math.min(...xs) <= 1 ? 'ok' : JSON.stringify(starts);
+})()`;
+
 /** "ok" when no section name in the list is cut, or the first one cut. */
 const NAV_WHOLE = `(() => {
   for (const e of document.querySelectorAll('[data-settings] .k-seclist-title'))
@@ -1930,6 +1991,7 @@ describe("the settings row grid", () => {
             )
           ) {
             expect([id, await app.ui(ROW_GRID)]).toEqual([id, "ok"]);
+            expect([id, await app.ui(VISIBLE_STARTS)]).toEqual([id, "ok"]);
             expect([id, await app.ui(NO_OVERFLOW)]).toEqual([id, "ok"]);
           }
           await shot(app, `grid-${zoom}x-${id}`, "r3");

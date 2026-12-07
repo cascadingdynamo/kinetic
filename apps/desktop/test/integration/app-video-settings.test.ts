@@ -163,11 +163,57 @@ const LAID_OUT = {
   badgesOnFirstRow: true,
 };
 
+/**
+ * The Video section's number boxes are the kit's InlineNumber field (the Inspector's number rows:
+ * the same component and classes, the same height, border and corners) and are seen: a fill
+ * unlike the dialog's, so each box's edge is where its row's value starts (the owner,
+ * 2026-12-06). Each box as `ok`, else what differs.
+ */
+const BOXES_SEEN = `(() => {
+  const pane = document.querySelector('[data-settings] .k-settings-pane');
+  const dialogBg = getComputedStyle(pane.closest('.k-dialog-sheet') ?? pane.closest('dialog')).backgroundColor;
+  const height = (() => {
+    const probe = document.createElement('div');
+    probe.style.height = 'var(--k-num-field-h)';
+    document.body.append(probe);
+    const h = probe.getBoundingClientRect().height;
+    probe.remove();
+    return h;
+  })();
+  return [...pane.querySelectorAll('.k-inline-num-box')].map((b) => {
+    const st = getComputedStyle(b);
+    if (!b.closest('.k-inline-num.k-inline-num--field')) return 'not the kit field';
+    if (Math.abs(b.getBoundingClientRect().height - height) > 0.5) return 'height ' + b.getBoundingClientRect().height;
+    if (st.backgroundColor === dialogBg || st.backgroundColor === 'rgba(0, 0, 0, 0)') return 'not seen: ' + st.backgroundColor;
+    return 'ok';
+  });
+})()`;
+
 /** The project's length at `fps`, rescaled from `s` as a frame rate change does (#107). */
 const lengthAt = (s: Record<string, unknown>, fps: number) =>
   Math.floor(((s.durationFrames as number) * fps) / (s.fps as number) + 0.5);
 
 describe("Video settings in Settings", () => {
+  it.each([1, 2])(
+    "at Interface Size %dx the number boxes are the kit's field boxes, seen on the dialog, the disabled one too",
+    async (zoom) => {
+      const { a } = await openVideo(zoom);
+      await a.whenSettled();
+      expect(await a.ui(BOXES_SEEN)).toEqual(["ok", "ok", "ok", "ok"]);
+      // matching the final clip, the time box is disabled: still seen
+      await a.ui(`document.querySelector('.k-settings-pane .k-settings-length select').focus()`);
+      press(a, "Up");
+      await a.whenSettled();
+      expect(
+        await a.ui(
+          "window.__kineticPreview.store.getState().project.load.project.settings.durationFrames",
+        ),
+      ).toBe("fit");
+      expect(await a.ui(BOXES_SEEN)).toEqual(["ok", "ok", "ok", "ok"]);
+      await shot(a, `boxes-${zoom}x`);
+    },
+  );
+
   it("a typed width is one entry: written, nothing moves, one Ctrl+Z takes it back", async () => {
     const { file, a } = await openVideo();
     await a.whenSettled(); // nothing written since the open
