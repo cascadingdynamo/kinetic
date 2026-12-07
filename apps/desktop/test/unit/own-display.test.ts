@@ -3,8 +3,12 @@
  * apps of files running at once never share a window manager, so one app's window can't take
  * the system's focus from another's (a menu in Settings closing by itself, keys lost).
  */
-import { describe, expect, it } from "vitest";
-import { ownDisplayEnv, ownDisplayPlan } from "../integration/own-display.js";
+import { type ChildProcess, spawn } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { ownDisplayEnv, ownDisplayPlan, tiedToOwner } from "../integration/own-display.js";
 
 const KWIN = {
   KINETIC_VDISPLAY_KIND: "kwin",
@@ -64,5 +68,83 @@ describe("a test file's own display", () => {
     );
     if (!xvfb) throw new Error("no plan");
     expect(ownDisplayEnv(xvfb, "7\n")).toEqual({ DISPLAY: ":7" });
+  });
+});
+
+/**
+ * The display ends with the test file's process however that ends: vitest ends its workers
+ * without running their exit handlers, and a display left running held ~70 MB each until the
+ * whole run ended (seen: 28 at once, and the out-of-memory killer ending test apps).
+ */
+describe.skipIf(process.platform === "win32")("the display is tied to its owner", () => {
+  // a stand-in display: notes its pid, says it is up (on stdout), then runs until it is ended
+  const fake = (dir: string) => [
+    "sh",
+    "-c",
+    `echo $$ > ${join(dir, "pid")}; echo up; exec sleep 300`,
+  ];
+  const dirs: string[] = [];
+  const tempDir = () => {
+    const d = mkdtempSync(join(tmpdir(), "own-display-"));
+    dirs.push(d);
+    return d;
+  };
+  // a failed test's processes are ended too (a stand-in ends with its tie)
+  const started: ChildProcess[] = [];
+  afterEach(() => {
+    for (const c of started.splice(0)) c.kill("SIGKILL");
+    for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+  });
+  /** Resolves when every process holding the child's stdout (the stand-in among them) is gone. */
+  const allGone = (out: NodeJS.ReadableStream | null) =>
+    new Promise<void>((resolve) => out?.on("close", () => resolve()));
+
+  it("ends, and its socket files go, when the owner closes the tie", async () => {
+    const dir = tempDir();
+    const socket = join(dir, "socket");
+    writeFileSync(socket, "");
+    writeFileSync(`${socket}.lock`, "");
+    const [command = "", ...args] = fake(dir);
+    const tied = tiedToOwner(command, args, socket);
+    const child = spawn(tied.command, tied.args, { stdio: ["pipe", "pipe", "ignore"] });
+    started.push(child);
+    const gone = allGone(child.stdout);
+    await new Promise<void>((r) => child.stdout.once("data", () => r()));
+    child.stdout.resume();
+    // up, and kept up while the tie is open: the shell's own end of it must not be /dev/null
+    const pid = Number(readFileSync(join(dir, "pid"), "utf8"));
+    await new Promise((r) => setTimeout(r, 200)); // the time is the point: it stays up
+    expect(() => process.kill(pid, 0), "still running while the tie is open").not.toThrow();
+    child.stdin.end();
+    await gone;
+    expect(existsSync(socket)).toBe(false);
+    expect(existsSync(`${socket}.lock`)).toBe(false);
+  });
+
+  it("ends when the owner is killed outright (no exit handler runs)", async () => {
+    const dir = tempDir();
+    const [command = "", ...args] = fake(dir);
+    const tied = tiedToOwner(command, args, "");
+    // an owner that starts the tied display and is then killed with SIGKILL
+    const owner = spawn(
+      process.execPath,
+      [
+        "-e",
+        `const { spawn } = require("node:child_process");
+         const t = ${JSON.stringify(tied)};
+         const c = spawn(t.command, t.args, { stdio: ["pipe", "inherit", "ignore"] });
+         setInterval(() => {}, 1000);`,
+      ],
+      { stdio: ["ignore", "pipe", "ignore"] },
+    );
+    started.push(owner);
+    const gone = allGone(owner.stdout);
+    // the stand-in says it is up on the stdout it shares with the owner
+    await new Promise<void>((r) => owner.stdout.once("data", () => r()));
+    owner.stdout.resume();
+    owner.kill("SIGKILL");
+    await gone;
+    const pid = Number(readFileSync(join(dir, "pid"), "utf8"));
+    expect(() => process.kill(pid, 0)).toThrow();
   });
 });

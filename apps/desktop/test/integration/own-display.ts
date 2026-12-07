@@ -16,7 +16,6 @@
  * a second launch of one test (`launchSecond`) is on it too.
  */
 import { type ChildProcess, spawn } from "node:child_process";
-import { rmSync } from "node:fs";
 import { createConnection } from "node:net";
 import { join } from "node:path";
 
@@ -60,6 +59,33 @@ export function ownDisplayEnv(plan: OwnDisplayPlan, said: string): Record<string
   return plan.kind === "kwin" ? { WAYLAND_DISPLAY: plan.socket } : { DISPLAY: `:${said.trim()}` };
 }
 
+/**
+ * The display's command, run so that it ends with this process however that ends (pure). vitest
+ * ends a file's worker without running its exit handlers, so a display started bare outlived its
+ * file until the whole run ended (~70 MB each; 28 seen at once, and the out-of-memory killer then
+ * ended test apps). A small shell holds the read end of a pipe from this process (its stdin):
+ * when this process is gone, by any means, the pipe closes, and the shell ends the display and
+ * removes `files` (its socket and lock, "" for none). Its own exit follows the display's.
+ */
+export function tiedToOwner(
+  command: string,
+  args: string[],
+  files: string,
+): { command: string; args: string[] } {
+  const script = [
+    "files=$1; shift",
+    // a job started with & reads /dev/null, so the tie is kept on fd 4 for the watcher
+    "exec 4<&0",
+    '"$@" </dev/null 4<&- & d=$!',
+    '(cat <&4 >/dev/null; kill "$d" 2>/dev/null) & w=$!',
+    "exec 4<&-",
+    'wait "$d"',
+    'kill "$w" 2>/dev/null',
+    'if [ -n "$files" ]; then rm -f -- "$files" "$files.lock"; fi',
+  ].join("\n");
+  return { command: "sh", args: ["-c", script, "sh", files, command, ...args] };
+}
+
 /** How long the display may take to start before the launch fails (a hang bound). */
 const START_MS = 10_000;
 
@@ -77,8 +103,14 @@ async function start(): Promise<Record<string, string>> {
   const plan = ownDisplayPlan(process.env, process.pid);
   if (!plan) return {};
   const runtime = process.env.XDG_RUNTIME_DIR ?? "";
-  const child: ChildProcess = spawn(plan.command, plan.args, {
-    stdio: ["ignore", "ignore", "pipe", ...(plan.kind === "xvfb" ? (["pipe"] as const) : [])],
+  const tied = tiedToOwner(
+    plan.command,
+    plan.args,
+    plan.kind === "kwin" ? join(runtime, plan.socket) : "",
+  );
+  // stdin: the tie (never written, closed when this process ends); fd 3: Xvfb's display number
+  const child: ChildProcess = spawn(tied.command, tied.args, {
+    stdio: ["pipe", "ignore", "pipe", ...(plan.kind === "xvfb" ? (["pipe"] as const) : [])],
   });
   let err = "";
   child.stderr?.on("data", (d: Buffer) => {
@@ -92,13 +124,7 @@ async function start(): Promise<Record<string, string>> {
     err += String(e);
     gone = true;
   });
-  // it goes with this file's process (and with the run's process group if that is killed)
-  process.once("exit", () => {
-    child.kill("SIGKILL");
-    if (plan.kind === "kwin")
-      for (const f of [plan.socket, `${plan.socket}.lock`])
-        rmSync(join(runtime, f), { force: true });
-  });
+  // it goes with this file's process: the tie closes when the process ends (tiedToOwner)
   const failed = () => new Error(`this test file's own display did not start: ${err.trim()}`);
   if (plan.kind === "xvfb") {
     const fd3 = child.stdio[3];
@@ -128,7 +154,7 @@ async function start(): Promise<Record<string, string>> {
     if (await connects(path)) return ownDisplayEnv(plan, "");
     await new Promise((r) => setTimeout(r, 50)); // wait-loop
   }
-  child.kill("SIGKILL");
+  child.stdin?.end();
   throw failed();
 }
 
