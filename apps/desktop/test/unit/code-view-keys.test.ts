@@ -55,22 +55,13 @@ const CONFLICTS: Record<string, string> = {
     "editor: selects a word to the left, as every text editor does; Pan Left by a page is the Preview's",
   "Ctrl+Shift+ArrowRight":
     "editor: selects a word to the right, as every text editor does; Pan Right by a page is the Preview's",
-};
-
-/**
- * App shortcuts on navigation keys that a focused edit view lends today (CodeMirror doesn't bind
- * them on Windows or Linux), so they run the app's command while the user types code. Not
- * decided: an open question for the owner (most editors scroll by a line there).
- */
-const OPEN_QUESTIONS: Record<string, string> = {
-  "Ctrl+ArrowUp":
-    "lent: pans the Preview up; most editors scroll the code a line (owner to decide)",
-  "Ctrl+ArrowDown":
-    "lent: pans the Preview down; most editors scroll the code a line (owner to decide)",
+  // owner, 2026-12-06: in a focused code view these scroll the code, as most editors do
+  "Ctrl+ArrowUp": "editor: scrolls the code up a line (owner); Pan Up is the Preview's",
+  "Ctrl+ArrowDown": "editor: scrolls the code down a line (owner); Pan Down is the Preview's",
   "Ctrl+Shift+ArrowUp":
-    "lent: pans the Preview up by a page; CodeMirror leaves it unbound here (owner to decide)",
+    "editor: scrolls the code up a page (owner); Pan Up by a page is the Preview's",
   "Ctrl+Shift+ArrowDown":
-    "lent: pans the Preview down by a page; CodeMirror leaves it unbound here (owner to decide)",
+    "editor: scrolls the code down a page (owner); Pan Down by a page is the Preview's",
 };
 
 /** Navigation shortcuts lent on purpose: the editor has no use for them. */
@@ -102,13 +93,13 @@ describe("the code editor's keys and the app's shortcuts", () => {
       const reachable = (await appShortcuts(profile)).filter((s) => s.startsWith("Ctrl+"));
       const both = [...new Set(reachable.filter((s) => editor.has(s)))].sort();
       expect(both).toEqual(Object.keys(CONFLICTS).sort());
-      // the navigation keys it lends are the open questions and the ones lent on purpose
+      // the navigation keys it lends are only the ones lent on purpose
       const lentNav = [
         ...new Set(
           reachable.filter((s) => !editor.has(s) && NAV.test(s.split("+").at(-1) as string)),
         ),
       ].sort();
-      expect(lentNav).toEqual([...Object.keys(OPEN_QUESTIONS), ...Object.keys(LENT)].sort());
+      expect(lentNav).toEqual(Object.keys(LENT).sort());
     },
   );
 
@@ -150,6 +141,10 @@ describe("the code editor's keys and the app's shortcuts", () => {
         "End",
         "Ctrl+Home",
         "Ctrl+End",
+        "Ctrl+ArrowUp",
+        "Ctrl+ArrowDown",
+        "Ctrl+Shift+ArrowUp",
+        "Ctrl+Shift+ArrowDown",
       ]
         .map(canonicalShortcut)
         .sort(),
@@ -183,5 +178,32 @@ describe("the code editor's keys and the app's shortcuts", () => {
     expect(scroller.scrollLeft).toBeGreaterThan(left);
     run("ArrowLeft");
     expect(scroller.scrollLeft).toBe(left);
+  });
+
+  it("Ctrl+Up and Ctrl+Down scroll the code a line, with Shift a page, in either view (owner, 2026-12-06)", () => {
+    for (const keys of [READ_KEYS, EDIT_KEYS]) {
+      const scroller = {
+        scrollTop: 500,
+        scrollLeft: 0,
+        clientHeight: 200,
+        clientWidth: 300,
+        scrollHeight: 2000,
+        scrollWidth: 300,
+      };
+      const view = { scrollDOM: scroller, defaultLineHeight: 20, defaultCharacterWidth: 8 };
+      const run = (key: string) => {
+        const b = keys.find((k) => k.key === key);
+        expect(b?.run?.(view as never), key).toBe(true);
+        expect(b?.preventDefault ?? true, key).toBe(true);
+      };
+      run("Mod-ArrowDown");
+      expect(scroller.scrollTop).toBe(520);
+      run("Mod-ArrowUp");
+      expect(scroller.scrollTop).toBe(500);
+      run("Mod-Shift-ArrowDown");
+      expect(scroller.scrollTop).toBe(680);
+      run("Mod-Shift-ArrowUp");
+      expect(scroller.scrollTop).toBe(500);
+    }
   });
 });

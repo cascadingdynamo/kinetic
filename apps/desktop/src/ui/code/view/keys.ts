@@ -9,7 +9,8 @@
  * sets are listed in apps/desktop/test/unit/code-view-keys.test.ts.
  *
  * A read view takes Ctrl+A (select all, within the code) and the keys that scroll it (it has no
- * caret: `READ_KEYS`); Space and the app's other keys stay the app's.
+ * caret: `READ_KEYS`); Space and the app's other keys stay the app's. Both views take Ctrl+Up and
+ * Ctrl+Down (with Shift, a page) to scroll the code (owner, 2026-12-06).
  */
 import {
   defaultKeymap,
@@ -49,18 +50,8 @@ const ESCAPE: KeyBinding = {
   run: (v) => simplifySelection(v) || temporarilySetTabFocusMode(v),
 };
 
-/** An edit view's keys, in the order they are tried. */
-export const EDIT_KEYS: readonly KeyBinding[] = [
-  ESCAPE,
-  ...HISTORY_KEYS,
-  ...defaultKeymap,
-  ...historyKeymap,
-  ...foldKeymap,
-  indentWithTab,
-];
-
-/** Scrolls a read view's code: `dy`/`dx` in its scroller's pixels (clamped by the browser in a
-    real view, here too). */
+/** Scrolls a view's code: `dy`/`dx` in its scroller's pixels (clamped by the browser in a
+    real view, here too). Never moves the cursor. */
 const scrollBy =
   (by: (v: EditorView, el: HTMLElement) => { top?: number; left?: number }): Command =>
   (v) => {
@@ -73,6 +64,36 @@ const scrollBy =
   };
 /** A page: the scroller's height less a line, so the line at the edge stays in sight. */
 const page = (v: EditorView, el: HTMLElement) => el.clientHeight - v.defaultLineHeight;
+
+/**
+ * Ctrl+Up and Ctrl+Down scroll the code a line, Ctrl+Shift+Up and Ctrl+Shift+Down a page, in a
+ * focused view of either mode, without moving the cursor (owner, 2026-12-06: as most editors
+ * do; the Preview's pan keys stay the Preview's outside the code).
+ */
+const CTRL_SCROLL_KEYS: readonly KeyBinding[] = [
+  { key: "Mod-ArrowUp", run: scrollBy((v, el) => ({ top: el.scrollTop - v.defaultLineHeight })) },
+  {
+    key: "Mod-ArrowDown",
+    run: scrollBy((v, el) => ({ top: el.scrollTop + v.defaultLineHeight })),
+  },
+  { key: "Mod-Shift-ArrowUp", run: scrollBy((v, el) => ({ top: el.scrollTop - page(v, el) })) },
+  {
+    key: "Mod-Shift-ArrowDown",
+    run: scrollBy((v, el) => ({ top: el.scrollTop + page(v, el) })),
+  },
+];
+
+/** An edit view's keys, in the order they are tried. */
+export const EDIT_KEYS: readonly KeyBinding[] = [
+  ESCAPE,
+  ...HISTORY_KEYS,
+  ...CTRL_SCROLL_KEYS,
+  ...defaultKeymap,
+  ...historyKeymap,
+  ...foldKeymap,
+  indentWithTab,
+];
+
 /** A step sideways: a few characters, as the arrows scroll a page. */
 const STEP_CHARS = 4;
 
@@ -99,4 +120,5 @@ export const READ_KEYS: readonly KeyBinding[] = [
   { key: "End", run: scrollBy((_v, el) => ({ top: el.scrollHeight })) },
   { key: "Mod-Home", run: scrollBy(() => ({ top: 0, left: 0 })) },
   { key: "Mod-End", run: scrollBy((_v, el) => ({ top: el.scrollHeight })) },
+  ...CTRL_SCROLL_KEYS,
 ];
