@@ -28,7 +28,8 @@
  * the name shown): Tab focuses it with the value selected, so typing replaces it; arrows step;
  * Enter keeps what was typed, Esc puts the value back; a click away keeps a valid entry. After
  * a click opened it, Enter and Esc give the focus back to where it was. `mixed` shows a dash
- * (several values): typing sets them all. `disabled` dims it and takes it out of the Tab order.
+ * (several values): typing sets them all; an arrow or a scrub moves each by the same amount
+ * (`onCommit`'s `by`), and the dash stays while it scrubs. `disabled` dims it and takes it out of the Tab order.
  *
  * Both forms hold their width for `chars` characters (default: the widest of min and max at the
  * field's decimals), so no value moves anything. For a settings-style form field, use
@@ -57,6 +58,8 @@ import { clampNumber, parseNumber } from "./NumberField.js";
 import {
   BOX_SCRUB_PX,
   decimalsOf,
+  distanceScrub,
+  fieldKeyStep,
   fieldKeyValue,
   formatNumber,
   reservedChars,
@@ -82,8 +85,10 @@ interface SharedProps {
       and rounded to `decimals` after. */
   parse?: (text: string) => number | undefined;
   /** A new value was entered (only called when it differs; a mixed field always calls it). On a
-      mixed field an arrow step or a scrub also gives `by`, how far it moved the value shown:
-      the owner moves each of its values by that much (a dash has no one value to step from). */
+      mixed field an arrow step or a scrub also gives `by`, how far it moved them: the step or the
+      scrub's distance, unclamped and measured from none of the values (a dash has no one value
+      to step from), so the owner moves each of its values by that much and keeps each in
+      min..max itself; `value` is then the first value moved, for show only. */
   onCommit: (value: number, by?: number) => void;
   /** The editor opened (or closed): a player pauses here, a layout can make room. */
   onEditingChange?: (editing: boolean) => void;
@@ -522,17 +527,22 @@ function InlineNumberField(props: InlineNumberFieldProps) {
     typedFirst = false,
   ) => {
     const startedMixed = mixed && !typedFirst;
+    // several values: the scrub counts its distance, unclamped (each value is kept in min..max
+    // by the owner), and the dash stays (review R1)
+    const start = startedMixed ? distanceScrub(range) : { ...range, value: from };
     const g = startScrub(
-      { value: from, ...range, threshold, x: e.clientX, restoreOnCancel: !startedMixed },
+      { ...start, threshold, x: e.clientX, restoreOnCancel: !startedMixed },
       {
         onStart: () => {
           setScrubbing(true);
           onGestureStart?.();
         },
         onValue: (n) => {
-          setLive(n);
-          // several values each move by the scrub's distance
-          onCommit(n, startedMixed ? n - from : undefined);
+          if (startedMixed) onCommit(clampNumber(from + n, min, max), n);
+          else {
+            setLive(n);
+            onCommit(n);
+          }
         },
         onEnd: (committed) => {
           abortScrub.current = null;
@@ -719,15 +729,19 @@ function InlineNumberField(props: InlineNumberFieldProps) {
             // Once something is typed, Left, Right, Home and End move the caret.
             if (draft !== null && CARET_KEYS.has(e.key)) return;
             const typed = draft === null ? undefined : readEntry(draft, min, max, parse, keep);
-            const n = fieldKeyValue(e.key, e, typed ?? value, range);
+            // a step on several values moves each by the step, measured from none of them
+            // (review R1); Home and End go to an end, for all
+            const by = mixed && typed === undefined ? fieldKeyStep(e.key, e, range) : undefined;
+            const n =
+              by !== undefined
+                ? clampNumber(value + by, min, max)
+                : fieldKeyValue(e.key, e, typed ?? value, range);
             if (n === undefined) return;
             e.preventDefault();
             setDraft(null);
             setInvalid(false);
             reselect.current = true;
-            // a step on several values moves each (Home and End go to an end, for all)
-            const steps = mixed && typed === undefined && e.key !== "Home" && e.key !== "End";
-            commit(n, steps ? n - value : undefined);
+            commit(n, by);
           }}
         />
         {unitCut && unit ? (

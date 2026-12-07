@@ -478,6 +478,40 @@ export default defineComponent<{ on: boolean; mode: string; font: string }>({
     expect(clipOf(file, "s1").asset).toBe("boop");
   });
 
+  it("an arrow on mixed values moves every clip, though the first is at an end (R1)", async () => {
+    const { a, file } = await openCopy((doc) => {
+      const assets = doc.assets as Record<string, unknown>[];
+      assets.push({ id: "beep", type: "audio", path: "assets/beep.wav" });
+      (doc.tracks as unknown[]).push({
+        id: "music",
+        name: "Music",
+        kind: "audio",
+        clips: [
+          { id: "s1", asset: "beep", from: 0, duration: 30, volume: 2 },
+          { id: "s2", asset: "beep", from: 40, duration: 30, volume: 0.5 },
+        ],
+      });
+    });
+    await select(a, ["s1", "s2"]);
+    const VOL = numberInput("inspector.audio", "Volume");
+    await a.waitFor(`${VOL}?.value === "–"`, { label: "a mixed Volume" });
+    await a.whenSettled();
+    const volumes = () => [clipOf(file, "s1").volume, clipOf(file, "s2").volume];
+    const n = (await a.ui(`${T}.history.entries().length`)) as number;
+    await clickOn(a, { js: `${VOL}.closest(".k-inline-num-box")` });
+    await a.waitFor(`document.activeElement === ${VOL}`, { label: "Volume focused" });
+    // the first clip is at its 200% end: it stays there, the other moves one step
+    press(a, "Up");
+    await a.waitFor(`${T}.history.entries().length === ${n + 1}`, { label: "one entry" });
+    await a.whenSettled();
+    expect(volumes()).toEqual([2, 0.51]);
+    // Shift steps ten from each clip's own value, not what the first clip had room for
+    press(a, "Down", ["shift"]);
+    await a.whenSettled();
+    expect(volumes()).toEqual([1.9, 0.41]);
+    press(a, "Escape");
+  });
+
   it("folds: a header folds its section; Alt folds them all, the clicked header stays put; each kind remembers", async () => {
     // a short window: the sections overflow the panel, so the list can scroll
     const { a } = await openCopy(undefined, [1400, 640]);
