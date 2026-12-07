@@ -16,6 +16,7 @@ import { ariaKeyShortcuts } from "../../src/ui/look/kit/Tooltip.js";
 import { registerPlaybackCommands } from "../../src/ui/panels/preview/commands.js";
 import { percentUnit } from "../../src/ui/settings/text.js";
 import { useStore } from "../../src/ui/store.js";
+import { acrossIpc } from "../helpers/across-ipc.js";
 
 const offs: (() => void)[] = [];
 afterEach(() => {
@@ -93,8 +94,7 @@ describe("key names", () => {
 });
 
 describe("the editor's failures (E18)", () => {
-  const over = (e: Error) =>
-    new Error(`Error invoking remote method 'project:openInEditor': Error: ${e.message}`);
+  const over = (e: Error) => acrossIpc(e, "project:openInEditor");
 
   it("are said from main's code, in the window's language, after IPC", () => {
     const failed = over(

@@ -17,6 +17,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { CodedError } from "../../src/shared/coded-error.js";
+import { acrossIpc } from "../helpers/across-ipc.js";
 import { expectSamePx } from "../helpers/same-px.js";
 import {
   ANIMATIONS_DONE,
@@ -143,6 +145,51 @@ describe("checks", () => {
       `window.kinetic.project.openInEditor("project.json", 0).then(() => "opened", (e) => e.message)`,
     )) as string;
     expect(bad).toContain("line");
+  });
+
+  it("an editor that won't start: the warn toast with Open Settings, no application failure (#322)", async () => {
+    const { a } = await open("problems");
+    // Electron's real wrapper is what the unit tests' acrossIpc builds, a class's own name kept
+    const real = (await a.ui(
+      `window.kinetic.project.openInEditor("components/Missing.ts", 1).then(() => "opened", (e) => e.message)`,
+    )) as string;
+    const english = real.slice(real.indexOf("\n") + 1);
+    expect(real).toBe(
+      acrossIpc(
+        new CodedError("missing", { file: "components/Missing.ts" }, english),
+        "project:openInEditor",
+      ).message,
+    );
+
+    const missing = join(temp(), "no-such-editor");
+    await a.ui(
+      `window.kinetic.settings.set("machine", "kinetic.editing.editorCommand", ${JSON.stringify(`"${missing}" {file}`)})`,
+    );
+    const row = "[data-check-group=c1] [data-check=draw-threw] button";
+    await vi.waitFor(
+      async () => expect(await a.ui(`!!document.querySelector('${row}')`)).toBe(true),
+      { timeout: OPEN_WAIT_MS },
+    );
+    // only the click's toast (the launch may have raised the Compact layout's)
+    await a.ui("window.__kineticPreview.store.setState({ toasts: [] })");
+    await a.ui(`document.querySelector('${row}').click()`);
+    await vi.waitFor(async () => expect(await a.ui(`${STORE}.toasts.length`)).toBe(1), {
+      timeout: INPUT_WAIT_MS,
+    });
+    expect(
+      await a.ui(
+        `(({ text, tone, actions }) => ({ text, tone, actions: actions?.map((x) => x.label) }))(${STORE}.toasts[0])`,
+      ),
+    ).toEqual({
+      text: "Couldn't start the editor (no-such-editor). Check Editor Command in Settings.",
+      tone: "warn",
+      actions: ["Open Settings"],
+    });
+    // The user's own setup, not an application failure: main's English goes to Output (the
+    // failure branch, which logs "command failed" to diagnostics, adds no Output line)
+    expect(await a.ui("window.__kineticTest.output()")).toContain(
+      `Couldn't start ${missing}. Check the editor command in Settings.`,
+    );
   });
 
   it("the Checks panel title, empty state and status text", async () => {

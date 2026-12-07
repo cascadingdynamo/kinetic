@@ -10,6 +10,7 @@ import {
   publicOperationTypes,
   type Refusal,
 } from "@kinetic/project";
+import { ipcMessage } from "../../shared/project-error.js";
 import type { ApiRefusal } from "../extension-api/index.js";
 import { copyList } from "../extension-host/copy-list.js";
 
@@ -31,7 +32,8 @@ export const badLabel = (owner: string): Refusal => ({
 /** A batch that failed past the checks (the bridge, main), as a refusal. */
 export const batchFailed = (e: unknown): Refusal => ({
   code: "batch.failed",
-  message: `The change failed: ${e instanceof Error ? e.message : String(e)}`,
+  // main's words, without Electron's wrapper and the thrown class's name
+  message: `The change failed: ${ipcMessage(e)}`,
 });
 
 /** The most calls one `applyOperations` batch may hold. */
