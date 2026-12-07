@@ -318,6 +318,7 @@ let latestWrite = 0;
 let queue: Promise<unknown> = Promise.resolve();
 const listeners = new Set<() => void>();
 const appliedListeners = new Set<(call: OperationCall) => void>();
+const editingListeners = new Set<(e: Editing) => void>();
 let chooser: ConflictChooser = async () => false;
 
 /** A batch the page shows that main hasn't answered yet. */
@@ -357,11 +358,13 @@ let gesture: Gesture | undefined;
 let nextGesture = 1;
 const gestureListeners = new Set<() => void>();
 
-/** The one way `gesture` changes: its listeners hear each start and end (`subscribeGesture`). */
+/** The one way `gesture` changes: its listeners hear each start and end (`subscribeGesture`),
+    and Live Checks hears each end (`subscribeEditing`). */
 function setGesture(next: Gesture | undefined): void {
   const was = gesture !== undefined;
   gesture = next;
   if (was !== (next !== undefined)) notifyAll(gestureListeners, "gesture");
+  if (was && next === undefined) tellEditing({ kind: "end" });
 }
 
 /** A change the page shows that main couldn't write (a disk error), oldest first: its batch stays
@@ -526,10 +529,46 @@ function withGesture(doc: ProjectDoc | undefined): ProjectDoc | undefined {
   return r.doc;
 }
 
-/** Shows the document: every unanswered batch, and the gesture's preview on top. */
-function show(): void {
-  const doc = withGesture(top());
+/** Shows the document: every unanswered batch, and the gesture's preview on top. Returns the
+    document under the preview and the one shown. */
+function show(): { under: ProjectDoc | undefined; shown: ProjectDoc | undefined } {
+  const under = top();
+  const doc = withGesture(under);
   if (doc) useStore.getState().showDocument(doc);
+  return { under, shown: doc };
+}
+
+// ---- what you are editing ----
+
+/**
+ * What you are editing, as the page shows it (Live Checks' grace, #15: what it finds on these
+ * clips waits until the edit settles). `gesture`: a gesture's preview shows, touching `clips`
+ * (all it touched since it began); `end`: the gesture was committed or cancelled; `change`: a
+ * change you asked (not a gesture's) shows, touching `clips`. Never for agents' or other
+ * programs' changes, nor for Undo and Redo; a change of no clip (a setting) tells nothing.
+ */
+export type Editing =
+  | { kind: "gesture"; clips: readonly string[] }
+  | { kind: "change"; clips: readonly string[] }
+  | { kind: "end" };
+
+/** The clips whose values differ from `before` to `after`, each once, in id order. */
+function clipsChanged(before: ProjectDoc | undefined, after: ProjectDoc | undefined): string[] {
+  if (!before || !after || before === after) return [];
+  const ids = new Set<string>();
+  for (const v of touchedValues(before, after)) if ("path" in v && v.clip) ids.add(v.clip);
+  return [...ids].sort();
+}
+
+function tellEditing(e: Editing): void {
+  if (e.kind !== "end" && e.clips.length === 0) return;
+  notifyAll(editingListeners, "history editing", e);
+}
+
+/** Calls `fn` with what you are editing (`Editing`); returns the unsubscribe function. */
+export function subscribeEditing(fn: (e: Editing) => void): Unregister {
+  editingListeners.add(fn);
+  return () => editingListeners.delete(fn);
 }
 
 /** Runs each unanswered batch again from `base` (after a payload or a refusal). */
@@ -853,7 +892,13 @@ function runBatch(calls: OperationCall[], o: BatchOptions, strict: boolean): Pro
   if (gesture && gesture.id !== o.gesture) endGestureFirst();
   // the gesture's ids go with its commit, so the write makes the ids the preview showed
   const ids = o.gesture !== undefined && gesture?.id === o.gesture ? gesture.ids : [];
-  if (o.gesture !== undefined && gesture?.id === o.gesture) setGesture(undefined);
+  const ends = o.gesture !== undefined && gesture?.id === o.gesture;
+  if (ends) setGesture(undefined);
+  // your own change (not a gesture's end): Live Checks waits on its clips (`subscribeEditing`)
+  const tell = (p: Pending) => {
+    if (!ends && trackOfBatch(o) === "you")
+      tellEditing({ kind: "change", clips: clipsChanged(p.before, p.after) });
+  };
   if (calls.length === 0) {
     show();
     return Promise.resolve({ ok: true });
@@ -866,9 +911,11 @@ function runBatch(calls: OperationCall[], o: BatchOptions, strict: boolean): Pro
   // never shows the document from before the drag between its last preview and its commit
   // (behind an undo or redo still queued, whose effect isn't known yet, it shows in turn)
   const early = flipsQueued === 0 ? runOptimistic(calls, ids) : undefined;
+  if (early) tell(early);
   return enqueue(async (): Promise<Outcome> => {
     if (mine !== era) return { ok: false };
     const shown = early ?? runOptimistic(calls, ids);
+    if (!early) tell(shown);
     if (strict && !shown.after) {
       settle(shown, false);
       return { ok: false, refusal: shown.problem ? pageRefusal(shown.problem) : NO_PROJECT };
@@ -1112,7 +1159,8 @@ function endGestureFirst(): void {
 export function previewGesture(id: GestureId, calls: OperationCall[]): void {
   if (gesture?.id !== id) return;
   gesture.calls = calls;
-  show();
+  const { under, shown } = show();
+  tellEditing({ kind: "gesture", clips: clipsChanged(under, shown) });
 }
 
 /** Ends the gesture with one write of its last preview (nothing when it never moved). */

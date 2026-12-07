@@ -62,7 +62,7 @@ export const CLI_COMMANDS: CliCommand[] = [
     usage: "validate <dir> [--json]",
     summary: "Check a project: project.json, component code, props and assets.",
     notes: [
-      "Builds the components and validates every clip's props against their schemas, the same way a render does, without drawing a frame. Problems are grouped by file, with `file:line:col` where known and the JSON path of the value otherwise. Warnings do not fail the command.",
+      "Builds the components and validates every clip's props against their schemas, the same way a render does, without drawing a frame. Problems are grouped by file, with `file:line:col` where known and the JSON path of the value otherwise. Warnings and suggestions do not fail the command. A suggestion (`literal-in-draw`) names a fixed color, drawn text or number in a component's `draw` that each clip could set if it were a prop.",
     ],
     positionals: [DIR],
     options: [JSON_OPTION],
@@ -360,14 +360,18 @@ export function formatProblems(problems: Problem[]): string {
     const file = p.file ?? "project.json";
     byFile.set(file, [...(byFile.get(file) ?? []), p]);
   }
-  const rank = (p: Problem) => (p.severity === "error" ? 0 : 1);
+  const RANK = { error: 0, warning: 1, suggestion: 2 } as const;
+  const rank = (p: Problem) => RANK[p.severity];
   const lines: string[] = [];
   for (const file of [...byFile.keys()].sort()) {
     lines.push(file);
     for (const p of [...(byFile.get(file) ?? [])].sort((a, b) => rank(a) - rank(b))) {
       const loc = p.line !== undefined ? `${file}:${p.line}:${p.column ?? 1}` : file;
       const where = p.path.length > 0 ? `  ${jsonPath(p.path)}` : "";
-      lines.push(`  ${p.severity.padEnd(7)}  ${loc}${where}  ${p.message} (${p.code})`);
+      // a muted one is listed too, marked with its reason (#15): agents see it and respect it
+      const target = p.clipId !== undefined ? `clip ${p.clipId}` : `file ${file}`;
+      const muted = p.muted ? `, muted for ${target}: ${p.muted.reason}` : "";
+      lines.push(`  ${p.severity.padEnd(7)}  ${loc}${where}  ${p.message} (${p.code}${muted})`);
     }
   }
   return lines.join("\n");

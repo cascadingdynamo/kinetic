@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { withMutesBack, withoutGoneMutes } from "./clip-mutes.js";
 import { findTrack, idField, noTrack } from "./clips.js";
 import type { Operation } from "./types.js";
 
@@ -7,13 +8,14 @@ export interface RemoveTrackPayload {
 }
 
 /**
- * Removes a track and its clips (a locked track is refused by the shared lock rule). The inverse
- * adds it back as it was, at its place.
+ * Removes a track and its clips (a locked track is refused by the shared lock rule), with their
+ * muted checks (`clip-mutes.ts`). The inverse adds it back as it was, at its place, and the muted
+ * checks with it.
  */
 export const removeTrack: Operation<RemoveTrackPayload> = {
   type: "removeTrack",
   about: {
-    summary: "Removes a track with its clips. Undo puts it back.",
+    summary: "Removes a track with its clips and the checks muted for them. Undo puts it all back.",
     whenToUse:
       "To remove a track and every clip on it. To hide it but keep it use setTrackMeta with hidden.",
     verify: { kind: "frames", why: "Render the frames its clips covered." },
@@ -32,11 +34,14 @@ export const removeTrack: Operation<RemoveTrackPayload> = {
 
   apply(doc, p) {
     const { ti } = findTrack(doc, p.track) as NonNullable<ReturnType<typeof findTrack>>;
-    return { ...doc, tracks: (doc.tracks as unknown[]).filter((_, i) => i !== ti) };
+    return withoutGoneMutes(doc, {
+      ...doc,
+      tracks: (doc.tracks as unknown[]).filter((_, i) => i !== ti),
+    });
   },
 
-  invert(before, p) {
+  invert(before, p, after) {
     const { track, ti } = findTrack(before, p.track) as NonNullable<ReturnType<typeof findTrack>>;
-    return { type: "addTrack", payload: { track, index: ti } };
+    return withMutesBack(before, after, { type: "addTrack", payload: { track, index: ti } });
   },
 };

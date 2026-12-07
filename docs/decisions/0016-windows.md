@@ -60,4 +60,4 @@ Checked with the spike's integration test (two launches: the harness's off-scree
 - The CodeMirror 6 editor in a child document and IME there are unchecked: M3 Task 48's first test mounts an `EditorView` in a child window (with CM's `root` option if needed) and types with IME composition there.
 - The brief's "mirror a store slice" seam is not built; if the model is ever flipped (see above), plan Tasks 3, 5 and 10 change and a mirror task comes before Task 5.
 - The machine fact `windowPlace` made kineticApi 0.6.0 on this branch, as `feat/m3-operations` and `feat/m3-inspector` did with other members: whichever reaches main first keeps 0.6.0, and each later one takes the next minor at its merge with main.
-  Outcome: main reached 0.6.0 (`project.unsaved`) and 0.7.0 (editing, M3 Task 30) first, so `windowPlace` is kineticApi 0.8.0.
+  Outcome: main reached 0.6.0 (`project.unsaved`), 0.7.0 (editing, M3 Task 30) and 0.8.0 (Live Checks' suggestions, kinds and check titles, #311) first, so `windowPlace` is kineticApi 0.9.0.

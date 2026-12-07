@@ -7,6 +7,13 @@ export {
   verifyOf,
 } from "./change-result.js";
 export {
+  componentHints,
+  drawLiterals,
+  type LiteralHint,
+  type LiteralKind,
+  literalHintMessage,
+} from "./component-hints.js";
+export {
   aspectLabel,
   findFormat,
   VIDEO_FORMATS,
@@ -39,6 +46,21 @@ export {
   V1_COLLIDING_KEYS,
   V2_COLLIDING_KEYS,
 } from "./migrate.js";
+export {
+  canMute,
+  checkIdOf,
+  goneClipTargets,
+  idleMutes,
+  MUTED_CLIP_GONE,
+  type MutableFinding,
+  type MuteEntry,
+  type MuteTarget,
+  markMuted,
+  mutedReason,
+  muteEntries,
+  muteTargetOf,
+  sameTarget,
+} from "./muted.js";
 export { registryOf } from "./operations/clips.js";
 export {
   type AddAssetPayload,
@@ -101,6 +123,7 @@ export {
   type RestoreAssetPayload,
   type RestoreMembersPayload,
   type RestorePrefPayload,
+  type RestoreRemovedPayload,
   type RestoreTimingPayload,
   type RestoreValuePayload,
   type RestoreValuesPayload,
@@ -119,6 +142,7 @@ export {
   restoreAsset,
   restoreMembers,
   restorePref,
+  restoreRemoved,
   restoreTiming,
   restoreTimingCall,
   restoreValue,
@@ -180,6 +204,7 @@ export {
   type ClipLabel,
   type Modifier,
   type MutedCheck,
+  type MutedFileCheck,
   type Project,
   projectSchema,
   type Settings,

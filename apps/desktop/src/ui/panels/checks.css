@@ -7,6 +7,8 @@
 .k-checks-summary {
   display: flex; /* no text line around the badges: their height never depends on the counts */
   align-items: center;
+  justify-content: space-between;
+  gap: var(--k-space-2);
   margin: 0;
   padding: var(--k-space-2) var(--k-space-3);
   border-bottom: var(--k-line-w) solid var(--k-line);
@@ -29,8 +31,30 @@
   font-size: var(--k-text-xs);
   font-weight: var(--k-weight-strong);
 }
+/* The bar's tools (the filter menu): at its end, a fixed size, never moved by the counts. */
+.k-checks-tools {
+  display: flex;
+  flex: none;
+  align-items: center;
+}
 .k-check {
+  position: relative;
   border-bottom: var(--k-line-w) solid var(--k-line);
+}
+/* The mute button sits over the end of the row, in room every row keeps (rows without one too),
+   so the text wraps the same with it or without it and nothing moves when it comes or goes. */
+.k-check-act {
+  position: absolute;
+  top: var(--k-space-1);
+  right: var(--k-space-2);
+}
+/* A muted row (listed only when the filter asks): the words fade, the badge and button stay. */
+.k-check--muted .k-check-message {
+  color: var(--k-dim);
+}
+.k-checks-mute-message {
+  margin: 0 0 var(--k-space-3);
+  overflow-wrap: anywhere;
 }
 .k-check-row {
   display: flex;
@@ -38,6 +62,7 @@
   gap: var(--k-space-2);
   width: 100%;
   padding: var(--k-space-2) var(--k-space-3);
+  padding-right: calc(var(--k-space-5) + var(--k-space-3));
   border: 0;
   background: transparent;
   text-align: left;

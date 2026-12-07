@@ -250,7 +250,7 @@ describe("rebaseCalls", () => {
       expect(REBASE[t], t).not.toBe("frameless");
     }
     // the internal ones that take clips out, by hand
-    for (const t of ["replaceClips", "replaceDocument", "removeTrack"])
+    for (const t of ["replaceClips", "replaceDocument", "removeTrack", "restoreRemoved"])
       expect(TAKES_CLIPS_OUT.has(t), t).toBe(true);
   });
 
@@ -346,6 +346,30 @@ describe("rebaseCalls", () => {
     ).toBeNull();
     // one that names another clip is left as it is
     const other: OperationCall = { type: "removeClip", payload: { clip: "c1" } };
+    expect(rebaseCalls([other], shifts)).toEqual([other]);
+  });
+
+  it("restoreRemoved follows a move by its call's own rule; the checks it puts back stay", () => {
+    const shifts = new Map([["c2", 10]]);
+    const checks = [{ name: "checks", value: { muted: [] }, index: 0 }];
+    const wrap = (call: OperationCall): OperationCall => ({
+      type: "restoreRemoved",
+      payload: { call, checks },
+    });
+    const clip = { id: "c2", type: "Text", from: 60, duration: 30, props: {} };
+    const add: OperationCall = { type: "addClip", payload: { track: "t1", clip } };
+    const moved = (rebaseCalls([add], shifts) ?? [])[0] as OperationCall;
+    expect((moved.payload as { clip: { from: number } }).clip.from).toBe(70);
+    expect(rebaseCalls([wrap(add)], shifts)).toEqual([wrap(moved)]);
+    // its call takes the moved clip out, or names it in a whole track: never followed
+    const out: OperationCall = { type: "replaceClips", payload: { remove: ["c2"], put: [] } };
+    expect(rebaseCalls([wrap(out)], shifts)).toBeNull();
+    const track = { id: "t9", kind: "visual", clips: [clip] };
+    expect(
+      rebaseCalls([wrap({ type: "addTrack", payload: { track, index: 0 } })], shifts),
+    ).toBeNull();
+    // another clip's: as it is
+    const other = wrap({ type: "addClip", payload: { track: "t1", clip: { ...clip, id: "c9" } } });
     expect(rebaseCalls([other], shifts)).toEqual([other]);
   });
 

@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 3,
+  "settings": { "width": 1080, "height": 1920, "fps": 30, "durationFrames": 60, "background": "#101018" },
+  "assets": [],
+  "tracks": [
+    {
+      "id": "t1",
+      "name": "Main",
+      "kind": "visual",
+      "clips": [
+        { "id": "c1", "component": "Rect", "from": 0, "duration": 30, "props": {}, "transform": { "wobble": 1 } },
+        { "id": "c2", "component": "Rect", "from": 30, "duration": 30, "props": {}, "transform": { "jiggle": 2 } }
+      ]
+    }
+  ]
+}

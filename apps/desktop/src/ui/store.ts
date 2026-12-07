@@ -10,6 +10,7 @@ import type { ProjectPayload } from "../shared/bridge.js";
 import { EMPTY_SELECTION, type ProjectSelection, pruneSelection } from "../shared/selection.js";
 import { t } from "../shared/strings/index.js";
 import type { LoadPayload } from "../worker/protocol.js";
+import { ALL_CHECKS, type ChecksFilter } from "./checks/filter.js";
 import type { ToastAction, ToastTone } from "./look/kit/Toast.js";
 import type { Text } from "./look/kit/text.js";
 import { MAIN_WINDOW, onWindowClosed, runningInWindow, uiWindowOf } from "./window-scope.js";
@@ -71,12 +72,19 @@ export interface StoreState {
       components, fonts/images that don't decode). Cleared by every payload. Show
       `allProblems(state)`, not either list alone. */
   workerProblems: Problem[];
+  /** The open project's first full check pass is in: the preview worker answered its first load
+      (or failed to), or it is never drawn (a newer Kinetic's). Until then an entry of the muted
+      checks that nothing reports is not yet known to be idle. Reset by open and close only, so a
+      reload keeps what is known. */
+  checksSettled: boolean;
   clipErrors: ClipError[];
   playback: PlaybackState;
   /** The Preview's view: the zoom ("fit", or 1 = one video pixel per device pixel) and the pan,
       as the video point at the centre of the picture's box (null: the video's centre). */
   view: { zoom: "fit" | number; center: { x: number; y: number } | null; safeZones: SafeZonesView };
   toasts: ToastItem[];
+  /** Live Checks' filters (view state, `checks/filter.ts`): which rows it lists. */
+  checksFilter: ChecksFilter;
   /** What is selected (`ui/selection.ts` reads and sets it): never an id the shown document
       lacks. Every document change drops the ids it removed; open and close empty it. */
   selection: ProjectSelection;
@@ -89,6 +97,8 @@ export interface StoreState {
   showDocument(doc: unknown): void;
   /** The worker's problems for `load`; dropped if `load` is no longer the current project's. */
   setWorkerProblems(load: LoadPayload, problems: Problem[]): void;
+  /** The worker couldn't load `load`: its check pass is over all the same (`checksSettled`). */
+  settleChecks(load: LoadPayload): void;
   /** Back to no project open (the user closed it). */
   closeProject(): void;
   setFrame(n: number): void;
@@ -101,6 +111,7 @@ export interface StoreState {
   setZoom(z: "fit" | number): void;
   setCenter(c: { x: number; y: number } | null): void;
   setSafeZones(patch: Partial<SafeZonesView>): void;
+  setChecksFilter(patch: Partial<ChecksFilter>): void;
   setClipErrors(e: ClipError[]): void;
   setDropping(b: boolean): void;
   toast(text: Text<"toast">, tone?: ToastTone, actions?: ToastAction[], key?: string): void;
@@ -190,10 +201,12 @@ export const useStore = create<StoreState>()((set, get) => ({
   project: null,
   problems: [],
   workerProblems: [],
+  checksSettled: false,
   clipErrors: [],
   playback: INITIAL_PLAYBACK,
   view: { zoom: "fit", center: null, safeZones: { set: null, viewer: null, crop: true } },
   toasts: [],
+  checksFilter: ALL_CHECKS,
   selection: EMPTY_SELECTION,
   opens: 0,
 
@@ -208,6 +221,7 @@ export const useStore = create<StoreState>()((set, get) => ({
         problems: p.problems,
         workerProblems: [],
         clipErrors: [],
+        ...(p.reason === "open" ? { checksSettled: load.readOnly !== undefined } : {}),
         playback:
           p.reason === "open"
             ? { ...INITIAL_PLAYBACK, loop: s.playback.loop }
@@ -258,7 +272,12 @@ export const useStore = create<StoreState>()((set, get) => ({
 
   setWorkerProblems(load, problems) {
     if (get().project?.load !== load) return;
-    set({ workerProblems: problems });
+    set({ workerProblems: problems, checksSettled: true });
+  },
+
+  settleChecks(load) {
+    if (get().project?.load !== load || get().checksSettled) return;
+    set({ checksSettled: true });
   },
 
   closeProject() {
@@ -266,6 +285,7 @@ export const useStore = create<StoreState>()((set, get) => ({
       project: null,
       problems: [],
       workerProblems: [],
+      checksSettled: false,
       clipErrors: [],
       playback: { ...INITIAL_PLAYBACK },
       selection: EMPTY_SELECTION,
@@ -323,6 +343,10 @@ export const useStore = create<StoreState>()((set, get) => ({
   setCenter(center) {
     set((s) => ({ view: { ...s.view, center } }));
   },
+  setChecksFilter(patch) {
+    set((s) => ({ checksFilter: { ...s.checksFilter, ...patch } }));
+  },
+
   setSafeZones(patch) {
     set((s) => ({ view: { ...s.view, safeZones: { ...s.view.safeZones, ...patch } } }));
   },

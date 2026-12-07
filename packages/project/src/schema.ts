@@ -140,6 +140,11 @@ export const projectSchema = z.looseObject({
       muted: z
         .array(z.looseObject({ check: z.string().min(1), clip: id, reason: z.string() }))
         .optional(),
+      mutedFiles: z
+        .array(
+          z.looseObject({ check: z.string().min(1), file: z.string().min(1), reason: z.string() }),
+        )
+        .optional(),
     })
     .optional(),
   // `prefs` (ADR 0009) is not in the schema: it is checked loosely in the rules pass, where a
@@ -237,6 +242,14 @@ export interface MutedCheck {
   reason: string;
 }
 
+/** A Live Checks suggestion the user muted for one component file, with their reason. */
+export interface MutedFileCheck {
+  check: string;
+  /** The component file, from the project folder: `components/Title.ts`. */
+  file: string;
+  reason: string;
+}
+
 export interface Project {
   schemaVersion: 3;
   settings: Settings;
@@ -244,5 +257,7 @@ export interface Project {
   tracks: Track[];
   /** Project prefs by setting id (`setProjectPref`); absent when there are none. */
   prefs?: Record<string, unknown>;
-  checks?: { muted?: MutedCheck[] };
+  /** Muted checks; `mutedFiles` is a list of its own so older readers keep it untouched (no
+      schemaVersion bump: optional and additive, as `prefs`). */
+  checks?: { muted?: MutedCheck[]; mutedFiles?: MutedFileCheck[] };
 }

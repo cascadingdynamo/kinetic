@@ -1239,6 +1239,7 @@ function buildApi(owner: string, deps: HostDeps, name?: string): { api: KineticA
           id,
           get: () => asCallback(() => source.get()),
           subscribe: (onChange) => asCallback(() => source.subscribe(onChange)),
+          titleOf: (code) => asCallback(() => source.titleOf?.(code)),
         }),
       );
     },
