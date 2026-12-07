@@ -11,7 +11,7 @@
  * own, indented under the value's name; each edits the whole value with the member changed.
  */
 import type { OperationCall, Problem } from "@kinetic/project";
-import { type ReactNode, useId, useRef, useState } from "react";
+import { type CSSProperties, type ReactNode, useId, useRef, useState } from "react";
 import { t, userText } from "../../../shared/strings/index.js";
 import type { ApiPropDef } from "../../extension-api/index.js";
 import { AlertIcon, ErrorIcon, MoreIcon, PlusIcon } from "../../look/icons.js";
@@ -98,6 +98,11 @@ function NameCell({ id, name, tip }: { id: string; name: Text<"label">; tip?: Te
     </Tooltip>
   );
 }
+
+/** A group's depth for its rows' name column (inspector.css): a nested group's rows are
+    indented, so their names are as much narrower and every value stays on the panel's column
+    (review R7). */
+const depthStyle = (depth: number): CSSProperties => ({ "--k-insp-depth": depth }) as CSSProperties;
 
 /** Each value as colour text ("" when it holds none: the field reads that as black). */
 /** A colour field's edit: the new colour, the part changed, mixed alphas' move. */
@@ -443,7 +448,7 @@ export function ValueRows({
 
   if (kindOf === "list")
     return (
-      <div className="k-insp-group" data-depth={depth}>
+      <div className="k-insp-group" data-depth={depth} style={depthStyle(depth)}>
         <Fieldset legend={name as unknown as Text<"title">}>
           <ListItems
             def={def}
@@ -461,7 +466,7 @@ export function ValueRows({
 
   if (kindOf === "object")
     return (
-      <div className="k-insp-group" data-depth={depth}>
+      <div className="k-insp-group" data-depth={depth} style={depthStyle(depth)}>
         <Fieldset legend={name as unknown as Text<"title">}>
           {Object.entries(def.shape ?? {}).map(([k, d]) => (
             <ValueRows
@@ -565,6 +570,9 @@ function ListItems({
   const item = def.item;
   if (!item) return null;
   const first = Array.isArray(lists[0]) ? lists[0] : [];
+  // an object's or a list's item is a group of its own already; a single value gets one
+  const kind = controlOf(item);
+  const grouped = kind === "object" || kind === "list";
   const listName = def.words.title as Text<"label">;
   const more = (i: number) => t("inspector.item.more", { list: listName, index: i + 1 });
   return (
@@ -572,7 +580,9 @@ function ListItems({
       {first.map((_, i) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: an item is its place in the list
         <div key={i} className="k-insp-item">
-          <div className="k-insp-itembody">
+          {/* every item is a group under its number: the ⋯ sits on that line, at its end, and
+              the item's rows keep the panel's columns (review R7) */}
+          {grouped ? (
             <ValueRows
               def={{ ...item, words: { title: String(i + 1) } } as ApiPropDef}
               prop={prop}
@@ -580,15 +590,29 @@ function ListItems({
               ctx={ctx}
               depth={depth + 1}
             />
-          </div>
-          <IconButton
-            icon={<MoreIcon />}
-            size="sm"
-            label={more(i)}
-            aria-haspopup="menu"
-            aria-expanded={menu?.i === i}
-            onClick={(e) => setMenu({ at: under(e.currentTarget), i })}
-          />
+          ) : (
+            <div className="k-insp-group" data-depth={depth + 1} style={depthStyle(depth + 1)}>
+              <Fieldset legend={String(i + 1) as Text<"title">}>
+                <ValueRows
+                  def={item}
+                  prop={prop}
+                  member={[...member, String(i)]}
+                  ctx={ctx}
+                  depth={depth + 1}
+                />
+              </Fieldset>
+            </div>
+          )}
+          <span className="k-insp-itemmore">
+            <IconButton
+              icon={<MoreIcon />}
+              size="sm"
+              label={more(i)}
+              aria-haspopup="menu"
+              aria-expanded={menu?.i === i}
+              onClick={(e) => setMenu({ at: under(e.currentTarget), i })}
+            />
+          </span>
         </div>
       ))}
       <div className="k-insp-itemadd">

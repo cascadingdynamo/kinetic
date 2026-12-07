@@ -470,6 +470,29 @@ export default defineComponent<{ on: boolean; mode: string; font: string }>({
     expect(labels()).toEqual([was[1], was[0], ...was.slice(2)]);
   });
 
+  it("a list item's rows keep the panel's columns; its ⋯ sits on its number line (R7)", async () => {
+    const { a } = await openCopy();
+    await select(a, ["chart"]);
+    const ITEM = `document.querySelector('${section("inspector.content")} .k-insp-item')`;
+    await a.waitFor(`!!${ITEM}`, { label: "the items" });
+    await a.settle();
+    const geo = (await a.ui(`(() => {
+      const r = (e) => e.getBoundingClientRect();
+      const box = (e) => e.querySelector(".k-inline-num-box, .k-input");
+      const title = [...document.querySelectorAll('${section("inspector.content")} .k-insp-row--named')].find((x) => x.querySelector(".k-insp-name")?.textContent === "Title");
+      const item = ${ITEM};
+      const label = [...item.querySelectorAll(".k-insp-row--named")].find((x) => x.querySelector(".k-insp-name")?.textContent === "Label");
+      const more = item.querySelector('[aria-haspopup="menu"]');
+      const legend = item.querySelector("legend");
+      return {
+        start: Math.round(r(box(label)).left - r(box(title)).left),
+        end: Math.round(r(label).right - r(title).right),
+        line: Math.abs(r(more).top + r(more).height / 2 - (r(legend).top + r(legend).height / 2)) < 2,
+      };
+    })()`)) as { start: number; end: number; line: boolean };
+    expect(geo).toEqual({ start: 0, end: 0, line: true });
+  });
+
   it("an audio clip shows its Volume and Sound, each one change of yours (I3)", async () => {
     const { a, file } = await openCopy((doc) => {
       const assets = doc.assets as Record<string, unknown>[];

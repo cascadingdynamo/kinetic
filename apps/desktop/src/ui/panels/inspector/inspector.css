@@ -51,23 +51,30 @@
   flex-direction: column;
   gap: var(--k-space-1);
 }
-.k-insp-group .k-insp-group,
-.k-insp-group > .k-insp-row:not(:first-child) {
+/* A group inside a group is indented; its rows' names are as much narrower (`--k-insp-depth`, set
+   by the group), so every value stays on the panel's column (review R7). */
+.k-insp-group {
+  --k-num-name-w: calc(var(--k-insp-name-w) - var(--k-insp-depth, 0) * var(--k-space-3));
+}
+.k-insp-group .k-insp-group {
   padding-left: var(--k-space-3);
 }
-/* a list's item: its rows, then its ⋯ menu (I3) */
+/* a list's item: a group under its number, its ⋯ menu at the end of that line (I3, R7) */
 .k-insp-item {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: start;
-  gap: var(--k-space-1);
-  padding-left: var(--k-space-3);
+  grid-template-columns: minmax(0, 1fr);
 }
-.k-insp-itembody {
-  display: flex;
-  flex-direction: column;
-  gap: var(--k-space-1);
-  min-width: 0;
+.k-insp-item > .k-insp-group,
+.k-insp-itemmore {
+  grid-area: 1 / 1;
+}
+.k-insp-itemmore {
+  display: inline-flex;
+  align-items: center;
+  justify-self: end;
+  align-self: start;
+  /* the number line's height: the button is centred on it */
+  height: calc(var(--k-leading) * var(--k-text-sm));
 }
 .k-insp-itemadd {
   display: flex;
