@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { nearestFreeStart } from "../placement.js";
 import {
   clipResultProblem,
   findClip,
@@ -7,11 +6,10 @@ import {
   frameField,
   idField,
   indexProblem,
-  isObj,
-  mapKeyed,
   noClip,
   noTrack,
   type Obj,
+  shiftedClip,
   startElsewhere,
   startOrderIndex,
   withClips,
@@ -33,17 +31,7 @@ export interface MoveClipPayload {
 
 /** The clip with its start at `from` and every key moved by the same delta (moveClips too). */
 export function moved(clip: Obj, from: number): Obj {
-  const delta = from - Number(clip.from);
-  const out =
-    delta === 0
-      ? clip
-      : mapKeyed(clip, (v) => ({
-          ...v,
-          keyframes: v.keyframes.map((k) =>
-            typeof k.frame === "number" ? { ...k, frame: k.frame + delta } : k,
-          ),
-        }));
-  return { ...out, from };
+  return shiftedClip(clip, from - Number(clip.from));
 }
 
 /**

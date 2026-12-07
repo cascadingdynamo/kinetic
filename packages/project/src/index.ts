@@ -7,6 +7,13 @@ export {
   verifyOf,
 } from "./change-result.js";
 export {
+  componentHints,
+  drawLiterals,
+  type LiteralHint,
+  type LiteralKind,
+  literalHintMessage,
+} from "./component-hints.js";
+export {
   aspectLabel,
   findFormat,
   VIDEO_FORMATS,
@@ -39,6 +46,21 @@ export {
   V1_COLLIDING_KEYS,
   V2_COLLIDING_KEYS,
 } from "./migrate.js";
+export {
+  canMute,
+  checkIdOf,
+  goneClipTargets,
+  idleMutes,
+  MUTED_CLIP_GONE,
+  type MutableFinding,
+  type MuteEntry,
+  type MuteTarget,
+  markMuted,
+  mutedReason,
+  muteEntries,
+  muteTargetOf,
+  sameTarget,
+} from "./muted.js";
 export { lockedTrackOfRefusal, registryOf } from "./operations/clips.js";
 export {
   type AddAssetPayload,
@@ -101,8 +123,10 @@ export {
   type RestoreAssetPayload,
   type RestoreMembersPayload,
   type RestorePrefPayload,
+  type RestoreRemovedPayload,
   type RestoreTimingPayload,
   type RestoreValuePayload,
+  type RestoreValuesPayload,
   reasonText,
   recordingContext,
   refusalLint,
@@ -118,9 +142,11 @@ export {
   restoreAsset,
   restoreMembers,
   restorePref,
+  restoreRemoved,
   restoreTiming,
   restoreTimingCall,
   restoreValue,
+  restoreValues,
   type SetAnimatedPayload,
   type SetAudioClipPayload,
   type SetClipGroupPayload,
@@ -152,6 +178,7 @@ export {
   updateSettings,
   VERIFY_KINDS,
   type VerifyKind,
+  valueUndoCall,
 } from "./operations/index.js";
 export { type AboutRun, runAbout } from "./operations/run-about.js";
 export { valuePathProblem } from "./operations/values.js";
@@ -177,6 +204,7 @@ export {
   type ClipLabel,
   type Modifier,
   type MutedCheck,
+  type MutedFileCheck,
   type Project,
   projectSchema,
   type Settings,
@@ -185,6 +213,27 @@ export {
   type VisualTrack,
 } from "./schema.js";
 export { serializeProject } from "./serialize.js";
+export {
+  moveStartsBy,
+  movesOnly,
+  REBASE,
+  rebaseCalls,
+  shiftValueAt,
+  TAKES_CLIPS_OUT,
+  unfollowableClips,
+} from "./shift.js";
 export { diffDocuments, MAX_EDITS_PER_VALUE } from "./text-diff.js";
-export { MAX_TOUCHED, type Touched, touchedValues, touchesOverlap, undoReach } from "./touched.js";
+export {
+  clashesWith,
+  isShiftMarker,
+  MAX_TOUCHED,
+  mergeTouched,
+  SHIFT,
+  shiftsOf,
+  startShifts,
+  type Touched,
+  touchedValues,
+  touchesOverlap,
+  undoReach,
+} from "./touched.js";
 export { validateProject } from "./validate.js";

@@ -369,8 +369,25 @@ describe("format v2", () => {
       ],
     };
     const r = validateProject(j, registry, BUILTIN_MODIFIERS);
-    expect(view(r.problems)).toEqual([["unknown-clip", "warning", "checks.muted.1.clip"]]);
+    expect(view(r.problems)).toEqual([["muted-clip-gone", "warning", "checks.muted.1.clip"]]);
     expect(r.problems[0]?.message).toContain("gone");
+    // about the clip that is gone, so Live Checks' row can unmute it
+    expect(r.problems[0]?.clipId).toBe("gone");
+  });
+
+  it("gives one warning per clip that is gone, naming each check muted for it", () => {
+    const j = full();
+    j.checks = {
+      muted: [
+        { check: "offscreen", clip: "gone", reason: "a" },
+        { check: "tiny-text", clip: "gone", reason: "b" },
+      ],
+    };
+    const r = validateProject(j, registry, BUILTIN_MODIFIERS);
+    expect(view(r.problems)).toEqual([["muted-clip-gone", "warning", "checks.muted.0.clip"]]);
+    expect(r.problems[0]?.message).toBe(
+      'Muted checks "offscreen", "tiny-text" are for clip "gone", which is not in the project',
+    );
   });
 
   it("v2 schemaVersion is refused by the v1 reader fixture", () => {

@@ -16,7 +16,7 @@ import type { FC } from "react";
  * Once released, bumped on every change to this file (the renames before the first release kept
  * 0.1.0: nothing outside the repo used it). While 0.x, any minor may break.
  */
-export const KINETIC_API_VERSION = "0.7.0";
+export const KINETIC_API_VERSION = "0.8.0";
 
 /** Removes what a register call added (or ends a subscription). Calling it again does nothing. */
 export type Unregister = () => void;
@@ -59,7 +59,10 @@ export interface ApiStringEntry {
 export type ApiPlacement = "left" | "centre" | "right" | "bottom";
 export type ApiCategory = "File" | "View" | "Window" | "Playback" | "Help" | "Layout";
 export type ApiTone = "info" | "ok" | "warn" | "bad";
-export type ApiSeverity = "error" | "warning";
+/** A suggestion (since 0.8.0) is advice, such as "make it a prop": counted apart, never failing. */
+export type ApiSeverity = "error" | "warning" | "suggestion";
+/** What a check is about (since 0.8.0): Live Checks filters by it. */
+export type ApiCheckKind = "project" | "code" | "design";
 
 export interface ApiPanel {
   /** Must start with "<owner>." */
@@ -110,6 +113,16 @@ export interface ApiCheck {
   readonly where?: string;
   /** Checks with the same group id are shown together under its title. */
   readonly group?: { readonly id: string; readonly title: string };
+  /** Since 0.8.0: the id of the clip it is about. A warning or suggestion with a clip and a
+      `code` can be muted for that clip (saved in project.json with the user's reason; a muted one
+      is left out of the counts and the list); "Selected Clips Only" shows it with its clip. */
+  readonly clip?: string;
+  /** Since 0.8.0: the project file it is about, from the project folder ("components/Title.ts").
+      A suggestion with a file and a `code` but no clip can be muted for that file. */
+  readonly file?: string;
+  /** Since 0.8.0: what it checks, for Live Checks' filter: the project's data and files
+      ("project", the default), code ("code"), or how the video looks and reads ("design"). */
+  readonly kind?: ApiCheckKind;
   /** Takes the user to it. */
   readonly open?: () => void;
 }
@@ -121,11 +134,21 @@ export interface ApiCheckSource {
   get(): readonly ApiCheck[];
   /** Calls `onChange` whenever `get()` would return something new. */
   subscribe(onChange: () => void): Unregister;
+  /**
+   * Since 0.8.0: the name people know a check by, for its `code` ("Low contrast"), from `api.t`
+   * (a `status` slot key: sentence case), or undefined. Live Checks names the check by it in the
+   * Mute and Unmute buttons and the Mute dialog, never by the code. A warning or suggestion can
+   * be muted only when its source names its code. Called when Live Checks lists the checks.
+   */
+  titleOf?(code: string): string | undefined;
 }
 
+/** Muted checks (since 0.8.0) are not counted. */
 export interface ApiCheckCounts {
   readonly errors: number;
   readonly warnings: number;
+  /** Since 0.8.0. */
+  readonly suggestions: number;
 }
 
 export interface ApiStatusItem {
@@ -561,7 +584,7 @@ export interface KineticApi {
     modifierProp(type: string, path: readonly string[]): ApiWords;
   };
   checks: {
-    /** Errors and warnings across every check source. The same object until they change. */
+    /** Errors, warnings and suggestions across every check source. The same object until they change. */
     counts(): ApiCheckCounts;
     subscribe(onChange: () => void): Unregister;
   };

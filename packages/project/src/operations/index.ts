@@ -57,12 +57,14 @@ export { type ReplaceDocumentPayload, replaceDocument } from "./replace-document
 export { type RestoreAssetPayload, restoreAsset } from "./restore-asset.js";
 export { type RestoreMembersPayload, restoreMembers } from "./restore-members.js";
 export { type RestorePrefPayload, restorePref } from "./restore-pref.js";
+export { type RestoreRemovedPayload, restoreRemoved } from "./restore-removed.js";
 export {
   type RestoreTimingPayload,
   restoreTiming,
   restoreTimingCall,
 } from "./restore-timing.js";
 export { type RestoreValuePayload, restoreValue } from "./restore-value.js";
+export { type RestoreValuesPayload, restoreValues, valueUndoCall } from "./restore-values.js";
 export { type SetAnimatedPayload, setAnimated } from "./set-animated.js";
 export { type SetAudioClipPayload, setAudioClip } from "./set-audio-clip.js";
 export { type SetClipGroupPayload, setClipGroup } from "./set-clip-group.js";

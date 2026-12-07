@@ -556,3 +556,50 @@ export function laterClipChange(
   const [only] = kinds;
   return kinds.size === 1 ? only : undefined;
 }
+
+/**
+ * The toast when Redo of `e` is refused because `undone`, made before it, was undone after it and
+ * changed values the redo would set (#282): names both, and whose `undone` is.
+ */
+export function redoAfterUndoneText(
+  e: Named,
+  undone: Named,
+  src: NameSource = {},
+): UiText<"toast"> {
+  const name = entryName(e, src);
+  const agent = agentNameOf(undone.by);
+  if (agent === null)
+    return t("history.redo.undoneSince.someAgent", { name, later: entryName(undone, src) });
+  if (agent !== undefined)
+    return t("history.redo.undoneSince.agent", { name, agent, later: entryName(undone, src) });
+  if (undone.by === "outside") return t("history.redo.undoneSince.outside", { name });
+  return t("history.redo.undoneSince.you", { name, later: entryName(undone, src) });
+}
+
+/** A line of the rewind question (#282 fix round 3): `e`, done now, is undone too; `count`: how
+    many changes of its name and author the line stands for (re-review 3, m4). */
+export function rewindBackText(e: Named, src: NameSource = {}, count = 1): UiText<"description"> {
+  const agent = agentNameOf(e.by);
+  if (agent === null) return t("history.rewind.back.someAgent", { name: entryName(e, src), count });
+  if (agent !== undefined)
+    return t("history.rewind.back.agent", { agent, name: entryName(e, src), count });
+  if (e.by === "outside") return t("history.rewind.back.outside", { count });
+  return t("history.rewind.back.you", { name: entryName(e, src), count });
+}
+
+/** A line of the rewind question: `e`, undone after `chosen` was made, comes back as done;
+    `count` as for `rewindBackText`. */
+export function rewindReturnsText(
+  e: Named,
+  chosen: Named,
+  src: NameSource = {},
+  count = 1,
+): UiText<"description"> {
+  const name = entryName(chosen, src);
+  const undone = entryName(e, src);
+  const agent = agentNameOf(e.by);
+  if (agent === null) return t("history.rewind.returns.someAgent", { undone, name, count });
+  if (agent !== undefined) return t("history.rewind.returns.agent", { agent, undone, name, count });
+  if (e.by === "outside") return t("history.rewind.returns.outside", { name, count });
+  return t("history.rewind.returns.you", { undone, name, count });
+}

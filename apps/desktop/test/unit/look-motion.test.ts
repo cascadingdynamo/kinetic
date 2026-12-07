@@ -37,6 +37,8 @@ const TIMERS: Record<string, string> = {
   DROP_HOLD_MS: "how long playback holds a dropped frame before it shows a new one",
   TOAST_MS: "how long a toast stays before it dismisses itself",
   MERGE_WINDOW_MS: "how close together repeated changes to one value join one undo step",
+  BUSY_AFTER_MS: "how long an undo's plan runs before the app shows the progress cursor",
+  SLICE_MS: "how long an undo's plan runs between the page's turns (input, the cursor)",
   RESIZE_SETTLE_MS:
     "how long the window must stop resizing before Full Screen's check is asked of main again",
   AUTOSAVE_MS: "how long after the last edit before the project is saved",
@@ -58,6 +60,8 @@ const TIMERS: Record<string, string> = {
   FRESH_WAIT_MS: "how long the Safe Zones menu waits for the library's fresh list before it opens",
   FIRST_WAIT_MS:
     "how long the Safe Zones menu waits, on its first open, for the first read of the library",
+  GRACE_MS:
+    "how long after your last change to a clip Live Checks waits to list what it newly finds there",
 };
 
 const read = (f: string): string => readFileSync(f, "utf8");

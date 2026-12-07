@@ -17,6 +17,7 @@ import {
 import {
   createOperationContext,
   hasErrors,
+  markMuted,
   type Problem,
   type Project,
   validateProject,
@@ -96,10 +97,12 @@ function formatClipErrors(errors: ClipError[]): string {
 }
 
 function summary(problems: Problem[]): string {
-  const errors = problems.filter((p) => p.severity === "error").length;
-  const warnings = problems.length - errors;
+  const count = (severity: Problem["severity"]) =>
+    problems.filter((p) => p.severity === severity).length;
+  const suggestions = count("suggestion");
   const n = (k: number, w: string) => `${k} ${w}${k === 1 ? "" : "s"}`;
-  return `${n(errors, "error")}, ${n(warnings, "warning")}`;
+  const base = `${n(count("error"), "error")}, ${n(count("warning"), "warning")}`;
+  return suggestions > 0 ? `${base}, ${n(suggestions, "suggestion")}` : base;
 }
 
 /** Prints problems and clip errors in human mode. */
@@ -126,7 +129,8 @@ class Cli {
   private async inspectProject(dir: string) {
     const loaded = await loadProjectFolder(userPath(dir));
     if (loaded.json === null || loaded.componentCode === null) {
-      return { loaded, problems: loaded.problems, components: {} };
+      // the agents' list, as the render host gives it: a muted problem marked with its reason
+      return { loaded, problems: markMuted(loaded.problems, loaded.json), components: {} };
     }
     try {
       const r = await (await this.renderHost()).inspect(loaded);

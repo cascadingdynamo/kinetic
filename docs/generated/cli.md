@@ -16,7 +16,7 @@ kinetic validate <dir> [--json]
 
 Check a project: project.json, component code, props and assets.
 
-Builds the components and validates every clip's props against their schemas, the same way a render does, without drawing a frame. Problems are grouped by file, with `file:line:col` where known and the JSON path of the value otherwise. Warnings do not fail the command.
+Builds the components and validates every clip's props against their schemas, the same way a render does, without drawing a frame. Problems are grouped by file, with `file:line:col` where known and the JSON path of the value otherwise. Warnings and suggestions do not fail the command. A suggestion (`literal-in-draw`) names a fixed color, drawn text or number in a component's `draw` that each clip could set if it were a prop.
 
 Tracks with a toggle on are listed after the problems as `note:` lines (a hidden track draws nothing and a muted one sounds nothing, in the Preview and the export; a locked track refuses every change to its clips), never as problems. JSON field: `tracks`, those tracks with `id`, `name`, `kind`, `locked` and `hidden` (visual) or `muted` (audio).
 

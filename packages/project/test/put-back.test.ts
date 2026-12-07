@@ -77,6 +77,20 @@ const ROWS: Record<string, Broken[] | string> = {
         d.tracks[0].clips.unshift({ id: "cx", component: "Box", from: -5, duration: 2, props: {} }),
       call: { type: "removeClip", payload: { clip: "cx" } },
     },
+    {
+      name: "a clip with a prop of the wrong type and a muted check (undo: restoreRemoved)",
+      breakIt: (d) => {
+        d.tracks[0].clips.push({
+          id: "cx",
+          component: "Box",
+          from: 200,
+          duration: 5,
+          props: { size: "big" },
+        });
+        d.checks.muted.push({ check: "offscreen", clip: "cx", reason: "x" });
+      },
+      call: { type: "removeClip", payload: { clip: "cx" } },
+    },
   ],
   removeModifier: [
     {
@@ -183,10 +197,13 @@ const ROWS: Record<string, Broken[] | string> = {
   muteCheck: "adds only what it makes: its undo removes it",
   unmuteCheck: "its undo is muteCheck or restoreMembers of the checks (removeModifier's row)",
   restoreValue: "internal: the undo step itself (setProp's row runs it)",
+  restoreValues:
+    "internal: an agent's save's undo, made only when it gives back the document before exactly (valueUndoCall)",
   restoreMembers: "internal: the undo step itself (removeModifier's only-modifier row runs it)",
   restoreAsset: "internal: the undo step itself (removeAsset's rows run it)",
   restorePref: "internal: the undo step itself (setProjectPref's row runs it)",
   replaceClips: "internal: the undo step itself (splitClip's and trimClip's undo)",
+  restoreRemoved: "internal: the undo step itself (removeClip's muted broken-clip row runs it)",
   replaceDocument: "internal outside edit: exempt from the shared rules, its undo the old document",
 };
 

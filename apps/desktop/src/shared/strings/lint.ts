@@ -476,6 +476,8 @@ export const BUTTON_VERBS: readonly string[] = [
   "Import",
   "Undo",
   "Redo",
+  // the question an undo asks when it takes back every write since a change (history.rewind.*)
+  "Rewind",
   "Try",
   "Reload",
   "Reopen",
@@ -503,6 +505,9 @@ export const BUTTON_VERBS: readonly string[] = [
   "Cancel",
   "View",
   "Dismiss",
+  // a Live Checks result for one clip (#15)
+  "Mute",
+  "Unmute",
   // "Don't Ask Again", "Don't Save" (copy.md)
   "Don't",
 ];

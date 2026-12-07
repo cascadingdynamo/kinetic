@@ -11,7 +11,16 @@ import {
   setNameSource,
   undo,
 } from "../history.js";
-import { agentNameOf, entryName, laterClipChange, valuesText } from "../history-names.js";
+import {
+  agentNameOf,
+  entryName,
+  laterClipChange,
+  type Named,
+  type NameSource,
+  rewindBackText,
+  rewindReturnsText,
+  valuesText,
+} from "../history-names.js";
 import { ask } from "../look/kit/confirm.js";
 import { pageNames } from "../page-names.js";
 import { registerCommandEntries } from "../palette/commands-provider.js";
@@ -113,7 +122,7 @@ export function conflictQuestion(
 ): Parameters<typeof ask>[0] {
   // values are named as the changes' rows name them: from the names each kept from before it
   // (a clip removed or renamed since keeps the name it had then), then from the document shown
-  const [earliest, ...befores] = [...c.chosen, ...c.others]
+  const [earliest, ...befores] = [...c.chosen, ...c.others, ...(c.returning ?? [])]
     .map((e) => e.before)
     .filter((d) => d !== undefined);
   const src = earliest === undefined ? pageNames(doc) : pageNames(earliest, [...befores, doc]);
@@ -144,6 +153,7 @@ export function conflictQuestion(
       cancel: t("history.conflict.retry.leave"),
     };
   }
+  if (c.kind === "rewind") return rewindQuestion(c, first, src);
   const total = c.chosen.length + c.others.length;
   const count = total - 1;
   const yours = c.track === "you";
@@ -185,6 +195,75 @@ export function conflictQuestion(
     title,
     body,
     action: t("history.conflict.action", { count: total }),
+    cancel: t("kit.confirm.cancel"),
+  };
+}
+
+/** The most lines of each kind the rewind question has; the changes past them are counted. */
+const REWIND_NAMED = 3;
+
+/**
+ * The rewind question's lines for `entries`: one per name and author (a line made for one is the
+ * key), oldest first, with how many it stands for; past `REWIND_NAMED` lines, one `more` line
+ * counts the changes left.
+ */
+function rewindLines(
+  entries: readonly Named[],
+  line: (e: Named, count: number) => UiText<"description">,
+  more: (count: number) => UiText<"description">,
+): UiText<"description">[] {
+  const groups = new Map<string, { e: Named; n: number }>();
+  for (const e of entries) {
+    const key = String(line(e, 1));
+    const g = groups.get(key);
+    if (g) g.n++;
+    else groups.set(key, { e, n: 1 });
+  }
+  const all = [...groups.values()];
+  const shown = all.slice(0, REWIND_NAMED);
+  const left = all.slice(REWIND_NAMED).reduce((sum, g) => sum + g.n, 0);
+  return [...shown.map((g) => line(g.e, g.n)), ...(left > 0 ? [more(left)] : [])];
+}
+
+/**
+ * The question an undo asks when it rewinds (#282 fix round 3, `rewindOf`): the file goes back to
+ * before the chosen change, so the title says that, one line names each other change it undoes,
+ * and apart, each change undone since that comes back as done (re-review 2, I1). Changes of one
+ * name and author share a line with their count (re-review 3, m4: two of your “Move Clip”).
+ */
+function rewindQuestion(
+  c: Conflict,
+  first: Conflict["chosen"][number] | undefined,
+  src: NameSource,
+) {
+  const name = first ? entryName(first, src) : t("history.op.other");
+  const agent = first ? agentNameOf(first.by) : undefined;
+  const title =
+    first?.by === "outside"
+      ? t("history.rewind.title.outside")
+      : agent === null
+        ? t("history.rewind.title.someAgent", { name })
+        : agent !== undefined
+          ? t("history.rewind.title.agent", { agent, name })
+          : t("history.rewind.title.you", { name });
+  const body: UiText<"description">[] = [
+    ...rewindLines(
+      c.others,
+      (e, n) => rewindBackText(e, src, n),
+      (count) => t("history.rewind.back.more", { count }),
+    ),
+    ...(first
+      ? rewindLines(
+          c.returning ?? [],
+          (e, n) => rewindReturnsText(e, first, src, n),
+          (count) => t("history.rewind.returns.more", { count }),
+        )
+      : []),
+  ];
+  return {
+    title,
+    ...(body.length > 0 ? { body } : {}),
+    action: t("history.rewind.action"),
     cancel: t("kit.confirm.cancel"),
   };
 }

@@ -546,6 +546,8 @@ describe("kept changes and the history (Task 20 review, fix round 1)", () => {
       touched: [{ path: ["settings", "fps"] }],
       exact: { before: "a".repeat(64), after: "b".repeat(64) },
     });
+    // the save's undo would put the pref back, so Undo asks (#282 fix round 1): both, one write
+    h.setConflictChooser(async () => true);
     await h.undo();
     const metas = bridge.applyBatch.mock.calls.map((c) => (c[1] as ProjectBatchMeta).heard);
     expect(metas).toEqual([0, 5]);

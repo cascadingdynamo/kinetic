@@ -1,10 +1,13 @@
 import { appSettings } from "./app-settings.js";
+import { checkTitles } from "./check-titles.js";
+import { checksView } from "./checks-view.js";
 import { dock } from "./dock.js";
 import { engineComponents } from "./engine-components.js";
 import { engineModifiers } from "./engine-modifiers.js";
 import { errorsAndWrites } from "./errors-and-writes.js";
 import { history } from "./history.js";
 import { historyConflict } from "./history-conflict.js";
+import { historyRewind } from "./history-rewind.js";
 import { inspector } from "./inspector.js";
 import { layout } from "./layout.js";
 import { menus } from "./menus.js";
@@ -35,6 +38,8 @@ export const areas = {
   "safe-zones": safeZones,
   layout: layout,
   "output-checks": outputChecks,
+  "checks-view": checksView,
+  "check-titles": checkTitles,
   "new-project": newProject,
   palette: palette,
   inspector: inspector,
@@ -43,6 +48,7 @@ export const areas = {
   history: history,
   timeline: timeline,
   "history-conflict": historyConflict,
+  "history-rewind": historyRewind,
 } as const;
 
 /**
@@ -62,6 +68,8 @@ export const en = {
   ...safeZones,
   ...layout,
   ...outputChecks,
+  ...checksView,
+  ...checkTitles,
   ...newProject,
   ...palette,
   ...inspector,
@@ -70,4 +78,5 @@ export const en = {
   ...history,
   ...timeline,
   ...historyConflict,
+  ...historyRewind,
 } as const;

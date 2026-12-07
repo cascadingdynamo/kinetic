@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { withMutesBack, withoutGoneMutes } from "./clip-mutes.js";
 import {
   clipResultProblem,
   findClip,
@@ -10,6 +11,7 @@ import {
   noTrack,
   type Obj,
   startElsewhere,
+  startOrderIndex,
   tracksOf,
   withClips,
 } from "./clips.js";
@@ -18,8 +20,12 @@ import type { Operation, OperationCall, ProjectDoc } from "./types.js";
 export interface ReplaceClipsPayload {
   /** Clips to take out. */
   remove: string[];
-  /** Clips to put in, each at its final place in its track (a clip with the same id is taken out first). */
-  put: { track: string; index: number; clip: Obj }[];
+  /**
+   * Clips to put in, each at its final place in its track (a clip with the same id is taken out
+   * first). Without an index (an undo that follows a move, #282): where the clip with its id is
+   * on that track now, else in start order, after the ones given an index.
+   */
+  put: { track: string; index?: number; clip: Obj }[];
 }
 
 const idsOf = (p: ReplaceClipsPayload): Set<string> =>
@@ -45,14 +51,30 @@ function putsByTrack(
     const ti = findTrack(doc, x.track)?.ti ?? -1;
     out.set(ti, [...(out.get(ti) ?? []), x]);
   }
-  for (const list of out.values()) list.sort((a, b) => a.index - b.index);
+  // the ones without an index last, in the order given
+  const at = (x: { index?: number }) => x.index ?? Number.POSITIVE_INFINITY;
+  for (const list of out.values()) list.sort((a, b) => at(a) - at(b));
   return out;
+}
+
+/** Where a clip put without an index goes among `kept`: right after the last kept clip that came
+    before the clip with its id in `clips` (the track before), else in start order. */
+function placeOf(clips: readonly unknown[], kept: readonly unknown[], clip: Obj): number {
+  const was = clips.findIndex((c) => isObj(c) && c.id === clip.id);
+  if (was < 0) return startOrderIndex(kept as Obj[], Number(clip.from));
+  const before = new Set(clips.slice(0, was));
+  let last = -1;
+  kept.forEach((c, i) => {
+    if (before.has(c)) last = i;
+  });
+  return last + 1;
 }
 
 /**
  * Internal (the undo of a split, and of other changes to several clips at once): takes out the
- * clips named, then puts each clip given at its place. The inverse puts back exactly the clips
- * that were there, at their places, and takes out the ones that weren't.
+ * clips named, then puts each clip given at its place; a clip taken out and not put back takes its
+ * muted checks with it (`clip-mutes.ts`). The inverse puts back exactly the clips that were there,
+ * at their places, with those muted checks, and takes out the ones that weren't.
  */
 export const replaceClips: Operation<ReplaceClipsPayload> = {
   type: "replaceClips",
@@ -62,7 +84,7 @@ export const replaceClips: Operation<ReplaceClipsPayload> = {
     put: z.array(
       z.object({
         track: idField,
-        index: z.number().int().min(0),
+        index: z.number().int().min(0).optional(),
         clip: z.record(z.string(), z.unknown()),
       }),
     ),
@@ -80,7 +102,7 @@ export const replaceClips: Operation<ReplaceClipsPayload> = {
       if (!t) continue; // a put on an unknown track is refused above
       let n = t.clips.filter((c) => !(isObj(c) && ids.has(String(c.id)))).length;
       for (const x of list) {
-        if (x.index > n) return indexProblem(x.index, t, n);
+        if (x.index !== undefined && x.index > n) return indexProblem(x.index, t, n);
         n++;
       }
     }
@@ -105,16 +127,17 @@ export const replaceClips: Operation<ReplaceClipsPayload> = {
     const changes = new Map<number, Obj[]>();
     (doc.tracks as unknown[]).forEach((t, ti) => {
       if (!isObj(t) || !Array.isArray(t.clips)) return;
-      const kept = (t.clips as unknown[]).filter((c) => !(isObj(c) && ids.has(String(c.id))));
+      const clips = t.clips as unknown[];
+      const kept = clips.filter((c) => !(isObj(c) && ids.has(String(c.id))));
       const list = puts.get(ti);
-      if (kept.length === t.clips.length && !list) return;
-      for (const x of list ?? []) kept.splice(x.index, 0, x.clip);
+      if (kept.length === clips.length && !list) return;
+      for (const x of list ?? []) kept.splice(x.index ?? placeOf(clips, kept, x.clip), 0, x.clip);
       changes.set(ti, kept as Obj[]);
     });
-    return withClips(doc, changes);
+    return withoutGoneMutes(doc, withClips(doc, changes));
   },
 
-  invert(before, p): OperationCall {
+  invert(before, p, after): OperationCall {
     const remove: string[] = [];
     const put: ReplaceClipsPayload["put"] = [];
     for (const id of idsOf(p)) {
@@ -122,6 +145,6 @@ export const replaceClips: Operation<ReplaceClipsPayload> = {
       if (at) put.push({ track: at.track.id, index: at.ci, clip: at.clip });
       else remove.push(id);
     }
-    return { type: "replaceClips", payload: { remove, put } };
+    return withMutesBack(before, after, { type: "replaceClips", payload: { remove, put } });
   },
 };

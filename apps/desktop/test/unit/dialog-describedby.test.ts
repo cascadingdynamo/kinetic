@@ -33,3 +33,25 @@ describe("Dialog describedBy", () => {
     expect(render(true, true)).toContain('aria-describedby="why"');
   });
 });
+
+describe("ConfirmDialog body lines (#282 fix round 3)", () => {
+  it("a list shows one line each, all of them the dialog's description", async () => {
+    const { ConfirmDialog } = await import("../../src/ui/look/kit/ConfirmDialog.js");
+    const html = renderToStaticMarkup(
+      h(ConfirmDialog, {
+        open: true,
+        inline: true,
+        title: "Rewind?" as never,
+        body: ["One." as never, "Two." as never],
+        action: "Rewind" as never,
+        onConfirm: () => {},
+        onCancel: () => {},
+      }),
+    );
+    const id = /aria-describedby="([^"]+)"/.exec(html)?.[1];
+    expect(id).toBeDefined();
+    expect(html).toContain(
+      `<div id="${id}" class="k-confirm-lines"><p class="k-confirm-text">One.</p><p class="k-confirm-text">Two.</p></div>`,
+    );
+  });
+});

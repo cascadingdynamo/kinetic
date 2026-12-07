@@ -1,6 +1,7 @@
 {
   "_note": "Seconds each integration test file took in a slow-disk CI run (while its shard ran other files beside it), used to balance the CI shards. Refresh: npm run test:integration:durations. See docs/guide/app-shell.md.",
   "files": {
+    "app-checks-filters.test.ts": 90,
     "app-checks.test.ts": 225,
     "app-commands.test.ts": 266,
     "app-compact-hint.test.ts": 107,

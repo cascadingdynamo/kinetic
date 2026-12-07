@@ -16,6 +16,8 @@ import { t, userText } from "../../shared/strings/index.js";
 import {
   AgentIcon,
   AlertIcon,
+  BellIcon,
+  BellOffIcon,
   CheckIcon,
   ChevronDownIcon,
   ChevronLeftIcon,
@@ -28,6 +30,7 @@ import {
   ExtensionIcon,
   EyeIcon,
   EyeOffIcon,
+  FilterIcon,
   FolderIcon,
   HistoryIcon,
   InfoIcon,
@@ -1204,6 +1207,15 @@ export function KitShowcase({
           </Tile>
           <Tile name="UnsavedIcon">
             <UnsavedIcon />
+          </Tile>
+          <Tile name="FilterIcon">
+            <FilterIcon />
+          </Tile>
+          <Tile name="BellIcon">
+            <BellIcon />
+          </Tile>
+          <Tile name="BellOffIcon">
+            <BellOffIcon />
           </Tile>
           <Tile name="SearchIcon">
             <SearchIcon />
