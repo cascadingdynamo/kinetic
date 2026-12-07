@@ -386,6 +386,33 @@ describe("History panel", { timeout: HISTORY_TIMEOUT_MS }, () => {
     );
   });
 
+  it("a name cut while the pointer rests on it shows its tooltip without the pointer moving (kit Tooltip)", async () => {
+    const a = await openWithHistory();
+    expect(await a.ui(set("a", 1, "agent:Claude"))).toBe(true);
+    await a.whenSettled();
+    await a.waitFor(`${ROWS}.length === 1`, { label: "one row" });
+    const TIME = `${ROWS}[0].querySelector('.k-history-time')`;
+    const NAME = `${ROWS}[0].querySelector('.k-history-name')`;
+    const PANEL = "document.querySelector('[data-panel-body=history]')";
+    await a.ui(`${PANEL}.style.width = '320px', 0`);
+    await a.waitFor(`${TIME}.getBoundingClientRect().width > 0`, { label: "the time is shown" });
+    // the pointer comes while nothing is cut (no tip to show yet), near the name's start, which
+    // stays under it when the panel narrows
+    const c =
+      (await a.ui(`(() => { const r = (${NAME}).querySelector('span').getBoundingClientRect();
+      return { x: r.x + 4, y: r.y + r.height / 2 }; })()`)) as { x: number; y: number };
+    const zoom = await a.zoom();
+    a.input({ type: "mouseMove", x: Math.round(c.x * zoom), y: Math.round(c.y * zoom) });
+    await a.settle();
+    expect(await a.ui("!!document.querySelector('[role=tooltip]')")).toBe(false);
+    await a.ui(`${PANEL}.style.width = '180px', 0`);
+    await a.waitFor(`${TIME}.getBoundingClientRect().width === 0`, { label: "the time gives way" });
+    await a.waitFor("!!document.querySelector('[role=tooltip]')", { label: "the name's tooltip" });
+    expect(await a.ui("document.querySelector('[role=tooltip]').textContent")).toMatch(
+      /^Change Project Setting at \d{1,2}:\d{2}/,
+    );
+  });
+
   it("Undo over an agent's later kinetic apply asks with both named, and Cancel undoes nothing (copy round, release 3; fix 1: C1)", async () => {
     const a = await openWithHistory();
     expect(
