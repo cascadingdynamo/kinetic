@@ -344,6 +344,13 @@ describe("mergeKey: one history entry for a run of edits to one value (review I6
     expect(mergeKey(["a"], ["transform", "y"])).not.toBe(k);
     expect(mergeKey(["a", "b"], ["transform", "x"])).not.toBe(k);
   });
+  it("differs for another part of one value (a colour's hex and alpha: review R9)", () => {
+    const rgb = mergeKey(["a"], ["fill"], "rgb");
+    expect(mergeKey(["a"], ["fill"], "alpha")).not.toBe(rgb);
+    expect(mergeKey(["a"], ["fill"])).not.toBe(rgb);
+    // a part is no member: a member called "rgb" is another value
+    expect(mergeKey(["a"], ["fill", "rgb"])).not.toBe(rgb);
+  });
 });
 
 describe("list items: add, move, remove (review I3)", () => {

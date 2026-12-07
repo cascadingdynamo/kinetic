@@ -41,8 +41,8 @@ export type NumberEdit = GestureEdit<[n: number, by?: number]>;
  */
 export function gestureEdit<A extends unknown[]>(
   callsFor: (...change: A) => OperationCall[],
-  /** The value's merge key (`mergeKey`), read when a change is written. */
-  merge?: () => string | undefined,
+  /** The merge key (`mergeKey`) of what a change edits, read when it is written. */
+  merge?: (...change: A) => string | undefined,
 ): GestureEdit<A> {
   let gesture: GestureId | null = null;
   return {
@@ -50,7 +50,7 @@ export function gestureEdit<A extends unknown[]>(
       gesture = beginGesture();
     },
     onCommit(...change) {
-      if (gesture === null) commitCalls(callsFor(...change), merge?.());
+      if (gesture === null) commitCalls(callsFor(...change), merge?.(...change));
       else previewGesture(gesture, callsFor(...change));
     },
     onGestureEnd(kept) {

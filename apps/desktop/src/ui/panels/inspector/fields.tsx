@@ -120,14 +120,18 @@ function at(root: unknown, path: readonly string[]): unknown {
 /** A field's gesture handlers, made once, calling the row's latest `callsFor` and `merge`. */
 export function useGestureEdit<A extends unknown[]>(
   callsFor: (...change: A) => OperationCall[],
-  merge?: string,
+  /** The merge key, or how a change gives its own (a colour's part: review R9). */
+  merge?: string | ((...change: A) => string),
 ): GestureEdit<A> {
   const latest = useRef({ callsFor, merge });
   latest.current = { callsFor, merge };
   const edit = useRef<GestureEdit<A> | null>(null);
   edit.current ??= gestureEdit<A>(
     (...change) => latest.current.callsFor(...change),
-    () => latest.current.merge,
+    (...change) => {
+      const m = latest.current.merge;
+      return typeof m === "function" ? m(...change) : m;
+    },
   );
   return edit.current;
 }
@@ -429,11 +433,12 @@ export function ValueRows({
   const calls = (v: unknown): OperationCall[] => callsEach(ctx.clips.map(() => v));
   const kindOf = controlOf(def);
   const merge = mergeKey(ids, [...prop, ...member]);
-  // a colour edit sets the part changed on each clip; the other stays its own (review C1)
+  // a colour edit sets the part changed on each clip; the other stays its own (review C1), and
+  // each part is its own run of edits in the history (R9)
   const colorEdit: ColorEdit = useGestureEdit(
     (next: string, part: ColorPart, by?: number) =>
       callsEach(colors(values).map((own) => mergeColor(own, next, part, by))),
-    merge,
+    (_next: string, part: ColorPart) => mergeKey(ids, [...prop, ...member], part),
   );
 
   if (kindOf === "list")

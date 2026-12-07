@@ -434,9 +434,14 @@ export function selectedClips(doc: unknown, ids: readonly string[]): SelectedCli
 export const pathKey = (path: readonly string[]): string => JSON.stringify(path);
 
 /** The history's merge key for edits of one value on these clips (review I6): a held arrow or
-    quick typing within the history's merge window is one Undo step. */
-export const mergeKey = (clips: readonly string[], path: readonly string[]): string =>
-  `inspector:${JSON.stringify([...clips].sort())}:${pathKey(path)}`;
+    quick typing within the history's merge window is one Undo step. `part` names a part of the
+    value edited on its own (a colour's `rgb` or `alpha`), so two parts never share a step (R9). */
+export const mergeKey = (
+  clips: readonly string[],
+  path: readonly string[],
+  part?: string,
+): string =>
+  `inspector:${JSON.stringify([...clips].sort())}:${pathKey(path)}${part === undefined ? "" : `#${part}`}`;
 
 /** Places a typed number keeps, whatever its row shows (review I4: display rounding only). */
 export const KEPT_PLACES = 3;
