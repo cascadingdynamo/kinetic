@@ -89,6 +89,8 @@ describe("saveForEnding", () => {
       "onEnding",
       "onEndingInput",
       "saveForEnding",
+      // settles input only (a restart runs it before it asks main); it ends nothing
+      "settleEndingInput",
     ]);
   });
 

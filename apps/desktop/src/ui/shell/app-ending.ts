@@ -47,9 +47,13 @@ export function onEnding(step: () => Promise<void>): () => void {
   };
 }
 
-/** Runs every save step; true once all have saved, false (reported) when one failed. */
-export async function saveForEnding(): Promise<boolean> {
-  ending = true;
+/**
+ * Settles pending input now (every `onEndingInput` step: a field in an extra window is blurred,
+ * so it commits). The ending's page save runs it first; a restart runs it before it asks main,
+ * since main refuses settings writes from then on (Task 7: a value typed in Settings, never left,
+ * and Restart run from the main window).
+ */
+export function settleEndingInput(): void {
   for (const step of [...inputSteps]) {
     try {
       step();
@@ -57,6 +61,12 @@ export async function saveForEnding(): Promise<boolean> {
       warn("Ending: settling pending input failed", error);
     }
   }
+}
+
+/** Runs every save step; true once all have saved, false (reported) when one failed. */
+export async function saveForEnding(): Promise<boolean> {
+  ending = true;
+  settleEndingInput();
   const results = await Promise.allSettled([...steps].map((step) => step()));
   let saved = true;
   for (const r of results)

@@ -9,20 +9,27 @@
 import { chmodSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ANIMATIONS_DONE,
   type AppHarness,
   clickOn,
   EXAMPLE_PROJECT,
+  INPUT_WAIT_MS,
   launchApp,
   newProfileDir,
   OPEN_WAIT_MS,
   press,
+  typeText,
   type WindowDriver,
 } from "./app-harness.js";
 import { realExtraWindows } from "./extra-windows.js";
-import { openSettingsWindow, SETTINGS_CLOSED, SETTINGS_OPEN } from "./settings-window.js";
+import {
+  openSettingsOn,
+  openSettingsWindow,
+  SETTINGS_CLOSED,
+  SETTINGS_OPEN,
+} from "./settings-window.js";
 
 let app: AppHarness | undefined;
 const temps: string[] = [];
@@ -34,6 +41,25 @@ afterEach(async () => {
     rmSync(d, { recursive: true, force: true });
   }
 });
+
+const EDITOR = "kinetic.editing.editorCommand";
+const EDITOR_FIELD = `[data-setting="${EDITOR}"] input[type=text]`;
+const TYPED = "kate {file}";
+
+/** Sets Settings' place until it holds: a window manager may apply a new window's first
+    configure late and put its opening size back (app-windows' place test). */
+const sizeUntilHeld = (
+  s: WindowDriver,
+  b: { x: number; y: number; width: number; height: number },
+) =>
+  vi.waitFor(
+    async () => {
+      const now = await s.bounds();
+      if (now.width !== b.width || now.height !== b.height) await s.setBounds(b);
+      expect(now).toMatchObject({ width: b.width, height: b.height });
+    },
+    { timeout: INPUT_WAIT_MS },
+  );
 
 /** Opens the restart prompt from the badge and presses Restart Now. */
 /** Opens the restart question from the badge and waits until it has finished opening. */
@@ -272,6 +298,49 @@ describe("the restart prompt and badge", () => {
     expect(state.layout?.panels).toBeTruthy();
     expect(state.layout?.panels.inspector).toBeUndefined();
   });
+
+  it.skipIf(!realExtraWindows())(
+    "restart with Settings open keeps a typed value and Settings' place; Settings is not reopened (Task 7)",
+    async () => {
+      const profile = newProfileDir();
+      temps.push(profile);
+      app = await launchApp({ size: [1280, 800], userDataDir: profile });
+      const system = (await app.ui("window.kinetic.app.facts.windowPlace")) === "system";
+      const s = await openSettingsOn(app, EDITOR);
+      const to = { x: 60, y: 40, width: 820, height: 600 };
+      await sizeUntilHeld(s, to);
+      await clickOn(s, EDITOR_FIELD);
+      typeText(s, TYPED);
+      await s.waitFor(
+        `document.querySelector('${EDITOR_FIELD}').value === ${JSON.stringify(TYPED)}`,
+        { label: "the command typed" },
+      );
+      // never blurred, never Enter: only the restart's ending can save it
+      expect(await app.ui(`window.__kineticTest.settings.getValue("${EDITOR}")`)).toBe("");
+      await app.ui("window.__kineticTest.api.runCommand('app.restart').then(() => 0)");
+      const steps = await app.restarts();
+      expect(steps.map((x) => x.step)).toEqual(["relaunch", "exit"]);
+      const machine = JSON.parse(readFileSync(join(profile, "machine.json"), "utf8")) as {
+        values: Record<string, unknown>;
+      };
+      expect(machine.values[EDITOR]).toBe(TYPED);
+      const state = steps[0]?.files?.state as {
+        windows?: Record<string, { width: number; height: number; x?: number; y?: number }>;
+      };
+      expect(state.windows?.settings).toMatchObject({ width: to.width, height: to.height });
+      if (system) expect(state.windows?.settings?.x).toBeUndefined();
+      else expect(state.windows?.settings).toMatchObject({ x: to.x, y: to.y });
+      await app.quit();
+      app = await launchApp({ size: [1280, 800], userDataDir: profile });
+      expect(await app.ui(`window.__kineticTest.settings.getValue("${EDITOR}")`)).toBe(TYPED);
+      // not reopened: Settings is no part of the layout (its place is kept, below)
+      await app.whenSettled();
+      expect(await app.windows()).toEqual([]);
+      const back = await (await openSettingsWindow(app)).bounds();
+      expect(back).toMatchObject({ width: to.width, height: to.height });
+      if (!system) expect(back).toMatchObject({ x: to.x, y: to.y });
+    },
+  );
 
   it("is a command: app.restart in the palette's Settings group runs the same restart", async () => {
     app = await launchApp({ size: [1280, 800] });

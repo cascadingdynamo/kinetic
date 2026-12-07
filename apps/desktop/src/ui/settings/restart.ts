@@ -18,7 +18,7 @@ import { useSyncExternalStore } from "react";
 import type { AnySettingDef } from "../../shared/settings/types.js";
 import { listText, t, type UiText, userText } from "../../shared/strings/index.js";
 import { type ConfirmAfterwards, confirm, type HandedOff } from "../look/kit/confirm.js";
-import { onEnding } from "../shell/app-ending.js";
+import { onEnding, settleEndingInput } from "../shell/app-ending.js";
 import { useStore } from "../store.js";
 import { carryWindow } from "../window-scope.js";
 import { getWindow } from "../windows/index.js";
@@ -184,6 +184,9 @@ onEnding(settingsWritesHanded);
  * turned it back (#147): nothing to say, the launch's folder opens.
  */
 export function restartKinetic(): Promise<"cancelled" | undefined> {
+  // a value still being typed (Settings' field, never left) is sent before main refuses writes;
+  // its write is then part of what the restart's ending waits for
+  settleEndingInput();
   restarting++;
   return window.kinetic.app.restart().finally(() => {
     restarting--;
