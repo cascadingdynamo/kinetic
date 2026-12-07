@@ -13,6 +13,13 @@ import { Button } from "../look/kit/Button.js";
 import { Dialog } from "../look/kit/Dialog.js";
 import { TextField } from "../look/kit/TextField.js";
 
+/** The reason field takes the keyboard: on open (the dialog focuses its first control, Close),
+    and after Mute without a reason, so typing it needs no click. */
+const focusReason = () =>
+  requestAnimationFrame(() =>
+    document.querySelector<HTMLInputElement>("[data-mute-check] input")?.focus(),
+  );
+
 export function MuteCheckDialog({
   entry,
   onClose,
@@ -32,16 +39,17 @@ export function MuteCheckDialog({
     if (!entry) return;
     setReason("");
     setEmpty(false);
-    // the dialog focuses its first control (Close); the reason is what the user types
-    requestAnimationFrame(() =>
-      document.querySelector<HTMLInputElement>("[data-mute-check] input")?.focus(),
-    );
+    focusReason();
   }, [entry]);
 
   const mute = () => {
     if (!entry || !canMute(entry)) return;
     const why = reason.trim();
-    if (!why) return setEmpty(true);
+    if (!why) {
+      setEmpty(true);
+      focusReason();
+      return;
+    }
     onClose();
     // a refusal (the clip went meanwhile) is the history's one toast
     void applyOp(
