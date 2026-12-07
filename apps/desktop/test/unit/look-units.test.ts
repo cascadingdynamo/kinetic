@@ -42,6 +42,10 @@ const OPT_OUTS: Record<string, OptOut> = {
     "the pan offset is measured pointer geometry, snapped to device pixels",
   "look/kit/cue.ts: ring.style.cssText = `left:${x}px;top:${y}px;width:${el.offsetWidth}px;height:${el.offsetHeight}px`;":
     "measured geometry: the cue's ring is placed over the control it was drawn for",
+  "look/kit/Menu.tsx: style={style}": {
+    reason: "measured geometry: a menu is placed where it fits in the window (its list's room)",
+    count: 2,
+  },
   "shell/StatusBar.tsx: style={this.lastWidth === undefined ? undefined : { inlineSize: this.lastWidth }}":
     "a crashed status item keeps the measured width it had, so the bar does not shift",
 };
@@ -220,12 +224,13 @@ describe("look units", () => {
   });
 
   it("lists the opt-outs (with their reasons)", () => {
-    // 1 CSS (container queries cannot read custom properties) and 7 measured-geometry sites in TS
+    // 1 CSS (container queries cannot read custom properties) and 8 measured-geometry sites in TS
     // (the hidden twins' placement went with the twins, Task 10; a narrow strip's tab cap, #93;
-    // the kit Viewport's pan offset, M3 Task 11; the cue ring's box, palette Task 10; a floating tip's style is use-anchored.ts's
-    // anchoredStyle now, which the scan does not flag; nor a menu's placement, a `style` variable
-    // since its filter field, review I9)
-    expect(Object.keys(OPT_OUTS)).toHaveLength(8);
+    // the kit Viewport's pan offset, M3 Task 11; the cue ring's box, palette Task 10; a menu's
+    // placement, a `style` held over several lines since its filter field, read whole since
+    // review R8; a floating tip's style is use-anchored.ts's anchoredStyle now, which the scan
+    // does not flag)
+    expect(Object.keys(OPT_OUTS)).toHaveLength(9);
     expect(OPT_OUTS["panels/preview/preview.css: @container (max-width: 460px) {"]).toBe(
       "container query conditions cannot read custom properties",
     );
@@ -371,6 +376,10 @@ describe("look units", () => {
       '<p title="interface Foo">x</p>\n<a style={{ width: n }} />',
       'const a = "type x =";\n<a style={{ width: n }} />',
       "interface P { a: number }\nconst s = { width: w };\n<a style={s} />",
+      // a held value that goes on over several lines (review R8: the menu's placement)
+      "const style: CSSProperties | undefined = inline\n  ? undefined\n  : (pos ?? { left: at.x });\n<a style={style} />",
+      "const s =\n  pos ?? { top: y };\n<a style={s} />",
+      "const s = on &&\n  { width: w };\n<a style={s} />",
     ])
       expect(f(bad).length, bad).toBeGreaterThan(0);
     for (const ok of [
