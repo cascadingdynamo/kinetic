@@ -1781,7 +1781,9 @@ describe("a question inside an action (Task 21 review)", () => {
       for (let n = 100; n < 135; n++)
         mkdirSync(join(snaps, snapshotName(n, now)), { recursive: true });
       await until(app, "window.kinetic.project.snapshotCount().then(n => n >= 35)");
-      // the 35 made here and the open's own
+      // the 35 made here and the open's own, which runs on after the open: on a slow disk it can
+      // end after the 35 are counted, and the question then names one more
+      await app.snapshotsTaken();
       const count = (await app.ui("window.kinetic.project.snapshotCount()")) as number;
       await openDialog(app);
       await clickOn(app, ".k-dialog-head [role=radio][data-value=project]");

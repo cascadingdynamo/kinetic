@@ -159,6 +159,29 @@ export const INPUT_WAIT_MS = 10_000;
 export const OPEN_WAIT_MS = 20_000;
 
 /**
+ * The file steps a snapshot of a project like the examples takes, one after another (about 35:
+ * the .kinetic folders, a look, size and read of each component, a folder look and write of
+ * each copy, the rename, the prune), with room: each is slowed in the slow-disk mode.
+ */
+export const SNAPSHOT_STEPS = 50;
+
+/**
+ * The file steps one project write takes, one after another (about 15: the folder look, the write
+ * lock's file and its check, the read, the access checks, the temp file and its mode, the read
+ * before the rename, the rename, the lock's release), with room: each is slowed in the slow-disk
+ * mode.
+ */
+export const PROJECT_WRITE_STEPS = 20;
+
+/**
+ * How much longer `writes` project writes take in the slow-disk mode (`slowMs` each file step,
+ * `app.slowIoMs()`): what a bound that waits them out adds. 0 on a normal disk.
+ */
+export function slowWritesMs(writes: number, slowMs: number): number {
+  return writes * PROJECT_WRITE_STEPS * slowMs;
+}
+
+/**
  * The bound on a launched page's first drawn frame: `launchApp` waits for it before it returns
  * (the barrier's marker still gets INPUT_WAIT_MS; only the frames wait gets this). A first frame
  * later than INPUT_WAIT_MS passes but is logged, so a slow start stays visible.
@@ -347,6 +370,16 @@ export interface AppHarness {
   desktopName(): Promise<string | null>;
   /** How long the app's file steps wait first (its slow-disk mode, from KINETIC_SLOW_IO); 0 when off. */
   slowIoMs(): Promise<number>;
+  /**
+   * Resolves once every project snapshot asked for so far has ended (the open's own runs on after
+   * the open, and after its project closed; `whenSettled()` does not wait for it). Before a test
+   * reads the snapshots folder or moves the project's folder (on Windows, open files hold it).
+   * Bound: OPEN_WAIT_MS (what an open writes) plus, in the slow-disk mode, `SNAPSHOT_STEPS` slowed
+   * steps.
+   */
+  snapshotsTaken(): Promise<void>;
+  /** Lets go every safe zones library read `libraryDelayMs` holds ("hold"), and later ones. */
+  releaseLibraryReads(): Promise<void>;
   /** On: every settings file write waits at a gate until off, as on a stalled disk (#182); for a
       test that holds a write at quit. `file` (settings.json, say): only that file's writes. */
   holdWrites(on: boolean, file?: string): Promise<void>;
@@ -425,8 +458,9 @@ export async function launchApp(o: {
   /** The file settings export and import use instead of a dialog (test hooks only). */
   settingsFile?: string;
   /** Reads of the safe zones library answer this much later (a slow disk): the first read waits
-      the first value, each later one the next, the last repeating. */
-  libraryDelayMs?: number[];
+      the first value, each later one the next, the last repeating. "hold": that read waits until
+      `releaseLibraryReads()`, however long the launch took. */
+  libraryDelayMs?: (number | "hold")[];
   /** Test of the harness only: its GPU process is held this long at its start (Linux). */
   gpuHoldMs?: number;
   /** Test of the harness only: JS run in the page before the launch waits for its first frame. */
@@ -589,6 +623,14 @@ export async function launchApp(o: {
     },
     async slowIoMs() {
       return await driver.call<number>({ cmd: "slowIoMs" });
+    },
+    async snapshotsTaken() {
+      const timeoutMs =
+        OPEN_WAIT_MS + SNAPSHOT_STEPS * (await driver.call<number>({ cmd: "slowIoMs" }));
+      await driver.call({ cmd: "snapshotsTaken", timeoutMs });
+    },
+    async releaseLibraryReads() {
+      await driver.call({ cmd: "releaseLibraryReads" });
     },
     async holdWrites(on, file) {
       await driver.call({ cmd: "holdWrites", on, ...(file !== undefined ? { file } : {}) });
