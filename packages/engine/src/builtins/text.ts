@@ -57,7 +57,11 @@ export const Text = defineComponent<{
       title: "Size",
       description: "How tall the letters are.",
     }),
-    color: p.color({ default: "#ffffff", title: "Color", description: "The color of the words." }),
+    color: p.color({
+      default: "#ffffff",
+      title: "Color",
+      description: "The letters' color; a Text clip draws no box behind them.",
+    }),
     align: p.select({
       options: ["left", "center", "right"],
       default: "center",

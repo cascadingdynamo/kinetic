@@ -40,7 +40,7 @@ export const engineComponents = {
     note: "Inspector field label: the color prop of the built-in Caption component.",
   },
   "components.Caption.color.description": {
-    text: "The color of the words.",
+    text: "The words are drawn over the Box Color.",
     slot: "tooltip",
     note: "Inspector tooltip: what the color prop of the built-in Caption component does.",
   },
@@ -65,12 +65,12 @@ export const engineComponents = {
     note: "Inspector tooltip: what the padding prop of the built-in Caption component does.",
   },
   "components.Caption.y.title": {
-    text: "Vertical Offset",
+    text: "Offset Y",
     slot: "label",
     note: "Inspector field label: the y prop of the built-in Caption component.",
   },
   "components.Caption.y.description": {
-    text: "How far below the frame's center it sits; negative moves it up.",
+    text: "How far below the frame's center the caption sits; negative moves it up.",
     slot: "tooltip",
     note: "Inspector tooltip: what the y prop of the built-in Caption component does.",
   },
@@ -80,7 +80,7 @@ export const engineComponents = {
     note: "Inspector field label: the from prop of the built-in Gradient component.",
   },
   "components.Gradient.from.description": {
-    text: "The color the gradient starts with.",
+    text: "The color at the edge the Angle points away from.",
     slot: "tooltip",
     note: "Inspector tooltip: what the from prop of the built-in Gradient component does.",
   },
@@ -90,7 +90,7 @@ export const engineComponents = {
     note: "Inspector field label: the to prop of the built-in Gradient component.",
   },
   "components.Gradient.to.description": {
-    text: "The color the gradient ends with.",
+    text: "The color at the edge the Angle points toward.",
     slot: "tooltip",
     note: "Inspector tooltip: what the to prop of the built-in Gradient component does.",
   },
@@ -100,7 +100,7 @@ export const engineComponents = {
     note: "Inspector field label: the angle prop of the built-in Gradient component.",
   },
   "components.Gradient.angle.description": {
-    text: "Which way it runs: 0 is up, 90 is right, 180 is down.",
+    text: "Which way the gradient runs: 0 is up, 90 is right, 180 is down.",
     slot: "tooltip",
     note: "Inspector tooltip: what the angle prop of the built-in Gradient component does.",
   },
@@ -150,7 +150,7 @@ export const engineComponents = {
     note: "Inspector field label: the w prop of the built-in Rect component.",
   },
   "components.Rect.w.description": {
-    text: "How wide the rectangle is.",
+    text: "The rectangle grows from the frame's center, as much left as right.",
     slot: "tooltip",
     note: "Inspector tooltip: what the w prop of the built-in Rect component does.",
   },
@@ -160,7 +160,7 @@ export const engineComponents = {
     note: "Inspector field label: the h prop of the built-in Rect component.",
   },
   "components.Rect.h.description": {
-    text: "How tall the rectangle is.",
+    text: "The rectangle grows from the frame's center, as much up as down.",
     slot: "tooltip",
     note: "Inspector tooltip: what the h prop of the built-in Rect component does.",
   },
@@ -220,7 +220,7 @@ export const engineComponents = {
     note: "Inspector field label: the color prop of the built-in Text component.",
   },
   "components.Text.color.description": {
-    text: "The color of the words.",
+    text: "The letters' color; a Text clip draws no box behind them.",
     slot: "tooltip",
     note: "Inspector tooltip: what the color prop of the built-in Text component does.",
   },

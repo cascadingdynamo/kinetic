@@ -30,7 +30,7 @@ export const engineModifiers = {
     note: "Inspector field label: the color prop of the built-in Shadow modifier.",
   },
   "modifiers.Shadow.color.description": {
-    text: "The color of the shadow.",
+    text: "The color's alpha is multiplied by Opacity: 50% at 50% is 25%.",
     slot: "tooltip",
     note: "Inspector tooltip: what the color prop of the built-in Shadow modifier does.",
   },
@@ -70,7 +70,7 @@ export const engineModifiers = {
     note: "Inspector field label: the opacity prop of the built-in Shadow modifier.",
   },
   "modifiers.Shadow.opacity.description": {
-    text: "How strong the shadow is: 0 is invisible, 1 is solid.",
+    text: "How strong the shadow is: 0% is invisible, 100% is solid.",
     slot: "tooltip",
     note: "Inspector tooltip: what the opacity prop of the built-in Shadow modifier does.",
   },

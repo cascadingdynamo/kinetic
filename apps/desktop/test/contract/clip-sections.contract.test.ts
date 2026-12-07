@@ -100,7 +100,11 @@ describe("api.project.clipSections", () => {
     expect(w).toMatchObject({
       kind: "number",
       animatable: true,
-      words: { title: "Width", description: "How wide the rectangle is.", unit: "pixels" },
+      words: {
+        title: "Width",
+        description: "The rectangle grows from the frame's center, as much left as right.",
+        unit: "pixels",
+      },
     });
     expect(fieldOf(content, "fill")?.kind).toBe("color");
     // words follow the language

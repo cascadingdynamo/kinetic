@@ -16,7 +16,11 @@ export const Shadow = defineModifier<{
   type: "Shadow",
   summary: "Adds a drop shadow behind everything the clip draws.",
   props: {
-    color: p.color({ default: "#000000", title: "Color", description: "The color of the shadow." }),
+    color: p.color({
+      default: "#000000",
+      title: "Color",
+      description: "The color's alpha is multiplied by Opacity: 50% at 50% is 25%.",
+    }),
     blur: p.number({
       min: 0,
       max: 200,
@@ -43,7 +47,7 @@ export const Shadow = defineModifier<{
       default: 0.6,
       unit: "fraction 0–1",
       title: "Opacity",
-      description: "How strong the shadow is: 0 is invisible, 1 is solid.",
+      description: "How strong the shadow is: 0% is invisible, 100% is solid.",
     }),
   },
   // Chromium's shadow blur reaches about 1.45 × shadowBlur (measured), plus the offset.
