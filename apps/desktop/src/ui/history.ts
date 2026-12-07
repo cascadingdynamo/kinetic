@@ -868,6 +868,51 @@ const PASSING_REFUSALS: ReadonlySet<string> = new Set([
   "code.unavailable",
 ]);
 
+/**
+ * The toast of a refused code Undo or Redo, by main's refusal code: the file and the cause. The
+ * `Stale` ones can't be done any more (the entry goes stale); the `Failed` ones may pass
+ * (`PASSING_REFUSALS`); any other code is a stale one that Output explains. A name taken is the
+ * name the change would make: the rename's new name, or the file a create makes.
+ */
+function codeRefusalText(step: "undo" | "redo", change: CodeChange, code: string) {
+  const undo = step === "undo";
+  const v = { file: fileOf(change), name: change.kind === "rename" ? change.to : change.file };
+  switch (code) {
+    case "code.changed":
+      return undo ? t("history.code.undoStale.changed", v) : t("history.code.redoStale.changed", v);
+    case "code.missing":
+      return undo ? t("history.code.undoStale.missing", v) : t("history.code.redoStale.missing", v);
+    case "code.exists":
+      return undo ? t("history.code.undoStale.exists", v) : t("history.code.redoStale.exists", v);
+    case "code.diskFull":
+      return undo
+        ? t("history.code.undoFailed.diskFull", v)
+        : t("history.code.redoFailed.diskFull", v);
+    case "code.readOnly":
+      return undo
+        ? t("history.code.undoFailed.readOnly", v)
+        : t("history.code.redoFailed.readOnly", v);
+    case "code.unreadable":
+      return undo
+        ? t("history.code.undoFailed.noAccess", v)
+        : t("history.code.redoFailed.noAccess", v);
+    case "code.busy":
+      return undo ? t("history.code.undoFailed.busy", v) : t("history.code.redoFailed.busy", v);
+    case "code.ioFailed":
+      return undo ? t("history.code.undoFailed.disk", v) : t("history.code.redoFailed.disk", v);
+    case "code.noProject":
+      return undo
+        ? t("history.code.undoFailed.noProject", v)
+        : t("history.code.redoFailed.noProject", v);
+    case "code.unavailable":
+      return undo
+        ? t("history.code.undoFailed.noFolder", v)
+        : t("history.code.redoFailed.noFolder", v);
+    default:
+      return undo ? t("history.code.undoStale.other", v) : t("history.code.redoStale.other", v);
+  }
+}
+
 /** Undoes or redoes a code entry: runs its change through main. False when main refused (one
     toast, the cause in Output). A refusal that passes with time (`PASSING_REFUSALS`) leaves the
     entry as it was; any other makes it stale, so the next Undo goes past it. */
@@ -882,17 +927,9 @@ async function flipCode(e: Entry, step: "undo" | "redo", mine: number): Promise<
       source: "Code",
       text: `${step === "undo" ? "Undo" : "Redo"} not done (${r.refusal.code}): ${r.refusal.message}`,
     });
-    const file = fileOf(change);
     const gone = !PASSING_REFUSALS.has(r.refusal.code);
     if (gone) goStale(e);
-    const text = gone
-      ? step === "undo"
-        ? t("history.code.undoStale", { file })
-        : t("history.code.redoStale", { file })
-      : step === "undo"
-        ? t("history.code.undoFailed", { file })
-        : t("history.code.redoFailed", { file });
-    useStore.getState().toast(text, "bad");
+    useStore.getState().toast(codeRefusalText(step, change, r.refusal.code), "bad");
     if (gone) changed();
     return false;
   }

@@ -5,9 +5,14 @@
  * another project (or none) drops the pin, also while no Code panel is mounted (X, none, X); the
  * scroll a panel had is given back to the next one on the same text (a dock rebuild).
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { registerCodeViewerCommands } from "../../src/ui/panels/code/commands.js";
 import type { CodeViewer, FollowedClip, ViewerState } from "../../src/ui/panels/code/follow.js";
-import { createViewerWiring, type WiringStore } from "../../src/ui/panels/code/viewer.js";
+import {
+  codeViewerWiring,
+  createViewerWiring,
+  type WiringStore,
+} from "../../src/ui/panels/code/viewer.js";
 import type { StoreState } from "../../src/ui/store.js";
 
 const projectDoc = {
@@ -160,5 +165,31 @@ describe("the Code viewer's wiring", () => {
     store.set({ project: project("/y") });
     expect(w.scrollFor("components/Title.ts", "text")).toBeUndefined();
     offTrack();
+  });
+
+  it("trackProject's stop unsubscribes: a later project change leaves the pin (re-review n3)", () => {
+    const { store, viewer, w } = setup();
+    store.set({ project: project("/x") });
+    const offTrack = w.trackProject();
+    expect(store.count()).toBe(1);
+    offTrack();
+    expect(store.count()).toBe(0);
+    viewer.pin("components/Title.ts");
+    store.set({ project: project("/y") });
+    expect(viewer.get().pinned).toBe("components/Title.ts");
+  });
+
+  it("the Code commands' stop stops the project tracking they started (re-review n3)", () => {
+    const off = vi.fn();
+    const track = vi.spyOn(codeViewerWiring, "trackProject").mockReturnValue(off);
+    try {
+      const stop = registerCodeViewerCommands();
+      expect(track).toHaveBeenCalledTimes(1);
+      expect(off).not.toHaveBeenCalled();
+      stop();
+      expect(off).toHaveBeenCalledTimes(1);
+    } finally {
+      track.mockRestore();
+    }
   });
 });

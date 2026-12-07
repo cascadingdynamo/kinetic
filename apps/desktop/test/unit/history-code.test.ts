@@ -382,6 +382,87 @@ describe("code entries", () => {
     expect(code("components/A.ts")).toBe("a1\n");
   });
 
+  /** A refused Undo's and Redo's toasts name the file and the cause (copy audit C1, C2). */
+  const F = "“components/A.ts”";
+  it.each([
+    [
+      "code.changed",
+      `Can't undo: another program changed ${F} after the edit`,
+      `Can't redo: another program changed ${F} after the undo`,
+    ],
+    ["code.missing", `Can't undo: ${F} no longer exists`, `Can't redo: ${F} no longer exists`],
+    [
+      "code.exists",
+      `Can't undo: a file named ${F} already exists`,
+      `Can't redo: a file named ${F} already exists`,
+    ],
+    [
+      "code.linkMove",
+      `Can't undo the edit to ${F}; Output says why`,
+      `Can't redo the edit to ${F}; Output says why`,
+    ],
+    [
+      "code.diskFull",
+      `Couldn't undo the edit to ${F}: the disk is full`,
+      `Couldn't redo the edit to ${F}: the disk is full`,
+    ],
+    [
+      "code.readOnly",
+      `Couldn't undo: ${F} or its folder is read-only`,
+      `Couldn't redo: ${F} or its folder is read-only`,
+    ],
+    [
+      "code.unreadable",
+      `Couldn't undo: Kinetic isn't allowed to read ${F}`,
+      `Couldn't redo: Kinetic isn't allowed to read ${F}`,
+    ],
+    [
+      "code.busy",
+      `Couldn't undo: another program has ${F} locked`,
+      `Couldn't redo: another program has ${F} locked`,
+    ],
+    [
+      "code.ioFailed",
+      `Couldn't undo: disk error on ${F}; Output says why`,
+      `Couldn't redo: disk error on ${F}; Output says why`,
+    ],
+    ["code.noProject", "Couldn't undo: no project is open", "Couldn't redo: no project is open"],
+    [
+      "code.unavailable",
+      "Couldn't undo: components/ links to a missing folder",
+      "Couldn't redo: components/ links to a missing folder",
+    ],
+  ])(
+    "a refused code Undo or Redo (%s) names the file and the cause",
+    async (refused, undoText, redoText) => {
+      const apply = window.kinetic.code.apply as ReturnType<typeof vi.fn>;
+      const toasts = () => store.useStore.getState().toasts.map((t) => t.text);
+      await h.applyCodeChange(write("components/A.ts", "a1\n", "a2\n"), { by: "you" });
+      apply.mockImplementationOnce(async () => ({ refusal: { code: refused, message: "no" } }));
+      await h.undo();
+      expect(toasts()).toEqual([undoText]);
+      await h.applyCodeChange(write("components/A.ts", code("components/A.ts") as string, "a3\n"), {
+        by: "you",
+      });
+      await h.undo(); // a3 back to the text before it
+      apply.mockImplementationOnce(async () => ({ refusal: { code: refused, message: "no" } }));
+      await h.redo();
+      expect(toasts().at(-1)).toBe(redoText);
+    },
+  );
+
+  it("an Undo of a rename refused because the old name is taken names that name (copy audit C1)", async () => {
+    await h.applyCodeChange(
+      { kind: "rename", file: "components/A.ts", to: "components/B.ts", expect: hash("a1\n") },
+      { by: "you" },
+    );
+    writeFileSync(join(dir, "components", "A.ts"), "racer\n");
+    await h.undo();
+    expect(store.useStore.getState().toasts.map((t) => t.text)).toEqual([
+      "Can't undo: a file named “components/A.ts” already exists",
+    ]);
+  });
+
   it("the cap's Output line says one change or several in real words (48A re-review N6)", async () => {
     h.setCodeHistoryCap(30);
     const big = (c: string) => `${c.repeat(10)}\n`; // 22 bytes held

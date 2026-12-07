@@ -353,29 +353,9 @@ export const errorsAndWrites = {
     slot: "toast",
     note: "Toast when Redo is refused: after the undo, someone else (an AI agent, another program, or the user on the other track) changed one of the values the redo would set. Nothing changed.",
   },
-  "history.code.undoFailed": {
-    text: "Couldn't undo the change to “{file}”; Output says why",
-    slot: "toast",
-    note: "Toast when Undo of a change to a code file is refused, most often because the file changed on disk since (another program saved it). {file} is the file's path in the project, like components/Title.ts. Nothing changed; the Output panel has the cause.",
-  },
-  "history.code.undoStale": {
-    text: "“{file}” changed since; the next undo skips that change",
-    slot: "toast",
-    note: "Toast when Undo of a change to a code file is refused because of how the files are now: the file changed on disk since (another program saved it), is gone, or its old name is taken. That change can't be undone any more: the next Undo takes back the change before it. {file} is the file's path in the project, like components/Title.ts. Nothing changed; the Output panel has the cause.",
-  },
-  "history.code.redoStale": {
-    text: "“{file}” changed since; the next redo skips that change",
-    slot: "toast",
-    note: "Toast when Redo of a change to a code file is refused because of how the files are now: the file changed on disk since, is gone, or the name is taken. That change can't be redone any more: the next Redo puts back the change after it. {file} is the file's path in the project, like components/Title.ts. Nothing changed; the Output panel has the cause.",
-  },
   "history.code.capped": {
     text: "{count, plural, one {# older code change can no longer be undone} other {# older code changes can no longer be undone}}: the history keeps at most {mib, number} MB of code text",
     slot: "console",
     note: "Output line when the undo history drops its oldest changes to code files, to stay under its size limit. {count} is how many changes can't be undone any more; {mib} is the limit in megabytes (like 64).",
-  },
-  "history.code.redoFailed": {
-    text: "Couldn't redo the change to “{file}”; Output says why",
-    slot: "toast",
-    note: "Toast when Redo of a change to a code file is refused, most often because the file changed on disk since. {file} is the file's path in the project, like components/Title.ts. Nothing changed; the Output panel has the cause.",
   },
 } as const satisfies Record<string, StringEntry>;

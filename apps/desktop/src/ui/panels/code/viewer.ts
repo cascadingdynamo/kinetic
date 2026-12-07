@@ -4,7 +4,9 @@
  * builds drive it while a Code panel is mounted (`followWhileMounted`). The pin lives here, not
  * in the panel, so a dock rebuild keeps it; it is page memory, so a restart starts unpinned, and
  * another project (or none) drops it, watched all along (`trackProject`, started with the
- * panel's commands), so it goes also while no Code panel is mounted. The scroll a panel had is
+ * panel's commands), so it goes also while no Code panel is mounted. Reopening the same project
+ * folder keeps the pin, on purpose: the files are the same ones (a restart still starts unpinned,
+ * as the plan asks). The scroll a panel had is
  * kept here too, for the next panel on the same text (every layout change remounts the panel).
  */
 import { BUILTIN_COMPONENTS } from "@kinetic/engine";

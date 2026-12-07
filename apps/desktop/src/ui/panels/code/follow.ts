@@ -33,9 +33,22 @@ export type ViewerBody =
   /** The file is there but can't be shown, and why. */
   | { kind: "unreadable"; file: string; why: UnreadableWhy };
 
-/** Why a file can't be shown: over the size code files may have, not text, no permission to
-    read it, another program holds it, or the read failed (the disk, or the page lost main). */
-export type UnreadableWhy = "tooLarge" | "notText" | "noAccess" | "busy" | "failed";
+/** Why a file can't be shown, one reason per read refusal the panel can name: over the size
+    code files may have, not text, no permission to read it, another program has it locked, a
+    disk error (only `code.ioFailed`), a link leading outside components/, a folder named like
+    a file, components/ a link to a folder that isn't there; `unknown` for anything else (no
+    project, a bad path, a code this panel doesn't know, the call to main failed), where the
+    panel gives no reason rather than guess one. */
+export type UnreadableWhy =
+  | "tooLarge"
+  | "notText"
+  | "noAccess"
+  | "busy"
+  | "disk"
+  | "outside"
+  | "folder"
+  | "noFolder"
+  | "unknown";
 
 /** A read's refusal code to the reason the panel gives. */
 const WHY: Record<string, UnreadableWhy> = {
@@ -43,6 +56,10 @@ const WHY: Record<string, UnreadableWhy> = {
   "code.notText": "notText",
   "code.unreadable": "noAccess",
   "code.busy": "busy",
+  "code.ioFailed": "disk",
+  "code.outsideComponents": "outside",
+  "code.notFile": "folder",
+  "code.unavailable": "noFolder",
 };
 
 export interface ViewerState {
@@ -87,7 +104,11 @@ export function followedClip(s: ProjectSelection, doc: unknown): FollowedClip | 
 function bodyOfRead(file: string, r: CodeFile | { refusal: Refusal }): ViewerBody {
   if (!("refusal" in r)) return { kind: "code", file, text: r.text };
   if (r.refusal.code === "code.missing") return { kind: "gone", file };
-  return { kind: "unreadable", file, why: WHY[r.refusal.code] ?? "failed" };
+  return {
+    kind: "unreadable",
+    file,
+    why: Object.hasOwn(WHY, r.refusal.code) ? (WHY[r.refusal.code] as UnreadableWhy) : "unknown",
+  };
 }
 
 /** The file a body shows (or names), if any: what Pin pins. */
@@ -137,7 +158,8 @@ export function createCodeViewer(deps: ViewerDeps): CodeViewer {
       return;
     }
     if (state.shows.kind === "nothing") set({ ...state, shows: { kind: "loading" } });
-    const failed = (file: string) => () => show(mine, { kind: "unreadable", file, why: "failed" });
+    // the call to main failed: no cause to name
+    const failed = (file: string) => () => show(mine, { kind: "unreadable", file, why: "unknown" });
     if (pinned !== null) {
       deps.read(pinned).then((r) => show(mine, bodyOfRead(pinned, r)), failed(pinned));
       return;

@@ -8,10 +8,11 @@
  * one's answer comes, and the code view is made once and shows each file in place (`open`).
  *
  * The header keeps one layout in every state (no content shifts): the pin's mark has its room
- * before the path whether pinned or not, and the badge has one width whatever it says. A pinned
- * file that is deleted keeps the header (its name struck through, the badge's "missing" mark) and
- * shows "File not found" with Unpin in the body. Edit (open in the Code Editor window) arrives
- * with Task 48; until then there is no control for it.
+ * before the path whether pinned or not, and the "Read only" badge stays in every state. A pinned
+ * file that is deleted keeps the header (its name struck through) and shows "File not found" with
+ * Unpin in the body: said once, in the body. A file it can't show says why, when the cause is
+ * known, and offers Try Again when the cause may pass. Edit (open in the Code Editor window)
+ * arrives with Task 48; until then there is no control for it.
  */
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { MAX_CODE_BYTES } from "../../../shared/code-files.js";
@@ -58,26 +59,22 @@ export function CodeViewerPanel() {
             place="inline"
             announce={false}
             slots="caption"
-            label={gone ? t("code.viewer.goneTip") : t("code.viewer.readOnly")}
+            label={t("code.viewer.readOnly")}
             badges={[
-              gone ? (
-                <Badge key="gone" name="gone" tone="warn" icon={<FileMissingIcon />} caption="" />
-              ) : (
-                <Badge
-                  key="read-only"
-                  name="read-only"
-                  tone="dim"
-                  icon={<LockIcon />}
-                  caption={t("code.viewer.readOnly")}
-                />
-              ),
+              <Badge
+                key="read-only"
+                name="read-only"
+                tone="dim"
+                icon={<LockIcon />}
+                caption={t("code.viewer.readOnly")}
+              />,
             ]}
           />
         </span>
         <IconButton
           size="sm"
           icon={<PinIcon />}
-          label={t("code.viewer.pin")}
+          label={t("command.code.pin")}
           pressed={pinned !== null}
           onClick={() => codeViewer.setPinned(pinned === null)}
         />
@@ -94,13 +91,7 @@ export function CodeViewerPanel() {
             }
           />
         ) : (
-          shows.kind === "unreadable" && (
-            <EmptyState
-              icon={<FileMissingIcon />}
-              title={t("code.viewer.unreadable")}
-              hint={whyText(shows.why)}
-            />
-          )
+          shows.kind === "unreadable" && <Unreadable why={shows.why} file={file} />
         )}
       </div>
     </div>
@@ -120,8 +111,28 @@ function emptyOf(shows: ViewerBody) {
   return <EmptyState icon={<CodeIcon />} title={t("code.viewer.nothing")} />;
 }
 
-/** Why a file can't be shown, in words. */
-function whyText(why: UnreadableWhy) {
+/** "Can't show this file", with why (when the cause is known) and Try Again (when it may pass). */
+function Unreadable({ why, file }: { why: UnreadableWhy; file: string }) {
+  const hint = whyText(why, file);
+  return (
+    <EmptyState
+      icon={<FileMissingIcon />}
+      title={t("code.viewer.unreadable")}
+      {...(hint ? { hint } : {})}
+      {...(MAY_PASS.includes(why)
+        ? {
+            actions: <Button onClick={() => codeViewer.refresh()}>{t("code.viewer.retry")}</Button>,
+          }
+        : {})}
+    />
+  );
+}
+
+/** Causes that may pass (or aren't known): the panel offers to read the file again. */
+const MAY_PASS: readonly UnreadableWhy[] = ["busy", "disk", "unknown"];
+
+/** Why `file` can't be shown, in words naming it; none when the cause isn't known. */
+function whyText(why: UnreadableWhy, file: string) {
   switch (why) {
     case "tooLarge":
       return t("code.viewer.why.tooLarge", { mb: MAX_CODE_BYTES / 1024 / 1024 });
@@ -131,8 +142,16 @@ function whyText(why: UnreadableWhy) {
       return t("code.viewer.why.noAccess");
     case "busy":
       return t("code.viewer.why.busy");
-    case "failed":
-      return t("code.viewer.why.failed");
+    case "disk":
+      return t("code.viewer.why.disk");
+    case "outside":
+      return t("code.viewer.why.outside");
+    case "folder":
+      return t("code.viewer.why.folder", { name: userText(file.slice(file.lastIndexOf("/") + 1)) });
+    case "noFolder":
+      return t("code.viewer.why.noFolder");
+    case "unknown":
+      return undefined;
   }
 }
 
@@ -205,9 +224,13 @@ function CodeHost({ file, text }: { file: string; text: string }) {
     const v = view.current;
     const was = shown.current;
     if (!v || !was || (was.file === file && was.text === text)) return;
-    if (was.file === file) v.setDoc(text);
-    else v.open({ doc: text, language: languageOf(file), label: file });
     shown.current = { file, text };
+    if (was.file !== file) {
+      // another file opens at its top; its first scroll event keeps the mark
+      v.open({ doc: text, language: languageOf(file), label: file });
+      return;
+    }
+    v.setDoc(text);
     // the kept scroll goes with the text shown now (it is kept per text)
     codeViewerWiring.rememberScroll(file, text, v.scrollMark());
   }, [file, text]);
@@ -218,6 +241,16 @@ function CodeHost({ file, text }: { file: string; text: string }) {
         icon={<FileMissingIcon />}
         title={t("code.viewer.unreadable")}
         hint={t("code.viewer.why.noView")}
+        actions={
+          <Button
+            onClick={() => {
+              setFailedOn(null);
+              setAttempt((n) => n + 1);
+            }}
+          >
+            {t("code.viewer.retry")}
+          </Button>
+        }
       />
     );
   return <div ref={host} className="code-viewer-code" />;

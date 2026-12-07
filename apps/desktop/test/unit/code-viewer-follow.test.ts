@@ -265,7 +265,7 @@ describe("the Code viewer, while an answer is on its way", () => {
     expect(v.follow({ clipId: "c2", component: "Logo" })).toBe(false);
   });
 
-  it("a file it can't show says why: too large, not text, no permission, held, or the read failed", async () => {
+  it("a file it can't show says why: one reason per refusal code, none for a true unknown (re-review R1)", async () => {
     const why = async (code: string | null) => {
       const d = disk(files());
       const v = createCodeViewer({
@@ -281,11 +281,28 @@ describe("the Code viewer, while an answer is on its way", () => {
       return v.get().shows;
     };
     const file = "components/Title.ts";
-    expect(await why("code.tooLarge")).toEqual({ kind: "unreadable", file, why: "tooLarge" });
-    expect(await why("code.notText")).toEqual({ kind: "unreadable", file, why: "notText" });
-    expect(await why("code.unreadable")).toEqual({ kind: "unreadable", file, why: "noAccess" });
-    expect(await why("code.busy")).toEqual({ kind: "unreadable", file, why: "busy" });
-    expect(await why("code.ioFailed")).toEqual({ kind: "unreadable", file, why: "failed" });
-    expect(await why(null)).toEqual({ kind: "unreadable", file, why: "failed" });
+    const rows: [string | null, string][] = [
+      ["code.tooLarge", "tooLarge"],
+      ["code.notText", "notText"],
+      ["code.unreadable", "noAccess"],
+      ["code.busy", "busy"],
+      // only here did the disk refuse
+      ["code.ioFailed", "disk"],
+      // a link in components/ leading outside it
+      ["code.outsideComponents", "outside"],
+      // a folder named like a code file
+      ["code.notFile", "folder"],
+      // components/ is a link to a folder that isn't there
+      ["code.unavailable", "noFolder"],
+      // no cause the panel can name: the title alone, no guess
+      ["code.noProject", "unknown"],
+      ["code.badPath", "unknown"],
+      ["code.someFutureCode", "unknown"],
+      // the read's call itself failed (main threw)
+      [null, "unknown"],
+    ];
+    for (const [code, reason] of rows)
+      expect(await why(code), String(code)).toEqual({ kind: "unreadable", file, why: reason });
+    expect(await why("code.missing")).toEqual({ kind: "gone", file });
   });
 });

@@ -7,7 +7,8 @@
  * to the shown file shows in place with the scroll kept; there is no caret and nothing to type
  * into; the header's controls have names and the code is a read-only text box. Moving between two
  * clips with code never blanks the panel (the header and the code view stay on every frame), and
- * a layout change that makes the panel again keeps the scroll.
+ * a layout change that makes the panel again keeps the scroll (but a panel made out of sight opens
+ * another file at its top).
  */
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -152,7 +153,7 @@ describe("the Code panel", () => {
     });
     expect(await app.axNode(".code-viewer-head .k-iconbtn")).toMatchObject({
       ignored: false,
-      name: "Pin File",
+      name: "Pin Code File",
     });
     expect(await app.ui(`${PRESSED}`)).toBe("false");
     // in a narrow panel the path gives way: the badge and Pin stay whole inside the panel
@@ -202,6 +203,35 @@ describe("the Code panel", () => {
     });
   });
 
+  it("a panel made out of sight opens another file at its top, not at the kept scroll (re-review n1)", async () => {
+    // a long chart, so a kept scroll of 600 px would fit it too
+    const longChart = `${chartText}\n${Array.from({ length: 200 }, (_, i) => `// row ${i}`).join("\n")}\n`;
+    writeFileSync(join(proj, CHART), longChart);
+    await select("title");
+    await shown(TITLE);
+    await app.ui(`${IN(".cm-scroller")}.scrollTop = 600, 0`);
+    await app.settle();
+    expect(await app.ui(`${IN(".cm-scroller")}.scrollTop`)).toBeGreaterThan(0);
+    // the panel is made again with no size (as in a background dock tab): its scroll waits
+    await app.ui(
+      `(() => { const s = document.createElement("style"); s.id = "hide-code"; s.textContent = ".code-viewer { display: none !important; }"; document.head.append(s); return 0; })()`,
+    );
+    await app.ui("window.__kineticLayout.applyPreset('Edit')");
+    if (!(await app.ui(`!!${PANEL}`))) await run("window.show.code");
+    await shown(TITLE);
+    // another clip is selected before the panel is seen
+    await select("chart");
+    await shown(CHART);
+    await app.waitFor(`${DOC} === ${JSON.stringify(longChart)}`, { label: "the long chart" });
+    await app.ui(`(document.getElementById("hide-code").remove(), 0)`);
+    await app.waitFor(`${IN(".cm-scroller")}.clientHeight > 0`, { label: "the panel is seen" });
+    await app.settle();
+    await app.settle();
+    expect(await app.ui(`${IN(".cm-scroller")}.scrollTop`)).toBe(0);
+    writeFileSync(join(proj, CHART), chartText);
+    await app.waitFor(`${DOC} === ${JSON.stringify(chartText)}`, { label: "the chart as it was" });
+  });
+
   it("Pin keeps the file across selection changes, and Pin Code File toggles it", async () => {
     await select("title");
     await shown(TITLE);
@@ -229,11 +259,14 @@ describe("the Code panel", () => {
     await app.waitFor(`${STATE} === "gone"`, { label: "the pinned file is gone" });
     expect(await app.ui(BOXES)).toBe(pinned);
     expect(await app.ui(`${EMPTY}`)).toBe("File not found");
+    // said once, in the body: the header keeps its read-only badge, the name struck through
+    expect(await app.ui(`${PANEL}.textContent.split("File not found").length`)).toBe(2);
     expect(
       await app.ui(
         `${PANEL}.querySelector(".code-viewer-state").textContent.includes("File not found")`,
       ),
-    ).toBe(true);
+    ).toBe(false);
+    expect(await app.ui(`${IN(".code-viewer-name")}.hasAttribute("data-gone")`)).toBe(true);
     await shoot("code-viewer-gone");
     await app.ui(
       `[...${PANEL}.querySelectorAll(".k-empty button")].find((b) => b.textContent === "Unpin").click(), 0`,

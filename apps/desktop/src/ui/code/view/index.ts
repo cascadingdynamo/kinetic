@@ -22,7 +22,8 @@
  * - **scrollMark** / `onScroll` / `scrollTo`: where the view is scrolled to, given to the next
  *   view of the same text (a docked panel that remounts keeps its place). `onScroll` reports it
  *   while the view is on the page: once a dock has taken the view out, its scroller reads 0.
- *   `scrollTo` is applied once the view has a size (a panel can be made before it is laid out).
+ *   `scrollTo` is applied once the view has a size (a panel can be made before it is laid out),
+ *   unless `open` or `setDoc` shows another text first: the mark was for the text it was made on.
  */
 import { history } from "@codemirror/commands";
 import { javascript } from "@codemirror/lang-javascript";
@@ -255,6 +256,12 @@ export function createCodeView(parent: HTMLElement, o: CodeViewOptions): CodeVie
   const onScroll = o.onScroll;
   const scrolled = onScroll ? () => onScroll(v.scrollSnapshot()) : undefined;
   if (scrolled) v.scrollDOM.addEventListener("scroll", scrolled, { passive: true });
+  /** Drops a scroll mark not applied yet: it was for the text the view was made with, so another
+      file or text shown before the view had a size must not get it (a background dock tab). */
+  const dropPendingScroll = () => {
+    sized?.disconnect();
+    sized = undefined;
+  };
   /** Tells and saves what is pending, and hands back an outside text held for a composition. */
   const settleAll = () => {
     gate.flush();
@@ -267,6 +274,7 @@ export function createCodeView(parent: HTMLElement, o: CodeViewOptions): CodeVie
 
   return {
     setDoc(doc) {
+      dropPendingScroll();
       if (v.compositionStarted) {
         heldDoc = doc;
         return "held";
@@ -275,6 +283,7 @@ export function createCodeView(parent: HTMLElement, o: CodeViewOptions): CodeVie
       return "shown";
     },
     open(f) {
+      dropPendingScroll();
       settleAll();
       end = lineEndOf(f.doc);
       v.setState(stateOf(f));
@@ -289,7 +298,7 @@ export function createCodeView(parent: HTMLElement, o: CodeViewOptions): CodeVie
       // held for an open composition is handed back, never dropped
       settleAll();
       gate.dispose();
-      sized?.disconnect();
+      dropPendingScroll();
       if (scrolled) v.scrollDOM.removeEventListener("scroll", scrolled);
       v.destroy();
       view = undefined;
