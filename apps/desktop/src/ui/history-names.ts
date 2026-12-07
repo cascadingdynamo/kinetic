@@ -426,6 +426,9 @@ export function touchedName(touched: Touched, src: NameSource = {}): UiText {
     return t("history.value.clip", { clip: name });
   }
   if (first === "settings") return t("history.value.settings");
+  // the lock by its toggle's name: the question says it comes off or on (review I2)
+  if (first === "tracks" && second !== undefined && path[2] === "locked")
+    return t("history.value.trackLock", { track: trackName(src, second) });
   if (first === "tracks" && second !== undefined)
     return t("history.value.track", { track: trackName(src, second) });
   if (first === "prefs" && second !== undefined)

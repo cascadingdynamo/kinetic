@@ -72,7 +72,12 @@ export const historyConflict = {
   "history.value.track": {
     text: "Track “{track}”",
     slot: "label",
-    note: "A track (its name, or its locked, hidden or muted state), in the conflict question's list. {track}: the track's name.",
+    note: "A track (its name, or its hidden or muted state), in the conflict question's list. {track}: the track's name.",
+  },
+  "history.value.trackLock": {
+    text: "“Lock Track” on “{track}”",
+    slot: "label",
+    note: "A track's lock (the Lock Track toggle in its header), in the conflict question's list: undoing the change turns it back. Same words as the lock's refusal (“Turn off “Lock Track” on …”). {track}: the track's name.",
   },
   "history.value.pref": {
     text: "Project Setting “{setting}”",

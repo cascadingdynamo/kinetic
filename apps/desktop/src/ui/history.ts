@@ -1488,9 +1488,10 @@ interface UndoPlan {
   /** An entry it can't undo by following, and the write in the way (one no question can take
       back by undoing it: an undo made since, of a change older than the entry). */
   blocked?: { e: Entry; by: Later };
-  /** The track whose lock refuses an entry's calls (#55): the plan stops there, with nothing
-      pulled and nothing blocked, so no question is asked; main refuses the write with the lock's
-      own refusal and toast. `order`, `calls` and `steps` then end at that entry. */
+  /** The track whose lock refuses an entry's calls (#55): nothing is pulled or blocked from
+      there, so no question is asked, and the undo is refused on the page with the lock's own
+      refusal and toast, never sent (`refuseForLock`). `order`, `calls` and `steps` still hold
+      the whole set (review I1, m2). */
   locked?: string;
 }
 
@@ -1505,11 +1506,14 @@ interface UndoPlan {
  * instead, `rewindOf`).
  *
  * A lock is an outcome, not a reason to pull (#55, PR #309 review I1): each entry's own calls run
- * on the page's copy, as the set's earlier entries leave it, before anything is pulled or blocked.
- * When a locked track refuses them, the plan stops (`UndoPlan.locked`): no clash, follow,
- * make-room or later-done pulls, no rewind, so no question whose yes the lock would refuse (or
- * that would take the lock back unasked). An entry of the set that unlocks the track before it
- * (an undo back across your own lock) still lets the next ones run.
+ * on the page's copy, as the set's earlier entries leave it, before anything is pulled or blocked
+ * for it. When a locked track refuses them, the planning stops (`UndoPlan.locked`): no clash,
+ * follow, make-room or later-done pulls from there on, those found before dropped, no rewind, so
+ * no question whose yes the lock would refuse (or that would take the lock back unasked). An
+ * entry of the set that unlocks the track before it (an undo back across your own lock) still
+ * lets the next ones run. The copy runs only while each entry before has run on it: after an
+ * entry refused for another reason, the next ones get no lock check this round (review m3). The
+ * round that pulls what makes room runs them again; a rewind asks, naming them.
  *
  * Cost (#282 fix round 2): the entries go latest first, so the writes after each one are the
  * ones after the one before it plus a few more; a `Tally` adds each write once. The check of the
@@ -1540,17 +1544,20 @@ function* planUndo(set: readonly Entry[], upto: Upto): Generator<void, UndoPlan>
     const moved = !sameCalls(own, e.inverse);
     if (moved) plan.followed = true;
     // its own calls first, on the copy as the set's earlier entries leave it: a lock that refuses
-    // them stops the plan before anything is pulled (see above)
+    // them stops the planning before anything is pulled (see above); the set's calls all stay
+    // (review I1, m2: a write that gets through, the lock gone meanwhile, is never a part of it)
     const run = doc ? runOnDoc(doc, own, ctx()) : undefined;
     const locked = run && "problem" in run ? lockedTrackOfRefusal(run.refusal) : undefined;
-    if (locked !== undefined) {
-      plan.locked = locked;
-      plan.order = order.slice(0, i + 1);
+    if (locked !== undefined) plan.locked ??= locked;
+    if (plan.locked !== undefined) {
+      const step = plannedStep(e, i, undefined, undefined);
+      plan.steps.push(step);
+      tally.add(step);
       plan.calls.push(own);
-      plan.steps.push(plannedStep(e, i, undefined, undefined));
       pull.clear();
       delete plan.blocked;
-      return plan;
+      doc = undefined;
+      continue;
     }
     const next = run && !("problem" in run) ? run.doc : undefined;
     for (const l of tally.clashing(p)) pullOrBlock(e, l);
@@ -1570,7 +1577,8 @@ function* planUndo(set: readonly Entry[], upto: Upto): Generator<void, UndoPlan>
     plan.calls.push(own);
     doc = next;
   }
-  if (pull.size === 0 && !plan.blocked) yield* laterDone(set, plan, doc, pull, upto);
+  if (pull.size === 0 && !plan.blocked && plan.locked === undefined)
+    yield* laterDone(set, plan, doc, pull, upto);
   // oldest first, as the question names them
   plan.pull = [...pull].sort(byPos);
   return plan;
@@ -1737,7 +1745,8 @@ function* closureOf(chosen: Entry[]): Generator<void, Closure> {
   let set = [...chosen];
   for (;;) {
     const plan = yield* planUndo(set, upto);
-    // a lock refuses it: nothing more to plan, nothing to ask (main refuses the write, #55)
+    // a lock refuses it: nothing more to plan, nothing to ask (`refuseForLock`, #55); `pull`
+    // is empty then too, but this says why it ends
     if (plan.locked !== undefined) return { set, plan };
     if (plan.blocked) return { set, plan, rewind: rewindOf(chosen, upto) };
     // each round adds at least one entry, so this ends
@@ -1842,11 +1851,15 @@ const changedSince = (c: Closure, mark: number, track?: Track): boolean =>
  * another clip into the spot an undo puts its clip back to passes it; main would refuse the
  * write for the overlap and the toast would blame saving, where the undo only needed asking. So
  * the calls are tried once more (one run, not a plan) right before the write. A rewind is never
- * tried: every write heard of changes it already.
+ * tried: every write heard of changes it already, and neither is a plan a lock stopped (review
+ * I1): its footprint and calls don't hold the lock, so a save that unlocks the track would pass
+ * them, and a write of what the lock had stopped would go out unasked.
  */
 const stale = (c: Closure, mark: number): boolean =>
   changedSince(c, mark) ||
-  (!c.rewind && heard.length > mark && tryOn(top(), c.plan.calls.flat()) === undefined);
+  (heard.length > mark &&
+    (c.plan.locked !== undefined ||
+      (!c.rewind && tryOn(top(), c.plan.calls.flat()) === undefined)));
 
 /** One pass of an undo's plan (`pacedClosure`): which plan (counted from the page's start),
     which pass of it, and whether it was made at once. What tests count (re-review 4, m7). */
@@ -1967,6 +1980,26 @@ const sameQuestion = (a: Conflict | undefined, b: Conflict | undefined): boolean
 const sameIds = (a: readonly Entry[], b: readonly Entry[]): boolean =>
   a.length === b.length && a.every((e, i) => e.id === b[i]?.id);
 
+/**
+ * An undo a lock stopped (`UndoPlan.locked`), refused as main refuses a write the lock refuses:
+ * the lock's toast, and its listeners cue the track's lock. It is never sent: its plan asked
+ * nothing, and when another program unlocked the track meanwhile (main tells the save before
+ * the reload that shows it, so the plan may still have run on the locked copy) main would write
+ * it, taking back the other track's change unasked (review I1).
+ */
+function refuseForLock(track: string): void {
+  const tracks = top()?.tracks;
+  const named = Array.isArray(tracks)
+    ? (tracks as { id?: unknown; name?: unknown }[]).find((x) => x.id === track)?.name
+    : undefined;
+  notifyAll(lockListeners, "track lock refused", track);
+  sayWriteProblem({
+    key: "project.write.trackLocked",
+    track,
+    name: typeof named === "string" && named !== "" ? named : track,
+  });
+}
+
 /** Undoes `chosen` (entries of `track`), asking first when the other track has to come along. */
 async function undoEntries(track: Track, chosen: Entry[], mine: number): Promise<void> {
   let c = await pacedClosure(chosen);
@@ -1988,6 +2021,8 @@ async function undoEntries(track: Track, chosen: Entry[], mine: number): Promise
     c = now;
     if (same) break;
   }
+  // a lock stopped the plan (#55): refused here, never sent (review I1)
+  if (c.plan.locked !== undefined) return refuseForLock(c.plan.locked);
   if (c.rewind) return rewind(c.rewind, chosen, mine);
   const { plan } = c;
   const { order } = plan;
