@@ -4,13 +4,26 @@
  * `.kinetic/prefs.json`): never in project.json, never an undo entry, never in an export, which
  * reads project.json alone. Each kind solos on its own: while any visual track is soloed, only
  * the soloed visual tracks draw; while any audio track is soloed, only the soloed audio tracks
- * play. A soloed track that is hidden or muted stays hidden or muted.
+ * play. A soloed track that is hidden or muted stays hidden or muted: if it is the only soloed
+ * track of its kind, the Preview draws (or plays) no track of that kind at all, as Premiere does.
+ * The reason is never left unsaid: each silenced track's header names the solo (`silencedBy`),
+ * and the status bar's solo badge names the soloed tracks (`soloedTracks`).
  *
  * Plain functions over the document, shared by the Preview (`soloView`) and the Timeline's
  * headers (`trackShown`), so both read solo the same way.
  */
 
-type TrackLike = { id?: unknown; kind?: unknown; hidden?: unknown; muted?: unknown };
+type TrackLike = {
+  id?: unknown;
+  name?: unknown;
+  kind?: unknown;
+  hidden?: unknown;
+  muted?: unknown;
+};
+
+/** A track's name as the Timeline shows it: its id when it has none. */
+const nameOf = (t: TrackLike): string =>
+  typeof t.name === "string" && t.name !== "" ? t.name : String(t.id);
 
 const isObj = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
@@ -58,4 +71,37 @@ export function trackShown(
   const ids = new Set(solo);
   if (typeof track.id === "string" && ids.has(track.id)) return true;
   return !soloKinds(tracks, ids).has(track.kind);
+}
+
+/**
+ * The soloed tracks among `tracks` (ids in `solo` no track has are left out: they solo nothing),
+ * in track order, each with its name as the Timeline shows it. The status bar's badge counts and
+ * names these.
+ */
+export function soloedTracks(
+  tracks: readonly TrackLike[],
+  solo: readonly string[],
+): { id: string; name: string }[] {
+  if (solo.length === 0) return [];
+  const ids = new Set(solo);
+  return tracks
+    .filter((t): t is TrackLike & { id: string } => typeof t.id === "string" && ids.has(t.id))
+    .map((t) => ({ id: t.id, name: nameOf(t) }));
+}
+
+/**
+ * The names of the soloed tracks that keep `track` out of the Preview (the soloed tracks of its
+ * kind, when it isn't one of them); empty when solo leaves it alone. The header says it, so a
+ * track silenced by another's solo is never shown by colour alone.
+ */
+export function silencedBy(
+  track: TrackLike,
+  tracks: readonly TrackLike[],
+  solo: readonly string[],
+): string[] {
+  if (solo.length === 0 || (typeof track.id === "string" && solo.includes(track.id))) return [];
+  return soloedTracks(
+    tracks.filter((t) => t.kind === track.kind),
+    solo,
+  ).map((t) => t.name);
 }

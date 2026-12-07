@@ -20,6 +20,7 @@ import { type Command, registerCommand } from "../../commands/registry.js";
 import { applyBatch } from "../../history.js";
 import type { Text } from "../../look/kit/text.js";
 import { NOTCH_ZOOM } from "../../look/kit/viewport-math.js";
+import { soloedNow, turnOffSolo } from "../../solo.js";
 import { useStore } from "../../store.js";
 import { magnetOn, setMagnet } from "./magnet.js";
 import { moveToTrackCall, nudgeCall, splitCall, trimToCalls } from "./model/edits.js";
@@ -98,7 +99,7 @@ export function registerTimelineCommands(): () => void {
       { repeat: true },
     ),
   ];
-  const offs = [...defs, magnet(), ...editCommands()].map((d) => registerCommand(d));
+  const offs = [...defs, magnet(), soloOff(), ...editCommands()].map((d) => registerCommand(d));
   return () => {
     for (const off of offs) off();
   };
@@ -112,6 +113,24 @@ function write(calls: readonly (OperationCall | null)[], merge?: string): Promis
   const real = calls.filter((c): c is OperationCall => c !== null);
   if (real.length === 0) return Promise.resolve();
   return applyBatch(real, { by: "you", ...(merge ? { merge } : {}) }).then(() => {});
+}
+
+/** Turn Off Solo: every track back in the Preview; shown while any track is soloed. Works with
+    the Timeline closed (its badge is the status bar's). */
+function soloOff(): Command {
+  return {
+    id: "timeline.soloOff",
+    get title() {
+      return t("command.timeline.soloOff");
+    },
+    get does() {
+      return t("command.timeline.soloOff.does");
+    },
+    category: "View",
+    needsProject: true,
+    when: () => soloedNow().length > 0,
+    run: async () => void (await turnOffSolo()),
+  };
 }
 
 function magnet(): Command {

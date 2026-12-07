@@ -400,6 +400,9 @@ async function write(
   ids: readonly string[] = [],
   /** Which refusals keep the change on screen, unsaved, instead of rolling it back. */
   keep: (p: ProjectWriteProblem) => boolean = () => false,
+  /** The track whose lock the gesture this commits already showed as refusing it (its drag cued
+      that lock), so a refusal by that lock tells no listener again: one cue per refused gesture. */
+  cued?: string,
 ): Promise<Written | Kept | null> {
   // a change already shows (`applyBatch` ran it when asked); an undo or redo runs here
   const p = shown ?? runOptimistic(calls, ids);
@@ -428,7 +431,7 @@ async function write(
     }
     if (mine === era) settle(p, false);
     // a lock refused it: the track's lock toggle is shown as the cause (#55)
-    if (r.problem.key === "project.write.trackLocked" && mine === era)
+    if (r.problem.key === "project.write.trackLocked" && mine === era && r.problem.track !== cued)
       notifyAll(lockListeners, "track lock refused", r.problem.track);
     // a refused change is named as its row would be; an undo's or redo's calls name nothing
     sayWriteProblem(
@@ -547,8 +550,11 @@ export function recordOutside(c: ProjectOutsideChange): void {
 export function applyBatch(calls: OperationCall[], o: BatchOptions): Promise<boolean> {
   if (gesture && gesture.id !== o.gesture) endGestureFirst();
   // the gesture's ids go with its commit, so the write makes the ids the preview showed
-  const ids = o.gesture !== undefined && gesture?.id === o.gesture ? gesture.ids : [];
-  if (o.gesture !== undefined && gesture?.id === o.gesture) setGesture(undefined);
+  const ending = o.gesture !== undefined && gesture?.id === o.gesture ? gesture : undefined;
+  const ids = ending ? ending.ids : [];
+  // the lock its last preview was refused by: the drag already showed it (`previewGesture`)
+  const cued = ending?.refused;
+  if (ending) setGesture(undefined);
   if (calls.length === 0) {
     show();
     return Promise.resolve(true);
@@ -573,7 +579,7 @@ export function applyBatch(calls: OperationCall[], o: BatchOptions): Promise<boo
       keep(u);
       return true;
     }
-    const w = await write(calls, { by: o.by, step: "change" }, mine, shown, ids, keepsChange);
+    const w = await write(calls, { by: o.by, step: "change" }, mine, shown, ids, keepsChange, cued);
     if (!w) return false;
     if (mine !== era) return true;
     if ("kept" in w) {

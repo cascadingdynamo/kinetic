@@ -28,23 +28,26 @@ import {
   type CSSProperties,
   memo,
   useCallback,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
   useSyncExternalStore,
 } from "react";
-import { trackShown } from "../../../shared/solo.js";
-import { t, userText } from "../../../shared/strings/index.js";
+import { silencedBy, trackShown } from "../../../shared/solo.js";
+import { listText, t, userText } from "../../../shared/strings/index.js";
 import type { TimeFormat } from "../../../shared/time-format.js";
 import { CommandButton } from "../../commands/CommandButton.js";
 import { gestureInProgress, onTrackLockRefused, subscribeGesture } from "../../history.js";
 import {
+  EyeIcon,
   EyeOffIcon,
   LockIcon,
   MagnetIcon,
   SelectionIcon,
   SoloIcon,
+  SpeakerIcon,
   SpeakerOffIcon,
 } from "../../look/icons.js";
 import { Badge, BadgeSlot } from "../../look/kit/Badge.js";
@@ -55,7 +58,7 @@ import { TimelineClip } from "../../look/kit/TimelineClip.js";
 import { TimelineLane } from "../../look/kit/TimelineLane.js";
 import { Tooltip } from "../../look/kit/Tooltip.js";
 import { useViewport, Viewport } from "../../look/kit/Viewport.js";
-import { Announce } from "../../look/kit/VisuallyHidden.js";
+import { Announce, VisuallyHidden } from "../../look/kit/VisuallyHidden.js";
 import type { Point, View } from "../../look/kit/viewport-math.js";
 import { getProjectSelection, setProjectSelection } from "../../selection.js";
 import { useTimeFormat } from "../../settings/time-format.js";
@@ -66,7 +69,7 @@ import { clipLabel } from "./clip-label.js";
 import { extentOf, type HeldExtent, holdExtent, lastEndOf } from "./extent.js";
 import { cueLock, useLockCue } from "./lock-cue.js";
 import { useMagnet } from "./magnet.js";
-import { frameX } from "./model/frames.js";
+import { frameX, lineX } from "./model/frames.js";
 import { layoutLanes } from "./model/lanes.js";
 import { selectionAfterClick } from "./model/select.js";
 import { type DrawnClip, type DrawnLane, TIMELINE_DIMS, timelineScene } from "./scene.js";
@@ -231,9 +234,12 @@ function TimelineBody() {
   // a change a lock refuses, from anywhere (a key, the Inspector, an extension): its lock flashes
   useLayoutEffect(() => onTrackLockRefused(cueLock), []);
   const solo = useSoloTracks();
-  const shownTracks = useMemo(() => {
-    const all = model.tracks.map((t) => ({ id: t.id, kind: t.kind, hidden: t.off }));
-    return new Set(all.filter((t) => trackShown(t, all, solo)).map((t) => t.id));
+  // per track: whether the Preview draws or plays it, and the soloed tracks that keep it out
+  const soloRead = useMemo(() => {
+    const all = model.tracks.map((t) => ({ id: t.id, name: t.name, kind: t.kind, hidden: t.off }));
+    return new Map(
+      all.map((t) => [t.id, { shown: trackShown(t, all, solo), by: silencedBy(t, all, solo) }]),
+    );
   }, [model, solo]);
 
   const count = selection.clips.length;
@@ -266,7 +272,8 @@ function TimelineBody() {
                 key={l.id}
                 lane={l}
                 soloed={solo.includes(l.id)}
-                shown={shownTracks.has(l.id)}
+                shown={soloRead.get(l.id)?.shown ?? true}
+                silenced={silencedWords(l.kind, soloRead.get(l.id)?.by ?? [])}
               />
             ))}
           </div>
@@ -281,6 +288,7 @@ function TimelineBody() {
             {scene.lanes.map((l) => (
               <TimelineLane key={l.id} y={l.y} refused={show.refused === l.id} />
             ))}
+            {!empty && <EndLine view={view} frames={length} />}
             {scene.clips.map((c) => (
               <Clip key={c.id} clip={c} fps={fps} format={format} onSelect={onClipKey} />
             ))}
@@ -340,11 +348,34 @@ function Ruler(p: { frames: number; fps: number; scale: number; offset: number }
   );
 }
 
-/** The playhead's line through the lanes. */
+/** The playhead's line through the lanes: seen whole at the lanes' left edge (`lineX`, #301). */
 function PlayheadLine({ view }: { view: View }) {
-  const x = useStore((s) => frameX(view, s.playback.frame));
+  // the line's width is the stylesheet's (a token): read once it is drawn
+  const [width, setWidth] = useState(0);
+  const measure = useCallback((el: HTMLSpanElement | null) => {
+    if (el) setWidth(el.getBoundingClientRect().width);
+  }, []);
+  const x = useStore((s) => lineX(frameX(view, s.playback.frame), width));
   return (
-    <span className="k-tl-playhead" aria-hidden="true" style={{ "--k-tl-x": x } as CSSProperties} />
+    <span
+      ref={measure}
+      className="k-tl-playhead"
+      data-playhead=""
+      aria-hidden="true"
+      style={{ "--k-tl-x": x } as CSSProperties}
+    />
+  );
+}
+
+/** A faint line where the project ends, so the room after the last clip reads as room (#301). */
+function EndLine({ view, frames }: { view: View; frames: number }) {
+  return (
+    <span
+      className="k-tl-end"
+      data-project-end={frames}
+      aria-hidden="true"
+      style={{ "--k-tl-x": frameX(view, frames) } as CSSProperties}
+    />
   );
 }
 
@@ -397,30 +428,52 @@ const Clip = memo(function Clip({
 
 const keepFocus = (e: { preventDefault(): void }) => e.preventDefault();
 
+/** What a header says while other tracks' solo keeps its track out of the Preview: "" when
+    nothing does. A string, so the memoized header redraws only when the words change. */
+function silencedWords(kind: string, by: readonly string[]): string {
+  if (by.length === 0) return "";
+  const v = { count: by.length, names: listText(by.map(userText)) };
+  return kind === "audio"
+    ? t("timeline.track.silenced.audio", v)
+    : t("timeline.track.silenced.visual", v);
+}
+
 /**
  * A track's header: its name, then its three toggles, each in its fixed slot: Hide Track (Mute
  * Track on an audio track), Solo Track, Lock Track. A press takes no focus (Space after a click
  * still plays); Tab reaches each, and Enter or Space toggles it. The header is a group named for
  * its track, so a screen reader says which track a toggle is on, and each toggle's state is its
- * pressed state. A cue (a lock refused a change) flashes the lock toggle once.
+ * pressed state. A cue (a lock refused a change) outlines the lock toggle once.
+ *
+ * The Hide (Mute) toggle's picture is whether the Preview draws (plays) the track: a plain eye
+ * (speaker), struck through while the track is hidden (pressed) or while another track's solo
+ * keeps it out (`silenced`, unpressed), so that is never told by the dim name's colour alone. The
+ * group's description says it in words: which soloed tracks keep it out.
  */
 const TrackHead = memo(function TrackHead({
   lane,
   soloed,
   shown,
+  silenced,
 }: {
   lane: DrawnLane;
   soloed: boolean;
   shown: boolean;
+  /** What the header says while other tracks' solo keeps this one out of the Preview, or "". */
+  silenced: string;
 }) {
   const cue = useLockCue(lane.id);
+  const describedBy = useId();
   const audio = lane.kind === "audio";
+  const struck = lane.off || silenced !== "";
+  const OffIcon = audio ? (struck ? SpeakerOffIcon : SpeakerIcon) : struck ? EyeOffIcon : EyeIcon;
   return (
     // biome-ignore lint/a11y/useSemanticElements: a group of toggles named for its track, no form
     <div
       className="k-tl-head"
       role="group"
       aria-label={userText(lane.name)}
+      aria-describedby={silenced !== "" ? describedBy : undefined}
       data-track={lane.id}
       data-shown={shown ? undefined : "off"}
       style={{ "--k-tl-y": lane.y } as CSSProperties}
@@ -428,10 +481,16 @@ const TrackHead = memo(function TrackHead({
       <Tooltip title={userText(lane.name)}>
         <span className="k-tl-name">{lane.name}</span>
       </Tooltip>
+      {silenced !== "" && (
+        <VisuallyHidden id={describedBy} describes>
+          {silenced}
+        </VisuallyHidden>
+      )}
       <span className="k-tl-slot">
         <IconButton
           size="sm"
-          icon={audio ? <SpeakerOffIcon /> : <EyeOffIcon />}
+          icon={<OffIcon />}
+          data-icon={lane.off ? "off" : silenced !== "" ? "silenced" : "on"}
           label={audio ? t("timeline.track.mute") : t("timeline.track.hide")}
           pressed={lane.off}
           data-toggle={audio ? "mute" : "hide"}
@@ -461,7 +520,7 @@ const TrackHead = memo(function TrackHead({
           onClick={() => void setTrackFlag(lane.id, "locked", !lane.locked)}
         />
         {/* over the toggle, never in the flow: a new number restarts the flash */}
-        {cue > 0 && <span key={cue} className="k-tl-cue" data-cue-lock="" aria-hidden="true" />}
+        {cue > 0 && <span key={cue} className="k-tl-cue" data-cue-lock={cue} aria-hidden="true" />}
       </span>
     </div>
   );

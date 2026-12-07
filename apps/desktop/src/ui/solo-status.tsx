@@ -1,0 +1,56 @@
+/**
+ * The status bar's solo badge (#55): solo makes the Preview differ from the export on purpose,
+ * and lasts across sessions (prefs.json), so while any track is soloed the status bar says so in
+ * one place, with the Timeline closed too (a lasting state, as read-only is): headphones and the
+ * count of soloed tracks. Its words name the soloed tracks and say exports ignore solo; they are
+ * the tooltip and the button's name. Clicking runs Turn Off Solo. Nothing is announced: the
+ * toggle the user pressed already says its state.
+ *
+ * Its slot is there whenever a project is open, so the badge coming and going moves nothing; it
+ * sits first on the right side, before the restart badge.
+ */
+import { listText, t, userText } from "../shared/strings/index.js";
+import type { KineticApi, Unregister } from "./extension-api/index.js";
+import { SoloIcon } from "./look/icons.js";
+import { Badge } from "./look/kit/Badge.js";
+import { BadgeGroup } from "./look/kit/BadgeGroup.js";
+import { useSoloed } from "./solo.js";
+import { useStore } from "./store.js";
+
+function SoloStatus({ api }: { api: KineticApi }) {
+  const open = useStore((s) => s.project !== null);
+  const soloed = useSoloed();
+  if (!open) return null;
+  const count = soloed.length;
+  const words =
+    count > 0
+      ? t("timeline.solo.status", {
+          count,
+          names: listText(soloed.map((s) => userText(s.name))),
+        })
+      : "";
+  return (
+    <span data-status="solo" data-count={count > 0 ? count : undefined}>
+      <BadgeGroup
+        label={words}
+        announce={false}
+        onClick={() => void api.runCommand("timeline.soloOff")}
+        badges={[
+          count > 0 ? (
+            <Badge key="solo" name="solo" tone="warn" icon={<SoloIcon />} count={count} />
+          ) : null,
+        ]}
+      />
+    </span>
+  );
+}
+
+/** Registers the badge through `api` (owner "timeline"), first on the right side. */
+export function registerSoloStatus(api: KineticApi): Unregister {
+  return api.registerStatusItem({
+    id: "timeline.solo",
+    side: "right",
+    order: -20,
+    component: SoloStatus,
+  });
+}

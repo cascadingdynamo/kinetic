@@ -26,6 +26,7 @@ import {
   ErrorIcon,
   ExpandIcon,
   ExtensionIcon,
+  EyeIcon,
   EyeOffIcon,
   FolderIcon,
   HistoryIcon,
@@ -50,6 +51,7 @@ import {
   SettingsIcon,
   ShieldAlertIcon,
   SoloIcon,
+  SpeakerIcon,
   SpeakerOffIcon,
   StepBackIcon,
   StepForwardIcon,
@@ -1117,8 +1119,14 @@ export function KitShowcase({
           <Tile name="MagnetIcon">
             <MagnetIcon />
           </Tile>
+          <Tile name="EyeIcon">
+            <EyeIcon />
+          </Tile>
           <Tile name="EyeOffIcon">
             <EyeOffIcon />
+          </Tile>
+          <Tile name="SpeakerIcon">
+            <SpeakerIcon />
           </Tile>
           <Tile name="SpeakerOffIcon">
             <SpeakerOffIcon />

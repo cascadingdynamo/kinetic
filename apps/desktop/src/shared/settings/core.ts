@@ -225,7 +225,8 @@ export const CORE_SETTINGS: AnySettingDef[] = [
   }),
   defineSetting({
     // the soloed tracks of this project on this computer; no row (json): the Timeline's Solo
-    // Track toggles are where it changes. Never in project.json, so never in an export.
+    // Track toggles are where it changes. Never in project.json, so never in an export. Agents
+    // can't touch it: it is a person's view of the Preview, which an agent never changes.
     id: TIMELINE_SOLO_ID,
     section: "preview",
     scope: "project-local",
@@ -234,7 +235,7 @@ export const CORE_SETTINGS: AnySettingDef[] = [
     schema: SoloSchema,
     title: "settings.timeline.solo.title",
     applies: "live",
-    agent: "allowed",
+    agent: "blocked",
     since: SINCE,
   }),
   defineSetting({

@@ -12,6 +12,7 @@ import { defineComponent, p } from "@kinetic/engine";
 import {
   applyBatchToText,
   createOperationContext,
+  lockedTrackOfRefusal,
   type OperationCall,
   seededContext,
 } from "@kinetic/project";
@@ -52,7 +53,18 @@ async function main(batch: OperationCall[], meta: ProjectBatchMeta) {
     batch,
     seededContext(createOperationContext(table), meta.ids ?? []),
   );
-  if ("problem" in r) return { problem: { key: "project.write.refused" }, reason: r.problem };
+  if ("problem" in r) {
+    // as main answers a lock's refusal (`changeOf`): the track and its name
+    const locked = lockedTrackOfRefusal(r.refusal);
+    const t = (JSON.parse(file) as { tracks?: { id: string; name?: string }[] }).tracks?.find(
+      (x) => x.id === locked,
+    );
+    const problem =
+      locked === undefined
+        ? { key: "project.write.refused" }
+        : { key: "project.write.trackLocked", track: locked, name: t?.name ?? locked };
+    return { problem, reason: r.problem };
+  }
   if (r.touched.length === 0) return { inverse: r.inverse, touched: [] };
   file = r.text;
   writes++;
@@ -374,8 +386,53 @@ describe("gestures", () => {
     expect(await h.applyBatch([move("c2", 40)], { by: "you" })).toBe(false);
     expect(heard).toEqual(["t1"]);
     expect(store.useStore.getState().toasts.at(-1)?.text).toBe(
-      "Couldn't apply “Move Clip”: track “One” is locked. Turn off the track's lock, then try again.",
+      "Couldn't apply “Move Clip”: track “One” is locked. Turn off “Lock Track” on “One”, then try again.",
     );
+    off();
+  });
+
+  it("a drag the lock refused cues its lock once: its commit's refusal tells no listener again (#55)", async () => {
+    await h.applyOp({ type: "setTrackMeta", payload: { track: "t1", locked: true } }, "you");
+    const heard: string[] = [];
+    const off = h.onTrackLockRefused((t) => heard.push(t));
+    const g = h.beginGesture();
+    // the drag cues the lock itself while the preview is refused
+    expect(h.previewGesture(g, [move("c2", 40)])).toBe("t1");
+    refuseNext = { key: "project.write.trackLocked", track: "t1", name: "One" } as never;
+    expect(await h.commitGesture(g, { by: "you" })).toBe(false);
+    expect(heard).toEqual([]);
+    // the toast still names the track and the lock, once
+    expect(store.useStore.getState().toasts.at(-1)?.text).toMatch(/track “One” is locked/);
+    // a change that wasn't a refused drag still tells them
+    refuseNext = { key: "project.write.trackLocked", track: "t1", name: "One" } as never;
+    await h.applyBatch([move("c2", 50)], { by: "you" });
+    expect(heard).toEqual(["t1"]);
+    off();
+  });
+
+  it("an undo a lock refuses changes nothing and says the track and the lock (#55)", async () => {
+    // an agent moves a clip, then you lock its track: undoing the agent's change is refused
+    await h.applyOp(move("c2", 40), "agent:test");
+    await h.applyOp({ type: "setTrackMeta", payload: { track: "t1", locked: true } }, "you");
+    const heard: string[] = [];
+    const off = h.onTrackLockRefused((t) => heard.push(t));
+    const before = file;
+    await h.undo("others");
+    expect(file).toBe(before);
+    expect(clip(shown(), "c2").from).toBe(40);
+    expect(heard).toEqual(["t1"]);
+    expect(store.useStore.getState().toasts.at(-1)?.text).toBe(
+      "Couldn't change the clips of track “One”: it is locked. Turn off “Lock Track” on “One”, then try again.",
+    );
+    // you move a clip, then an agent locks the track: your undo is refused the same way
+    await h.applyOp({ type: "setTrackMeta", payload: { track: "t1", locked: false } }, "you");
+    await h.applyOp(move("c1", 100), "you");
+    await h.applyOp({ type: "setTrackMeta", payload: { track: "t1", locked: true } }, "agent:test");
+    const locked = file;
+    await h.undo("you");
+    expect(file).toBe(locked);
+    expect(clip(shown(), "c1").from).toBe(100);
+    expect(heard).toEqual(["t1", "t1"]);
     off();
   });
 

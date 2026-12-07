@@ -10,6 +10,7 @@ import { createKineticApi } from "../extension-api/host.js";
 import { registerOutputStatus } from "../output/status.js";
 import { registerRestartStatus } from "../settings/restart-status.js";
 import { registerSnapshotsKeptGuard } from "../settings/snapshots-kept-guard.js";
+import { registerSoloStatus } from "../solo-status.js";
 import { COMMAND_AREAS } from "./command-areas.js";
 
 let failure: { error: unknown } | undefined;
@@ -30,6 +31,7 @@ export function startCore(): () => void {
     for (const register of COMMAND_AREAS) offs.push(register());
     offs.push(registerOutputStatus(createKineticApi("output")));
     offs.push(registerRestartStatus(createKineticApi("settings")));
+    offs.push(registerSoloStatus(createKineticApi("timeline")));
     offs.push(registerBuiltInCheckSources(createKineticApi("checks")));
     offs.push(registerSnapshotsKeptGuard());
   } catch (e) {

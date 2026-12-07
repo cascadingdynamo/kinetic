@@ -310,7 +310,7 @@ describe("the core settings", () => {
       ["kinetic.output.reportIncludeSystem", "user", "boolean", true, "live", "ask"],
       ["kinetic.preview.safeZones.showOptional", "user", "boolean", true, "live", "allowed"],
       ["kinetic.preview.safeZones.lastSet", "project-local", "json", null, "live", "allowed"],
-      ["kinetic.timeline.solo", "project-local", "json", [], "live", "allowed"],
+      ["kinetic.timeline.solo", "project-local", "json", [], "live", "blocked"],
       ["kinetic.project.snapshotsKept", "project-local", "number", 30, "live", "ask"],
       ["kinetic.preview.scrubBar.show", "user", "boolean", false, "live", "allowed"],
     ]);

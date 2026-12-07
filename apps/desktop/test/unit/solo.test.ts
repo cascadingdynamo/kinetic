@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { coreSetting, TIMELINE_SOLO_ID } from "../../src/shared/settings/core.js";
-import { soloView, trackShown } from "../../src/shared/solo.js";
+import { silencedBy, soloedTracks, soloView, trackShown } from "../../src/shared/solo.js";
 import { deepFreeze } from "./helpers/deep-freeze.js";
 
 const doc = () =>
@@ -78,6 +78,48 @@ describe("trackShown", () => {
       const drawn = view.tracks.filter((t) => t.hidden !== true && t.muted !== true);
       expect(shown(solo)).toEqual(drawn.map((t) => t.id));
     }
+  });
+});
+
+describe("soloedTracks", () => {
+  const tracks = [
+    { id: "v1", name: "Titles", kind: "visual" },
+    { id: "v2", kind: "visual" },
+    { id: "a1", name: "Music", kind: "audio" },
+  ];
+  it("is the soloed tracks that exist, in track order, each by its name (its id without one)", () => {
+    expect(soloedTracks(tracks, ["a1", "gone", "v2"])).toEqual([
+      { id: "v2", name: "v2" },
+      { id: "a1", name: "Music" },
+    ]);
+    // a stale id alone solos nothing: no badge, nothing silenced
+    expect(soloedTracks(tracks, ["gone"])).toEqual([]);
+  });
+});
+
+describe("silencedBy", () => {
+  const tracks = [
+    { id: "v1", name: "Titles", kind: "visual" },
+    { id: "v2", name: "Over", kind: "visual" },
+    { id: "v3", name: "Back", kind: "visual" },
+    { id: "a1", name: "Music", kind: "audio" },
+  ];
+  const by = (id: string, solo: string[], all: typeof tracks = tracks) =>
+    silencedBy(all.find((t) => t.id === id) ?? {}, all, solo);
+  it("names the soloed tracks of its kind that keep it out of the Preview", () => {
+    expect(by("v2", ["v1"])).toEqual(["Titles"]);
+    expect(by("v3", ["v1", "v2"])).toEqual(["Titles", "Over"]);
+  });
+  it("is empty for a soloed track, the other kind, or no solo", () => {
+    expect(by("v1", ["v1"])).toEqual([]);
+    expect(by("a1", ["v1"])).toEqual([]);
+    expect(by("v2", [])).toEqual([]);
+    expect(by("v2", ["gone"])).toEqual([]);
+  });
+  it("still names the solo when the only soloed track is hidden: the Preview then draws no visual track, and the reason is said (#55 minor 9)", () => {
+    const hidden = tracks.map((t) => (t.id === "v1" ? { ...t, hidden: true } : t));
+    expect(by("v2", ["v1"], hidden)).toEqual(["Titles"]);
+    expect(trackShown(hidden[0] ?? {}, hidden, ["v1"])).toBe(false);
   });
 });
 

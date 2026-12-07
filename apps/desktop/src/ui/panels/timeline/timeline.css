@@ -92,9 +92,8 @@
   width: var(--k-tl-slot);
   height: var(--k-tl-slot);
 }
-/* the lock as the cause: the focus ring's look over the lock toggle, fading out once (under
-   reduced motion --k-dur is 0 and there is no cue, as with the kit's cue.ts; the toast still
-   names the lock) */
+/* the lock as the cause: the focus ring's look over the lock toggle, fading out once; it is
+   taken away after LOCK_CUE_MS (lock-cue.ts) */
 .k-tl-cue {
   position: absolute;
   inset: 0;
@@ -103,6 +102,13 @@
   pointer-events: none;
   opacity: 0;
   animation: k-tl-cue calc(var(--k-dur) * 4) var(--k-ease);
+}
+/* reduced motion drops the fade, not the information: the outline shows still until it goes */
+@media (prefers-reduced-motion: reduce) {
+  .k-tl-cue {
+    animation: none;
+    opacity: 1;
+  }
 }
 @keyframes k-tl-cue {
   0%,
@@ -128,6 +134,18 @@
   translate: calc(var(--k-tl-x) * var(--k-geom-px) - 50%) 0;
   will-change: translate;
   background: var(--k-accent);
+  pointer-events: none;
+}
+/* where the project ends (#301): a faint line through the lanes, under the clips, so the room
+   after it reads as room; the playhead's own line stays the one that stands out */
+.k-tl-end {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--k-tl-x) * var(--k-geom-px));
+  width: var(--k-line-w);
+  translate: -50% 0;
+  background: var(--k-line-strong);
   pointer-events: none;
 }
 /* T3 A: where the pointer asked the dragged clip to go, while it landed elsewhere (the legal

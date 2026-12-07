@@ -42,6 +42,31 @@ export const timeline = {
     slot: "button",
     note: "Toggle button (a padlock) in a track's header: on, the track's clips can't be changed by anyone, a person or an agent. Its tooltip and accessible name; on or off is said as pressed. Undo takes it back.",
   },
+  "timeline.track.silenced.visual": {
+    text: "{count, plural, one {Not drawn in the Preview: {names} is soloed} other {Not drawn in the Preview: {names} are soloed}}",
+    slot: "description",
+    note: "Read by a screen reader as the description of a visual track's header while another visual track is soloed, so this one isn't drawn in the Preview (the export still draws it). On screen its Hide Track toggle shows the struck-through eye, unpressed. {names}: the soloed tracks' names, joined as the language joins a list; {count}: how many.",
+  },
+  "timeline.track.silenced.audio": {
+    text: "{count, plural, one {Not heard in the Preview: {names} is soloed} other {Not heard in the Preview: {names} are soloed}}",
+    slot: "description",
+    note: "As the visual one, for an audio track: another audio track is soloed, so this one isn't heard in the Preview (the export still plays it). Its Mute Track toggle shows the crossed-out speaker, unpressed.",
+  },
+  "timeline.solo.status": {
+    text: "{count, plural, one {{names} is soloed: only it plays in the Preview. Exports ignore solo} other {{names} are soloed: only they play in the Preview. Exports ignore solo}}",
+    slot: "status",
+    note: "Status bar badge (headphones and the count of soloed tracks), its tooltip and the button's accessible name, while any track is soloed (Solo Track in the Timeline's headers). Clicking it runs Turn Off Solo. {names}: the soloed tracks' names, joined as the language joins a list; {count}: how many. Exports and project.json never have solo.",
+  },
+  "command.timeline.soloOff": {
+    text: "Turn Off Solo",
+    slot: "menu",
+    note: "Command and menu item, shown while any track is soloed: takes solo off every track, so the Preview draws and plays every track that isn't hidden or muted again. The status bar's solo badge runs it too.",
+  },
+  "command.timeline.soloOff.does": {
+    text: "Brings every soloed-out track back into the Preview",
+    slot: "description",
+    note: "The line under the command palette's list: what Enter does on Turn Off Solo.",
+  },
   "timeline.selected": {
     text: "{count, plural, one {# clip selected} other {# clips selected}}",
     slot: "status",

@@ -352,6 +352,26 @@ export function LockIcon({ size }: IconProps) {
   );
 }
 
+/** Shown (a track drawn; Hide Track while off): an eye. */
+export function EyeIcon({ size }: IconProps) {
+  return (
+    <Svg size={size}>
+      <path d="M1.5 8s2.5-4.5 6.5-4.5S14.5 8 14.5 8s-2.5 4.5-6.5 4.5S1.5 8 1.5 8z" />
+      <circle cx="8" cy="8" r="2" />
+    </Svg>
+  );
+}
+
+/** Heard (an audio track that plays; Mute Track while off): a speaker with its sound. */
+export function SpeakerIcon({ size }: IconProps) {
+  return (
+    <Svg size={size}>
+      <path d="M2.5 6h2.5l3.5-3v10L5 10H2.5z" />
+      <path d="M11 5.5a3.5 3.5 0 0 1 0 5M12.75 3.75a6 6 0 0 1 0 8.5" />
+    </Svg>
+  );
+}
+
 /** Hidden (a track not drawn): an eye, struck through. */
 export function EyeOffIcon({ size }: IconProps) {
   return (
