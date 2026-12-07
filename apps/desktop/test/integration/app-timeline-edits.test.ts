@@ -357,7 +357,7 @@ describe("Timeline edits", () => {
 
   /**
    * Twenty nudges and a Delete are 21 project writes: in the slow-disk mode each takes
-   * PROJECT_WRITE_STEPS slowed steps, so the test's bound and the wait for the ten queued left
+   * PROJECT_WRITE_STEPS slowed steps, so the test's bound and the wait for the twenty queued
    * nudges grow with them (0 extra on a normal disk).
    */
   it("at Fit, nudges, an outside save and Delete of the last clip move nothing else; Zoom to Fit then fits", {
@@ -395,7 +395,9 @@ describe("Timeline edits", () => {
       press(a, "ArrowLeft", ["alt"]);
       await a.waitFor(`${DOC}.tracks[0].clips[1].from === ${60 + i}`);
     }
-    await a.whenSettled(INPUT_WAIT_MS + slowWritesMs(10, await a.slowIoMs()));
+    // the right nudges' writes may still be queued in main (that loop waits only for the page):
+    // all twenty are behind this wait on a slow disk
+    await a.whenSettled(INPUT_WAIT_MS + slowWritesMs(20, await a.slowIoMs()));
     await a.settle();
     same((await shownBoxes()).a, first.a);
     // another program saves b far past the end: the lanes grow without moving
