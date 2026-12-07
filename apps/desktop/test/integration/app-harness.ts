@@ -100,12 +100,21 @@ export async function clickOn(
     if (!el) return { problem: "there is no such element" };
     const centre = () => { const r = el.getBoundingClientRect();
       return { r, x: r.x + r.width / 2, y: r.y + r.height / 2 }; };
+    // the mouse is hit-tested against the scroll position the compositor has drawn, which
+    // trails the script's scroll by a frame: wait for two frames, then measure
+    const drawn = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const hit = (c) => { const at = document.elementFromPoint(c.x, c.y);
+      return at === el || el.contains(at); };
     let c = centre();
     if (c.x < 0 || c.y < 0 || c.x >= innerWidth || c.y >= innerHeight) {
       el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
-      // the mouse is hit-tested against the scroll position the compositor has drawn, which
-      // trails the script's scroll by a frame: wait for two frames, then measure
-      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      await drawn();
+      c = centre();
+    } else if (c.r.width > 0 && c.r.height > 0 && !hit(c)) {
+      // on the page but outside the visible part of a scrolling panel (a small window): scrolled
+      // to only as far as it takes; an element already shown that something covers stays put
+      el.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+      await drawn();
       c = centre();
     }
     if (c.r.width === 0 || c.r.height === 0)

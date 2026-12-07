@@ -786,8 +786,6 @@ export function KitShowcase({
               onChange={setSection}
             />
           </span>
-          {/* Sections that fold (the Inspector): a band, the chevron first, badges always shown */}
-          <FoldDemo />
           <div className="k-kit-menu">
             <Menu
               inline
@@ -867,6 +865,9 @@ export function KitShowcase({
               />
             </div>
           </div>
+          {/* Sections that fold (the Inspector): a band, the chevron first, badges always shown.
+              After the scrubbers, so the ruler keeps its width and its labels under the brackets */}
+          <FoldDemo />
           <ViewportDemo />
         </div>
       </section>

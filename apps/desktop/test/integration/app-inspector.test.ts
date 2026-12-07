@@ -57,7 +57,18 @@ async function openCopy(
   await a.waitFor(`!!document.querySelector(${JSON.stringify(PANEL)})`, {
     label: "the Inspector is on screen",
   });
+  // a window under 1,400 px (a Windows runner's screen holds no larger one) is offered Compact
+  // as a toast over the panels' lower right, where the Inspector is: these tests take it away
+  await a.ui(`(${STORE}.toasts.forEach((t) => ${STORE}.dismissToast(t.id)), true)`);
   return { a, file };
+}
+
+/** Scrolls the element `js` finds into the middle of its panel (a small window shows only part
+    of the Inspector), once the compositor has drawn it there: for a test that reads or presses
+    at its place itself, as `clickOn` does on its own. */
+async function reveal(a: AppHarness, js: string) {
+  await a.ui(`(async () => { (${js}).scrollIntoView({ block: "center", behavior: "instant" });
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); return true; })()`);
 }
 
 const select = (a: AppHarness, clips: string[]) =>
@@ -510,6 +521,7 @@ export default defineComponent<{ on: boolean; mode: string; font: string }>({
     await select(a, ["chart"]);
     const ITEM = `document.querySelector('${section("inspector.content")} .k-insp-item')`;
     await a.waitFor(`!!${ITEM}`, { label: "the items" });
+    await reveal(a, `${ITEM}.querySelector('[aria-haspopup="menu"]')`);
     await a.settle();
     const geo = (await a.ui(`(() => {
       const r = (e) => e.getBoundingClientRect();
@@ -606,6 +618,7 @@ export default defineComponent<{ on: boolean; mode: string; font: string }>({
   /** Scrubs from the centre of the element `js` finds, one step (4 px) left at a time, `steps`
       times, letting the page draw between moves (so each move sees the last one's preview). */
   async function scrubLeft(a: AppHarness, js: string, steps: number) {
+    await reveal(a, js);
     const zoom = await a.zoom();
     const [x, y] = (await a.ui(
       `(() => { const r = (${js}).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`,
