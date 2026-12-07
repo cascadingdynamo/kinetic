@@ -6,8 +6,10 @@
  * the tooltip and the button's name. Clicking runs Turn Off Solo. Nothing is announced: the
  * toggle the user pressed already says its state.
  *
- * Its slot is there whenever a project is open, so the badge coming and going moves nothing; it
- * sits first on the right side, before the restart badge.
+ * Its slot is there whenever a project is open, so the badge coming and going moves nothing. It
+ * sits right of every item that comes and goes during a run (the restart badge, -10; the sandbox
+ * shield, 0, fixed for the run) and left of the held slots (read-only, 1), so nothing appearing
+ * beside it moves it either.
  */
 import { listText, t, userText } from "../shared/strings/index.js";
 import type { KineticApi, Unregister } from "./extension-api/index.js";
@@ -45,12 +47,13 @@ function SoloStatus({ api }: { api: KineticApi }) {
   );
 }
 
-/** Registers the badge through `api` (owner "timeline"), first on the right side. */
+/** Registers the badge through `api` (owner "timeline"): after the sandbox shield, before the
+    read-only lock. */
 export function registerSoloStatus(api: KineticApi): Unregister {
   return api.registerStatusItem({
     id: "timeline.solo",
     side: "right",
-    order: -20,
+    order: 0.5,
     component: SoloStatus,
   });
 }
