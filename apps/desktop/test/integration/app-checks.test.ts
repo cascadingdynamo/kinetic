@@ -275,10 +275,13 @@ export default defineComponent({
         return seen;
       })()`),
     ).toEqual(["2", "1"]);
-    // No second live region: the old summary line is gone and the panel does not repeat the bar.
+    // No second count region: the panel does not repeat the bar. Its one live region speaks
+    // only when a filter changes, so it is empty here.
     expect(
-      await a.ui("document.querySelectorAll('[data-panel-body=checks] [role=status]').length"),
-    ).toBe(0);
+      await a.ui(
+        "[...document.querySelectorAll('[data-panel-body=checks] [role=status]')].map(e => e.textContent)",
+      ),
+    ).toEqual([""]);
     expect(
       await a.ui("document.querySelectorAll('[data-status=checks] [role=status]').length"),
     ).toBe(1);

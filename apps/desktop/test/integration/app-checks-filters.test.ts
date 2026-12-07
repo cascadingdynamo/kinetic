@@ -168,7 +168,7 @@ describe("muting a check for a clip", () => {
     // no reason: the dialog stays and says what is missing
     await clickOn(a, "[data-check-clip=c1] [data-mute]");
     await a.waitFor("!!document.querySelector('[data-mute-check] input')", { label: "dialog" });
-    expect(await a.ui("document.querySelector('[role=dialog] h2')?.textContent")).toBe(
+    expect(await a.ui("document.querySelector('dialog[open] h2')?.textContent")).toBe(
       "Mute “unknown-prop” for “c1”",
     );
     await clickOn(a, "[data-mute-button]");

@@ -164,6 +164,7 @@ describe("validate", () => {
     const hint = hintProject("hint-muted");
     const hintFile = join(hint, "project.json");
     const hintDoc = JSON.parse(readFileSync(hintFile, "utf8"));
+    hintDoc.schemaVersion = 3; // format 1 keeps its own "checks" key
     hintDoc.checks = {
       mutedFiles: [
         { check: "literal-in-draw", file: "components/Live.ts", reason: "the brand red" },
