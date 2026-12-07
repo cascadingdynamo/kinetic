@@ -8,10 +8,10 @@
 import { t, type UiText } from "./strings/index.js";
 
 export type SettingsFileProblem =
-  /** The import file is over 1 MiB. */
-  | { key: "settings.import.tooLarge" }
-  /** The import file holds more than 1000 ids. */
-  | { key: "settings.import.tooMany" }
+  /** The import file is over 1 MiB. `file`: its name, when main knows it. */
+  | { key: "settings.import.tooLarge"; file?: string }
+  /** The import file holds more than 1000 ids. `file`: its name, when main knows it. */
+  | { key: "settings.import.tooMany"; file?: string }
   /** The import file isn't a settings export (not UTF-8 JSON of its shape, not a regular file). */
   | { key: "settings.import.notSettings" }
   /** The import file couldn't be opened (missing, no permission). */
@@ -67,9 +67,21 @@ export function settingsFileParts(p: SettingsFileProblem): {
 } {
   switch (p.key) {
     case "settings.import.tooLarge":
-      return { what: t("settings.import.tooLarge.what"), fix: t("settings.import.chooseExport") };
+      return {
+        what:
+          p.file === undefined
+            ? t("settings.import.tooLarge.what")
+            : t("settings.import.tooLargeNamed.what", { file: p.file }),
+        fix: t("settings.import.chooseExport"),
+      };
     case "settings.import.tooMany":
-      return { what: t("settings.import.tooMany.what"), fix: t("settings.import.chooseExport") };
+      return {
+        what:
+          p.file === undefined
+            ? t("settings.import.tooMany.what")
+            : t("settings.import.tooManyNamed.what", { file: p.file }),
+        fix: t("settings.import.chooseExport"),
+      };
     case "settings.import.notSettings":
       return {
         what: t("settings.import.notSettings.what"),

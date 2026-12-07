@@ -694,7 +694,8 @@ const EXEMPLARS: [string, Slot, string][] = [
   ["E18", "errorWhat", "Couldn't start the editor ({command})."],
   ["E18", "errorFix", "Check Editor Command in Settings."],
   ["E19", "errorWhat", "Internal error."],
-  ["E19", "errorFix", "Details are in Output."],
+  // E19's fix was "Details are in Output."; the owner's release-3 term decision made it "see Output"
+  ["E19", "errorFix", "See Output for the reason."],
   ["E19", "button", "Show Diagnostics Folder"],
   ["E20", "errorWhat", "That's a file."],
   ["E20", "errorFix", "Drop the project folder instead."],
@@ -723,6 +724,157 @@ describe("the owner's exemplars", () => {
 
   it.each(EXEMPLARS)("%s (%s) passes: %s", (id, slot, text) => {
     expect(lintEntry(`exemplar.${id.toLowerCase()}`, entry(slot, text))).toEqual([]);
+  });
+});
+
+/**
+ * Wordings the owner rejected (release 3): a rule change that lets one back in fails here. Each
+ * names the rule that must catch it.
+ */
+const REJECTED: [Slot, string, LintFinding["rule"]][] = [
+  [
+    "description",
+    "You changed the same values after this change. Undoing it also undoes yours.",
+    "vague",
+  ],
+  ["notice", "Changes last until you quit", "vague"],
+  ["toast", "Using your settings backup, but changes won't be saved", "vague"],
+  ["confirm", "Undo both changes?", "confirm-names"],
+  ["confirm", "Save over their change?", "confirm-names"],
+  ["button", "Keep Theirs", "vague"],
+  // the rejected sentence with its words swapped for synonyms (review of the copy round, I6)
+  [
+    "description",
+    "You changed those values after that edit. Undoing it also undoes yours.",
+    "vague",
+  ],
+  [
+    "description",
+    "An agent changed these values later. Undoing it also undoes their changes.",
+    "vague",
+  ],
+  ["confirm", "Undo both edits? {x}", "confirm-names"],
+  ["confirm", "Replace these settings? {count} changed", "confirm-names"],
+];
+
+describe("the owner's rejected wordings", () => {
+  it.each(REJECTED)("%s fails: %s (%s)", (slot, text, rule) => {
+    expect(rules(slot, text)).toContain(rule);
+  });
+});
+
+describe("vague speak (copy.md, Voice)", () => {
+  it("rejects stand-ins for what the app knows", () => {
+    for (const text of [
+      "The same settings were changed.",
+      "Settings changed elsewhere.",
+      "Some settings use their defaults.",
+      "Undoing it also undoes theirs.",
+      "It may have been deleted.",
+      "Moves the view a little to the left.",
+      "Undo history starts fresh.",
+      "Showing the last good version.",
+      "Can't open several items.",
+    ])
+      expect(rules("description", text), text).toContain("vague");
+  });
+
+  it("rejects whose-words in names and questions only", () => {
+    expect(rules("button", "Save Mine")).toContain("vague");
+    expect(rules("description", "Undoing yours also undoes {agent}'s.")).not.toContain("vague");
+  });
+
+  it("rejects the class of stand-ins, not one sentence: this/that/these/those/their + change/edit/value/setting", () => {
+    for (const text of [
+      "Undoes this edit.",
+      "Those values changed.",
+      "These settings reset.",
+      "Their edits stay.",
+      "The same edit came back.",
+      "The other edits stay.",
+      "Undoing it also undoes the next one.",
+    ])
+      expect(rules("description", text), text).toContain("vague");
+    // a single value or setting is a stand-in where a message reports or asks about it; in a
+    // description it is the one the reader is looking at (re-review N2)
+    for (const slot of ["toast", "notice", "confirm"] as const)
+      expect(rules(slot, "That setting is locked"), slot).toContain("vague");
+  });
+
+  /** Concrete text an extension may well register (it gets no opt-outs): each must pass
+      (re-review of the copy round, N2). */
+  const EXTENSION_TEXT: [Slot, string][] = [
+    ["description", "Turn this setting on to show the grid."],
+    ["description", "Shows this value in the status bar."],
+    ["description", "That value must be a number."],
+    ["tooltip", "Copy that value"],
+    ["confirm", "Reset all settings to their defaults?"],
+    // the reviewer's "Reset Snapping settings…" with the section as a placeholder: a capital
+    // mid-sentence is the case rule's business
+    ["confirm", "Reset {section} settings to their defaults?"],
+  ];
+  it.each(EXTENSION_TEXT)("leaves alone concrete extension text: %s %s", (slot, text) => {
+    expect(rules(slot, text)).toEqual([]);
+  });
+
+  it("lets a question name its object through a placeholder that follows the stand-in", () => {
+    expect(rules("confirm", "Undo “{name}” and {agent}'s “{later}”?")).not.toContain(
+      "confirm-names",
+    );
+    expect(rules("confirm", "Replace this layout “{name}”?")).not.toContain("confirm-names");
+    expect(rules("confirm", "Undo both? {name}")).toContain("confirm-names");
+    // the placeholder names the replacement, not "it" (re-review N2)
+    expect(rules("confirm", "Replace it with {name}?")).toContain("confirm-names");
+    expect(rules("confirm", "Replace “{old}” with {name}?")).not.toContain("confirm-names");
+  });
+
+  it("passes the concrete forms", () => {
+    for (const text of [
+      "{agent} changed {values} after you. Undoing yours also undoes {agent}'s.",
+      "An agent changed {values} after you. Undoing yours also undoes the agent's.",
+      "Sorts in case-sensitive order.",
+      "Couldn't read your settings; changes revert on restart.",
+      "Pans the Preview left by one step.",
+    ])
+      expect(rules("description", text), text).toEqual([]);
+  });
+});
+
+describe("one term per thing", () => {
+  it("asks for the chosen term", () => {
+    expect(rules("errorFix", "Details are in Output.")).toEqual(["terms"]);
+    expect(rules("toast", "Extension didn't start; Output says why")).toEqual(["terms"]);
+    expect(rules("errorWhat", "Project folder is gone.")).toEqual(["terms"]);
+    expect(rules("label", "Remove Key")).toEqual(["terms"]);
+    expect(rules("errorWhat", "Enter a name.")).toEqual(["terms"]);
+    expect(rules("menu", "Undo Others' Change")).toEqual(["terms"]);
+    expect(rules("description", "Takes back a change an agent or another program made")).toEqual([
+      "terms",
+    ]);
+  });
+
+  it("leaves the keyboard's keys and other uses alone", () => {
+    expect(rules("description", "Press the Tab key.")).toEqual([]);
+    // an extension's setting may well need these (review of the copy round, I7)
+    expect(rules("label", "API Key")).toEqual([]);
+    expect(rules("label", "License Key")).toEqual([]);
+    expect(rules("label", "Hot Key")).toEqual([]);
+    expect(rules("label", "Add Key")).toEqual(["terms"]);
+    expect(rules("label", "Delete Keys")).toEqual(["terms"]);
+    expect(rules("menu", "Close Others")).toEqual([]);
+    expect(rules("errorFix", "See Output for the reason.")).toEqual([]);
+  });
+});
+
+describe("one apostrophe and named questions", () => {
+  it("rejects a curly apostrophe", () => {
+    expect(rules("toast", "Couldn’t save")).toEqual(["apostrophe"]);
+    expect(rules("toast", "Couldn't save")).toEqual([]);
+  });
+
+  it("asks a question that names its object", () => {
+    expect(rules("confirm", "Undo “{name}” and {agent}'s “{later}”?")).toEqual([]);
+    expect(rules("confirm", "Delete these clips?")).toContain("confirm-names");
   });
 });
 

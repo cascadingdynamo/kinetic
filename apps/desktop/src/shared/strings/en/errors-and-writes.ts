@@ -62,9 +62,14 @@ export const errorsAndWrites = {
   },
   // Saving a change to the open project's project.json (shared/project-write.ts)
   "project.write.save.what": {
-    text: "Couldn't save the change to project.json.",
+    text: "Couldn't save project.json.",
     slot: "errorWhat",
-    note: "Error toast, first sentence: a project setting (or its Undo or Redo) couldn't be written to the project's file project.json. The next sentence says why and what to do.",
+    note: "Error toast, first sentence, when the change that wasn't saved has no name (an Undo or Redo): project.json couldn't be written. The next sentence says why and what to do. project.json is a file name: keep it as is.",
+  },
+  "project.write.saveNamed.what": {
+    text: "Couldn't save “{name}” to project.json.",
+    slot: "errorWhat",
+    note: "Error toast, first sentence: a change couldn't be written to the project's file project.json. {name}: the change as its History row names it ('Change Opacity'). The next sentence says why and what to do.",
   },
   "project.write.hasErrors.fix": {
     text: "Fix its errors, then try again.",
@@ -142,7 +147,7 @@ export const errorsAndWrites = {
     note: "Follows 'Couldn't save project.json: …' (another disk error; Output names it). The change stays on screen, marked unsaved, and is written on the next change or with the command Retry Save (its menu name, keep it the same).",
   },
   "project.write.failed.fix": {
-    text: "Check that its folder can be written to and the disk has space.",
+    text: "Make the project folder writable, or free disk space.",
     slot: "errorFix",
     note: "Follows 'Couldn't save the change to project.json.': the write failed (no permission for the folder, a full disk). The exact cause goes to the diagnostics log.",
   },
@@ -152,12 +157,12 @@ export const errorsAndWrites = {
     note: "Follows 'Couldn't save the change to project.json.': the file's \"prefs\" member isn't an object. “prefs” is the name in the file and '{}' the empty object, both shown as is: don't translate them.",
   },
   "project.write.refused.fix": {
-    text: "Details are in Output.",
+    text: "See Output for the reason.",
     slot: "errorFix",
     note: "Follows 'Couldn't save the change to project.json.': Kinetic refused the change for a reason written to the Output panel (in English).",
   },
   "project.write.upgradeFailed.fix": {
-    text: "Kinetic couldn't update it to the new format. Details are in Output.",
+    text: "Updating it to the new format failed; see Output for the reason.",
     slot: "errorFix",
     note: "Follows 'Couldn't save the change to project.json.': the project was made by an older Kinetic, and its first change also updates the file to the current format; that update couldn't be written, so nothing was. The exact cause goes to the Output panel (in English).",
   },
@@ -207,9 +212,14 @@ export const errorsAndWrites = {
     note: "Follows 'Couldn't change “{id}”: …': the user edits that setting in the file by hand.",
   },
   "project.write.noProject.what": {
-    text: "Couldn't save the change.",
+    text: "Couldn't save the change: no project is open.",
     slot: "errorWhat",
-    note: "Error toast, first sentence: a project setting changed after its project was closed.",
+    note: "Error toast, first sentence, when an unnamed change arrived after its project was closed.",
+  },
+  "project.write.noProjectNamed.what": {
+    text: "Couldn't save “{name}”: no project is open.",
+    slot: "errorWhat",
+    note: "Error toast, first sentence: a change arrived after its project was closed. {name}: the change as its History row names it.",
   },
   "project.write.noProject.fix": {
     text: "Open the project, then try again.",
@@ -218,19 +228,24 @@ export const errorsAndWrites = {
   },
   // The open project's local settings, .kinetic/prefs.json (main/project-local.ts)
   "project.local.notice.damaged": {
-    text: "This project's local settings file is damaged; using defaults",
+    text: ".kinetic/prefs.json is damaged; using project defaults",
     slot: "toast",
-    note: "Warning toast when a project opens: its .kinetic/prefs.json (settings kept only on this computer, such as the last safe-zone set) isn't valid. Kinetic leaves the file as it is and uses defaults until it is fixed.",
+    note: "Warning toast when a project opens: its .kinetic/prefs.json (settings kept only on this computer, such as the last safe-zone set) isn't valid. Kinetic leaves the file as it is, and this project's computer-only settings use their defaults until it is fixed; nothing else resets.",
   },
   "project.local.notice.unreadable": {
-    text: "This project's local settings couldn't be read; using defaults",
+    text: "Couldn't read .kinetic/prefs.json; using project defaults",
     slot: "toast",
-    note: "Warning toast when a project opens: its .kinetic/prefs.json couldn't be opened (no permission, say). Defaults are in use and the file isn't written.",
+    note: "Warning toast when a project opens: its .kinetic/prefs.json couldn't be opened (no permission, say). This project's computer-only settings use their defaults and the file isn't written; nothing else resets.",
   },
   "project.local.save.what": {
-    text: "Couldn't save this project's local setting.",
+    text: "Couldn't save .kinetic/prefs.json.",
     slot: "errorWhat",
-    note: "Error, first sentence: a setting kept only on this computer for this project (in .kinetic/prefs.json) wasn't saved. The next sentence says what to do.",
+    note: "Error, first sentence, when no setting is named: the project's local settings file wasn't saved. The next sentence says what to do.",
+  },
+  "project.local.saveNamed.what": {
+    text: "Couldn't save {setting} to .kinetic/prefs.json.",
+    slot: "errorWhat",
+    note: "Error, first sentence: a setting kept only on this computer for this project wasn't saved. {setting}: the setting's name as Settings shows it. The next sentence says what to do.",
   },
   "project.local.unreadable.fix": {
     text: "Fix or delete .kinetic/prefs.json, then try again.",
@@ -259,14 +274,14 @@ export const errorsAndWrites = {
     note: "Edit menu item and command (Ctrl+Shift+Z): makes the change Undo took back again.",
   },
   "command.history.undoOthers": {
-    text: "Undo Others' Change",
+    text: "Undo Agent Change",
     slot: "menu",
-    note: "Edit menu item and command (Ctrl+Alt+Z): takes back the last change an AI agent or another program made to the project ('others': anyone but the user). Plain Undo (Ctrl+Z) takes back only the user's own changes.",
+    note: "Edit menu item and command (Ctrl+Alt+Z): takes back the last change by an AI agent to the project. Saves of project.json by other programs count as agents' changes here. Plain Undo (Ctrl+Z) takes back only the user's own changes.",
   },
   "command.history.redoOthers": {
-    text: "Redo Others' Change",
+    text: "Redo Agent Change",
     slot: "menu",
-    note: "Edit menu item and command (Ctrl+Alt+Shift+Z): makes the agent's or other program's change that 'Undo Others' Change' took back again.",
+    note: "Edit menu item and command (Ctrl+Alt+Shift+Z): makes the agent's change (or another program's save) that 'Undo Agent Change' took back again.",
   },
   "project.unsaved.quit.title": {
     text: "Quit without saving changes?",
@@ -279,7 +294,7 @@ export const errorsAndWrites = {
     note: "Title of the question when the user closes the project, or opens another one, while changes couldn't be saved to project.json (a full or read-only disk, a busy file, a missing folder).",
   },
   "project.unsaved.body": {
-    text: "{count, plural, one {# change couldn’t be saved to project.json. To keep it, cancel and choose “Retry Save”.} other {# changes couldn’t be saved to project.json. To keep them, cancel and choose “Retry Save”.}}",
+    text: "{count, plural, one {# change isn't in project.json. To keep it, choose “Cancel”, then “Retry Save”.} other {# changes aren't in project.json. To keep them, choose “Cancel”, then “Retry Save”.}}",
     slot: "description",
     note: "Line under 'Quit without saving changes?' and 'Close without saving changes?'. {count}: how many changes are unsaved. Retry Save is the command's menu name: keep the two the same.",
   },
@@ -292,65 +307,5 @@ export const errorsAndWrites = {
     text: "Close Without Saving",
     slot: "button",
     note: "Danger button of 'Close without saving changes?': drops the unsaved changes and closes the project (or opens the other one). Next to Cancel.",
-  },
-  "history.conflict.title": {
-    text: "Undo both changes?",
-    slot: "confirm",
-    note: "Title of the question Undo asks when a later change by someone else changed the same values as the change being undone (an AI agent or another program after the user's change, or the user after an agent's change).",
-  },
-  "history.conflict.body.you": {
-    text: "An agent or another program changed the same values after this change. Undoing it also undoes theirs.",
-    slot: "description",
-    note: "Line under 'Undo both changes?' when the user undoes their own change (Ctrl+Z) and an AI agent or another program changed the same values later.",
-  },
-  "history.conflict.body.others": {
-    text: "You changed the same values after this change. Undoing it also undoes yours.",
-    slot: "description",
-    note: "Line under 'Undo both changes?' when the user undoes an agent's or another program's change and they themselves changed the same values later.",
-  },
-  "history.conflict.action": {
-    text: "Undo Both",
-    slot: "button",
-    note: "Button of 'Undo both changes?': undoes the later change first, then the one asked for, as one step. Next to 'Keep Both'.",
-  },
-  "history.conflict.retry.title": {
-    text: "Save over their change?",
-    slot: "confirm",
-    note: "Title of the question Retry Save (or Undo, which saves first) asks when a change that couldn't be saved earlier (a disk error kept it on screen) would now replace values another program saved to project.json since.",
-  },
-  "history.conflict.retry.body": {
-    text: "Another program changed the same values while this change waited to be saved. Saving it now replaces theirs.",
-    slot: "description",
-    note: "Line under 'Save over their change?'. 'This change' is the user's or an agent's change that a disk error kept unsaved; 'another program' is an editor or tool that saved project.json meanwhile.",
-  },
-  "history.conflict.retry.body.agent": {
-    text: "Another program changed the same values while the agent’s change waited to be saved. Saving it now replaces theirs.",
-    slot: "description",
-    note: "Line under 'Save over their change?' when the waiting change is an AI agent's, not the user's: a disk error kept it unsaved, and an editor or tool saved project.json meanwhile.",
-  },
-  "history.conflict.retry.action.agent": {
-    text: "Save Agent’s",
-    slot: "button",
-    note: "Button of 'Save over their change?' when the waiting change is an AI agent's: writes the agent's change over the other program's values. Next to 'Keep Theirs'.",
-  },
-  "history.conflict.retry.action": {
-    text: "Save Mine",
-    slot: "button",
-    note: "Button of 'Save over their change?': writes the waiting change over the other program's values. Next to 'Keep Theirs'.",
-  },
-  "history.conflict.retry.leave": {
-    text: "Keep Theirs",
-    slot: "button",
-    note: "Cancel button of 'Save over their change?': the waiting change is taken back (Redo can put it back) and the other program's values stay.",
-  },
-  "history.conflict.leave": {
-    text: "Keep Both",
-    slot: "button",
-    note: "Cancel button of 'Undo both changes?': nothing is undone, both changes stay.",
-  },
-  "history.redo.changedSince": {
-    text: "Couldn't redo: the same values changed after the undo",
-    slot: "toast",
-    note: "Toast when Redo is refused: after the undo, someone else (an AI agent, another program, or the user on the other track) changed one of the values the redo would set. Nothing changed.",
   },
 } as const satisfies Record<string, StringEntry>;

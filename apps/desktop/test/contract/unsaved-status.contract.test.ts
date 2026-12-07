@@ -123,7 +123,7 @@ describe("unsaved status extension", () => {
     expect(d).toBeTruthy();
     expect(html).toContain(`d="${d}"`);
     expect(html).toContain("<button");
-    expect(html).toContain('aria-label="1 change isn’t saved to project.json"');
+    expect(html).toContain('aria-label="1 change isn&#x27;t saved to project.json"');
     expect(onScreen(html)).toBe("");
   });
 

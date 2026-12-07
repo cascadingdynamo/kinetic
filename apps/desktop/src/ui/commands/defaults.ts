@@ -1,8 +1,19 @@
 /** The app-level commands. Later tasks register their own (playback, layout, ...) the same way. */
 
-import { t } from "../../shared/strings/index.js";
-import { type Conflict, canRedo, canUndo, redo, setConflictChooser, undo } from "../history.js";
-import { ask, type confirm } from "../look/kit/confirm.js";
+import { t, type UiText } from "../../shared/strings/index.js";
+import {
+  type ChangeBy,
+  type Conflict,
+  canRedo,
+  canUndo,
+  redo,
+  setConflictChooser,
+  setNameSource,
+  undo,
+} from "../history.js";
+import { agentNameOf, entryName, laterClipChange, valuesText } from "../history-names.js";
+import { ask } from "../look/kit/confirm.js";
+import { pageNames } from "../page-names.js";
 import { registerCommandEntries } from "../palette/commands-provider.js";
 import { registerSettingCommands, registerSettingEntries } from "../settings/palette.js";
 import { restartKinetic, sayRestartFailed } from "../settings/restart.js";
@@ -18,27 +29,163 @@ import { type Command, commandStatesChanged, registerCommand } from "./registry.
  * window dragged to a new size sends many, and each answer would be a round trip to main).
  */
 let fullScreen = false;
+/** Who made a set of changes on the agents' track: one agent (by name; null: an agent that gave
+    none, `kinetic apply` without `--as`), another program, or a mix ("Agents": saves by other
+    programs count as agents' changes in the wording). */
+function sourceOfAll(bys: readonly ChangeBy[]): { agent: string | null } | "outside" | "mixed" {
+  const set = new Set(bys);
+  const [only] = set;
+  if (set.size !== 1 || only === undefined) return "mixed";
+  if (only === "outside") return "outside";
+  const agent = agentNameOf(only);
+  return agent !== undefined ? { agent } : "mixed";
+}
+
+type Line = (v: Parameters<typeof t>[1]) => UiText<"description">;
 /**
- * The question Undo asks when the other track changed the same values since (Undo Both, Keep
- * Both), or a Retry Save asks when another program saved values a kept change would write over
- * (Save Mine, Keep Theirs).
+ * The conflict body's lines: by who made the agents' side (yours undone first, or theirs:
+ * `after…`), each with the verb for what the later side did to the values both touched: changed
+ * them, or removed or added each of them as a whole clip (`laterClipChange`).
  */
-export function conflictQuestion(c: Conflict): Parameters<typeof confirm>[0] {
+const BODY: Record<
+  "agent" | "outside" | "agents" | "someAgent",
+  Record<"yours" | "theirs", Record<"changed" | "removed" | "added", Line>>
+> = {
+  agent: {
+    yours: {
+      changed: (v) => t("history.conflict.body.agent", v),
+      removed: (v) => t("history.conflict.body.agent.removed", v),
+      added: (v) => t("history.conflict.body.agent.added", v),
+    },
+    theirs: {
+      changed: (v) => t("history.conflict.body.afterAgent", v),
+      removed: (v) => t("history.conflict.body.afterAgent.removed", v),
+      added: (v) => t("history.conflict.body.afterAgent.added", v),
+    },
+  },
+  outside: {
+    yours: {
+      changed: (v) => t("history.conflict.body.outside", v),
+      removed: (v) => t("history.conflict.body.outside.removed", v),
+      added: (v) => t("history.conflict.body.outside.added", v),
+    },
+    theirs: {
+      changed: (v) => t("history.conflict.body.afterOutside", v),
+      removed: (v) => t("history.conflict.body.afterOutside.removed", v),
+      added: (v) => t("history.conflict.body.afterOutside.added", v),
+    },
+  },
+  agents: {
+    yours: {
+      changed: (v) => t("history.conflict.body.agents", v),
+      removed: (v) => t("history.conflict.body.agents.removed", v),
+      added: (v) => t("history.conflict.body.agents.added", v),
+    },
+    theirs: {
+      changed: (v) => t("history.conflict.body.afterAgents", v),
+      removed: (v) => t("history.conflict.body.afterAgents.removed", v),
+      added: (v) => t("history.conflict.body.afterAgents.added", v),
+    },
+  },
+  someAgent: {
+    yours: {
+      changed: (v) => t("history.conflict.body.someAgent", v),
+      removed: (v) => t("history.conflict.body.someAgent.removed", v),
+      added: (v) => t("history.conflict.body.someAgent.added", v),
+    },
+    theirs: {
+      changed: (v) => t("history.conflict.body.afterSomeAgent", v),
+      removed: (v) => t("history.conflict.body.afterSomeAgent.removed", v),
+      added: (v) => t("history.conflict.body.afterSomeAgent.added", v),
+    },
+  },
+};
+
+/**
+ * The question Undo asks when it would take the other track's later changes back too, or a Retry
+ * Save asks when a kept change would replace later saves of the same values. It names both edits
+ * as their History rows do, says who changed which values after whom, and its button counts what
+ * goes ("Undo Both", "Undo All 3"). `doc` is the document to read clip and track names from.
+ */
+export function conflictQuestion(
+  c: Conflict,
+  doc: unknown = useStore.getState().project?.load.project,
+): Parameters<typeof ask>[0] {
+  // values are named as the changes' rows name them: from the names each kept from before it
+  // (a clip removed or renamed since keeps the name it had then), then from the document shown
+  const [earliest, ...befores] = [...c.chosen, ...c.others]
+    .map((e) => e.before)
+    .filter((d) => d !== undefined);
+  const src = earliest === undefined ? pageNames(doc) : pageNames(earliest, [...befores, doc]);
+  const values = valuesText(c.values, src);
+  const [first] = c.chosen;
+  const name = first ? entryName(first, src) : t("history.op.other");
+  const [next] = c.others;
+  const later = next ? entryName(next, src) : t("history.op.other");
   if (c.kind === "retry") {
-    // the kept change is the user's, or an agent's (the others' track): never "mine" then
-    const agent = c.track !== "you";
+    const by = sourceOfAll(c.others.map((o) => o.by));
+    const count = c.others.length;
+    let title: UiText<"confirm">;
+    if (count > 1) title = t("history.conflict.retry.title.many", { count, name });
+    else if (by === "outside" || by === "mixed")
+      title = t("history.conflict.retry.title.outside", { name });
+    else if (by.agent === null) title = t("history.conflict.retry.title.someAgent", { name });
+    else title = t("history.conflict.retry.title.agent", { name, agent: by.agent });
+    let body: UiText<"description">;
+    if (by === "outside") body = t("history.conflict.retry.body.outside", { name, values });
+    else if (by === "mixed")
+      body = t("history.conflict.retry.body.agents", { count, name, values });
+    else if (by.agent === null) body = t("history.conflict.retry.body.someAgent", { name, values });
+    else body = t("history.conflict.retry.body.agent", { name, values, agent: by.agent });
     return {
-      title: t("history.conflict.retry.title"),
-      body: agent ? t("history.conflict.retry.body.agent") : t("history.conflict.retry.body"),
-      action: agent ? t("history.conflict.retry.action.agent") : t("history.conflict.retry.action"),
+      title,
+      body,
+      action: t("history.conflict.retry.action"),
       cancel: t("history.conflict.retry.leave"),
     };
   }
+  const total = c.chosen.length + c.others.length;
+  const count = total - 1;
+  const yours = c.track === "you";
+  // the agents' side: the later changes when yours is undone, else the changes being undone
+  const by = sourceOfAll((yours ? c.others : c.chosen).map((e) => e.by));
+  let title: UiText<"confirm">;
+  if (count > 1 || by === "mixed") title = t("history.conflict.title.many", { count, name });
+  else if (yours)
+    title =
+      by === "outside"
+        ? t("history.conflict.title.outside", { name })
+        : by.agent === null
+          ? t("history.conflict.title.someAgent", { name, later })
+          : t("history.conflict.title.agent", { name, later, agent: by.agent });
+  else
+    title =
+      by === "outside"
+        ? t("history.conflict.title.afterOutside", { later })
+        : by.agent === null
+          ? t("history.conflict.title.afterSomeAgent", { name, later })
+          : t("history.conflict.title.afterAgent", { name, later, agent: by.agent });
+  // the later side's verb: "removed" or "added" when that is all it did to the shared values
+  const who =
+    by === "outside"
+      ? "outside"
+      : by === "mixed"
+        ? "agents"
+        : by.agent === null
+          ? "someAgent"
+          : "agent";
+  const body = BODY[who][yours ? "yours" : "theirs"][
+    laterClipChange(c.values, c.others) ?? "changed"
+  ]({
+    values,
+    count: c.others.length,
+    ...(typeof by === "object" && by.agent !== null ? { agent: by.agent } : {}),
+  });
   return {
-    title: t("history.conflict.title"),
-    body: c.track === "you" ? t("history.conflict.body.you") : t("history.conflict.body.others"),
-    action: t("history.conflict.action"),
-    cancel: t("history.conflict.leave"),
+    title,
+    body,
+    action: t("history.conflict.action", { count: total }),
+    cancel: t("kit.confirm.cancel"),
   };
 }
 
@@ -243,6 +390,8 @@ export function registerDefaultCommands(): () => void {
     },
   ];
   const offs = defs.map(registerCommand);
+  // the history's messages name settings by their titles (the registry's)
+  offs.push(setNameSource(() => pageNames()));
   // Undo asks before it takes back the other track's later change to the same values
   offs.push(
     setConflictChooser(async (c) => {

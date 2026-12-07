@@ -359,7 +359,9 @@ export function KitShowcase({
   useEffect(() => {
     if (sampleRaised.current) return;
     sampleRaised.current = true;
-    toast(t("layout.compact.suggest"), "info", [
+    // sample words, pinned: the look baselines (linux-ci ones come from CI) show this toast, so
+    // a reword of the app's own Compact suggestion doesn't move them
+    toast("The Compact layout fits this window better" as unknown as Text<"toast">, "info", [
       { label: t("layout.compact.use"), run: () => {} },
       { label: t("layout.compact.dismiss"), run: () => {} },
     ]);

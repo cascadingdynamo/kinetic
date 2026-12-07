@@ -100,6 +100,8 @@ const APP_TOASTS =
  * notice) would cover part of the page.
  */
 const COMPACT_TEXT = "The Compact layout fits this window better";
+/** The app's own Compact suggestion at this size (the showcase's sample above keeps fixed words). */
+const APP_COMPACT_TEXT = "This window is under 1,400 px wide; Compact fits it";
 const ONLY_COMPACT_TOAST = `(() => { const t = ${APP_TOASTS}; return t.length === 1 && t[0] === "${COMPACT_TEXT}"; })()`;
 
 type Rect = { x: number; y: number; width: number; height: number };
@@ -219,7 +221,7 @@ beforeAll(async () => {
   await app.reducedMotion(true);
   // The project is open (the baselines have its menu bar) and the window is narrow, so the app
   // raises its own Compact suggestion; it is answered here, and the showcase raises its own sample.
-  await app.waitFor(`${APP_TOASTS}.includes("${COMPACT_TEXT}")`, {
+  await app.waitFor(`${APP_TOASTS}.includes("${APP_COMPACT_TEXT}")`, {
     label: "the app's Compact suggestion is up",
   });
   await app.ui(

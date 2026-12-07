@@ -22,9 +22,10 @@ describe("the Show Time Ruler setting", () => {
     expect(resolveValue(def, undefined, false)).toEqual({ value: false, bad: false });
   });
 
-  it("has a plain title, a description and translator notes", () => {
+  it("has a plain title, no description, and translator notes", () => {
     expect(en[def.title as keyof typeof en].text).toBe("Show Time Ruler");
-    expect(def.description && en[def.description as keyof typeof en].text).toBeTruthy();
+    // no description: the label says it (copy round, release 3)
+    expect(def.description).toBeUndefined();
     expect(en[def.title as keyof typeof en].note).toBeTruthy();
   });
 

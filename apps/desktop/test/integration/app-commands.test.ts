@@ -109,7 +109,7 @@ describe("commands", () => {
     await runFromPalette(a, "bug");
     await until(
       a,
-      "(document.querySelector('.k-toasts')?.textContent ?? '').includes('Internal error. Details are in the diagnostics folder.')",
+      "(document.querySelector('.k-toasts')?.textContent ?? '').includes('Internal error. Choose “Show Diagnostics Folder” for the details.')",
     );
     expect(await a.ui(`${STATUS}.dataset.count`)).toBe("0");
   });

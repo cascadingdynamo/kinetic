@@ -86,11 +86,11 @@ export function chooseTemplate(f: NewProjectForm, def: TemplateDef): NewProjectF
 }
 
 /** The words for each problem the name check finds. */
-const NAME_ERRORS: Record<NameProblem, () => ErrorWords> = {
+const NAME_ERRORS: Record<NameProblem, (name: string) => ErrorWords> = {
   empty: () => t("newProject.error.empty"),
   badChars: () => t("newProject.error.badChars"),
   trailing: () => t("newProject.error.trailing"),
-  reserved: () => t("newProject.error.reserved"),
+  reserved: (name) => t("newProject.error.reserved", { name: name.trim() }),
   tooLong: () => t("newProject.error.tooLong"),
 };
 
@@ -102,7 +102,7 @@ function isTaken(f: NewProjectForm): boolean {
 /** What is wrong with the name, in words; null when it can be used. */
 export function nameError(f: NewProjectForm): ErrorWords | null {
   const problem = projectNameProblem(f.name);
-  if (problem) return NAME_ERRORS[problem]();
+  if (problem) return NAME_ERRORS[problem](f.name);
   return isTaken(f) ? t("newProject.error.taken") : null;
 }
 
@@ -182,15 +182,19 @@ type FailReason = Extract<CreateResult, { ok: false }>["reason"];
 export type OtherReason = Exclude<FailReason, "taken" | "openFailed">;
 
 /** The words for each reason a create failed, but a taken name. */
-const REASONS: Record<OtherReason, () => ErrorWords> = {
-  io: () => t("newProject.error.io"),
-  badName: () => t("newProject.error.badName"),
+const REASONS: Record<OtherReason, (folder: string) => ErrorWords> = {
+  io: (folder) => t("newProject.error.io", { folder }),
+  badName: (folder) => t("newProject.error.badName", { folder }),
   badSize: () => t("newProject.error.badSize"),
   noTemplate: () => t("newProject.error.noTemplate"),
 };
 
 /** The dialog's words for a create that failed for any reason but a taken name (that one goes
-    under the name field). Never main's `message`: that is for Output. */
-export function reasonMessage(reason: OtherReason): ErrorWords {
-  return REASONS[reason]();
+    under the name field), naming the project's `folder`. Never main's `message`: that is for
+    Output. */
+export function reasonMessage(reason: OtherReason, folder: string): ErrorWords {
+  // no name to give: the folder, unnamed, never "the folder ."
+  if (folder === "" && (reason === "io" || reason === "badName"))
+    return t("newProject.error.ioNoName");
+  return REASONS[reason](folder);
 }
