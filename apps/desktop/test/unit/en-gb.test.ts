@@ -45,6 +45,20 @@ describe("en-GB.json", () => {
     }
   });
 
+  it("follows the English: apart from spelling, each text is the English text (generated areas change with the engine)", () => {
+    // each spelling family becomes one token (#0#, #1#, …) in both languages
+    const spelling = (text: string) =>
+      US_SPELLINGS.reduce(
+        (t, s, i) =>
+          t
+            .replace(new RegExp(s.uk.source, "gi"), `#${i}#`)
+            .replace(new RegExp(s.us.source, "gi"), `#${i}#`),
+        text,
+      );
+    for (const key of keys)
+      expect(spelling(file[key] as string), key).toBe(spelling(en[key as keyof typeof en].text));
+  });
+
   it("is complete: every English text with a US spelling has an entry (a new string can't show US spelling in UK English)", () => {
     const missing = Object.entries(en)
       .filter(([, e]) => US_SPELLINGS.some((s) => s.us.test(e.text)))

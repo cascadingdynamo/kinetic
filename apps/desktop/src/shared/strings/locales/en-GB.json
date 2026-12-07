@@ -1,6 +1,23 @@
 {
+  "components.Caption.boxColor.description": "The colour of the box behind the words.",
+  "components.Caption.boxColor.title": "Box Colour",
+  "components.Caption.color.description": "The words are drawn over the Box Colour.",
+  "components.Caption.color.title": "Text Colour",
+  "components.Caption.y.description": "How far below the frame's centre the caption sits; negative moves it up.",
+  "components.Gradient.from.description": "The colour at the edge the Angle points away from.",
+  "components.Gradient.from.title": "Start Colour",
+  "components.Gradient.to.description": "The colour at the edge the Angle points toward.",
+  "components.Gradient.to.title": "End Colour",
+  "components.Rect.fill.description": "The colour inside the rectangle.",
+  "components.Rect.h.description": "The rectangle grows from its centre, as much up as down.",
+  "components.Rect.w.description": "The rectangle grows from its centre, as much left as right.",
+  "components.Text.align.description": "Where each line sits: left, centred or right.",
+  "components.Text.color.description": "The letters' colour; a Text clip draws no box behind them.",
+  "components.Text.color.title": "Colour",
   "kit.colorField.hex": "Hex Colour",
   "kit.colorField.hexWhat": "Not a colour.",
   "kit.colorField.pick": "Pick Colour",
-  "layout.tab.maximize": "Maximise"
+  "layout.tab.maximize": "Maximise",
+  "modifiers.Shadow.color.description": "Opacity multiplies its alpha: a 50% colour at 50% Opacity draws at 25%.",
+  "modifiers.Shadow.color.title": "Colour"
 }

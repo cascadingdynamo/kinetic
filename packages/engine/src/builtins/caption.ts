@@ -27,12 +27,12 @@ export const Caption = defineComponent<{
       default: 48,
       unit: "pixels",
       title: "Size",
-      description: "The font size.",
+      description: "How tall the letters are.",
     }),
     color: p.color({
       default: "#ffffff",
       title: "Text Color",
-      description: "The color of the words.",
+      description: "The words are drawn over the Box Color.",
     }),
     boxColor: p.color({
       default: "#000000cc",
@@ -49,8 +49,8 @@ export const Caption = defineComponent<{
     y: p.number({
       default: 0,
       unit: "pixels",
-      title: "Vertical Offset",
-      description: "How far below the frame's center it sits; negative moves it up.",
+      title: "Offset Y",
+      description: "How far below the frame's center the caption sits; negative moves it up.",
     }),
   },
   bounds(props, env) {

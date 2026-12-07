@@ -11,6 +11,7 @@ import {
   menuCommands,
   RESERVED_SHORTCUTS,
   registerCommand,
+  runBy,
   runCommand,
   runVia,
   searchCommands,
@@ -777,5 +778,33 @@ describe("where a command was run from (runVia)", () => {
     off();
     expect(seen).toEqual([undefined]);
     expect(runVia()).toBeUndefined();
+  });
+});
+
+describe("who runs a command when it isn't the user (runBy)", () => {
+  it("names an agent or an extension in the synchronous part of its run, and a command it runs", async () => {
+    const seen: (string | undefined)[] = [];
+    reg(cmd("test.inner", { run: () => void seen.push(runBy()) }));
+    reg(
+      cmd("test.by", {
+        run: async () => {
+          seen.push(runBy());
+          void runCommand("test.inner");
+          await Promise.resolve();
+          seen.push(runBy());
+        },
+      }),
+    );
+    await runCommand("test.by", { by: "agent:helper" });
+    await runCommand("test.by");
+    expect(seen).toEqual([
+      "agent:helper",
+      "agent:helper",
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    expect(runBy()).toBeUndefined();
   });
 });

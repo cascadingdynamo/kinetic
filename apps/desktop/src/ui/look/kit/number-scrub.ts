@@ -126,6 +126,29 @@ export function fieldKeyValue(
   return undefined;
 }
 
+/**
+ * How far a key moves several different values at once (a mixed field, review R1): the step
+ * (times stepMultiplier; PageUp and PageDown ten), unclamped and taken from no one value, so a
+ * value already at an end never stops or shortens the others' step (the owner keeps each in
+ * min..max). A step smaller than the field shows still moves by its smallest shown unit.
+ * Undefined for Home, End (they set every value) and keys that are not the field's.
+ */
+export function fieldKeyStep(key: string, keys: StepKeys, r: StepRange): number | undefined {
+  const dir = KEY_STEPS[key] ?? (key === "PageUp" ? 1 : key === "PageDown" ? -1 : undefined);
+  if (dir === undefined) return undefined;
+  const page = key === "PageUp" || key === "PageDown";
+  const by = r.step * stepMultiplier(page ? { shiftKey: true, ctrlKey: false } : keys);
+  return dir * Math.max(roundTo(by, r.decimals), 10 ** -r.decimals);
+}
+
+/** A scrub's start on several different values (a mixed field, review R1): it counts the
+    distance from 0 with no ends, so `onValue` gets how far the pointer moved them all. */
+export function distanceScrub(r: Pick<StepRange, "step" | "decimals">): StepRange & {
+  value: number;
+} {
+  return { value: 0, step: r.step, decimals: r.decimals, min: -Infinity, max: Infinity };
+}
+
 export interface ScrubStart extends StepRange {
   value: number;
   /** Pixels to move before the scrub starts (0 on the name, BOX_SCRUB_PX on the box). */

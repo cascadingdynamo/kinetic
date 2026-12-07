@@ -364,10 +364,10 @@ export const outputChecks = {
     slot: "aria",
     note: "Accessible name and tooltip of the arrow beside the keyframe diamond: moves the playhead to the property's next keyframe.",
   },
-  "kit.inlineNumber.mixed": {
+  "kit.mixed": {
     text: "Mixed",
     slot: "aria",
-    note: "What a screen reader says for the value of a number field when the selected clips have different values (the field shows a dash). Typing a number sets them all.",
+    note: "What a screen reader says for a field when the selected clips have different values there (the field shows a dash): a number field's value, a text box's, a list's or a color's description. Typing or choosing a value sets them all.",
   },
   "sandbox-status.label": {
     text: "Sandbox off: the window runs unconfined; install the .deb to turn it on",

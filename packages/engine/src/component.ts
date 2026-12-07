@@ -1,5 +1,5 @@
 import type { ease } from "./easing.js";
-import { type PropDef, propDefProblem } from "./props.js";
+import { type PropDef, propProblem } from "./props.js";
 
 export class MissingAssetError extends Error {
   constructor(readonly assetId: string) {
@@ -116,9 +116,8 @@ export function defineComponent<P>(def: {
     throw new Error(`Component "${def.name}": props must be an object of p.*() definitions`);
   }
   for (const [key, pd] of Object.entries(def.props)) {
-    const why = propDefProblem(pd);
-    if (why)
-      throw new Error(`Component "${def.name}": prop "${key}" is not a prop definition (${why})`);
+    const why = propProblem(key, pd);
+    if (why) throw new Error(`Component "${def.name}": ${why}`);
   }
   if (typeof def.draw !== "function") {
     throw new Error(`Component "${def.name}": draw must be a function`);

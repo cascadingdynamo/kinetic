@@ -1,5 +1,5 @@
 /**
- * Kinetic's own commands, check sources and status items that must exist before any extension
+ * Kinetic's own commands, check sources, status items and Inspector sections that must exist before any extension
  * starts (main.tsx calls this first): an extension can then never take their ids or their keys,
  * and one that tries fails to start, not the shell. They live as long as the page. The Dock's
  * layout commands register when it mounts; an extension's key gives way to them
@@ -8,6 +8,7 @@
 import { registerBuiltInCheckSources } from "../checks/builtin-sources.js";
 import { createKineticApi } from "../extension-api/host.js";
 import { registerOutputStatus } from "../output/status.js";
+import { registerBuiltInInspectorSections } from "../panels/inspector/builtin-sections.js";
 import { registerRestartStatus } from "../settings/restart-status.js";
 import { registerSnapshotsKeptGuard } from "../settings/snapshots-kept-guard.js";
 import { registerSoloStatus } from "../solo-status.js";
@@ -33,6 +34,7 @@ export function startCore(): () => void {
     offs.push(registerRestartStatus(createKineticApi("settings")));
     offs.push(registerSoloStatus(createKineticApi("timeline")));
     offs.push(registerBuiltInCheckSources(createKineticApi("checks")));
+    offs.push(registerBuiltInInspectorSections(createKineticApi("inspector")));
     offs.push(registerSnapshotsKeptGuard());
   } catch (e) {
     failure = { error: e };

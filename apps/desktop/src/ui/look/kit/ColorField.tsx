@@ -12,8 +12,11 @@
  * colour, on Enter, keeps the draft, rings the box and shows InlineNumber's floating error tip
  * (what is wrong, what to type), so nothing moves; leaving the box with one drops the draft
  * quietly, as InlineNumber's blur does. A change of `value` from outside (undo) drops the
- * draft. `mixed` (several clips, different colours) shows a split swatch and an empty box with
- * a dash; typing a code or picking sets them all (the caller keeps each clip's own alpha).
+ * draft. `mixed` (several clips, different RGB) shows a split swatch and an empty box with a
+ * dash; `alphaMixed` (different alphas) a dash in the alpha box. Every change says which part it
+ * is (`onChange(value, part)`): a typed code or a pick is the RGB, the % field the alpha, so the
+ * caller sets that part alone on each clip and keeps the other its own; a step or scrub of mixed
+ * alphas also gives how far it moved (`alphaBy`).
  * `name` is the visible name, cut with an ellipsis at its fixed width (its tooltip then).
  * One drag in the system picker is one gesture: `onGestureStart` on its first change,
  * `onGestureEnd(true)` when the picker closes with a colour or the swatch loses focus (the
@@ -38,22 +41,28 @@ import {
 } from "./color-field-logic.js";
 import { errorTip, type FieldError } from "./error-tip.js";
 import { InlineNumber } from "./InlineNumber.js";
+import { idList } from "./ids.js";
+import { MIXED_MARK } from "./mixed.js";
+import { mixedNote, mixedNoteId } from "./mixed-note.js";
 import { Tooltip } from "./Tooltip.js";
 import type { Text } from "./text.js";
 import { useIsCut } from "./use-is-cut.js";
 
-/** The mark the hex box shows for several different colours (a symbol, not words). */
-const MIXED_MARK = "–";
+/** The part of a colour an edit changed. */
+export type ColorPart = "rgb" | "alpha";
 
 export interface ColorFieldProps {
   /** `#rrggbb` or `#rrggbbaa`. */
   value: string;
-  /** A new colour, in the same form (live, inside a gesture). */
-  onChange: (value: string) => void;
+  /** A new colour, in the same form (live, inside a gesture), and the part that changed; on
+      mixed alphas a step or scrub also gives how far it moved them (percent). */
+  onChange: (value: string, part: ColorPart, alphaBy?: number) => void;
   /** The colour's visible name ("Fill"): also names the group. */
   name: Text<"label">;
-  /** Several clips with different colours. */
+  /** Several clips with different colours (RGB). */
   mixed?: boolean;
+  /** Several clips with different alphas. */
+  alphaMixed?: boolean;
   /** Holds the error ring and tip with the caller's words, as a bad typed code does (a rule of
       the caller's refused the colour; the showcase's held tip). */
   error?: FieldError;
@@ -69,6 +78,7 @@ export function ColorField({
   onChange,
   name,
   mixed = false,
+  alphaMixed = false,
   error,
   disabled,
   onGestureStart,
@@ -91,9 +101,9 @@ export function ColorField({
   useEffect(() => setHex(HEX_IDLE), [value]);
 
   const settle = (leaving: boolean) => {
-    const r = (leaving ? blurHex : settleHex)(hex, value);
+    const r = (leaving ? blurHex : settleHex)(hex, value, mixed);
     setHex(r.state);
-    if (r.commit !== undefined) onChange(r.commit);
+    if (r.commit !== undefined) onChange(r.commit, "rgb");
   };
 
   // The picker's session; the callbacks it calls are always the latest.
@@ -154,7 +164,7 @@ export function ColorField({
               const next = withPicked(color, e.target.value);
               if (next === undefined) return;
               session.input();
-              onChange(next);
+              onChange(next, "rgb");
             }}
             onBlur={session.end}
           />
@@ -168,7 +178,7 @@ export function ColorField({
           placeholder={mixed ? MIXED_MARK : undefined}
           aria-label={t("kit.colorField.hex")}
           aria-invalid={bad || undefined}
-          aria-describedby={bad ? errorId : undefined}
+          aria-describedby={idList(bad && errorId, mixed && mixedNoteId(nameId))}
           disabled={disabled}
           value={shown}
           onChange={(e) => setHex(typeHex(e.target.value))}
@@ -184,19 +194,21 @@ export function ColorField({
             }
           }}
         />
+        {mixedNote(nameId, mixed)}
         <InlineNumber
           name={t("kit.colorField.alpha")}
           unit={t("kit.colorField.alphaUnit")}
           value={alphaPercent(color[3])}
+          mixed={alphaMixed}
           min={0}
           max={100}
           decimals={0}
           disabled={disabled ?? false}
           compact
           scrub
-          onCommit={(pct) => onChange(withAlphaPercent(color, pct))}
+          onCommit={(pct, _via, by) => onChange(withAlphaPercent(color, pct), "alpha", by)}
           {...(onGestureStart ? { onGestureStart } : {})}
-          {...(onGestureEnd ? { onGestureEnd } : {})}
+          onGestureEnd={(kept) => onGestureEnd?.(kept)}
           error={{ what: t("kit.colorField.alphaWhat"), fix: t("kit.colorField.alphaFix") }}
         />
       </span>

@@ -57,6 +57,9 @@
   --k-accent-hover: color-mix(in oklab, var(--k-accent) 86%, var(--k-text));
   --k-accent-fill: color-mix(in oklab, var(--k-accent) 18%, transparent); /* selected, on */
   --k-on-accent: color-mix(in oklab, var(--k-accent) 10%, var(--k-bg)); /* text on accent */
+  /* a switched-off part (kit Quiet): each text one step down */
+  --k-quiet-name: var(--k-faint); /* names, one step down from --k-dim */
+  --k-quiet-value: var(--k-dim); /* values, one step down from --k-text */
   /* status */
   --k-bad-fill: color-mix(in oklab, var(--k-bad) 10%, transparent);
   /* a whole lane that refuses a drop: seen at a glance */
@@ -194,6 +197,7 @@
   --k-icon: 16px;
   --k-icon-sm: 14px;
   --k-icon-lg: 20px;
+  --k-icon-xl: 40px; /* a picture that stands alone (the Inspector's "nothing selected") */
   --k-icon-xs: 12px; /* a mark inside a line of small text (a Menu row's opens-elsewhere arrow) */
   /* one badge slot: as wide as the widest badge ("99+" and its icon), at the badge's text size
      (`ch` is read where it is used, which sets --k-text-xs) */
@@ -296,6 +300,9 @@
   --k-kit-row-min: 200px; /* the showcase's second row */
   --k-settings-number-w: 7em; /* a settings row's number field, next to its slider */
   --k-num-name-w: 84px; /* an InlineNumber field's name column (a longer name ends in …) */
+  --k-insp-name-w: 104px; /* the Inspector's name column: "Corner Radius" whole (review M5) */
+  --k-num-name-min-w: 6ch; /* a name column at its narrowest: a short name whole, never nothing (R3) */
+  --k-fold-title-min-w: 6ch; /* a FoldHeader title at its narrowest, beside its badges (R3) */
   --k-num-field-h: 24px; /* an InlineNumber field's value box: 24px meets WCAG 2.5.8 */
   --k-num-unit-w: 3ch; /* an InlineNumber field's unit slot, held whether it shows a unit or not */
   --k-colorfield-hex-w: 96px; /* a colour field's hex box, at least: #rrggbbaa whole */

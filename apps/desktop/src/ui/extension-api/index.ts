@@ -16,7 +16,7 @@ import type { FC } from "react";
  * Once released, bumped on every change to this file (the renames before the first release kept
  * 0.1.0: nothing outside the repo used it). While 0.x, any minor may break.
  */
-export const KINETIC_API_VERSION = "0.6.0";
+export const KINETIC_API_VERSION = "0.7.0";
 
 /** Removes what a register call added (or ends a subscription). Calling it again does nothing. */
 export type Unregister = () => void;
@@ -142,6 +142,65 @@ export interface ApiTrack {
   readonly name: string;
   readonly kind: "visual" | "audio";
   readonly clipCount: number;
+  /** Its clips, in the order project.json lists them (since 0.7.0). */
+  readonly clips: readonly ApiClip[];
+  /** Its toggles (since 0.7.0): a locked track's clips can't be changed; hidden is visual only,
+      muted audio only (false on the other kind). */
+  readonly locked: boolean;
+  readonly hidden: boolean;
+  readonly muted: boolean;
+}
+
+/** A JSON value as project.json holds it (frozen). */
+export type ApiJson =
+  | null
+  | boolean
+  | number
+  | string
+  | readonly ApiJson[]
+  | { readonly [key: string]: ApiJson };
+
+/**
+ * Values by name as project.json holds them: a static value, or `{ keyframes: [{ id, frame,
+ * value, easing? }] }` when animated.
+ */
+export type ApiValues = { readonly [name: string]: ApiJson };
+
+/** A modifier on a clip (since 0.7.0): an effect such as `Shadow`, applied in list order. */
+export interface ApiModifier {
+  readonly id: string;
+  readonly type: string;
+  /** False when switched off (absent in project.json means true). */
+  readonly enabled: boolean;
+  readonly props: ApiValues;
+}
+
+/** A clip (since 0.7.0). Time is whole frames. */
+export interface ApiClip {
+  readonly id: string;
+  /** Its first frame in the project. */
+  readonly from: number;
+  /** How many frames it lasts. */
+  readonly duration: number;
+  /** Content frames skipped at its start (0 when project.json has none). */
+  readonly offset: number;
+  /** Its name in the Timeline, when it has one. */
+  readonly name?: string;
+  /** Its colour label (a name from a fixed list, such as "blue"), when it has one. */
+  readonly label?: string;
+  /** False when switched off (absent in project.json means true). */
+  readonly enabled: boolean;
+  /** Clips with the same group id select and move together. */
+  readonly group?: string;
+  /** A visual clip's component; null on an audio track. */
+  readonly component: string | null;
+  /** An audio clip's asset id; null on a visual track. */
+  readonly asset: string | null;
+  /** A visual clip's props ({} on an audio clip). */
+  readonly props: ApiValues;
+  /** x, y, scale, rotation, opacity, anchor... as set ({} when none). */
+  readonly transform: ApiValues;
+  readonly modifiers: readonly ApiModifier[];
 }
 
 export interface ApiAsset {
@@ -206,7 +265,11 @@ export interface ApiSetting {
   agent?: "allowed" | "ask" | "blocked";
 }
 
-/** A read-only view of the open project. Its shape is the contract, not the store's. */
+/**
+ * A read-only view of the open project. Its shape is the contract, not the store's. Frozen all
+ * the way down (since 0.7.0): changing it throws; change the project with
+ * `project.applyOperations`.
+ */
 export interface ProjectSnapshot {
   readonly name: string;
   readonly width: number | null;
@@ -225,6 +288,179 @@ export interface ProjectSnapshot {
    * next change or by the command `project.retrySave`.
    */
   readonly unsaved: number;
+}
+
+/**
+ * What is selected in the open project (since 0.7.0), by id. Frozen; nothing is selected while no
+ * project is open, and an id the project no longer holds leaves it.
+ * - `clips`: in the order they were added; the last is the primary clip.
+ * - `keyframes`: keyframe ids (unique in the whole project).
+ * - `track`: the track that has focus, if any.
+ * - `focusedValue`: the one value being looked at: the clip and the value's path in it,
+ *   `["props", name]`, `["transform", key]` or `["modifiers", modifierId, "props", name]`.
+ */
+export interface ApiSelection {
+  readonly clips: readonly string[];
+  readonly keyframes: readonly string[];
+  readonly track?: string;
+  readonly focusedValue?: { readonly clip: string; readonly path: readonly string[] };
+}
+
+/**
+ * One edit: a public operation and its payload (docs/generated/operations.md). Internal ones
+ * (`replaceDocument`, the undo steps) are refused, and so is `setProjectPref`: an extension
+ * stores its project settings with `settings.set`.
+ */
+export interface ApiOperationCall {
+  readonly type: string;
+  readonly payload: unknown;
+}
+
+/**
+ * Why a change was refused (the shape every agent-facing surface gives, docs/guide/ax.md):
+ * `code` stable and dotted (`clip.notFound`, `operation.internal`, `project.readOnly`, or a
+ * `project.write.…` key when the file or disk refused it); `message` plain English for the
+ * extension, not for the user; `field` the payload member at fault; `accepted` what would work;
+ * `index` which call of the batch (from 0), when it is about one.
+ */
+export interface ApiRefusal {
+  readonly code: string;
+  readonly message: string;
+  readonly field?: string;
+  readonly accepted?: unknown;
+  readonly index?: number;
+}
+
+export interface ApiNamed {
+  readonly id: string;
+  readonly name: string;
+}
+
+/**
+ * How to check a change: nothing; the frames it can show on (`from` to `to`, both included);
+ * the whole project; or read it back (an asset, an audio clip: nothing is drawn).
+ */
+export type ApiVerify =
+  | { readonly kind: "none" }
+  | {
+      readonly kind: "frames";
+      readonly ranges: readonly { readonly from: number; readonly to: number }[];
+    }
+  | { readonly kind: "project" }
+  | { readonly kind: "read" };
+
+/**
+ * What a change did (frozen): how many calls ran; the clips, tracks, assets and modifiers it
+ * changed (removed ones included) and those it made, by id and name; how to check it; and the
+ * validation warnings it added.
+ */
+export interface ApiChangeResult {
+  readonly applied: number;
+  readonly changed: readonly ApiNamed[];
+  readonly created: readonly ApiNamed[];
+  readonly verify: ApiVerify;
+  readonly warnings: readonly string[];
+}
+
+/**
+ * A section of the Inspector (since 0.7.0). Registered only for now: the Inspector that shows the
+ * sections, in one list with Kinetic's own, comes with it (M3).
+ */
+export interface ApiInspectorSection {
+  /** Must start with "<owner>." */
+  id: string;
+  /** From `api.t` (a `title` slot key), or a title `api.words` gave. */
+  title: ApiText;
+  /**
+   * Whether it shows for this selection: a pure function of its two arguments (both frozen), true
+   * or false, called often. A throw or anything else counts as false. It may only read: any API
+   * call that changes something throws inside it. That guard covers its synchronous run only:
+   * work it schedules (a promise, `queueMicrotask`, a timer) still changes things, as the others
+   * track, and can loop with the redraw it causes; never schedule work from it. Over 16 ms three
+   * calls in a row turns the section off until the app restarts.
+   */
+  appliesTo(selection: ApiSelection, project: ProjectSnapshot | null): boolean;
+  /** Gets the API object it was registered through and the selection it shows. */
+  component: FC<{ api: KineticApi; selection: ApiSelection }>;
+  /** Lower comes first; default 1000. */
+  order?: number;
+}
+
+/**
+ * The words of a prop or a modifier, as the Inspector shows them (since 0.7.0): `title` always
+ * (a built-in's in the current language; a project component's as its code wrote it; else the
+ * prop's name), `description` when there is one, and a number's `unit` (a unit word such as
+ * "pixels" or "frames", not translated).
+ */
+export interface ApiWords {
+  readonly title: ApiText;
+  readonly description?: ApiText;
+  readonly unit?: string;
+}
+
+/** What a value holds (since 0.7.0): the kinds of `p.*()` (docs/guide/components.md). */
+export type ApiPropKind =
+  | "text"
+  | "number"
+  | "int"
+  | "color"
+  | "boolean"
+  | "select"
+  | "asset"
+  | "list"
+  | "object";
+
+/**
+ * A prop's definition, as the Inspector draws its field (since 0.7.0): its kind, whether it can
+ * be keyframed, its default, its words, the limits its kind has, and for an object its fields
+ * (`shape`) and for a list its item (`item`), each with its own words.
+ */
+export interface ApiPropDef {
+  readonly kind: ApiPropKind;
+  readonly animatable: boolean;
+  readonly default: ApiJson;
+  readonly words: ApiWords;
+  readonly min?: number;
+  readonly max?: number;
+  readonly step?: number;
+  /** A select's choices. */
+  readonly options?: readonly string[];
+  /** A text that may hold line breaks. */
+  readonly multiline?: boolean;
+  /** An asset's kind. */
+  readonly assetKind?: "image" | "font" | "audio";
+  readonly item?: ApiPropDef;
+  readonly shape?: { readonly [name: string]: ApiPropDef };
+}
+
+/**
+ * One value of a clip the Inspector shows (since 0.7.0): its definition and its value path, where
+ * an edit writes (`["props", name]`, `["modifiers", modifierId, "props", name]`), as in
+ * `ApiSelection.focusedValue` and the value operations. An object or a list is one field.
+ */
+export interface ApiField extends ApiPropDef {
+  readonly path: readonly string[];
+}
+
+/**
+ * A group of a clip's values (since 0.7.0): the clip's content (`id` "component" for a component
+ * clip, titled by the component) or one modifier (`id` the modifier's, titled by its type and
+ * described by what it does). `known` is false when Kinetic doesn't know the component or the
+ * modifier (or hasn't loaded the project's components yet): it has no fields then.
+ */
+export interface ApiSection {
+  readonly id: string;
+  readonly words: ApiWords;
+  readonly known: boolean;
+  readonly fields: readonly ApiField[];
+}
+
+/** What the Inspector shows of a visual clip beyond its shared members (since 0.7.0). */
+export interface ApiClipSections {
+  /** The clip's content, asked of its source (ADR 0015): one section for a component clip. */
+  readonly content: readonly ApiSection[];
+  /** One section per modifier, in the clip's order. */
+  readonly modifiers: readonly ApiSection[];
 }
 
 /**
@@ -259,13 +495,70 @@ export interface KineticApi {
   };
   registerPanel(panel: ApiPanel): Unregister;
   registerCommand(command: ApiCommand): Unregister;
-  /** Runs any registered command; rejects for an unknown id. */
+  /** Runs any registered command; rejects for an unknown id. The command counts as the user's
+      only when the user started what calls this (`applyOperations`). */
   runCommand(id: string): Promise<void>;
   project: {
     /** The open project, or null. The same object until the project changes. */
     get(): ProjectSnapshot | null;
-    /** Calls `onChange` when `get()` would return something new (never for playback alone). */
+    /**
+     * Calls `onChange` when `get()` would return something new (never for playback alone), and
+     * when `clipSections` may answer differently (the project's components were loaded, or the
+     * language changed).
+     */
     subscribe(onChange: () => void): Unregister;
+    /**
+     * What the Inspector shows of a visual clip (since 0.7.0): its content's and its modifiers'
+     * values, each with its definition, words and value path. Null with no project open, for an
+     * id no clip has, and for an audio clip. Frozen; the same object until the project, its
+     * components or the language change. Words are `api.words`' (a built-in's translated).
+     */
+    clipSections(clipId: string): ApiClipSections | null;
+    /**
+     * Changes the project (since 0.7.0): `calls` run in order as one batch, all or nothing, as
+     * one write and one Undo step, through the same operations and history as Kinetic's own
+     * edits. The history records it as made by `extension:<owner>` and names it by `label`, a
+     * strings key of the owner's (a `menu` slot, no placeholders). It is on the user's track
+     * (Ctrl+Z) only when the user started it: in one of the owner's commands the user ran (until
+     * its promise settles, wherever the user presses meanwhile; never in the
+     * synchronous part of a run an agent asked for: after its first await that run is judged as
+     * any other edit is, by the owner's open runs and the last press), or
+     * right after a click or key press in the owner's own panel, status item or section (the
+     * browser's user activation, about 5 s); never from activation, `appliesTo` or a `subscribe`
+     * callback. Otherwise it is on the others track. Work the user starts that takes longer (an
+     * AI call): have the panel's button run the extension's own command (`runCommand`) and edit
+     * from that command; don't keep a command's promise open as a "mode". Resolves with what it
+     * did; rejects with an `Error` that is also an `ApiRefusal`, having changed nothing. At most
+     * 1000 calls; their payloads must be JSON (they are copied when called). A batch asked
+     * before the extension stops still completes; asked after, it rejects.
+     */
+    applyOperations(
+      calls: readonly ApiOperationCall[],
+      options: { readonly label: string },
+    ): Promise<ApiChangeResult>;
+  };
+  /** What is selected (since 0.7.0); read only. */
+  selection: {
+    /** The selection now; the same object until it changes. */
+    get(): ApiSelection;
+    /** Calls `onChange` after each change (never for an equal selection). */
+    subscribe(onChange: () => void): Unregister;
+  };
+  /** Adds an Inspector section (since 0.7.0). Throws on a bad id, title or member, or an id
+      already taken. */
+  registerInspectorSection(section: ApiInspectorSection): Unregister;
+  /**
+   * The words of props and modifiers (since 0.7.0). `path` is the prop's place in its owner's
+   * props, one name each, 1 to 16: `["radius"]`, an object's field `["shadow", "color"]`, a list
+   * item's field `["points", "item", "x"]`. Throws on a bad path.
+   */
+  words: {
+    /** A prop of a component (built in or the project's own). */
+    prop(component: string, path: readonly string[]): ApiWords;
+    /** A modifier: its type as the title, what it does as the description. */
+    modifier(type: string): ApiWords;
+    /** A prop of a modifier. */
+    modifierProp(type: string, path: readonly string[]): ApiWords;
   };
   checks: {
     /** Errors and warnings across every check source. The same object until they change. */

@@ -23,6 +23,7 @@ import {
 } from "@kinetic/project";
 import { type Diagnostics, diagnosticsDir } from "../diagnostics/index.js";
 import { agentBy, DEFAULT_AGENT } from "../shared/change-by.js";
+import { propInfoLine } from "../worker/describe-components.js";
 import {
   type ApplyRefusal,
   type ApplyResult,
@@ -245,17 +246,7 @@ class Cli {
       const c = components[name];
       if (!c) continue;
       lines.push(`  ${name} (${c.source}${used.has(name) ? ", used" : ""})`);
-      for (const [prop, d] of Object.entries(c.props)) {
-        const limits = [
-          d.min !== undefined ? `min ${d.min}` : "",
-          d.max !== undefined ? `max ${d.max}` : "",
-          d.options ? `options ${d.options.join("|")}` : "",
-          d.assetKind ? `${d.assetKind} asset` : "",
-        ].filter(Boolean);
-        lines.push(
-          `    ${prop}: ${d.kind}${d.item ? ` of ${d.item.kind}` : ""}, default ${JSON.stringify(d.default)}${limits.length ? `, ${limits.join(", ")}` : ""}${d.animatable ? ", animatable" : ""}`,
-        );
-      }
+      for (const [prop, d] of Object.entries(c.props)) lines.push(`    ${propInfoLine(prop, d)}`);
     }
     await out(lines.join("\n"));
     await report(problems);

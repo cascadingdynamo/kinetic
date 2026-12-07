@@ -3,7 +3,7 @@
  * a second launch. Set KINETIC_LOOK_SHOTS=<folder> to save screenshots.
  */
 import { spawn } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, renameSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -159,9 +159,8 @@ describe("a project that won't open, with the start screen up", () => {
     await until(app, `!${START}`);
     await app.ui("window.__kineticTest.api.runCommand('file.close').then(() => 0)");
     await until(app, `${START} && !!document.querySelector('.k-start-recent-item')`);
-    // the open's snapshot runs on after the close: on Windows its open files hold the folder
-    await app.snapshotsTaken();
-    renameSync(dir, `${dir}-renamed`);
+    // the open's snapshot runs on after the close: moveFolder waits for it (Windows holds the folder)
+    await app.moveFolder(dir, `${dir}-renamed`);
     const before = await app.ui(PLACES);
     await app.ui("document.querySelector('.k-start-recent-item').focus(), 0");
     await app.ui("document.querySelector('.k-start-recent-item').click(), 0");
@@ -184,9 +183,8 @@ describe("a project that won't open, with the start screen up", () => {
     await until(app, `!${START}`);
     await app.ui("window.__kineticTest.api.runCommand('file.close').then(() => 0)");
     await until(app, `${START} && !!document.querySelector('.k-start-recent-item')`);
-    // the open's snapshot runs on after the close: on Windows its open files hold the folder
-    await app.snapshotsTaken();
-    renameSync(dir, `${dir}-renamed`);
+    // the open's snapshot runs on after the close: moveFolder waits for it (Windows holds the folder)
+    await app.moveFolder(dir, `${dir}-renamed`);
     const RECTS = `JSON.stringify(['.k-start-recent-item', '.k-start-recent-list'].map(s => { const r = document.querySelector(s).getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round); }))`;
     const before = await app.ui(RECTS);
     await app.ui("document.querySelector('.k-start-recent-item').click(), 0");

@@ -22,6 +22,8 @@ import { formatShortcut } from "../../commands/keys.js";
 import { ErrorIcon } from "../icons.js";
 import { idList } from "./ids.js";
 import { Kbd } from "./Kbd.js";
+import { MIXED_MARK } from "./mixed.js";
+import { mixedNote, mixedNoteId } from "./mixed-note.js";
 import { Tooltip } from "./Tooltip.js";
 import type { Text } from "./text.js";
 import { useIsCut } from "./use-is-cut.js";
@@ -34,6 +36,9 @@ export interface TextFieldProps {
   value: string;
   onChange: (value: string) => void;
   placeholder?: Text<"placeholder">;
+  /** Several values (a multi-selection) that differ: an empty box with the mixed mark, never one
+      of them; what is typed then sets them all. Pass `value=""`. */
+  mixed?: boolean;
   hint?: Text<"description">;
   /** Shown instead of the hint, and marks the field invalid; a pair is said on the one line. */
   error?: Text<"errorWhat" | "errorFix"> | ErrorPair | undefined;
@@ -82,6 +87,7 @@ export function TextField({
   value,
   onChange,
   placeholder,
+  mixed = false,
   hint,
   error,
   disabled,
@@ -125,7 +131,7 @@ export function TextField({
       type="text"
       spellCheck={false}
       value={value}
-      placeholder={placeholder}
+      placeholder={mixed ? MIXED_MARK : placeholder}
       disabled={disabled}
       maxLength={maxLength}
       data-start={(!framed && start !== undefined) || undefined}
@@ -143,7 +149,7 @@ export function TextField({
           : {})}
       aria-labelledby={labelledBy}
       aria-invalid={error ? true : undefined}
-      aria-describedby={idList(note && `${id}-note`, describedBy)}
+      aria-describedby={idList(note && `${id}-note`, mixed && mixedNoteId(id), describedBy)}
       onChange={(e) => onChange(e.target.value)}
       onBlur={onBlur}
       onKeyDown={(e) => {
@@ -213,6 +219,7 @@ export function TextField({
           {end !== undefined && <span className="k-field-end">{end}</span>}
         </div>
       )}
+      {mixedNote(id, mixed)}
       {reserveError ? (
         <span
           id={note ? `${id}-note` : undefined}

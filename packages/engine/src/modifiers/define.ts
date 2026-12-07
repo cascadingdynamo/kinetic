@@ -1,4 +1,4 @@
-import { type PropDef, propDefProblem } from "../props.js";
+import { type PropDef, propProblem } from "../props.js";
 
 /** What a modifier may know besides its props: the frame size in pixels. */
 export interface ModifierEnv {
@@ -56,9 +56,8 @@ export function defineModifier<P>(def: {
     throw new Error(`Modifier "${def.type}": props must be an object of p.*() definitions`);
   }
   for (const [key, pd] of Object.entries(def.props)) {
-    const why = propDefProblem(pd);
-    if (why)
-      throw new Error(`Modifier "${def.type}": prop "${key}" is not a prop definition (${why})`);
+    const why = propProblem(key, pd);
+    if (why) throw new Error(`Modifier "${def.type}": ${why}`);
   }
   if (typeof def.apply !== "function") {
     throw new Error(`Modifier "${def.type}": apply must be a function`);

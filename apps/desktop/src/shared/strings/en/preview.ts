@@ -28,11 +28,6 @@ export const preview = {
     slot: "title",
     note: "Name of a panel (the log of events and errors): its dock tab, Window > Show {panel}, the move menus.",
   },
-  "panel.placeholder.title": {
-    text: "Not in this version",
-    slot: "emptyTitle",
-    note: "Timeline and Inspector panels, which this version of Kinetic doesn't have yet; they hold their places in the layout. No hint follows.",
-  },
   "panel.crashed.title": {
     text: "{panel} stopped working",
     slot: "emptyTitle",

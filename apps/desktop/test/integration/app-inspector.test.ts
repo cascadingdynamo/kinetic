@@ -1,0 +1,1093 @@
+/**
+ * The Inspector in the real window (plan Task 31; look picks I1 A, I2 A, I4 A): nothing selected
+ * shows a picture; a clip shows Clip, Transform and its component's section, each field made from
+ * the component's props; a typed value is one change of yours; several clips show the mixed mark
+ * and are edited as one Undo step; a header folds its section (Alt folds them all, and the clicked
+ * header stays where it was), each kind remembering it; a Live Checks finding at a value shows a
+ * badge on its row and a count on its section's header. The Modifiers section (Task 32, I3 A):
+ * one clip's modifiers as blocks in order, each with its switch and a ⋯ menu (Move Up, Move Down,
+ * Reset, Remove), and Add Modifier at the end; every action one change of yours. An extension's
+ * section sits among them by order and folds the same way.
+ */
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { migrateText } from "@kinetic/project";
+import { afterEach, describe, expect, it } from "vitest";
+import { copyExample } from "../helpers/example.js";
+import {
+  type AppHarness,
+  clickOn,
+  INPUT_WAIT_MS,
+  launchApp,
+  press,
+  slowWritesMs,
+  typeText,
+} from "./app-harness.js";
+import { removeTestDir } from "./electron-harness.js";
+
+let app: AppHarness | undefined;
+const temps: string[] = [];
+afterEach(async () => {
+  await app?.quit();
+  app = undefined;
+  for (const d of temps.splice(0)) removeTestDir(d);
+});
+
+const STORE = "window.__kineticPreview.store.getState()";
+const T = "window.__kineticTest";
+const PANEL = '[data-panel-body="inspector"]';
+const section = (id: string) => `${PANEL} [data-inspector-section="${id}"]`;
+
+/** A copy of hello-short in the current format (`change` edits its document first, `components`
+    adds component files by name), opened in a window of `size`. */
+async function openCopy(
+  change?: (doc: Record<string, unknown>) => void,
+  size: [number, number] = [1400, 1000],
+  components: Record<string, string> = {},
+) {
+  const dir = mkdtempSync(join(tmpdir(), "kinetic-inspector-"));
+  temps.push(dir);
+  const proj = join(dir, "hello-short");
+  copyExample(proj);
+  const file = join(proj, "project.json");
+  const v = migrateText(readFileSync(file, "utf8"));
+  if ("problem" in v) throw new Error(v.problem.message);
+  const doc = JSON.parse(v.text);
+  change?.(doc);
+  writeFileSync(file, `${JSON.stringify(doc, null, 2)}\n`);
+  for (const [name, code] of Object.entries(components))
+    writeFileSync(join(proj, "components", `${name}.ts`), code);
+  app = await launchApp({ size });
+  const a = app;
+  await a.ui(`window.kinetic.project.open(${JSON.stringify(proj)}).then(() => 0)`);
+  await a.waitFor(`!!${STORE}.project`, { label: "the project opened" });
+  await a.waitFor(`!!document.querySelector(${JSON.stringify(PANEL)})`, {
+    label: "the Inspector is on screen",
+  });
+  // a window under 1,400 px (a Windows runner's screen holds no larger one) is offered Compact
+  // as a toast over the panels' lower right, where the Inspector is: these tests take it away
+  await a.ui(`(${STORE}.toasts.forEach((t) => ${STORE}.dismissToast(t.id)), true)`);
+  return { a, file };
+}
+
+/** Scrolls the element `js` finds into the middle of its panel (a small window shows only part
+    of the Inspector), once the compositor has drawn it there: for a test that reads or presses
+    at its place itself, as `clickOn` does on its own. */
+async function reveal(a: AppHarness, js: string) {
+  await a.ui(`(async () => { (${js}).scrollIntoView({ block: "center", behavior: "instant" });
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); return true; })()`);
+}
+
+const select = (a: AppHarness, clips: string[]) =>
+  a.ui(`${T}.selection.set({ clips: ${JSON.stringify(clips)}, keyframes: [] })`);
+
+/** The shown sections' ids, in order. */
+const sections = (a: AppHarness) =>
+  a.ui(
+    `[...document.querySelectorAll('${PANEL} [data-inspector-section]')].map((s) => s.getAttribute("data-inspector-section"))`,
+  ) as Promise<string[]>;
+
+/** The number field named `name` in section `id`: its input. */
+const numberInput = (id: string, name: string) =>
+  `[...document.querySelectorAll('${section(id)} .k-inline-num')].find((f) => f.querySelector(".k-inline-num-name")?.textContent === ${JSON.stringify(name)})?.querySelector("input")`;
+
+/** Clicks a number field's box, types `text` and presses Enter. */
+async function typeInto(a: AppHarness, id: string, name: string, text: string) {
+  await clickOn(a, { js: `${numberInput(id, name)}?.closest(".k-inline-num-box")` });
+  await a.waitFor(`document.activeElement === ${numberInput(id, name)}`, {
+    label: `typing in ${name}`,
+  });
+  typeText(a, text);
+  press(a, "Enter");
+  await a.settle();
+}
+
+/** The words of the elements that describe the element `js` finds (its aria-describedby). */
+const DESCRIBED = (js: string) =>
+  `(${js}).getAttribute("aria-describedby")?.split(" ").map((id) => document.getElementById(id)?.textContent ?? "").join(" ") ?? ""`;
+
+/** The props of the clips `ids`, as project.json holds them. */
+const propsOf = (file: string, ids: string[]) => ids.map((id) => clipOf(file, id).props);
+
+const clipOf = (file: string, id: string) => {
+  const doc = JSON.parse(readFileSync(file, "utf8"));
+  for (const t of doc.tracks) for (const c of t.clips) if (c.id === id) return c;
+  return undefined;
+};
+
+describe("the Inspector", () => {
+  it("shows a picture with nothing selected, and a clip's sections made from its props", async () => {
+    const { a } = await openCopy();
+    expect(
+      await a.ui(`document.querySelector('${PANEL} [role="img"]')?.getAttribute("aria-label")`),
+    ).toBe("Nothing Selected");
+    await select(a, ["underline"]);
+    await a.waitFor(`!!document.querySelector('${section("inspector.content")}')`, {
+      label: "the clip's sections",
+    });
+    expect(await sections(a)).toEqual([
+      "inspector.clip",
+      "inspector.transform",
+      "inspector.content",
+      "inspector.modifiers",
+    ]);
+    // the content section is titled by its component, a row per prop (Rect: fill, w, h, radius…)
+    expect(
+      await a.ui(
+        `document.querySelector('${section("inspector.content")} .k-fold-title').textContent`,
+      ),
+    ).toBe("Rect");
+    expect(await a.ui(`!!${numberInput("inspector.content", "Height")}`)).toBe(true);
+    expect(
+      await a.ui(`!!document.querySelector('${section("inspector.content")} .k-colorfield')`),
+    ).toBe(true);
+    // an animated value (w, keyframed) shows its value at the playhead, greyed
+    expect(await a.ui(`${numberInput("inspector.content", "Width")}?.disabled`)).toBe(true);
+    // the Transform section holds the seven transform values
+    expect(
+      await a.ui(
+        `document.querySelectorAll('${section("inspector.transform")} .k-inline-num').length`,
+      ),
+    ).toBe(7);
+  });
+
+  it("a typed value is one change of yours, written to project.json", async () => {
+    const { a, file } = await openCopy();
+    await select(a, ["underline"]);
+    await a.waitFor(`!!${numberInput("inspector.content", "Height")}`, { label: "Height" });
+    const before = ((await a.ui(`${T}.history.entries().length`)) as number) ?? 0;
+    await typeInto(a, "inspector.content", "Height", "24");
+    await a.waitFor(`${T}.history.entries().length === ${before + 1}`, { label: "one entry" });
+    await a.whenSettled();
+    expect(clipOf(file, "underline").props.h).toBe(24);
+    const last = ((await a.ui(`${T}.history.entries()`)) as { by: string; track: string }[]).at(-1);
+    expect(last).toMatchObject({ by: "you", track: "you" });
+  });
+
+  it("a typed value keeps its places; a held arrow is one Undo step; a number row says what it is (I4, I6, I7)", async () => {
+    const { a, file } = await openCopy();
+    await select(a, ["cap1"]);
+    const ROT = numberInput("inspector.transform", "Rotation");
+    await a.waitFor(`!!${ROT}`, { label: "Rotation" });
+    // three arrow presses in a row: one entry, each still written
+    const before = (await a.ui(`${T}.history.entries().length`)) as number;
+    await clickOn(a, { js: `${ROT}.closest(".k-inline-num-box")` });
+    await a.waitFor(`document.activeElement === ${ROT}`, { label: "typing in Rotation" });
+    press(a, "Up");
+    press(a, "Up");
+    press(a, "Up");
+    await a.waitFor(`${ROT}.value === "3"`, { label: "three steps" });
+    // each step is written: three writes, each slowed on a slow disk
+    await a.whenSettled(INPUT_WAIT_MS + slowWritesMs(3, await a.slowIoMs()));
+    expect(clipOf(file, "cap1").transform.rotation).toBe(3);
+    expect(await a.ui(`${T}.history.entries().length`)).toBe(before + 1);
+    press(a, "Escape");
+    // a whole-number row takes 12.5 as typed, then shows it
+    await typeInto(a, "inspector.transform", "Rotation", "12.5");
+    await a.waitFor(`${ROT}.value === "12.5"`, { label: "12.5 shown" });
+    await a.whenSettled();
+    expect(clipOf(file, "cap1").transform.rotation).toBe(12.5);
+    // the prop's description describes its box (the name's tooltip says the same)
+    const PAD = numberInput("inspector.content", "Padding");
+    expect(
+      await a.ui(`document.getElementById(${PAD}.getAttribute("aria-describedby"))?.textContent`),
+    ).toBe("The space between the words and the edge of the box.");
+  });
+
+  it("Start and Duration follow the time format, as the readout does; the error says what a bare number is (M8, I8)", async () => {
+    const { a, file } = await openCopy();
+    await select(a, ["cap1"]);
+    const START = numberInput("inspector.clip", "Start");
+    await a.waitFor(`${START}?.value === "3.50"`, { label: "seconds" });
+    await a.ui(`${T}.settings.setValue("kinetic.editing.timeFormat", "timecode").then(() => 0)`);
+    await a.waitFor(`${START}?.value === "00:00:03:15"`, { label: "a timecode" });
+    // a bare number is a frame in this format
+    await typeInto(a, "inspector.clip", "Start", "100");
+    await a.whenSettled();
+    expect(clipOf(file, "cap1").from).toBe(100);
+    expect(await a.ui(`${START}.value`)).toBe("00:00:03:10");
+    // not a time: the fix line says what this format reads
+    await clickOn(a, { js: `${START}.closest(".k-inline-num-box")` });
+    await a.waitFor(`document.activeElement === ${START}`, { label: "typing" });
+    typeText(a, "x");
+    press(a, "Enter");
+    await a.waitFor(`!!document.getElementById(${START}.getAttribute("aria-describedby"))`, {
+      label: "the error",
+    });
+    expect(
+      await a.ui(`document.getElementById(${START}.getAttribute("aria-describedby")).textContent`),
+    ).toContain("Type a timecode (00:00:01:15), a frame number (45) or seconds (1.5s).");
+    press(a, "Escape");
+  });
+
+  it("several clips show the mixed mark, and a typed value sets them all as one Undo step", async () => {
+    // two different durations, so Undo must give each clip its own back
+    const { a, file } = await openCopy((doc) => {
+      for (const t of doc.tracks as { clips: Record<string, unknown>[] }[])
+        for (const c of t.clips) if (c.id === "cap2") c.duration = 45;
+    });
+    await select(a, ["cap1", "cap2"]);
+    await a.waitFor(`!!${numberInput("inspector.clip", "Duration")}`, { label: "Duration" });
+    // different starts: the mixed mark, named so
+    expect(await a.ui(`${numberInput("inspector.clip", "Start")}?.value`)).toBe("–");
+    // how many clips are selected is the Timeline's one count: Clip's header shows none
+    // (owner, 2026-12-06)
+    expect(
+      await a.ui(
+        `document.querySelectorAll('${section("inspector.clip")} .k-fold [data-badge]').length`,
+      ),
+    ).toBe(0);
+    // one name per clip: none for several
+    expect(
+      await a.ui(
+        `document.querySelectorAll('${section("inspector.clip")} .k-insp-row--named').length`,
+      ),
+    ).toBe(0);
+    await a.whenSettled();
+    const durations = () => [clipOf(file, "cap1").duration, clipOf(file, "cap2").duration];
+    const was = durations();
+    expect(was[0]).not.toBe(was[1]);
+    const before = (await a.ui(`${T}.history.entries().length`)) as number;
+    await typeInto(a, "inspector.clip", "Duration", "1");
+    await a.waitFor(`${T}.history.entries().length === ${before + 1}`, { label: "one entry" });
+    await a.whenSettled();
+    // one second at 30 fps, each clip from its own start
+    expect(durations()).toEqual([30, 30]);
+    await a.ui(`${T}.history.undo()`);
+    await a.whenSettled();
+    // each clip gets its own duration back, exactly (R10)
+    expect(durations()).toEqual(was);
+  });
+
+  it("two captions' different text shows the mixed mark; typing sets both, one entry (C1)", async () => {
+    const { a, file } = await openCopy();
+    await a.whenSettled();
+    const texts = () => propsOf(file, ["cap1", "cap2"]).map((p) => p.text);
+    const was = texts();
+    expect(was[0]).not.toBe(was[1]);
+    await select(a, ["cap1", "cap2"]);
+    const TEXT = `[...document.querySelectorAll('${section("inspector.content")} .k-insp-row--named')].find((r) => r.querySelector(".k-insp-name")?.textContent === "Text")?.querySelector("input")`;
+    await a.waitFor(`!!${TEXT}`, { label: "the Text field" });
+    // neither clip's text: an empty box with the mixed mark
+    expect(await a.ui(`[${TEXT}.value, ${TEXT}.placeholder]`)).toEqual(["", "–"]);
+    // and a screen reader hears Mixed, as a number field says (R5)
+    expect(await a.ui(DESCRIBED(TEXT))).toContain("Mixed");
+    // leaving it empty changes nothing
+    await clickOn(a, { js: TEXT });
+    press(a, "Tab");
+    await a.whenSettled();
+    expect(texts()).toEqual(was);
+    const before = (await a.ui(`${T}.history.entries().length`)) as number;
+    await clickOn(a, { js: TEXT });
+    typeText(a, "Same words");
+    press(a, "Enter");
+    await a.waitFor(`${T}.history.entries().length === ${before + 1}`, { label: "one entry" });
+    await a.whenSettled();
+    expect(texts()).toEqual(["Same words", "Same words"]);
+  });
+
+  it("two clips' different switch, choice and asset show mixed; each edit sets only that value (C1)", async () => {
+    const FLAG = `import { defineComponent, p } from "kinetic";
+export default defineComponent<{ on: boolean; mode: string; font: string }>({
+  name: "Flag",
+  props: {
+    on: p.boolean({ default: false }),
+    mode: p.select({ options: ["a", "b"], default: "a" }),
+    font: p.asset({ kind: "font" }),
+  },
+  draw() {},
+});
+`;
+    const { a, file } = await openCopy(
+      (doc) => {
+        const assets = doc.assets as { id: string }[];
+        assets.push({ ...(assets[0] as { id: string }), id: "inter2" });
+        (doc.tracks as unknown[]).push({
+          id: "flags",
+          name: "Flags",
+          kind: "visual",
+          clips: [
+            {
+              id: "f1",
+              component: "Flag",
+              from: 0,
+              duration: 30,
+              props: { on: true, mode: "a", font: "inter" },
+            },
+            {
+              id: "f2",
+              component: "Flag",
+              from: 40,
+              duration: 30,
+              props: { on: false, mode: "b", font: "inter2" },
+            },
+          ],
+        });
+      },
+      undefined,
+      { Flag: FLAG },
+    );
+    await select(a, ["f1", "f2"]);
+    const row = (name: string) =>
+      `[...document.querySelectorAll('${section("inspector.content")} .k-insp-row--named')].find((r) => r.querySelector(".k-insp-name")?.textContent.toLowerCase() === ${JSON.stringify(name.toLowerCase())})`;
+    await a.waitFor(`!!${row("Font")}`, { label: "the Flag's rows" });
+    // neither clip's value: the switch says mixed, the choices show the mark
+    // a checkbox while mixed: a mixed switch would be read as off (R2)
+    const ON = `${row("On")}.querySelector(".k-toggle")`;
+    expect(await a.ui(`[${ON}.getAttribute("role"), ${ON}.getAttribute("aria-checked")]`)).toEqual([
+      "checkbox",
+      "mixed",
+    ]);
+    for (const name of ["Mode", "Font"]) {
+      expect(
+        await a.ui(
+          `[${row(name)}.querySelector("select").value, ${row(name)}.querySelector("select").selectedOptions[0].textContent]`,
+        ),
+      ).toEqual(["", "–"]);
+      expect(await a.ui(DESCRIBED(`${row(name)}.querySelector("select")`))).toContain("Mixed");
+    }
+    const entries = () => a.ui(`${T}.history.entries().length`) as Promise<number>;
+    const choose = async (name: string, value: string) => {
+      const n = await entries();
+      await a.ui(
+        `(() => { const s = ${row(name)}.querySelector("select"); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(s, ${JSON.stringify(value)}); s.dispatchEvent(new Event("change", { bubbles: true })); return 0; })()`,
+      );
+      await a.waitFor(`${T}.history.entries().length === ${n + 1}`, {
+        label: `${name}: one entry`,
+      });
+      await a.whenSettled();
+    };
+    await choose("Mode", "b");
+    expect(propsOf(file, ["f1", "f2"])).toEqual([
+      { on: true, mode: "b", font: "inter" },
+      { on: false, mode: "b", font: "inter2" },
+    ]);
+    await choose("Font", "inter");
+    expect(propsOf(file, ["f1", "f2"]).map((p) => p.font)).toEqual(["inter", "inter"]);
+    const n = await entries();
+    await clickOn(a, { js: ON });
+    await a.waitFor(`${T}.history.entries().length === ${n + 1}`, { label: "On: one entry" });
+    await a.whenSettled();
+    // a mixed switch turns them all on, a switch again; nothing else moves
+    expect(await a.ui(`[${ON}.getAttribute("role"), ${ON}.getAttribute("aria-checked")]`)).toEqual([
+      "switch",
+      "true",
+    ]);
+    expect(propsOf(file, ["f1", "f2"])).toEqual([
+      { on: true, mode: "b", font: "inter" },
+      { on: true, mode: "b", font: "inter" },
+    ]);
+  });
+
+  it("several clips' colours keep each its own alpha; an arrow moves each value its own (C1)", async () => {
+    const { a, file } = await openCopy((doc) => {
+      for (const t of doc.tracks as { clips: { id: string; props: Record<string, unknown> }[] }[])
+        for (const c of t.clips) {
+          if (c.id === "cap1") Object.assign(c.props, { boxColor: "#ff000080", padding: 10 });
+          if (c.id === "cap2") Object.assign(c.props, { boxColor: "#00ff00", padding: 30 });
+        }
+    });
+    await select(a, ["cap1", "cap2"]);
+    const BOX = `[...document.querySelectorAll('${section("inspector.content")} .k-colorfield')].find((f) => f.querySelector(".k-inline-num-name")?.textContent === "Box Color")`;
+    await a.waitFor(`!!${BOX}`, { label: "Box Color" });
+    // both parts differ: the hex and the alpha each show the mark
+    expect(
+      await a.ui(
+        `[${BOX}.querySelector(".k-colorfield-hex").placeholder, ${BOX}.querySelector(".k-inline-num-field").value]`,
+      ),
+    ).toEqual(["–", "–"]);
+    let n = (await a.ui(`${T}.history.entries().length`)) as number;
+    await clickOn(a, { js: `${BOX}.querySelector(".k-colorfield-hex")` });
+    typeText(a, "#0000ff");
+    press(a, "Enter");
+    await a.waitFor(`${T}.history.entries().length === ${n + 1}`, { label: "one entry" });
+    await a.whenSettled();
+    expect([clipOf(file, "cap1").props.boxColor, clipOf(file, "cap2").props.boxColor]).toEqual([
+      "#0000ff80",
+      "#0000ff",
+    ]);
+    // an arrow on mixed values moves each clip's own value by one step
+    n = (await a.ui(`${T}.history.entries().length`)) as number;
+    const PAD = numberInput("inspector.content", "Padding");
+    await clickOn(a, { js: `${PAD}?.closest(".k-inline-num-box")` });
+    await a.waitFor(`document.activeElement === ${PAD}`, { label: "Padding focused" });
+    press(a, "Up");
+    await a.waitFor(`${T}.history.entries().length === ${n + 1}`, { label: "one step" });
+    await a.whenSettled();
+    expect([clipOf(file, "cap1").props.padding, clipOf(file, "cap2").props.padding]).toEqual([
+      11, 31,
+    ]);
+  });
+
+  /** How the Inspector fits its panel: how far it scrolls sideways, what reaches past its right
+      edge, and the names cut to less than about 5ch (or less than their own words). */
+  const fit = (a: AppHarness) =>
+    a.ui(`(() => {
+      const p = document.querySelector('[data-panel-body="inspector"]');
+      const right = p.getBoundingClientRect().right;
+      const out = [...p.querySelectorAll(".k-insp-row, .k-insp-finding, .k-colorfield-parts > *, .k-fold > *")]
+        .filter((e) => e.getBoundingClientRect().right > right + 0.5)
+        .map((e) => e.className);
+      const thin = [...p.querySelectorAll(".k-inline-num-name, .k-insp-name, .k-fold-title")]
+        .filter((e) => e.getClientRects().length > 0 && !e.closest(".k-visually-hidden, [hidden]"))
+        .filter((e) => !e.classList.contains("k-visually-hidden"))
+        .filter((e) => e.clientWidth < Math.min(e.scrollWidth, 40))
+        .map((e) => e.textContent + " " + e.clientWidth);
+      return { scroll: p.scrollWidth - p.clientWidth, out, thin };
+    })()`) as Promise<{ scroll: number; out: string[]; thin: string[] }>;
+  /** cap1 with a colour and a padding, and underline with a Shadow, selected one by one. */
+  const narrowCases = async (a: AppHarness) => {
+    const seen: Record<string, unknown> = {};
+    for (const clip of ["cap1", "underline", "chart"]) {
+      await select(a, [clip]);
+      await a.waitFor(`!!document.querySelector('${section("inspector.content")}')`, {
+        label: clip,
+      });
+      await a.settle();
+      seen[clip] = await fit(a);
+    }
+    return seen;
+  };
+  const withColour = (doc: Record<string, unknown>) => {
+    for (const t of doc.tracks as { clips: Record<string, unknown>[] }[])
+      for (const c of t.clips) {
+        if (c.id === "cap1")
+          Object.assign(c.props as object, { boxColor: "#ff000080", padding: 10 });
+        if (c.id === "underline") c.modifiers = [{ id: "m1", type: "Shadow", props: {} }];
+      }
+  };
+  const fits = { scroll: 0, out: [], thin: [] };
+
+  it("at 240 px nothing scrolls sideways, every badge slot is in view, no name is cut away (I2, R3)", async () => {
+    const { a } = await openCopy(withColour);
+    // the panel's body as narrow as a docked Inspector gets (the dock's own sizing aside)
+    await a.ui(
+      `(() => { const p = document.querySelector('[data-panel-body="inspector"]'); p.style.width = "240px"; p.style.flex = "none"; return 0; })()`,
+    );
+    expect(await narrowCases(a)).toEqual({ cap1: fits, underline: fits, chart: fits });
+  });
+
+  it("at 200% Interface Size in the default window, names stack over their values (R3)", async () => {
+    const { a } = await openCopy(withColour);
+    await a.ui(`${T}.settings.setValue("kinetic.appearance.uiScale", 2).then(() => 0)`);
+    await a.waitFor("window.innerWidth <= 700", { label: "the 200% zoom" });
+    await a.settle();
+    expect(await narrowCases(a)).toEqual({ cap1: fits, underline: fits, chart: fits });
+    // a name sits over its value: the box starts on the next line
+    const FONT = `[...document.querySelectorAll('${section("inspector.content")} .k-insp-row--named')].find((r) => r.querySelector(".k-insp-name")?.textContent === "Font")`;
+    await select(a, ["cap1"]);
+    await a.waitFor(`!!${FONT}`, { label: "Font" });
+    expect(
+      await a.ui(
+        `${FONT}.querySelector("select").getBoundingClientRect().top >= ${FONT}.querySelector(".k-insp-name").getBoundingClientRect().bottom - 0.5`,
+      ),
+    ).toBe(true);
+  });
+
+  it("a list's items: Add Item appends the default, the ⋯ menu moves and removes; each one change of yours (I3)", async () => {
+    const { a, file } = await openCopy();
+    await select(a, ["chart"]);
+    const ITEMS = `${section("inspector.content")} .k-insp-item`;
+    await a.waitFor(`document.querySelectorAll('${ITEMS}').length === 5`, { label: "5 items" });
+    await a.whenSettled();
+    const labels = () => clipOf(file, "chart").props.items.map((x: { label: string }) => x.label);
+    const was = labels();
+    const step = async (js: string, label: string) => {
+      const n = (await a.ui(`${T}.history.entries().length`)) as number;
+      await a.ui(`(${js}).scrollIntoView({ block: "center" })`);
+      await a.settle();
+      await clickOn(a, { js });
+      await a.waitFor(`${T}.history.entries().length === ${n + 1}`, { label });
+      await a.whenSettled();
+    };
+    const menuItem = (words: string) =>
+      `[...document.querySelectorAll('[role="menu"] .k-menu-item')].find((b) => b.textContent.includes(${JSON.stringify(words)}))`;
+    const openMore = async (i: number) => {
+      const btn = `document.querySelectorAll('${ITEMS}')[${i}].querySelector('[aria-haspopup="menu"]')`;
+      await a.ui(`${btn}.scrollIntoView({ block: "center" })`);
+      await a.settle();
+      await clickOn(a, { js: btn });
+      await a.waitFor(`!!document.querySelector('[role="menu"]')`, { label: "the ⋯ menu" });
+    };
+    await step(
+      `[...document.querySelectorAll('${section("inspector.content")} button')].find((b) => b.textContent === "Add Item")`,
+      "Add Item: one entry",
+    );
+    expect(clipOf(file, "chart").props.items.at(-1)).toEqual({ label: "", value: 0 });
+    await openMore(0);
+    // the first item can't move up
+    expect(await a.ui(`${menuItem("Move Up")}.getAttribute("aria-disabled")`)).toBe("true");
+    await step(menuItem("Move Down"), "Move Down: one entry");
+    expect(labels().slice(0, 2)).toEqual([was[1], was[0]]);
+    await openMore(5);
+    await step(menuItem("Remove"), "Remove: one entry");
+    expect(labels()).toEqual([was[1], was[0], ...was.slice(2)]);
+  });
+
+  it("a list item's rows keep the panel's columns; its ⋯ sits on its number line (R7)", async () => {
+    const { a } = await openCopy();
+    await select(a, ["chart"]);
+    const ITEM = `document.querySelector('${section("inspector.content")} .k-insp-item')`;
+    await a.waitFor(`!!${ITEM}`, { label: "the items" });
+    await reveal(a, `${ITEM}.querySelector('[aria-haspopup="menu"]')`);
+    await a.settle();
+    const geo = (await a.ui(`(() => {
+      const r = (e) => e.getBoundingClientRect();
+      const box = (e) => e.querySelector(".k-inline-num-box, .k-input");
+      const title = [...document.querySelectorAll('${section("inspector.content")} .k-insp-row--named')].find((x) => x.querySelector(".k-insp-name")?.textContent === "Title");
+      const item = ${ITEM};
+      const label = [...item.querySelectorAll(".k-insp-row--named")].find((x) => x.querySelector(".k-insp-name")?.textContent === "Label");
+      const more = item.querySelector('[aria-haspopup="menu"]');
+      const legend = item.querySelector("legend");
+      return {
+        start: Math.round(r(box(label)).left - r(box(title)).left),
+        end: Math.round(r(label).right - r(title).right),
+        line: Math.abs(r(more).top + r(more).height / 2 - (r(legend).top + r(legend).height / 2)) < 2,
+        // Tab reaches the ⋯ before the item's fields, as it is shown above them (m2)
+        first: [...item.querySelectorAll("button, input, select, [tabindex]")].filter((e) => e.tabIndex >= 0)[0] === more,
+        // and it is the ⋯ a click there finds, not the group drawn in the same cell
+        hit: document.elementFromPoint(r(more).left + r(more).width / 2, r(more).top + r(more).height / 2)?.closest('[aria-haspopup="menu"]') === more,
+      };
+    })()`)) as { start: number; end: number; line: boolean; first: boolean; hit: boolean };
+    expect(geo).toEqual({ start: 0, end: 0, line: true, first: true, hit: true });
+  });
+
+  it("an audio clip shows its Volume and Sound, each one change of yours (I3)", async () => {
+    const { a, file } = await openCopy((doc) => {
+      const assets = doc.assets as Record<string, unknown>[];
+      assets.push({ id: "beep", type: "audio", path: "assets/beep.wav" });
+      assets.push({ id: "boop", type: "audio", path: "assets/boop.wav" });
+      (doc.tracks as unknown[]).push({
+        id: "music",
+        name: "Music",
+        kind: "audio",
+        clips: [{ id: "s1", asset: "beep", from: 0, duration: 30 }],
+      });
+    });
+    await select(a, ["s1"]);
+    await a.waitFor(`!!${numberInput("inspector.audio", "Volume")}`, { label: "Volume" });
+    expect(await sections(a)).toEqual(["inspector.clip", "inspector.audio"]);
+    expect(await a.ui(`${numberInput("inspector.audio", "Volume")}.value`)).toBe("100");
+    let n = (await a.ui(`${T}.history.entries().length`)) as number;
+    await typeInto(a, "inspector.audio", "Volume", "50");
+    await a.waitFor(`${T}.history.entries().length === ${n + 1}`, { label: "one entry" });
+    await a.whenSettled();
+    expect(clipOf(file, "s1").volume).toBe(0.5);
+    n = (await a.ui(`${T}.history.entries().length`)) as number;
+    const SOUND = `document.querySelector('${section("inspector.audio")} select')`;
+    expect(await a.ui(`[...${SOUND}.options].map((o) => o.value)`)).toEqual(["beep", "boop"]);
+    await a.ui(
+      `(() => { const s = ${SOUND}; Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(s, "boop"); s.dispatchEvent(new Event("change", { bubbles: true })); return 0; })()`,
+    );
+    await a.waitFor(`${T}.history.entries().length === ${n + 1}`, { label: "one entry" });
+    await a.whenSettled();
+    expect(clipOf(file, "s1").asset).toBe("boop");
+  });
+
+  it("an arrow on mixed values moves every clip, though the first is at an end (R1)", async () => {
+    const { a, file } = await openCopy((doc) => {
+      const assets = doc.assets as Record<string, unknown>[];
+      assets.push({ id: "beep", type: "audio", path: "assets/beep.wav" });
+      (doc.tracks as unknown[]).push({
+        id: "music",
+        name: "Music",
+        kind: "audio",
+        clips: [
+          { id: "s1", asset: "beep", from: 0, duration: 30, volume: 2 },
+          { id: "s2", asset: "beep", from: 40, duration: 30, volume: 0.5 },
+        ],
+      });
+    });
+    await select(a, ["s1", "s2"]);
+    const VOL = numberInput("inspector.audio", "Volume");
+    await a.waitFor(`${VOL}?.value === "–"`, { label: "a mixed Volume" });
+    await a.whenSettled();
+    const volumes = () => [clipOf(file, "s1").volume, clipOf(file, "s2").volume];
+    const n = (await a.ui(`${T}.history.entries().length`)) as number;
+    await clickOn(a, { js: `${VOL}.closest(".k-inline-num-box")` });
+    await a.waitFor(`document.activeElement === ${VOL}`, { label: "Volume focused" });
+    /** The volumes the page shows (its document, before main has written them). */
+    const shownVolumes = `${STORE}.project.load.project.tracks.flatMap((t) => t.clips).filter((c) => c.id === "s1" || c.id === "s2").map((c) => c.volume).join(",")`;
+    // the first clip is at its 200% end: it stays there, the other moves one step
+    press(a, "Up");
+    await a.waitFor(`${shownVolumes} === "2,0.51"`, { label: "one step shown" });
+    // Shift steps ten from each clip's own value, not what the first clip had room for; pressed
+    // at once, as a user's next press comes, so both join one entry (merged within a second of
+    // the asks, however slow the disk writes them)
+    press(a, "Down", ["shift"]);
+    await a.waitFor(`${shownVolumes} === "1.9,0.41"`, { label: "the Shift step shown" });
+    await a.whenSettled(INPUT_WAIT_MS + slowWritesMs(2, await a.slowIoMs()));
+    expect(volumes()).toEqual([1.9, 0.41]);
+    press(a, "Escape");
+    // both steps were one entry: one Undo gives each clip its own value back, exactly (R10)
+    expect(await a.ui(`${T}.history.entries().length`)).toBe(n + 1);
+    await a.ui(`${T}.history.undo()`);
+    await a.whenSettled();
+    expect(volumes()).toEqual([2, 0.5]);
+  });
+
+  /** Scrubs from the centre of the element `js` finds, one step (4 px) left at a time, `steps`
+      times, letting the page draw between moves (so each move sees the last one's preview). */
+  async function scrubLeft(a: AppHarness, js: string, steps: number) {
+    await reveal(a, js);
+    const zoom = await a.zoom();
+    const [x, y] = (await a.ui(
+      `(() => { const r = (${js}).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`,
+    )) as [number, number];
+    const at = (dx: number): [number, number] => [
+      Math.round((x + dx) * zoom),
+      Math.round(y * zoom),
+    ];
+    a.press(at(0));
+    for (let i = 1; i <= steps; i++) {
+      a.moveHeld(at(-4 * i));
+      await a.settle();
+    }
+    a.release(at(-4 * steps));
+    await a.settle();
+  }
+
+  it("a scrub on a mixed Volume moves each clip by the drag, once, as one entry (N1)", async () => {
+    const { a, file } = await openCopy((doc) => {
+      const assets = doc.assets as Record<string, unknown>[];
+      assets.push({ id: "beep", type: "audio", path: "assets/beep.wav" });
+      (doc.tracks as unknown[]).push({
+        id: "music",
+        name: "Music",
+        kind: "audio",
+        clips: [
+          { id: "s1", asset: "beep", from: 0, duration: 30, volume: 2 },
+          { id: "s2", asset: "beep", from: 40, duration: 30, volume: 0.5 },
+        ],
+      });
+    });
+    await select(a, ["s1", "s2"]);
+    const VOL = numberInput("inspector.audio", "Volume");
+    await a.waitFor(`${VOL}?.value === "–"`, { label: "a mixed Volume" });
+    await a.whenSettled();
+    const volumes = () => [clipOf(file, "s1").volume, clipOf(file, "s2").volume];
+    const n = (await a.ui(`${T}.history.entries().length`)) as number;
+    // three steps left from 200%/50%: each clip three steps down, not 1 + 2 + 3
+    await scrubLeft(a, `${VOL}.closest(".k-inline-num").querySelector(".k-inline-num-name")`, 3);
+    await a.waitFor(`${T}.history.entries().length === ${n + 1}`, { label: "one entry" });
+    await a.whenSettled();
+    expect(volumes()).toEqual([1.97, 0.47]);
+    await a.ui(`${T}.history.undo()`);
+    await a.whenSettled();
+    expect(volumes()).toEqual([2, 0.5]);
+  });
+
+  it("a scrub on mixed alphas moves each clip's own alpha by the drag, once, as one entry (N1)", async () => {
+    const { a, file } = await openCopy((doc) => {
+      for (const t of doc.tracks as { clips: { id: string; props: object }[] }[])
+        for (const c of t.clips) {
+          if (c.id === "cap1") Object.assign(c.props, { boxColor: "#ff000080" });
+          if (c.id === "cap2") Object.assign(c.props, { boxColor: "#00ff00" });
+        }
+    });
+    await select(a, ["cap1", "cap2"]);
+    const BOX = `[...document.querySelectorAll('${section("inspector.content")} .k-colorfield')].find((f) => f.querySelector(".k-inline-num-name")?.textContent === "Box Color")`;
+    await a.waitFor(`${BOX}?.querySelector(".k-inline-num-field").value === "–"`, {
+      label: "a mixed alpha",
+    });
+    await a.whenSettled();
+    const boxes = () => [clipOf(file, "cap1").props.boxColor, clipOf(file, "cap2").props.boxColor];
+    const n = (await a.ui(`${T}.history.entries().length`)) as number;
+    // 50% and 100%, three steps down: 47% and 97%; the colours stay each clip's own
+    await scrubLeft(a, `${BOX}.querySelector(".k-inline-num-box")`, 3);
+    await a.waitFor(`${T}.history.entries().length === ${n + 1}`, { label: "one entry" });
+    await a.whenSettled();
+    expect(boxes()).toEqual(["#ff000078", "#00ff00f7"]);
+    await a.ui(`${T}.history.undo()`);
+    await a.whenSettled();
+    expect(boxes()).toEqual(["#ff000080", "#00ff00"]);
+  });
+
+  it("folds: a header folds its section; Alt folds them all, the clicked header stays put; each kind remembers", async () => {
+    // a short window: the sections overflow the panel, so the list can scroll
+    const { a } = await openCopy(undefined, [1400, 640]);
+    await select(a, ["underline"]);
+    await a.waitFor(`!!document.querySelector('${section("inspector.content")}')`, {
+      label: "the sections",
+    });
+    const head = (id: string) => `${section(id)} .k-fold-btn`;
+    const open = (id: string) =>
+      a.ui(`document.querySelector('${head(id)}').getAttribute("aria-expanded")`);
+    await clickOn(a, head("inspector.transform"));
+    await a.settle();
+    expect(await open("inspector.transform")).toBe("false");
+    expect(
+      await a.ui(`document.querySelector('${section("inspector.transform")} .k-insp-body').hidden`),
+    ).toBe(true);
+    // a folded body takes no room at all (M1)
+    expect(
+      await a.ui(
+        `document.querySelector('${section("inspector.transform")} .k-insp-body').offsetHeight`,
+      ),
+    ).toBe(0);
+    // Alt+click on the content header: every section folds (it was open)
+    const folds = () =>
+      Promise.all(["inspector.clip", "inspector.transform", "inspector.content"].map(open));
+    await clickOn(a, head("inspector.content"), { modifiers: ["alt"] });
+    await a.settle();
+    expect(await folds()).toEqual(["false", "false", "false"]);
+    // Alt+click on the Transform header: every section opens, and that header stays where it
+    // was, though the Clip section above it grew (the list scrolls by as much)
+    const top = `document.querySelector('${head("inspector.transform")}').getBoundingClientRect().top`;
+    const was = (await a.ui(top)) as number;
+    await clickOn(a, head("inspector.transform"), { modifiers: ["alt"] });
+    await a.settle();
+    expect(await folds()).toEqual(["true", "true", "true"]);
+    expect(Math.abs(((await a.ui(top)) as number) - was)).toBeLessThan(1);
+    expect(await a.ui(`document.querySelector('${PANEL}').scrollTop`)).toBeGreaterThan(0);
+    // the Transform section folded, for the next selection
+    await clickOn(a, head("inspector.transform"));
+    await a.settle();
+    // another clip: the folds are the kinds', so they are still folded
+    await select(a, ["outro"]);
+    await a.waitFor(
+      `document.querySelector('${section("inspector.content")} .k-fold-title')?.textContent === "Text"`,
+      {
+        label: "the other clip",
+      },
+    );
+    expect(await open("inspector.transform")).toBe("false");
+  });
+
+  it("a header is one band: its button fills it, the badges and switches keep one column (I1); Alt+Enter folds all (M12)", async () => {
+    const { a } = await openCopy((doc) => {
+      for (const t of doc.tracks as { clips: { id: string; modifiers?: unknown[] }[] }[])
+        for (const c of t.clips)
+          if (c.id === "underline")
+            c.modifiers = [
+              { id: "m1", type: "Shadow", props: {} },
+              { id: "m2", type: "Blur", props: {}, enabled: false },
+            ];
+    });
+    await select(a, ["underline"]);
+    await a.waitFor(`!!document.querySelector('${PANEL} [data-modifier="m2"]')`, {
+      label: "the sections",
+    });
+    // the fold button reaches the badges: it is the band, less the badge column
+    const band = (sel: string) =>
+      a.ui(
+        `(() => { const f = document.querySelector('${sel}'); const r = (e) => e.getBoundingClientRect(); return { band: r(f).right, btn: r(f.querySelector(".k-fold-btn")).right, badges: r(f.querySelector(".k-fold-badges")).left, end: r(f.querySelector(".k-fold-badges")).right }; })()`,
+      ) as Promise<{ band: number; btn: number; badges: number; end: number }>;
+    const clip = await band(`${section("inspector.clip")} .k-fold`);
+    const content = await band(`${section("inspector.content")} .k-fold`);
+    for (const b of [clip, content]) expect(b.badges - b.btn).toBeLessThanOrEqual(16);
+    // the badges keep one column, whatever the title's length ("Clip", "Rect")
+    expect(content.end).toBe(clip.end);
+    // the content section's title changes with the clip; its badges stay put
+    await select(a, ["chart"]);
+    await a.waitFor(
+      `document.querySelector('${section("inspector.content")} .k-fold-title')?.textContent === "BarChart"`,
+      { label: "the chart" },
+    );
+    expect((await band(`${section("inspector.content")} .k-fold`)).end).toBe(content.end);
+    // two modifiers' switches line up, whatever their names' length
+    await select(a, ["underline"]);
+    await a.waitFor(`!!document.querySelector('${PANEL} [data-modifier="m2"]')`, {
+      label: "the modifiers",
+    });
+    const sw = (id: string) =>
+      a.ui(
+        `document.querySelector('${PANEL} [data-modifier="${id}"] [role="switch"]').getBoundingClientRect().left`,
+      );
+    expect(await sw("m1")).toBe(await sw("m2"));
+    // the keyboard's Alt+click: Alt+Enter on a focused header folds every section
+    await a.ui(`document.querySelector('${section("inspector.clip")} .k-fold-btn').focus()`);
+    press(a, "Enter", ["alt"]);
+    await a.settle();
+    expect(
+      await a.ui(
+        `[...document.querySelectorAll('${PANEL} [data-inspector-section] > .k-fold .k-fold-btn')].map((b) => b.getAttribute("aria-expanded"))`,
+      ),
+    ).toEqual(["false", "false", "false", "false"]);
+  });
+
+  it("a Live Checks finding at a value: a badge on its row, a count on its section's header", async () => {
+    const { a } = await openCopy((doc) => {
+      const tracks = doc.tracks as { clips: { id: string; props: Record<string, unknown> }[] }[];
+      for (const t of tracks)
+        for (const c of t.clips) if (c.id === "underline") c.props.radius = "round";
+    });
+    await select(a, ["underline"]);
+    await a.waitFor(
+      `!!document.querySelector('${section("inspector.content")} [data-insp-finding]')`,
+      {
+        label: "the finding's badge",
+      },
+    );
+    expect(
+      await a.ui(
+        `document.querySelector('${section("inspector.content")} .k-fold [data-badge="findings"] .k-badge-count')?.textContent`,
+      ),
+    ).toBe("1");
+    // the row's badge is the Radius row's
+    expect(
+      await a.ui(
+        `document.querySelector('${section("inspector.content")} [data-insp-finding]').closest(".k-insp-row").textContent.includes("Radius")`,
+      ),
+    ).toBe(true);
+  });
+
+  describe("Modifiers", () => {
+    /** underline with a Shadow (m1) and a Blur (m2) of `radius`. A change that leaves an error in
+        a clip is refused, so the edit tests give a good one. */
+    const withModifiers = (doc: Record<string, unknown>, radius: unknown = 2) => {
+      const tracks = doc.tracks as { clips: Record<string, unknown>[] }[];
+      for (const t of tracks)
+        for (const c of t.clips)
+          if (c.id === "underline")
+            c.modifiers = [
+              { id: "m1", type: "Shadow", props: { blur: 4 } },
+              { id: "m2", type: "Blur", props: { radius } },
+            ];
+    };
+    const MODS = section("inspector.modifiers");
+    const order = (a: AppHarness) =>
+      a.ui(
+        `[...document.querySelectorAll('${MODS} [data-modifier]')].map((m) => m.getAttribute("data-modifier"))`,
+      ) as Promise<string[]>;
+    const ids = (file: string) =>
+      ((clipOf(file, "underline").modifiers ?? []) as { id: string; type: string }[]).map(
+        (m) => m.type,
+      );
+    /** Opens modifier `id`'s ⋯ menu and chooses `item`. */
+    async function choose(a: AppHarness, id: string, item: string) {
+      await clickIn(a, `${MODS} [data-modifier="${id}"] [aria-haspopup="menu"]`);
+      await a.waitFor(`!!document.querySelector('[role="menu"]')`, { label: "the ⋯ menu" });
+      await clickOn(a, {
+        js: `[...document.querySelectorAll('[role="menu"] .k-menu-item')].find((b) => b.textContent.includes(${JSON.stringify(item)}))`,
+      });
+      await a.settle();
+    }
+    /** Clicks `sel` after scrolling it into the Inspector's view (the section sits low). */
+    async function clickIn(a: AppHarness, sel: string) {
+      await a.ui(
+        `document.querySelector(${JSON.stringify(sel)}).scrollIntoView({ block: "center" })`,
+      );
+      await a.settle();
+      await clickOn(a, sel);
+    }
+    const entries = (a: AppHarness) => a.ui(`${T}.history.entries().length`) as Promise<number>;
+
+    it("blocks in order; Move Up, the switch and Remove are each one change of yours", async () => {
+      const { a, file } = await openCopy(withModifiers);
+      await select(a, ["underline"]);
+      await a.waitFor(`!!document.querySelector('${MODS} [data-modifier="m2"]')`, {
+        label: "the modifier blocks",
+      });
+      expect(await order(a)).toEqual(["m1", "m2"]);
+      let n = await entries(a);
+      await choose(a, "m2", "Move Up");
+      await a.waitFor(`${T}.history.entries().length === ${n + 1}`, { label: "moved" });
+      await a.whenSettled();
+      expect(ids(file)).toEqual(["Blur", "Shadow"]);
+      expect(await order(a)).toEqual(["m2", "m1"]);
+      n = await entries(a);
+      await clickIn(a, `${MODS} [data-modifier="m1"] [role="switch"]`);
+      await a.waitFor(`${T}.history.entries().length === ${n + 1}`, { label: "switched off" });
+      await a.whenSettled();
+      expect(clipOf(file, "underline").modifiers[1].enabled).toBe(false);
+      n = await entries(a);
+      await choose(a, "m1", "Remove");
+      await a.waitFor(`${T}.history.entries().length === ${n + 1}`, { label: "removed" });
+      await a.whenSettled();
+      expect(ids(file)).toEqual(["Blur"]);
+      const last = ((await a.ui(`${T}.history.entries()`)) as { by: string }[]).at(-1);
+      expect(last).toMatchObject({ by: "you" });
+    });
+
+    it("an open Add Modifier menu closes when another clip is selected (#277 M13)", async () => {
+      const { a } = await openCopy(withModifiers);
+      await select(a, ["underline"]);
+      const add = `${MODS} .k-insp-modadd button`;
+      await a.waitFor(`!!document.querySelector('${add}')`, { label: "Add Modifier" });
+      await clickIn(a, add);
+      await a.waitFor(`!!document.querySelector('[role="menu"]')`, { label: "the list" });
+      // an agent (or the Timeline) selects another clip while the menu is open: it would add
+      // to that clip, so it closes
+      await select(a, ["cap1"]);
+      await a.waitFor(`!document.querySelector('[role="menu"]')`, { label: "the menu closed" });
+      expect(await a.ui(`!!document.querySelector('${add}')`)).toBe(true);
+      // and closed stays closed: selecting the first clip again doesn't bring the menu back
+      await select(a, ["underline"]);
+      await a.waitFor(`!!document.querySelector('${add}')`, { label: "Add Modifier again" });
+      await a.ui(`new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))`);
+      expect(await a.ui(`!!document.querySelector('[role="menu"]')`)).toBe(false);
+    });
+
+    it("Add Modifier opens with a find field; typing narrows the list, Enter adds the first (I9)", async () => {
+      const { a, file } = await openCopy(withModifiers);
+      await select(a, ["underline"]);
+      const add = `${MODS} .k-insp-modadd button`;
+      await a.waitFor(`!!document.querySelector('${add}')`, { label: "Add Modifier" });
+      await clickIn(a, add);
+      await a.waitFor(`!!document.querySelector('[role="menu"]')`, { label: "the list" });
+      const shown = () =>
+        a.ui(
+          `[...document.querySelectorAll('[role="menu"] .k-menu-item')].map((b) => b.textContent)`,
+        );
+      expect(await shown()).toEqual(["Blur", "Shadow"]);
+      await a.waitFor(`document.activeElement?.placeholder === "Find a modifier"`, {
+        label: "the find field has the focus",
+      });
+      const n = await entries(a);
+      for (const k of ["h", "a"]) press(a, k);
+      await a.waitFor(`document.querySelectorAll('[role="menu"] .k-menu-item').length === 1`, {
+        label: "narrowed",
+      });
+      expect(await shown()).toEqual(["Shadow"]);
+      // the count is said; nothing matching shows a line and says it (R6)
+      const STATUS = `document.querySelector('.k-menu--filter [role="status"]')?.textContent`;
+      await a.waitFor(`${STATUS} === "1 modifier matches"`, { label: "the count said" });
+      press(a, "z");
+      await a.waitFor(`document.querySelectorAll('[role="menu"] .k-menu-item').length === 0`, {
+        label: "nothing matches",
+      });
+      expect(
+        await a.ui(`document.querySelector(".k-menu--filter .k-menu-empty")?.textContent`),
+      ).toBe("No modifiers match");
+      await a.waitFor(`${STATUS} === "No modifiers match"`, { label: "no match said" });
+      press(a, "Backspace");
+      await a.waitFor(`document.querySelectorAll('[role="menu"] .k-menu-item').length === 1`, {
+        label: "Shadow again",
+      });
+      expect(await a.ui(`!!document.querySelector(".k-menu--filter .k-menu-empty")`)).toBe(false);
+      press(a, "Enter");
+      await a.waitFor(`${T}.history.entries().length === ${n + 1}`, { label: "added" });
+      await a.whenSettled();
+      expect(ids(file)).toEqual(["Shadow", "Blur", "Shadow"]);
+    });
+
+    it("a switched-off modifier's rows are quieter but readable and still look editable (R4)", async () => {
+      const { a } = await openCopy((doc) => {
+        withModifiers(doc);
+        for (const t of doc.tracks as { clips: Record<string, unknown>[] }[])
+          for (const c of t.clips)
+            if (c.id === "underline")
+              (c.modifiers as Record<string, unknown>[])[1] = {
+                id: "m2",
+                type: "Blur",
+                props: { radius: 2 },
+                enabled: false,
+              };
+      });
+      await select(a, ["underline"]);
+      await a.waitFor(`!!document.querySelector('${MODS} [data-modifier="m2"] .k-inline-num')`, {
+        label: "the Blur's rows",
+      });
+      await a.ui(`document.querySelector('${MODS}').scrollIntoView()`);
+      // the pointer away from the rows, nothing focused in them
+      await a.ui("document.activeElement?.blur?.() ?? 0");
+      await a.settle();
+      const look = (await a.ui(`(() => {
+        const rgb = (c) => c.match(/[\\d.]+/g).slice(0, 3).map(Number);
+        const lum = (c) => {
+          const [r, g, b] = rgb(c).map((v) => v / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+          return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        };
+        const bg = (e) => {
+          for (let x = e; x; x = x.parentElement) {
+            const c = getComputedStyle(x).backgroundColor;
+            if (!/rgba\\(.*, 0\\)$|transparent/.test(c)) return c;
+          }
+          return "rgb(0, 0, 0)";
+        };
+        const ratio = (fg, back) => { const [l1, l2] = [lum(fg), lum(back)].sort((x, y) => y - x); return (l1 + 0.05) / (l2 + 0.05); };
+        const opacity = (e) => { let o = 1; for (let x = e; x; x = x.parentElement) o *= Number(getComputedStyle(x).opacity); return o; };
+        const off = document.querySelector('${MODS} [data-modifier="m2"] .k-inline-num');
+        const on = document.querySelector('${MODS} [data-modifier="m1"] .k-inline-num');
+        const animated = [...document.querySelectorAll('${section("inspector.content")} .k-inline-num')].find((f) => f.querySelector(".k-inline-num-name")?.textContent === "Width");
+        const name = off.querySelector(".k-inline-num-name");
+        const value = off.querySelector("input");
+        const boxBg = (f) => getComputedStyle(f.querySelector(".k-inline-num-box")).backgroundColor;
+        return {
+          opacity: opacity(off),
+          name: ratio(getComputedStyle(name).color, bg(name)) >= 4.5,
+          value: ratio(getComputedStyle(value).color, bg(value)) >= 4.5,
+          quieter: getComputedStyle(name).color !== getComputedStyle(on.querySelector(".k-inline-num-name")).color,
+          box: boxBg(off) === boxBg(on) && boxBg(off) !== boxBg(animated),
+        };
+      })()`)) as Record<string, unknown>;
+      expect(look).toEqual({ opacity: 1, name: true, value: true, quieter: true, box: true });
+      // the pointer over its rows, then the focus in them: full strength, as a switched-on row
+      // (m3; `:hover` does match on the `display: contents` Quiet in the shipped Electron)
+      const full = `(() => {
+        const off = document.querySelector('${MODS} [data-modifier="m2"] .k-inline-num');
+        const on = document.querySelector('${MODS} [data-modifier="m1"] .k-inline-num');
+        // the colours its names and values take (a hovered name has its own hover colour)
+        const c = (f) => ["--k-dim", "--k-text"].map((v) => getComputedStyle(f).getPropertyValue(v)).join();
+        return c(off) === c(on);
+      })()`;
+      const zoom = await a.zoom();
+      const [x, y] = (await a.ui(
+        `(() => { const r = document.querySelector('${MODS} [data-modifier="m2"] .k-inline-num-name').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`,
+      )) as [number, number];
+      a.input({ type: "mouseMove", x: Math.round(x * zoom), y: Math.round(y * zoom) });
+      await a.settle();
+      expect(await a.ui(full), "hovered").toBe(true);
+      a.input({ type: "mouseMove", x: 2, y: 2 });
+      await a.settle();
+      expect(await a.ui(full), "the pointer away again").toBe(false);
+      await a.ui(
+        `(document.querySelector('${MODS} [data-modifier="m2"] .k-inline-num input').focus(), 0)`,
+      );
+      await a.settle();
+      expect(await a.ui(full), "focused").toBe(true);
+    });
+
+    it("a modifier value's finding is on its row; an extension's section sits among Kinetic's and folds the same way", async () => {
+      const { a } = await openCopy((doc) => withModifiers(doc, "lots"));
+      await a.ui(`(() => {
+        const api = ${T}.api;
+        api.registerStrings("en", {
+          "test.section.title": { text: "Notes", slot: "title", note: "Inspector section." },
+        });
+        api.registerInspectorSection({
+          id: "test.notes",
+          title: api.t("test.section.title"),
+          order: 350,
+          appliesTo: (sel) => sel.clips.length === 1,
+          component: () => null,
+        });
+        return 0;
+      })()`);
+      await select(a, ["underline"]);
+      await a.waitFor(`!!document.querySelector('${section("test.notes")}')`, {
+        label: "the extension's section",
+      });
+      // the Blur's radius is not a number: a badge on its row (findings name it by place)
+      await a.waitFor(
+        `!!document.querySelector('${MODS} [data-modifier="m2"] [data-insp-finding]')`,
+        { label: "the Blur radius's finding" },
+      );
+      expect(await sections(a)).toEqual([
+        "inspector.clip",
+        "inspector.transform",
+        "inspector.content",
+        "test.notes",
+        "inspector.modifiers",
+      ]);
+      await clickIn(a, `${section("test.notes")} .k-fold-btn`);
+      await a.settle();
+      expect(
+        await a.ui(
+          `document.querySelector('${section("test.notes")} .k-fold-btn').getAttribute("aria-expanded")`,
+        ),
+      ).toBe("false");
+    });
+
+    it("shows for one visual clip only", async () => {
+      const { a } = await openCopy(withModifiers);
+      await select(a, ["cap1", "cap2"]);
+      await a.waitFor(`!!document.querySelector('${section("inspector.clip")}')`, {
+        label: "the sections",
+      });
+      expect(await sections(a)).not.toContain("inspector.modifiers");
+    });
+  });
+});
