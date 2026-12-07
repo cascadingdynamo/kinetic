@@ -275,7 +275,7 @@ describe("updateSettings and a locked track", () => {
     );
     expect(r).toMatchObject({
       problem:
-        'The user locked track "Main", so its clips can\'t change. Ask the user first; unlock it only if they say so.',
+        'Track "Main" is locked, so its clips can\'t change. Ask the user before unlocking it.',
     });
   });
 

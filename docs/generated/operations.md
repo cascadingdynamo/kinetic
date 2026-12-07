@@ -206,7 +206,7 @@ Example:
 Refused, for example, when:
 
 - it would overlap another clip on the track: `{"track":"main","clip":{"component":"Rect","from":100,"duration":30,"props":{}}}` gives `Clip "c_new1" would overlap clip "box" on track "Main". The nearest free start is frame 90.`
-- the track is locked: `{"track":"locked","clip":{"component":"Rect","from":0,"duration":30,"props":{}}}` gives `The user locked track "Locked", so its clips can't change. Ask the user first; unlock it only if they say so.`
+- the track is locked: `{"track":"locked","clip":{"component":"Rect","from":0,"duration":30,"props":{}}}` gives `Track "Locked" is locked, so its clips can't change. Ask the user before unlocking it.`
 - the track doesn't exist: `{"track":"nope","clip":{"component":"Rect","from":0,"duration":30,"props":{}}}` gives `There is no track "nope". Tracks: background (Background), main (Main), locked (Locked), audio (Music).`
 
 ## removeClip
@@ -230,7 +230,7 @@ Example:
 Refused, for example, when:
 
 - there is no such clip: `{"clip":"nope"}` gives `There is no clip "nope". Clips on track Background: bg; on track Main: title, box; on track Locked: mark; on track Music: song.`
-- the clip is on a locked track: `{"clip":"mark"}` gives `The user locked track "Locked", so its clips can't change. Ask the user first; unlock it only if they say so.`
+- the clip is on a locked track: `{"clip":"mark"}` gives `Track "Locked" is locked, so its clips can't change. Ask the user before unlocking it.`
 
 ## moveClip
 
@@ -529,7 +529,7 @@ Example:
 
 Refused, for example, when:
 
-- the track is locked: `{"track":"locked"}` gives `The user locked track "Locked", so its clips can't change. Ask the user first; unlock it only if they say so.`
+- the track is locked: `{"track":"locked"}` gives `Track "Locked" is locked, so its clips can't change. Ask the user before unlocking it.`
 - there is no such track: `{"track":"nope"}` gives `There is no track "nope". Tracks: background (Background), main (Main), locked (Locked), audio (Music).`
 
 ## reorderTracks

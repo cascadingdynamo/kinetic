@@ -508,7 +508,7 @@ describe("a locked track", () => {
       const r = applyOperation(doc(), { type, payload }, testContext());
       expect(r).toMatchObject({
         problem:
-          'The user locked track "Locked", so its clips can\'t change. Ask the user first; unlock it only if they say so.',
+          'Track "Locked" is locked, so its clips can\'t change. Ask the user before unlocking it.',
       });
     });
   }
@@ -524,8 +524,10 @@ describe("a locked track", () => {
     // a lock is the user's intent: nothing ready to run, the agent asks the user first
     expect(one.refusal.accepted).toBeUndefined();
     expect(one.refusal.field).toBeUndefined();
-    expect(one.refusal.message).toMatch(/user locked track "[^"]+"/);
-    expect(one.refusal.message).toMatch(/Ask the user first/);
+    expect(one.refusal.message).toMatch(/Track "[^"]+" is locked/);
+    // an agent may have locked it too (setTrackMeta): the message never says who did
+    expect(one.refusal.message).not.toMatch(/user locked/);
+    expect(one.refusal.message).toMatch(/Ask the user before unlocking it/);
     expect(JSON.stringify(one.refusal)).not.toMatch(/setTrackMeta|locked: ?false/);
     expect(lockedTrackOfRefusal(one.refusal)).toBe("t2");
     const batch = applyBatch(
@@ -560,7 +562,7 @@ describe("a locked track", () => {
     );
     expect(r).toMatchObject({
       problem:
-        'The user locked track "Locked", so its clips can\'t change. Ask the user first; unlock it only if they say so.',
+        'Track "Locked" is locked, so its clips can\'t change. Ask the user before unlocking it.',
     });
   });
 

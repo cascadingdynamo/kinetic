@@ -470,7 +470,7 @@ describe("applyCalls", () => {
         code: "track.locked",
         // a lock is the user's: the agent is told to ask, and is handed no unlock call (#55)
         message:
-          'The user locked track "Locked", so its clips can\'t change. Ask the user first; unlock it only if they say so.',
+          'Track "Locked" is locked, so its clips can\'t change. Ask the user before unlocking it.',
         track: "locked",
       },
     });
