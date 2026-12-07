@@ -192,3 +192,42 @@ describe("an open payload brings the project-local prefs with it (Task 18 review
     expect(asked).not.toHaveBeenCalled();
   });
 });
+
+describe("Settings' undo of a project setting changed twice before main answers (review N1)", () => {
+  // checked apart from the fake store's tests (settings-undo.test.ts): a project write queues in
+  // the history, and each answer puts its own value back in place as it lands
+  it("each change is recorded with the value it put in place: two undos give the first value back", async () => {
+    push(payload({ reason: "open", prefs: {}, writes: 0 }));
+    const u = await import("../../src/ui/settings/undo.js");
+    let landA: (() => void) | undefined;
+    let landB: (() => void) | undefined;
+    answers.push(
+      () =>
+        new Promise((r) => {
+          landA = () => r({ inverse: set(), write: 1 });
+        }),
+    );
+    answers.push(
+      () =>
+        new Promise((r) => {
+          landB = () => r({ inverse: set(true), write: 2 });
+        }),
+    );
+    const a = u.recordAction([FLAG], () => rt.setValue(FLAG, true));
+    const b = u.recordAction([FLAG], () => rt.setValue(FLAG, false));
+    // both values were put in place at once, before main answered either
+    expect(rt.getValue(FLAG)).toBe(false);
+    await vi.waitFor(() => expect(landA).toBeDefined());
+    landA?.();
+    await vi.waitFor(() => expect(landB).toBeDefined());
+    landB?.();
+    await Promise.all([a, b]);
+    answers.push(wrote(set(false), 3));
+    expect((await u.undoSetting()).skipped).toEqual([]);
+    expect(rt.getValue(FLAG)).toBe(true);
+    answers.push(wrote(set(true), 4));
+    expect((await u.undoSetting()).skipped).toEqual([]);
+    expect(rt.getValue(FLAG)).toBe(false);
+    u.clearSettingsUndo();
+  });
+});

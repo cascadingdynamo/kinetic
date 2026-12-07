@@ -286,3 +286,86 @@ describe("Settings' undo and the open project", () => {
     }
   });
 });
+
+describe("overlapping changes to one setting (review N1)", () => {
+  /** A write that puts its value in place at once (the registry's optimistic write) and lands
+      when `land()` is called (main's answer). */
+  const pendingWrite = (id: string, v: unknown) => {
+    let land: () => void = () => {};
+    const landed = new Promise<boolean>((r) => {
+      land = () => r(true);
+    });
+    const write = () => {
+      held.set(id, v);
+      return landed;
+    };
+    return { write, land };
+  };
+
+  it("x 1→2 then 2→3 before the first lands: two undos give 1, nothing said changed elsewhere", async () => {
+    fake();
+    held.set("x", 1);
+    const a = pendingWrite("x", 2);
+    const b = pendingWrite("x", 3);
+    const ra = recordAction(["x"], a.write, { ok: (ok) => ok });
+    const rb = recordAction(["x"], b.write, { ok: (ok) => ok });
+    a.land();
+    b.land();
+    await Promise.all([ra, rb]);
+    expect((await undoSetting()).skipped).toEqual([]);
+    expect(held.get("x")).toBe(2);
+    expect((await undoSetting()).skipped).toEqual([]);
+    expect(held.get("x")).toBe(1);
+  });
+
+  it("the second lands first: still undone newest first", async () => {
+    fake();
+    held.set("x", 1);
+    const a = pendingWrite("x", 2);
+    const b = pendingWrite("x", 3);
+    const ra = recordAction(["x"], a.write, { ok: (ok) => ok });
+    const rb = recordAction(["x"], b.write, { ok: (ok) => ok });
+    b.land();
+    await rb;
+    a.land();
+    await ra;
+    await undoSetting();
+    expect(held.get("x")).toBe(2);
+    await undoSetting();
+    expect(held.get("x")).toBe(1);
+  });
+
+  it("a fast double toggle keeps both changes: two undos give the first value back", async () => {
+    fake();
+    held.set("t", false);
+    const a = pendingWrite("t", true);
+    const b = pendingWrite("t", false);
+    const ra = recordAction(["t"], a.write, { ok: (ok) => ok });
+    const rb = recordAction(["t"], b.write, { ok: (ok) => ok });
+    a.land();
+    b.land();
+    await Promise.all([ra, rb]);
+    await undoSetting();
+    expect(held.get("t")).toBe(true);
+    await undoSetting();
+    expect(held.get("t")).toBe(false);
+  });
+
+  it("an action whose values arrive only when it lands (an import) is recorded with them", async () => {
+    fake();
+    held.set("y", 1);
+    let land: () => void = () => {};
+    const write = () =>
+      new Promise<boolean>((r) => {
+        land = () => {
+          held.set("y", 5);
+          r(true);
+        };
+      });
+    const r = recordAction(["y"], write, { ok: (ok) => ok });
+    land();
+    await r;
+    await undoSetting();
+    expect(held.get("y")).toBe(1);
+  });
+});

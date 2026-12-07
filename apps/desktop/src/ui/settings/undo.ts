@@ -55,6 +55,9 @@ const REGISTRY: SettingStore = {
 };
 let store: SettingStore = REGISTRY;
 let done: SettingsUndoEntry[] = [];
+/** When each entry's action started: entries keep that order, however their writes land. */
+const startedAt = new WeakMap<SettingsUndoEntry, number>();
+let actions = 0;
 let undone: SettingsUndoEntry[] = [];
 /** The window's life: a write that started in an earlier one is not recorded. */
 let life = 0;
@@ -96,9 +99,15 @@ export function snapshot(ids: readonly string[]): Map<string, SettingSnap> {
 
 /**
  * Runs `write` (an action of the Settings window that changes the settings `ids`) and records it
- * as one entry once it has landed (`ok`), with what each of them held before and holds now (the
- * ones that changed). `undo`: its own way back. Resolves with `write`'s answer. A write still in
- * flight when the window closes is not recorded.
+ * as one entry once it has landed (`ok`), with what each of them held before and what the action
+ * put in place (the ones that changed). `undo`: its own way back. Resolves with `write`'s answer.
+ * A write still in flight when the window closes is not recorded.
+ *
+ * What the action put in place is read as its write starts (the registry shows a value at once,
+ * before main has it, a project setting's too), not when it lands: a second change to the same
+ * setting started meanwhile already shows by then (review N1). An action whose values arrive only
+ * as it lands (an import: main changes them) is read then. Entries keep the order their actions
+ * started in, however their writes land.
  */
 export async function recordAction<T>(
   ids: readonly string[],
@@ -111,8 +120,11 @@ export async function recordAction<T>(
   } = {},
 ): Promise<T> {
   const at = life;
+  const order = ++actions;
   const before = snapshot(ids);
   const landed = write();
+  // what the action put in place itself (the registry's write shows its value at once)
+  const put = snapshot(ids);
   inFlight.add(landed);
   let answer: T;
   try {
@@ -122,10 +134,14 @@ export async function recordAction<T>(
   }
   if (at !== life || (o.ok && !o.ok(answer))) return answer;
   const changes = ids
-    .map((id) => ({ id, before: before.get(id), after: snapOf(id) }))
+    .map((id) => {
+      const b = before.get(id);
+      const now = put.get(id);
+      return { id, before: b, after: same(b, now) ? snapOf(id) : now };
+    })
     .filter((c) => !same(c.before, c.after));
   if (changes.length > 0) {
-    const entry = recordSettingChange(changes, o.undo);
+    const entry = record(changes, o.undo, order);
     o.entry?.(entry);
   }
   return answer;
@@ -141,11 +157,20 @@ export function recordSettingChange(
   changes: SettingChange | readonly SettingChange[],
   undo?: () => Promise<void>,
 ): SettingsUndoEntry {
-  const entry: SettingsUndoEntry = {
-    changes: Array.isArray(changes) ? changes : [changes as SettingChange],
-    ...(undo ? { undo } : {}),
-  };
-  done.push(entry);
+  return record(Array.isArray(changes) ? changes : [changes as SettingChange], undo, ++actions);
+}
+
+/** Puts an entry on the list in the order its action started (`order`). */
+function record(
+  changes: readonly SettingChange[],
+  undo: (() => Promise<void>) | undefined,
+  order: number,
+): SettingsUndoEntry {
+  const entry: SettingsUndoEntry = { changes, ...(undo ? { undo } : {}) };
+  startedAt.set(entry, order);
+  const later = done.findIndex((e) => (startedAt.get(e) ?? 0) > order);
+  if (later < 0) done.push(entry);
+  else done.splice(later, 0, entry);
   undone = [];
   changed();
   return entry;
@@ -197,6 +222,7 @@ async function stepNow(
     else for (const c of live) await write(c.id, dir === "undo" ? c.before : c.after);
     from.pop();
     const kept: SettingsUndoEntry = { ...e, changes: live };
+    startedAt.set(kept, startedAt.get(e) ?? 0);
     (dir === "undo" ? undone : done).push(kept);
     changed();
     break;
