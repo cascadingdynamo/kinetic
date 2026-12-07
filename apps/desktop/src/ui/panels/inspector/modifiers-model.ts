@@ -63,16 +63,6 @@ export function resetCalls(
     .map((f) => ({ type: "setProp", payload: { clip, path: [...f.path], value: f.default } }));
 }
 
-/**
- * A field path as project.json holds it: a modifier's values are named by its id
- * (`["modifiers", id, "props", name]`, as `setProp` takes them), but they sit in a list, and
- * findings name them by place. An id the clip doesn't have is left as it is.
- */
-export function indexPath(
-  clip: Readonly<Record<string, unknown>>,
-  path: readonly string[],
-): string[] {
-  if (path[0] !== "modifiers" || !Array.isArray(clip.modifiers)) return [...path];
-  const i = clip.modifiers.findIndex((m) => isRecord(m) && m.id === path[1]);
-  return i < 0 ? [...path] : ["modifiers", String(i), ...path.slice(2)];
-}
+/** Where a value sits in project.json (a modifier by its place): the shared reading
+    (`ui/editing/keyframes.ts`). */
+export { indexPath } from "../../editing/keyframes.js";
