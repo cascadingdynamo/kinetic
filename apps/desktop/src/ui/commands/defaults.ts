@@ -15,6 +15,7 @@ import {
   agentNameOf,
   entryName,
   laterClipChange,
+  type Named,
   type NameSource,
   rewindBackText,
   rewindReturnsText,
@@ -198,13 +199,37 @@ export function conflictQuestion(
   };
 }
 
-/** The most changes a line of the rewind question names, each kind; the rest are counted. */
+/** The most lines of each kind the rewind question has; the changes past them are counted. */
 const REWIND_NAMED = 3;
+
+/**
+ * The rewind question's lines for `entries`: one per name and author (a line made for one is the
+ * key), oldest first, with how many it stands for; past `REWIND_NAMED` lines, one `more` line
+ * counts the changes left.
+ */
+function rewindLines(
+  entries: readonly Named[],
+  line: (e: Named, count: number) => UiText<"description">,
+  more: (count: number) => UiText<"description">,
+): UiText<"description">[] {
+  const groups = new Map<string, { e: Named; n: number }>();
+  for (const e of entries) {
+    const key = String(line(e, 1));
+    const g = groups.get(key);
+    if (g) g.n++;
+    else groups.set(key, { e, n: 1 });
+  }
+  const all = [...groups.values()];
+  const shown = all.slice(0, REWIND_NAMED);
+  const left = all.slice(REWIND_NAMED).reduce((sum, g) => sum + g.n, 0);
+  return [...shown.map((g) => line(g.e, g.n)), ...(left > 0 ? [more(left)] : [])];
+}
 
 /**
  * The question an undo asks when it rewinds (#282 fix round 3, `rewindOf`): the file goes back to
  * before the chosen change, so the title says that, one line names each other change it undoes,
- * and apart, each change undone since that comes back as done (re-review 2, I1).
+ * and apart, each change undone since that comes back as done (re-review 2, I1). Changes of one
+ * name and author share a line with their count (re-review 3, m4: two of your “Move Clip”).
  */
 function rewindQuestion(
   c: Conflict,
@@ -221,15 +246,18 @@ function rewindQuestion(
         : agent !== undefined
           ? t("history.rewind.title.agent", { agent, name })
           : t("history.rewind.title.you", { name });
-  const returning = c.returning ?? [];
   const body: UiText<"description">[] = [
-    ...c.others.slice(0, REWIND_NAMED).map((e) => rewindBackText(e, src)),
-    ...(c.others.length > REWIND_NAMED
-      ? [t("history.rewind.back.more", { count: c.others.length - REWIND_NAMED })]
-      : []),
-    ...(first ? returning.slice(0, REWIND_NAMED).map((e) => rewindReturnsText(e, first, src)) : []),
-    ...(returning.length > REWIND_NAMED
-      ? [t("history.rewind.returns.more", { count: returning.length - REWIND_NAMED })]
+    ...rewindLines(
+      c.others,
+      (e, n) => rewindBackText(e, src, n),
+      (count) => t("history.rewind.back.more", { count }),
+    ),
+    ...(first
+      ? rewindLines(
+          c.returning ?? [],
+          (e, n) => rewindReturnsText(e, first, src, n),
+          (count) => t("history.rewind.returns.more", { count }),
+        )
       : []),
   ];
   return {

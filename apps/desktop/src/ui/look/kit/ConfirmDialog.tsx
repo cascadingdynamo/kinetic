@@ -119,8 +119,9 @@ export function ConfirmDialog({
       ) : (
         body !== undefined && (
           <div id={bodyId} className="k-confirm-lines">
-            {body.map((line) => (
-              <p key={line} className="k-confirm-text">
+            {body.map((line, i) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: one dialog's lines, fixed while it is open; two lines may read alike
+              <p key={i} className="k-confirm-text">
                 {line}
               </p>
             ))}

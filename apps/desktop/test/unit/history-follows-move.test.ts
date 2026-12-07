@@ -20,6 +20,7 @@ import { outsideChangeOf } from "../../src/main/project-write.js";
 import type { ProjectBatchMeta, ProjectPayload } from "../../src/shared/bridge.js";
 import {
   CALIBRATION_DECK_MS,
+  calibrationLoop,
   RELATIVE_COST_HANG_MS,
   relativeCost,
 } from "./helpers/relative-time.js";
@@ -925,11 +926,35 @@ describe("an undo following can't make rewinds instead (#282 fix round 2)", () =
       title: "Rewind to before test's “Move Clip”?",
       body: [
         "Also undoes your “Move Clip”.",
-        "Your “Trim Clip” comes back, because it was undone after “Move Clip”.",
+        "Your “Trim Clip” comes back (undone after “Move Clip”).",
       ],
       action: "Rewind",
       cancel: "Cancel",
     });
+    // re-review 3, m4: changes of one name and author are one line with their count, each line
+    // its own (no two alike); past three lines the rest are counted
+    const [moveOfB] = c.others;
+    const [trim] = c.returning ?? [];
+    if (!moveOfB || !trim) throw new Error("no entries");
+    const save = { ...moveOfB, by: "outside" as const, calls: [] };
+    const agents = { ...moveOfB, by: "agent:test" as const };
+    const fixed = { ...moveOfB, calls: [trimStart(40)] };
+    expect(
+      conflictQuestion(
+        {
+          ...c,
+          others: [moveOfB, save, moveOfB, save, agents, fixed, fixed],
+          returning: [trim, trim],
+        },
+        JSON.parse(file),
+      ).body,
+    ).toEqual([
+      "Also undoes your “Move Clip” ×2.",
+      "Also undoes 2 saves by another program.",
+      "Also undoes test's “Move Clip”.",
+      "Also undoes 2 more changes.",
+      "Your “Trim Clip” ×2 come back (undone after “Move Clip”).",
+    ]);
     expect(file).toBe(was);
     expect(toasts()).toEqual([]);
   });
@@ -1554,4 +1579,237 @@ describe("undo cost after many writes (#282 fix round 2)", () => {
     },
     RELATIVE_COST_HANG_MS,
   );
+});
+
+/**
+ * Re-review 3: with thousands of writes, the History's preview planned at once while the panel
+ * drew (N3: 1.8 s per row, again on every agent write), and every outside save restarted an undo's
+ * plan (N4: with an agent saving every 300 ms an undo never ended, and presses were dropped
+ * without a word, m3). The preview is made in slices after the drawing and kept while nothing
+ * heard of since can change it; a save restarts a plan only when it can change it, and at most
+ * once; a press dropped while busy says so once.
+ */
+describe("long histories while an agent saves (#282 fix round 4)", () => {
+  const WRITES = 2000;
+  async function longSession(n = WRITES): Promise<void> {
+    await you(addTitle(), anim(40), key(50, 5));
+    for (let i = 0; i < n; i++) {
+      if (i % 2) await you(setH(2 + (i % 7)));
+      else await agent(move(41 + (i % 50)));
+    }
+  }
+
+  /** The agent saves `edit` of the file from another process (`kinetic apply`), told as main
+      tells it, and the reload after it. */
+  function agentSave(edit: (doc: { tracks: Record<string, unknown>[] }) => void): void {
+    const before = Buffer.from(file);
+    const doc = JSON.parse(file);
+    edit(doc);
+    file = `${JSON.stringify(doc, null, 2)}\n`;
+    const c = outsideChangeOf(before, Buffer.from(file), true);
+    if (!c) return;
+    writes++;
+    h.recordOutside({
+      write: writes,
+      inverse: c.inverse,
+      touched: c.touched,
+      exact: { before: `h${writes - 1}`, after: `h${writes}` },
+      by: "agent:Claude",
+    });
+    h.gatePayload(payload({ reason: "reload", writes }), (p) =>
+      store.useStore.getState().applyPayload(p),
+    );
+  }
+  let renames = 0;
+  /** A save of the second track's name: nothing an undo of the title reaches. */
+  const renameTrackTwo = () =>
+    agentSave((d) => {
+      (d.tracks[1] as { name: string }).name = `Two ${++renames}`;
+    });
+  /** A save of the title's h: what an undo of your h changes reach. */
+  const setTitleH = (v: number) =>
+    agentSave((d) => {
+      const c = (d.tracks[0] as { clips: { id: string; props: { h: number } }[] }).clips.find(
+        (x) => x.id === "title",
+      );
+      if (c) c.props.h = v;
+    });
+
+  /**
+   * The longest time the page went without a turn while `run` ran, as calibration loops: a
+   * timer chain notes each turn it gets (the planning yields with the same timers, so they take
+   * turns), and the loop is timed in the same process right after.
+   */
+  async function longestBlock(run: () => Promise<unknown>): Promise<number> {
+    let last = performance.now();
+    let longest = 0;
+    let on = true;
+    const beat = () => {
+      const now = performance.now();
+      longest = Math.max(longest, now - last);
+      last = now;
+      if (on) setTimeout(beat, 0);
+    };
+    setTimeout(beat, 0);
+    await run();
+    on = false;
+    const loops: number[] = [];
+    for (let i = 0; i < 9; i++) {
+      const t0 = performance.now();
+      calibrationLoop();
+      loops.push(performance.now() - t0);
+    }
+    loops.sort((a, b) => a - b);
+    return longest / (loops[4] as number);
+  }
+  /** The spec's budget for a page that stays responsive, as calibration loops. */
+  const BLOCK_BUDGET_LOOPS = 50 / CALIBRATION_DECK_MS;
+
+  const previewReady = (id: number) =>
+    new Promise<void>((done) => {
+      if (h.undoToPreview(id).others) return done();
+      const off = h.subscribeUndoPreview(() => {
+        if (!h.undoToPreview(id).others) return;
+        off();
+        done();
+      });
+    });
+
+  it(
+    "N3: the preview of the first row of 2,000 writes never blocks the page, and an agent's unrelated save keeps it",
+    async () => {
+      await longSession();
+      const first = h.historyEntries()[0];
+      if (!first) throw new Error("no entry");
+      // reading it while drawing plans nothing: only the row's own track is known at once
+      expect(h.undoToPreview(first.id).others).toBeUndefined();
+      expect(h.undoToPreview(first.id).chosen.size).toBeGreaterThan(WRITES / 2 - 1);
+      const block = await longestBlock(async () => {
+        h.aimUndoPreview(first.id);
+        await previewReady(first.id);
+      });
+      console.log(`preview of the first row, ${WRITES} writes: ${block.toFixed(2)} loops at most`);
+      // timing-budget: a ratio against the calibration loop, run in the same process
+      expect(block).toBeLessThan(BLOCK_BUDGET_LOOPS);
+      // the same rows the undo takes
+      expect(h.undoToPreview(first.id).others).toEqual(h.undoToReach(first.id).others);
+      // an agent's save of something the plan doesn't reach: still ready, nothing planned again
+      renameTrackTwo();
+      expect(h.undoToPreview(first.id).others).toBeDefined();
+      // one it reaches: planned again, in slices, and ready again
+      setTitleH(9);
+      expect(h.undoToPreview(first.id).others).toBeUndefined();
+      const again = await longestBlock(async () => {
+        h.aimUndoPreview(first.id);
+        await previewReady(first.id);
+      });
+      // timing-budget: a ratio against the calibration loop, run in the same process
+      expect(again).toBeLessThan(BLOCK_BUDGET_LOOPS);
+      h.aimUndoPreview(null);
+    },
+    RELATIVE_COST_HANG_MS,
+  );
+
+  it("N3: no preview is made while an undo is planned; it is made once the undo ends", async () => {
+    await you(addTitle());
+    for (let i = 0; i < 6; i++) await you(setH(i + 2));
+    const [added, second] = h.historyEntries();
+    if (!added || !second) throw new Error("no entry");
+    // every reading of the clock is 50 ms later: the plan looks slow and turns busy
+    let now = 0;
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => (now += 50));
+    let aimedWhileBusy = false;
+    let readyWhileBusy = false;
+    const off = h.subscribeUndoPreview(() => {
+      if (h.historyBusy()) readyWhileBusy = true;
+    });
+    const offBusy = h.subscribeHistory(() => {
+      if (!h.historyBusy() || aimedWhileBusy) return;
+      aimedWhileBusy = true;
+      h.aimUndoPreview(added.id);
+    });
+    // undoes every change but the first
+    await h.undoTo(second.id);
+    offBusy();
+    expect(aimedWhileBusy).toBe(true);
+    expect(readyWhileBusy).toBe(false);
+    expect(h.undoToPreview(added.id).others).toBeUndefined();
+    // made once the undo ended, for the row still aimed at
+    await previewReady(added.id);
+    clock.mockRestore();
+    off();
+    expect([...h.undoToPreview(added.id).chosen]).toEqual([added.id]);
+    expect([...(h.undoToPreview(added.id).others ?? [])]).toEqual([]);
+    h.aimUndoPreview(null);
+  });
+
+  it(
+    "N4: undoTo the first of 2,000 writes ends while an agent saves other values every 300 ms",
+    async () => {
+      await longSession();
+      const first = h.historyEntries()[0];
+      if (!first) throw new Error("no entry");
+      chooser(true);
+      const timer = setInterval(renameTrackTwo, 300);
+      try {
+        const undone = h.undoTo(first.id);
+        const r = await Promise.race([
+          undone.then(() => "done"),
+          // a hang bound: the reviewer saw it never end while the saves went on
+          new Promise((res) => setTimeout(() => res("still busy"), 90_000)),
+        ]);
+        expect(r).toBe("done");
+      } finally {
+        clearInterval(timer);
+      }
+      expect(h.historyBusy()).toBe(false);
+      // everything undone, the agent's saves kept
+      expect(title()).toBeUndefined();
+      expect(JSON.parse(file).tracks[1].name).toBe(`Two ${renames}`);
+    },
+    RELATIVE_COST_HANG_MS,
+  );
+
+  it(
+    "N4: saves of values the plan reaches restart it at most once, then it ends on the history as it is",
+    async () => {
+      await longSession(WRITES / 4);
+      const first = h.historyEntries()[0];
+      if (!first) throw new Error("no entry");
+      chooser(true);
+      let v = 100;
+      const timer = setInterval(() => setTitleH(v++), 50);
+      try {
+        await h.undoTo(first.id);
+      } finally {
+        clearInterval(timer);
+      }
+      // the agent's saves of h heard of before the write were asked about and undone with it
+      expect(title()).toBeUndefined();
+      expect(h.historyBusy()).toBe(false);
+    },
+    RELATIVE_COST_HANG_MS,
+  );
+
+  it("m3: a press dropped while busy says so once, naming the undo", async () => {
+    await you(addTitle());
+    for (let i = 0; i < 6; i++) await you(setH(i + 2));
+    let now = 0;
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => (now += 50));
+    const presses: Promise<void>[] = [];
+    const offBusy = h.subscribeHistory(() => {
+      if (!h.historyBusy() || presses.length > 0) return;
+      presses.push(h.undo("you"), h.redo("you"), h.undoTo(h.historyEntries()[0]?.id ?? -1));
+    });
+    const run = h.undoTo(h.historyEntries()[0]?.id ?? -1);
+    await run;
+    await Promise.all(presses);
+    offBusy();
+    expect(presses).toHaveLength(3);
+    expect(toasts().map((t) => t.text)).toEqual([
+      "Still undoing “Add Clip”: try again when it ends",
+    ]);
+    // the next busy time says it again
+    clock.mockRestore();
+  });
 });
