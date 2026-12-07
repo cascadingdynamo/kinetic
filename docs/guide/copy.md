@@ -6,7 +6,9 @@ The words that remain after the picture has done its job (CLAUDE.md: "if you nee
 Tight, plain, professional. Name the thing, state the fact, give the next step. No warmth added on top, no AI tone.
 - Short words, present tense, active voice. "Couldn't open Intro", not "The project could not be opened at this time".
 - Labels don't address the user. Sentences may say "you" when the sentence needs it, and rarely does. "No recent projects", not "Projects you open show up here".
-- One term per thing, everywhere: a project is a folder, a panel is a panel, "Show" opens a folder in the file manager.
+- Concrete cause and effect: name the actual thing through a placeholder ("Claude changed Opacity of “Title” after you. Undoing yours also undoes Claude's.", "settings.json was damaged; reset to defaults, old file kept as settings.json.corrupt"). Never stand-ins such as "the same values", "this change", "those values", "their edits", "undoing it", "some settings", "elsewhere", "until you quit", and no hedges ("may", "might", "in case"): say what happens. A question names what it acts on ("Undo “Change Opacity” and Claude's “Change Opacity”?", not "Undo both changes?"). Names are names, never keys or ids: a prop by its title ("Vertical Offset", not "y"), a modifier by its type ("Shadow", not "s1"), a setting by its title. An agent that gave no name (`kinetic apply` without `--as`) is "an agent" / "the agent's", never the command's name.
+- One term per thing, everywhere: a project is a folder, a panel is a panel, "Show" opens a folder in the file manager. Chosen terms: "see Output" for where reasons are, "missing" (not "gone"), "Keyframe" (not "Key"), "Type a …" for an empty field, "Agents" for the second undo track (changes by AI agents and saves by other programs: "Undo Agent Change").
+- Apostrophes are straight (`'`), never curly.
 - Contractions are fine ("Couldn't", "Don't Ask Again"). Never "please", never an apology.
 
 ## Case
@@ -63,6 +65,9 @@ The copy lint rejects these (#21), with the reason:
 - "Oops", "Something went wrong": say what failed.
 - "Successfully": a past-tense verb already says it worked.
 - "seamless", "powerful", "Unlock", "Let's": marketing, not UI.
+
+- Vague speak (rule `vague`): "the same values", "this/that/these/those/their/the other" + change or edit, "these/those/their" + values, settings or items, "this/that" + value or setting in a toast, notice or question, "undoing it", "some settings", "elsewhere", "something", "may/might/could have", "in case", "won't be saved", "until you quit", "starts fresh", "full protection", "last good", "set aside", "better", "several": name the thing or the effect instead.
+- Terms other than the chosen one (rule `terms`, see Voice).
 
 Also avoid: "please", "simply", "just", "easily", "Are you sure?", "Click here", "Error:" as a prefix (the icon says it), and "will show here" promises.
 

@@ -1,28 +1,7 @@
 import type { StringEntry } from "../types.js";
 
-/** English strings, area: Failed commands, the start screen, dropping a folder, the crash dialog and report viewer. Merged with the other areas in ./index.ts. */
+/** English strings, area: The start screen, dropping a folder, the crash dialog and report viewer. Merged with the other areas in ./index.ts. */
 export const startCrash = {
-  // Failed commands and the diagnostics folder (command-errors.ts, shell/CrashDialog.tsx)
-  "app.internalError.what": {
-    text: "Internal error.",
-    slot: "errorWhat",
-    note: "Warning toast, first sentence, when a command failed inside Kinetic (not the user's project). The next sentence says where the details are.",
-  },
-  "app.internalError.fix": {
-    text: "Details are in the diagnostics folder.",
-    slot: "errorFix",
-    note: "Follows 'Internal error.': the failure was written to the diagnostics log, in the folder Show Diagnostics Folder opens.",
-  },
-  "app.diagnostics.show": {
-    text: "Show Diagnostics Folder",
-    slot: "button",
-    note: "Button on the internal-error toast and in the crash dialog: shows the folder with Kinetic's logs and crash reports in the file manager.",
-  },
-  "app.diagnostics.showFailed": {
-    text: "Couldn't show the diagnostics folder",
-    slot: "toast",
-    note: "Error toast when the file manager couldn't be asked to show the diagnostics folder.",
-  },
   // The start screen and dropping a folder (shell/StartScreen.tsx, shell/FileDropOverlay.tsx)
   "start.title": {
     text: "Open a Project",
@@ -70,19 +49,29 @@ export const startCrash = {
     note: "Read by screen readers when a folder is dragged over the window (the overlay says 'Open Project').",
   },
   "drop.several.what": {
-    text: "Can't open several items.",
+    text: "Can't open {count, plural, other {# items at once}}.",
     slot: "errorWhat",
-    note: "Warning toast, first sentence, after several files or folders were dropped on the window.",
+    note: "Warning toast, first sentence, after several files or folders were dropped on the window. {count}: how many were dropped (2 or more).",
+  },
+  "drop.empty.what": {
+    text: "The drop held no files.",
+    slot: "errorWhat",
+    note: "Warning toast, first sentence, when something dropped on the window said it carried files but gave none to read. Followed by 'Drop one project folder.'",
   },
   "drop.several.fix": {
     text: "Drop one project folder.",
     slot: "errorFix",
-    note: "Follows 'Can't open several items.'",
+    note: "Follows 'Can't open 3 items at once.' and 'The drop held no files.'",
   },
   "drop.file.what": {
     text: "That's a file.",
     slot: "errorWhat",
     note: "Warning toast, first sentence, after a file (not a folder) was dropped on the window.",
+  },
+  "drop.fileNamed.what": {
+    text: "{file} is a file.",
+    slot: "errorWhat",
+    note: "Warning toast, first sentence, after a file (not a folder) was dropped on the window. {file}: its name.",
   },
   "drop.file.fix": {
     text: "Drop the project folder instead.",
@@ -90,9 +79,9 @@ export const startCrash = {
     note: "Follows 'That's a file.'",
   },
   "drop.path.what": {
-    text: "Couldn't read that folder's location.",
+    text: "Couldn't find where {folder} is on disk.",
     slot: "errorWhat",
-    note: "Error toast, first sentence, when the dropped folder's path couldn't be read.",
+    note: "Error toast, first sentence, when the dropped folder's path couldn't be read. {folder}: the folder's name.",
   },
   "drop.path.fix": {
     text: "Use Open Project instead.",
@@ -111,12 +100,12 @@ export const startCrash = {
     note: "Crash dialog text when a crash report was saved.",
   },
   "crash.notSaved": {
-    text: "Kinetic didn't get to save a report. It may have been stopped from outside.",
+    text: "Kinetic stopped before it could save a report.",
     slot: "description",
     note: "Crash dialog text when no report was saved (the app was killed, say).",
   },
   "crash.notReopened": {
-    text: "It didn't reopen {project} on its own, in case that caused this.",
+    text: "{project} stays closed: Kinetic crashed while it was open.",
     slot: "description",
     note: "Crash dialog note; {project} is the folder name of the project that was open.",
   },
@@ -181,7 +170,7 @@ export const startCrash = {
     note: "Crash report viewer, first sentence, when the report file couldn't be read.",
   },
   "report.unreadable.fix": {
-    text: "It may have been deleted.",
+    text: "Check that the report is still in the diagnostics folder.",
     slot: "errorFix",
     note: "Follows 'Couldn't read this report.'",
   },
@@ -330,6 +319,11 @@ export const startCrash = {
     slot: "status",
     note: "Crash report viewer, the value of Kind: a helper process (GPU, utility) stopped.",
   },
+  "report.kind.childProcessNamed": {
+    text: "{process} process stopped",
+    slot: "status",
+    note: "Crash report viewer, the value of Kind: one of Kinetic's helper processes stopped. {process}: its type as Electron names it ('GPU', 'Utility'), never translated.",
+  },
   "report.kind.native": {
     text: "Native crash",
     slot: "status",
@@ -382,7 +376,7 @@ export const startCrash = {
     note: "After 'Couldn't open {folder}.': the folder or a file in it can't be read (permissions, a link that loops).",
   },
   "start.failed.errors": {
-    text: "Fix the errors that Output lists.",
+    text: "Fix the errors listed in Output.",
     slot: "errorFix",
     note: "After 'Couldn't open {folder}.': the project's files have errors; Output lists each one.",
   },

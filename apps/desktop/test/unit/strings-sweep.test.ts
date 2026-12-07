@@ -36,9 +36,9 @@ describe("exemplars where they show", () => {
     expect(title("playback.stopAndReturn")).toBe("Stop and Return");
   });
 
-  it("E14: a placeholder panel says when it arrives, with no hint", () => {
+  it("E14: a placeholder panel says it isn't in this version, with no hint (release 3: no promise)", () => {
     const html = renderToStaticMarkup(h(Placeholder, { id: "timeline" }));
-    expect(html).toContain("Arrives in milestone 3");
+    expect(html).toContain("Not in this version");
     expect(html).not.toContain("k-empty-hint");
   });
 
@@ -142,7 +142,7 @@ describe("one placeholder name per thing", () => {
 describe("settings words (review fixes)", () => {
   it("unreadable settings: cause and effect (changes aren't kept), with no 'until restart'", () => {
     expect(t("settings.notice.unreadable")).toBe(
-      "Couldn't read your settings, so changes won't be saved",
+      "Couldn't read your settings; changes revert on restart",
     );
   });
   it("the % after a number field is the language's own percent sign, from the number formatter", () => {

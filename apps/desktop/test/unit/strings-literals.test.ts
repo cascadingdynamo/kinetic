@@ -81,7 +81,7 @@ const OPT_OUTS: Record<string, OptOut> = {
     EXTENSION_ERROR,
   "extension-api/host.ts: if (!english) return t(key as StringKey, vals) as string as ApiText;":
     "an extension's own key, known only at run time (api.t checks its owner prefix); Kinetic's strings hold the in-tree extensions' keys",
-  "panels/history/history-view.ts: if (e.label !== undefined) return t(e.label);":
+  "history-names.ts: if (e.label !== undefined) return t(e.label);":
     "a history entry's label: a StringKey its change was recorded with (BatchOptions.label), typed as one, so only Kinetic's own keys reach it",
   "smoke-texts.ts: out[key] = t(key as StringKey);":
     "the release smoke check names the keys at run time and reads their shown text; not shown to anyone",

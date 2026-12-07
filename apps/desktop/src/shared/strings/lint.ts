@@ -27,7 +27,11 @@ export interface LintFinding {
     | "quotes"
     | "sentences"
     | "no-words"
-    | "spelling";
+    | "spelling"
+    | "vague"
+    | "terms"
+    | "apostrophe"
+    | "confirm-names";
   message: string;
 }
 
@@ -121,6 +125,127 @@ export const SLOT_AVOID: Partial<Record<Slot, { pattern: RegExp; why: string }[]
   title: [{ pattern: /\byour?\b/i, why: "names don't address the user" }],
   aria: [{ pattern: /\byour?\b/i, why: "names don't address the user" }],
 };
+
+/**
+ * Vague speak (copy.md, Voice): a stand-in where the app knows the thing (which values, which
+ * change, whose, how many), a hedge, or a soft effect. Name the thing through a placeholder, state
+ * the fact. `slots` limits a pattern to some slots.
+ */
+export const VAGUE: { pattern: RegExp; why: string; slots?: readonly Slot[] }[] = [
+  {
+    pattern: /\bthe same (values?|things?|items?|settings?|changes?|edits?)\b/i,
+    why: 'name the values (a placeholder), not "the same" ones',
+  },
+  {
+    // the class, not one sentence: any demonstrative or "their" standing in for a change the app
+    // could name ("that edit", "their changes"), in every slot
+    pattern: /\b(this|that|these|those|their|the other) (changes?|edits?)\b/i,
+    why: "name the change (a placeholder)",
+  },
+  {
+    // a set of values the app could list ("those values", "their settings"), in every slot
+    pattern: /\b(these|those|their|the other) (values|settings|items)\b/i,
+    why: "name the values (a placeholder), or say how many",
+  },
+  {
+    // one value as a stand-in where a message reports or asks about it ("That setting is
+    // locked"); a description or tooltip of a setting may say "this setting": the reader is
+    // looking at it (re-review N2)
+    pattern: /\b(this|that|the other) (value|setting|item)\b/i,
+    slots: ["toast", "notice", "confirm"],
+    why: "name the value (a placeholder)",
+  },
+  {
+    pattern: /\b(undoing|undoes|undo) it\b/i,
+    why: "name what is undone (a placeholder or whose: “yours”, “{agent}'s”), not “it”",
+  },
+  { pattern: /\btheirs\b/i, why: "say whose: name the agent or program" },
+  {
+    pattern: /\b(mine|theirs|yours|ours)\b/i,
+    slots: ["button", "menu", "label", "title", "aria", "confirm"],
+    why: "a name or a question says what, not whose",
+  },
+  { pattern: /^some\b/i, why: "say how many (a plural), or which" },
+  {
+    pattern: /\bsome (settings|items|values|changes|files|options)\b/i,
+    why: "say how many (a plural), or which",
+  },
+  {
+    pattern: /\b(something|somewhere|elsewhere|someone|somehow)\b/i,
+    why: "name the thing, the place or who",
+  },
+  { pattern: /\b(may|might|could) (have|be|not)\b/i, why: "a hedge: state the fact" },
+  // not "in case-sensitive order"
+  { pattern: /\bin case\b(?!-)/i, why: "a hedge: state the cause" },
+  { pattern: /\b(possibly|perhaps|probably|maybe)\b/i, why: "a hedge: state the fact" },
+  {
+    pattern: /\b(won['’]t|can['’]t|couldn['’]t) be saved\b/i,
+    why: 'a vague effect: say what happens ("revert on restart")',
+  },
+  { pattern: /\bmay not work\b/i, why: "a vague effect: say what fails" },
+  {
+    pattern: /\buntil you (quit|restart|close)\b/i,
+    why: 'a vague effect: say what happens ("revert on restart")',
+  },
+  { pattern: /\ba (little|bit)\b/i, why: "soft: give the amount or the step" },
+  { pattern: /\bon (its|their) own\b/i, why: "soft: say who or what does it" },
+  { pattern: /\bstarts? fresh\b/i, why: 'an idiom: say what happens ("is cleared")' },
+  { pattern: /\bfull protection\b/i, why: "abstract: say what is protected" },
+  { pattern: /\blast good\b/i, why: "soft: say which version" },
+  { pattern: /\brecent(ly)? changes?\b/i, why: "say which changes (since when)" },
+  { pattern: /\bset aside\b/i, why: "say where they went" },
+  { pattern: /\bbetter\b/i, why: "a soft claim: say what fits or fails" },
+  { pattern: /\bseveral\b/i, why: "say how many (a plural)" },
+];
+
+/**
+ * One term per thing (copy.md, Voice): a rejected wording and the term to use. Case-sensitive
+ * where the capital matters ("Key" the name, not "key" the keyboard key).
+ */
+export const TERMS: { pattern: RegExp; use: string }[] = [
+  {
+    pattern:
+      /\bdetails are in (output|the diagnostics folder)\b|\boutput says why\b|\breasons are in output\b|\boutput lists\b/i,
+    use: '"see Output"',
+  },
+  { pattern: /\bgone\b/i, use: '"missing"' },
+  {
+    // the animation sense only: a verb on a Key ("Add Key", "Delete Keys"); "API Key", "License
+    // Key" and "Hot Key" are other things an extension's setting may need
+    pattern: /\b(Add|Remove|Change|Set|Move|Delete|Copy|Paste|Clear) Keys?\b/,
+    use: '"Keyframe" (an animation key); "key" only for a keyboard key',
+  },
+  { pattern: /^Enter an?\b/, use: '"Type a…", as every other text field' },
+  {
+    pattern: /\bothers['’]|\bby others\b|\ban agent or another program\b/i,
+    use: '"Agents": the second track and its changes (owner, release 3)',
+  },
+];
+
+/** The one apostrophe character of the English file. */
+export const APOSTROPHE = "'";
+/** Apostrophes the English file doesn't use. */
+const OTHER_APOSTROPHES = /[’‘ʼ]/;
+
+/**
+ * A confirmation whose object is a pronoun or a demonstrative, with no placeholder naming the
+ * thing: "Undo both changes?", "Save over their change?" ("their" only before a change or an
+ * edit: "Reset all settings to their defaults?" names what it acts on). A placeholder elsewhere in the question
+ * doesn't excuse it ("Undo both edits? {x}"); only one that follows the word within its clause,
+ * three words at most ("Replace this layout “{name}”?").
+ */
+const CONFIRM_STAND_IN =
+  /\b(both|these|those|this|that|it|them|their(?= (?:changes?|edits?)\b))\b/gi;
+/** Up to three words, then the placeholder; never across "with" or "by", after which a
+    placeholder names something else ("Replace it with {name}?": the replacement, not "it"). */
+const NAMED_AFTER = /^(?:\s+(?!(?:with|by)\b)[^\s?.!;:{“]+){0,3}\s*“?\{/i;
+
+/** True when a stand-in word in `text` has no placeholder naming its thing right after it. */
+function unnamedStandIn(text: string): boolean {
+  for (const m of text.matchAll(CONFIRM_STAND_IN))
+    if (!NAMED_AFTER.test(text.slice(m.index + m[0].length))) return true;
+  return false;
+}
 
 /** Not capitalised in Title Case unless first or last. */
 export const SMALL_WORDS: readonly string[] = [
@@ -516,11 +641,6 @@ export const LINT_OPT_OUTS: LintOptOuts = {
     reason:
       "The tail of a value just typed (120 … of 449): it reads on from the number, so it starts lower case.",
   },
-  "settings.video.size.value": {
-    rule: "no-words",
-    reason:
-      "A video size reads as two numbers and a multiplication sign (1080 × 1920; copy.md, Numbers and units); a language that writes sizes otherwise can still change the sign or the order.",
-  },
 };
 
 export interface LintOptions {
@@ -703,6 +823,16 @@ function rawFindings(
     if (b.pattern.test(text)) add("banned", `banned (${b.pattern}): ${b.why}`);
   for (const a of [...AVOID, ...(SLOT_AVOID[slot] ?? [])])
     if (a.pattern.test(text)) add("avoid", `avoid (${a.pattern}): ${a.why}`);
+  for (const v of VAGUE)
+    if ((v.slots === undefined || v.slots.includes(slot)) && v.pattern.test(text))
+      add("vague", `vague (${v.pattern}): ${v.why}`);
+  for (const term of TERMS)
+    if (term.pattern.test(text))
+      add("terms", `one term per thing (${term.pattern}): use ${term.use}`);
+  if (OTHER_APOSTROPHES.test(text))
+    add("apostrophe", `one apostrophe character: use ${APOSTROPHE} (straight)`);
+  if (slot === "confirm" && unnamedStandIn(text))
+    add("confirm-names", "a question names its object (a placeholder), not a pronoun");
   if (slot !== "console" && QUOTED_NAME.test(text) && !COMMAND_LINE.test(text))
     add("quotes", "straight quotes: quote a name with “ and ”");
 

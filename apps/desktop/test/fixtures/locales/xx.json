@@ -1,5 +1,5 @@
 {
-  "settings.notice.badValues": "Xx: sömé séttîngs wéré ünüsàblé",
+  "settings.notice.badValues": "{count, plural, other {Xx: # séttîngs wéré ünüsàblé}}",
   "settings.section.appearance": "Xx Àppéàràncé",
   "settings.appearance.language.title": "Xx Làngüàgé",
   "preview.frame.value": "Xx fràmé {frame}",

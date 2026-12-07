@@ -151,7 +151,7 @@ describe("openSource", () => {
     });
     const toasts = useStore.getState().toasts;
     expect(toasts.map((t) => t.text)).toEqual([
-      "Internal error. Details are in the diagnostics folder.",
+      "Internal error. Choose “Show Diagnostics Folder” for the details.",
     ]);
     expect(toasts[0]?.actions?.map((a) => a.label)).toEqual(["Show Diagnostics Folder"]);
     expect(listOutput()).toEqual([]);

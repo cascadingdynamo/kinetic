@@ -100,17 +100,36 @@ export function projectWriteProblemOf(key: string): ProjectWriteProblem | undefi
 }
 
 /** The two sentences of a problem: what failed, then what to do. */
-export function projectWriteParts(p: ProjectWriteProblem): {
+export function projectWriteParts(
+  p: ProjectWriteProblem,
+  /** What wasn't saved: the change as its History row names it, or a project-local setting's
+      name; without one the file is named. */
+  change?: string,
+): {
   what: UiText<"errorWhat">;
   fix: UiText<"errorFix">;
 } {
+  const localWhat = (): UiText<"errorWhat"> =>
+    change === undefined
+      ? t("project.local.save.what")
+      : t("project.local.saveNamed.what", { setting: change });
+  const saveWhat = (): UiText<"errorWhat"> =>
+    change === undefined
+      ? t("project.write.save.what")
+      : t("project.write.saveNamed.what", { name: change });
   switch (p.key) {
     case "project.write.noProject":
-      return { what: t("project.write.noProject.what"), fix: t("project.write.noProject.fix") };
+      return {
+        what:
+          change === undefined
+            ? t("project.write.noProject.what")
+            : t("project.write.noProjectNamed.what", { name: change }),
+        fix: t("project.write.noProject.fix"),
+      };
     case "project.write.unreadable":
       return { what: t("project.write.unreadable.what"), fix: t("project.write.unreadable.fix") };
     case "project.write.hasErrors":
-      return { what: t("project.write.save.what"), fix: t("project.write.hasErrors.fix") };
+      return { what: saveWhat(), fix: t("project.write.hasErrors.fix") };
     case "project.write.readOnly":
       return { what: t("project.write.readOnly.what"), fix: t("project.write.readOnly.fix") };
     case "project.write.diskFull":
@@ -129,38 +148,38 @@ export function projectWriteParts(p: ProjectWriteProblem): {
     case "project.write.ioFailed":
       return { what: t("project.write.ioFailed.what"), fix: t("project.write.ioFailed.fix") };
     case "project.write.failed":
-      return { what: t("project.write.save.what"), fix: t("project.write.failed.fix") };
+      return { what: saveWhat(), fix: t("project.write.failed.fix") };
     case "project.write.changedOutside":
       return {
         what: t("project.write.changedOutside.what"),
         fix: t("project.write.changedOutside.fix"),
       };
     case "project.write.prefsNotObject":
-      return { what: t("project.write.save.what"), fix: t("project.write.prefsNotObject.fix") };
+      return { what: saveWhat(), fix: t("project.write.prefsNotObject.fix") };
     case "project.write.undoImpossible":
       return {
         what: t("project.write.undoImpossible.what", { id: p.id }),
         fix: t("project.write.undoImpossible.fix"),
       };
     case "project.write.refused":
-      return { what: t("project.write.save.what"), fix: t("project.write.refused.fix") };
+      return { what: saveWhat(), fix: t("project.write.refused.fix") };
     case "project.write.upgradeFailed":
-      return { what: t("project.write.save.what"), fix: t("project.write.upgradeFailed.fix") };
+      return { what: saveWhat(), fix: t("project.write.upgradeFailed.fix") };
     case "project.write.backupFailed":
       return { what: t("project.write.backupFailed.what"), fix: t("project.write.failed.fix") };
     case "project.readOnly.newer":
       return { what: t("project.readOnly.newer.what"), fix: t("project.readOnly.newer.fix") };
     case "project.local.unreadable":
-      return { what: t("project.local.save.what"), fix: t("project.local.unreadable.fix") };
+      return { what: localWhat(), fix: t("project.local.unreadable.fix") };
     case "project.local.notFolder":
-      return { what: t("project.local.save.what"), fix: t("project.local.notFolder.fix") };
+      return { what: localWhat(), fix: t("project.local.notFolder.fix") };
     case "project.local.failed":
-      return { what: t("project.local.save.what"), fix: t("project.local.failed.fix") };
+      return { what: localWhat(), fix: t("project.local.failed.fix") };
   }
 }
 
 /** The error toast's text for a problem, in the current language. */
-export function projectWriteText(p: ProjectWriteProblem): UiText<"toast"> {
-  const { what, fix } = projectWriteParts(p);
+export function projectWriteText(p: ProjectWriteProblem, change?: string): UiText<"toast"> {
+  const { what, fix } = projectWriteParts(p, change);
   return t("app.error.toast", { what, fix });
 }

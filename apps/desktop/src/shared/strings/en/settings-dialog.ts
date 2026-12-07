@@ -59,7 +59,7 @@ export const settingsDialog = {
     note: "Tooltip of the grayed-out Reset {section} item: nothing in the shown section differs from its default. {section} is the section's name (Appearance).",
   },
   "settings.dialog.resetAll.none": {
-    text: "Every Kinetic setting here is at its default.",
+    text: "Every Kinetic setting on this tab is at its default.",
     slot: "tooltip",
     note: "Tooltip of the grayed-out Reset All item: no Kinetic setting on the shown tab differs from its default (extension settings don't count).",
   },
@@ -84,9 +84,9 @@ export const settingsDialog = {
     note: "Title of the question the Settings dialog asks after Import Settings… in its ⋯ menu, after the user chose a file whose settings would replace ones they changed.",
   },
   "settings.import.confirm.body": {
-    text: "Settings in this file replace ones you changed.",
+    text: "{count, plural, one {This file replaces # setting you changed.} other {This file replaces # settings you changed.}}",
     slot: "description",
-    note: "Line under the 'Import settings?' title: what an import does to settings the user changed. The file is already chosen.",
+    note: "Line under the 'Import settings?' title: what an import does to settings the user changed. {count}: how many of them it replaces. The file is already chosen.",
   },
   "settings.import.confirm.action": {
     text: "Import",
@@ -144,7 +144,7 @@ export const settingsDialog = {
     note: "Title of the question shown when the Settings dialog closes with a changed setting that applies after a restart (or the status bar's restart badge is clicked).",
   },
   "settings.restart.body": {
-    text: "{count, plural, one {{names} applies after a restart. Kinetic saves {project}, then closes and opens it again. Undo history starts fresh.} other {{names} apply after a restart. Kinetic saves {project}, then closes and opens it again. Undo history starts fresh.}}",
+    text: "{count, plural, one {{names} applies after a restart. Kinetic saves {project}, then closes and opens it again. Undo history is cleared.} other {{names} apply after a restart. Kinetic saves {project}, then closes and opens it again. Undo history is cleared.}}",
     slot: "description",
     note: "The restart question's text while a project is open: which settings wait, then what restarting does. {names} lists the changed settings' names, joined as the language joins a list (Language and Runs Kept); {count} is how many; {project} is the open project's folder name. The history of Undo is not kept across a restart.",
   },
@@ -204,7 +204,7 @@ export const settingsDialog = {
     note: "Tooltip of the badge (a puzzle piece) on a setting that an extension added. {extension} is the extension's id, shown as is.",
   },
   "settings.row.invalid": {
-    text: "Not a value this setting can use.",
+    text: "Kinetic can't use what you typed.",
     slot: "errorWhat",
     note: "Error line under a setting's text field when the typed value can't be used (and no more precise message exists). It is not saved.",
   },
@@ -289,7 +289,7 @@ export const settingsDialog = {
     note: "Settings dialog, Project tab, Video section: row label of the video's length (how long the project plays and exports).",
   },
   "settings.video.length.description": {
-    text: "The project ends where its latest clip ends, on any track.",
+    text: "The project ends where its final clip ends, on any track.",
     slot: "description",
     note: "Tooltip of the Length row (Video section): what Match Length to Final Clip does. The clip that ends latest in time sets the end, on any track (video or audio).",
   },
@@ -364,7 +364,7 @@ export const settingsDialog = {
     note: "Second half of the error tip under a Size or Frame Rate box (Video section): {min} and {max} are the smallest and largest value it takes (16 and 7680 pixels, 1 and 240 fps). A number outside them is brought inside, a size rounded up to an even number and a frame rate to a whole one, with no tip.",
   },
   "settings.video.size.value": {
-    text: "{width} × {height}",
+    text: "{width} × {height} px",
     slot: "status",
     note: "The video's size in words, which Settings search finds in the Video section: {width} and {height} in pixels (1080 × 1920).",
   },

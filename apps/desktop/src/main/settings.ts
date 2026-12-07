@@ -31,7 +31,6 @@ import { StateStore } from "./state.js";
 export type { FileIo };
 
 const MAX_RECENT = 10;
-const BAD_VALUES_NOTICE: Notice = { key: "settings.notice.badValues" };
 
 export interface LoadedStores {
   user: KeyedFile;
@@ -79,7 +78,7 @@ export const SettingsStores = {
       })
       .map((def) => def.id)
       .sort();
-    if (badIds.length > 0) notices.push(BAD_VALUES_NOTICE);
+    if (badIds.length > 0) notices.push({ key: "settings.notice.badValues", count: badIds.length });
     return { ...stores, notices, badIds, core };
   },
 };

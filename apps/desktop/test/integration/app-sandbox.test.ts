@@ -17,7 +17,7 @@ import {
 
 const SHOTS = process.env.KINETIC_SHOTS_DIR;
 const SIZE: [number, number] = [1280, 800];
-const LABEL = "Sandbox off; install the .deb for full protection";
+const LABEL = "Sandbox off: the window runs unconfined; install the .deb to turn it on";
 const BADGE = '[data-status="sandbox"]';
 
 let app: AppHarness | undefined;

@@ -79,8 +79,8 @@ describe("project prefs, Undo and Redo", () => {
     expect(items.map(([label]) => label)).toEqual([
       "Undo",
       "Redo",
-      "Undo Others' Change",
-      "Redo Others' Change",
+      "Undo Agent Change",
+      "Redo Agent Change",
     ]);
     expect(items.map(([, off]) => off)).toEqual([false, true, true, true]);
     press(a, "Escape");

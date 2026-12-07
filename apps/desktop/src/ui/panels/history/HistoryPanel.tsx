@@ -7,7 +7,7 @@
  * it, and fainter the other side's later changes to the same values, which Undo asks about first:
  * `undoToReach`, the rule `undoTo` follows); choosing it undoes them as one step. Undone rows stay,
  * dimmed, for Redo; a redone row keeps its place (the list is in the order changes were first
- * made). The toolbar runs Undo and Undo Others' Change, each disabled while its side has nothing to
+ * made). The toolbar runs Undo and Undo Agent Change, each disabled while its side has nothing to
  * undo; the rows are disabled with them while a change is kept unsaved (`canUndoEntries`).
  *
  * Nothing moves under the pointer or the keyboard: rows are one height and the marks are drawn in
@@ -55,6 +55,7 @@ import { RowButton } from "../../look/kit/RowButton.js";
 import { Tooltip } from "../../look/kit/Tooltip.js";
 import { useIsCut } from "../../look/kit/use-is-cut.js";
 import { VisuallyHidden } from "../../look/kit/VisuallyHidden.js";
+import { pageNames } from "../../page-names.js";
 import {
   type HistoryRow,
   heldRows,
@@ -149,7 +150,7 @@ export function HistoryPanel() {
   // the rows shown, and the history they are of: a project opened or closed forgets them
   const shown = useRef<{ era: number; rows: HistoryRow[] } | null>(null);
   const era = historyEra();
-  const live = historyRows(entries);
+  const live = historyRows(entries, pageNames());
   const held = pointerIn || keysIn ? shown.current : null;
   const rows = held !== null && held.era === era ? heldRows(held.rows, live) : live;
   useLayoutEffect(() => {

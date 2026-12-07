@@ -288,11 +288,19 @@ describe("a value nested so deep its file wouldn't load again (#263 review)", ()
 
 describe("settings:notice", () => {
   it("hands out each notice once, as a key, then null", async () => {
-    const h = await start([{ key: "settings.notice.reset" }, { key: "settings.notice.badValues" }]);
-    h.queueNotice({ key: "settings.notice.reset" }); // already waiting: not twice
+    const reset = {
+      key: "settings.notice.reset",
+      file: "settings.json",
+      kept: "settings.json.corrupt",
+    } as const;
+    const h = await start([reset, { key: "settings.notice.badValues", count: 2 }]);
+    h.queueNotice(reset); // already waiting: not twice
     h.queueNotice({ key: "app.notice.restarted" });
-    expect(await call("settings:notice", ui)).toEqual({ key: "settings.notice.reset" });
-    expect(await call("settings:notice", ui)).toEqual({ key: "settings.notice.badValues" });
+    expect(await call("settings:notice", ui)).toEqual(reset);
+    expect(await call("settings:notice", ui)).toEqual({
+      key: "settings.notice.badValues",
+      count: 2,
+    });
     expect(await call("settings:notice", ui)).toEqual({ key: "app.notice.restarted" });
     expect(await call("settings:notice", ui)).toBeNull();
   });
@@ -476,7 +484,7 @@ describe("the language setting and the locale files (plan Task 8)", () => {
   it("a stored language that is no language code is a bad value", async () => {
     const loaded = await startWithLocales({ [LANGUAGE]: 42 });
     expect(loaded.badIds).toEqual([LANGUAGE]);
-    expect(loaded.notices).toEqual([{ key: "settings.notice.badValues" }]);
+    expect(loaded.notices).toEqual([expect.objectContaining({ key: "settings.notice.badValues" })]);
   });
 });
 
