@@ -284,3 +284,96 @@ describe("the length (#273)", () => {
     expect(video.parseLength("long", 30, "seconds")).toBeUndefined();
   });
 });
+
+describe("in Settings' window (review I1, I2)", () => {
+  it("Settings' Ctrl+Z takes back a Video edit made there, and only that", async () => {
+    const u = await import("../../src/ui/settings/undo.js");
+    await video.setVideoValue("width", 1280);
+    expect(shown().width).toBe(1280);
+    expect((await u.undoSetting()).skipped).toEqual([]);
+    expect(onDisk().width).toBe(1920);
+    expect(shown().width).toBe(1920);
+    expect(u.canUndoSetting()).toBe(false);
+    u.clearSettingsUndo();
+  });
+
+  it("a run of arrow steps the history joined is one entry of Settings' undo too", async () => {
+    const u = await import("../../src/ui/settings/undo.js");
+    await video.setVideoValue("fps", 31, "step");
+    await video.setVideoValue("fps", 32, "step");
+    await u.undoSetting();
+    expect(onDisk().fps).toBe(30);
+    expect(u.canUndoSetting()).toBe(false);
+    u.clearSettingsUndo();
+  });
+
+  it("a scrub's one entry: Settings' Ctrl+Z gives the start value back", async () => {
+    const u = await import("../../src/ui/settings/undo.js");
+    const s = video.startVideoScrub("height");
+    s.move(900);
+    s.move(800);
+    await s.end(true);
+    expect(onDisk().height).toBe(800);
+    await u.undoSetting();
+    expect(onDisk().height).toBe(1080);
+    u.clearSettingsUndo();
+  });
+
+  it("a Video value changed since (main's own edit) is left alone and named", async () => {
+    const u = await import("../../src/ui/settings/undo.js");
+    await video.setVideoValue("width", 1280);
+    await h.applyBatch([{ type: "updateSettings", payload: { width: 640 } }], { by: "you" });
+    expect((await u.undoSetting()).skipped).toEqual(["video.width"]);
+    expect(onDisk().width).toBe(640);
+    u.clearSettingsUndo();
+  });
+
+  it.each([
+    ["you", "Width not undone: you changed it in the main window"],
+    ["agent:Claude", "Width not undone: Claude changed it after"],
+    ["outside", "Width not undone: another program saved project.json"],
+  ] as const)("the footer names who changed it since (%s; review I3)", async (by, text) => {
+    const u = await import("../../src/ui/settings/undo.js");
+    const fb = await import("../../src/ui/settings/feedback.js");
+    await video.setVideoValue("width", 1280);
+    await h.applyBatch([{ type: "updateSettings", payload: { width: 640 } }], { by });
+    await fb.undoSettings();
+    expect(store.useStore.getState().toasts.map((t) => t.text)).toEqual([text]);
+    u.clearSettingsUndo();
+  });
+
+  it("main's Ctrl+Z of the edit: the footer says you undid it in the main window", async () => {
+    const u = await import("../../src/ui/settings/undo.js");
+    const fb = await import("../../src/ui/settings/feedback.js");
+    await video.setVideoValue("width", 1280);
+    await h.undo();
+    await fb.undoSettings();
+    expect(store.useStore.getState().toasts.map((t) => t.text)).toEqual([
+      "Width not undone: you undid it in the main window",
+    ]);
+    u.clearSettingsUndo();
+  });
+
+  it("a refused edit asked in Settings' window says so there, not in main", async () => {
+    const { inSettings } = await import("../../src/ui/settings/window-key.js");
+    const scope = await import("../../src/ui/window-scope.js");
+    // Settings' window open (it draws the app's UI), main current
+    scope.setWindowScope({
+      current: () => "main",
+      kindOf: (k) => (k === "main" || k === "settings" ? k : undefined),
+      documentOf: () => undefined,
+      drawsUi: (k) => k === "main" || k === "settings",
+      focus: () => {},
+    });
+    const kinetic = (window as unknown as { kinetic: { project: { applyBatch: unknown } } })
+      .kinetic;
+    kinetic.project.applyBatch = vi.fn(async () => ({
+      problem: { key: "project.write.refused" },
+      reason: "a frames prop would pass its maximum",
+    }));
+    expect(await inSettings(() => video.setVideoValue("fps", 60))).toBe(false);
+    const toasts = store.useStore.getState().toasts;
+    expect(toasts.length).toBe(1);
+    expect(toasts[0]?.in).toBe("settings");
+  });
+});

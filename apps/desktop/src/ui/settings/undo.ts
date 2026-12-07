@@ -24,6 +24,29 @@ import { useStore } from "../store.js";
 import { carryWindow } from "../window-scope.js";
 import { getValue, listSettings, resetValue, setValue, storedValue } from "./registry.js";
 
+/** Values Settings changes that are not registry settings (the project's Video settings): how
+    each is read, by its id here. All are the open project's. */
+export interface UndoFact {
+  /** Its value now. */
+  read: () => SettingSnap;
+  /** Its name, as its row shows it (the footer lists it). */
+  name: () => string;
+  /** Where the history records its changes (`["settings", "fps"]`): who changed it last. */
+  path: readonly string[];
+}
+const facts = new Map<string, UndoFact>();
+
+/** Lets Settings' undo read value `id` (not a registry setting); returns the stop. */
+export function registerUndoFact(id: string, fact: UndoFact): () => void {
+  facts.set(id, fact);
+  return () => {
+    if (facts.get(id) === fact) facts.delete(id);
+  };
+}
+
+/** Value `id`'s fact, when it is one (not a registry setting). */
+export const undoFactOf = (id: string): UndoFact | undefined => facts.get(id);
+
 /** What a setting held: its stored value, or undefined for nothing stored (the default). */
 export type SettingSnap = { value: unknown } | undefined;
 
@@ -39,9 +62,13 @@ export interface SettingsUndoEntry {
   /** An undo or redo that failed partway: the changes it had already written back. The entry
       stays where it was with the rest (review m1), and the next step finishes it. */
   moved?: readonly SettingChange[];
-  /** Its own way back (an import: main's restore of what it changed, where that still holds);
-      such an entry can't be redone. Default: each setting's `before` written back. */
+  /** Its own way back (an import: main's restore of what it changed, where that still holds; a
+      Video edit: the history's undo of its entry); such an entry can't be redone. Default: each
+      setting's `before` written back. */
   undo?: () => Promise<void>;
+  /** What it is one of (a Video edit: its history entry): an action recorded with the same link
+      right after it joins it, as the history merged them (a quick run of arrow steps). */
+  link?: unknown;
 }
 
 /** How settings are read and written here (the settings registry; tests use a fake). */
@@ -93,7 +120,8 @@ const changed = () => {
 
 /** What setting `id` holds now, as a snapshot. */
 export function snapOf(id: string): SettingSnap {
-  return store.snap(id);
+  const fact = facts.get(id);
+  return fact ? fact.read() : store.snap(id);
 }
 
 const same = (a: SettingSnap, b: SettingSnap): boolean => JSON.stringify(a) === JSON.stringify(b);
@@ -129,6 +157,8 @@ export async function recordAction<T>(
   o: {
     ok?: (answer: T) => boolean;
     undo?: () => Promise<void>;
+    /** Its link, read once it has landed (`SettingsUndoEntry.link`). */
+    link?: () => unknown;
     /** Told the entry it recorded (the footer's Undo undoes that one). */
     entry?: (e: SettingsUndoEntry) => void;
   } = {},
@@ -170,7 +200,7 @@ export async function recordAction<T>(
     })
     .filter((c) => !same(c.before, c.after));
   if (changes.length > 0) {
-    const entry = record(changes, o.undo, order);
+    const entry = record(changes, o.undo, order, o.link?.());
     o.entry?.(entry);
   }
   return answer;
@@ -190,10 +220,10 @@ function handOn(
 ): void {
   for (const [id, b] of before) {
     if (same(b, put.get(id))) continue;
-    let next: { order: number; take: (s: SettingSnap) => void } | undefined;
+    let next: { order: number; had: SettingSnap; take: (s: SettingSnap) => void } | undefined;
     for (const [o, snaps] of pending) {
       if (o > order && snaps.has(id) && (!next || o < next.order))
-        next = { order: o, take: (s) => snaps.set(id, s) };
+        next = { order: o, had: snaps.get(id), take: (s) => snaps.set(id, s) };
     }
     for (const e of done) {
       const o = startedAt.get(e) ?? 0;
@@ -201,12 +231,16 @@ function handOn(
       if (c && o > order && (!next || o < next.order))
         next = {
           order: o,
+          had: c.before,
           take: (s) => {
             c.before = s;
           },
         };
     }
-    next?.take(b);
+    // only when the next action started from the failed one's value: one that started from a
+    // value someone else wrote in between (an agent) keeps it, so its undo gives that back
+    // (review minor 1)
+    if (next && same(next.had, put.get(id))) next.take(b);
   }
   // a landed entry whose change now ends where it starts changes nothing
   const kept = done
@@ -245,8 +279,33 @@ function record(
   changes: readonly SettingChange[],
   undo: (() => Promise<void>) | undefined,
   order: number,
+  link?: unknown,
 ): SettingsUndoEntry {
-  const entry: SettingsUndoEntry = { changes, ...(undo ? { undo } : {}) };
+  const last = done.at(-1);
+  if (link !== undefined && last?.link === link) {
+    // joined as the history joined them: one entry from the first's `before` to this `after`
+    const joined: SettingsUndoEntry = {
+      ...last,
+      changes: [
+        ...last.changes.map((c) => {
+          const now = changes.find((x) => x.id === c.id);
+          return now ? { ...c, after: now.after } : c;
+        }),
+        ...changes.filter((x) => !last.changes.some((c) => c.id === x.id)),
+      ],
+    };
+    startedAt.set(joined, startedAt.get(last) ?? order);
+    replacedBy.set(last, joined);
+    done[done.length - 1] = joined;
+    undone = [];
+    changed();
+    return joined;
+  }
+  const entry: SettingsUndoEntry = {
+    changes,
+    ...(undo ? { undo } : {}),
+    ...(link !== undefined ? { link } : {}),
+  };
   startedAt.set(entry, order);
   const later = done.findIndex((e) => (startedAt.get(e) ?? 0) > order);
   if (later < 0) done.push(entry);
@@ -402,7 +461,8 @@ function dropProjectEntries(): void {
       .filter((d) => d.scope === "project" || d.scope === "project-local")
       .map((d) => d.id),
   );
-  const keep = (e: SettingsUndoEntry) => !e.changes.some((c) => project.has(c.id));
+  const keep = (e: SettingsUndoEntry) =>
+    !e.changes.some((c) => project.has(c.id) || facts.has(c.id));
   const d = done.filter(keep);
   const u = undone.filter(keep);
   if (d.length === done.length && u.length === undone.length) return;

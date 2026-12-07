@@ -64,11 +64,13 @@ export async function confirmLoseUnsaved(kind: "quit" | "close"): Promise<boolea
     are dropped. Another window's close is never the quit (ADR 0016): main holds it only because
     the one page's hold covers every window, so it goes on as its X does (`requestCloseWindow`). */
 export async function closeBlocked(key: string = MAIN_WINDOW): Promise<void> {
-  if (closeHeld() || unsavedCount() === 0) return;
+  if (closeHeld()) return;
+  // whatever main held it for (changes unsaved, maybe saved since it was told), it is no quit
   if (key !== MAIN_WINDOW) {
     await requestCloseWindow(key);
     return;
   }
+  if (unsavedCount() === 0) return;
   if (!(await confirmLoseUnsaved("quit"))) return;
   // main must know before the close comes back: the window's close then quits the app
   await report();

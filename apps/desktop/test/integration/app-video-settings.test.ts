@@ -24,7 +24,7 @@ import {
 } from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
 import { realExtraWindows } from "./extra-windows.js";
-import { SETTINGS_CLOSED, settingsWindow, sizeSettings } from "./settings-window.js";
+import { settingsWindow, sizeSettings } from "./settings-window.js";
 
 let app: AppHarness | undefined;
 const temps: string[] = [];
@@ -124,12 +124,14 @@ async function shot(a: WindowDriver, name: string) {
   writeFileSync(join(shots, `video-${name}.png`), await a.capture());
 }
 
-/** Closes Settings' window (its X), then one Ctrl+Z in main. */
-async function closeAndUndo(a: AppHarness, s: WindowDriver) {
-  await s.closeWindow();
-  await a.waitFor(SETTINGS_CLOSED, { label: "Settings closed" });
-  await a.settle();
-  press(a, "Z", ["control"]);
+/** One Ctrl+Z in Settings' window itself (review I1: its undo takes its Video edits back), the
+    keyboard out of any text box first (a box keeps its own Ctrl+Z). */
+async function undoInSettings(a: AppHarness, s: WindowDriver) {
+  await s.ui("(document.activeElement?.blur(), 0)");
+  await s.settle();
+  press(s, "Z", ["control"]);
+  await a.whenSettled();
+  await s.settle();
   await a.whenSettled();
 }
 
@@ -260,7 +262,7 @@ describe.skipIf(!realExtraWindows())("Video settings in Settings", () => {
     expect(settingsIn(file)).toEqual({ ...before, width: 1280 });
     expect(await s.ui(ROWS)).toEqual(rows);
     await shot(s, "typed");
-    await closeAndUndo(a, s);
+    await undoInSettings(a, s);
     expect(settingsIn(file)).toEqual(before);
   });
 
@@ -293,7 +295,7 @@ describe.skipIf(!realExtraWindows())("Video settings in Settings", () => {
       .find((c) => c.id === "title");
     expect(title?.props.exitFrames).toBe(Math.floor((14 * fps) / (before.fps as number) + 0.5));
     expect(await s.ui(ROWS)).toEqual(rows);
-    await closeAndUndo(a, s);
+    await undoInSettings(a, s);
     expect(settingsIn(file)).toEqual(before);
   });
 
@@ -329,7 +331,7 @@ describe.skipIf(!realExtraWindows())("Video settings in Settings", () => {
     await a.whenSettled(INPUT_WAIT_MS + slowWritesMs(2, await a.slowIoMs()));
     expect(settingsIn(file).fps).toBe(50);
     // one Ctrl+Z takes back the typed value only: the step stays
-    await closeAndUndo(a, s);
+    await undoInSettings(a, s);
     const fps = (before.fps as number) + 1;
     expect(settingsIn(file)).toEqual({ ...before, fps, durationFrames: lengthAt(before, fps) });
   });
@@ -359,7 +361,7 @@ describe.skipIf(!realExtraWindows())("Video settings in Settings", () => {
     ).toBe(true);
     expect(await s.ui(ROWS)).toEqual(rows);
     await shot(s, "length-fit");
-    await closeAndUndo(a, s);
+    await undoInSettings(a, s);
     expect(settingsIn(file)).toEqual(before);
   });
 

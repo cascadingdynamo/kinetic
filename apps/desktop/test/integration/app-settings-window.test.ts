@@ -217,8 +217,8 @@ describe.skipIf(!realExtraWindows())("Settings in its own window (#120)", () => 
     const prefs = readFileSync(file, "utf8");
     press(s, "Z", ["control"]);
     await s.waitFor(
-      "document.querySelector('[data-settings-said]')?.textContent?.startsWith('Test Flag not undone: the main window or an agent changed it')",
-      { label: "the footer says the main window or an agent changed it" },
+      "document.querySelector('[data-settings-said]')?.textContent?.startsWith('Test Flag not undone: you undid it in the main window')",
+      { label: "the footer says who: you undid it in the main window (review I3)" },
     );
     await a.whenSettled();
     expect(await a.ui(value(FLAG))).toBe(false);

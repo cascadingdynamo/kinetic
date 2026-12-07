@@ -28,6 +28,7 @@ import type { AnySettingDef, Scope, SectionDef, Tab } from "../../shared/setting
 import { sendDiag } from "../diagnostics.js";
 import { applyOp, type ChangeBy, onOperationApplied } from "../history.js";
 import { notifyAll } from "../listeners.js";
+import { carryWindow, MAIN_WINDOW, runningInWindow } from "../window-scope.js";
 import { checkSettingGuard, settingGuard } from "./guards.js";
 
 export type Unregister = () => void;
@@ -218,15 +219,35 @@ export async function setValue(id: string, value: unknown, by: ChangeBy = "you")
   if (!isPlainJson(value)) throw new SettingRefused(`${id}: the value must be plain JSON`);
   const r = schemaOf(def).safeParse(value);
   if (!r.success) throw new SettingRefused(r.error.issues[0]?.message ?? `${id}: bad value`);
+  // the write goes on in the window it was asked in, after the guard's question too (I2)
+  const back = carryWindow();
   if (settingGuard(id)) await checkSettingGuard(id, value);
-  await writeTo(def.scope, id, { value }, by);
+  await back(() => writeTo(def.scope, id, { value }, by));
 }
 
 /** Removes the stored value, so the default applies (in the project: an undoable operation). */
 export async function resetValue(id: string): Promise<void> {
   const def = settingOf(id);
+  const back = carryWindow();
   if (settingGuard(id)) await checkSettingGuard(id, def.default);
-  await writeTo(def.scope, id, undefined);
+  await back(() => writeTo(def.scope, id, undefined));
+}
+
+/** Who wrote a user, machine or project-local setting last from this page, and in which window
+    (`window`: where it was asked; the main window for a click outside every window's action). */
+export interface SettingWriter {
+  by: ChangeBy;
+  window: string;
+}
+const writers = new Map<string, SettingWriter>();
+
+/**
+ * Who changed setting `id` (user, machine or project-local) last, as far as this page knows: its
+ * own writes (`setValue`, `resetValue`); undefined after a change main made (an import, its undo)
+ * or none yet. A project setting's is the history's (`lastChangeTo`). Settings' undo names them.
+ */
+export function lastWriterOf(id: string): SettingWriter | undefined {
+  return writers.get(id);
 }
 
 /** Project writes not handed to main yet (they queue in the history), for `settingsWritesHanded`. */
@@ -240,6 +261,7 @@ async function writeTo(
 ) {
   if (scope === "project-local" && !projectOpen) noProject();
   if (scope !== "project") {
+    writers.set(id, { by, window: runningInWindow() ?? MAIN_WINDOW });
     // main has the request as soon as `write` is called (its IPC is sent before any wait)
     await write(scope, id, next);
     return;
@@ -461,6 +483,10 @@ async function readAll(): Promise<void> {
   };
   for (const p of pending.values())
     if (p.scope === "user" || p.scope === "machine") next = withValue(next, p.scope, p.id, p.next);
+  // a value main changed (an import, its undo): this page didn't write it
+  for (const scope of ["user", "machine"] as const)
+    for (const id of new Set([...Object.keys(stored[scope]), ...Object.keys(next[scope])]))
+      if (JSON.stringify(stored[scope][id]) !== JSON.stringify(next[scope][id])) writers.delete(id);
   stored = next;
   announce();
 }

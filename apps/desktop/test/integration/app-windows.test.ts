@@ -154,12 +154,21 @@ describe("extra windows", () => {
   it("while a question holds, its X is held and the page hears which window", async () => {
     app = await launchApp({ size: [800, 600] });
     await open(app, "test.one");
-    await app.ui("window.kinetic.window.setCloseHeld(true)");
-    expect(await app.win("test.one").closeWindow()).toBe(true);
+    await app.focusMain();
+    // a real question: main holds every window's close for it, and the page keeps the window
+    await app.ui(
+      '(void window.__kineticTest.confirm({ title: "Keep working?", action: "Keep" }), 0)',
+    );
+    // asked while main is current: it shows there, and test.one's X is what is held
+    const ASKING = "!!document.querySelector('dialog[open] [data-confirm-ok]')";
+    const one = app.win("test.one");
+    await app.waitFor(ASKING);
+    expect(await one.closeWindow()).toBe(true);
     await app.waitFor(`${W}.closeBlocked.includes("test.one")`);
     expect(await app.ui(`${W}.closeRequests.length`)).toBe(0);
-    await app.ui("window.kinetic.window.setCloseHeld(false)");
     expect(await app.windows()).toEqual(["test.one"]);
+    press(app, "Escape");
+    await app.waitFor("!document.querySelector('dialog[open] [data-confirm-ok]')");
   });
 
   it("a navigation main cancels (a script's, a link's) closes nothing and keeps a held close held", async () => {

@@ -147,4 +147,11 @@ describe("unsaved changes at the end", () => {
     expect(closeRequests).toEqual(["settings"]);
     off();
   });
+
+  it("another window's held close after the unsaved changes were saved still closes it (review minor 3)", async () => {
+    closeRequests.length = 0;
+    await ending.closeBlocked("settings");
+    expect(asked).toEqual([]);
+    expect(closeRequests).toEqual(["settings"]);
+  });
 });

@@ -68,6 +68,7 @@ import { type StringKey, t } from "../shared/strings/index.js";
 import { notifyAll } from "./listeners.js";
 import { appendOutput } from "./output/log.js";
 import { allProblems, useStore } from "./store.js";
+import { carryWindow } from "./window-scope.js";
 
 export type Unregister = () => void;
 
@@ -128,6 +129,9 @@ export interface BatchOptions {
   /** A key naming the target of a repeated change (a nudge, a typed step): the same key on the
       same track within `MERGE_WINDOW_MS` joins the previous entry. */
   merge?: string;
+  /** Told the id of the entry it was recorded in (a merged change: the entry it joined); not
+      called when it changed nothing or was refused. Settings' undo links its own entry to it. */
+  entry?: (id: number) => void;
 }
 
 /** What Undo asks when the other track changed the same values since (`setConflictChooser`). */
@@ -226,11 +230,20 @@ const folderGone = (): boolean =>
 /** A write's problem, as its one toast, keyed by the problem (`project.ts` asks by key whether
     a gone folder was said already). */
 const sayWriteProblem = (p: ProjectWriteProblem): void =>
-  useStore.getState().toast(projectWriteText(p), "bad", undefined, p.key);
+  askedIn(() => useStore.getState().toast(projectWriteText(p), "bad", undefined, p.key));
 
-/** Runs `job` after every change asked for before it. */
-function enqueue<T>(job: () => Promise<T>): Promise<T> {
-  const run = queue.then(job);
+/** The window the queued job running now was asked in (`carryWindow`, taken when it was asked):
+    what it says goes there, Settings' window for an edit made in it (owner G2, review I2). Jobs
+    run one at a time, so the one running now owns it. */
+let askedIn: ReturnType<typeof carryWindow> = (fn) => fn();
+
+/** Runs `job` after every change asked for before it; what it says goes to the window it was
+    asked in (`back`: taken now, in the asking step). */
+function enqueue<T>(job: () => Promise<T>, back = carryWindow()): Promise<T> {
+  const run = queue.then(() => {
+    askedIn = back;
+    return job();
+  });
   queue = run.catch(() => {});
   return run;
 }
@@ -407,12 +420,14 @@ function record(calls: OperationCall[], w: Written, o: BatchOptions, at: number)
     delete last.exact;
     last.at = at;
     last.seq = clock;
+    o.entry?.(last.id);
     return;
   }
   // a new change on a track ends that track's redo
   entries = entries.filter((e) => e.track !== track || e.undoneSeq === undefined);
+  const id = nextId++;
   insert({
-    id: nextId++,
+    id,
     calls,
     inverse: w.inverse,
     by: o.by,
@@ -425,6 +440,7 @@ function record(calls: OperationCall[], w: Written, o: BatchOptions, at: number)
     seq: clock,
     ...(o.merge !== undefined ? { merge: o.merge } : {}),
   });
+  o.entry?.(id);
 }
 
 /** Adds `e` in main's order (an outside edit can be told after a later write's answer). */
@@ -817,6 +833,34 @@ export function undoToReach(entryId: number): { chosen: Set<number>; others: Set
   };
 }
 
+/**
+ * Undoes the one entry `entryId` (Settings' undo of an edit made there: its Video edits), asking
+ * first as any undo does when a later change of the other track touched the same values. Nothing
+ * when it is undone already or gone.
+ */
+export function undoEntry(entryId: number): Promise<void> {
+  return enqueueFlip(async () => {
+    if (!(await saveUnsaved(era, { say: true, ask: true }))) return;
+    const e = entries.find((x) => x.id === entryId && x.undoneSeq === undefined);
+    if (e) await undoEntries(e.track, [e], era);
+  });
+}
+
+/**
+ * Who changed the value at `path` last (`["prefs", id]`, `["settings", "fps"]`): the newest entry
+ * that touched it, made or undone, with `undone` when its undo was the last change. Undefined when
+ * no entry did.
+ */
+export function lastChangeTo(path: string[]): { by: ChangeBy; undone: boolean } | undefined {
+  let best: { by: ChangeBy; undone: boolean; at: number } | undefined;
+  for (const e of entries) {
+    if (!touchesOverlap(e.touched, [{ path }])) continue;
+    const at = Math.max(e.seq, e.undoneSeq ?? 0);
+    if (!best || at >= best.at) best = { by: e.by, undone: e.undoneSeq !== undefined, at };
+  }
+  return best && { by: best.by, undone: best.undone };
+}
+
 /** Undoes the entry's track back to it, that entry included, as one write. */
 export function undoTo(entryId: number): Promise<void> {
   return enqueueFlip(async () => {
@@ -843,7 +887,7 @@ export function redo(track: Track = "you"): Promise<void> {
           touchesOverlap(mineTouched, o.touched),
       );
       if (since) {
-        useStore.getState().toast(t("history.redo.changedSince"), "bad");
+        askedIn(() => useStore.getState().toast(t("history.redo.changedSince"), "bad"));
         return;
       }
       // back as it was: kept, written with the next Retry Save (or Undo, Redo, the ending)
@@ -873,7 +917,7 @@ export function redo(track: Track = "you"): Promise<void> {
         touchesOverlap(reach(e), o.touched),
     );
     if (since) {
-      useStore.getState().toast(t("history.redo.changedSince"), "bad");
+      askedIn(() => useStore.getState().toast(t("history.redo.changedSince"), "bad"));
       return;
     }
     const w = await write(

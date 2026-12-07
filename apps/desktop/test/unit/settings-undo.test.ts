@@ -425,6 +425,23 @@ describe("overlapping changes to one setting (review N1)", () => {
     expect(held.get("x")).toBe(1);
   });
 
+  it("a failed write hands nothing on past a value someone else wrote in between (review minor 1)", async () => {
+    fake();
+    held.set("x", 1);
+    const a = failingWrite("x", 2);
+    const ra = recordAction(["x"], a.write, { ok: (ok) => ok });
+    // an agent's write lands while A is in flight; B starts from it
+    held.set("x", 5);
+    const b = pendingWrite("x", 6);
+    const rb = recordAction(["x"], b.write, { ok: (ok) => ok });
+    a.fail();
+    await ra;
+    b.land();
+    await rb;
+    expect((await undoSetting()).skipped).toEqual([]);
+    expect(held.get("x")).toBe(5);
+  });
+
   it("an action whose values arrive only when it lands (an import) is recorded with them", async () => {
     fake();
     held.set("y", 1);
