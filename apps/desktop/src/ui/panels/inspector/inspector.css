@@ -3,6 +3,8 @@
 .k-inspector {
   /* the rows' name column, wider than the kit's: a built-in prop's name is whole (M5) */
   --k-num-name-w: var(--k-insp-name-w);
+  /* narrow, its fields stack each name over its value (kit.css, R3) */
+  container-type: inline-size;
   /* a section growing past the panel moves nothing sideways */
   scrollbar-gutter: stable;
   /* the folds keep the clicked header in place themselves (FoldHeader); the browser's own
@@ -34,7 +36,27 @@
   min-height: var(--k-num-field-h);
 }
 .k-insp-row--named {
-  grid-template-columns: minmax(0, var(--k-num-name-w)) minmax(0, 1fr) var(--k-badge-icon-slot-w);
+  grid-template-columns:
+    minmax(var(--k-num-name-min-w), var(--k-num-name-w)) minmax(0, 1fr)
+    var(--k-badge-icon-slot-w);
+}
+.k-insp-namecell {
+  display: grid;
+  min-width: 0;
+}
+/* The kit's narrow rule (kit.css, R3), for the Inspector's own rows: the name over its value,
+   the badge slot on the value's line. Container query conditions can't read a token: the same
+   31ch as the kit's. */
+@container (max-width: 31ch) {
+  .k-insp-row {
+    align-items: end;
+  }
+  .k-insp-row--named {
+    grid-template-columns: minmax(0, 1fr) var(--k-badge-icon-slot-w);
+  }
+  .k-insp-namecell {
+    grid-column: 1 / -1;
+  }
 }
 .k-insp-name {
   overflow: hidden;

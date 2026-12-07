@@ -404,30 +404,69 @@ export default defineComponent<{ on: boolean; mode: string; font: string }>({
     ]);
   });
 
-  it("at 240 px nothing scrolls sideways and every row's badge slot is in view (I2)", async () => {
-    const { a } = await openCopy((doc) => {
-      for (const t of doc.tracks as { clips: { id: string; props: Record<string, unknown> }[] }[])
-        for (const c of t.clips)
-          if (c.id === "cap1") Object.assign(c.props, { boxColor: "#ff000080", padding: 10 });
-    });
-    await select(a, ["cap1"]);
-    await a.waitFor(`!!document.querySelector('${section("inspector.content")} .k-colorfield')`, {
-      label: "the colour row",
-    });
+  /** How the Inspector fits its panel: how far it scrolls sideways, what reaches past its right
+      edge, and the names cut to less than about 5ch (or less than their own words). */
+  const fit = (a: AppHarness) =>
+    a.ui(`(() => {
+      const p = document.querySelector('[data-panel-body="inspector"]');
+      const right = p.getBoundingClientRect().right;
+      const out = [...p.querySelectorAll(".k-insp-row, .k-insp-finding, .k-colorfield-parts > *, .k-fold > *")]
+        .filter((e) => e.getBoundingClientRect().right > right + 0.5)
+        .map((e) => e.className);
+      const thin = [...p.querySelectorAll(".k-inline-num-name, .k-insp-name, .k-fold-title")]
+        .filter((e) => e.getClientRects().length > 0 && !e.closest(".k-visually-hidden, [hidden]"))
+        .filter((e) => !e.classList.contains("k-visually-hidden"))
+        .filter((e) => e.clientWidth < Math.min(e.scrollWidth, 40))
+        .map((e) => e.textContent + " " + e.clientWidth);
+      return { scroll: p.scrollWidth - p.clientWidth, out, thin };
+    })()`) as Promise<{ scroll: number; out: string[]; thin: string[] }>;
+  /** cap1 with a colour and a padding, and underline with a Shadow, selected one by one. */
+  const narrowCases = async (a: AppHarness) => {
+    const seen: Record<string, unknown> = {};
+    for (const clip of ["cap1", "underline", "chart"]) {
+      await select(a, [clip]);
+      await a.waitFor(`!!document.querySelector('${section("inspector.content")}')`, {
+        label: clip,
+      });
+      await a.settle();
+      seen[clip] = await fit(a);
+    }
+    return seen;
+  };
+  const withColour = (doc: Record<string, unknown>) => {
+    for (const t of doc.tracks as { clips: Record<string, unknown>[] }[])
+      for (const c of t.clips) {
+        if (c.id === "cap1")
+          Object.assign(c.props as object, { boxColor: "#ff000080", padding: 10 });
+        if (c.id === "underline") c.modifiers = [{ id: "m1", type: "Shadow", props: {} }];
+      }
+  };
+  const fits = { scroll: 0, out: [], thin: [] };
+
+  it("at 240 px nothing scrolls sideways, every badge slot is in view, no name is cut away (I2, R3)", async () => {
+    const { a } = await openCopy(withColour);
     // the panel's body as narrow as a docked Inspector gets (the dock's own sizing aside)
     await a.ui(
       `(() => { const p = document.querySelector('[data-panel-body="inspector"]'); p.style.width = "240px"; p.style.flex = "none"; return 0; })()`,
     );
+    expect(await narrowCases(a)).toEqual({ cap1: fits, underline: fits, chart: fits });
+  });
+
+  it("at 200% Interface Size in the default window, names stack over their values (R3)", async () => {
+    const { a } = await openCopy(withColour);
+    await a.ui(`${T}.settings.setValue("kinetic.appearance.uiScale", 2).then(() => 0)`);
+    await a.waitFor("window.innerWidth <= 700", { label: "the 200% zoom" });
     await a.settle();
-    const geo = (await a.ui(`(() => {
-      const p = document.querySelector('[data-panel-body="inspector"]');
-      const right = p.getBoundingClientRect().right;
-      const out = [...p.querySelectorAll(".k-insp-row, .k-insp-finding, .k-colorfield-parts > *")]
-        .filter((e) => e.getBoundingClientRect().right > right + 0.5)
-        .map((e) => e.className);
-      return { scroll: p.scrollWidth - p.clientWidth, out };
-    })()`)) as { scroll: number; out: string[] };
-    expect(geo).toEqual({ scroll: 0, out: [] });
+    expect(await narrowCases(a)).toEqual({ cap1: fits, underline: fits, chart: fits });
+    // a name sits over its value: the box starts on the next line
+    const FONT = `[...document.querySelectorAll('${section("inspector.content")} .k-insp-row--named')].find((r) => r.querySelector(".k-insp-name")?.textContent === "Font")`;
+    await select(a, ["cap1"]);
+    await a.waitFor(`!!${FONT}`, { label: "Font" });
+    expect(
+      await a.ui(
+        `${FONT}.querySelector("select").getBoundingClientRect().top >= ${FONT}.querySelector(".k-insp-name").getBoundingClientRect().bottom - 0.5`,
+      ),
+    ).toBe(true);
   });
 
   it("a list's items: Add Item appends the default, the ⋯ menu moves and removes; each one change of yours (I3)", async () => {

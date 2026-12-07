@@ -91,11 +91,13 @@ function NameCell({ id, name, tip }: { id: string; name: Text<"label">; tip?: Te
   const cut = useIsCut(ref, [name]);
   const title = tip ?? (name as unknown as Text<"tooltip">);
   return (
-    <Tooltip title={title} disabled={!cut && tip === undefined} describe={false}>
-      <span ref={ref} id={id} className="k-insp-name">
-        {name}
-      </span>
-    </Tooltip>
+    <span className="k-insp-namecell">
+      <Tooltip title={title} disabled={!cut && tip === undefined} describe={false}>
+        <span ref={ref} id={id} className="k-insp-name">
+          {name}
+        </span>
+      </Tooltip>
+    </span>
   );
 }
 

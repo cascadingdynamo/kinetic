@@ -1295,8 +1295,9 @@ textarea {
   --k-num-box-edges: calc(var(--k-space-2) + 2 * var(--k-space-1) + 2 * var(--k-line-w));
   --k-num-box-w: calc(var(--k-inline-num-ch) * 1ch + var(--k-num-unit-w) + var(--k-num-box-edges));
   display: inline-grid;
-  /* the name gives way first when the room is short (review I2): it ends in … */
-  grid-template-columns: minmax(0, var(--k-num-name-w)) var(--k-num-box-w);
+  /* the name gives way first when the room is short (review I2): it ends in …, never shorter
+     than --k-num-name-min-w (R3); narrower than that, it stacks (below) */
+  grid-template-columns: minmax(var(--k-num-name-min-w), var(--k-num-name-w)) var(--k-num-box-w);
   align-items: center;
   gap: var(--k-space-2);
   width: auto;
@@ -1429,7 +1430,7 @@ textarea {
 }
 .k-colorfield > :first-child {
   flex: 0 1 var(--k-num-name-w);
-  min-width: 0;
+  min-width: var(--k-num-name-min-w);
 }
 .k-colorfield-parts {
   display: flex;
@@ -2352,7 +2353,7 @@ button.k-status-item:hover {
 }
 .k-fold-title {
   overflow: hidden;
-  min-width: 0;
+  min-width: var(--k-fold-title-min-w);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -2361,6 +2362,36 @@ button.k-status-item:hover {
   display: inline-flex;
   flex: none;
   align-items: center;
+}
+
+/* ---------- Narrow containers (InlineNumber, ColorField) ---------- */
+
+/* A narrow container (a docked Inspector at 200% Interface Size: under 31ch, where a name at its
+   least, a box and a badge slot no longer fit on one line) stacks each field's name over its box,
+   the box at the start. A fixed width, so a field changes only when its container is resized,
+   never while it is edited (review R3). The container is the panel that holds the fields
+   (`container-type: inline-size`). After the fields' own rules, so it wins over them. */
+@container (max-width: 31ch) {
+  .k-inline-num--field:not(.k-inline-num--compact) {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 0;
+  }
+  .k-inline-num--field:not(.k-inline-num--compact) .k-inline-num-box {
+    justify-self: start;
+  }
+  .k-colorfield > :first-child {
+    flex-basis: 100%;
+  }
+  /* the parts take the row under the name: the swatch and the hex box on one line, the alpha
+     under them */
+  .k-colorfield-parts {
+    flex-basis: 100%;
+    min-width: 0;
+  }
+  .k-colorfield-hex {
+    flex-basis: calc(100% - var(--k-num-field-h) - var(--k-space-2));
+    min-width: 0;
+  }
 }
 
 /* ---------- Kit showcase (#kit) ---------- */
