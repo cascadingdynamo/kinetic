@@ -202,7 +202,11 @@ describe("the Inspector", () => {
   });
 
   it("several clips show the mixed mark, and a typed value sets them all as one Undo step", async () => {
-    const { a, file } = await openCopy();
+    // two different durations, so Undo must give each clip its own back
+    const { a, file } = await openCopy((doc) => {
+      for (const t of doc.tracks as { clips: Record<string, unknown>[] }[])
+        for (const c of t.clips) if (c.id === "cap2") c.duration = 45;
+    });
     await select(a, ["cap1", "cap2"]);
     await a.waitFor(`!!${numberInput("inspector.clip", "Duration")}`, { label: "Duration" });
     // different starts: the mixed mark, named so
@@ -221,6 +225,10 @@ describe("the Inspector", () => {
         `document.querySelectorAll('${section("inspector.clip")} .k-insp-row--named').length`,
       ),
     ).toBe(0);
+    await a.whenSettled();
+    const durations = () => [clipOf(file, "cap1").duration, clipOf(file, "cap2").duration];
+    const was = durations();
+    expect(was[0]).not.toBe(was[1]);
     const before = (await a.ui(`${T}.history.entries().length`)) as number;
     await typeInto(a, "inspector.clip", "Duration", "1");
     await a.waitFor(`${T}.history.entries().length === ${before + 1}`, { label: "one entry" });
@@ -229,10 +237,11 @@ describe("the Inspector", () => {
     await select(a, ["cap1"]);
     await a.waitFor(`!${COUNT}`, { label: "no count for one clip" });
     // one second at 30 fps, each clip from its own start
-    expect([clipOf(file, "cap1").duration, clipOf(file, "cap2").duration]).toEqual([30, 30]);
+    expect(durations()).toEqual([30, 30]);
     await a.ui(`${T}.history.undo()`);
     await a.whenSettled();
-    expect([clipOf(file, "cap1").duration, clipOf(file, "cap2").duration]).not.toEqual([30, 30]);
+    // each clip gets its own duration back, exactly (R10)
+    expect(durations()).toEqual(was);
   });
 
   it("two captions' different text shows the mixed mark; typing sets both, one entry (C1)", async () => {
@@ -525,6 +534,11 @@ export default defineComponent<{ on: boolean; mode: string; font: string }>({
     await a.whenSettled();
     expect(volumes()).toEqual([1.9, 0.41]);
     press(a, "Escape");
+    // both steps were one entry: one Undo gives each clip its own value back, exactly (R10)
+    expect(await a.ui(`${T}.history.entries().length`)).toBe(n + 1);
+    await a.ui(`${T}.history.undo()`);
+    await a.whenSettled();
+    expect(volumes()).toEqual([2, 0.5]);
   });
 
   it("folds: a header folds its section; Alt folds them all, the clicked header stays put; each kind remembers", async () => {
