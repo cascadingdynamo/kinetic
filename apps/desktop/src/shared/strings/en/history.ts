@@ -117,7 +117,7 @@ export const history = {
   "history.op.removeKeyframeOf": {
     text: "{count, plural, one {Remove {value} Keyframe} other {Remove # {value} Keyframes}}",
     slot: "label",
-    note: "History row: keyframes of one value were removed. {value}: the value's name ('Opacity', a component's prop by its title, 'Vertical Offset', or an effect's, 'Blur of Shadow'); {count}: how many keyframes.",
+    note: "History row: keyframes of one value were removed. {value}: the value's name ('Opacity', a component's prop by its title, 'Offset Y', or an effect's, 'Blur of Shadow'); {count}: how many keyframes.",
   },
   "history.op.removeModifier": {
     text: "Remove Modifier",
@@ -142,12 +142,12 @@ export const history = {
   "history.op.animate": {
     text: "Animate {value}",
     slot: "label",
-    note: "History row: a value became keyframed (animated). {value}: the value's name ('Opacity', a component's prop by its title, 'Vertical Offset', or an effect's, 'Blur of Shadow').",
+    note: "History row: a value became keyframed (animated). {value}: the value's name ('Opacity', a component's prop by its title, 'Offset Y', or an effect's, 'Blur of Shadow').",
   },
   "history.op.stopAnimating": {
     text: "Stop Animating {value}",
     slot: "label",
-    note: "History row: a keyframed value became one fixed value again. {value}: the value's name ('Opacity', a component's prop by its title, 'Vertical Offset', or an effect's, 'Blur of Shadow').",
+    note: "History row: a keyframed value became one fixed value again. {value}: the value's name ('Opacity', a component's prop by its title, 'Offset Y', or an effect's, 'Blur of Shadow').",
   },
   "history.op.setClipGroup": {
     text: "Change Group",
@@ -167,7 +167,7 @@ export const history = {
   "history.op.setKeyframeOf": {
     text: "{count, plural, one {Change {value} Keyframe} other {Change # {value} Keyframes}}",
     slot: "label",
-    note: "History row: keyframes of one value were added or changed. {value}: the value's name ('Opacity', a component's prop by its title, 'Vertical Offset', or an effect's, 'Blur of Shadow'); {count}: how many keyframes.",
+    note: "History row: keyframes of one value were added or changed. {value}: the value's name ('Opacity', a component's prop by its title, 'Offset Y', or an effect's, 'Blur of Shadow'); {count}: how many keyframes.",
   },
   "history.op.setModifierEnabled": {
     text: "Turn Modifiers Off and On",
@@ -192,7 +192,7 @@ export const history = {
   "history.op.setProp": {
     text: "Change {value}",
     slot: "label",
-    note: "History row: one of a clip's values changed. {value}: the value's name: Kinetic's own ('Opacity', 'X Position'), a component's prop by the title its component declares ('Vertical Offset'), or an effect's ('Blur of Shadow').",
+    note: "History row: one of a clip's values changed. {value}: the value's name: Kinetic's own ('Opacity', 'X Position'), a component's prop by the title its component declares ('Offset Y'), or an effect's ('Blur of Shadow').",
   },
   "history.op.setProps": {
     text: "{count, plural, one {Change # Value} other {Change # Values}}",
@@ -227,7 +227,7 @@ export const history = {
   "history.op.changeValue": {
     text: "Change {value}",
     slot: "label",
-    note: "History row: a save from another process (an AI agent's kinetic apply without its own words, or another program) that changed one value. {value}: the value's name ('Opacity', 'Vertical Offset', 'Video Settings'). Entry names hold no quotes: the sentences that embed them quote them.",
+    note: "History row: a save from another process (an AI agent's kinetic apply without its own words, or another program) that changed one value. {value}: the value's name ('Opacity', 'Offset Y', 'Video Settings'). Entry names hold no quotes: the sentences that embed them quote them.",
   },
   "history.op.changeTiming": {
     text: "Change Timing of {clip}",

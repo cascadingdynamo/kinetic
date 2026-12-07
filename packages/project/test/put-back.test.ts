@@ -175,6 +175,7 @@ const ROWS: Record<string, Broken[] | string> = {
   reorderTracks: "reorders: its undo puts the same tracks back in the old order",
   moveModifier: "moves a modifier: its undo moves it back, as it was",
   setModifierEnabled: "its undo is restoreMembers, covered by removeModifier's only-modifier row",
+  setAudioClip: "its undo is restoreMembers, covered by removeModifier's only-modifier row",
   updateSettings:
     "its undo is restoreMembers of the settings (removeModifier's row covers it), or restoreTiming",
   restoreTiming:

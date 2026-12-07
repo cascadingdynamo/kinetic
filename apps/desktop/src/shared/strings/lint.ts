@@ -610,6 +610,23 @@ export const LINT_OPT_OUTS: LintOptOuts = {
     rule: "no-words",
     reason: "A unit symbol (%), like the px and em after the Inspector's other number fields.",
   },
+  "inspector.field.finding": {
+    rule: "no-words",
+    reason:
+      "Only joins a finding's reviewed severity word and its message, as checks.row.name does; a language can change the colon or the order.",
+  },
+  "inspector.unit.deg": {
+    rule: "no-words",
+    reason: "A unit symbol (°) after an Inspector number, like kit.colorField.alphaUnit.",
+  },
+  "inspector.unit.percent": {
+    rule: "no-words",
+    reason: "A unit symbol (%) after an Inspector number, like kit.colorField.alphaUnit.",
+  },
+  "inspector.unit.times": {
+    rule: "no-words",
+    reason: "A unit symbol (×) after an Inspector number, like kit.colorField.alphaUnit.",
+  },
   "checks.row.name": {
     rule: "no-words",
     reason:

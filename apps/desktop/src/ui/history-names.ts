@@ -12,7 +12,7 @@ import type { OperationCall, Touched } from "@kinetic/project";
 import type { ProjectChangeBy as ChangeBy } from "../shared/bridge.js";
 import { agentOf, DEFAULT_AGENT } from "../shared/change-by.js";
 import type { ComponentTable } from "../shared/component-table.js";
-import { listText, type StringKey, t, type UiText, userText } from "../shared/strings/index.js";
+import { en, listText, type StringKey, t, type UiText, userText } from "../shared/strings/index.js";
 
 /**
  * What names an entry: who made it and what it did (the fields of `history.ts`'s `Entry` it reads,
@@ -21,7 +21,10 @@ import { listText, type StringKey, t, type UiText, userText } from "../shared/st
 export interface Named {
   readonly by: ChangeBy;
   readonly calls: readonly OperationCall[];
-  readonly label?: StringKey;
+  /** Kinetic's strings key or an extension's (`<owner>.<key>`). */
+  readonly label?: string;
+  /** The label's English text kept when it was recorded: names it once its extension stopped. */
+  readonly labelText?: string;
   readonly title?: string;
   /** The values it changed: what names a save from another process (`kinetic apply`), which
       has no calls. */
@@ -46,6 +49,10 @@ export interface NameSource {
   readonly earlier?: readonly unknown[];
   readonly components?: ComponentTable | null;
   readonly settingTitle?: (id: string) => string | undefined;
+  /** A label key's text in the current language, Kinetic's or a running extension's (the page
+      gives the extension host's `extensionText`); undefined when no one has it. Without it, only
+      Kinetic's own keys have text. */
+  readonly keyText?: (key: string) => string | undefined;
 }
 
 type Obj = Record<string, unknown>;
@@ -143,7 +150,7 @@ function modifierNamed(
 
 /**
  * A clip value's name by its path in a value operation's payload: a transform key by its name
- * ("Opacity"), a component prop by the title its component declares ("Vertical Offset"), a
+ * ("Opacity"), a component prop by the title its component declares ("Offset Y"), a
  * modifier's prop by its title with the modifier's type ("Blur of Shadow"). The prop's key or the
  * modifier's id only when the clip or its definition can't be found. Undefined for a path of
  * another shape.
@@ -262,18 +269,37 @@ const OP_NAMES: Record<
   updateSettings: () => t("history.op.updateSettings"),
 };
 
+/** Kinetic's own text for `key`, or undefined for a key that isn't Kinetic's. */
+const kineticKeyText = (key: string): string | undefined =>
+  Object.hasOwn(en, key) ? t(key as StringKey) : undefined;
+
 /**
- * How the History names an entry: an agent's own words (`title`), else its label, else what its
+ * An entry's own name, before its calls are read: an agent's own words (`title`), else its
+ * label's text in the current language (`keyText`: Kinetic's or a running extension's key), else
+ * the label's English text kept when it was recorded (the extension stopped and its strings
+ * went). Undefined: no name of its own. `historyLabel` in the extension host is this with the
+ * host's `extensionText`.
+ */
+export function labelName(
+  e: Pick<Named, "title" | "label" | "labelText">,
+  keyText: (key: string) => string | undefined = kineticKeyText,
+): string | undefined {
+  if (e.title !== undefined) return e.title;
+  if (e.label === undefined) return undefined;
+  return keyText(e.label) ?? e.labelText;
+}
+
+/**
+ * How the History names an entry: its own name (`labelName`), else what its
  * calls did (one kind by its name, naming the value when they all changed one, several kinds by
  * how many changes), else, for a save from another process (no calls: an agent's
  * `kinetic apply`, or another program's), what it touched (`savedName`), else plainly. Names come
  * from the document before the change (`Named.before`), then `src`'s. The one place a row's name comes
- * from (the Inspector branch's `historyLabel` takes over the first two steps when it merges:
- * extension labels and their kept English text).
+ * from.
  */
 export function entryName(e: Named, src: NameSource = {}): UiText {
-  if (e.title !== undefined) return userText(e.title);
-  if (e.label !== undefined) return t(e.label);
+  const own = labelName(e, src.keyText);
+  if (own !== undefined) return userText(own);
   const s = fromBefore(e, src);
   const types = new Set(e.calls.map((c) => c.type));
   if (types.size > 1) return t("history.op.several", { count: e.calls.length });

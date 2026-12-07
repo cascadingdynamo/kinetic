@@ -853,7 +853,8 @@ describe("what an undo writes decides its conflicts (fix round 1)", () => {
       draw: () => {},
     });
     table = new Map([["Box", Box]]);
-    h.setPageComponents(table);
+    // the same module instance the history reads (the modules were reset for this test)
+    (await import("../../src/ui/page-components.js")).setPageComponents(table);
     openWith((c) => {
       c.component = "Box";
       c.props = { o: { a: 1, b: 1 } };
@@ -973,6 +974,83 @@ describe("the optimistic view never waits for an answer (fix round 1)", () => {
     expect(shown().tracks[0]?.clips[2]?.id).toBe(first);
     await h.commitGesture(g, { by: "you" });
     expect(disk().tracks[0]?.clips[2]?.id).toBe(first);
+  });
+});
+
+describe("applyBatchResult: a batch that answers the shared shapes (Task 30)", () => {
+  beforeEach(open);
+  const toasts = () => store.useStore.getState().toasts;
+
+  it("answers the ChangeResult of a written change, recorded as its author", async () => {
+    const r = await h.applyBatchResult([move("c1", 50)], { by: "extension:ext" });
+    expect(r).toMatchObject({
+      ok: true,
+      result: { applied: 1, changed: [{ id: "c1", name: "c1" }], created: [] },
+    });
+    expect(clip(disk(), "c1").from).toBe(50);
+    expect(h.historyEntries().map((e) => [e.by, e.track])).toEqual([["extension:ext", "you"]]);
+  });
+
+  it("names what it created, with the ids main wrote", async () => {
+    const r = await h.applyBatchResult(
+      [
+        {
+          type: "addClip",
+          payload: { track: "t1", clip: { component: "Rect", from: 100, duration: 5, props: {} } },
+        },
+      ],
+      { by: "extension:ext" },
+    );
+    if (!r.ok) throw new Error(r.refusal.message);
+    const made = r.result.created.map((x) => x.id);
+    expect(made).toHaveLength(1);
+    expect(disk().tracks[0]?.clips.map((c) => c.id)).toContain(made[0]);
+  });
+
+  it("a change refused on the page never reaches main: its refusal, no toast, no entry", async () => {
+    const r = await h.applyBatchResult([move("nope", 5)], { by: "extension:ext" });
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.refusal.code).toBe("clip.notFound");
+    expect(calls).toEqual([]);
+    expect(toasts()).toEqual([]);
+    expect(h.historyEntries()).toHaveLength(0);
+    expect(clip(shown(), "c1").from).toBe(0);
+  });
+
+  it("in a batch, the refusal says which call (from 0)", async () => {
+    const r = await h.applyBatchResult([move("c1", 50), move("nope", 5)], {
+      by: "extension:ext",
+    });
+    expect(r).toMatchObject({ ok: false, refusal: { code: "clip.notFound", index: 1 } });
+    if (!r.ok) expect(r.refusal.message).toMatch(/^Change 2 of 2 \(moveClip\)/);
+    expect(clip(shown(), "c1").from).toBe(0);
+  });
+
+  it("main's refusal: its key as the code and its reason as the message", async () => {
+    refuseNext = { key: "project.write.hasErrors" };
+    const r = await h.applyBatchResult([move("c1", 50)], { by: "extension:ext" });
+    expect(r).toEqual({
+      ok: false,
+      refusal: { code: "project.write.hasErrors", message: "refused for the test" },
+    });
+    expect(clip(shown(), "c1").from).toBe(0);
+  });
+
+  it("a batch that changes nothing: applied, nothing to verify, no entry", async () => {
+    const r = await h.applyBatchResult([move("c1", 0)], { by: "extension:ext" });
+    expect(r).toMatchObject({
+      ok: true,
+      result: { applied: 1, changed: [], verify: { kind: "none" } },
+    });
+    expect(h.historyEntries()).toHaveLength(0);
+  });
+
+  it("a change the disk kept unsaved still answers its result", async () => {
+    refuseNext = { key: "project.write.diskFull" };
+    const r = await h.applyBatchResult([move("c1", 50)], { by: "extension:ext" });
+    expect(r).toMatchObject({ ok: true, result: { changed: [{ id: "c1" }] } });
+    expect(h.unsavedCount()).toBe(1);
   });
 });
 
@@ -1180,12 +1258,13 @@ describe("the conflict question names both edits (copy round, release 3)", () =>
     });
   });
 
-  it("the History renders again when the component table arrives: rows name props by its titles (re-review N1)", () => {
+  it("the History renders again when the component table arrives: rows name props by its titles (re-review N1)", async () => {
+    const pc = await import("../../src/ui/page-components.js");
     const heard = vi.fn();
     const off = h.subscribeHistory(heard);
-    h.setPageComponents(new Map());
+    pc.setPageComponents(new Map());
     expect(heard).toHaveBeenCalledTimes(1);
-    h.setPageComponents(h.pageComponents());
+    pc.setPageComponents(pc.pageComponents());
     expect(heard).toHaveBeenCalledTimes(1);
     off();
   });

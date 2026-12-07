@@ -65,6 +65,7 @@ export {
 export { type RestoreValuePayload, restoreValue } from "./restore-value.js";
 export { type RestoreValuesPayload, restoreValues, valueUndoCall } from "./restore-values.js";
 export { type SetAnimatedPayload, setAnimated } from "./set-animated.js";
+export { type SetAudioClipPayload, setAudioClip } from "./set-audio-clip.js";
 export { type SetClipGroupPayload, setClipGroup } from "./set-clip-group.js";
 export { type SetClipMetaPayload, setClipMeta } from "./set-clip-meta.js";
 export { type SetKeyframePayload, setKeyframe } from "./set-keyframe.js";

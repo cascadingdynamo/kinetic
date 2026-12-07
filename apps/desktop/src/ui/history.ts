@@ -45,6 +45,8 @@
  * history lasts while the project is open (`clearHistory` on open and close).
  */
 import {
+  type ChangeResult,
+  changeResult,
   clashesWith,
   createOperationContext,
   isShiftMarker,
@@ -52,7 +54,9 @@ import {
   moveStartsBy,
   movesOnly,
   type OperationCall,
+  type OperationProblem,
   type ProjectDoc,
+  type Refusal,
   rebaseCalls,
   recordingContext,
   applyBatch as runOnDoc,
@@ -72,7 +76,6 @@ import type {
   ProjectOutsideChange,
   ProjectPayload,
 } from "../shared/bridge.js";
-import type { ComponentTable } from "../shared/component-table.js";
 import {
   keepsChange,
   type ProjectWriteProblem,
@@ -90,6 +93,7 @@ import {
 } from "./history-names.js";
 import { notifyAll } from "./listeners.js";
 import { appendOutput } from "./output/log.js";
+import { pageComponents, setPageComponents, subscribePageComponents } from "./page-components.js";
 import { allProblems, useStore } from "./store.js";
 
 export type Unregister = () => void;
@@ -107,6 +111,10 @@ export type Track = "you" | "others";
 export const trackOf = (by: ChangeBy): Track =>
   by === "outside" || by.startsWith("agent:") ? "others" : "you";
 
+/** A batch's track: the one its caller decided (an extension's: whether the user started it,
+    `extension-host/user-action.ts`), else by who made it. */
+const trackOfBatch = (o: Pick<BatchOptions, "by" | "track">): Track => o.track ?? trackOf(o.by);
+
 /** The file's bytes before and after a write, as main hashed them (`ProjectWriteExact`). */
 type Exact = { before: string; after: string };
 
@@ -123,6 +131,9 @@ export interface Entry {
   by: ChangeBy;
   track: Track;
   label?: StringKey;
+  /** The label's English text when it was recorded: an extension's strings go when it stops, and
+      its entries stay readable (`historyLabel`). */
+  labelText?: string;
   /** An agent's own words for its change (a `kinetic apply` batch's label), shown as written. */
   title?: string;
   /** Another process saved it (another program, or an agent's `kinetic apply`): its undo puts the
@@ -149,11 +160,16 @@ export interface Entry {
 export interface BatchOptions {
   by: ChangeBy;
   label?: StringKey;
+  /** The label's English text, kept on the entry (`Entry.labelText`). */
+  labelText?: string;
   /** The gesture this batch ends (`beginGesture`). */
   gesture?: GestureId;
   /** A key naming the target of a repeated change (a nudge, a typed step): the same key on the
       same track within `MERGE_WINDOW_MS` joins the previous entry. */
   merge?: string;
+  /** Its track, when the caller decides it (`trackOf(by)` otherwise): an extension's batch is
+      yours only when the user started it. */
+  track?: Track;
 }
 
 /** What Undo asks when the other track changed the same values since (`setConflictChooser`). */
@@ -296,8 +312,6 @@ let queue: Promise<unknown> = Promise.resolve();
 const listeners = new Set<() => void>();
 const appliedListeners = new Set<(call: OperationCall) => void>();
 let chooser: ConflictChooser = async () => false;
-/** The props the open project's components declare (the Preview's worker), as main has them. */
-let components: ComponentTable | null = null;
 
 /** A batch the page shows that main hasn't answered yet. */
 interface Pending {
@@ -307,6 +321,17 @@ interface Pending {
       it, main decides). */
   before: ProjectDoc | undefined;
   after: ProjectDoc | undefined;
+  /** Why the page's own run refused it (`after` absent), when it could run it at all. */
+  problem?: OperationProblem;
+  /** Main refused it (not a disk error kept unsaved): its problem and English reason. */
+  refused?: {
+    problem: ProjectWriteProblem;
+    reason?: string;
+    /** In a batch of several: which call main refused. */
+    at?: { index: number };
+    /** The refused call's own refusal, when the change itself was refused. */
+    refusal?: Refusal;
+  };
 }
 /** The document main has, as far as the page knows (the last payload, plus each answered write). */
 let base: ProjectDoc | undefined;
@@ -362,7 +387,10 @@ function changed(): void {
   notifyAll(listeners, "history");
 }
 
-const ctx = () => createOperationContext(components);
+// rows name props by their components' titles: named again when the table arrives (re-review N1)
+subscribePageComponents(changed);
+
+const ctx = () => createOperationContext(pageComponents());
 const isDoc = (v: unknown): v is ProjectDoc =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
@@ -508,6 +536,7 @@ function runOptimistic(calls: OperationCall[], ids: readonly string[] = []): Pen
     ids: rec.ids,
     before,
     after: r && !("problem" in r) ? r.doc : undefined,
+    ...(r && "problem" in r ? { problem: r } : {}),
   };
   pending.push(p);
   show();
@@ -576,6 +605,12 @@ async function write(
       return { kept: r.problem };
     }
     if (mine === era) settle(p, false);
+    p.refused = {
+      problem: r.problem,
+      ...(r.reason !== undefined ? { reason: r.reason } : {}),
+      ...(r.at !== undefined ? { at: { index: r.at.index } } : {}),
+      ...(r.refusal !== undefined ? { refusal: r.refusal } : {}),
+    };
     // a refused change is named as its row would be; an undo's or redo's calls name nothing
     sayWriteProblem(
       r.problem,
@@ -604,7 +639,7 @@ function record(
   at: number,
   before: unknown,
 ): void {
-  const track = trackOf(o.by);
+  const track = trackOfBatch(o);
   const last = undoStack(track).at(-1);
   if (
     o.merge !== undefined &&
@@ -646,6 +681,7 @@ function record(
     by: o.by,
     track,
     ...(o.label ? { label: o.label } : {}),
+    ...(o.labelText !== undefined ? { labelText: o.labelText } : {}),
     target: "project",
     touched: w.touched,
     before: namesBefore(before, calls, w.touched),
@@ -662,6 +698,7 @@ const namedOf = (e: Entry): Named => ({
   calls: e.calls,
   touched: e.touched,
   ...(e.label ? { label: e.label } : {}),
+  ...(e.labelText !== undefined ? { labelText: e.labelText } : {}),
   ...(e.title ? { title: e.title } : {}),
   ...(e.before !== undefined ? { before: e.before } : {}),
 });
@@ -732,18 +769,71 @@ export function recordOutside(c: ProjectOutsideChange): void {
   deliverHeld();
 }
 
+/** What a batch came to (`runBatch`): done, with the page's run of it and what main says it
+    touched (none: nothing changed; undefined: kept unsaved, or the page couldn't run it), or
+    refused (`refusal` absent: the change was asked after a project closed). */
+type Outcome =
+  | { ok: true; shown?: Pending; touched?: Touched[] }
+  | { ok: false; refusal?: BatchRefusal };
+
+/** A refusal of a batch: the operation's own (with `index`, which call, from 0, in a batch of
+    several), or main's (`code` its problem's key). */
+export type BatchRefusal = Refusal & { index?: number };
+
+/** What `applyBatchResult` answers: the shared `ChangeResult`, or the refusal. */
+export type BatchResult = { ok: true; result: ChangeResult } | { ok: false; refusal: BatchRefusal };
+
 /**
  * Applies a batch, all or nothing, as one write and one entry (none when it changes nothing).
  * Resolves false when it was refused. With `gesture`, it ends that gesture.
  */
-export function applyBatch(calls: OperationCall[], o: BatchOptions): Promise<boolean> {
+export async function applyBatch(calls: OperationCall[], o: BatchOptions): Promise<boolean> {
+  return (await runBatch(calls, o, false)).ok;
+}
+
+/**
+ * `applyBatch` for a caller that wants the agent-facing shapes (the extension API, ax.md): the
+ * shared `ChangeResult`, or the `Refusal`. A change the page's own run refuses is refused here,
+ * without asking main and without a toast (the caller handles it); main's refusals still toast,
+ * as they are about the file or the disk. A change the disk kept unsaved answers its result.
+ */
+export async function applyBatchResult(
+  calls: OperationCall[],
+  o: Omit<BatchOptions, "gesture">,
+): Promise<BatchResult> {
+  const r = await runBatch(calls, o, true);
+  if (!r.ok) return { ok: false, refusal: r.refusal ?? NO_PROJECT };
+  const before = r.shown?.before;
+  const after = r.shown?.after;
+  if (!before || !after) return { ok: false, refusal: NO_PROJECT };
+  return { ok: true, result: changeResult(before, after, calls, ctx(), r.touched) };
+}
+
+/** No project is open (or it closed while the batch waited). */
+export const NO_PROJECT: BatchRefusal = {
+  code: "project.none",
+  message: "No project is open, so nothing was changed",
+};
+
+/** The refusal of a batch the page's own run refused. */
+function pageRefusal(p: OperationProblem): BatchRefusal {
+  return {
+    ...p.refusal,
+    message: p.problem,
+    ...(p.at !== undefined ? { index: p.at.index } : {}),
+  };
+}
+
+/** `strict`: refuse a change the page's own run refuses (or can't run: no document yet) without
+    asking main, as `applyBatchResult` does. */
+function runBatch(calls: OperationCall[], o: BatchOptions, strict: boolean): Promise<Outcome> {
   if (gesture && gesture.id !== o.gesture) endGestureFirst();
   // the gesture's ids go with its commit, so the write makes the ids the preview showed
   const ids = o.gesture !== undefined && gesture?.id === o.gesture ? gesture.ids : [];
   if (o.gesture !== undefined && gesture?.id === o.gesture) setGesture(undefined);
   if (calls.length === 0) {
     show();
-    return Promise.resolve(true);
+    return Promise.resolve({ ok: true });
   }
   const at = Date.now();
   const mine = era;
@@ -751,42 +841,65 @@ export function applyBatch(calls: OperationCall[], o: BatchOptions): Promise<boo
   // never shows the document from before the drag between its last preview and its commit
   // (behind an undo or redo still queued, whose effect isn't known yet, it shows in turn)
   const early = flipsQueued === 0 ? runOptimistic(calls, ids) : undefined;
-  return enqueue(async () => {
-    if (mine !== era) return false;
+  return enqueue(async (): Promise<Outcome> => {
+    if (mine !== era) return { ok: false };
     const shown = early ?? runOptimistic(calls, ids);
+    if (strict && !shown.after) {
+      settle(shown, false);
+      return { ok: false, refusal: shown.problem ? pageRefusal(shown.problem) : NO_PROJECT };
+    }
     const u: Unsaved = { calls, o, at, seq: clock, shown };
     // a new change on a track ends that track's redo: the kept changes Undo took back too
-    const track = trackOf(o.by);
-    undoneKept = undoneKept.filter((k) => trackOf(k.o.by) !== track);
+    const track = trackOfBatch(o);
+    undoneKept = undoneKept.filter((k) => trackOfBatch(k.o) !== track);
     // while changes are unsaved this one waits behind them, untried, so the order on disk stays;
     // Retry Save, Undo, Redo and the ending write them (never one more ~2 s try of a held file
     // on every edit)
     if (unsaved.length > 0) {
       keep(u);
-      return true;
+      return { ok: true, shown };
     }
     const w = await write(calls, { by: o.by, step: "change" }, mine, shown, ids, keepsChange);
-    if (!w) return false;
-    if (mine !== era) return true;
+    if (!w) {
+      const refused = shown.refused;
+      return {
+        ok: false,
+        ...(refused
+          ? {
+              refusal: {
+                // the operation's own refusal when main has it, else main's problem
+                ...(refused.refusal ?? {
+                  code: refused.problem.key,
+                  message: refused.reason ?? `The change wasn't saved (${refused.problem.key})`,
+                }),
+                ...(refused.at !== undefined ? { index: refused.at.index } : {}),
+              },
+            }
+          : {}),
+      };
+    }
+    // written, then the project closed: still what main did (never "nothing was changed")
+    if (mine !== era)
+      return "kept" in w ? { ok: true, shown } : { ok: true, shown, touched: w.touched };
     if ("kept" in w) {
       // the project became unsaved: the one toast for it (the badge and title show the state),
       // unless the folder is gone and the reload already said so (one toast for one event)
       keep(u);
       if (!(w.kept.key === "project.write.gone" && folderGone())) sayWriteProblem(w.kept);
-      return true;
+      return { ok: true, shown };
     }
     if (w.touched.length > 0) {
       record(calls, w, o, at, shown.before);
       changed();
     }
-    return true;
+    return { ok: true, shown, touched: w.touched };
   });
 }
 
 /** Keeps `u` unsaved: a new change of its track, so the track's undone entries can't be redone
     (as when a change is written, `record`). */
 function keep(u: Unsaved): void {
-  const track = trackOf(u.o.by);
+  const track = trackOfBatch(u.o);
   endRedo(track);
   u.names ??= namesBefore(u.shown.before, u.calls, keptTouched(u));
   unsaved.push(u);
@@ -833,7 +946,7 @@ async function saveUnsaved(mine: number, o: { say: boolean; ask: boolean }): Pro
       if (!o.ask) return false;
       const answer = await chooser({
         kind: "retry",
-        track: trackOf(u.o.by),
+        track: trackOfBatch(u.o),
         others: theirs,
         chosen: [
           {
@@ -841,6 +954,7 @@ async function saveUnsaved(mine: number, o: { say: boolean; ask: boolean }): Pro
             calls: u.calls,
             before: u.names,
             ...(u.o.label ? { label: u.o.label } : {}),
+            ...(u.o.labelText !== undefined ? { labelText: u.o.labelText } : {}),
           },
         ],
         values: sharedValues(mineTouched, theirs),
@@ -854,8 +968,8 @@ async function saveUnsaved(mine: number, o: { say: boolean; ask: boolean }): Pro
         // one, out of order (a later change ends the redo of what came before it)
         unsaved.shift();
         settle(u.shown, false);
-        const track = trackOf(u.o.by);
-        if (!unsaved.some((x) => trackOf(x.o.by) === track))
+        const track = trackOfBatch(u.o);
+        if (!unsaved.some((x) => trackOfBatch(x.o) === track))
           undoneKept.push({ ...u, undoneAt: clock });
         forgetCodeWhenSaved();
         changed();
@@ -1859,13 +1973,13 @@ async function rewind(rw: Rewind, chosen: readonly Entry[], mine: number): Promi
     top of it): Undo takes it back on the page alone. */
 const undoableKept = (track: Track): Unsaved | undefined => {
   const last = unsaved.at(-1);
-  return last && trackOf(last.o.by) === track ? last : undefined;
+  return last && trackOfBatch(last.o) === track ? last : undefined;
 };
 
 /** The newest kept change of `track` Undo took back, when it is the track's next Redo (undone
     after any undone entry). */
 const redoableKept = (track: Track) => {
-  const k = undoneKept.filter((x) => trackOf(x.o.by) === track).at(-1);
+  const k = undoneKept.filter((x) => trackOfBatch(x.o) === track).at(-1);
   const e = redoStack(track).at(-1);
   return k && (!e || (e.undoneSeq ?? 0) <= k.undoneAt) ? k : undefined;
 };
@@ -2053,6 +2167,7 @@ export function redo(track: Track = "you"): Promise<void> {
           calls: k.calls,
           before: k.names,
           ...(k.o.label ? { label: k.o.label } : {}),
+          ...(k.o.labelText !== undefined ? { labelText: k.o.labelText } : {}),
         };
         useStore.getState().toast(redoRefusedText(kept, since, names()), "bad");
         return;
@@ -2122,7 +2237,7 @@ function redoRefused(e: Entry, l: Later): void {
     until the app adds setting titles (`setNameSource`, from `commands/defaults.ts`). */
 const pageDocNames = (): NameSource => ({
   doc: useStore.getState().project?.load.project,
-  components,
+  components: pageComponents(),
 });
 let names: () => NameSource = pageDocNames;
 
@@ -2132,11 +2247,6 @@ export function setNameSource(fn: () => NameSource): Unregister {
   return () => {
     if (names === fn) names = pageDocNames;
   };
-}
-
-/** The open project's component table as the page has it (null: none, or they didn't build). */
-export function pageComponents(): ComponentTable | null {
-  return components;
 }
 
 /** Sets what Undo asks when the other track changed the same values (the app wires the kit's
@@ -2175,7 +2285,7 @@ export function canUndoEntries(): boolean {
 export function canRedo(track: Track = "you"): boolean {
   if (redoableKept(track)) return true;
   // a kept change of this track ends its redo once written, as a saved one does now
-  return redoStack(track).length > 0 && !unsaved.some((u) => trackOf(u.o.by) === track);
+  return redoStack(track).length > 0 && !unsaved.some((u) => trackOfBatch(u.o) === track);
 }
 
 /**
@@ -2217,7 +2327,7 @@ export function clearHistory(): void {
   held = undefined;
   const g = gesture;
   setGesture(undefined);
-  components = null;
+  setPageComponents(null);
   changed();
   g?.onCancel?.();
 }
@@ -2235,15 +2345,6 @@ export function subscribeHistory(fn: () => void): Unregister {
 export function onOperationApplied(fn: (call: OperationCall) => void): Unregister {
   appliedListeners.add(fn);
   return () => appliedListeners.delete(fn);
-}
-
-/** The open project's component table (the Preview publishes it after each load), for the page's
-    own run of each change; null: none (they didn't build). */
-export function setPageComponents(table: ComponentTable | null): void {
-  if (table === components) return;
-  components = table;
-  // rows name props by their components' titles: named again with the table (re-review N1)
-  changed();
 }
 
 // ---- payloads ----

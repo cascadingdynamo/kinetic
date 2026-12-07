@@ -88,6 +88,16 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/ui/panels/timeline/model/model.ts: mergeRuns":
     "halves the list of tracks each call: log2 of the track count deep",
   "apps/desktop/src/ui/look/kit/Menu.tsx: flat": "the app's own menus",
+  "apps/desktop/src/ui/look/kit/Menu.tsx: filterEntries": "the app's own menus",
+  "apps/desktop/src/ui/panels/inspector/inspector-model.ts: hasKeys": GATED(
+    "a clip's values in the project document (parseProjectText)",
+  ),
+  "apps/desktop/src/ui/panels/inspector/inspector-model.ts: itemDefault":
+    "a prop definition from the component table, which caps it at 8 levels",
+  "apps/desktop/src/ui/panels/inspector/inspector-model.ts: withMember":
+    "a member path from a prop definition (the component table caps it at 8 levels)",
+  "packages/engine/src/props.ts: checkWords":
+    "a component's prop definitions, checked by checkPropDef",
   "apps/desktop/src/shared/safe-zones/builtins.ts: deepFreeze": "built-in constants",
   "apps/desktop/src/ui/layout/validate.ts: walk": GATED(
     "a saved layout (settings and state: checkPlainJson, parseJsonText)",

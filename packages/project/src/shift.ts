@@ -202,6 +202,8 @@ export const REBASE: Readonly<Record<string, Rule>> = {
   restorePref: "frameless",
   setClipMeta: "frameless",
   setClipGroup: "frameless",
+  // an audio clip's volume (a plain number, never keyed) and its asset (#304)
+  setAudioClip: "frameless",
   // takes its clips out (an added track's undo, #282 review I1)
   removeTrack: "takesOut",
   reorderTracks: "frameless",

@@ -103,7 +103,7 @@ describe("entry names use titles, never keys or ids (copy round, fix 1: I1, M1, 
     entryName(entry({ by: "you", seq: 1, calls }), names);
   it("names a component prop by the title its component declares", () => {
     expect(named({ type: "setProp", payload: { clip: "c1", path: ["props", "y"] } })).toBe(
-      "Change Vertical Offset",
+      "Change Offset Y",
     );
     expect(named({ type: "setProp", payload: { clip: "c1", path: ["props", "boxColor"] } })).toBe(
       "Change Box Color",
@@ -176,7 +176,7 @@ describe("an agent's change from kinetic apply (no calls) is named by what it to
   it("one value: Change and the value", () => {
     expect(saved([{ clip: "c1", path: ["transform", "opacity"] }])).toBe("Change Opacity");
     expect(saved([{ clip: "c1", path: ["props", "y"] }], "agent:kinetic apply")).toBe(
-      "Change Vertical Offset",
+      "Change Offset Y",
     );
     expect(saved([{ clip: "c1", path: ["from"] }])).toBe("Change Timing of Title");
     expect(saved([{ path: ["settings", "fps"] }])).toBe("Change Video Settings");
@@ -230,7 +230,7 @@ describe("names come from the document before the change (re-review N1)", () => 
     const now = { doc: WITHOUT_TITLE };
     expect(
       entryName(e([{ type: "setProp", payload: { clip: "c1", path: ["props", "y"] } }]), now),
-    ).toBe("Change Vertical Offset");
+    ).toBe("Change Offset Y");
     expect(
       entryName(
         e([
@@ -322,6 +322,21 @@ describe("entryName", () => {
 
   it("is the entry's label next", () => {
     expect(entryName(entry({ by: "you", seq: 1, label: "command.app.undo" }))).toBe("Undo");
+  });
+
+  it("is an extension's label by its kept English once its strings are gone (historyLabel)", () => {
+    const gone = "ext-gone.action.tidy" as NonNullable<Entry["label"]>;
+    expect(entryName(entry({ by: "you", seq: 1, label: gone, labelText: "Tidy Captions" }))).toBe(
+      "Tidy Captions",
+    );
+  });
+
+  it("is a running extension's label in the language shown, through the source's keyText", () => {
+    const key = "ext-on.action.tidy" as NonNullable<Entry["label"]>;
+    const keyText = (k: string) => (k === key ? "Untertitel aufräumen" : undefined);
+    expect(
+      entryName(entry({ by: "you", seq: 1, label: key, labelText: "Tidy Captions" }), { keyText }),
+    ).toBe("Untertitel aufräumen");
   });
 
   it("else names what its calls do: one kind by its name, several kinds together", () => {

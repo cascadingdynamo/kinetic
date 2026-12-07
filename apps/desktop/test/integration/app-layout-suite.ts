@@ -183,9 +183,8 @@ export const defineLayoutTests = (sizes: readonly (readonly [number, number])[])
       expect(pv.w).toBeGreaterThan(pr.w);
       expect(tl.y).toBeGreaterThanOrEqual(pv.y + pv.h - 1);
       expect(tl.w).toBeGreaterThan(pr.w + pv.w + ins.w - 4); // full width
-      expect(
-        await a.ui("document.querySelector('[data-placeholder=inspector]').textContent"),
-      ).toContain("Not in this version");
+      // every panel of the preset is the real one: no placeholder is left
+      expect(await a.ui("document.querySelectorAll('[data-placeholder]').length")).toBe(0);
       await shot(a, `task-7-edit-${width}x${height}.png`);
     });
 

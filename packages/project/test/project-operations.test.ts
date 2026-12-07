@@ -473,6 +473,7 @@ const LOCKED_CALLS: Record<string, unknown> = {
   moveModifier: { clip: "c3", modifier: "m3", index: 1 },
   setModifierEnabled: { clip: "c3", modifier: "m3", enabled: false },
   removeTrack: { track: "t2" },
+  setAudioClip: { clip: "s1", volume: 0.5 },
   restoreMembers: {
     restore: [{ target: { clip: "c3" }, members: [{ name: "name", value: "x", index: 0 }] }],
   },
@@ -501,10 +502,19 @@ const NO_CLIP_CHANGE: Record<string, string> = {
   replaceDocument: "an outside edit or a snapshot restore: the file is what the user made it",
 };
 
+/** The fixture with its audio track locked too (named so), for the audio clip's operations. */
+const lockedAudio = (): ProjectDoc => {
+  const d = doc();
+  for (const t of d.tracks as Record<string, unknown>[])
+    if (t.id === "a3") Object.assign(t, { locked: true, name: "Locked" });
+  return d;
+};
+const LOCKED_DOCS: Record<string, () => ProjectDoc> = { setAudioClip: lockedAudio };
+
 describe("a locked track", () => {
   for (const [type, payload] of Object.entries(LOCKED_CALLS)) {
     it(`refuses ${type} on its clips, with the lock as the reason`, () => {
-      const r = applyOperation(doc(), { type, payload }, testContext());
+      const r = applyOperation((LOCKED_DOCS[type] ?? doc)(), { type, payload }, testContext());
       expect(r).toMatchObject({
         problem: 'Track "Locked" is locked. Unlock it to change its clips.',
       });

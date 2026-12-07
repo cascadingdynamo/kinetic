@@ -62,19 +62,31 @@ describe("metadata that is wrong is refused when a component or modifier is defi
     expect(propDefProblem(bad)).toMatch(/only a number prop has a unit/);
   });
 
-  it("refuses seconds for time, in the title and in the description", () => {
-    expect(propDefProblem(p.int({ description: "How long, in seconds." }))).toMatch(
-      /measures time in seconds/,
-    );
-    expect(propDefProblem(p.int({ title: "Delay (secs)" }))).toMatch(/measures time in seconds/);
-    expect(propDefProblem(p.number({ description: "Speed in frames per second." }))).toBe(
-      undefined,
-    );
+  it("loads a project component whose words mention seconds (words about content, not units)", () => {
+    const clock = component({
+      hand: p.color({ title: "Hand Color", description: "The color of the seconds hand." }),
+      fade: p.int({ description: "A 1 second fade, in frames.", unit: "frames" }),
+    });
+    expect(clock.name).toBe("M");
   });
 
-  it("refuses an empty title or description", () => {
+  it("refuses an empty title or description, and a word that is not text", () => {
     expect(propDefProblem(p.text({ title: " " }))).toMatch(/title is empty/);
     expect(propDefProblem(p.text({ description: "" }))).toMatch(/description is empty/);
+    expect(propDefProblem({ ...p.text(), meta: { title: 5 } })).toBe("its title must be text");
+  });
+
+  it("names a wrong word as the prop's problem, not as a bad prop definition", () => {
+    expect(() => component({ w: p.number({ unit: "inches" as never }) })).toThrow(
+      'Component "M": prop "w": unit "inches" is not one of:',
+    );
+    expect(() => component({ w: p.text }), "a structural problem keeps its wording").toThrow(
+      'Component "M": prop "w" is not a prop definition (did you write p.text instead of p.text()?)',
+    );
+    const mod = { type: "Glow", summary: "Glows.", apply: () => {} };
+    expect(() => defineModifier({ ...mod, props: { r: p.text({ title: "" }) } })).toThrow(
+      'Modifier "Glow": prop "r": its title is empty',
+    );
   });
 
   it("checks inside lists and objects, naming the path", () => {
@@ -105,6 +117,43 @@ describe("the completeness check (what the guard runs)", () => {
       'Thing: prop "label" has no description',
       'Thing: prop "pair" has no description',
       'Thing: prop "pair.a" has no unit (one of: frames, pixels, degrees, fraction 0–1, percent, place, frames per second, multiplier)',
+    ]);
+  });
+
+  it("walks the fields of a list's item object (the Inspector shows them as rows)", () => {
+    const words = { title: "Rows", description: "The rows." };
+    expect(
+      propMetadataProblems("Thing", {
+        rows: p.list(p.object({ v: p.number({ ...words, unit: "pixels" }), n: p.text() }), words),
+      }),
+    ).toEqual([
+      'Thing: prop "rows.item.n" has no title',
+      'Thing: prop "rows.item.n" has no description',
+    ]);
+  });
+
+  it("refuses seconds for time in a built-in's title, description and summary", () => {
+    expect(
+      propMetadataProblems("Thing", {
+        d: p.int({ title: "Delay (secs)", description: "How long, in seconds.", unit: "frames" }),
+        r: p.number({
+          title: "Rate",
+          description: "Speed in frames per second.",
+          unit: "frames per second",
+        }),
+      }),
+    ).toEqual([
+      'Thing: prop "d": its title measures time in seconds: Kinetic\'s time is whole frames',
+      'Thing: prop "d": its description measures time in seconds: Kinetic\'s time is whole frames',
+    ]);
+    const glow = defineModifier({
+      type: "Glow",
+      summary: "Glows for 2 seconds.",
+      props: {},
+      apply: () => {},
+    });
+    expect(modifierMetadataProblems(glow)).toEqual([
+      'Modifier "Glow": its summary measures time in seconds: Kinetic\'s time is whole frames',
     ]);
   });
 });

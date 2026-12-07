@@ -84,6 +84,10 @@ textarea {
   width: var(--k-icon-lg);
   height: var(--k-icon-lg);
 }
+.k-icon--xl {
+  width: var(--k-icon-xl);
+  height: var(--k-icon-xl);
+}
 
 .k-kbd {
   font-family: var(--k-font);
@@ -549,6 +553,30 @@ textarea {
   color: var(--k-dim);
 }
 /* Choosers. A fixed width: the menu never follows its labels. */
+/* A menu with a filter field (Menu's `filter`): the field stays at the top, only the list
+   scrolls, and its scrollbar's room is always held so filtering never moves the rows sideways. */
+.k-menu--filter {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.k-menu--filter > .k-searchfield {
+  flex: none;
+  margin-bottom: var(--k-space-1);
+}
+/* nothing matches: one quiet line under the field, as the card picker's empty line */
+.k-menu-empty {
+  margin: 0;
+  padding: var(--k-space-1) var(--k-space-2);
+  color: var(--k-faint);
+  font-size: var(--k-text-sm);
+}
+.k-menu--filter > .k-menu-list {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
 .k-menu--chooser {
   width: var(--k-menu-chooser-w);
   min-width: var(--k-menu-chooser-w);
@@ -1142,8 +1170,11 @@ textarea {
 .k-select-wrap {
   position: relative;
   display: flex;
+  min-width: 0;
 }
 .k-select {
+  /* narrower than its longest choice when the room is (review I2): the choice is cut */
+  min-width: 0;
   appearance: none;
   padding-right: var(--k-space-6);
   background-color: var(--k-panel-2);
@@ -1286,7 +1317,9 @@ textarea {
   --k-num-box-edges: calc(var(--k-space-2) + 2 * var(--k-space-1) + 2 * var(--k-line-w));
   --k-num-box-w: calc(var(--k-inline-num-ch) * 1ch + var(--k-num-unit-w) + var(--k-num-box-edges));
   display: inline-grid;
-  grid-template-columns: var(--k-num-name-w) var(--k-num-box-w);
+  /* the name gives way first when the room is short (review I2): it ends in …, never shorter
+     than --k-num-name-min-w (R3); narrower than that, it stacks (below) */
+  grid-template-columns: minmax(var(--k-num-name-min-w), var(--k-num-name-w)) var(--k-num-box-w);
   align-items: center;
   gap: var(--k-space-2);
   width: auto;
@@ -1393,6 +1426,18 @@ textarea {
   cursor: default;
 }
 
+/* ---------- Quiet (look/kit/Quiet.tsx) ---------- */
+/* A switched-off part that stays editable: its words one step down, its boxes as they are; full
+   strength while the pointer or the focus is in it. Colours only, so nothing moves. */
+.k-quiet {
+  display: contents;
+}
+.k-quiet[data-quiet]:not(:hover, :focus-within) {
+  --k-dim: var(--k-quiet-name);
+  --k-text: var(--k-quiet-value);
+  color: var(--k-quiet-value);
+}
+
 /* On a dialog's surface (--k-panel-2, the box's own fill on a panel) the box takes the fill a
    dialog's fields have (`.k-input`: --k-bg, --k-panel disabled), so it is seen there as it is
    in the Inspector: the same component, height, border and corners, its edge where the value
@@ -1409,17 +1454,25 @@ textarea {
 
 /* InlineNumber's field vocabulary: the name column, then swatch, hex box and alpha in one row of
    --k-num-field-h parts, so a colour row is as tall as a number row. */
+/* The name's column, then the parts. Narrow (a docked Inspector, 200% Interface Size), the
+   parts wrap under the name and the alpha under the hex, so nothing scrolls sideways (review I2). */
 .k-colorfield {
-  display: grid;
-  grid-template-columns: var(--k-num-name-w) minmax(0, 1fr);
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--k-space-2);
+  gap: var(--k-space-1) var(--k-space-2);
+}
+.k-colorfield > :first-child {
+  flex: 0 1 var(--k-num-name-w);
+  min-width: var(--k-num-name-min-w);
 }
 .k-colorfield-parts {
   display: flex;
+  flex: 1 1 0;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--k-space-2);
-  min-width: 0;
+  gap: var(--k-space-1) var(--k-space-2);
+  min-width: min-content;
 }
 .k-colorfield-swatch {
   position: relative;
@@ -2115,6 +2168,10 @@ textarea {
   transform: translateX(calc(var(--k-toggle-w) - var(--k-toggle-h)));
   background: var(--k-on-accent);
 }
+/* mixed (several clips, on and off): the thumb in the middle, on neither side */
+.k-toggle[aria-checked="mixed"] .k-toggle-thumb {
+  transform: translateX(calc((var(--k-toggle-w) - var(--k-toggle-h)) / 2));
+}
 .k-toggle:hover .k-toggle-track {
   background: var(--k-line-strong);
 }
@@ -2396,6 +2453,106 @@ button.k-status-item:hover {
   white-space: nowrap;
 }
 
+/* ---------- FoldHeader (look/kit/FoldHeader.tsx) ---------- */
+
+.k-fold {
+  display: flex;
+  align-items: center;
+  min-height: var(--k-control-h);
+  gap: var(--k-space-2);
+  padding-right: var(--k-space-2);
+  background: var(--k-panel-2);
+}
+.k-fold--sub {
+  background: none;
+}
+/* The button is the band (look pick I1 A): its tooltip anchor grows, so the badges and a
+   section's own control sit in one column at the end whatever the title's length. */
+.k-fold > .k-tip-anchor {
+  display: flex;
+  flex: 1;
+  align-self: stretch;
+  min-width: 0;
+}
+/* hovering the button lights the whole band, badges included */
+.k-fold:has(> .k-tip-anchor > .k-fold-btn:hover) {
+  background: var(--k-hover);
+}
+.k-fold--sub .k-fold-btn {
+  font-weight: inherit;
+}
+.k-fold-btn {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  align-self: stretch;
+  min-width: 0;
+  gap: var(--k-space-1);
+  padding: 0 0 0 var(--k-space-2);
+  border: 0;
+  background: none;
+  color: var(--k-text);
+  font: inherit;
+  font-weight: var(--k-weight-strong);
+  text-align: left;
+  cursor: pointer;
+}
+.k-fold-btn:focus-visible {
+  outline: var(--k-focus);
+  outline-offset: calc(var(--k-focus-offset) * -1);
+}
+.k-fold-chevron {
+  display: inline-flex;
+  flex: none;
+  color: var(--k-dim);
+  transition: transform var(--k-dur-fast);
+}
+.k-fold[data-open="false"] .k-fold-chevron {
+  transform: rotate(-90deg);
+}
+.k-fold-title {
+  overflow: hidden;
+  min-width: var(--k-fold-title-min-w);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.k-fold-extra,
+.k-fold-badges {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+}
+
+/* ---------- Narrow containers (InlineNumber, ColorField) ---------- */
+
+/* A narrow container (a docked Inspector at 200% Interface Size: under 31ch, where a name at its
+   least, a box and a badge slot no longer fit on one line) stacks each field's name over its box,
+   the box at the start. A fixed width, so a field changes only when its container is resized,
+   never while it is edited (review R3). The container is the panel that holds the fields
+   (`container-type: inline-size`). After the fields' own rules, so it wins over them. */
+@container (max-width: 31ch) {
+  .k-inline-num--field:not(.k-inline-num--compact) {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 0;
+  }
+  .k-inline-num--field:not(.k-inline-num--compact) .k-inline-num-box {
+    justify-self: start;
+  }
+  .k-colorfield > :first-child {
+    flex-basis: 100%;
+  }
+  /* the parts take the row under the name: the swatch and the hex box on one line, the alpha
+     under them */
+  .k-colorfield-parts {
+    flex-basis: 100%;
+    min-width: 0;
+  }
+  .k-colorfield-hex {
+    flex-basis: calc(100% - var(--k-num-field-h) - var(--k-space-2));
+    min-width: 0;
+  }
+}
+
 /* ---------- Kit showcase (#kit) ---------- */
 
 .k-kit {
@@ -2527,6 +2684,12 @@ button.k-status-item:hover {
 }
 .k-kit-row--top {
   align-items: flex-start;
+}
+.k-kit-fold {
+  display: flex;
+  flex-direction: column;
+  width: var(--k-kit-tile-min);
+  gap: var(--k-space-1);
 }
 .k-kit-seclist {
   align-self: flex-start;

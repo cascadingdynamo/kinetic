@@ -1,6 +1,6 @@
 import { BUILTIN_COMPONENTS, defineComponent, p } from "@kinetic/engine";
 import { describe, expect, it } from "vitest";
-import { describeComponents } from "../../src/worker/describe-components.js";
+import { describeComponents, propInfoLine } from "../../src/worker/describe-components.js";
 
 describe("describeComponents", () => {
   it("describes each prop as plain data, nested lists and objects included", () => {
@@ -70,5 +70,25 @@ describe("describeComponents", () => {
     });
     const out = describeComponents(new Map([["Odd", Odd]]));
     expect(out.Odd?.props.f?.default).toBeNull();
+  });
+});
+
+describe("propInfoLine (inspect's text output)", () => {
+  it("prints the unit after the kind, then default, limits and animatable", () => {
+    const props = describeComponents(BUILTIN_COMPONENTS).Rect?.props ?? {};
+    expect(propInfoLine("radius", props.radius as never)).toBe(
+      "radius: number (pixels), default 0, min 0, animatable",
+    );
+    expect(propInfoLine("fill", props.fill as never)).toBe(
+      'fill: color, default "#ffffff", animatable',
+    );
+    expect(
+      propInfoLine("rows", {
+        kind: "list",
+        default: [],
+        animatable: false,
+        item: { kind: "text", default: "", animatable: false },
+      }),
+    ).toBe("rows: list of text, default []");
   });
 });
