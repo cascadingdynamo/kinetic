@@ -69,7 +69,7 @@ export const errorsAndWrites = {
   "project.write.hasErrors.fix": {
     text: "Fix its errors, then try again.",
     slot: "errorFix",
-    note: "Follows 'Couldn't save the change to project.json.': the file has errors (listed in Live Checks), so Kinetic doesn't write it.",
+    note: "Follows 'Couldn't save the change to project.json.': project.json can't be read as a project (not valid JSON), so Kinetic doesn't write it. A file with other errors (listed in Live Checks) can still be changed.",
   },
   "project.write.readOnly.what": {
     text: "Couldn't save project.json: it's read-only.",

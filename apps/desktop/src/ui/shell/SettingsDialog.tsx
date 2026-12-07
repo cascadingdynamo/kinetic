@@ -277,6 +277,11 @@ function SettingsBody({
   const pane = useRef<HTMLDivElement>(null);
   const project = useStore((s) => s.project);
   const shown = tabView(tab, listSections(tab), listSettings());
+  // the section list is as wide on both tabs (its longest name across them): switching tabs
+  // moves nothing
+  const allTitles = (["app", "project"] as const).flatMap((t) =>
+    tabView(t, listSections(t), listSettings()).map(({ section: s }) => keyText(s.title)),
+  );
   const current = shown.find((s) => s.section.id === section) ?? shown[0];
   const allRows = shown.flatMap((s) => s.rows);
   const searching = !isEmptyQuery(query);
@@ -319,13 +324,17 @@ function SettingsBody({
         ?.scrollIntoView({ block: "start" });
   };
   let body: ReactNode;
+  // each section's rows share one grid (settings.css, .k-settings-rows)
   if (!searching)
-    body =
-      current?.section.id === VIDEO ? (
-        <VideoRows facts={facts} />
-      ) : (
-        current?.rows.map((def) => <SettingRow key={def.id} def={def} />)
-      );
+    body = current && (
+      <div className="k-settings-rows">
+        {current.section.id === VIDEO ? (
+          <VideoRows facts={facts} />
+        ) : (
+          current.rows.map((def) => <SettingRow key={def.id} def={def} />)
+        )}
+      </div>
+    );
   else if (total === 0)
     body = <EmptyState icon={<SearchIcon />} title={t("settings.search.none")} />;
   else
@@ -341,13 +350,15 @@ function SettingsBody({
           <h3 id={`${paneId}-group-${s.id}`} className="k-settings-group-title">
             {keyText(s.title)}
           </h3>
-          {s.id === VIDEO ? (
-            <VideoRows facts={foundFacts} />
-          ) : (
-            rows
-              .filter((d) => foundIds.has(d.id))
-              .map((def) => <SettingRow key={def.id} def={def} />)
-          )}
+          <div className="k-settings-rows">
+            {s.id === VIDEO ? (
+              <VideoRows facts={foundFacts} />
+            ) : (
+              rows
+                .filter((d) => foundIds.has(d.id))
+                .map((def) => <SettingRow key={def.id} def={def} />)
+            )}
+          </div>
         </section>
       );
     });
@@ -388,6 +399,7 @@ function SettingsBody({
               value={current.section.id}
               onChange={choose}
               panel={paneId}
+              sizeFor={allTitles}
             />
           )}
         </div>

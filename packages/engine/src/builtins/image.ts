@@ -9,10 +9,31 @@ export const Image = defineComponent<{
 }>({
   name: "Image",
   props: {
-    asset: p.asset({ kind: "image" }),
-    w: p.number({ min: 0, default: 400 }),
-    h: p.number({ min: 0, default: 400 }),
-    fit: p.select({ options: ["cover", "contain", "stretch"], default: "cover" }),
+    asset: p.asset({
+      kind: "image",
+      title: "Image",
+      description: "The picture shown, from the project's assets.",
+    }),
+    w: p.number({
+      min: 0,
+      default: 400,
+      unit: "pixels",
+      title: "Width",
+      description: "How wide the box the picture fills is.",
+    }),
+    h: p.number({
+      min: 0,
+      default: 400,
+      unit: "pixels",
+      title: "Height",
+      description: "How tall the box the picture fills is.",
+    }),
+    fit: p.select({
+      options: ["cover", "contain", "stretch"],
+      default: "cover",
+      title: "Fit",
+      description: "Cover fills the box and crops, contain shows it all, stretch distorts.",
+    }),
   },
   // The w × h box (with "contain" the picture may fill less of it).
   bounds: (props, env) => ({

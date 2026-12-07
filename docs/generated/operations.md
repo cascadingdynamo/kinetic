@@ -12,7 +12,7 @@ Every change to a project's project.json is an operation: a call `{ "type": ...,
 - Asset paths are relative to the project folder, with "/" between folders.
 - The result must not have a validation error the project didn't have, and the change must be one Kinetic can undo; otherwise nothing changes and the reason says why.
 - A batch is all or nothing: if one call is refused, none is applied, and the reason starts `Change <n> of <total> (<type>):`.
-- Internal operations (`replaceClips`, `restoreValue`, `restoreMembers`, `replaceDocument`) are the app's own undo steps and outside edits: they are refused by `kinetic apply` and never offered to agents or extensions.
+- Internal operations (`restorePref`, `replaceClips`, `restoreValue`, `restoreMembers`, `restoreAsset`, `restoreTiming`, `replaceDocument`) are the app's own undo steps and outside edits: they are refused by `kinetic apply` and never offered to agents or extensions.
 
 ## The example project
 
@@ -85,7 +85,7 @@ Every example and refusal below runs on this project (a check proves each exampl
                 },
                 {
                   "id": "k_out",
-                  "frame": 30,
+                  "frame": 10,
                   "value": 96
                 }
               ]
@@ -386,7 +386,7 @@ Example:
 Refused, for example, when:
 
 - the value is not keyframed yet (setAnimated first): `{"clip":"box","path":["props","fill"],"frame":130,"value":"#ffffff"}` gives `"fill" is not animated. Animate it first (setAnimated).`
-- another key is already at that frame: `{"clip":"title","path":["props","size"],"frame":30,"value":80}` gives `"size" already has a key at frame 30 ("k_out"): change that key instead`
+- another key is already at that frame: `{"clip":"title","path":["props","size"],"frame":10,"value":80}` gives `"size" already has a key at frame 10 ("k_out"): change that key instead`
 
 ## removeKeyframe
 
@@ -726,7 +726,7 @@ Refused, for example, when:
 
 ## updateSettings
 
-Changes the project's size, frame rate, length or background. Clips keep their frames. Undo puts the old settings back.
+Changes the project's size, frame rate, length or background. A new frame rate keeps the timing: every clip (a locked track's too), offset, key, the length and each component or modifier prop whose unit is frames are rescaled to whole frames (each start and end rounded half up, so no clips overlap). Undo puts the old settings and frames back.
 
 When to use it: To change the project's size, frame rate, length or background. For other project options use setProjectPref.
 
@@ -736,8 +736,8 @@ To check the result (verify `project`): Every frame can change: render across th
 |---|---|---|---|
 | `width` | whole number 1 or more | no | The frame width in pixels. |
 | `height` | whole number 1 or more | no | The frame height in pixels. |
-| `fps` | whole number 1 to 240 | no | Frames per second, a whole number from 1 to 240. |
-| `durationFrames` | whole number 1 or more | no | The project's length in frames. |
+| `fps` | whole number 1 to 240 | no | Frames per second, a whole number from 1 to 240. Every frame value is rescaled so the timing stays the same, props whose unit is "frames" included. |
+| `durationFrames` | text or whole number 1 or more | no | The project's length: a whole number of frames (1 or more), or "fit" to end where the latest clip ends on any track (it follows the clips; an empty project is 0 frames long). |
 | `background` | text | no | The background colour, #RRGGBB. |
 
 Example:
@@ -750,6 +750,7 @@ Refused, for example, when:
 
 - fps is not a whole number from 1 to 240: `{"fps":29.97}` gives `Bad updateSettings payload: fps must be a whole number from 1 to 240`
 - nothing to change is given: `{}` gives `Give at least one setting to change (width, height, fps, durationFrames, background)`
+- the new frame rate would make a clip 0 frames long, put two keys of one value on one frame, or push a prop counted in frames past its maximum (the refusal names a rate that works): `{"fps":1}` gives `At 1 fps two keys of the Text clip at frame 0 would be on the same frame. Use 3 fps or more, or move the keys apart first.`
 
 ## muteCheck
 

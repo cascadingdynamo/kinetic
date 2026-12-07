@@ -17,6 +17,13 @@ export {
 } from "./component.js";
 export { EASING_NAMES, type Easing, type EasingName, ease } from "./easing.js";
 export {
+  copyJson,
+  MAX_JSON_DEPTH,
+  MAX_PAYLOAD_DEPTH,
+  tooDeepAt,
+  tooDeepProblem,
+} from "./json-walk.js";
+export {
   type Animatable,
   isKeyframed,
   type Keyframe,
@@ -29,6 +36,12 @@ export {
   type LayerPool,
   type PooledLayer,
 } from "./layers.js";
+export { FIT_TO_CLIPS, type LengthSetting, lastClipEnd, projectLength } from "./length.js";
+export {
+  componentMetadataProblems,
+  modifierMetadataProblems,
+  propMetadataProblems,
+} from "./metadata.js";
 export {
   type ApplyFn,
   defineModifier,
@@ -48,6 +61,7 @@ export {
   type PropKind,
   type PropMeta,
   type PropValueSchemaOptions,
+  type PropWords,
   p,
   propDefProblem,
   propValueSchema,
@@ -79,3 +93,10 @@ export {
   type Transform,
   type TransformKey,
 } from "./transform.js";
+export {
+  isUnitWord,
+  measuresTimeInSeconds,
+  namesUnit,
+  UNIT_WORDS,
+  type UnitWord,
+} from "./units.js";

@@ -75,7 +75,8 @@ export function TimelinePanel() {
 
 function TimelineBody() {
   const doc = useStore((s) => s.project?.load.project);
-  const frames = useStore((s) => s.project?.durationFrames ?? 1);
+  // the project length can be 0 (no clips while it matches its final clip): the ruler needs one
+  const frames = useStore((s) => Math.max(s.project?.length ?? 1, 1));
   const fps = useStore((s) => s.project?.fps ?? 30);
   const selection = useStore((s) => s.selection);
   const format = useTimeFormat();

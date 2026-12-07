@@ -1,5 +1,6 @@
 export type ProblemCode =
   | "json-syntax"
+  | "json-too-deep"
   | "schema"
   | "unsupported-version"
   | "newer-version"

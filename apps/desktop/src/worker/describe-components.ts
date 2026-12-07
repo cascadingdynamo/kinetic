@@ -16,6 +16,10 @@ export function componentsBuilt(problems: readonly Problem[]): boolean {
 
 export interface PropInfo {
   kind: string;
+  /** The prop's words (engine `PropMeta`): label, tooltip sentence, unit word. */
+  title?: string;
+  description?: string;
+  unit?: string;
   default: unknown;
   animatable: boolean;
   min?: number;
@@ -50,6 +54,9 @@ function describeProp(d: PropDef, depth = 0): PropInfo {
     default: plain(d.default),
     animatable: d.animatable === true,
   };
+  for (const k of ["title", "description", "unit"] as const) {
+    if (typeof m[k] === "string") out[k] = m[k] as string;
+  }
   for (const k of ["min", "max", "step"] as const) {
     if (typeof m[k] === "number") out[k] = m[k] as number;
   }

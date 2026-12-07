@@ -19,7 +19,8 @@ import {
 import { rename as realRename, writeFile as realWriteFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { CURRENT_SCHEMA_VERSION, migrateText } from "@kinetic/project";
+import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS } from "@kinetic/engine";
+import { CURRENT_SCHEMA_VERSION, migrateText, validateProject } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ioOf } from "../../src/main/atomic-file.js";
 import { buildLoadPayload } from "../../src/main/load-payload.js";
@@ -75,6 +76,21 @@ function withoutPrefs(text: string): string {
   return text.replace(/,\s*"prefs": \{[^}]*\}/, "");
 }
 
+/** SAMPLE with the clips named given a start before the video's (a hand-written error each). */
+function broken(starts: Record<string, number>): string {
+  const doc = JSON.parse(SAMPLE) as { tracks: { clips: { id: string; from: number }[] }[] };
+  for (const t of doc.tracks)
+    for (const c of t.clips) if (c.id in starts) c.from = starts[c.id] ?? 0;
+  return `${JSON.stringify(doc, null, 2)}\n`;
+}
+
+/** The validation errors of a project.json text, as "code at path". */
+function errorsOn(text: string): string[] {
+  return validateProject(JSON.parse(text), BUILTIN_COMPONENTS, BUILTIN_MODIFIERS)
+    .problems.filter((p) => p.severity === "error" && p.code !== "unknown-component")
+    .map((p) => `${p.code} ${p.message} at ${p.path.join(".")}`);
+}
+
 describe("applyProjectOperation", () => {
   it("adds the pref and leaves every other byte of a hand-written file alone", async () => {
     const tabs = SAMPLE.replace(/\n/g, "\r\n").replace(/ {2}/g, "\t");
@@ -103,12 +119,152 @@ describe("applyProjectOperation", () => {
     expect(read()).toBe(broken);
   });
 
-  it("refuses a project.json with schema errors, and leaves it as it was", async () => {
+  it("writes a change to a project.json with errors when it adds none (#259)", async () => {
     const bad = SAMPLE.replace('"fps": 30', '"fps": "fast"');
     writeFileSync(file(), bad);
     const r = await applyProjectOperation(dir, set("test.prefs.flag", true));
-    expect(r).toMatchObject({ problem: { key: "project.write.hasErrors" } });
+    expect("inverse" in r).toBe(true);
+    expect(JSON.parse(read()).prefs).toEqual({ "test.prefs.flag": true });
+  });
+
+  it("removing a broken hand-written clip is written: the errors only shrink (#259)", async () => {
+    writeFileSync(file(), broken({ cap1: -5, cap3: -7 }));
+    const before = errorsOn(read());
+    const r = await applyProjectOperation(dir, { type: "removeClip", payload: { clip: "cap1" } });
+    expect("inverse" in r).toBe(true);
+    const after = errorsOn(read());
+    // cap1's own error goes, and so does its overlap with cap3 (-5..55 and -7..53: r3 R-m2)
+    expect(after.length).toBeLessThan(before.length);
+    // the other broken clip's error is still there, at its new place
+    expect(after).toEqual([expect.stringContaining("from")]);
+  });
+
+  it("removing a clip before one with no id is written: its error didn't move (r3 m6)", async () => {
+    const doc = JSON.parse(SAMPLE) as { tracks: { clips: Record<string, unknown>[] }[] };
+    const clips = doc.tracks.find((t) => t.clips.some((c) => c.id === "cap1"))?.clips ?? [];
+    const last = clips[clips.length - 1];
+    if (last === undefined || last.id === "cap1") throw new Error("needs a clip after cap1");
+    delete last.id;
+    writeFileSync(file(), `${JSON.stringify(doc, null, 2)}\n`);
+    expect(errorsOn(read()).length).toBeGreaterThan(0);
+    const r = await applyProjectOperation(dir, { type: "removeClip", payload: { clip: "cap1" } });
+    expect("reason" in r ? r.reason : "written").toBe("written");
+  });
+
+  it("a schema error elsewhere doesn't hide an error the change adds (r3 I1)", async () => {
+    const bad = SAMPLE.replace('"fps": 30', '"fps": "fast"');
+    writeFileSync(file(), bad);
+    const r = await applyProjectOperation(dir, {
+      type: "addClip",
+      payload: {
+        track: JSON.parse(SAMPLE).tracks[0].id,
+        clip: { component: "Rect", from: 900, duration: 10, props: { fill: 5 } },
+      },
+    });
+    expect(r).toMatchObject({ problem: { key: "project.write.refused" } });
     expect(read()).toBe(bad);
+  });
+
+  it("the exact undo of a change written to a file with errors is written back (#259)", async () => {
+    const text = broken({ cap1: -5, cap3: -7 });
+    writeFileSync(file(), text);
+    const r = await applyProjectOperation(dir, { type: "removeClip", payload: { clip: "cap1" } });
+    if (!("inverse" in r)) throw new Error(r.reason);
+    // it returns to bytes the file had, errors and all: never refused as adding one
+    const u = await applyProjectOperation(dir, r.inverse, {}, undefined, r.exact);
+    if (!("inverse" in u)) throw new Error(u.reason);
+    expect(read()).toBe(text);
+  });
+
+  /**
+   * A non-exact undo (the file moved on since) is judged against the entry's own document from
+   * before, which main keeps by hash: it may add back exactly the errors that document had (by
+   * code and stable place), nothing new (review r3 R-I2, controller ruling).
+   */
+  describe("the undo of a change written to a file with errors, after another edit (R-I2)", () => {
+    const bg = (text: string, to: string) =>
+      text.replace(/"background": "[^"]*"/, `"background": "${to}"`);
+
+    it("is written: the broken clip back, the other edit kept, no other new error", async () => {
+      const text = broken({ cap1: -5, cap3: -7 });
+      writeFileSync(file(), text);
+      const r = await applyProjectOperation(dir, { type: "removeClip", payload: { clip: "cap1" } });
+      if (!("inverse" in r)) throw new Error(r.reason);
+      // another program's edit to another value
+      writeFileSync(file(), bg(read(), "#0b0821"));
+      const u = await applyProjectOperation(dir, r.inverse, {}, undefined, r.exact);
+      if (!("inverse" in u)) throw new Error(u.reason);
+      expect(read()).toBe(bg(text, "#0b0821"));
+      expect(errorsOn(read())).toEqual(errorsOn(text));
+    });
+
+    it("after another Kinetic write (a pref) too", async () => {
+      const text = broken({ cap1: -5, cap3: -7 });
+      writeFileSync(file(), text);
+      const r = await applyProjectOperation(dir, { type: "removeClip", payload: { clip: "cap1" } });
+      if (!("inverse" in r)) throw new Error(r.reason);
+      const p = await applyProjectOperation(dir, set("test.prefs.flag", true));
+      if (!("inverse" in p)) throw new Error(p.reason);
+      const u = await applyProjectOperation(dir, r.inverse, {}, undefined, r.exact);
+      if (!("inverse" in u)) throw new Error(u.reason);
+      expect(JSON.parse(read()).prefs).toEqual({ "test.prefs.flag": true });
+      expect(errorsOn(read())).toEqual(errorsOn(text));
+    });
+
+    it("an error its document from before didn't have is still refused (an overlap; r3 R-m2)", async () => {
+      const text = broken({ cap1: -5 });
+      writeFileSync(file(), text);
+      const r = await applyProjectOperation(dir, { type: "removeClip", payload: { clip: "cap1" } });
+      if (!("inverse" in r)) throw new Error(r.reason);
+      // another program puts a clip where cap1 was: putting cap1 back would overlap it, an
+      // error the document from before didn't have
+      const doc = JSON.parse(read()) as {
+        tracks: { id: string; clips: { id: string; from: number; duration: number }[] }[];
+      };
+      const home = JSON.parse(text).tracks.find((t: { clips: { id: string }[] }) =>
+        t.clips.some((c) => c.id === "cap1"),
+      );
+      const cap1 = home.clips.find((c: { id: string }) => c.id === "cap1");
+      const track = doc.tracks.find((t) => t.id === home.id);
+      if (!track) throw new Error("no track");
+      track.clips.unshift({ ...cap1, id: "squat", from: 0 });
+      const edited = `${JSON.stringify(doc, null, 2)}\n`;
+      writeFileSync(file(), edited);
+      const u = await applyProjectOperation(dir, r.inverse, {}, undefined, r.exact);
+      expect("inverse" in u).toBe(false);
+      expect(read()).toBe(edited);
+    });
+    it("the shared rules still hold: a track locked since refuses it", async () => {
+      const text = broken({ cap1: -5 });
+      writeFileSync(file(), text);
+      const r = await applyProjectOperation(dir, { type: "removeClip", payload: { clip: "cap1" } });
+      if (!("inverse" in r)) throw new Error(r.reason);
+      const home = (
+        JSON.parse(text) as { tracks: { id: string; clips: { id: string }[] }[] }
+      ).tracks.find((t) => t.clips.some((c) => c.id === "cap1"));
+      if (!home) throw new Error("no track");
+      const l = await applyProjectOperation(dir, {
+        type: "setTrackMeta",
+        payload: { track: home.id, locked: true },
+      });
+      if (!("inverse" in l)) throw new Error(l.reason);
+      const locked = read();
+      const u = await applyProjectOperation(dir, r.inverse, {}, undefined, r.exact);
+      expect("inverse" in u).toBe(false);
+      expect(read()).toBe(locked);
+    });
+  });
+
+  it("refuses a change that adds an error, naming it, and leaves the file as it was", async () => {
+    const text = broken({ cap1: -5 });
+    writeFileSync(file(), text);
+    const r = await applyProjectOperation(dir, {
+      type: "setProp",
+      payload: { clip: "cap2", path: ["props", "size"], value: "big" },
+    });
+    expect(r).toMatchObject({ problem: { key: "project.write.refused" } });
+    expect("reason" in r && r.reason).toMatch(/size/);
+    expect(read()).toBe(text);
   });
 
   it("writes a project whose clips use its own components (main doesn't build them)", async () => {
@@ -553,6 +709,29 @@ describe("undo is byte for byte while the file is as the change left it (I2)", (
     if (!("inverse" in redo)) throw new Error("refused");
     await applyProjectOperation(dir, redo.inverse, {}, undefined, redo.exact);
     expect(read()).toBe(changed);
+  });
+
+  it("a value Kinetic wouldn't write comes back: the undo is judged against the bytes it returns to (#259)", async () => {
+    // a pref deeper than Kinetic writes: setProjectPref's own rules refuse to set it again
+    const start = project(`{ "acme.a.b": ${"[".repeat(101)}1${"]".repeat(101)} }`);
+    const { undone } = await doThenUndo(start, set("acme.a.b", 1));
+    expect(undone).toBe(start);
+  });
+
+  it("a value Kinetic wouldn't write comes back out of order too: undo of the first of two changes (#261)", async () => {
+    // two-track undo: a later change to another pref stays, so the file isn't the kept bytes
+    const deep = `${"[".repeat(101)}1${"]".repeat(101)}`;
+    writeFileSync(file(), project(`{ "acme.a.b": ${deep}, "acme.a.c": 1 }`));
+    const first = await applyProjectOperation(dir, set("acme.a.b", 1));
+    if (!("inverse" in first)) throw new Error(first.reason);
+    const second = await applyProjectOperation(dir, set("acme.a.c", 2));
+    if (!("inverse" in second)) throw new Error(second.reason);
+    const u = await applyProjectOperation(dir, first.inverse, {}, undefined, first.exact);
+    if (!("inverse" in u)) throw new Error(u.reason);
+    const prefs = JSON.parse(read()).prefs;
+    expect(JSON.stringify(prefs["acme.a.b"])).toBe(deep);
+    expect(prefs["acme.a.c"]).toBe(2);
+    expect(Object.keys(prefs)).toEqual(["acme.a.b", "acme.a.c"]);
   });
 
   it("an edit on disk since the change: undo falls back to the operation and keeps the edit", async () => {

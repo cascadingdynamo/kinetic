@@ -4,10 +4,23 @@ import { p } from "../props.js";
 export const Gradient = defineComponent<{ from: string; to: string; angle: number }>({
   name: "Gradient",
   props: {
-    from: p.color({ default: "#000000" }),
-    to: p.color({ default: "#ffffff" }),
+    from: p.color({
+      default: "#000000",
+      title: "Start Color",
+      description: "The color the gradient starts with.",
+    }),
+    to: p.color({
+      default: "#ffffff",
+      title: "End Color",
+      description: "The color the gradient ends with.",
+    }),
     // CSS convention: 0 = toward the top, 90 = toward the right, 180 = toward the bottom.
-    angle: p.number({ default: 180 }),
+    angle: p.number({
+      default: 180,
+      unit: "degrees",
+      title: "Angle",
+      description: "Which way it runs: 0 is up, 90 is right, 180 is down.",
+    }),
   },
   bounds: (_props, env) => ({ x: 0, y: 0, width: env.width, height: env.height }),
   draw(ctx, props, time) {

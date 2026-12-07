@@ -14,6 +14,7 @@ import {
 } from "react";
 import { t, userText } from "../../shared/strings/index.js";
 import {
+  AgentIcon,
   AlertIcon,
   CheckIcon,
   ChevronDownIcon,
@@ -35,8 +36,10 @@ import {
   MagnetIcon,
   MoreIcon,
   OpensIcon,
+  OutsideIcon,
   PanelIcon,
   PauseIcon,
+  PersonIcon,
   PlayIcon,
   ResetIcon,
   RestartIcon,
@@ -711,7 +714,7 @@ export function KitShowcase({
             <MoreButton count={3} label={u("3 more tabs")} expanded={false} onOpen={() => {}} />
           </span>
           {/* Sections shown in a pane beside them (the Settings dialog): a badge slot each, for
-              what a section holds (a search's matches, a lock), never a count of changed values */}
+              what a section holds (a search's matches), never a count of changed values */}
           <span data-kit-seclist className="k-kit-seclist">
             <SectionList
               label={u("Sections")}
@@ -722,11 +725,7 @@ export function KitShowcase({
                   badge: { icon: <SearchIcon />, count: 2, words: u("2 matches") },
                 },
                 { value: "editing", title: u("Editing") },
-                {
-                  value: "video",
-                  title: u("Video"),
-                  badge: { icon: <LockIcon />, words: u("Set in project.json") },
-                },
+                { value: "video", title: u("Video") },
               ]}
               value={section}
               onChange={setSection}
@@ -1097,6 +1096,15 @@ export function KitShowcase({
           </Tile>
           <Tile name="HistoryIcon">
             <HistoryIcon />
+          </Tile>
+          <Tile name="PersonIcon">
+            <PersonIcon />
+          </Tile>
+          <Tile name="AgentIcon">
+            <AgentIcon />
+          </Tile>
+          <Tile name="OutsideIcon">
+            <OutsideIcon />
           </Tile>
           <Tile name="LockIcon">
             <LockIcon />

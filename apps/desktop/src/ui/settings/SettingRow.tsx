@@ -1,8 +1,10 @@
 /**
  * One row of the Settings dialog, and the only copy of the row grid: the label, the control (with
- * its error line where a value can be wrong), the badges and the reset button. Every column has a
- * fixed width and every slot is always there (empty badge slots, an empty reset place), so a
- * change, an error or a reset never moves anything.
+ * its error line where a value can be wrong), the badges and the reset button. A section's rows
+ * share one grid (settings.css, .k-settings-rows), whose columns never depend on a value: every
+ * slot a row can ever use is always there (empty badge slots, an empty reset place), so a
+ * change, an error or a reset never moves anything; a slot no row of the section can use takes
+ * no room.
  * - Nothing marks a value as changed from its default (owner, 2026-12-03: settings are personal;
  *   a mark reads as "not the intended use"). The `@changed` search filter still finds them.
  * - The label ends in an ellipsis when it doesn't fit (a long translation); its tooltip is then
@@ -63,24 +65,32 @@ export function rowBadges(def: AnySettingDef): RowBadges {
   };
 }
 
-/** One badge slot: a state badge with its words, or an empty slot of the same width. */
+/** One badge slot: a state badge with its words, or an empty slot of the same width. `slot` is
+    its column; `used` says this row can ever show a badge there (a slot no row of the section
+    can use takes no room: settings.css, .k-settings-rows). */
 function BadgeSlotOf({
   words,
   icon,
   name,
+  slot,
+  used,
 }: {
   words: UiText<"status"> | null;
   icon: ReactNode;
   name: string;
+  slot: "restart" | "place" | "extension";
+  used: boolean;
 }) {
   return (
-    <BadgeGroup
-      place="inline"
-      slots="icon"
-      announce={false}
-      label={words ?? ""}
-      badges={[words === null ? null : <Badge key={name} name={name} tone="dim" icon={icon} />]}
-    />
+    <span className="k-settings-slot" data-slot={slot} data-used={used || undefined}>
+      <BadgeGroup
+        place="inline"
+        slots="icon"
+        announce={false}
+        label={words ?? ""}
+        badges={[words === null ? null : <Badge key={name} name={name} tone="dim" icon={icon} />]}
+      />
+    </span>
   );
 }
 
@@ -174,15 +184,30 @@ export function SettingRow({ def }: { def: AnySettingDef }) {
         )}
       </div>
       <span className="k-settings-states">
-        <BadgeSlotOf words={badges.restart} icon={<RestartIcon />} name="restart" />
+        <BadgeSlotOf
+          words={badges.restart}
+          icon={<RestartIcon />}
+          name="restart"
+          slot="restart"
+          used={badges.restart !== null}
+        />
         <BadgeSlotOf
           words={badges.place?.words ?? null}
           icon={badges.place?.kind === "history" ? <HistoryIcon /> : <ComputerIcon />}
           name={badges.place?.kind ?? "place"}
+          slot="place"
+          used={badges.place != null}
         />
-        <BadgeSlotOf words={badges.extension} icon={<ExtensionIcon />} name="extension" />
+        <BadgeSlotOf
+          words={badges.extension}
+          icon={<ExtensionIcon />}
+          name="extension"
+          slot="extension"
+          used={badges.extension !== null}
+        />
       </span>
-      <span className="k-settings-reset">
+      {/* reserved while the row can be reset at all, so its button coming and going moves nothing */}
+      <span className="k-settings-reset" data-used={hasRowReset(def) || undefined}>
         {changed && hasRowReset(def) && (
           <ResetButton
             label={t("settings.row.reset", { value: defaultText })}
@@ -236,22 +261,31 @@ export const FOCUSABLE =
 
 /**
  * A row of the Project tab's Video section (project.json's `settings`, not registry settings):
- * the label, then a value (read-only, `data-readonly`) or controls. An editable one shows the history badge, as a project setting's row does: its
- * change is an operation that Ctrl+Z takes back. The same grid, every slot there.
+ * the label, then a value (read-only, `data-readonly`) or controls. An editable one shows the
+ * history badge, as a project setting's row does: its change is an operation that Ctrl+Z takes
+ * back. The same grid, every slot there: controls taller than one line (Length's two rows) sit
+ * in the value column from its top, with the label, badges and reset on their first line.
  */
 export function FactRow({
   label,
+  labelId,
+  description = "",
   editable = false,
   children,
 }: {
   label: Text<"label">;
+  /** The label's id, for a control it names (`labelledBy`). */
+  labelId?: string;
+  /** One sentence: the label's tooltip (the Length row's rule). */
+  description?: Text<"description"> | NoText;
   editable?: boolean;
   children: ReactNode;
 }) {
-  const id = useId();
+  const own = useId();
+  const id = labelId ?? own;
   return (
     <div className="k-settings-row" data-readonly={editable ? undefined : true}>
-      <RowLabel id={id} text={label} description="" />
+      <RowLabel id={id} text={label} description={description} />
       <div
         className={
           editable ? "k-settings-control k-settings-facts" : "k-settings-control k-settings-value"
@@ -260,15 +294,30 @@ export function FactRow({
         {children}
       </div>
       <span className="k-settings-states">
-        <BadgeSlotOf words={null} icon={<RestartIcon />} name="restart" />
+        <BadgeSlotOf
+          words={null}
+          icon={<RestartIcon />}
+          name="restart"
+          slot="restart"
+          used={false}
+        />
         <BadgeSlotOf
           words={editable ? t("settings.row.history") : null}
           icon={<HistoryIcon />}
           name="history"
+          slot="place"
+          used={editable}
         />
-        <BadgeSlotOf words={null} icon={<ExtensionIcon />} name="extension" />
+        <BadgeSlotOf
+          words={null}
+          icon={<ExtensionIcon />}
+          name="extension"
+          slot="extension"
+          used={false}
+        />
       </span>
-      <span className="k-settings-reset" />
+      {/* no reset cell: never reset (no default to go back to), so a section of these rows has no
+          reset column (settings.css) */}
     </div>
   );
 }

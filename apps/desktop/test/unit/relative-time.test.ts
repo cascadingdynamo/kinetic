@@ -1,6 +1,11 @@
 /** relativeCost: a latency budget measured against a calibration loop in the same process (#160). */
 import { describe, expect, it } from "vitest";
-import { calibrationLoop, relativeCost } from "./helpers/relative-time.js";
+import {
+  CALIBRATION_DECK_MS,
+  CALIBRATION_NODE_MAJOR,
+  calibrationLoop,
+  relativeCost,
+} from "./helpers/relative-time.js";
 
 /** A clock that moves only when the test says, so the helper's arithmetic is checked exactly. */
 function scriptedClock() {
@@ -80,5 +85,16 @@ describe("relativeCost", () => {
   it("the calibration loop does a fixed amount of work and returns a value (not optimised away)", () => {
     expect(calibrationLoop()).toBe(calibrationLoop());
     expect(calibrationLoop()).toBeGreaterThan(0);
+  });
+});
+
+describe("the calibration loop's Steam Deck time", () => {
+  // A millisecond budget is turned into loops with CALIBRATION_DECK_MS. It was measured under one
+  // Node major: another engine runs the loop at another speed (Node 26 runs it in about 6 ms, not
+  // the 15 once recorded), and every budget would silently mean something else. Re-measure it
+  // on a Steam Deck, then change both constants.
+  it("was measured under the Node major that runs the tests", () => {
+    expect(Number(process.versions.node.split(".")[0])).toBe(CALIBRATION_NODE_MAJOR);
+    expect(CALIBRATION_DECK_MS).toBeGreaterThan(0);
   });
 });

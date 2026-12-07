@@ -14,8 +14,10 @@ import {
   operationTypes,
   type ProjectDoc,
   publicOperationTypes,
+  registerOperation,
   removeAsset,
   replaceDocument,
+  restoreAsset,
   unmuteCheck,
   updateSettings,
   validateProject,
@@ -47,7 +49,7 @@ describeOperation(addAsset, {
         }),
     },
     {
-      name: "with its id, at a place (removeAsset's undo)",
+      name: "with its id, at a place",
       doc,
       payload: { asset: { id: "vo", type: "audio", path: "vo.wav" }, index: 0 },
       check: (after) => expect((after.assets as Obj[])[0]?.id).toBe("vo"),
@@ -115,11 +117,29 @@ describe("asset paths", () => {
     expect(r).not.toHaveProperty("problem");
   });
 
-  it("refuses to remove a hand-written absolute-path asset: its undo couldn't write it back", () => {
+  it("removes a hand-written absolute-path asset; its undo, restoreAsset, puts the path back (#206)", () => {
     const d = doc();
     (d.assets as Obj[]).push({ id: "abs", type: "image", path: "/tmp/x.png" });
     const r = applyOperation(d, { type: "removeAsset", payload: { asset: "abs" } }, testContext());
-    expect(r).toMatchObject({ kind: "undo-impossible", problem: /relative to the project folder/ });
+    if ("problem" in r) throw new Error(r.problem);
+    expect(r.inverse).toEqual({
+      type: "restoreAsset",
+      payload: { assets: [{ asset: { id: "abs", type: "image", path: "/tmp/x.png" }, index: 3 }] },
+    });
+    const undone = applyOperation(r.doc, r.inverse, testContext());
+    if ("problem" in undone) throw new Error(undone.problem);
+    expect(undone.doc).toEqual(d);
+  });
+
+  it("restoreAsset is internal: agents still can't add an absolute path through it", () => {
+    expect(getOperation("restoreAsset")?.internal).toBe(true);
+    expect(publicOperationTypes()).not.toContain("restoreAsset");
+  });
+
+  it("only an internal operation may put back asset paths the rule would refuse", () => {
+    expect(() =>
+      registerOperation({ ...restoreAsset, type: "testPublicPutsBack", internal: false }),
+    ).toThrow(/putsBackAssets/);
   });
 
   it("keeps a hand-written absolute path that an edit doesn't touch", () => {
@@ -134,6 +154,73 @@ describe("asset paths", () => {
   });
 });
 
+describeOperation(restoreAsset, {
+  applies: [
+    {
+      name: "an asset as the file held it, at its place",
+      doc,
+      payload: { assets: [{ asset: { id: "vo", type: "audio", path: "vo.wav" }, index: 1 }] },
+      check: (after) =>
+        expect((after.assets as Obj[]).map((a) => a.id)).toEqual(["snd", "vo", "pic", "font"]),
+    },
+    {
+      name: "a hand-written absolute path the file held (#206)",
+      doc,
+      payload: {
+        assets: [{ asset: { id: "abs", type: "image", path: "/home/me/logo.png" }, index: 3 }],
+      },
+      check: (after) =>
+        expect((after.assets as Obj[]).at(-1)).toEqual({
+          id: "abs",
+          type: "image",
+          path: "/home/me/logo.png",
+        }),
+    },
+  ],
+  refuses: [
+    {
+      name: "an asset without its id",
+      doc,
+      payload: { assets: [{ asset: { type: "image", path: "x.png" }, index: 0 }] },
+      problem: /needs its id/,
+    },
+    {
+      name: "an id in use",
+      doc,
+      payload: { assets: [{ asset: { id: "pic", type: "image", path: "x.png" }, index: 0 }] },
+      problem: /"pic" is already used/,
+    },
+    {
+      name: "an index past the end",
+      doc,
+      payload: { assets: [{ asset: { id: "x", type: "image", path: "x.png" }, index: 4 }] },
+      problem: /index 4/,
+    },
+    {
+      name: "assets with different ids",
+      doc,
+      payload: {
+        assets: [
+          { asset: { id: "x", type: "image", path: "x.png" }, index: 0 },
+          { asset: { id: "y", type: "image", path: "y.png" }, index: 1 },
+        ],
+      },
+      problem: /share one id/,
+    },
+    {
+      name: "places out of order",
+      doc,
+      payload: {
+        assets: [
+          { asset: { id: "x", type: "image", path: "x.png" }, index: 2 },
+          { asset: { id: "x", type: "image", path: "y.png" }, index: 1 },
+        ],
+      },
+      problem: /order of their places/,
+    },
+  ],
+});
+
 describeOperation(removeAsset, {
   applies: [
     {
@@ -141,6 +228,17 @@ describeOperation(removeAsset, {
       doc,
       payload: { asset: "font" },
       check: (after) => expect((after.assets as Obj[]).map((a) => a.id)).toEqual(["snd", "pic"]),
+    },
+    {
+      name: "a hand-written absolute-path asset (#206: undo writes its path back)",
+      doc: () => {
+        const d = doc();
+        (d.assets as Obj[]).splice(1, 0, { id: "abs", type: "image", path: "C:\\art\\x.png" });
+        return d;
+      },
+      payload: { asset: "abs" },
+      check: (after) =>
+        expect((after.assets as Obj[]).map((a) => a.id)).toEqual(["snd", "pic", "font"]),
     },
   ],
   refuses: [
@@ -195,8 +293,13 @@ describeOperation(removeAsset, {
 describeOperation(updateSettings, {
   applies: [
     {
+      // with the lock off: a new frame rate rescales every clip (#107, fps-rescale.test.ts)
       name: "fps",
-      doc,
+      doc: () => {
+        const d = doc();
+        delete (d.tracks as Obj[])[1]?.locked;
+        return d;
+      },
       payload: { fps: 60 },
       check: (after) => expect(settingsOf(after).fps).toBe(60),
     },
@@ -373,9 +476,16 @@ const LOCKED_CALLS: Record<string, unknown> = {
   restoreMembers: {
     restore: [{ target: { clip: "c3" }, members: [{ name: "name", value: "x", index: 0 }] }],
   },
+  restoreTiming: { values: [{ clip: "c3", path: ["from"], value: 1 }] },
 };
 
-/** Operations that never change a clip, and the one that may change locked tracks on purpose. */
+/** Operations that change a locked track's clips on purpose: a frame rate change keeps every clip
+    at the same time in seconds, so what the track shows stays the same (controller, 2026-12-06). */
+const RESCALES_LOCKED: Record<string, unknown> = {
+  updateSettings: { fps: 60 },
+};
+
+/** Operations that never change a clip. */
 const NO_CLIP_CHANGE: Record<string, string> = {
   setProjectPref: "changes only prefs",
   addTrack: "makes a new track",
@@ -383,7 +493,8 @@ const NO_CLIP_CHANGE: Record<string, string> = {
   setTrackMeta: "changes the track's own flags (toggling the lock itself is allowed)",
   addAsset: "changes only assets",
   removeAsset: "changes only assets",
-  updateSettings: "changes only settings",
+  restoreAsset: "changes only assets",
+  restorePref: "changes only prefs",
   muteCheck: "changes only checks",
   unmuteCheck: "changes only checks",
   replaceDocument: "an outside edit or a snapshot restore: the file is what the user made it",
@@ -421,8 +532,18 @@ describe("a locked track", () => {
       expect(applyOperation(doc(), call, ctx)).not.toHaveProperty("problem");
   });
 
+  for (const [type, payload] of Object.entries(RESCALES_LOCKED))
+    it(`takes ${type}'s frame rate change: the locked clips are rescaled with the rest`, () => {
+      const r = applyOperation(doc(), { type, payload }, testContext());
+      expect(r).not.toHaveProperty("problem");
+    });
+
   it("every operation either refuses on a locked track or is listed as not changing clips", () => {
-    const listed = new Set([...Object.keys(LOCKED_CALLS), ...Object.keys(NO_CLIP_CHANGE)]);
+    const listed = new Set([
+      ...Object.keys(LOCKED_CALLS),
+      ...Object.keys(NO_CLIP_CHANGE),
+      ...Object.keys(RESCALES_LOCKED),
+    ]);
     expect(operationTypes().filter((t) => !listed.has(t))).toEqual([]);
   });
 });
@@ -432,6 +553,10 @@ const INTERNAL: Record<string, string> = {
   replaceClips: "the undo of splits and other changes to several clips; puts whole clips back",
   restoreValue: "the undo of the value operations; checks no prop definition",
   restoreMembers: "the undo of the meta, modifier, settings and check operations",
+  restoreTiming: "the undo of a frame rate change: the settings and every clip as they were",
+  restoreAsset: "the undo of removeAsset; may put back a path the file already held (#206)",
+  restorePref:
+    "the undo of setProjectPref where a setProjectPref would not give the document back exactly (#261)",
   replaceDocument: "outside edits and snapshot restores; replaces the whole document",
 };
 

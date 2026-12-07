@@ -39,13 +39,45 @@ export const Text = defineComponent<{
 }>({
   name: "Text",
   props: {
-    text: p.text({ default: "Text", multiline: true }),
-    font: p.asset({ kind: "font" }),
-    size: p.number({ min: 1, default: 64 }),
-    color: p.color({ default: "#ffffff" }),
-    align: p.select({ options: ["left", "center", "right"], default: "center" }),
-    maxWidth: p.number({ min: 0, default: 0 }),
-    lineHeight: p.number({ min: 0.5, default: 1.2 }),
+    text: p.text({
+      default: "Text",
+      multiline: true,
+      title: "Text",
+      description: "The words shown, with their line breaks.",
+    }),
+    font: p.asset({
+      kind: "font",
+      title: "Font",
+      description: "The font the words are set in, from the project's assets.",
+    }),
+    size: p.number({
+      min: 1,
+      default: 64,
+      unit: "pixels",
+      title: "Size",
+      description: "The font size.",
+    }),
+    color: p.color({ default: "#ffffff", title: "Color", description: "The color of the words." }),
+    align: p.select({
+      options: ["left", "center", "right"],
+      default: "center",
+      title: "Alignment",
+      description: "Which side the lines line up on.",
+    }),
+    maxWidth: p.number({
+      min: 0,
+      default: 0,
+      unit: "pixels",
+      title: "Wrap Width",
+      description: "Lines wrap to fit this width; 0 never wraps.",
+    }),
+    lineHeight: p.number({
+      min: 0.5,
+      default: 1.2,
+      unit: "multiplier",
+      title: "Line Height",
+      description: "The space from one line to the next, as a multiple of the size.",
+    }),
   },
   // The line boxes: widest line × (lines × line height), placed as draw places them.
   bounds(props, env) {

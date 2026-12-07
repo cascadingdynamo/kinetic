@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { isPlainJson } from "../plain-json.js";
+import { isWritableJson } from "../plain-json.js";
 import { idField } from "./clips.js";
 import { isReason } from "./refusal.js";
 import type { Operation } from "./types.js";
@@ -56,7 +56,7 @@ export const restoreValue: Operation<RestoreValuePayload> = {
     }
     if (p.container === false && p.path[0] !== "transform")
       return "container: false is only for a transform value";
-    if (p.value !== undefined && !isPlainJson(p.value)) return "The value is not plain JSON";
+    if (p.value !== undefined && !isWritableJson(p.value)) return "The value is not plain JSON";
     return null;
   },
 

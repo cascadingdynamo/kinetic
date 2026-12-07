@@ -10,6 +10,7 @@ import {
 import { tmpdir, userInfo } from "node:os";
 import { basename, join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
+import { throwTeardownFailures } from "./run-notes.mjs";
 import { byPrefix, reapRuns, startRun, strays } from "./tmp-guard.ts";
 
 describe("strays (what a test run left in its temp folder)", () => {
@@ -99,7 +100,7 @@ describe("vitest config", () => {
   it("guards every project's temp folder", () => {
     const config = readFileSync(join(__dirname, "../../vitest.config.ts"), "utf8");
     const projects = config.split("name:").length - 1;
-    expect(projects).toBe(3);
+    expect(projects).toBe(4);
     expect(config.split("scripts/test/tmp-guard.ts").length - 1).toBe(projects);
   });
 });
@@ -139,7 +140,9 @@ describe("startRun (the setup and teardown themselves)", () => {
     const end = startRun(env, fresh());
     const dir = env.KINETIC_TEST_RUN_DIR as string;
     mkdirSync(join(dir, "docs-test-abc123"));
-    expect(() => end?.()).toThrow(/left 1 temp folder.*docs-test-\*/);
+    // kept, and thrown by the teardown that runs last (teardown-done.ts), so the others still run
+    expect(() => end?.()).not.toThrow();
+    expect(throwTeardownFailures).toThrow(/left 1 temp folder.*docs-test-\*/);
     expect(existsSync(dir)).toBe(false);
   });
   it("a cleanup error does not hide the leak report", () => {
@@ -151,7 +154,9 @@ describe("startRun (the setup and teardown themselves)", () => {
     });
     const dir = env.KINETIC_TEST_RUN_DIR as string;
     writeFileSync(join(dir, "kinetic-diag-q1w2e3"), "");
-    expect(() => end?.()).toThrow(/left 1 temp folder.*kinetic-diag-\*[\s\S]*EBUSY/);
+    // kept, and thrown by the teardown that runs last (teardown-done.ts), so the others still run
+    expect(() => end?.()).not.toThrow();
+    expect(throwTeardownFailures).toThrow(/left 1 temp folder.*kinetic-diag-\*[\s\S]*EBUSY/);
     rmSync(dir, { recursive: true, force: true });
   });
   it("refuses a parent folder that is a symlink", () => {

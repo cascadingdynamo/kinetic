@@ -39,7 +39,7 @@ beforeEach(() => {
   batches.length = 0;
   offScreen = setOnScreenQuery(() => false);
   useStore.setState({
-    project: { durationFrames: 300, fps: 30, load: { project: timelineDoc() } } as never,
+    project: { length: 300, fps: 30, load: { project: timelineDoc() } } as never,
   });
   select();
   playhead(0);

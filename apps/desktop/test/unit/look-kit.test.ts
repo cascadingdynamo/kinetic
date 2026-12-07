@@ -1456,6 +1456,8 @@ const RESTYLE_OPT_OUTS: Record<string, OptOut> = {
     "RowButton has no look of its own by design: the caller lays out the row it wraps",
   "panels/checks.css: .k-check-row--press":
     "RowButton has no look of its own by design: the caller lays out the row it wraps",
+  "panels/history/history.css: .k-history-cells":
+    "RowButton has no look of its own by design: the caller lays out the row it wraps",
   "shell/shell.css: .k-start-notice":
     "an overlay Notice under the start actions: its width is the space it is placed in, so nothing shifts",
 };

@@ -3,6 +3,7 @@ import { useId, useMemo, useSyncExternalStore } from "react";
 import { t } from "../../shared/strings/index.js";
 import { Button } from "../look/kit/Button.js";
 import { Dialog } from "../look/kit/Dialog.js";
+import { EmptyState } from "../look/kit/EmptyState.js";
 import { Kbd } from "../look/kit/Kbd.js";
 import "./commands.css";
 import { formatShortcut } from "./keys.js";
@@ -42,7 +43,7 @@ export function ShortcutList({ open }: { open: boolean }) {
     >
       <div data-shortcut-list className="k-keylist">
         {groups.length === 0 ? (
-          <p className="k-palette-empty">{t("shortcuts.none")}</p>
+          <EmptyState title={t("shortcuts.none")} />
         ) : (
           groups.map((g) => (
             <section key={g.category} aria-labelledby={`${headId}-${g.category}`}>

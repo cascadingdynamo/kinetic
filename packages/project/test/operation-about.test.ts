@@ -4,7 +4,11 @@
  * accepted on the example project, and each documented refusal is refused there with a plain
  * reason. The generated operations doc is made from these, so it can't drift.
  */
-import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS } from "@kinetic/engine";
+import {
+  BUILTIN_COMPONENTS,
+  BUILTIN_MODIFIERS,
+  UNIT_WORDS as ENGINE_UNIT_WORDS,
+} from "@kinetic/engine";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
@@ -19,6 +23,7 @@ import {
   publicOperationTypes,
   registerOperation,
   runAbout,
+  UNIT_WORDS,
   validateProject,
 } from "../src/index.js";
 
@@ -149,7 +154,7 @@ describe("registerOperation enforces the about", () => {
       },
     } as Operation<unknown>);
     expect(probs).toEqual([
-      'Operation "testBadAbout": the description of "n" doesn\'t name its unit (one of: frames, pixels, degrees, fraction 0–1, percent, place, frames per second)',
+      'Operation "testBadAbout": the description of "n" doesn\'t name its unit (one of: frames, pixels, degrees, fraction 0–1, percent, place, frames per second, multiplier)',
       'Operation "testBadAbout": the example doesn\'t match the payload schema',
       'Operation "testBadAbout": no refusals: show at least one payload it refuses and when',
     ]);
@@ -184,6 +189,10 @@ describe("registerOperation enforces the about", () => {
     expect(about({ verify: { kind: "none", why: "" } })).toEqual([
       'Operation "testAbout": verify.why is empty: say in a sentence how to check the result',
     ]);
+  });
+
+  it("uses the engine's unit words (one list for operations and props)", () => {
+    expect(UNIT_WORDS).toBe(ENGINE_UNIT_WORDS);
   });
 
   it("takes the fixed unit words and refuses seconds for time", () => {

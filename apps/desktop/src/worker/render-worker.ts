@@ -18,6 +18,7 @@ import {
   ease,
   type LayerPool,
   p,
+  projectLength,
   propDefProblem,
   type RenderAssets,
   renderFrame,
@@ -361,13 +362,14 @@ function bitmap(frame: number, skip: Skip): void {
 
 async function exportMp4(skip: Skip): Promise<void> {
   const l = requireLoaded();
-  const { width, height, fps, durationFrames } = l.project.settings;
+  const { width, height, fps } = l.project.settings;
+  const length = projectLength(l.project);
   const encoder = new WebCodecsMp4Encoder();
   const seen = new Set<string>();
   const clipErrors: ClipError[] = [];
   try {
     await encoder.start({ width, height, fps });
-    for (let f = 0; f < durationFrames; f++) {
+    for (let f = 0; f < length; f++) {
       for (const e of drawFrame(l, f, skip, false).errors) {
         // one entry per clip and problem, at the first frame it happened
         const key = `${e.clipId}\u0000${e.kind}\u0000${e.message}`;
@@ -377,7 +379,7 @@ async function exportMp4(skip: Skip): Promise<void> {
         }
       }
       await encoder.addFrame(l.canvas, f);
-      post({ type: "progress", done: f + 1, total: durationFrames });
+      post({ type: "progress", done: f + 1, total: length });
     }
     const mp4 = await encoder.finish();
     post({ type: "done", mp4, clipErrors }, [mp4.buffer as ArrayBuffer]);

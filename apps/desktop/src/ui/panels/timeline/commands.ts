@@ -30,18 +30,18 @@ import { type TimelineViewport, timelineViewport } from "./viewport-handle.js";
 function def(
   id: string,
   shortcut: string,
-  title: () => string,
-  does: () => Text<"description">,
+  titleOf: () => string,
+  doesOf: () => Text<"description">,
   run: (v: TimelineViewport) => void,
   o: { repeat?: true } = {},
 ): Command {
   return {
     id,
     get title() {
-      return title();
+      return titleOf();
     },
     get does() {
-      return does();
+      return doesOf();
     },
     category: "View",
     shortcut,
@@ -142,18 +142,18 @@ function magnet(): Command {
 function edit(
   id: string,
   shortcut: string,
-  title: () => string,
-  does: () => Text<"description">,
+  titleOf: () => string,
+  doesOf: () => Text<"description">,
   run: (m: TimelineModel, clips: readonly string[]) => Promise<void>,
   o: { repeat?: true; menu?: false } = {},
 ): Command {
   return {
     id,
     get title() {
-      return title();
+      return titleOf();
     },
     get does() {
-      return does();
+      return doesOf();
     },
     category: "Edit",
     menuGroup: "clip",

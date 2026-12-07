@@ -14,7 +14,7 @@ The shapes below are shared by every agent-facing surface: `kinetic apply` now, 
 
 ## Units
 
-Inside Kinetic, time is whole frames (hard rule 1), and every operation takes frames. Each number an operation takes names its unit from one fixed list (`UNIT_WORDS` in `packages/project/src/operations/about.ts`: frames, pixels, degrees, fraction 0–1, percent, place, frames per second); seconds are refused for time. Friendlier units for agents (seconds, "the middle") belong at the tool layer only, converted to frames before an operation runs, never in the operations themselves.
+Inside Kinetic, time is whole frames (hard rule 1), and every operation takes frames. Each number an operation takes names its unit from one fixed list (`UNIT_WORDS` in `packages/engine/src/units.ts`, re-exported by `@kinetic/project`: frames, pixels, degrees, fraction 0–1, percent, place, frames per second, multiplier); seconds are refused for time. Component and modifier props use the same list: a number prop declares `unit`, and every prop a `title` and a `description` (see [Prop and modifier words](#prop-and-modifier-words)). Friendlier units for agents (seconds, "the middle") belong at the tool layer only, converted to frames before an operation runs, never in the operations themselves.
 
 ## Checking a change
 
@@ -45,6 +45,13 @@ Defaults (exceptions allowed, each with a written reason):
 - An exception is written on the documented refusal, `exceptions: { fix: "<why>" }` (rules: `length`, `names`, `fix`), and counted against `EXCEPTIONS_BUDGET` in the lint's test. The budget only shrinks: lower it when an exception goes.
 
 Every public operation's `about` is checked by `aboutProblems` when it registers: a summary, `whenToUse` (naming the sibling operation where one exists: setProp vs setKeyframe, moveClip vs trimClip), `verify` (kind and a sentence), every payload member described with its unit, an example that is accepted and refusals that are refused. The [operations reference](../generated/operations.md) is generated from it.
+
+## Prop and modifier words
+
+Every `p.*()` takes `title` (Title Case, the Inspector's label: "Corner Radius"), `description` (one sentence, the Inspector's tooltip) and, for a number, `unit` (a word from `UNIT_WORDS`); `defineModifier` requires a `summary` (one sentence on what it does). The Inspector, agents and the [components reference](../generated/components.md) read these words; there is no second label table.
+- **Refused when defined** (`propDefProblem`, so `defineComponent` and `defineModifier` throw): a unit outside the list, a unit on a prop that is not a number, an empty title or description, seconds for time in either, a modifier without a summary.
+- **Required of the built-ins:** `componentMetadataProblems` and `modifierMetadataProblems` (`packages/engine/src/metadata.ts`) list every prop without a title, a description or (numbers) a unit; `packages/engine/test/metadata.test.ts` holds every built-in to none. Their words pass the copy lint by the slot they will fill (title: `label`, description: `tooltip`, summary: `description`), in `apps/desktop/test/unit/engine-words-lint.test.ts`. A project's own components may leave the words out (they still load), and the Inspector falls back to the prop name.
+- **Translation:** the words are plain English in the engine, which knows nothing of the app's strings. The Inspector derives a strings key from the owner and the prop name to translate a built-in's title and description; a project component's words are the user's own and shown as they are.
 
 ## Measured
 

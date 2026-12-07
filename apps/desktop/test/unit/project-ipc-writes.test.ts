@@ -171,7 +171,10 @@ beforeEach(async () => {
     settings: service,
     settingsNotices: [],
     getWindow: () => ({ isDestroyed: () => false, webContents: wc }) as never,
-    restart: (open) => restartSave(open),
+    restart: async (open) => {
+      await restartSave(open);
+      return undefined;
+    },
     diagnostics: { log: () => {}, recordOperation: (op: unknown) => recorded.push(op) } as never,
   });
   dispose = () => h.dispose();
@@ -276,6 +279,28 @@ describe("the component table the page publishes (spec §4.1)", () => {
     expect(await written(3)).toBeNull();
   });
 
+  // review r3 R-m3: the page runs each change with the table it has when it asks, and its
+  // messages reach main in order, so main takes the table when the change arrives, not when
+  // its queued turn comes (a table published meanwhile would make main's write differ: a jump)
+  it("a change queued behind another runs with the table of when it was asked, as the page ran it", async () => {
+    expect(await call("project:open", project)).toEqual({ ok: true });
+    publish(project, box);
+    const first = call("project:applyBatch", [set(1)], { by: "you" });
+    await writeStarted(1);
+    const second = call("project:applyBatch", [set(2)], { by: "you" });
+    await turn();
+    // the Preview builds again and its components fail: a new table, after the second was asked
+    publish(project, null);
+    writes[0]?.finish();
+    await first;
+    await writeStarted(2);
+    writes[1]?.finish();
+    await second;
+    expect([...((tables[1] as ReadonlyMap<string, unknown> | null)?.keys() ?? [])]).toEqual([
+      "Box",
+    ]);
+  });
+
   it("a table for another folder, or from another window, is ignored; a new open starts with none", async () => {
     expect(await call("project:open", project)).toEqual({ ok: true });
     publish(join(project, "other"), box);
@@ -329,6 +354,28 @@ describe("main hands out the undo calls (#205)", () => {
     await expect(call("project:applyBatch", [restore], { by: "you" })).rejects.toThrow(
       /internal operation/,
     );
+  });
+
+  it("the undo of removing an asset that holds a -0 gets through: main checks it as project JSON (#264)", async () => {
+    expect(await call("project:open", project)).toEqual({ ok: true });
+    const putBack = {
+      type: "restoreAsset",
+      payload: { assets: [{ asset: { id: "a1", type: "image", path: "a.png", w: -0 }, index: 0 }] },
+    };
+    answers.push({ inverse: [putBack], touched: [{ path: ["assets"] }], exact: EXACT });
+    await write([{ type: "removeAsset", payload: { asset: "a1" } }]);
+    expect(await write([putBack], { by: "you", step: "undo" })).toMatchObject({ write: 2 });
+    // and a batch nested too deep is still refused plainly, before anything is written
+    const n = 100_000;
+    const deep = JSON.parse(`${"[".repeat(n)}${"]".repeat(n)}`) as unknown;
+    await expect(
+      call(
+        "project:applyBatch",
+        [{ type: "setProp", payload: { clip: "c1", path: ["props", "x"], value: deep } }],
+        { by: "you" },
+      ),
+    ).rejects.toThrow(/nested too deep/);
+    expect(writes).toHaveLength(2);
   });
 
   it("an undo is given the outside saves the page hadn't heard of when it asked (heard)", async () => {

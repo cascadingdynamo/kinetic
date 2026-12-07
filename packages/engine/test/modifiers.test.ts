@@ -79,7 +79,7 @@ const ops = (calls: Call[], ...names: string[]) => calls.filter((c) => names.inc
 
 describe("defineModifier", () => {
   it("rejects a bad type, a non-prop and a missing apply", () => {
-    const ok = { type: "Glow", props: {}, apply: () => {} };
+    const ok = { type: "Glow", summary: "Glows.", props: {}, apply: () => {} };
     expect(() => defineModifier({ ...ok, type: "glow" })).toThrow(/PascalCase/);
     expect(() => defineModifier({ ...ok, props: { r: 3 as never } })).toThrow(/prop "r"/);
     expect(() => defineModifier({ ...ok, apply: undefined as never })).toThrow(/apply/);
@@ -190,6 +190,7 @@ describe("built-in modifiers", () => {
   it("a modifier without margin gets none: frame-sized layers, no shift", () => {
     const plain = defineModifier({
       type: "Plain",
+      summary: "Test.",
       props: {},
       apply: (dst, src) => dst.drawImage(src, 0, 0),
     });
@@ -203,7 +204,13 @@ describe("built-in modifiers", () => {
 
   it("defineModifier rejects a margin that is not a function", () => {
     expect(() =>
-      defineModifier({ type: "M", props: {}, apply: () => {}, margin: 3 as never }),
+      defineModifier({
+        type: "M",
+        summary: "Test.",
+        props: {},
+        apply: () => {},
+        margin: 3 as never,
+      }),
     ).toThrow(/margin/);
   });
 
@@ -234,6 +241,7 @@ describe("built-in modifiers", () => {
     const withMargin = (type: string, margin: () => unknown) =>
       defineModifier({
         type,
+        summary: "Test.",
         props: {},
         apply: (dst, src) => dst.drawImage(src, 0, 0),
         margin: margin as () => number,
@@ -254,6 +262,7 @@ describe("built-in modifiers", () => {
   it("a margin that throws is a clip error with a placeholder", () => {
     const bad = defineModifier({
       type: "Bad",
+      summary: "Test.",
       props: {},
       apply: (dst, src) => dst.drawImage(src, 0, 0),
       margin: () => {
@@ -276,6 +285,7 @@ describe("built-in modifiers", () => {
     const rec = (type: string) =>
       defineModifier({
         type,
+        summary: "Test.",
         props: {},
         apply(dst, src) {
           log.push(`${type}: ${JSON.stringify(src)}`);
@@ -334,6 +344,7 @@ describe("built-in modifiers", () => {
   it("modifier state does not leak: an unbalanced save or a stray restore is contained", () => {
     const messy = defineModifier({
       type: "Messy",
+      summary: "Test.",
       props: {},
       apply(dst, src) {
         dst.restore();
@@ -368,6 +379,7 @@ describe("built-in modifiers", () => {
   it("a modifier runs in the sandbox: an impure call is a clip error", () => {
     const impure = defineModifier({
       type: "Impure",
+      summary: "Test.",
       props: {},
       apply(dst, src) {
         dst.globalAlpha = Math.random();
@@ -381,6 +393,7 @@ describe("built-in modifiers", () => {
   it("a throwing modifier is a clip error with a placeholder", () => {
     const bad = defineModifier({
       type: "Bad",
+      summary: "Test.",
       props: {},
       apply: () => {
         throw new Error("nope");

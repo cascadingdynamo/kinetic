@@ -65,7 +65,7 @@ export function assetPathsProblem(before: ProjectDoc, after: ProjectDoc): Refusa
 }
 
 /** The validation errors main counts (an unknown component is the render worker's to report). */
-function errorsOf(doc: ProjectDoc, ctx: OperationContext) {
+export function errorsOf(doc: ProjectDoc, ctx: OperationContext) {
   return cachedCheck(doc, "document", () =>
     validateProject(doc, registryOf(ctx), ctx.modifiers).problems.filter(
       (x) => x.severity === "error" && x.code !== "unknown-component",

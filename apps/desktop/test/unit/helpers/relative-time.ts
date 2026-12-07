@@ -38,8 +38,20 @@ export interface RelativeCostOptions {
 let sink: unknown;
 
 /**
+ * What the calibration loop takes on a Steam Deck (the spec's budgets are a Deck's), in ms: the
+ * one number that turns a millisecond budget into loops. Measured on a Steam Deck OLED under
+ * Node 26 (the median of 270 loops after 30 warm-up ones: 5.8 to 7.0 ms; the 15 ms recorded
+ * before was an older engine's, and made every budget about 2.5 times stricter than the spec).
+ * An engine of another major runs the loop at another speed: re-measure it then, on a Deck, and
+ * change both constants (relative-time.test.ts fails until CALIBRATION_NODE_MAJOR matches).
+ */
+export const CALIBRATION_DECK_MS = 6;
+/** The Node major CALIBRATION_DECK_MS was measured under. */
+export const CALIBRATION_NODE_MAJOR = 26;
+
+/**
  * A fixed amount of the kind of work UI logic does: small objects, a Map, an array sort. About
- * 15 ms on a Steam Deck; only the ratio to it matters, never its own time.
+ * CALIBRATION_DECK_MS on a Steam Deck; only the ratio to it matters, never its own time.
  */
 export function calibrationLoop(): number {
   const m = new Map<number, { a: number; b: string }>();

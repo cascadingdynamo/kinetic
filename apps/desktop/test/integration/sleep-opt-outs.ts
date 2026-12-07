@@ -15,11 +15,6 @@
 /** The lines (code, trimmed) a file may hold and why: the shape of sleep-scan.ts's SleepOptOut. */
 type SleepOptOut = { reason: string; lines: string[] };
 
-const MENU_WINDOW =
-  "waits out the menu bar's own 300 ms window on purpose (MenuBar.tsx closedAt: a click on the " +
-  "title of a menu that just closed does not reopen it); the `sleep` helper's declaration is " +
-  "listed with it.";
-
 export const SLEEP_OPT_OUTS: Record<string, SleepOptOut> = {
   "apps/desktop/test/integration/app-driver.ts": {
     reason:
@@ -41,23 +36,6 @@ export const SLEEP_OPT_OUTS: Record<string, SleepOptOut> = {
   "apps/desktop/test/integration/app-kit-snapshots.test.ts": {
     reason: "the point of the test: two captures 500 ms apart must be identical (time passing).",
     lines: ["await new Promise((r) => setTimeout(r, 500));"],
-  },
-  "apps/desktop/test/integration/app-layout-suite.ts": {
-    reason: MENU_WINDOW,
-    lines: [
-      "const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));",
-      "await sleep(350);",
-      "await sleep(350);",
-    ],
-  },
-  // the suite's two waits above sit inside defineLayoutTests, so each call of it is listed too
-  "apps/desktop/test/integration/app-layout-small.test.ts": {
-    reason: MENU_WINDOW,
-    lines: ["defineLayoutTests([[1280, 800]]);"],
-  },
-  "apps/desktop/test/integration/app-layout-large.test.ts": {
-    reason: MENU_WINDOW,
-    lines: ["defineLayoutTests([[2259, 1271]]);"],
   },
 };
 

@@ -194,3 +194,23 @@ describe("operations.md", () => {
     }
   });
 });
+
+describe("components doc", () => {
+  const doc = () => {
+    const g = generators.find((x) => x.out === "docs/generated/components.md");
+    if (!g) throw new Error("components.md has no generator");
+    return g.generate();
+  };
+
+  it("prints each prop's title, unit and description, and each modifier's summary", async () => {
+    const md = await doc();
+    expect(md).toContain(
+      "| radius | Corner Radius | number | pixels | `0` | min 0 | yes | How round the corners are; 0 keeps them square. |",
+    );
+    expect(md).toContain(
+      "| lineHeight | Line Height | number | multiplier | `1.2` | min 0.5 | yes | The space from one line to the next, as a multiple of the size. |",
+    );
+    expect(md).toContain('| fill | Fill | color | - | `"#ffffff"` | - | yes |');
+    expect(md).toContain("## Shadow\n\nAdds a drop shadow behind everything the clip draws.\n");
+  });
+});

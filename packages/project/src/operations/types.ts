@@ -41,6 +41,14 @@ export interface Operation<P> {
   internal?: boolean;
   about?: OperationAbout<P>;
   outsideChange?: boolean;
+  /** Only for an internal undo that puts assets back exactly as the file held them
+      (restoreAsset, #206): the asset path rule doesn't apply. A public one is refused. */
+  putsBackAssets?: boolean;
+  /** Only for a frame rate change and its undo (updateSettings, restoreTiming): when the frame
+      rate changes, the track lock rule doesn't apply. The rescale keeps every clip at the same
+      time in seconds, so a locked track's content shows the same (controller, 2026-12-06). Its
+      clips change only by that rescale: the operation changes nothing else in a clip. */
+  rescalesTiming?: boolean;
   validate(doc: ProjectDoc, payload: P, ctx: OperationContext): Reason;
   apply(doc: ProjectDoc, payload: P, ctx: OperationContext): ProjectDoc;
   check?(before: ProjectDoc, payload: P, after: ProjectDoc, ctx: OperationContext): Reason;
@@ -56,7 +64,7 @@ export interface Operation<P> {
  * - `verify`: how to check the result (`VerifyKind`), with a sentence: what `ChangeResult.verify`
  *   starts from.
  * - `fields`: every payload member, described; a number names its unit from a fixed list
- *   (`UNIT_WORDS`: frames, pixels, degrees, fraction 0–1, percent, place, frames per second);
+ *   (`UNIT_WORDS`: frames, pixels, degrees, fraction 0–1, percent, place, frames per second, multiplier);
  *   time is never in seconds. The type makes a missing member a compile error; a guard also checks the members
  *   against the schema.
  * - `example`: a payload accepted on `exampleProject()` (a guard runs it).

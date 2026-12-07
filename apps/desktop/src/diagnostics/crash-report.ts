@@ -4,6 +4,7 @@ import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { arch, release, type, version } from "node:os";
 import { join } from "node:path";
+import { MAX_JSON_DEPTH, tooDeepAt } from "@kinetic/engine";
 import type { OutputEntry } from "../shared/output-entry.js";
 import type { LogEvent, ProcName } from "./logger.js";
 
@@ -165,10 +166,13 @@ export async function listReports(crashesDir: string): Promise<CrashSummary[]> {
 export async function readReport(crashesDir: string, id: string): Promise<CrashReport> {
   if (!/^[\w.-]+$/.test(id) || id.startsWith(".")) throw new Error(`Crash report not found: ${id}`);
   try {
-    return JSON.parse(await readFile(join(crashesDir, id, "report.json"), "utf8")) as CrashReport;
+    const r: unknown = JSON.parse(await readFile(join(crashesDir, id, "report.json"), "utf8"));
+    // the viewer's walks (redactReport) recurse; a report Kinetic wrote nests a few levels (#263)
+    if (tooDeepAt(r, MAX_JSON_DEPTH) === null) return r as CrashReport;
   } catch {
-    throw new Error(`Crash report not found: ${id}`);
+    // unreadable: not found, as below
   }
+  throw new Error(`Crash report not found: ${id}`);
 }
 
 /** New `.dmp` files in `nativeDir` that are not in `known`, as paths relative to `crashes/`. */

@@ -74,6 +74,18 @@ describe("StateStore.update", () => {
     expect(store.get().lastProject).toBe("/p/5");
   });
 
+  it("counts the writes that failed, reported or not (a restart's ending checks them, #182)", async () => {
+    const { g, io } = gatedIo("state.json");
+    const { store } = await StateStore.load(dir, io);
+    expect(store.failedWrites()).toBe(0);
+    g.fail = true;
+    await expect(store.update({ lastProject: "/p/0" })).rejects.toThrow("disk full");
+    expect(store.failedWrites()).toBe(1);
+    g.fail = false;
+    await store.update({ lastProject: "/p/1" });
+    expect(store.failedWrites()).toBe(1);
+  });
+
   it("a failed folded write rejects every caller folded into it", async () => {
     const { g, io } = gatedIo("state.json");
     const { store } = await StateStore.load(dir, io);
@@ -120,6 +132,32 @@ describe("StateStore.update", () => {
     g.release();
     await waiting;
     expect(onDisk("state.json").lastProject).toBe("/p/1");
+  });
+});
+
+describe("StateStore.update writes only a change (#165)", () => {
+  it("an update that leaves the state as written (a layout or bounds saved again unchanged) writes nothing", async () => {
+    const { g, io } = gatedIo("state.json");
+    const { store } = await StateStore.load(dir, io);
+    const layout = { panels: { a: { x: 1 } } };
+    await store.update({ lastProject: "/p/0", layout });
+    expect(g.writes).toBe(1);
+    // the same values again, as new objects: nothing to write, and the caller still hears it
+    await store.update({ lastProject: "/p/0", layout: structuredClone(layout) });
+    await store.whenWritten();
+    expect(g.writes).toBe(1);
+    // a real change is written
+    await store.update({ lastProject: "/p/1" });
+    expect(g.writes).toBe(2);
+    expect(onDisk("state.json").lastProject).toBe("/p/1");
+  });
+
+  it("the first update of a run is always written (the file may not hold the state yet)", async () => {
+    const { g, io } = gatedIo("state.json");
+    const { store } = await StateStore.load(dir, io);
+    await store.update({ recent: [] });
+    expect(g.writes).toBe(1);
+    expect(onDisk("state.json").recent).toEqual([]);
   });
 });
 

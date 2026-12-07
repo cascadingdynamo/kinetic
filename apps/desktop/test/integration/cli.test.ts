@@ -160,6 +160,8 @@ describe("inspect", () => {
     };
     expect(out.ok).toBe(true);
     expect(out.settings.durationFrames).toBe(450);
+    // the length as Kinetic works it out (#273)
+    expect((out as unknown as { length: number }).length).toBe(450);
     expect(out.tracks.flatMap((t) => t.clips).length).toBeGreaterThanOrEqual(8);
     expect(out.tracks.some((t) => t.clips.length >= 4)).toBe(true);
     const chart = out.tracks.flatMap((t) => t.clips).find((c) => c.id === "chart");
@@ -393,6 +395,30 @@ describe("render-frame", () => {
 });
 
 describe("export", () => {
+  it("a project 0 frames long (no clips, its length matching the final clip) is refused before anything is written (#273)", async () => {
+    const dir = project("empty-fit", {
+      "project.json": `${JSON.stringify({
+        schemaVersion: 3,
+        settings: {
+          width: 320,
+          height: 240,
+          fps: 30,
+          durationFrames: "fit",
+          background: "#000000",
+        },
+        assets: [],
+        tracks: [{ id: "main", name: "Main", kind: "visual", clips: [] }],
+      })}\n`,
+    });
+    const out = join(tmpRoot, "empty.mp4");
+    const r = await cli("export", dir, "--out", out);
+    expect(r.code).toBe(1);
+    expect(r.stderr).toMatch(/nothing to export: the project is 0 frames long/);
+    expect(existsSync(out) || existsSync(`${out}.partial`)).toBe(false);
+    const shown = json(await cli("inspect", dir, "--json")) as { length: number };
+    expect(shown.length).toBe(0);
+  });
+
   it("writes the 15 s example and streams NDJSON progress", async () => {
     const out = join(tmpRoot, "a.mp4");
     const r = await cli("export", example, "--out", out, "--json");
@@ -414,6 +440,17 @@ describe("export", () => {
     expect(stats?.averagePacketRate).toBeCloseTo(30, 1);
     console.info(`export took ${r.ms} ms`);
   }, 300_000);
+
+  it("refuses an output name with no room for its .partial file, before rendering (#257)", async () => {
+    const folder = mkdtempSync(join(tmpRoot, "long-"));
+    const name = `${"汉".repeat(80)}.mp4`; // 244 bytes: fits the OS, not with ".partial" and more
+    const out = join(folder, name);
+    const r = await cli("export", example, "--out", out, "--json");
+    expect(r.code, r.stderr).toBe(1);
+    expect(`${r.stdout}${r.stderr}`).toContain("the name is too long");
+    expect(r.stdout).not.toContain('"progress"');
+    expect(readdirSync(folder)).toEqual([]);
+  }, 120_000);
 });
 
 /** PIDs of every process below `pid` (Linux /proc). */

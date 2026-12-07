@@ -62,6 +62,13 @@ export interface Command {
    */
   needsProject?: true;
   /**
+   * Why it can't run right now though it means something (Play in a project 0 frames long: "Add a
+   * clip to play", #273), or undefined when it can. Menus and buttons grey it with the reason as
+   * their tooltip, the palette dims it, and its key does nothing. Read often: keep it cheap and
+   * pure.
+   */
+  unavailable?: () => Text<"description"> | undefined;
+  /**
    * The machine facts it only applies under (ADR 0012, `apps/desktop/src/shared/machine-facts.ts`):
    * `["sandbox:off"]` for the Sandbox Guide. Where they don't hold it is hidden everywhere (menus,
    * the palette, the shortcut list) and its key does nothing; the facts are fixed for the run, so
@@ -382,6 +389,7 @@ export function isAvailable(c: Command): boolean {
   if (!appliesHere(c)) return false;
   if (c.needsProject === true && !projectOpen()) return false;
   if (c.needsPanel !== undefined && !isOnScreen(c.needsPanel)) return false;
+  if (c.unavailable?.() !== undefined) return false;
   if (askAnswer(c) !== true) return false;
   return whenPasses(c);
 }
@@ -432,6 +440,8 @@ function stateOf(c: Command): { runs: boolean; reason?: Text<"description"> } {
     const reason = needsPanelReason(c.needsPanel);
     return reason === undefined ? { runs: false } : { runs: false, reason };
   }
+  const now = c.unavailable?.();
+  if (now !== undefined) return { runs: false, reason: now };
   const ask = askAnswer(c);
   if (ask === true) return { runs: true };
   return typeof ask === "string" ? { runs: false, reason: ask } : { runs: false };

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { isPlainJson } from "../plain-json.js";
+import { isWritableJson } from "../plain-json.js";
 import { documentResultProblem } from "./rules.js";
 import type { Operation, ProjectDoc } from "./types.js";
 import { copyOf } from "./values.js";
@@ -24,7 +24,7 @@ export const replaceDocument: Operation<ReplaceDocumentPayload> = {
   }) as z.ZodType<ReplaceDocumentPayload>,
 
   validate(_doc, p) {
-    return isPlainJson(p.doc) ? null : "The document is not plain JSON";
+    return isWritableJson(p.doc) ? null : "The document is not plain JSON";
   },
 
   apply(_doc, p) {

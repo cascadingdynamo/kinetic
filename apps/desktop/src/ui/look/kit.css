@@ -210,7 +210,10 @@ textarea {
   overflow: hidden;
   text-overflow: clip;
 }
-.k-menu-row-name--cut {
+/* Cut text fades its end, only when it is cut (`cutFade` in kit/use-is-cut.ts, measured by
+   useIsCut): text that fits is never faded. The one rule that uses this mask; a mask changes no
+   box, so the fade coming and going moves nothing. */
+[data-cut-fade="cut"] {
   -webkit-mask-image: var(--k-fade-end);
   mask-image: var(--k-fade-end);
 }
@@ -855,11 +858,15 @@ textarea {
   display: flex;
   width: 100%;
 }
-.k-rowbtn:hover {
+.k-rowbtn:hover:not([aria-disabled="true"]) {
   background: var(--k-hover);
 }
-.k-rowbtn:active {
+.k-rowbtn:active:not([aria-disabled="true"]) {
   background: var(--k-press);
+}
+/* Nothing to choose now: no hover, and the pointer says so; the row's words keep their colour. */
+.k-rowbtn[aria-disabled="true"] {
+  cursor: default;
 }
 .k-rowbtn:focus-visible {
   outline: var(--k-focus);
@@ -1149,6 +1156,16 @@ textarea {
   background: var(--k-raised);
   color: var(--k-text);
 }
+/* Select width="content": as wide as its longest choice, at most its container. */
+.k-field--content {
+  flex: none;
+  width: max-content;
+  max-width: 100%;
+}
+.k-field--content .k-select {
+  width: max-content;
+  max-width: 100%;
+}
 
 /* ---------- InlineNumber (look/kit/InlineNumber.tsx) ---------- */
 
@@ -1369,6 +1386,18 @@ textarea {
   border-color: transparent;
   background: transparent;
   cursor: default;
+}
+
+/* On a dialog's surface (--k-panel-2, the box's own fill on a panel) the box takes the fill a
+   dialog's fields have (`.k-input`: --k-bg, --k-panel disabled), so it is seen there as it is
+   in the Inspector: the same component, height, border and corners, its edge where the value
+   starts (the Settings dialog's Video rows). */
+.k-dialog .k-inline-num--field .k-inline-num-box {
+  background: var(--k-bg);
+}
+.k-dialog .k-inline-num--field.k-inline-num--disabled .k-inline-num-box,
+.k-dialog .k-inline-num--field.k-inline-num--disabled .k-inline-num-box:hover {
+  background: var(--k-panel);
 }
 
 /* ---------- ColorField (look/kit/ColorField.tsx) ---------- */
@@ -1886,7 +1915,8 @@ textarea {
   display: flex;
   flex-direction: column;
 }
-.k-seclist-item {
+.k-seclist-item,
+.k-seclist-sizer-item {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1914,11 +1944,25 @@ textarea {
   outline: var(--k-focus);
   outline-offset: calc(var(--k-focus-offset) * -1);
 }
-.k-seclist-title {
+.k-seclist-title,
+.k-seclist-sizer-title {
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+/* SectionList sizeFor: rows that give the list their width and nothing else (no height, never
+   seen, never hit) */
+.k-seclist-sizer {
+  display: flex;
+  flex-direction: column;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+}
+.k-seclist-sizer-item {
+  height: 0;
 }
 
 /* ---------- CardPicker ---------- */

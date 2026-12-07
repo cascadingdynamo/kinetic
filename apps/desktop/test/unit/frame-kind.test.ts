@@ -31,9 +31,9 @@ const st = () => useStore.getState();
 const undo: (() => void)[] = [];
 let onScreen = new Set<string>();
 
-function openProject(fps = 30, durationFrames = 450) {
+function openProject(fps = 30, length = 450) {
   useStore.setState({
-    project: { dir: "/p", name: "p", load: {} as LoadPayload, fps, durationFrames },
+    project: { dir: "/p", name: "p", load: {} as LoadPayload, fps, length },
   });
 }
 

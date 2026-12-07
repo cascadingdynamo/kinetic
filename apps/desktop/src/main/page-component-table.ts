@@ -4,7 +4,9 @@
  * page publishes that worker's description of them (`project:components`), and main rebuilds the
  * table from it (`componentTable`). Null until the open project's first publish, after a publish
  * that says the components didn't build, and from every open or close on: an operation that
- * needs a project component's props then refuses with a plain reason.
+ * needs a project component's props then refuses with a plain reason. A write takes the table as
+ * it arrives (`project:applyBatch`), the one the page ran it with, since the page sets its own copy
+ * just before it publishes and its messages reach main in order (review r3 R-m3: no jump).
  */
 
 import { type ComponentTable, componentTable } from "../shared/component-table.js";

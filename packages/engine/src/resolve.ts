@@ -1,5 +1,6 @@
 import type { ComponentRegistry, DrawTime } from "./component.js";
 import { type Animatable, resolveAnimatable } from "./keyframes.js";
+import { type LengthSetting, projectLength } from "./length.js";
 import type { ModifierRegistry } from "./modifiers/define.js";
 import { BUILTIN_MODIFIERS } from "./modifiers/registry.js";
 import { PROP_KIND_TRAITS, type PropDef, p, propValueSchema } from "./props.js";
@@ -47,7 +48,8 @@ export interface ResolvableProject {
     width: number;
     height: number;
     fps: number;
-    durationFrames: number;
+    /** A frame count, or "fit" (the length matches the final clip): read it with `projectLength`. */
+    durationFrames: LengthSetting;
     background: string;
   };
   tracks: ReadonlyArray<
@@ -167,11 +169,12 @@ export function resolveFrame(
   frame: number,
   modifierDefs: ModifierRegistry = BUILTIN_MODIFIERS,
 ): DrawList {
-  const { width, height, fps, durationFrames, background } = project.settings;
-  if (!Number.isInteger(frame) || frame < 0 || frame >= durationFrames) {
-    throw new RangeError(
-      `frame must be an integer in [0, ${durationFrames - 1}] (durationFrames=${durationFrames}), got ${frame}`,
-    );
+  const { width, height, fps, background } = project.settings;
+  // a project of length 0 (no clips, its length matching the final clip) still shows frame 0,
+  // its background
+  const last = Math.max(projectLength(project), 1) - 1;
+  if (!Number.isInteger(frame) || frame < 0 || frame > last) {
+    throw new RangeError(`frame must be an integer in [0, ${last}], got ${frame}`);
   }
   const items: DrawItem[] = [];
   for (const track of project.tracks) {

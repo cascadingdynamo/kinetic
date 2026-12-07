@@ -67,7 +67,9 @@ function track(t: Track): Obj {
   );
 }
 
-/** Stable text form: fixed key order (`prefs` after `tracks`, its keys sorted), 2-space indent, trailing newline. */
+/** Stable text form: fixed key order (`prefs` after `tracks`, its keys sorted), 2-space indent,
+    trailing newline. For projects Kinetic makes (templates), which hold no -0: JSON.stringify
+    writes it as 0. Changes to a file go through the text writer, which keeps it (#264). */
 export function serializeProject(proj: Project): string {
   const out = ordered(proj, ["schemaVersion", "settings", "assets", "tracks", "prefs"], (k, v) => {
     if (k === "settings")
