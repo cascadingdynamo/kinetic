@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ANIMATIONS_DONE,
   type AppHarness,
@@ -1710,6 +1710,20 @@ inWindow("the cue on a setting", () => {
       await until(
         app,
         "document.querySelector('[data-palette] .k-menu-row--active .k-menu-row-name')?.textContent?.length > 0",
+      );
+      // The cue lasts --k-dur (150 ms) and then goes: under load the look below can come later
+      // than that, and find no ring (stress runs did). A long cue from here on (main's sheet,
+      // copied into Settings, R6): the ring's place is what this test checks, not its timing.
+      await app.ui(`(() => { const st = document.createElement('style');
+        st.textContent = ':root { --k-dur: 8s; }'; document.head.append(st); return 0; })()`);
+      await vi.waitFor(
+        async () =>
+          expect(
+            await short.own(
+              "getComputedStyle(document.documentElement).getPropertyValue('--k-dur').trim()",
+            ),
+          ).toBe("8s"),
+        { timeout: INPUT_WAIT_MS },
       );
       press(app, "Enter");
       const s = await settingsWindow(app, { animations: false });
