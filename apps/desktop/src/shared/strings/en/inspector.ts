@@ -173,6 +173,11 @@ export const inspector = {
     slot: "label",
     note: "Inspector field: the clip's own name, shown on it in the Timeline.",
   },
+  "inspector.clip.color": {
+    text: "Color Label",
+    slot: "label",
+    note: "Inspector field: the clip's color label, a choice of None or a named color; the clip's body on the Timeline is tinted with it.",
+  },
   "inspector.clip.start": {
     text: "Start",
     slot: "label",

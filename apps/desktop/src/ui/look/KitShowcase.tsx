@@ -866,6 +866,33 @@ export function KitShowcase({
                 keys={[]}
                 onSelect={() => {}}
               />
+              {/* colour labels (Task 37): a tint of the body; off keeps it under the hatch */}
+              <TimelineClip
+                id="lower-third"
+                name={u("Lower third")}
+                label={u("Lower third")}
+                x={0}
+                w={150}
+                y={34}
+                selected={false}
+                enabled
+                tint="teal"
+                keys={[{ frame: 4, x: 40 }]}
+                onSelect={() => {}}
+              />
+              <TimelineClip
+                id="outro"
+                name={u("Outro")}
+                label={u("Outro")}
+                x={160}
+                w={110}
+                y={34}
+                selected={false}
+                enabled={false}
+                tint="teal"
+                keys={[]}
+                onSelect={() => {}}
+              />
             </div>
           </div>
           <ViewportDemo />

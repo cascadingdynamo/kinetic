@@ -42,6 +42,8 @@ export interface ClipBox {
   readonly label?: ClipLabel;
   /** Off (`enabled: false`): neither drawn nor heard; the Timeline shows it dimmed. */
   readonly enabled: boolean;
+  /** Its group's id: clips that share one select and move together (#11). */
+  readonly group?: string;
   /** Its track's index in `TimelineModel.tracks`. */
   readonly track: number;
   readonly from: number;
@@ -231,6 +233,7 @@ function buildTrack(
       name: nameOf(c),
       ...(labelOf(c.label) ? { label: c.label as ClipLabel } : {}),
       enabled: c.enabled !== false,
+      ...(text(c.group) ? { group: c.group as string } : {}),
       track: index,
       from: c.from,
       end,
@@ -317,6 +320,33 @@ export function updateTimeline(
 /** The model of `doc` (a project.json document; anything else gives an empty model). */
 export function buildTimeline(doc: unknown): TimelineModel {
   return updateTimeline(null, null, doc);
+}
+
+/** Each model's groups: group id to its clips in track then start order. */
+const groupsOf = new WeakMap<TimelineModel, ReadonlyMap<string, readonly string[]>>();
+
+/**
+ * The clips that select and move with `clip` (#11): every clip of its group, the clip itself
+ * last (the selection's primary); just `[clip]` for a clip in no group. One scan of the model the
+ * first time it is asked, then a lookup.
+ */
+export function groupOf(m: TimelineModel, clip: string): readonly string[] {
+  const group = m.clips.get(clip)?.group;
+  if (group === undefined) return [clip];
+  let groups = groupsOf.get(m);
+  if (!groups) {
+    const g = new Map<string, string[]>();
+    for (const t of m.tracks)
+      for (const c of t.clips) {
+        if (c.group === undefined) continue;
+        const list = g.get(c.group);
+        if (list) list.push(c.id);
+        else g.set(c.group, [c.id]);
+      }
+    groups = g;
+    groupsOf.set(m, groups);
+  }
+  return [...(groups.get(group) ?? []).filter((id) => id !== clip), clip];
 }
 
 /** Counts the clips a query looks at (the windowing test's operation budget). */

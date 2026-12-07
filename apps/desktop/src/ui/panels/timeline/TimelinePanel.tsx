@@ -54,6 +54,7 @@ import { extentOf, type HeldExtent, holdExtent, lastEndOf } from "./extent.js";
 import { useMagnet } from "./magnet.js";
 import { frameX } from "./model/frames.js";
 import { layoutLanes } from "./model/lanes.js";
+import { groupOf } from "./model/model.js";
 import { selectionAfterClick } from "./model/select.js";
 import { type DrawnClip, type DrawnLane, TIMELINE_DIMS, timelineScene } from "./scene.js";
 import { useLanesPointer } from "./use-lanes-pointer.js";
@@ -205,6 +206,7 @@ function TimelineBody() {
         getProjectSelection(),
         { kind: "clip", clip: id, track, frame: m.from },
         keys,
+        (c) => groupOf(modelRef.current, c),
       ),
     );
   }, []);
@@ -350,6 +352,8 @@ const Clip = memo(function Clip({
           end: c.end,
           enabled: c.enabled,
           locked: c.locked,
+          label: c.label,
+          grouped: c.grouped,
         },
         fps,
         format,
@@ -360,6 +364,7 @@ const Clip = memo(function Clip({
       nameX={c.nameX}
       selected={c.selected}
       enabled={c.enabled}
+      tint={c.label}
       keys={c.keys}
       now={now}
       onSelect={onSelect}

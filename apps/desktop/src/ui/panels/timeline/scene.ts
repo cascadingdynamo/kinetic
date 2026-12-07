@@ -50,6 +50,8 @@ export interface DrawnClip {
   readonly end: number;
   readonly label?: ClipLabel;
   readonly enabled: boolean;
+  /** In a group (it selects and moves with the group's other clips). */
+  readonly grouped: boolean;
   readonly selected: boolean;
   /** On a locked track. */
   readonly locked: boolean;
@@ -152,6 +154,7 @@ export function timelineScene(o: SceneInput): Scene {
       end: c.end,
       ...(c.label ? { label: c.label } : {}),
       enabled: c.enabled,
+      grouped: c.group !== undefined,
       selected: o.selected.has(c.id),
       locked: t?.locked === true,
       x,

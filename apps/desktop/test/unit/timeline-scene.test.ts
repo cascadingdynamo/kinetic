@@ -54,6 +54,20 @@ describe("the Timeline's scene", () => {
     expect(s.height).toBe(4 * 34);
   });
 
+  it("carries each clip's colour label, whether it is off, and whether it is grouped (Task 37)", () => {
+    const doc = timelineDoc() as unknown as { tracks: { clips: Record<string, unknown>[] }[] };
+    Object.assign(doc.tracks[0]?.clips[0] ?? {}, { label: "teal", enabled: false, group: "g" });
+    const s = sceneOf(doc, { view: view(4, 10), width: 2000, height: 600 });
+    expect(s.clips.find((c) => c.id === "a")).toMatchObject({
+      label: "teal",
+      enabled: false,
+      grouped: true,
+    });
+    const b = s.clips.find((c) => c.id === "b");
+    expect(b).toMatchObject({ enabled: true, grouped: false });
+    expect(b?.label).toBeUndefined();
+  });
+
   it("draws a clip's diamonds from its own left", () => {
     const s = sceneOf(timelineDoc(), { view: view(4, 10), width: 2000, height: 600 });
     const b = s.clips.find((c) => c.id === "b");

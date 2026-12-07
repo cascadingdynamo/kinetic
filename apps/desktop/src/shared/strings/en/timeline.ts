@@ -202,19 +202,124 @@ export const timeline = {
     slot: "aria",
     note: "Accessible name of a clip on the Timeline: its name, its track's name, and its first and end frame in the user's time format.",
   },
-  "timeline.clip.label.off": {
-    text: "{name}, {track}, {start} to {end}, Off",
+  "timeline.clip.label.states": {
+    text: "{name}, {track}, {start} to {end}, {states}",
     slot: "aria",
-    note: "As timeline.clip.label, for a clip that is turned off (not drawn).",
+    note: 'As timeline.clip.label, for a clip with more to say: {states} lists what shows on it, in this order when they apply: its color label\'s name, Grouped, Off, Locked (such as "Red, Off and Locked").',
   },
-  "timeline.clip.label.locked": {
-    text: "{name}, {track}, {start} to {end}, Locked",
+  "timeline.clip.grouped": {
+    text: "Grouped",
     slot: "aria",
-    note: "As timeline.clip.label, for a clip on a locked track (it can't be edited).",
+    note: "Said in a Timeline clip's accessible name when the clip is in a group: clicking it selects the group and the group moves together.",
   },
-  "timeline.clip.label.offLocked": {
-    text: "{name}, {track}, {start} to {end}, Off, Locked",
+  "timeline.clip.off": {
+    text: "Off",
     slot: "aria",
-    note: "As timeline.clip.label, for a clip that is off and on a locked track.",
+    note: "Said in a Timeline clip's accessible name when the clip is turned off (neither drawn nor heard).",
+  },
+  "timeline.clip.locked": {
+    text: "Locked",
+    slot: "aria",
+    note: "Said in a Timeline clip's accessible name when its track is locked (its clips can't be edited).",
+  },
+  "clip.color.none": {
+    text: "None",
+    slot: "label",
+    note: "The choice of no color label for a clip (Inspector's Color Label list).",
+  },
+  "clip.color.red": {
+    text: "Red",
+    slot: "label",
+    note: "A clip's color label: the name of the color its Timeline body is tinted with. In the Inspector's Color Label list, the Timeline clip's accessible name and the Label Clips commands.",
+  },
+  "clip.color.orange": {
+    text: "Orange",
+    slot: "label",
+    note: "A clip's color label: the name of the color its Timeline body is tinted with. In the Inspector's Color Label list, the Timeline clip's accessible name and the Label Clips commands.",
+  },
+  "clip.color.yellow": {
+    text: "Yellow",
+    slot: "label",
+    note: "A clip's color label: the name of the color its Timeline body is tinted with. In the Inspector's Color Label list, the Timeline clip's accessible name and the Label Clips commands.",
+  },
+  "clip.color.green": {
+    text: "Green",
+    slot: "label",
+    note: "A clip's color label: the name of the color its Timeline body is tinted with. In the Inspector's Color Label list, the Timeline clip's accessible name and the Label Clips commands.",
+  },
+  "clip.color.teal": {
+    text: "Teal",
+    slot: "label",
+    note: "A clip's color label: the name of the color its Timeline body is tinted with. In the Inspector's Color Label list, the Timeline clip's accessible name and the Label Clips commands.",
+  },
+  "clip.color.blue": {
+    text: "Blue",
+    slot: "label",
+    note: "A clip's color label: the name of the color its Timeline body is tinted with. In the Inspector's Color Label list, the Timeline clip's accessible name and the Label Clips commands.",
+  },
+  "clip.color.purple": {
+    text: "Purple",
+    slot: "label",
+    note: "A clip's color label: the name of the color its Timeline body is tinted with. In the Inspector's Color Label list, the Timeline clip's accessible name and the Label Clips commands.",
+  },
+  "clip.color.pink": {
+    text: "Pink",
+    slot: "label",
+    note: "A clip's color label: the name of the color its Timeline body is tinted with. In the Inspector's Color Label list, the Timeline clip's accessible name and the Label Clips commands.",
+  },
+  "clip.color.gray": {
+    text: "Gray",
+    slot: "label",
+    note: "A clip's color label: the name of the color its Timeline body is tinted with. In the Inspector's Color Label list, the Timeline clip's accessible name and the Label Clips commands.",
+  },
+  "command.clip.toggleEnabled": {
+    text: "Turn Clips Off/On",
+    slot: "menu",
+    note: "Command and menu item (Shift+E): turns the selected clips off (not drawn, not heard; still on the Timeline), or on again when every selected clip is off.",
+  },
+  "command.clip.toggleEnabled.does": {
+    text: "Turns the selected clips off, or on again when all of them are off",
+    slot: "description",
+    note: "The line under the command palette's list: what Enter does on Turn Clips Off/On.",
+  },
+  "command.clip.group": {
+    text: "Group Clips",
+    slot: "menu",
+    note: "Command and menu item (Ctrl+G): the selected clips (two or more) become one group, which selects and moves together. Linking a sound to a picture clip is this.",
+  },
+  "command.clip.group.does": {
+    text: "Makes the selected clips select and move together",
+    slot: "description",
+    note: "The line under the command palette's list: what Enter does on Group Clips.",
+  },
+  "command.clip.ungroup": {
+    text: "Ungroup Clips",
+    slot: "menu",
+    note: "Command and menu item (Ctrl+Shift+G): every clip in the groups of the selected clips leaves its group, so they select and move on their own again.",
+  },
+  "command.clip.ungroup.does": {
+    text: "Lets each clip of the selected groups select and move by itself",
+    slot: "description",
+    note: "The line under the command palette's list: what Enter does on Ungroup Clips.",
+  },
+  "command.clip.color": {
+    text: "Label Clips {name}",
+    slot: "menu",
+    note: "Command in the palette: gives the selected clips a color label; {name} is its name (clip.color.*, such as Red). One command per color.",
+  },
+  "command.clip.color.does": {
+    text: "Tints the selected clips {name} on the Timeline",
+    slot: "description",
+    note: "The line under the command palette's list: what Enter does on Label Clips {name}; {name} is the label's name.",
+  },
+  "command.clip.colorNone": {
+    text: "Remove Clip Color Labels",
+    slot: "menu",
+    note: "Command in the palette: takes the color label off the selected clips.",
+  },
+  "command.clip.colorNone.does": {
+    text: "Takes the color label off the selected clips",
+    slot: "description",
+    note: "The line under the command palette's list: what Enter does on Remove Clip Color Labels.",
   },
 } as const satisfies Record<string, StringEntry>;

@@ -4,7 +4,9 @@
  * keys, the one at `now` (the playhead, given only to a clip with a key there) filled. Memoised:
  * a clip draws again only when its own props change, so playing redraws the clips the playhead
  * meets, not all of them. Selected: an accent ring inside the box (one rule for one
- * clip or many; the clip's own body and its diamonds stay readable). Off (`enabled` false): dimmed.
+ * clip or many; the clip's own body and its diamonds stay readable). A colour label (`tint`, one of
+ * the `--k-label-*` hues) is a quiet tint of the whole body, never a stripe or a border. Off
+ * (`enabled` false): hatched and dimmed, its tint kept under the hatch.
  *
  * Its place is the caller's numbers, in pixels: `x` and `w` along the lane, `y` its lane's top
  * (the Timeline's scene, `panels/timeline/scene.ts`); they reach the CSS as custom properties,
@@ -44,6 +46,8 @@ export interface TimelineClipProps {
   nameX?: number;
   selected: boolean;
   enabled: boolean;
+  /** A colour label's hue name (`--k-label-<tint>`): the body is tinted with it. */
+  tint?: string | undefined;
   keys: readonly TimelineClipKey[];
   /** The frame of the key the playhead is on, if it is on one (its diamond is filled). */
   now?: number | null;
@@ -62,11 +66,12 @@ export const TimelineClip = memo(function TimelineClip({
   nameX = 0,
   selected,
   enabled,
+  tint,
   keys,
   now = null,
   onSelect,
 }: TimelineClipProps) {
-  const cls = `k-tlclip${selected ? " k-tlclip--selected" : ""}${enabled ? "" : " k-tlclip--off"}`;
+  const cls = `k-tlclip${selected ? " k-tlclip--selected" : ""}${enabled ? "" : " k-tlclip--off"}${tint ? ` k-tlclip--tint-${tint}` : ""}`;
   return (
     <div
       className={cls}

@@ -8,6 +8,7 @@
  * written, and it ends once. Any other change while it lasts (a key's edit, an undo) ends the
  * history's gesture first, which ends the drag the same way (`beginGesture`'s `onCancel`).
  *
+ * A press on a grouped clip selects its whole group (`groupOf`, #11), so the drag moves it as one.
  * A plain press on a clip that is already selected keeps the selection until release, so a drag
  * takes the whole selection along; a release with no drag then selects only that clip. A press
  * takes no focus (Space after a click still plays), and lets go of a focus inside the lanes (a
@@ -36,7 +37,7 @@ import { magnetOn } from "./magnet.js";
 import { rawFrameAtX } from "./model/frames.js";
 import { hitTest } from "./model/hit-test.js";
 import type { LaneLayout } from "./model/lanes.js";
-import type { TimelineModel } from "./model/model.js";
+import { groupOf, type TimelineModel } from "./model/model.js";
 import { selectionAfterClick } from "./model/select.js";
 import { rulerGrid } from "./model/snap.js";
 import { TIMELINE_DIMS } from "./scene.js";
@@ -86,11 +87,13 @@ export function useLanesPointer(o: {
       keyPx: KEY_PX,
     });
     const keys = { shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey };
+    // a grouped clip selects (and so drags) with its group
+    const widen = (id: string) => groupOf(model, id);
     const before = getProjectSelection();
     const onSelected =
       (hit.kind === "clip" || hit.kind === "edge") && before.clips.includes(hit.clip);
     const plainOnSelected = onSelected && !keys.shift && !keys.ctrl;
-    if (!plainOnSelected) setProjectSelection(selectionAfterClick(before, hit, keys));
+    if (!plainOnSelected) setProjectSelection(selectionAfterClick(before, hit, keys, widen));
     // Ctrl toggles; a key is selected, not dragged (key drags are Task 34's)
     if (keys.ctrl || (hit.kind !== "clip" && hit.kind !== "edge")) return;
     const drag: Drag | null = startDrag(
@@ -131,7 +134,7 @@ export function useLanesPointer(o: {
       pointerId: e.pointerId,
       // a click with no drag on a clip of the selection: only that clip
       onClick: plainOnSelected
-        ? () => setProjectSelection(selectionAfterClick(getProjectSelection(), hit, keys))
+        ? () => setProjectSelection(selectionAfterClick(getProjectSelection(), hit, keys, widen))
         : undefined,
       scrub: {
         get started() {

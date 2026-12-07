@@ -22,6 +22,7 @@ import type { Text } from "../../look/kit/text.js";
 import { NOTCH_ZOOM } from "../../look/kit/viewport-math.js";
 import { useStore } from "../../store.js";
 import { magnetOn, setMagnet } from "./magnet.js";
+import { clipMetaCommands } from "./meta-commands.js";
 import { moveToTrackCall, nudgeCall, splitCall, trimToCalls } from "./model/edits.js";
 import type { TimelineModel } from "./model/model.js";
 import { currentTimelineModel } from "./use-model.js";
@@ -98,7 +99,9 @@ export function registerTimelineCommands(): () => void {
       { repeat: true },
     ),
   ];
-  const offs = [...defs, magnet(), ...editCommands()].map((d) => registerCommand(d));
+  const offs = [...defs, magnet(), ...editCommands(), ...clipMetaCommands()].map((d) =>
+    registerCommand(d),
+  );
   return () => {
     for (const off of offs) off();
   };

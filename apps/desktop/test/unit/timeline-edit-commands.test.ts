@@ -114,7 +114,7 @@ describe("the Timeline's edit commands", () => {
     ]);
   });
 
-  it("the Edit menu holds split, delete and the trims; nudges and track moves are keys and palette", () => {
+  it("the Edit menu holds split, delete, the trims, off/on and grouping; nudges and track moves are keys and palette", () => {
     const clip = menuCommands("Edit")
       .map((c) => c.id)
       .filter((id) => id.startsWith("clip."));
@@ -123,6 +123,10 @@ describe("the Timeline's edit commands", () => {
       "clip.delete",
       "clip.trimStartToPlayhead",
       "clip.trimEndToPlayhead",
+      // Task 37: the clip states; the colour labels are palette-only
+      "clip.toggleEnabled",
+      "clip.group",
+      "clip.ungroup",
     ]);
     // their own group: a separator parts them from Undo and Redo
     expect(

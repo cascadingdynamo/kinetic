@@ -1761,6 +1761,11 @@ textarea {
   position: absolute;
   inset: 0;
 }
+.k-tlclip {
+  /* the body's fill: the clip's own, tinted by its colour label (below) */
+  --k-tlclip-fill: var(--k-tlclip-bg);
+  --k-tlclip-fill-hover: var(--k-tlclip-bg-hover);
+}
 .k-tlclip-body {
   position: absolute;
   inset: 0;
@@ -1768,7 +1773,7 @@ textarea {
   padding: 0;
   border: 0;
   border-radius: var(--k-radius-sm);
-  background: var(--k-tlclip-bg);
+  background: var(--k-tlclip-fill);
   color: var(--k-text);
   text-align: left;
   /* visible: the selected ring and the name clip themselves; the diamonds sit inside (scene.ts) */
@@ -1793,7 +1798,7 @@ textarea {
   right: 0;
 }
 .k-tlclip-body:hover {
-  background: var(--k-tlclip-bg-hover);
+  background: var(--k-tlclip-fill-hover);
 }
 .k-tlclip-body:focus-visible {
   outline: var(--k-focus);
@@ -1802,9 +1807,56 @@ textarea {
 .k-tlclip--selected .k-tlclip-body {
   box-shadow: var(--k-shadow-tlclip-selected);
 }
-.k-tlclip--off .k-tlclip-body {
-  color: var(--k-faint);
-  background: var(--k-hover);
+/* a colour label (Task 37): the whole body takes a quiet mix of its hue; no border, no stripe */
+[class*="k-tlclip--tint-"] {
+  --k-tlclip-fill: color-mix(
+    in oklab,
+    var(--k-tlclip-hue) var(--k-tlclip-tint),
+    var(--k-tlclip-bg)
+  );
+  --k-tlclip-fill-hover: color-mix(
+    in oklab,
+    var(--k-tlclip-hue) var(--k-tlclip-tint),
+    var(--k-tlclip-bg-hover)
+  );
+}
+.k-tlclip--tint-red {
+  --k-tlclip-hue: var(--k-label-red);
+}
+.k-tlclip--tint-orange {
+  --k-tlclip-hue: var(--k-label-orange);
+}
+.k-tlclip--tint-yellow {
+  --k-tlclip-hue: var(--k-label-yellow);
+}
+.k-tlclip--tint-green {
+  --k-tlclip-hue: var(--k-label-green);
+}
+.k-tlclip--tint-teal {
+  --k-tlclip-hue: var(--k-label-teal);
+}
+.k-tlclip--tint-blue {
+  --k-tlclip-hue: var(--k-label-blue);
+}
+.k-tlclip--tint-purple {
+  --k-tlclip-hue: var(--k-label-purple);
+}
+.k-tlclip--tint-pink {
+  --k-tlclip-hue: var(--k-label-pink);
+}
+.k-tlclip--tint-gray {
+  --k-tlclip-hue: var(--k-label-gray);
+}
+/* off: dimmed (the body sunk toward the panel, its tint kept) and hatched; the name one step down */
+.k-tlclip--off .k-tlclip-body,
+.k-tlclip--off .k-tlclip-body:hover {
+  color: var(--k-dim);
+  background-color: color-mix(
+    in oklab,
+    var(--k-tlclip-fill) var(--k-tlclip-off-strength),
+    var(--k-panel)
+  );
+  background-image: var(--k-tlclip-hatch);
 }
 .k-tlclip-name {
   position: absolute;
