@@ -375,3 +375,34 @@ export function KeyframeIcon({
     </Svg>
   );
 }
+
+/** Kept on one file whatever is selected: a push pin. */
+export function PinIcon({ size }: IconProps) {
+  return (
+    <Svg size={size}>
+      <path d="M6 2.5h4M6.75 2.5v3.75L4.5 9.5h7L9.25 6.25V2.5" />
+      <path d="M8 9.5v4" />
+    </Svg>
+  );
+}
+
+/** A file that isn't there (deleted or moved): a page crossed out. */
+export function FileMissingIcon({ size }: IconProps) {
+  return (
+    <Svg size={size}>
+      <path d="M4 1.5h5l3 3v10H4z" />
+      <path d="M9 1.5v3h3" />
+      <path d="m6.25 8.25 3.5 3.5M9.75 8.25l-3.5 3.5" />
+    </Svg>
+  );
+}
+
+/** Code: angle brackets. */
+export function CodeIcon({ size }: IconProps) {
+  return (
+    <Svg size={size}>
+      <path d="M5.5 4.5 2 8l3.5 3.5" />
+      <path d="M10.5 4.5 14 8l-3.5 3.5" />
+    </Svg>
+  );
+}

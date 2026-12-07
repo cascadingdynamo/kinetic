@@ -1,9 +1,12 @@
 /**
- * The milestone 2 panels. Preview is the real viewer, Live Checks lists what is wrong; Timeline and Inspector are placeholders for milestone 3.
+ * The built-in panels. Preview is the real viewer, Live Checks lists what is wrong, Code shows the
+ * selected clip's component code (read only); Timeline and Inspector are placeholders for
+ * milestone 3.
  */
 import { t } from "../../shared/strings/index.js";
 import { OutputPanel } from "../output/OutputPanel.js";
 import { ChecksPanel } from "./Checks.js";
+import { CodeViewerPanel } from "./code/CodeViewerPanel.js";
 import { Placeholder } from "./Placeholder.js";
 import { PreviewPanel } from "./preview/PreviewPanel.js";
 import { getPanel, registerPanel } from "./registry.js";
@@ -58,5 +61,13 @@ export function registerBuiltInPanels(): void {
     },
     component: OutputPanel,
     defaultPlacement: "bottom",
+  });
+  registerPanel({
+    id: "code",
+    get title() {
+      return t("panel.code.title");
+    },
+    component: CodeViewerPanel,
+    defaultPlacement: "right",
   });
 }

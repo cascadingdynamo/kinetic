@@ -20,11 +20,13 @@ import {
   ChevronLeftIcon,
   ChevronRightIcon,
   CloseIcon,
+  CodeIcon,
   CollapseIcon,
   ComputerIcon,
   ErrorIcon,
   ExpandIcon,
   ExtensionIcon,
+  FileMissingIcon,
   FolderIcon,
   HistoryIcon,
   InfoIcon,
@@ -36,6 +38,7 @@ import {
   OpensIcon,
   PanelIcon,
   PauseIcon,
+  PinIcon,
   PlayIcon,
   ResetIcon,
   RestartIcon,
@@ -966,6 +969,22 @@ export function KitShowcase({
               <Badge key="w" name="warning" tone="warn" icon={<AlertIcon />} count={1} />,
             ]}
           />
+          {/* a state badge with its short name, one width whatever it says (the Code panel's) */}
+          <BadgeGroup
+            place="inline"
+            label={u("Read only")}
+            announce={false}
+            slots="caption"
+            badges={[
+              <Badge
+                key="r"
+                name="read-only"
+                tone="dim"
+                icon={<LockIcon />}
+                caption={u("Read only")}
+              />,
+            ]}
+          />
           <BadgeWordsProvider onWords={null}>
             <BadgeGroup
               place="tab"
@@ -1064,6 +1083,15 @@ export function KitShowcase({
           </Tile>
           <Tile name="LockIcon">
             <LockIcon />
+          </Tile>
+          <Tile name="PinIcon">
+            <PinIcon />
+          </Tile>
+          <Tile name="FileMissingIcon">
+            <FileMissingIcon />
+          </Tile>
+          <Tile name="CodeIcon">
+            <CodeIcon />
           </Tile>
           <Tile name="UnsavedIcon">
             <UnsavedIcon />

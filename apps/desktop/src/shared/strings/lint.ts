@@ -374,6 +374,8 @@ export const BUTTON_VERBS: readonly string[] = [
   "Cancel",
   "View",
   "Dismiss",
+  "Pin",
+  "Unpin",
   // "Don't Ask Again", "Don't Save" (copy.md)
   "Don't",
 ];

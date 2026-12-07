@@ -1,0 +1,72 @@
+/* The Code panel (CodeViewerPanel.tsx): a filled header over the code, which sits one step
+   darker than the panel (--k-code-read-bg, look pick C1 A). One layout in every state. */
+.code-viewer {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+.code-viewer-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--k-space-2);
+  height: var(--k-tab-h);
+  padding: 0 var(--k-space-1) 0 var(--k-space-2);
+  background: var(--k-panel-2);
+  border-bottom: var(--k-line-w) solid var(--k-line);
+}
+.code-viewer-path {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--k-space-1);
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--k-text-sm);
+  white-space: nowrap;
+}
+/* the pin's mark: its room is kept unpinned too, so pinning moves nothing */
+.code-viewer-pin-mark {
+  display: inline-flex;
+  flex: none;
+  justify-content: center;
+  width: var(--k-icon-sm);
+  color: var(--k-dim);
+}
+/* the folder gives way first; the file's name only once the folder is gone */
+.code-viewer-folder {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--k-dim);
+  text-overflow: ellipsis;
+}
+.code-viewer-name {
+  flex: none;
+  /* the whole row less the pin mark and its gap: a very long name still ends in "…" */
+  max-width: calc(100% - var(--k-icon-sm) - var(--k-space-1));
+  min-width: 0;
+  overflow: hidden;
+  color: var(--k-text);
+  text-overflow: ellipsis;
+}
+.code-viewer-name[data-gone] {
+  color: var(--k-faint);
+  text-decoration: line-through;
+}
+.code-viewer-state {
+  flex: none;
+}
+.code-viewer-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--k-code-read-bg);
+}
+.code-viewer-code {
+  flex: 1;
+  min-height: 0;
+}

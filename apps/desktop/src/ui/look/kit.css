@@ -420,6 +420,11 @@ textarea {
 .k-tip-anchor {
   display: inline-flex;
 }
+/* Tooltip `shrink`: the anchor fills a flex row's free room and may shrink (a cut path). */
+.k-tip-anchor--shrink {
+  flex: 1;
+  min-width: 0;
+}
 .k-tip {
   position: fixed;
   z-index: var(--k-z-tip);
@@ -2191,6 +2196,20 @@ button.k-status-item:hover {
 .k-badge-slot--icon {
   justify-content: center;
   width: var(--k-badge-icon-slot-w);
+}
+/* a state badge with its short name (slots="caption"): the badge is one fixed width itself */
+.k-badge-slot--caption {
+  width: auto;
+}
+/* A state's short name after its icon (the Code viewer's "Read only"): one width whatever it
+   says, kept when it says nothing; longer words end in an ellipsis (they are the group's tooltip
+   and accessible name). */
+.k-badge-caption {
+  width: var(--k-badge-caption-w);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: var(--k-leading-tight);
 }
 [data-more-compact] .k-morebtn .k-badge-count {
   display: none;

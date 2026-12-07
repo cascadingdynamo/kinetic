@@ -1,6 +1,6 @@
 import type { StringEntry } from "../types.js";
 
-/** English strings, area: the code views (the Code viewer and the Code Editor window): CodeMirror's own words. Merged with the other areas in ./index.ts. */
+/** English strings, area: the code views (the Code viewer and the Code Editor window): CodeMirror's own words, and the Code panel's. Merged with the other areas in ./index.ts. */
 export const code = {
   "code.view.foldLine": {
     text: "Fold lines",
@@ -41,5 +41,61 @@ export const code = {
     text: "Selection deleted",
     slot: "console",
     note: "Code view: what a screen reader says after the selected code is deleted.",
+  },
+  // The Code panel (panels/code/): a read-only viewer of the selected clip's component
+  "code.viewer.readOnly": {
+    text: "Read Only",
+    slot: "label",
+    note: "Code panel: the short name beside a padlock in the panel's header, saying the code can't be changed here (the Code Editor window changes it). Keep it short: about 10 characters show, longer words end in an ellipsis.",
+  },
+  "code.viewer.readOnlyTip": {
+    text: "Read only",
+    slot: "status",
+    note: "Code panel: tooltip and accessible name of the padlock badge in the header: the code shown can't be changed here.",
+  },
+  "code.viewer.goneTip": {
+    text: "File not found",
+    slot: "status",
+    note: "Code panel: tooltip and accessible name of the header's badge when the file the panel is pinned to was deleted or moved.",
+  },
+  "code.viewer.pin": {
+    text: "Pin File",
+    slot: "button",
+    note: "Code panel: name and tooltip of the pin button in the header. Pressed, the panel keeps showing this file whatever clip is selected; pressed again, it follows the selected clip.",
+  },
+  "code.viewer.unpin": {
+    text: "Unpin",
+    slot: "button",
+    note: "Code panel: button under 'File not found' when the pinned file is gone. The panel goes back to showing the selected clip's code.",
+  },
+  "code.viewer.notFound": {
+    text: "File not found",
+    slot: "emptyTitle",
+    note: "Code panel: the file it is pinned to was deleted or moved. An Unpin button follows.",
+  },
+  "code.viewer.nothing": {
+    text: "No clip selected",
+    slot: "emptyTitle",
+    note: "Code panel: shown when no clip is selected; the panel shows the selected clip's component code.",
+  },
+  "code.viewer.builtIn": {
+    text: "Built-in component",
+    slot: "emptyTitle",
+    note: "Code panel: the selected clip uses one of the app's own components, which has no code file in the project.",
+  },
+  "code.viewer.noCode": {
+    text: "No code file",
+    slot: "emptyTitle",
+    note: "Code panel: no file in the project's components folder defines the selected clip's component (or the clip is an audio clip).",
+  },
+  "code.viewer.unreadable": {
+    text: "Can't show this file",
+    slot: "emptyTitle",
+    note: "Code panel: the component's file is there but can't be read as text (too large, not text, or no permission).",
+  },
+  "command.code.pin": {
+    text: "Pin Code File",
+    slot: "menu",
+    note: "Command and menu item (View), checked while on: the Code panel keeps showing the file it shows now, whatever clip is selected. Off again, it follows the selected clip.",
   },
 } as const satisfies Record<string, StringEntry>;

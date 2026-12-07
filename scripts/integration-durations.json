@@ -3,6 +3,7 @@
   "files": {
     "app-checks.test.ts": 193,
     "app-code-view.test.ts": 30,
+    "app-code-viewer.test.ts": 30,
     "app-commands.test.ts": 196,
     "app-compact-hint.test.ts": 40,
     "app-crash.test.ts": 300,

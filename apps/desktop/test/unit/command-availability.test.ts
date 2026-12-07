@@ -90,6 +90,8 @@ const TABLE: Readonly<Record<string, Row>> = {
   "view.panRightPage": { project: "needs", panel: "preview" },
   "view.panUpPage": { project: "needs", panel: "preview" },
   "view.panDownPage": { project: "needs", panel: "preview" },
+  // the Code panel (panels/code/commands.ts): pins the file it shows
+  "code.pin": { project: "needs", panel: "code" },
   // safe zones (panels/preview/safe-zones.ts): the project's video; the library folder is not
   "view.safeZones.none": needs,
   "view.safeZones.set.*": needs,

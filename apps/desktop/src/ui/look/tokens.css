@@ -99,7 +99,7 @@
      and numbers take a tint of the ok and warn hues mixed toward the text, not the status
      colours themselves; an invalid token is an error, so it is the bad colour. */
   --k-code-bg: var(--k-panel);
-  --k-code-read-bg: var(--k-panel);
+  --k-code-read-bg: var(--k-bg); /* one step darker than the panel: the viewer (look pick C1 A) */
   --k-code-text: var(--k-text);
   --k-code-gutter: var(--k-faint);
   --k-code-line-active: var(--k-hover);
@@ -263,6 +263,7 @@
   --k-cardpicker-name-w: 120px; /* a card's name (a longer name ends in …) */
   --k-field-error-h: 16px; /* a field's reserved error line (TextField reserveError) */
   --k-badge-icon-slot-w: 20px; /* one icon-only badge slot (BadgeGroup slots="icon") */
+  --k-badge-caption-w: 10ch; /* a state badge's short name ("Read only"): one width whatever it says */
   --k-toast-min-w: 240px;
   --k-toast-max-w: 420px;
   --k-toggle-w: 28px;

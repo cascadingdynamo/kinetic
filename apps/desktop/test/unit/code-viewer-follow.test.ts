@@ -1,0 +1,188 @@
+/**
+ * What the Code viewer shows (plan Task 25): the primary selected clip's component file, an
+ * empty state when nothing is selected, a pin that keeps the file across selection changes and is
+ * gone after a restart or another project, and a pinned file that is deleted shows "not found".
+ */
+import type { Refusal } from "@kinetic/project";
+import { describe, expect, it } from "vitest";
+import type { CodeFile } from "../../src/shared/code-files.js";
+import { replaceSelection } from "../../src/shared/selection.js";
+import {
+  createCodeViewer,
+  type FollowedClip,
+  followedClip,
+} from "../../src/ui/panels/code/follow.js";
+
+const doc = {
+  tracks: [
+    {
+      id: "t1",
+      kind: "visual",
+      clips: [
+        { id: "c1", component: "Title", from: 0, duration: 10, props: {} },
+        { id: "c2", component: "Logo", from: 10, duration: 10, props: {} },
+        { id: "c3", component: "text", from: 20, duration: 10, props: {} },
+      ],
+    },
+    { id: "t2", kind: "audio", clips: [{ id: "a1", asset: "music", from: 0, duration: 10 }] },
+  ],
+};
+
+/** A disk of component files; `files` can change between asks. */
+function disk(files: Record<string, string>) {
+  const where: Record<string, string> = {
+    Title: "components/Title.ts",
+    Logo: "components/Logo.ts",
+  };
+  const missing: Refusal = { code: "code.missing", message: "gone" };
+  const deps = {
+    files,
+    locate: async (c: FollowedClip) =>
+      where[c.component] && files[where[c.component] as string] !== undefined
+        ? (where[c.component] as string)
+        : null,
+    read: async (file: string): Promise<CodeFile | { refusal: Refusal }> =>
+      files[file] === undefined
+        ? { refusal: missing }
+        : { file, text: files[file] as string, hash: "h" },
+    isBuiltIn: (name: string) => name === "text",
+  };
+  return deps;
+}
+const settle = () => new Promise((r) => setTimeout(r, 0));
+const sel = (...clips: string[]) => replaceSelection({ clips });
+
+describe("the clip the Code viewer follows", () => {
+  it("is the primary selected clip (the last added) with its component", () => {
+    expect(followedClip(sel("c1", "c2"), doc)).toEqual({ clipId: "c2", component: "Logo" });
+  });
+  it("is none when nothing is selected, or for an audio clip", () => {
+    expect(followedClip(sel(), doc)).toBeNull();
+    expect(followedClip(sel("a1"), doc)).toBeNull();
+    expect(followedClip(sel("c1"), null)).toBeNull();
+  });
+});
+
+describe("the Code viewer", () => {
+  const files = () => ({ "components/Title.ts": "title", "components/Logo.ts": "logo" });
+
+  it("shows nothing until a clip is selected, then its component's file", async () => {
+    const v = createCodeViewer(disk(files()));
+    expect(v.get().shows).toEqual({ kind: "nothing" });
+    v.follow({ clipId: "c1", component: "Title" });
+    await settle();
+    expect(v.get().shows).toEqual({ kind: "code", file: "components/Title.ts", text: "title" });
+    v.follow(null);
+    expect(v.get().shows).toEqual({ kind: "nothing" });
+  });
+
+  it("says when a clip has no code file: a built-in component, or none defines it", async () => {
+    const v = createCodeViewer(disk(files()));
+    v.follow({ clipId: "c3", component: "text" });
+    await settle();
+    expect(v.get().shows).toEqual({ kind: "noCode", builtIn: true });
+    v.follow({ clipId: "c9", component: "Nowhere" });
+    await settle();
+    expect(v.get().shows).toEqual({ kind: "noCode", builtIn: false });
+  });
+
+  it("Pin keeps the file across selection changes; Unpin follows the selection again", async () => {
+    const v = createCodeViewer(disk(files()));
+    v.follow({ clipId: "c1", component: "Title" });
+    await settle();
+    v.setPinned(true);
+    expect(v.get().pinned).toBe("components/Title.ts");
+    v.follow({ clipId: "c2", component: "Logo" });
+    await settle();
+    expect(v.get().shows).toMatchObject({ kind: "code", file: "components/Title.ts" });
+    v.follow(null);
+    await settle();
+    expect(v.get().shows).toMatchObject({ kind: "code", file: "components/Title.ts" });
+    v.follow({ clipId: "c2", component: "Logo" });
+    v.setPinned(false);
+    await settle();
+    expect(v.get()).toMatchObject({ pinned: null, shows: { file: "components/Logo.ts" } });
+  });
+
+  it("Pin with nothing shown does nothing", () => {
+    const v = createCodeViewer(disk(files()));
+    v.setPinned(true);
+    expect(v.get().pinned).toBeNull();
+  });
+
+  it("is off at start and after a reset (a restart or another project)", async () => {
+    const v = createCodeViewer(disk(files()));
+    expect(v.get().pinned).toBeNull();
+    v.follow({ clipId: "c1", component: "Title" });
+    await settle();
+    v.setPinned(true);
+    v.reset();
+    expect(v.get()).toEqual({ pinned: null, shows: { kind: "nothing" } });
+  });
+
+  it("a pinned file that is deleted shows not found, and comes back when the file does", async () => {
+    const d = disk(files());
+    const v = createCodeViewer(d);
+    v.follow({ clipId: "c1", component: "Title" });
+    await settle();
+    v.setPinned(true);
+    delete d.files["components/Title.ts"];
+    v.refresh();
+    await settle();
+    expect(v.get()).toEqual({
+      pinned: "components/Title.ts",
+      shows: { kind: "gone", file: "components/Title.ts" },
+    });
+    d.files["components/Title.ts"] = "back";
+    v.refresh();
+    await settle();
+    expect(v.get().shows).toEqual({ kind: "code", file: "components/Title.ts", text: "back" });
+  });
+
+  it("a re-read keeps the shown text until the answer comes (no empty flash)", async () => {
+    const d = disk(files());
+    const v = createCodeViewer(d);
+    v.follow({ clipId: "c1", component: "Title" });
+    await settle();
+    d.files["components/Title.ts"] = "new";
+    v.refresh();
+    expect(v.get().shows).toMatchObject({ kind: "code", text: "title" });
+    await settle();
+    expect(v.get().shows).toMatchObject({ kind: "code", text: "new" });
+  });
+
+  it("an older answer never replaces a newer one", async () => {
+    const d = disk(files());
+    let release: () => void = () => {};
+    const slow = new Promise<void>((r) => {
+      release = r;
+    });
+    const v = createCodeViewer({
+      ...d,
+      locate: async (c) => {
+        if (c.component === "Title") await slow;
+        return d.locate(c);
+      },
+    });
+    v.follow({ clipId: "c1", component: "Title" });
+    v.follow({ clipId: "c2", component: "Logo" });
+    await settle();
+    release();
+    await settle();
+    await settle();
+    expect(v.get().shows).toMatchObject({ file: "components/Logo.ts" });
+  });
+
+  it("tells its listeners only when what it shows changes", async () => {
+    const v = createCodeViewer(disk(files()));
+    let told = 0;
+    v.subscribe(() => told++);
+    v.follow({ clipId: "c1", component: "Title" });
+    await settle();
+    const after = told;
+    v.refresh();
+    await settle();
+    v.follow({ clipId: "c1", component: "Title" });
+    expect(told).toBe(after);
+  });
+});
