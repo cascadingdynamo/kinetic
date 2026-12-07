@@ -257,7 +257,7 @@ describe("requestValue", () => {
   it("the request goes when the palette closes or another overlay takes its place", () => {
     keep(defineBuiltInValueKind(kind()));
     requestValue("playhead", { title, apply: () => {} });
-    setOverlay("settings");
+    setOverlay("shortcuts");
     expect(asked()).toBeNull();
     expect(getPaletteStage().stage).toBe("list");
     requestValue("playhead", { title, apply: () => {} });
@@ -390,20 +390,20 @@ describe("a value kind's scope, and where it is asked (#132)", () => {
     const open = vi.fn();
     keep(registerValueHost("playhead", { panelId: "preview", open }));
     onScreen.add("preview");
-    setOverlay("settings");
+    setOverlay("shortcuts");
     const release = keep(holdClose(() => {}));
     expect(requestValue("playhead", { title, apply: () => {} })).toBe("none");
     expect(open).not.toHaveBeenCalled();
-    expect(getOverlay()).toBe("settings");
+    expect(getOverlay()).toBe("shortcuts");
     release();
   });
 
   it("a held question keeps its overlay: the palette does not ask in its place, and the answer is none", () => {
     keep(defineBuiltInValueKind(kind()));
-    setOverlay("settings");
+    setOverlay("shortcuts");
     const release = keep(holdClose(() => {}));
     expect(requestValue("playhead", { title, apply: () => {} })).toBe("none");
-    expect(getOverlay()).toBe("settings");
+    expect(getOverlay()).toBe("shortcuts");
     expect(asked()).toBeNull();
     release();
   });

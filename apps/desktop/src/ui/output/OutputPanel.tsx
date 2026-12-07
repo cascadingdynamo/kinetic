@@ -5,6 +5,7 @@
  * show it. The view follows new lines only while it is already at the bottom, so reading older
  * lines is never interrupted.
  */
+import "../panels/panel.css";
 import "./output.css";
 import {
   useCallback,

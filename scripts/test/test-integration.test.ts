@@ -17,6 +17,7 @@ const {
   findOnPath,
   killRecorded,
   kwinEnv,
+  xvfbEnv,
   reapStale,
   rendererLossSummary,
   lostFiles,
@@ -382,11 +383,32 @@ describe("writeState", () => {
 });
 
 describe("kwinEnv", () => {
+  it("says how a test file makes a private display of its own: kwin, its path and the size", () => {
+    const e = kwinEnv({}, "s", "/usr/bin/kwin_wayland");
+    expect(e.KINETIC_VDISPLAY_KIND).toBe("kwin");
+    expect(e.KINETIC_VDISPLAY_TOOL).toBe("/usr/bin/kwin_wayland");
+    expect(e.KINETIC_VDISPLAY_SIZE).toMatch(/^\d+x\d+$/);
+  });
   it("points at the private socket and drops DISPLAY", () => {
     const e = kwinEnv({ DISPLAY: ":0", WAYLAND_DISPLAY: "wayland-0", A: "1" }, "s");
     expect(e.WAYLAND_DISPLAY).toBe("s");
     expect(e.DISPLAY).toBeUndefined();
     expect(e.A).toBe("1");
+  });
+});
+
+describe("xvfbEnv", () => {
+  it("says how a test file makes a private X display of its own: Xvfb, its path and the size", () => {
+    const e = xvfbEnv({ WAYLAND_DISPLAY: "wayland-0", A: "1" }, "/usr/bin/Xvfb");
+    expect(e.KINETIC_VDISPLAY_KIND).toBe("xvfb");
+    expect(e.KINETIC_VDISPLAY_TOOL).toBe("/usr/bin/Xvfb");
+    expect(e.KINETIC_VDISPLAY_SIZE).toMatch(/^\d+x\d+$/);
+    expect(e.KINETIC_VDISPLAY_ACTIVE).toBe("1");
+    expect(e.WAYLAND_DISPLAY).toBeUndefined();
+    expect(e.A).toBe("1");
+  });
+  it("without an Xvfb to run, every app shares xvfb-run's display (no own display)", () => {
+    expect(xvfbEnv({}, null).KINETIC_VDISPLAY_KIND).toBeUndefined();
   });
 });
 
@@ -673,6 +695,35 @@ describe("the runner's signals (#170 review)", () => {
       .filter((what) => what !== '"exit"');
     expect(handlers).toEqual(["s"]);
     expect(src).toMatch(/for \(const s of FORWARDED\) process\.on\(s, \(\) => onSignal\(s\)\);/);
+  });
+});
+
+describe("a test file's own display left by a run killed outright (review m4)", () => {
+  const own = `${SOCK}-42`;
+  it("a killed run's sweep removes its files' displays' sockets and locks too", () => {
+    const f = `${SOCK}.json`;
+    const w = world({ [f]: good, [own]: "", [`${own}.lock`]: "" }, procs);
+    expect(reapStale("/r", w.d)).toBe(1);
+    expect(w.removed).toEqual(expect.arrayContaining([own, `${own}.lock`]));
+  });
+  it("one whose run record is gone goes once its file's process (the pid it names) is gone", () => {
+    const w = world(
+      { [own]: "", [`${own}.lock`]: "", "kinetic-test-6-def-43": "" },
+      {
+        43: { start: "200", cmd: "node vitest worker" },
+      },
+    );
+    expect(reapStale("/r", w.d)).toBe(0);
+    expect(w.removed.sort()).toEqual([own, `${own}.lock`]);
+    expect(w.kills).toEqual([]);
+  });
+  it("leaves another's files, a run's own socket and anything else", () => {
+    const w = world(
+      { [SOCK]: "", [`${SOCK}.lock`]: "", "other-42": "", "kinetic-test-x-42": "" },
+      {},
+    );
+    reapStale("/r", w.d);
+    expect(w.removed).toEqual([]);
   });
 });
 

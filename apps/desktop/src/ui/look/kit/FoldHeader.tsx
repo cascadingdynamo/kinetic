@@ -16,6 +16,7 @@
 import { type ReactNode, useId, useLayoutEffect, useRef } from "react";
 import { ChevronDownIcon } from "../icons.js";
 import { BadgeGroup } from "./BadgeGroup.js";
+import { hostWindow } from "./host-window.js";
 import { Tooltip } from "./Tooltip.js";
 import type { NoText, Text } from "./text.js";
 import { useIsCut } from "./use-is-cut.js";
@@ -42,7 +43,7 @@ export interface FoldHeaderProps {
 /** The nearest box around `el` that scrolls vertically, or null. */
 export function scrollParent(el: HTMLElement): HTMLElement | null {
   for (let at = el.parentElement; at; at = at.parentElement) {
-    const { overflowY } = getComputedStyle(at);
+    const { overflowY } = hostWindow(at).getComputedStyle(at);
     if (overflowY === "auto" || overflowY === "scroll") return at;
   }
   return null;

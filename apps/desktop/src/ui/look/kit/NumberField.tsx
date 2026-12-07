@@ -155,8 +155,12 @@ export function NumberField({
               // a cancelled keydown sends no keypress: the Enter that commits acts once
               e.preventDefault();
               commit(text);
-            } else if (e.key === "Escape") setText(String(value));
-            else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+            } else if (e.key === "Escape" && text !== String(value)) {
+              // the Escape is the edit's: it puts the value back and goes no further (a window
+              // or dialog that closes on Escape waits for the next one; review M1)
+              e.preventDefault();
+              setText(String(value));
+            } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
               e.preventDefault();
               const base = parseNumber(text) ?? value;
               const d = (e.key === "ArrowUp" ? 1 : -1) * step * (e.shiftKey ? 10 : 1);

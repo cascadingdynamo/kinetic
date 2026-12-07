@@ -1,19 +1,23 @@
 /** Test handles on `window`: only the integration driver, or KINETIC_TEST_HOOKS=1, turns them on. */
 
+import type { UiText } from "../shared/strings/index.js";
+import { mainWindow } from "./look/kit/host-window.js";
+
 type HookName =
   | "__kineticCompactHint"
   | "__kineticLayout"
   | "__kineticPreview"
   | "__kineticSettled"
   | "__kineticTest"
-  | "__kineticToasts";
+  | "__kineticToasts"
+  | "__kineticWindows";
 type HookTarget = { kinetic?: { app?: { testHooks?: boolean } } } & object;
 
 /** Puts `value` on the window as `name`, only when the bridge says test hooks are on. */
 export function exposeForTests(
   name: HookName,
   value: unknown,
-  target: HookTarget = window as never,
+  target: HookTarget = mainWindow() as never,
 ): void {
   if (target.kinetic?.app?.testHooks !== true) return;
   Object.assign(target, { [name]: value });
@@ -69,7 +73,7 @@ type InputTarget = HookTarget &
  * input sent before it has been handled too. (A move sent *after* the marker may merge into a
  * move queued before it and so land first; that only makes the barrier cover more.)
  */
-export function installTestInput(target: InputTarget = window as never): TestInput | null {
+export function installTestInput(target: InputTarget = mainWindow() as never): TestInput | null {
   if (target.kinetic?.app?.testHooks !== true) return null;
   let lastPointer: { x: number; y: number } | null = null;
   let pointerAtMarker: { x: number; y: number } | null = null;
@@ -188,4 +192,109 @@ export function barrierIds(): { next(page: { page: string; markers: number }): n
       return sent;
     },
   };
+}
+
+/** The window registry's front door (ui/windows/index.ts), passed in by main.tsx: this file
+    imports no app module at run time (only its type), since the test input hooks import it
+    before any app listener. */
+export type WindowsDoor = typeof import("./windows/index.js");
+
+/** A test kind as `registerKind` takes it (an empty window titled by `title`). */
+export interface TestKindOptions {
+  id: string;
+  title?: string;
+  single?: boolean;
+  keepOnTop?: boolean;
+  remember?: "state" | "page" | "none";
+  size?: { width: number; height: number };
+  /** Its close is the page's: the X is recorded and the window stays. */
+  held?: boolean;
+}
+
+/**
+ * The extra-window test handles (`window.__kineticWindows`, ADR 0016), on the window registry:
+ * `registerKind` adds an empty test kind; `openBlank(key, o)` opens an empty window keyed and
+ * titled by `key` (a single test kind of that id, so its key is its own); `get(key)`
+ * is a window's `Window`, which the harness's `a.win(key).ui` runs against; what main told the
+ * page about the windows (close requests, held closes, places) is recorded.
+ */
+export function installWindowsTestHook(door: WindowsDoor, target: Window = mainWindow()): void {
+  const bridge = target.kinetic;
+  if (bridge?.app?.testHooks !== true || !bridge.windows) return;
+  const closeRequests: string[] = [];
+  const closeBlocked: string[] = [];
+  const places: { key: string; place: unknown }[] = [];
+  bridge.windows.onCloseRequested((key) => closeRequests.push(key));
+  bridge.window.onCloseBlocked((key) => closeBlocked.push(key));
+  bridge.windows.onPlaceChanged((key, place) => places.push({ key, place }));
+  const kinds = new Map<string, () => void>();
+  const registerKind = (o: TestKindOptions): boolean => {
+    const size = o.size ?? { width: 400, height: 300 };
+    kinds.set(
+      o.id,
+      door.registerWindowKind({
+        id: o.id,
+        // a test's own words, not a strings key
+        title: (p: { title?: string }) => (p.title ?? o.title ?? o.id) as UiText<"title">,
+        component: () => null,
+        ...(o.single ? { single: true as const } : {}),
+        ...(o.keepOnTop ? { keepOnTop: true as const } : {}),
+        chrome: "tool",
+        size: { default: size, min: { width: 200, height: 200 } },
+        remember: o.remember ?? "none",
+        ...(o.held ? { onCloseRequest: () => {} } : {}),
+      }),
+    );
+    return true;
+  };
+  exposeForTests(
+    "__kineticWindows",
+    {
+      registerKind,
+      unregisterKind(id: string): boolean {
+        kinds.get(id)?.();
+        return kinds.delete(id);
+      },
+      async open(kindId: string, o: { key?: string; title?: string } = {}): Promise<string> {
+        const ref = await door.openWindow(kindId, {
+          ...(o.key ? { key: o.key } : {}),
+          ...(o.title ? { props: { title: o.title } } : {}),
+        });
+        return ref.key;
+      },
+      /** Opens an empty test window keyed (and titled) by `key`: a single test kind of that id,
+          registered the first time; resolves once it has drawn. */
+      async openBlank(
+        key: string,
+        o: { remember?: "state" | "none"; held?: boolean } = {},
+      ): Promise<boolean> {
+        if (!kinds.has(key))
+          registerKind({
+            id: key,
+            single: true,
+            ...(o.remember ? { remember: o.remember } : {}),
+            ...(o.held ? { held: true } : {}),
+          });
+        const ref = await door.openWindow(key);
+        // opened means drawn: two of its frames. A Wayland compositor configures a window before
+        // its first frame is shown, so a size a test sets after this is not undone by that
+        // first configure (it was, when the test resized a window not drawn yet)
+        await new Promise<void>((resolve) =>
+          ref.win.requestAnimationFrame(() => ref.win.requestAnimationFrame(() => resolve())),
+        );
+        return true;
+      },
+      get: (key: string) => door.getWindow(key)?.win,
+      keys: () => door.listWindows().map((w) => w.key),
+      current: () => door.currentWindowKey(),
+      keepOnTop: (key: string) => door.keepOnTop(key),
+      setKeepOnTop: (key: string, on: boolean) => door.setKeepOnTop(key, on),
+      /** The page's own close (no onCloseRequest). */
+      close: (key: string) => door.closeWindow(key),
+      closeRequests,
+      closeBlocked,
+      places,
+    },
+    target as never,
+  );
 }

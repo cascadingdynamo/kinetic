@@ -3,6 +3,7 @@
    are off. Our KTab is the tab of every group. Where a drop will land is worked out on the pure
    tree (dock-tree.ts, seams.ts), not measured here: this file gives the drag the live boxes it
    needs (the area, the tab strips) and slides the groups after a change. */
+
 import {
   createDockview,
   type DockviewApi,
@@ -11,6 +12,7 @@ import {
   type TabPartInitParameters,
 } from "dockview-core";
 import type { ReactNode } from "react";
+import { isHTMLElement } from "../look/kit/host-window.js";
 import { motionMs, reducedMotion } from "../look/motion.js";
 import type { PanelVisibility } from "../panels/visibility.js";
 import { beginWork } from "../settled.js";
@@ -282,7 +284,7 @@ export class Dock {
     this.onKey = (e: KeyboardEvent) => {
       if (!(e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey))) return;
       const tab = (e.target as Element | null)?.closest?.(".dv-tab")?.querySelector(".k-tab");
-      const id = tab instanceof HTMLElement ? tab.dataset.panel : undefined;
+      const id = isHTMLElement(tab) ? tab.dataset.panel : undefined;
       if (!tab || id === undefined) return;
       e.preventDefault();
       const r = R(tab);
@@ -301,8 +303,7 @@ export class Dock {
     // would fall to the page: close it here instead and focus the nearest group's shown tab.
     this.onDelete = (e: KeyboardEvent) => {
       if (e.key !== "Delete" && e.key !== "Backspace") return;
-      const tabEl =
-        e.target instanceof HTMLElement && e.target.matches(".dv-tab") ? e.target : null;
+      const tabEl = isHTMLElement(e.target) && e.target.matches(".dv-tab") ? e.target : null;
       // A held key closes one tab, not the dock: focus moves on to the next tab after each
       // close, so a repeat would close that one too (Dockview's own handler included).
       if (tabEl && e.repeat) {
@@ -522,7 +523,7 @@ export class Dock {
   /** Double-click on a divider: even out the two areas on either side of it. */
   private onDoubleClick = (e: MouseEvent): void => {
     const sash = (e.target as Element | null)?.closest?.(".dv-sash");
-    if (sash instanceof HTMLElement) evenSash(sash);
+    if (isHTMLElement(sash)) evenSash(sash);
   };
 }
 

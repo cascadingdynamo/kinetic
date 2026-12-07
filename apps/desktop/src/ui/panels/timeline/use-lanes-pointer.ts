@@ -27,6 +27,7 @@ import {
   type GestureId,
   previewGesture,
 } from "../../history.js";
+import { hostWindow, isHTMLElement } from "../../look/kit/host-window.js";
 import { wireScrub } from "../../look/kit/number-scrub.js";
 import type { View } from "../../look/kit/viewport-math.js";
 import { getProjectSelection, setProjectSelection } from "../../selection.js";
@@ -75,8 +76,8 @@ export function useLanesPointer(o: {
   const onPress = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 || abort.current) return;
     e.preventDefault();
-    const had = document.activeElement;
-    if (had instanceof HTMLElement && e.currentTarget.contains(had)) had.blur();
+    const had = e.currentTarget.ownerDocument.activeElement;
+    if (isHTMLElement(had) && e.currentTarget.contains(had)) had.blur();
     const { model, layout, view } = latest.current;
     const box = e.currentTarget.getBoundingClientRect();
     const at = (x: number, y: number) => ({ x: x - box.left, y: y - box.top });
@@ -127,7 +128,7 @@ export function useLanesPointer(o: {
     };
     abort.current = wireScrub({
       target: e.currentTarget,
-      keys: window,
+      keys: hostWindow(e.currentTarget),
       pointerId: e.pointerId,
       // a click with no drag on a clip of the selection: only that clip
       onClick: plainOnSelected

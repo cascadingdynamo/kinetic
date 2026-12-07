@@ -12,6 +12,9 @@ import { t } from "../../shared/strings/index.js";
 import { discardUnsaved, subscribeHistory, unsavedCount } from "../history.js";
 import { closeHeld } from "../look/kit/close-guard.js";
 import { confirm } from "../look/kit/confirm.js";
+import { mainWindow } from "../look/kit/host-window.js";
+import { MAIN_WINDOW } from "../window-scope.js";
+import { requestCloseWindow } from "../windows/index.js";
 
 /** A kit question is open (close-guard.ts `onHeldChange`). */
 let question = false;
@@ -56,12 +59,20 @@ export async function confirmLoseUnsaved(kind: "quit" | "close"): Promise<boolea
   return true;
 }
 
-/** Main held a close of the window: an open question comes forward; else, with changes unsaved,
-    the quit asks first and closes the window again once they are dropped. */
-export async function closeBlocked(): Promise<void> {
-  if (closeHeld() || unsavedCount() === 0) return;
+/** Main held the close of window `key`: an open question comes forward; else, with changes
+    unsaved, the main window's close (the quit) asks first and closes the window again once they
+    are dropped. Another window's close is never the quit (ADR 0016): main holds it only because
+    the one page's hold covers every window, so it goes on as its X does (`requestCloseWindow`). */
+export async function closeBlocked(key: string = MAIN_WINDOW): Promise<void> {
+  if (closeHeld()) return;
+  // whatever main held it for (changes unsaved, maybe saved since it was told), it is no quit
+  if (key !== MAIN_WINDOW) {
+    await requestCloseWindow(key);
+    return;
+  }
+  if (unsavedCount() === 0) return;
   if (!(await confirmLoseUnsaved("quit"))) return;
   // main must know before the close comes back: the window's close then quits the app
   await report();
-  if (!question && unsavedCount() === 0) window.close();
+  if (!question && unsavedCount() === 0) mainWindow().close();
 }

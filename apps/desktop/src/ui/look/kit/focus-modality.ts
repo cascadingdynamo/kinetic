@@ -8,6 +8,9 @@
  * gives back (`restoreFocus`, when an editor, dialog or menu closes) keeps how that element was
  * reached before, so a control reached with the mouse still lets Space play.
  */
+import { uiWindowKey, windowDocument } from "../../window-scope.js";
+import { hostDocument, isHTMLElement, isNode, mainDocument, mainWindow } from "./host-window.js";
+
 export type Modality = "keyboard" | "pointer";
 
 const MODIFIERS = new Set(["Shift", "Control", "Alt", "AltGraph", "Meta", "CapsLock", "OS"]);
@@ -69,32 +72,41 @@ export function focusModality(el: unknown): Modality | undefined {
  * focus now.
  */
 export function restoreFocus(el: unknown, how: Modality | undefined = focusModality(el)): boolean {
-  if (!(el instanceof HTMLElement) || !el.isConnected || el === el.ownerDocument.body) return false;
+  if (!isHTMLElement(el) || !el.isConnected || el === el.ownerDocument.body) return false;
   el.focus();
   if (how !== undefined) focusedBy.set(el, how);
   return el.ownerDocument.activeElement === el;
 }
 
-/** Where the keyboard goes when focus would otherwise land on the page itself (set by the shell). */
-let fallback: (() => boolean) | undefined;
+/** Where the keyboard goes in each window's document when focus would otherwise land on its body
+    (set by the shell for the main window, by `WindowFrame` for the others). */
+const fallbacks = new Map<Document | undefined, () => boolean>();
 
 /**
- * Sets where the keyboard goes when focus would otherwise land on the page itself: the shell puts
- * it in the topmost open dialog, the active panel, else the main region. Returns a function that
- * takes it away again (only if it is still the one set).
+ * Sets where the keyboard goes when focus would otherwise land on the body of `doc` (the main
+ * window's unless named): the shell puts it in the topmost open dialog, the active panel, else
+ * the main region; an extra window in its own top dialog, else its first control. Returns a
+ * function that takes it away again (only if it is still the one set).
  */
-export function setFocusFallback(f: () => boolean): () => void {
-  fallback = f;
+export function setFocusFallback(f: () => boolean, doc: Document = mainDocument()): () => void {
+  fallbacks.set(doc, f);
   return () => {
-    if (fallback === f) fallback = undefined;
+    if (fallbacks.get(doc) === f) fallbacks.delete(doc);
   };
+}
+
+/** The document focus is given back in: `el`'s, else the window the app acts in now. */
+function backIn(el: unknown): Document | undefined {
+  if (isNode(el)) return hostDocument(el);
+  return windowDocument(uiWindowKey()) ?? mainDocument();
 }
 
 /**
  * Gives the focus back to `el` as `restoreFocus` does. When focus would otherwise land on the page
- * itself (`el` is gone, can't take it, or was nothing: the body), it goes to the shell's fallback
- * (`setFocusFallback`), so the keyboard is never left on the body, where only the shortcuts hear
- * it. Returns whether something took the focus.
+ * itself (`el` is gone, can't take it, or was nothing: the body), it goes to the fallback of the
+ * window it was in (`setFocusFallback`; `el`'s document, else the window the app acts in now), so
+ * the keyboard is never left on the body, where only the shortcuts hear it, and no other window's
+ * focus moves (review F7). Returns whether something took the focus.
  */
 export function giveFocusBack(el: unknown, how?: Modality): boolean {
   if (restoreFocus(el, how)) {
@@ -103,8 +115,9 @@ export function giveFocusBack(el: unknown, how?: Modality): boolean {
     parked = null;
     return true;
   }
-  const took = fallback?.() ?? false;
-  const at = took && typeof document !== "undefined" ? document.activeElement : null;
+  const doc = backIn(el);
+  const took = fallbacks.get(doc)?.() ?? false;
+  const at = took && doc ? (doc.activeElement ?? null) : null;
   unwatchParked();
   parked = at;
   // parked only while it keeps the focus (the window going away and back keeps it)
@@ -162,5 +175,6 @@ export function isParkedFocus(el: unknown): boolean {
   return el !== null && el === parked;
 }
 
-if (typeof window !== "undefined" && typeof window.addEventListener === "function")
-  trackFocusModality(window);
+// the main window's own; WindowFrame starts it in each extra window
+if (typeof window !== "undefined" && "addEventListener" in mainWindow())
+  trackFocusModality(mainWindow());

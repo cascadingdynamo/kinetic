@@ -13,6 +13,7 @@
  * - Nothing selected (I4 A): a picture of a clip being clicked, named "Nothing Selected".
  * - The list keeps a stable scrollbar gutter, so a section that grows past the panel moves nothing.
  */
+import "../panel.css";
 import "./inspector.css";
 import { useId, useSyncExternalStore } from "react";
 import type { ProjectSelection } from "../../../shared/selection.js";

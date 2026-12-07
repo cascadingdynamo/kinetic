@@ -95,6 +95,7 @@ import { notifyAll } from "./listeners.js";
 import { appendOutput } from "./output/log.js";
 import { pageComponents, setPageComponents, subscribePageComponents } from "./page-components.js";
 import { allProblems, useStore } from "./store.js";
+import { carryWindow, runningInWindow } from "./window-scope.js";
 
 export type Unregister = () => void;
 
@@ -155,6 +156,9 @@ export interface Entry {
   /** Its last write's place among the writes (`Step`): what its calls were made for. */
   pos: Pos;
   merge?: string;
+  /** The window it was asked in (`runningInWindow`: Settings' for an edit made there); none: the
+      main window, or no window (an agent, a button of main). */
+  window?: string;
 }
 
 export interface BatchOptions {
@@ -167,6 +171,9 @@ export interface BatchOptions {
   /** A key naming the target of a repeated change (a nudge, a typed step): the same key on the
       same track within `MERGE_WINDOW_MS` joins the previous entry. */
   merge?: string;
+  /** Told the id of the entry it was recorded in (a merged change: the entry it joined); not
+      called when it changed nothing or was refused. Settings' undo links its own entry to it. */
+  entry?: (id: number) => void;
   /** Its track, when the caller decides it (`trackOf(by)` otherwise): an extension's batch is
       yours only when the user started it. */
   track?: Track;
@@ -373,6 +380,8 @@ interface Unsaved {
   shown: Pending;
   /** What names it, kept when it was kept (`namesBefore`; `shown.before` changes with reloads). */
   names?: unknown;
+  /** The window it was asked in (`Entry.window`). */
+  window?: string;
 }
 let unsaved: Unsaved[] = [];
 /** Kept changes Undo took back without a write (never written, so nothing on disk to undo),
@@ -404,11 +413,20 @@ const folderGone = (): boolean =>
 /** A write's problem, as its one toast, keyed by the problem (`project.ts` asks by key whether
     a gone folder was said already). */
 const sayWriteProblem = (p: ProjectWriteProblem, change?: string): void =>
-  useStore.getState().toast(projectWriteText(p, change), "bad", undefined, p.key);
+  askedIn(() => useStore.getState().toast(projectWriteText(p, change), "bad", undefined, p.key));
 
-/** Runs `job` after every change asked for before it. */
-function enqueue<T>(job: () => Promise<T>): Promise<T> {
-  const run = queue.then(job);
+/** The window the queued job running now was asked in (`carryWindow`, taken when it was asked):
+    what it says goes there, Settings' window for an edit made in it (owner G2, review I2). Jobs
+    run one at a time, so the one running now owns it. */
+let askedIn: ReturnType<typeof carryWindow> = (fn) => fn();
+
+/** Runs `job` after every change asked for before it; what it says goes to the window it was
+    asked in (`back`: taken now, in the asking step). */
+function enqueue<T>(job: () => Promise<T>, back = carryWindow()): Promise<T> {
+  const run = queue.then(() => {
+    askedIn = back;
+    return job();
+  });
   queue = run.catch(() => {});
   return run;
 }
@@ -677,6 +695,7 @@ function record(
   o: BatchOptions,
   at: number,
   before: unknown,
+  madeIn: string | undefined,
 ): void {
   const track = trackOfBatch(o);
   const last = undoStack(track).at(-1);
@@ -709,12 +728,14 @@ function record(
       step.named = namedOf(last);
       step.state = stateOf(last);
     }
+    o.entry?.(last.id);
     return;
   }
   // a new change on a track ends that track's redo
   endRedo(track);
+  const id = nextId++;
   insert({
-    id: nextId++,
+    id,
     calls,
     inverse: w.inverse,
     by: o.by,
@@ -729,7 +750,9 @@ function record(
     seq: clock,
     pos: [clock, 0],
     ...(o.merge !== undefined ? { merge: o.merge } : {}),
+    ...(madeIn !== undefined ? { window: madeIn } : {}),
   });
+  o.entry?.(id);
 }
 
 const namedOf = (e: Entry): Named => ({
@@ -882,6 +905,8 @@ function runBatch(calls: OperationCall[], o: BatchOptions, strict: boolean): Pro
   }
   const at = Date.now();
   const mine = era;
+  // read before any wait: who asked for it, and from which window (`Entry.window`)
+  const madeIn = runningInWindow();
   // shown now, in the same step that ends the gesture: the view never waits for the queue, and
   // never shows the document from before the drag between its last preview and its commit
   // (behind an undo or redo still queued, whose effect isn't known yet, it shows in turn)
@@ -895,7 +920,7 @@ function runBatch(calls: OperationCall[], o: BatchOptions, strict: boolean): Pro
       settle(shown, false);
       return { ok: false, refusal: shown.problem ? pageRefusal(shown.problem) : NO_PROJECT };
     }
-    const u: Unsaved = { calls, o, at, seq: clock, shown };
+    const u: Unsaved = { calls, o, at, seq: clock, shown, ...(madeIn ? { window: madeIn } : {}) };
     // a new change on a track ends that track's redo: the kept changes Undo took back too
     const track = trackOfBatch(o);
     undoneKept = undoneKept.filter((k) => trackOfBatch(k.o) !== track);
@@ -936,7 +961,7 @@ function runBatch(calls: OperationCall[], o: BatchOptions, strict: boolean): Pro
       return { ok: true, shown };
     }
     if (w.touched.length > 0) {
-      record(calls, w, o, at, shown.before);
+      record(calls, w, o, at, shown.before, madeIn);
       changed();
     }
     return { ok: true, shown, touched: w.touched };
@@ -991,21 +1016,23 @@ async function saveUnsaved(mine: number, o: { say: boolean; ask: boolean }): Pro
     );
     if (theirs.length > 0) {
       if (!o.ask) return false;
-      const answer = await chooser({
-        kind: "retry",
-        track: trackOfBatch(u.o),
-        others: theirs,
-        chosen: [
-          {
-            by: u.o.by,
-            calls: u.calls,
-            before: u.names,
-            ...(u.o.label ? { label: u.o.label } : {}),
-            ...(u.o.labelText !== undefined ? { labelText: u.o.labelText } : {}),
-          },
-        ],
-        values: sharedValues(mineTouched, theirs),
-      });
+      const answer = await askedIn(() =>
+        chooser({
+          kind: "retry",
+          track: trackOfBatch(u.o),
+          others: theirs,
+          chosen: [
+            {
+              by: u.o.by,
+              calls: u.calls,
+              before: u.names,
+              ...(u.o.label ? { label: u.o.label } : {}),
+              ...(u.o.labelText !== undefined ? { labelText: u.o.labelText } : {}),
+            },
+          ],
+          values: sharedValues(mineTouched, theirs),
+        }),
+      );
       if (mine !== era || unsaved[0] !== u) return false;
       // closed unanswered: it stays kept and unsaved, and the next Retry asks again
       if (answer === "dismissed") return false;
@@ -1038,7 +1065,7 @@ async function saveUnsaved(mine: number, o: { say: boolean; ask: boolean }): Pro
       return false;
     }
     unsaved.shift();
-    if (w && w.touched.length > 0) record(u.calls, w, u.o, u.at, u.names);
+    if (w && w.touched.length > 0) record(u.calls, w, u.o, u.at, u.names, u.window);
     changed();
   }
   return false;
@@ -1895,18 +1922,61 @@ const sameQuestion = (a: Conflict | undefined, b: Conflict | undefined): boolean
 const sameIds = (a: readonly Entry[], b: readonly Entry[]): boolean =>
   a.length === b.length && a.every((e, i) => e.id === b[i]?.id);
 
-/** Undoes `chosen` (entries of `track`), asking first when the other track has to come along. */
-async function undoEntries(track: Track, chosen: Entry[], mine: number): Promise<void> {
+/**
+ * What an undo or redo of one chosen entry did (`undoEntry`, `redoEntry`): "done"; "kept": nothing
+ * changed and the entry is as it was (the question's Cancel or its X, a refused or failed write, a
+ * project opened meanwhile: the history said why where it had something to say); "gone": the
+ * history can't (the entry is no longer there, already undone, or no longer the next redo);
+ * `{ laterOwn }`: undoing it would take back a later change of its own track too, and nothing
+ * changed (`undoEntry`, I6, re-review I8): the newest such change, to name.
+ */
+export type EntryStep = "done" | "kept" | "gone" | { laterOwn: LaterOwn };
+
+/** A later change of the same track in the way of an undo out of turn (`EntryStep`). */
+export interface LaterOwn {
+  /** Who made it: you, or an extension whose action you started. */
+  by: ChangeBy;
+  /** The window it was asked in (`Entry.window`). */
+  window?: string;
+  /** The values it changed. */
+  touched: readonly Touched[];
+}
+
+/** The newest change of `track` itself the plan `c` for `chosen` also undoes (or brings back): a
+    later one, as only an undo of an older entry out of turn has (`undoEntry`). */
+function laterOwnOf(track: Track, chosen: readonly Entry[], c: Closure): LaterOwn | undefined {
+  const own = othersOf(c, chosen).filter((e) => e.track === track);
+  const e = own.sort((a, b) => a.seq - b.seq).at(-1);
+  if (!e) return undefined;
+  return { by: e.by, touched: e.touched, ...(e.window !== undefined ? { window: e.window } : {}) };
+}
+
+/**
+ * Undoes `chosen` (entries of `track`), asking first when the other track has to come along; the
+ * question is asked in the window the undo was (`askedIn`). `leaveOwnLater`: when the plan would
+ * take back a later change of `track` itself as well, it does nothing (`{ laterOwn }`) instead of
+ * asking: the conflict question is only ever about the other track (re-review I6).
+ */
+async function undoEntries(
+  track: Track,
+  chosen: Entry[],
+  mine: number,
+  o: { leaveOwnLater?: boolean } = {},
+): Promise<EntryStep> {
   let c = await pacedClosure(chosen);
   for (;;) {
-    if (mine !== era) return;
+    if (mine !== era) return "kept";
+    if (o.leaveOwnLater) {
+      const later = laterOwnOf(track, chosen, c);
+      if (later) return { laterOwn: later };
+    }
     const q = conflictOf(track, chosen, c);
     if (!q) break;
     const mark = heard.length;
     // Cancel, or closed: nothing changes (the answer is the user's)
-    if ((await chooser(q)) !== true) return;
+    if ((await askedIn(() => chooser(q))) !== true) return "kept";
     // a project opened or closed while the question was open: this history is gone
-    if (mine !== era) return;
+    if (mine !== era) return "kept";
     if (!stale(c, mark)) break;
     // a change recorded while the question was open (an outside save) would be taken back
     // unasked, changes the plan, or makes its calls refused: ask again when it changes the
@@ -1916,7 +1986,7 @@ async function undoEntries(track: Track, chosen: Entry[], mine: number): Promise
     c = now;
     if (same) break;
   }
-  if (c.rewind) return rewind(c.rewind, chosen, mine);
+  if (c.rewind) return (await rewind(c.rewind, chosen, mine)) ? "done" : "kept";
   const { plan } = c;
   const { order } = plan;
   // byte for byte only for one entry as it left the file: main checks the bytes are still its
@@ -1934,7 +2004,7 @@ async function undoEntries(track: Track, chosen: Entry[], mine: number): Promise
     },
     mine,
   );
-  if (!w || "kept" in w || mine !== era) return;
+  if (!w || "kept" in w || mine !== era) return "kept";
   // the answer's undo calls are in reverse: the first entry's redo calls come last
   let at = w.inverse.length;
   const now = clock;
@@ -1951,6 +2021,7 @@ async function undoEntries(track: Track, chosen: Entry[], mine: number): Promise
     addStep({ ...(plan.steps[i] as Step), at: e.pos, state: stateOf(e) });
   });
   changed();
+  return "done";
 }
 
 /**
@@ -1958,7 +2029,7 @@ async function undoEntries(track: Track, chosen: Entry[], mine: number): Promise
  * it; each entry ends as it was before its first write taken back, or, when that write made it,
  * undone with the calls that put it back (main's answer).
  */
-async function rewind(rw: Rewind, chosen: readonly Entry[], mine: number): Promise<void> {
+async function rewind(rw: Rewind, chosen: readonly Entry[], mine: number): Promise<boolean> {
   // the page's run of each, for the writes' values and moves
   const runs: { touched: Touched[]; starts?: ReadonlyMap<string, number> }[] = [];
   let doc = top();
@@ -1983,7 +2054,7 @@ async function rewind(rw: Rewind, chosen: readonly Entry[], mine: number): Promi
     },
     mine,
   );
-  if (!w || "kept" in w || mine !== era) return;
+  if (!w || "kept" in w || mine !== era) return false;
   let at = w.inverse.length;
   const now = clock;
   const first = nextPlace();
@@ -2015,6 +2086,7 @@ async function rewind(rw: Rewind, chosen: readonly Entry[], mine: number): Promi
     if (prev && !listed.has(e.id)) listEntry(e);
   });
   changed();
+  return true;
 }
 
 /** The track's newest kept change when it is the newest of all (nothing kept after it was run on
@@ -2087,6 +2159,96 @@ export function undoToReach(entryId: number): UndoReach {
     chosen: new Set(at.chosen.map((e) => e.id)),
     others: new Set(othersOf(closure(at.chosen), at.chosen).map((e) => e.id)),
   };
+}
+
+/** The entry `entryId` while it is on the History (made or undone), else undefined. */
+const listedEntry = (entryId: number): Entry | undefined =>
+  listed.has(entryId) ? known.get(entryId) : undefined;
+
+/**
+ * Undoes the one entry `entryId` out of turn (Settings' undo of an edit made there: its Video
+ * edits), asking first as any undo does when a later change of the other track has to come along,
+ * in the window it was asked in. When the undo would take back a later change of its own track
+ * too (your own edit in the main window since: an fps change's undo reaches every later timing
+ * change), it changes nothing and says so by its answer, never with the agents' question
+ * (re-review I6). Resolves with what it did (`EntryStep`).
+ */
+export function undoEntry(entryId: number): Promise<EntryStep> {
+  // a press dropped while busy changes nothing, so the gesture goes on
+  if (busy) return dropWhileBusy().then(() => "kept");
+  endGestureFirst();
+  let did: EntryStep = "kept";
+  return enqueueFlip(async () => {
+    if (!(await saveUnsaved(era, { say: true, ask: true }))) return;
+    const e = listedEntry(entryId);
+    if (!e || e.undoneSeq !== undefined) {
+      did = "gone";
+      return;
+    }
+    did = await undoEntries(e.track, [e], era, { leaveOwnLater: true });
+  }).then(() => did);
+}
+
+/** Whether `redoEntry(entryId)` can redo it now: it is undone and its track's next Redo. */
+export function canRedoEntry(entryId: number): boolean {
+  const e = listedEntry(entryId);
+  return (
+    e !== undefined &&
+    e.undoneSeq !== undefined &&
+    redoStack(e.track).at(-1) === e &&
+    !redoableKept(e.track)
+  );
+}
+
+/**
+ * Redoes the one entry `entryId` (Settings' redo of a Video edit it undid), only while it is its
+ * track's next Redo (`canRedoEntry`): "gone" otherwise. A redo refused for a later change says
+ * why, as Redo does, and answers "kept".
+ */
+export function redoEntry(entryId: number): Promise<EntryStep> {
+  if (busy) return dropWhileBusy().then(() => "kept");
+  endGestureFirst();
+  let did: EntryStep = "kept";
+  return enqueueFlip(async () => {
+    const mine = era;
+    if (!canRedoEntry(entryId)) {
+      did = "gone";
+      return;
+    }
+    if (!(await saveUnsaved(mine, { say: true, ask: true }))) return;
+    // a kept change saved meanwhile is a new change of its track: it ends the redo
+    const e = listedEntry(entryId);
+    if (!e || mine !== era || !canRedoEntry(entryId)) {
+      did = "gone";
+      return;
+    }
+    did = (await redoOne(e, mine)) ? "done" : "kept";
+  }).then(() => did);
+}
+
+/** The history's clock: the newest write it has recorded. Settings' undo notes it when its own
+    change lands, so `lastChangeTo` names only what came after. */
+export const historyClock = (): number => clock;
+
+/**
+ * Who changed the value at `path` (`["prefs", id]`, `["settings", "fps"]`) last after `since` (the
+ * history's clock when Settings' change landed): the newest entry whose change or undo was written
+ * after it, with `undone` when its undo was the last change. Entries no longer on the History (a
+ * new change ended their redo) still count: their undo was written. Undefined when none did, so
+ * the caller never names someone whose change came before (re-review I7).
+ */
+export function lastChangeTo(
+  path: readonly string[],
+  since: number,
+): { by: ChangeBy; undone: boolean } | undefined {
+  let best: { by: ChangeBy; undone: boolean; at: number } | undefined;
+  const at = [{ path: [...path] }];
+  for (const e of known.values()) {
+    const when = Math.max(e.seq, e.undoneSeq ?? 0);
+    if (when <= since || !touchesOverlap(e.touched, at)) continue;
+    if (!best || when >= best.at) best = { by: e.by, undone: e.undoneSeq !== undefined, at: when };
+  }
+  return best && { by: best.by, undone: best.undone };
 }
 
 // ---- the History's preview (re-review 3, N3) ----
@@ -2217,7 +2379,7 @@ export function redo(track: Track = "you"): Promise<void> {
           ...(k.o.label ? { label: k.o.label } : {}),
           ...(k.o.labelText !== undefined ? { labelText: k.o.labelText } : {}),
         };
-        useStore.getState().toast(redoRefusedText(kept, since, names()), "bad");
+        askedIn(() => useStore.getState().toast(redoRefusedText(kept, since, names()), "bad"));
         return;
       }
       // back as it was: kept, written with the next Retry Save (or Undo, Redo, the ending)
@@ -2232,44 +2394,56 @@ export function redo(track: Track = "you"): Promise<void> {
     if (!(await saveUnsaved(mine, { say: true, ask: true }))) return;
     const e = redoStack(track).at(-1);
     if (!e || mine !== era) return;
-    // every write since its undo, flips included (`laterOf`): one that changed its values, or a
-    // move it can't follow, refuses it; whole-clip moves (and its clip's start changed under it,
-    // when it only moves the clip) it follows
-    const view = laterOf(e);
-    const p = prep(e);
-    const since = view.find((l) => clashes(p, l));
-    if (since) return redoRefused(e, since);
-    const own = followCalls(e, view) ?? e.inverse;
-    const moved = !sameCalls(own, e.inverse);
-    const before = top();
-    const after = tryOn(before, own);
-    // calls made to follow a change that the operations refuse (before frame 0, onto another
-    // clip): refused like a clash, naming that change
-    if (!after && moved) {
-      const by = followed(e, view)[0];
-      if (by) return redoRefused(e, by);
-    }
-    const exact = moved ? undefined : e.exact;
-    const w = await write(own, { by: e.by, step: "redo", ...(exact ? { exact } : {}) }, mine);
-    if (!w || "kept" in w || mine !== era) return;
-    e.inverse = w.inverse;
-    if (w.touched.length > 0) e.touched = w.touched;
-    if (w.exact) e.exact = w.exact;
-    else delete e.exact;
-    delete e.undoneSeq;
-    e.seq = clock;
-    e.pos = [clock, nextPlace()];
-    addStep({
-      entry: e.id,
-      at: e.pos,
-      kind: "redo",
-      touched: before && after ? touchedValues(before, after) : reachNoMove(e),
-      ...(before && after ? { starts: startShifts(before, after) } : {}),
-      named: namedOf(e),
-      state: stateOf(e),
-    });
-    changed();
+    await redoOne(e, mine);
   });
+}
+
+/** Makes `e` (its track's newest undone entry) again; resolves whether it was written. */
+async function redoOne(e: Entry, mine: number): Promise<boolean> {
+  // every write since its undo, flips included (`laterOf`): one that changed its values, or a
+  // move it can't follow, refuses it; whole-clip moves (and its clip's start changed under it,
+  // when it only moves the clip) it follows
+  const view = laterOf(e);
+  const p = prep(e);
+  const since = view.find((l) => clashes(p, l));
+  if (since) {
+    redoRefused(e, since);
+    return false;
+  }
+  const own = followCalls(e, view) ?? e.inverse;
+  const moved = !sameCalls(own, e.inverse);
+  const before = top();
+  const after = tryOn(before, own);
+  // calls made to follow a change that the operations refuse (before frame 0, onto another
+  // clip): refused like a clash, naming that change
+  if (!after && moved) {
+    const by = followed(e, view)[0];
+    if (by) {
+      redoRefused(e, by);
+      return false;
+    }
+  }
+  const exact = moved ? undefined : e.exact;
+  const w = await write(own, { by: e.by, step: "redo", ...(exact ? { exact } : {}) }, mine);
+  if (!w || "kept" in w || mine !== era) return false;
+  e.inverse = w.inverse;
+  if (w.touched.length > 0) e.touched = w.touched;
+  if (w.exact) e.exact = w.exact;
+  else delete e.exact;
+  delete e.undoneSeq;
+  e.seq = clock;
+  e.pos = [clock, nextPlace()];
+  addStep({
+    entry: e.id,
+    at: e.pos,
+    kind: "redo",
+    touched: before && after ? touchedValues(before, after) : reachNoMove(e),
+    ...(before && after ? { starts: startShifts(before, after) } : {}),
+    named: namedOf(e),
+    state: stateOf(e),
+  });
+  changed();
+  return true;
 }
 
 /** Redo of `e` refused, `l` (written since its undo) in the way: a toast naming it. */
@@ -2278,7 +2452,7 @@ function redoRefused(e: Entry, l: Later): void {
     l.e && l.e.undoneSeq === undefined
       ? redoRefusedText(namedOf(e), l.e, names())
       : redoAfterUndoneText(namedOf(e), l.named, names());
-  useStore.getState().toast(text, "bad");
+  askedIn(() => useStore.getState().toast(text, "bad"));
 }
 
 /** Where the Redo refusal reads names from: the document shown and the project's components,
@@ -2288,6 +2462,9 @@ const pageDocNames = (): NameSource => ({
   components: pageComponents(),
 });
 let names: () => NameSource = pageDocNames;
+
+/** Where the history's messages read names from now: Settings' undo names a change with it. */
+export const historyNames = (): NameSource => names();
 
 /** Sets where the history's messages read names from (`ui/page-names.ts`). */
 export function setNameSource(fn: () => NameSource): Unregister {

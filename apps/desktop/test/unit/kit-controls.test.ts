@@ -473,7 +473,8 @@ describe("SegmentedControl", () => {
       expect(src).toMatch(/fonts\??\.addEventListener\(\s*"loadingdone"/);
       expect(src).toMatch(/fonts\??\.removeEventListener\(\s*"loadingdone"/);
     }
-    expect(read("use-is-cut.ts")).toMatch(/new ResizeObserver/);
+    // made from the element's own window (host-window.ts)
+    expect(read("use-is-cut.ts")).toMatch(/hostWindow\(el\)\.ResizeObserver/);
     expect(read("Notice.tsx")).toMatch(/useIsCut\(/);
   });
 

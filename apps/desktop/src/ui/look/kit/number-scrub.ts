@@ -3,6 +3,8 @@
  * code: how a value is shown at its decimals, how much room a field holds, an arrow key's step
  * and the scrub gesture (drag the name, or the box once it has moved BOX_SCRUB_PX).
  */
+
+import { hostWindow, isNode } from "./host-window.js";
 import { clampNumber } from "./NumberField.js";
 
 /** Pixels of pointer travel per step while scrubbing. */
@@ -235,8 +237,9 @@ export function startScrub(o: ScrubStart, on: ScrubEvents): Scrub {
 export interface ScrubWiring {
   /** The element that has the pointer (captured). */
   target: EventTarget;
-  /** Where Esc is heard first: the window, in the capture phase. */
-  keys: EventTarget;
+  /** Where Esc is heard first, in the capture phase: the target's own window unless given (a
+      test's stand-in). Never the page's `window`: a field in another window hears its keys there. */
+  keys?: EventTarget;
   scrub: Scrub;
   /** Released before the scrub started: a click (on the box, it starts typing). */
   onClick?: (() => void) | undefined;
@@ -269,6 +272,9 @@ type PointerLike = Event & {
  */
 export function wireScrub(w: ScrubWiring): () => void {
   const target = w.target as Capturing;
+  if (!w.keys && !isNode(w.target))
+    throw new Error("wireScrub: a target that is no node needs keys");
+  const keys: EventTarget = w.keys ?? hostWindow(w.target as Node);
   let live = true;
   const move = (e: Event) => {
     const p = e as PointerLike;
@@ -308,7 +314,7 @@ export function wireScrub(w: ScrubWiring): () => void {
     target.removeEventListener("pointerup", up);
     target.removeEventListener("pointercancel", lost);
     target.removeEventListener("lostpointercapture", lost);
-    w.keys.removeEventListener("keydown", key, true);
+    keys.removeEventListener("keydown", key, true);
     // after the listeners are off: giving it back fires lostpointercapture, heard by no one now
     const id = w.pointerId;
     if (id !== undefined && target.hasPointerCapture?.(id)) target.releasePointerCapture?.(id);
@@ -317,7 +323,7 @@ export function wireScrub(w: ScrubWiring): () => void {
   target.addEventListener("pointerup", up);
   target.addEventListener("pointercancel", lost);
   target.addEventListener("lostpointercapture", lost);
-  w.keys.addEventListener("keydown", key, true);
+  keys.addEventListener("keydown", key, true);
   if (w.pointerId !== undefined) target.setPointerCapture?.(w.pointerId);
   return lost;
 }

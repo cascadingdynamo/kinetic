@@ -22,11 +22,15 @@ export function createSettled(target: SettledTarget) {
   const on = () => target.kinetic?.app?.testHooks === true;
   const work = new Map<number, string>();
   const probes = new Set<() => string | null>();
+  /** Extra windows' documents (ADR 0016): their animations count too, while shown. */
+  const documents = new Set<SettledTarget["document"] & { visibilityState?: string }>();
   let next = 0;
 
   const animations = (): string[] =>
-    target.document
-      .getAnimations()
+    // a hidden extra window (the ending hid it) draws no frames, so its animations never end:
+    // nothing a test could wait for (the off-screen test main window is never hidden this way)
+    [target.document, ...[...documents].filter((d) => d.visibilityState !== "hidden")]
+      .flatMap((d) => d.getAnimations())
       .filter(
         (a) => a.playState === "running" && a.effect?.getComputedTiming().iterations !== Infinity,
       )
@@ -60,6 +64,11 @@ export function createSettled(target: SettledTarget) {
       return () => probes.delete(busyNow);
     },
     busy,
+    /** Counts the animations of `doc` (an extra window's) too, until the result is called. */
+    watchDocument(doc: SettledTarget["document"]): () => void {
+      documents.add(doc);
+      return () => void documents.delete(doc);
+    },
     /**
      * Resolves `{ ok: true }` once nothing is busy at two animation frames in a row (so what the
      * work changed has rendered), or `{ ok: false, busy }` when `timeoutMs` passes first.
@@ -95,6 +104,8 @@ export function createSettled(target: SettledTarget) {
 const settled = createSettled(globalThis as never);
 export const beginWork = settled.begin;
 export const addBusyProbe = settled.probe;
+/** An extra window's document: its animations count while it is open (windows/mount.ts). */
+export const settleIn = settled.watchDocument;
 
 // `window.__kineticSettled`, for the harness: `whenSettled(ms)` and `busy()`.
 exposeForTests(

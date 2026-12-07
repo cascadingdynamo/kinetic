@@ -158,9 +158,10 @@ describe("Space after a mouse click on a kit control", () => {
 describe("dialogs", () => {
   it("in an open dialog, Space does not play, whatever has the focus", async () => {
     const a = await open();
-    press(a, ",", ["control"]);
+    // a question in main (Settings is its own window now, not a dialog over main)
+    await a.ui("void window.__kineticTest.confirm({ title: 'Discard?', action: 'Discard' }); true");
     await a.waitFor("!!document.querySelector('dialog[open] .k-dialog-title')", {
-      label: "Settings opened",
+      label: "the question opened",
     });
     // its open animation moves the title: a click measured mid-way can miss it
     await a.waitFor(ANIMATIONS_DONE, { label: "the dialog finished opening" });

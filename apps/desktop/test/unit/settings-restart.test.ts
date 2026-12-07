@@ -251,6 +251,31 @@ describe("restartKinetic", () => {
     expect(await ending.saveForEnding()).toBe(true);
   });
 
+  it("settles pending input first, so a value typed in Settings is sent before main refuses writes (Task 7)", async () => {
+    const said: string[] = [];
+    const restart = vi.fn(async () => {
+      said.push("restart");
+    });
+    (window as unknown as { kinetic: Record<string, unknown> }).kinetic.app = { restart };
+    const r = await import("../../src/ui/settings/restart.js");
+    const ending = await import("../../src/ui/shell/app-ending.js");
+    // a field that commits on blur, as the window layer's step blurs it
+    const off = ending.onEndingInput(() => {
+      said.push("blur");
+      void rt.setValue(RUNS, 30);
+    });
+    bridge.settings.set.mockImplementationOnce(async (scope: Scope, id: string, value: unknown) => {
+      said.push(`set ${id}=${JSON.stringify(value)}`);
+      bridge.files[scope][id] = value;
+    });
+    try {
+      await r.restartKinetic();
+    } finally {
+      off();
+    }
+    expect(said).toEqual(["blur", `set ${RUNS}=30`, "restart"]);
+  });
+
   it("a restart whose save fails can be asked again: nothing of the first one is left", async () => {
     const restart = vi
       .fn<() => Promise<void>>()

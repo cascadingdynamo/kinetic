@@ -1,0 +1,8 @@
+/* The panel frame: the body every dock panel draws in (`.k-panel`), filling its host, scrolling
+   what doesn't fit, on the panel fill. Each panel module that writes it imports this before its
+   own stylesheet, so its own rules (a panel that clips or has another fill) come after it. */
+.k-panel {
+  height: 100%;
+  overflow: auto;
+  background: var(--k-panel);
+}

@@ -20,6 +20,7 @@
  * header's slots and the ruler's row keep their room, and both scrolling parts keep a stable
  * scrollbar gutter so the ruler and the lanes stay the same width.
  */
+import "../panel.css";
 import "./timeline.css";
 import {
   type CSSProperties,
@@ -38,6 +39,7 @@ import { gestureInProgress, subscribeGesture } from "../../history.js";
 import { LockIcon, MagnetIcon, SelectionIcon } from "../../look/icons.js";
 import { Badge, BadgeSlot } from "../../look/kit/Badge.js";
 import { EmptyState } from "../../look/kit/EmptyState.js";
+import { hostWindow } from "../../look/kit/host-window.js";
 import { Scrubber } from "../../look/kit/Scrubber.js";
 import { TimelineClip } from "../../look/kit/TimelineClip.js";
 import { TimelineLane } from "../../look/kit/TimelineLane.js";
@@ -144,13 +146,15 @@ function TimelineBody() {
           : { h: scroller.clientHeight, top: scroller.scrollTop },
       );
     measure();
-    const ro = new ResizeObserver(measure);
+    // its own window's observer and frames: the Timeline may be in a pop-out (ADR 0016)
+    const win = hostWindow(scroller);
+    const ro = new win.ResizeObserver(measure);
     ro.observe(scroller);
     // one measure an animation frame, however many scroll events come in it
     let queued = 0;
     const onScroll = () => {
       if (queued) return;
-      queued = requestAnimationFrame(() => {
+      queued = win.requestAnimationFrame(() => {
         queued = 0;
         measure();
       });
@@ -158,7 +162,7 @@ function TimelineBody() {
     scroller.addEventListener("scroll", onScroll, { passive: true });
     return () => {
       ro.disconnect();
-      cancelAnimationFrame(queued);
+      win.cancelAnimationFrame(queued);
       scroller.removeEventListener("scroll", onScroll);
     };
   }, []);
@@ -297,7 +301,7 @@ function Ruler(p: { frames: number; fps: number; scale: number; offset: number }
   const playhead = useStore((s) => s.playback.frame);
   const format = useTimeFormat();
   const scrub = usePlayheadScrub(p.fps, format);
-  const window = useMemo(() => ({ scale: p.scale, offset: p.offset }), [p.scale, p.offset]);
+  const shown = useMemo(() => ({ scale: p.scale, offset: p.offset }), [p.scale, p.offset]);
   return (
     <Scrubber
       frames={p.frames}
@@ -306,7 +310,7 @@ function Ruler(p: { frames: number; fps: number; scale: number; offset: number }
       format={format}
       ticks="auto"
       label={t("timeline.playhead")}
-      window={window}
+      window={shown}
       {...scrub}
     />
   );

@@ -9,7 +9,7 @@ import { registerOverlay } from "../../src/ui/commands/overlay-registry.js";
 export function standInOverlays(): void {
   let offs: (() => void)[] = [];
   beforeAll(() => {
-    offs = (["palette", "shortcuts", "settings"] as const).map((id) =>
+    offs = (["palette", "shortcuts"] as const).map((id) =>
       registerOverlay({ id, component: () => null }),
     );
   });

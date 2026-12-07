@@ -26,7 +26,9 @@ import { resetSetting, saveSetting } from "./feedback.js";
 import { settingGuard } from "./guards.js";
 import { previewInterfaceSize, UI_SCALE_ID } from "./interface-size.js";
 import { controlKind, keyText, numberText, percentUnit } from "./text.js";
+import { recorded } from "./undo.js";
 import { useSetting } from "./use-setting.js";
+import { inSettings } from "./window-key.js";
 
 export interface ControlProps {
   def: AnySettingDef;
@@ -40,9 +42,14 @@ export interface ControlProps {
 
 /** Saves `value`, or resets when it is the default (nothing stored, the same value in use). */
 export function commitValue(def: AnySettingDef, value: unknown): Promise<boolean> {
-  return JSON.stringify(value) === JSON.stringify(def.default)
-    ? resetSetting(def)
-    : saveSetting(def, value);
+  // Settings' Ctrl+Z undoes it (undo.ts); a failure is said in Settings' footer
+  return inSettings(() =>
+    recorded(def.id, () =>
+      JSON.stringify(value) === JSON.stringify(def.default)
+        ? resetSetting(def)
+        : saveSetting(def, value),
+    ),
+  );
 }
 
 export function SettingControl(props: ControlProps) {

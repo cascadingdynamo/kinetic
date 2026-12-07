@@ -20,8 +20,10 @@
  * `labelledBy` names the group by an element outside it (a settings row's label) instead of
  * `label`; `describedBy` adds descriptions. `className` is for placement only.
  */
+
 import { type KeyboardEvent, useId, useLayoutEffect, useRef, useState } from "react";
 import { focusModality, type Modality, restoreFocus } from "./focus-modality.js";
+import { hostDocument, hostWindow } from "./host-window.js";
 import { idList } from "./ids.js";
 import { Select } from "./Select.js";
 import { Tooltip } from "./Tooltip.js";
@@ -113,7 +115,7 @@ function SegmentedOrSelect<V extends string>(props: SegmentedControlProps<V>) {
     const need = copy.current?.getBoundingClientRect().width ?? 0;
     const now = segmentsFit(room, need);
     if (now === shown.current) return;
-    const active = document.activeElement;
+    const active = hostDocument(cell.current).activeElement;
     moving.current = cell.current?.contains(active) ? { how: focusModality(active) } : null;
     shown.current = now;
     setFits(now);
@@ -123,10 +125,12 @@ function SegmentedOrSelect<V extends string>(props: SegmentedControlProps<V>) {
   useLayoutEffect(() => measure.current(), [titles]);
   useLayoutEffect(() => {
     const el = cell.current;
-    const fonts = typeof document === "undefined" ? undefined : document.fonts;
+    // the fonts and the size of the window it is drawn in (ADR 0016)
+    const fonts = el?.ownerDocument.fonts;
     const again = () => measure.current();
     fonts?.addEventListener("loadingdone", again);
-    const observer = el && typeof ResizeObserver !== "undefined" ? new ResizeObserver(again) : null;
+    const Observer = el ? hostWindow(el).ResizeObserver : undefined;
+    const observer = el && Observer ? new Observer(again) : null;
     if (el) observer?.observe(el);
     return () => {
       observer?.disconnect();

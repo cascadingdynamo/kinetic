@@ -273,6 +273,17 @@ export const errorsAndWrites = {
     slot: "menu",
     note: "Edit menu item and command (Ctrl+Shift+Z): makes the change Undo took back again.",
   },
+  // Settings' own undo, in the Settings window (plan Task 6)
+  "command.settings.undo": {
+    text: "Undo Setting Change",
+    slot: "menu",
+    note: "Command (Ctrl+Z in the Settings window): takes back the last setting change made in Settings.",
+  },
+  "command.settings.redo": {
+    text: "Redo Setting Change",
+    slot: "menu",
+    note: "Command (Ctrl+Shift+Z in the Settings window): puts back the last setting change Undo took back.",
+  },
   "command.history.undoOthers": {
     text: "Undo Agent Change",
     slot: "menu",

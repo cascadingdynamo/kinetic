@@ -854,8 +854,8 @@ describe("the window app's smoke check (KINETIC_SMOKE=1)", () => {
       .filter((l) => l.startsWith("{"))
       .map((l) => JSON.parse(l) as Record<string, unknown>)
       .filter((l) => "smoke" in l);
-    // with the facts the package smoke check reads: this build's languages, the one set and the
-    // shown texts of the keys it named
+    // with the facts the package smoke check reads: this build's languages, the one set, the
+    // shown texts of the keys it named, and Settings' own window opened and drawn (#120)
     expect(lines, r.stderr).toEqual([
       {
         smoke: "ok",
@@ -865,6 +865,7 @@ describe("the window app's smoke check (KINETIC_SMOKE=1)", () => {
         language: "en",
         texts: { "menu.file": "File" },
         english: { "menu.file": "File" },
+        settingsWindow: "opened",
       },
     ]);
     expect(r.code).toBe(0);

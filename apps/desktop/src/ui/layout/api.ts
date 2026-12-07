@@ -3,6 +3,7 @@
  * Dockview-specific stays behind it (see dockview-adapter.ts), so the docking library can be
  * swapped by rewriting the inside and keeping these functions.
  */
+
 import { createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { t, type UiText, userText } from "../../shared/strings/index.js";
@@ -10,6 +11,7 @@ import { formatShortcut } from "../commands/keys.js";
 import { commandStatesChanged, isTextEntry } from "../commands/registry.js";
 import { notifyAll } from "../listeners.js";
 import { isParkedFocus, lastModality } from "../look/kit/focus-modality.js";
+import { mainWindow } from "../look/kit/host-window.js";
 import { screenChanged, setOnScreenQuery } from "../panels/on-screen.js";
 import { PanelErrorBoundary } from "../panels/PanelErrorBoundary.js";
 import { getPanel, getPanels, minOf, subscribePanels, tabBadgeOf } from "../panels/registry.js";
@@ -475,24 +477,26 @@ function dragDeps(): DragDeps {
         if (e.key === "Escape") e.preventDefault();
         h.key(e);
       };
-      addEventListener("pointermove", h.move);
-      addEventListener("pointerup", h.up);
-      addEventListener("pointercancel", h.cancel);
-      addEventListener("keydown", key, true);
-      addEventListener("blur", h.blur);
+      // the dock is the main window's: its drag is heard there
+      const main = mainWindow();
+      main.addEventListener("pointermove", h.move);
+      main.addEventListener("pointerup", h.up);
+      main.addEventListener("pointercancel", h.cancel);
+      main.addEventListener("keydown", key, true);
+      main.addEventListener("blur", h.blur);
       // a layout change (Ctrl+B, a preset, a command) or a resize makes the measured boxes stale;
       // the drop's own change comes after this unsubscribes
       const offLayout = need().api.onDidLayoutChange(() => h.changed());
       const resize = () => h.changed();
-      addEventListener("resize", resize);
+      main.addEventListener("resize", resize);
       return () => {
         offLayout.dispose();
-        removeEventListener("resize", resize);
-        removeEventListener("pointermove", h.move);
-        removeEventListener("pointerup", h.up);
-        removeEventListener("pointercancel", h.cancel);
-        removeEventListener("keydown", key, true);
-        removeEventListener("blur", h.blur);
+        main.removeEventListener("resize", resize);
+        main.removeEventListener("pointermove", h.move);
+        main.removeEventListener("pointerup", h.up);
+        main.removeEventListener("pointercancel", h.cancel);
+        main.removeEventListener("keydown", key, true);
+        main.removeEventListener("blur", h.blur);
       };
     },
   };
@@ -608,10 +612,11 @@ function showMenu(
   });
   const unwatch = () => {
     onLayout.dispose();
-    removeEventListener("resize", close);
+    mainWindow().removeEventListener("resize", close);
     if (menuWatch === unwatch) menuWatch = null;
   };
-  addEventListener("resize", close);
+  // the dock's tab menu is the main window's
+  mainWindow().addEventListener("resize", close);
   menuWatch = unwatch;
   menuHost.root.render(
     createElement(TabMenu, { key: `${label}:${Date.now()}`, at, label, items, onClose: close }),

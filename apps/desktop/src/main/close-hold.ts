@@ -2,13 +2,27 @@
  * While the page has a question open (the kit's `confirm`), the window's own close is held: the
  * OS's close button, Alt+F4 and `app.quit()` all end in the window's `close` event (the app has no
  * Ctrl+Q: its menu bar is gone and no command binds it), which is cancelled here, and the page
- * is told ("window:closeBlocked") so it brings the question forward. Nothing is answered for the user. The page reports holds with `window:setCloseHeld`
+ * is told ("window:closeBlocked", with the window's key) so it brings the question forward. Nothing is answered for the user. The page reports holds with `window:setCloseHeld`
  * (src/ui/look/kit/close-guard.ts). A page that is reloaded or gone holds nothing, and a quit the
  * system asks for (`beginSystemQuit`) is never held.
+ *
+ * One page draws every app window (ADR 0016), so a hold its page sets covers every window: the
+ * main one and each extra one (`holdExtraWindowClose`, registered by the window host).
  */
 import type { BrowserWindow, WebContents } from "electron";
 
 const held = new WeakSet<WebContents>();
+/** The page that speaks for an extra window: the main window's (it drew the window). */
+const pageOf = new WeakMap<object, () => PageLike | undefined>();
+
+/** The part of the page's webContents an extra window's close uses. */
+export interface PageLike {
+  isDestroyed(): boolean;
+  send(channel: string, ...args: unknown[]): void;
+}
+/** The main window's key, as the page names it (an extra window's key is never this). */
+export const MAIN_KEY = "main";
+
 /** How many project changes each page keeps unsaved (a disk error), as it last told. */
 const kept = new WeakMap<WebContents, number>();
 /** The system (logout, shutdown, Ctrl+C) has asked the app to end: nothing is held any more. */
@@ -48,12 +62,36 @@ export function keptChanges(win: BrowserWindow): number {
  * Would `win`'s close be held now (a question open, and not a system quit)? The quit hold asks
  * this first, so a quit that will be cancelled ends nothing (end-run.ts).
  */
-export function closeHeld(win: BrowserWindow): boolean {
+export function closeHeld(win: Pick<BrowserWindow, "isDestroyed">): boolean {
   // a window already gone is never held: its webContents getter throws once it is destroyed
   // (a normal close quits the app from window-all-closed, after the window has gone)
   if (systemQuit || win.isDestroyed()) return false;
-  const wc = win.webContents;
-  return !wc.isDestroyed() && held.has(wc);
+  const wc = pageOf.get(win)?.() ?? (win as BrowserWindow).webContents;
+  return wc !== undefined && !wc.isDestroyed() && held.has(wc as WebContents);
+}
+
+/**
+ * An extra window's close (the window host's): never the quit. Its close (the X, Alt+F4) is
+ * stopped and the page decides what it means (`requested`: Settings asks to restart, a pop-out
+ * docks back); while a question holds, it is stopped and the page hears `window:closeBlocked`
+ * with `key`. A close that `passes` (the page's own close, the app's quit after its ending) goes.
+ */
+export function holdExtraWindowClose(
+  win: { on(ev: "close", fn: (e: { preventDefault(): void }) => void): unknown },
+  o: {
+    key: string;
+    page: () => PageLike | undefined;
+    passes: () => boolean;
+    requested: () => void;
+  },
+): void {
+  pageOf.set(win, o.page);
+  win.on("close", (e) => {
+    if (o.passes()) return;
+    e.preventDefault();
+    if (closeHeld(win as never)) o.page()?.send("window:closeBlocked", o.key);
+    else o.requested();
+  });
 }
 
 /**
@@ -90,12 +128,13 @@ export function holdWindowClose(
     if (win.isMinimized()) win.restore();
     win.show();
     win.focus();
-    wc.send("window:closeBlocked");
+    wc.send("window:closeBlocked", MAIN_KEY);
   });
   // Windows logoff and shutdown: the system ends the process right after this event, so a
   // question must not hold anything up
   win.on("session-end", beginSystemQuit);
-  // a new page or a dead one holds nothing
-  wc.on("did-start-loading", () => held.delete(wc));
+  // a new page or a dead one holds nothing: a navigation that commits, not one that starts (main
+  // cancels the page's own navigations in will-navigate, after they start loading)
+  wc.on("did-navigate", () => held.delete(wc));
   wc.on("render-process-gone", () => held.delete(wc));
 }

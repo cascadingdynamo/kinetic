@@ -1,7 +1,9 @@
 /**
  * English (UK) in the real window: the Language setting offers it by its name, a choice applies
  * after a restart (the setting's own rule), the tab menu then says "Maximise", and nothing in the
- * dock moves. Uses the shipped language files (apps/desktop/src/shared/strings/locales).
+ * dock moves. The page says its language (#255): `<html lang>` and `dir` follow it, in the main
+ * window and in an extra window. Uses the shipped language files
+ * (apps/desktop/src/shared/strings/locales).
  */
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,6 +18,8 @@ import {
   press,
 } from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
+import { realExtraWindows } from "./extra-windows.js";
+import { openSettingsWindow, SETTINGS_CLOSED } from "./settings-window.js";
 
 const LOCALES = join(dirname(fileURLToPath(import.meta.url)), "../../src/shared/strings/locales");
 const LANGUAGE = "kinetic.appearance.language";
@@ -55,6 +59,16 @@ const RECTS = `(() => {
   return { dock: r(document.querySelector('[data-dock]')), tabs };
 })()`;
 
+/** `<html lang>` and `dir` of the main window and of an extra window opened now. */
+async function pageLanguage(a: AppHarness): Promise<unknown> {
+  const LANG = "[document.documentElement.lang, document.documentElement.dir]";
+  const W = "window.__kineticWindows";
+  await a.ui(`${W}.openBlank("test.lang")`);
+  const both = { main: await a.ui(LANG), extra: await a.win("test.lang").ui(LANG) };
+  await a.ui(`${W}.close("test.lang")`);
+  return both;
+}
+
 const MENU_LABELS =
   "[...document.querySelectorAll('[role=menu] [role^=menuitem]')].map(b => b.querySelector('.k-menu-label').textContent)";
 
@@ -82,46 +96,45 @@ async function tabMenu(a: AppHarness): Promise<{ labels: string[]; box: unknown 
   return { labels, box };
 }
 
-describe("English (UK)", () => {
+describe.skipIf(!realExtraWindows())("English (UK)", () => {
   it("is chosen in Settings, applies after a restart, says Maximise and moves nothing (dock, menu width and rows)", async () => {
     dir = newProfileDir();
     const first = await start(dir);
     const usMenu = await tabMenu(first);
     expect(usMenu.labels).toContain("Maximize");
     const before = await first.ui(RECTS);
+    expect(await pageLanguage(first)).toEqual({ main: ["en", "ltr"], extra: ["en", "ltr"] });
 
     // Settings > Appearance > Language: both Englishes, each by name
-    press(first, ",", ["control"]);
-    await first.waitFor("!!document.querySelector('[data-settings]')");
-    await first.waitFor(ANIMATIONS_DONE, { label: "the open animation finished" });
-    await clickOn(first, "[data-settings] .k-seclist-item[data-value=appearance]");
+    const s = await openSettingsWindow(first);
+    await clickOn(s, "[data-settings] .k-seclist-item[data-value=appearance]");
     const row = `[data-settings] [data-setting="${LANGUAGE}"]`;
     const select = `${row} select`;
-    await first.waitFor(`!!document.querySelector('${select}')`);
+    await s.waitFor(`!!document.querySelector('${select}')`);
     // the names are too long for a segmented control: a select, each option by name
     expect(
-      await first.ui(
+      await s.ui(
         `[...document.querySelectorAll('${select} option')].map(o => o.value + ':' + o.textContent)`,
       ),
     ).toEqual(["en:English (US)", "en-GB:English (UK)"]);
-    await first.ui(`document.querySelector('${select}').focus()`);
-    press(first, "Down");
+    await s.ui(`document.querySelector('${select}').focus()`);
+    press(s, "Down");
     await first.waitFor(
       `window.kinetic.settings.all().then(s => s.user[${JSON.stringify(LANGUAGE)}] === "en-GB")`,
     );
-    // the setting applies after a restart: the running window is still US English
-    press(first, "Escape");
-    await first.waitFor("!document.querySelector('[data-settings]')");
-    // closing Settings asks to restart now; Later (Esc) keeps this run as it is
-    await first.waitFor("!!document.querySelector('[data-confirm-host] dialog[open]')", {
+    // the setting applies after a restart: the running window is still US English.
+    // Closing Settings asks to restart now, in Settings (P2 A); Later (Esc) keeps this run as it
+    // is, and Settings closes
+    press(s, "Escape");
+    await s.waitFor("!!document.querySelector('[data-confirm-host] dialog[open]')", {
       label: "the restart question",
     });
-    await first.waitFor(ANIMATIONS_DONE, { label: "the question finished opening" });
-    press(first, "Escape");
-    await first.waitFor("!document.querySelector('[data-confirm-host] dialog[open]')", {
-      label: "the restart question closed",
-    });
-    await first.waitFor(ANIMATIONS_DONE, { label: "the question finished closing" });
+    await s.waitFor(ANIMATIONS_DONE, { label: "the question finished opening" });
+    press(s, "Escape");
+    await first.waitFor(SETTINGS_CLOSED, { label: "Settings closed after Later" });
+    expect(await first.ui("!!document.querySelector('[data-confirm-host] dialog[open]')")).toBe(
+      false,
+    );
     expect((await tabMenu(first)).labels).toContain("Maximize");
     await stop(first);
 
@@ -132,5 +145,7 @@ describe("English (UK)", () => {
     // nothing moves: the same dock, tab for tab, and the same menu (width, height, every row)
     expect(await second.ui(RECTS)).toEqual(before);
     expect(ukMenu.box).toEqual(usMenu.box);
+    // the page says its language, and a window opened from it too (#255)
+    expect(await pageLanguage(second)).toEqual({ main: ["en-GB", "ltr"], extra: ["en-GB", "ltr"] });
   });
 });

@@ -68,7 +68,14 @@ describe("Move tab left / Move tab right (#87)", () => {
     const shortcuts = getCommands()
       .filter((c) => c.shortcut !== undefined)
       .map((c) => canonicalShortcut(c.shortcut as string));
-    expect(new Set(shortcuts).size).toBe(shortcuts.length);
+    // one key in windows that never meet (Ctrl+Z: the edit's in main, Settings' own there)
+    const bound = getCommands()
+      .filter((c) => c.shortcut !== undefined)
+      .map(
+        (c) =>
+          `${canonicalShortcut(c.shortcut as string)} in ${JSON.stringify(c.windows ?? "any")}`,
+      );
+    expect(new Set(bound).size).toBe(bound.length);
     expect(shortcuts).toEqual(expect.arrayContaining(["Ctrl+Shift+PageUp", "Ctrl+Shift+PageDown"]));
   });
 

@@ -134,8 +134,13 @@ export function runnerMarks(realDisplay = false) {
   return { KINETIC_TEST_RUNNER: "1", ...(realDisplay ? { KINETIC_VDISPLAY_REAL: "1" } : {}) };
 }
 
-/** Env for the test run on the private Wayland socket: no path back to the real display. */
-export function kwinEnv(env, socket) {
+/**
+ * Env for the test run on the private Wayland socket: no path back to the real display. `kwin`:
+ * the compositor's path, with which each test file starts a private display of its own for its
+ * apps (apps/desktop/test/integration/own-display.ts: files running at once never share a window
+ * manager, so one app's window can't take the system's focus from another's).
+ */
+export function kwinEnv(env, socket, kwin) {
   const { DISPLAY: _d, ...rest } = env;
   const { WAYLAND_SOCKET: _s, ...clean } = rest;
   return {
@@ -143,8 +148,31 @@ export function kwinEnv(env, socket) {
     WAYLAND_DISPLAY: socket,
     ELECTRON_OZONE_PLATFORM_HINT: "wayland",
     KINETIC_VDISPLAY_ACTIVE: "1",
+    ...ownDisplayMarks("kwin", kwin),
   };
 }
+
+/** Env for the test run under xvfb-run; `xvfb`: the Xvfb server's path, for each test file's own
+    display (as `kwinEnv`), or null (then every app shares xvfb-run's). */
+export function xvfbEnv(env, xvfb) {
+  const { WAYLAND_DISPLAY: _w, ...rest } = env;
+  return {
+    ...rest,
+    KINETIC_VDISPLAY_ACTIVE: "1",
+    ELECTRON_OZONE_PLATFORM_HINT: "x11",
+    ...ownDisplayMarks("xvfb", xvfb),
+  };
+}
+
+/** What a test file needs to start a private display of its own (own-display.ts). */
+const ownDisplayMarks = (kind, tool) =>
+  tool
+    ? {
+        KINETIC_VDISPLAY_KIND: kind,
+        KINETIC_VDISPLAY_TOOL: tool,
+        KINETIC_VDISPLAY_SIZE: `${WIDTH}x${HEIGHT}`,
+      }
+    : {};
 
 function vitestArgs(extra) {
   const require = createRequire(import.meta.url);
@@ -325,6 +353,12 @@ function same(rec, needle, d) {
 export function reapStale(runtime, d = realDeps()) {
   if (!d.hasProc) return 0;
   let reaped = 0;
+  // a test file's display whose run left no record (or a record still current): its socket and
+  // lock go once the file's process is gone (review m4); a live one's are left be
+  for (const f of d.list(runtime)) {
+    const own = ownDisplayFile(f);
+    if (own && validPid(own.pid, d) && d.start(own.pid) === null) d.remove(join(runtime, f));
+  }
   for (const f of d.list(runtime)) {
     const writer = recordFile(f);
     if (writer === undefined) continue;
@@ -377,7 +411,23 @@ function killRun(runtime, f, r, socket, d) {
       .list(runtime)
       .filter((x) => x.startsWith(`${socket}.json`) && recordFile(x) !== undefined);
   } catch {}
-  for (const x of new Set([f, ...records, socket, `${socket}.lock`])) d.remove(join(runtime, x));
+  // and the displays of its test files (own-display.ts: `<socket>-<file's pid>`), whose own
+  // cleanup a kill skips (review m4)
+  let owns = [];
+  try {
+    owns = d.list(runtime).filter((x) => ownDisplayFile(x)?.run === socket);
+  } catch {}
+  for (const x of new Set([f, ...records, socket, `${socket}.lock`, ...owns]))
+    d.remove(join(runtime, x));
+}
+
+/**
+ * A test file's own display file (own-display.ts names it `<run socket>-<the file's pid>`, with
+ * a `.lock` beside it): the run's socket and the pid, or undefined for anything else.
+ */
+export function ownDisplayFile(f) {
+  const m = /^(kinetic-test-\d+-[0-9a-f]+)-(\d+)(\.lock)?$/.exec(f);
+  return m ? { run: m[1], pid: Number(m[2]) } : undefined;
 }
 
 /**
@@ -1039,7 +1089,7 @@ async function runKwin(lock, kwin, extra, shard) {
       // killed.
       vitestRun = spawnGuarded(lock, process.execPath, vitestArgs(args), {
         stdio: "inherit",
-        env: { ...kwinEnv(process.env, socket), ...vars, ...runnerMarks() },
+        env: { ...kwinEnv(process.env, socket, kwin), ...vars, ...runnerMarks() },
         detached: true,
       });
       child = vitestRun.child;
@@ -1064,7 +1114,6 @@ async function runKwin(lock, kwin, extra, shard) {
 
 async function runXvfb(lock, xvfb, extra, shard) {
   console.error(`tests run on a virtual X display (xvfb-run -s "${XVFB_SERVER_ARGS}")`);
-  const { WAYLAND_DISPLAY: _w, ...env } = process.env;
   const runs = [];
   const launch = (args, vars) =>
     new Promise((resolve) => {
@@ -1075,13 +1124,7 @@ async function runXvfb(lock, xvfb, extra, shard) {
         ["-a", "-s", XVFB_SERVER_ARGS, process.execPath, ...vitestArgs(args)],
         {
           stdio: "inherit",
-          env: {
-            ...env,
-            ...vars,
-            KINETIC_VDISPLAY_ACTIVE: "1",
-            ELECTRON_OZONE_PLATFORM_HINT: "x11",
-            ...runnerMarks(),
-          },
+          env: { ...xvfbEnv(process.env, findOnPath("Xvfb")), ...vars, ...runnerMarks() },
         },
       );
       runs.push(run);

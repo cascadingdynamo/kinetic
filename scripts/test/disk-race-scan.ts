@@ -90,8 +90,9 @@ const WRITE =
   /(?<![\w$])(writeFile\w*|writeJson\w*|appendFile\w*|rename\w*|rm\w*|unlink\w*|mkdir\w*|copyFile\w*|cpSync|cp|utimes\w*)\s*\(/g;
 /** Every way a test moves fake time itself. */
 const MOVE_TIME = /\bvi\.(advanceTimers\w*|runAllTimers\w*|runOnlyPendingTimers\w*)\s*\(/g;
-/** `whenSettled()`, or a clean quit (it waits for every settings write: `flushStores`). */
-const SETTLE = /\b(whenSettled|quit)\s*\(/g;
+/** `whenSettled()`, or a clean quit (it waits for every settings write: `flushStores`), the
+    driver's or the window's X (`closeToQuit`: the same ending, then it waits for the exit). */
+const SETTLE = /\b(whenSettled|quit|closeToQuit)\s*\(/g;
 const LAUNCH = /\blaunchApp\s*\(/g;
 const BLOCK = /(?<![\w$.])(it|test)(\.\w+)*\s*\(/g;
 const POLL = /(?<![\w$])(expect\.poll|vi\.waitFor)\s*\(/g;

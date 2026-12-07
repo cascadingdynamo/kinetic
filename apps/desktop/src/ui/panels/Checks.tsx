@@ -17,6 +17,7 @@
  * goes to the row now in its place (else the filter button), never to the page; but only while
  * the focus is still the panel's (`checks/refocus.ts`), never from where the user went meanwhile.
  */
+import "./panel.css";
 import "./checks.css";
 import { MUTED_CLIP_GONE, type MuteTarget } from "@kinetic/project";
 import {
@@ -46,6 +47,7 @@ import {
 import { Badge, type BadgeTone } from "../look/kit/Badge.js";
 import { BadgeGroup } from "../look/kit/BadgeGroup.js";
 import { EmptyState } from "../look/kit/EmptyState.js";
+import { hostDocument } from "../look/kit/host-window.js";
 import { IconButton } from "../look/kit/IconButton.js";
 import { Menu, type MenuEntry } from "../look/kit/Menu.js";
 import { RowButton } from "../look/kit/RowButton.js";
@@ -350,7 +352,7 @@ function useRefocus(root: RefObject<HTMLDivElement | null>, keys: readonly strin
     if (!left || !el || keys.includes(left.key)) return;
     setLeft(null);
     // the user went elsewhere while the change was applied: the focus stays there
-    if (!focusStillHere(el, document.activeElement)) return;
+    if (!focusStillHere(el, hostDocument(el).activeElement)) return;
     const rows = [...el.querySelectorAll<HTMLElement>("li[data-row-key]")];
     const row = rows[Math.min(left.at, rows.length - 1)];
     const to =

@@ -2,7 +2,7 @@
  * Where a floating bubble (a tooltip, a field's error tip) goes beside its anchor, kept there
  * while it shows. The bubble is a portal placed in window coordinates, so it is placed again
  * whenever its anchor can have moved without a render: a scroll in any scroll container (one
- * capturing listener on the window sees them all), a window resize, and a size change of the
+ * capturing listener on the anchor's own window sees them all), that window's resize, and a size change of the
  * anchor or the bubble. At most once a frame. The kit's floating bubbles all use it (Tooltip,
  * `errorTip`), so none is left behind where its anchor was.
  *
@@ -12,6 +12,7 @@
  * clipped keeps its bubble.
  */
 import { type RefObject, useLayoutEffect, useState } from "react";
+import { hostWindow } from "./host-window.js";
 
 export type Placement = "below" | "side";
 /** Where the bubble goes; `hidden` while its anchor is clipped out of view. */
@@ -20,25 +21,26 @@ type Box = { left: number; top: number; right: number; bottom: number };
 
 const GAP = 6;
 
-/** Where a floating tip goes: below `a`, or above when there is no room, inside the window.
-    `side`: beside `a`, to the right, or to the left when there is no room. */
+/** Where a floating tip goes: below `a`, or above when there is no room, inside `view` (the
+    anchor's own window). `side`: beside `a`, to the right, or to the left when there is no room. */
 export function placeTip(
   a: DOMRect,
   t: DOMRect,
+  view: Pick<Window, "innerWidth" | "innerHeight">,
   placement: Placement = "below",
 ): { left: number; top: number } {
   if (placement === "side") {
-    const right = a.right + GAP + t.width <= window.innerWidth - GAP;
+    const right = a.right + GAP + t.width <= view.innerWidth - GAP;
     return {
       left: right ? a.right + GAP : Math.max(GAP, a.left - GAP - t.width),
-      top: Math.max(GAP, Math.min(a.top, window.innerHeight - t.height - GAP)),
+      top: Math.max(GAP, Math.min(a.top, view.innerHeight - t.height - GAP)),
     };
   }
-  const below = a.bottom + GAP + t.height <= window.innerHeight;
+  const below = a.bottom + GAP + t.height <= view.innerHeight;
   const top = below ? a.bottom + GAP : a.top - GAP - t.height;
   const left = Math.min(
     Math.max(GAP, a.left + a.width / 2 - t.width / 2),
-    window.innerWidth - t.width - GAP,
+    view.innerWidth - t.width - GAP,
   );
   return { left, top };
 }
@@ -51,7 +53,7 @@ export function placeTip(
 export function clippingAncestors(el: Element): Element[] {
   const out: Element[] = [];
   for (let p = el.parentElement; p; p = p.parentElement) {
-    const s = getComputedStyle(p);
+    const s = hostWindow(p).getComputedStyle(p);
     if (s.overflowX !== "visible" || s.overflowY !== "visible") out.push(p);
     if (escapesClipping(p, s)) break;
   }
@@ -96,6 +98,8 @@ export function useAnchored(
       setAt(null);
       return;
     }
+    // the anchor's own window: its size, its scrolls, its frames (ADR 0016)
+    const win = hostWindow(anchor.current);
     // found once: what clips the anchor does not change while the bubble shows
     const clips = anchor.current ? clippingAncestors(anchor.current) : [];
     const place = () => {
@@ -104,7 +108,7 @@ export function useAnchored(
       if (!a || !b) return;
       const ar = a.getBoundingClientRect();
       const next = {
-        ...placeTip(ar, b.getBoundingClientRect(), placement),
+        ...placeTip(ar, b.getBoundingClientRect(), win, placement),
         hidden: clippedOut(ar, clips.map(shownArea)),
       };
       setAt((was) =>
@@ -117,20 +121,21 @@ export function useAnchored(
     let frame = 0;
     const soon = () => {
       if (frame) return;
-      frame = requestAnimationFrame(() => {
+      frame = win.requestAnimationFrame(() => {
         frame = 0;
         place();
       });
     };
-    window.addEventListener("scroll", soon, { capture: true, passive: true });
-    window.addEventListener("resize", soon);
-    const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(soon);
+    win.addEventListener("scroll", soon, { capture: true, passive: true });
+    win.addEventListener("resize", soon);
+    const observer =
+      typeof win.ResizeObserver === "undefined" ? undefined : new win.ResizeObserver(soon);
     if (anchor.current) observer?.observe(anchor.current);
     if (bubble.current) observer?.observe(bubble.current);
     return () => {
-      cancelAnimationFrame(frame);
-      window.removeEventListener("scroll", soon, { capture: true });
-      window.removeEventListener("resize", soon);
+      win.cancelAnimationFrame(frame);
+      win.removeEventListener("scroll", soon, { capture: true });
+      win.removeEventListener("resize", soon);
       observer?.disconnect();
     };
   }, [active, placement, anchor, bubble]);
