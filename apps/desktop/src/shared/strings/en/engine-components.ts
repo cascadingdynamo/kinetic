@@ -150,7 +150,7 @@ export const engineComponents = {
     note: "Inspector field label: the w prop of the built-in Rect component.",
   },
   "components.Rect.w.description": {
-    text: "The rectangle grows from the frame's center, as much left as right.",
+    text: "The rectangle grows from its center, as much left as right.",
     slot: "tooltip",
     note: "Inspector tooltip: what the w prop of the built-in Rect component does.",
   },
@@ -160,7 +160,7 @@ export const engineComponents = {
     note: "Inspector field label: the h prop of the built-in Rect component.",
   },
   "components.Rect.h.description": {
-    text: "The rectangle grows from the frame's center, as much up as down.",
+    text: "The rectangle grows from its center, as much up as down.",
     slot: "tooltip",
     note: "Inspector tooltip: what the h prop of the built-in Rect component does.",
   },

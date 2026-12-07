@@ -1027,7 +1027,7 @@ describe("api.words.prop", () => {
     const api = createKineticApi("ext", fakeDeps);
     expect(api.words.prop("Rect", ["w"])).toEqual({
       title: "Width",
-      description: "The rectangle grows from the frame's center, as much left as right.",
+      description: "The rectangle grows from its center, as much left as right.",
       unit: "pixels",
     });
     setLocale("en-GB", { "components.Rect.w.title": "Breadth" });

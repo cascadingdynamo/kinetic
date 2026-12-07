@@ -65,14 +65,14 @@ describe("propWords", () => {
   it("a built-in's prop: its strings in the current language, with its unit", () => {
     expect(propWords("Rect", ["w"])).toEqual({
       title: "Width",
-      description: "The rectangle grows from the frame's center, as much left as right.",
+      description: "The rectangle grows from its center, as much left as right.",
       unit: "pixels",
     });
     setLocale("en-GB", { "components.Rect.w.title": "Breadth" });
     expect(propWords("Rect", ["w"]).title).toBe("Breadth");
     // a key the language lacks: English
     expect(propWords("Rect", ["w"]).description).toBe(
-      "The rectangle grows from the frame's center, as much left as right.",
+      "The rectangle grows from its center, as much left as right.",
     );
   });
 
@@ -123,7 +123,7 @@ describe("propWords", () => {
     setLocale("en-GB", { "components.Rect.w.title": "Breadth" });
     expect(propWords("Rect", ["w"])).toEqual({
       title: "Breadth",
-      description: "The rectangle grows from the frame's center, as much left as right.",
+      description: "The rectangle grows from its center, as much left as right.",
       unit: "pixels",
     });
   });

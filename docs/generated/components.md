@@ -52,8 +52,8 @@ Title, unit and description are each prop's words: the Inspector's label and too
 
 | Prop | Title | Kind | Unit | Default | Limits | Animatable | Description |
 |---|---|---|---|---|---|---|---|
-| w | Width | number | pixels | `400` | min 0 | yes | The rectangle grows from the frame's center, as much left as right. |
-| h | Height | number | pixels | `400` | min 0 | yes | The rectangle grows from the frame's center, as much up as down. |
+| w | Width | number | pixels | `400` | min 0 | yes | The rectangle grows from its center, as much left as right. |
+| h | Height | number | pixels | `400` | min 0 | yes | The rectangle grows from its center, as much up as down. |
 | fill | Fill | color | - | `"#ffffff"` | - | yes | The color inside the rectangle. |
 | radius | Corner Radius | number | pixels | `0` | min 0 | yes | How round the corners are; 0 keeps them square. |
 
@@ -87,7 +87,7 @@ Adds a drop shadow behind everything the clip draws.
 
 | Prop | Title | Kind | Unit | Default | Limits | Animatable | Description |
 |---|---|---|---|---|---|---|---|
-| color | Color | color | - | `"#000000"` | - | yes | The color's alpha is multiplied by Opacity: 50% at 50% is 25%. |
+| color | Color | color | - | `"#000000"` | - | yes | Opacity multiplies its alpha: a 50% color at 50% Opacity draws at 25%. |
 | blur | Blur | number | pixels | `24` | min 0; max 200 | yes | How soft the shadow's edge is; 0 is sharp. |
 | x | Offset X | number | pixels | `0` | - | yes | How far right the shadow falls; negative moves it left. |
 | y | Offset Y | number | pixels | `8` | - | yes | How far down the shadow falls; negative moves it up. |

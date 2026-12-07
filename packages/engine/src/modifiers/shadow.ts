@@ -19,7 +19,7 @@ export const Shadow = defineModifier<{
     color: p.color({
       default: "#000000",
       title: "Color",
-      description: "The color's alpha is multiplied by Opacity: 50% at 50% is 25%.",
+      description: "Opacity multiplies its alpha: a 50% color at 50% Opacity draws at 25%.",
     }),
     blur: p.number({
       min: 0,

@@ -102,7 +102,7 @@ describe("api.project.clipSections", () => {
       animatable: true,
       words: {
         title: "Width",
-        description: "The rectangle grows from the frame's center, as much left as right.",
+        description: "The rectangle grows from its center, as much left as right.",
         unit: "pixels",
       },
     });
