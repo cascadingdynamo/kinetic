@@ -22,6 +22,25 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 export const DURATIONS_FILE = join(HERE, "integration-durations.json");
 export const INTEGRATION_DIR = "apps/desktop/test/integration";
 export const WARN_AT = 0.75;
+
+/**
+ * The integration runner's passes (#297, scripts/test-integration.mjs planPasses): this variable
+ * names the pass, and vitest.config.ts gives the integration project that pass's files. Files
+ * named `*.alone.test.ts` (frame ceilings) run with no other test app open: `together` leaves
+ * them out, `alone` holds only them; without the variable (a run not started by the runner) the
+ * project holds every file. vitest matches the run's filters within those files itself.
+ */
+export const PASS_VAR = "KINETIC_INTEGRATION_PASS";
+export const ALONE_SUFFIX = ".alone.test.ts";
+
+/** The integration project's { include, exclude } globs for `pass` (PASS_VAR). Pure. */
+export function integrationFiles(pass) {
+  if (pass === "alone") return { include: [`${INTEGRATION_DIR}/**/*${ALONE_SUFFIX}`], exclude: [] };
+  return {
+    include: [`${INTEGRATION_DIR}/**/*.test.ts`],
+    exclude: pass === "together" ? [`**/*${ALONE_SUFFIX}`] : [],
+  };
+}
 export const FAIL_AT = 0.9;
 
 /** Seconds the list gives `file`; a file not in it counts as the average of those that are. */
@@ -69,18 +88,28 @@ export function shardFiles(files, durations, index, count) {
 export function expandBalancedShard(args, files, durations, dir) {
   const out = [];
   for (const a of args) {
-    if (!a.startsWith("--balanced-shard")) {
-      out.push(a);
-      continue;
-    }
-    const m = /^--balanced-shard=(\d+)\/(\d+)$/.exec(a);
-    if (!m) throw new Error(`bad ${a}: expected --balanced-shard=<index>/<count>`);
-    const [index, count] = [Number(m[1]), Number(m[2])];
-    if (index < 1 || index > count)
-      throw new Error(`bad ${a}: --balanced-shard needs 1 <= index <= count`);
-    for (const f of shardFiles(files, durations, index, count)) out.push(`${dir}/${f}`);
+    if (!a.startsWith("--balanced-shard")) out.push(a);
+    else for (const f of shardOfFlag(a, files, durations)) out.push(`${dir}/${f}`);
   }
   return out;
+}
+
+/**
+ * The files a run's `--balanced-shard=I/N` gives it (the runner's own choice, not a filter of the
+ * user's), or null when the arguments have none.
+ */
+export function balancedShard(args, files, durations) {
+  const flag = args.find((a) => a.startsWith("--balanced-shard"));
+  return flag ? shardOfFlag(flag, files, durations) : null;
+}
+
+function shardOfFlag(a, files, durations) {
+  const m = /^--balanced-shard=(\d+)\/(\d+)$/.exec(a);
+  if (!m) throw new Error(`bad ${a}: expected --balanced-shard=<index>/<count>`);
+  const [index, count] = [Number(m[1]), Number(m[2])];
+  if (index < 1 || index > count)
+    throw new Error(`bad ${a}: --balanced-shard needs 1 <= index <= count`);
+  return shardFiles(files, durations, index, count);
 }
 
 /**

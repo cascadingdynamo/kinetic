@@ -8,9 +8,10 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createVitest, type Vitest } from "vitest/node";
 // @ts-expect-error plain .mjs script
-import { isAloneFile, planPasses } from "../test-integration.mjs";
+import { isAloneFile, PASS_VAR, planPasses, splitArgs } from "../test-integration.mjs";
 // @ts-expect-error plain .mjs script
 import * as shards from "../test-shards.mjs";
 
@@ -72,7 +73,8 @@ const sources = new Map<string, string>(
     .map((f) => [f, readFileSync(join(ROOT, TEST_DIR, f), "utf8")]),
 );
 
-type Pass = { name: string; files: string[]; args: string[] };
+type Pass = { name: string; args: string[]; vars: Record<string, string> };
+const FRAMES = "app-timeline-frames.alone.test.ts";
 
 describe("the frame-ceiling guard finds what it is there for (#318 review, M1)", () => {
   it("a backtick longtask in a file that is not alone", () => {
@@ -115,25 +117,51 @@ describe("frame-ceiling tests run alone (#297)", () => {
     for (const f of files.filter(isAloneFile))
       expect(sources.has(`${INTEGRATION}/${f}`)).toBe(true);
   });
-
-  it("a filter vitest matches ignoring case, or an absolute folder, still runs the alone files alone (I1)", () => {
-    const at = { root: ROOT, cwd: ROOT };
-    const timeline = planPasses(["App-Timeline"], files, at) as Pass[];
-    expect(timeline.map((p) => p.name)).toEqual(["together", "alone"]);
-    expect(timeline[1]?.files).toEqual(["app-timeline-frames.alone.test.ts"]);
-    expect(timeline[0]?.args).toContain("--exclude=**/app-timeline-frames.alone.test.ts");
-    const folder = planPasses([join(ROOT, shards.INTEGRATION_DIR) + "/"], files, at) as Pass[];
-    covers(folder, files);
-    expect(folder[0]?.args).toContain("--exclude=**/app-timeline-frames.alone.test.ts");
+  // Which files each pass runs is vitest's to say (#318 re-review, R1): the guards ask it, through
+  // its own API and the run's config, with each pass's environment and file filters
+  const vitestOf = new Map<string, Vitest>();
+  beforeAll(async () => {
+    for (const pass of ["together", "alone"]) {
+      const before = process.env[PASS_VAR];
+      process.env[PASS_VAR] = pass;
+      try {
+        const config = join(ROOT, "vitest.config.ts");
+        vitestOf.set(
+          pass,
+          // the CLI turns on task locations itself when a filter has a line
+          await createVitest("test", {
+            config,
+            project: ["integration"],
+            watch: false,
+            includeTaskLocation: true,
+          }),
+        );
+      } finally {
+        if (before === undefined) delete process.env[PASS_VAR];
+        else process.env[PASS_VAR] = before;
+      }
+    }
   });
-
-  const covers = (passes: Pass[], want: string[]) => {
-    const got = passes.flatMap((p) => p.files);
+  afterAll(async () => {
+    for (const v of vitestOf.values()) await v.close();
+  });
+  /** The integration files (names under its folder) vitest runs in `pass`. */
+  const filesOf = async (pass: Pass): Promise<string[]> => {
+    const v = vitestOf.get(pass.vars[PASS_VAR] ?? "");
+    if (!v) throw new Error(`no vitest for pass ${pass.name}`);
+    const specs = await v.globTestSpecifications(splitArgs(pass.args).filters);
+    const dir = join(ROOT, shards.INTEGRATION_DIR) + "/";
+    return specs.map((s) => s.moduleId.slice(dir.length).split("\\").join("/")).sort();
+  };
+  /** Each of `want` runs in exactly one pass, the alone files in the last, one at a time. */
+  const covers = async (passes: Pass[], want: string[]) => {
+    const per = await Promise.all(passes.map(filesOf));
+    const got = per.flat();
     expect([...got].sort()).toEqual([...want].sort());
     expect(new Set(got).size).toBe(got.length);
-    for (const p of passes) {
-      expect(p.files.every((f) => isAloneFile(f) === (p.name === "alone"))).toBe(true);
-    }
+    passes.forEach((p, i) => {
+      expect(per[i]?.every((f) => isAloneFile(f) === (p.name === "alone"))).toBe(true);
+    });
     const alone = passes.find((p) => p.name === "alone");
     if (alone) expect(alone.args).toContain("--no-file-parallelism");
     // the alone pass comes last: nothing else of the run starts beside it
@@ -141,11 +169,28 @@ describe("frame-ceiling tests run alone (#297)", () => {
     expect(at === -1 || at === passes.length - 1).toBe(true);
   };
 
-  it("a full run's passes cover every integration file exactly once", () => {
-    covers(planPasses([], files), files);
+  it("a full run's passes cover every integration file exactly once", async () => {
+    await covers(planPasses([]), files);
   });
 
-  it("each balanced shard's passes cover its files exactly once, alone files after the rest", () => {
+  it("a filter vitest matches ignoring case, or an absolute folder, puts the frames file only in the alone pass (I1)", async () => {
+    const timeline = files.filter((f) => f.startsWith("app-timeline"));
+    expect(timeline).toContain(FRAMES);
+    await covers(planPasses(["App-Timeline"]), timeline);
+    await covers(planPasses([join(ROOT, shards.INTEGRATION_DIR) + "/"]), files);
+  });
+
+  it("a line filter on the frames file runs it, in the alone pass (R1)", async () => {
+    const passes: Pass[] = planPasses([`${shards.INTEGRATION_DIR}/${FRAMES}:40`]);
+    expect(passes.map((p) => p.name)).toEqual(["alone"]);
+    await covers(passes, [FRAMES]);
+  });
+
+  it("a filter that matches no file runs nothing in either pass (the runner then fails the run)", async () => {
+    await covers(planPasses(["nothing-like-it"]), []);
+  });
+
+  it("each balanced shard's passes cover its files exactly once, alone files after the rest", async () => {
     const durations = shards.readDurations();
     for (const count of [1, 2, 3, 4, 5]) {
       const all: string[] = [];
@@ -157,8 +202,7 @@ describe("frame-ceiling tests run alone (#297)", () => {
           shards.INTEGRATION_DIR,
         );
         const own: string[] = shards.shardFiles(files, durations, i, count);
-        const passes: Pass[] = planPasses(args, files);
-        covers(passes, own);
+        await covers(planPasses(args, { shard: own }), own);
         all.push(...own);
       }
       expect(all.sort()).toEqual([...files].sort());

@@ -12,6 +12,7 @@ const {
   measuredFromReport,
   splitShards,
   shardFiles,
+  balancedShard,
   expandBalancedShard,
   guardVerdict,
   mergeDurations,
@@ -140,7 +141,14 @@ describe("expandBalancedShard", () => {
   it("rejects a malformed flag", () => {
     for (const bad of ["--balanced-shard=", "--balanced-shard=1", "--balanced-shard=4/3"]) {
       expect(() => expandBalancedShard([bad], files, SAMPLE, "d")).toThrow(/balanced-shard/);
+      expect(() => balancedShard([bad], files, SAMPLE)).toThrow(/balanced-shard/);
     }
+  });
+  it("balancedShard: the shard's files, the runner's own choice; null without the flag", () => {
+    expect(balancedShard(["--balanced-shard=2/3", "-t", "x"], files, SAMPLE)).toEqual(
+      shardFiles(files, SAMPLE, 2, 3),
+    );
+    expect(balancedShard(["app-look"], files, SAMPLE)).toBeNull();
   });
 });
 
