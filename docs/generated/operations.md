@@ -727,7 +727,7 @@ Refused, for example, when:
 
 Mutes one Live Checks result for one clip, with the reason (agents read it). Undo unmutes it.
 
-When to use it: To silence one Live Checks result for one clip when it is intended, saying why. unmuteCheck takes it back.
+When to use it: To silence one warning or suggestion for one clip when it is intended, saying why: Live Checks stops counting and listing it, and kinetic validate marks it muted with the reason. An error is never muted (it still counts). unmuteCheck takes it back.
 
 To check the result (verify `none`): A muted check draws nothing differently: nothing to render.
 

@@ -61,6 +61,8 @@ export type ApiCategory = "File" | "View" | "Window" | "Playback" | "Help" | "La
 export type ApiTone = "info" | "ok" | "warn" | "bad";
 /** A suggestion (since 0.7.0) is advice, such as "make it a prop": counted apart, never failing. */
 export type ApiSeverity = "error" | "warning" | "suggestion";
+/** What a check is about (since 0.7.0): Live Checks filters by it. */
+export type ApiCheckKind = "project" | "code" | "design";
 
 export interface ApiPanel {
   /** Must start with "<owner>." */
@@ -111,6 +113,13 @@ export interface ApiCheck {
   readonly where?: string;
   /** Checks with the same group id are shown together under its title. */
   readonly group?: { readonly id: string; readonly title: string };
+  /** Since 0.7.0: the id of the clip it is about. A warning or suggestion with a clip and a
+      `code` can be muted for that clip (saved in project.json with the user's reason; a muted one
+      is left out of the counts and the list); "Selected Clips Only" shows it with its clip. */
+  readonly clip?: string;
+  /** Since 0.7.0: what it checks, for Live Checks' filter: the project's data and files
+      ("project", the default), code ("code"), or how the video looks and reads ("design"). */
+  readonly kind?: ApiCheckKind;
   /** Takes the user to it. */
   readonly open?: () => void;
 }
@@ -124,6 +133,7 @@ export interface ApiCheckSource {
   subscribe(onChange: () => void): Unregister;
 }
 
+/** Muted checks (since 0.7.0) are not counted. */
 export interface ApiCheckCounts {
   readonly errors: number;
   readonly warnings: number;

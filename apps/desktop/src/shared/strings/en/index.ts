@@ -1,4 +1,5 @@
 import { appSettings } from "./app-settings.js";
+import { checksView } from "./checks-view.js";
 import { dock } from "./dock.js";
 import { errorsAndWrites } from "./errors-and-writes.js";
 import { history } from "./history.js";
@@ -29,6 +30,7 @@ export const areas = {
   "safe-zones": safeZones,
   layout: layout,
   "output-checks": outputChecks,
+  "checks-view": checksView,
   "new-project": newProject,
   palette: palette,
   history: history,
@@ -51,6 +53,7 @@ export const en = {
   ...safeZones,
   ...layout,
   ...outputChecks,
+  ...checksView,
   ...newProject,
   ...palette,
   ...history,

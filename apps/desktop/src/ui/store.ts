@@ -10,6 +10,7 @@ import type { ProjectPayload } from "../shared/bridge.js";
 import { EMPTY_SELECTION, type ProjectSelection, pruneSelection } from "../shared/selection.js";
 import { t } from "../shared/strings/index.js";
 import type { LoadPayload } from "../worker/protocol.js";
+import { ALL_CHECKS, type ChecksFilter } from "./checks/filter.js";
 import type { ToastAction, ToastTone } from "./look/kit/Toast.js";
 import type { Text } from "./look/kit/text.js";
 
@@ -73,6 +74,8 @@ export interface StoreState {
       as the video point at the centre of the picture's box (null: the video's centre). */
   view: { zoom: "fit" | number; center: { x: number; y: number } | null; safeZones: SafeZonesView };
   toasts: ToastItem[];
+  /** Live Checks' filters (view state, `checks/filter.ts`): which rows it lists. */
+  checksFilter: ChecksFilter;
   /** What is selected (`ui/selection.ts` reads and sets it): never an id the shown document
       lacks. Every document change drops the ids it removed; open and close empty it. */
   selection: ProjectSelection;
@@ -94,6 +97,7 @@ export interface StoreState {
   setZoom(z: "fit" | number): void;
   setCenter(c: { x: number; y: number } | null): void;
   setSafeZones(patch: Partial<SafeZonesView>): void;
+  setChecksFilter(patch: Partial<ChecksFilter>): void;
   setClipErrors(e: ClipError[]): void;
   setDropping(b: boolean): void;
   toast(text: Text<"toast">, tone?: ToastTone, actions?: ToastAction[], key?: string): void;
@@ -187,6 +191,7 @@ export const useStore = create<StoreState>()((set, get) => ({
   playback: INITIAL_PLAYBACK,
   view: { zoom: "fit", center: null, safeZones: { set: null, viewer: null, crop: true } },
   toasts: [],
+  checksFilter: ALL_CHECKS,
   selection: EMPTY_SELECTION,
 
   applyPayload(p) {
@@ -314,6 +319,10 @@ export const useStore = create<StoreState>()((set, get) => ({
   setCenter(center) {
     set((s) => ({ view: { ...s.view, center } }));
   },
+  setChecksFilter(patch) {
+    set((s) => ({ checksFilter: { ...s.checksFilter, ...patch } }));
+  },
+
   setSafeZones(patch) {
     set((s) => ({ view: { ...s.view, safeZones: { ...s.view.safeZones, ...patch } } }));
   },

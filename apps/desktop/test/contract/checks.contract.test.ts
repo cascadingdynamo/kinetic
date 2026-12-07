@@ -3,12 +3,21 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { checkCounts, listChecks } from "../../src/ui/checks/registry.js";
 import { createKineticApi } from "../../src/ui/extension-api/host.js";
 import type { ApiCheck, ApiCheckSource, Unregister } from "../../src/ui/extension-api/index.js";
+import { useStore } from "../../src/ui/store.js";
 
 const offs: Unregister[] = [];
 afterEach(() => {
   for (const off of offs.splice(0)) off();
   vi.unstubAllGlobals();
+  useStore.setState({ project: null });
 });
+
+/** Shows `doc` as the open project's document (the registry reads its muted checks). */
+function openDoc(doc: Record<string, unknown>): void {
+  useStore.setState({
+    project: { dir: "/p", name: "p", load: { project: doc } as never, fps: 30, length: 30 },
+  });
+}
 
 /** A source whose checks the test can change; `set` reports the change. */
 function source(id: string, checks: ApiCheck[] = []) {
@@ -163,6 +172,9 @@ describe("api.registerCheckSource", () => {
       [{ severity: "error", message: "x", group: { id: "g" } }],
       [{ severity: "error", message: "x", group: null }],
       [{ severity: "error", message: "x", group: "g" }],
+      // a clip is an id; a kind one of project, code, design
+      [{ severity: "warning", message: "x", clip: 3 }],
+      [{ severity: "warning", message: "x", kind: "looks" }],
     ];
     junk.forEach((value, i) => {
       offs.push(
@@ -207,5 +219,76 @@ describe("api.registerCheckSource", () => {
     expect(a.listeners.size).toBe(0);
     off(); // a second call does nothing
     expect(spy).toHaveBeenCalledOnce();
+  });
+});
+
+describe("clips, kinds and muted checks (#15, since 0.7.0)", () => {
+  const onClip = (severity: ApiCheck["severity"], code: string, clip: string): ApiCheck => ({
+    severity,
+    message: `${code} on ${clip}`,
+    code,
+    clip,
+  });
+  const MUTED = {
+    checks: {
+      muted: [
+        { check: "acme.contrast", clip: "c1", reason: "dark on purpose" },
+        { check: "acme.broken", clip: "c1", reason: "errors never mute" },
+      ],
+    },
+  };
+
+  it("keeps a check's clip and kind", () => {
+    const api = createKineticApi("ext");
+    offs.push(
+      api.registerCheckSource(
+        source("ext.a", [{ severity: "warning", message: "m", clip: "c1", kind: "design" }]).src,
+      ),
+    );
+    expect(listChecks()).toEqual([
+      { severity: "warning", message: "m", clip: "c1", kind: "design", sourceId: "ext.a" },
+    ]);
+  });
+
+  it("a muted warning or suggestion is listed with its reason and left out of the counts; an error is never muted", () => {
+    openDoc(MUTED);
+    const api = createKineticApi("ext");
+    offs.push(
+      api.registerCheckSource(
+        source("ext.a", [
+          onClip("warning", "acme.contrast", "c1"),
+          onClip("warning", "acme.contrast", "c2"),
+          onClip("error", "acme.broken", "c1"),
+        ]).src,
+      ),
+    );
+    expect(listChecks().map((c) => [c.clip, c.muted])).toEqual([
+      ["c1", "dark on purpose"],
+      ["c2", undefined],
+      ["c1", undefined],
+    ]);
+    expect(api.checks.counts()).toEqual({ errors: 1, warnings: 1, suggestions: 0 });
+  });
+
+  it("muting or unmuting in the document updates the list and the counts and tells subscribers", () => {
+    openDoc({});
+    const api = createKineticApi("ext");
+    offs.push(
+      api.registerCheckSource(source("ext.a", [onClip("suggestion", "acme.contrast", "c1")]).src),
+    );
+    expect(api.checks.counts()).toEqual({ errors: 0, warnings: 0, suggestions: 1 });
+    const spy = vi.fn();
+    offs.push(api.checks.subscribe(spy));
+    openDoc(MUTED);
+    expect(spy).toHaveBeenCalled();
+    expect(api.checks.counts()).toEqual({ errors: 0, warnings: 0, suggestions: 0 });
+    expect(listChecks()[0]?.muted).toBe("dark on purpose");
+    const calls = spy.mock.calls.length;
+    // a change elsewhere in the document (not its muted checks) is not a change of the checks
+    openDoc({ ...MUTED, settings: { fps: 24 } });
+    expect(spy).toHaveBeenCalledTimes(calls);
+    openDoc({});
+    expect(spy.mock.calls.length).toBeGreaterThan(calls);
+    expect(api.checks.counts()).toEqual({ errors: 0, warnings: 0, suggestions: 1 });
   });
 });

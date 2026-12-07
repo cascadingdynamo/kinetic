@@ -46,6 +46,7 @@ export {
   V1_COLLIDING_KEYS,
   V2_COLLIDING_KEYS,
 } from "./migrate.js";
+export { canMute, type MutableFinding, markMuted, mutedReason } from "./muted.js";
 export {
   type AddAssetPayload,
   type AddClipPayload,

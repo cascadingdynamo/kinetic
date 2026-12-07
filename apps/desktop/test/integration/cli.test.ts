@@ -108,6 +108,34 @@ export default defineComponent({
     expect(text.stdout).toContain("0 errors, 0 warnings, 1 suggestion");
   });
 
+  it("keeps a muted warning in the agent's list, marked with its reason (#15)", async () => {
+    const dir = join(tmpRoot, "muted");
+    cpSync(join(fixtures, "ok"), dir, { recursive: true });
+    const file = join(dir, "project.json");
+    const doc = JSON.parse(readFileSync(file, "utf8"));
+    doc.schemaVersion = 3;
+    doc.tracks[0].clips[0].transform = { wobble: 1 };
+    doc.checks = {
+      muted: [{ check: "unknown-prop", clip: "c1", reason: "kept for the next cut" }],
+    };
+    writeFileSync(file, JSON.stringify(doc, null, 2));
+    const r = await cli("validate", dir, "--json");
+    expect(r.code, r.stderr).toBe(0);
+    expect(json(r)).toMatchObject({
+      ok: true,
+      problems: [
+        {
+          severity: "warning",
+          code: "unknown-prop",
+          clipId: "c1",
+          muted: { reason: "kept for the next cut" },
+        },
+      ],
+    });
+    const text = await cli("validate", dir);
+    expect(text.stdout).toContain("(unknown-prop, muted for clip c1: kept for the next cut)");
+  });
+
   it("reports a JSON syntax error as file:line:col", async () => {
     const dir = project("bad-json", {
       "project.json": '{\n  "schemaVersion": 1,\n  "settings": { oops }\n}\n',

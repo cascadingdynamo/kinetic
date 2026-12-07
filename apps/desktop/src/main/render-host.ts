@@ -25,7 +25,7 @@ import { access, readFile, stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type ClipError, projectLength } from "@kinetic/engine";
-import type { Problem } from "@kinetic/project";
+import { markMuted, type Problem } from "@kinetic/project";
 import { app, BrowserWindow, powerMonitor, type Session, session } from "electron";
 import { DIAGNOSTICS_CHANNEL, type Diagnostics, initDiagnostics } from "../diagnostics/index.js";
 import { RENDER_HOST_CSP } from "../host/csp.js";
@@ -120,6 +120,11 @@ interface Pending {
   reject(e: Error): void;
   onProgress?: (done: number, total: number) => void;
 }
+
+/** The agents' complete list: the load's problems, then the worker's, a muted one marked with its
+    reason (#15), never left out. */
+const found = (p: LoadedProject, worker: Problem[]): Problem[] =>
+  markMuted([...p.problems, ...worker], p.json);
 
 const bundleDir = dirname(fileURLToPath(import.meta.url));
 let instances = 0;
@@ -484,7 +489,7 @@ export class RenderHost {
     }));
     const r = await result;
     if (r.type !== "inspected") throw new Error("render host sent an unexpected reply");
-    return { problems: [...p.problems, ...problems], components: r.components };
+    return { problems: found(p, problems), components: r.components };
   }
 
   async renderFrame(
@@ -508,7 +513,7 @@ export class RenderHost {
     if (r.type !== "frame") throw new Error("render host sent an unexpected reply");
     return {
       png: new Uint8Array(r.png),
-      problems: [...p.problems, ...problems],
+      problems: found(p, problems),
       clipErrors: r.clipErrors,
       bounds: r.bounds,
     };
@@ -575,7 +580,7 @@ export class RenderHost {
       await writeVideo(handle, r.mp4);
       // renames only if <out>.partial is still our file, else says so
       await claimed.finish(out);
-      return { problems: [...p.problems, ...started.problems], clipErrors: r.clipErrors };
+      return { problems: found(p, started.problems), clipErrors: r.clipErrors };
     } catch (e) {
       // removes <out>.partial only if it is still our file
       await claimed.discard();

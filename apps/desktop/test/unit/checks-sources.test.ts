@@ -82,6 +82,30 @@ describe("built-in check sources", () => {
     expect(entry?.open).toBeTypeOf("function");
     expect(checkCounts()).toEqual({ errors: 2, warnings: 1, suggestions: 1 });
   });
+  it("names each check's clip and kind (#15): project data, code, a clip that failed to draw", () => {
+    const prop: Problem = {
+      severity: "warning",
+      code: "unknown-prop",
+      message: 'Unknown transform key "wobble"',
+      path: ["tracks", 0, "clips", 0, "transform", "wobble"],
+      clipId: "c1",
+    };
+    const build: Problem = {
+      severity: "error",
+      code: "component-build",
+      message: "Unexpected ;",
+      path: [],
+      file: "components/Card.ts",
+      line: 1,
+    };
+    useStore.setState({ problems: [schema, prop, build], workerProblems: [] });
+    expect(listChecks().map((p) => [p.code, p.clip, p.kind])).toEqual([
+      ["schema", undefined, "project"],
+      ["unknown-prop", "c1", "project"],
+      ["component-build", undefined, "code"],
+      ["draw-threw", "c1", "code"],
+    ]);
+  });
   it("follows the store", () => {
     useStore.setState({ clipErrors: [] });
     expect(checkCounts()).toEqual({ errors: 1, warnings: 1, suggestions: 0 });

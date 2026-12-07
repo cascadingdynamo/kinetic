@@ -375,6 +375,9 @@ export const BUTTON_VERBS: readonly string[] = [
   "Cancel",
   "View",
   "Dismiss",
+  // a Live Checks result for one clip (#15)
+  "Mute",
+  "Unmute",
   // "Don't Ask Again", "Don't Save" (copy.md)
   "Don't",
 ];

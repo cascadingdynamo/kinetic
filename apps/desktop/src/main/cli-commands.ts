@@ -368,7 +368,9 @@ export function formatProblems(problems: Problem[]): string {
     for (const p of [...(byFile.get(file) ?? [])].sort((a, b) => rank(a) - rank(b))) {
       const loc = p.line !== undefined ? `${file}:${p.line}:${p.column ?? 1}` : file;
       const where = p.path.length > 0 ? `  ${jsonPath(p.path)}` : "";
-      lines.push(`  ${p.severity.padEnd(7)}  ${loc}${where}  ${p.message} (${p.code})`);
+      // a muted one is listed too, marked with its reason (#15): agents see it and respect it
+      const muted = p.muted ? `, muted for clip ${p.clipId}: ${p.muted.reason}` : "";
+      lines.push(`  ${p.severity.padEnd(7)}  ${loc}${where}  ${p.message} (${p.code}${muted})`);
     }
   }
   return lines.join("\n");

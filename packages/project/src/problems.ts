@@ -36,6 +36,9 @@ export interface Problem {
   file?: string;
   line?: number;
   column?: number;
+  /** Muted for its clip in project.json (`muteCheck`, #15), with the user's reason: agents see it
+      marked, never hidden (`markMuted`). Never on an error. */
+  muted?: { reason: string };
 }
 
 export function hasErrors(problems: Problem[]): boolean {

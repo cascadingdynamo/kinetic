@@ -121,6 +121,25 @@ describe("formatProblems", () => {
     );
   });
 
+  it("lists a muted finding too, marked with its clip and reason (#15)", () => {
+    const problems: Problem[] = [
+      {
+        severity: "warning",
+        code: "unknown-prop",
+        message: 'Unknown transform key "wobble"',
+        path: ["tracks", 0, "clips", 0, "transform", "wobble"],
+        clipId: "c1",
+        muted: { reason: "kept for the next version" },
+      },
+    ];
+    expect(formatProblems(problems)).toBe(
+      [
+        "project.json",
+        '  warning  project.json  tracks[0].clips[0].transform.wobble  Unknown transform key "wobble" (unknown-prop, muted for clip c1: kept for the next version)',
+      ].join("\n"),
+    );
+  });
+
   it("puts suggestions after a file's errors", () => {
     const problems: Problem[] = [
       {
