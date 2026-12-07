@@ -12,6 +12,26 @@ export const MAJOR_GAP_PX = 24;
 /** Room after a label's text before the next label. */
 export const LABEL_GAP_PX = 8;
 
+/**
+ * A window on the frames: `scale` pixels a frame, frame 0's left edge `offset` pixels from the
+ * ruler's left (the Timeline's zoom and pan, its Viewport's view on x). Without one a ruler shows
+ * all of 0..last across its width: the window `{ scale: width / last, offset: 0 }`.
+ */
+export interface RulerWindow {
+  scale: number;
+  offset: number;
+}
+
+/** The window a ruler `width` wide shows: `w`, or all of 0..last. */
+const windowOf = (width: number, last: number, w: RulerWindow | undefined): RulerWindow =>
+  w ?? { scale: last > 0 ? width / last : 0, offset: 0 };
+
+/** The frame under `x` on a ruler from `left` through window `w`, whole and inside 0..last. */
+export function frameAtIn(x: number, left: number, last: number, w: RulerWindow): number {
+  if (last <= 0 || !(w.scale > 0)) return 0;
+  return Math.min(last, Math.max(0, Math.round((x - left - w.offset) / w.scale)));
+}
+
 /** The frame under `x` on a ruler from `left`, `width` wide, showing frames 0..last. */
 export function frameAt(x: number, left: number, width: number, last: number): number {
   if (width <= 0 || last <= 0) return 0;
@@ -104,16 +124,39 @@ function labelStepFrom(major: number, ppf: number, room: number, last: number): 
     }
 }
 
-const every = (step: number, last: number): number[] => {
+/** The multiples of `step` from `from` to `to` (both inside 0..last). */
+const every = (step: number, from: number, to: number): number[] => {
   const out: number[] = [];
-  for (let f = 0; f <= last; f += step) out.push(f);
+  for (let f = Math.ceil(from / step) * step; f <= to; f += step) out.push(f);
   return out;
 };
 
 /**
+ * A ruler's tick steps in frames at `ppf` pixels per frame, for frames 0..last: the minor step,
+ * as close as TICK_GAP_PX allows on a step that lands on every second, and the major step, whole
+ * seconds MAJOR_GAP_PX apart at least. The Scrubber's ruler and the Timeline's (its zoom being
+ * `ppf`) tick by it, and the Timeline's snapping grid is its minor step, so a dragged clip snaps
+ * to the ticks the user sees.
+ */
+export function tickSteps(
+  ppf: number,
+  fps: number,
+  last: number,
+): { minor: number; major: number } {
+  const perSecond = framesPerSecond(fps);
+  const seconds = secondSteps(perSecond, Math.max(1, last));
+  const minor =
+    [...subSecondSteps(perSecond), ...seconds].find((s) => s * ppf >= TICK_GAP_PX) ??
+    (seconds.at(-1) as number);
+  const major =
+    seconds.find((s) => s % minor === 0 && s * ppf >= MAJOR_GAP_PX) ?? (seconds.at(-1) as number);
+  return { minor, major };
+}
+
+/**
  * Where a ruler `width` pixels wide over frames 0..last ticks and labels. Minor ticks are as
  * close as TICK_GAP_PX allows, on a step that lands on every second; major ticks are on whole
- * seconds, MAJOR_GAP_PX apart at least; labels sit on majors with room for `labelPx` (the
+ * seconds, MAJOR_GAP_PX apart at least (on frames when a second is wider than the box); labels sit on majors with room for `labelPx` (the
  * widest label's text) and LABEL_GAP_PX after it, and only where the text fits before the end.
  * The ticks don't depend on the label's width, so a new time format relabels without moving them.
  */
@@ -122,24 +165,34 @@ export function rulerMarks(o: {
   fps: number;
   width: number;
   labelPx: number;
+  /** A zoomed ruler's window: only the frames it shows get marks. */
+  window?: RulerWindow | undefined;
 }): RulerMarks {
   const { last, width } = o;
   if (width <= 0) return { minor: [], major: [], labels: [] };
   if (last <= 0) return { minor: [0], major: [0], labels: [0] };
-  const ppf = width / last;
+  const w = windowOf(width, last, o.window);
+  const ppf = w.scale;
+  if (!(ppf > 0)) return { minor: [], major: [], labels: [] };
+  const x = (f: number) => w.offset + f * ppf;
+  // the frames the box shows, any part of them
+  const from = Math.max(0, Math.ceil(-w.offset / ppf - 1e-9));
+  const to = Math.min(last, Math.floor((width - w.offset) / ppf + 1e-9));
+  const steps = tickSteps(ppf, o.fps, last);
+  const minorStep = steps.minor;
+  // zoomed in so far that a second is wider than the box: majors (and labels) on frames too, so
+  // the ruler still says where it is
   const perSecond = framesPerSecond(o.fps);
-  const seconds = secondSteps(perSecond, last);
-  const minorStep =
-    [...subSecondSteps(perSecond), ...seconds].find((s) => s * ppf >= TICK_GAP_PX) ??
-    (seconds.at(-1) as number);
   const majorStep =
-    seconds.find((s) => s % minorStep === 0 && s * ppf >= MAJOR_GAP_PX) ??
-    (seconds.at(-1) as number);
+    perSecond * ppf > width
+      ? (subSecondSteps(perSecond).find((s) => s % minorStep === 0 && s * ppf >= MAJOR_GAP_PX) ??
+        steps.major)
+      : steps.major;
   const labelStep = labelStepFrom(majorStep, ppf, o.labelPx + LABEL_GAP_PX, last);
   return {
-    minor: every(minorStep, last),
-    major: every(majorStep, last),
-    labels: every(labelStep, last).filter((f) => f * ppf + o.labelPx <= width),
+    minor: every(minorStep, from, to),
+    major: every(majorStep, from, to),
+    labels: every(labelStep, from, to).filter((f) => x(f) >= 0 && x(f) + o.labelPx <= width),
   };
 }
 
@@ -159,9 +212,11 @@ export function labelsClear(o: {
   handleW: number;
   inPoint?: number | undefined;
   outPoint?: number | undefined;
+  window?: RulerWindow | undefined;
 }): number[] {
   if (o.last <= 0 || o.width <= 0) return o.labels;
-  const px = (f: number) => (f / o.last) * o.width;
+  const w = windowOf(o.width, o.last, o.window);
+  const px = (f: number) => w.offset + f * w.scale;
   const zones: [number, number][] = [];
   if (o.inPoint !== undefined) zones.push([px(o.inPoint) - o.handleW, px(o.inPoint)]);
   if (o.outPoint !== undefined) zones.push([px(o.outPoint), px(o.outPoint) + o.handleW]);

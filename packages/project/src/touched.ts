@@ -430,7 +430,7 @@ export function touchesOverlap(a: readonly Touched[], b: readonly Touched[]): bo
  * values it names leaf by leaf: a restored value at its path (`restoreValue` writes the whole
  * value there, every key of an animated prop or every member of an object), every frame value
  * of the project for a frame rate change's undo or redo (`restoreTiming`), each value a
- * `restoreValues` puts back, a moved clip's place (`moveClip` names its track), each asset `restoreAsset` puts back, each clip a
+ * `restoreValues` puts back, a moved clip's place (`moveClip` names its track, `moveClips` its places), each asset `restoreAsset` puts back, each clip a
  * `replaceClips` takes out or puts in, each member a `restoreMembers` puts back, a pref, and the
  * whole project for a whole document (`replaceDocument`). A later change to anything here is
  * taken back by running them, so the history asks first (plan Task 18, fix round 1). Calls of
@@ -480,6 +480,14 @@ export function undoReach(calls: readonly { type: string; payload: unknown }[]):
         // it always names the clip's track: one moved to another track since goes back (#282)
         if (typeof p.clip === "string" && typeof p.track === "string")
           out.push({ clip: p.clip, path: ["#place"] });
+        break;
+      case "moveClips":
+        // its places (an undo's always has them) are places in the tracks its clips were on:
+        // one moved to another track since would be put at a place meant for another track
+        // (and moved relative to it), so it asks, as moveClip's track does (#282)
+        if (Array.isArray(p.indexes) && Array.isArray(p.clips))
+          for (const id of p.clips)
+            if (typeof id === "string") out.push({ clip: id, path: ["#place"] });
         break;
       case "restoreTiming":
         for (const v of Array.isArray(p.values) ? p.values : [])

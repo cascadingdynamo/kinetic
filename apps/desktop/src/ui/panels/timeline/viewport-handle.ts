@@ -1,0 +1,30 @@
+/**
+ * The Timeline commands' way to its viewport (zoom in, out and to fit, keyboard pan): the panel
+ * registers its viewport here while it is mounted, as the Preview does
+ * (`panels/preview/viewport-handle.ts`). With no Timeline on screen the commands can't run and
+ * nothing opens it (closed panels stay closed).
+ */
+export interface TimelineViewport {
+  /** Zoom by `factor` around the middle of the time area. */
+  zoomBy(factor: number): void;
+  /** Move the view by parts of the time area's width: +x shows what is later. */
+  stepBy(fx: number, fy: number): void;
+  /** Back to the whole length in view. */
+  fit(): void;
+}
+
+let current: TimelineViewport | null = null;
+
+/** The panel sets its viewport while mounted; the returned function takes it away again (only
+    if it is still the one set, so a remount's new one stays). */
+export function setTimelineViewport(v: TimelineViewport | null): () => void {
+  current = v;
+  return () => {
+    if (current === v) current = null;
+  };
+}
+
+/** The Timeline's viewport, or null with no Timeline mounted. */
+export function timelineViewport(): TimelineViewport | null {
+  return current;
+}

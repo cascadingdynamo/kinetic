@@ -1,0 +1,220 @@
+import type { StringEntry } from "../types.js";
+
+/** English strings, area: the Timeline panel (panels/timeline/). Merged with the other areas in ./index.ts. */
+export const timeline = {
+  "timeline.empty.title": {
+    text: "No project open",
+    slot: "emptyTitle",
+    note: "Timeline panel with no project open. No hint follows (the Preview's empty state has the Open button).",
+  },
+  "timeline.noTracks": {
+    text: "No tracks",
+    slot: "emptyTitle",
+    note: "Timeline panel when the open project has no tracks it can show. No hint follows.",
+  },
+  "timeline.playhead": {
+    text: "Timeline Playhead",
+    slot: "aria",
+    note: "Accessible name of the Timeline's time ruler: a slider for the current frame.",
+  },
+  "timeline.clips": {
+    text: "Clips",
+    slot: "aria",
+    note: "Accessible name of the Timeline's area of clips, one row per track.",
+  },
+  "timeline.locked": {
+    text: "Locked",
+    slot: "status",
+    note: "Words of the padlock badge in a track's header: the track is locked, so its clips can't be changed.",
+  },
+  "timeline.selected": {
+    text: "{count, plural, one {# clip selected} other {# clips selected}}",
+    slot: "status",
+    note: "Words of the badge in the Timeline's top-left corner (its tooltip, and read aloud when the count changes), shown when more than one clip is selected; {count} is how many (2 or more). The only place the selected-clip count shows.",
+  },
+  "command.timeline.zoomIn": {
+    text: "Zoom Timeline In",
+    slot: "menu",
+    note: "Command: the Timeline's time area one step closer (more pixels a frame), around its middle (the same step as one Ctrl+wheel notch).",
+  },
+  "command.timeline.zoomIn.does": {
+    text: "Zooms the Timeline in by one step",
+    slot: "description",
+    note: "The line under the command palette's list: what Enter does on Zoom Timeline In.",
+  },
+  "command.timeline.zoomOut": {
+    text: "Zoom Timeline Out",
+    slot: "menu",
+    note: "Command: the Timeline's time area one step farther (fewer pixels a frame), around its middle.",
+  },
+  "command.timeline.zoomOut.does": {
+    text: "Zooms the Timeline out by one step",
+    slot: "description",
+    note: "The line under the command palette's list: what Enter does on Zoom Timeline Out.",
+  },
+  "command.timeline.zoomFit": {
+    text: "Zoom Timeline to Fit",
+    slot: "menu",
+    note: "Command: the Timeline's time area shows the video's whole length.",
+  },
+  "command.timeline.zoomFit.does": {
+    text: "Shows the whole video's length in the Timeline",
+    slot: "description",
+    note: "The line under the command palette's list: what Enter does on Zoom Timeline to Fit.",
+  },
+  "command.timeline.panLeft": {
+    text: "Pan Timeline Left",
+    slot: "menu",
+    note: "Command: when the Timeline is zoomed in, shows earlier frames, a quarter of the time area at a time.",
+  },
+  "command.timeline.panLeft.does": {
+    text: "Shows earlier frames in the Timeline",
+    slot: "description",
+    note: "The line under the command palette's list: what Enter does on Pan Timeline Left.",
+  },
+  "command.timeline.panRight": {
+    text: "Pan Timeline Right",
+    slot: "menu",
+    note: "Command: when the Timeline is zoomed in, shows later frames, a quarter of the time area at a time.",
+  },
+  "command.timeline.panRight.does": {
+    text: "Shows later frames in the Timeline",
+    slot: "description",
+    note: "The line under the command palette's list: what Enter does on Pan Timeline Right.",
+  },
+  "command.timeline.magnet": {
+    text: "Snap in Timeline",
+    slot: "menu",
+    note: "Command and menu item, with a check while on: a clip or edge dragged in the Timeline snaps to the playhead, clip edges, keys and the ruler's marks.",
+  },
+  "command.timeline.magnet.does.on": {
+    text: "Turns snapping on in the Timeline",
+    slot: "description",
+    note: "The line under the command palette's list: what Enter does on Snap in Timeline.",
+  },
+  "command.timeline.magnet.does.off": {
+    text: "Turns snapping off in the Timeline",
+    slot: "description",
+    note: "The line under the command palette's list: what Enter does on Snap in Timeline.",
+  },
+  "command.clip.split": {
+    text: "Split Clips at Playhead",
+    slot: "menu",
+    note: "Command and menu item (S): each selected clip under the playhead becomes two clips, cut at the playhead.",
+  },
+  "command.clip.split.does": {
+    text: "Cuts the selected clips in two at the playhead",
+    slot: "description",
+    note: "The line under the command palette's list: what Enter does on Split Clips at Playhead.",
+  },
+  "command.clip.delete": {
+    text: "Delete Clips",
+    slot: "menu",
+    note: "Command and menu item (Delete): deletes the selected clips from the video.",
+  },
+  "command.clip.delete.does": {
+    text: "Deletes the selected clips",
+    slot: "description",
+    note: "The line under the command palette's list: what Enter does on Delete Clips.",
+  },
+  "command.clip.nudgeLeft": {
+    text: "Nudge Left",
+    slot: "menu",
+    note: "Command and menu item: the selected clips start one frame earlier.",
+  },
+  "command.clip.nudgeLeft.does": {
+    text: "Moves the selected clips one frame earlier",
+    slot: "description",
+    note: "The line under the command palette's list: what Enter does on Nudge Left.",
+  },
+  "command.clip.nudgeRight": {
+    text: "Nudge Right",
+    slot: "menu",
+    note: "Command and menu item: the selected clips start one frame later.",
+  },
+  "command.clip.nudgeRight.does": {
+    text: "Moves the selected clips one frame later",
+    slot: "description",
+    note: "The line under the command palette's list: what Enter does on Nudge Right.",
+  },
+  "command.clip.nudgeLeft10": {
+    text: "Nudge Left 10 Frames",
+    slot: "menu",
+    note: "Command and menu item: the selected clips start ten frames earlier.",
+  },
+  "command.clip.nudgeLeft10.does": {
+    text: "Moves the selected clips ten frames earlier",
+    slot: "description",
+    note: "The line under the command palette's list: what Enter does on Nudge Left 10 Frames.",
+  },
+  "command.clip.nudgeRight10": {
+    text: "Nudge Right 10 Frames",
+    slot: "menu",
+    note: "Command and menu item: the selected clips start ten frames later.",
+  },
+  "command.clip.nudgeRight10.does": {
+    text: "Moves the selected clips ten frames later",
+    slot: "description",
+    note: "The line under the command palette's list: what Enter does on Nudge Right 10 Frames.",
+  },
+  "command.clip.trimStartToPlayhead": {
+    text: "Trim Start to Playhead",
+    slot: "menu",
+    note: "Command and menu item ([): the selected clips start at the playhead; the part before it is cut off.",
+  },
+  "command.clip.trimStartToPlayhead.does": {
+    text: "Cuts off the part of the selected clips before the playhead",
+    slot: "description",
+    note: "The line under the command palette's list: what Enter does on Trim Start to Playhead.",
+  },
+  "command.clip.trimEndToPlayhead": {
+    text: "Trim End to Playhead",
+    slot: "menu",
+    note: "Command and menu item (]): the selected clips end at the playhead; the part after it is cut off.",
+  },
+  "command.clip.trimEndToPlayhead.does": {
+    text: "Cuts off the part of the selected clips after the playhead",
+    slot: "description",
+    note: "The line under the command palette's list: what Enter does on Trim End to Playhead.",
+  },
+  "command.clip.toPreviousTrack": {
+    text: "Move to Track Above",
+    slot: "menu",
+    note: "Command (Alt+ArrowUp): the selected clips go to the nearest track above of the same kind (video or audio) that isn't locked, at the free spot nearest their time.",
+  },
+  "command.clip.toPreviousTrack.does": {
+    text: "Moves the selected clips up to the nearest track of their kind that isn't locked",
+    slot: "description",
+    note: "The line under the command palette's list: what Enter does on Move to Track Above.",
+  },
+  "command.clip.toNextTrack": {
+    text: "Move to Track Below",
+    slot: "menu",
+    note: "Command (Alt+ArrowDown): the selected clips go to the nearest track below of the same kind (video or audio) that isn't locked, at the free spot nearest their time.",
+  },
+  "command.clip.toNextTrack.does": {
+    text: "Moves the selected clips down to the nearest track of their kind that isn't locked",
+    slot: "description",
+    note: "The line under the command palette's list: what Enter does on Move to Track Below.",
+  },
+  "timeline.clip.label": {
+    text: "{name}, {track}, {start} to {end}",
+    slot: "aria",
+    note: "Accessible name of a clip on the Timeline: its name, its track's name, and its first and end frame in the user's time format.",
+  },
+  "timeline.clip.label.off": {
+    text: "{name}, {track}, {start} to {end}, Off",
+    slot: "aria",
+    note: "As timeline.clip.label, for a clip that is turned off (not drawn).",
+  },
+  "timeline.clip.label.locked": {
+    text: "{name}, {track}, {start} to {end}, Locked",
+    slot: "aria",
+    note: "As timeline.clip.label, for a clip on a locked track (it can't be edited).",
+  },
+  "timeline.clip.label.offLocked": {
+    text: "{name}, {track}, {start} to {end}, Off, Locked",
+    slot: "aria",
+    note: "As timeline.clip.label, for a clip that is off and on a locked track.",
+  },
+} as const satisfies Record<string, StringEntry>;

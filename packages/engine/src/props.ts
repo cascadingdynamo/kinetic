@@ -256,7 +256,8 @@ function buildValueSchema(def: PropDef, o: PropValueSchemaOptions): z.ZodType {
     // unique) in one place for every keyframe, including values no schema covers. Rendering
     // never reads it, so v1-shaped data still resolves.
     id: z.unknown().optional(),
-    frame: z.number().int().min(0),
+    // a key may sit before frame 0 (a clip moved early, ADR 0014): it shapes the motion, never plays
+    frame: z.number().int(),
     value,
     easing: easingSchema.optional(),
   });

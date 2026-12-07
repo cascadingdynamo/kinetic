@@ -457,6 +457,7 @@ const LOCKED_CALLS: Record<string, unknown> = {
   addClip: { track: "t2", clip: clip("c9", 40, 5) },
   removeClip: { clip: "c3" },
   moveClip: { clip: "c3", from: 40 },
+  moveClips: { clips: ["c3"], by: 40 },
   trimClip: { clip: "c3", edge: "end", frame: 20 },
   splitClip: { clip: "c3", at: 10 },
   replaceClips: { remove: ["c3"], put: [] },

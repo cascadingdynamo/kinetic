@@ -17,7 +17,9 @@
  * Shift+Right; a plain number's Shift is ten); Home and End go to the ends. A key's move is an
  * `onChange` with no gesture around it. Space is not theirs: it plays.
  * Nothing moves as the value, the range or the format changes: the ruler's box is fixed and the
- * ticks don't depend on the labels. Not for picking a plain number in a range: that is Slider.
+ * ticks don't depend on the labels. With `window` the ruler shows part of the frames at a zoom
+ * (the Timeline's ruler, following its Viewport): ticks and labels only where it shows, the
+ * playhead and brackets where their frames fall, outside the box when they are off it. Not for picking a plain number in a range: that is Slider.
  */
 import {
   type CSSProperties,
@@ -32,7 +34,14 @@ import { t } from "../../../shared/strings/index.js";
 import { formatTime, framesPerSecond, type TimeFormat } from "../../../shared/time-format.js";
 import type { Scrub } from "./number-scrub.js";
 import { wireScrub } from "./number-scrub.js";
-import { clampRange, frameAt, labelsClear, rulerMarks, scrubberKey } from "./scrubber-math.js";
+import {
+  clampRange,
+  frameAtIn,
+  labelsClear,
+  type RulerWindow,
+  rulerMarks,
+  scrubberKey,
+} from "./scrubber-math.js";
 import type { Text } from "./text.js";
 
 export interface ScrubberProps {
@@ -59,15 +68,14 @@ export interface ScrubberProps {
   format: TimeFormat;
   /** What a screen reader says for a frame (the playhead's and the brackets' values). */
   valueText?: (frame: number) => Text<"aria">;
+  /** Part of the frames at a zoom: pixels a frame and frame 0's x in the ruler (the Timeline's
+      view). Without it the ruler shows all of them across its width. */
+  window?: RulerWindow;
   /** Placement only. */
   className?: string;
 }
 
 type Part = "head" | "in" | "out";
-
-/** A position along the ruler, 0..1, as a custom property (no length in a style). */
-const at = (frame: number, last: number) =>
-  ({ "--k-at": last > 0 ? frame / last : 0 }) as CSSProperties;
 
 export function Scrubber({
   frames,
@@ -82,6 +90,7 @@ export function Scrubber({
   fps,
   format,
   valueText,
+  window: view,
   className,
 }: ScrubberProps) {
   const last = Math.max(0, Math.round(frames) - 1);
@@ -99,8 +108,8 @@ export function Scrubber({
       ? { inPoint, outPoint }
       : undefined;
   // The newest props, for a drag's handlers (they outlive the render that started them).
-  const latest = useRef({ onChange, onRangeChange, onGestureEnd, range, value, last });
-  latest.current = { onChange, onRangeChange, onGestureEnd, range, value, last };
+  const latest = useRef({ onChange, onRangeChange, onGestureEnd, range, value, last, view });
+  latest.current = { onChange, onRangeChange, onGestureEnd, range, value, last, view };
 
   // The ruler's width: the ticks are laid out for it, before paint, again on every resize.
   useLayoutEffect(() => {
@@ -119,7 +128,7 @@ export function Scrubber({
 
   // The widest label's room (its text at the last frame, in the label's own font).
   const widest = formatTime(last, fps, format, "label");
-  // biome-ignore lint/correctness/useExhaustiveDependencies: measured again when the widest label's text changes (the probe shows it)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-measured when the widest label changes
   useLayoutEffect(() => {
     const el = probe.current;
     if (!el) return;
@@ -135,7 +144,18 @@ export function Scrubber({
   useEffect(() => () => abort.current?.(), []);
 
   const second = framesPerSecond(fps);
-  const marks = rulerMarks({ last, fps, width, labelPx });
+  const marks = rulerMarks({ last, fps, width, labelPx, window: view });
+  /** A frame's place along the ruler, 0..1 inside it (outside it past its ends, when zoomed). */
+  const along = (frame: number): number =>
+    view
+      ? width > 0
+        ? (view.offset + frame * view.scale) / width
+        : 0
+      : last > 0
+        ? frame / last
+        : 0;
+  /** As a custom property (no length in a style). */
+  const at = (frame: number) => ({ "--k-at": along(frame) }) as CSSProperties;
   const majors = new Set(marks.major);
   // Labels a bracket would sit on are hidden in place (never removed: no moves). Each label's own
   // width is its characters' share of the widest label's (tabular figures); the playhead never
@@ -150,6 +170,7 @@ export function Scrubber({
       handleW: handlePx,
       inPoint: range?.inPoint,
       outPoint: range?.outPoint,
+      window: view,
     }),
   );
 
@@ -163,12 +184,14 @@ export function Scrubber({
     const start = { value: latest.current.value, range: latest.current.range };
     let value = start.value;
     let r = start.range;
+    // The window the drag reads frames through: the ruler's own, or all of the frames.
+    const win = (): RulerWindow =>
+      latest.current.view ?? { scale: last > 0 ? box.width / last : 0, offset: 0 };
     // A bracket keeps where it was grabbed: the press is up to its grab area away from its end.
     const end = part === "in" ? r?.inPoint : part === "out" ? r?.outPoint : undefined;
-    const grab =
-      end === undefined ? 0 : e.clientX - (box.left + (last > 0 ? (end / last) * box.width : 0));
+    const grab = end === undefined ? 0 : e.clientX - (box.left + win().offset + end * win().scale);
     const move = (x: number) => {
-      const frame = frameAt(x - grab, box.left, box.width, last);
+      const frame = frameAtIn(x - grab, box.left, last, win());
       if (part === "head") {
         if (frame === value) return;
         value = frame;
@@ -236,11 +259,11 @@ export function Scrubber({
 
   const text = (frame: number) => valueText?.(frame);
   const style = {
-    "--k-scrubber-value": last > 0 ? value / last : 0,
+    "--k-scrubber-value": along(value),
     ...(range
       ? {
-          "--k-scrubber-in": last > 0 ? range.inPoint / last : 0,
-          "--k-scrubber-out": last > 0 ? range.outPoint / last : 0,
+          "--k-scrubber-in": along(range.inPoint),
+          "--k-scrubber-out": along(range.outPoint),
         }
       : {}),
   } as CSSProperties;
@@ -268,7 +291,7 @@ export function Scrubber({
               className={
                 majors.has(f) ? "k-scrubber-tick k-scrubber-tick--major" : "k-scrubber-tick"
               }
-              style={at(f, last)}
+              style={at(f)}
             />
           ))}
           {marks.labels.map((f) => (
@@ -277,7 +300,7 @@ export function Scrubber({
               className={
                 clear.has(f) ? "k-scrubber-label" : "k-scrubber-label k-scrubber-label--under"
               }
-              style={at(f, last)}
+              style={at(f)}
             >
               {formatTime(f, fps, format, "label")}
             </span>

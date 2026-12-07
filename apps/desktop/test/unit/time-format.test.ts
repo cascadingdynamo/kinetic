@@ -51,9 +51,12 @@ describe("formatTime", () => {
     expect(formatTime(1.4, 30, "frames")).toBe("1");
   });
 
-  it("a ruler label drops the zero decimals of a whole second", () => {
+  it("a ruler label drops the decimals of a whole second only, so sub-second labels keep one width", () => {
     expect(formatTime(60, 30, "seconds", "label")).toBe("2s");
-    expect(formatTime(45, 30, "seconds", "label")).toBe("1.5s");
+    expect(formatTime(45, 30, "seconds", "label")).toBe("1.50s");
+    // frame labels side by side (zoomed in far): 8.80s next to 8.83s, not 8.8s
+    expect(formatTime(264, 30, "seconds", "label")).toBe("8.80s");
+    expect(formatTime(265, 30, "seconds", "label")).toBe("8.83s");
     expect(formatTime(60, 30, "timecode", "label")).toBe("00:00:02:00");
     expect(formatTime(60, 30, "frames", "label")).toBe("60");
   });

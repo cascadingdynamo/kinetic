@@ -5,6 +5,9 @@
  * ids the page sent (`seededContext`), as main does.
  */
 
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { defineComponent, p } from "@kinetic/engine";
 import {
   applyBatchToText,
@@ -306,6 +309,52 @@ describe("the optimistic store", () => {
 describe("gestures", () => {
   beforeEach(open);
 
+  it("says whether a gesture is in progress, and tells its listeners when that changes", async () => {
+    const heard = vi.fn();
+    const off = h.subscribeGesture(heard);
+    expect(h.gestureInProgress()).toBe(false);
+    // committed
+    const g = h.beginGesture();
+    expect(h.gestureInProgress()).toBe(true);
+    h.previewGesture(g, [move("c2", 30)]);
+    const done = h.commitGesture(g, { by: "you" });
+    expect(h.gestureInProgress()).toBe(false);
+    await done;
+    // cancelled
+    h.cancelGesture(h.beginGesture());
+    // ended by another change
+    h.beginGesture();
+    await h.applyBatch([move("c2", 25)], { by: "you" });
+    expect(h.gestureInProgress()).toBe(false);
+    // ended by closing the project
+    h.beginGesture();
+    h.clearHistory();
+    expect(h.gestureInProgress()).toBe(false);
+    expect(heard).toHaveBeenCalledTimes(8);
+    off();
+  });
+
+  it("changes the gesture only through setGesture (re-review N1: the Timeline's extent listens)", () => {
+    // A direct `gesture = …` elsewhere would change it without telling subscribeGesture's
+    // listeners, and the Timeline would hold its extent for ever. Comments are left out.
+    const src = readFileSync(
+      join(dirname(fileURLToPath(import.meta.url)), "../../src/ui/history.ts"),
+      "utf8",
+    )
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/\/\/.*$/gm, "");
+    const assigns = [
+      ...src.matchAll(/(?<![\w.$])gesture\s*(?:(?:\?\?|\|\||&&|[-+*/|&])?=(?!=)|\+\+|--)/g),
+    ];
+    expect(assigns).toHaveLength(1);
+    const body = src.slice(src.indexOf("function setGesture("));
+    const end = body.indexOf("\n}\n");
+    expect(end).toBeGreaterThan(0);
+    const at = src.indexOf("function setGesture(");
+    expect(assigns[0]?.index).toBeGreaterThan(at);
+    expect(assigns[0]?.index).toBeLessThan(at + end);
+  });
+
   it("100 previews give one write and one entry", async () => {
     const g = h.beginGesture();
     for (let i = 1; i <= 100; i++) {
@@ -328,6 +377,51 @@ describe("gestures", () => {
     expect(writes).toBe(0);
     expect(clip(shown(), "c1").from).toBe(0);
     expect(h.historyEntries()).toHaveLength(0);
+  });
+
+  it("another batch during a gesture ends it first: the owner hears, the commit writes nothing", async () => {
+    const ended = vi.fn();
+    const g = h.beginGesture({ onCancel: ended });
+    h.previewGesture(g, [move("c1", 40)]);
+    // a key's edit mid-drag (Delete, a nudge): made on the document without the preview
+    await h.applyBatch([move("c2", 25)], { by: "you" });
+    expect(ended).toHaveBeenCalledOnce();
+    expect(clip(shown(), "c1").from).toBe(0);
+    expect(await h.commitGesture(g, { by: "you" })).toBe(false);
+    expect(writes).toBe(1);
+    expect(clip(disk(), "c1").from).toBe(0);
+    expect(clip(disk(), "c2").from).toBe(25);
+    expect(h.historyEntries()).toHaveLength(1);
+    expect(store.useStore.getState().toasts).toEqual([]);
+  });
+
+  it("an undo or redo during a gesture ends it first", async () => {
+    await h.applyBatch([move("c2", 25)], { by: "you" });
+    const ended = vi.fn();
+    const g = h.beginGesture({ onCancel: ended });
+    h.previewGesture(g, [move("c1", 40)]);
+    const undone = h.undo();
+    expect(ended).toHaveBeenCalledOnce();
+    await undone;
+    expect(await h.commitGesture(g, { by: "you" })).toBe(false);
+    expect(clip(disk(), "c1").from).toBe(0);
+    expect(clip(disk(), "c2").from).toBe(20);
+    const g2 = h.beginGesture({ onCancel: ended });
+    h.previewGesture(g2, [move("c1", 40)]);
+    await h.redo();
+    expect(ended).toHaveBeenCalledTimes(2);
+    expect(await h.commitGesture(g2, { by: "you" })).toBe(false);
+    expect(clip(disk(), "c1").from).toBe(0);
+  });
+
+  it("its own commit and cancel don't call the owner back", async () => {
+    const ended = vi.fn();
+    const g = h.beginGesture({ onCancel: ended });
+    h.previewGesture(g, [move("c1", 40)]);
+    await h.commitGesture(g, { by: "you" });
+    const g2 = h.beginGesture({ onCancel: ended });
+    h.cancelGesture(g2);
+    expect(ended).not.toHaveBeenCalled();
   });
 
   it("nudges on one target within 1 s merge into one entry, each still written", async () => {
@@ -568,9 +662,11 @@ describe("outside edits (plan Task 19)", () => {
   });
 
   it("outside save mid-gesture cancels the gesture and records one outside entry", async () => {
-    const g = h.beginGesture();
+    const ended = vi.fn();
+    const g = h.beginGesture({ onCancel: ended });
     h.previewGesture(g, [set("test.prefs.g", 1)]);
     outside(setPref("test.prefs.o", 1));
+    expect(ended).toHaveBeenCalledOnce();
     expect(await h.commitGesture(g, { by: "you" })).toBe(false);
     expect(calls).toEqual([]);
     expect(h.historyEntries().map((e) => e.by)).toEqual(["outside"]);

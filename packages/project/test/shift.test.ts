@@ -292,6 +292,37 @@ describe("rebaseCalls", () => {
     ]);
   });
 
+  /**
+   * moveClips (the Timeline's multi-move) follows a move as moveClip does: its `by` and `tracks`
+   * are relative, so they commute with a later move of a clip; its `indexes` are places for the
+   * old starts, so they go (each clip takes the place a move there takes), as moveClip's index
+   * does (review I3).
+   */
+  it("moveClips: a moved clip's undo keeps its relative by and drops the places", () => {
+    const back: OperationCall = {
+      type: "moveClips",
+      payload: { clips: ["c1", "c2"], by: -10, tracks: -1, indexes: [0, 1] },
+    };
+    expect(rebaseCalls([back], new Map([["c2", 7]]))).toEqual([
+      { type: "moveClips", payload: { clips: ["c1", "c2"], by: -10, tracks: -1 } },
+    ]);
+    // no clip of it moved: the same call, places and all
+    expect(rebaseCalls([back], new Map([["c3", 7]]))).toEqual([back]);
+    expect(unfollowableClips([back])).toEqual(new Set());
+    // its calls only move its clips: they follow a start changed under them
+    expect(movesOnly([back], "c2")).toBe(true);
+    expect(movesOnly([back], "c1")).toBe(true);
+    expect(moveStartsBy([back], new Map([["c1", 5]]))).toEqual([
+      { type: "moveClips", payload: { clips: ["c1", "c2"], by: -10, tracks: -1 } },
+    ]);
+    expect(moveStartsBy([back], new Map([["c3", 5]]))).toEqual([back]);
+    // it names each clip's place: a clip moved to another track since goes back, so it asks
+    expect(undoReach([back])).toEqual([
+      { clip: "c1", path: ["#place"] },
+      { clip: "c2", path: ["#place"] },
+    ]);
+  });
+
   it("startShifts: each clip's start change, whatever else changed", () => {
     const d = editingDoc();
     const trimmed = run(d, [
@@ -389,6 +420,8 @@ describe("rebaseCalls", () => {
       [{ type: "setModifierEnabled", payload: { clip: "c2", modifier: "m1", enabled: false } }],
       [{ type: "setClipMeta", payload: { clip: "c2", name: "Moved" } }],
       [moveC2(70)],
+      [{ type: "moveClips", payload: { clips: ["c1", "c2"], by: 5 } }],
+      [{ type: "moveClips", payload: { clips: ["c2"], by: -3 } }],
     ];
     for (const d0 of [0, 1]) {
       const doc = editingDoc();

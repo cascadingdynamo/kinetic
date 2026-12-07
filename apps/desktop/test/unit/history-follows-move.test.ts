@@ -295,6 +295,75 @@ describe("what still asks (#282)", () => {
   });
 });
 
+/** The Timeline's multi-move (#290) of the title and a second clip, by frames and tracks. */
+const moveBoth = (by: number, tracks = 0): OperationCall => ({
+  type: "moveClips",
+  payload: { clips: ["title", "b"], by, ...(tracks ? { tracks } : {}) },
+});
+const addB = (): OperationCall => ({
+  type: "addClip",
+  payload: {
+    track: "t1",
+    clip: { id: "b", component: "Rect", from: 150, duration: 10, props: { w: 1, h: 1 } },
+  },
+});
+const fromOf = (id: string): number | undefined => {
+  const d = JSON.parse(file) as { tracks: { clips: { id: string; from: number }[] }[] };
+  return d.tracks.flatMap((t) => t.clips).find((c) => c.id === id)?.from;
+};
+
+describe("the Timeline's multi-move follows as a move does (#282 with #290)", () => {
+  it("A with a multi-move: undoing the agent's animation leaves both clips moved, without asking", async () => {
+    await you(addTitle(), addB());
+    await agent(anim(40), key(50, 9));
+    await you(moveBoth(60, 1));
+    const asked = chooser(false);
+    await h.undo("others");
+    expect(asked).not.toHaveBeenCalled();
+    expect(w()).toBe(1);
+    expect(title()?.from).toBe(100);
+    expect(trackOfTitle()).toBe("t2");
+    expect(fromOf("b")).toBe(210);
+  });
+
+  it("C with a multi-move: undoing yours takes the clips and the agent's keys back together, no question", async () => {
+    await you(addTitle(), addB());
+    await agent(anim(40), key(50, 9));
+    await you(moveBoth(60, 1));
+    const asked = chooser(false);
+    await h.undo("you");
+    expect(asked).not.toHaveBeenCalled();
+    expect(trackOfTitle()).toBe("t1");
+    expect(fromOf("b")).toBe(150);
+    expect(w()).toEqual([
+      [40, 1],
+      [50, 9],
+    ]);
+  });
+
+  it("your multi-move, then the agent moved the title: undoing yours follows, the title keeps the agent's frames", async () => {
+    await you(addTitle(), addB());
+    await you(moveBoth(20));
+    await agent(move(100));
+    const asked = chooser(false);
+    await h.undo("you");
+    expect(asked).not.toHaveBeenCalled();
+    expect(title()?.from).toBe(80);
+    expect(fromOf("b")).toBe(150);
+  });
+
+  it("your multi-move in time, then the agent moved the title to another track: undoing yours asks (its places are on the old track)", async () => {
+    await you(addTitle(), addB());
+    await you(moveBoth(20));
+    await agent(move(100, "t2"));
+    const asked = chooser(false);
+    await h.undo("you");
+    expect(asked).toHaveBeenCalledTimes(1);
+    expect(trackOfTitle()).toBe("t2");
+    expect(title()?.from).toBe(100);
+  });
+});
+
 describe("rebasing over several changes (#282)", () => {
   it("over two moves: the old value comes back moved by both", async () => {
     await you(addTitle(), anim(40), key(50, 5));
@@ -1096,7 +1165,8 @@ describe("a long undo plan shows it is busy (#282 fix round 3)", () => {
  *
  * Two generators: `narrow` (fix round 1's: one moving clip, moves, trims, key edits, `h`), kept
  * as it was so seeds 437 and 1332 replay the knots re-review 1 found; `wide` adds a second moving
- * clip, splits, added clips and tracks, merged nudges, and saves by another program and by an
+ * clip, splits, added clips and tracks, merged nudges, the Timeline's multi-move (`moveClips`,
+ * one or both clips, in time, across tracks or both), and saves by another program and by an
  * agent's `kinetic apply`.
  */
 describe("any sequence undoes back to where it started (#282)", () => {
@@ -1324,7 +1394,7 @@ describe("any sequence undoes back to where it started (#282)", () => {
         // the wide generator: half its changes come from its own kinds
         if (gen === "wide" && r() < 0.5) {
           const b = clipIn(JSON.parse(file) as AnyDoc, "b");
-          const kind = int(0, 6);
+          const kind = int(0, 7);
           if (kind === 0 && b) {
             const call: OperationCall = {
               type: "moveClip",
@@ -1370,6 +1440,18 @@ describe("any sequence undoes back to where it started (#282)", () => {
               log.push(`${by} nudge ${JSON.stringify(call)}`);
               await h.applyBatch([call], { by, merge: "nudge:title" });
             }
+          } else if (kind === 6) {
+            // the Timeline's multi-move (moveClips): the clips there, by frames, tracks or both
+            const doc = JSON.parse(file) as AnyDoc;
+            const clips = ["title", "b"].filter((id) => clipIn(doc, id) && r() < 0.8);
+            if (clips.length === 0) clips.push("title");
+            const tracks = pick([0, 0, 1, -1]);
+            const call: OperationCall = {
+              type: "moveClips",
+              payload: { clips, by: tracks === 0 ? int(-30, 30) || 1 : int(-30, 30), tracks },
+            };
+            log.push(`${by} ${JSON.stringify(call)}`);
+            await h.applyBatch([call], { by });
           } else if (kind === 4 || kind === 5) {
             // a save by another process: a key's value, the title's h, or a whole-clip move of b
             const agentNote = kind === 4;

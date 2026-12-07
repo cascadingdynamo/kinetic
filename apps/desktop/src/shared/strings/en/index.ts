@@ -13,6 +13,7 @@ import { preview } from "./preview.js";
 import { safeZones } from "./safe-zones.js";
 import { settingsDialog } from "./settings-dialog.js";
 import { startCrash } from "./start-crash.js";
+import { timeline } from "./timeline.js";
 import { transferExtensions } from "./transfer-extensions.js";
 
 /**
@@ -34,6 +35,7 @@ export const areas = {
   "new-project": newProject,
   palette: palette,
   history: history,
+  timeline: timeline,
   "history-conflict": historyConflict,
   "history-rewind": historyRewind,
 } as const;
@@ -58,6 +60,7 @@ export const en = {
   ...newProject,
   ...palette,
   ...history,
+  ...timeline,
   ...historyConflict,
   ...historyRewind,
 } as const;

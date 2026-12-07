@@ -103,6 +103,25 @@ function shiftedMove(p: Obj, d: number): Obj {
   return { ...rest, from: p.from + d };
 }
 
+/** Whether a moveClips payload moves `clip`. */
+const movesClip = (p: Obj, clip: string): boolean =>
+  Array.isArray(p.clips) && p.clips.includes(clip);
+
+/**
+ * A moveClips payload when one of its clips moved since (or its start changed under it): the
+ * same call without its places. Its `by` and `tracks` are relative to where each clip is, so
+ * they need nothing: they commute with a later move. Its `indexes` are places in the tracks'
+ * clips for the old starts (an undo's inverse always carries them), and they are one list for
+ * all its clips (the schema takes one per clip or none), so they all go: each clip takes the
+ * place a move there takes (moveClips' own default: where it is on its own track, in start
+ * order on another), as `shiftedMove` drops moveClip's index (#282 review I3).
+ */
+function placelessMoves(p: Obj, clip: string): Obj {
+  if (!movesClip(p, clip) || p.indexes === undefined) return p;
+  const { indexes: _, ...rest } = p;
+  return rest;
+}
+
 const onClip =
   (fn: (p: Obj, d: number) => Obj | null): Rebase =>
   (p, clip, d) =>
@@ -125,6 +144,10 @@ export const REBASE: Readonly<Record<string, Rule>> = {
     ),
   })),
   moveClip: onClip((p, d) => shiftedMove(p, d)),
+  // the Timeline's multi-move: relative by and tracks, so a moved clip's undo keeps them and
+  // only drops the places (`placelessMoves`). Not "frameless" (its places are for the old
+  // starts) nor "mention" (every undo of a Timeline move would ask).
+  moveClips: (p, clip) => placelessMoves(p, clip),
   trimClip: onClip((p, d) => (typeof p.frame === "number" ? { ...p, frame: p.frame + d } : p)),
   restoreMembers: (p, clip, d) => {
     if (!Array.isArray(p.restore)) return p;
@@ -283,26 +306,35 @@ export const TAKES_CLIPS_OUT: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Whether every call of `calls` that names `clip` is a moveClip of it: all they do to the clip is
- * relative to where it is (its keys move with its start), so a change of its start made under
- * them (another track's undo) is followed by moving their start by the same frames
- * (`moveStartsBy`), whatever else changed.
+ * Whether every call of `calls` that names `clip` is a moveClip of it, or a moveClips moving it:
+ * all they do to the clip is relative to where it is (its keys move with its start), so a change
+ * of its start made under them (another track's undo) is followed by moving their start by the
+ * same frames (`moveStartsBy`), whatever else changed. A moveClips is relative already (`by`),
+ * so it is carried with no start to move, only its places dropped.
  */
 export function movesOnly(calls: readonly OperationCall[], clip: string): boolean {
   return calls.every(
     (c) =>
       !mentions(c.payload, clip) ||
-      (c.type === "moveClip" && isObj(c.payload) && c.payload.clip === clip),
+      (c.type === "moveClip" && isObj(c.payload) && c.payload.clip === clip) ||
+      (c.type === "moveClips" && isObj(c.payload) && movesClip(c.payload, clip)),
   );
 }
 
-/** `calls` with each moveClip of a clip in `starts` moved by its frames (`movesOnly`). */
+/** `calls` with each moveClip of a clip in `starts` moved by its frames, and each moveClips
+    moving one without its places (`movesOnly`). */
 export function moveStartsBy(
   calls: readonly OperationCall[],
   starts: ReadonlyMap<string, number>,
 ): OperationCall[] {
   return calls.map((c) => {
-    if (c.type !== "moveClip" || !isObj(c.payload)) return c;
+    if (!isObj(c.payload)) return c;
+    if (c.type === "moveClips") {
+      let p = c.payload;
+      for (const [clip, d] of starts) if (d !== 0) p = placelessMoves(p, clip);
+      return p === c.payload ? c : { ...c, payload: p };
+    }
+    if (c.type !== "moveClip") return c;
     const d = starts.get(String(c.payload.clip)) ?? 0;
     return d === 0 ? c : { ...c, payload: shiftedMove(c.payload, d) };
   });
