@@ -132,9 +132,10 @@ const clipOf = (a: AppHarness, track: number, i: number) =>
     from: number;
     duration: number;
   }>;
-/** Undo, once the change is on disk (Undo waits for the write in flight: `canUndo`, history.ts). */
-async function undo(a: AppHarness): Promise<void> {
-  await a.whenSettled();
+/** Undo, once the change is on disk (Undo waits for the write in flight: `canUndo`, history.ts).
+    `boundMs` is the wait's bound when more than one write may still be queued (whenSettled's). */
+async function undo(a: AppHarness, boundMs?: number): Promise<void> {
+  await a.whenSettled(boundMs);
   await a.ui("window.__kineticTest.api.runCommand('app.undo').then(() => 0)");
 }
 
@@ -450,8 +451,17 @@ describe("Timeline edits", () => {
     expect(await a.ui(`${pressed("held", "lock")}`)).toBe("true");
   });
 
-  it("hide and lock are one entry each, saved in project.json; Undo takes each back; nothing moves (#55)", async () => {
+  /**
+   * Hide and Lock are a project write each and Solo a `.kinetic/prefs.json` write; the open's own
+   * writes (state, the magnet's setting) may still be queued behind them, and the two Undos are two
+   * more project writes. In the slow-disk mode each takes PROJECT_WRITE_STEPS slowed steps, so the
+   * waits for them, and the test's bound, grow with them (0 extra on a normal disk).
+   */
+  it("hide and lock are one entry each, saved in project.json; Undo takes each back; nothing moves (#55)", {
+    timeout: INTEGRATION_TIMEOUT_MS + slowWritesMs(8, Number(process.env.KINETIC_SLOW_IO || 0)),
+  }, async () => {
     const a = await open();
+    const slow = await a.slowIoMs();
     const heads = () =>
       a.ui(`[...document.querySelectorAll('${TL} .k-tl-head .k-tl-name, ${TL} .k-tl-head [data-toggle]')]
         .map((e) => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].join(); })`);
@@ -468,7 +478,8 @@ describe("Timeline edits", () => {
     await shotOf(a, `${TL} .k-tl-heads`, "track-toggles-on.png");
     expect(await heads()).toEqual(before);
     // each entry lands with main's answer, after its toggle shows pressed: count once written
-    await a.whenSettled(); // the toggles' writes are done
+    // the toggles' writes are done: up to two of the open's, hide's, lock's and solo's
+    await a.whenSettled(INPUT_WAIT_MS + slowWritesMs(5, slow));
     expect(await a.ui(ENTRIES)).toBe(n0 + 2);
     const on = JSON.parse(readFileSync(join(projectDir, "project.json"), "utf8"));
     expect(on.tracks[1].hidden).toBe(true);
@@ -479,9 +490,9 @@ describe("Timeline edits", () => {
     ).toBe("off");
     await undo(a);
     await a.waitFor(`${pressed("main", "lock")} === "false"`);
-    await undo(a);
+    await undo(a, INPUT_WAIT_MS + slowWritesMs(1, slow)); // after the first undo's write
     await a.waitFor(`${pressed("over", "hide")} === "false"`);
-    await a.whenSettled(); // the undos' writes are done
+    await a.whenSettled(INPUT_WAIT_MS + slowWritesMs(1, slow)); // the second undo's write is done
     const off = JSON.parse(readFileSync(join(projectDir, "project.json"), "utf8"));
     expect(off.tracks[1].hidden).toBeUndefined();
     expect(off.tracks[0].locked).toBeUndefined();
