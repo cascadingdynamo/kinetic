@@ -7,7 +7,7 @@
  * still asking (R8). The window is a real one only on the private display or GitHub's Windows
  * runner (extra-windows.ts); elsewhere these skip.
  */
-import { cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -48,6 +48,12 @@ const RUNS = "kinetic.output.runsKept";
 const FLAG = "test.proj.flag";
 const value = (id: string) => `window.__kineticTest.settings.getValue(${JSON.stringify(id)})`;
 const PROMPT = "!!document.querySelector('[data-confirm-host] dialog[open]')";
+const EDITOR = "kinetic.editing.editorCommand";
+const EDITOR_FIELD = `[data-setting="${EDITOR}"] input[type=text]`;
+const TYPED = "kate {file}";
+/** What the ending logs when it lost or held something (main/window-app.ts endingLog). */
+const ENDING_WARNING =
+  /at quit|at the bound|before the end|before it saved|outlived|wasn't asked to save|at the end/;
 
 /** A copy of hello-short (format 2) opened in a fresh app, with a project-scope test setting
     (an extension's) in a Project tab section. */
@@ -428,3 +434,48 @@ describe.skipIf(!realExtraWindows())("Settings in its own window (#120)", () => 
 
 const TOAST_EXPORTED =
   "[...document.querySelectorAll('.k-toast-text')].some((t) => t.textContent === 'Settings exported')";
+
+describe.skipIf(!realExtraWindows())("Settings' window and the ending (Task 7)", () => {
+  /** The ending's warnings in a launch's session logs: a page that didn't save, a write still
+      running at the bound or late. None may be logged by a quit that went well. */
+  const endingWarnings = (diagnostics: string) => {
+    const dir = join(diagnostics, "logs");
+    const out: string[] = [];
+    for (const f of existsSync(dir) ? readdirSync(dir) : [])
+      for (const line of readFileSync(join(dir, f), "utf8").split("\n")) {
+        if (!line.trim()) continue;
+        const e = JSON.parse(line) as { level?: string; msg?: string };
+        if (e.level === "warn" && ENDING_WARNING.test(e.msg ?? "")) out.push(e.msg ?? "");
+      }
+    return out;
+  };
+
+  it("quit with Settings open keeps a typed value: typed, never blurred, the main window's X", async () => {
+    const profile = newProfileDir();
+    const diagnostics = mkdtempSync(join(tmpdir(), "kinetic-settings-quit-diag-"));
+    temps.push(profile, diagnostics);
+    app = await launchApp({ size: [900, 650], userDataDir: profile, diagnosticsDir: diagnostics });
+    const s = await openSettingsOn(app, EDITOR);
+    await clickOn(s, EDITOR_FIELD);
+    typeText(s, TYPED);
+    await s.waitFor(
+      `document.querySelector('${EDITOR_FIELD}').value === ${JSON.stringify(TYPED)}`,
+      {
+        label: "the command typed",
+      },
+    );
+    // never blurred, never Enter: only the ending can save it
+    expect(await s.ui(`document.activeElement === document.querySelector('${EDITOR_FIELD}')`)).toBe(
+      true,
+    );
+    expect(await app.ui(value(EDITOR))).toBe("");
+    const a = app;
+    app = undefined;
+    await a.closeToQuit();
+    expect(endingWarnings(diagnostics)).toEqual([]);
+    app = await launchApp({ size: [900, 650], userDataDir: profile });
+    expect(await app.ui(value(EDITOR))).toBe(TYPED);
+    // the ending closed Settings without its question, and nothing reopens it
+    expect(await app.windows()).toEqual([]);
+  });
+});
