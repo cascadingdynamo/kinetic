@@ -4,11 +4,24 @@
  * the system's focus from another's (a menu in Settings closing by itself, keys lost).
  */
 import { type ChildProcess, spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
-import { ownDisplayEnv, ownDisplayPlan, tiedToOwner } from "../integration/own-display.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  keptUpTo,
+  ownDisplayEnv,
+  ownDisplayPlan,
+  tiedToOwner,
+} from "../integration/own-display.js";
 
 const KWIN = {
   KINETIC_VDISPLAY_KIND: "kwin",
@@ -71,6 +84,20 @@ describe("a test file's own display", () => {
   });
 });
 
+describe("what the display says while starting (review m5)", () => {
+  it("is kept up to a bound, and nothing more once it is stopped", () => {
+    const said = keptUpTo(10);
+    said.add("12345");
+    said.add("67890abc");
+    expect(said.text()).toBe("1234567890");
+    const more = keptUpTo(100);
+    more.add("starting\n");
+    more.stop();
+    more.add("a line a minute for as long as the file runs\n");
+    expect(more.text()).toBe("starting\n");
+  });
+});
+
 /**
  * The display ends with the test file's process however that ends: vitest ends its workers
  * without running their exit handlers, and a display left running held ~70 MB each until the
@@ -120,6 +147,43 @@ describe.skipIf(process.platform === "win32")("the display is tied to its owner"
     expect(existsSync(socket)).toBe(false);
     expect(existsSync(`${socket}.lock`)).toBe(false);
   });
+
+  /** The processes that hold `link` (a "pipe:[n]" fd link) open, from /proc. */
+  const holders = (link: string) => {
+    const pids: number[] = [];
+    for (const pid of readdirSync("/proc").filter((x) => /^\d+$/.test(x))) {
+      let fds: string[] = [];
+      try {
+        fds = readdirSync(`/proc/${pid}/fd`);
+      } catch {
+        continue; // gone, or not ours to read
+      }
+      for (const fd of fds) {
+        try {
+          if (readlinkSync(`/proc/${pid}/fd/${fd}`) === link) {
+            pids.push(Number(pid));
+            break;
+          }
+        } catch {}
+      }
+    }
+    return pids;
+  };
+
+  it.skipIf(!existsSync("/proc/self/fd"))(
+    "a display that ends by itself leaves no watcher holding the tie (review m5)",
+    async () => {
+      // up long enough for the watcher to be reading the tie, then it ends by itself
+      const tied = tiedToOwner("sh", ["-c", "sleep 0.5; echo up"], "");
+      const child = spawn(tied.command, tied.args, { stdio: ["pipe", "pipe", "ignore"] });
+      started.push(child);
+      const tie = readlinkSync(`/proc/${child.pid}/fd/0`);
+      child.stdout.resume();
+      await new Promise<void>((r) => child.once("exit", () => r()));
+      // the shell is gone; nothing it started still reads the tie (review m5 asked after its cat)
+      await vi.waitFor(() => expect(holders(tie)).toEqual([]), { timeout: 2_000 });
+    },
+  );
 
   it("ends when the owner is killed outright (no exit handler runs)", async () => {
     const dir = tempDir();

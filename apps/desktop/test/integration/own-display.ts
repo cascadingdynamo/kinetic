@@ -77,6 +77,8 @@ export function tiedToOwner(
     // a job started with & reads /dev/null, so the tie is kept on fd 4 for the watcher
     "exec 4<&0",
     '"$@" </dev/null 4<&- & d=$!',
+    // the watcher; a display that ends first leaves its cat to the tie's end: Node closes a
+    // child's stdin as the child (this shell) exits, so the cat reads its end and goes
     '(cat <&4 >/dev/null; kill "$d" 2>/dev/null) & w=$!',
     "exec 4<&-",
     'wait "$d"',
@@ -88,6 +90,26 @@ export function tiedToOwner(
 
 /** How long the display may take to start before the launch fails (a hang bound). */
 const START_MS = 10_000;
+/** How much of what the display says while starting is kept for a failure's message. */
+const ERR_KEEP = 4_000;
+
+/**
+ * Text kept up to `limit` characters, and none after `stop()` (review m5: a display's stderr was
+ * kept whole for as long as its file ran). Pure.
+ */
+export function keptUpTo(limit: number): { add(s: string): void; stop(): void; text(): string } {
+  let kept = "";
+  let stopped = false;
+  return {
+    add(s) {
+      if (!stopped && kept.length < limit) kept += s.slice(0, limit - kept.length);
+    },
+    stop() {
+      stopped = true;
+    },
+    text: () => kept,
+  };
+}
 
 const connects = (path: string) =>
   new Promise<boolean>((resolve) => {
@@ -112,27 +134,38 @@ async function start(): Promise<Record<string, string>> {
   const child: ChildProcess = spawn(tied.command, tied.args, {
     stdio: ["pipe", "ignore", "pipe", ...(plan.kind === "xvfb" ? (["pipe"] as const) : [])],
   });
-  let err = "";
-  child.stderr?.on("data", (d: Buffer) => {
-    err += d.toString();
-  });
+  // what it says while starting, for the failure; no longer kept once it is up
+  const said = keptUpTo(ERR_KEEP);
+  const collect = (d: Buffer) => said.add(d.toString());
+  child.stderr?.on("data", collect);
+  const up = (env: Record<string, string>) => {
+    said.stop();
+    child.stderr?.off("data", collect);
+    child.stderr?.resume();
+    return env;
+  };
   let gone = false;
   child.once("exit", () => {
     gone = true;
   });
   child.once("error", (e) => {
-    err += String(e);
+    said.add(String(e));
     gone = true;
   });
   // it goes with this file's process: the tie closes when the process ends (tiedToOwner)
-  const failed = () => new Error(`this test file's own display did not start: ${err.trim()}`);
+  const failed = () =>
+    new Error(`this test file's own display did not start: ${said.text().trim()}`);
   if (plan.kind === "xvfb") {
     const fd3 = child.stdio[3];
     if (!fd3) throw failed();
     const said = await new Promise<string>((resolve, reject) => {
       let out = "";
       // timing-budget: a hang bound for a server that never starts, not a speed claim
-      const t = setTimeout(() => reject(failed()), START_MS);
+      const t = setTimeout(() => {
+        // the server never said its display: end it (its tie) rather than leave it starting
+        child.stdin?.end();
+        reject(failed());
+      }, START_MS);
       fd3.on("data", (d: Buffer) => {
         out += d.toString();
         if (out.includes("\n")) {
@@ -145,13 +178,13 @@ async function start(): Promise<Record<string, string>> {
         reject(failed());
       });
     });
-    return ownDisplayEnv(plan, said);
+    return up(ownDisplayEnv(plan, said));
   }
   const path = join(runtime, plan.socket);
   const until = Date.now() + START_MS;
   // timing-budget: a hang bound for a compositor that never starts, not a speed claim
   while (Date.now() < until && !gone) {
-    if (await connects(path)) return ownDisplayEnv(plan, "");
+    if (await connects(path)) return up(ownDisplayEnv(plan, ""));
     await new Promise((r) => setTimeout(r, 50)); // wait-loop
   }
   child.stdin?.end();
