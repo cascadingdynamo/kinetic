@@ -459,7 +459,11 @@ describe("New Project: while it creates", () => {
     await a.settle();
     expect(await a.ui(OPEN)).toBe(true);
     expect(await a.ui("!!document.querySelector('[data-start-screen]')")).toBe(true);
-    await a.waitFor(`!${DIALOG}`, { label: "the dialog closed once the project opened" });
+    // the dialog closes once the project is made and open: an open's bound, not an input's
+    await a.waitFor(`!${DIALOG}`, {
+      label: "the dialog closed once the project opened",
+      timeoutMs: OPEN_WAIT_MS,
+    });
     await a.waitFor("!document.querySelector('[data-start-screen]')", {
       label: "the project is open",
     });

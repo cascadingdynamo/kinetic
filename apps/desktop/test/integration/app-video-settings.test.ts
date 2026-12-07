@@ -15,9 +15,11 @@ import {
   ANIMATIONS_DONE,
   type AppHarness,
   clickOn,
+  INPUT_WAIT_MS,
   launchApp,
   needsFullSize,
   press,
+  slowWritesMs,
 } from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
 
@@ -304,7 +306,8 @@ describe("Video settings in Settings", () => {
     press(a, "Up");
     for (const ch of "50") press(a, ch);
     press(a, "Enter");
-    await a.whenSettled();
+    // two project writes, one after the other (the step's and the typed value's)
+    await a.whenSettled(INPUT_WAIT_MS + slowWritesMs(2, await a.slowIoMs()));
     expect(settingsIn(file).fps).toBe(50);
     // one Ctrl+Z takes back the typed value only: the step stays
     await closeAndUndo(a);
