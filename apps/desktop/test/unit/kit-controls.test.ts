@@ -813,11 +813,16 @@ describe("mixed values (several clips, different values: review C1, I2 A)", () =
     expect(html).toContain('value=""');
   });
 
-  it("a switch says mixed, on neither side", () => {
-    const html = renderToStaticMarkup(
+  it("a switch says mixed, on neither side: a checkbox while mixed (review R2)", () => {
+    // ARIA 1.2 has no mixed switch (it is read as off); a checkbox's mixed is read as such
+    const mixed = renderToStaticMarkup(
       h(Toggle, { label: u("Loop"), checked: false, mixed: true, onChange: () => {} }),
     );
-    expect(html).toContain('aria-checked="mixed"');
+    expect(mixed).toMatch(/<button type="button" role="checkbox" aria-checked="mixed"/);
+    const on = renderToStaticMarkup(
+      h(Toggle, { label: u("Loop"), checked: true, onChange: () => {} }),
+    );
+    expect(on).toMatch(/<button type="button" role="switch" aria-checked="true"/);
   });
 
   it("a select shows the mixed mark as an entry that can't be chosen", () => {

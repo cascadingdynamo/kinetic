@@ -2,8 +2,9 @@
  * Toggle: an on/off setting that applies at once (role="switch"). Space or click flips it.
  * `labelledBy` names it by an element outside it (a settings row's label column): the switch
  * then shows only its track, and `describedBy` adds descriptions (ids) of its own. `mixed`
- * (several clips, on and off) says so (`aria-checked="mixed"`, the thumb in the middle); a click
- * turns them all on.
+ * (several clips, on and off) says so: the thumb in the middle, and a checkbox to assistive tech
+ * while mixed (`role="checkbox"`, `aria-checked="mixed"`), since ARIA has no mixed switch (one is
+ * read as off; review R2). A click turns them all on, and it is a switch again.
  */
 import type { Text } from "./text.js";
 
@@ -29,11 +30,14 @@ export function Toggle({
   labelledBy,
   describedBy,
 }: ToggleProps) {
+  // a checkbox while mixed: ARIA has no mixed switch (review R2)
+  const state = mixed
+    ? ({ role: "checkbox", "aria-checked": "mixed" } as const)
+    : ({ role: "switch", "aria-checked": checked } as const);
   return (
     <button
       type="button"
-      role="switch"
-      aria-checked={mixed ? "mixed" : checked}
+      {...state}
       className="k-toggle"
       disabled={disabled}
       aria-labelledby={labelledBy}

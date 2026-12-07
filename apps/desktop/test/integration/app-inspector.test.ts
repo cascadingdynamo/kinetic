@@ -302,9 +302,12 @@ export default defineComponent<{ on: boolean; mode: string; font: string }>({
       `[...document.querySelectorAll('${section("inspector.content")} .k-insp-row--named')].find((r) => r.querySelector(".k-insp-name")?.textContent.toLowerCase() === ${JSON.stringify(name.toLowerCase())})`;
     await a.waitFor(`!!${row("Font")}`, { label: "the Flag's rows" });
     // neither clip's value: the switch says mixed, the choices show the mark
-    expect(
-      await a.ui(`${row("On")}.querySelector('[role="switch"]').getAttribute("aria-checked")`),
-    ).toBe("mixed");
+    // a checkbox while mixed: a mixed switch would be read as off (R2)
+    const ON = `${row("On")}.querySelector(".k-toggle")`;
+    expect(await a.ui(`[${ON}.getAttribute("role"), ${ON}.getAttribute("aria-checked")]`)).toEqual([
+      "checkbox",
+      "mixed",
+    ]);
     for (const name of ["Mode", "Font"])
       expect(
         await a.ui(
@@ -330,10 +333,14 @@ export default defineComponent<{ on: boolean; mode: string; font: string }>({
     await choose("Font", "inter");
     expect(propsOf(file, ["f1", "f2"]).map((p) => p.font)).toEqual(["inter", "inter"]);
     const n = await entries();
-    await clickOn(a, { js: `${row("On")}.querySelector('[role="switch"]')` });
+    await clickOn(a, { js: ON });
     await a.waitFor(`${T}.history.entries().length === ${n + 1}`, { label: "On: one entry" });
     await a.whenSettled();
-    // a mixed switch turns them all on; nothing else moves
+    // a mixed switch turns them all on, a switch again; nothing else moves
+    expect(await a.ui(`[${ON}.getAttribute("role"), ${ON}.getAttribute("aria-checked")]`)).toEqual([
+      "switch",
+      "true",
+    ]);
     expect(propsOf(file, ["f1", "f2"])).toEqual([
       { on: true, mode: "b", font: "inter" },
       { on: true, mode: "b", font: "inter" },
