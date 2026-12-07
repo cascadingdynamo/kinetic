@@ -355,6 +355,30 @@ describe("gestures", () => {
     expect(assigns[0]?.index).toBeLessThan(at + end);
   });
 
+  it("a preview a lock refuses names the track, and shows nothing (#55)", async () => {
+    await h.applyOp({ type: "setTrackMeta", payload: { track: "t1", locked: true } }, "you");
+    const g = h.beginGesture();
+    expect(h.previewGesture(g, [move("c2", 40)])).toBe("t1");
+    expect(clip(shown(), "c2").from).toBe(20);
+    h.cancelGesture(g);
+    await h.applyOp({ type: "setTrackMeta", payload: { track: "t1", locked: false } }, "you");
+    const g2 = h.beginGesture();
+    expect(h.previewGesture(g2, [move("c2", 40)])).toBeUndefined();
+    h.cancelGesture(g2);
+  });
+
+  it("a change main refuses for a lock says the track and the lock, and tells its listeners (#55)", async () => {
+    const heard: string[] = [];
+    const off = h.onTrackLockRefused((t) => heard.push(t));
+    refuseNext = { key: "project.write.trackLocked", track: "t1", name: "One" } as never;
+    expect(await h.applyBatch([move("c2", 40)], { by: "you" })).toBe(false);
+    expect(heard).toEqual(["t1"]);
+    expect(store.useStore.getState().toasts.at(-1)?.text).toBe(
+      "Couldn't apply “Move Clip”: track “One” is locked. Turn off the track's lock, then try again.",
+    );
+    off();
+  });
+
   it("100 previews give one write and one entry", async () => {
     const g = h.beginGesture();
     for (let i = 1; i <= 100; i++) {

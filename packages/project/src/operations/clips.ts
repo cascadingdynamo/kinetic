@@ -136,8 +136,21 @@ export function lockedProblem(t: Track): Refusal | null {
     ? {
         code: "track.locked",
         message: `Track "${trackName(t)}" is locked. Unlock it to change its clips.`,
+        // the call that unlocks it: an agent runs it (or asks first); the app reads the track
+        // from it to show its lock toggle as the cause (`lockedTrackOfRefusal`)
+        accepted: { type: "setTrackMeta", payload: { track: t.id, locked: false } },
       }
     : null;
+}
+
+/**
+ * The id of the track whose lock refused a change (a `track.locked` refusal, the shared lock
+ * rule's), or undefined for any other refusal. The one reader of that refusal's shape.
+ */
+export function lockedTrackOfRefusal(r: Refusal): string | undefined {
+  if (r.code !== "track.locked" || !isObj(r.accepted)) return undefined;
+  const payload = r.accepted.payload;
+  return isObj(payload) && typeof payload.track === "string" ? payload.track : undefined;
 }
 
 /**

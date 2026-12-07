@@ -469,6 +469,8 @@ describe("applyCalls", () => {
         at: "[1]",
         code: "track.locked",
         message: 'Track "Locked" is locked. Unlock it to change its clips.',
+        // the call that unlocks it, for the agent to run or ask about (#55)
+        accepted: { type: "setTrackMeta", payload: { track: "locked", locked: false } },
       },
     });
     expect(readFileSync(file(), "utf8")).toBe(TEXT);

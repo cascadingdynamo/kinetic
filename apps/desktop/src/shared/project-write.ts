@@ -40,6 +40,9 @@ export type ProjectWriteProblem =
   | { key: "project.write.undoImpossible"; id: string }
   /** Any other refusal (a bad id, a value too large): the reason is in Output. */
   | { key: "project.write.refused" }
+  /** The change would touch a clip of a locked track (the shared lock rule, #55): `track` is the
+      track's id (the page shows that track's lock toggle as the cause), `name` its name. */
+  | { key: "project.write.trackLocked"; track: string; name: string }
   /** An older project's first change: its upgrade to the current format couldn't be written,
       so nothing was (the reason is in Output). */
   | { key: "project.write.upgradeFailed" }
@@ -93,6 +96,16 @@ const KEPT = new Set<ProjectWriteProblem["key"]>([
 /** True when the page keeps a change main couldn't write for this problem (a disk error):
     nothing was wrong with the change, the disk refused it. */
 export const keepsChange = (p: ProjectWriteProblem): boolean => KEPT.has(p.key);
+
+/**
+ * True when the change itself was refused (a bad value, a locked track, an undo that couldn't be
+ * written back), not the file or the disk: a kept change refused so on Retry is dropped, and
+ * `kinetic apply` names the refused call.
+ */
+export const refusesChange = (p: ProjectWriteProblem): boolean =>
+  p.key === "project.write.refused" ||
+  p.key === "project.write.trackLocked" ||
+  p.key === "project.write.undoImpossible";
 
 /** The problem a key names (a rejected call's message), or undefined for any other text. */
 export function projectWriteProblemOf(key: string): ProjectWriteProblem | undefined {
@@ -163,6 +176,14 @@ export function projectWriteParts(
       };
     case "project.write.refused":
       return { what: saveWhat(), fix: t("project.write.refused.fix") };
+    case "project.write.trackLocked":
+      return {
+        what:
+          change === undefined
+            ? t("project.write.trackLocked.what", { track: p.name })
+            : t("project.write.trackLockedNamed.what", { name: change, track: p.name }),
+        fix: t("project.write.trackLocked.fix"),
+      };
     case "project.write.upgradeFailed":
       return { what: saveWhat(), fix: t("project.write.upgradeFailed.fix") };
     case "project.write.backupFailed":

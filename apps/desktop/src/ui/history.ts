@@ -41,6 +41,7 @@
  */
 import {
   createOperationContext,
+  lockedTrackOfRefusal,
   type OperationCall,
   type ProjectDoc,
   recordingContext,
@@ -63,6 +64,7 @@ import {
   keepsChange,
   type ProjectWriteProblem,
   projectWriteText,
+  refusesChange,
 } from "../shared/project-write.js";
 import { type StringKey, t } from "../shared/strings/index.js";
 import {
@@ -197,6 +199,7 @@ let latestWrite = 0;
 let queue: Promise<unknown> = Promise.resolve();
 const listeners = new Set<() => void>();
 const appliedListeners = new Set<(call: OperationCall) => void>();
+const lockListeners = new Set<(track: string) => void>();
 let chooser: ConflictChooser = async () => false;
 /** The props the open project's components declare (the Preview's worker), as main has them. */
 let components: ComponentTable | null = null;
@@ -222,6 +225,8 @@ type Gesture = {
   calls: OperationCall[];
   ids: string[];
   onCancel?: (() => void) | undefined;
+  /** The track whose lock refuses the preview now (`previewGesture`), if one does. */
+  refused?: string | undefined;
 };
 let gesture: Gesture | undefined;
 let nextGesture = 1;
@@ -313,10 +318,14 @@ function top(): ProjectDoc | undefined {
 
 /** `doc` with the gesture's preview on it, made with the gesture's own ids. */
 function withGesture(doc: ProjectDoc | undefined): ProjectDoc | undefined {
+  if (gesture) gesture.refused = undefined;
   if (!doc || !gesture || gesture.calls.length === 0) return doc;
   const rec = recordingContext(seededContext(ctx(), gesture.ids));
   const r = runOnDoc(doc, gesture.calls, rec.ctx);
-  if ("problem" in r) return doc;
+  if ("problem" in r) {
+    gesture.refused = lockedTrackOfRefusal(r.refusal);
+    return doc;
+  }
   // the first preview's ids, kept: later ones reuse them, then any new ones it made
   gesture.ids = rec.ids;
   return r.doc;
@@ -418,6 +427,9 @@ async function write(
       return { kept: r.problem };
     }
     if (mine === era) settle(p, false);
+    // a lock refused it: the track's lock toggle is shown as the cause (#55)
+    if (r.problem.key === "project.write.trackLocked" && mine === era)
+      notifyAll(lockListeners, "track lock refused", r.problem.track);
     // a refused change is named as its row would be; an undo's or redo's calls name nothing
     sayWriteProblem(
       r.problem,
@@ -589,12 +601,6 @@ function keep(u: Unsaved): void {
   changed();
 }
 
-/** A refusal about the change itself (a bad value, an undo that couldn't be written back): a
-    kept change refused so on Retry is dropped. Any other refusal is about the file or the disk,
-    and keeps every kept change for the next Retry. */
-const refusesChange = (p: ProjectWriteProblem): boolean =>
-  p.key === "project.write.refused" || p.key === "project.write.undoImpossible";
-
 /** The values a kept change sets (from the page's own run of it); none when the page couldn't run
     it. */
 const keptTouched = (u: Unsaved): Touched[] =>
@@ -763,11 +769,16 @@ function endGestureFirst(): void {
   g.onCancel?.();
 }
 
-/** Shows `calls` (the whole gesture so far, from its start) without writing anything. */
-export function previewGesture(id: GestureId, calls: OperationCall[]): void {
-  if (gesture?.id !== id) return;
+/**
+ * Shows `calls` (the whole gesture so far, from its start) without writing anything. Returns the
+ * id of the track whose lock refuses them (the shared lock rule, run on the page's copy), so a
+ * drag can show the lock as the cause while it lasts; undefined when no lock does.
+ */
+export function previewGesture(id: GestureId, calls: OperationCall[]): string | undefined {
+  if (gesture?.id !== id) return undefined;
   gesture.calls = calls;
   show();
+  return gesture.refused;
 }
 
 /** Ends the gesture with one write of its last preview (nothing when it never moved). */
@@ -1106,6 +1117,16 @@ export function subscribeHistory(fn: () => void): Unregister {
  * Calls `fn` with each call main has just written (a change, an undo or a redo), before the file
  * watcher's reload arrives: the settings runtime shows a pref's new value at once.
  */
+/**
+ * Calls `fn` with a track's id each time main refuses a change because that track is locked (a
+ * Timeline drag, a key, an Inspector field, an extension: every page change goes through here),
+ * so the track's lock toggle can be shown as the cause. Returns the stop.
+ */
+export function onTrackLockRefused(fn: (track: string) => void): Unregister {
+  lockListeners.add(fn);
+  return () => lockListeners.delete(fn);
+}
+
 export function onOperationApplied(fn: (call: OperationCall) => void): Unregister {
   appliedListeners.add(fn);
   return () => appliedListeners.delete(fn);

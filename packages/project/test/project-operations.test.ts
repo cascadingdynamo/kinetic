@@ -8,8 +8,10 @@ import { BUILTIN_MODIFIERS } from "@kinetic/engine";
 import { describe, expect, it } from "vitest";
 import {
   addAsset,
+  applyBatch,
   applyOperation,
   getOperation,
+  lockedTrackOfRefusal,
   muteCheck,
   operationTypes,
   type ProjectDoc,
@@ -509,6 +511,35 @@ describe("a locked track", () => {
       });
     });
   }
+
+  it("names the track and gives the call that unlocks it, in a batch too (#55)", () => {
+    const one = applyOperation(
+      doc(),
+      { type: "removeClip", payload: { clip: "c3" } },
+      testContext(),
+    );
+    expect(one).toMatchObject({
+      refusal: {
+        code: "track.locked",
+        accepted: { type: "setTrackMeta", payload: { track: "t2", locked: false } },
+      },
+    });
+    if (!("refusal" in one)) throw new Error("not refused");
+    expect(lockedTrackOfRefusal(one.refusal)).toBe("t2");
+    const batch = applyBatch(
+      doc(),
+      [
+        { type: "moveClip", payload: { clip: "c1", from: 0 } },
+        { type: "removeClip", payload: { clip: "c3" } },
+      ],
+      testContext(),
+    );
+    if (!("refusal" in batch)) throw new Error("not refused");
+    expect(lockedTrackOfRefusal(batch.refusal)).toBe("t2");
+    expect(lockedTrackOfRefusal({ code: "clip.notFound", message: "x" })).toBeUndefined();
+    // a malformed accepted (a hand-made refusal) names no track
+    expect(lockedTrackOfRefusal({ code: "track.locked", message: "x" })).toBeUndefined();
+  });
 
   it("refuses a clip moved onto it", () => {
     const r = applyOperation(
