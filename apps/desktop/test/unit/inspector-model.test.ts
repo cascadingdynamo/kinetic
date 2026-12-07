@@ -87,6 +87,8 @@ describe("shownUnit", () => {
     expect(shownUnit("percent")).toEqual({ unit: "%", factor: 1 });
     expect(shownUnit("fraction 0–1")).toEqual({ unit: "%", factor: 100 });
     expect(shownUnit("frames")).toEqual({ unit: "fr", factor: 1 });
+    // a multiplier shows its mark, as a scale's percent does (#277 M7)
+    expect(shownUnit("multiplier")).toEqual({ unit: "×", factor: 1 });
     expect(shownUnit(undefined)).toEqual({ unit: undefined, factor: 1 });
   });
 });

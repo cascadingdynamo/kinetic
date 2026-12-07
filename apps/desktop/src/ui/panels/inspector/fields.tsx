@@ -50,6 +50,7 @@ import {
   valueAtFrame,
   withMember,
 } from "./inspector-model.js";
+import { clipsOwner, useMenuFor } from "./menu-for.js";
 import { indexPath } from "./modifiers-model.js";
 
 /** What every row reads: the selected clips, the playhead and the project's findings. */
@@ -569,7 +570,7 @@ function ListItems({
   lists: readonly unknown[];
   change: (c: ListChange) => void;
 }) {
-  const [menu, setMenu] = useState<{ at: MenuAt; i: number } | null>(null);
+  const [menu, setMenu] = useMenuFor<{ at: MenuAt; i: number }>(clipsOwner(ctx.clips));
   const item = def.item;
   if (!item) return null;
   const first = Array.isArray(lists[0]) ? lists[0] : [];
@@ -659,6 +660,7 @@ const UNIT_TEXT = {
   px: () => t("inspector.unit.px"),
   "°": () => t("inspector.unit.deg"),
   "%": () => t("inspector.unit.percent"),
+  "×": () => t("inspector.unit.times"),
   fr: () => t("inspector.unit.frames"),
   fps: () => t("inspector.unit.fps"),
 } as const;

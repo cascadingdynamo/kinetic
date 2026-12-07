@@ -876,6 +876,20 @@ export default defineComponent<{ on: boolean; mode: string; font: string }>({
       expect(last).toMatchObject({ by: "you" });
     });
 
+    it("an open Add Modifier menu closes when another clip is selected (#277 M13)", async () => {
+      const { a } = await openCopy(withModifiers);
+      await select(a, ["underline"]);
+      const add = `${MODS} .k-insp-modadd button`;
+      await a.waitFor(`!!document.querySelector('${add}')`, { label: "Add Modifier" });
+      await clickIn(a, add);
+      await a.waitFor(`!!document.querySelector('[role="menu"]')`, { label: "the list" });
+      // an agent (or the Timeline) selects another clip while the menu is open: it would add
+      // to that clip, so it closes
+      await select(a, ["cap1"]);
+      await a.waitFor(`!document.querySelector('[role="menu"]')`, { label: "the menu closed" });
+      expect(await a.ui(`!!document.querySelector('${add}')`)).toBe(true);
+    });
+
     it("Add Modifier opens with a find field; typing narrows the list, Enter adds the first (I9)", async () => {
       const { a, file } = await openCopy(withModifiers);
       await select(a, ["underline"]);

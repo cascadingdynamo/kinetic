@@ -233,6 +233,11 @@ export const inspector = {
     slot: "label",
     note: "Unit after an Inspector number: percent.",
   },
+  "inspector.unit.times": {
+    text: "×",
+    slot: "label",
+    note: "Unit after an Inspector number: a multiplier (1.2× the size).",
+  },
   "inspector.unit.seconds": {
     text: "s",
     slot: "label",

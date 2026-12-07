@@ -303,7 +303,8 @@ function badges(
 const memberOf = (root: unknown, k: string): unknown =>
   typeof root === "object" && root !== null ? (root as Record<string, unknown>)[k] : undefined;
 
-/** Registers the five; returns the function that removes them. */
+/** Registers the five; returns the function that removes them. Each title is read when the
+    section is drawn (`titleOf`), so it follows the language shown then (#277 M11). */
 export function registerBuiltInInspectorSections(api: KineticApi): () => void {
   const offs = [
     registerInspectorSection({
@@ -315,6 +316,7 @@ export function registerBuiltInInspectorSections(api: KineticApi): () => void {
       component: ClipSection,
       api,
       host: {
+        titleOf: () => t("inspector.section.clip"),
         badgesOf: (s) =>
           badges(s, () => ["name", "from", "duration"].map((k) => ({ path: [k], raw: null }))),
       },
@@ -328,6 +330,7 @@ export function registerBuiltInInspectorSections(api: KineticApi): () => void {
       component: TransformSection,
       api,
       host: {
+        titleOf: () => t("inspector.section.transform"),
         badgesOf: (s) =>
           badges(s, (x) =>
             TRANSFORM_FIELDS.map((f) => ({
@@ -366,6 +369,7 @@ export function registerBuiltInInspectorSections(api: KineticApi): () => void {
       component: AudioSection,
       api,
       host: {
+        titleOf: () => t("inspector.section.audio"),
         badgesOf: (s) =>
           badges(s, () => ["volume", "asset"].map((k) => ({ path: [k], raw: null }))),
       },
@@ -383,6 +387,7 @@ export function registerBuiltInInspectorSections(api: KineticApi): () => void {
       component: ModifiersSection,
       api,
       host: {
+        titleOf: () => t("inspector.section.modifiers"),
         badgesOf: (s) =>
           badges(s, (x) =>
             modifierSectionsOf(x).flatMap((m) =>

@@ -78,7 +78,7 @@ export function valueAtFrame(
 /** How a unit word (`PropMeta.unit`, `UNIT_WORDS`) shows in a field's unit slot: a short mark,
     and the factor from the stored value to the shown one (a fraction shows as a percentage). */
 export function shownUnit(word: string | undefined): {
-  unit: "px" | "°" | "%" | "fr" | "fps" | undefined;
+  unit: "px" | "°" | "%" | "×" | "fr" | "fps" | undefined;
   factor: number;
 } {
   switch (word) {
@@ -90,6 +90,8 @@ export function shownUnit(word: string | undefined): {
       return { unit: "%", factor: 1 };
     case "fraction 0–1":
       return { unit: "%", factor: 100 };
+    case "multiplier":
+      return { unit: "×", factor: 1 };
     case "frames":
       return { unit: "fr", factor: 1 };
     case "frames per second":

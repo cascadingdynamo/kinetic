@@ -495,6 +495,10 @@ export const LINT_OPT_OUTS: LintOptOuts = {
     rule: "no-words",
     reason: "A unit symbol (%) after an Inspector number, like kit.colorField.alphaUnit.",
   },
+  "inspector.unit.times": {
+    rule: "no-words",
+    reason: "A unit symbol (×) after an Inspector number, like kit.colorField.alphaUnit.",
+  },
   "checks.row.name": {
     rule: "no-words",
     reason:

@@ -11,7 +11,7 @@
  * own list, so several clips have no list in common.
  */
 import { modifierTypes } from "@kinetic/engine";
-import { useId, useState } from "react";
+import { useId } from "react";
 import { t } from "../../../shared/strings/index.js";
 import type { ApiSection } from "../../extension-api/index.js";
 import { MoreIcon, PlusIcon } from "../../look/icons.js";
@@ -27,6 +27,7 @@ import { modifierWords } from "../../prop-words.js";
 import { type MenuAt, type RowContext, under, ValueRows } from "./fields.js";
 import { inspectorFolds } from "./fold-memory.js";
 import { commitCalls } from "./inspector-edit.js";
+import { clipsOwner, useMenuFor } from "./menu-for.js";
 import {
   addCall,
   enableCall,
@@ -62,7 +63,7 @@ function ModifierBlock({
 }) {
   const bodyId = useId();
   const nameId = useId();
-  const [menu, setMenu] = useState<At | null>(null);
+  const [menu, setMenu] = useMenuFor<At>(clipsOwner(ctx.clips));
   const kind = modifierFoldKey(m.type);
   const key = blockFoldKey(clip, m.id);
   const open = !inspectorFolds.folded(key, kind);
@@ -151,7 +152,7 @@ export function ModifiersBody({
   /** The clip's modifier sections (`clipSectionsOf`), by modifier id. */
   sections: readonly ApiSection[];
 }) {
-  const [adding, setAdding] = useState<At | null>(null);
+  const [adding, setAdding] = useMenuFor<At>(clipsOwner(ctx.clips));
   const only = ctx.clips[0];
   if (!only) return null;
   const clip = only.clip.id;
