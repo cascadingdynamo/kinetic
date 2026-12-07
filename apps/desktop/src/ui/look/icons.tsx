@@ -370,6 +370,57 @@ export function LockIcon({ size }: IconProps) {
   );
 }
 
+/** Shown (a track drawn; Hide Track while off): an eye. */
+export function EyeIcon({ size }: IconProps) {
+  return (
+    <Svg size={size}>
+      <path d="M1.5 8s2.5-4.5 6.5-4.5S14.5 8 14.5 8s-2.5 4.5-6.5 4.5S1.5 8 1.5 8z" />
+      <circle cx="8" cy="8" r="2" />
+    </Svg>
+  );
+}
+
+/** Heard (an audio track that plays; Mute Track while off): a speaker with its sound. */
+export function SpeakerIcon({ size }: IconProps) {
+  return (
+    <Svg size={size}>
+      <path d="M2.5 6h2.5l3.5-3v10L5 10H2.5z" />
+      <path d="M11 5.5a3.5 3.5 0 0 1 0 5M12.75 3.75a6 6 0 0 1 0 8.5" />
+    </Svg>
+  );
+}
+
+/** Hidden (a track not drawn): an eye, struck through. */
+export function EyeOffIcon({ size }: IconProps) {
+  return (
+    <Svg size={size}>
+      <path d="M1.5 8s2.5-4.5 6.5-4.5S14.5 8 14.5 8s-2.5 4.5-6.5 4.5S1.5 8 1.5 8z" />
+      <circle cx="8" cy="8" r="2" />
+      <path d="M2.5 13.5l11-11" />
+    </Svg>
+  );
+}
+
+/** Muted (an audio track not heard): a speaker, crossed out. */
+export function SpeakerOffIcon({ size }: IconProps) {
+  return (
+    <Svg size={size}>
+      <path d="M2.5 6h2.5l3.5-3v10L5 10H2.5z" />
+      <path d="M11 6l3.5 4M14.5 6L11 10" />
+    </Svg>
+  );
+}
+
+/** Solo (only this track plays): headphones. */
+export function SoloIcon({ size }: IconProps) {
+  return (
+    <Svg size={size}>
+      <path d="M2.5 11V8.5a5.5 5.5 0 0 1 11 0V11" />
+      <path d="M2.5 10h2.5v3.5H2.5zM11 10h2.5v3.5H11z" />
+    </Svg>
+  );
+}
+
 /** Selected (the Timeline's count of selected clips): a box drawn in corners, as a marquee. */
 export function SelectionIcon({ size }: IconProps) {
   return (

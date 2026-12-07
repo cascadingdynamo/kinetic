@@ -50,6 +50,7 @@ import {
   clashesWith,
   createOperationContext,
   isShiftMarker,
+  lockedTrackOfRefusal,
   mergeTouched,
   moveStartsBy,
   movesOnly,
@@ -80,6 +81,7 @@ import {
   keepsChange,
   type ProjectWriteProblem,
   projectWriteText,
+  refusesChange,
 } from "../shared/project-write.js";
 import { type StringKey, t } from "../shared/strings/index.js";
 import {
@@ -318,6 +320,7 @@ let latestWrite = 0;
 let queue: Promise<unknown> = Promise.resolve();
 const listeners = new Set<() => void>();
 const appliedListeners = new Set<(call: OperationCall) => void>();
+const lockListeners = new Set<(track: string) => void>();
 const editingListeners = new Set<(e: Editing) => void>();
 let chooser: ConflictChooser = async () => false;
 
@@ -353,6 +356,8 @@ type Gesture = {
   calls: OperationCall[];
   ids: string[];
   onCancel?: (() => void) | undefined;
+  /** The track whose lock refuses the preview now (`previewGesture`), if one does. */
+  refused?: string | undefined;
 };
 let gesture: Gesture | undefined;
 let nextGesture = 1;
@@ -520,10 +525,14 @@ function top(): ProjectDoc | undefined {
 
 /** `doc` with the gesture's preview on it, made with the gesture's own ids. */
 function withGesture(doc: ProjectDoc | undefined): ProjectDoc | undefined {
+  if (gesture) gesture.refused = undefined;
   if (!doc || !gesture || gesture.calls.length === 0) return doc;
   const rec = recordingContext(seededContext(ctx(), gesture.ids));
   const r = runOnDoc(doc, gesture.calls, rec.ctx);
-  if ("problem" in r) return doc;
+  if ("problem" in r) {
+    gesture.refused = lockedTrackOfRefusal(r.refusal);
+    return doc;
+  }
   // the first preview's ids, kept: later ones reuse them, then any new ones it made
   gesture.ids = rec.ids;
   return r.doc;
@@ -635,6 +644,9 @@ async function write(
   ids: readonly string[] = [],
   /** Which refusals keep the change on screen, unsaved, instead of rolling it back. */
   keep: (p: ProjectWriteProblem) => boolean = () => false,
+  /** The track whose lock the gesture this commits already showed as refusing it (its drag cued
+      that lock), so a refusal by that lock tells no listener again: one cue per refused gesture. */
+  cued?: string,
 ): Promise<Written | Kept | null> {
   // a change already shows (`applyBatch` ran it when asked); an undo or redo runs here
   const p = shown ?? runOptimistic(calls, ids);
@@ -668,6 +680,9 @@ async function write(
       ...(r.at !== undefined ? { at: { index: r.at.index } } : {}),
       ...(r.refusal !== undefined ? { refusal: r.refusal } : {}),
     };
+    // a lock refused it: the track's lock toggle is shown as the cause (#55)
+    if (r.problem.key === "project.write.trackLocked" && mine === era && r.problem.track !== cued)
+      notifyAll(lockListeners, "track lock refused", r.problem.track);
     // a refused change is named as its row would be; an undo's or redo's calls name nothing
     sayWriteProblem(
       r.problem,
@@ -891,12 +906,14 @@ function pageRefusal(p: OperationProblem): BatchRefusal {
 function runBatch(calls: OperationCall[], o: BatchOptions, strict: boolean): Promise<Outcome> {
   if (gesture && gesture.id !== o.gesture) endGestureFirst();
   // the gesture's ids go with its commit, so the write makes the ids the preview showed
-  const ids = o.gesture !== undefined && gesture?.id === o.gesture ? gesture.ids : [];
-  const ends = o.gesture !== undefined && gesture?.id === o.gesture;
-  if (ends) setGesture(undefined);
+  const ending = o.gesture !== undefined && gesture?.id === o.gesture ? gesture : undefined;
+  const ids = ending ? ending.ids : [];
+  // the lock its last preview was refused by: the drag already showed it (`previewGesture`)
+  const cued = ending?.refused;
+  if (ending) setGesture(undefined);
   // your own change (not a gesture's end): Live Checks waits on its clips (`subscribeEditing`)
   const tell = (p: Pending) => {
-    if (!ends && trackOfBatch(o) === "you")
+    if (!ending && trackOfBatch(o) === "you")
       tellEditing({ kind: "change", clips: clipsChanged(p.before, p.after) });
   };
   if (calls.length === 0) {
@@ -931,7 +948,7 @@ function runBatch(calls: OperationCall[], o: BatchOptions, strict: boolean): Pro
       keep(u);
       return { ok: true, shown };
     }
-    const w = await write(calls, { by: o.by, step: "change" }, mine, shown, ids, keepsChange);
+    const w = await write(calls, { by: o.by, step: "change" }, mine, shown, ids, keepsChange, cued);
     if (!w) {
       const refused = shown.refused;
       return {
@@ -977,12 +994,6 @@ function keep(u: Unsaved): void {
   unsaved.push(u);
   changed();
 }
-
-/** A refusal about the change itself (a bad value, an undo that couldn't be written back): a
-    kept change refused so on Retry is dropped. Any other refusal is about the file or the disk,
-    and keeps every kept change for the next Retry. */
-const refusesChange = (p: ProjectWriteProblem): boolean =>
-  p.key === "project.write.refused" || p.key === "project.write.undoImpossible";
 
 /** The values a kept change sets (from the page's own run of it); none when the page couldn't run
     it. */
@@ -1155,12 +1166,18 @@ function endGestureFirst(): void {
   g.onCancel?.();
 }
 
-/** Shows `calls` (the whole gesture so far, from its start) without writing anything. */
-export function previewGesture(id: GestureId, calls: OperationCall[]): void {
-  if (gesture?.id !== id) return;
+/**
+ * Shows `calls` (the whole gesture so far, from its start) without writing anything. Returns the
+ * id of the track whose lock refuses them (the shared lock rule, run on the page's copy), so a
+ * drag can show the lock as the cause while it lasts; undefined when no lock does.
+ */
+export function previewGesture(id: GestureId, calls: OperationCall[]): string | undefined {
+  if (gesture?.id !== id) return undefined;
   gesture.calls = calls;
   const { under, shown } = show();
+  const refused = gesture.refused;
   tellEditing({ kind: "gesture", clips: clipsChanged(under, shown) });
+  return refused;
 }
 
 /** Ends the gesture with one write of its last preview (nothing when it never moved). */
@@ -1455,6 +1472,28 @@ const followed = (e: Entry, view: readonly Later[]): Later[] => {
   );
 };
 
+/** The write an undo of `e`, `i`th of its plan, is planned as: from `doc` to `next` when the page
+    ran it, else what its undo reaches. */
+function plannedStep(
+  e: Entry,
+  i: number,
+  doc: ProjectDoc | undefined,
+  next: ProjectDoc | undefined,
+): Step {
+  return {
+    entry: e.id,
+    at: [Number.POSITIVE_INFINITY, i],
+    // planned, not heard of: every plan reads it
+    heardAt: -1,
+    kind: "undo",
+    touched: doc && next ? touchedValues(doc, next) : reachNoMove(e),
+    ...(doc && next ? { starts: startShifts(doc, next) } : {}),
+    named: namedOf(e),
+    // what it leaves is known once main answers (`undoEntries`)
+    state: stateOf(e),
+  };
+}
+
 /** Runs `calls` on `doc` (the page's copy): the document after, or undefined when refused. */
 function tryOn(doc: ProjectDoc | undefined, calls: OperationCall[]): ProjectDoc | undefined {
   if (!doc) return undefined;
@@ -1476,6 +1515,11 @@ interface UndoPlan {
   /** An entry it can't undo by following, and the write in the way (one no question can take
       back by undoing it: an undo made since, of a change older than the entry). */
   blocked?: { e: Entry; by: Later };
+  /** The track whose lock refuses an entry's calls (#55): nothing is pulled or blocked from
+      there, so no question is asked, and the undo is refused on the page with the lock's own
+      refusal and toast, never sent (`refuseForLock`). `order`, `calls` and `steps` still hold
+      the whole set (review I1, m2). */
+  locked?: string;
 }
 
 /**
@@ -1487,6 +1531,16 @@ interface UndoPlan {
  * entry unable to be undone right (below). Blocked when what is in the way can't come along by
  * being undone: an undo made since, of a change older than the entry (the undo then rewinds
  * instead, `rewindOf`).
+ *
+ * A lock is an outcome, not a reason to pull (#55, PR #309 review I1): each entry's own calls run
+ * on the page's copy, as the set's earlier entries leave it, before anything is pulled or blocked
+ * for it. When a locked track refuses them, the planning stops (`UndoPlan.locked`): no clash,
+ * follow, make-room or later-done pulls from there on, those found before dropped, no rewind, so
+ * no question whose yes the lock would refuse (or that would take the lock back unasked). An
+ * entry of the set that unlocks the track before it (an undo back across your own lock) still
+ * lets the next ones run. The copy runs only while each entry before has run on it: after an
+ * entry refused for another reason, the next ones get no lock check this round (review m3). The
+ * round that pulls what makes room runs them again; a rewind asks, naming them.
  *
  * Cost (#282 fix round 2): the entries go latest first, so the writes after each one are the
  * ones after the one before it plus a few more; a `Tally` adds each write once. The check of the
@@ -1513,11 +1567,27 @@ function* planUndo(set: readonly Entry[], upto: Upto): Generator<void, UndoPlan>
       if (heardBefore(s, upto)) tally.add(s);
     }
     const p = prep(e);
-    for (const l of tally.clashing(p)) pullOrBlock(e, l);
     const own = tally.follow(p) ?? e.inverse;
     const moved = !sameCalls(own, e.inverse);
     if (moved) plan.followed = true;
-    const next = tryOn(doc, own);
+    // its own calls first, on the copy as the set's earlier entries leave it: a lock that refuses
+    // them stops the planning before anything is pulled (see above); the set's calls all stay
+    // (review I1, m2: a write that gets through, the lock gone meanwhile, is never a part of it)
+    const run = doc ? runOnDoc(doc, own, ctx()) : undefined;
+    const locked = run && "problem" in run ? lockedTrackOfRefusal(run.refusal) : undefined;
+    if (locked !== undefined) plan.locked ??= locked;
+    if (plan.locked !== undefined) {
+      const step = plannedStep(e, i, undefined, undefined);
+      plan.steps.push(step);
+      tally.add(step);
+      plan.calls.push(own);
+      pull.clear();
+      delete plan.blocked;
+      doc = undefined;
+      continue;
+    }
+    const next = run && !("problem" in run) ? run.doc : undefined;
+    for (const l of tally.clashing(p)) pullOrBlock(e, l);
     // calls made to follow a change that the operations refuse: that change comes along instead
     if (!next && moved) for (const l of followed(e, tally.view(e.id))) pullOrBlock(e, l);
     // its own calls refused (a later change took the place it goes back to, say): the done
@@ -1528,24 +1598,14 @@ function* planUndo(set: readonly Entry[], upto: Upto): Generator<void, UndoPlan>
       if (room) for (const x of room) pull.add(x);
       else plan.blocked ??= { e, by: tally.view(e.id)[0] as Later };
     }
-    const step: Step = {
-      entry: e.id,
-      at: [Number.POSITIVE_INFINITY, i],
-      // planned, not heard of: every plan reads it
-      heardAt: -1,
-      kind: "undo",
-      touched: doc && next ? touchedValues(doc, next) : reachNoMove(e),
-      ...(doc && next ? { starts: startShifts(doc, next) } : {}),
-      named: namedOf(e),
-      // what it leaves is known once main answers (`undoEntries`)
-      state: stateOf(e),
-    };
+    const step = plannedStep(e, i, doc, next);
     plan.steps.push(step);
     tally.add(step);
     plan.calls.push(own);
     doc = next;
   }
-  if (pull.size === 0 && !plan.blocked) yield* laterDone(set, plan, doc, pull, upto);
+  if (pull.size === 0 && !plan.blocked && plan.locked === undefined)
+    yield* laterDone(set, plan, doc, pull, upto);
   // oldest first, as the question names them
   plan.pull = [...pull].sort(byPos);
   return plan;
@@ -1712,6 +1772,9 @@ function* closureOf(chosen: Entry[]): Generator<void, Closure> {
   let set = [...chosen];
   for (;;) {
     const plan = yield* planUndo(set, upto);
+    // a lock refuses it: nothing more to plan, nothing to ask (`refuseForLock`, #55); `pull`
+    // is empty then too, but this says why it ends
+    if (plan.locked !== undefined) return { set, plan };
     if (plan.blocked) return { set, plan, rewind: rewindOf(chosen, upto) };
     // each round adds at least one entry, so this ends
     if (plan.pull.length === 0) return { set, plan };
@@ -1815,11 +1878,15 @@ const changedSince = (c: Closure, mark: number, track?: Track): boolean =>
  * another clip into the spot an undo puts its clip back to passes it; main would refuse the
  * write for the overlap and the toast would blame saving, where the undo only needed asking. So
  * the calls are tried once more (one run, not a plan) right before the write. A rewind is never
- * tried: every write heard of changes it already.
+ * tried: every write heard of changes it already, and neither is a plan a lock stopped (review
+ * I1): its footprint and calls don't hold the lock, so a save that unlocks the track would pass
+ * them, and a write of what the lock had stopped would go out unasked.
  */
 const stale = (c: Closure, mark: number): boolean =>
   changedSince(c, mark) ||
-  (!c.rewind && heard.length > mark && tryOn(top(), c.plan.calls.flat()) === undefined);
+  (heard.length > mark &&
+    (c.plan.locked !== undefined ||
+      (!c.rewind && tryOn(top(), c.plan.calls.flat()) === undefined)));
 
 /** One pass of an undo's plan (`pacedClosure`): which plan (counted from the page's start),
     which pass of it, and whether it was made at once. What tests count (re-review 4, m7). */
@@ -1896,9 +1963,14 @@ function dropWhileBusy(): Promise<void> {
 }
 
 /** The entries an undo of `chosen` would take back besides them, or bring back (a rewind's): the
-    History's preview marks them. */
+    History's preview marks them. None when a lock refuses it (`UndoPlan.locked`): it takes
+    nothing back, so it asks nothing. */
 const othersOf = (c: Closure, chosen: readonly Entry[]): Entry[] =>
-  c.rewind ? [...c.rewind.back, ...c.rewind.returning] : c.set.filter((e) => !chosen.includes(e));
+  c.plan.locked !== undefined
+    ? []
+    : c.rewind
+      ? [...c.rewind.back, ...c.rewind.returning]
+      : c.set.filter((e) => !chosen.includes(e));
 
 /** The question an undo of `chosen` asks, when it takes more than them back (or brings any back). */
 function conflictOf(track: Track, chosen: readonly Entry[], c: Closure): Conflict | undefined {
@@ -1911,8 +1983,21 @@ function conflictOf(track: Track, chosen: readonly Entry[], c: Closure): Conflic
   const others = othersOf(c, chosen);
   if (others.length === 0) return undefined;
   const values = sharedValues(oldest.flatMap(reach), others);
+  // undoing a later change that locked or unlocked a track flips the lock back: the question
+  // says so, though the lock isn't one of the values they share (PR #309 review M1)
+  for (const v of others.flatMap(lockFlips))
+    if (!values.some((x) => sameTouched(x, v))) values.push(v);
   return { track, others, chosen: oldest, values };
 }
+
+/** The track locks `e` changed (`{ path: ["tracks", <id>, "locked"] }`). */
+const lockFlips = (e: Entry): Touched[] =>
+  e.touched.filter(
+    (v) =>
+      !("file" in v) && v.clip === undefined && v.path[0] === "tracks" && v.path[2] === "locked",
+  );
+
+const sameTouched = (a: Touched, b: Touched): boolean => JSON.stringify(a) === JSON.stringify(b);
 
 /** Whether two questions name the same entries (an outside save told while one was open). */
 const sameQuestion = (a: Conflict | undefined, b: Conflict | undefined): boolean =>
@@ -1921,6 +2006,26 @@ const sameQuestion = (a: Conflict | undefined, b: Conflict | undefined): boolean
   sameIds(a?.returning ?? [], b?.returning ?? []);
 const sameIds = (a: readonly Entry[], b: readonly Entry[]): boolean =>
   a.length === b.length && a.every((e, i) => e.id === b[i]?.id);
+
+/**
+ * An undo a lock stopped (`UndoPlan.locked`), refused as main refuses a write the lock refuses:
+ * the lock's toast, and its listeners cue the track's lock. It is never sent: its plan asked
+ * nothing, and when another program unlocked the track meanwhile (main tells the save before
+ * the reload that shows it, so the plan may still have run on the locked copy) main would write
+ * it, taking back the other track's change unasked (review I1).
+ */
+function refuseForLock(track: string): void {
+  const tracks = top()?.tracks;
+  const named = Array.isArray(tracks)
+    ? (tracks as { id?: unknown; name?: unknown }[]).find((x) => x.id === track)?.name
+    : undefined;
+  notifyAll(lockListeners, "track lock refused", track);
+  sayWriteProblem({
+    key: "project.write.trackLocked",
+    track,
+    name: typeof named === "string" && named !== "" ? named : track,
+  });
+}
 
 /**
  * What an undo or redo of one chosen entry did (`undoEntry`, `redoEntry`): "done"; "kept": nothing
@@ -1985,6 +2090,11 @@ async function undoEntries(
     const same = sameQuestion(q, conflictOf(track, chosen, now));
     c = now;
     if (same) break;
+  }
+  // a lock stopped the plan (#55): refused here, never sent (review I1)
+  if (c.plan.locked !== undefined) {
+    refuseForLock(c.plan.locked);
+    return "kept";
   }
   if (c.rewind) return (await rewind(c.rewind, chosen, mine)) ? "done" : "kept";
   const { plan } = c;
@@ -2561,6 +2671,16 @@ export function clearHistory(): void {
 export function subscribeHistory(fn: () => void): Unregister {
   listeners.add(fn);
   return () => listeners.delete(fn);
+}
+
+/**
+ * Calls `fn` with a track's id each time main refuses a change because that track is locked (a
+ * Timeline drag, a key, an Inspector field, an extension: every page change goes through here),
+ * so the track's lock toggle can be shown as the cause. Returns the stop.
+ */
+export function onTrackLockRefused(fn: (track: string) => void): Unregister {
+  lockListeners.add(fn);
+  return () => lockListeners.delete(fn);
 }
 
 /**

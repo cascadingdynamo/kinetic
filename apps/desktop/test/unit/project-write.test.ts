@@ -165,6 +165,25 @@ describe("applyProjectOperation", () => {
     expect(read()).toBe(bad);
   });
 
+  it("a change under a lock is refused naming the track, for the page to show its lock (#55)", async () => {
+    const doc = JSON.parse(SAMPLE) as {
+      tracks: { id: string; name?: string; locked?: boolean; clips: { id: string }[] }[];
+    };
+    const t = doc.tracks.find((x) => x.clips.length > 0);
+    const c = t?.clips[0];
+    if (!t || !c) throw new Error("needs a clip");
+    t.locked = true;
+    t.name = "Titles";
+    const text = `${JSON.stringify(doc, null, 2)}\n`;
+    writeFileSync(file(), text);
+    const r = await applyProjectOperation(dir, { type: "removeClip", payload: { clip: c.id } });
+    expect(r).toMatchObject({
+      problem: { key: "project.write.trackLocked", track: t.id, name: "Titles" },
+      refusal: { code: "track.locked" },
+    });
+    expect(read()).toBe(text);
+  });
+
   it("the exact undo of a change written to a file with errors is written back (#259)", async () => {
     const text = broken({ cap1: -5, cap3: -7 });
     writeFileSync(file(), text);

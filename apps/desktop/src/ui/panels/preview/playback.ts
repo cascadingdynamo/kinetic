@@ -10,14 +10,20 @@
  * (`nextFrame`) and the pump follows as fast as the worker can draw. A frame is late when the
  * clock moved more than one step while it was being drawn (`isDropping` on the clock's unwrapped
  * position, so a loop wrap is not a drop; a new anchor such as a seek skips the check).
+ *
+ * The worker draws the project as the Timeline's solo leaves it (`soloView`, #55): soloed
+ * tracks are this computer's view, so only the Preview has them; an export reads project.json.
  */
 import { useSyncExternalStore } from "react";
 import { componentTable } from "../../../shared/component-table.js";
+import { soloView } from "../../../shared/solo.js";
 import { type ComponentInfo, componentsBuilt } from "../../../worker/describe-components.js";
 import type { LoadPayload } from "../../../worker/protocol.js";
 import { layout } from "../../layout/index.js";
 import { setPageComponents } from "../../page-components.js";
 import { isSuperseded, PreviewWorker } from "../../preview/worker-client.js";
+import { subscribeSettings } from "../../settings/registry.js";
+import { soloTracks } from "../../solo.js";
 import { type StoreState, useStore } from "../../store.js";
 import { isDropping, nextFrame, rawFrame } from "./clock.js";
 
@@ -55,6 +61,8 @@ export function usePreviewUi(): PreviewUiState {
 
 let worker: PreviewWorker | undefined;
 let loaded: LoadPayload | undefined;
+/** What the worker was given for `loaded`: the same, or its solo view (`drawnOf`). */
+let drawn: LoadPayload | undefined;
 let canvas: HTMLCanvasElement | undefined;
 let inFlight = false;
 /** The frame on the canvas, or null when the canvas needs drawing (new canvas or new project). */
@@ -77,6 +85,18 @@ let madeWindowFull = false;
 
 const store = () => useStore.getState();
 
+let soloCache: { load: LoadPayload; solo: readonly string[]; view: LoadPayload } | undefined;
+/** `load` as the Preview draws it, with the soloed tracks (`soloView`): the same object while
+    neither changes, and `load` itself when solo changes nothing. */
+function drawnOf(load: LoadPayload): LoadPayload {
+  const solo = soloTracks();
+  if (soloCache?.load === load && soloCache.solo === solo) return soloCache.view;
+  const project = soloView(load.project, solo);
+  const view = project === load.project ? load : { ...load, project };
+  soloCache = { load, solo, view };
+  return view;
+}
+
 /**
  * Lends the engine the panel's canvas (a `bitmaprenderer` canvas). It is drawn at once with the
  * current frame. Returns a function that takes it back.
@@ -95,15 +115,19 @@ export function startPlayback(): () => void {
   if (running) return () => {};
   running = true;
   const off = useStore.subscribe(sync);
+  // a solo turned on or off draws the project again (the store didn't change)
+  const offSolo = subscribeSettings(() => sync(store(), store()));
   sync(store(), { ...store(), project: null, playback: { ...store().playback, playing: false } });
   return () => {
     off();
+    offSolo();
     running = false;
     cancelAnimationFrame(raf);
     raf = 0;
     worker?.dispose();
     worker = undefined;
     loaded = undefined;
+    drawn = undefined;
     inFlight = false;
     shown = null;
     clockFrame = null;
@@ -115,8 +139,10 @@ export function startPlayback(): () => void {
 
 function sync(s: StoreState, prev: StoreState): void {
   const load = s.project?.load;
-  if (load !== loaded) {
+  const view = load && !load.readOnly ? drawnOf(load) : load;
+  if (load !== loaded || view !== drawn) {
     loaded = load;
+    drawn = view;
     failedFrame = null;
     shown = null;
     if (!load || load.readOnly) {
@@ -132,15 +158,15 @@ function sync(s: StoreState, prev: StoreState): void {
       worker ??= new PreviewWorker();
       const w = worker;
       const dir = s.project?.dir ?? "";
-      w.load(load).then(
+      w.load(view ?? load).then(
         // Schema, props and asset-decoding problems are found only here: into Live Checks.
         (r) => {
-          if (w !== worker || loaded !== load) return;
+          if (w !== worker || loaded !== load || drawn !== view) return;
           store().setWorkerProblems(load, r.problems);
           publishComponents(dir, componentsBuilt(r.problems) ? r.components : null);
         },
         (e: unknown) => {
-          if (w !== worker || loaded !== load) return;
+          if (w !== worker || loaded !== load || drawn !== view) return;
           store().settleChecks(load);
           setUi({ error: messageOf(e), errorFrame: null });
           publishComponents(dir, null);

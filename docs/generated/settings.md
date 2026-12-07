@@ -33,6 +33,7 @@ Applies: `live` takes effect at once, `restart` from the next launch. Row reset:
 |---|---|---|---|---|---|---|---|
 | Show Optional Areas | `kinetic.preview.safeZones.showOptional` | user | on or off | on | live |  | allowed |
 | Chosen Safe Zones | `kinetic.preview.safeZones.lastSet` | project-local | JSON (no control in the dialog) | `null` | live |  | allowed |
+| Soloed Tracks | `kinetic.timeline.solo` | project-local | JSON (no control in the dialog) | `[]` | live |  | blocked |
 | Show Time Ruler | `kinetic.preview.scrubBar.show` | user | on or off | off | live |  | allowed |
 
 ## Output (App tab)

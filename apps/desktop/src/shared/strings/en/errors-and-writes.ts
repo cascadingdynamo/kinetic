@@ -161,6 +161,21 @@ export const errorsAndWrites = {
     slot: "errorFix",
     note: "Follows 'Couldn't save the change to project.json.': Kinetic refused the change for a reason written to the Output panel (in English).",
   },
+  "project.write.trackLocked.what": {
+    text: "Couldn't change the clips of track “{track}”: it is locked.",
+    slot: "errorWhat",
+    note: "Error toast, first sentence: a change would alter a clip on a locked track, so it was refused and nothing changed. {track}: the track's name as the Timeline shows it.",
+  },
+  "project.write.trackLockedNamed.what": {
+    text: "Couldn't apply “{name}”: track “{track}” is locked.",
+    slot: "errorWhat",
+    note: "Error toast, first sentence: the change named {name} (as its History row names it, such as Move Clip) would alter a clip on a locked track, so it was refused and nothing changed. {track}: the track's name as the Timeline shows it.",
+  },
+  "project.write.trackLocked.fix": {
+    text: "Turn off “Lock Track” on “{track}”, then try again.",
+    slot: "errorFix",
+    note: "Follows 'Couldn't change the clips of track …: it is locked.' Lock Track is the padlock toggle's name (its tooltip) in the track's header on the Timeline; keep it the same as that toggle's name. {track}: the track's name as the Timeline shows it.",
+  },
   "project.write.upgradeFailed.fix": {
     text: "Updating it to the new format failed; see Output for the reason.",
     slot: "errorFix",

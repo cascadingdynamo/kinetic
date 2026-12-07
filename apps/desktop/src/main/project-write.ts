@@ -48,6 +48,7 @@ import {
   applyBatchToText,
   CURRENT_SCHEMA_VERSION,
   createOperationContext,
+  lockedTrackOfRefusal,
   migrateText,
   type OperationCall,
   type OperationContext,
@@ -219,6 +220,17 @@ const refuse = (problem: ProjectWriteProblem, reason: string): ProjectWriteRefus
   problem,
   reason,
 });
+
+/** The name of track `id` in project.json's `text` as the Timeline shows it (its id when it has
+    none). */
+function trackNameIn(text: string, id: string): string {
+  const parsed = parseProjectText(text, "project.json");
+  const tracks = "json" in parsed && isObject(parsed.json) ? parsed.json.tracks : undefined;
+  const t = Array.isArray(tracks)
+    ? tracks.find((x): x is Record<string, unknown> => isObject(x) && x.id === id)
+    : undefined;
+  return typeof t?.name === "string" && t.name !== "" ? t.name : id;
+}
 
 /** What the rename step's refusal starts with (a busy file on Windows reports EPERM there). */
 const RENAMING = "Couldn't replace project.json";
@@ -605,10 +617,17 @@ function changeOf(
   );
   if ("problem" in r) {
     const at = r.at ? { at: r.at } : {};
+    const locked = lockedTrackOfRefusal(r.refusal);
     const key: ProjectWriteProblem =
       r.kind === "undo-impossible"
         ? { key: "project.write.undoImpossible", id: prefIdOf(calls) }
-        : { key: "project.write.refused" };
+        : locked !== undefined
+          ? {
+              key: "project.write.trackLocked",
+              track: locked,
+              name: trackNameIn(base.text, locked),
+            }
+          : { key: "project.write.refused" };
     return { ...refuse(key, r.problem), ...at, refusal: r.refusal };
   }
   const was = parseProjectText(base.text, "project.json");

@@ -35,6 +35,7 @@ import {
   type Verify,
 } from "@kinetic/project";
 import { agentBy, DEFAULT_AGENT } from "../shared/change-by.js";
+import { refusesChange } from "../shared/project-write.js";
 import { MAX_LABEL, noteAgentWrite } from "./agent-write.js";
 import { ioOf } from "./atomic-file.js";
 import type { FileIo } from "./keyed-file.js";
@@ -375,7 +376,7 @@ function refusalOf(
   dir: string,
 ): ApplyRefusal {
   // which call: the batch names it; a batch of one is that call, unless the file is at fault
-  const callFault = r.at !== undefined || (calls.length === 1 && isCallProblem(r.problem.key));
+  const callFault = r.at !== undefined || (calls.length === 1 && refusesChange(r.problem));
   const index = r.at?.index ?? (callFault ? 0 : null);
   const where = {
     index,
@@ -392,10 +393,6 @@ function refusalOf(
     ...(fix ? { fix } : {}),
   };
 }
-
-/** Problems that are a call's own fault (refused or not undoable), not the file's or the disk's. */
-const isCallProblem = (key: string) =>
-  key === "project.write.refused" || key === "project.write.undoImpossible";
 
 /** A refusal as text (stderr): the call and where, why, what would be accepted, nothing written. */
 export function formatRefusal(r: ApplyRefusal, total: number): string {

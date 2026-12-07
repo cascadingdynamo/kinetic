@@ -59,6 +59,8 @@ const TIMERS: Record<string, string> = {
     "how long the first render waits for the language file before it renders in English",
   SLIDE_GRACE_MS: "fallback if transitionend never fires after a panel slide",
   CUE_GRACE_MS: "fallback if animationend never fires after a cue's ring fades in",
+  LOCK_CUE_MS:
+    "how long the outline over a refused track's Lock Track stays (still under reduced motion)",
   FRESH_WAIT_MS: "how long the Safe Zones menu waits for the library's fresh list before it opens",
   FIRST_WAIT_MS:
     "how long the Safe Zones menu waits, on its first open, for the first read of the library",

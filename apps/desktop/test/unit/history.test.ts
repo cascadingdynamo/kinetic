@@ -12,6 +12,7 @@ import { defineComponent, p } from "@kinetic/engine";
 import {
   applyBatchToText,
   createOperationContext,
+  lockedTrackOfRefusal,
   type OperationCall,
   seededContext,
 } from "@kinetic/project";
@@ -52,7 +53,18 @@ async function main(batch: OperationCall[], meta: ProjectBatchMeta) {
     batch,
     seededContext(createOperationContext(table), meta.ids ?? []),
   );
-  if ("problem" in r) return { problem: { key: "project.write.refused" }, reason: r.problem };
+  if ("problem" in r) {
+    // as main answers a lock's refusal (`changeOf`): the track and its name
+    const locked = lockedTrackOfRefusal(r.refusal);
+    const t = (JSON.parse(file) as { tracks?: { id: string; name?: string }[] }).tracks?.find(
+      (x) => x.id === locked,
+    );
+    const problem =
+      locked === undefined
+        ? { key: "project.write.refused" }
+        : { key: "project.write.trackLocked", track: locked, name: t?.name ?? locked };
+    return { problem, reason: r.problem };
+  }
   if (r.touched.length === 0) return { inverse: r.inverse, touched: [] };
   file = r.text;
   writes++;
@@ -354,6 +366,257 @@ describe("gestures", () => {
     expect(assigns[0]?.index).toBeGreaterThan(at);
     expect(assigns[0]?.index).toBeLessThan(at + end);
   });
+
+  it("a preview a lock refuses names the track, and shows nothing (#55)", async () => {
+    await h.applyOp({ type: "setTrackMeta", payload: { track: "t1", locked: true } }, "you");
+    const g = h.beginGesture();
+    expect(h.previewGesture(g, [move("c2", 40)])).toBe("t1");
+    expect(clip(shown(), "c2").from).toBe(20);
+    h.cancelGesture(g);
+    await h.applyOp({ type: "setTrackMeta", payload: { track: "t1", locked: false } }, "you");
+    const g2 = h.beginGesture();
+    expect(h.previewGesture(g2, [move("c2", 40)])).toBeUndefined();
+    h.cancelGesture(g2);
+  });
+
+  it("a change main refuses for a lock says the track and the lock, and tells its listeners (#55)", async () => {
+    const heard: string[] = [];
+    const off = h.onTrackLockRefused((t) => heard.push(t));
+    refuseNext = { key: "project.write.trackLocked", track: "t1", name: "One" } as never;
+    expect(await h.applyBatch([move("c2", 40)], { by: "you" })).toBe(false);
+    expect(heard).toEqual(["t1"]);
+    expect(store.useStore.getState().toasts.at(-1)?.text).toBe(
+      "Couldn't apply “Move Clip”: track “One” is locked. Turn off “Lock Track” on “One”, then try again.",
+    );
+    off();
+  });
+
+  it("a drag the lock refused cues its lock once: its commit's refusal tells no listener again (#55)", async () => {
+    await h.applyOp({ type: "setTrackMeta", payload: { track: "t1", locked: true } }, "you");
+    const heard: string[] = [];
+    const off = h.onTrackLockRefused((t) => heard.push(t));
+    const g = h.beginGesture();
+    // the drag cues the lock itself while the preview is refused
+    expect(h.previewGesture(g, [move("c2", 40)])).toBe("t1");
+    refuseNext = { key: "project.write.trackLocked", track: "t1", name: "One" } as never;
+    expect(await h.commitGesture(g, { by: "you" })).toBe(false);
+    expect(heard).toEqual([]);
+    // the toast still names the track and the lock, once
+    expect(store.useStore.getState().toasts.at(-1)?.text).toMatch(/track “One” is locked/);
+    // a change that wasn't a refused drag still tells them
+    refuseNext = { key: "project.write.trackLocked", track: "t1", name: "One" } as never;
+    await h.applyBatch([move("c2", 50)], { by: "you" });
+    expect(heard).toEqual(["t1"]);
+    off();
+  });
+
+  it("an undo a lock refuses changes nothing and says the track and the lock (#55)", async () => {
+    // an agent moves a clip, then you lock its track: undoing the agent's change is refused
+    await h.applyOp(move("c2", 40), "agent:test");
+    await h.applyOp({ type: "setTrackMeta", payload: { track: "t1", locked: true } }, "you");
+    const heard: string[] = [];
+    const off = h.onTrackLockRefused((t) => heard.push(t));
+    // a "yes" would unlock the track: the undo must be refused without asking (M2)
+    const asked = vi.fn(async () => true);
+    h.setConflictChooser(asked);
+    const before = file;
+    await h.undo("others");
+    expect(asked).not.toHaveBeenCalled();
+    expect(file).toBe(before);
+    expect(clip(shown(), "c2").from).toBe(40);
+    expect(heard).toEqual(["t1"]);
+    expect(store.useStore.getState().toasts.at(-1)?.text).toBe(
+      "Couldn't change the clips of track “One”: it is locked. Turn off “Lock Track” on “One”, then try again.",
+    );
+    // you move a clip, then an agent locks the track: your undo is refused the same way
+    await h.applyOp({ type: "setTrackMeta", payload: { track: "t1", locked: false } }, "you");
+    await h.applyOp(move("c1", 100), "you");
+    await h.applyOp({ type: "setTrackMeta", payload: { track: "t1", locked: true } }, "agent:test");
+    const locked = file;
+    await h.undo("you");
+    expect(asked).not.toHaveBeenCalled();
+    expect(file).toBe(locked);
+    expect(clip(shown(), "c1").from).toBe(100);
+    expect(heard).toEqual(["t1", "t1"]);
+    off();
+  });
+
+  const lockT1 = (on: boolean): OperationCall => ({
+    type: "setTrackMeta",
+    payload: { track: "t1", locked: on },
+  });
+  const lockToast =
+    "Couldn't change the clips of track “One”: it is locked. Turn off “Lock Track” on “One”, then try again.";
+
+  it("an undo a lock refuses asks nothing first, though a later change clashes with it (review P2)", async () => {
+    await h.applyBatch([setW("c1", 5)], { by: "you" });
+    await h.applyBatch([setW("c1", 9)], { by: "agent:test" });
+    await h.applyBatch([lockT1(true)], { by: "agent:test" });
+    const asked = vi.fn(async () => true);
+    h.setConflictChooser(asked);
+    const before = file;
+    await h.undo("you");
+    expect(asked).not.toHaveBeenCalled();
+    expect(file).toBe(before);
+    expect(clip(disk(), "c1").props.w).toBe(9);
+    expect(store.useStore.getState().toasts.at(-1)?.text).toBe(lockToast);
+  });
+
+  it("an undo a lock refuses asks nothing first, though a later move it follows is yours (review P3)", async () => {
+    await h.applyBatch([move("c2", 40)], { by: "agent:test" });
+    await h.applyBatch([move("c2", 60)], { by: "you" });
+    await h.applyBatch([lockT1(true)], { by: "you" });
+    const asked = vi.fn(async () => true);
+    h.setConflictChooser(asked);
+    const before = file;
+    await h.undo("others");
+    expect(asked).not.toHaveBeenCalled();
+    expect(file).toBe(before);
+    expect(clip(disk(), "c2").from).toBe(60);
+    expect(store.useStore.getState().toasts.at(-1)?.text).toBe(lockToast);
+  });
+
+  it("undoing back across your own lock unlocks it with no question (review P5)", async () => {
+    await h.applyBatch([move("c2", 40)], { by: "you" });
+    await h.applyBatch([lockT1(true)], { by: "you" });
+    const asked = vi.fn(async () => true);
+    h.setConflictChooser(asked);
+    const [first] = h.historyEntries();
+    await h.undoTo((first as { id: number }).id);
+    expect(asked).not.toHaveBeenCalled();
+    expect((disk().tracks[0] as { locked?: boolean }).locked).not.toBe(true);
+    expect(clip(disk(), "c2").from).toBe(20);
+  });
+
+  it("an undo a lock refuses asks nothing, though the clashing change is the one that locked it (review P1)", async () => {
+    await h.applyBatch([setW("c1", 5)], { by: "you" });
+    await h.applyBatch([setW("c1", 9), lockT1(true)], { by: "agent:test" });
+    const asked = vi.fn(async () => true);
+    h.setConflictChooser(asked);
+    const before = file;
+    await h.undo("you");
+    expect(asked).not.toHaveBeenCalled();
+    expect(file).toBe(before);
+    expect(store.useStore.getState().toasts.at(-1)?.text).toBe(lockToast);
+  });
+
+  it("a question that would undo a lock says the lock comes off (review M1)", async () => {
+    // a track's name may change under its lock: your rename's undo runs, and clashes with the
+    // agent's batch, which also locked the track
+    const name = (n: string): OperationCall => ({
+      type: "setTrackMeta",
+      payload: { track: "t1", name: n },
+    });
+    await h.applyBatch([name("Two")], { by: "you" });
+    await h.applyBatch([name("Three"), lockT1(true)], { by: "agent:test" });
+    const { conflictQuestion } = await import("../../src/ui/commands/defaults.js");
+    const asked: unknown[][] = [];
+    const bodies: unknown[] = [];
+    h.setConflictChooser(async (c) => {
+      asked.push([...c.values]);
+      bodies.push(conflictQuestion(c, shown()).body);
+      return false;
+    });
+    await h.undo("you");
+    expect(asked).toHaveLength(1);
+    const values = asked[0];
+    expect(values).toContainEqual({ path: ["tracks", "t1", "name"] });
+    expect(values).toContainEqual({ path: ["tracks", "t1", "locked"] });
+    // the words on screen name the lock too, not only the track (review I2); the track by its
+    // name before the changes, as the rest of the sentence
+    expect(bodies[0]).toBe(
+      "test changed Track “One” and “Lock Track” on “One” after you. Undoing yours also undoes test's.",
+    );
+  });
+
+  const trackName = (n: string): OperationCall => ({
+    type: "setTrackMeta",
+    payload: { track: "t1", name: n },
+  });
+  /** Your rename; an agent's batch that renames again and changes c1; the agent's lock. */
+  async function renamedThenLocked() {
+    await h.applyBatch([trackName("Two")], { by: "you" });
+    await h.applyBatch([trackName("Three"), setW("c1", 9)], { by: "agent:test" });
+    await h.applyBatch([lockT1(true)], { by: "agent:test" });
+  }
+
+  it("an undo whose pulled change hits a lock is refused with no question (review m1)", async () => {
+    await renamedThenLocked();
+    const asked = vi.fn(async () => true);
+    h.setConflictChooser(asked);
+    const before = file;
+    const sent = metas.length;
+    await h.undo("you");
+    expect(asked).not.toHaveBeenCalled();
+    expect(file).toBe(before);
+    expect(store.useStore.getState().toasts.at(-1)?.text).toBe(
+      "Couldn't change the clips of track “Three”: it is locked. Turn off “Lock Track” on “Three”, then try again.",
+    );
+    // refused on the page: nothing is sent, so no part of it is ever written (I1, m2)
+    expect(metas.length).toBe(sent);
+  });
+
+  /** Undo of yours while `unlock` runs in the plan's first turn (its turns are 50 ms each);
+      the passes the plan made. Only another program's save can land there: the page's own
+      writes wait for the undo's. */
+  async function undoWhile(unlock: () => void): Promise<number> {
+    let passes = 0;
+    const off = h.onPlanPass(() => passes++);
+    let now = 0;
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => (now += 50));
+    const timer = setTimeout(unlock, 0);
+    try {
+      await h.undo("you");
+    } finally {
+      clearTimeout(timer);
+      clock.mockRestore();
+      off();
+    }
+    return passes;
+  }
+
+  // main tells another program's save, then sends the reload that shows it: the plan may run
+  // on the locked copy after the save is told, or on the unlocked one
+  it.each([
+    ["before its reload comes", false],
+    ["after its reload came", true],
+  ])(
+    "another program's unlock told during a locked plan, %s: nothing undone unasked (review I1)",
+    async (_when, reload) => {
+      await renamedThenLocked();
+      const asked = vi.fn(async () => true);
+      h.setConflictChooser(asked);
+      let unlocked = "";
+      const passes = await undoWhile(() => {
+        const before = JSON.parse(file) as Doc;
+        const doc = structuredClone(before);
+        (doc.tracks[0] as { locked?: boolean }).locked = false;
+        file = `${JSON.stringify(doc, null, 2)}\n`;
+        unlocked = file;
+        writes++;
+        h.recordOutside({
+          write: writes,
+          by: "agent:other",
+          inverse: [{ type: "replaceDocument", payload: { doc: before } }],
+          touched: [{ path: ["tracks", "t1", "locked"] }],
+          exact: { before: `h${writes - 1}`, after: `h${writes}` },
+        });
+        if (reload) h.gatePayload(payload(), deliver);
+      });
+      // a save told meanwhile plans it again
+      expect(passes).toBe(2);
+      // locked again (the copy hadn't the reload; or the new plan takes the save back too, its
+      // undo being the whole file, which locks t1 before the agent's batch): refused, asked
+      // nothing, nothing written
+      expect(asked).not.toHaveBeenCalled();
+      expect(file).toBe(unlocked);
+      expect(disk().tracks[0]?.name).toBe("Three");
+      expect(clip(disk(), "c1").props.w).toBe(9);
+      expect(store.useStore.getState().toasts.at(-1)?.text).toBe(
+        "Couldn't change the clips of track “Three”: it is locked. Turn off “Lock Track” on “Three”, then try again.",
+      );
+    },
+  );
 
   it("100 previews give one write and one entry", async () => {
     const g = h.beginGesture();

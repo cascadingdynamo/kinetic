@@ -8,7 +8,10 @@
  *   thing or field it is about, and what would work.
  * - `field`: the payload member at fault (`from`, `put.0.clip.from`), when there is one.
  * - `accepted`: what would be accepted there (the candidates, the nearest free frame, an example
- *   call), when the operation knows it.
+ *   call), when the operation knows it. Never a call that undoes the user's own intent (a lock):
+ *   those refusals tell the agent to ask the user instead.
+ * - `track`: the id of the track the refusal is about, when the track itself refused (a locked
+ *   track, `track.locked`); the app reads it to show that track's lock as the cause.
  *
  * `validate` and `check` may still answer a plain string: `asRefusal` wraps it as
  * `<type>.refused`. The shared helpers below give the full shape, so every operation that uses
@@ -21,6 +24,7 @@ export interface Refusal {
   message: string;
   field?: string;
   accepted?: unknown;
+  track?: string;
 }
 
 /** What `validate` and `check` answer: null (fine), a plain reason, or a full refusal. */
