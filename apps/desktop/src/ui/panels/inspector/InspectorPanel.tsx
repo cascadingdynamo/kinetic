@@ -16,7 +16,7 @@
 import "./inspector.css";
 import { useId, useSyncExternalStore } from "react";
 import type { ProjectSelection } from "../../../shared/selection.js";
-import { t } from "../../../shared/strings/index.js";
+import { listText, t } from "../../../shared/strings/index.js";
 import {
   type InspectorSectionEntry,
   inspectorSections,
@@ -38,22 +38,11 @@ function headerBadges(entry: InspectorSectionEntry, selection: ProjectSelection)
     b.findings > 0 ? t("inspector.section.findings", { count: b.findings }) : undefined;
   const animated =
     b.animated > 0 ? t("inspector.section.animated", { count: b.animated }) : undefined;
-  const count = b.clips ?? 0;
-  const clips = count > 1 ? t("inspector.section.clips", { count }) : undefined;
-  // each badge's words, joined in the badges' order
-  const words: Text<"status"> | "" = [clips, findings, animated].reduce<Text<"status"> | "">(
-    (all, w) =>
-      w === undefined
-        ? all
-        : all === ""
-          ? w
-          : t("inspector.section.join", { before: all, next: w }),
-    "",
-  );
+  // each badge's words, as a list in the badges' order
+  const said = [findings, animated].filter((w) => w !== undefined);
+  const words: Text<"status"> | "" = said.length > 0 ? listText(said) : "";
+  // how many clips are selected is the Timeline's to show, not a header's (owner, 2026-12-06)
   const badges = [
-    clips !== undefined ? (
-      <Badge key="clips" name="clips" tone="dim" icon={<SelectClipIcon />} count={count} />
-    ) : null,
     b.findings > 0 ? (
       <Badge
         key="findings"

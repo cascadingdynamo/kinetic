@@ -482,11 +482,6 @@ export const LINT_OPT_OUTS: LintOptOuts = {
     rule: "no-words",
     reason: "A unit symbol (%), like the px and em after the Inspector's other number fields.",
   },
-  "inspector.section.join": {
-    rule: "no-words",
-    reason:
-      "Only joins the reviewed badge words of an Inspector section (clips selected, findings, animated values); a language can change the comma or the order.",
-  },
   "inspector.field.finding": {
     rule: "no-words",
     reason:

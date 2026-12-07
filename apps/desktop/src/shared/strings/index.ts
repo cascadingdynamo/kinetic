@@ -1,6 +1,6 @@
 import { en } from "./en/index.js";
 import { formatMessage, MessageError, strict } from "./format.js";
-import type { UiText, Values } from "./types.js";
+import type { Slot, UiText, Values } from "./types.js";
 
 export { en } from "./en/index.js";
 export { checkMessage, formatMessage, MessageError } from "./format.js";
@@ -80,7 +80,10 @@ export function userText(s: string): UiText<"data"> {
 
 /** Names joined as the current language writes a list: "A", "A and B", "A, B and C". English is
     written as the copy guide has it, without the serial comma (British style). Each name is shown
-    as it is (the user's or a reviewed name), so the result is data. */
+    as it is (the user's or a reviewed name), so the result is data; a list of reviewed texts of
+    one slot (a header's badge words) stays in that slot. */
+export function listText<S extends Slot>(names: readonly UiText<S>[]): UiText<S>;
+export function listText(names: readonly string[]): UiText<"data">;
 export function listText(names: readonly string[]): UiText<"data"> {
   const locale = currentLocale();
   const lang = locale === "en" || locale.startsWith("en-") ? "en-GB" : locale;

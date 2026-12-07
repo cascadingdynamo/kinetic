@@ -315,10 +315,8 @@ export function registerBuiltInInspectorSections(api: KineticApi): () => void {
       component: ClipSection,
       api,
       host: {
-        badgesOf: (s) => ({
-          ...badges(s, () => ["name", "from", "duration"].map((k) => ({ path: [k], raw: null }))),
-          clips: clipsNow(s).length,
-        }),
+        badgesOf: (s) =>
+          badges(s, () => ["name", "from", "duration"].map((k) => ({ path: [k], raw: null }))),
       },
     }),
     registerInspectorSection({

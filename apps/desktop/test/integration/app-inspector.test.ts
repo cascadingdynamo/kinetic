@@ -211,14 +211,13 @@ describe("the Inspector", () => {
     await a.waitFor(`!!${numberInput("inspector.clip", "Duration")}`, { label: "Duration" });
     // different starts: the mixed mark, named so
     expect(await a.ui(`${numberInput("inspector.clip", "Start")}?.value`)).toBe("–");
-    // several clips: a count badge on Clip's header says how many (I5); its words name it
-    const COUNT = `document.querySelector('${section("inspector.clip")} .k-fold [data-badge="clips"]')`;
-    expect(await a.ui(`${COUNT}?.querySelector(".k-badge-count")?.textContent`)).toBe("2");
+    // how many clips are selected is the Timeline's one count: Clip's header shows none
+    // (owner, 2026-12-06)
     expect(
       await a.ui(
-        `document.getElementById(document.querySelector('${section("inspector.clip")} .k-fold-btn').getAttribute("aria-describedby"))?.textContent`,
+        `document.querySelectorAll('${section("inspector.clip")} .k-fold [data-badge]').length`,
       ),
-    ).toContain("2 clips selected");
+    ).toBe(0);
     // one name per clip: none for several
     expect(
       await a.ui(
@@ -233,9 +232,6 @@ describe("the Inspector", () => {
     await typeInto(a, "inspector.clip", "Duration", "1");
     await a.waitFor(`${T}.history.entries().length === ${before + 1}`, { label: "one entry" });
     await a.whenSettled();
-    // one clip: no count
-    await select(a, ["cap1"]);
-    await a.waitFor(`!${COUNT}`, { label: "no count for one clip" });
     // one second at 30 fps, each clip from its own start
     expect(durations()).toEqual([30, 30]);
     await a.ui(`${T}.history.undo()`);

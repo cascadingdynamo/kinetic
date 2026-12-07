@@ -128,16 +128,6 @@ export const inspector = {
     slot: "status",
     note: "Words of the keyframe badge on an Inspector section's header: how many of its values change over time.",
   },
-  "inspector.section.clips": {
-    text: "{count, plural, one {# clip selected} other {# clips selected}}",
-    slot: "status",
-    note: "Words of the count badge on the Inspector's Clip header when several clips are selected: every edit there changes them all.",
-  },
-  "inspector.section.join": {
-    text: "{before}, {next}",
-    slot: "status",
-    note: "Joins the badge words of an Inspector section's header, in the badges' order (clips selected, Live Checks findings, animated values).",
-  },
   "inspector.field.finding": {
     text: "{severity}: {message}",
     slot: "status",
