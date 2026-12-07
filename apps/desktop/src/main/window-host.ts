@@ -21,6 +21,7 @@ import {
   type PlaceTracker,
   type PlaceWindow,
   placeOf,
+  reachable,
   type SavedPlace,
   trackPlace,
 } from "./window-place.js";
@@ -72,6 +73,7 @@ export interface HostWindowLike extends PlaceWindow {
   setMinimumSize(width: number, height: number): void;
   getSize(): number[];
   setSize(width: number, height: number): void;
+  setBounds(b: Rect): void;
 }
 
 /** What the open handler answers (Electron's `WindowOpenHandlerResponse`, the parts used). */
@@ -163,6 +165,12 @@ export interface WindowHost {
    * for (review I6); the open ones follow.
    */
   setZoom(factor: number): void;
+  /**
+   * The connected displays changed (one was removed): a window no user can reach any more (left
+   * off every display, or only a sliver on one) moves onto a connected one, the main window too.
+   * Only where the app places windows; a maximized window is the system's to move.
+   */
+  displaysChanged(): void;
   /** The main window's place tracker, for the ending's save and hold. */
   setMainPlace(t: Pick<PlaceTracker, "saveNow" | "hold">): void;
   /** Every window's waiting place save, run now (the ending's writes step). */
@@ -459,6 +467,25 @@ export function createWindowHost(deps: WindowHostDeps): WindowHost {
         const [nowW = 0, nowH = 0] = l.win.getSize();
         if (!l.win.isMaximized() && (nowW < w || nowH < h))
           l.win.setSize(Math.max(nowW, w), Math.max(nowH, h));
+      }
+    },
+
+    displaysChanged() {
+      if (deps.placement() !== "app") return;
+      const displays = deps.displays();
+      if (displays.length === 0) return;
+      const main = deps.main();
+      for (const win of [...(main ? [main] : []), ...[...live.values()].map((l) => l.win)]) {
+        if (win.isDestroyed() || win.isMaximized()) continue;
+        const b = win.getNormalBounds();
+        if (reachable(b, displays)) continue;
+        const p = placeOf(b, displays, deps.primaryId(), "app");
+        win.setBounds({
+          x: p.x ?? b.x,
+          y: p.y ?? b.y,
+          width: p.width ?? b.width,
+          height: p.height ?? b.height,
+        });
       }
     },
 

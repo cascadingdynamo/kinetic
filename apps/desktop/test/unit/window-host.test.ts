@@ -83,6 +83,9 @@ function fakeWindow(contents = fakeContents()) {
     setSize: vi.fn((width: number, height: number) => {
       w.bounds = { ...w.bounds, width, height };
     }),
+    setBounds: vi.fn((b: { x: number; y: number; width: number; height: number }) => {
+      w.bounds = { ...b };
+    }),
     isAlwaysOnTop: () => w.onTop,
     on(ev: string, fn: Handler) {
       on[ev] = [...(on[ev] ?? []), fn];
@@ -413,6 +416,55 @@ describe("placing", () => {
       "panel:1",
       expect.objectContaining({ width: 600, height: 400 }),
     );
+  });
+});
+
+describe("a display removed (Task 7)", () => {
+  const left = { id: 1, workArea: { x: 0, y: 0, width: 1920, height: 1040 } };
+  const right = { id: 2, workArea: { x: 1920, y: 0, width: 1280, height: 1000 } };
+
+  it("a window left off every display moves onto a connected one; one still on a display stays", () => {
+    let displays = [left, right];
+    const { host, open, main } = setup({ displays: () => displays });
+    host.prepare({ ...SPEC, remember: "state" });
+    const s = open("settings");
+    s.bounds = { x: 2100, y: 100, width: 700, height: 500 };
+    main.bounds = { x: 100, y: 100, width: 1200, height: 800 };
+    displays = [left];
+    host.displaysChanged();
+    expect(s.setBounds).toHaveBeenCalledTimes(1);
+    const b = s.bounds;
+    expect(b).toMatchObject({ width: 700, height: 500 });
+    expect(b.x).toBeGreaterThanOrEqual(0);
+    expect(b.x + b.width).toBeLessThanOrEqual(1920);
+    expect(b.y).toBeGreaterThanOrEqual(0);
+    expect(main.setBounds).not.toHaveBeenCalled();
+  });
+
+  it("the main window is re-placed too; a sliver still on a display counts as off it", () => {
+    let displays = [left, right];
+    const { host, main } = setup({ displays: () => displays });
+    // only 20 px of it on the left display: no title bar a user could grab
+    main.bounds = { x: 1900, y: 100, width: 1000, height: 700 };
+    displays = [left];
+    host.displaysChanged();
+    expect(main.setBounds).toHaveBeenCalledTimes(1);
+    expect(main.bounds.x + main.bounds.width).toBeLessThanOrEqual(1920);
+  });
+
+  it("a maximized window is left to the system, as is every window when the system places them", () => {
+    let displays = [left, right];
+    const off = { x: 2100, y: 100, width: 700, height: 500 };
+    const a = setup({ displays: () => displays });
+    a.main.bounds = { ...off };
+    a.main.maximized = true;
+    const b = setup({ displays: () => displays, placement: () => "system" });
+    b.main.bounds = { ...off };
+    displays = [left];
+    a.host.displaysChanged();
+    b.host.displaysChanged();
+    expect(a.main.setBounds).not.toHaveBeenCalled();
+    expect(b.main.setBounds).not.toHaveBeenCalled();
   });
 });
 

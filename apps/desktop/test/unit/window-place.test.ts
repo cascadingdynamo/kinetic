@@ -4,7 +4,7 @@
  * after it moves. On Wayland the system places windows (`placement: "system"`): no x/y, ever.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { type PlaceWindow, placeOf, trackPlace } from "../../src/main/window-place.js";
+import { type PlaceWindow, placeOf, reachable, trackPlace } from "../../src/main/window-place.js";
 
 const primary = { id: 1, workArea: { x: 0, y: 0, width: 1920, height: 1040 } };
 const right = { id: 2, workArea: { x: 1920, y: 0, width: 1280, height: 1000 } };
@@ -43,6 +43,18 @@ describe("placeOf", () => {
 
   it("nothing saved: nothing to place", () => {
     expect(placeOf(undefined, [primary], 1, "app")).toEqual({});
+  });
+});
+
+describe("reachable", () => {
+  it("a window with a grabbable part on some display is reachable; one off them all, or a sliver, is not", () => {
+    const at = (x: number, y: number) => ({ x, y, width: 800, height: 600 });
+    expect(reachable(at(100, 100), [primary])).toBe(true);
+    expect(reachable(at(2000, 100), [primary, right])).toBe(true);
+    expect(reachable(at(2000, 100), [primary])).toBe(false);
+    // 20 px across: nothing a user could take hold of
+    expect(reachable(at(1900, 100), [primary])).toBe(false);
+    expect(reachable(at(100, -590), [primary])).toBe(false);
   });
 });
 

@@ -52,6 +52,23 @@ export function placeOf(
   return out;
 }
 
+/** How much of a window must be on a display, each way, for a user to take hold of it. */
+export const REACH_MIN_PX = 48;
+
+/**
+ * Whether a user can still reach a window: at least `REACH_MIN_PX` by `REACH_MIN_PX` of it on the
+ * work area of a connected display. A window left only on a display that is gone, or with a
+ * sliver of it on one, is not.
+ */
+export function reachable(r: Rect, displays: readonly DisplayLike[]): boolean {
+  return displays.some((d) => {
+    const a = d.workArea;
+    const w = Math.min(r.x + r.width, a.x + a.width) - Math.max(r.x, a.x);
+    const h = Math.min(r.y + r.height, a.y + a.height) - Math.max(r.y, a.y);
+    return w >= REACH_MIN_PX && h >= REACH_MIN_PX;
+  });
+}
+
 /** The part of a BrowserWindow tracking uses (Electron's, or a test's). */
 export interface PlaceWindow {
   isDestroyed(): boolean;
