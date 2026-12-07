@@ -35,6 +35,8 @@ const TIMERS: Record<string, string> = {
   TOAST_MS: "how long a toast stays before it dismisses itself",
   WINDOW_LOAD_MS: "how long an extra window's page may take to load before its open fails",
   CLOSED_CHECK_MS: "how often a loading extra window is checked for having closed",
+  SMOKE_SETTINGS_MS: "how long the release smoke check gives Settings' window to open and draw",
+  SMOKE_SETTINGS_POLL_MS: "how often the release smoke check looks for Settings drawn",
   RESIZE_SETTLE_MS:
     "how long the window must stop resizing before Full Screen's check is asked of main again",
   AUTOSAVE_MS: "how long after the last edit before the project is saved",

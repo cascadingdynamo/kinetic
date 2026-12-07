@@ -69,6 +69,25 @@ export function installSmokeHook(o: SmokeOptions): { ready(): void } | undefined
 }
 
 /**
+ * The smoke line's `settingsWindow` (#120: a second window works in this package): `"opened"`
+ * once the page drew Settings in its own window (`open`, the page's `kineticSmokeSettings`) and
+ * main holds that window shown (`shown`); otherwise what went wrong. Never throws.
+ */
+export async function settingsWindowFact(o: {
+  open(): Promise<unknown>;
+  shown(): boolean;
+}): Promise<string> {
+  let said: unknown;
+  try {
+    said = await o.open();
+  } catch (e) {
+    return `not opened: ${e instanceof Error ? e.message : String(e)}`;
+  }
+  if (said !== "opened") return typeof said === "string" ? said : "not reported";
+  return o.shown() ? "opened" : "drawn, but main has no shown Settings window";
+}
+
+/**
  * The message that says the UI shell has mounted. App's mount effect runs the shell setup
  * (shell/start.ts), which connects the page to its project (connectProject) as its last step, and
  * the preload then sends this, so it arrives only after React has rendered the shell and every

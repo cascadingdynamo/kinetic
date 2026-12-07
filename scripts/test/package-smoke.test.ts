@@ -31,10 +31,16 @@ script(
   "xvfb-run",
   'while [ "$1" = -a ] || [ "$1" = -s ]; do [ "$1" = -s ] && shift; shift; done\nexec "$@"\n',
 );
-/** Reports the sandbox on, like the AppImage where user namespaces are allowed. */
+/** Reports the sandbox on, like the AppImage where user namespaces are allowed, and Settings'
+    window opened (#120). */
 const launcher = script(
   "fake-kinetic",
-  'printf \'{"smoke":"ok","sandbox":true,"userData":"%s/Kinetic"}\\n\' "$XDG_CONFIG_HOME"\n',
+  'printf \'{"smoke":"ok","sandbox":true,"userData":"%s/Kinetic","settingsWindow":"opened"}\\n\' "$XDG_CONFIG_HOME"\n',
+);
+/** Starts and reports ok, but says Settings' window did not open. */
+const noSettings = script(
+  "fake-kinetic-no-settings",
+  'printf \'{"smoke":"ok","sandbox":true,"userData":"%s/Kinetic","settingsWindow":"not drawn"}\\n\' "$XDG_CONFIG_HOME"\n',
 );
 
 /**
@@ -45,7 +51,7 @@ const crashing = script(
   "fake-kinetic-crash",
   `d="$XDG_CONFIG_HOME/Kinetic"
 if [ "$1" != export ]; then
-  printf '{"smoke":"ok","sandbox":true,"userData":"%s"}\\n' "$d"
+  printf '{"smoke":"ok","sandbox":true,"userData":"%s","settingsWindow":"opened"}\\n' "$d"
   exit 0
 fi
 mkdir -p "$d/diagnostics/logs" "$d/diagnostics/crashes/c-1"
@@ -80,7 +86,7 @@ if [ -n "\${SMOKE_ENGLISH_FILE:-}" ]; then
 else
   english="$(jq -nc --argjson k "$keys" '$k | map({(.): "English"}) | add // {}')"
 fi
-printf '{"smoke":"ok","sandbox":true,"userData":"%s","languages":${JSON.stringify(languages)},"language":"%s","texts":%s,"english":%s}\n' "$d" "$lang" "$texts" "$english"
+printf '{"smoke":"ok","sandbox":true,"userData":"%s","settingsWindow":"opened","languages":${JSON.stringify(languages)},"language":"%s","texts":%s,"english":%s}\n' "$d" "$lang" "$texts" "$english"
 `,
   );
 const withGerman = (english: boolean) =>
@@ -121,6 +127,12 @@ describe.runIf(enabled)("smoke.sh", () => {
     expect(r.status).toBe(1);
     expect(r.stderr).toContain('expected "sandbox":false');
     expect(r.stderr).toContain("the runner image changed");
+  });
+
+  it("fails when Settings' window did not open (#120), naming what the app said", () => {
+    const r = runSmoke("true", {}, noSettings);
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("Settings' window did not open: not drawn");
   });
 
   it("prints no hint when none is given", () => {

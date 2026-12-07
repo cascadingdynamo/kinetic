@@ -53,6 +53,7 @@
         ".github/workflows/release.yml",
         ".github/actions/build-packages/**",
         ".github/actions/smoke-packages/**",
+        ".github/actions/smoke-windows/**",
         "apps/desktop/assets/**"
       ],
       "docs": [

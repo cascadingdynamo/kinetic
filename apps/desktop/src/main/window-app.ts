@@ -52,7 +52,13 @@ import {
 import { handleSessionEnd } from "./session-end.js";
 import { SettingsService, SettingsStores } from "./settings.js";
 import { DEFAULT_EXPORT_NAME } from "./settings-transfer.js";
-import { installSmokeHook, readyWhenShellMounts, smokeExit, smokeKeysFromEnv } from "./smoke.js";
+import {
+  installSmokeHook,
+  readyWhenShellMounts,
+  settingsWindowFact,
+  smokeExit,
+  smokeKeysFromEnv,
+} from "./smoke.js";
 import { startApp } from "./start.js";
 import { finishQuitWrites, flushBoundMs, hiddenWaitBoundMs, LOG_SLICE_MS } from "./store-flush.js";
 import { CreatesInFlight, endingCreates } from "./templates/creates-in-flight.js";
@@ -395,6 +401,14 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
       ...((await window.webContents.executeJavaScript(
         `window.kineticSmokeTexts(${JSON.stringify(smokeKeysFromEnv(process.env))})`,
       )) as Record<string, unknown>),
+      // a second window works in this package (#120): Settings opens in its own and is drawn
+      settingsWindow: await settingsWindowFact({
+        open: () => window.webContents.executeJavaScript("window.kineticSmokeSettings()"),
+        shown: () => {
+          const w = windowHost?.byKey("settings");
+          return w !== undefined && !w.isDestroyed() && w.isVisible();
+        },
+      }),
     }),
     print: (line) => process.stdout.write(`${line}\n`),
     exit: (code) =>
