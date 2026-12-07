@@ -215,6 +215,11 @@ export const appSettings = {
     slot: "description",
     note: "Tooltip of the Show Optional Areas row in Settings: what the switch adds to the Preview's safe-zone overlay.",
   },
+  "settings.timeline.solo.title": {
+    text: "Soloed Tracks",
+    slot: "label",
+    note: "Name of the setting that remembers, per project on this computer, which tracks are soloed (the Preview draws or plays only those of their kind); listed in the settings doc, changed only with the Solo Track toggles in the Timeline's track headers.",
+  },
   "settings.preview.safeZones.lastSet.title": {
     text: "Chosen Safe Zones",
     slot: "label",

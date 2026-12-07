@@ -78,13 +78,40 @@
   white-space: nowrap;
   font-size: var(--k-text-sm);
 }
-/* hide, solo and lock (#55): held while empty, so the toggles arrive without a move */
+/* a track the Preview doesn't draw or play (hidden, muted, another track soloed): a dim name,
+   the same box */
+.k-tl-head[data-shown="off"] .k-tl-name {
+  color: var(--k-faint);
+}
+/* hide (or mute), solo and lock (#55): each toggle in a fixed slot, so on and off move nothing */
 .k-tl-slot {
+  position: relative;
   display: inline-grid;
   flex: none;
   place-items: center;
   width: var(--k-tl-slot);
   height: var(--k-tl-slot);
+}
+/* the lock as the cause: the focus ring's look over the lock toggle, fading out once (under
+   reduced motion --k-dur is 0 and there is no cue, as with the kit's cue.ts; the toast still
+   names the lock) */
+.k-tl-cue {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--k-radius);
+  outline: var(--k-focus);
+  pointer-events: none;
+  opacity: 0;
+  animation: k-tl-cue calc(var(--k-dur) * 4) var(--k-ease);
+}
+@keyframes k-tl-cue {
+  0%,
+  50% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
 }
 /* the lanes: the kit Viewport's surface (it clips, takes the gestures, keeps a vertical touch
    scroll the page's); this places it in the grid */

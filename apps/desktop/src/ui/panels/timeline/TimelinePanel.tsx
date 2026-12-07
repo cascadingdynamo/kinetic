@@ -4,9 +4,12 @@
  * (`use-lanes-pointer.ts`); the keyboard twins are commands (`commands.ts`).
  *
  * - The header column has a fixed width; each track's name sits in a fixed-width label with an
- *   ellipsis (the full name in its tooltip), then three held slots for the hide, solo and lock
- *   toggles (#55). The slots are kept while empty, so the toggles arrive without moving anything;
- *   a locked track shows its state now, as a badge in the lock slot.
+ *   ellipsis (the full name in its tooltip), then three toggles in fixed slots (#55): Hide Track
+ *   (Mute Track on an audio track), Solo Track and Lock Track. Hide, mute and lock are each one
+ *   undoable change (`setTrackMeta`), saved in project.json; solo is this computer's view only
+ *   (`ui/solo.ts`). A track the Preview doesn't draw or play (hidden, muted, or another track of
+ *   its kind soloed) has a dim name. A change a lock refuses flashes that track's Lock Track
+ *   toggle (`lock-cue.ts`). Toggling changes no size: nothing moves.
  * - The ruler is the kit Scrubber through the time area's window (the Viewport's view on x), so
  *   its ticks are the lanes' frames; the playhead is the same one the Preview's scrub bar moves.
  * - The time area pans and zooms with the kit Viewport on x (Ctrl+wheel or a pinch zooms around
@@ -31,31 +34,43 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { trackShown } from "../../../shared/solo.js";
 import { t, userText } from "../../../shared/strings/index.js";
 import type { TimeFormat } from "../../../shared/time-format.js";
 import { CommandButton } from "../../commands/CommandButton.js";
-import { gestureInProgress, subscribeGesture } from "../../history.js";
-import { LockIcon, MagnetIcon, SelectionIcon } from "../../look/icons.js";
+import { gestureInProgress, onTrackLockRefused, subscribeGesture } from "../../history.js";
+import {
+  EyeOffIcon,
+  LockIcon,
+  MagnetIcon,
+  SelectionIcon,
+  SoloIcon,
+  SpeakerOffIcon,
+} from "../../look/icons.js";
 import { Badge, BadgeSlot } from "../../look/kit/Badge.js";
 import { EmptyState } from "../../look/kit/EmptyState.js";
+import { IconButton } from "../../look/kit/IconButton.js";
 import { Scrubber } from "../../look/kit/Scrubber.js";
 import { TimelineClip } from "../../look/kit/TimelineClip.js";
 import { TimelineLane } from "../../look/kit/TimelineLane.js";
 import { Tooltip } from "../../look/kit/Tooltip.js";
 import { useViewport, Viewport } from "../../look/kit/Viewport.js";
-import { Announce, VisuallyHidden } from "../../look/kit/VisuallyHidden.js";
+import { Announce } from "../../look/kit/VisuallyHidden.js";
 import type { Point, View } from "../../look/kit/viewport-math.js";
 import { getProjectSelection, setProjectSelection } from "../../selection.js";
 import { useTimeFormat } from "../../settings/time-format.js";
+import { setTrackSolo, useSoloTracks } from "../../solo.js";
 import { useStore } from "../../store.js";
 import { usePlayheadScrub } from "../playhead-scrub.js";
 import { clipLabel } from "./clip-label.js";
 import { extentOf, type HeldExtent, holdExtent, lastEndOf } from "./extent.js";
+import { cueLock, useLockCue } from "./lock-cue.js";
 import { useMagnet } from "./magnet.js";
 import { frameX } from "./model/frames.js";
 import { layoutLanes } from "./model/lanes.js";
 import { selectionAfterClick } from "./model/select.js";
 import { type DrawnClip, type DrawnLane, TIMELINE_DIMS, timelineScene } from "./scene.js";
+import { setTrackFlag } from "./track-toggles.js";
 import { useLanesPointer } from "./use-lanes-pointer.js";
 import { useTimelineModel } from "./use-model.js";
 import { setTimelineViewport } from "./viewport-handle.js";
@@ -213,6 +228,14 @@ function TimelineBody() {
   const lanesPointer = useLanesPointer({ model, layout, view, frames, fps });
   const show = lanesPointer.show;
 
+  // a change a lock refuses, from anywhere (a key, the Inspector, an extension): its lock flashes
+  useLayoutEffect(() => onTrackLockRefused(cueLock), []);
+  const solo = useSoloTracks();
+  const shownTracks = useMemo(() => {
+    const all = model.tracks.map((t) => ({ id: t.id, kind: t.kind, hidden: t.off }));
+    return new Set(all.filter((t) => trackShown(t, all, solo)).map((t) => t.id));
+  }, [model, solo]);
+
   const count = selection.clips.length;
   const magnet = useMagnet();
   const empty = model.tracks.length === 0;
@@ -239,7 +262,12 @@ function TimelineBody() {
         <div className="k-tl-rows" style={{ "--k-tl-height": scene.height } as CSSProperties}>
           <div className="k-tl-heads">
             {scene.lanes.map((l) => (
-              <TrackHead key={l.id} lane={l} />
+              <TrackHead
+                key={l.id}
+                lane={l}
+                soloed={solo.includes(l.id)}
+                shown={shownTracks.has(l.id)}
+              />
             ))}
           </div>
           <span className="k-tl-divider" aria-hidden="true" />
@@ -367,26 +395,74 @@ const Clip = memo(function Clip({
   );
 });
 
-/** A track's header: its name, then the three held slots (hide, solo, lock). */
-function TrackHead({ lane }: { lane: DrawnLane }) {
+const keepFocus = (e: { preventDefault(): void }) => e.preventDefault();
+
+/**
+ * A track's header: its name, then its three toggles, each in its fixed slot: Hide Track (Mute
+ * Track on an audio track), Solo Track, Lock Track. A press takes no focus (Space after a click
+ * still plays); Tab reaches each, and Enter or Space toggles it. The header is a group named for
+ * its track, so a screen reader says which track a toggle is on, and each toggle's state is its
+ * pressed state. A cue (a lock refused a change) flashes the lock toggle once.
+ */
+const TrackHead = memo(function TrackHead({
+  lane,
+  soloed,
+  shown,
+}: {
+  lane: DrawnLane;
+  soloed: boolean;
+  shown: boolean;
+}) {
+  const cue = useLockCue(lane.id);
+  const audio = lane.kind === "audio";
   return (
-    <div className="k-tl-head" data-track={lane.id} style={{ "--k-tl-y": lane.y } as CSSProperties}>
+    // biome-ignore lint/a11y/useSemanticElements: a group of toggles named for its track, no form
+    <div
+      className="k-tl-head"
+      role="group"
+      aria-label={userText(lane.name)}
+      data-track={lane.id}
+      data-shown={shown ? undefined : "off"}
+      style={{ "--k-tl-y": lane.y } as CSSProperties}
+    >
       <Tooltip title={userText(lane.name)}>
         <span className="k-tl-name">{lane.name}</span>
       </Tooltip>
-      <span className="k-tl-slot" />
-      <span className="k-tl-slot" />
       <span className="k-tl-slot">
-        {lane.locked && (
-          <>
-            <Tooltip title={t("timeline.locked")}>
-              <Badge tone="dim" icon={<LockIcon />} name="locked" />
-            </Tooltip>
-            {/* the badge is a picture: its word, for a screen reader reading the header */}
-            <VisuallyHidden>{t("timeline.locked")}</VisuallyHidden>
-          </>
-        )}
+        <IconButton
+          size="sm"
+          icon={audio ? <SpeakerOffIcon /> : <EyeOffIcon />}
+          label={audio ? t("timeline.track.mute") : t("timeline.track.hide")}
+          pressed={lane.off}
+          data-toggle={audio ? "mute" : "hide"}
+          onMouseDown={keepFocus}
+          onClick={() => void setTrackFlag(lane.id, audio ? "muted" : "hidden", !lane.off)}
+        />
+      </span>
+      <span className="k-tl-slot">
+        <IconButton
+          size="sm"
+          icon={<SoloIcon />}
+          label={t("timeline.track.solo")}
+          pressed={soloed}
+          data-toggle="solo"
+          onMouseDown={keepFocus}
+          onClick={() => void setTrackSolo(lane.id, !soloed)}
+        />
+      </span>
+      <span className="k-tl-slot">
+        <IconButton
+          size="sm"
+          icon={<LockIcon />}
+          label={t("timeline.track.lock")}
+          pressed={lane.locked}
+          data-toggle="lock"
+          onMouseDown={keepFocus}
+          onClick={() => void setTrackFlag(lane.id, "locked", !lane.locked)}
+        />
+        {/* over the toggle, never in the flow: a new number restarts the flash */}
+        {cue > 0 && <span key={cue} className="k-tl-cue" data-cue-lock="" aria-hidden="true" />}
       </span>
     </div>
   );
-}
+});

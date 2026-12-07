@@ -185,6 +185,58 @@ describe("inspect", () => {
   });
 });
 
+describe("track toggles (#55)", () => {
+  const tracksDoc = (): string =>
+    `${JSON.stringify({
+      schemaVersion: 3,
+      settings: { width: 320, height: 240, fps: 30, durationFrames: 30, background: "#000000" },
+      assets: [],
+      tracks: [
+        { id: "main", name: "Main", kind: "visual", clips: [] },
+        { id: "titles", name: "Titles", kind: "visual", hidden: true, locked: true, clips: [] },
+        { id: "music", name: "Music", kind: "audio", muted: true, clips: [] },
+      ],
+    })}\n`;
+
+  it("inspect shows each track's lock, hide and mute", async () => {
+    const dir = project("toggles-inspect", { "project.json": tracksDoc() });
+    const out = json(await cli("inspect", dir, "--json")) as { tracks: unknown[] };
+    expect(out.tracks.map((t) => ({ ...(t as object), clips: undefined }))).toEqual([
+      { id: "main", name: "Main", kind: "visual", locked: false, hidden: false, clips: undefined },
+      {
+        id: "titles",
+        name: "Titles",
+        kind: "visual",
+        locked: true,
+        hidden: true,
+        clips: undefined,
+      },
+      { id: "music", name: "Music", kind: "audio", locked: false, muted: true, clips: undefined },
+    ]);
+    const text = await cli("inspect", dir);
+    expect(text.stdout).toContain('titles "Titles" (visual, locked, hidden)');
+    expect(text.stdout).toContain('music "Music" (audio, muted)');
+  });
+
+  it("validate lists the tracks with a toggle on, as notes, not problems", async () => {
+    const dir = project("toggles-validate", { "project.json": tracksDoc() });
+    const r = await cli("validate", dir, "--json");
+    expect(r.code, r.stderr).toBe(0);
+    expect(json(r)).toMatchObject({
+      ok: true,
+      problems: [],
+      tracks: [
+        { id: "titles", name: "Titles", kind: "visual", locked: true, hidden: true },
+        { id: "music", name: "Music", kind: "audio", locked: false, muted: true },
+      ],
+    });
+    const text = await cli("validate", dir);
+    expect(text.stdout).toContain(
+      'note: track titles "Titles" is hidden: its clips are not drawn in the Preview or the export; locked: changes to its clips are refused (setTrackMeta changes it)',
+    );
+  });
+});
+
 describe("apply", () => {
   /** A copy of the example (format 1, so the first change upgrades it), never its .kinetic. */
   function copy(name: string): string {

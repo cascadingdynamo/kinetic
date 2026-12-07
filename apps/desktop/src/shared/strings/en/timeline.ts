@@ -22,10 +22,25 @@ export const timeline = {
     slot: "aria",
     note: "Accessible name of the Timeline's area of clips, one row per track.",
   },
-  "timeline.locked": {
-    text: "Locked",
-    slot: "status",
-    note: "Words of the padlock badge in a track's header: the track is locked, so its clips can't be changed.",
+  "timeline.track.hide": {
+    text: "Hide Track",
+    slot: "button",
+    note: "Toggle button (an eye, struck through) in a visual track's header: on, the track is hidden, not drawn in the Preview or the export. Its tooltip and accessible name; on or off is said as pressed, not in these words. Undo takes it back.",
+  },
+  "timeline.track.mute": {
+    text: "Mute Track",
+    slot: "button",
+    note: "Toggle button (a speaker, crossed out) in an audio track's header, where a visual track has Hide Track: on, the track is not heard in the Preview or the export. Its tooltip and accessible name; on or off is said as pressed.",
+  },
+  "timeline.track.solo": {
+    text: "Solo Track",
+    slot: "button",
+    note: "Toggle button (headphones) in a track's header: on, the Preview draws (or plays) only the soloed tracks of that kind. This computer's view of the project only: the export and project.json never change. Its tooltip and accessible name; on or off is said as pressed.",
+  },
+  "timeline.track.lock": {
+    text: "Lock Track",
+    slot: "button",
+    note: "Toggle button (a padlock) in a track's header: on, the track's clips can't be changed by anyone, a person or an agent. Its tooltip and accessible name; on or off is said as pressed. Undo takes it back.",
   },
   "timeline.selected": {
     text: "{count, plural, one {# clip selected} other {# clips selected}}",

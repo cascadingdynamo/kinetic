@@ -134,6 +134,29 @@ describe("RenderHost.renderFrame", () => {
     expect(r.clipErrors).toEqual([]);
   });
 
+  it("draws a hidden track as nothing, the same frame as without it, as the Preview does (#55)", async () => {
+    const fill = (name: string, color: string) =>
+      component(
+        name,
+        `draw(ctx, _p, t) { ctx.fillStyle = "${color}"; ctx.fillRect(0, 0, t.width, t.height); }`,
+      );
+    const components = { Back: fill("Back", "#00ff00"), Front: fill("Front", "#ff0000") };
+    const both = makeProject({ clips: [[clip("a", "Back")], [clip("b", "Front")]], components });
+    const one = makeProject({ clips: [[clip("a", "Back")]], components });
+    const render = async (dir: string) =>
+      (await d.call<RenderResult>({ cmd: "render", dir, frame: 0 })).png;
+    const shown = await render(both);
+    const without = await render(one);
+    expect(shown).not.toBe(without);
+    // the Front track hidden (a version 3 file: version 1 had no such member)
+    const file = join(both, "project.json");
+    const json = JSON.parse(readFileSync(file, "utf8"));
+    json.schemaVersion = 3;
+    json.tracks[1].hidden = true;
+    writeFileSync(file, JSON.stringify(json));
+    expect(await render(both)).toBe(without);
+  });
+
   it("renders the same frame twice to identical PNG bytes", async () => {
     const a = await d.call<RenderResult>({ cmd: "render", dir: okFixture, frame: 15 });
     const b = await d.call<RenderResult>({ cmd: "render", dir: okFixture, frame: 15 });

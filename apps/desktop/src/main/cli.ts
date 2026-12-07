@@ -138,15 +138,32 @@ class Cli {
 
   async validate(pos: Record<string, string>, o: Options): Promise<number> {
     const dir = pos.dir as string;
-    const { problems } = await this.inspectProject(dir);
+    const { loaded, problems } = await this.inspectProject(dir);
     const code = exitFor(problems);
+    // not problems, but why a clip may not show or sound: hidden, muted and locked tracks (#55)
+    const toggled = trackStates(structure(loaded)?.tracks ?? []).filter(
+      (t) => t.locked || t.hidden || t.muted,
+    );
     if (o.json) {
-      await out(JSON.stringify({ ok: code === EXIT.ok, problems, clipErrors: [] }));
-    } else if (problems.length === 0) {
-      await out(`${dir}: no problems`);
-    } else {
-      await report(problems);
+      await out(
+        JSON.stringify({
+          ok: code === EXIT.ok,
+          problems,
+          clipErrors: [],
+          tracks: toggled.map(({ id, name, kind, locked, hidden, muted }) => ({
+            id,
+            name,
+            kind,
+            locked,
+            ...(kind === "visual" ? { hidden } : { muted }),
+          })),
+        }),
+      );
+      return code;
     }
+    if (problems.length === 0) await out(`${dir}: no problems`);
+    else await report(problems);
+    for (const t of toggled) await out(`note: ${trackStateLine(t)}`);
     return code;
   }
 
@@ -160,6 +177,10 @@ class Cli {
       id: t.id,
       name: t.name,
       kind: t.kind,
+      // the header toggles (#55): a locked track's clips refuse every change; a hidden track
+      // draws nothing and a muted one sounds nothing, in the Preview and the export
+      locked: t.locked === true,
+      ...(t.kind === "visual" ? { hidden: t.hidden === true } : { muted: t.muted === true }),
       clips: t.clips.map((c) => ({
         id: c.id,
         ...("component" in c ? { component: c.component } : { asset: c.asset }),
@@ -196,7 +217,13 @@ class Cli {
         "Tracks (clip frames: from-to, to is exclusive):",
       );
       for (const t of tracks) {
-        lines.push(`  ${t.id} "${t.name}" (${t.kind})`);
+        const states = [
+          t.kind,
+          ...(t.locked ? ["locked"] : []),
+          ...("hidden" in t && t.hidden ? ["hidden"] : []),
+          ...("muted" in t && t.muted ? ["muted"] : []),
+        ];
+        lines.push(`  ${t.id} "${t.name}" (${states.join(", ")})`);
         for (const c of t.clips) {
           const what = "component" in c ? c.component : `audio ${c.asset}`;
           lines.push(
@@ -576,4 +603,44 @@ export async function runCli(argv: string[], diag: Diagnostics): Promise<number>
   } finally {
     await cli.close();
   }
+}
+
+/** A track's toggles as `validate` reports them (#55). */
+interface TrackState {
+  id: string;
+  name: string;
+  kind: "visual" | "audio";
+  locked: boolean;
+  hidden: boolean;
+  muted: boolean;
+}
+
+function trackStates(
+  tracks: readonly {
+    id: string;
+    name?: string;
+    kind: "visual" | "audio";
+    locked?: boolean;
+    hidden?: boolean;
+    muted?: boolean;
+  }[],
+): TrackState[] {
+  return tracks.map((t) => ({
+    id: t.id,
+    name: t.name ?? t.id,
+    kind: t.kind,
+    locked: t.locked === true,
+    hidden: t.kind === "visual" && t.hidden === true,
+    muted: t.kind === "audio" && t.muted === true,
+  }));
+}
+
+/** One line for a track with a toggle on: what it does to the video and to edits. */
+function trackStateLine(t: TrackState): string {
+  const what = [
+    ...(t.hidden ? ["hidden: its clips are not drawn in the Preview or the export"] : []),
+    ...(t.muted ? ["muted: its clips are not heard in the Preview or the export"] : []),
+    ...(t.locked ? ["locked: changes to its clips are refused"] : []),
+  ];
+  return `track ${t.id} "${t.name}" is ${what.join("; ")} (setTrackMeta changes it)`;
 }

@@ -24,6 +24,9 @@ export const SAFE_ZONES_SHOW_OPTIONAL_ID = "kinetic.preview.safeZones.showOption
 /** The Safe Zones chooser's set, remembered per project (project-local). */
 export const SAFE_ZONES_LAST_SET_ID = "kinetic.preview.safeZones.lastSet";
 
+/** The soloed tracks of a project on this computer (project-local; #55, `shared/solo.ts`). */
+export const TIMELINE_SOLO_ID = "kinetic.timeline.solo";
+
 /** Snapshots Kept: how many snapshots of a project main keeps in its `.kinetic` (project-local). */
 export const SNAPSHOTS_KEPT_ID = "kinetic.project.snapshotsKept";
 
@@ -43,6 +46,8 @@ const PresetsSchema = z
 
 /** A safe-zone set's id ("reels", "user.<file>"), or null for None. */
 const LastSetSchema = z.string().min(1).max(200).nullable();
+/** Track ids; a long list stays bounded. */
+const SoloSchema = z.array(z.string().min(1).max(200)).max(1000);
 
 /** Kinetic's own settings. */
 export const CORE_SETTINGS: AnySettingDef[] = [
@@ -214,6 +219,20 @@ export const CORE_SETTINGS: AnySettingDef[] = [
     default: null,
     schema: LastSetSchema,
     title: "settings.preview.safeZones.lastSet.title",
+    applies: "live",
+    agent: "allowed",
+    since: SINCE,
+  }),
+  defineSetting({
+    // the soloed tracks of this project on this computer; no row (json): the Timeline's Solo
+    // Track toggles are where it changes. Never in project.json, so never in an export.
+    id: TIMELINE_SOLO_ID,
+    section: "preview",
+    scope: "project-local",
+    kind: { type: "json" },
+    default: [],
+    schema: SoloSchema,
+    title: "settings.timeline.solo.title",
     applies: "live",
     agent: "allowed",
     since: SINCE,

@@ -63,6 +63,9 @@ export interface TrackBox {
   readonly name: string;
   readonly kind: "visual" | "audio";
   readonly locked: boolean;
+  /** Hidden (a visual track) or muted (an audio one): not drawn or heard, in the Preview or the
+      export. */
+  readonly off: boolean;
   readonly index: number;
   /**
    * Its place in the document's tracks (moveClips's `tracks` counts these). The same as `index`
@@ -254,6 +257,7 @@ function buildTrack(
     name: typeof t.name === "string" && t.name.trim() !== "" ? t.name : t.id,
     kind: t.kind,
     locked: t.locked === true,
+    off: (t.kind === "audio" ? t.muted : t.hidden) === true,
     index,
     place,
     clips: boxes,
