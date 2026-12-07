@@ -10,6 +10,7 @@ import { readlinkSync, realpathSync, renameSync, rmSync, writeFileSync } from "n
 import * as fsp from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { MAX_JSON_DEPTH, tooDeepAt, tooDeepProblem } from "@kinetic/engine";
+import { fitFileName } from "../shared/file-name.js";
 
 /**
  * The one seam for the app's file work: the settings stores, the migration and the project
@@ -277,11 +278,16 @@ let tmpCount = 0;
 /**
  * A temp file's name beside `path`, unique per call (two writes at once never share one):
  * `<name>.<pid>.<n><hex>.tmp`, with a dot first when `hidden` (a file being made, not replaced).
- * `isTempName` knows them, so a listing leaves out writes in flight.
+ * `isTempName` knows them, so a listing leaves out writes in flight. The name is cut short
+ * beside a long one (a settings export's, from the save dialog; #257), so nothing looks a temp
+ * file up by its full name.
  */
 export function tempBeside(path: string, hidden = false): string {
   const unique = `${process.pid}.${(++tmpCount).toString(36)}${randomBytes(4).toString("hex")}`;
-  return join(dirname(path), `${hidden ? "." : ""}${basename(path)}.${unique}.tmp`);
+  return join(
+    dirname(path),
+    fitFileName(`${hidden ? "." : ""}${basename(path)}`, `.${unique}.tmp`),
+  );
 }
 
 /** Whether a file name is one `tempBeside` makes. */

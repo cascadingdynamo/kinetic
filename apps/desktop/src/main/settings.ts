@@ -296,6 +296,16 @@ export class SettingsService {
     ]).then(() => {});
   }
 
+  /** Writes of the three files that failed so far: a restart's ending checks that none failed
+      during it, since the page no longer waits for its writes' answers (#182). */
+  failedWrites(): number {
+    return (
+      this.stores.user.failedWrites() +
+      this.stores.machine.failedWrites() +
+      this.stores.state.failedWrites()
+    );
+  }
+
   /** Ends the background reads of locked files (the app quits); their pending files stay. */
   stop(): void {
     this.stores.user.stop();

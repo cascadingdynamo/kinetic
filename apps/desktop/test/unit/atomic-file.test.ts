@@ -3,6 +3,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   symlinkSync,
@@ -177,6 +178,27 @@ describe("writeTextAtomic", () => {
       }
     },
   );
+});
+
+describe("writeTextAtomic: a long file name (#257)", () => {
+  it("writes a file whose name leaves no room for the temp file's suffix", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "kinetic-atomic-"));
+    try {
+      // the settings export writes to whatever name the save dialog gave, up to the OS's limit
+      const file = join(dir, `${"汉".repeat(83)}.json`); // 254 bytes
+      const writes: string[] = [];
+      const writeFile = vi.fn((p: string, d: string | Uint8Array) => {
+        writes.push(p);
+        return REAL_IO.writeFile(p, d);
+      });
+      await writeTextAtomic(file, "x", ioOf({ writeFile }));
+      expect(readFileSync(file, "utf8")).toBe("x");
+      expect(readdirSync(dir)).toEqual([`${"汉".repeat(83)}.json`]);
+      expect(writes[0]).not.toBe(file);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("numberedName", () => {

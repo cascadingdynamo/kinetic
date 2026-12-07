@@ -171,7 +171,10 @@ beforeEach(async () => {
     settings: service,
     settingsNotices: [],
     getWindow: () => ({ isDestroyed: () => false, webContents: wc }) as never,
-    restart: (open) => restartSave(open),
+    restart: async (open) => {
+      await restartSave(open);
+      return undefined;
+    },
     diagnostics: { log: () => {}, recordOperation: (op: unknown) => recorded.push(op) } as never,
   });
   dispose = () => h.dispose();

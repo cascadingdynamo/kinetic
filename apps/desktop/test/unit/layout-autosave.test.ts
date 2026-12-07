@@ -59,13 +59,33 @@ describe("layoutAutosave", () => {
     expect(ends).toEqual(["begun", "ended"]);
   });
 
-  it("a write that fails at the ending rejects (a restart then stops)", async () => {
-    const { a } = make(vi.fn(async () => Promise.reject(new Error("disk full"))));
+  it("the ending hands its write to main and doesn't wait for it (#182: main's writes step does)", async () => {
+    let finish: () => void = () => {};
+    const save = vi.fn(() => new Promise<void>((r) => (finish = r)));
+    const { a, ends } = make(save);
     a.changed();
-    await expect(a.flush()).rejects.toThrow("disk full");
+    // resolved with main's write still running
+    await a.flush();
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(ends).toEqual(["begun"]);
+    finish();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ends).toEqual(["begun", "ended"]);
   });
 
-  it("a timed write that fails stays pending: the ending writes it again", async () => {
+  it("a write that fails after the hand-over stays pending (main says the failure)", async () => {
+    const save = vi.fn(async () => {});
+    save.mockRejectedValueOnce(new Error("disk full"));
+    const { a } = make(save);
+    a.changed();
+    await expect(a.flush()).resolves.toBeUndefined();
+    await vi.advanceTimersByTimeAsync(0);
+    // pending again: a later ending hands it over once more
+    await a.flush();
+    expect(save).toHaveBeenCalledTimes(2);
+  });
+
+  it("a timed write that fails stays pending: the ending hands it over again", async () => {
     const save = vi.fn(async () => {});
     save.mockRejectedValueOnce(new Error("disk full"));
     const { a, ends } = make(save);
@@ -75,49 +95,19 @@ describe("layoutAutosave", () => {
     expect(ends).toEqual(["begun", "ended"]);
     await a.flush();
     expect(save).toHaveBeenCalledTimes(2);
-    // written now: nothing pending
+    // handed over now: nothing pending
+    await vi.advanceTimersByTimeAsync(0);
     await a.flush();
     expect(save).toHaveBeenCalledTimes(2);
   });
 
-  it("still lost at the ending: the ending's write rejects (the page reports it)", async () => {
-    const save = vi.fn(async () => Promise.reject(new Error("disk full")));
+  it("an ending during a timed write: that write is main's already; nothing more, no wait", async () => {
+    const save = vi.fn(() => new Promise<void>(() => {}));
     const { a } = make(save);
     a.changed();
     await vi.advanceTimersByTimeAsync(300);
-    await expect(a.flush()).rejects.toThrow("disk full");
-  });
-
-  it("an ending during a timed write waits for it; written, nothing more", async () => {
-    let finish: () => void = () => {};
-    const save = vi.fn(() => new Promise<void>((r) => (finish = r)));
-    const { a } = make(save);
-    a.changed();
-    await vi.advanceTimersByTimeAsync(300);
-    let flushed = false;
-    void a.flush().then(() => {
-      flushed = true;
-    });
-    await vi.advanceTimersByTimeAsync(0);
-    expect(flushed).toBe(false);
-    finish();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(flushed).toBe(true);
+    await a.flush();
     expect(save).toHaveBeenCalledTimes(1);
-  });
-
-  it("an ending during a timed write that then fails writes it again, and rejects if it is still lost", async () => {
-    let fail: (e: Error) => void = () => {};
-    const save = vi.fn(() => new Promise<void>((_, r) => (fail = r)));
-    const { a } = make(save);
-    a.changed();
-    await vi.advanceTimersByTimeAsync(300);
-    const flushed = a.flush();
-    fail(new Error("disk full"));
-    await vi.advanceTimersByTimeAsync(0);
-    expect(save).toHaveBeenCalledTimes(2);
-    fail(new Error("still full"));
-    await expect(flushed).rejects.toThrow("still full");
   });
 
   it("held (tests): a change waits past 300 ms with no settled-work mark; the ending writes it", async () => {

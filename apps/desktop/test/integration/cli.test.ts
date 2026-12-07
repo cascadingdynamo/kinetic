@@ -440,6 +440,17 @@ describe("export", () => {
     expect(stats?.averagePacketRate).toBeCloseTo(30, 1);
     console.info(`export took ${r.ms} ms`);
   }, 300_000);
+
+  it("refuses an output name with no room for its .partial file, before rendering (#257)", async () => {
+    const folder = mkdtempSync(join(tmpRoot, "long-"));
+    const name = `${"汉".repeat(80)}.mp4`; // 244 bytes: fits the OS, not with ".partial" and more
+    const out = join(folder, name);
+    const r = await cli("export", example, "--out", out, "--json");
+    expect(r.code, r.stderr).toBe(1);
+    expect(`${r.stdout}${r.stderr}`).toContain("the name is too long");
+    expect(r.stdout).not.toContain('"progress"');
+    expect(readdirSync(folder)).toEqual([]);
+  }, 120_000);
 });
 
 /** PIDs of every process below `pid` (Linux /proc). */

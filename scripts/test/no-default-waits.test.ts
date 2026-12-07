@@ -28,7 +28,9 @@ describe("waitBounds", () => {
 
   it("finds the bounds the real harness exports", () => {
     const harness = readFileSync(join(INTEGRATION, "app-harness.ts"), "utf8");
-    expect(waitBounds(harness)).toEqual(new Set([...BOUNDS, "FIRST_FRAME_WAIT_MS"]));
+    expect(waitBounds(harness)).toEqual(
+      new Set([...BOUNDS, "FIRST_FRAME_WAIT_MS", "FRAMES_WAIT_MS"]),
+    );
   });
 });
 

@@ -325,6 +325,8 @@ describe("createProject: refused before any disk step", () => {
   it.each([
     ["a bad name", blank({ name: "a:b" }), "badName"],
     ["a reserved name", blank({ name: "con" }), "badName"],
+    // #215: 100 characters, but 300 bytes: no folder could hold it
+    ["a name too long in bytes", blank({ name: "汉".repeat(100) }), "badName"],
     ["an odd width", blank({ width: 1081 }), "badSize"],
     ["a size too small", blank({ height: 8 }), "badSize"],
     ["a size too large", blank({ width: 7682 }), "badSize"],

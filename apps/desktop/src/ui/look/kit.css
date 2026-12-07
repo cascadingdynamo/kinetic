@@ -210,7 +210,10 @@ textarea {
   overflow: hidden;
   text-overflow: clip;
 }
-.k-menu-row-name--cut {
+/* Cut text fades its end, only when it is cut (`cutFade` in kit/use-is-cut.ts, measured by
+   useIsCut): text that fits is never faded. The one rule that uses this mask; a mask changes no
+   box, so the fade coming and going moves nothing. */
+[data-cut-fade="cut"] {
   -webkit-mask-image: var(--k-fade-end);
   mask-image: var(--k-fade-end);
 }

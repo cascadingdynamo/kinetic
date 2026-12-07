@@ -548,6 +548,19 @@ describe("the shortcut list (?)", () => {
     expect(labelledBy).toBeDefined();
     expect(section?.[2]).toContain(`id="${labelledBy}"`);
   });
+
+  it("with no shortcuts, says so with the kit's EmptyState, not the palette's class (#204)", async () => {
+    reg(cmd("s.plain"));
+    const { createElement } = await import("react");
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const { t } = await import("../../src/shared/strings/index.js");
+    const { ShortcutList } = await import("../../src/ui/commands/ShortcutList.js");
+    const html = renderToStaticMarkup(createElement(ShortcutList, { open: true }));
+    expect(html).not.toContain("k-palette");
+    expect(html).toMatch(
+      new RegExp(`class="k-empty"[^>]*>\\s*<h2 class="k-empty-title">${t("shortcuts.none")}<`),
+    );
+  });
 });
 
 describe("canonicalShortcut: the plus key", () => {

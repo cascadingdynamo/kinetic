@@ -3,9 +3,10 @@
  * runs, it asks the integration runner (over the socket in KINETIC_LOCK_GATE) whether it may
  * start. The runner may first hold it back while it gives the lock way to waiting work (after
  * the files already running have ended), or tell it to stop because the hold is 10 min past its
- * estimate; the file then fails with that reason, and nothing of it runs. The connection stays
+ * estimate; the file then fails with that reason, and nothing of it runs. It also holds the file
+ * back while its test app does not fit the memory available now (#217). The connection stays
  * open while the file runs: its close tells the runner the file has ended. Without the variable
- * (CI, Windows, a nested run) this does nothing.
+ * (CI, Windows) this does nothing.
  */
 import { connect } from "node:net";
 import { afterAll } from "vitest";

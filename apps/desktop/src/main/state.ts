@@ -8,6 +8,7 @@
  */
 
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import type { Notice } from "../shared/notices.js";
 import { type AppState, DEFAULT_STATE, StateSchema } from "../shared/state-schema.js";
 import {
@@ -78,6 +79,10 @@ export class StateStore {
   private log: PendingLog | undefined;
   /** A change was made that only memory holds (`memoryOnly`): a restart would lose it. */
   private unsaved = false;
+  /** The file holds what this run last wrote, which is `current` and `kept`: an update that
+      changes neither needs no write (#165: a layout or the window's bounds saved again unchanged
+      would otherwise be one more write a slow disk can still owe at a quit). */
+  private written = false;
   /** A notice that comes after the start (still locked after 30 s, or changes set aside). */
   onLateNotice: ((notice: Notice) => void) | undefined;
 
@@ -166,6 +171,7 @@ export class StateStore {
 
   /** Takes `raw` as the state (each field through its schema, as when read). */
   private adopt(raw: Record<string, unknown>): void {
+    this.written = false;
     const r = parseState(raw);
     if (!r) return;
     this.current = r.state;
@@ -285,6 +291,11 @@ export class StateStore {
     return this.writes.whenIdle();
   }
 
+  /** Writes of state.json that failed so far (`WriteQueue.failures`). */
+  failedWrites(): number {
+    return this.writes.failures;
+  }
+
   /** The folded patches, each validated on the state the ones before it leave, in one write. */
   private async writePatches(
     patches: readonly Partial<AppState>[],
@@ -305,12 +316,21 @@ export class StateStore {
       outcomes.push({ ok: true, value: undefined });
     }
     if (outcomes.every((o) => !o.ok)) return;
+    // nothing changed since this run's last write (a kept raw field set is a change)
+    if (
+      this.written &&
+      !this.lock &&
+      isDeepStrictEqual(next, this.current) &&
+      Object.keys(kept).length === Object.keys(this.kept).length
+    )
+      return;
     if (this.lock) {
       // locked: only this session's changes, beside it; never the file or its backup
       await this.lock.add(patch);
-    } else if (!this.memoryOnly)
+    } else if (!this.memoryOnly) {
       await writeJsonAtomic(this.dir, NAME, { ...next, ...kept }, this.io);
-    else this.unsaved = true;
+      this.written = true;
+    } else this.unsaved = true;
     this.current = next;
     this.kept = kept;
   }

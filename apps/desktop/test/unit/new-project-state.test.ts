@@ -93,6 +93,7 @@ describe("the name", () => {
     expect(nameError(setName(start(), "nul"))).toBe(t("newProject.error.reserved"));
     expect(nameError(setName(start(), "x."))).toBe(t("newProject.error.trailing"));
     expect(nameError(setName(start(), "x".repeat(101)))).toBe(t("newProject.error.tooLong"));
+    expect(nameError(setName(start(), "😀".repeat(80)))).toBe(t("newProject.error.tooLong"));
     expect(nameError(start())).toBeNull();
   });
 

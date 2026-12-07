@@ -4,7 +4,9 @@
  * evaluate JS in the UI window, send real input events and capture its pixels.
  */
 import { appendFileSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
+import v8 from "node:v8";
+import vm from "node:vm";
 import {
   clipboard,
   app as electronApp,
@@ -17,6 +19,7 @@ import {
 } from "electron";
 import { SHELL_MOUNTED_CHANNEL } from "../../src/main/smoke.js";
 import { StateStore } from "../../src/main/state.js";
+import { TEST_HIDDEN_WAIT_MS } from "../../src/main/store-flush.js";
 import { UI_URL } from "../../src/main/ui-window.js";
 import { startWindowApp } from "../../src/main/window-app.js";
 import { BARRIER_INPUT, barrierIds } from "../../src/ui/test-hooks.js";
@@ -43,6 +46,9 @@ type Cmd =
   | { id: number; cmd: "nativeMenu" }
   | { id: number; cmd: "desktopName" }
   | { id: number; cmd: "slowIoMs" }
+  | { id: number; cmd: "holdWrites"; on: boolean; file?: string }
+  | { id: number; cmd: "launchArrives"; folder?: string }
+  | { id: number; cmd: "endingNotes" }
   | {
       id: number;
       cmd: "dragFiles";
@@ -54,6 +60,7 @@ type Cmd =
   | { id: number; cmd: "axNode"; selector: string }
   | { id: number; cmd: "crashRenderer" }
   | { id: number; cmd: "rendererPid" }
+  | { id: number; cmd: "frames" }
   | { id: number; cmd: "reload"; timeoutMs: number }
   | { id: number; cmd: "quit" };
 
@@ -114,6 +121,10 @@ const delayOpen = !!folder && openDelayMs > 0;
 
 const folders: string[] = [];
 
+/** `holdWrites`: while set, each settings file write (or only those of `file`) waits at this
+    gate, as on a stalled disk. */
+let writesHeld: { released: Promise<void>; release: () => void; file?: string } | undefined;
+
 /**
  * "Restart now" in place of a real relaunch, which the test would lose: each step as it ran, and,
  * at the relaunch, what the files the next run reads held then (so a test sees the save came
@@ -167,6 +178,32 @@ const pageEvents: string[] = [];
 const notePage = (line: string) => {
   if (pageEvents.length < 20) pageEvents.push(line.slice(0, 500));
 };
+// Off-screen frames (#260): an off-screen page paints its frames into this process as images, and
+// V8 does not count an image's pixels as memory, so dead frames stay until a collection comes
+// for some other reason: up to a gigabyte at about 40 frames a second. So the driver counts the
+// frames' bytes and collects once every FRAME_COLLECT_BYTES of them (a few ms on main's small
+// heap). Measured on app-drag: the main process's peak went from 1066 MB to about 320 MB.
+const FRAME_COLLECT_BYTES = 128 * 1024 * 1024;
+v8.setFlagsFromString("--expose-gc");
+const collect = vm.runInNewContext("gc") as () => void;
+let framesPainted = 0;
+let paintedBytes = 0;
+let frameBytes = 0;
+let peakMainMb = 0;
+electronApp.on("web-contents-created", (_e, wc) => {
+  if (!wc.isOffscreen()) return;
+  wc.on("paint", (_ev, _dirty, image) => {
+    framesPainted++;
+    const { width, height } = image.getSize();
+    paintedBytes += width * height * 4;
+    frameBytes += width * height * 4;
+    if (frameBytes >= FRAME_COLLECT_BYTES) {
+      frameBytes = 0;
+      collect();
+    }
+    peakMainMb = Math.max(peakMainMb, Math.round(process.memoryUsage.rss() / 1048576));
+  });
+});
 electronApp.on("web-contents-created", (_e, wc) => {
   // the UI window's page only (the render host's page loads too)
   const ui = () => wc.getURL().startsWith(UI_URL);
@@ -294,6 +331,19 @@ startWindowApp({
   testHooks: process.env.KINETIC_TEST_HOOKS !== "0",
   ...(userDataDir ? { userDataDir } : {}),
   ...(folder && !delayOpen ? { folder } : {}),
+  // a test's quit ends before the runner's timeouts (the harness's hang guards count on it)
+  hiddenWaitBaseMs: TEST_HIDDEN_WAIT_MS,
+  // the stores' file writes wait at a gate while held (`holdWrites`), so a test holds one at quit
+  ioSeam: (io) => ({
+    ...io,
+    writeFile: async (path, data) => {
+      // a store writes a temporary file beside its own (`<name>.<pid>.<n>.tmp`), then renames it
+      const held = writesHeld;
+      if (held && (held.file === undefined || basename(path).startsWith(`${held.file}.`)))
+        await held.released;
+      return await io.writeFile(path, data);
+    },
+  }),
   restartSeam: {
     relaunch: (plan) =>
       restarts.push({
@@ -584,6 +634,29 @@ startWindowApp({
         return app.window.webContents.getZoomFactor();
       case "nativeMenu":
         return Menu.getApplicationMenu() !== null || app.window.isMenuBarVisible();
+      case "holdWrites":
+        if (c.on && !writesHeld) {
+          let release: () => void = () => {};
+          const released = new Promise<void>((r) => (release = r));
+          writesHeld = { released, release, ...(c.file !== undefined ? { file: c.file } : {}) };
+        } else if (!c.on) {
+          writesHeld?.release();
+          writesHeld = undefined;
+        }
+        return { ok: true };
+      case "endingNotes":
+        return app.endingNotes();
+      // a second launch's hand-over as main hears it (the event a real one sends, at a moment the
+      // test picks: app-shell and app-ending-window send real ones)
+      case "launchArrives":
+        electronApp.emit(
+          "second-instance",
+          { preventDefault() {} },
+          [],
+          process.cwd(),
+          c.folder !== undefined ? { folder: c.folder } : null,
+        );
+        return { ok: true };
       case "slowIoMs":
         return app.slowIoMs;
       case "desktopName":
@@ -665,6 +738,13 @@ startWindowApp({
         return { ok: true };
       case "rendererPid":
         return wc.getOSProcessId();
+      case "frames":
+        return {
+          painted: framesPainted,
+          bytes: paintedBytes,
+          mainMb: Math.round(process.memoryUsage.rss() / 1048576),
+          peakMainMb,
+        };
       case "quit":
         throw new Error("quit is answered by the app's quit itself");
     }
@@ -682,6 +762,8 @@ startWindowApp({
         new Promise<void>((sent) => {
           process.send?.({ id: m.id, ...reply, pids: appPids() }, () => sent());
         });
+      // only this quit's notes: an earlier ending (a quit a test turned back) logged its own
+      const notesBefore = app.endingNotes().length;
       app
         .quit((written, error) =>
           answer(
@@ -690,7 +772,7 @@ startWindowApp({
                   result: {
                     ok: true,
                     written,
-                    notes: app.endingNotes(),
+                    notes: app.endingNotes().slice(notesBefore),
                     windowHides: hides,
                     pids: appPids(),
                   },

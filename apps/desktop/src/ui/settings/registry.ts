@@ -229,8 +229,8 @@ export async function resetValue(id: string): Promise<void> {
   await writeTo(def.scope, id, undefined);
 }
 
-/** Writes not answered yet, for `settingsWritesDone`. */
-const inFlight = new Set<Promise<unknown>>();
+/** Project writes not handed to main yet (they queue in the history), for `settingsWritesHanded`. */
+const queued = new Set<Promise<unknown>>();
 
 async function writeTo(
   scope: Scope,
@@ -239,19 +239,28 @@ async function writeTo(
   by: ChangeBy = "you",
 ) {
   if (scope === "project-local" && !projectOpen) noProject();
-  const p = scope === "project" ? writeProject(id, next, by) : write(scope, id, next);
-  inFlight.add(p);
+  if (scope !== "project") {
+    // main has the request as soon as `write` is called (its IPC is sent before any wait)
+    await write(scope, id, next);
+    return;
+  }
+  const p = writeProject(id, next, by);
+  queued.add(p);
   try {
     await p;
   } finally {
-    inFlight.delete(p);
+    queued.delete(p);
   }
 }
 
-/** Resolves once every write asked for so far has been answered, saved or not (a restart waits
-    for them). Never rejects. */
-export async function settingsWritesDone(): Promise<void> {
-  await Promise.allSettled([...inFlight]);
+/**
+ * Resolves once every write asked for so far is main's (an ending's page save, #182): a user,
+ * machine or project-local write is the moment it is asked for, and main's writes step waits for
+ * its write; a project write queues in the history first, so it is waited for, answered or not.
+ * Never rejects.
+ */
+export async function settingsWritesHanded(): Promise<void> {
+  await Promise.allSettled([...queued]);
 }
 
 /**
