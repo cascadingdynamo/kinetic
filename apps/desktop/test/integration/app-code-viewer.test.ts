@@ -5,7 +5,9 @@
  * the page starts over (a reload: the pin is page memory, as after a restart); a pinned file that
  * is deleted shows "File not found" and Unpin, and nothing in the header moves; an outside change
  * to the shown file shows in place with the scroll kept; there is no caret and nothing to type
- * into; the header's controls have names and the code is a read-only text box.
+ * into; the header's controls have names and the code is a read-only text box. Moving between two
+ * clips with code never blanks the panel (the header and the code view stay on every frame), and
+ * a layout change that makes the panel again keeps the scroll.
  */
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -20,6 +22,8 @@ let temp: string;
 let proj: string;
 /** TitleSlam.ts as copied, read before the app opens (no read races a write of the app's). */
 let titleText: string;
+/** BarChart.ts as copied, read before the app opens too. */
+let chartText: string;
 /** Where to keep screenshots of the panel's states for a look review (unset: none kept). */
 const SHOTS = process.env.KINETIC_SHOTS_DIR;
 const shoot = async (name: string) => {
@@ -63,6 +67,7 @@ beforeAll(async () => {
   proj = join(temp, "hello-short");
   copyExample(proj);
   titleText = readFileSync(join(proj, TITLE), "utf8");
+  chartText = readFileSync(join(proj, CHART), "utf8");
   app = await launchApp({ size: [1280, 800], folder: proj });
   await app.waitFor("!!window.__kineticPreview.store.getState().project", {
     label: "the project opened",
@@ -89,6 +94,40 @@ describe("the Code panel", () => {
     await select("outro");
     await app.waitFor(`${EMPTY} === "Built-in component"`);
     expect(await app.errors()).toEqual([]);
+  });
+
+  it("moving between two clips with code keeps the header and the code view on every frame (I2)", async () => {
+    await select("title");
+    await shown(TITLE);
+    // watches each frame until told to stop: the header and the code are there, in the same view
+    await app.ui(`(() => {
+      const w = { frames: 0, blank: 0, same: true, ed: ${IN(".cm-editor")} };
+      window.__codeSwitch = w;
+      const tick = () => {
+        if (window.__codeSwitch !== w) return;
+        w.frames++;
+        if (!${IN(".code-viewer-head")} || !${IN(".cm-content")}) w.blank++;
+        if (${IN(".cm-editor")} !== w.ed) w.same = false;
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+      return 0;
+    })()`);
+    await select("chart");
+    await shown(CHART);
+    await app.settle();
+    const seen = JSON.parse(
+      (await app.ui(`(() => {
+        const w = window.__codeSwitch;
+        window.__codeSwitch = undefined;
+        return JSON.stringify({ frames: w.frames, blank: w.blank, same: w.same });
+      })()`)) as string,
+    );
+    expect(seen.frames).toBeGreaterThan(0);
+    expect(seen).toMatchObject({ blank: 0, same: true });
+    // the view shows the new file whole, named by its path
+    expect(await app.ui(DOC)).toBe(chartText);
+    expect(await app.axNode(".code-viewer .cm-content")).toMatchObject({ name: CHART });
   });
 
   it("is read only: no caret, nothing to type into; its controls and code are named", async () => {
@@ -143,6 +182,24 @@ describe("the Code panel", () => {
     writeFileSync(join(proj, TITLE), next);
     await app.waitFor(`${DOC} === ${JSON.stringify(next)}`, { label: "the change is shown" });
     expect(await app.ui(`${IN(".cm-scroller")}.scrollTop`)).toBe(top);
+  });
+
+  it("a layout change that makes the panel again keeps the scroll on the same text (m2)", async () => {
+    await select("title");
+    await shown(TITLE);
+    await app.ui(`${IN(".cm-scroller")}.scrollTop = 600, 0`);
+    await app.settle();
+    const top = (await app.ui(`${IN(".cm-scroller")}.scrollTop`)) as number;
+    expect(top).toBeGreaterThan(0);
+    await app.ui(`(${IN(".cm-editor")}.dataset.before = "1", 0)`);
+    await app.ui("window.__kineticLayout.applyPreset('Compact')");
+    // the Code panel is in no preset: show it again where the preset left it out
+    if (!(await app.ui(`!!${PANEL}`))) await run("window.show.code");
+    await shown(TITLE);
+    expect(await app.ui(`${IN(".cm-editor")}.dataset.before ?? null`)).toBeNull();
+    await app.waitFor(`Math.abs(${IN(".cm-scroller")}.scrollTop - ${top}) <= 1`, {
+      label: "the scroll is back where it was",
+    });
   });
 
   it("Pin keeps the file across selection changes, and Pin Code File toggles it", async () => {

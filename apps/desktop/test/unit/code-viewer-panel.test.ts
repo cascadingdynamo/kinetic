@@ -40,7 +40,8 @@ describe("the Code panel", () => {
     });
     expect(html).toContain("components/lib/");
     expect(html).toContain("ease.ts");
-    expect(html).toContain("Read Only");
+    // the caption says the badge's words, as its tooltip and accessible name do
+    expect(html).toContain('<span class="k-badge-caption">Read only</span>');
     expect(html).toMatch(
       /aria-label="Pin File"[^>]*aria-pressed="false"|aria-pressed="false"[^>]*aria-label="Pin File"/,
     );
@@ -69,5 +70,26 @@ describe("the Code panel", () => {
     expect(html).toContain("File not found");
     expect(html).toContain(">Unpin<");
     expect(html).toContain('class="k-badge-caption"></span>');
+  });
+
+  it("a file it can't show says why, in plain words", () => {
+    const why = (w: "tooLarge" | "notText" | "noAccess" | "busy" | "failed") =>
+      render({
+        pinned: null,
+        shows: { kind: "unreadable", file: "components/Title.ts", why: w },
+      }).replaceAll("&#x27;", "'");
+    for (const w of ["tooLarge", "notText", "noAccess", "busy", "failed"] as const)
+      expect(why(w)).toContain("Can't show this file");
+    expect(why("tooLarge")).toContain("It's over 1 MB.");
+    expect(why("notText")).toContain("It isn't a text file.");
+    expect(why("noAccess")).toContain("Its permissions don't allow reading it.");
+    expect(why("busy")).toContain("Another program holds it.");
+    expect(why("failed")).toContain("The disk refused to read it.");
+  });
+
+  it("while the next file is on its way, the shown file's header stays (I2: no blank)", () => {
+    // the viewer keeps the shown body until the answer comes: only from nothing is it "loading"
+    const html = render({ pinned: null, shows: { kind: "loading" } });
+    expect(html).not.toContain("No clip selected");
   });
 });

@@ -17,11 +17,21 @@
  *   report: a whole replacement sends the cursor to 0). One that comes while a composition is
  *   open is never shown over it: handed back to `onOutsideHeld` once the user's text was told.
  * - **Line ends** (`line-ends.ts`): a CRLF file is shown with "\n" and given back with CRLF.
+ * - **open** shows another file in the same view (its text, language and name), at its top: the
+ *   code area never goes away between two files (no blank, no content shift).
+ * - **scrollMark** / `scrollTo`: where the view is scrolled to, given to the next view of the
+ *   same text (a docked panel that remounts keeps its place).
  */
 import { history } from "@codemirror/commands";
 import { javascript } from "@codemirror/lang-javascript";
 import { bracketMatching, foldGutter, indentOnInput } from "@codemirror/language";
-import { EditorState, type Extension, Prec, Transaction } from "@codemirror/state";
+import {
+  EditorState,
+  type Extension,
+  Prec,
+  type StateEffect,
+  Transaction,
+} from "@codemirror/state";
 import {
   drawSelection,
   EditorView,
@@ -40,13 +50,23 @@ import { codeTheme } from "./theme.js";
 /** The pause in typing after which an edit view asks to save (plan Task 48, owner answer 2). */
 export const SAVE_PAUSE_MS = 500;
 
-export interface CodeViewOptions {
+/** Where a view was scrolled to (`scrollMark`), for `scrollTo`; meaningful only on the same
+    text. */
+export type ScrollMark = StateEffect<unknown>;
+
+/** A file as a view shows it: its text, language and accessible name. */
+export interface CodeViewFile {
   /** The text to show. */
   doc: string;
   language: "typescript" | "javascript";
-  mode: "read" | "edit";
   /** The accessible name of the code (the file's name, from the strings: the caller's words). */
   label: string;
+}
+
+export interface CodeViewOptions extends CodeViewFile {
+  mode: "read" | "edit";
+  /** Where to scroll to at start: a `scrollMark` taken on this same text. */
+  scrollTo?: ScrollMark;
   /** CodeMirror's own words (fold markers, announcements), in the page's language. */
   phrases: Record<string, string>;
   /** The user changed the text (edit mode; never mid-composition). */
@@ -68,6 +88,11 @@ export interface CodeViewHandle {
       in the editor: an outside change belongs to the shared history). "held" while a
       composition is open: it is handed to `onOutsideHeld` once that ends. */
   setDoc(doc: string): "shown" | "held";
+  /** Shows another file in this view, at its top (what was pending for the last one is told
+      and saved first, as `destroy` does). */
+  open(file: CodeViewFile): void;
+  /** Where the view is scrolled to now, for a later view's `scrollTo`. */
+  scrollMark(): ScrollMark;
   /** The text shown now, with the file's own line ends. */
   getDoc(): string;
   /** Tells and saves what is pending now, and stays open. */
@@ -144,13 +169,14 @@ export function createCodeView(parent: HTMLElement, o: CodeViewOptions): CodeVie
     }
   };
 
-  const common: Extension[] = [
+  const dark = isDark(parent);
+  const common = (f: CodeViewFile): Extension[] => [
     lineNumbers(),
     foldGutter(),
-    javascript({ typescript: o.language === "typescript" }),
-    codeTheme(isDark(parent)),
+    javascript({ typescript: f.language === "typescript" }),
+    codeTheme(dark),
     EditorState.phrases.of(o.phrases),
-    EditorView.contentAttributes.of({ "aria-label": o.label }),
+    EditorView.contentAttributes.of({ "aria-label": f.label }),
     EditorView.editorAttributes.of({ "data-mode": o.mode }),
   ];
   const modeOnly: Extension[] = edit
@@ -193,13 +219,25 @@ export function createCodeView(parent: HTMLElement, o: CodeViewOptions): CodeVie
         EditorView.contentAttributes.of({ tabindex: "0", "aria-readonly": "true" }),
       ];
 
+  const stateOf = (f: CodeViewFile) =>
+    EditorState.create({ doc: toShown(f.doc), extensions: [...common(f), ...modeOnly] });
   view = new EditorView({
-    state: EditorState.create({ doc: toShown(o.doc), extensions: [...common, ...modeOnly] }),
+    state: stateOf(o),
     parent,
     // the parent's own document: a pop-out window's, not the page's
     root: parent.ownerDocument,
+    ...(o.scrollTo ? { scrollTo: o.scrollTo } : {}),
   });
   const v = view;
+  /** Tells and saves what is pending, and hands back an outside text held for a composition. */
+  const settleAll = () => {
+    gate.flush();
+    if (heldDoc !== undefined) {
+      const doc = heldDoc;
+      heldDoc = undefined;
+      o.onOutsideHeld?.(doc);
+    }
+  };
 
   return {
     setDoc(doc) {
@@ -210,18 +248,20 @@ export function createCodeView(parent: HTMLElement, o: CodeViewOptions): CodeVie
       showDoc(doc);
       return "shown";
     },
+    open(f) {
+      settleAll();
+      end = lineEndOf(f.doc);
+      v.setState(stateOf(f));
+      v.dispatch({ effects: EditorView.scrollIntoView(0, { y: "start" }) });
+    },
+    scrollMark: () => v.scrollSnapshot(),
     getDoc: told,
     flush: () => gate.flush(),
     focus: () => v.focus(),
     destroy() {
-      // pending typing is saved: no caller has to remember to flush first
-      gate.flush();
-      // an outside text held for an open composition is handed back, never dropped
-      if (heldDoc !== undefined) {
-        const doc = heldDoc;
-        heldDoc = undefined;
-        o.onOutsideHeld?.(doc);
-      }
+      // pending typing is saved (no caller has to remember to flush first), and an outside text
+      // held for an open composition is handed back, never dropped
+      settleAll();
       gate.dispose();
       v.destroy();
       view = undefined;

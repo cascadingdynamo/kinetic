@@ -6,7 +6,8 @@
  * `caption` gives a state badge a short name after its icon ("Read only"), where the icon alone
  * can't tell two look-alike things apart (the Code viewer from the Code Editor): one fixed width
  * (`--k-badge-caption-w`) whatever it says, an ellipsis past it, and kept when it is "" (the state
- * changed, the room stays). Its words are also the group's label, which is what is read.
+ * changed, the room stays). It says the group's label (a `status` text, sentence case), which is
+ * what is read and the tooltip, so the words shown and the words read are the same.
  */
 import type { ReactNode } from "react";
 import { IconSizeProvider } from "../icons.js";
@@ -29,7 +30,7 @@ export function Badge({
   /** Left out for a state badge (an icon alone). */
   count?: number;
   /** A state's short name after the icon, in one fixed width ("": its room, empty). */
-  caption?: Text<"label"> | NoText;
+  caption?: Text<"status"> | NoText;
   /** `data-badge`, for tests and styles: an id, never shown or read (the words are the
       control's), so plain text, not `Text`. */
   name: string;

@@ -1,0 +1,164 @@
+/**
+ * The Code viewer's wiring to the app (`viewer.ts`, plan Task 25): one store subscription however
+ * many Code panels are mounted, gone with the last; the first mount reads once; the shown file is
+ * read again when the components are built anew, main's problems change or the app writes code;
+ * another project (or none) drops the pin, also while no Code panel is mounted (X, none, X); the
+ * scroll a panel had is given back to the next one on the same text (a dock rebuild).
+ */
+import { describe, expect, it } from "vitest";
+import type { CodeViewer, FollowedClip, ViewerState } from "../../src/ui/panels/code/follow.js";
+import { createViewerWiring, type WiringStore } from "../../src/ui/panels/code/viewer.js";
+import type { StoreState } from "../../src/ui/store.js";
+
+const projectDoc = {
+  tracks: [{ id: "t", kind: "visual", clips: [{ id: "c1", component: "Title", from: 0 }] }],
+};
+
+/** A store with just what the wiring reads, and its subscribers counted. */
+function fakeStore() {
+  type Listener = (now: StoreState, prev: StoreState) => void;
+  const listeners = new Set<Listener>();
+  let state = {
+    project: null,
+    problems: [],
+    selection: { clips: [], keyframes: [] },
+  } as unknown as StoreState;
+  const store: WiringStore & { set(p: Partial<StoreState>): void; count(): number } = {
+    getState: () => state,
+    subscribe(fn) {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
+    set(p) {
+      const prev = state;
+      state = { ...state, ...p };
+      for (const l of [...listeners]) l(state, prev);
+    },
+    count: () => listeners.size,
+  };
+  return store;
+}
+const project = (dir: string, componentCode = "v1") =>
+  ({ dir, load: { project: projectDoc, componentCode } }) as unknown as StoreState["project"];
+
+/** A viewer that records what it was told. */
+function fakeViewer() {
+  const calls: string[] = [];
+  let pinned: string | null = null;
+  let clip: FollowedClip | null = null;
+  const viewer: CodeViewer & { calls: string[]; pin(f: string): void } = {
+    calls,
+    get: () => ({ pinned, shows: { kind: "nothing" } }) as ViewerState,
+    subscribe: () => () => {},
+    follow(next) {
+      if (next?.clipId === clip?.clipId) return false;
+      clip = next;
+      calls.push(`follow ${next?.clipId ?? "none"}`);
+      return pinned === null;
+    },
+    refresh: () => calls.push("refresh"),
+    setPinned: () => {},
+    reset() {
+      pinned = null;
+      clip = null;
+      calls.push("reset");
+    },
+    pin(f) {
+      pinned = f;
+    },
+  };
+  return viewer;
+}
+
+function setup() {
+  const store = fakeStore();
+  const viewer = fakeViewer();
+  const applied = new Set<() => void>();
+  const w = createViewerWiring({
+    viewer,
+    store,
+    onCodeApplied: (fn) => {
+      applied.add(fn);
+      return () => applied.delete(fn);
+    },
+  });
+  return { store, viewer, applied, w };
+}
+
+describe("the Code viewer's wiring", () => {
+  it("a second mount adds no second subscription; the last unmount takes it away", () => {
+    const { store, applied, w } = setup();
+    const a = w.followWhileMounted();
+    const b = w.followWhileMounted();
+    expect(store.count()).toBe(1);
+    expect(applied.size).toBe(1);
+    a();
+    a(); // twice is once
+    expect(store.count()).toBe(1);
+    b();
+    expect(store.count()).toBe(0);
+    expect(applied.size).toBe(0);
+  });
+
+  it("the first mount reads once: a new clip is one ask, the same clip one re-read", () => {
+    const { store, viewer, w } = setup();
+    store.set({ project: project("/x"), selection: { clips: ["c1"], keyframes: [] } as never });
+    const off = w.followWhileMounted();
+    expect(viewer.calls).toEqual(["follow c1"]);
+    off();
+    viewer.calls.length = 0;
+    // a dock rebuild: the same clip, so the file is read again (it may have changed meanwhile)
+    w.followWhileMounted()();
+    expect(viewer.calls).toEqual(["refresh"]);
+  });
+
+  it("reads the shown file again on a new component build, new problems or code the app wrote", () => {
+    const { store, viewer, applied, w } = setup();
+    store.set({ project: project("/x") });
+    const off = w.followWhileMounted();
+    viewer.calls.length = 0;
+    store.set({ project: project("/x", "v2") });
+    store.set({ problems: [] });
+    for (const fn of applied) fn();
+    expect(viewer.calls.filter((c) => c === "refresh")).toHaveLength(3);
+    off();
+  });
+
+  it("another project drops the pin while a panel is mounted", () => {
+    const { store, viewer, w } = setup();
+    const offTrack = w.trackProject();
+    store.set({ project: project("/x") });
+    const off = w.followWhileMounted();
+    viewer.pin("components/Title.ts");
+    store.set({ project: project("/y") });
+    expect(viewer.get().pinned).toBeNull();
+    off();
+    offTrack();
+  });
+
+  it("X, then no project, then X again drops the pin, with no Code panel mounted", () => {
+    const { store, viewer, w } = setup();
+    const offTrack = w.trackProject();
+    store.set({ project: project("/x") });
+    w.followWhileMounted()();
+    viewer.pin("components/Title.ts");
+    store.set({ project: null });
+    store.set({ project: project("/x") });
+    expect(viewer.get().pinned).toBeNull();
+    offTrack();
+  });
+
+  it("gives a panel's scroll back to the next one on the same file and text, never another", () => {
+    const { store, w } = setup();
+    const offTrack = w.trackProject();
+    store.set({ project: project("/x") });
+    const mark = { at: 600 } as never;
+    w.rememberScroll("components/Title.ts", "text", mark);
+    expect(w.scrollFor("components/Title.ts", "text")).toBe(mark);
+    expect(w.scrollFor("components/Title.ts", "changed")).toBeUndefined();
+    expect(w.scrollFor("components/Logo.ts", "text")).toBeUndefined();
+    store.set({ project: project("/y") });
+    expect(w.scrollFor("components/Title.ts", "text")).toBeUndefined();
+    offTrack();
+  });
+});

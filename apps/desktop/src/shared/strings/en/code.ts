@@ -44,14 +44,9 @@ export const code = {
   },
   // The Code panel (panels/code/): a read-only viewer of the selected clip's component
   "code.viewer.readOnly": {
-    text: "Read Only",
-    slot: "label",
-    note: "Code panel: the short name beside a padlock in the panel's header, saying the code can't be changed here (the Code Editor window changes it). Keep it short: about 10 characters show, longer words end in an ellipsis.",
-  },
-  "code.viewer.readOnlyTip": {
     text: "Read only",
     slot: "status",
-    note: "Code panel: tooltip and accessible name of the padlock badge in the header: the code shown can't be changed here.",
+    note: "Code panel: the short name beside a padlock in the panel's header, and the same words as its tooltip and accessible name: the code shown can't be changed here (the Code Editor window changes it). Keep it short: about 10 characters show, longer words end in an ellipsis.",
   },
   "code.viewer.goneTip": {
     text: "File not found",
@@ -91,7 +86,37 @@ export const code = {
   "code.viewer.unreadable": {
     text: "Can't show this file",
     slot: "emptyTitle",
-    note: "Code panel: the component's file is there but can't be read as text (too large, not text, or no permission).",
+    note: "Code panel: the component's file is there but can't be shown. A line under it says why.",
+  },
+  "code.viewer.why.tooLarge": {
+    text: "It's over {mb} MB.",
+    slot: "emptyHint",
+    note: "Code panel, under 'Can't show this file': the file is larger than code files may be. {mb} is the limit in megabytes (1).",
+  },
+  "code.viewer.why.notText": {
+    text: "It isn't a text file.",
+    slot: "emptyHint",
+    note: "Code panel, under 'Can't show this file': the file holds binary data, not text.",
+  },
+  "code.viewer.why.noAccess": {
+    text: "Its permissions don't allow reading it.",
+    slot: "emptyHint",
+    note: "Code panel, under 'Can't show this file': the system's file permissions don't let the app read the file.",
+  },
+  "code.viewer.why.busy": {
+    text: "Another program holds it.",
+    slot: "emptyHint",
+    note: "Code panel, under 'Can't show this file': another program has the file locked.",
+  },
+  "code.viewer.why.failed": {
+    text: "The disk refused to read it.",
+    slot: "emptyHint",
+    note: "Code panel, under 'Can't show this file': reading the file failed for another reason (a disk error).",
+  },
+  "code.viewer.why.noView": {
+    text: "The code view didn't load.",
+    slot: "emptyHint",
+    note: "Code panel, under 'Can't show this file': the part of the app that draws code failed to load (a damaged install). Selecting another clip tries again.",
   },
   "command.code.pin": {
     text: "Pin Code File",

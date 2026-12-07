@@ -28,7 +28,7 @@ describe("a badge's caption", () => {
       }),
     );
     expect(html).toMatch(/aria-hidden="true"/);
-    expect(html).toContain('<span class="k-badge-caption">Read Only</span>');
+    expect(html).toContain('<span class="k-badge-caption">Read only</span>');
   });
 
   it("keeps its box when it says nothing, and has none without a caption", () => {
@@ -53,7 +53,7 @@ describe("a badge's caption", () => {
         place: "inline",
         announce: false,
         slots: "caption",
-        label: t("code.viewer.readOnlyTip"),
+        label: t("code.viewer.readOnly"),
         badges: [h(Badge, { key: "r", name: "r", tone: "dim", icon: h(LockIcon), caption: "" })],
       }),
     );
@@ -65,7 +65,7 @@ describe("a Tooltip that may shrink (a cut path beside a badge)", () => {
   it("lets its anchor take a flex row's free room and shrink below its words", async () => {
     const { Tooltip } = await import("../../src/ui/look/kit/Tooltip.js");
     // children go in as createElement's third argument; its typing wants them in the props too
-    const props = { title: t("code.viewer.readOnlyTip"), shrink: true } as ComponentProps<
+    const props = { title: t("code.viewer.readOnly"), shrink: true } as ComponentProps<
       typeof Tooltip
     >;
     const html = renderToStaticMarkup(h(Tooltip, props, h("span")));

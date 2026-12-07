@@ -186,3 +186,106 @@ describe("the Code viewer", () => {
     expect(told).toBe(after);
   });
 });
+
+describe("the Code viewer, while an answer is on its way", () => {
+  const files = () => ({ "components/Title.ts": "title", "components/Logo.ts": "logo" });
+  /** `locate` held for one component until `release()`. */
+  function held(d: ReturnType<typeof disk>, component: string) {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    return {
+      deps: {
+        ...d,
+        locate: async (c: FollowedClip) => {
+          if (c.component === component) await gate;
+          return d.locate(c);
+        },
+      },
+      release: () => release(),
+    };
+  }
+
+  it("switching from one clip with code to another keeps the shown file until the new one comes (no blank, I2)", async () => {
+    const h = held(disk(files()), "Logo");
+    const v = createCodeViewer(h.deps);
+    v.follow({ clipId: "c1", component: "Title" });
+    await settle();
+    v.follow({ clipId: "c2", component: "Logo" });
+    await settle();
+    expect(v.get().shows).toEqual({ kind: "code", file: "components/Title.ts", text: "title" });
+    h.release();
+    await settle();
+    await settle();
+    expect(v.get().shows).toEqual({ kind: "code", file: "components/Logo.ts", text: "logo" });
+  });
+
+  it("an empty state stays until the answer comes too; only from nothing is there a wait", async () => {
+    const h = held(disk(files()), "Title");
+    const v = createCodeViewer(h.deps);
+    v.follow({ clipId: "c3", component: "text" });
+    await settle();
+    v.follow({ clipId: "c1", component: "Title" });
+    expect(v.get().shows).toEqual({ kind: "noCode", builtIn: true });
+    v.follow(null);
+    expect(v.get().shows).toEqual({ kind: "nothing" });
+    v.follow({ clipId: "c1", component: "Title" });
+    expect(v.get().shows).toEqual({ kind: "loading" });
+    h.release();
+    await settle();
+    await settle();
+    expect(v.get().shows).toMatchObject({ kind: "code", file: "components/Title.ts" });
+  });
+
+  it("pinning cancels an answer on its way, so the pin and the shown file agree (I1)", async () => {
+    const h = held(disk(files()), "Logo");
+    const v = createCodeViewer(h.deps);
+    v.follow({ clipId: "c1", component: "Title" });
+    await settle();
+    v.setPinned(true);
+    v.follow({ clipId: "c2", component: "Logo" });
+    v.setPinned(false); // follows Logo again: its answer is held
+    await settle();
+    v.setPinned(true); // pins what is shown, Title
+    h.release();
+    await settle();
+    await settle();
+    expect(v.get().pinned).toBe("components/Title.ts");
+    expect(v.get().shows).toMatchObject({ file: "components/Title.ts" });
+  });
+
+  it("follow says whether it asked (a caller then needn't ask again)", async () => {
+    const v = createCodeViewer(disk(files()));
+    expect(v.follow({ clipId: "c1", component: "Title" })).toBe(true);
+    expect(v.follow({ clipId: "c1", component: "Title" })).toBe(false);
+    await settle();
+    v.setPinned(true);
+    expect(v.get().pinned).not.toBeNull();
+    expect(v.follow({ clipId: "c2", component: "Logo" })).toBe(false);
+  });
+
+  it("a file it can't show says why: too large, not text, no permission, held, or the read failed", async () => {
+    const why = async (code: string | null) => {
+      const d = disk(files());
+      const v = createCodeViewer({
+        ...d,
+        read: async () => {
+          if (code === null) throw new Error("ipc");
+          return { refusal: { code, message: "x" } };
+        },
+      });
+      v.follow({ clipId: "c1", component: "Title" });
+      await settle();
+      await settle();
+      return v.get().shows;
+    };
+    const file = "components/Title.ts";
+    expect(await why("code.tooLarge")).toEqual({ kind: "unreadable", file, why: "tooLarge" });
+    expect(await why("code.notText")).toEqual({ kind: "unreadable", file, why: "notText" });
+    expect(await why("code.unreadable")).toEqual({ kind: "unreadable", file, why: "noAccess" });
+    expect(await why("code.busy")).toEqual({ kind: "unreadable", file, why: "busy" });
+    expect(await why("code.ioFailed")).toEqual({ kind: "unreadable", file, why: "failed" });
+    expect(await why(null)).toEqual({ kind: "unreadable", file, why: "failed" });
+  });
+});

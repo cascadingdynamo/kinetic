@@ -196,14 +196,16 @@ describe("the code editor's keys and the app's shortcuts", () => {
         expect(b?.run?.(view as never), key).toBe(true);
         expect(b?.preventDefault ?? true, key).toBe(true);
       };
-      run("Mod-ArrowDown");
+      // Ctrl on every system: "Mod-" would be Cmd on macOS, taking its start and end of document
+      run("Ctrl-ArrowDown");
       expect(scroller.scrollTop).toBe(520);
-      run("Mod-ArrowUp");
+      run("Ctrl-ArrowUp");
       expect(scroller.scrollTop).toBe(500);
-      run("Mod-Shift-ArrowDown");
+      run("Ctrl-Shift-ArrowDown");
       expect(scroller.scrollTop).toBe(680);
-      run("Mod-Shift-ArrowUp");
+      run("Ctrl-Shift-ArrowUp");
       expect(scroller.scrollTop).toBe(500);
+      expect(keys.some((k) => /^Mod-(Shift-)?Arrow(Up|Down)$/.test(k.key ?? ""))).toBe(false);
     }
   });
 });

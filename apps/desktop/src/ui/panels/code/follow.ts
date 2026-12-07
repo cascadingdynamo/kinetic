@@ -9,7 +9,10 @@
  *   audio clip or a component no file defines has no code to show.
  * - **Pinned:** the file stays whatever is selected. Read again after each change to the
  *   components; a pinned file that is gone shows "not found" until it comes back or is unpinned.
- * - Reads that answer out of order never win: only the newest ask is shown.
+ * - Reads that answer out of order never win: only the newest ask is shown. Pinning drops an
+ *   answer on its way, so the pin and the file shown always agree.
+ * - While an answer is on its way, what is shown stays (another file, an empty state): the panel
+ *   never blanks between two clips. Only from nothing shown is there a wait ("loading").
  */
 
 import type { Refusal } from "@kinetic/project";
@@ -22,13 +25,25 @@ export type ViewerBody =
   | { kind: "nothing" }
   /** The clip has no code file here: a built-in component (`builtIn`), or none defines it. */
   | { kind: "noCode"; builtIn: boolean }
-  /** The first answer for a new target hasn't come yet (the body stays empty). */
+  /** The first answer since nothing was shown hasn't come yet (the body stays empty). */
   | { kind: "loading" }
   | { kind: "code"; file: string; text: string }
   /** The pinned file is gone (deleted or moved). */
   | { kind: "gone"; file: string }
-  /** The file is there but can't be shown (too big, not text, no permission). */
-  | { kind: "unreadable"; file: string };
+  /** The file is there but can't be shown, and why. */
+  | { kind: "unreadable"; file: string; why: UnreadableWhy };
+
+/** Why a file can't be shown: over the size code files may have, not text, no permission to
+    read it, another program holds it, or the read failed (the disk, or the page lost main). */
+export type UnreadableWhy = "tooLarge" | "notText" | "noAccess" | "busy" | "failed";
+
+/** A read's refusal code to the reason the panel gives. */
+const WHY: Record<string, UnreadableWhy> = {
+  "code.tooLarge": "tooLarge",
+  "code.notText": "notText",
+  "code.unreadable": "noAccess",
+  "code.busy": "busy",
+};
 
 export interface ViewerState {
   /** The pinned file, or null while it follows the selection. */
@@ -71,7 +86,8 @@ export function followedClip(s: ProjectSelection, doc: unknown): FollowedClip | 
 /** What a file's read answers, as a body. */
 function bodyOfRead(file: string, r: CodeFile | { refusal: Refusal }): ViewerBody {
   if (!("refusal" in r)) return { kind: "code", file, text: r.text };
-  return r.refusal.code === "code.missing" ? { kind: "gone", file } : { kind: "unreadable", file };
+  if (r.refusal.code === "code.missing") return { kind: "gone", file };
+  return { kind: "unreadable", file, why: WHY[r.refusal.code] ?? "failed" };
 }
 
 /** The file a body shows (or names), if any: what Pin pins. */
@@ -85,8 +101,8 @@ export interface CodeViewer {
   get(): ViewerState;
   subscribe(fn: () => void): () => void;
   /** The clip followed now (the selection and the document changed). Asks again only when the
-      clip or its component changed. */
-  follow(clip: FollowedClip | null): void;
+      clip or its component changed and nothing is pinned; true when it asked. */
+  follow(clip: FollowedClip | null): boolean;
   /** The components changed on disk (or a code change was written): reads the shown file again. */
   refresh(): void;
   /** Pins the shown file (none shown: nothing happens), or unpins. */
@@ -111,17 +127,17 @@ export function createCodeViewer(deps: ViewerDeps): CodeViewer {
     if (mine === ask) set({ ...state, shows });
   };
 
-  /** Shows the target now (the pin, else the followed clip); `keep`: the body stays until the
-      answer comes (a re-read of the same target), else it empties first. */
-  const load = (keep: boolean) => {
+  /** Shows the target now (the pin, else the followed clip). What is shown stays until the
+      answer comes (no blank between two files); from nothing, it waits on an empty body. */
+  const load = () => {
     const mine = ++ask;
     const pinned = state.pinned;
     if (pinned === null && clip === null) {
       set({ ...state, shows: { kind: "nothing" } });
       return;
     }
-    if (!keep) set({ ...state, shows: { kind: "loading" } });
-    const failed = (file: string) => () => show(mine, { kind: "unreadable", file });
+    if (state.shows.kind === "nothing") set({ ...state, shows: { kind: "loading" } });
+    const failed = (file: string) => () => show(mine, { kind: "unreadable", file, why: "failed" });
     if (pinned !== null) {
       deps.read(pinned).then((r) => show(mine, bodyOfRead(pinned, r)), failed(pinned));
       return;
@@ -147,25 +163,28 @@ export function createCodeViewer(deps: ViewerDeps): CodeViewer {
       return () => listeners.delete(fn);
     },
     follow(next) {
-      if (next?.clipId === clip?.clipId && next?.component === clip?.component) return;
+      if (next?.clipId === clip?.clipId && next?.component === clip?.component) return false;
       clip = next;
-      if (state.pinned === null) load(false);
+      if (state.pinned !== null) return false;
+      load();
+      return true;
     },
     refresh() {
-      load(true);
+      load();
     },
     setPinned(on) {
       if (on) {
         const file = fileOf(state.shows);
         if (state.pinned !== null || file === null) return;
+        // an answer on its way (the followed clip's) would show another file under the pin
+        ask++;
         set({ ...state, pinned: file });
         return;
       }
       if (state.pinned === null) return;
-      const was = state.pinned;
       set({ ...state, pinned: null });
-      // back to following: the same file stays on screen while it is the one followed
-      load(fileOf(state.shows) === was);
+      // back to following: the pinned file stays on screen until the followed clip's answer
+      load();
     },
     reset() {
       ask++;
@@ -179,5 +198,7 @@ function sameBody(a: ViewerBody, b: ViewerBody): boolean {
   if (a.kind !== b.kind) return false;
   if (a.kind === "noCode" && b.kind === "noCode") return a.builtIn === b.builtIn;
   if (a.kind === "code" && b.kind === "code") return a.file === b.file && a.text === b.text;
+  if (a.kind === "unreadable" && b.kind === "unreadable")
+    return a.file === b.file && a.why === b.why;
   return fileOf(a) === fileOf(b);
 }

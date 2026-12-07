@@ -6,9 +6,9 @@
  * in the page's language.
  */
 import { t } from "../../shared/strings/index.js";
-import type { CodeViewHandle, CodeViewOptions, createCodeView } from "./view/index.js";
+import type { CodeViewHandle, CodeViewOptions, createCodeView, ScrollMark } from "./view/index.js";
 
-export type { CodeViewHandle };
+export type { CodeViewHandle, ScrollMark };
 
 /** What a caller gives: everything but CodeMirror's words, which the loader adds. */
 export type CodeViewArgs = Omit<CodeViewOptions, "phrases">;

@@ -4,6 +4,9 @@
  * pick C1 A): the code sits one step darker than the panel (`--k-code-read-bg`), the header is
  * filled, no line is lit and there is no caret; the "Read only" badge says it in words.
  *
+ * Moving between two files never blanks the panel: the viewer keeps the shown file until the next
+ * one's answer comes, and the code view is made once and shows each file in place (`open`).
+ *
  * The header keeps one layout in every state (no content shifts): the pin's mark has its room
  * before the path whether pinned or not, and the badge has one width whatever it says. A pinned
  * file that is deleted keeps the header (its name struck through, the badge's "missing" mark) and
@@ -11,6 +14,7 @@
  * with Task 48; until then there is no control for it.
  */
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { MAX_CODE_BYTES } from "../../../shared/code-files.js";
 import { t, userText } from "../../../shared/strings/index.js";
 import { type CodeViewHandle, loadCodeView } from "../../code/load.js";
 import { CodeIcon, FileMissingIcon, LockIcon, PinIcon } from "../../look/icons.js";
@@ -21,11 +25,11 @@ import { EmptyState } from "../../look/kit/EmptyState.js";
 import { IconButton } from "../../look/kit/IconButton.js";
 import { Tooltip } from "../../look/kit/Tooltip.js";
 import "./code-viewer.css";
-import { fileOf, type ViewerBody } from "./follow.js";
-import { codeViewer, followWhileMounted } from "./viewer.js";
+import { fileOf, type UnreadableWhy, type ViewerBody } from "./follow.js";
+import { codeViewer, codeViewerWiring } from "./viewer.js";
 
 export function CodeViewerPanel() {
-  useEffect(() => followWhileMounted(), []);
+  useEffect(() => codeViewerWiring.followWhileMounted(), []);
   const { pinned, shows } = useSyncExternalStore(
     codeViewer.subscribe,
     codeViewer.get,
@@ -54,7 +58,7 @@ export function CodeViewerPanel() {
             place="inline"
             announce={false}
             slots="caption"
-            label={gone ? t("code.viewer.goneTip") : t("code.viewer.readOnlyTip")}
+            label={gone ? t("code.viewer.goneTip") : t("code.viewer.readOnly")}
             badges={[
               gone ? (
                 <Badge key="gone" name="gone" tone="warn" icon={<FileMissingIcon />} caption="" />
@@ -90,7 +94,13 @@ export function CodeViewerPanel() {
             }
           />
         ) : (
-          <EmptyState icon={<FileMissingIcon />} title={t("code.viewer.unreadable")} />
+          shows.kind === "unreadable" && (
+            <EmptyState
+              icon={<FileMissingIcon />}
+              title={t("code.viewer.unreadable")}
+              hint={whyText(shows.why)}
+            />
+          )
         )}
       </div>
     </div>
@@ -110,50 +120,100 @@ function emptyOf(shows: ViewerBody) {
   return <EmptyState icon={<CodeIcon />} title={t("code.viewer.nothing")} />;
 }
 
+/** Why a file can't be shown, in words. */
+function whyText(why: UnreadableWhy) {
+  switch (why) {
+    case "tooLarge":
+      return t("code.viewer.why.tooLarge", { mb: MAX_CODE_BYTES / 1024 / 1024 });
+    case "notText":
+      return t("code.viewer.why.notText");
+    case "noAccess":
+      return t("code.viewer.why.noAccess");
+    case "busy":
+      return t("code.viewer.why.busy");
+    case "failed":
+      return t("code.viewer.why.failed");
+  }
+}
+
 const languageOf = (file: string) =>
   /\.(ts|tsx|mts|cts)$/i.test(file) ? "typescript" : "javascript";
 
-/** The shared code view in read mode: made once per file, its text updated in place (the
-    scroll and any selection kept) when the file changes. */
+/**
+ * The shared code view in read mode, made once per panel: another file is shown in the same view
+ * (`open`, at its top), a new text of the same file in place (`setDoc`: the scroll and any
+ * selection kept). The scroll is kept for the next panel on the same text (a dock rebuild
+ * remounts the panel), and given back when it is made.
+ */
 function CodeHost({ file, text }: { file: string; text: string }) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<CodeViewHandle | undefined>(undefined);
-  const latest = useRef(text);
-  latest.current = text;
-  /** The code view's own module couldn't load (the next file tries again). */
-  const [failed, setFailed] = useState(false);
+  /** The file and text given now (read when the view is made, after the module loads). */
+  const given = useRef({ file, text });
+  given.current = { file, text };
+  /** The file and text the view shows. */
+  const shown = useRef<{ file: string; text: string } | undefined>(undefined);
+  /** The file the code view's module failed to load for (another file tries again). */
+  const [failedOn, setFailedOn] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: made once per attempt; files come through `given`
   useEffect(() => {
     let gone = false;
     let made: CodeViewHandle | undefined;
-    setFailed(false);
     loadCodeView().then(
       (create) => {
         const el = host.current;
         if (gone || !el) return;
+        const now = given.current;
+        const scrollTo = codeViewerWiring.scrollFor(now.file, now.text);
         made = create(el, {
-          doc: latest.current,
-          language: languageOf(file),
+          doc: now.text,
+          language: languageOf(now.file),
           mode: "read",
-          label: file,
+          label: now.file,
+          ...(scrollTo ? { scrollTo } : {}),
         });
         view.current = made;
+        shown.current = now;
       },
       () => {
-        if (!gone) setFailed(true);
+        if (!gone) setFailedOn(given.current.file);
       },
     );
     return () => {
       gone = true;
+      if (made && shown.current)
+        codeViewerWiring.rememberScroll(shown.current.file, shown.current.text, made.scrollMark());
       made?.destroy();
       view.current = undefined;
+      shown.current = undefined;
     };
-  }, [file]);
+  }, [attempt]);
 
   useEffect(() => {
-    view.current?.setDoc(text);
-  }, [text]);
+    if (failedOn !== null && failedOn !== file) {
+      setFailedOn(null);
+      setAttempt((n) => n + 1);
+    }
+  }, [file, failedOn]);
 
-  if (failed) return <EmptyState icon={<FileMissingIcon />} title={t("code.viewer.unreadable")} />;
+  useEffect(() => {
+    const v = view.current;
+    const was = shown.current;
+    if (!v || !was || (was.file === file && was.text === text)) return;
+    if (was.file === file) v.setDoc(text);
+    else v.open({ doc: text, language: languageOf(file), label: file });
+    shown.current = { file, text };
+  }, [file, text]);
+
+  if (failedOn !== null)
+    return (
+      <EmptyState
+        icon={<FileMissingIcon />}
+        title={t("code.viewer.unreadable")}
+        hint={t("code.viewer.why.noView")}
+      />
+    );
   return <div ref={host} className="code-viewer-code" />;
 }

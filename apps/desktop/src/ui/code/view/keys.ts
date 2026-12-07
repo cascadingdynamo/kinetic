@@ -68,17 +68,18 @@ const page = (v: EditorView, el: HTMLElement) => el.clientHeight - v.defaultLine
 /**
  * Ctrl+Up and Ctrl+Down scroll the code a line, Ctrl+Shift+Up and Ctrl+Shift+Down a page, in a
  * focused view of either mode, without moving the cursor (owner, 2026-12-06: as most editors
- * do; the Preview's pan keys stay the Preview's outside the code).
+ * do; the Preview's pan keys stay the Preview's outside the code). Ctrl on every system, as the
+ * owner named it: "Mod-" would be Cmd on macOS and take its start and end of the document.
  */
 const CTRL_SCROLL_KEYS: readonly KeyBinding[] = [
-  { key: "Mod-ArrowUp", run: scrollBy((v, el) => ({ top: el.scrollTop - v.defaultLineHeight })) },
+  { key: "Ctrl-ArrowUp", run: scrollBy((v, el) => ({ top: el.scrollTop - v.defaultLineHeight })) },
   {
-    key: "Mod-ArrowDown",
+    key: "Ctrl-ArrowDown",
     run: scrollBy((v, el) => ({ top: el.scrollTop + v.defaultLineHeight })),
   },
-  { key: "Mod-Shift-ArrowUp", run: scrollBy((v, el) => ({ top: el.scrollTop - page(v, el) })) },
+  { key: "Ctrl-Shift-ArrowUp", run: scrollBy((v, el) => ({ top: el.scrollTop - page(v, el) })) },
   {
-    key: "Mod-Shift-ArrowDown",
+    key: "Ctrl-Shift-ArrowDown",
     run: scrollBy((v, el) => ({ top: el.scrollTop + page(v, el) })),
   },
 ];
