@@ -130,14 +130,29 @@ export function noTrack(doc: ProjectDoc, id: string, field = "track"): Refusal {
   };
 }
 
-/** The refusal when `t` is locked, or null (`trackLockProblem` gives it for every operation). */
+/**
+ * The refusal when `t` is locked, or null (`trackLockProblem` gives it for every operation). A
+ * lock is someone's intent, not a fact Kinetic can settle for an agent: it carries no call to
+ * run (`accepted`), only the track (`track`, its id) and a message telling the agent to ask the
+ * user first. The message doesn't say who locked it: an agent may have (setTrackMeta). The app
+ * reads the track to show its lock toggle as the cause.
+ */
 export function lockedProblem(t: Track): Refusal | null {
   return t.locked === true
     ? {
         code: "track.locked",
-        message: `Track "${trackName(t)}" is locked. Unlock it to change its clips.`,
+        message: `Track "${trackName(t)}" is locked, so its clips can't change. Ask the user before unlocking it.`,
+        track: t.id,
       }
     : null;
+}
+
+/**
+ * The id of the track whose lock refused a change (a `track.locked` refusal, the shared lock
+ * rule's), or undefined for any other refusal. The one reader of that refusal's shape.
+ */
+export function lockedTrackOfRefusal(r: Refusal): string | undefined {
+  return r.code === "track.locked" && typeof r.track === "string" ? r.track : undefined;
 }
 
 /**

@@ -29,6 +29,7 @@ import { ComputerIcon, ExtensionIcon, HistoryIcon, ResetIcon, RestartIcon } from
 import { Badge } from "../look/kit/Badge.js";
 import { BadgeGroup } from "../look/kit/BadgeGroup.js";
 import { lastModality } from "../look/kit/focus-modality.js";
+import { hostDocument } from "../look/kit/host-window.js";
 import { IconButton } from "../look/kit/IconButton.js";
 import { idList } from "../look/kit/ids.js";
 import { Tooltip } from "../look/kit/Tooltip.js";
@@ -40,6 +41,7 @@ import { resetWithUndo } from "./feedback.js";
 import { isChanged } from "./registry.js";
 import { fromExtension, keyText, valueText } from "./text.js";
 import { useSetting } from "./use-setting.js";
+import { inSettings } from "./window-key.js";
 import "./settings.css";
 
 /** What a row's badge slots hold: words and an icon, or null for an empty slot. */
@@ -153,7 +155,8 @@ export function SettingRow({ def }: { def: AnySettingDef }) {
   // there is a tip at all (a description, or a cut label); only then does Escape close it first.
   const tipOn = keyed && !erring && (description !== "" || cut);
   const reset = () => {
-    void resetWithUndo([def], title);
+    // one entry of Settings' undo (resetWithUndo records it)
+    void inSettings(() => resetWithUndo([def], title));
     // the button goes with the change: the keyboard carries on in the control
     row.current?.querySelector<HTMLElement>(FOCUSABLE)?.focus();
   };
@@ -214,7 +217,7 @@ export function SettingRow({ def }: { def: AnySettingDef }) {
             onReset={reset}
             onGone={() => {
               // only when it is this row's button that has the focus
-              const at = document.activeElement;
+              const at = hostDocument(row.current).activeElement;
               if (at?.matches("[data-reset]") && row.current?.contains(at))
                 row.current.querySelector<HTMLElement>(FOCUSABLE)?.focus();
             }}

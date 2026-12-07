@@ -169,6 +169,7 @@
   --k-z-menu: 900;
   --k-z-tip: 1000;
   --k-z-drop: 1100; /* the file drop veil */
+  --k-z-blocked: 1200; /* a window blocked by a question in another window: over everything */
 
   /* Spacing: a 4px grid */
   --k-space-1: 4px;
@@ -306,7 +307,7 @@
     var(--k-space-1)
   );
   --k-tl-name-w: 60px; /* a track's name label (a longer name ends in …) */
-  --k-tl-slot: 20px; /* a header's toggle slot (hide, solo, lock), kept while empty */
+  --k-tl-slot: var(--k-control-h-sm); /* a header's toggle slot (hide or mute, solo, lock) */
   --k-tlclip-inset: 3px; /* a clip's box inside its lane, top and bottom */
   --k-tlclip-pad: 6px; /* the clip's name from its left edge */
   --k-tlclip-edge: 6px; /* an edge's grab zone (the Timeline's EDGE_PX): the resize cursor shows there */

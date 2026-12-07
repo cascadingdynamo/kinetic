@@ -27,8 +27,8 @@ describe("api.surface", () => {
     // v0.21.0); 0.7.0 adds editing (M3 Task 30): project.applyOperations, a frozen
     // ProjectSnapshot with clips, selection, registerInspectorSection and words; 0.8.0 adds the
     // suggestion severity, checks.counts().suggestions (M3 Task 41) and ApiCheckSource.titleOf
-    // (M3 Task 40)
-    expect(KINETIC_API_VERSION).toBe("0.8.0");
+    // (M3 Task 40); 0.9.0 adds app.facts.windowPlace (ADR 0016)
+    expect(KINETIC_API_VERSION).toBe("0.9.0");
   });
 
   it("the committed surface snapshot matches index.ts", () => {

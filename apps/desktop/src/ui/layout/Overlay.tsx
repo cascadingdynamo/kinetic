@@ -10,6 +10,7 @@
  * shows too. Each drawn box carries `data-rect` (its planned box) for the integration tests; the
  * ghost carries `data-at`.
  */
+
 import {
   type CSSProperties,
   useLayoutEffect,
@@ -19,6 +20,7 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
+import { hostDocument } from "../look/kit/host-window.js";
 import { Announce } from "../look/kit/VisuallyHidden.js";
 import { motionMs, reducedMotion } from "../look/motion.js";
 import type { Rect } from "./dock-tree.js";
@@ -370,9 +372,11 @@ export interface Overlay {
 }
 
 export function createOverlay(deps: OverlayDeps = { strip: noStrip }): Overlay {
-  const host = document.createElement("div");
+  // the dock's drag layer: docking happens in the main window (ADR 0016)
+  const doc = hostDocument(null);
+  const host = doc.createElement("div");
   host.className = "k-drag-layer";
-  document.body.append(host);
+  doc.body.append(host);
   const root = createRoot(host);
   let state: OverlayState = { view: null, returning: false, said: "", saidN: 0 };
   let timer: ReturnType<typeof setTimeout> | undefined;

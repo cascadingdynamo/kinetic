@@ -161,6 +161,21 @@ export const errorsAndWrites = {
     slot: "errorFix",
     note: "Follows 'Couldn't save the change to project.json.': Kinetic refused the change for a reason written to the Output panel (in English).",
   },
+  "project.write.trackLocked.what": {
+    text: "Couldn't change the clips of track “{track}”: it is locked.",
+    slot: "errorWhat",
+    note: "Error toast, first sentence: a change would alter a clip on a locked track, so it was refused and nothing changed. {track}: the track's name as the Timeline shows it.",
+  },
+  "project.write.trackLockedNamed.what": {
+    text: "Couldn't apply “{name}”: track “{track}” is locked.",
+    slot: "errorWhat",
+    note: "Error toast, first sentence: the change named {name} (as its History row names it, such as Move Clip) would alter a clip on a locked track, so it was refused and nothing changed. {track}: the track's name as the Timeline shows it.",
+  },
+  "project.write.trackLocked.fix": {
+    text: "Turn off “Lock Track” on “{track}”, then try again.",
+    slot: "errorFix",
+    note: "Follows 'Couldn't change the clips of track …: it is locked.' Lock Track is the padlock toggle's name (its tooltip) in the track's header on the Timeline; keep it the same as that toggle's name. {track}: the track's name as the Timeline shows it.",
+  },
   "project.write.upgradeFailed.fix": {
     text: "Updating it to the new format failed; see Output for the reason.",
     slot: "errorFix",
@@ -272,6 +287,17 @@ export const errorsAndWrites = {
     text: "Redo",
     slot: "menu",
     note: "Edit menu item and command (Ctrl+Shift+Z): makes the change Undo took back again.",
+  },
+  // Settings' own undo, in the Settings window (plan Task 6)
+  "command.settings.undo": {
+    text: "Undo Setting Change",
+    slot: "menu",
+    note: "Command (Ctrl+Z in the Settings window): takes back the last setting change made in Settings.",
+  },
+  "command.settings.redo": {
+    text: "Redo Setting Change",
+    slot: "menu",
+    note: "Command (Ctrl+Shift+Z in the Settings window): puts back the last setting change Undo took back.",
   },
   "command.history.undoOthers": {
     text: "Undo Agent Change",

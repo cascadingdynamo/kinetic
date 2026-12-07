@@ -313,6 +313,7 @@ describe("the core settings", () => {
       ["kinetic.preview.safeZones.showOptional", "user", "boolean", true, "live", "allowed"],
       ["kinetic.preview.safeZones.lastSet", "project-local", "json", null, "live", "allowed"],
       ["kinetic.preview.playRange", "project-local", "json", null, "live", "allowed"],
+      ["kinetic.timeline.solo", "project-local", "json", [], "live", "blocked"],
       ["kinetic.project.snapshotsKept", "project-local", "number", 30, "live", "ask"],
       ["kinetic.preview.scrubBar.show", "user", "boolean", false, "live", "allowed"],
     ]);
@@ -347,6 +348,7 @@ describe("the core settings", () => {
       "kinetic.output.reportIncludeSystem": ["crash report", "graphics", "operating system"],
       "kinetic.preview.safeZones.showOptional": ["safe zones", "hatching", "overlay"],
       "kinetic.preview.safeZones.lastSet": undefined,
+      "kinetic.timeline.solo": undefined,
       "kinetic.project.snapshotsKept": ["backup", "history", "restore"],
       "kinetic.preview.scrubBar.show": ["scrub bar", "time ruler", "timeline", "playhead"],
     });

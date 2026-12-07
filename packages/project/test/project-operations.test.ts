@@ -8,8 +8,10 @@ import { BUILTIN_MODIFIERS } from "@kinetic/engine";
 import { describe, expect, it } from "vitest";
 import {
   addAsset,
+  applyBatch,
   applyOperation,
   getOperation,
+  lockedTrackOfRefusal,
   muteCheck,
   operationTypes,
   type ProjectDoc,
@@ -567,10 +569,52 @@ describe("a locked track", () => {
     it(`refuses ${type} on its clips, with the lock as the reason`, () => {
       const r = applyOperation((LOCKED_DOCS[type] ?? doc)(), { type, payload }, testContext());
       expect(r).toMatchObject({
-        problem: 'Track "Locked" is locked. Unlock it to change its clips.',
+        problem:
+          'Track "Locked" is locked, so its clips can\'t change. Ask the user before unlocking it.',
       });
     });
   }
+
+  it("names the track and tells an agent to ask the user, never handing it the unlock call (#55)", () => {
+    const one = applyOperation(
+      doc(),
+      { type: "removeClip", payload: { clip: "c3" } },
+      testContext(),
+    );
+    expect(one).toMatchObject({ refusal: { code: "track.locked", track: "t2" } });
+    if (!("refusal" in one)) throw new Error("not refused");
+    // a lock is the user's intent: nothing ready to run, the agent asks the user first
+    expect(one.refusal.accepted).toBeUndefined();
+    expect(one.refusal.field).toBeUndefined();
+    expect(one.refusal.message).toMatch(/Track "[^"]+" is locked/);
+    // an agent may have locked it too (setTrackMeta): the message never says who did
+    expect(one.refusal.message).not.toMatch(/user locked/);
+    expect(one.refusal.message).toMatch(/Ask the user before unlocking it/);
+    expect(JSON.stringify(one.refusal)).not.toMatch(/setTrackMeta|locked: ?false/);
+    expect(lockedTrackOfRefusal(one.refusal)).toBe("t2");
+    const batch = applyBatch(
+      doc(),
+      [
+        { type: "moveClip", payload: { clip: "c1", from: 0 } },
+        { type: "removeClip", payload: { clip: "c3" } },
+      ],
+      testContext(),
+    );
+    if (!("refusal" in batch)) throw new Error("not refused");
+    expect(lockedTrackOfRefusal(batch.refusal)).toBe("t2");
+    expect(lockedTrackOfRefusal({ code: "clip.notFound", message: "x" })).toBeUndefined();
+    // a hand-made refusal without the track names none
+    expect(lockedTrackOfRefusal({ code: "track.locked", message: "x" })).toBeUndefined();
+    expect(
+      lockedTrackOfRefusal({ code: "clip.notFound", message: "x", track: "t2" }),
+    ).toBeUndefined();
+  });
+
+  it("setTrackMeta tells agents to unlock only when the user asks (#55)", () => {
+    expect(getOperation("setTrackMeta")?.about?.whenToUse).toMatch(
+      /unlock .*only when the user asks/i,
+    );
+  });
 
   it("refuses a clip moved onto it", () => {
     const r = applyOperation(
@@ -579,7 +623,8 @@ describe("a locked track", () => {
       testContext(),
     );
     expect(r).toMatchObject({
-      problem: 'Track "Locked" is locked. Unlock it to change its clips.',
+      problem:
+        'Track "Locked" is locked, so its clips can\'t change. Ask the user before unlocking it.',
     });
   });
 

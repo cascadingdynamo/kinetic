@@ -426,6 +426,9 @@ export function touchedName(touched: Touched, src: NameSource = {}): UiText {
     return t("history.value.clip", { clip: name });
   }
   if (first === "settings") return t("history.value.settings");
+  // the lock by its toggle's name: the question says it comes off or on (review I2)
+  if (first === "tracks" && second !== undefined && path[2] === "locked")
+    return t("history.value.trackLock", { track: trackName(src, second) });
   if (first === "tracks" && second !== undefined)
     return t("history.value.track", { track: trackName(src, second) });
   if (first === "prefs" && second !== undefined)
@@ -439,9 +442,16 @@ export function touchedName(touched: Touched, src: NameSource = {}): UiText {
 /** The most values a sentence names; the rest are counted. */
 export const VALUES_NAMED = 3;
 
-/** Values as one list for a sentence: each named once, up to `VALUES_NAMED`, then how many more. */
-export function valuesText(values: readonly Touched[], src: NameSource = {}): UiText {
-  const names = [...new Set(clipsSayAll(values).map((v) => touchedName(v, src) as string))];
+/** Values as one list for a sentence: each named once, up to `VALUES_NAMED`, then how many more.
+    `named`: a value's own name when the caller has one (Settings' Video rows: "Length"). */
+export function valuesText(
+  values: readonly Touched[],
+  src: NameSource = {},
+  named?: (v: Touched) => string | undefined,
+): UiText {
+  const names = [
+    ...new Set(clipsSayAll(values).map((v) => named?.(v) ?? (touchedName(v, src) as string))),
+  ];
   const shown: string[] = names.slice(0, VALUES_NAMED);
   if (names.length > VALUES_NAMED)
     shown.push(t("history.value.more", { count: names.length - VALUES_NAMED }));

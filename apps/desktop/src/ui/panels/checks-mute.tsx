@@ -13,13 +13,15 @@ import type { CheckEntry } from "../checks/registry.js";
 import { applyOp } from "../history.js";
 import { Button } from "../look/kit/Button.js";
 import { Dialog } from "../look/kit/Dialog.js";
+import { type HostWindow, useHostWindow } from "../look/kit/host-window.js";
 import { TextField } from "../look/kit/TextField.js";
 
 /** The reason field takes the keyboard: on open (the dialog focuses its first control, Close),
-    and after Mute without a reason, so typing it needs no click. */
-const focusReason = () =>
-  requestAnimationFrame(() =>
-    document.querySelector<HTMLInputElement>("[data-mute-check] input")?.focus(),
+    and after Mute without a reason, so typing it needs no click. In the window the dialog is
+    drawn in (`win`): a popped-out Live Checks opens it in its own window. */
+const focusReason = (win: HostWindow) =>
+  win.requestAnimationFrame(() =>
+    win.document.querySelector<HTMLInputElement>("[data-mute-check] input")?.focus(),
   );
 
 /** The dialog's title: the row button's words (`muteWords`) without the ellipsis; `title` is the
@@ -45,6 +47,7 @@ export function MuteCheckDialog({
   const [reason, setReason] = useState("");
   const [empty, setEmpty] = useState(false);
   const messageId = useId();
+  const win = useHostWindow();
   // the last entry stays shown while the sheet closes
   const [shown, setShown] = useState(entry);
   if (entry && entry !== shown) setShown(entry);
@@ -53,8 +56,8 @@ export function MuteCheckDialog({
     if (!entry) return;
     setReason("");
     setEmpty(false);
-    focusReason();
-  }, [entry]);
+    focusReason(win);
+  }, [entry, win]);
 
   const mute = () => {
     const target = entry?.mute;
@@ -62,7 +65,7 @@ export function MuteCheckDialog({
     const why = reason.trim();
     if (!why) {
       setEmpty(true);
-      focusReason();
+      focusReason(win);
       return;
     }
     onClose();

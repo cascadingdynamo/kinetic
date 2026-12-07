@@ -774,9 +774,10 @@ describe("go to frame: the Preview's frame number is the playhead's home", () =>
 
   it("with a dialog open G does nothing", async () => {
     const a = await openProject();
-    await a.ui("window.__kineticTest.api.runCommand('app.settings'), 0");
+    // a question in main (Settings is its own window now, not a dialog over main)
+    await a.ui("void window.__kineticTest.confirm({ title: 'Discard?', action: 'Discard' }); true");
     await a.waitFor("document.querySelectorAll('dialog[open]').length === 1", {
-      label: "Settings opened",
+      label: "the question opened",
     });
     await a.whenSettled();
     press(a, "G");

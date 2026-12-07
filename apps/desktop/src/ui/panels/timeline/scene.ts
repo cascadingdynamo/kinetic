@@ -71,6 +71,8 @@ export interface DrawnLane {
   readonly name: string;
   readonly kind: "visual" | "audio";
   readonly locked: boolean;
+  /** Hidden or muted (`TrackBox.off`). */
+  readonly off: boolean;
   readonly index: number;
   readonly y: number;
   readonly height: number;
@@ -116,6 +118,7 @@ export function timelineScene(o: SceneInput): Scene {
       name: t.name,
       kind: t.kind,
       locked: t.locked,
+      off: t.off,
       index: i,
       y: lane.y,
       height: lane.height,

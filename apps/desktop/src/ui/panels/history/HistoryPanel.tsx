@@ -17,6 +17,7 @@
  * the pointer entered (it moved under a resting pointer) is ignored; the keyboard's never is.
  * The list is one tab stop: the arrow keys, Home and End move between its rows.
  */
+import "../panel.css";
 import "./history.css";
 import {
   type CSSProperties,
@@ -208,8 +209,11 @@ export function HistoryPanel() {
     if (id === null || entries.some((e) => e.id === id && e.undoneSeq === undefined)) return;
     chosen.current = null;
     const el = root.current;
-    const at = document.activeElement;
-    if (!el || (at && at !== document.body && at.isConnected)) return;
+    if (!el) return;
+    // the panel's own window's document (ADR 0016: a panel may be in another window)
+    const doc = el.ownerDocument;
+    const at = doc.activeElement;
+    if (at && at !== doc.body && at.isConnected) return;
     const next =
       el.querySelector<HTMLElement>('.k-history-row[data-done="true"] button') ??
       el.querySelector<HTMLElement>(".k-history-bar button:not(:disabled)");

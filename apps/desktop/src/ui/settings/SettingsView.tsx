@@ -1,7 +1,7 @@
 /**
- * Settings (Ctrl+,), built from the settings registry (plan Task 16, the owner's option A, the
- * section list). One fixed size: the header holds App | Project (Project greyed out with its
- * reason while no project is open); the line under it holds the ⋯ menu (Reset {section}, Reset
+ * Settings (Ctrl+,) in its own window (plan Task 6, #120; owner's picks P1 B, P2 A, P3 A), built
+ * from the settings registry (plan Task 16, the section list). The top row holds App | Project
+ * (Project greyed out with its reason while no project is open); the line under it holds the ⋯ menu (Reset {section}, Reset
  * All, Export Settings…, Import Settings…); the tab's sections are on
  * the left, each with a badge slot (while searching, the match count; never a count of changed
  * settings); the chosen section's rows
@@ -10,19 +10,21 @@
  * them). The Project tab's Video section shows the project's size, frame rate, duration and
  * background; size and frame rate are edited there as `updateSettings` operations
  * (`settings/video.tsx`).
- * Every change applies at once (no Save); Done closes. `openSettings({ settingId })` opens on that
+ * Every change applies at once (no Save); the window's X or Escape closes it (no Done: one way to
+ * close, as in any window). Ctrl+Z and Ctrl+Shift+Z undo and redo the settings changed here
+ * (settings/undo.ts). `openSettings({ settingId })` opens it (or brings it forward) on that
  * setting's section with the focus in its control.
  * Search (Ctrl+F, the field on the ⋯ line; settings/search.ts): while the field holds a query, the
  * pane shows what it found on the shown tab, grouped under the section titles, and each section's
  * badge slot holds its match count; nothing found is one line in the pane. Escape in the field
- * empties it first; the next Escape closes the dialog. Nothing moves as the query changes.
+ * empties it first; the next Escape closes the window. Nothing moves as the query changes.
  * The footer's left holds the dialog's own feedback, one at a time, in a slot always reserved: a
- * reset ("Interface Size reset") with Undo, an export or an import (with its Undo), or a failure. It takes the place of a toast,
- * which would sit behind the modal dialog (`routeFeedback`, settings/feedback.ts). An Undo stays
- * offered until the dialog closes or another setting change is the newest; closing never raises a
- * toast. Reset All and Import Settings… ask first (kit `confirm`).
- * Closing it with a changed setting that applies after a restart opens the restart prompt, once
- * (`promptAfterSettings`, settings/restart.ts).
+ * reset ("Interface Size reset") with Undo, an export or an import (with its Undo), or a failure, in
+ * place of a toast (`routeFeedback`, settings/feedback.ts). An Undo stays offered until the window
+ * closes or another setting change is the newest; closing never raises a toast. Reset All and
+ * Import Settings… ask first (kit `confirm`), in this window, with the main window dimmed.
+ * Closing it with a changed setting that applies after a restart asks to restart, once, in this
+ * window, which closes after (settings/window.ts).
  */
 import {
   type ReactNode,
@@ -35,10 +37,12 @@ import {
   useSyncExternalStore,
 } from "react";
 import type { AnySettingDef, SectionDef, Tab } from "../../shared/settings/types.js";
-import { t, type UiText, userText } from "../../shared/strings/index.js";
-import { formatTime, type TimeFormat } from "../../shared/time-format.js";
-import { registerOverlay } from "../commands/overlay-registry.js";
-import { getSettingsTarget, setOverlay } from "../commands/overlays.js";
+import { t, type UiText } from "../../shared/strings/index.js";
+import {
+  getSettingsTarget,
+  settingsAskedCount,
+  subscribeSettingsTarget,
+} from "../commands/overlays.js";
 import { runCommand } from "../commands/registry.js";
 import { sendDiag } from "../diagnostics.js";
 import { AlertIcon, CheckIcon, ErrorIcon, MoreIcon, SearchIcon } from "../look/icons.js";
@@ -46,10 +50,11 @@ import { Button } from "../look/kit/Button.js";
 import { modalOpen } from "../look/kit/close-guard.js";
 import { confirm } from "../look/kit/confirm.js";
 import { cueFocus } from "../look/kit/cue.js";
-import { Dialog } from "../look/kit/Dialog.js";
+import { DIALOG_SURFACE_CLASS } from "../look/kit/Dialog.js";
 import { DialogFoot } from "../look/kit/DialogFoot.js";
 import { EmptyState } from "../look/kit/EmptyState.js";
 import { HeaderRow } from "../look/kit/HeaderRow.js";
+import { useHostWindow } from "../look/kit/host-window.js";
 import { IconButton } from "../look/kit/IconButton.js";
 import { Menu } from "../look/kit/Menu.js";
 import { Notice } from "../look/kit/Notice.js";
@@ -57,33 +62,17 @@ import { SearchField } from "../look/kit/SearchField.js";
 import { SectionList, type SectionListItem, sectionTabId } from "../look/kit/SectionList.js";
 import { SegmentedControl } from "../look/kit/SegmentedControl.js";
 import { Announce } from "../look/kit/VisuallyHidden.js";
-import {
-  type Feedback,
-  resetSayLater,
-  resetWithUndo,
-  routeFeedback,
-} from "../settings/feedback.js";
-import {
-  getValue,
-  isChanged,
-  listSections,
-  listSettings,
-  restartPending,
-  subscribeSettings,
-} from "../settings/registry.js";
-import { promptAfterSettings, restartAfterwards } from "../settings/restart.js";
-import { FOCUSABLE, SettingRow } from "../settings/SettingRow.js";
-import {
-  isEmptyQuery,
-  matchesWords,
-  parseQuery,
-  searchSettings,
-  textsOf,
-} from "../settings/search.js";
-import { fromExtension, keyText, rowsOf, visibleSections } from "../settings/text.js";
-import { useTimeFormat } from "../settings/time-format.js";
-import { factMatches, VideoRows, videoFacts } from "../settings/video.js";
 import { useStore } from "../store.js";
+import { requestCloseWindow } from "../windows/index.js";
+import { type Feedback, resetSayLater, resetWithUndo, routeFeedback } from "./feedback.js";
+import { getValue, isChanged, listSections, listSettings, subscribeSettings } from "./registry.js";
+import { restartAfterwards } from "./restart.js";
+import { FOCUSABLE, SettingRow } from "./SettingRow.js";
+import { isEmptyQuery, searchSettings } from "./search.js";
+import { fromExtension, keyText, rowsOf, visibleSections } from "./text.js";
+import { useTimeFormat } from "./time-format.js";
+import { factMatches, VideoRows, videoFacts } from "./video.js";
+import { inSettings, SETTINGS_WINDOW } from "./window-key.js";
 
 /** The Project tab's Video section: project.json's settings, not registry settings (`settings/video.tsx`). */
 const VIDEO = "video";
@@ -129,28 +118,25 @@ export function openView(
   return { tab, section: own && own.tab === tab ? own.id : undefined };
 }
 
-export function SettingsDialog({ open }: { open: boolean }) {
-  const close = () => setOverlay(null);
-  // What the footer says; its counts run through the dialog's life, never reset, so a repeat is
+export function SettingsView({ windowKey }: { windowKey: string }) {
+  const win = useHostWindow();
+  const close = () => void requestCloseWindow(windowKey);
+  // What the footer says; its counts run through the window's life, never reset, so a repeat is
   // said again.
   const [said, setSaid] = useState<Said>(NOTHING_SAID);
-  // While open, a reset, an import or a failed save is said in the footer; each opening starts
-  // empty and closing drops what is left (an Undo is never turned into a toast). Another setting
-  // change makes an Undo offer go: it would no longer be the newest change.
+  // While open, a reset, an import or a failed save is said in the footer; closing drops what is
+  // left (an Undo is never turned into a toast). Another setting change makes an Undo offer go: it
+  // would no longer be the newest change.
   // "Another change" is read off the registry itself (any write, from anywhere): the values as
   // they were when the offer was made are kept, and a notification that finds others ends it. The
-  // dialog's own writes (the reset, the undo) are done before the offer is made or end it anyway,
+  // window's own writes (the reset, the undo) are done before the offer is made or end it anyway,
   // and a notification that carries no new value (main's echo of a write) changes nothing.
   const offered = useRef("");
   useEffect(() => {
-    if (!open) return;
-    setSaid((s) => ({ ...s, f: null }));
-    // what waited for a restart when it opened: closing asks once if that changed
-    const waiting = restartPending();
     const stopRoute = routeFeedback((f) => {
       if (hasUndo(f)) offered.current = valuesNow();
       setSaid((s) => nextSaid(s, f));
-    });
+    }, SETTINGS_WINDOW);
     const stopWatch = subscribeSettings(() => {
       const now = valuesNow();
       setSaid((s) => (s.f && hasUndo(s.f) && now !== offered.current ? { ...s, f: null } : s));
@@ -158,26 +144,27 @@ export function SettingsDialog({ open }: { open: boolean }) {
     return () => {
       stopRoute();
       stopWatch();
-      promptAfterSettings(waiting);
     };
-  }, [open]);
+  }, []);
   const projectOpen = useStore((s) => s.project !== null);
   const [query, setQuery] = useState("");
   const search = useRef<HTMLInputElement | null>(null);
-  const [view, setView] = useState<{ tab: Tab; section: string | undefined }>({
-    tab: "app",
-    section: undefined,
-  });
-  // Each opening starts where it was asked to (before the first paint: nothing jumps).
-  // biome-ignore lint/correctness/useExhaustiveDependencies: read once per opening
+  // Each `openSettings` (the first opening, and each one while open) is a new target.
+  const asked = useSyncExternalStore(
+    subscribeSettingsTarget,
+    settingsAskedCount,
+    settingsAskedCount,
+  );
+  const [view, setView] = useState<{ tab: Tab; section: string | undefined }>(() =>
+    openView(getSettingsTarget(), projectOpen, listSettings()),
+  );
+  // A target asked for while open: its tab and section (before the next paint: nothing jumps).
+  // biome-ignore lint/correctness/useExhaustiveDependencies: on each new target
   useLayoutEffect(() => {
-    if (!open) return;
     setView(openView(getSettingsTarget(), projectOpen, listSettings()));
-    setQuery("");
-  }, [open]);
-  // Ctrl+F anywhere in the dialog: the search field, its text selected.
+  }, [asked]);
+  // Ctrl+F anywhere in the window: the search field, its text selected.
   useEffect(() => {
-    if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       if (modalOpen()) return;
       if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.code !== "KeyF") return;
@@ -187,38 +174,46 @@ export function SettingsDialog({ open }: { open: boolean }) {
       input.focus();
       input.select();
     };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [open]);
+    win.addEventListener("keydown", onKey, true);
+    return () => win.removeEventListener("keydown", onKey, true);
+  }, [win]);
+  // Escape that nothing inside took (the search field empties itself first, a tip or a menu
+  // closes first) closes the window, as its X does.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: close reads only the key
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || modalOpen()) return;
+      if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+      e.preventDefault();
+      close();
+    };
+    win.addEventListener("keydown", onKey);
+    return () => win.removeEventListener("keydown", onKey);
+  }, [win, windowKey]);
   // The project closed while its tab was shown: back to App.
   useEffect(() => {
     if (!projectOpen && view.tab === "project") setView({ tab: "app", section: undefined });
   }, [projectOpen, view.tab]);
-  // After the dialog has put the focus on Done: a target setting takes it.
+  // A target setting takes the focus, its ring faded in once (the cue); else the search field.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: on each new target
   useEffect(() => {
-    if (!open) return;
     const id = getSettingsTarget().settingId;
-    if (!id) return;
-    const timer = setTimeout(() => {
-      const control = document.querySelector<HTMLElement>(
-        `[data-setting="${CSS.escape(id)}"] ${FOCUSABLE}`,
-      );
-      // a command brought the eye here: the control's ring fades in once (the cue)
+    const timer = win.setTimeout(() => {
+      const control = id
+        ? win.document.querySelector<HTMLElement>(`[data-setting="${CSS.escape(id)}"] ${FOCUSABLE}`)
+        : null;
       if (control) {
         control.focus();
         cueFocus(control);
-      }
+      } else if (!win.document.activeElement || win.document.activeElement === win.document.body)
+        search.current?.focus();
     }, 0);
-    return () => clearTimeout(timer);
-  }, [open]);
+    return () => win.clearTimeout(timer);
+  }, [asked, win]);
 
   return (
-    <Dialog
-      open={open}
-      size="settings"
-      title={t("settings.dialog.title")}
-      onClose={close}
-      actions={
+    <div className={`k-settings-window ${DIALOG_SURFACE_CLASS}`}>
+      <div className="k-settings-tabs">
         <SegmentedControl
           label={t("settings.dialog.tabs")}
           options={[
@@ -233,18 +228,7 @@ export function SettingsDialog({ open }: { open: boolean }) {
           value={view.tab}
           onChange={(tab) => setView({ tab, section: undefined })}
         />
-      }
-      footer={
-        <DialogFoot
-          said={<FooterSaid said={said} onUndone={() => setSaid((s) => ({ ...s, f: null }))} />}
-          saidProps={{ className: "k-settings-said", "data-settings-said": said.f?.kind }}
-        >
-          <Button variant="primary" onClick={close} data-autofocus data-settings-done>
-            {t("settings.dialog.done")}
-          </Button>
-        </DialogFoot>
-      }
-    >
+      </div>
       <SettingsBody
         tab={view.tab}
         section={view.section}
@@ -253,7 +237,13 @@ export function SettingsDialog({ open }: { open: boolean }) {
         onQuery={setQuery}
         searchRef={search}
       />
-    </Dialog>
+      <div className="k-settings-foot">
+        <DialogFoot
+          said={<FooterSaid said={said} onUndone={() => setSaid((s) => ({ ...s, f: null }))} />}
+          saidProps={{ className: "k-settings-said", "data-settings-said": said.f?.kind }}
+        />
+      </div>
+    </div>
   );
 }
 
@@ -481,7 +471,7 @@ function MoreMenu({
                     ...(sectionChanged
                       ? {}
                       : { hint: t("settings.dialog.resetSection.none", { section: name }) }),
-                    onSelect: () => void resetWithUndo(section.rows, name),
+                    onSelect: () => void inSettings(() => resetWithUndo(section.rows, name)),
                   },
                 ]
               : []),
@@ -494,34 +484,36 @@ function MoreMenu({
               // when a setting it resets would then wait for a restart) can follow it there; its
               // result is said once the question has closed
               onSelect: () =>
-                void confirm({
-                  title: t("settings.resetAll.confirm.title"),
-                  body: t("settings.resetAll.confirm.body"),
-                  action: t("settings.resetAll.confirm.action"),
-                  variant: "danger",
-                  run: async () => {
-                    const { count, say } = await resetSayLater(own);
-                    return { changed: count > 0, say };
-                  },
-                  busy: t("settings.resetAll.busy"),
-                  afterwards: restartAfterwards(
-                    own.filter((d) => isChanged(d.id)).map((d) => d.id),
-                    (d) => d.default,
-                  ),
-                }).catch((e: unknown) => reportDropped("Reset All failed", e)),
+                void inSettings(() =>
+                  confirm({
+                    title: t("settings.resetAll.confirm.title"),
+                    body: t("settings.resetAll.confirm.body"),
+                    action: t("settings.resetAll.confirm.action"),
+                    variant: "danger",
+                    run: async () => {
+                      const { count, say } = await resetSayLater(own);
+                      return { changed: count > 0, say };
+                    },
+                    busy: t("settings.resetAll.busy"),
+                    afterwards: restartAfterwards(
+                      own.filter((d) => isChanged(d.id)).map((d) => d.id),
+                      (d) => d.default,
+                    ),
+                  }),
+                ).catch((e: unknown) => reportDropped("Reset All failed", e)),
             },
             { separator: true },
             {
               id: "export",
               label: t("command.app.settings.export"),
               // its result is said in the footer; a cancelled chooser changes nothing
-              onSelect: () => void runCommand("app.settings.export"),
+              onSelect: () => void inSettings(() => runCommand("app.settings.export")),
             },
             {
               id: "import",
               label: t("command.app.settings.import"),
               // asks first (in the command, so the palette's Import asks too)
-              onSelect: () => void runCommand("app.settings.import"),
+              onSelect: () => void inSettings(() => runCommand("app.settings.import")),
             },
           ]}
         />
@@ -560,21 +552,22 @@ export function nextSaid(prev: Said | null, f: Feedback): Said {
 }
 
 /**
- * What the footer's feedback slot holds (the kit DialogFoot's, always there, so Done never moves): a reset with Undo, something
- * done (an export, an import with its Undo), or a failure, one at a time (the newest replaces the
- * one before). Said once to a screen reader (politely, a failure at once); Undo gives the focus to
- * Done, since the button goes.
+ * What the footer's feedback slot holds (the kit DialogFoot's, always there, so nothing moves): a
+ * reset with Undo, something done (an export, an import with its Undo), or a failure, one at a
+ * time (the newest replaces the one before). Said once to a screen reader (politely, a failure at
+ * once); Undo gives the focus to the search field, since the button goes.
  */
 function FooterSaid({ said, onUndone }: { said: Said; onUndone: () => void }) {
   const f = said.f ?? undefined;
   const undoRun = f?.kind === "reset" ? f.undo : f?.kind === "done" ? f.undo?.run : undefined;
   const undoLabel = f?.kind === "done" && f.undo ? f.undo.label : t("settings.reset.undo");
   const undo = async (e: { currentTarget: HTMLElement }) => {
-    const dialog = e.currentTarget.closest("dialog");
+    const box = e.currentTarget.closest(".k-settings-window");
     if (!undoRun) return;
     onUndone();
-    dialog?.querySelector<HTMLElement>("[data-settings-done]")?.focus();
-    await undoRun();
+    // the button goes: the keyboard goes on in the search field
+    box?.querySelector<HTMLElement>("[data-settings-search] input")?.focus();
+    await inSettings(undoRun);
   };
   const words = f?.kind === "reset" || f?.kind === "done" ? f.text : "";
   return (
@@ -612,14 +605,4 @@ function FooterSaid({ said, onUndone }: { said: Said; onUndone: () => void }) {
       </Announce>
     </>
   );
-}
-
-declare module "../commands/overlay-registry.js" {
-  interface OverlayIds {
-    settings: true;
-  }
-}
-/** Registers the Settings dialog as the overlay "settings" (at startup: `registerBuiltInOverlays`). */
-export function registerSettingsOverlay(): () => void {
-  return registerOverlay({ id: "settings", component: SettingsDialog });
 }

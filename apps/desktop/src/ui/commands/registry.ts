@@ -15,6 +15,16 @@ import { applies } from "../machine-facts.js";
 import { isOnScreen, subscribeOnScreen } from "../panels/on-screen.js";
 import { getPanel, panelName } from "../panels/registry.js";
 import { useStore } from "../store.js";
+import {
+  carryWindow,
+  currentWindowKey,
+  drawsUi,
+  MAIN_WINDOW,
+  runInWindow,
+  runningInWindow,
+  uiWindowKey,
+  windowKindOf,
+} from "../window-scope.js";
 import { canonicalShortcut, eventToShortcut } from "./keys.js";
 
 /**
@@ -106,6 +116,17 @@ export interface Command {
       setting or the panels on screen change; state kept anywhere else calls
       `commandStatesChanged` when it changes. */
   checked?: () => boolean;
+  /**
+   * The app windows it runs in (ADR 0016): `"any"` (the default: it acts on the project, the
+   * playback or the app, whichever window it is run from), `"main"` (it acts on the main window's
+   * own parts: the dock's layout and panels, focus mode), or the window kinds it means something
+   * in (`"main"` names the main window there too). In another window a `"main"` command is shown
+   * dimmed with "Only in the main window" and its key does nothing; one with a list of kinds is
+   * hidden there. `{ except: [...] }`: every window but those kinds' (it is hidden there: the
+   * project's Undo is in every window but Settings, whose Ctrl+Z is its own). One shortcut may be
+   * bound by several commands whose windows don't meet.
+   */
+  windows?: "any" | "main" | readonly string[] | { except: readonly string[] };
   /** Runs again while the key is held (key auto-repeat), e.g. stepping frames. Off by default. */
   repeat?: boolean;
   run: () => void | Promise<void>;
@@ -120,22 +141,24 @@ export const commandName = (c: Pick<Command, "title">): UiText<"menu"> => c.titl
 
 /**
  * Keys the editor keeps for itself (undo, redo, split, delete). No command may bind them, except
- * the built-in command named in `KEY_OWNERS`: Ctrl+Z is Undo's, Ctrl+Shift+Z and Ctrl+Y Redo's
- * (`app.undo`, `app.redo` in defaults.ts, registered before any extension starts), S splits and
- * Delete deletes the selected clips (`clip.split`, `clip.delete`, panels/timeline/commands.ts).
+ * the built-in commands named in `KEY_OWNERS`: Ctrl+Z is Undo's, Ctrl+Shift+Z and Ctrl+Y Redo's
+ * (`app.undo`, `app.redo` in defaults.ts, registered before any extension starts: every window
+ * but Settings; in the Settings window `settings.undo` and `settings.redo`, whose scopes never
+ * meet theirs), S splits and Delete deletes the selected clips (`clip.split`, `clip.delete`,
+ * panels/timeline/commands.ts).
  */
 export const RESERVED_SHORTCUTS = ["Ctrl+Z", "Ctrl+Shift+Z", "Ctrl+Y", "S", "Delete"] as const;
 const RESERVED = new Set<string>(RESERVED_SHORTCUTS.map(canonicalShortcut));
-const KEY_OWNERS = new Map<string, string>(
+const KEY_OWNERS = new Map<string, readonly string[]>(
   (
     [
-      ["Ctrl+Z", "app.undo"],
-      ["Ctrl+Shift+Z", "app.redo"],
-      ["Ctrl+Y", "app.redo"],
-      ["S", "clip.split"],
-      ["Delete", "clip.delete"],
+      ["Ctrl+Z", ["app.undo", "settings.undo"]],
+      ["Ctrl+Shift+Z", ["app.redo", "settings.redo"]],
+      ["Ctrl+Y", ["app.redo", "settings.redo"]],
+      ["S", ["clip.split"]],
+      ["Delete", ["clip.delete"]],
     ] as const
-  ).map(([k, id]) => [canonicalShortcut(k), id]),
+  ).map(([k, ids]) => [canonicalShortcut(k), ids]),
 );
 
 /** Group order in the palette and the shortcut list. */
@@ -185,7 +208,9 @@ export function groupName(category: CommandCategory): UiText<"menu"> | UiText<"t
 }
 
 const commands = new Map<string, Command>();
-const byShortcut = new Map<string, Command>();
+/** Each key's commands: one per window scope (their `windows` never meet, counting the kinds a
+    yielding one gave the key away in). */
+const byShortcut = new Map<string, Command[]>();
 const listeners = new Set<() => void>();
 let version = 0;
 
@@ -203,6 +228,102 @@ function keyOf(shortcut: string | undefined): string | undefined {
   return shortcut === undefined ? undefined : canonicalShortcut(shortcut);
 }
 
+/** Takes `c` off `key`. */
+function unbindKey(key: string, c: Command): void {
+  const left = (byShortcut.get(key) ?? []).filter((h) => h !== c);
+  if (left.length > 0) byShortcut.set(key, left);
+  else byShortcut.delete(key);
+}
+
+/** The window kinds a command runs in: only those (`only`), or all but those (`except`; "any" is
+    all but none). */
+type Scope = { only: readonly string[] } | { except: readonly string[] };
+
+function scopeOf(c: Pick<Command, "windows">): Scope {
+  const w = c.windows ?? "any";
+  if (w === "any") return { except: [] };
+  if (w === "main") return { only: [MAIN_WINDOW] };
+  return "except" in w ? { except: w.except } : { only: w };
+}
+
+/** Whether a scope covers the kind `k`. */
+const covers = (s: Scope, k: string): boolean =>
+  "only" in s ? s.only.includes(k) : !s.except.includes(k);
+
+/**
+ * The window kinds where a yielding command gave one of its keys to a built-in that runs only
+ * there (review F6): per command, per key. Outside them it keeps the key.
+ */
+const yieldedIn = new WeakMap<Command, Map<string, Set<string>>>();
+
+/** The kinds `c` gave `key` away in. */
+function givenAway(c: Command, key: string): ReadonlySet<string> {
+  return yieldedIn.get(c)?.get(key) ?? new Set();
+}
+
+/** Whether `b` could run in a window where `a` still holds `key` (so the key can't be both's). */
+function keyScopesMeet(a: Command, key: string, b: Command): boolean {
+  const sa = scopeOf(a);
+  const sb = scopeOf(b);
+  const gone = givenAway(a, key);
+  const aHolds = (k: string) => covers(sa, k) && !gone.has(k);
+  if ("only" in sb) return sb.only.some(aHolds);
+  if ("only" in sa) return sa.only.some((k) => aHolds(k) && covers(sb, k));
+  // both run in all but a few kinds: there is always another kind both run in
+  return true;
+}
+
+/** Whether `c` holds `key` in a window of kind `kind` (it has not given it away there). */
+function holdsKeyIn(c: Command, key: string, windowKey: string): boolean {
+  const gone = givenAway(c, key);
+  if (gone.size === 0) return true;
+  const kind = windowKey === MAIN_WINDOW ? MAIN_WINDOW : windowKindOf(windowKey);
+  return kind === undefined || !gone.has(kind);
+}
+
+/** Whether `taker` takes all of `holder`'s `key` (else only the kinds `taker` runs in). */
+function takesAll(holder: Command, key: string, taker: Command): boolean {
+  const st = scopeOf(taker);
+  const sh = scopeOf(holder);
+  const gone = givenAway(holder, key);
+  // a taker of all but some kinds takes it all: the few kinds it leaves can't be named as given
+  // away (a holder's give-aways are a list of kinds)
+  if ("except" in st) return true;
+  if ("except" in sh) return false;
+  return sh.only.every((k) => gone.has(k) || st.only.includes(k));
+}
+
+/** `holder` gives `key` to `taker` in `taker`'s window kinds only; it keeps it elsewhere. */
+function yieldKeyIn(holder: Command, key: string, taker: Command): void {
+  const scope = scopeOf(taker);
+  if (!("only" in scope)) return; // takesAll: never here
+  const kinds = scope.only;
+  const byKey = yieldedIn.get(holder) ?? new Map<string, Set<string>>();
+  yieldedIn.set(holder, byKey);
+  byKey.set(key, new Set([...(byKey.get(key) ?? []), ...kinds]));
+  sendDiag({
+    type: "log",
+    payload: {
+      t: new Date().toISOString(),
+      level: "warn",
+      proc: "ui",
+      msg: "an extension's shortcut was taken by a built-in command in some windows",
+      data: { command: holder.id, shortcut: key, windows: kinds },
+    },
+  });
+}
+
+/** Whether `c` runs in the window `windowKey` (its kind is one of `c.windows`). */
+export function runsInWindow(c: Pick<Command, "windows">, windowKey: string): boolean {
+  const scope = scopeOf(c);
+  const kind = windowKey === MAIN_WINDOW ? MAIN_WINDOW : windowKindOf(windowKey);
+  // a bare window (the clean preview) runs only what names its kind: it draws nothing the app's
+  // own commands open (review F1)
+  if ("except" in scope)
+    return drawsUi(windowKey) && (kind === undefined || !scope.except.includes(kind));
+  return kind !== undefined && scope.only.includes(kind);
+}
+
 /** `holder` without `key`: its copy takes its place, with the shortcut gone from what it shows. */
 function takeKey(holder: Command, key: string): void {
   const { shortcut, altShortcuts, ...rest } = holder;
@@ -214,9 +335,15 @@ function takeKey(holder: Command, key: string): void {
       : {}),
   };
   yielding.add(copy);
+  const gone = yieldedIn.get(holder);
+  if (gone) yieldedIn.set(copy, gone);
   commands.set(holder.id, copy);
-  for (const [k, c] of byShortcut) if (c === holder) byShortcut.set(k, copy);
-  byShortcut.delete(key);
+  for (const [k, list] of byShortcut)
+    byShortcut.set(
+      k,
+      list.map((c) => (c === holder ? copy : c)),
+    );
+  unbindKey(key, copy);
   sendDiag({
     type: "log",
     payload: {
@@ -266,28 +393,36 @@ function register(c: Command, yields: boolean): () => void {
   const opts = { yields };
   if (commands.has(c.id)) throw new Error(`Command "${c.id}" is already registered`);
   const keys: string[] = [];
-  const taken: { key: string; holder: Command }[] = [];
+  const taken: { key: string; holder: Command; all: boolean }[] = [];
   for (const shortcut of [
     ...(c.shortcut !== undefined ? [c.shortcut] : []),
     ...(c.altShortcuts ?? []),
   ]) {
     const key = canonicalShortcut(shortcut);
-    if (RESERVED.has(key) && KEY_OWNERS.get(key) !== c.id) {
+    if (RESERVED.has(key) && !KEY_OWNERS.get(key)?.includes(c.id)) {
       throw new Error(`Shortcut "${shortcut}" is reserved and cannot be bound (command "${c.id}")`);
     }
-    const holder = byShortcut.get(key) ?? (keys.includes(key) ? c : undefined);
-    if (holder && !(holder !== c && !opts.yields && yielding.has(holder))) {
-      throw new Error(`Shortcut "${shortcut}" for "${c.id}" is already bound to "${holder.id}"`);
+    if (keys.includes(key))
+      throw new Error(`Shortcut "${shortcut}" for "${c.id}" is already bound to "${c.id}"`);
+    for (const holder of byShortcut.get(key) ?? []) {
+      if (!keyScopesMeet(holder, key, c)) continue;
+      if (!(!opts.yields && yielding.has(holder)))
+        throw new Error(`Shortcut "${shortcut}" for "${c.id}" is already bound to "${holder.id}"`);
+      // a built-in takes the key only where it runs (review F6)
+      taken.push({ key, holder, all: takesAll(holder, key, c) });
     }
-    if (holder) taken.push({ key, holder });
     keys.push(key);
   }
-  for (const { key, holder } of taken) takeKey(commands.get(holder.id) ?? holder, key);
+  for (const { key, holder, all } of taken) {
+    const now = commands.get(holder.id) ?? holder;
+    if (all) takeKey(now, key);
+    else yieldKeyIn(now, key, c);
+  }
   const token = {};
   tokens.set(c.id, token);
   commands.set(c.id, c);
   if (opts.yields) yielding.add(c);
-  for (const key of keys) byShortcut.set(key, c);
+  for (const key of keys) byShortcut.set(key, [...(byShortcut.get(key) ?? []), c]);
   const unbind = bindPanel(c);
   const unbindProject = bindProject(c);
   changed();
@@ -298,8 +433,10 @@ function register(c: Command, yields: boolean): () => void {
     const current = commands.get(c.id);
     tokens.delete(c.id);
     commands.delete(c.id);
-    for (const [key, held] of byShortcut)
-      if (held === current || held === c) byShortcut.delete(key);
+    for (const key of [...byShortcut.keys()]) {
+      if (current) unbindKey(key, current);
+      unbindKey(key, c);
+    }
     changed();
   };
 }
@@ -383,10 +520,12 @@ function askAnswer(c: Command): Text<"description"> | boolean {
  * `asks` for (if any) askable now (`setAskCheck`), and no `when`, or a `when` that returns true.
  * A `when` that throws or returns anything but a boolean counts as false (reported once to the
  * diagnostics log), so one broken command never breaks the menus, the palette or the keys. Every
- * reader of `when` goes through here (or `whenPasses`).
+ * reader of `when` goes through here (or `whenPasses`). And it runs in the window `windowKey`
+ * (`windows`; the current window unless named).
  */
-export function isAvailable(c: Command): boolean {
+export function isAvailable(c: Command, windowKey: string = currentWindowKey()): boolean {
   if (!appliesHere(c)) return false;
+  if (!runsInWindow(c, windowKey)) return false;
   if (c.needsProject === true && !projectOpen()) return false;
   if (c.needsPanel !== undefined && !isOnScreen(c.needsPanel)) return false;
   if (c.unavailable?.() !== undefined) return false;
@@ -426,14 +565,21 @@ export function needsPanelReason(panelId: string): Text<"description"> | undefin
  * screen"), while its `when` passes. Undefined when it can run, or when it has no meaning now (it
  * doesn't apply on this machine, its `when` fails, or its panel isn't registered: hidden).
  */
-export function unavailableReason(c: Command): Text<"description"> | undefined {
-  return stateOf(c).reason;
+export function unavailableReason(
+  c: Command,
+  windowKey: string = currentWindowKey(),
+): Text<"description"> | undefined {
+  return stateOf(c, windowKey).reason;
 }
 
 /** Whether a command can run and, when it can't, the reason worth showing. `when` runs once. */
-function stateOf(c: Command): { runs: boolean; reason?: Text<"description"> } {
+function stateOf(c: Command, windowKey: string): { runs: boolean; reason?: Text<"description"> } {
   // `when` once: it may be costly, and a second answer could differ from the first
   if (!appliesHere(c) || !whenPasses(c)) return { runs: false };
+  if (!runsInWindow(c, windowKey))
+    return c.windows === "main"
+      ? { runs: false, reason: t("palette.unavailable.mainWindow") }
+      : { runs: false };
   if (c.needsProject === true && !projectOpen())
     return { runs: false, reason: t("palette.unavailable.project") };
   if (c.needsPanel !== undefined && !isOnScreen(c.needsPanel)) {
@@ -467,14 +613,31 @@ export function subscribeCommandStates(l: () => void): () => void {
  * Whether a command is shown now: it can run, or it can't but says why (`unavailableReason`).
  * The palette lists these (dimmed when they can't run) and a menu-bar menu shows while it has one.
  */
-export function isShown(c: Command): boolean {
-  const state = stateOf(c);
+export function isShown(c: Command, windowKey: string = currentWindowKey()): boolean {
+  const state = stateOf(c, windowKey);
   return state.runs || state.reason !== undefined;
 }
 
-/** Commands that can run right now (`isAvailable`). */
+/** Commands that can run right now in the current window (`isAvailable`). */
+/**
+ * The keys `c` shows in the window `windowKey` (review M1): its shortcut and other keys, less any
+ * it gave a built-in there (`yieldedIn`). Every keycap reads through this: the palette's rows, the
+ * menus, the shortcut list and the controls that show their command's key.
+ */
+export function shortcutIn(
+  c: Pick<Command, "shortcut" | "altShortcuts"> & Partial<Command>,
+  windowKey: string = currentWindowKey(),
+): { shortcut?: string; altShortcuts?: readonly string[] } {
+  const held = (k: string) => holdsKeyIn(c as Command, canonicalShortcut(k), windowKey);
+  const alt = c.altShortcuts?.filter(held);
+  return {
+    ...(c.shortcut !== undefined && held(c.shortcut) ? { shortcut: c.shortcut } : {}),
+    ...(alt !== undefined && alt.length > 0 ? { altShortcuts: alt } : {}),
+  };
+}
+
 export function availableCommands(): Command[] {
-  return getCommands().filter(isAvailable);
+  return getCommands().filter((c) => isAvailable(c));
 }
 
 let reportError: (command: Command, error: unknown) => void = (c, e) => {
@@ -521,6 +684,18 @@ export function runBy(): CommandRunBy | undefined {
 }
 
 /**
+ * The window a run of `c` is checked in (review H1). A key press or a palette row names its own
+ * window (`runInWindow`): a main-window command there does nothing. Any other run (an extension,
+ * a button, an agent) is the app's: a main-window command is checked against main, anything else
+ * where the app's UI shows now (a bare window counts as main).
+ */
+function runWindowOf(c: Command): string {
+  const at = runningInWindow();
+  if (at !== undefined) return at;
+  return c.windows === "main" ? MAIN_WINDOW : uiWindowKey();
+}
+
+/**
  * Runs a command. An unknown id rejects (the caller asked for something that does not exist);
  * a command that throws or rejects is reported and this still resolves. `via: "palette"`: the
  * palette ran it (`runVia`). `by`: an agent or an extension runs it, not the user (`runBy`);
@@ -532,10 +707,12 @@ export async function runCommand(
 ): Promise<void> {
   const c = commands.get(id);
   if (!c) throw new Error(`No command "${id}"`);
-  if (!isAvailable(c)) return;
+  if (!isAvailable(c, runWindowOf(c))) return;
+  // a failure is said where the command ran, however late it comes (review I7)
+  const back = carryWindow();
   const report = (e: unknown) => {
     try {
-      reportError(c, e);
+      back(() => reportError(c, e));
     } catch {
       // a broken reporter must not turn a reported failure into an unhandled one
     }
@@ -569,10 +746,29 @@ export function getCommandsVersion(): number {
   return version;
 }
 
-export function matchShortcut(e: KeyboardEvent): Command | undefined {
+/** The command a key press runs in the window `windowKey` (the current one unless named). */
+export function matchShortcut(
+  e: KeyboardEvent,
+  windowKey: string = currentWindowKey(),
+): Command | undefined {
   const s = eventToShortcut(e);
-  const c = s === undefined ? undefined : byShortcut.get(s);
-  return c && isAvailable(c) ? c : undefined;
+  const c =
+    s === undefined
+      ? undefined
+      : byShortcut.get(s)?.find((h) => runsInWindow(h, windowKey) && holdsKeyIn(h, s, windowKey));
+  return c && isAvailable(c, windowKey) ? c : undefined;
+}
+
+/** Whether `e`'s shortcut is bound in some window's scope but not in `windowKey`'s. */
+function boundElsewhere(e: KeyboardEvent, windowKey: string): boolean {
+  const s = eventToShortcut(e);
+  const all = s === undefined ? undefined : byShortcut.get(s);
+  return (
+    s !== undefined &&
+    all !== undefined &&
+    all.length > 0 &&
+    !all.some((h) => runsInWindow(h, windowKey) && holdsKeyIn(h, s, windowKey))
+  );
 }
 
 type Target = {
@@ -688,8 +884,10 @@ function insideDialog(t: unknown): boolean {
  *   native range or select keeps its arrows and paging keys, and a select its type-ahead letters.
  * - Inside an open dialog only Ctrl shortcuts and Esc still work.
  * - A held key repeats only commands with `repeat`.
+ * - It is the window `windowKey`'s: a key runs what that window's scope binds (`windows`), and the
+ *   command runs with that window current (`runInWindow`), so what it opens opens there.
  */
-export function installKeyHandler(target: Window): () => void {
+export function installKeyHandler(target: Window, windowKey: string): () => void {
   const onKey = (e: KeyboardEvent) => {
     if (e.defaultPrevented) return;
     // an open question is app-modal: no shortcut runs behind it (look/kit/close-guard.ts)
@@ -704,11 +902,16 @@ export function installKeyHandler(target: Window): () => void {
       else if (ownsTypeAhead(e.target, e)) return;
       if (insideDialog(e.target) && !(e.ctrlKey || e.metaKey)) return;
     }
-    const c = matchShortcut(e);
-    if (!c) return;
+    const c = matchShortcut(e, windowKey);
+    if (!c) {
+      // bound, but only in other windows' scopes: nothing runs here, and the key keeps no
+      // browser meaning either (Ctrl+R reloading a pop-out, Ctrl+P printing it: review F5)
+      if (boundElsewhere(e, windowKey)) e.preventDefault();
+      return;
+    }
     e.preventDefault();
     if (e.repeat && !c.repeat) return;
-    void runCommand(c.id).catch(() => {});
+    runInWindow(windowKey, () => void runCommand(c.id).catch(() => {}));
   };
   target.addEventListener("keydown", onKey);
   return () => target.removeEventListener("keydown", onKey);

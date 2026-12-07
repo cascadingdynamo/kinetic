@@ -1,57 +1,52 @@
 import type { StringEntry } from "../types.js";
 
-/** English strings, area: The Settings dialog. Merged with the other areas in ./index.ts. */
+/** English strings, area: The Settings window. Merged with the other areas in ./index.ts. */
 export const settingsDialog = {
-  // The Settings dialog (shell/SettingsDialog.tsx, settings/SettingRow.tsx, settings/controls.tsx)
+  // The Settings window (settings/SettingsView.tsx, settings/SettingRow.tsx, settings/controls.tsx)
   "settings.dialog.title": {
     text: "Settings",
     slot: "title",
-    note: "Title of the Settings dialog (Ctrl+,).",
-  },
-  "settings.dialog.done": {
-    text: "Done",
-    slot: "button",
-    note: "Button at the bottom of the Settings dialog: closes it. Changes apply at once, so there is nothing to save.",
+    note: "Title of the Settings window (Ctrl+,).",
   },
   "settings.dialog.tabs": {
     text: "Settings For",
     slot: "aria",
-    note: "Accessible name of the App | Project switch at the top of the Settings dialog: whose settings are shown.",
+    note: "Accessible name of the App | Project switch at the top of the Settings window: whose settings are shown.",
   },
   "settings.dialog.tab.app": {
     text: "App",
     slot: "label",
-    note: "Segment of the Settings dialog's switch: settings of the app on this computer (interface size, language...).",
+    note: "Segment of the Settings window's switch: settings of the app on this computer (interface size, language...).",
   },
   "settings.dialog.tab.project": {
     text: "Project",
     slot: "label",
-    note: "Segment of the Settings dialog's switch: settings of the open project (video size, frame rate...).",
+    note: "Segment of the Settings window's switch: settings of the open project (video size, frame rate...).",
   },
   "settings.dialog.tab.noProject": {
     text: "Open a project to change its settings.",
     slot: "tooltip",
-    note: "Tooltip of the Project segment of the Settings dialog while no project is open (the segment is grayed out).",
+    note: "Tooltip of the Project segment of the Settings window while no project is open (the segment is grayed out).",
   },
   "settings.dialog.sections": {
     text: "Sections",
     slot: "aria",
-    note: "Accessible name of the list of sections on the left of the Settings dialog (Appearance, Editing, Output...).",
+    note: "Accessible name of the list of sections on the left of the Settings window (Appearance, Editing, Output...).",
   },
   "settings.dialog.more": {
     text: "More",
     slot: "aria",
-    note: "Accessible name of the ⋯ button at the top right of the Settings dialog; it opens a menu with Reset All, Export Settings… and Import Settings….",
+    note: "Accessible name of the ⋯ button at the top right of the Settings window; it opens a menu with Reset All, Export Settings… and Import Settings….",
   },
   "settings.dialog.resetAll": {
     text: "Reset All",
     slot: "menu",
-    note: "Item of the Settings dialog's ⋯ menu: puts every Kinetic setting of the shown tab (App or Project) back to its default; an extension's settings are left alone (each extension section has its own Reset {section}). The dialog's footer then offers Undo.",
+    note: "Item of the Settings window's ⋯ menu: puts every Kinetic setting of the shown tab (App or Project) back to its default; an extension's settings are left alone (each extension section has its own Reset {section}). Settings' footer then offers Undo.",
   },
   "settings.dialog.resetSection": {
     text: "Reset {section}",
     slot: "menu",
-    note: "Item of the Settings dialog's ⋯ menu, above Reset All: puts every setting of the shown section back to its default. {section} is the section's name (Appearance). The dialog's footer then offers Undo.",
+    note: "Item of the Settings window's ⋯ menu, above Reset All: puts every setting of the shown section back to its default. {section} is the section's name (Appearance). Settings' footer then offers Undo.",
   },
   "settings.dialog.resetSection.none": {
     text: "Every setting in {section} is at its default.",
@@ -66,12 +61,12 @@ export const settingsDialog = {
   "settings.resetAll.confirm.title": {
     text: "Reset all settings?",
     slot: "confirm",
-    note: "Title of the question the Settings dialog asks after Reset All in its ⋯ menu, before anything changes.",
+    note: "Title of the question the Settings window asks after Reset All in its ⋯ menu, before anything changes.",
   },
   "settings.resetAll.confirm.body": {
     text: "Every Kinetic setting on this tab goes back to its default. Extension settings stay as they are.",
     slot: "description",
-    note: "Line under the 'Reset all settings?' title: what Reset All does. 'This tab' is the App or Project tab shown in the Settings dialog; extension settings are not reset.",
+    note: "Line under the 'Reset all settings?' title: what Reset All does. 'This tab' is the App or Project tab shown in the Settings window; extension settings are not reset.",
   },
   "settings.resetAll.confirm.action": {
     text: "Reset All",
@@ -81,7 +76,7 @@ export const settingsDialog = {
   "settings.import.confirm.title": {
     text: "Import settings?",
     slot: "confirm",
-    note: "Title of the question the Settings dialog asks after Import Settings… in its ⋯ menu, after the user chose a file whose settings would replace ones they changed.",
+    note: "Title of the question the Settings window asks after Import Settings… in its ⋯ menu, after the user chose a file whose settings would replace ones they changed.",
   },
   "settings.import.confirm.body": {
     text: "{count, plural, one {This file replaces # setting you changed.} other {This file replaces # settings you changed.}}",
@@ -96,32 +91,32 @@ export const settingsDialog = {
   "settings.search.label": {
     text: "Search Settings",
     slot: "aria",
-    note: "Accessible name of the search field at the top left of the Settings dialog (Ctrl+F focuses it).",
+    note: "Accessible name of the search field at the top left of the Settings window (Ctrl+F focuses it).",
   },
   "settings.search.placeholder": {
     text: "Search settings",
     slot: "placeholder",
-    note: "Placeholder of the Settings dialog's search field. It finds settings by their names and words; @changed, @restart and @ext:<name> filter them (not translated).",
+    note: "Placeholder of the Settings window's search field. It finds settings by their names and words; @changed, @restart and @ext:<name> filter them (not translated).",
   },
   "settings.search.results": {
     text: "Search Results",
     slot: "aria",
-    note: "Accessible name of the Settings dialog's pane while it shows what the search field found, grouped by section.",
+    note: "Accessible name of the Settings window's pane while it shows what the search field found, grouped by section.",
   },
   "settings.search.matches": {
     text: "{count, plural, one {# match} other {# matches}}",
     slot: "status",
-    note: "Tooltip and accessible description of the badge (a magnifier and a number) beside a section name while the Settings dialog searches. {count} is how many of the section's settings the search found (1 or more).",
+    note: "Tooltip and accessible description of the badge (a magnifier and a number) beside a section name while the Settings window searches. {count} is how many of the section's settings the search found (1 or more).",
   },
   "settings.search.found": {
     text: "{count, plural, =0 {No matching settings} one {# setting found} other {# settings found}}",
     slot: "status",
-    note: "Said to a screen reader after each change of the Settings dialog's search: how many settings it found on the shown tab. {count} is 0 or more.",
+    note: "Said to a screen reader after each change of the Settings window's search: how many settings it found on the shown tab. {count} is 0 or more.",
   },
   "settings.search.none": {
     text: "No matching settings",
     slot: "emptyTitle",
-    note: "Shown in the Settings dialog's pane when the search finds nothing on the shown tab.",
+    note: "Shown in the Settings window's pane when the search finds nothing on the shown tab.",
   },
   "settings.row.reset": {
     text: "Reset to Default ({value})",
@@ -141,7 +136,7 @@ export const settingsDialog = {
   "settings.restart.title": {
     text: "Restart Kinetic?",
     slot: "confirm",
-    note: "Title of the question shown when the Settings dialog closes with a changed setting that applies after a restart (or the status bar's restart badge is clicked).",
+    note: "Title of the question shown when the Settings window closes with a changed setting that applies after a restart (or the status bar's restart badge is clicked).",
   },
   "settings.restart.body": {
     text: "{count, plural, one {{names} applies after a restart. Kinetic saves {project}, then closes and opens it again. Undo history is cleared.} other {{names} apply after a restart. Kinetic saves {project}, then closes and opens it again. Undo history is cleared.}}",
@@ -182,6 +177,116 @@ export const settingsDialog = {
     text: "Resetting…",
     slot: "button",
     note: "The Reset All button of the 'Reset all settings?' question while the settings are reset; it can't be pressed then.",
+  },
+  "settings.undo.notUndone": {
+    text: "{count, plural, one {{names} not undone: it was changed after your change here} other {{names} not undone: they were changed after your change here}}",
+    slot: "toast",
+    note: "Said in the Settings window's footer when Ctrl+Z (or Undo) leaves settings alone because they were changed after the change made in Settings: their newer value is kept. {names} lists the settings' names, joined as the language joins a list (Language and Runs Kept); {count} is how many. The last resort, when the app can't tell who changed them (a change it has no record of any more); \"here\" is the Settings window.",
+  },
+  "settings.undo.notUndone.main": {
+    text: "{count, plural, one {{names} not undone: you changed it in the main window} other {{names} not undone: you changed them in the main window}}",
+    slot: "toast",
+    note: "Said in the Settings window's footer when Ctrl+Z (or Undo) leaves settings alone because they were changed after the change made in Settings: their newer value is kept. {names} lists the settings' names, joined as the language joins a list (Language and Runs Kept); {count} is how many. You changed them in the main window.",
+  },
+  "settings.undo.notUndone.undid": {
+    text: "{count, plural, one {{names} not undone: you undid it in the main window} other {{names} not undone: you undid them in the main window}}",
+    slot: "toast",
+    note: "Said in the Settings window's footer when Ctrl+Z (or Undo) leaves settings alone because they were changed after the change made in Settings: their newer value is kept. {names} lists the settings' names, joined as the language joins a list (Language and Runs Kept); {count} is how many. You undid the change in the main window (its Ctrl+Z or the History).",
+  },
+  "settings.undo.notUndone.agent": {
+    text: "{count, plural, one {{names} not undone: {agent} changed it after} other {{names} not undone: {agent} changed them after}}",
+    slot: "toast",
+    note: "Said in the Settings window's footer when Ctrl+Z (or Undo) leaves settings alone because they were changed after the change made in Settings: their newer value is kept. {names} lists the settings' names, joined as the language joins a list (Language and Runs Kept); {count} is how many. An agent changed them after; {agent} is its name as the History shows it (Claude).",
+  },
+  "settings.undo.notUndone.extension": {
+    text: "{count, plural, one {{names} not undone: extension “{extension}” changed it after} other {{names} not undone: extension “{extension}” changed them after}}",
+    slot: "toast",
+    note: "Said in the Settings window's footer when Ctrl+Z (or Undo) leaves settings alone because they were changed after the change made in Settings: their newer value is kept. {names} lists the settings' names, joined as the language joins a list (Language and Runs Kept); {count} is how many. An extension changed them; {extension} is its id.",
+  },
+  "settings.undo.notUndone.import": {
+    text: "{count, plural, one {{names} not undone: an import in the main window changed it} other {{names} not undone: an import in the main window changed them}}",
+    slot: "toast",
+    note: "Said in the Settings window's footer when Ctrl+Z (or Undo) leaves settings alone because they were changed after the change made in Settings: their newer value is kept. {names} lists the settings' names, joined as the language joins a list (Language and Runs Kept); {count} is how many. An import of settings run from the main window (Import Settings…) changed them. Owner's wording.",
+  },
+  "settings.undo.notUndone.importUndo": {
+    text: "{count, plural, one {{names} not undone: you undid an import in the main window} other {{names} not undone: you undid an import in the main window}}",
+    slot: "toast",
+    note: "Said in the Settings window's footer when Ctrl+Z (or Undo) leaves settings alone because they were changed after the change made in Settings: their newer value is kept. {names} lists the settings' names, joined as the language joins a list (Language and Runs Kept); {count} is how many. The Undo of a settings import, run from the main window (the import's message), put them back to how they were before it.",
+  },
+  "settings.undo.notUndone.file": {
+    text: "{count, plural, one {{names} not undone: another program changed {file}} other {{names} not undone: another program changed {file}}}",
+    slot: "toast",
+    note: "Said in the Settings window's footer when Ctrl+Z (or Undo) leaves settings alone because they were changed after the change made in Settings: their newer value is kept. {names} lists the settings' names, joined as the language joins a list (Language and Runs Kept); {count} is how many. Another program (an editor, a sync tool) changed Kinetic's settings file; {file} is its file name, shown as is (settings.json, machine.json). Owner's wording.",
+  },
+  "settings.undo.notUndone.then": {
+    text: "{all}; {next}",
+    slot: "toast",
+    note: "Joins two of the footer's 'not undone' (or, after Ctrl+Shift+Z, 'not redone') parts when the key left settings that different people or programs changed: {all} is the part (or parts) so far, {next} the next one, each naming its settings and who changed them (Language not undone: you changed it in the main window; Runs Kept not undone: Claude changed it after). The footer is one line with no final period: keep the semicolon and space between them, or the language's own mark that joins two clauses in one line.",
+  },
+  "settings.undo.notUndone.outside": {
+    text: "{count, plural, one {{names} not undone: another program saved project.json} other {{names} not undone: another program saved project.json}}",
+    slot: "toast",
+    note: "Said in the Settings window's footer when Ctrl+Z (or Undo) leaves settings alone because they were changed after the change made in Settings: their newer value is kept. {names} lists the settings' names, joined as the language joins a list (Language and Runs Kept); {count} is how many. Another program saved project.json with them changed.",
+  },
+  "settings.undo.notUndone.laterMain": {
+    text: "{names} not undone: you then changed {values} in the main window",
+    slot: "toast",
+    note: "Said in the Settings window's footer when Ctrl+Z (or Undo) leaves a Video setting changed in Settings as it is: undoing it would also take back a later change of yours (a frame rate's undo reaches every timing value, such as Length or a clip's timing), so nothing is undone by that key press and the change stays on Settings' list until that later change is undone. {names} lists the settings' names (Frame Rate). {values} names what the later change changed, joined as a list (Length and Timing of “Title”). You made that change in the main window.",
+  },
+  "settings.undo.notUndone.laterSettings": {
+    text: "{names} not undone: you then changed {values} in Settings",
+    slot: "toast",
+    note: "Said in the Settings window's footer when Ctrl+Z (or Undo) leaves a Video setting changed in Settings as it is: undoing it would also take back a later change of yours (a frame rate's undo reaches every timing value, such as Length or a clip's timing), so nothing is undone by that key press and the change stays on Settings' list until that later change is undone. {names} lists the settings' names (Frame Rate). {values} names what the later change changed, joined as a list (Length and Timing of “Title”). You made that change in the Settings window itself (\"Settings\" is the window's name).",
+  },
+  "settings.undo.notUndone.laterExtension": {
+    text: "{names} not undone: extension “{extension}” then set {values}",
+    slot: "toast",
+    note: "Said in the Settings window's footer when Ctrl+Z (or Undo) leaves a Video setting changed in Settings as it is: undoing it would also take back a later change of yours (a frame rate's undo reaches every timing value, such as Length or a clip's timing), so nothing is undone by that key press and the change stays on Settings' list until that later change is undone. {names} lists the settings' names (Frame Rate). {values} names what the later change changed, joined as a list (Length and Timing of “Title”). An extension action you started made that change; {extension} is the extension's id.",
+  },
+  "settings.redo.notRedone": {
+    text: "{count, plural, one {{names} not redone: it was changed after your undo here} other {{names} not redone: they were changed after your undo here}}",
+    slot: "toast",
+    note: "Said in the Settings window's footer when Ctrl+Shift+Z (Redo) leaves settings alone because they were changed after the change made in Settings was undone there: their newer value is kept. {names} lists the settings' names, joined as the language joins a list (Language and Runs Kept); {count} is how many. The last resort, when the app can't tell who changed them; \"here\" is the Settings window.",
+  },
+  "settings.redo.notRedone.main": {
+    text: "{count, plural, one {{names} not redone: you changed it in the main window} other {{names} not redone: you changed them in the main window}}",
+    slot: "toast",
+    note: "Said in the Settings window's footer when Ctrl+Shift+Z (Redo) leaves settings alone because they were changed after the change made in Settings was undone there: their newer value is kept. {names} lists the settings' names, joined as the language joins a list (Language and Runs Kept); {count} is how many. You changed them in the main window.",
+  },
+  "settings.redo.notRedone.undid": {
+    text: "{count, plural, one {{names} not redone: you undid it in the main window} other {{names} not redone: you undid them in the main window}}",
+    slot: "toast",
+    note: "Said in the Settings window's footer when Ctrl+Shift+Z (Redo) leaves settings alone because they were changed after the change made in Settings was undone there: their newer value is kept. {names} lists the settings' names, joined as the language joins a list (Language and Runs Kept); {count} is how many. You undid a change to them in the main window (its Ctrl+Z or the History).",
+  },
+  "settings.redo.notRedone.agent": {
+    text: "{count, plural, one {{names} not redone: {agent} changed it after} other {{names} not redone: {agent} changed them after}}",
+    slot: "toast",
+    note: "Said in the Settings window's footer when Ctrl+Shift+Z (Redo) leaves settings alone because they were changed after the change made in Settings was undone there: their newer value is kept. {names} lists the settings' names, joined as the language joins a list (Language and Runs Kept); {count} is how many. An agent changed them after; {agent} is its name as the History shows it (Claude).",
+  },
+  "settings.redo.notRedone.extension": {
+    text: "{count, plural, one {{names} not redone: extension “{extension}” changed it after} other {{names} not redone: extension “{extension}” changed them after}}",
+    slot: "toast",
+    note: "Said in the Settings window's footer when Ctrl+Shift+Z (Redo) leaves settings alone because they were changed after the change made in Settings was undone there: their newer value is kept. {names} lists the settings' names, joined as the language joins a list (Language and Runs Kept); {count} is how many. An extension changed them; {extension} is its id.",
+  },
+  "settings.redo.notRedone.import": {
+    text: "{count, plural, one {{names} not redone: an import in the main window changed it} other {{names} not redone: an import in the main window changed them}}",
+    slot: "toast",
+    note: "Said in the Settings window's footer when Ctrl+Shift+Z (Redo) leaves settings alone because they were changed after the change made in Settings was undone there: their newer value is kept. {names} lists the settings' names, joined as the language joins a list (Language and Runs Kept); {count} is how many. An import of settings run from the main window (Import Settings…) changed them.",
+  },
+  "settings.redo.notRedone.importUndo": {
+    text: "{count, plural, one {{names} not redone: you undid an import in the main window} other {{names} not redone: you undid an import in the main window}}",
+    slot: "toast",
+    note: "Said in the Settings window's footer when Ctrl+Shift+Z (Redo) leaves settings alone because they were changed after the change made in Settings was undone there: their newer value is kept. {names} lists the settings' names, joined as the language joins a list (Language and Runs Kept); {count} is how many. The Undo of a settings import, run from the main window, put them back to how they were before it.",
+  },
+  "settings.redo.notRedone.file": {
+    text: "{count, plural, one {{names} not redone: another program changed {file}} other {{names} not redone: another program changed {file}}}",
+    slot: "toast",
+    note: "Said in the Settings window's footer when Ctrl+Shift+Z (Redo) leaves settings alone because they were changed after the change made in Settings was undone there: their newer value is kept. {names} lists the settings' names, joined as the language joins a list (Language and Runs Kept); {count} is how many. Another program (an editor, a sync tool) changed Kinetic's settings file; {file} is its file name, shown as is (settings.json, machine.json).",
+  },
+  "settings.redo.notRedone.outside": {
+    text: "{count, plural, one {{names} not redone: another program saved project.json} other {{names} not redone: another program saved project.json}}",
+    slot: "toast",
+    note: "Said in the Settings window's footer when Ctrl+Shift+Z (Redo) leaves settings alone because they were changed after the change made in Settings was undone there: their newer value is kept. {names} lists the settings' names, joined as the language joins a list (Language and Runs Kept); {count} is how many. Another program saved project.json with them changed.",
   },
   "settings.restart.failed": {
     text: "Couldn't save before restarting, so Kinetic is still running",
@@ -236,17 +341,17 @@ export const settingsDialog = {
   "settings.reset.done": {
     text: "{setting} reset",
     slot: "toast",
-    note: "Settings dialog, at the left of its footer, after a reset button or Reset {section} put things back to their defaults; an Undo button follows. {setting} is the setting's or section's name (Interface Size, Appearance).",
+    note: "Settings window, at the left of its footer, after a reset button or Reset {section} put things back to their defaults; an Undo button follows. {setting} is the setting's or section's name (Interface Size, Appearance).",
   },
   "settings.resetAll.done": {
     text: "Settings reset",
     slot: "toast",
-    note: "Settings dialog, at the left of its footer, after Reset All put every setting of the shown tab back to its default; an Undo button follows.",
+    note: "Settings window, at the left of its footer, after Reset All put every setting of the shown tab back to its default; an Undo button follows.",
   },
   "settings.reset.undo": {
     text: "Undo",
     slot: "button",
-    note: "Button after the 'reset' words at the left of the Settings dialog's footer: puts back the values from before the reset.",
+    note: "Button after the 'reset' words at the left of the Settings window's footer: puts back the values from before the reset.",
   },
   "settings.save.failed.what": {
     text: "Couldn't save {setting}.",
@@ -272,115 +377,5 @@ export const settingsDialog = {
     text: "VS Code",
     slot: "menu",
     note: "Item of the editor list under Editor Command: fills in the command for Visual Studio Code. A product name: keep it as is.",
-  },
-  "settings.video.size.title": {
-    text: "Size",
-    slot: "label",
-    note: "Settings dialog, Project tab, Video section: row label of the video's width and height.",
-  },
-  "settings.video.fps.title": {
-    text: "Frame Rate",
-    slot: "label",
-    note: "Settings dialog, Project tab, Video section: row label of the video's frames per second.",
-  },
-  "settings.video.length.title": {
-    text: "Length",
-    slot: "label",
-    note: "Settings dialog, Project tab, Video section: row label of the video's length (how long the project plays and exports).",
-  },
-  "settings.video.length.description": {
-    text: "The project ends where its final clip ends, on any track.",
-    slot: "description",
-    note: "Tooltip of the Length row (Video section): what Match Length to Final Clip does. The clip that ends latest in time sets the end, on any track (video or audio).",
-  },
-  "settings.video.length.fit": {
-    text: "Match Length to Final Clip",
-    slot: "label",
-    note: "Settings, Video section, Length row: the first of two choices. The project's length follows its clips: it ends where the clip that ends latest in time ends, on any track. \"Final\" means latest in time, not the clip added most recently. Owner's wording; the default for new projects.",
-  },
-  "settings.video.length.set": {
-    text: "Set a Length",
-    slot: "label",
-    note: "Settings, Video section, Length row: the second of two choices. The project is as long as the time typed in the box beside it, whatever its clips do (an exact length, a held ending).",
-  },
-  "settings.video.length.error": {
-    text: "Not a length.",
-    slot: "errorWhat",
-    note: "Error tip under the Length box (Video section) when the typed text is not a time.",
-  },
-  "settings.video.length.fix": {
-    text: "Type a time, like 12.5s or 0:12.15.",
-    slot: "errorFix",
-    note: "Second half of the error tip under the Length box: a length can be typed as seconds with an s (12.5s) or as minutes:seconds.frames (0:12.15); a bare number is read in the box's own unit.",
-  },
-  "settings.video.background.title": {
-    text: "Background",
-    slot: "label",
-    note: "Settings dialog, Project tab, Video section: row label of the video's background color.",
-  },
-  "settings.video.width": {
-    text: "Width",
-    slot: "label",
-    note: "Settings dialog, Project tab, Video section: accessible name of the first number box in the Size row, the video's width in pixels (not shown: the row's label Size is).",
-  },
-  "settings.video.height": {
-    text: "Height",
-    slot: "label",
-    note: "Settings dialog, Project tab, Video section: accessible name of the second number box in the Size row, the video's height in pixels (not shown: the row's label Size is).",
-  },
-  "settings.video.unit.px": {
-    text: "px",
-    slot: "label",
-    note: "Unit after the video's width and after its height in the Size row of the Video section: pixels. The owner chose px as the unit: keep it.",
-  },
-  "settings.video.unit.seconds": {
-    text: "s",
-    slot: "label",
-    note: "Unit after the Length box (Video section) when it shows seconds: the abbreviation for seconds, lower case.",
-  },
-  "settings.video.unit.frames": {
-    text: "fr",
-    slot: "label",
-    note: "Unit after the Length box (Video section) when the time format is frames: the abbreviation for frames, lower case.",
-  },
-  "settings.video.unit.fps": {
-    text: "fps",
-    slot: "label",
-    note: "Unit after the number box in the Frame Rate row of the Video section: frames per second.",
-  },
-  "settings.video.size.error": {
-    text: "Not a size.",
-    slot: "errorWhat",
-    note: "Error tip under a number box of the Size row (Video section) when the typed text is not a number of pixels.",
-  },
-  "settings.video.fps.error": {
-    text: "Not a frame rate.",
-    slot: "errorWhat",
-    note: "Error tip under the Frame Rate box (Video section) when the typed text is not a number of frames per second.",
-  },
-  "settings.video.error.fix": {
-    text: "Type a number from {min} to {max}.",
-    slot: "errorFix",
-    note: "Second half of the error tip under a Size or Frame Rate box (Video section): {min} and {max} are the smallest and largest value it takes (16 and 7680 pixels, 1 and 240 fps). A number outside them is brought inside, a size rounded up to an even number and a frame rate to a whole one, with no tip.",
-  },
-  "settings.video.size.value": {
-    text: "{width} × {height} px",
-    slot: "status",
-    note: "The video's size in words, which Settings search finds in the Video section: {width} and {height} in pixels (1080 × 1920).",
-  },
-  "settings.video.fps.value": {
-    text: "{fps, number} fps",
-    slot: "status",
-    note: "The video's frame rate in words, which Settings search finds in the Video section: {fps} frames per second.",
-  },
-  "settings.video.duration.value": {
-    text: "{frames, plural, one {# frame} other {# frames}} ({time})",
-    slot: "status",
-    note: "The video's length, read-only in the Video section: {frames} is the number of frames, {time} the same as a time in the user's time format (15.00s or 00:00:15:00).",
-  },
-  "settings.video.duration.alone": {
-    text: "{frames, plural, one {# frame} other {# frames}}",
-    slot: "status",
-    note: "The video's length, read-only in the Video section, when the user's time format is frames (a time would only repeat the count): {frames} is the number of frames.",
   },
 } as const satisfies Record<string, StringEntry>;

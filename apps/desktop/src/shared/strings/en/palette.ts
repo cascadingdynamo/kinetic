@@ -45,7 +45,7 @@ export const palette = {
   "command.app.settings.does": {
     text: "Opens the Settings window",
     slot: "description",
-    note: "The line under the command palette's list: what Enter does on Settings (the Settings dialog opens).",
+    note: "The line under the command palette's list: what Enter does on Settings (the Settings window opens).",
   },
   "command.app.settings.export.does": {
     text: "Asks where to save your settings in the file picker",
@@ -66,6 +66,16 @@ export const palette = {
     text: "Puts back the last change that was undone",
     slot: "description",
     note: "The line under the command palette's list: what Enter does on Redo.",
+  },
+  "command.settings.undo.does": {
+    text: "Takes back the last setting change",
+    slot: "description",
+    note: "The line under the command palette's list in the Settings window: what Enter does on Undo Setting Change.",
+  },
+  "command.settings.redo.does": {
+    text: "Puts back the last setting change that was undone",
+    slot: "description",
+    note: "The line under the command palette's list in the Settings window: what Enter does on Redo Setting Change.",
   },
   "command.history.undoOthers.does": {
     text: "Takes back the last agent change, saves by other programs included",

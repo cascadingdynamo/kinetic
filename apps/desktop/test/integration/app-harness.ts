@@ -270,6 +270,65 @@ export interface WaitOptions {
 /** A key held through a drag's moves (see `moveHeld`). */
 export type HeldModifier = "shift" | "control" | "meta";
 
+/** One extra window of the app (ADR 0016), as `a.win(key)` drives it. */
+export interface WindowDriver {
+  /** Evaluates JS in the page's realm (one page draws every window) with `document` and `window`
+      bound to this window's, once the main window's input sent before it is handled. */
+  ui(js: string): Promise<unknown>;
+  /** Polls `ui(js)` until it is truthy, as the harness's `waitFor` (false while the window is
+      not open). */
+  waitFor(js: string, opts?: WaitOptions): Promise<void>;
+  /** The harness's `settle()`, then two of this window's frames: input sent to it is handled
+      and drawn. */
+  settle(): Promise<void>;
+  /** Evaluates JS in the window's own realm (the empty window page's), not the page's. */
+  own(js: string): Promise<unknown>;
+  /** Sends one input event to this window (focused first: an off-screen window never focused
+      gets no real input). */
+  input(ev: AppInput): Promise<void>;
+  /** The window as PNG, or only `rect` of it (page pixels). Rejects for an off-screen window:
+      Electron 45 captures those empty (ADR 0016, answer 6). */
+  capture(rect?: { x: number; y: number; width: number; height: number }): Promise<Buffer>;
+  /** The native window's title. */
+  title(): Promise<string>;
+  /** Asks the window to close, as the OS's close button does; true when it is still open after. */
+  closeWindow(): Promise<boolean>;
+  /** Main destroys the window on its own (as its close backstop does): no unload, no pagehide. */
+  destroy(): Promise<void>;
+  bounds(): Promise<{ x: number; y: number; width: number; height: number }>;
+  /** Moves and resizes the window, as a user would; resolves with its bounds after. */
+  setBounds(b: { x: number; y: number; width: number; height: number }): Promise<{
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  }>;
+  /** The page area's size (the window less the frame the system draws around it, if any). */
+  contentSize(): Promise<{ width: number; height: number }>;
+  /** Resizes the page area, the window's place kept, as a user would; resolves with its size
+      after (another size when the window manager gave one). */
+  setContentSize(size: { width: number; height: number }): Promise<{
+    width: number;
+    height: number;
+  }>;
+  focused(): Promise<boolean>;
+  /** The URL its webContents shows. */
+  url(): Promise<string>;
+  /** What its webContents was made with (preload, sandbox, session) and whether off-screen. */
+  prefs(): Promise<{
+    preload: string;
+    sandbox?: boolean;
+    contextIsolation?: boolean;
+    nodeIntegration?: boolean;
+    offscreen: boolean;
+    sameSession: boolean;
+  }>;
+  /** Its webContents' zoom factor. */
+  zoom(): Promise<number>;
+  /** As the harness's `axNode`, in this window's accessibility tree. */
+  axNode(selector: string): Promise<{ ignored: boolean; reasons: string[]; name: unknown } | null>;
+}
+
 /** What `frames()` gives: off-screen frames painted, their bytes, main's memory (MB) now and at
     its peak since the launch. */
 export interface FrameStats {
@@ -416,6 +475,9 @@ export interface AppHarness {
   ): Promise<void>;
   /** Reloads the UI window's page (from main) and returns once the new page has loaded. */
   reload(): Promise<void>;
+  /** The main window gains the focus, as Alt+Tab or a click on it gives it (from an extra
+      window: main's page then hears focus and is the current window). */
+  focusMain(): Promise<void>;
   /** Makes the UI window's renderer process crash. */
   crashRenderer(): Promise<void>;
   /** The UI window's renderer process id, for a test that ends it from outside the app (as the
@@ -434,6 +496,15 @@ export interface AppHarness {
   endsBy(js: string): Promise<void>;
   /** Kills the app without letting it quit (as a crash or a power cut would). */
   kill(): Promise<void>;
+  /** One extra window, by key (ADR 0016). */
+  win(key: string): WindowDriver;
+  /** The keys of the extra windows main's window host has now. */
+  windows(): Promise<string[]>;
+  /** How many windows the app has (the main one and every extra one, refused ones included). */
+  allWindows(): Promise<number>;
+  /** Whether Chromium throttles the main page while its window is hidden (it must not: every
+      window's timers run in that page, ADR 0016). */
+  mainThrottling(): Promise<boolean>;
   /** The app's own quit; resolves with how often the window was hidden by then (the ending
       hides it first, when it was shown). */
   quit(): Promise<QuitAnswer>;
@@ -691,6 +762,9 @@ export async function launchApp(o: {
     async reload() {
       await driver.call({ cmd: "reload", timeoutMs: OPEN_WAIT_MS });
     },
+    async focusMain() {
+      await driver.call({ cmd: "focusMain" });
+    },
     async crashRenderer() {
       await driver.call({ cmd: "crashRenderer" });
     },
@@ -715,6 +789,50 @@ export async function launchApp(o: {
     async quit() {
       return await driver.quit();
     },
+    win(key) {
+      const step = <T>(op: Record<string, unknown>) =>
+        order.readOther(() => driver.call<T>({ cmd: "win", key, op }));
+      // `js` with `document` and `window` bound to this window's; `absent` runs when it is not open
+      const inWin = (js: string, absent: string) =>
+        `((w) => { if (!w) ${absent}; return ((document, window) => (${js}))(w.document, w); })(window.__kineticWindows?.get(${JSON.stringify(key)}))`;
+      return {
+        ui: (js) =>
+          order.read(inWin(js, `throw new Error("win(${key}): the page has no such window")`)),
+        waitFor: (js, opts = {}) =>
+          waitFor(inWin(js, "return false"), { ...opts, label: opts.label ?? `${key}: ${js}` }),
+        settle: async () => {
+          await settle();
+          await order.read(
+            inWin(
+              "new Promise((r) => window.requestAnimationFrame(() => window.requestAnimationFrame(() => r(true))))",
+              "return true",
+            ),
+          );
+        },
+        own: (js) => step({ op: "own", js }),
+        input: async (ev) => {
+          assertTestLive("input");
+          await step({ op: "input", ev });
+        },
+        capture: async (rect) =>
+          Buffer.from(await step<string>({ op: "capture", ...(rect ? { rect } : {}) }), "base64"),
+        title: () => step({ op: "title" }),
+        closeWindow: async () => (await step<{ open: boolean }>({ op: "close" })).open,
+        destroy: async () => void (await step({ op: "destroy" })),
+        bounds: () => step({ op: "bounds" }),
+        setBounds: (bounds) => step({ op: "setBounds", bounds }),
+        contentSize: () => step({ op: "contentSize" }),
+        setContentSize: (size) => step({ op: "setContentSize", size }),
+        focused: () => step({ op: "focused" }),
+        url: () => step({ op: "url" }),
+        prefs: () => step({ op: "prefs" }),
+        zoom: () => step({ op: "zoom" }),
+        axNode: (selector) => step({ op: "axNode", selector }),
+      };
+    },
+    windows: () => order.readOther(() => driver.call<string[]>({ cmd: "windows" })),
+    allWindows: () => order.readOther(() => driver.call<number>({ cmd: "allWindows" })),
+    mainThrottling: () => driver.call<boolean>({ cmd: "mainThrottling" }),
   };
   try {
     // The first frame, before anything else: until the GPU process is up the page draws

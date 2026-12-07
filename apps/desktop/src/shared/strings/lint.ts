@@ -468,6 +468,9 @@ export const BUTTON_VERBS: readonly string[] = [
   "Reset",
   "Show",
   "Hide",
+  "Mute",
+  "Solo",
+  "Lock",
   "Choose",
   "Export",
   "Import",
@@ -599,6 +602,11 @@ export type LintOptOuts = Record<string, { rule: Rule; reason: string }>;
  * entry (no such key, or the rule no longer fires) fails, so the list only shrinks.
  */
 export const LINT_OPT_OUTS: LintOptOuts = {
+  "settings.undo.notUndone.then": {
+    rule: "no-words",
+    reason:
+      "Only joins two of the Settings footer's reviewed 'not undone' or 'not redone' parts into one line when different actors changed the settings it left (owner, 2026-12-07: name each); a language can change the mark.",
+  },
   "app.error.toast": {
     rule: "no-words",
     reason:

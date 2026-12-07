@@ -1,6 +1,6 @@
 /** Machine facts (ADR 0012): the shared names and rule, main's reader, and the UI's one door. */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { installOf, machineFactsFrom, osOf } from "../../src/main/machine-facts.js";
+import { installOf, machineFactsFrom, osOf, windowPlaceOf } from "../../src/main/machine-facts.js";
 import {
   FACT_NAMES,
   FACT_PROFILES,
@@ -16,7 +16,12 @@ import { machineFacts } from "../../src/ui/machine-facts.js";
 
 afterEach(() => vi.unstubAllGlobals());
 
-const ubuntu: MachineFacts = { os: "linux", install: "appimage", sandbox: "off" };
+const ubuntu: MachineFacts = {
+  os: "linux",
+  install: "appimage",
+  sandbox: "off",
+  windowPlace: "system",
+};
 
 describe("fact names", () => {
   it("are <fact>:<value> for every declared value", () => {
@@ -31,12 +36,24 @@ describe("fact names", () => {
       "install:portable",
       "sandbox:on",
       "sandbox:off",
+      "windowPlace:app",
+      "windowPlace:system",
     ]);
-    expect(factNames(ubuntu)).toEqual(["os:linux", "install:appimage", "sandbox:off"]);
+    expect(factNames(ubuntu)).toEqual([
+      "os:linux",
+      "install:appimage",
+      "sandbox:off",
+      "windowPlace:system",
+    ]);
   });
 
   it("the fallback is each fact's first value, frozen", () => {
-    expect(FALLBACK_FACTS).toEqual({ os: "linux", install: "dev", sandbox: "on" });
+    expect(FALLBACK_FACTS).toEqual({
+      os: "linux",
+      install: "dev",
+      sandbox: "on",
+      windowPlace: "app",
+    });
     expect(Object.isFrozen(FALLBACK_FACTS)).toBe(true);
   });
 
@@ -88,7 +105,9 @@ describe("the facts argument", () => {
     for (const f of Object.values(FACT_PROFILES)) {
       expect(factsFromArgv(["x", factsArg(f), "--kinetic-version=1"])).toEqual(f);
     }
-    expect(factsArg(ubuntu)).toBe("--kinetic-facts=os:linux,install:appimage,sandbox:off");
+    expect(factsArg(ubuntu)).toBe(
+      "--kinetic-facts=os:linux,install:appimage,sandbox:off,windowPlace:system",
+    );
   });
 
   it("is frozen when read", () => {
@@ -147,11 +166,33 @@ describe("main's reader", () => {
     );
   });
 
+  it("window placement: Wayland's compositor places windows, everything else lets the app", () => {
+    const wayland = env({ WAYLAND_DISPLAY: "wayland-0" });
+    // Electron picks Wayland by itself where a Wayland display is there
+    expect(windowPlaceOf({ platform: "linux", env: wayland })).toBe("system");
+    expect(windowPlaceOf({ platform: "linux", env: env({ DISPLAY: ":0" }) })).toBe("app");
+    // asked for X11 (XWayland) with --ozone-platform: the app places its windows
+    expect(windowPlaceOf({ platform: "linux", env: wayland, ozonePlatform: "x11" })).toBe("app");
+    // Electron 45 reads neither ELECTRON_OZONE_PLATFORM_HINT nor --ozone-platform-hint (gone
+    // since Electron 38; neither name is in its binary): Wayland still, whatever they say
+    expect(
+      windowPlaceOf({
+        platform: "linux",
+        env: env({ WAYLAND_DISPLAY: "w", ELECTRON_OZONE_PLATFORM_HINT: "x11" }),
+      }),
+    ).toBe("system");
+    // asked for Wayland where there is a Wayland display
+    expect(windowPlaceOf({ platform: "linux", env: wayland, ozonePlatform: "wayland" })).toBe(
+      "system",
+    );
+    expect(windowPlaceOf({ platform: "win32", env: wayland })).toBe("app");
+  });
+
   it("puts the facts together, frozen", () => {
     const f = machineFactsFrom({
       platform: "linux",
       isPackaged: true,
-      env: env({ APPIMAGE: "/k" }),
+      env: env({ APPIMAGE: "/k", WAYLAND_DISPLAY: "wayland-0" }),
       sandboxOff: true,
     });
     expect(f).toEqual(ubuntu);

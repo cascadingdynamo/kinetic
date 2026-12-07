@@ -6,37 +6,37 @@ export const appSettings = {
   "settings.section.appearance": {
     text: "Appearance",
     slot: "title",
-    note: "Settings dialog, App tab: section with the interface size and language.",
+    note: "Settings window, App tab: section with the interface size and language.",
   },
   "settings.section.editing": {
     text: "Editing",
     slot: "title",
-    note: "Settings dialog, App tab: section with the editor command.",
+    note: "Settings window, App tab: section with the editor command.",
   },
   "settings.section.layout": {
     text: "Layout",
     slot: "title",
-    note: "Settings dialog, App tab: section with the saved layout presets.",
+    note: "Settings window, App tab: section with the saved layout presets.",
   },
   "settings.section.preview": {
     text: "Preview",
     slot: "title",
-    note: "Settings dialog, App tab: section with what the Preview panel's safe-zone overlay shows.",
+    note: "Settings window, App tab: section with what the Preview panel's safe-zone overlay shows.",
   },
   "settings.section.output": {
     text: "Output",
     slot: "title",
-    note: "Settings dialog, App tab: section with how many log runs are kept and what a crash report includes.",
+    note: "Settings window, App tab: section with how many log runs are kept and what a crash report includes.",
   },
   "settings.section.video": {
     text: "Video",
     slot: "title",
-    note: "Settings dialog, Project tab: section with the project's video settings (size, fps, length).",
+    note: "Settings window, Project tab: section with the project's video settings (size, fps, length).",
   },
   "settings.section.snapshots": {
     text: "Snapshots",
     slot: "title",
-    note: "Settings dialog, Project tab: section about the copies of the project Kinetic keeps in its .kinetic folder (taken when the project opens and every 10 minutes while editing).",
+    note: "Settings window, Project tab: section about the copies of the project Kinetic keeps in its .kinetic folder (taken when the project opens and every 10 minutes while editing).",
   },
   // Core settings
   "settings.appearance.uiScale.title": {
@@ -219,6 +219,11 @@ export const appSettings = {
     text: "Play Range",
     slot: "label",
     note: "Name of the setting that remembers, per project on this computer, the in and out points the Preview plays or loops between; listed in the settings doc, changed only with I, O, Clear Play Range and the ruler's brackets.",
+  },
+  "settings.timeline.solo.title": {
+    text: "Soloed Tracks",
+    slot: "label",
+    note: "Name of the setting that remembers, per project on this computer, which tracks are soloed (the Preview draws or plays only those of their kind); listed in the settings doc, changed only with the Solo Track toggles in the Timeline's track headers.",
   },
   "settings.preview.safeZones.lastSet.title": {
     text: "Chosen Safe Zones",

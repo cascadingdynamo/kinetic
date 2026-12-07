@@ -10,6 +10,7 @@ import {
   framesPx,
   frameUnderX,
   frameX,
+  lineX,
   visibleFrames,
 } from "../../src/ui/panels/timeline/model/frames.js";
 import { type Hit, hitTest } from "../../src/ui/panels/timeline/model/hit-test.js";
@@ -24,6 +25,21 @@ import { bigProject, timelineDoc } from "./helpers/timeline-doc.js";
 
 const view = (scale: number, x = 0): View => ({ scale, offset: { x, y: 0 } });
 const dims = { laneHeight: 40, rowHeight: 20 };
+
+describe("a line through the lanes (#301)", () => {
+  it("at the lanes' left edge sits whole inside them: its middle at least half its width in", () => {
+    // the playhead's line is 2 px: at frame 0 with the view at the start its middle is at 1
+    expect(lineX(0, 2)).toBe(1);
+    expect(lineX(0.4, 2)).toBe(1);
+    expect(lineX(1, 2)).toBe(1);
+    expect(lineX(1.5, 2)).toBe(1.5);
+    expect(lineX(300, 2)).toBe(300);
+  });
+  it("stays out of sight when its frame is scrolled off to the left", () => {
+    expect(lineX(-1, 2)).toBe(-1);
+    expect(lineX(-400, 2)).toBe(-400);
+  });
+});
 
 describe("frame ↔ x on the Viewport's view", () => {
   it("puts a frame at offset + frame × scale, and a span at frames × scale", () => {

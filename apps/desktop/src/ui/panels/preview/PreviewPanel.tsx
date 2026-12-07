@@ -12,6 +12,7 @@
  * A project from a newer Kinetic is read-only: a notice over the picture says so for as long as it
  * is open (an overlay, so nothing moves), in the same words as the toast of a refused change.
  */
+import "../panel.css";
 import "./preview.css";
 import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";

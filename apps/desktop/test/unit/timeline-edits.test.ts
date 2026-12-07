@@ -9,6 +9,7 @@ import {
   applyBatch,
   applyOperation,
   createOperationContext,
+  lockedTrackOfRefusal,
   type OperationCall,
   type ProjectDoc,
 } from "@kinetic/project";
@@ -16,7 +17,6 @@ import { describe, expect, it } from "vitest";
 import { EMPTY_SELECTION, replaceSelection } from "../../src/shared/selection.js";
 import { rulerMarks } from "../../src/ui/look/kit/scrubber-math.js";
 import {
-  lockedTrackOf,
   moveDrag,
   moveToTrackCall,
   nudgeCall,
@@ -50,6 +50,14 @@ const on: SnapContext = { magnet: true, thresholdPx: 8, scale: 4 };
 const off: SnapContext = { ...on, magnet: false };
 const dims = { laneHeight: 40, rowHeight: 20 };
 const ctx = () => createOperationContext(null);
+
+/** The track whose lock refuses `calls` on the test document (the operations' one lock rule). */
+function lockRefuses(calls: readonly (OperationCall | null)[]): string | undefined {
+  const real = calls.filter((c): c is OperationCall => c !== null);
+  if (real.length === 0) throw new Error("no call");
+  const r = applyBatch(timelineDoc(), real, ctx());
+  return "refusal" in r ? lockedTrackOfRefusal(r.refusal) : undefined;
+}
 
 function applied(doc: ProjectDoc, call: OperationCall | null): ProjectDoc {
   if (!call) throw new Error("no call");
@@ -192,13 +200,14 @@ describe("move", () => {
     // half takes 60.5–70.5, so whole frames 60–71: d (10 frames) fits at 50 or at 71, the nearer
     expect(d?.from).toBe(71);
   });
-  it("gives no call when nothing changes or the clip is locked, and nothing for an unknown one", () => {
+  it("gives no call when nothing changes, and nothing for an unknown one", () => {
     expect(moveDrag(m, { clip: "a", from: 0.3, lane: 0 }, off)?.call).toBeNull();
-    expect(moveDrag(m, { clip: "e", from: 150, lane: 3 }, off)).toMatchObject({
-      call: null,
-      refused: { track: "held", why: "locked" },
-    });
     expect(moveDrag(m, { clip: "zz", from: 1, lane: 0 }, off)).toBeNull();
+  });
+  it("gives a locked clip its call: the operations' lock rule refuses it, naming the track (#55)", () => {
+    const d = moveDrag(m, { clip: "e", from: 150, lane: 3 }, off);
+    expect(d).toMatchObject({ refused: null, call: { type: "moveClip", payload: { clip: "e" } } });
+    expect(lockRefuses([d?.call ?? null])).toBe("held");
   });
 });
 
@@ -225,20 +234,14 @@ describe("moving a selection", () => {
     const over = (after.tracks as { id: string; clips: { id: string }[] }[])[1];
     expect(over?.clips.map((c) => c.id)).toEqual(["a", "d", "b"]);
   });
-  it("gives no call when no clip moves or one is locked, and nothing for an unknown clip", () => {
+  it("gives no call when no clip moves, and nothing for an unknown clip", () => {
     expect(moveDrag(m, { clip: "b", from: 60.2, lane: 0, with: ["a"] }, off)?.call).toBeNull();
-    // a locked clip in the selection holds them all, and the preview says so
-    expect(moveDrag(m, { clip: "b", from: 70, lane: 0, with: ["e"] }, off)).toEqual({
-      track: "main",
-      from: 60,
-      wanted: 60,
-      to: null,
-      by: 0,
-      tracks: 0,
-      refused: { track: "held", why: "locked" },
-      call: null,
-    });
     expect(moveDrag(m, { clip: "b", from: 70, lane: 0, with: ["zz"] }, off)).toBeNull();
+  });
+  it("gives a selection with a locked clip its call, which the lock refuses (#55)", () => {
+    const d = moveDrag(m, { clip: "b", from: 70, lane: 0, with: ["e"] }, off);
+    expect(d?.call).toMatchObject({ type: "moveClips", payload: { clips: ["b", "e"] } });
+    expect(lockRefuses([d?.call ?? null])).toBe("held");
   });
 });
 
@@ -339,8 +342,9 @@ describe("trim", () => {
     expect(trimDrag(broken, { clip: "y", edge: "end", frame: 120 }, off)).toBeNull();
     expect(trimToCall(broken, "y", "start", 90)).toBeNull();
   });
-  it("gives nothing on a locked track", () => {
-    expect(trimDrag(m, { clip: "e", edge: "end", frame: 220 }, off)).toBeNull();
+  it("gives a locked track's clip its trim, which the lock refuses (#55)", () => {
+    const t = trimDrag(m, { clip: "e", edge: "end", frame: 220 }, off);
+    expect(lockRefuses([t?.call ?? null])).toBe("held");
   });
 });
 
@@ -349,7 +353,6 @@ describe("split", () => {
     expect(splitCall(m, "b", 75)).toEqual({ type: "splitClip", payload: { clip: "b", at: 75 } });
     expect(splitCall(m, "b", 60)).toBeNull();
     expect(splitCall(m, "b", 90)).toBeNull();
-    expect(splitCall(m, "e", 205)).toBeNull();
     // a frame between frames splits at the nearest whole one
     expect(splitCall(m, "b", 75.5)).toEqual({ type: "splitClip", payload: { clip: "b", at: 76 } });
     expect(splitCall(m, "b", 60.4)).toBeNull();
@@ -364,7 +367,6 @@ describe("keyboard twins", () => {
     expect(nudgeCall(m, "b", 10)).toEqual({ type: "moveClip", payload: { clip: "b", from: 70 } });
     expect(nudgeCall(m, "b", 15)).toEqual({ type: "moveClip", payload: { clip: "b", from: 70 } });
     expect(nudgeCall(m, "a", -1)).toBeNull();
-    expect(nudgeCall(m, "e", 1)).toBeNull();
   });
   it("trims an edge to a frame (the playhead), as far as it fits", () => {
     const t = (edge: "start" | "end", frame: number) => trimToCall(m, "b", edge, frame);
@@ -420,10 +422,12 @@ describe("keyboard twins for a selection", () => {
     expect(refusalOf({ type: "moveClips", payload: { clips: ["b", "a"], by: 25 } })).toBe(10);
     expect(applied(timelineDoc(), call ?? null)).toBeTruthy();
   });
-  it("nudges nothing when the move that fits is none, or a clip is locked", () => {
+  it("nudges nothing when the move that fits is none; a locked clip's nudge the lock refuses", () => {
     // a is at 0 and touches nothing earlier: no move fits
     expect(nudgeCall(m, "a", -1, ["b"])).toBeNull();
-    expect(nudgeCall(m, "b", 5, ["e"])).toBeNull();
+    expect(lockRefuses([nudgeCall(m, "b", 5, ["e"])])).toBe("held");
+    expect(lockRefuses([nudgeCall(m, "e", 5)])).toBe("held");
+    expect(lockRefuses([splitCall(m, "e", 205)])).toBe("held");
   });
   it("trims the selection's edges to a frame, one trimClip each in one batch", () => {
     // ends to 70: a (0–30) grows until b (60), b (60–90) shrinks to 70, c (100–110) can't: 70 is before it
@@ -463,18 +467,13 @@ describe("keyboard twins for a selection", () => {
     expect(applied(doc, call)).toBeTruthy();
     // down: q has no track below, so nothing
     expect(moveToTrackCall(mm, "p", 1, ["q"])).toBeNull();
-    // with a locked clip in the selection: nothing
-    expect(moveToTrackCall(m, "b", 1, ["e"])).toBeNull();
+    // a locked clip moved off its track: the call is made, and the lock refuses it
+    expect(lockRefuses([moveToTrackCall(m, "e", -1)])).toBe("held");
   });
-  it("trims nothing when a clip of the selection is locked", () => {
-    expect(trimToCalls(m, ["b", "e"], "end", 70)).toEqual([]);
-  });
-  it("names the locked track that holds a selection, for the keyboard twins to say why (C4)", () => {
-    // the drag's refusal names it; a nudge or trim-to that gives nothing reads it here
-    expect(lockedTrackOf(m, ["b", "e"])).toBe("held");
-    expect(lockedTrackOf(m, ["e"])).toBe("held");
-    expect(lockedTrackOf(m, ["a", "b"])).toBeUndefined();
-    expect(lockedTrackOf(m, ["nope"])).toBeUndefined();
+  it("trims a selection with a locked clip in one batch, which the lock refuses (#55)", () => {
+    const calls = trimToCalls(m, ["b", "e"], "end", 205);
+    expect(calls.map((c) => (c.payload as { clip: string }).clip)).toEqual(["b", "e"]);
+    expect(lockRefuses(calls)).toBe("held");
   });
 });
 
@@ -579,11 +578,12 @@ describe("whole frames everywhere, and never a refusal (property)", () => {
         if (n !== undefined && !Number.isInteger(n)) throw new Error(`a fractional move: ${n}`);
       return [p?.from, p?.frame, p?.at];
     };
-    // "a drag never lets go into a refusal": every call the model gives applies
+    // "a drag never lets go into a refusal": every call the model gives applies, except one a
+    // lock refuses (the operations' one lock rule names it, #55)
     const applies = (doc: ProjectDoc, call: OperationCall | null | undefined, at: string) => {
       if (!call) return;
       const got = applyOperation(doc, call, ctx());
-      if ("problem" in got)
+      if ("problem" in got && got.refusal.code !== "track.locked")
         throw new Error(`${at}: ${JSON.stringify(call)} refused: ${got.problem}`);
     };
     const frac = (max: number) => (r() - 0.1) * max;

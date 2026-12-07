@@ -14,6 +14,7 @@ vi.mock("../../src/ui/history.js", () => ({
     batches.push(calls);
     return Promise.resolve(true);
   },
+  onOperationApplied: () => () => {},
 }));
 
 import { getCommands, isAvailable, runCommand } from "../../src/ui/commands/registry.js";

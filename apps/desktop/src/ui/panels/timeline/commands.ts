@@ -20,6 +20,7 @@ import { t } from "../../../shared/strings/index.js";
 import { type Command, registerCommand } from "../../commands/registry.js";
 import type { Text } from "../../look/kit/text.js";
 import { NOTCH_ZOOM } from "../../look/kit/viewport-math.js";
+import { soloedNow, turnOffSolo } from "../../solo.js";
 import { useStore } from "../../store.js";
 import { magnetOn, setMagnet } from "./magnet.js";
 import { clipMetaCommands } from "./meta-commands.js";
@@ -105,6 +106,7 @@ export function registerTimelineCommands(): () => void {
   const offs = [
     ...defs,
     magnet(),
+    soloOff(),
     editPointCommand("timeline.previousEditPoint", "ArrowUp", -1),
     editPointCommand("timeline.nextEditPoint", "ArrowDown", 1),
     ...editCommands(),
@@ -117,6 +119,24 @@ export function registerTimelineCommands(): () => void {
 
 const playhead = (): number => useStore.getState().playback.frame;
 const ids = (clips: readonly ClipBox[]): string[] => clips.map((c) => c.id);
+
+/** Turn Off Solo: every track back in the Preview; shown while any track is soloed. Works with
+    the Timeline closed (its badge is the status bar's). */
+function soloOff(): Command {
+  return {
+    id: "timeline.soloOff",
+    get title() {
+      return t("command.timeline.soloOff");
+    },
+    get does() {
+      return t("command.timeline.soloOff.does");
+    },
+    category: "View",
+    needsProject: true,
+    when: () => soloedNow().length > 0,
+    run: async () => void (await turnOffSolo()),
+  };
+}
 
 function magnet(): Command {
   return {

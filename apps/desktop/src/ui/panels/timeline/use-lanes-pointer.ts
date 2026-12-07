@@ -9,6 +9,12 @@
  * history's gesture first, which ends the drag the same way (`beginGesture`'s `onCancel`).
  *
  * A press on a grouped clip selects its whole group (`groupOf`, #11), so the drag moves it as one.
+ *
+ * A step the operations refuse for a lock (a clip on a locked track, #55) shows nothing moved:
+ * the outline stays under the pointer, the locked track's lane is tinted and its Lock Track
+ * toggle flashes once a drag (`cueLock`); the release writes the call, and the refusal's toast
+ * names the track and the lock. The lock is the operations' rule, never this file's.
+ *
  * A plain press on a clip that is already selected keeps the selection until release, so a drag
  * takes the whole selection along; a release with no drag then selects only that clip (its
  * group; the clip alone when its group was the whole selection, `selectionAfterClick`). A press
@@ -29,11 +35,13 @@ import {
   type GestureId,
   previewGesture,
 } from "../../history.js";
+import { hostWindow, isHTMLElement } from "../../look/kit/host-window.js";
 import { wireScrub } from "../../look/kit/number-scrub.js";
 import type { View } from "../../look/kit/viewport-math.js";
 import { getProjectSelection, setProjectSelection } from "../../selection.js";
 import { useStore } from "../../store.js";
 import { type Drag, type DragStep, dragStep, startDrag } from "./drag.js";
+import { cueLock } from "./lock-cue.js";
 import { magnetOn } from "./magnet.js";
 import { rawFrameAtX } from "./model/frames.js";
 import { hitTest } from "./model/hit-test.js";
@@ -77,8 +85,8 @@ export function useLanesPointer(o: {
   const onPress = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 || abort.current) return;
     e.preventDefault();
-    const had = document.activeElement;
-    if (had instanceof HTMLElement && e.currentTarget.contains(had)) had.blur();
+    const had = e.currentTarget.ownerDocument.activeElement;
+    if (isHTMLElement(had) && e.currentTarget.contains(had)) had.blur();
     const { model, layout, view } = latest.current;
     const box = e.currentTarget.getBoundingClientRect();
     const at = (x: number, y: number) => ({ x: x - box.left, y: y - box.top });
@@ -109,6 +117,7 @@ export function useLanesPointer(o: {
     const x0 = e.clientX;
     const y0 = e.clientY;
     let id: GestureId | null = null;
+    let cued = false;
     const done = () => {
       abort.current = null;
       setShow(NOTHING);
@@ -126,12 +135,18 @@ export function useLanesPointer(o: {
         playhead: useStore.getState().playback.frame,
         grid: rulerGrid(v.scale, fps, Math.max(0, frames - 1)),
       });
-      previewGesture(id, s.call ? [s.call] : []);
+      const locked = previewGesture(id, s.call ? [s.call] : []);
+      if (locked !== undefined) {
+        if (!cued) cueLock(locked);
+        cued = true;
+        setShow({ ghost: s.asked, snapX: null, refused: locked });
+        return;
+      }
       setShow({ ghost: s.ghost, snapX: s.snapX, refused: s.refused?.track ?? null });
     };
     abort.current = wireScrub({
       target: e.currentTarget,
-      keys: window,
+      keys: hostWindow(e.currentTarget),
       pointerId: e.pointerId,
       // a click with no drag on a clip of the selection: only that clip
       onClick: plainOnSelected

@@ -77,6 +77,7 @@ import {
   registerInspectorSection as registerRuntimeInspectorSection,
 } from "../inspector/sections.js";
 import { guarded, reportListener } from "../listeners.js";
+import { mainWindow } from "../look/kit/host-window.js";
 import type { ToastTone } from "../look/kit/Toast.js";
 import { machineFacts } from "../machine-facts.js";
 import { appendOutput } from "../output/log.js";
@@ -947,7 +948,7 @@ function overBudget(b: Budget, ms: number): boolean {
 }
 
 function buildApi(owner: string, deps: HostDeps, name?: string): { api: KineticApi; undo(): void } {
-  listenForUserInput();
+  listenForUserInput(typeof window === "undefined" ? undefined : mainWindow());
   if (typeof owner !== "string" || !OWNER.test(owner) || owner === KINETIC)
     throw new Error(
       `"${String(owner)}" can't own an extension: use lower-case letters, digits and dashes, not "${KINETIC}"`,

@@ -11,7 +11,11 @@ import { userText } from "../../shared/strings/index.js";
 import { IconButton } from "../look/kit/IconButton.js";
 import type { Text } from "../look/kit/text.js";
 import { formatShortcut } from "./keys.js";
-import { commandName, getCommands, runCommand, unavailableReason } from "./registry.js";
+import { commandName, getCommands, runCommand, shortcutIn, unavailableReason } from "./registry.js";
+
+/** The command's key, formatted, when it has one in this window. */
+const keyOf = (k: string | undefined): { shortcut?: string } =>
+  k ? { shortcut: formatShortcut(k) } : {};
 
 const keepFocus = (e: { preventDefault(): void }) => e.preventDefault();
 
@@ -37,7 +41,7 @@ export function CommandButton({
       icon={icon}
       label={label ?? (c ? commandName(c) : userText(id))}
       {...(reason === undefined ? {} : { disabledReason: reason })}
-      {...(c?.shortcut ? { shortcut: formatShortcut(c.shortcut) } : {})}
+      {...(c ? keyOf(shortcutIn(c).shortcut) : {})}
       {...(pressed === undefined ? {} : { pressed })}
       {...(size === undefined ? {} : { size })}
       {...data}

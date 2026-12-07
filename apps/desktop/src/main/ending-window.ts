@@ -1,8 +1,11 @@
 /**
- * The window during the ending (`hideWindow` in end-run.ts): it goes as the ending starts (the
- * page still saves while hidden), as a window frozen on screen through the saves looks hung. A
- * restart's relaunch shows the new window; if the app runs on after all (a failed restart, a quit
- * a question cancelled) it is shown again. A window that isn't visible (a test's) is left alone.
+ * The windows during the ending (`hideWindow` in end-run.ts): they go as the ending starts (the
+ * page still saves while hidden), as a window frozen on screen through the saves looks hung. Every
+ * app window goes, the main one and the extra ones (window-host.ts): first each one's place is
+ * saved and held, then each is hidden. A restart's relaunch shows the new window; if the app runs
+ * on after all (a failed restart, a quit a question cancelled) the hidden ones are shown again. A
+ * window that isn't visible (a test's) is left alone. The extra windows are destroyed only by the
+ * app's exit, after the ending's page save.
  */
 
 /** The part of a BrowserWindow this uses (Electron's, or a test's). */
@@ -13,7 +16,7 @@ export interface EndingWindowLike {
   show(): void;
 }
 
-/** The window's saved bounds (window-app.ts `trackWindowState`). */
+/** A window's saved place (window-place.ts `trackPlace`). */
 export interface EndingBounds {
   /** Saves a change still waiting for its debounce now. */
   saveNow(): void;
@@ -22,25 +25,36 @@ export interface EndingBounds {
   hold(on: boolean): void;
 }
 
-export function endingWindow(
-  win: EndingWindowLike,
-  bounds: EndingBounds,
-): { hide(): void; runOn(): void } {
-  let hidden = false;
+export interface EndingEntry {
+  win: EndingWindowLike;
+  bounds: EndingBounds;
+}
+
+/** `windows` gives the app's windows now (the main one first). */
+export function endingWindow(windows: () => readonly EndingEntry[]): {
+  hide(): void;
+  runOn(): void;
+} {
+  let hidden: EndingEntry[] = [];
   return {
     hide() {
-      if (win.isDestroyed() || !win.isVisible()) return;
-      // its bounds as the user left them, before hiding can change what the window reports
-      bounds.saveNow();
-      bounds.hold(true);
-      hidden = true;
-      win.hide();
+      const shown = windows().filter((e) => !e.win.isDestroyed() && e.win.isVisible());
+      // every place as the user left it, before hiding can change what a window reports
+      for (const e of shown) {
+        e.bounds.saveNow();
+        e.bounds.hold(true);
+      }
+      for (const e of shown) e.win.hide();
+      hidden = [...hidden, ...shown];
     },
     runOn() {
-      if (!hidden || win.isDestroyed()) return;
-      hidden = false;
-      win.show();
-      bounds.hold(false);
+      const back = hidden;
+      hidden = [];
+      for (const e of back) {
+        if (e.win.isDestroyed()) continue;
+        e.win.show();
+        e.bounds.hold(false);
+      }
     },
   };
 }

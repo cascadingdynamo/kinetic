@@ -14,6 +14,8 @@ vi.mock("../../src/ui/history.js", () => ({
     batches.push({ calls, ...(o.merge ? { merge: o.merge } : {}) });
     return Promise.resolve(true);
   },
+  // the settings runtime (solo's Turn Off Solo reads it) listens for applied operations
+  onOperationApplied: () => () => {},
 }));
 
 import {

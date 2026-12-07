@@ -1,0 +1,18 @@
+name: Smoke-test the Windows installer
+description: >-
+  Installs the one Windows installer in `dir` for the current user, silently, then starts the
+  installed Kinetic with KINETIC_SMOKE=1 and checks its smoke line, Settings' window included
+  (scripts/package/smoke-windows.ps1). Shared by the release's smoke-windows job (installer from
+  the draft) and the dry run's (from the workflow artifact). Needs a checkout.
+inputs:
+  dir:
+    description: The folder holding exactly one Windows installer (*-windows-x64-setup.exe).
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Install and start the Windows package
+      shell: pwsh
+      env:
+        DIR: ${{ inputs.dir }}
+      run: ./scripts/package/smoke-windows.ps1 -Dir $env:DIR

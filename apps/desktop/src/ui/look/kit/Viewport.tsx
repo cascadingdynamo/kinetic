@@ -22,6 +22,7 @@
  * axis x it fits edge to edge, where the pan limits hold a bigger content, so leaving Fit moves
  * nothing.
  */
+
 import {
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
@@ -31,6 +32,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { hostWindow, useHostWindow } from "./host-window.js";
 import { wireScrub } from "./number-scrub.js";
 import type { Text } from "./text.js";
 import {
@@ -192,10 +194,13 @@ export function useViewport(o: ViewportOptions): ViewportApi {
         setBox({
           w: node.clientWidth,
           h: node.clientHeight,
-          pad: Number.parseFloat(getComputedStyle(node).getPropertyValue("--k-viewport-pad")) || 0,
+          pad:
+            Number.parseFloat(
+              hostWindow(node).getComputedStyle(node).getPropertyValue("--k-viewport-pad"),
+            ) || 0,
         });
       measure();
-      const ro = new ResizeObserver(measure);
+      const ro = new (hostWindow(node).ResizeObserver)(measure);
       ro.observe(node);
       const onWheel = (e: WheelEvent) => {
         const { o: opts, size: s } = latest.current;
@@ -284,7 +289,6 @@ export function useViewport(o: ViewportOptions): ViewportApi {
     setPanning(true);
     abort.current = wireScrub({
       target: e.currentTarget,
-      keys: window,
       pointerId: e.pointerId,
       scrub: {
         started: true,
@@ -361,7 +365,8 @@ export function Viewport({
   label?: Text<"aria">;
   children: ReactNode;
 }) {
-  const dpr = window.devicePixelRatio || 1;
+  // the pixels of the window it is drawn in
+  const dpr = useHostWindow().devicePixelRatio || 1;
   const snap = (n: number) => Math.round(n * dpr) / dpr;
   const cls = [
     "k-viewport",

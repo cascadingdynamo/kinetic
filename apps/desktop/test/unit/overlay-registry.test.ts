@@ -22,6 +22,7 @@ import {
   toggleOverlay,
 } from "../../src/ui/commands/overlays.js";
 import { Overlays } from "../../src/ui/shell/Overlays.js";
+import { MAIN_WINDOW } from "../../src/ui/window-scope.js";
 import { stripComments, UI_DIR, uiSources } from "./look-scan.js";
 
 const undo: (() => void)[] = [];
@@ -101,7 +102,7 @@ describe("the overlay registry", () => {
 });
 
 describe("the shell's overlays", () => {
-  const html = () => renderToStaticMarkup(createElement(Overlays));
+  const html = () => renderToStaticMarkup(createElement(Overlays, { windowKey: MAIN_WINDOW }));
 
   it("mounts every registered overlay, open only while it is the open one", () => {
     add("test.a");
@@ -145,7 +146,7 @@ describe("guard: overlays plug in through the registry", () => {
   );
 
   it("finds the built-in overlays' registrations and the ids opened", () => {
-    expect([...registered]).toEqual(expect.arrayContaining(["palette", "shortcuts", "settings"]));
+    expect([...registered]).toEqual(expect.arrayContaining(["palette", "shortcuts", "newProject"]));
     expect(opened.map((o) => o.id)).toEqual(expect.arrayContaining(["palette", "shortcuts"]));
   });
 
@@ -158,7 +159,7 @@ describe("guard: overlays plug in through the registry", () => {
     const code = stripComments(app, "ts");
     expect(code).not.toMatch(/\b(?:Palette|ShortcutList|SettingsDialog)\b/);
     expect(code).not.toMatch(/\bopen=\{\s*overlay\s*===/);
-    expect(code).toMatch(/<Overlays\s*\/>/);
+    expect(code).toMatch(/<Overlays\s+windowKey=\{MAIN_WINDOW\}\s*\/>/);
   });
 
   it("catches the old shape", () => {

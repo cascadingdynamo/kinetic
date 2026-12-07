@@ -16,7 +16,7 @@ import type { FC } from "react";
  * Once released, bumped on every change to this file (the renames before the first release kept
  * 0.1.0: nothing outside the repo used it). While 0.x, any minor may break.
  */
-export const KINETIC_API_VERSION = "0.8.0";
+export const KINETIC_API_VERSION = "0.9.0";
 
 /** Removes what a register call added (or ends a subscription). Calling it again does nothing. */
 export type Unregister = () => void;
@@ -500,6 +500,9 @@ export interface ApiMachineFacts {
   readonly os: "linux" | "windows" | "mac";
   readonly install: "dev" | "appimage" | "deb" | "installer" | "portable";
   readonly sandbox: "on" | "off";
+  /** Who places the app's windows (since 0.9.0): the app (Windows, X11), or the system, which
+      keeps only their size (Wayland). */
+  readonly windowPlace: "app" | "system";
 }
 
 /** What a feature gets. Ids it registers must start with "<owner>.", or the call throws. */

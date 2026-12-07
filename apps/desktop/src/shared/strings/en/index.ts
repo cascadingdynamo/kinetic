@@ -19,7 +19,9 @@ import { safeZones } from "./safe-zones.js";
 import { settingsDialog } from "./settings-dialog.js";
 import { startCrash } from "./start-crash.js";
 import { timeline } from "./timeline.js";
+import { timelineClips } from "./timeline-clips.js";
 import { transferExtensions } from "./transfer-extensions.js";
+import { videoSettings } from "./video-settings.js";
 
 /**
  * The English strings by area file: the file name to its table. A key must be in one file only
@@ -29,6 +31,7 @@ import { transferExtensions } from "./transfer-extensions.js";
 export const areas = {
   "app-settings": appSettings,
   "settings-dialog": settingsDialog,
+  "video-settings": videoSettings,
   "errors-and-writes": errorsAndWrites,
   "transfer-extensions": transferExtensions,
   menus: menus,
@@ -47,6 +50,7 @@ export const areas = {
   "engine-modifiers": engineModifiers,
   history: history,
   timeline: timeline,
+  "timeline-clips": timelineClips,
   "history-conflict": historyConflict,
   "history-rewind": historyRewind,
 } as const;
@@ -59,6 +63,7 @@ export const areas = {
 export const en = {
   ...appSettings,
   ...settingsDialog,
+  ...videoSettings,
   ...errorsAndWrites,
   ...transferExtensions,
   ...menus,
@@ -77,6 +82,7 @@ export const en = {
   ...engineModifiers,
   ...history,
   ...timeline,
+  ...timelineClips,
   ...historyConflict,
   ...historyRewind,
 } as const;

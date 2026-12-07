@@ -26,6 +26,8 @@ export const SAFE_ZONES_LAST_SET_ID = "kinetic.preview.safeZones.lastSet";
 
 /** The play range, its in and out points, remembered per project (project-local; Task 38). */
 export const PLAY_RANGE_ID = "kinetic.preview.playRange";
+/** The soloed tracks of a project on this computer (project-local; #55, `shared/solo.ts`). */
+export const TIMELINE_SOLO_ID = "kinetic.timeline.solo";
 
 /** Snapshots Kept: how many snapshots of a project main keeps in its `.kinetic` (project-local). */
 export const SNAPSHOTS_KEPT_ID = "kinetic.project.snapshotsKept";
@@ -46,6 +48,8 @@ const PresetsSchema = z
 
 /** A safe-zone set's id ("reels", "user.<file>"), or null for None. */
 const LastSetSchema = z.string().min(1).max(200).nullable();
+/** Track ids; a long list stays bounded. */
+const SoloSchema = z.array(z.string().min(1).max(200)).max(1000);
 
 /** A play range: whole frames, the in point before the out point; null: none. Loose, so a field
     a newer build adds survives a write-back. */
@@ -241,6 +245,21 @@ export const CORE_SETTINGS: AnySettingDef[] = [
     applies: "live",
     agent: "allowed",
     since: "0.26.0",
+  }),
+  defineSetting({
+    // the soloed tracks of this project on this computer; no row (json): the Timeline's Solo
+    // Track toggles are where it changes. Never in project.json, so never in an export. Agents
+    // can't touch it: it is a person's view of the Preview, which an agent never changes.
+    id: TIMELINE_SOLO_ID,
+    section: "preview",
+    scope: "project-local",
+    kind: { type: "json" },
+    default: [],
+    schema: SoloSchema,
+    title: "settings.timeline.solo.title",
+    applies: "live",
+    agent: "blocked",
+    since: SINCE,
   }),
   defineSetting({
     id: SNAPSHOTS_KEPT_ID,

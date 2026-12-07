@@ -22,12 +22,16 @@ import {
   valuesText,
 } from "../history-names.js";
 import { ask } from "../look/kit/confirm.js";
+import { mainWindow } from "../look/kit/host-window.js";
 import { pageNames } from "../page-names.js";
 import { registerCommandEntries } from "../palette/commands-provider.js";
+import { redoSettings, undoSettings } from "../settings/feedback.js";
 import { registerSettingCommands, registerSettingEntries } from "../settings/palette.js";
 import { restartKinetic, sayRestartFailed } from "../settings/restart.js";
 import { exportSettingsToFile, importSettingsFromFile } from "../settings/transfer.js";
+import { canRedoSetting, canUndoSetting } from "../settings/undo.js";
 import { useStore } from "../store.js";
+import { carryWindow } from "../window-scope.js";
 import { openSettings, setOverlay, toggleOverlay } from "./overlays.js";
 import { type Command, commandStatesChanged, registerCommand } from "./registry.js";
 
@@ -288,7 +292,7 @@ export function registerDefaultCommands(): () => void {
     clearTimeout(settle);
     settle = setTimeout(() => void refreshFullScreen(), RESIZE_SETTLE_MS);
   };
-  const win = typeof window === "undefined" ? undefined : window;
+  const win = typeof window === "undefined" ? undefined : mainWindow();
   win?.addEventListener?.("resize", onResize);
   const defs: Command[] = [
     {
@@ -373,7 +377,14 @@ export function registerDefaultCommands(): () => void {
       // something couldn't be saved first: nothing restarted, nothing lost (main's diagnostics
       // log says why), and it is said
       // a launch that turned it back ("cancelled") says nothing either
-      run: () => restartKinetic().then(() => {}, sayRestartFailed),
+      run: () => {
+        // said where it was run (review I1), after main's answer
+        const back = carryWindow();
+        return restartKinetic().then(
+          () => {},
+          () => back(sayRestartFailed),
+        );
+      },
     },
     {
       // Settings import and export (ui/settings/transfer.ts): user settings only, one file. In
@@ -417,6 +428,8 @@ export function registerDefaultCommands(): () => void {
       },
       category: "Edit",
       shortcut: "Ctrl+Z",
+      // the project's, in every window but Settings, whose Ctrl+Z is its own (settings.undo)
+      windows: { except: ["settings"] },
       needsProject: true,
       // your own changes only: agents' and other programs' are the other track (below)
       when: () => canUndo("you"),
@@ -434,6 +447,7 @@ export function registerDefaultCommands(): () => void {
       shortcut: "Ctrl+Shift+Z",
       // the Windows convention, harmless elsewhere
       altShortcuts: ["Ctrl+Y"],
+      windows: { except: ["settings"] },
       needsProject: true,
       when: () => canRedo("you"),
       run: () => redo("you"),
@@ -466,6 +480,39 @@ export function registerDefaultCommands(): () => void {
       needsProject: true,
       when: () => canRedo("others"),
       run: () => redo("others"),
+    },
+    {
+      // Settings' own undo (settings/undo.ts): the setting changed last in the Settings window
+      id: "settings.undo",
+      get title() {
+        return t("command.settings.undo");
+      },
+      get does() {
+        return t("command.settings.undo.does");
+      },
+      category: "Edit",
+      shortcut: "Ctrl+Z",
+      windows: ["settings"],
+      menu: false,
+      when: canUndoSetting,
+      run: undoSettings,
+    },
+    {
+      id: "settings.redo",
+      get title() {
+        return t("command.settings.redo");
+      },
+      get does() {
+        return t("command.settings.redo.does");
+      },
+      category: "Edit",
+      shortcut: "Ctrl+Shift+Z",
+      // the Windows convention, as app.redo's
+      altShortcuts: ["Ctrl+Y"],
+      windows: ["settings"],
+      menu: false,
+      when: canRedoSetting,
+      run: redoSettings,
     },
   ];
   const offs = defs.map(registerCommand);

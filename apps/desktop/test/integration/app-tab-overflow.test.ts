@@ -762,18 +762,18 @@ describe("Move tab left / right: Ctrl+Shift+Page Up / Page Down (#87)", () => {
     expect(await a.errors()).toEqual([]);
   });
 
-  it("off behind a modal dialog (Settings), but listed in Ctrl+K and run once the palette closes", async () => {
+  it("off behind a modal dialog (a question), but listed in Ctrl+K and run once the palette closes", async () => {
     const a = await stacked();
     const order = ["checks", "inspector", "output", "timeline"];
-    // Settings open: a modal over the dock, which the keys must not reach behind
-    press(a, ",", ["control"]);
-    await a.waitFor("!!document.querySelector('dialog:modal')", { label: "settings open" });
+    // a question open: a modal over the dock, which the keys must not reach behind
+    await a.ui("void window.__kineticTest.confirm({ title: 'Discard?', action: 'Discard' }); true");
+    await a.waitFor("!!document.querySelector('dialog:modal')", { label: "the question open" });
     expect(await a.ui(`${L}.canMoveShownTab(1)`)).toBe(false);
     moveTab(a, "right");
     await a.settle();
     expect(await a.ui(ORDER)).toEqual(order);
     press(a, "Escape");
-    await a.waitFor("!document.querySelector('dialog:modal')", { label: "settings closed" });
+    await a.waitFor("!document.querySelector('dialog:modal')", { label: "the question closed" });
     await a.settle();
     expect(await a.ui(ORDER)).toEqual(order);
     // the palette lists it (it runs its command as it closes) and the move happens after

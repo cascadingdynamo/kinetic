@@ -10,7 +10,9 @@
  * `[data-cut-fade="cut"]` only (`--k-fade-end`, a mask, so no box changes size), the one rule
  * that uses that mask (a unit test checks), so text that fits is never faded.
  */
+
 import { type RefObject, useLayoutEffect, useRef, useState } from "react";
+import { hostWindow, isNode } from "./host-window.js";
 
 /** The two widths the measure reads (an element's). */
 export interface CutBox {
@@ -18,13 +20,17 @@ export interface CutBox {
   clientWidth: number;
 }
 
-/** Makes the resize observer (`ResizeObserver`; a test passes its own). */
+/** Makes the resize observer for `el` (its own window's `ResizeObserver`, so that window's frames
+    service it; a test passes its own). */
 type Observe = (
   changed: () => void,
+  el: CutBox,
 ) => { observe(el: CutBox): void; disconnect(): void } | undefined;
 
-const resizeObserver: Observe = (changed) =>
-  typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(changed);
+const resizeObserver: Observe = (changed, el) => {
+  const Observer = isNode(el) ? hostWindow(el).ResizeObserver : undefined;
+  return Observer ? new Observer(changed) : undefined;
+};
 
 /**
  * The one cut measure, free of React: watches one element at a time (measured as it comes and
@@ -49,7 +55,7 @@ class CutMeasure {
     this.el = el;
     this.measure();
     if (!el) return;
-    this.observer = this.observe(() => this.measure());
+    this.observer = this.observe(() => this.measure(), el);
     this.observer?.observe(el);
   }
 
@@ -93,8 +99,10 @@ export function useIsCut(
   useLayoutEffect(() => m.watch(ref.current));
   // biome-ignore lint/correctness/useExhaustiveDependencies: measured when the caller's deps change
   useLayoutEffect(() => m.measure(), deps);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the document is read when the hook mounts; a ref is not a dependency
   useLayoutEffect(() => {
-    const fonts = typeof document === "undefined" ? undefined : document.fonts;
+    // the fonts of the document it is drawn in (ADR 0016)
+    const fonts = ref.current?.ownerDocument.fonts;
     const again = () => m.measure();
     fonts?.addEventListener("loadingdone", again);
     return () => {

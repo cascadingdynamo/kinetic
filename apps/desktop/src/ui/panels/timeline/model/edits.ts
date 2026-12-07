@@ -7,9 +7,11 @@
  * A drag never lets go into a refusal: where the pointer asks for an overlap, it shows the
  * nearest legal spot instead, by the operations' own rule (`nearestFreeStart`, `trimRoom` and
  * `splitRange` in @kinetic/project, which their refusals name), so the spot is the one an agent's
- * refused call would be told to use. A locked track's clips can't be edited (the lock rule) and
- * a clip never moves onto a locked track or one of another kind (it stays on its own, and the
- * preview says why, for the UI to show). A selection moves as one (moveClips).
+ * refused call would be told to use. A clip never moves onto a locked track or one of another
+ * kind (it stays on its own, and the preview says why, for the UI to show): that is where it may
+ * land. A clip on a locked track gets its call like any other: the operations' shared lock rule
+ * refuses it, the one refusal path for every edit (#55), and the app shows the track's lock as
+ * the cause. A selection moves as one (moveClips).
  *
  * A start trim's content time (ADR 0014) is the operation's: trimming earlier first shows the
  * content the clip's `offset` hides, then the animation moves with the edge.
@@ -26,11 +28,12 @@ import { wholeFrame } from "./frames.js";
 import type { ClipBox, TimelineModel, TrackBox } from "./model.js";
 import { type SnapContext, type Snapped, type SnapTarget, snapFrame, snapSpan } from "./snap.js";
 
-/** The clip and its track, when it may be edited (it exists and its track isn't locked). */
+/** The clip and its track, when the model holds both. A locked track's clip is given too: the
+    operations refuse its edit, naming the lock (#55). */
 function editable(m: TimelineModel, id: string): { c: ClipBox; t: TrackBox } | null {
   const c = m.clips.get(id);
   const t = c ? m.tracks[c.track] : undefined;
-  return c && t && !t.locked ? { c, t } : null;
+  return c && t ? { c, t } : null;
 }
 
 /**
@@ -67,8 +70,7 @@ const landedOn = (snapped: Snapped, landed: number): SnapTarget | null =>
  * Why a drag can't take the clips where the pointer asks: a clip would land on a track of
  * another kind (`kind`), on a locked one (`locked`), or where there is no track it can be on
  * (`none`: past the first or last track, for a clip of the group above or below the one
- * grabbed); `track` is then the lane under the pointer, the one the UI marks. A clip of the
- * selection that sits on a locked track holds them all: `locked`, with that clip's track.
+ * grabbed); `track` is then the lane under the pointer, the one the UI marks.
  */
 export interface LaneRefusal {
   track: string;
@@ -151,34 +153,18 @@ function groupsOf(m: TimelineModel, group: readonly At[], step: number): MoveGro
 function selectionOf(
   m: TimelineModel,
   d: { clip: string; with?: readonly string[] },
-): { group: At[]; ids: Set<string>; locked: TrackBox | undefined } | null {
+): { group: At[]; ids: Set<string> } | null {
   const group: At[] = [];
   const ids = new Set<string>();
-  let locked: TrackBox | undefined;
   for (const id of [d.clip, ...(d.with ?? [])]) {
     if (ids.has(id)) continue;
     const c = m.clips.get(id);
     const t = c && m.tracks[c.track];
     if (!c || !t) return null;
-    if (t.locked) locked ??= t;
     group.push({ c, t });
     ids.add(id);
   }
-  return { group, ids, locked };
-}
-
-/**
- * The id of the locked track one of `clips` sits on (the first such clip's), or undefined. A
- * locked clip holds a whole selection (the lock rule): a drag's preview names its track
- * (`refused`), and a keyboard twin whose call is null or empty reads it here to say why.
- */
-export function lockedTrackOf(m: TimelineModel, clips: readonly string[]): string | undefined {
-  for (const id of clips) {
-    const c = m.clips.get(id);
-    const t = c && m.tracks[c.track];
-    if (t?.locked) return t.id;
-  }
-  return undefined;
+  return { group, ids };
 }
 
 /**
@@ -188,7 +174,7 @@ export function lockedTrackOf(m: TimelineModel, clips: readonly string[]): strin
  */
 export function prepareMove(m: TimelineModel, d: { clip: string; with?: readonly string[] }): void {
   const sel = selectionOf(m, d);
-  if (sel && !sel.locked) ruleFor(m, sel.group, 0);
+  if (sel) ruleFor(m, sel.group, 0);
 }
 
 /**
@@ -197,8 +183,8 @@ export function prepareMove(m: TimelineModel, d: { clip: string; with?: readonly
  * same frames and tracks. The grabbed clip snaps; then every moved clip lands by one move that
  * fits them all (`nearestFreeDelta`, moveClips's own rule), the ones moved together never in
  * each other's way. Over a lane that refuses any of them (`refused`) they stay on their tracks.
- * One clip gives moveClip's call, several moveClips's. A locked clip among them holds them all
- * (`refused` names its track, why "locked", and no call); null for a clip the model doesn't hold.
+ * One clip gives moveClip's call, several moveClips's; null for a clip the model doesn't hold. A
+ * clip on a locked track gets its call too: the operations refuse it, naming the lock.
  */
 export function moveDrag(
   m: TimelineModel,
@@ -207,20 +193,8 @@ export function moveDrag(
 ): MovePreview | null {
   const sel = selectionOf(m, d);
   if (!sel) return null;
-  const { group, ids, locked } = sel;
+  const { group, ids } = sel;
   const { c, t } = group[0] as At;
-  // a locked clip in the selection holds every clip where it is: the lock is the cause
-  if (locked)
-    return {
-      track: t.id,
-      from: c.from,
-      wanted: c.from,
-      to: null,
-      by: 0,
-      tracks: 0,
-      refused: { track: locked.id, why: "locked" },
-      call: null,
-    };
   const lane = m.tracks[d.lane];
   const asked = lane && lane !== t ? lane.place - t.place : 0;
   const refused = lane && asked !== 0 ? laneRefusal(m, group, asked, lane) : null;
@@ -309,7 +283,7 @@ export function splitCall(m: TimelineModel, clip: string, frame: number): Operat
 /**
  * The call that moves a clip `by` frames (a nudge), to the nearest legal start; with the other
  * selected clips `with`, all of them by the move nearest `by` that fits them all (a drag's rule
- * and moveClips's refusal's), as moveClips. Null when nothing would move or a clip is locked.
+ * and moveClips's refusal's), as moveClips. Null when nothing would move.
  */
 export function nudgeCall(
   m: TimelineModel,
@@ -318,7 +292,7 @@ export function nudgeCall(
   with_: readonly string[] = [],
 ): OperationCall | null {
   const sel = selectionOf(m, { clip, with: with_ });
-  if (!sel || sel.locked) return null;
+  if (!sel) return null;
   const { c, t } = sel.group[0] as At;
   if (sel.group.length === 1) {
     const from = nearestFreeStart(othersOn(t, c), c.end - c.from, wholeFrame(c.from + by));
@@ -351,7 +325,7 @@ export function trimToCall(
  * applied as one batch (one history entry). There is no trim operation for several clips, and
  * none is needed: trims of one edge never meet (an end stops at the next clip's start, which no
  * end trim moves; a start at the previous clip's end), so each call is what it would be alone
- * and each refusal names the same room (`trimRoom`). Empty when a clip of the selection is locked.
+ * and each refusal names the same room (`trimRoom`).
  */
 export function trimToCalls(
   m: TimelineModel,
@@ -361,8 +335,6 @@ export function trimToCalls(
 ): OperationCall[] {
   const out: OperationCall[] = [];
   for (const id of new Set(clips)) {
-    const c = m.clips.get(id);
-    if (c && m.tracks[c.track]?.locked) return [];
     const call = trimToCall(m, id, edge, frame);
     if (call) out.push(call);
   }
@@ -386,7 +358,7 @@ export function stepTrack(
  * kind, not locked), at the nearest legal start to where it is; null when there is none. With the
  * other selected clips `with`, all of them by the fewest places in `dir` where every one may go
  * (a drag's lane rule), at the nearest move in time that fits them all, as one moveClips; null
- * when a clip is locked or one runs out of tracks first.
+ * when one runs out of tracks first.
  */
 export function moveToTrackCall(
   m: TimelineModel,
@@ -413,7 +385,7 @@ function moveGroupToTrack(
   with_: readonly string[],
 ): OperationCall | null {
   const sel = selectionOf(m, { clip, with: with_ });
-  if (!sel || sel.locked) return null;
+  if (!sel) return null;
   for (let step: number = dir; ; step += dir) {
     const why = laneRefusal(m, sel.group, step, sel.group[0]?.t as TrackBox)?.why;
     // past the first or last track for one of them: so for every step further too
