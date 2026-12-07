@@ -16,7 +16,7 @@ import type { FC } from "react";
  * Once released, bumped on every change to this file (the renames before the first release kept
  * 0.1.0: nothing outside the repo used it). While 0.x, any minor may break.
  */
-export const KINETIC_API_VERSION = "0.6.0";
+export const KINETIC_API_VERSION = "0.7.0";
 
 /** Removes what a register call added (or ends a subscription). Calling it again does nothing. */
 export type Unregister = () => void;
@@ -142,9 +142,9 @@ export interface ApiTrack {
   readonly name: string;
   readonly kind: "visual" | "audio";
   readonly clipCount: number;
-  /** Its clips, in the order project.json lists them (since 0.6.0). */
+  /** Its clips, in the order project.json lists them (since 0.7.0). */
   readonly clips: readonly ApiClip[];
-  /** Its toggles (since 0.6.0): a locked track's clips can't be changed; hidden is visual only,
+  /** Its toggles (since 0.7.0): a locked track's clips can't be changed; hidden is visual only,
       muted audio only (false on the other kind). */
   readonly locked: boolean;
   readonly hidden: boolean;
@@ -166,7 +166,7 @@ export type ApiJson =
  */
 export type ApiValues = { readonly [name: string]: ApiJson };
 
-/** A modifier on a clip (since 0.6.0): an effect such as `Shadow`, applied in list order. */
+/** A modifier on a clip (since 0.7.0): an effect such as `Shadow`, applied in list order. */
 export interface ApiModifier {
   readonly id: string;
   readonly type: string;
@@ -175,7 +175,7 @@ export interface ApiModifier {
   readonly props: ApiValues;
 }
 
-/** A clip (since 0.6.0). Time is whole frames. */
+/** A clip (since 0.7.0). Time is whole frames. */
 export interface ApiClip {
   readonly id: string;
   /** Its first frame in the project. */
@@ -267,7 +267,7 @@ export interface ApiSetting {
 
 /**
  * A read-only view of the open project. Its shape is the contract, not the store's. Frozen all
- * the way down (since 0.6.0): changing it throws; change the project with
+ * the way down (since 0.7.0): changing it throws; change the project with
  * `project.applyOperations`.
  */
 export interface ProjectSnapshot {
@@ -291,7 +291,7 @@ export interface ProjectSnapshot {
 }
 
 /**
- * What is selected in the open project (since 0.6.0), by id. Frozen; nothing is selected while no
+ * What is selected in the open project (since 0.7.0), by id. Frozen; nothing is selected while no
  * project is open, and an id the project no longer holds leaves it.
  * - `clips`: in the order they were added; the last is the primary clip.
  * - `keyframes`: keyframe ids (unique in the whole project).
@@ -363,7 +363,7 @@ export interface ApiChangeResult {
 }
 
 /**
- * A section of the Inspector (since 0.6.0). Registered only for now: the Inspector that shows the
+ * A section of the Inspector (since 0.7.0). Registered only for now: the Inspector that shows the
  * sections, in one list with Kinetic's own, comes with it (M3).
  */
 export interface ApiInspectorSection {
@@ -387,7 +387,7 @@ export interface ApiInspectorSection {
 }
 
 /**
- * The words of a prop or a modifier, as the Inspector shows them (since 0.6.0): `title` always
+ * The words of a prop or a modifier, as the Inspector shows them (since 0.7.0): `title` always
  * (a built-in's in the current language; a project component's as its code wrote it; else the
  * prop's name), `description` when there is one, and a number's `unit` (a unit word such as
  * "pixels" or "frames", not translated).
@@ -398,7 +398,7 @@ export interface ApiWords {
   readonly unit?: string;
 }
 
-/** What a value holds (since 0.6.0): the kinds of `p.*()` (docs/guide/components.md). */
+/** What a value holds (since 0.7.0): the kinds of `p.*()` (docs/guide/components.md). */
 export type ApiPropKind =
   | "text"
   | "number"
@@ -411,7 +411,7 @@ export type ApiPropKind =
   | "object";
 
 /**
- * A prop's definition, as the Inspector draws its field (since 0.6.0): its kind, whether it can
+ * A prop's definition, as the Inspector draws its field (since 0.7.0): its kind, whether it can
  * be keyframed, its default, its words, the limits its kind has, and for an object its fields
  * (`shape`) and for a list its item (`item`), each with its own words.
  */
@@ -434,7 +434,7 @@ export interface ApiPropDef {
 }
 
 /**
- * One value of a clip the Inspector shows (since 0.6.0): its definition and its value path, where
+ * One value of a clip the Inspector shows (since 0.7.0): its definition and its value path, where
  * an edit writes (`["props", name]`, `["modifiers", modifierId, "props", name]`), as in
  * `ApiSelection.focusedValue` and the value operations. An object or a list is one field.
  */
@@ -443,7 +443,7 @@ export interface ApiField extends ApiPropDef {
 }
 
 /**
- * A group of a clip's values (since 0.6.0): the clip's content (`id` "component" for a component
+ * A group of a clip's values (since 0.7.0): the clip's content (`id` "component" for a component
  * clip, titled by the component) or one modifier (`id` the modifier's, titled by its type and
  * described by what it does). `known` is false when Kinetic doesn't know the component or the
  * modifier (or hasn't loaded the project's components yet): it has no fields then.
@@ -455,7 +455,7 @@ export interface ApiSection {
   readonly fields: readonly ApiField[];
 }
 
-/** What the Inspector shows of a visual clip beyond its shared members (since 0.6.0). */
+/** What the Inspector shows of a visual clip beyond its shared members (since 0.7.0). */
 export interface ApiClipSections {
   /** The clip's content, asked of its source (ADR 0015): one section for a component clip. */
   readonly content: readonly ApiSection[];
@@ -508,14 +508,14 @@ export interface KineticApi {
      */
     subscribe(onChange: () => void): Unregister;
     /**
-     * What the Inspector shows of a visual clip (since 0.6.0): its content's and its modifiers'
+     * What the Inspector shows of a visual clip (since 0.7.0): its content's and its modifiers'
      * values, each with its definition, words and value path. Null with no project open, for an
      * id no clip has, and for an audio clip. Frozen; the same object until the project, its
      * components or the language change. Words are `api.words`' (a built-in's translated).
      */
     clipSections(clipId: string): ApiClipSections | null;
     /**
-     * Changes the project (since 0.6.0): `calls` run in order as one batch, all or nothing, as
+     * Changes the project (since 0.7.0): `calls` run in order as one batch, all or nothing, as
      * one write and one Undo step, through the same operations and history as Kinetic's own
      * edits. The history records it as made by `extension:<owner>` and names it by `label`, a
      * strings key of the owner's (a `menu` slot, no placeholders). It is on the user's track
@@ -537,18 +537,18 @@ export interface KineticApi {
       options: { readonly label: string },
     ): Promise<ApiChangeResult>;
   };
-  /** What is selected (since 0.6.0); read only. */
+  /** What is selected (since 0.7.0); read only. */
   selection: {
     /** The selection now; the same object until it changes. */
     get(): ApiSelection;
     /** Calls `onChange` after each change (never for an equal selection). */
     subscribe(onChange: () => void): Unregister;
   };
-  /** Adds an Inspector section (since 0.6.0). Throws on a bad id, title or member, or an id
+  /** Adds an Inspector section (since 0.7.0). Throws on a bad id, title or member, or an id
       already taken. */
   registerInspectorSection(section: ApiInspectorSection): Unregister;
   /**
-   * The words of props and modifiers (since 0.6.0). `path` is the prop's place in its owner's
+   * The words of props and modifiers (since 0.7.0). `path` is the prop's place in its owner's
    * props, one name each, 1 to 16: `["radius"]`, an object's field `["shadow", "color"]`, a list
    * item's field `["points", "item", "x"]`. Throws on a bad path.
    */

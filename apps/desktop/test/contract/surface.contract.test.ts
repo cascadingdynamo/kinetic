@@ -23,10 +23,10 @@ describe("api.surface", () => {
   it("the host reports KINETIC_API_VERSION", () => {
     expect(createKineticApi("x").apiVersion).toBe(KINETIC_API_VERSION);
     // 0.4.0 shipped settings and strings (plan Task 14); 0.4.1 adds ProjectSnapshot.readOnly;
-    // 0.5.0 adds app.facts (ADR 0012); 0.6.0 adds project.unsaved (plan Task 20) and, still
-    // unreleased, editing (M3 Task 30): project.applyOperations, a frozen ProjectSnapshot with
-    // clips, selection, registerInspectorSection and words
-    expect(KINETIC_API_VERSION).toBe("0.6.0");
+    // 0.5.0 adds app.facts (ADR 0012); 0.6.0 adds project.unsaved (plan Task 20, released in
+    // v0.21.0); 0.7.0 adds editing (M3 Task 30): project.applyOperations, a frozen
+    // ProjectSnapshot with clips, selection, registerInspectorSection and words
+    expect(KINETIC_API_VERSION).toBe("0.7.0");
   });
 
   it("the committed surface snapshot matches index.ts", () => {
