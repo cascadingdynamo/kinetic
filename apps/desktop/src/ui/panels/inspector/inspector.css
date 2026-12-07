@@ -46,7 +46,7 @@
 }
 /* The kit's narrow rule (kit.css, R3), for the Inspector's own rows: the name over its value,
    the badge slot on the value's line. Container query conditions can't read a token: the same
-   31ch as the kit's. */
+   31ch as the kit's (test/unit/look-narrow.test.ts keeps them one value). */
 @container (max-width: 31ch) {
   .k-insp-row {
     align-items: end;
@@ -91,6 +91,8 @@
   grid-area: 1 / 1;
 }
 .k-insp-itemmore {
+  /* first in the item (Tab order), drawn over the group laid in the same cell */
+  z-index: var(--k-z-raise);
   display: inline-flex;
   align-items: center;
   justify-self: end;

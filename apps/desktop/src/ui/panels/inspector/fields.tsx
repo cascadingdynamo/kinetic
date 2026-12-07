@@ -584,7 +584,18 @@ function ListItems({
         // biome-ignore lint/suspicious/noArrayIndexKey: an item is its place in the list
         <div key={i} className="k-insp-item">
           {/* every item is a group under its number: the ⋯ sits on that line, at its end, and
-              the item's rows keep the panel's columns (review R7) */}
+              the item's rows keep the panel's columns (review R7); it comes first, so the Tab
+              order is the order on screen (m2) */}
+          <span className="k-insp-itemmore">
+            <IconButton
+              icon={<MoreIcon />}
+              size="sm"
+              label={more(i)}
+              aria-haspopup="menu"
+              aria-expanded={menu?.i === i}
+              onClick={(e) => setMenu({ at: under(e.currentTarget), i })}
+            />
+          </span>
           {grouped ? (
             <ValueRows
               def={{ ...item, words: { title: String(i + 1) } } as ApiPropDef}
@@ -606,16 +617,6 @@ function ListItems({
               </Fieldset>
             </div>
           )}
-          <span className="k-insp-itemmore">
-            <IconButton
-              icon={<MoreIcon />}
-              size="sm"
-              label={more(i)}
-              aria-haspopup="menu"
-              aria-expanded={menu?.i === i}
-              onClick={(e) => setMenu({ at: under(e.currentTarget), i })}
-            />
-          </span>
         </div>
       ))}
       <div className="k-insp-itemadd">

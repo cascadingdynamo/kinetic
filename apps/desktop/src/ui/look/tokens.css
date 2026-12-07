@@ -41,12 +41,6 @@
   --k-text: #e8e9ec;
   --k-dim: #a39d94; /* labels, secondary text */
   --k-faint: #8e887f; /* hints, units, placeholders, disabled: still 4.5:1 on bg/panel/panel-2 */
-  --k-quiet-name: var(
-    --k-faint
-  ); /* a switched-off part's names (Quiet), one step down from --k-dim */
-  --k-quiet-value: var(
-    --k-dim
-  ); /* a switched-off part's values (Quiet), one step down from --k-text */
   --k-accent: #ff6a4d;
   --k-ok: #3ecf8e;
   --k-warn: #f2b84b;
@@ -63,6 +57,9 @@
   --k-accent-hover: color-mix(in oklab, var(--k-accent) 86%, var(--k-text));
   --k-accent-fill: color-mix(in oklab, var(--k-accent) 18%, transparent); /* selected, on */
   --k-on-accent: color-mix(in oklab, var(--k-accent) 10%, var(--k-bg)); /* text on accent */
+  /* a switched-off part (kit Quiet): each text one step down */
+  --k-quiet-name: var(--k-faint); /* names, one step down from --k-dim */
+  --k-quiet-value: var(--k-dim); /* values, one step down from --k-text */
   /* status */
   --k-bad-fill: color-mix(in oklab, var(--k-bad) 10%, transparent);
   /* interaction overlays, laid over any surface */

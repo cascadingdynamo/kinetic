@@ -527,9 +527,13 @@ export default defineComponent<{ on: boolean; mode: string; font: string }>({
         start: Math.round(r(box(label)).left - r(box(title)).left),
         end: Math.round(r(label).right - r(title).right),
         line: Math.abs(r(more).top + r(more).height / 2 - (r(legend).top + r(legend).height / 2)) < 2,
+        // Tab reaches the ⋯ before the item's fields, as it is shown above them (m2)
+        first: [...item.querySelectorAll("button, input, select, [tabindex]")].filter((e) => e.tabIndex >= 0)[0] === more,
+        // and it is the ⋯ a click there finds, not the group drawn in the same cell
+        hit: document.elementFromPoint(r(more).left + r(more).width / 2, r(more).top + r(more).height / 2)?.closest('[aria-haspopup="menu"]') === more,
       };
-    })()`)) as { start: number; end: number; line: boolean };
-    expect(geo).toEqual({ start: 0, end: 0, line: true });
+    })()`)) as { start: number; end: number; line: boolean; first: boolean; hit: boolean };
+    expect(geo).toEqual({ start: 0, end: 0, line: true, first: true, hit: true });
   });
 
   it("an audio clip shows its Volume and Sound, each one change of yours (I3)", async () => {
@@ -970,6 +974,30 @@ export default defineComponent<{ on: boolean; mode: string; font: string }>({
         };
       })()`)) as Record<string, unknown>;
       expect(look).toEqual({ opacity: 1, name: true, value: true, quieter: true, box: true });
+      // the pointer over its rows, then the focus in them: full strength, as a switched-on row
+      // (m3; `:hover` does match on the `display: contents` Quiet in the shipped Electron)
+      const full = `(() => {
+        const off = document.querySelector('${MODS} [data-modifier="m2"] .k-inline-num');
+        const on = document.querySelector('${MODS} [data-modifier="m1"] .k-inline-num');
+        // the colours its names and values take (a hovered name has its own hover colour)
+        const c = (f) => ["--k-dim", "--k-text"].map((v) => getComputedStyle(f).getPropertyValue(v)).join();
+        return c(off) === c(on);
+      })()`;
+      const zoom = await a.zoom();
+      const [x, y] = (await a.ui(
+        `(() => { const r = document.querySelector('${MODS} [data-modifier="m2"] .k-inline-num-name').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`,
+      )) as [number, number];
+      a.input({ type: "mouseMove", x: Math.round(x * zoom), y: Math.round(y * zoom) });
+      await a.settle();
+      expect(await a.ui(full), "hovered").toBe(true);
+      a.input({ type: "mouseMove", x: 2, y: 2 });
+      await a.settle();
+      expect(await a.ui(full), "the pointer away again").toBe(false);
+      await a.ui(
+        `(document.querySelector('${MODS} [data-modifier="m2"] .k-inline-num input').focus(), 0)`,
+      );
+      await a.settle();
+      expect(await a.ui(full), "focused").toBe(true);
     });
 
     it("a modifier value's finding is on its row; an extension's section sits among Kinetic's and folds the same way", async () => {
