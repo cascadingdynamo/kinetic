@@ -97,7 +97,9 @@ const nativeUndoGuard = Prec.highest(
   }),
 );
 
-/** Whether the page's colour scheme (tokens.css `color-scheme`) is dark where `el` sits. */
+/** Whether the page's colour scheme (tokens.css `color-scheme`) is dark where `el` sits. Read
+    once, at mount (#42): a theme switch while a view is open needs a remount, or a CodeMirror
+    compartment that swaps `codeTheme` in place. */
 function isDark(el: HTMLElement): boolean {
   const view = el.ownerDocument.defaultView;
   const scheme = view?.getComputedStyle(el.ownerDocument.documentElement).colorScheme ?? "";
