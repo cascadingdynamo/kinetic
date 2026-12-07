@@ -27,6 +27,7 @@ import {
 
 type History = typeof import("../../src/ui/history.js");
 type Conflict = import("../../src/ui/history.js").Conflict;
+type PlanPass = import("../../src/ui/history.js").PlanPass;
 type Store = typeof import("../../src/ui/store.js");
 
 let file: string;
@@ -1852,26 +1853,108 @@ describe("long histories while an agent saves (#282 fix round 4)", () => {
     RELATIVE_COST_HANG_MS,
   );
 
-  it(
-    "N4: saves of values the plan reaches restart it at most once, then it ends on the history as it is",
-    async () => {
-      await longSession(WRITES / 4);
-      const first = h.historyEntries()[0];
-      if (!first) throw new Error("no entry");
-      chooser(true);
-      let v = 100;
-      const timer = setInterval(() => setTitleH(v++), 50);
-      try {
-        await h.undoTo(first.id);
-      } finally {
-        clearInterval(timer);
-      }
-      // the agent's saves of h heard of before the write were asked about and undone with it
-      expect(title()).toBeUndefined();
-      expect(h.historyBusy()).toBe(false);
-    },
-    RELATIVE_COST_HANG_MS,
-  );
+  /**
+   * Re-review 4, m7: the plan restarts at most once. Each turn the page gets while the undo
+   * plans, the agent saves the title's h, which the undo reaches (`canChange`): every sliced
+   * pass hears one. Counted by pass (`onPlanPass`): two passes in slices, then the last made at
+   * once, which no save can interrupt; the undo ends while the saves still go on. Before the
+   * bound, every save restarted the plan, so it ran until the saves stopped.
+   */
+  it("N4: saves of values the plan reaches restart it at most once, then it ends on the history as it is", async () => {
+    await you(addTitle());
+    for (let i = 0; i < 6; i++) await you(setH(i + 2));
+    const first = h.historyEntries()[0];
+    if (!first) throw new Error("no entry");
+    chooser(true);
+    const passes: PlanPass[] = [];
+    const off = h.onPlanPass((p) => passes.push(p));
+    // every reading of the clock is 50 ms later: each step of the plan yields a turn
+    let now = 0;
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => (now += 50));
+    const CAP = 200;
+    let saves = 0;
+    let savesAtEnd: number | undefined;
+    let v = 100;
+    const tick = () => {
+      if (saves >= CAP) return;
+      saves++;
+      setTitleH(v++);
+      setTimeout(tick, 0);
+    };
+    setTimeout(tick, 0);
+    try {
+      await h.undoTo(first.id).then(() => {
+        savesAtEnd = saves;
+      });
+    } finally {
+      off();
+      clock.mockRestore();
+    }
+    // it ended while the saves went on, not because they stopped
+    expect(savesAtEnd).toBeLessThan(CAP);
+    // one plan: two passes in slices (each heard a save it reaches), then one at once
+    expect(passes).toEqual([
+      { plan: passes[0]?.plan, pass: 0, atOnce: false },
+      { plan: passes[0]?.plan, pass: 1, atOnce: false },
+      { plan: passes[0]?.plan, pass: 2, atOnce: true },
+    ]);
+    // the agent's saves of h heard of before the write were asked about and undone with it
+    expect(title()).toBeUndefined();
+    expect(h.historyBusy()).toBe(false);
+    saves = CAP;
+  });
+
+  /**
+   * Re-review 4, m6 (the reviewer's S5): a save heard of while the plan is made that moves
+   * another clip into the spot the undo puts its clip back to is not in the plan's footprint
+   * (`canChange`), so the plan was written as made and main refused it: "Couldn't save
+   * project.json" for an undo that only needed asking. The plan's calls are tried on the page's
+   * document right before the write; refused, it is planned again (the one restart), and the
+   * undo asks to take the agent's save along.
+   */
+  it("m6: a save that moves another clip into the spot mid-plan makes the undo ask, never a save error", async () => {
+    const addE: OperationCall = {
+      type: "addClip",
+      payload: {
+        track: "t1",
+        clip: { id: "e", component: "Rect", from: 200, duration: 6, props: { w: 1, h: 1 } },
+      },
+    };
+    await you(addTitle(), addE);
+    await you(move(100));
+    for (let i = 0; i < 300; i++) await agent(setH(2 + (i % 5)));
+    // every reading of the clock is 50 ms later: the plan looks slow, turns busy, and yields
+    let now = 0;
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => (now += 50));
+    let saved = false;
+    const offBusy = h.subscribeHistory(() => {
+      if (!h.historyBusy() || saved) return;
+      saved = true;
+      // told on the page's next turn, while the plan goes on
+      setTimeout(() =>
+        agentSave((d) => {
+          const e = (d.tracks[0] as { clips: { id: string; from: number }[] }).clips.find(
+            (c) => c.id === "e",
+          );
+          if (e) e.from = 45;
+        }),
+      );
+    });
+    const asked = chooser(true);
+    try {
+      await h.undo("you");
+    } finally {
+      offBusy();
+      clock.mockRestore();
+    }
+    expect(saved).toBe(true);
+    expect(toasts().map((t) => t.text)).toEqual([]);
+    // asked to take the agent's save of e along: both undone, the title back at 40
+    expect(asked).toHaveBeenCalledTimes(1);
+    expect(title()?.from).toBe(40);
+    const e = JSON.parse(file).tracks[0].clips.find((c: { id: string }) => c.id === "e");
+    expect(e.from).toBe(200);
+  });
 
   it("m3: a press dropped while busy says so once, naming the undo", async () => {
     await you(addTitle());

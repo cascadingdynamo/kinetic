@@ -1620,21 +1620,51 @@ const changedSince = (c: Closure, mark: number, track?: Track): boolean =>
   heard.slice(mark).some((s) => canChange(c, s, track));
 
 /**
+ * Whether `c` has to be planned again before it is written: a write heard of since `mark` can
+ * change it (`changedSince`), or, when any was heard, its calls no longer run on the page's
+ * document (re-review 4, m6). `canChange` reads what the plan reaches, so a save that moves
+ * another clip into the spot an undo puts its clip back to passes it; main would refuse the
+ * write for the overlap and the toast would blame saving, where the undo only needed asking. So
+ * the calls are tried once more (one run, not a plan) right before the write. A rewind is never
+ * tried: every write heard of changes it already.
+ */
+const stale = (c: Closure, mark: number): boolean =>
+  changedSince(c, mark) ||
+  (!c.rewind && heard.length > mark && tryOn(top(), c.plan.calls.flat()) === undefined);
+
+/** One pass of an undo's plan (`pacedClosure`): which plan (counted from the page's start),
+    which pass of it, and whether it was made at once. What tests count (re-review 4, m7). */
+export interface PlanPass {
+  plan: number;
+  pass: number;
+  atOnce: boolean;
+}
+const planPassListeners = new Set<(p: PlanPass) => void>();
+let plans = 0;
+/** Calls `fn` at the start of each pass of an undo's plan. */
+export function onPlanPass(fn: (p: PlanPass) => void): Unregister {
+  planPassListeners.add(fn);
+  return () => planPassListeners.delete(fn);
+}
+
+/**
  * `closureOf` in slices (`sliced`): after `BUSY_AFTER_MS` the history is busy until it ends. A
  * write heard of meanwhile makes it plan again only when it can change the plan (`canChange`;
- * re-review 3, N4: an agent saving other values every few hundred ms never restarts it), and at
- * most once: when the writes heard of during that second plan can change it too, the plan is made
+ * re-review 3, N4: an agent saving other values every few hundred ms never restarts it) or its
+ * calls no longer run on the page's document (`stale`, re-review 4, m6), and at most once: when the writes heard of during that second plan can change it too, the plan is made
  * a last time at once, on the history as it is then, so nothing is heard of between it and the
  * write that follows (the page's turns are what let a save be told). The plan is always of the
  * history as it is when it is written, and it always ends.
  */
 async function pacedClosure(chosen: Entry[]): Promise<Closure> {
   const start = performance.now();
+  const plan = ++plans;
   planning++;
   planningNamed = [...chosen].sort(byPos)[0];
   try {
     for (let pass = 0; ; pass++) {
       const mark = heard.length;
+      notifyAll(planPassListeners, "plan pass", { plan, pass, atOnce: false });
       const c = (await sliced(closureOf(chosen), {
         start,
         slow: () => {
@@ -1643,8 +1673,11 @@ async function pacedClosure(chosen: Entry[]): Promise<Closure> {
           changed();
         },
       })) as Closure;
-      if (!changedSince(c, mark)) return c;
-      if (pass === 1) return closure(chosen);
+      if (!stale(c, mark)) return c;
+      if (pass === 1) {
+        notifyAll(planPassListeners, "plan pass", { plan, pass: 2, atOnce: true });
+        return closure(chosen);
+      }
     }
   } finally {
     planning--;
@@ -1712,9 +1745,10 @@ async function undoEntries(track: Track, chosen: Entry[], mine: number): Promise
     if ((await chooser(q)) !== true) return;
     // a project opened or closed while the question was open: this history is gone
     if (mine !== era) return;
-    if (!changedSince(c, mark)) break;
+    if (!stale(c, mark)) break;
     // a change recorded while the question was open (an outside save) would be taken back
-    // unasked, or changes the plan: ask again when it changes the question
+    // unasked, changes the plan, or makes its calls refused: ask again when it changes the
+    // question
     const now = await pacedClosure(chosen);
     const same = sameQuestion(q, conflictOf(track, chosen, now));
     c = now;
