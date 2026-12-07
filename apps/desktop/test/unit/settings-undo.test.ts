@@ -6,6 +6,7 @@
  * same undo. The list lives as long as the window; project entries go with the project.
  */
 import { afterEach, describe, expect, it } from "vitest";
+import type { LaterOwn } from "../../src/ui/history.js";
 import {
   canRedoSetting,
   canUndoSetting,
@@ -299,17 +300,21 @@ describe("an entry's own way back and forward (re-review I5, I6, minor 1)", () =
     expect(canUndoSetting()).toBe(false);
   });
 
-  it("laterOwn: the value is left, and named as your later change in the main window", async () => {
+  it("laterOwn: the value and the entry stay, nothing older is undone, and the change is answered", async () => {
     fake();
     held.set("a", 2);
-    recordSettingChange(
-      { id: "a", before: { value: 1 }, after: { value: 2 } },
-      async () => "laterOwn",
-    );
+    held.set("b", 2);
+    recordSettingChange({ id: "b", before: { value: 1 }, after: { value: 2 } });
+    const later: LaterOwn = { by: "you", touched: [{ path: ["settings", "durationFrames"] }] };
+    recordSettingChange({ id: "a", before: { value: 1 }, after: { value: 2 } }, async () => ({
+      laterOwn: later,
+    }));
     const r = await undoSetting();
     expect(r.skipped).toEqual(["a"]);
-    expect(r.laterOwn).toEqual(["a"]);
+    expect(r.laterOwn?.get("a")).toEqual(later);
     expect(held.get("a")).toBe(2);
+    expect(held.get("b")).toBe(2);
+    expect(canUndoSetting()).toBe(true);
   });
 
   it("redo stops at an entry that can't be redone (an import): Ctrl+Shift+Z is off there, never skipping it", async () => {

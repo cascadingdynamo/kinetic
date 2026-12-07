@@ -199,7 +199,7 @@ export const settingsDialog = {
     note: "Said in the Settings window's footer when Ctrl+Z (or Undo) leaves settings alone because they were changed after the change made in Settings: their newer value is kept. {names} lists the settings' names, joined as the language joins a list (Language and Runs Kept); {count} is how many. An agent changed them after; {agent} is its name as the History shows it (Claude).",
   },
   "settings.undo.notUndone.extension": {
-    text: "{count, plural, one {{names} not undone: the extension “{extension}” changed it} other {{names} not undone: the extension “{extension}” changed them}}",
+    text: "{count, plural, one {{names} not undone: extension “{extension}” changed it after} other {{names} not undone: extension “{extension}” changed them after}}",
     slot: "toast",
     note: "Said in the Settings window's footer when Ctrl+Z (or Undo) leaves settings alone because they were changed after the change made in Settings: their newer value is kept. {names} lists the settings' names, joined as the language joins a list (Language and Runs Kept); {count} is how many. An extension changed them; {extension} is its id.",
   },
@@ -219,14 +219,74 @@ export const settingsDialog = {
     note: "Said in the Settings window's footer when Ctrl+Z (or Undo) leaves settings alone because they were changed after the change made in Settings: their newer value is kept. {names} lists the settings' names, joined as the language joins a list (Language and Runs Kept); {count} is how many. Another program (an editor, a sync tool) changed Kinetic's settings file; {file} is its file name, shown as is (settings.json, machine.json). Owner's wording.",
   },
   "settings.undo.notUndone.then": {
-    text: "{all}. {next}",
+    text: "{all}; {next}",
     slot: "toast",
-    note: "Joins two of the footer's 'not undone' sentences when Ctrl+Z left settings that different people or programs changed: {all} is the sentence (or sentences) so far, {next} the next one, each naming its settings and who changed them (Language not undone: you changed it in the main window. Runs Kept not undone: Claude changed it after). Keep the full stop and space between them, as the language writes sentences.",
+    note: "Joins two of the footer's 'not undone' (or, after Ctrl+Shift+Z, 'not redone') parts when the key left settings that different people or programs changed: {all} is the part (or parts) so far, {next} the next one, each naming its settings and who changed them (Language not undone: you changed it in the main window; Runs Kept not undone: Claude changed it after). The footer is one line with no final period: keep the semicolon and space between them, or the language's own mark that joins two clauses in one line.",
   },
   "settings.undo.notUndone.outside": {
     text: "{count, plural, one {{names} not undone: another program saved project.json} other {{names} not undone: another program saved project.json}}",
     slot: "toast",
     note: "Said in the Settings window's footer when Ctrl+Z (or Undo) leaves settings alone because they were changed after the change made in Settings: their newer value is kept. {names} lists the settings' names, joined as the language joins a list (Language and Runs Kept); {count} is how many. Another program saved project.json with them changed.",
+  },
+  "settings.undo.notUndone.laterMain": {
+    text: "{names} not undone: you then changed {values} in the main window",
+    slot: "toast",
+    note: "Said in the Settings window's footer when Ctrl+Z (or Undo) leaves a Video setting changed in Settings as it is: undoing it would also take back a later change of yours (a frame rate's undo reaches every timing value, such as Length or a clip's timing), so nothing is undone by that key press and the change stays on Settings' list until that later change is undone. {names} lists the settings' names (Frame Rate). {values} names what the later change changed, joined as a list (Length and Timing of “Title”). You made that change in the main window.",
+  },
+  "settings.undo.notUndone.laterSettings": {
+    text: "{names} not undone: you then changed {values} in Settings",
+    slot: "toast",
+    note: "Said in the Settings window's footer when Ctrl+Z (or Undo) leaves a Video setting changed in Settings as it is: undoing it would also take back a later change of yours (a frame rate's undo reaches every timing value, such as Length or a clip's timing), so nothing is undone by that key press and the change stays on Settings' list until that later change is undone. {names} lists the settings' names (Frame Rate). {values} names what the later change changed, joined as a list (Length and Timing of “Title”). You made that change in the Settings window itself (\"Settings\" is the window's name).",
+  },
+  "settings.undo.notUndone.laterExtension": {
+    text: "{names} not undone: extension “{extension}” then set {values}",
+    slot: "toast",
+    note: "Said in the Settings window's footer when Ctrl+Z (or Undo) leaves a Video setting changed in Settings as it is: undoing it would also take back a later change of yours (a frame rate's undo reaches every timing value, such as Length or a clip's timing), so nothing is undone by that key press and the change stays on Settings' list until that later change is undone. {names} lists the settings' names (Frame Rate). {values} names what the later change changed, joined as a list (Length and Timing of “Title”). An extension action you started made that change; {extension} is the extension's id.",
+  },
+  "settings.redo.notRedone": {
+    text: "{count, plural, one {{names} not redone: it was changed after your undo here} other {{names} not redone: they were changed after your undo here}}",
+    slot: "toast",
+    note: "Said in the Settings window's footer when Ctrl+Shift+Z (Redo) leaves settings alone because they were changed after the change made in Settings was undone there: their newer value is kept. {names} lists the settings' names, joined as the language joins a list (Language and Runs Kept); {count} is how many. The last resort, when the app can't tell who changed them; \"here\" is the Settings window.",
+  },
+  "settings.redo.notRedone.main": {
+    text: "{count, plural, one {{names} not redone: you changed it in the main window} other {{names} not redone: you changed them in the main window}}",
+    slot: "toast",
+    note: "Said in the Settings window's footer when Ctrl+Shift+Z (Redo) leaves settings alone because they were changed after the change made in Settings was undone there: their newer value is kept. {names} lists the settings' names, joined as the language joins a list (Language and Runs Kept); {count} is how many. You changed them in the main window.",
+  },
+  "settings.redo.notRedone.undid": {
+    text: "{count, plural, one {{names} not redone: you undid it in the main window} other {{names} not redone: you undid them in the main window}}",
+    slot: "toast",
+    note: "Said in the Settings window's footer when Ctrl+Shift+Z (Redo) leaves settings alone because they were changed after the change made in Settings was undone there: their newer value is kept. {names} lists the settings' names, joined as the language joins a list (Language and Runs Kept); {count} is how many. You undid a change to them in the main window (its Ctrl+Z or the History).",
+  },
+  "settings.redo.notRedone.agent": {
+    text: "{count, plural, one {{names} not redone: {agent} changed it after} other {{names} not redone: {agent} changed them after}}",
+    slot: "toast",
+    note: "Said in the Settings window's footer when Ctrl+Shift+Z (Redo) leaves settings alone because they were changed after the change made in Settings was undone there: their newer value is kept. {names} lists the settings' names, joined as the language joins a list (Language and Runs Kept); {count} is how many. An agent changed them after; {agent} is its name as the History shows it (Claude).",
+  },
+  "settings.redo.notRedone.extension": {
+    text: "{count, plural, one {{names} not redone: extension “{extension}” changed it after} other {{names} not redone: extension “{extension}” changed them after}}",
+    slot: "toast",
+    note: "Said in the Settings window's footer when Ctrl+Shift+Z (Redo) leaves settings alone because they were changed after the change made in Settings was undone there: their newer value is kept. {names} lists the settings' names, joined as the language joins a list (Language and Runs Kept); {count} is how many. An extension changed them; {extension} is its id.",
+  },
+  "settings.redo.notRedone.import": {
+    text: "{count, plural, one {{names} not redone: an import in the main window changed it} other {{names} not redone: an import in the main window changed them}}",
+    slot: "toast",
+    note: "Said in the Settings window's footer when Ctrl+Shift+Z (Redo) leaves settings alone because they were changed after the change made in Settings was undone there: their newer value is kept. {names} lists the settings' names, joined as the language joins a list (Language and Runs Kept); {count} is how many. An import of settings run from the main window (Import Settings…) changed them.",
+  },
+  "settings.redo.notRedone.importUndo": {
+    text: "{count, plural, one {{names} not redone: you undid an import in the main window} other {{names} not redone: you undid an import in the main window}}",
+    slot: "toast",
+    note: "Said in the Settings window's footer when Ctrl+Shift+Z (Redo) leaves settings alone because they were changed after the change made in Settings was undone there: their newer value is kept. {names} lists the settings' names, joined as the language joins a list (Language and Runs Kept); {count} is how many. The Undo of a settings import, run from the main window, put them back to how they were before it.",
+  },
+  "settings.redo.notRedone.file": {
+    text: "{count, plural, one {{names} not redone: another program changed {file}} other {{names} not redone: another program changed {file}}}",
+    slot: "toast",
+    note: "Said in the Settings window's footer when Ctrl+Shift+Z (Redo) leaves settings alone because they were changed after the change made in Settings was undone there: their newer value is kept. {names} lists the settings' names, joined as the language joins a list (Language and Runs Kept); {count} is how many. Another program (an editor, a sync tool) changed Kinetic's settings file; {file} is its file name, shown as is (settings.json, machine.json).",
+  },
+  "settings.redo.notRedone.outside": {
+    text: "{count, plural, one {{names} not redone: another program saved project.json} other {{names} not redone: another program saved project.json}}",
+    slot: "toast",
+    note: "Said in the Settings window's footer when Ctrl+Shift+Z (Redo) leaves settings alone because they were changed after the change made in Settings was undone there: their newer value is kept. {names} lists the settings' names, joined as the language joins a list (Language and Runs Kept); {count} is how many. Another program saved project.json with them changed.",
   },
   "settings.restart.failed": {
     text: "Couldn't save before restarting, so Kinetic is still running",

@@ -22,7 +22,7 @@ import { carryWindow, runningInWindow } from "../window-scope.js";
 import { sayDone, sayFailed, undoAndSay } from "./feedback.js";
 import { askMainToWrite, listSettings, settleSettings } from "./registry.js";
 import { restartAfterwards } from "./restart.js";
-import { recordSettingChange, snapOf, undoSettingEntry } from "./undo.js";
+import { type OwnWay, recordSettingChange, snapOf, undoSettingEntry } from "./undo.js";
 import { SETTINGS_WINDOW } from "./window-key.js";
 
 const RESTORE_FAILED: SettingsFileProblem = { key: "settings.import.restoreFailed" };
@@ -113,20 +113,25 @@ function report(r: ImportResult): void {
   writeLines(lines);
 }
 
-/** Undo of one import: puts back what it changed, except settings changed since (kept, listed). */
-async function undoImport(r: ImportResult): Promise<void> {
+/** Undo of one import: puts back what it changed, except settings changed since (kept, listed).
+    Answers "kept" when the restore failed (said), so Settings' undo keeps its entry to try again
+    (re-review minor 3), else "done". */
+async function undoImport(r: ImportResult): Promise<OwnWay> {
   const back = carryWindow();
   let left: readonly string[];
   try {
-    // main's changes are this undo's, named so by Settings' undo (`askMainToWrite`)
-    ({ left } = await askMainToWrite(
-      r.previous.map((p) => p.id),
-      "importUndo",
-      () => window.kinetic.settings.restore(r.previous),
+    // main's changes are this undo's, named so by Settings' undo (`askMainToWrite`), asked in
+    // the window the undo ran in
+    ({ left } = await back(() =>
+      askMainToWrite(
+        r.previous.map((p) => p.id),
+        "importUndo",
+        () => window.kinetic.settings.restore(r.previous),
+      ),
     ));
   } catch {
     back(() => sayFailed(settingsFileParts(RESTORE_FAILED)));
-    return;
+    return "kept";
   }
   writeLines(
     left.map((id) => ({
@@ -142,6 +147,7 @@ async function undoImport(r: ImportResult): Promise<void> {
       "info",
     ),
   );
+  return "done";
 }
 
 /** How an applied import went, to say (with Undo when anything changed), and whether it changed
@@ -161,7 +167,12 @@ async function importOutcome(
   await settleSettings();
   if (r.previous.length === 0)
     return { changed: false, say: () => back(() => sayDone(t("settings.import.none"), "warn")) };
-  const undo = { label: t("settings.import.undo"), run: () => undoImport(r) };
+  const undo = {
+    label: t("settings.import.undo"),
+    run: async (): Promise<void> => {
+      await undoImport(r);
+    },
+  };
   // run in Settings' window: one entry of its undo, whose Ctrl+Z and footer Undo are the same
   // (review I3); main's restore is its way back
   if (back(() => runningInWindow()) === SETTINGS_WINDOW) {
@@ -222,8 +233,12 @@ export async function importSettingsFromFile(): Promise<void> {
       // whether it changed anything (stale, refused or nothing usable: no, so nothing restarts)
       // and what to say, once the question (if any) has closed
       const apply = async (): Promise<{ changed: boolean; say: () => void }> => {
-        const answer = await askMainToWrite(current.changes, "import", () =>
-          window.kinetic.settings.importApply(token),
+        // asked in the window the import ran in: past the file chooser's wait, only `back`
+        // still knows it (re-review minor 2)
+        const answer = await back(() =>
+          askMainToWrite(current.changes, "import", () =>
+            window.kinetic.settings.importApply(token),
+          ),
         );
         if ("stale" in answer) {
           next.stale = answer.stale;

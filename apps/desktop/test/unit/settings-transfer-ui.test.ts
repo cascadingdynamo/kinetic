@@ -23,11 +23,19 @@ vi.mock("../../src/ui/look/kit/confirm.js", async (original) => ({
 }));
 /** What waits for a restart, by id (the registry's own needs main's start values). */
 let waiting: string[] = [];
+/** The window each ask of main to write was made in (`askMainToWrite`), with what for. */
+const askedFrom: [string, string | undefined][] = [];
+/** This test's fresh window scope (the one the modules under test use). */
+let scope: typeof import("../../src/ui/window-scope.js") | undefined;
 vi.mock("../../src/ui/settings/registry.js", async (original) => {
   const real = await original<typeof import("../../src/ui/settings/registry.js")>();
   return {
     ...real,
     restartPending: () => real.listSettings().filter((d) => waiting.includes(d.id)),
+    askMainToWrite: ((ids, by, run) => {
+      askedFrom.push([by, scope?.runningInWindow()]);
+      return real.askMainToWrite(ids, by, run);
+    }) as typeof real.askMainToWrite,
   };
 });
 /** The box the question's mock answers with (the kit's own order runs: action, follow-up, then
@@ -43,6 +51,7 @@ const bridge = {
 
 beforeEach(async () => {
   for (const f of Object.values(bridge)) f.mockReset();
+  askedFrom.length = 0;
   bridge.importDrop.mockResolvedValue(undefined);
   diag.mockReset();
   ask.mockReset();
@@ -64,6 +73,7 @@ beforeEach(async () => {
   });
   vi.resetModules();
   transfer = await import("../../src/ui/settings/transfer.js");
+  scope = await import("../../src/ui/window-scope.js");
   store = await import("../../src/ui/store.js");
   log = await import("../../src/ui/output/log.js");
 });
@@ -369,6 +379,37 @@ describe("run from the open Settings dialog", () => {
       off();
     }
     expect(toasts()).toEqual([]);
+  });
+
+  it("an import run in Settings is recorded as Settings' (re-review minor 2)", async () => {
+    const { off } = await listen();
+    give(result({ applied: ["kinetic.appearance.uiScale"], previous }));
+    try {
+      await inSettings(() => transfer.importSettingsFromFile());
+      expect(askedFrom).toEqual([["import", "settings"]]);
+    } finally {
+      off();
+    }
+  });
+
+  it("an import's undo that fails keeps its entry: Ctrl+Z tries it again (re-review minor 3)", async () => {
+    const { off } = await listen();
+    const u = await import("../../src/ui/settings/undo.js");
+    const fb = await import("../../src/ui/settings/feedback.js");
+    give(result({ applied: ["kinetic.appearance.uiScale"], previous }));
+    try {
+      await inSettings(() => transfer.importSettingsFromFile());
+      bridge.restore.mockRejectedValueOnce(new Error("disk full"));
+      await inSettings(() => fb.undoSettings());
+      expect(u.canUndoSetting()).toBe(true);
+      bridge.restore.mockResolvedValue({ left: [] });
+      await inSettings(() => fb.undoSettings());
+      expect(bridge.restore).toHaveBeenCalledTimes(2);
+      expect(u.canUndoSetting()).toBe(false);
+    } finally {
+      u.clearSettingsUndo();
+      off();
+    }
   });
 
   it("an export and a refused file: the footer, in two sentences for the problem", async () => {

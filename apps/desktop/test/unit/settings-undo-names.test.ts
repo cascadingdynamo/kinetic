@@ -90,7 +90,7 @@ describe("who changed a user setting since Settings' change (review I3)", () => 
     await changeInSettings();
     await setValue(ID, false, "extension:grid");
     await undoSettings();
-    expect(said()).toEqual(["Language not undone: the extension “grid” changed it"]);
+    expect(said()).toEqual(["Language not undone: extension “grid” changed it after"]);
   });
 
   it("another program changed settings.json: named so (the owner's wording)", async () => {
@@ -127,7 +127,7 @@ describe("who changed a user setting since Settings' change (review I3)", () => 
     await setValue(OTHER, false, "agent:Claude");
     await undoSettings();
     expect(said()).toEqual([
-      "Interface Size not undone: Claude changed it after. Language not undone: you changed it in the main window",
+      "Interface Size not undone: Claude changed it after; Language not undone: you changed it in the main window",
     ]);
   });
 

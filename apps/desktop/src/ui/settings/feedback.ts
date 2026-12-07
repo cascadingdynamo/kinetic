@@ -16,7 +16,8 @@ import { ipcMessage } from "../../shared/project-error.js";
 import { projectWriteParts, projectWriteProblemOf } from "../../shared/project-write.js";
 import type { AnySettingDef } from "../../shared/settings/types.js";
 import { listText, t, type UiText, userText } from "../../shared/strings/index.js";
-import { agentOf, type ChangeBy, lastChangeTo } from "../history.js";
+import { agentOf, type ChangeBy, historyNames, type LaterOwn, lastChangeTo } from "../history.js";
+import { valuesText } from "../history-names.js";
 import { useStore } from "../store.js";
 import { carryWindow, MAIN_WINDOW, runningInWindow } from "../window-scope.js";
 import { SettingDeclined } from "./guards.js";
@@ -34,10 +35,12 @@ import {
   redoSetting,
   type SettingsUndoEntry,
   type Skipped,
+  undoFactNameAt,
   undoFactOf,
   undoSetting,
   undoSettingEntry,
 } from "./undo.js";
+import { SETTINGS_WINDOW } from "./window-key.js";
 
 const toast = (...args: Parameters<ReturnType<typeof useStore.getState>["toast"]>) =>
   useStore.getState().toast(...args);
@@ -229,7 +232,26 @@ type Changer =
   | { kind: "outside" }
   | { kind: "import" }
   | { kind: "importUndo" }
-  | { kind: "file"; file: string };
+  | { kind: "file"; file: string }
+  /** A later change of yours in the way of an undo (re-review I8): what it changed, where, and
+      the extension whose action it was, if one. */
+  | { kind: "laterOwn"; values: string; in: "main" | "settings"; extension?: string };
+
+/** The changer a later change of yours in the way names (`Skipped.laterOwn`). */
+function changerOfLaterOwn(later: LaterOwn): Changer {
+  const values = valuesText(later.touched, historyNames(), (v) =>
+    "path" in v && v.clip === undefined ? undoFactNameAt(v.path) : undefined,
+  );
+  const extension = later.by.startsWith("extension:")
+    ? later.by.slice("extension:".length)
+    : undefined;
+  return {
+    kind: "laterOwn",
+    values,
+    in: later.window === SETTINGS_WINDOW ? "settings" : "main",
+    ...(extension !== undefined ? { extension } : {}),
+  };
+}
 
 const changerOf = (by: ChangeBy, undone: boolean): Changer | undefined => {
   if (undone) return { kind: "undid" };
@@ -273,9 +295,46 @@ function changerOfSetting(
   return w && changerOfWriter(w);
 }
 
-/** The footer's words for `names` left alone, naming who changed them. */
+/** The footer's words for `names` a redo left alone, naming who changed them. */
+function notRedoneText(count: number, names: string, who: Changer | undefined): UiText<"toast"> {
+  switch (who?.kind) {
+    case "main":
+      return t("settings.redo.notRedone.main", { count, names });
+    case "undid":
+      return t("settings.redo.notRedone.undid", { count, names });
+    case "agent":
+      return t("settings.redo.notRedone.agent", { count, names, agent: userText(who.name) });
+    case "extension":
+      return t("settings.redo.notRedone.extension", { count, names, extension: userText(who.id) });
+    case "outside":
+      return t("settings.redo.notRedone.outside", { count, names });
+    case "import":
+      return t("settings.redo.notRedone.import", { count, names });
+    case "importUndo":
+      return t("settings.redo.notRedone.importUndo", { count, names });
+    case "file":
+      return t("settings.redo.notRedone.file", { count, names, file: userText(who.file) });
+    default:
+      // a later change of yours is in the way of an undo only
+      return t("settings.redo.notRedone", { count, names });
+  }
+}
+
+/** The footer's words for `names` an undo left alone, naming who changed them. */
 function notUndoneText(count: number, names: string, who: Changer | undefined): UiText<"toast"> {
   switch (who?.kind) {
+    case "laterOwn": {
+      const values = userText(who.values);
+      if (who.extension !== undefined)
+        return t("settings.undo.notUndone.laterExtension", {
+          names,
+          values,
+          extension: userText(who.extension),
+        });
+      return who.in === "settings"
+        ? t("settings.undo.notUndone.laterSettings", { names, values })
+        : t("settings.undo.notUndone.laterMain", { names, values });
+    }
     case "main":
       return t("settings.undo.notUndone.main", { count, names });
     case "undid":
@@ -298,32 +357,33 @@ function notUndoneText(count: number, names: string, who: Changer | undefined): 
 }
 
 /**
- * Runs an undo or redo of Settings' list and says, in the window it ran in, which settings it
- * left because they were changed after, and by whom (review I3): one sentence per actor, in the
- * order the settings were left (the owner's wording, 2026-12-07: name each setting's actor).
+ * Runs an undo or redo (`dir`) of Settings' list and says, in the window it ran in, which settings
+ * it left because they were changed after, and by whom (review I3): one part per actor, in the
+ * order the settings were left, on one line (the owner's wording, 2026-12-07: name each setting's
+ * actor). A later change of yours in the way of an undo is named by what it changed (I8).
  */
-export async function undoAndSay(run: () => Promise<Skipped>): Promise<void> {
+export async function undoAndSay(
+  run: () => Promise<Skipped>,
+  dir: "undo" | "redo" = "undo",
+): Promise<void> {
   const back = carryWindow();
   const { skipped, since, laterOwn } = await run();
   if (skipped.length === 0) return;
   const byId = new Map(listSettings().map((d) => [d.id, d]));
-  const own = new Set(laterOwn);
   const groups = new Map<string, { who: Changer | undefined; ids: string[] }>();
   for (const id of skipped) {
-    const who: Changer | undefined = own.has(id)
-      ? { kind: "main" }
+    const later = laterOwn?.get(id);
+    const who: Changer | undefined = later
+      ? changerOfLaterOwn(later)
       : changerOfSetting(id, byId.get(id)?.scope, since?.get(id));
     const key = JSON.stringify(who ?? null);
     const g = groups.get(key);
     if (g) g.ids.push(id);
     else groups.set(key, { who, ids: [id] });
   }
+  const textOf = dir === "redo" ? notRedoneText : notUndoneText;
   const lines = [...groups.values()].map((g) =>
-    notUndoneText(
-      g.ids.length,
-      listText(g.ids.map((id) => nameOfSkipped(id, byId.get(id)))),
-      g.who,
-    ),
+    textOf(g.ids.length, listText(g.ids.map((id) => nameOfSkipped(id, byId.get(id)))), g.who),
   );
   const [first, ...rest] = lines;
   if (first === undefined) return;
@@ -340,4 +400,4 @@ function nameOfSkipped(id: string, def: AnySettingDef | undefined): string {
 /** Ctrl+Z in Settings' window. */
 export const undoSettings = (): Promise<void> => undoAndSay(undoSetting);
 /** Ctrl+Shift+Z (and Ctrl+Y) in Settings' window. */
-export const redoSettings = (): Promise<void> => undoAndSay(redoSetting);
+export const redoSettings = (): Promise<void> => undoAndSay(redoSetting, "redo");

@@ -38,7 +38,8 @@ export function WindowFrame({
   useEffect(() => {
     trackFocusModality(win);
     trackKeystrokes(win);
-    // a press in an extension's popped-out panel starts its work as the user's (user-action.ts)
+    // where the last press landed, in every window (user-action.ts); a press in a popped-out
+    // window counts once its own activation is read there too (#316, Release B)
     listenForUserInput(win);
     return installKeyHandler(win, windowKey);
   }, [win, windowKey]);

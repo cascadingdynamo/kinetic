@@ -13,7 +13,9 @@
  * 2. the page has transient user activation (`navigator.userActivation.isActive`, which script
  *    can't fake) and the last trusted pointer or key press landed inside the owner's own UI (its
  *    panels, status items and Inspector sections, whose roots name their ids: `OWNED_ROOTS`): a
- *    click or typing in its own panel.
+ *    click or typing in its own panel. The activation read is the main window's: Chromium keeps it
+ *    per window, so a press in a popped-out window doesn't count yet (#316, before panels can pop
+ *    out in Release B; only Settings pops out now, which holds no extension UI).
  * Never inside a host callback (activation, `appliesTo`, a `subscribe` callback): the flag is set
  * for the callback's synchronous run. Work a callback continues after an await is judged by 1 and
  * 2 alone; a background edit that happens during the user's own click in the extension's panel
@@ -76,6 +78,8 @@ export function listenForUserInput(win: Pick<Window, "addEventListener"> | undef
   win.addEventListener("keydown", noteUserInput, true);
 }
 
+/** The main window's transient activation (`globalThis` is main's page): not a popped-out
+    window's (#316). */
 const activationActive = (): boolean =>
   (globalThis.navigator as { userActivation?: { isActive?: boolean } } | undefined)?.userActivation
     ?.isActive === true;

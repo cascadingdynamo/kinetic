@@ -462,7 +462,109 @@ describe("Settings' undo and redo of a Video edit (re-review I5–I7, minors)", 
       expect(asked).not.toHaveBeenCalled();
       expect(onDisk().fps).toBe(25);
       expect(onDisk().durationFrames).toBe(200);
-      expect(said()).toEqual(["Frame Rate not undone: you changed it in the main window"]);
+      expect(said()).toEqual(["Frame Rate not undone: you then changed Length in the main window"]);
+    } finally {
+      off();
+    }
+  });
+
+  /** A registry setting `x` in a fake store, changed in Settings. */
+  const fakeX = () => {
+    const box = { x: 1 };
+    const off = u.setSettingStore({
+      snap: (id) => (id === "x" ? { value: box.x } : undefined),
+      set: async (_id, v) => {
+        box.x = v as number;
+      },
+      reset: async () => {},
+    });
+    return { box, off };
+  };
+
+  it("I8: your later change in main stops that Ctrl+Z: nothing older is undone, the entry stays", async () => {
+    const { box, off } = fakeX();
+    try {
+      await u.recordAction(["x"], async () => {
+        box.x = 2;
+      });
+      await video.setVideoValue("fps", 25);
+      await h.applyBatch([{ type: "updateSettings", payload: { durationFrames: 200 } }], {
+        by: "you",
+      });
+      await fb.undoSettings();
+      expect(onDisk().fps).toBe(25);
+      expect(box.x).toBe(2);
+      expect(u.canUndoSetting()).toBe(true);
+      expect(said()).toEqual(["Frame Rate not undone: you then changed Length in the main window"]);
+      // main's Ctrl+Z of the Length edit: Settings' Ctrl+Z undoes the frame rate again
+      await h.undo();
+      await fb.undoSettings();
+      expect(onDisk().fps).toBe(30);
+      expect(box.x).toBe(2);
+    } finally {
+      off();
+    }
+  });
+
+  it("I8: an extension action you started is named as that extension's", async () => {
+    await video.setVideoValue("fps", 25);
+    await h.applyBatch([{ type: "updateSettings", payload: { durationFrames: 200 } }], {
+      by: "extension:grid",
+      track: "you",
+    });
+    await fb.undoSettings();
+    expect(onDisk().fps).toBe(25);
+    expect(said()).toEqual(["Frame Rate not undone: extension “grid” then set Length"]);
+  });
+
+  it("I8: a later change of yours made in Settings is named as made there", async () => {
+    const { inSettings } = await import("../../src/ui/settings/window-key.js");
+    await inSettings(() => video.setVideoValue("fps", 25));
+    await inSettings(() => video.setVideoValue("durationFrames", 200));
+    // an agent changes the length after: Settings' undo leaves the length, then meets the frame
+    // rate, whose undo would take back the length edit made in Settings too
+    await h.applyBatch([{ type: "updateSettings", payload: { durationFrames: 250 } }], {
+      by: "agent:Claude",
+    });
+    await fb.undoSettings();
+    expect(onDisk().fps).toBe(25);
+    expect(said()).toEqual([
+      "Length not undone: Claude changed it after; Frame Rate not undone: you then changed Length in Settings",
+    ]);
+  });
+
+  it("re-review minor 1: a redo says what it didn't redo in redo words", async () => {
+    await video.setVideoValue("width", 1280);
+    await fb.undoSettings();
+    await h.applyBatch([{ type: "updateSettings", payload: { width: 640 } }], {
+      by: "agent:Claude",
+    });
+    await fb.redoSettings();
+    expect(onDisk().width).toBe(640);
+    expect(said()).toEqual(["Width not redone: Claude changed it after"]);
+  });
+
+  it("re-review minor 1: a redo that can't redo its Video entry stops there, even while busy", async () => {
+    const { box, off } = fakeX();
+    try {
+      await video.setVideoValue("width", 1280);
+      await u.recordAction(["x"], async () => {
+        box.x = 2;
+      });
+      await u.undoSetting();
+      await u.undoSetting();
+      expect([onDisk().width, box.x]).toEqual([1920, 1]);
+      // the width is the next redo; a new change in main ends the history's redo of it
+      await h.applyBatch([{ type: "updateSettings", payload: { height: 720 } }], { by: "you" });
+      // pressed while something still lands: the key runs, and must stop at the width
+      let land: () => void = () => {};
+      const landing = u.recordAction(["y"], () => new Promise<void>((r) => (land = r)));
+      expect(u.canRedoSetting()).toBe(true);
+      const redo = u.redoSetting();
+      land();
+      await landing;
+      await redo;
+      expect(box.x).toBe(1);
     } finally {
       off();
     }

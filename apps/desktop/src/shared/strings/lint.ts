@@ -599,7 +599,7 @@ export const LINT_OPT_OUTS: LintOptOuts = {
   "settings.undo.notUndone.then": {
     rule: "no-words",
     reason:
-      "Only joins two of the Settings footer's reviewed 'not undone' sentences when different actors changed the settings it left (owner, 2026-12-07: name each); a language can change the stop.",
+      "Only joins two of the Settings footer's reviewed 'not undone' or 'not redone' parts into one line when different actors changed the settings it left (owner, 2026-12-07: name each); a language can change the mark.",
   },
   "app.error.toast": {
     rule: "no-words",

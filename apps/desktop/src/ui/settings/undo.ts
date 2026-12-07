@@ -8,6 +8,10 @@
  *   `before`). A setting changed since (from main, by an agent, by main's Ctrl+Z on a project
  *   setting) keeps its newer value; an entry left with none is dropped and the undo goes on to the
  *   next one. What was skipped is answered (`skipped`), for the caller to say.
+ * - A Video edit whose undo would take back a later change of yours too (an edit since, in main or
+ *   here, or an extension action you started; a frame rate's undo reaches every timing value)
+ *   still holds its value: that undo stops there, undoes nothing else, and keeps the entry, which
+ *   works again once that change is undone (re-review I8). A redo stops at an entry it can't redo, never going on past it.
  * - An undo writes `before` back, a value or nothing stored (a reset): a project setting's undo is
  *   one more project edit, so main's Ctrl+Z keeps working on the one history. An entry with its
  *   own way back (an import: main's restore) uses that instead and can't be redone.
@@ -20,10 +24,17 @@
  *
  * A text field keeps its own Ctrl+Z (the key handler leaves text entry alone).
  */
-import { type EntryStep, historyClock } from "../history.js";
+import { type EntryStep, historyClock, type LaterOwn } from "../history.js";
 import { useStore } from "../store.js";
 import { carryWindow } from "../window-scope.js";
 import { getValue, listSettings, resetValue, setValue, storedValue } from "./registry.js";
+
+/** The name of the value Settings' undo reads at `path` (a Video value's row name), if any. */
+export function undoFactNameAt(path: readonly string[]): string | undefined {
+  for (const f of facts.values())
+    if (f.path.length === path.length && f.path.every((p, i) => p === path[i])) return f.name();
+  return undefined;
+}
 
 /** Values Settings changes that are not registry settings (the project's Video settings): how
     each is read, by its id here. All are the open project's. */
@@ -85,8 +96,9 @@ export interface SettingsUndoEntry {
  * What an entry's own way back or forward did (the history's `EntryStep`): "done"; "kept": nothing
  * changed and the entry stays where it is, to be tried again (a question's Cancel, a refused
  * write: whoever refused said why; re-review I5); "gone": it can't any more, so the entry is left
- * as a setting changed elsewhere is; "laterOwn": a later change of yours in the main window is in
- * the way, so the value is left and that is said (I6).
+ * as a setting changed elsewhere is (a redo: it stays, and the redo stops there); `{ laterOwn }`:
+ * a later change of yours is in the way, so the value and the entry stay and that change is named
+ * (I6, re-review I8).
  */
 export type OwnWay = EntryStep;
 
@@ -359,8 +371,9 @@ export interface Skipped {
   skipped: readonly string[];
   /** For each skipped one, the history's clock when Settings' change of it landed (`since`). */
   since?: ReadonlyMap<string, number>;
-  /** The skipped ones a later change of yours in the main window held (`OwnWay` "laterOwn"). */
-  laterOwn?: readonly string[];
+  /** The skipped ones a later change of yours is in the way of, with that change (`OwnWay`
+      `{ laterOwn }`): their values still hold, and their entries stay. */
+  laterOwn?: ReadonlyMap<string, LaterOwn>;
 }
 
 /**
@@ -387,11 +400,11 @@ async function stepNow(
   await Promise.allSettled([...inFlight]);
   const skipped: string[] = [];
   const since = new Map<string, number>();
-  const laterOwn: string[] = [];
+  const laterOwn = new Map<string, LaterOwn>();
   const answer = (): Skipped => ({
     skipped,
     ...(since.size > 0 ? { since } : {}),
-    ...(laterOwn.length > 0 ? { laterOwn } : {}),
+    ...(laterOwn.size > 0 ? { laterOwn } : {}),
   });
   // the footer's Undo of one entry: only while it is still the newest, after the waits (m2)
   if (only && done.at(-1) !== current(only)) return answer();
@@ -407,11 +420,10 @@ async function stepNow(
     const ownWay = dir === "undo" ? e.undo : e.redo;
     const holds = (c: SettingChange) => same(snapOf(c.id), dir === "undo" ? c.after : c.before);
     const live = e.changes.filter(holds);
-    const skip = (cs: readonly SettingChange[], own = false) => {
+    const skip = (cs: readonly SettingChange[]) => {
       for (const c of cs) {
         skipped.push(c.id);
         if (e.since !== undefined) since.set(c.id, e.since);
-        if (own) laterOwn.push(c.id);
       }
     };
     skip(e.changes.filter((c) => !holds(c)));
@@ -440,11 +452,20 @@ async function stepNow(
     }
     if (ownWay) {
       const did = (await back(() => ownWay())) ?? "done";
-      // nothing changed (a question's Cancel, a refused write): the entry stays, to try again (I5)
-      if (did === "kept") break;
-      if (did === "gone" || did === "laterOwn") {
-        // left as a setting changed elsewhere is, and said (I6: your later change in main)
-        skip(live, did === "laterOwn");
+      // nothing changed (a question's Cancel, a refused write): the entry stays, to try again (I5);
+      // a redo that can't (a new change in main ended the history's redo) stops there too, as
+      // Ctrl+Shift+Z is off at it: a key pressed while something landed never skips it
+      if (did === "kept" || (did === "gone" && dir === "redo")) break;
+      if (typeof did === "object") {
+        // a later change of yours is in the way: the value is still this entry's, so it stays
+        // where it is, nothing older is undone in this press, and that change is named (I8)
+        skipped.push(...live.map((c) => c.id));
+        for (const c of live) laterOwn.set(c.id, did.laterOwn);
+        break;
+      }
+      if (did === "gone") {
+        // left as a setting changed elsewhere is
+        skip(live);
         settle(moved);
         if (moved.length > 0 || only) break;
         continue;

@@ -95,7 +95,7 @@ import { notifyAll } from "./listeners.js";
 import { appendOutput } from "./output/log.js";
 import { pageComponents, setPageComponents, subscribePageComponents } from "./page-components.js";
 import { allProblems, useStore } from "./store.js";
-import { carryWindow } from "./window-scope.js";
+import { carryWindow, runningInWindow } from "./window-scope.js";
 
 export type Unregister = () => void;
 
@@ -156,6 +156,9 @@ export interface Entry {
   /** Its last write's place among the writes (`Step`): what its calls were made for. */
   pos: Pos;
   merge?: string;
+  /** The window it was asked in (`runningInWindow`: Settings' for an edit made there); none: the
+      main window, or no window (an agent, a button of main). */
+  window?: string;
 }
 
 export interface BatchOptions {
@@ -374,6 +377,8 @@ interface Unsaved {
   shown: Pending;
   /** What names it, kept when it was kept (`namesBefore`; `shown.before` changes with reloads). */
   names?: unknown;
+  /** The window it was asked in (`Entry.window`). */
+  window?: string;
 }
 let unsaved: Unsaved[] = [];
 /** Kept changes Undo took back without a write (never written, so nothing on disk to undo),
@@ -651,6 +656,7 @@ function record(
   o: BatchOptions,
   at: number,
   before: unknown,
+  madeIn: string | undefined,
 ): void {
   const track = trackOfBatch(o);
   const last = undoStack(track).at(-1);
@@ -705,6 +711,7 @@ function record(
     seq: clock,
     pos: [clock, 0],
     ...(o.merge !== undefined ? { merge: o.merge } : {}),
+    ...(madeIn !== undefined ? { window: madeIn } : {}),
   });
   o.entry?.(id);
 }
@@ -853,6 +860,8 @@ function runBatch(calls: OperationCall[], o: BatchOptions, strict: boolean): Pro
   }
   const at = Date.now();
   const mine = era;
+  // read before any wait: who asked for it, and from which window (`Entry.window`)
+  const madeIn = runningInWindow();
   // shown now, in the same step that ends the gesture: the view never waits for the queue, and
   // never shows the document from before the drag between its last preview and its commit
   // (behind an undo or redo still queued, whose effect isn't known yet, it shows in turn)
@@ -864,7 +873,7 @@ function runBatch(calls: OperationCall[], o: BatchOptions, strict: boolean): Pro
       settle(shown, false);
       return { ok: false, refusal: shown.problem ? pageRefusal(shown.problem) : NO_PROJECT };
     }
-    const u: Unsaved = { calls, o, at, seq: clock, shown };
+    const u: Unsaved = { calls, o, at, seq: clock, shown, ...(madeIn ? { window: madeIn } : {}) };
     // a new change on a track ends that track's redo: the kept changes Undo took back too
     const track = trackOfBatch(o);
     undoneKept = undoneKept.filter((k) => trackOfBatch(k.o) !== track);
@@ -905,7 +914,7 @@ function runBatch(calls: OperationCall[], o: BatchOptions, strict: boolean): Pro
       return { ok: true, shown };
     }
     if (w.touched.length > 0) {
-      record(calls, w, o, at, shown.before);
+      record(calls, w, o, at, shown.before, madeIn);
       changed();
     }
     return { ok: true, shown, touched: w.touched };
@@ -1009,7 +1018,7 @@ async function saveUnsaved(mine: number, o: { say: boolean; ask: boolean }): Pro
       return false;
     }
     unsaved.shift();
-    if (w && w.touched.length > 0) record(u.calls, w, u.o, u.at, u.names);
+    if (w && w.touched.length > 0) record(u.calls, w, u.o, u.at, u.names, u.window);
     changed();
   }
   return false;
@@ -1870,19 +1879,34 @@ const sameIds = (a: readonly Entry[], b: readonly Entry[]): boolean =>
  * changed and the entry is as it was (the question's Cancel or its X, a refused or failed write, a
  * project opened meanwhile: the history said why where it had something to say); "gone": the
  * history can't (the entry is no longer there, already undone, or no longer the next redo);
- * "laterOwn": undoing it would take back a later change of its own track too (`undoEntry`, I6).
+ * `{ laterOwn }`: undoing it would take back a later change of its own track too, and nothing
+ * changed (`undoEntry`, I6, re-review I8): the newest such change, to name.
  */
-export type EntryStep = "done" | "kept" | "gone" | "laterOwn";
+export type EntryStep = "done" | "kept" | "gone" | { laterOwn: LaterOwn };
 
-/** Whether the plan `c` for `chosen` also undoes (or brings back) a change of `track` itself: a
+/** A later change of the same track in the way of an undo out of turn (`EntryStep`). */
+export interface LaterOwn {
+  /** Who made it: you, or an extension whose action you started. */
+  by: ChangeBy;
+  /** The window it was asked in (`Entry.window`). */
+  window?: string;
+  /** The values it changed. */
+  touched: readonly Touched[];
+}
+
+/** The newest change of `track` itself the plan `c` for `chosen` also undoes (or brings back): a
     later one, as only an undo of an older entry out of turn has (`undoEntry`). */
-const pullsOwnTrack = (track: Track, chosen: readonly Entry[], c: Closure): boolean =>
-  othersOf(c, chosen).some((e) => e.track === track);
+function laterOwnOf(track: Track, chosen: readonly Entry[], c: Closure): LaterOwn | undefined {
+  const own = othersOf(c, chosen).filter((e) => e.track === track);
+  const e = own.sort((a, b) => a.seq - b.seq).at(-1);
+  if (!e) return undefined;
+  return { by: e.by, touched: e.touched, ...(e.window !== undefined ? { window: e.window } : {}) };
+}
 
 /**
  * Undoes `chosen` (entries of `track`), asking first when the other track has to come along; the
  * question is asked in the window the undo was (`askedIn`). `leaveOwnLater`: when the plan would
- * take back a later change of `track` itself as well, it does nothing ("laterOwn") instead of
+ * take back a later change of `track` itself as well, it does nothing (`{ laterOwn }`) instead of
  * asking: the conflict question is only ever about the other track (re-review I6).
  */
 async function undoEntries(
@@ -1894,7 +1918,10 @@ async function undoEntries(
   let c = await pacedClosure(chosen);
   for (;;) {
     if (mine !== era) return "kept";
-    if (o.leaveOwnLater && pullsOwnTrack(track, chosen, c)) return "laterOwn";
+    if (o.leaveOwnLater) {
+      const later = laterOwnOf(track, chosen, c);
+      if (later) return { laterOwn: later };
+    }
     const q = conflictOf(track, chosen, c);
     if (!q) break;
     const mark = heard.length;
@@ -2387,6 +2414,9 @@ const pageDocNames = (): NameSource => ({
   components: pageComponents(),
 });
 let names: () => NameSource = pageDocNames;
+
+/** Where the history's messages read names from now: Settings' undo names a change with it. */
+export const historyNames = (): NameSource => names();
 
 /** Sets where the history's messages read names from (`ui/page-names.ts`). */
 export function setNameSource(fn: () => NameSource): Unregister {
