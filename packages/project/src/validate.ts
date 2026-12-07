@@ -12,6 +12,7 @@ import type { z } from "zod";
 import { assetUses } from "./asset-uses.js";
 import { eachKeyframeId } from "./keyframe-ids.js";
 import { migrate } from "./migrate.js";
+import { MUTED_CLIP_GONE } from "./muted.js";
 import { hasErrors, type Problem, type ProblemCode } from "./problems.js";
 import { CURRENT_SCHEMA_VERSION, type Modifier, type Project, projectSchema } from "./schema.js";
 
@@ -490,16 +491,28 @@ function validateOnce(
     }
   }
 
+  // muted checks whose clip is gone (a hand edit; removing a clip takes its entries out): one
+  // warning per clip, about that clip, whose Unmute takes them out (`goneClipTargets`)
+  const goneMutes = new Map<string, { checks: string[]; at: number }>();
   project.checks?.muted?.forEach((m, i) => {
-    if (!clipIds.has(m.clip)) {
-      add(
-        "warning",
-        "unknown-clip",
-        `Muted check "${m.check}" is for clip "${m.clip}", which is not in the project`,
-        ["checks", "muted", i, "clip"],
-      );
-    }
+    if (clipIds.has(m.clip)) return;
+    const g = goneMutes.get(m.clip) ?? { checks: [], at: i };
+    g.checks.push(`"${m.check}"`);
+    goneMutes.set(m.clip, g);
   });
+  for (const [clip, g] of goneMutes) {
+    const what =
+      g.checks.length === 1
+        ? `Muted check ${g.checks[0]} is`
+        : `Muted checks ${g.checks.join(", ")} are`;
+    add(
+      "warning",
+      MUTED_CLIP_GONE,
+      `${what} for clip "${clip}", which is not in the project`,
+      ["checks", "muted", g.at, "clip"],
+      clip,
+    );
+  }
 
   /**
    * Format v2: every keyframe has an id (a non-empty string) that no other keyframe in the project

@@ -725,17 +725,18 @@ Refused, for example, when:
 
 ## muteCheck
 
-Mutes one Live Checks result for one clip, with the reason (agents read it). Undo unmutes it.
+Mutes one Live Checks result for one clip, or one suggestion for one component file, with the reason (agents read it). Undo unmutes it.
 
-When to use it: To silence one warning or suggestion for one clip when it is intended, saying why: Live Checks stops counting and listing it, and kinetic validate marks it muted with the reason. An error is never muted (it still counts). unmuteCheck takes it back.
+When to use it: To silence one warning or suggestion when it is intended, saying why (an empty reason is refused): Live Checks stops counting and listing it, and kinetic validate marks it muted with the reason. Give clip for a check about a clip; give file for a suggestion about a component file that has no clip (such as literal-in-draw). An error is never muted (it still counts). unmuteCheck takes it back.
 
 To check the result (verify `none`): A muted check draws nothing differently: nothing to render.
 
 | Field | Type | Required | Meaning |
 |---|---|---|---|
-| `check` | text | yes | The id of the check (as Live Checks names it, like offscreen). |
-| `clip` | text | yes | The id of the clip. |
-| `reason` | text | yes | Why it is fine, in the user's words. |
+| `check` | text | yes | The id of the check, as kinetic validate names it (its code, like offscreen; an extension's check is <source id>/<code>). |
+| `clip` | text | no | The id of the clip (or give file). |
+| `file` | text | no | The component file, from the project folder, like "components/Title.ts" (or give clip). |
+| `reason` | text | yes | Why it is fine, in the user's words; not empty. |
 
 Example:
 
@@ -746,19 +747,22 @@ Example:
 Refused, for example, when:
 
 - it is already muted for that clip: `{"check":"offscreen","clip":"box","reason":"again"}` gives `Check "offscreen" is already muted for clip "box": unmuteCheck it first to give a new reason`
+- the reason is empty: `{"check":"offscreen","clip":"title","reason":" "}` gives `Bad muteCheck payload: reason must say why the check doesn't apply, in the user's words`
+- both clip and file are given: `{"check":"literal-in-draw","clip":"title","file":"components/Title.ts","reason":"the brand red"}` gives `Give clip (a check about a clip) or file (a suggestion about a component file), not both`
 
 ## unmuteCheck
 
-Unmutes a Live Checks result for a clip. Undo mutes it again with its reason.
+Unmutes a Live Checks result for a clip or a component file. Undo mutes it again with its reason.
 
-When to use it: To show a Live Checks result again that muteCheck silenced for a clip.
+When to use it: To show a Live Checks result again that muteCheck silenced for a clip or a component file, also one whose clip is gone.
 
 To check the result (verify `none`): A check draws nothing differently: nothing to render.
 
 | Field | Type | Required | Meaning |
 |---|---|---|---|
 | `check` | text | yes | The id of the check. |
-| `clip` | text | yes | The id of the clip. |
+| `clip` | text | no | The id of the clip (or give file). |
+| `file` | text | no | The component file it was muted for, like "components/Title.ts" (or give clip). |
 
 Example:
 

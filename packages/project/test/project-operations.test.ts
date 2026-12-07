@@ -370,6 +370,17 @@ describeOperation(muteCheck, {
       payload: { check: "tiny-text", clip: "c3", reason: "a credit line" },
       check: (after) => expect(mutedOf(after)).toHaveLength(1),
     },
+    {
+      name: "a suggestion for a component file (its own list, made last)",
+      doc,
+      payload: { check: "literal-in-draw", file: "components/Title.ts", reason: "the brand red" },
+      check: (after) => {
+        expect((after.checks as Obj).mutedFiles).toEqual([
+          { check: "literal-in-draw", file: "components/Title.ts", reason: "the brand red" },
+        ]);
+        expect(mutedOf(after)).toEqual(mutedOf(doc()));
+      },
+    },
   ],
   refuses: [
     {
@@ -385,6 +396,30 @@ describeOperation(muteCheck, {
       problem: /clip "zz"/,
     },
     { name: "no check id", doc, payload: { check: "", clip: "c1", reason: "x" }, problem: /check/ },
+    {
+      name: "an empty reason",
+      doc,
+      payload: { check: "offscreen", clip: "c2", reason: "  " },
+      problem: /reason must say why/,
+    },
+    {
+      name: "both a clip and a file",
+      doc,
+      payload: { check: "offscreen", clip: "c2", file: "components/A.ts", reason: "x" },
+      problem: /not both/,
+    },
+    {
+      name: "neither a clip nor a file",
+      doc,
+      payload: { check: "offscreen", reason: "x" },
+      problem: /Give clip/,
+    },
+    {
+      name: "a file outside the components folder",
+      doc,
+      payload: { check: "literal-in-draw", file: "../x/Title.ts", reason: "x" },
+      problem: /component file/,
+    },
   ],
 });
 
@@ -405,6 +440,18 @@ describeOperation(unmuteCheck, {
       },
       payload: { check: "offscreen", clip: "c1" },
       check: (after) => expect(mutedOf(after)?.map((m) => m.check)).toEqual(["tiny-text"]),
+    },
+    {
+      name: "a suggestion muted for a file (its list goes, the clip list stays)",
+      doc: () => {
+        const d = doc();
+        (d.checks as Obj).mutedFiles = [
+          { check: "literal-in-draw", file: "components/Title.ts", reason: "r" },
+        ];
+        return d;
+      },
+      payload: { check: "literal-in-draw", file: "components/Title.ts" },
+      check: (after) => expect(after.checks).toEqual(doc().checks),
     },
   ],
   refuses: [

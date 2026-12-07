@@ -117,6 +117,9 @@ export interface ApiCheck {
       `code` can be muted for that clip (saved in project.json with the user's reason; a muted one
       is left out of the counts and the list); "Selected Clips Only" shows it with its clip. */
   readonly clip?: string;
+  /** Since 0.7.0: the project file it is about, from the project folder ("components/Title.ts").
+      A suggestion with a file and a `code` but no clip can be muted for that file. */
+  readonly file?: string;
   /** Since 0.7.0: what it checks, for Live Checks' filter: the project's data and files
       ("project", the default), code ("code"), or how the video looks and reads ("design"). */
   readonly kind?: ApiCheckKind;

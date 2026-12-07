@@ -1,10 +1,12 @@
 /**
- * Mute Check (#15): asks why a Live Checks result doesn't apply to its clip, then mutes it with
- * that reason: the `muteCheck` operation, one undoable entry, saved in project.json where agents
- * read it. A reason is required (it is what an agent reads to leave the clip alone). No toast:
- * the row leaving the list and the counts going down say it happened; Undo takes it back.
+ * Mute (#15): asks why a Live Checks result doesn't apply to its clip (or a suggestion to its
+ * component file), then mutes it with that reason: the `muteCheck` operation, one undoable entry,
+ * saved in project.json where agents read it. A reason is required (it is what an agent reads to
+ * leave the clip alone; the operation refuses an empty one too). The title is the row button's
+ * words without the ellipsis. No toast: the row leaving the list and the counts going down say it
+ * happened; Undo takes it back.
  */
-import { canMute } from "@kinetic/project";
+import type { MuteTarget } from "@kinetic/project";
 import { useEffect, useId, useState } from "react";
 import { t, userText } from "../../shared/strings/index.js";
 import type { CheckEntry } from "../checks/registry.js";
@@ -20,13 +22,24 @@ const focusReason = () =>
     document.querySelector<HTMLInputElement>("[data-mute-check] input")?.focus(),
   );
 
+/** The dialog's title: the row button's words (`muteWords`) without the ellipsis. */
+function titleOf(m: MuteTarget) {
+  const check = userText(m.check);
+  return "clip" in m
+    ? t("checks.mute.titleClip", { check, clip: userText(m.clip) })
+    : t("checks.mute.titleFile", { check, file: userText(m.file) });
+}
+
 export function MuteCheckDialog({
   entry,
   onClose,
+  onMuted,
 }: {
   /** The check to mute (open while set). */
   entry: CheckEntry | null;
   onClose: () => void;
+  /** Told the change once it is asked for (the panel moves the keyboard when the row leaves). */
+  onMuted?: (entry: CheckEntry, change: Promise<boolean>) => void;
 }) {
   const [reason, setReason] = useState("");
   const [empty, setEmpty] = useState(false);
@@ -43,7 +56,8 @@ export function MuteCheckDialog({
   }, [entry]);
 
   const mute = () => {
-    if (!entry || !canMute(entry)) return;
+    const target = entry?.mute;
+    if (!entry || !target) return;
     const why = reason.trim();
     if (!why) {
       setEmpty(true);
@@ -52,17 +66,15 @@ export function MuteCheckDialog({
     }
     onClose();
     // a refusal (the clip went meanwhile) is the history's one toast
-    void applyOp(
-      { type: "muteCheck", payload: { check: entry.code, clip: entry.clip, reason: why } },
-      "you",
-    );
+    const change = applyOp({ type: "muteCheck", payload: { ...target, reason: why } }, "you");
+    onMuted?.(entry, change);
   };
 
-  const clip = shown?.clip ?? "";
+  const target = shown?.mute;
   return (
     <Dialog
       open={entry !== null}
-      title={t("checks.mute.title", { clip: userText(clip) })}
+      title={target ? titleOf(target) : userText("")}
       onClose={onClose}
       describedBy={messageId}
       footer={

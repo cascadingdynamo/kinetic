@@ -107,6 +107,7 @@ function fromProject(p: Problem): ApiCheck {
     where: place(p),
     kind: p.file !== undefined && CODE_FILE.test(p.file) ? "code" : "project",
     ...(p.clipId !== undefined ? { clip: p.clipId } : {}),
+    ...(p.file !== undefined ? { file: p.file } : {}),
     ...(target !== undefined ? { open: () => void openSource(target, p.line) } : {}),
   };
 }

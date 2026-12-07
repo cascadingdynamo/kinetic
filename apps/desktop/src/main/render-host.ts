@@ -83,11 +83,15 @@ export class NothingToExportError extends Error {
  * validation, or the component files do not build. (A component module that builds but fails
  * when loaded is only a problem; its clips draw placeholders.)
  */
+/** The project can't be rendered at all. `problems` is the agents' complete list, a muted one
+    marked with its reason (`markMuted` with the project's document), as every other answer's. */
 export class RenderBlockedError extends Error {
-  constructor(readonly problems: Problem[]) {
+  readonly problems: Problem[];
+  constructor(problems: Problem[], doc: unknown) {
     const first = problems.find((p) => p.severity === "error");
     super(`The project cannot be rendered: ${first?.message ?? "unknown problem"}`);
     this.name = "RenderBlockedError";
+    this.problems = markMuted(problems, doc);
   }
 }
 
@@ -112,6 +116,8 @@ type Result = Extract<HostReply, { type: "frame" | "done" | "inspected" }>;
 interface Pending {
   /** Task 8 load problems of the project, reported along with the worker's. */
   loadProblems: Problem[];
+  /** The project's document, for marking muted problems. */
+  doc: unknown;
   problems: Problem[];
   /** Key prefix and code hash for remembering watchdog skips. */
   project: string;
@@ -388,7 +394,7 @@ export class RenderHost {
         this.finish(msg.jobId);
         p.reject(
           msg.blocked
-            ? new RenderBlockedError([...p.loadProblems, ...p.problems])
+            ? new RenderBlockedError([...p.loadProblems, ...p.problems], p.doc)
             : new Error(msg.message),
         );
         return;
@@ -407,7 +413,7 @@ export class RenderHost {
 
   private async payload(p: LoadedProject): Promise<LoadPayload> {
     const load = await buildLoadPayload(p);
-    if (!load) throw new RenderBlockedError(p.problems);
+    if (!load) throw new RenderBlockedError(p.problems, p.json);
     return load;
   }
 
@@ -445,6 +451,7 @@ export class RenderHost {
     const result = new Promise<Result>((res, rej) => {
       this.pending.set(jobId, {
         loadProblems: p.problems,
+        doc: p.json,
         problems,
         project,
         codeHash,

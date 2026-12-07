@@ -140,6 +140,24 @@ describe("formatProblems", () => {
     );
   });
 
+  it("marks a suggestion muted for its component file with the file", () => {
+    const problems: Problem[] = [
+      {
+        severity: "suggestion",
+        code: "literal-in-draw",
+        message: 'Title\'s draw uses the fixed color "#e11"',
+        path: [],
+        file: "components/Title.ts",
+        line: 4,
+        column: 2,
+        muted: { reason: "the brand red" },
+      },
+    ];
+    expect(formatProblems(problems)).toContain(
+      "(literal-in-draw, muted for file components/Title.ts: the brand red)",
+    );
+  });
+
   it("puts suggestions after a file's errors", () => {
     const problems: Problem[] = [
       {

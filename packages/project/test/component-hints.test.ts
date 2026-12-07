@@ -205,3 +205,96 @@ describe("componentHints", () => {
     expect(p?.message).toMatch(/^Glow's draw/);
   });
 });
+
+describe("drawLiterals: the arithmetic of drawing is left alone (review I3)", () => {
+  /** A realistic draw (the review's probe): before these cuts it gave 12 hints. */
+  const realistic = `import { defineComponent, p } from "kinetic";
+const easeOutCubic = (t: number) => 1 - Math.pow(1 - t, 3);
+export default defineComponent({
+  props: { color: p.color("#ff5a36"), label: p.text("Hi"), size: p.number(48) },
+  draw(ctx, props, env) {
+    const t = Math.min(1, env.frame / env.fps);
+    const deg = props.angle * Math.PI / 180;
+    ctx.globalAlpha = 0.5;
+    ctx.lineWidth = 0.25;
+    ctx.fillStyle = props.color;
+    ctx.font = \`bold \${props.size}px Inter\`;
+    ctx.textAlign = "center";
+    const c = Math.round(255 * t);
+    ctx.fillStyle = \`rgb(\${c}, \${c}, \${c})\`;
+    ctx.fillText(props.label, 0, 0);
+    const ms = env.frame / env.fps * 1000;
+    const pct = Math.round(t * 100);
+    ctx.fillText(\`\${pct}%\`, 0, 0);
+    ctx.rotate(deg + Math.PI / 4);
+    const e = easeOutCubic(t) * 1e-3;
+    if (t > 0.999) ctx.fillStyle = "white";
+    ctx.strokeStyle = "rgba(0,0,0,0.35)";
+    ctx.setLineDash([4, 4]);
+    const h = 0x1f;
+    ctx.scale(-1, 1);
+    const r = props.size * 0.6;
+    ctx.fillText(props.label.toUpperCase() + " — ", 0, 0);
+  },
+  bounds(props) { return { x: 0, y: 0, w: 100, h: 100 }; },
+});`;
+
+  it("keeps only what a person would tune in a realistic draw", () => {
+    expect(drawLiterals(realistic).hints.map((h) => `${h.kind} ${h.literal}`)).toEqual([
+      'color "white"',
+      'color "rgba(0,0,0,0.35)"',
+      "number 4",
+      "number 0.6",
+    ]);
+  });
+
+  it("numbers inside a Math call", () => {
+    expect(
+      literals("    const a = Math.round(255 * t) + Math.max(12, props.size) + Math.pow(t, 3);"),
+    ).toEqual([]);
+  });
+
+  it("a Math constant's divisor or multiplier", () => {
+    expect(
+      literals(
+        "    const r = props.size * Math.PI / 180 + Math.PI / 4 + 3 * Math.PI + Math.E * 5;",
+      ),
+    ).toEqual([]);
+  });
+
+  it("hex, binary, octal and exponent forms", () => {
+    expect(literals("    const a = 0x1f + 0b101 + 0o17 + 1e-3 + 2.5e3;")).toEqual([]);
+  });
+
+  it("unit conversions: 100, 180, 255, 360 and 1000 multiplied or divided", () => {
+    expect(
+      literals(`    const ms = (time.frame / time.fps) * 1000;
+    const pct = t * 100;
+    const turn = deg / 360;
+    let v = c / 255;
+    v *= 180;`),
+    ).toEqual([]);
+    // the same numbers on their own are settings
+    expect(literals("    ctx.lineWidth = 100;\n    ctx.translate(360, 0);")).toEqual([
+      "number 100",
+      "number 360",
+    ]);
+  });
+
+  it("tiny epsilons and near-1 clamps, but not a plain fraction near them", () => {
+    expect(
+      literals("    if (t > 0.999 || d < 0.001 || x > 0.995) return;\n    const e = 0.005;"),
+    ).toEqual([]);
+    expect(literals("    const a = 0.95 + 0.01;")).toEqual(["number 0.95", "number 0.01"]);
+  });
+
+  it("a color template with every channel computed is not a fixed color", () => {
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: source text holding templates
+    const computed = "`rgb(${c}, ${c}, ${c})`";
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: source text holding templates
+    const partly = "`hsl(${h}, 50%, 40%)`";
+    expect(literals(`    ctx.fillStyle = ${computed};\n    ctx.strokeStyle = ${partly};`)).toEqual([
+      `color ${partly}`,
+    ]);
+  });
+});

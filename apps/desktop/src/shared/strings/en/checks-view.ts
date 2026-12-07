@@ -8,6 +8,16 @@ export const checksView = {
     slot: "menu",
     note: "Icon button (a funnel) at the top right of Live Checks: opens the menu that chooses which checks the list shows. Its tooltip and accessible name.",
   },
+  "checks.filter.narrowed": {
+    text: "The filters hide checks the counts include.",
+    slot: "description",
+    note: "Read by screen readers as the description of Live Checks' filter button (a funnel) while a filter hides rows; the funnel is tinted then. The counts beside it always count every check.",
+  },
+  "checks.filter.listed": {
+    text: "{count, plural, =0 {No checks listed} one {# check listed} other {# checks listed}}",
+    slot: "status",
+    note: "Said by screen readers (not shown) after a filter of Live Checks changes: how many rows the list shows now.",
+  },
   "checks.filter.severity": {
     text: "Severity",
     slot: "title",
@@ -29,7 +39,7 @@ export const checksView = {
     note: "Item in Live Checks' filter menu, checked while suggestions (advice that fails nothing) are listed.",
   },
   "checks.filter.kind": {
-    text: "Checks Of",
+    text: "Kind",
     slot: "title",
     note: "Heading of a group in Live Checks' filter menu: what is checked (the project's data and files, its code, how the video looks).",
   },
@@ -68,15 +78,35 @@ export const checksView = {
     slot: "emptyHint",
     note: "Under 'No matching checks' in Live Checks: the filter menu (a funnel at the top right) chooses what is listed.",
   },
-  "checks.row.mute": {
-    text: "Mute for This Clip…",
-    slot: "button",
-    note: "Icon button (a crossed-out bell) at the end of a Live Checks row about one clip: asks why, then stops counting and listing this check for that clip. Its tooltip and accessible name.",
+  "checks.row.muteClip": {
+    text: "Mute “{check}” for “{clip}”…",
+    slot: "menu",
+    note: "Icon button (a crossed-out bell) at the end of a Live Checks row about one clip: asks why, then stops counting and listing the check for that clip. Its tooltip and accessible name; the dialog it opens has the same words without the ellipsis. {check} is the check's id (such as offscreen), {clip} the clip's id.",
+  },
+  "checks.row.muteFile": {
+    text: "Mute “{check}” for “{file}”…",
+    slot: "menu",
+    note: "Icon button (a crossed-out bell) at the end of a Live Checks suggestion about a component file: asks why, then stops counting and listing the suggestion for that file. {check} is the check's id (such as literal-in-draw), {file} the file from the project folder (components/Title.ts).",
   },
   "checks.row.unmute": {
-    text: "Unmute",
-    slot: "button",
-    note: "Icon button (a bell) at the end of a muted Live Checks row: counts and lists the check again for its clip. Its tooltip and accessible name.",
+    text: "Unmute “{check}”",
+    slot: "aria",
+    note: "Icon button (a bell) at the end of a muted Live Checks row: counts and lists the check again. Its tooltip and accessible name; {check} is the check's id.",
+  },
+  "checks.row.unmuteMissing": {
+    text: "Unmute Checks for Clip “{clip}”",
+    slot: "aria",
+    note: "Icon button (a bell) on the Live Checks warning about checks muted for a clip that is not in the project (a hand edit of project.json): takes those entries out. {clip} is the missing clip's id.",
+  },
+  "checks.idle.clip": {
+    text: "“{check}” finds nothing on clip “{clip}” now",
+    slot: "status",
+    note: "Message of a muted Live Checks row (listed with Muted Checks on) whose check reports nothing for its clip now; if it does again, it stays muted. {check} is the check's id, {clip} the clip's id.",
+  },
+  "checks.idle.file": {
+    text: "“{check}” finds nothing in {file} now",
+    slot: "status",
+    note: "Message of a muted Live Checks row (listed with Muted Checks on) whose check reports nothing for its component file now. {check} is the check's id, {file} the file from the project folder.",
   },
   "checks.row.muted": {
     text: "Muted: {reason}",
@@ -88,34 +118,39 @@ export const checksView = {
     slot: "aria",
     note: "Accessible name of a muted Live Checks row: {name} is the row's usual name ('Warning: Unknown key, project.json'), {reason} the user's own words for why it was muted.",
   },
-  "checks.mute.title": {
-    text: "Mute Check for Clip “{clip}”",
+  "checks.mute.titleClip": {
+    text: "Mute “{check}” for “{clip}”",
     slot: "title",
-    note: "Title of the dialog that asks why a Live Checks result doesn't apply to one clip; {clip} is the clip's id from project.json.",
+    note: "Title of the dialog that asks why a Live Checks result doesn't apply to one clip (the row's mute button without its ellipsis); {check} is the check's id, {clip} the clip's id from project.json.",
+  },
+  "checks.mute.titleFile": {
+    text: "Mute “{check}” for “{file}”",
+    slot: "title",
+    note: "Title of the dialog that asks why a Live Checks suggestion doesn't apply to one component file; {check} is the check's id, {file} the file from the project folder.",
   },
   "checks.mute.reason": {
     text: "Reason",
     slot: "label",
-    note: "Label of the text field in the Mute Check dialog: why the check doesn't apply to the clip.",
+    note: "Label of the text field in the Mute dialog: why the check doesn't apply to the clip or component file.",
   },
   "checks.mute.hint": {
     text: "Saved in project.json, where agents read it too.",
     slot: "description",
-    note: "Under the Reason field in the Mute Check dialog: where the reason is kept and who reads it (AI agents working on the project).",
+    note: "Under the Reason field in the Mute dialog: where the reason is kept and who reads it (AI agents working on the project).",
   },
   "checks.mute.noReason": {
-    text: "Type why the check doesn't apply to this clip.",
+    text: "Type why the check doesn't apply.",
     slot: "errorFix",
-    note: "Under the Reason field when Mute is pressed with it empty.",
+    note: "Under the Reason field of the Mute dialog when Mute is pressed with it empty.",
   },
   "checks.mute.mute": {
     text: "Mute",
     slot: "button",
-    note: "Main button of the Mute Check dialog: saves the reason and stops counting and listing the check for the clip.",
+    note: "Main button of the Mute dialog: saves the reason and stops counting and listing the check for the clip or component file.",
   },
   "checks.mute.cancel": {
     text: "Cancel",
     slot: "button",
-    note: "Button of the Mute Check dialog that closes it without muting.",
+    note: "Button of the Mute dialog that closes it without muting.",
   },
 } as const satisfies Record<string, StringEntry>;

@@ -232,8 +232,9 @@ describe("clips, kinds and muted checks (#15, since 0.7.0)", () => {
   const MUTED = {
     checks: {
       muted: [
-        { check: "acme.contrast", clip: "c1", reason: "dark on purpose" },
-        { check: "acme.broken", clip: "c1", reason: "errors never mute" },
+        // an extension's check is named <source id>/<code>
+        { check: "ext.a/acme.contrast", clip: "c1", reason: "dark on purpose" },
+        { check: "ext.a/acme.broken", clip: "c1", reason: "errors never mute" },
       ],
     },
   };
@@ -266,6 +267,8 @@ describe("clips, kinds and muted checks (#15, since 0.7.0)", () => {
       ["c1", "dark on purpose"],
       ["c2", undefined],
       ["c1", undefined],
+      // the error's entry mutes nothing: it is listed as an idle muted entry, never counted
+      ["c1", "errors never mute"],
     ]);
     expect(api.checks.counts()).toEqual({ errors: 1, warnings: 1, suggestions: 0 });
   });
@@ -290,5 +293,91 @@ describe("clips, kinds and muted checks (#15, since 0.7.0)", () => {
     openDoc({});
     expect(spy.mock.calls.length).toBeGreaterThan(calls);
     expect(api.checks.counts()).toEqual({ errors: 0, warnings: 0, suggestions: 1 });
+  });
+
+  it("an extension's check and Kinetic's own with the same code are muted apart (fix round 1)", () => {
+    openDoc({ checks: { muted: [{ check: "offscreen", clip: "c1", reason: "flies in" }] } });
+    offs.push(
+      createKineticApi("checks").registerCheckSource(
+        source("checks.test", [onClip("warning", "offscreen", "c1")]).src,
+      ),
+    );
+    offs.push(
+      createKineticApi("ext").registerCheckSource(
+        source("ext.zones", [onClip("warning", "offscreen", "c1")]).src,
+      ),
+    );
+    expect(listChecks().map((c) => [c.sourceId, c.muted, c.mute, c.unmute])).toEqual([
+      ["checks.test", "flies in", undefined, [{ check: "offscreen", clip: "c1" }]],
+      ["ext.zones", undefined, { check: "ext.zones/offscreen", clip: "c1" }, undefined],
+    ]);
+  });
+
+  it("a suggestion about a component file is muted for that file", () => {
+    openDoc({
+      checks: {
+        mutedFiles: [
+          { check: "literal-in-draw", file: "components/Title.ts", reason: "the brand red" },
+        ],
+      },
+    });
+    const hintAbout = (file: string): ApiCheck => ({
+      severity: "suggestion",
+      message: `in ${file}`,
+      code: "literal-in-draw",
+      file,
+    });
+    offs.push(
+      createKineticApi("checks").registerCheckSource(
+        source("checks.test", [hintAbout("components/Title.ts"), hintAbout("components/Card.ts")])
+          .src,
+      ),
+    );
+    expect(listChecks().map((c) => [c.file, c.muted, c.mute])).toEqual([
+      ["components/Title.ts", "the brand red", undefined],
+      ["components/Card.ts", undefined, { check: "literal-in-draw", file: "components/Card.ts" }],
+    ]);
+    expect(checkCounts().suggestions).toBe(1);
+  });
+
+  it("the warning about a clip that is gone unmutes that clip's entries; it can't be muted", () => {
+    openDoc({
+      checks: {
+        muted: [
+          { check: "offscreen", clip: "c9", reason: "a" },
+          { check: "tiny-text", clip: "c9", reason: "b" },
+        ],
+      },
+    });
+    offs.push(
+      createKineticApi("checks").registerCheckSource(
+        source("checks.test", [onClip("warning", "muted-clip-gone", "c9")]).src,
+      ),
+    );
+    const [gone, ...rest] = listChecks();
+    expect(gone?.mute).toBe(undefined);
+    expect(gone?.unmute).toEqual([
+      { check: "offscreen", clip: "c9" },
+      { check: "tiny-text", clip: "c9" },
+    ]);
+    // its entries are not listed again as idle ones
+    expect(rest).toEqual([]);
+    expect(checkCounts().warnings).toBe(1);
+  });
+
+  it("an entry no check reports now is listed muted (idle), with its Unmute, and not counted", () => {
+    openDoc({ checks: { muted: [{ check: "offscreen", clip: "c1", reason: "flies in" }] } });
+    offs.push(createKineticApi("checks").registerCheckSource(source("checks.test", []).src));
+    expect(listChecks()).toEqual([
+      expect.objectContaining({
+        sourceId: "checks.muted",
+        idle: true,
+        clip: "c1",
+        code: "offscreen",
+        muted: "flies in",
+        unmute: [{ check: "offscreen", clip: "c1" }],
+      }),
+    ]);
+    expect(checkCounts()).toEqual({ errors: 0, warnings: 0, suggestions: 0 });
   });
 });

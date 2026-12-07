@@ -1,27 +1,38 @@
 import { z } from "zod";
 import { withCheckList } from "./clip-mutes.js";
-import { idField } from "./clips.js";
+import type { Obj } from "./clips.js";
 import { restoreMembersCall } from "./members.js";
-import { isEntry, mutedOf } from "./mute-check.js";
+import {
+  checkListOf,
+  isEntry,
+  listName,
+  type MuteTargetPayload,
+  targetFields,
+  targetProblem,
+  targetWords,
+} from "./mute-check.js";
 import type { Operation } from "./types.js";
 
-export interface UnmuteCheckPayload {
-  check: string;
-  clip: string;
-}
+export type UnmuteCheckPayload = MuteTargetPayload;
 
 /**
- * Unmutes a Live Checks result for a clip (#15), even one whose clip is gone. Unmuting the last
- * one takes the muted list out, and the checks object when nothing else is in it. The inverse
- * puts the checks member back exactly (`restoreMembers`).
+ * Unmutes a Live Checks result for a clip or a component file (#15), even one whose clip is gone.
+ * Unmuting the last one takes its list out, and the checks object when nothing else is in it. The
+ * inverse puts the checks member back exactly (`restoreMembers`).
  */
 export const unmuteCheck: Operation<UnmuteCheckPayload> = {
   type: "unmuteCheck",
   about: {
-    summary: "Unmutes a Live Checks result for a clip. Undo mutes it again with its reason.",
-    whenToUse: "To show a Live Checks result again that muteCheck silenced for a clip.",
+    summary:
+      "Unmutes a Live Checks result for a clip or a component file. Undo mutes it again with its reason.",
+    whenToUse:
+      "To show a Live Checks result again that muteCheck silenced for a clip or a component file, also one whose clip is gone.",
     verify: { kind: "none", why: "A check draws nothing differently: nothing to render." },
-    fields: { check: "The id of the check.", clip: "The id of the clip." },
+    fields: {
+      check: "The id of the check.",
+      clip: "The id of the clip (or give file).",
+      file: 'The component file it was muted for, like "components/Title.ts" (or give clip).',
+    },
     example: { check: "offscreen", clip: "box" },
     refusals: [
       {
@@ -31,23 +42,27 @@ export const unmuteCheck: Operation<UnmuteCheckPayload> = {
       },
     ],
   },
-  schema: z.object({
-    check: z.string().min(1, { error: "check must be a check id" }),
-    clip: idField,
-  }) as z.ZodType<UnmuteCheckPayload>,
+  schema: z.object(targetFields) as z.ZodType<UnmuteCheckPayload>,
 
   validate(doc, p) {
-    const m = mutedOf(doc);
+    const bad = targetProblem(p);
+    if (bad !== null) return bad;
+    const m = checkListOf(doc, listName(p));
     if (typeof m === "string") return m;
-    if (!m.muted.some((x) => isEntry(x, p.check, p.clip)))
-      return `Check "${p.check}" isn't muted for clip "${p.clip}"`;
+    if (!m.list.some((x) => isEntry(x, p)))
+      return `Check "${p.check}" isn't muted for ${targetWords(p)}`;
     return null;
   },
 
   apply(doc, p) {
-    const { checks, muted } = mutedOf(doc) as Exclude<ReturnType<typeof mutedOf>, string>;
-    const left = muted.filter((x) => !isEntry(x, p.check, p.clip));
-    return withCheckList(doc, checks, "muted", left);
+    const name = listName(p);
+    const { checks, list } = checkListOf(doc, name) as { checks: Obj; list: Obj[] };
+    return withCheckList(
+      doc,
+      checks,
+      name,
+      list.filter((x) => !isEntry(x, p)),
+    );
   },
 
   invert(before) {

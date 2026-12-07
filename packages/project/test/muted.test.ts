@@ -4,7 +4,17 @@
  * dropped). Errors are never muted: muting can't make a broken clip draw.
  */
 import { describe, expect, it } from "vitest";
-import { canMute, markMuted, mutedReason, type Problem } from "../src/index.js";
+import {
+  canMute,
+  checkIdOf,
+  goneClipTargets,
+  idleMutes,
+  MUTED_CLIP_GONE,
+  markMuted,
+  mutedReason,
+  muteTargetOf,
+  type Problem,
+} from "../src/index.js";
 
 const doc = {
   checks: {
@@ -88,5 +98,107 @@ describe("markMuted", () => {
     const list = [warning("unknown-prop", "c3")];
     expect(markMuted(list, doc)).toBe(list);
     expect(markMuted(list, {})).toBe(list);
+  });
+});
+
+describe("mute targets (fix round 1)", () => {
+  const files = {
+    checks: {
+      muted: [{ check: "offscreen", clip: "c1", reason: "flies in" }],
+      mutedFiles: [
+        { check: "literal-in-draw", file: "components/Title.ts", reason: "the brand red" },
+      ],
+    },
+  };
+  const hint = {
+    severity: "suggestion",
+    code: "literal-in-draw",
+    file: "components/Title.ts",
+  } as const;
+
+  it("a suggestion about a component file is muted for that file", () => {
+    expect(muteTargetOf(hint)).toEqual({ check: "literal-in-draw", file: "components/Title.ts" });
+    expect(mutedReason(files, hint)).toBe("the brand red");
+    expect(mutedReason(files, { ...hint, file: "components/Other.ts" })).toBe(undefined);
+  });
+
+  it("only a suggestion is muted by file; a clip wins over a file", () => {
+    expect(canMute({ ...hint, severity: "warning" })).toBe(false);
+    expect(muteTargetOf({ ...hint, clip: "c1" })).toEqual({ check: "literal-in-draw", clip: "c1" });
+  });
+
+  it("an extension's check is named <source>/<code>, so a built-in code doesn't mute it", () => {
+    const ext = {
+      severity: "warning",
+      code: "offscreen",
+      clip: "c1",
+      source: "acme.zones",
+    } as const;
+    expect(checkIdOf(ext)).toBe("acme.zones/offscreen");
+    expect(mutedReason(files, ext)).toBe(undefined);
+    expect(
+      mutedReason(
+        { checks: { muted: [{ check: "acme.zones/offscreen", clip: "c1", reason: "r" }] } },
+        ext,
+      ),
+    ).toBe("r");
+    // and the built-in one is not muted by the extension's entry
+    expect(
+      mutedReason(
+        { checks: { muted: [{ check: "acme.zones/offscreen", clip: "c1", reason: "r" }] } },
+        { severity: "warning", code: "offscreen", clip: "c1" },
+      ),
+    ).toBe(undefined);
+  });
+
+  it("the finding about a clip that is gone can't be muted; its targets are that clip's entries", () => {
+    const gone = { severity: "warning", code: MUTED_CLIP_GONE, clip: "c9" } as const;
+    expect(canMute(gone)).toBe(false);
+    const d = {
+      checks: {
+        muted: [
+          { check: "offscreen", clip: "c9", reason: "a" },
+          { check: "offscreen", clip: "c1", reason: "b" },
+          { check: "tiny-text", clip: "c9", reason: "c" },
+        ],
+      },
+    };
+    expect(goneClipTargets(d, gone)).toEqual([
+      { check: "offscreen", clip: "c9" },
+      { check: "tiny-text", clip: "c9" },
+    ]);
+    expect(goneClipTargets(d, { severity: "warning", code: "offscreen", clip: "c9" })).toEqual([]);
+  });
+
+  it("idleMutes: the entries no finding matches, not those of a clip that is gone", () => {
+    const d = {
+      checks: {
+        muted: [
+          { check: "offscreen", clip: "c1", reason: "a" },
+          { check: "tiny-text", clip: "c2", reason: "b" },
+          { check: "offscreen", clip: "c9", reason: "c" },
+        ],
+        mutedFiles: [{ check: "literal-in-draw", file: "components/Title.ts", reason: "d" }],
+      },
+    };
+    const findings = [
+      { severity: "warning", code: "offscreen", clip: "c1" },
+      { severity: "warning", code: MUTED_CLIP_GONE, clip: "c9" },
+    ] as const;
+    expect(idleMutes(d, findings)).toEqual([
+      { target: { check: "tiny-text", clip: "c2" }, reason: "b" },
+      { target: { check: "literal-in-draw", file: "components/Title.ts" }, reason: "d" },
+    ]);
+  });
+
+  it("markMuted marks a hint muted for its file", () => {
+    const p: Problem = {
+      severity: "suggestion",
+      code: "literal-in-draw",
+      message: "m",
+      path: [],
+      file: "components/Title.ts",
+    };
+    expect(markMuted([p], files)[0]?.muted).toEqual({ reason: "the brand red" });
   });
 });

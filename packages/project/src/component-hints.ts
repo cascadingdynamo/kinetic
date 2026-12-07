@@ -4,15 +4,21 @@
  * problem (`literal-in-draw`) naming the literal, the component and the prop to make.
  *
  * Light on purpose, tuned with real agent use. What is left out, and why:
- * - 0, 1, 2 (either sign) and simple fractions (halves and quarters up to 2, `1 / 3`, `3 / 4`):
- *   the arithmetic of drawing, not settings.
+ * - The arithmetic of drawing, not settings: 0, 1, 2 (either sign) and simple fractions (halves
+ *   and quarters up to 2, `1 / 3`, `3 / 4`); numbers inside a `Math.*()` call and a Math constant's
+ *   divisor or multiplier (`Math.PI / 180`, `Math.PI / 4`); numbers written in hex, binary, octal
+ *   or with an exponent (`0x1f`, `1e-3`: no one writes a tunable value that way); a unit factor
+ *   (100, 180, 255, 360, 1000) multiplied or divided by something (percent, degrees, a color
+ *   channel, milliseconds); tiny epsilons (under 0.01) and near-1 clamps (between 0.99 and 1).
  * - Strings other than colors and the text given to `fillText` / `strokeText` (canvas modes such
  *   as "center", easing names, comparisons): not values a person tunes.
  * - Comments; literals inside `p.*()` calls (prop defaults), `for (...)` headers, index brackets
  *   (`a[3]`), `.random(...)` seeds and template literals (`${...}` code and `330px` text alike),
- *   except a template that starts as a color (`rgba(255, 90, 54, ${a})`).
+ *   except a template that starts as a color and keeps a fixed channel in its own text
+ *   (`rgba(255, 90, 54, ${a})`; not `rgb(${c}, ${c}, ${c})`, whose channels are all computed).
  * - Fully transparent colors ("transparent", `rgba(0,0,0,0)`, `#0000`): a technical end point.
- * - Anything outside `draw`: a named constant at the module's top level is a deliberate choice.
+ * - Anything outside `draw`: a named constant at the module's top level is the deliberate way to
+ *   keep a fixed value (the Example project's components do so).
  * Each literal is reported once per component, at its first place.
  *
  * A small lexer, not a parser: it never runs or builds the code, so it works on files that don't
@@ -30,6 +36,8 @@ interface Tok {
   value?: string;
   /** A template with `${...}` in it. */
   subst?: boolean;
+  /** A template's own text, every `${...}` left out. */
+  fixed?: string;
   /** How many template `${...}` this token is nested in. */
   inTpl: number;
   line: number;
@@ -121,7 +129,7 @@ function lex(src: string): Tok[] {
       i = k + 1;
     } else if (c === "`") {
       const chunk = templateChunk(i + 1);
-      push("tpl", i, chunk.end, { value: chunk.text, subst: chunk.opens });
+      push("tpl", i, chunk.end, { value: chunk.text, subst: chunk.opens, fixed: chunk.text });
       if (chunk.opens) {
         tplStack.push(0);
         tplHeads.push({ tok: toks[toks.length - 1] as Tok, start: i });
@@ -132,6 +140,8 @@ function lex(src: string): Tok[] {
       tplStack.pop();
       const chunk = templateChunk(i + 1);
       newlinesIn(i, chunk.end);
+      const open = tplHeads[tplHeads.length - 1];
+      if (open) open.tok.fixed = (open.tok.fixed ?? "") + chunk.text;
       if (chunk.opens) tplStack.push(0);
       else {
         // the whole template is the head token's text, as written
@@ -306,6 +316,40 @@ function isPlainNumber(text: string): boolean {
   return Number.isFinite(n) && n <= 2 && Number.isInteger(n * 4);
 }
 
+/** A number written in hex, binary, octal or with an exponent: never a value someone tunes. */
+const NOTATION = /^0[xXbBoO]|^[0-9_.]*[eE]/;
+
+/** Under 0.01 (an epsilon) or between 0.99 and 1 (a clamp just short of the end). */
+function isTiny(text: string): boolean {
+  const n = Math.abs(Number(text.replace(/_/g, "")));
+  return (n > 0 && n < 0.01) || (n > 0.99 && n < 1);
+}
+
+/** `Math.PI`, `Math.E` and the other Math constants, as the tokens from `at`. */
+const isMathConstant = (toks: Tok[], at: number) =>
+  toks[at - 2]?.text === "Math" &&
+  toks[at - 1]?.text === "." &&
+  /^[A-Z][A-Z0-9_]*$/.test(toks[at]?.text ?? "");
+
+const MUL_DIV = new Set(["*", "/", "*=", "/="]);
+
+/** The token at `k` is multiplied or divided by what is next to it (either side). */
+const isFactor = (toks: Tok[], k: number) =>
+  MUL_DIV.has(toks[k - 1]?.text ?? "") || MUL_DIV.has(toks[k + 1]?.text ?? "");
+
+/** Percent, degrees (half and whole turns), a color channel's 0-255, milliseconds. */
+const UNIT_FACTORS = new Set([100, 180, 255, 360, 1000]);
+
+/**
+ * Whether the number at `k` converts rather than sets: a Math constant's divisor or multiplier
+ * (`Math.PI / 180`, `2.5 * Math.PI`), or a unit factor multiplied or divided by anything.
+ */
+function isConversion(toks: Tok[], k: number): boolean {
+  if (MUL_DIV.has(toks[k - 1]?.text ?? "") && isMathConstant(toks, k - 2)) return true;
+  if (MUL_DIV.has(toks[k + 1]?.text ?? "") && isMathConstant(toks, k + 4)) return true;
+  return isFactor(toks, k) && UNIT_FACTORS.has(Number((toks[k] as Tok).text));
+}
+
 /** `n / d` with whole numbers 1 ≤ n < d ≤ 4 (one third, three quarters). */
 function inSimpleFraction(toks: Tok[], k: number): boolean {
   const small = (t: Tok | undefined) =>
@@ -364,12 +408,13 @@ export function drawLiterals(source: string): {
       const isFor = t.text === "(" && callee === "for";
       const isProp = t.text === "(" && owner === "p" && toks[k - 2]?.text === ".";
       const isSeed = t.text === "(" && callee === "random" && toks[k - 2]?.text === ".";
+      const isMath = t.text === "(" && owner === "Math" && toks[k - 2]?.text === ".";
       const isDrawnText =
         t.text === "(" &&
         (callee === "fillText" || callee === "strokeText") &&
         toks[k - 2]?.text === ".";
       stack.push({
-        quiet: isIndex || isFor || isProp || isSeed,
+        quiet: isIndex || isFor || isProp || isSeed || isMath,
         textArgOf: isDrawnText,
         argIndex: 0,
       });
@@ -387,6 +432,7 @@ export function drawLiterals(source: string): {
     if (quiet()) continue;
     if (t.kind === "num") {
       if (t.inTpl > 0 || isPlainNumber(t.text) || inSimpleFraction(toks, k)) continue;
+      if (NOTATION.test(t.text) || isTiny(t.text) || isConversion(toks, k)) continue;
       hint("number", t);
     } else if (t.kind === "str" || (t.kind === "tpl" && !t.subst)) {
       if (t.inTpl > 0) continue;
@@ -403,7 +449,9 @@ export function drawLiterals(source: string): {
       }
     } else if (t.kind === "tpl" && t.inTpl === 0) {
       const head = (t.value ?? "").trim();
-      if (FN_COLOR.test(head) || /^#[0-9a-f]{2,}/i.test(head)) hint("color", t);
+      // a function color is fixed only when its own text keeps a channel: `rgba(255, 90, 54, ${a})`
+      const fixedChannel = /\d/.test((t.fixed ?? head).slice(head.indexOf("(") + 1));
+      if ((FN_COLOR.test(head) && fixedChannel) || /^#[0-9a-f]{2,}/i.test(head)) hint("color", t);
     }
   }
   return { component: name, hints };

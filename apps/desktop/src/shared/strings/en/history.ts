@@ -92,7 +92,7 @@ export const history = {
   "history.op.muteCheck": {
     text: "Mute Check",
     slot: "label",
-    note: "History row: a Live Checks result was muted for a clip.",
+    note: "History row: a Live Checks result was muted for a clip, or a suggestion for a component file.",
   },
   "history.op.unmuteCheck": {
     text: "Unmute Check",

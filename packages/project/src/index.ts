@@ -46,7 +46,21 @@ export {
   V1_COLLIDING_KEYS,
   V2_COLLIDING_KEYS,
 } from "./migrate.js";
-export { canMute, type MutableFinding, markMuted, mutedReason } from "./muted.js";
+export {
+  canMute,
+  checkIdOf,
+  goneClipTargets,
+  idleMutes,
+  MUTED_CLIP_GONE,
+  type MutableFinding,
+  type MuteEntry,
+  type MuteTarget,
+  markMuted,
+  mutedReason,
+  muteEntries,
+  muteTargetOf,
+  sameTarget,
+} from "./muted.js";
 export {
   type AddAssetPayload,
   type AddClipPayload,
@@ -172,6 +186,7 @@ export {
   type ClipLabel,
   type Modifier,
   type MutedCheck,
+  type MutedFileCheck,
   type Project,
   projectSchema,
   type Settings,

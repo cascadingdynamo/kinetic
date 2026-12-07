@@ -369,7 +369,8 @@ export function formatProblems(problems: Problem[]): string {
       const loc = p.line !== undefined ? `${file}:${p.line}:${p.column ?? 1}` : file;
       const where = p.path.length > 0 ? `  ${jsonPath(p.path)}` : "";
       // a muted one is listed too, marked with its reason (#15): agents see it and respect it
-      const muted = p.muted ? `, muted for clip ${p.clipId}: ${p.muted.reason}` : "";
+      const target = p.clipId !== undefined ? `clip ${p.clipId}` : `file ${file}`;
+      const muted = p.muted ? `, muted for ${target}: ${p.muted.reason}` : "";
       lines.push(`  ${p.severity.padEnd(7)}  ${loc}${where}  ${p.message} (${p.code}${muted})`);
     }
   }

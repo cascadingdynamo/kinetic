@@ -3,10 +3,23 @@
  * a source registered here (through the extension API's `registerCheckSource`). Sources are read
  * lazily: one reporting a change only bumps the version; `get()` runs on the next read.
  *
- * Muted checks (#15) are the one rule `mutedReason` (`@kinetic/project`) applied to the open
- * document's `checks.muted`: a muted entry carries its reason and is left out of the counts.
+ * Muted checks (#15) are the one rule of `@kinetic/project`'s muted.ts applied to the open
+ * document's `checks`: a muted entry carries its reason and is left out of the counts. A check of
+ * Kinetic's own (a source of the "checks" owner) is named by its code; an extension's by
+ * `<source id>/<code>`, so the two are muted apart. Each entry says what Mute would name (`mute`)
+ * and what Unmute takes out (`unmute`); an entry of `checks` that no check reports now is listed
+ * too, muted and idle (from `checks.muted`), so a check that comes back muted is never a surprise.
  */
-import { mutedReason } from "@kinetic/project";
+import {
+  goneClipTargets,
+  idleMutes,
+  type MutableFinding,
+  type MuteEntry,
+  type MuteTarget,
+  mutedReason,
+  muteTargetOf,
+} from "@kinetic/project";
+import { t, userText } from "../../shared/strings/index.js";
 import type {
   ApiCheck,
   ApiCheckCounts,
@@ -18,9 +31,22 @@ import { useStore } from "../store.js";
 
 export type CheckEntry = ApiCheck & {
   readonly sourceId: string;
-  /** The user's reason when it is muted for its clip (project.json `checks.muted`). */
+  /** The user's reason when it is muted (project.json `checks`). */
   readonly muted?: string;
+  /** What Mute names for it: a warning or suggestion about a clip, or a suggestion about a
+      component file, that isn't muted yet. */
+  readonly mute?: MuteTarget;
+  /** What Unmute takes out: its own entry when muted, or the entries of a clip that is gone. */
+  readonly unmute?: readonly MuteTarget[];
+  /** A muted entry that no check reports now. */
+  readonly idle?: true;
 };
+
+/** The source id of the idle muted entries (`idleEntry`). */
+export const IDLE_SOURCE = "checks.muted";
+
+/** Kinetic's own sources (registered by the "checks" owner) name a check by its code alone. */
+const ownSource = (id: string) => id.startsWith("checks.");
 
 const KINDS: readonly ApiCheckKind[] = ["project", "code", "design"];
 
@@ -44,13 +70,17 @@ export function registerCheckSource(s: ApiCheckSource): () => void {
  */
 function checkOf(p: unknown): ApiCheck | null {
   if (typeof p !== "object" || p === null) return null;
-  const { severity, message, code, where, group, open, clip, kind } = p as Record<string, unknown>;
+  const { severity, message, code, where, group, open, clip, file, kind } = p as Record<
+    string,
+    unknown
+  >;
   if (severity !== "error" && severity !== "warning" && severity !== "suggestion") return null;
   if (typeof message !== "string") return null;
   if (code !== undefined && typeof code !== "string") return null;
   if (where !== undefined && typeof where !== "string") return null;
   if (open !== undefined && typeof open !== "function") return null;
   if (clip !== undefined && typeof clip !== "string") return null;
+  if (file !== undefined && typeof file !== "string") return null;
   if (kind !== undefined && !KINDS.includes(kind as ApiCheckKind)) return null;
   let g: { id: string; title: string } | undefined;
   if (group !== undefined) {
@@ -66,6 +96,7 @@ function checkOf(p: unknown): ApiCheck | null {
     ...(where !== undefined ? { where } : {}),
     ...(g ? { group: g } : {}),
     ...(clip !== undefined ? { clip } : {}),
+    ...(file !== undefined ? { file } : {}),
     ...(kind !== undefined ? { kind: kind as ApiCheckKind } : {}),
     ...(open !== undefined ? { open: open as () => void } : {}),
   };
@@ -96,17 +127,66 @@ function current() {
   const mutes = mutesOf();
   if (cache?.version === version && cache.mutes === mutes) return cache;
   const doc = { checks: mutes };
-  const list = sources.list().flatMap((s) =>
-    read(s).map((p): CheckEntry => {
-      const muted = mutedReason(doc, p);
-      return { ...p, sourceId: s.id, ...(muted !== undefined ? { muted } : {}) };
-    }),
+  const found = sources
+    .list()
+    .flatMap((s) => read(s).map((p) => ({ p, sourceId: s.id, f: findingOf(p, s.id) })));
+  const list = found.map(({ p, sourceId, f }): CheckEntry => {
+    const target = muteTargetOf(f);
+    const muted = mutedReason(doc, f);
+    const unmute = muted !== undefined && target ? [target] : goneClipTargets(doc, f);
+    return {
+      ...p,
+      sourceId,
+      ...(muted !== undefined ? { muted } : target ? { mute: target } : {}),
+      ...(unmute.length > 0 ? { unmute } : {}),
+    };
+  });
+  list.push(
+    ...idleMutes(
+      doc,
+      found.map((x) => x.f),
+    ).map(idleEntry),
   );
   const n: Record<ApiCheck["severity"], number> = { error: 0, warning: 0, suggestion: 0 };
   for (const p of list) if (p.muted === undefined) n[p.severity]++;
   const counts = { errors: n.error, warnings: n.warning, suggestions: n.suggestion };
   cache = { version, mutes, list, counts };
   return cache;
+}
+
+/** What the mute rule reads of a source's check. */
+const findingOf = (p: ApiCheck, sourceId: string): MutableFinding => ({
+  severity: p.severity,
+  code: p.code,
+  clip: p.clip,
+  file: p.file,
+  ...(ownSource(sourceId) ? {} : { source: sourceId }),
+});
+
+/** A muted entry no check reports now: listed with the muted ones (the Muted filter), with Unmute. */
+function idleEntry(e: MuteEntry): CheckEntry {
+  const check = userText(e.target.check);
+  const about =
+    "clip" in e.target
+      ? ({
+          message: t("checks.idle.clip", { check, clip: userText(e.target.clip) }),
+          clip: e.target.clip,
+          severity: "warning",
+        } as const)
+      : ({
+          message: t("checks.idle.file", { check, file: userText(e.target.file) }),
+          file: e.target.file,
+          severity: "suggestion",
+          kind: "code",
+        } as const);
+  return {
+    ...about,
+    code: e.target.check,
+    sourceId: IDLE_SOURCE,
+    muted: e.reason,
+    unmute: [e.target],
+    idle: true,
+  };
 }
 
 /** The ids of the registered sources. */

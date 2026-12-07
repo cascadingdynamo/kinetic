@@ -20,7 +20,7 @@ export type ProblemCode =
   | "invalid-prefs"
   | "unknown-modifier"
   | "group-single-clip"
-  | "unknown-clip"
+  | "muted-clip-gone"
   | "renamed-v1-key"
   | "renamed-v2-key"
   | "upgrade-mismatch"

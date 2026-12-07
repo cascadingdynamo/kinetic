@@ -5,20 +5,33 @@
  * that line in the editor. Severity is a badge (icon shape and colour); the word is for screen readers.
  *
  * The bar on top is always there: the counts (the registry's: muted checks left out, the filters
- * never followed) and the filter menu (`checks/filter.ts`, view state). A warning or suggestion
- * about one clip has a mute button at its end (`checks-mute.tsx`); a muted one is listed only
- * when the filter asks, dimmed, with its reason and an Unmute button. A new finding on a clip
- * being edited is counted but waits to be listed (`checks/grace.ts`). Rows reserve the button's
- * room whether they have one or not, so nothing moves when one comes or goes.
+ * never followed) and the filter menu (`checks/filter.ts`, view state). While a filter hides rows
+ * the funnel is tinted and its description says so; each filter change says how many rows are
+ * listed now (a polite live region). A warning or suggestion about one clip, or a suggestion about
+ * a component file, has a mute button at its end (`checks-mute.tsx`); a muted one, and a muted
+ * entry no check reports now, is listed only when the filter asks, dimmed, with its reason and an
+ * Unmute button naming the check. A new finding on a clip being edited is counted but waits to be
+ * listed (`checks/grace.ts`). Rows reserve the button's room whether they have one or not, so
+ * nothing moves when one comes or goes. When a row leaves after its Mute or Unmute, the keyboard
+ * goes to the row now in its place (else the filter button), never to the page.
  */
 import "./checks.css";
-import { canMute } from "@kinetic/project";
-import { type ReactElement, useState, useSyncExternalStore } from "react";
+import { MUTED_CLIP_GONE, type MuteTarget } from "@kinetic/project";
+import {
+  type ReactElement,
+  type RefObject,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { t, type UiText, userText } from "../../shared/strings/index.js";
 import { ALL_CHECKS, type ChecksFilter, narrows, shownChecks, toggled } from "../checks/filter.js";
 import { graceVersion, heldBack, subscribeGrace } from "../checks/grace.js";
 import { type CheckEntry, checkCounts, listChecks, subscribeChecks } from "../checks/registry.js";
-import { applyOp } from "../history.js";
+import { applyBatch } from "../history.js";
 import {
   AlertIcon,
   BellIcon,
@@ -34,7 +47,7 @@ import { IconButton } from "../look/kit/IconButton.js";
 import { Menu, type MenuEntry } from "../look/kit/Menu.js";
 import { RowButton } from "../look/kit/RowButton.js";
 import { Tooltip } from "../look/kit/Tooltip.js";
-import { VisuallyHidden } from "../look/kit/VisuallyHidden.js";
+import { Announce, VisuallyHidden } from "../look/kit/VisuallyHidden.js";
 import { useStore } from "../store.js";
 import { MuteCheckDialog } from "./checks-mute.js";
 
@@ -64,7 +77,29 @@ function rowName(p: CheckEntry, severity: UiText<"status">): UiText<"aria"> {
     : t("checks.row.mutedName", { name, reason: userText(p.muted) });
 }
 
-function Row({ p, onMute }: { p: CheckEntry; onMute: (p: CheckEntry) => void }) {
+/** The mute button's words, which the dialog's title repeats without the ellipsis. */
+export function muteWords(t0: MuteTarget) {
+  const check = userText(t0.check);
+  return "clip" in t0
+    ? t("checks.row.muteClip", { check, clip: userText(t0.clip) })
+    : t("checks.row.muteFile", { check, file: userText(t0.file) });
+}
+
+/** Takes out the entries Unmute names: one entry, or every entry of a clip that is missing. */
+export const unmuteCalls = (targets: readonly MuteTarget[]) =>
+  targets.map((payload) => ({ type: "unmuteCheck", payload }));
+
+function Row({
+  p,
+  rowKey,
+  onMute,
+  onUnmute,
+}: {
+  p: CheckEntry;
+  rowKey: string;
+  onMute: (p: CheckEntry) => void;
+  onUnmute: (p: CheckEntry) => void;
+}) {
   const sev = SEVERITY[p.severity];
   const label = sev.word();
   const where = p.where ?? "";
@@ -93,10 +128,15 @@ function Row({ p, onMute }: { p: CheckEntry; onMute: (p: CheckEntry) => void }) 
     ...(p.muted !== undefined ? { "data-muted": "" } : {}),
   };
   const muted = p.muted !== undefined;
+  const unmuteLabel =
+    p.code === MUTED_CLIP_GONE
+      ? t("checks.row.unmuteMissing", { clip: userText(p.clip ?? "") })
+      : t("checks.row.unmute", { check: userText(p.unmute?.[0]?.check ?? "") });
   return (
     <li
       className={muted ? "k-check k-check--muted" : "k-check"}
       data-severity={p.severity}
+      data-row-key={rowKey}
       {...attrs}
     >
       {p.open ? (
@@ -112,30 +152,25 @@ function Row({ p, onMute }: { p: CheckEntry; onMute: (p: CheckEntry) => void }) 
       ) : (
         <div className="k-check-row">{body}</div>
       )}
-      {canMute(p) && (
+      {(p.unmute !== undefined || p.mute !== undefined) && (
         <span className="k-check-act">
-          {muted ? (
+          {p.unmute !== undefined ? (
             <IconButton
               size="row"
               icon={<BellIcon />}
-              label={t("checks.row.unmute")}
+              label={unmuteLabel}
               data-unmute
-              onClick={() =>
-                void applyOp(
-                  { type: "unmuteCheck", payload: { check: p.code, clip: p.clip } },
-                  "you",
-                )
-              }
+              onClick={() => onUnmute(p)}
             />
-          ) : (
+          ) : p.mute !== undefined ? (
             <IconButton
               size="row"
               icon={<BellOffIcon />}
-              label={t("checks.row.mute")}
+              label={muteWords(p.mute)}
               data-mute
               onClick={() => onMute(p)}
             />
-          )}
+          ) : null}
         </span>
       )}
     </li>
@@ -226,13 +261,21 @@ function FilterButton() {
   const filter = useStore((s) => s.checksFilter);
   const [at, setAt] = useState<{ x: number; y: number; opener: HTMLElement } | null>(null);
   const label = t("checks.filter.button");
+  const narrowed = narrows(filter);
+  const describedBy = useId();
   return (
     <>
+      {narrowed && (
+        <VisuallyHidden id={describedBy} describes>
+          {t("checks.filter.narrowed")}
+        </VisuallyHidden>
+      )}
       <IconButton
         size="sm"
         icon={<FilterIcon />}
         label={label}
-        on={narrows(filter)}
+        on={narrowed}
+        aria-describedby={narrowed ? describedBy : undefined}
         aria-haspopup="menu"
         aria-expanded={at !== null}
         data-checks-filter
@@ -256,23 +299,84 @@ function FilterButton() {
   );
 }
 
+/**
+ * Each row's key: what it is (its source, check, clip or file, and message), not its place, so a
+ * row added or removed above it, or a filter, never hands its React state (the keyboard focus on
+ * its button) to another row. Rows that are the same in all of that are told apart by their turn.
+ */
+function rowKeys(list: readonly CheckEntry[]): Map<CheckEntry, string> {
+  const seen = new Map<string, number>();
+  const out = new Map<CheckEntry, string>();
+  for (const p of list) {
+    const id = JSON.stringify([p.sourceId, p.code, p.clip, p.file, p.message]);
+    const n = seen.get(id) ?? 0;
+    seen.set(id, n + 1);
+    out.set(p, n === 0 ? id : JSON.stringify([id, n]));
+  }
+  return out;
+}
+
+/**
+ * After a row's Mute or Unmute takes it out of the list, the keyboard goes to the row now at its
+ * place (its button, else the row), the one above when it was last, else the filter button.
+ */
+function useRefocus(root: RefObject<HTMLDivElement | null>, keys: readonly string[]) {
+  const [left, setLeft] = useState<{ key: string; at: number } | null>(null);
+  useLayoutEffect(() => {
+    const el = root.current;
+    if (!left || !el || keys.includes(left.key)) return;
+    setLeft(null);
+    const rows = [...el.querySelectorAll<HTMLElement>("li[data-row-key]")];
+    const row = rows[Math.min(left.at, rows.length - 1)];
+    const to =
+      row?.querySelector<HTMLElement>("[data-mute], [data-unmute]") ??
+      row?.querySelector<HTMLElement>("button") ??
+      el.querySelector<HTMLElement>("[data-checks-filter]");
+    to?.focus();
+  }, [left, keys, root]);
+  /** Runs `change` for the row `key`; once it applied, the keyboard moves on if the row left. */
+  return (key: string, change: Promise<boolean>) => {
+    const at = keys.indexOf(key);
+    void change.then((ok) => {
+      if (ok) setLeft({ key, at });
+    });
+  };
+}
+
 export function ChecksPanel() {
   const list = useSyncExternalStore(subscribeChecks, listChecks);
   useSyncExternalStore(subscribeGrace, graceVersion);
   const filter = useStore((s) => s.checksFilter);
   const selected = useStore((s) => s.selection.clips);
   const [muting, setMuting] = useState<CheckEntry | null>(null);
+  const root = useRef<HTMLDivElement>(null);
   const { errors, warnings, suggestions } = checkCounts();
   const shown = shownChecks(list, filter, selected, heldBack);
   // what the filters list, held back or not: an edit in progress never brings up an empty state
   const listed = shown.length > 0 || shownChecks(list, filter, selected, () => false).length > 0;
   const pass = errors + warnings + suggestions === 0;
   const { ungrouped, groups } = arrange(shown);
-  // a row's place in the whole list: a filter that hides rows above it doesn't hand its React
-  // state (the keyboard focus on its button) to another row
-  const keyOf = (p: CheckEntry) => `${p.sourceId}:${list.indexOf(p)}`;
+  const keys = rowKeys(list);
+  const keyOf = (p: CheckEntry) => keys.get(p) ?? "";
+  // the keys in the order the rows are on screen
+  const onScreen = [...ungrouped, ...groups.flatMap(([, g]) => g.rows)].map(keyOf);
+  const refocus = useRefocus(root, onScreen);
+  const unmute = (p: CheckEntry) =>
+    refocus(keyOf(p), applyBatch(unmuteCalls(p.unmute ?? []), { by: "you" }));
+  // each filter change says how many rows are listed now (never a count that churns on its own)
+  const [said, setSaid] = useState({ n: 0, text: "" });
+  const lastFilter = useRef(filter);
+  useEffect(() => {
+    if (lastFilter.current === filter) return;
+    lastFilter.current = filter;
+    setSaid((s) => ({ n: s.n + 1, text: t("checks.filter.listed", { count: shown.length }) }));
+  }, [filter, shown.length]);
+  const row = (p: CheckEntry) => (
+    <Row key={keyOf(p)} p={p} rowKey={keyOf(p)} onMute={setMuting} onUnmute={unmute} />
+  );
   return (
-    <div className="k-panel k-checks" data-panel-body="checks">
+    <div className="k-panel k-checks" data-panel-body="checks" ref={root}>
+      <Announce nth={said.n}>{said.text}</Announce>
       <div className="k-checks-summary">
         <BadgeGroup
           place="inline"
@@ -316,9 +420,7 @@ export function ChecksPanel() {
         <div className="k-checks-scroll">
           {ungrouped.length > 0 && (
             <ul className="k-checks-list" aria-label={t("checks.list")}>
-              {ungrouped.map((p) => (
-                <Row key={keyOf(p)} p={p} onMute={setMuting} />
-              ))}
+              {ungrouped.map(row)}
             </ul>
           )}
           {groups.map(([id, g]) => (
@@ -328,15 +430,17 @@ export function ChecksPanel() {
                 className="k-checks-list"
                 aria-label={t("checks.group", { group: userText(g.title) })}
               >
-                {g.rows.map((p) => (
-                  <Row key={keyOf(p)} p={p} onMute={setMuting} />
-                ))}
+                {g.rows.map(row)}
               </ul>
             </section>
           ))}
         </div>
       )}
-      <MuteCheckDialog entry={muting} onClose={() => setMuting(null)} />
+      <MuteCheckDialog
+        entry={muting}
+        onClose={() => setMuting(null)}
+        onMuted={(p, change) => refocus(keyOf(p), change)}
+      />
     </div>
   );
 }

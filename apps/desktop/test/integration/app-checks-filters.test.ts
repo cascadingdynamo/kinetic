@@ -2,8 +2,9 @@
  * Live Checks' filters and muted checks (#15) in the real window: the filters list fewer rows
  * without moving the bar or the rows, while the counts stay the same; muting a check for a clip
  * asks why, saves it in project.json, leaves it out of the counts and the list, comes back with
- * Undo, and is still muted after a relaunch. Set KINETIC_LOOK_SHOTS=<folder> to save screenshots
- * of the filtered list and of a muted row.
+ * Undo, and is still muted after a relaunch; the keyboard then goes to the next row. Removing a
+ * muted clip takes its mute with it, and Undo puts both back. Set KINETIC_LOOK_SHOTS=<folder> to
+ * save screenshots of the filtered list and of a muted row.
  */
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -94,12 +95,23 @@ describe("Live Checks filters", () => {
     await chooseFilter(a, "Selected Clips Only");
     await vi.waitFor(async () => expect(await rowCount(a)).toBe(1), { timeout: INPUT_WAIT_MS });
     expect(await a.ui("!!document.querySelector('[data-check-clip=c2]')")).toBe(true);
-    // the funnel says some checks are hidden; the counts don't follow the filter
+    // the funnel says some checks are hidden, to the eye and to a screen reader; the change is
+    // said politely; the counts don't follow the filter
     expect(
       await a.ui(
         "document.querySelector('[data-checks-filter]').classList.contains('k-iconbtn--on')",
       ),
     ).toBe(true);
+    expect(
+      await a.ui(`(() => {
+        const id = document.querySelector('[data-checks-filter]').getAttribute('aria-describedby');
+        return id ? document.getElementById(id)?.textContent : null;
+      })()`),
+    ).toBe("The filters hide checks the counts include.");
+    await a.waitFor(
+      "document.querySelector('[data-panel-body=checks] [role=status]')?.textContent === '1 check listed'",
+      { label: "the filter change is said" },
+    );
     expect(await statusCount(a)).toBe("2");
     expect(
       await a.ui("document.querySelector('.k-checks-summary [data-badge=warning]')?.textContent"),
@@ -134,6 +146,9 @@ describe("Live Checks filters", () => {
         "document.querySelector('[data-checks-filter]').classList.contains('k-iconbtn--on')",
       ),
     ).toBe(false);
+    expect(
+      await a.ui("document.querySelector('[data-checks-filter]').hasAttribute('aria-describedby')"),
+    ).toBe(false);
   });
 });
 
@@ -144,9 +159,18 @@ describe("muting a check for a clip", () => {
     const muted = () => JSON.parse(readFileSync(file, "utf8")).checks?.muted;
     const a = await open(dir, 2);
 
+    // the button and the dialog say the same thing: which check, for which clip
+    expect(
+      await a.ui(
+        "document.querySelector('[data-check-clip=c1] [data-mute]').getAttribute('aria-label')",
+      ),
+    ).toBe("Mute “unknown-prop” for “c1”…");
     // no reason: the dialog stays and says what is missing
     await clickOn(a, "[data-check-clip=c1] [data-mute]");
     await a.waitFor("!!document.querySelector('[data-mute-check] input')", { label: "dialog" });
+    expect(await a.ui("document.querySelector('[role=dialog] h2')?.textContent")).toBe(
+      "Mute “unknown-prop” for “c1”",
+    );
     await clickOn(a, "[data-mute-button]");
     await a.settle();
     expect(await a.ui("!!document.querySelector('[data-mute-check] [aria-invalid=true]')")).toBe(
@@ -162,6 +186,11 @@ describe("muting a check for a clip", () => {
     press(a, "Enter");
     await vi.waitFor(async () => expect(await rowCount(a)).toBe(1), { timeout: INPUT_WAIT_MS });
     expect(await statusCount(a)).toBe("1");
+    // the muted row left: the keyboard is on the row now in its place, not on the page
+    await a.waitFor(
+      "document.activeElement === document.querySelector('[data-check-clip=c2] [data-mute]')",
+      { label: "focus on the next row's button" },
+    );
     await a.whenSettled(); // the row goes at once; main writes the file after
     expect(muted()).toEqual([{ check: "unknown-prop", clip: "c1", reason: "flies in later" }]);
 
@@ -172,7 +201,9 @@ describe("muting a check for a clip", () => {
     expect(await a.ui(`document.querySelector('${mutedRow}').textContent`)).toContain(
       "Muted: flies in later",
     );
-    expect(await a.ui(`!!document.querySelector('${mutedRow} [data-unmute]')`)).toBe(true);
+    expect(
+      await a.ui(`document.querySelector('${mutedRow} [data-unmute]')?.getAttribute('aria-label')`),
+    ).toBe("Unmute “unknown-prop”");
     expect(await statusCount(a)).toBe("1");
     await shoot(a, "task-40-muted-row.png");
 
@@ -209,5 +240,68 @@ describe("muting a check for a clip", () => {
     });
     await b.whenSettled();
     expect(muted()).toBeUndefined();
+  });
+});
+
+describe("a muted clip removed (review I2)", () => {
+  it("takes its mute with it: no warning about a missing clip; Undo puts the clip and the mute back", async () => {
+    const dir = copyFixture();
+    const file = join(dir, "project.json");
+    const muted = () => JSON.parse(readFileSync(file, "utf8")).checks?.muted;
+    const a = await open(dir, 2);
+    const run = (calls: unknown) =>
+      a.ui(`window.__kineticTest.history.applyBatch(${JSON.stringify(calls)}, { by: "you" })`);
+    expect(
+      await run([
+        { type: "muteCheck", payload: { check: "unknown-prop", clip: "c1", reason: "r" } },
+      ]),
+    ).toBe(true);
+    await vi.waitFor(async () => expect(await statusCount(a)).toBe("1"), {
+      timeout: INPUT_WAIT_MS,
+    });
+    expect(await run([{ type: "removeClip", payload: { clip: "c1" } }])).toBe(true);
+    await a.whenSettled();
+    expect(muted()).toBeUndefined();
+    // only c2's warning: nothing about a muted check whose clip is missing
+    await vi.waitFor(async () => expect(await rowCount(a)).toBe(1), { timeout: INPUT_WAIT_MS });
+    expect(await a.ui("!!document.querySelector('[data-check=muted-clip-gone]')")).toBe(false);
+    expect(await statusCount(a)).toBe("1");
+
+    await a.ui("document.activeElement?.blur()");
+    press(a, "Z", ["control"]);
+    // the clip comes back with its mute: listed again, and still not counted
+    await vi.waitFor(
+      async () =>
+        expect(await a.ui("!!document.querySelector('[data-check-clip=c1]')")).toBe(false),
+      { timeout: INPUT_WAIT_MS },
+    );
+    await vi.waitFor(
+      async () =>
+        expect(await a.ui(`${STORE}.getState().project?.load.project?.checks?.muted?.length`)).toBe(
+          1,
+        ),
+      { timeout: INPUT_WAIT_MS },
+    );
+    await a.whenSettled(); // main writes the file after
+    expect(muted()).toEqual([{ check: "unknown-prop", clip: "c1", reason: "r" }]);
+    expect(await statusCount(a)).toBe("1");
+  });
+
+  it("a mute whose clip is missing (a hand edit) is a warning whose Unmute takes it out", async () => {
+    const dir = copyFixture();
+    const file = join(dir, "project.json");
+    const json = JSON.parse(readFileSync(file, "utf8"));
+    json.checks = { muted: [{ check: "unknown-prop", clip: "old", reason: "r" }] };
+    writeFileSync(file, JSON.stringify(json, null, 2));
+    const a = await open(dir, 3);
+    const row = "[data-check=muted-clip-gone][data-check-clip=old]";
+    expect(
+      await a.ui(`document.querySelector('${row} [data-unmute]')?.getAttribute('aria-label')`),
+    ).toBe("Unmute Checks for Clip “old”");
+    expect(await a.ui(`!!document.querySelector('${row} [data-mute]')`)).toBe(false);
+    await clickOn(a, `${row} [data-unmute]`);
+    await vi.waitFor(async () => expect(await rowCount(a)).toBe(2), { timeout: INPUT_WAIT_MS });
+    await a.whenSettled();
+    expect(JSON.parse(readFileSync(file, "utf8")).checks).toBeUndefined();
   });
 });

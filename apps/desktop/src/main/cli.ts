@@ -17,6 +17,7 @@ import {
 import {
   createOperationContext,
   hasErrors,
+  markMuted,
   type Problem,
   type Project,
   validateProject,
@@ -127,7 +128,8 @@ class Cli {
   private async inspectProject(dir: string) {
     const loaded = await loadProjectFolder(userPath(dir));
     if (loaded.json === null || loaded.componentCode === null) {
-      return { loaded, problems: loaded.problems, components: {} };
+      // the agents' list, as the render host gives it: a muted problem marked with its reason
+      return { loaded, problems: markMuted(loaded.problems, loaded.json), components: {} };
     }
     try {
       const r = await (await this.renderHost()).inspect(loaded);
