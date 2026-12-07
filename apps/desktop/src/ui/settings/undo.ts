@@ -36,6 +36,9 @@ export interface SettingChange {
 /** One action's changes, undone (and redone) together. */
 export interface SettingsUndoEntry {
   changes: readonly SettingChange[];
+  /** An undo or redo that failed partway: the changes it had already written back. The entry
+      stays where it was with the rest (review m1), and the next step finishes it. */
+  moved?: readonly SettingChange[];
   /** Its own way back (an import: main's restore of what it changed, where that still holds);
       such an entry can't be redone. Default: each setting's `before` written back. */
   undo?: () => Promise<void>;
@@ -189,11 +192,11 @@ export interface Skipped {
  * holds the other side; an entry whose settings all changed elsewhere is dropped and the next one
  * is tried. A write that fails keeps the entry where it was.
  */
-function step(dir: "undo" | "redo"): Promise<Skipped> {
+function step(dir: "undo" | "redo", only?: SettingsUndoEntry): Promise<Skipped> {
   // what an entry's own way back says goes where the undo ran, after these waits too
   const back = carryWindow();
   stepping++;
-  const run = steps.then(() => stepNow(dir, back));
+  const run = steps.then(() => stepNow(dir, back, only));
   steps = run.catch(() => {});
   return run.finally(() => {
     stepping--;
@@ -203,28 +206,68 @@ function step(dir: "undo" | "redo"): Promise<Skipped> {
 async function stepNow(
   dir: "undo" | "redo",
   back: ReturnType<typeof carryWindow>,
+  only: SettingsUndoEntry | undefined,
 ): Promise<Skipped> {
   await Promise.allSettled([...inFlight]);
   const skipped: string[] = [];
+  // the footer's Undo of one entry: only while it is still the newest, after the waits (m2)
+  if (only && done.at(-1) !== only) return { skipped };
   for (;;) {
     const from = dir === "undo" ? done : undone;
+    const to = dir === "undo" ? undone : done;
     const e = from.at(-1);
     if (!e) break;
+    const moved = e.moved ?? [];
+    const ownWay = dir === "undo" && e.undo !== undefined;
     const holds = (c: SettingChange) => same(snapOf(c.id), dir === "undo" ? c.after : c.before);
     const live = e.changes.filter(holds);
     for (const c of e.changes) if (!holds(c)) skipped.push(c.id);
-    if (live.length === 0 || (dir === "redo" && e.undo)) {
+    /** The entry leaves `from`; what this step changed goes to `to` as one entry. */
+    const settle = (changes: readonly SettingChange[]) => {
       from.pop();
+      if (changes.length > 0) {
+        const { moved: _m, ...rest } = e;
+        const kept: SettingsUndoEntry = { ...rest, changes };
+        startedAt.set(kept, startedAt.get(e) ?? 0);
+        to.push(kept);
+      }
       changed();
+    };
+    if (dir === "redo" && e.undo) {
+      settle([]);
       continue;
     }
-    if (dir === "undo" && e.undo) await back(() => e.undo?.());
-    else for (const c of live) await write(c.id, dir === "undo" ? c.before : c.after);
-    from.pop();
-    const kept: SettingsUndoEntry = { ...e, changes: live };
-    startedAt.set(kept, startedAt.get(e) ?? 0);
-    (dir === "undo" ? undone : done).push(kept);
-    changed();
+    if (live.length === 0) {
+      // what an earlier, failed step already wrote back makes this one's step
+      settle(moved);
+      if (moved.length > 0) break;
+      continue;
+    }
+    if (ownWay) await back(() => e.undo?.());
+    else {
+      const written: SettingChange[] = [];
+      try {
+        for (const c of live) {
+          await write(c.id, dir === "undo" ? c.before : c.after);
+          written.push(c);
+        }
+      } catch (error) {
+        // the entry stays whole (m1): what was written back is kept apart, so the next step
+        // neither writes it again nor calls it changed elsewhere
+        if (written.length > 0) {
+          const rest: SettingsUndoEntry = {
+            ...e,
+            changes: e.changes.filter((c) => !written.includes(c)),
+            moved: [...moved, ...written],
+          };
+          startedAt.set(rest, startedAt.get(e) ?? 0);
+          from[from.length - 1] = rest;
+          changed();
+        }
+        throw error;
+      }
+    }
+    settle([...moved, ...live]);
     break;
   }
   return { skipped };
@@ -243,7 +286,8 @@ export function redoSetting(): Promise<Skipped> {
 /** The footer's Undo of `entry`: the same undo, while `entry` is still the newest. */
 export async function undoSettingEntry(entry: SettingsUndoEntry): Promise<Skipped> {
   if (done.at(-1) !== entry) return { skipped: [] };
-  return await undoSetting();
+  // asked again once the writes in flight have landed: a newer action may have come (m2)
+  return await step("undo", entry);
 }
 
 /** The newest entry (the footer offers its Undo while it stays the newest). */

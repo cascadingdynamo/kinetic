@@ -369,3 +369,61 @@ describe("overlapping changes to one setting (review N1)", () => {
     expect(held.get("y")).toBe(1);
   });
 });
+
+describe("undo steps that fail or race (review m1, m2)", () => {
+  it("a write failing partway through an undo of many settings keeps the entry whole: the next undo finishes it, nothing called changed elsewhere", async () => {
+    let failB = true;
+    off = setSettingStore({
+      snap: (id): SettingSnap => (held.has(id) ? { value: held.get(id) } : undefined),
+      set: async (id, v) => {
+        if (id === "b" && failB) throw new Error("disk");
+        writes.push(`${id}=${JSON.stringify(v)}`);
+        held.set(id, v);
+      },
+      reset: async (id) => {
+        held.delete(id);
+      },
+    });
+    held.set("a", 2);
+    held.set("b", 2);
+    held.set("c", 2);
+    recordSettingChange([
+      { id: "a", before: { value: 1 }, after: { value: 2 } },
+      { id: "b", before: { value: 1 }, after: { value: 2 } },
+      { id: "c", before: { value: 1 }, after: { value: 2 } },
+    ]);
+    await expect(undoSetting()).rejects.toThrow("disk");
+    expect(held.get("a")).toBe(1);
+    failB = false;
+    const r = await undoSetting();
+    expect(r.skipped).toEqual([]);
+    expect([held.get("a"), held.get("b"), held.get("c")]).toEqual([1, 1, 1]);
+    // the whole action is one redo again
+    await redoSetting();
+    expect([held.get("a"), held.get("b"), held.get("c")]).toEqual([2, 2, 2]);
+  });
+
+  it("the footer's Undo of an entry asked while a newer action still lands undoes nothing (the entry is no longer the newest)", async () => {
+    fake();
+    held.set("a", 2);
+    const older = recordSettingChange({ id: "a", before: { value: 1 }, after: { value: 2 } });
+    held.set("t", false);
+    let land: () => void = () => {};
+    const toggle = recordAction(
+      ["t"],
+      () => {
+        held.set("t", true);
+        return new Promise<boolean>((r) => {
+          land = () => r(true);
+        });
+      },
+      { ok: (ok) => ok },
+    );
+    const footer = undoSettingEntry(older);
+    land();
+    await toggle;
+    await footer;
+    expect(held.get("a")).toBe(2);
+    expect(held.get("t")).toBe(true);
+  });
+});
