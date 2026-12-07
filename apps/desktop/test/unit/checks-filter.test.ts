@@ -58,6 +58,28 @@ describe("Live Checks' filters", () => {
     expect(narrows({ ...ALL_CHECKS, selectedOnly: true })).toBe(true);
   });
 
+  it("an idle muted entry has no severity to filter by: only Muted Checks, Selected Clips Only and a known kind decide", () => {
+    const idleClip = e("idle c1", { severity: "suggestion", clip: "c1", muted: "r", idle: true });
+    const idleFile = e("idle file", {
+      severity: "suggestion",
+      kind: "code",
+      muted: "r",
+      idle: true,
+    });
+    const run = (f: Partial<ChecksFilter>, selected: string[] = []) =>
+      shownChecks([idleClip, idleFile], { ...ALL_CHECKS, ...f }, selected, () => false).map(
+        (x) => x.message,
+      );
+    expect(run({})).toEqual([]);
+    expect(run({ muted: true })).toEqual(["idle c1", "idle file"]);
+    expect(run({ muted: true, severities: ["error"] })).toEqual(["idle c1", "idle file"]);
+    expect(run({ muted: true, severities: [] })).toEqual(["idle c1", "idle file"]);
+    // a clip's entry has no kind to know; a file's is code
+    expect(run({ muted: true, kinds: ["design"] })).toEqual(["idle c1"]);
+    expect(run({ muted: true, kinds: ["code"] })).toEqual(["idle c1", "idle file"]);
+    expect(run({ muted: true, selectedOnly: true }, ["c1"])).toEqual(["idle c1"]);
+  });
+
   it("muted checks show when asked, and still follow the other filters", () => {
     expect(show({ muted: true })).toContain("muted on c1");
     expect(show({ muted: true, severities: ["error"] })).not.toContain("muted on c1");

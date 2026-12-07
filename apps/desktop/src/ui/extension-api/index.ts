@@ -134,6 +134,13 @@ export interface ApiCheckSource {
   get(): readonly ApiCheck[];
   /** Calls `onChange` whenever `get()` would return something new. */
   subscribe(onChange: () => void): Unregister;
+  /**
+   * Since 0.7.0: the name people know a check by, for its `code` ("Low contrast"), from `api.t`
+   * (a `status` slot key: sentence case), or undefined. Live Checks names the check by it in the
+   * Mute and Unmute buttons and the Mute dialog, never by the code. A warning or suggestion can
+   * be muted only when its source names its code. Called when Live Checks lists the checks.
+   */
+  titleOf?(code: string): string | undefined;
 }
 
 /** Muted checks (since 0.7.0) are not counted. */

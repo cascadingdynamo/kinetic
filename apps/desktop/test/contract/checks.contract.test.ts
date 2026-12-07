@@ -9,18 +9,21 @@ const offs: Unregister[] = [];
 afterEach(() => {
   for (const off of offs.splice(0)) off();
   vi.unstubAllGlobals();
-  useStore.setState({ project: null });
+  useStore.setState({ project: null, checksSettled: false });
 });
 
-/** Shows `doc` as the open project's document (the registry reads its muted checks). */
-function openDoc(doc: Record<string, unknown>): void {
+/** Shows `doc` as the open project's document (the registry reads its muted checks), its first
+    full check pass in (`settled`) unless told otherwise. */
+function openDoc(doc: Record<string, unknown>, settled = true): void {
   useStore.setState({
     project: { dir: "/p", name: "p", load: { project: doc } as never, fps: 30, length: 30 },
+    checksSettled: settled,
   });
 }
 
-/** A source whose checks the test can change; `set` reports the change. */
-function source(id: string, checks: ApiCheck[] = []) {
+/** A source whose checks the test can change; `set` reports the change. `titles` names its
+    checks by code (`titleOf`). */
+function source(id: string, checks: ApiCheck[] = [], titles?: Record<string, string>) {
   let list: readonly ApiCheck[] = checks;
   const listeners = new Set<() => void>();
   const src: ApiCheckSource = {
@@ -30,6 +33,7 @@ function source(id: string, checks: ApiCheck[] = []) {
       listeners.add(l);
       return () => listeners.delete(l);
     },
+    ...(titles ? { titleOf: (code: string) => titles[code] } : {}),
   };
   return {
     src,
@@ -229,6 +233,7 @@ describe("clips, kinds and muted checks (#15, since 0.7.0)", () => {
     code,
     clip,
   });
+  const TITLES = { offscreen: "Off the frame", "acme.contrast": "Low contrast" };
   const MUTED = {
     checks: {
       muted: [
@@ -299,12 +304,12 @@ describe("clips, kinds and muted checks (#15, since 0.7.0)", () => {
     openDoc({ checks: { muted: [{ check: "offscreen", clip: "c1", reason: "flies in" }] } });
     offs.push(
       createKineticApi("checks").registerCheckSource(
-        source("checks.test", [onClip("warning", "offscreen", "c1")]).src,
+        source("checks.test", [onClip("warning", "offscreen", "c1")], TITLES).src,
       ),
     );
     offs.push(
       createKineticApi("ext").registerCheckSource(
-        source("ext.zones", [onClip("warning", "offscreen", "c1")]).src,
+        source("ext.zones", [onClip("warning", "offscreen", "c1")], TITLES).src,
       ),
     );
     expect(listChecks().map((c) => [c.sourceId, c.muted, c.mute, c.unmute])).toEqual([
@@ -329,8 +334,9 @@ describe("clips, kinds and muted checks (#15, since 0.7.0)", () => {
     });
     offs.push(
       createKineticApi("checks").registerCheckSource(
-        source("checks.test", [hintAbout("components/Title.ts"), hintAbout("components/Card.ts")])
-          .src,
+        source("checks.test", [hintAbout("components/Title.ts"), hintAbout("components/Card.ts")], {
+          "literal-in-draw": "Fixed value in draw",
+        }).src,
       ),
     );
     expect(listChecks().map((c) => [c.file, c.muted, c.mute])).toEqual([
@@ -379,5 +385,96 @@ describe("clips, kinds and muted checks (#15, since 0.7.0)", () => {
       }),
     ]);
     expect(checkCounts()).toEqual({ errors: 0, warnings: 0, suggestions: 0 });
+  });
+  it("names each check by its source's title; Mute is offered only for a titled check (release prep N2)", () => {
+    openDoc({ checks: { muted: [{ check: "ext.a/acme.contrast", clip: "c1", reason: "dark" }] } });
+    const api = createKineticApi("ext");
+    offs.push(
+      api.registerCheckSource(
+        source(
+          "ext.a",
+          [
+            onClip("warning", "acme.contrast", "c1"),
+            onClip("warning", "acme.contrast", "c2"),
+            onClip("warning", "acme.untitled", "c2"),
+          ],
+          TITLES,
+        ).src,
+      ),
+    );
+    expect(listChecks().map((c) => [c.clip, c.code, c.title, c.mute])).toEqual([
+      ["c1", "acme.contrast", "Low contrast", undefined],
+      ["c2", "acme.contrast", "Low contrast", { check: "ext.a/acme.contrast", clip: "c2" }],
+      // no title: nothing to name the check by, so no Mute
+      ["c2", "acme.untitled", undefined, undefined],
+    ]);
+  });
+
+  it("a title that isn't text, or a titleOf that throws, names nothing", () => {
+    openDoc({});
+    const api = createKineticApi("ext");
+    const base = source("ext.a", [onClip("warning", "x", "c1")]).src;
+    offs.push(api.registerCheckSource({ ...base, titleOf: () => 7 as unknown as string }));
+    const thrower = source("ext.b", [onClip("warning", "x", "c1")]).src;
+    offs.push(
+      api.registerCheckSource({
+        ...thrower,
+        titleOf: () => {
+          throw new Error("boom");
+        },
+      }),
+    );
+    expect(listChecks().map((c) => [c.title, c.mute])).toEqual([
+      [undefined, undefined],
+      [undefined, undefined],
+    ]);
+  });
+
+  it("an idle entry is named by its source's title: Kinetic's own by code, an extension's by <source>/<code>", () => {
+    openDoc({
+      checks: {
+        muted: [
+          { check: "offscreen", clip: "c1", reason: "a" },
+          { check: "ext.zones/acme.contrast", clip: "c2", reason: "b" },
+          { check: "ext.gone/acme.contrast", clip: "c3", reason: "c" },
+        ],
+      },
+    });
+    offs.push(
+      createKineticApi("checks").registerCheckSource(source("checks.test", [], TITLES).src),
+    );
+    offs.push(createKineticApi("ext").registerCheckSource(source("ext.zones", [], TITLES).src));
+    expect(listChecks().map((c) => [c.idle, c.clip, c.title])).toEqual([
+      [true, "c1", "Off the frame"],
+      [true, "c2", "Low contrast"],
+      // its source isn't registered: no name to give
+      [true, "c3", undefined],
+    ]);
+  });
+
+  it("an idle entry has no severity of its own to show and no kind for a clip; a file's is code", () => {
+    openDoc({
+      checks: {
+        muted: [{ check: "offscreen", clip: "c1", reason: "a" }],
+        mutedFiles: [{ check: "literal-in-draw", file: "components/T.ts", reason: "b" }],
+      },
+    });
+    offs.push(createKineticApi("checks").registerCheckSource(source("checks.test", []).src));
+    const [clip, file] = listChecks();
+    expect(clip?.kind).toBe(undefined);
+    expect(file?.kind).toBe("code");
+    // the same placeholder severity for both, never a guess from the check
+    expect(clip?.severity).toBe(file?.severity);
+  });
+
+  it("no entry is idle until the project's first full check pass is in (release prep N4)", () => {
+    openDoc({ checks: { muted: [{ check: "offscreen", clip: "c1", reason: "flies in" }] } }, false);
+    offs.push(createKineticApi("checks").registerCheckSource(source("checks.test", []).src));
+    expect(listChecks()).toEqual([]);
+    const spy = vi.fn();
+    offs.push(createKineticApi("ext").checks.subscribe(spy));
+    useStore.setState({ checksSettled: true });
+    expect(spy).toHaveBeenCalled();
+    expect(listChecks().map((c) => [c.idle, c.clip])).toEqual([[true, "c1"]]);
   });
 });

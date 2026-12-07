@@ -814,6 +814,7 @@ function buildApi(owner: string, deps: HostDeps, name?: string): { api: KineticA
           id,
           get: () => source.get(),
           subscribe: (onChange) => source.subscribe(onChange),
+          titleOf: (code) => source.titleOf?.(code),
         }),
       );
     },

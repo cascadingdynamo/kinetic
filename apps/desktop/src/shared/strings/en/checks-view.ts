@@ -81,32 +81,62 @@ export const checksView = {
   "checks.row.muteClip": {
     text: "Mute “{check}” for “{clip}”…",
     slot: "menu",
-    note: "Icon button (a crossed-out bell) at the end of a Live Checks row about one clip: asks why, then stops counting and listing the check for that clip. Its tooltip and accessible name; the dialog it opens has the same words without the ellipsis. {check} is the check's id (such as offscreen), {clip} the clip's id.",
+    note: "Icon button (a crossed-out bell) at the end of a Live Checks row about one clip: asks why, then stops counting and listing the check for that clip. Its tooltip and accessible name; the dialog it opens has the same words without the ellipsis. {check} is the check's name (such as Unknown key), {clip} the clip's id.",
   },
   "checks.row.muteFile": {
     text: "Mute “{check}” for “{file}”…",
     slot: "menu",
-    note: "Icon button (a crossed-out bell) at the end of a Live Checks suggestion about a component file: asks why, then stops counting and listing the suggestion for that file. {check} is the check's id (such as literal-in-draw), {file} the file from the project folder (components/Title.ts).",
+    note: "Icon button (a crossed-out bell) at the end of a Live Checks suggestion about a component file: asks why, then stops counting and listing the suggestion for that file. {check} is the check's name (such as Fixed value in draw), {file} the file from the project folder (components/Title.ts).",
   },
-  "checks.row.unmute": {
-    text: "Unmute “{check}”",
+  "checks.row.unmuteClip": {
+    text: "Unmute “{check}” for “{clip}”",
     slot: "aria",
-    note: "Icon button (a bell) at the end of a muted Live Checks row: counts and lists the check again. Its tooltip and accessible name; {check} is the check's id.",
+    note: "Icon button (a bell) at the end of a muted Live Checks row about one clip: counts and lists the check again. Its tooltip and accessible name; {check} is the check's name (such as Unknown key), {clip} the clip's id.",
+  },
+  "checks.row.unmuteFile": {
+    text: "Unmute “{check}” for “{file}”",
+    slot: "aria",
+    note: "Icon button (a bell) at the end of a muted Live Checks suggestion about a component file: counts and lists it again. {check} is the check's name (such as Fixed value in draw), {file} the file from the project folder.",
+  },
+  "checks.row.unmuteUntitledClip": {
+    text: "Unmute Check for “{clip}”",
+    slot: "aria",
+    note: "As 'Unmute “{check}” for “{clip}”', for a check whose extension gives it no name (or is not installed); {clip} is the clip's id.",
+  },
+  "checks.row.unmuteUntitledFile": {
+    text: "Unmute Check for “{file}”",
+    slot: "aria",
+    note: "As 'Unmute “{check}” for “{file}”', for a check whose extension gives it no name (or is not installed); {file} is the file from the project folder.",
   },
   "checks.row.unmuteMissing": {
     text: "Unmute Checks for Clip “{clip}”",
     slot: "aria",
     note: "Icon button (a bell) on the Live Checks warning about checks muted for a clip that is not in the project (a hand edit of project.json): takes those entries out. {clip} is the missing clip's id.",
   },
-  "checks.idle.clip": {
-    text: "“{check}” finds nothing on clip “{clip}” now",
+  "checks.row.idle": {
+    text: "Muted",
     slot: "status",
-    note: "Message of a muted Live Checks row (listed with Muted Checks on) whose check reports nothing for its clip now; if it does again, it stays muted. {check} is the check's id, {clip} the clip's id.",
+    note: "Tooltip and hidden word of the badge (a crossed-out bell) on a muted Live Checks row whose check reports nothing now: it has no severity of its own to show.",
+  },
+  "checks.idle.clip": {
+    text: "“{check}” finds nothing on clip “{clip}”",
+    slot: "status",
+    note: "Message of a muted Live Checks row (listed with Muted Checks on) whose check reports nothing for its clip; if it does again, it stays muted. {check} is the check's name (such as Unknown key), {clip} the clip's id.",
   },
   "checks.idle.file": {
-    text: "“{check}” finds nothing in {file} now",
+    text: "“{check}” finds nothing in {file}",
     slot: "status",
-    note: "Message of a muted Live Checks row (listed with Muted Checks on) whose check reports nothing for its component file now. {check} is the check's id, {file} the file from the project folder.",
+    note: "Message of a muted Live Checks row (listed with Muted Checks on) whose check reports nothing for its component file. {check} is the check's name (such as Fixed value in draw), {file} the file from the project folder.",
+  },
+  "checks.idle.clipUntitled": {
+    text: "The muted check finds nothing on clip “{clip}”",
+    slot: "status",
+    note: "As '“{check}” finds nothing on clip “{clip}”', for a check whose extension gives it no name (or is not installed); {clip} is the clip's id.",
+  },
+  "checks.idle.fileUntitled": {
+    text: "The muted check finds nothing in {file}",
+    slot: "status",
+    note: "As '“{check}” finds nothing in {file}', for a check whose extension gives it no name (or is not installed); {file} is the file from the project folder.",
   },
   "checks.row.muted": {
     text: "Muted: {reason}",
@@ -121,12 +151,12 @@ export const checksView = {
   "checks.mute.titleClip": {
     text: "Mute “{check}” for “{clip}”",
     slot: "title",
-    note: "Title of the dialog that asks why a Live Checks result doesn't apply to one clip (the row's mute button without its ellipsis); {check} is the check's id, {clip} the clip's id from project.json.",
+    note: "Title of the dialog that asks why a Live Checks result doesn't apply to one clip (the row's mute button without its ellipsis); {check} is the check's name (such as Unknown key), {clip} the clip's id from project.json.",
   },
   "checks.mute.titleFile": {
     text: "Mute “{check}” for “{file}”",
     slot: "title",
-    note: "Title of the dialog that asks why a Live Checks suggestion doesn't apply to one component file; {check} is the check's id, {file} the file from the project folder.",
+    note: "Title of the dialog that asks why a Live Checks suggestion doesn't apply to one component file; {check} is the check's name (such as Fixed value in draw), {file} the file from the project folder.",
   },
   "checks.mute.reason": {
     text: "Reason",

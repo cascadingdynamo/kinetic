@@ -9,11 +9,13 @@
  * the funnel is tinted and its description says so; each filter change says how many rows are
  * listed now (a polite live region). A warning or suggestion about one clip, or a suggestion about
  * a component file, has a mute button at its end (`checks-mute.tsx`); a muted one, and a muted
- * entry no check reports now, is listed only when the filter asks, dimmed, with its reason and an
- * Unmute button naming the check. A new finding on a clip being edited is counted but waits to be
+ * entry no check reports now (idle: a crossed-out bell, no severity), is listed only when the
+ * filter asks, dimmed, with its reason and an Unmute button. Buttons name the check by its
+ * source's title, never its code. A new finding on a clip being edited is counted but waits to be
  * listed (`checks/grace.ts`). Rows reserve the button's room whether they have one or not, so
  * nothing moves when one comes or goes. When a row leaves after its Mute or Unmute, the keyboard
- * goes to the row now in its place (else the filter button), never to the page.
+ * goes to the row now in its place (else the filter button), never to the page; but only while
+ * the focus is still the panel's (`checks/refocus.ts`), never from where the user went meanwhile.
  */
 import "./checks.css";
 import { MUTED_CLIP_GONE, type MuteTarget } from "@kinetic/project";
@@ -30,6 +32,7 @@ import {
 import { t, type UiText, userText } from "../../shared/strings/index.js";
 import { ALL_CHECKS, type ChecksFilter, narrows, shownChecks, toggled } from "../checks/filter.js";
 import { graceVersion, heldBack, subscribeGrace } from "../checks/grace.js";
+import { focusStillHere } from "../checks/refocus.js";
 import { type CheckEntry, checkCounts, listChecks, subscribeChecks } from "../checks/registry.js";
 import { applyBatch } from "../history.js";
 import {
@@ -77,13 +80,37 @@ function rowName(p: CheckEntry, severity: UiText<"status">): UiText<"aria"> {
     : t("checks.row.mutedName", { name, reason: userText(p.muted) });
 }
 
-/** The mute button's words, which the dialog's title repeats without the ellipsis. */
-export function muteWords(t0: MuteTarget) {
-  const check = userText(t0.check);
-  return "clip" in t0
-    ? t("checks.row.muteClip", { check, clip: userText(t0.clip) })
-    : t("checks.row.muteFile", { check, file: userText(t0.file) });
+/** The mute button's words, which the dialog's title repeats without the ellipsis: the check's
+    name (only a named check has Mute) and its clip or file. */
+export function muteWords(m: MuteTarget, title: string) {
+  const check = userText(title);
+  return "clip" in m
+    ? t("checks.row.muteClip", { check, clip: userText(m.clip) })
+    : t("checks.row.muteFile", { check, file: userText(m.file) });
 }
+
+/** The Unmute button's words: the check's name and its clip or file ("Check" for a check no
+    source names), or every entry of a clip that is missing. */
+export function unmuteWords(p: CheckEntry): UiText<"aria"> {
+  const m = p.unmute?.[0];
+  if (p.code === MUTED_CLIP_GONE || !m)
+    return t("checks.row.unmuteMissing", { clip: userText(p.clip ?? "") });
+  if (p.title === undefined)
+    return "clip" in m
+      ? t("checks.row.unmuteUntitledClip", { clip: userText(m.clip) })
+      : t("checks.row.unmuteUntitledFile", { file: userText(m.file) });
+  const check = userText(p.title);
+  return "clip" in m
+    ? t("checks.row.unmuteClip", { check, clip: userText(m.clip) })
+    : t("checks.row.unmuteFile", { check, file: userText(m.file) });
+}
+
+/** An idle muted entry's badge: muted, not a severity (none reported one). */
+const IDLE = {
+  word: () => t("checks.row.idle"),
+  tone: "dim" as BadgeTone,
+  icon: () => <BellOffIcon />,
+};
 
 /** Takes out the entries Unmute names: one entry, or every entry of a clip that is missing. */
 export const unmuteCalls = (targets: readonly MuteTarget[]) =>
@@ -100,14 +127,14 @@ function Row({
   onMute: (p: CheckEntry) => void;
   onUnmute: (p: CheckEntry) => void;
 }) {
-  const sev = SEVERITY[p.severity];
+  const sev = p.idle ? IDLE : SEVERITY[p.severity];
   const label = sev.word();
   const where = p.where ?? "";
   const body = (
     <>
       <span className="k-check-sev">
         <Tooltip title={label}>
-          <Badge name={p.severity} tone={sev.tone} icon={sev.icon()} />
+          <Badge name={p.idle ? "muted" : p.severity} tone={sev.tone} icon={sev.icon()} />
         </Tooltip>
       </span>
       <VisuallyHidden>{label}</VisuallyHidden>
@@ -128,14 +155,10 @@ function Row({
     ...(p.muted !== undefined ? { "data-muted": "" } : {}),
   };
   const muted = p.muted !== undefined;
-  const unmuteLabel =
-    p.code === MUTED_CLIP_GONE
-      ? t("checks.row.unmuteMissing", { clip: userText(p.clip ?? "") })
-      : t("checks.row.unmute", { check: userText(p.unmute?.[0]?.check ?? "") });
   return (
     <li
       className={muted ? "k-check k-check--muted" : "k-check"}
-      data-severity={p.severity}
+      data-severity={p.idle ? undefined : p.severity}
       data-row-key={rowKey}
       {...attrs}
     >
@@ -158,15 +181,15 @@ function Row({
             <IconButton
               size="row"
               icon={<BellIcon />}
-              label={unmuteLabel}
+              label={unmuteWords(p)}
               data-unmute
               onClick={() => onUnmute(p)}
             />
-          ) : p.mute !== undefined ? (
+          ) : p.mute !== undefined && p.title !== undefined ? (
             <IconButton
               size="row"
               icon={<BellOffIcon />}
-              label={muteWords(p.mute)}
+              label={muteWords(p.mute, p.title)}
               data-mute
               onClick={() => onMute(p)}
             />
@@ -193,13 +216,12 @@ function summary(errors: number, warnings: number, suggestions: number): UiText<
 }
 
 const RANK: Record<Severity, number> = { error: 0, warning: 1, suggestion: 2 };
+const rank = (p: CheckEntry) => (p.idle ? 3 : RANK[p.severity]);
 
-/** Ungrouped rows first (errors, then warnings, then suggestions, otherwise in source order),
-    then groups in order of first appearance. */
+/** Ungrouped rows first (errors, then warnings, then suggestions, then idle muted entries,
+    otherwise in source order), then groups in order of first appearance. */
 function arrange(list: readonly CheckEntry[]) {
-  const ungrouped = list
-    .filter((p) => p.group === undefined)
-    .sort((a, b) => RANK[a.severity] - RANK[b.severity]);
+  const ungrouped = list.filter((p) => p.group === undefined).sort((a, b) => rank(a) - rank(b));
   const groups = new Map<string, { title: string; rows: CheckEntry[] }>();
   for (const p of list) {
     if (p.group === undefined) continue;
@@ -318,7 +340,8 @@ function rowKeys(list: readonly CheckEntry[]): Map<CheckEntry, string> {
 
 /**
  * After a row's Mute or Unmute takes it out of the list, the keyboard goes to the row now at its
- * place (its button, else the row), the one above when it was last, else the filter button.
+ * place (its button, else the row), the one above when it was last, else the filter button; only
+ * while the focus is still the panel's or the page's (`focusStillHere`).
  */
 function useRefocus(root: RefObject<HTMLDivElement | null>, keys: readonly string[]) {
   const [left, setLeft] = useState<{ key: string; at: number } | null>(null);
@@ -326,6 +349,8 @@ function useRefocus(root: RefObject<HTMLDivElement | null>, keys: readonly strin
     const el = root.current;
     if (!left || !el || keys.includes(left.key)) return;
     setLeft(null);
+    // the user went elsewhere while the change was applied: the focus stays there
+    if (!focusStillHere(el, document.activeElement)) return;
     const rows = [...el.querySelectorAll<HTMLElement>("li[data-row-key]")];
     const row = rows[Math.min(left.at, rows.length - 1)];
     const to =

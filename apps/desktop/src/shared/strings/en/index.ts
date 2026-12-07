@@ -1,4 +1,5 @@
 import { appSettings } from "./app-settings.js";
+import { checkTitles } from "./check-titles.js";
 import { checksView } from "./checks-view.js";
 import { dock } from "./dock.js";
 import { errorsAndWrites } from "./errors-and-writes.js";
@@ -32,6 +33,7 @@ export const areas = {
   layout: layout,
   "output-checks": outputChecks,
   "checks-view": checksView,
+  "check-titles": checkTitles,
   "new-project": newProject,
   palette: palette,
   history: history,
@@ -56,6 +58,7 @@ export const en = {
   ...layout,
   ...outputChecks,
   ...checksView,
+  ...checkTitles,
   ...newProject,
   ...palette,
   ...history,

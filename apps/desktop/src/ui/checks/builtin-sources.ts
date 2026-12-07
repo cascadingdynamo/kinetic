@@ -12,6 +12,7 @@ import { openSettings } from "../commands/overlays.js";
 import type { ApiCheck, KineticApi, Unregister } from "../extension-api/index.js";
 import { appendOutput } from "../output/log.js";
 import { allProblems, useStore } from "../store.js";
+import { projectCheckTitle } from "./check-titles.js";
 
 export { ipcMessage };
 
@@ -131,6 +132,8 @@ export function registerBuiltInCheckSources(api: KineticApi): Unregister {
   const offProject = api.registerCheckSource({
     id: "checks.project",
     get: () => allProblems(useStore.getState()).map(fromProject),
+    // each check's name (Mute and Unmute say it, never the code)
+    titleOf: projectCheckTitle,
     subscribe: (onChange) => {
       let last = allProblems(useStore.getState());
       return useStore.subscribe((s) => {

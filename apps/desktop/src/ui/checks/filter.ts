@@ -15,6 +15,8 @@ export interface FilteredCheck {
   readonly clip?: string | undefined;
   /** The reason it is muted, when it is. */
   readonly muted?: string | undefined;
+  /** A muted entry no check reports: it has no severity to filter by, and a kind only when known. */
+  readonly idle?: true | undefined;
 }
 
 export interface ChecksFilter {
@@ -53,7 +55,9 @@ export function toggled<V extends string>(list: readonly V[], v: V, all: readonl
     : all.filter((x) => x === v || list.includes(x));
 }
 
-/** The rows to list, in order: the filter, the selection's clips, and what the grace holds back. */
+/** The rows to list, in order: the filter, the selection's clips, and what the grace holds back.
+    An idle muted entry (listed with Muted Checks) passes any severity, and any kind unless it
+    knows its own. */
 export function shownChecks<E extends FilteredCheck>(
   list: readonly E[],
   f: ChecksFilter,
@@ -63,8 +67,8 @@ export function shownChecks<E extends FilteredCheck>(
   return list.filter(
     (e) =>
       (f.muted || e.muted === undefined) &&
-      f.severities.includes(e.severity) &&
-      f.kinds.includes(kindOf(e)) &&
+      (e.idle === true || f.severities.includes(e.severity)) &&
+      ((e.idle === true && e.kind === undefined) || f.kinds.includes(kindOf(e))) &&
       (!f.selectedOnly || (e.clip !== undefined && selectedClips.includes(e.clip))) &&
       !held(e),
   );

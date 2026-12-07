@@ -81,6 +81,43 @@ describe("worker problems", () => {
     expect(s().workerProblems).toEqual([]);
   });
 
+  it("the first full check pass: settled once the worker first reports, kept across reloads, reset by open and close (release prep N4)", () => {
+    expect(s().checksSettled).toBe(false);
+    s().applyPayload(payload());
+    expect(s().checksSettled).toBe(false);
+    const load = s().project?.load;
+    if (!load) throw new Error("no project");
+    s().setWorkerProblems(load, []);
+    expect(s().checksSettled).toBe(true);
+    s().applyPayload(payload({ reason: "reload" }));
+    expect(s().checksSettled).toBe(true);
+    s().applyPayload(payload());
+    expect(s().checksSettled).toBe(false);
+    // a worker that fails to load still ends the pass: what the other checks found is all there is
+    const again = s().project?.load;
+    if (!again) throw new Error("no project");
+    s().settleChecks(again);
+    expect(s().checksSettled).toBe(true);
+    s().closeProject();
+    expect(s().checksSettled).toBe(false);
+  });
+
+  it("a project from a newer Kinetic is never drawn, so its checks are settled at open", () => {
+    const p = payload();
+    s().applyPayload({ ...p, load: p.load ? { ...p.load, readOnly: "newer-version" } : null });
+    expect(s().checksSettled).toBe(true);
+  });
+
+  it("a late answer for an older load settles nothing", () => {
+    s().applyPayload(payload());
+    const old = s().project?.load;
+    if (!old) throw new Error("no project");
+    s().applyPayload(payload());
+    s().setWorkerProblems(old, []);
+    s().settleChecks(old);
+    expect(s().checksSettled).toBe(false);
+  });
+
   it("allProblems returns the same array while nothing changed (safe as a selector)", () => {
     s().applyPayload(payload({ problems: [asset] }));
     expect(allProblems(s())).toBe(allProblems(s()));

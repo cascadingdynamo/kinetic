@@ -3,7 +3,9 @@
  * without moving the bar or the rows, while the counts stay the same; muting a check for a clip
  * asks why, saves it in project.json, leaves it out of the counts and the list, comes back with
  * Undo, and is still muted after a relaunch; the keyboard then goes to the next row. Removing a
- * muted clip takes its mute with it, and Undo puts both back. Set KINETIC_LOOK_SHOTS=<folder> to
+ * muted clip takes its mute with it, and Undo puts both back. A muted entry nothing reports is
+ * listed as muted (no severity), and the keyboard stays where the user went while an Unmute
+ * applies (release prep). Set KINETIC_LOOK_SHOTS=<folder> to
  * save screenshots of the filtered list and of a muted row.
  */
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -164,12 +166,12 @@ describe("muting a check for a clip", () => {
       await a.ui(
         "document.querySelector('[data-check-clip=c1] [data-mute]').getAttribute('aria-label')",
       ),
-    ).toBe("Mute “unknown-prop” for “c1”…");
+    ).toBe("Mute “Unknown key” for “c1”…");
     // no reason: the dialog stays and says what is missing
     await clickOn(a, "[data-check-clip=c1] [data-mute]");
     await a.waitFor("!!document.querySelector('[data-mute-check] input')", { label: "dialog" });
     expect(await a.ui("document.querySelector('dialog[open] h2')?.textContent")).toBe(
-      "Mute “unknown-prop” for “c1”",
+      "Mute “Unknown key” for “c1”",
     );
     await clickOn(a, "[data-mute-button]");
     await a.settle();
@@ -203,7 +205,7 @@ describe("muting a check for a clip", () => {
     );
     expect(
       await a.ui(`document.querySelector('${mutedRow} [data-unmute]')?.getAttribute('aria-label')`),
-    ).toBe("Unmute “unknown-prop”");
+    ).toBe("Unmute “Unknown key” for “c1”");
     expect(await statusCount(a)).toBe("1");
     await shoot(a, "task-40-muted-row.png");
 
@@ -303,5 +305,53 @@ describe("a muted clip removed (review I2)", () => {
     await vi.waitFor(async () => expect(await rowCount(a)).toBe(2), { timeout: INPUT_WAIT_MS });
     await a.whenSettled();
     expect(JSON.parse(readFileSync(file, "utf8")).checks).toBeUndefined();
+  });
+});
+
+describe("idle mutes and the keyboard (release prep)", () => {
+  it("an entry nothing reports is listed muted, named by its check, whatever the severity filter", async () => {
+    const dir = copyFixture();
+    const file = join(dir, "project.json");
+    const json = JSON.parse(readFileSync(file, "utf8"));
+    json.checks = { muted: [{ check: "group-single-clip", clip: "c1", reason: "r" }] };
+    writeFileSync(file, JSON.stringify(json, null, 2));
+    const a = await open(dir, 2);
+    await chooseFilter(a, "Muted Checks");
+    await vi.waitFor(async () => expect(await rowCount(a)).toBe(3), { timeout: INPUT_WAIT_MS });
+    const row = "[data-check=group-single-clip][data-muted]";
+    expect(await a.ui(`document.querySelector('${row} .k-check-message').textContent`)).toBe(
+      "“Group of one clip” finds nothing on clip “c1”",
+    );
+    expect(await a.ui(`document.querySelector('${row} [data-badge]').dataset.badge`)).toBe("muted");
+    expect(
+      await a.ui(`document.querySelector('${row} [data-unmute]').getAttribute('aria-label')`),
+    ).toBe("Unmute “Group of one clip” for “c1”");
+    // it has no severity: the severity filter never hides it
+    await chooseFilter(a, "Warnings");
+    await vi.waitFor(async () => expect(await rowCount(a)).toBe(1), { timeout: INPUT_WAIT_MS });
+    expect(await a.ui(`!!document.querySelector('${row}')`)).toBe(true);
+  });
+
+  it("an Unmute that applies after the user went elsewhere leaves the keyboard there (N1)", async () => {
+    const dir = copyFixture();
+    const file = join(dir, "project.json");
+    const json = JSON.parse(readFileSync(file, "utf8"));
+    json.checks = { muted: [{ check: "group-single-clip", clip: "c1", reason: "r" }] };
+    writeFileSync(file, JSON.stringify(json, null, 2));
+    const a = await open(dir, 2);
+    await chooseFilter(a, "Muted Checks");
+    await vi.waitFor(async () => expect(await rowCount(a)).toBe(3), { timeout: INPUT_WAIT_MS });
+    // the click asks for the change (its row leaves once it applies); the user is on the status
+    // bar before that
+    await a.ui(
+      "(document.querySelector('[data-check=group-single-clip] [data-unmute]').click(), document.querySelector('[data-status=checks] button').focus(), 0)",
+    );
+    await vi.waitFor(async () => expect(await rowCount(a)).toBe(2), { timeout: INPUT_WAIT_MS });
+    await a.settle();
+    expect(
+      await a.ui(
+        "document.activeElement === document.querySelector('[data-status=checks] button')",
+      ),
+    ).toBe(true);
   });
 });

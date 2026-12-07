@@ -22,9 +22,10 @@ const focusReason = () =>
     document.querySelector<HTMLInputElement>("[data-mute-check] input")?.focus(),
   );
 
-/** The dialog's title: the row button's words (`muteWords`) without the ellipsis. */
-function titleOf(m: MuteTarget) {
-  const check = userText(m.check);
+/** The dialog's title: the row button's words (`muteWords`) without the ellipsis; `title` is the
+    check's name. */
+function titleOf(m: MuteTarget, title: string) {
+  const check = userText(title);
   return "clip" in m
     ? t("checks.mute.titleClip", { check, clip: userText(m.clip) })
     : t("checks.mute.titleFile", { check, file: userText(m.file) });
@@ -74,7 +75,7 @@ export function MuteCheckDialog({
   return (
     <Dialog
       open={entry !== null}
-      title={target ? titleOf(target) : userText("")}
+      title={target && shown?.title !== undefined ? titleOf(target, shown.title) : userText("")}
       onClose={onClose}
       describedBy={messageId}
       footer={

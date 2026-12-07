@@ -141,6 +141,7 @@ function sync(s: StoreState, prev: StoreState): void {
         },
         (e: unknown) => {
           if (w !== worker || loaded !== load) return;
+          store().settleChecks(load);
           setUi({ error: messageOf(e), errorFrame: null });
           publishComponents(dir, null);
         },
