@@ -1038,6 +1038,68 @@ describe("the conflict question names both edits (copy round, release 3)", () =>
     );
   });
 
+  it("you change Logo's width, Claude's kinetic apply removes Logo: named from before, no nested quotes (re-review N1)", async () => {
+    const d = structuredClone(DOC) as unknown as Doc;
+    (clip(d, "c1") as Record<string, unknown>).name = "Logo";
+    file = `${JSON.stringify(d, null, 2)}\n`;
+    h.gatePayload(payload({ reason: "open", writes: 0 }), deliver);
+    await h.applyOp(setW("c1", 7), "you");
+    // Claude deletes the Logo from another process; main tells the save, then the reload
+    const before = JSON.parse(file) as Record<string, unknown>;
+    const after = structuredClone(before) as unknown as Doc;
+    after.tracks[0]!.clips = after.tracks[0]!.clips.filter((c) => c.id !== "c1");
+    file = `${JSON.stringify(after, null, 2)}\n`;
+    writes++;
+    const r = applyBatchToText(
+      JSON.stringify(before),
+      [{ type: "replaceDocument", payload: { doc: after } }],
+      createOperationContext(),
+    );
+    if ("problem" in r) throw new Error(r.problem);
+    h.recordOutside({
+      write: writes,
+      by: "agent:Claude",
+      inverse: [{ type: "replaceDocument", payload: { doc: before } }],
+      touched: r.touched,
+      exact: { before: "a".repeat(64), after: "b".repeat(64) },
+    });
+    h.gatePayload(payload(), deliver);
+    expect(clip(shown(), "c1")).toBeUndefined();
+    const { historyRows } = await import("../../src/ui/panels/history/history-view.js");
+    const { pageNames } = await import("../../src/ui/page-names.js");
+    expect(historyRows(h.historyEntries(), pageNames()).map((row) => row.name)).toEqual([
+      "Remove Clip Logo",
+      "Change Width",
+    ]);
+    expect(await question("you")).toEqual({
+      title: "Undo “Change Width” and Claude's “Remove Clip Logo”?",
+      body: "Claude changed Clip “Logo” after you. Undoing yours also undoes Claude's.",
+      action: "Undo Both",
+      cancel: "Cancel",
+    });
+  });
+
+  it("the History renders again when the component table arrives: rows name props by its titles (re-review N1)", () => {
+    const heard = vi.fn();
+    const off = h.subscribeHistory(heard);
+    h.setPageComponents(new Map());
+    expect(heard).toHaveBeenCalledTimes(1);
+    h.setPageComponents(h.pageComponents());
+    expect(heard).toHaveBeenCalledTimes(1);
+    off();
+  });
+
+  it("your earlier row keeps the removed clip's titles when an agent removes it in Kinetic (re-review N1)", async () => {
+    await h.applyOp(setW("c1", 7), "you");
+    await h.applyOp({ type: "removeClip", payload: { clip: "c1" } }, "agent:Claude");
+    const { historyRows } = await import("../../src/ui/panels/history/history-view.js");
+    const { pageNames } = await import("../../src/ui/page-names.js");
+    expect(historyRows(h.historyEntries(), pageNames()).map((row) => row.name)).toEqual([
+      "Remove Clip",
+      "Change Width",
+    ]);
+  });
+
   it("a Redo the other track blocks names both changes", async () => {
     await h.applyOp(opacity(0.5), "you");
     await h.undo("you");

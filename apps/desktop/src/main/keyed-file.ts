@@ -58,11 +58,24 @@ export {
 
 /** A broken file was reset to defaults: `name` is the file, `kept` its broken bytes' copy
     (`<name>.corrupt`), when that copy could be written. The copy is named by its name when it is
-    beside `file`, else by its path (a linked file's copy goes beside the link's target). */
-export function resetNotice(name: string, kept?: string, file?: string): Notice {
+    in `folder`, the file's folder as `realpath` spells it (`realFolder`; `kept` comes from the
+    file's real path too, so a short name or a linked folder never reads as elsewhere), else by its
+    path (a linked file's copy goes beside the link's target). */
+export function resetNotice(name: string, kept?: string, folder?: string): Notice {
   if (kept === undefined) return { key: "settings.notice.resetNotKept", file: name };
-  const beside = file === undefined || dirname(kept) === dirname(file);
+  const beside = folder === undefined || dirname(kept) === folder;
   return { key: "settings.notice.reset", file: name, kept: beside ? basename(kept) : kept };
+}
+
+/** The folder `file` is in, spelled as `io.realpath` spells the file's real path (a Windows 8.3
+    short name expanded, a linked folder resolved), so paths from both compare; as given when it
+    can't be resolved. */
+async function realFolder(file: string, io: FileIo): Promise<string> {
+  try {
+    return await io.realpath(dirname(file));
+  } catch {
+    return dirname(file);
+  }
 }
 /** A broken file was set aside and its backup (`<name>.backup`) is in use instead. */
 export const BACKUP_NOTICE: Notice = { key: "settings.notice.backupUsed" };
@@ -221,9 +234,17 @@ export async function readJsonFile<T>(
     try {
       await io.rm(target);
     } catch {
-      return { kind: "reset", notice: resetNotice(name, kept, file), memoryOnly: true };
+      return {
+        kind: "reset",
+        notice: resetNotice(name, kept, await realFolder(file, io)),
+        memoryOnly: true,
+      };
     }
-    return { kind: "reset", notice: resetNotice(name, kept, file), memoryOnly: false };
+    return {
+      kind: "reset",
+      notice: resetNotice(name, kept, await realFolder(file, io)),
+      memoryOnly: false,
+    };
   }
   try {
     // over the broken file (through a symlink, to its target): the rename replaces it, so the

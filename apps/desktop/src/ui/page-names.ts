@@ -16,7 +16,11 @@ function settingTitle(id: string): string | undefined {
   return def ? keyText(def.title) || undefined : undefined;
 }
 
-/** The page's names, read from `doc` (default: the document shown). */
-export function pageNames(doc: unknown = useStore.getState().project?.load.project): NameSource {
-  return { doc, components: pageComponents(), settingTitle };
+/** The page's names, read from `doc` (default: the document shown), then from `earlier`
+    documents for what `doc` lacks (a clip removed since). */
+export function pageNames(
+  doc: unknown = useStore.getState().project?.load.project,
+  earlier: readonly unknown[] = [],
+): NameSource {
+  return { doc, earlier, components: pageComponents(), settingTitle };
 }

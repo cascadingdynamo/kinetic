@@ -137,11 +137,23 @@ export const VAGUE: { pattern: RegExp; why: string; slots?: readonly Slot[] }[] 
     why: 'name the values (a placeholder), not "the same" ones',
   },
   {
-    // the class, not one sentence: any demonstrative or "their" standing in for a change or a
-    // value the app could name ("those values", "that edit", "their changes")
-    pattern:
-      /\b(this|that|these|those|their|the other) (changes?|edits?|values?|settings?|items?)\b/i,
-    why: "name the change or the values (a placeholder)",
+    // the class, not one sentence: any demonstrative or "their" standing in for a change the app
+    // could name ("that edit", "their changes"), in every slot
+    pattern: /\b(this|that|these|those|their|the other) (changes?|edits?)\b/i,
+    why: "name the change (a placeholder)",
+  },
+  {
+    // a set of values the app could list ("those values", "their settings"), in every slot
+    pattern: /\b(these|those|their|the other) (values|settings|items)\b/i,
+    why: "name the values (a placeholder), or say how many",
+  },
+  {
+    // one value as a stand-in where a message reports or asks about it ("That setting is
+    // locked"); a description or tooltip of a setting may say "this setting": the reader is
+    // looking at it (re-review N2)
+    pattern: /\b(this|that|the other) (value|setting|item)\b/i,
+    slots: ["toast", "notice", "confirm"],
+    why: "name the value (a placeholder)",
   },
   {
     pattern: /\b(undoing|undoes|undo) it\b/i,
@@ -217,12 +229,16 @@ const OTHER_APOSTROPHES = /[’‘ʼ]/;
 
 /**
  * A confirmation whose object is a pronoun or a demonstrative, with no placeholder naming the
- * thing: "Undo both changes?", "Save over their change?". A placeholder elsewhere in the question
+ * thing: "Undo both changes?", "Save over their change?" ("their" only before a change or an
+ * edit: "Reset all settings to their defaults?" names what it acts on). A placeholder elsewhere in the question
  * doesn't excuse it ("Undo both edits? {x}"); only one that follows the word within its clause,
  * three words at most ("Replace this layout “{name}”?").
  */
-const CONFIRM_STAND_IN = /\b(both|their|these|those|this|that|it|them)\b/gi;
-const NAMED_AFTER = /^(?:\s+[^\s?.!;:{“]+){0,3}\s*“?\{/;
+const CONFIRM_STAND_IN =
+  /\b(both|these|those|this|that|it|them|their(?= (?:changes?|edits?)\b))\b/gi;
+/** Up to three words, then the placeholder; never across "with" or "by", after which a
+    placeholder names something else ("Replace it with {name}?": the replacement, not "it"). */
+const NAMED_AFTER = /^(?:\s+(?!(?:with|by)\b)[^\s?.!;:{“]+){0,3}\s*“?\{/i;
 
 /** True when a stand-in word in `text` has no placeholder naming its thing right after it. */
 function unnamedStandIn(text: string): boolean {

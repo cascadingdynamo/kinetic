@@ -227,17 +227,47 @@ export const history = {
   "history.op.changeValue": {
     text: "Change {value}",
     slot: "label",
-    note: "History row: an AI agent's change saved through kinetic apply, without its own words, that changed one value. {value}: the value's name ('Opacity', 'Vertical Offset', 'Timing of “Title”', 'Video Settings').",
+    note: "History row: a save from another process (an AI agent's kinetic apply without its own words, or another program) that changed one value. {value}: the value's name ('Opacity', 'Vertical Offset', 'Video Settings'). Entry names hold no quotes: the sentences that embed them quote them.",
+  },
+  "history.op.changeTiming": {
+    text: "Change Timing of {clip}",
+    slot: "label",
+    note: "History row: a save from another process that changed when one clip plays (its start frame or length). {clip}: the clip's name (its id when it has none), unquoted: sentences quote the whole row name.",
+  },
+  "history.op.changePlace": {
+    text: "Change Track of {clip}",
+    slot: "label",
+    note: "History row: a save from another process that moved one clip to another track. {clip}: the clip's name, unquoted.",
   },
   "history.op.changeClip": {
-    text: "Change “{clip}”",
+    text: "Change Clip {clip}",
     slot: "label",
-    note: "History row: an AI agent's change saved through kinetic apply, without its own words, that changed several values of one clip. {clip}: the clip's name (its id when it has none).",
+    note: "History row: a save from another process that changed one clip (several of its values, or its name or on/off state). {clip}: the clip's name (its id when it has none), unquoted: sentences quote the whole row name.",
+  },
+  "history.op.removeClipNamed": {
+    text: "Remove Clip {clip}",
+    slot: "label",
+    note: "History row: a save from another process that removed one clip. {clip}: the clip's name as it was before (its id when it had none), unquoted.",
+  },
+  "history.op.addClipNamed": {
+    text: "Add Clip {clip}",
+    slot: "label",
+    note: "History row: a save from another process that added one clip. {clip}: the new clip's name (its id when it has none), unquoted.",
+  },
+  "history.op.changeTrack": {
+    text: "Change Track {track}",
+    slot: "label",
+    note: "History row: a save from another process that changed one track (its name, or its locked, hidden or muted state). {track}: the track's name, unquoted.",
+  },
+  "history.op.changePref": {
+    text: "Change Project Setting {setting}",
+    slot: "label",
+    note: "History row: a save from another process that changed one setting kept in the project. {setting}: the setting's title ('Safe Zones'), its id only when nothing declares it; unquoted.",
   },
   "history.op.outside": {
     text: "Saved Outside Kinetic",
     slot: "label",
-    note: "History row: another program saved project.json and changed it.",
+    note: "History row: another program saved project.json and changed nothing Kinetic can name one by one (the whole file, or nothing it tracks).",
   },
   "history.op.other": {
     text: "Change",

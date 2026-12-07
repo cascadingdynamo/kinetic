@@ -177,7 +177,7 @@ describe("an agent's change from kinetic apply (no calls) is named by what it to
     expect(saved([{ clip: "c1", path: ["props", "y"] }], "agent:kinetic apply")).toBe(
       "Change Vertical Offset",
     );
-    expect(saved([{ clip: "c1", path: ["from"] }])).toBe("Change Timing of “Title”");
+    expect(saved([{ clip: "c1", path: ["from"] }])).toBe("Change Timing of Title");
     expect(saved([{ path: ["settings", "fps"] }])).toBe("Change Video Settings");
   });
 
@@ -187,7 +187,7 @@ describe("an agent's change from kinetic apply (no calls) is named by what it to
         { clip: "c1", path: ["transform", "opacity"] },
         { clip: "c1", path: ["transform", "scale"] },
       ]),
-    ).toBe("Change “Title”");
+    ).toBe("Change Clip Title");
     expect(
       saved([
         { clip: "c1", path: ["transform", "opacity"] },
@@ -209,6 +209,90 @@ describe("an agent's change from kinetic apply (no calls) is named by what it to
         { doc: NAMED_DOC },
       ),
     ).toBe("Fade the title");
+  });
+});
+
+/** NAMED_DOC after the Title clip (c1) was removed. */
+const WITHOUT_TITLE = {
+  ...NAMED_DOC,
+  tracks: [{ ...NAMED_DOC.tracks[0], clips: NAMED_DOC.tracks[0]?.clips.slice(1) }],
+};
+/** What removing (or adding) c1 touches: the whole clip and its place in the track. */
+const C1_WHOLE: Entry["touched"] = [
+  { clip: "c1", path: [] },
+  { path: ["tracks", "t1", "clips", "c1"] },
+];
+
+describe("names come from the document before the change (re-review N1)", () => {
+  it("a removed clip's earlier rows keep their titles", () => {
+    const e = (calls: Entry["calls"]) => entry({ by: "you", seq: 1, calls, before: NAMED_DOC });
+    const now = { doc: WITHOUT_TITLE };
+    expect(
+      entryName(e([{ type: "setProp", payload: { clip: "c1", path: ["props", "y"] } }]), now),
+    ).toBe("Change Vertical Offset");
+    expect(
+      entryName(
+        e([
+          { type: "setModifierEnabled", payload: { clip: "c1", modifier: "s1", enabled: false } },
+        ]),
+        now,
+      ),
+    ).toBe("Turn Shadow Off");
+  });
+
+  it("an agent's save that removed a clip is Remove Clip, by its name; one that added one, Add Clip", () => {
+    const save = (before: unknown, doc: unknown) =>
+      entryName(
+        entry({ by: "agent:Claude", seq: 1, calls: [], saved: true, touched: C1_WHOLE, before }),
+        { doc },
+      );
+    expect(save(NAMED_DOC, WITHOUT_TITLE)).toBe("Remove Clip Title");
+    expect(save(WITHOUT_TITLE, NAMED_DOC)).toBe("Add Clip Title");
+  });
+
+  it("entry names never hold quotes: the sentences around them quote them", () => {
+    const saved = (touched: Entry["touched"]) =>
+      entryName(
+        entry({ by: "agent:Claude", seq: 1, calls: [], saved: true, touched, before: NAMED_DOC }),
+        { doc: NAMED_DOC },
+      );
+    const names = [
+      saved([{ clip: "c1", path: ["from"] }]),
+      saved([{ clip: "c1", path: ["#place"] }]),
+      saved([{ clip: "c1", path: ["name"] }]),
+      saved([{ path: ["tracks", "t1", "name"] }]),
+      saved([{ path: ["prefs", "kinetic.preview.safeZones"] }]),
+      saved([
+        { clip: "c1", path: ["transform", "opacity"] },
+        { clip: "c1", path: ["transform", "scale"] },
+      ]),
+      saved(C1_WHOLE),
+    ];
+    expect(names).toEqual([
+      "Change Timing of Title",
+      "Change Track of Title",
+      "Change Clip Title",
+      "Change Track Main",
+      "Change Project Setting kinetic.preview.safeZones",
+      "Change Clip Title",
+      "Remove Clip Title",
+    ]);
+    for (const name of names) expect(name).not.toMatch(/[“”"]/);
+  });
+});
+
+describe("another program's save is named by what it touched (re-review N3)", () => {
+  const outside = (touched: Entry["touched"]) =>
+    entryName(entry({ by: "outside", seq: 1, calls: [], saved: true, touched }), {
+      doc: NAMED_DOC,
+    });
+  it("names the values like an agent's save", () => {
+    expect(outside([{ clip: "c1", path: ["transform", "opacity"] }])).toBe("Change Opacity");
+    expect(outside([{ path: ["settings", "fps"] }])).toBe("Change Video Settings");
+  });
+  it("is Saved Outside Kinetic only when it touched nothing or the whole file", () => {
+    expect(outside([])).toBe("Saved Outside Kinetic");
+    expect(outside([{ path: [] }])).toBe("Saved Outside Kinetic");
   });
 });
 

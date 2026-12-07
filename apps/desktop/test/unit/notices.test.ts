@@ -32,14 +32,10 @@ describe("notice words", () => {
   });
 
   it("a damaged file's copy kept in another folder (a linked file's target) is named by its path", () => {
-    const beside = resetNotice(
-      "settings.json",
-      join("cfg", "settings.json.corrupt"),
-      join("cfg", "settings.json"),
-    );
+    const beside = resetNotice("settings.json", join("cfg", "settings.json.corrupt"), "cfg");
     expect(beside).toMatchObject({ kept: "settings.json.corrupt" });
     const away = join("dotfiles", "kinetic", "settings.json.corrupt");
-    expect(resetNotice("settings.json", away, join("cfg", "settings.json"))).toMatchObject({
+    expect(resetNotice("settings.json", away, "cfg")).toMatchObject({
       kept: away,
     });
   });
@@ -47,8 +43,8 @@ describe("notice words", () => {
 
 describe("sameNotice", () => {
   it("is the same kind about the same file", () => {
-    const a = resetNotice("settings.json", "settings.json.corrupt", "settings.json");
-    const b = resetNotice("state.json", "state.json.corrupt", "state.json");
+    const a = resetNotice("settings.json", "settings.json.corrupt", ".");
+    const b = resetNotice("state.json", "state.json.corrupt", ".");
     expect(sameNotice(a, a)).toBe(true);
     expect(sameNotice(a, b)).toBe(false);
     expect(

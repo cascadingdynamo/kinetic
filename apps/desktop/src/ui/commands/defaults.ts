@@ -51,7 +51,11 @@ export function conflictQuestion(
   c: Conflict,
   doc: unknown = useStore.getState().project?.load.project,
 ): Parameters<typeof ask>[0] {
-  const src = pageNames(doc);
+  // a value the changes removed is named from their documents from before
+  const src = pageNames(
+    doc,
+    [...c.chosen, ...c.others].map((e) => e.before).filter((d) => d !== undefined),
+  );
   const values = valuesText(c.values, src);
   const [first] = c.chosen;
   const name = first ? entryName(first, src) : t("history.op.other");

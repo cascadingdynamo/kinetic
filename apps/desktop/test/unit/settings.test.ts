@@ -80,6 +80,21 @@ describe("StateStore.load", () => {
     expect(readFileSync(join(dir, "state.json.corrupt"), "utf8")).toBe("{ not json");
   });
 
+  it("a folder reached by another spelling (a link, an 8.3 short name): the copy beside the file is named by its name", async () => {
+    // Windows' temp folder is a short name (RUNNER~1) that realpath spells long; a linked folder
+    // is the same class on any OS: the copy is beside the file however its folder is spelled
+    mkdirSync(join(dir, "real"));
+    const linked = join(dir, "linked");
+    symlinkSync(join(dir, "real"), linked, "junction");
+    writeFileSync(join(linked, "state.json"), "{ not json");
+    const r = await StateStore.load(linked);
+    expect(r.notice).toEqual({
+      key: "settings.notice.reset",
+      file: "state.json",
+      kept: "state.json.corrupt",
+    });
+  });
+
   it.skipIf(noChmod)(
     "a state file that can't be read (permission denied) → defaults + notice, never a throw",
     async () => {

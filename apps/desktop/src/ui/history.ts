@@ -65,7 +65,13 @@ import {
   projectWriteText,
 } from "../shared/project-write.js";
 import { type StringKey, t } from "../shared/strings/index.js";
-import { entryName, type Named, type NameSource, redoRefusedText } from "./history-names.js";
+import {
+  docBeforeSave,
+  entryName,
+  type Named,
+  type NameSource,
+  redoRefusedText,
+} from "./history-names.js";
 import { notifyAll } from "./listeners.js";
 import { appendOutput } from "./output/log.js";
 import { allProblems, useStore } from "./store.js";
@@ -109,6 +115,9 @@ export interface Entry {
   target: "project";
   /** The values it changed (main's answer): what conflicts are told by. */
   touched: Touched[];
+  /** The document before it (the page's copy; for a save from another process, the one its undo
+      puts back), kept when it was recorded: what its name is read from (`Named.before`). */
+  before?: unknown;
   exact?: Exact;
   /** When it was made (ms), for merging. */
   at: number;
@@ -394,7 +403,9 @@ async function write(
     // a refused change is named as its row would be; an undo's or redo's calls name nothing
     sayWriteProblem(
       r.problem,
-      meta.step === "change" ? entryName({ by: meta.by, calls }) : undefined,
+      meta.step === "change"
+        ? entryName({ by: meta.by, calls, before: p.before }, names())
+        : undefined,
     );
     return null;
   }
@@ -410,7 +421,13 @@ async function write(
 }
 
 /** `at`: when it was asked (merging is timed from the asks, never from the answers). */
-function record(calls: OperationCall[], w: Written, o: BatchOptions, at: number): void {
+function record(
+  calls: OperationCall[],
+  w: Written,
+  o: BatchOptions,
+  at: number,
+  before: ProjectDoc | undefined,
+): void {
   const track = trackOf(o.by);
   const last = undoStack(track).at(-1);
   if (
@@ -446,6 +463,7 @@ function record(calls: OperationCall[], w: Written, o: BatchOptions, at: number)
     ...(o.label ? { label: o.label } : {}),
     target: "project",
     touched: w.touched,
+    ...(before ? { before } : {}),
     ...(w.exact ? { exact: w.exact } : {}),
     at,
     seq: clock,
@@ -485,6 +503,7 @@ export function recordOutside(c: ProjectOutsideChange): void {
       track: "others",
       target: "project",
       touched: c.touched,
+      before: docBeforeSave(c.inverse),
       exact: c.exact,
       at: Date.now(),
       seq: c.write,
@@ -537,7 +556,7 @@ export function applyBatch(calls: OperationCall[], o: BatchOptions): Promise<boo
       return true;
     }
     if (w.touched.length > 0) {
-      record(calls, w, o, at);
+      record(calls, w, o, at, shown.before);
       changed();
     }
     return true;
@@ -595,7 +614,14 @@ async function saveUnsaved(mine: number, o: { say: boolean; ask: boolean }): Pro
         kind: "retry",
         track: trackOf(u.o.by),
         others: theirs,
-        chosen: [{ by: u.o.by, calls: u.calls, ...(u.o.label ? { label: u.o.label } : {}) }],
+        chosen: [
+          {
+            by: u.o.by,
+            calls: u.calls,
+            before: u.shown.before,
+            ...(u.o.label ? { label: u.o.label } : {}),
+          },
+        ],
         values: sharedValues(mineTouched, theirs),
       });
       if (mine !== era || unsaved[0] !== u) return false;
@@ -630,7 +656,7 @@ async function saveUnsaved(mine: number, o: { say: boolean; ask: boolean }): Pro
       return false;
     }
     unsaved.shift();
-    if (w && w.touched.length > 0) record(u.calls, w, u.o, u.at);
+    if (w && w.touched.length > 0) record(u.calls, w, u.o, u.at, u.shown.before);
     changed();
   }
   return false;
@@ -1029,7 +1055,10 @@ export function onOperationApplied(fn: (call: OperationCall) => void): Unregiste
 /** The open project's component table (the Preview publishes it after each load), for the page's
     own run of each change; null: none (they didn't build). */
 export function setPageComponents(table: ComponentTable | null): void {
+  if (table === components) return;
   components = table;
+  // rows name props by their components' titles: named again with the table (re-review N1)
+  changed();
 }
 
 // ---- payloads ----

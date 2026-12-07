@@ -66,7 +66,7 @@ The copy lint rejects these (#21), with the reason:
 - "Successfully": a past-tense verb already says it worked.
 - "seamless", "powerful", "Unlock", "Let's": marketing, not UI.
 
-- Vague speak (rule `vague`): "the same values", "this/that/these/those/their/the other" + change, edit, value, setting or item, "undoing it", "some settings", "elsewhere", "something", "may/might/could have", "in case", "won't be saved", "until you quit", "starts fresh", "full protection", "last good", "set aside", "better", "several": name the thing or the effect instead.
+- Vague speak (rule `vague`): "the same values", "this/that/these/those/their/the other" + change or edit, "these/those/their" + values, settings or items, "this/that" + value or setting in a toast, notice or question, "undoing it", "some settings", "elsewhere", "something", "may/might/could have", "in case", "won't be saved", "until you quit", "starts fresh", "full protection", "last good", "set aside", "better", "several": name the thing or the effect instead.
 - Terms other than the chosen one (rule `terms`, see Voice).
 
 Also avoid: "please", "simply", "just", "easily", "Are you sure?", "Click here", "Error:" as a prefix (the icon says it), and "will show here" promises.

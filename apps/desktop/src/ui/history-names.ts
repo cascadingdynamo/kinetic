@@ -26,6 +26,10 @@ export interface Named {
   /** The values it changed: what names a save from another process (`kinetic apply`), which
       has no calls. */
   readonly touched?: readonly Touched[];
+  /** The document as it was before the change, kept when the entry was recorded: its names come
+      from it, so a clip removed later (or by this change) keeps its name, component and
+      modifiers. Absent: names come from the `NameSource`'s document. */
+  readonly before?: unknown;
 }
 
 /**
@@ -36,6 +40,9 @@ export interface Named {
  */
 export interface NameSource {
   readonly doc?: unknown;
+  /** Documents to look a clip, track or asset up in when `doc` lacks it, first first (the
+      conflict question's entries' documents from before: a clip one of them removed). */
+  readonly earlier?: readonly unknown[];
   readonly components?: ComponentTable | null;
   readonly settingTitle?: (id: string) => string | undefined;
 }
@@ -79,7 +86,7 @@ const byId = (list: unknown, id: string): Obj | undefined =>
   Array.isArray(list) ? list.find((x): x is Obj => isObj(x) && x.id === id) : undefined;
 
 /** The clip with this id in `doc`, on any track. */
-function clipOf(doc: unknown, id: string | undefined): Obj | undefined {
+function clipIn(doc: unknown, id: string | undefined): Obj | undefined {
   if (id === undefined) return undefined;
   const tracks = isObj(doc) && Array.isArray(doc.tracks) ? doc.tracks : [];
   for (const track of tracks) {
@@ -87,6 +94,33 @@ function clipOf(doc: unknown, id: string | undefined): Obj | undefined {
     if (c) return c;
   }
   return undefined;
+}
+
+/** The documents `src` reads names from, in order. */
+const docsOf = (src: NameSource): unknown[] => [src.doc, ...(src.earlier ?? [])];
+
+/** The clip with this id in the first of `src`'s documents that has it. */
+function clipOf(src: NameSource, id: string | undefined): Obj | undefined {
+  for (const doc of docsOf(src)) {
+    const c = clipIn(doc, id);
+    if (c) return c;
+  }
+  return undefined;
+}
+
+/** The item with this id in the list `key` (tracks, assets) of the first document that has it. */
+function itemOf(src: NameSource, key: string, id: string): Obj | undefined {
+  for (const doc of docsOf(src)) {
+    const item = isObj(doc) ? byId(doc[key], id) : undefined;
+    if (item) return item;
+  }
+  return undefined;
+}
+
+/** `src` reading `e`'s document from before first, then `src`'s own (re-review N1). */
+function fromBefore(e: Named, src: NameSource): NameSource {
+  if (e.before === undefined) return src;
+  return { ...src, doc: e.before, earlier: docsOf(src) };
 }
 
 /** The title a definition gives its prop `key`, if it gives one. */
@@ -120,7 +154,7 @@ export function valueName(
 ): UiText | undefined {
   const [where, a, , b] = path.map(str);
   if (where === "transform" && a !== undefined) return TRANSFORM_NAMES[a]?.() ?? userText(a);
-  const clip = clipOf(src.doc, clipId);
+  const clip = clipOf(src, clipId);
   if (where === "props" && a !== undefined) {
     const component = str(clip?.component);
     const def =
@@ -202,7 +236,7 @@ const OP_NAMES: Record<
     const id = first && isObj(first.payload) ? str(first.payload.modifier) : undefined;
     if (ids.size !== 1 || on.size !== 1 || id === undefined)
       return t("history.op.setModifierEnabled");
-    const modifier = modifierNamed(clipOf(src.doc, clipIdOf(first as OperationCall)), id).name;
+    const modifier = modifierNamed(clipOf(src, clipIdOf(first as OperationCall)), id).name;
     return on.has(true)
       ? t("history.op.modifierOn", { modifier })
       : t("history.op.modifierOff", { modifier });
@@ -225,56 +259,110 @@ const OP_NAMES: Record<
  * How the History names an entry: an agent's own words (`title`), else its label, else what its
  * calls did (one kind by its name, naming the value when they all changed one, several kinds by
  * how many changes), else, for a save from another process (no calls: an agent's
- * `kinetic apply`), what it touched (`savedName`), else plainly. The one place a row's name comes
+ * `kinetic apply`, or another program's), what it touched (`savedName`), else plainly. Names come
+ * from the document before the change (`Named.before`), then `src`'s. The one place a row's name comes
  * from (the Inspector branch's `historyLabel` takes over the first two steps when it merges:
  * extension labels and their kept English text).
  */
 export function entryName(e: Named, src: NameSource = {}): UiText {
   if (e.title !== undefined) return userText(e.title);
   if (e.label !== undefined) return t(e.label);
+  const s = fromBefore(e, src);
   const types = new Set(e.calls.map((c) => c.type));
   if (types.size > 1) return t("history.op.several", { count: e.calls.length });
   const [only] = types;
-  if (only !== undefined) return OP_NAMES[only]?.(e.calls, src) ?? t("history.op.other");
+  if (only !== undefined) return OP_NAMES[only]?.(e.calls, s) ?? t("history.op.other");
+  const saved = savedName(e.touched ?? [], s, e.before);
+  if (saved !== undefined) return saved;
+  // another program's save of nothing Kinetic names one by one (the whole file): who, plainly
   if (e.by === "outside") return t("history.op.outside");
-  return savedName(e.touched ?? [], src) ?? t("history.op.other");
+  return (e.touched ?? []).length > 0
+    ? t("history.op.changeValue", { value: userText("project.json") })
+    : t("history.op.other");
 }
 
+/** Is `v` the whole document (a change past `MAX_TOUCHED` values)? */
+const isWhole = (v: Touched): boolean =>
+  !("file" in v) && v.clip === undefined && v.path.length === 0;
+
 /**
- * A save's name by the values it touched: one value as "Change Opacity" (a clip value by its own
- * name, as a call that set it is named; anything else by its name in the conflict question,
- * "Change Timing of “Title”"), several values of one clip as "Change “Title”", else how many
- * values. Undefined when it touched nothing.
+ * A save's name by the values it touched (`touched`; `before`: the document before it, which
+ * tells a removed clip from an added one): one value as "Change Opacity" (a clip value by its own
+ * name, as a call that set it is named), "Change Timing of Title", "Remove Clip Title"; several
+ * values of one clip as "Change Clip Title", else how many values. Names hold no quotes: the
+ * sentences that embed them quote them. Undefined when it touched nothing, or the whole file.
  */
-function savedName(touched: readonly Touched[], src: NameSource): UiText | undefined {
-  const names = new Set(touched.map((v) => touchedName(v, src) as string));
-  const [first] = touched;
+function savedName(
+  touched: readonly Touched[],
+  src: NameSource,
+  before: unknown,
+): UiText | undefined {
+  if (touched.length === 0 || touched.some(isWhole)) return undefined;
+  // a clip that entered or left a track touches that track's clips too: the clip says it all
+  const clipIds = new Set(touched.flatMap((v) => ("clip" in v && v.clip ? [v.clip] : [])));
+  const values = touched.filter(
+    (v) =>
+      "file" in v ||
+      v.clip !== undefined ||
+      !(v.path[0] === "tracks" && v.path[2] === "clips" && clipIds.has(v.path[3] as string)),
+  );
+  const names = new Set(values.map((v) => touchedName(v, src) as string));
+  const [first] = values;
   if (first === undefined) return undefined;
-  if (names.size === 1) {
-    const value =
-      "clip" in first && first.clip !== undefined
-        ? (valueOfClip(first.path, first.clip, src) ?? touchedName(first, src))
-        : touchedName(first, src);
-    return t("history.op.changeValue", { value });
-  }
-  const clips = new Set(touched.map((v) => ("clip" in v ? v.clip : undefined)));
-  const [clip] = clips;
-  if (clips.size === 1 && clip !== undefined)
-    return t("history.op.changeClip", { clip: clipName(src.doc, clip) });
+  if (names.size === 1) return oneSavedName(first, src, before);
+  const [clip, ...more] = clipIds;
+  if (
+    more.length === 0 &&
+    clip !== undefined &&
+    values.every((v) => "clip" in v && v.clip === clip)
+  )
+    return t("history.op.changeClip", { clip: clipName(src, clip) });
   return t("history.op.several", { count: names.size });
 }
 
-/** A clip's name as the project gives it, else its id. */
-function clipName(doc: unknown, id: string): string {
-  return str(clipOf(doc, id)?.name) || id;
+/** The name of a save that touched one value, unquoted (`savedName`). */
+function oneSavedName(v: Touched, src: NameSource, before: unknown): UiText {
+  if ("file" in v) return t("history.op.changeValue", { value: touchedName(v, src) });
+  const { clip, path } = v;
+  const [first, second] = path;
+  if (clip !== undefined) {
+    const value = valueOfClip(path, clip, src);
+    if (value !== undefined) return t("history.op.changeValue", { value });
+    const name = clipName(src, clip);
+    if (first !== undefined && TIMING.has(first))
+      return t("history.op.changeTiming", { clip: name });
+    if (first === "#place") return t("history.op.changePlace", { clip: name });
+    if (first === undefined && before !== undefined)
+      return clipIn(before, clip) !== undefined
+        ? t("history.op.removeClipNamed", { clip: name })
+        : t("history.op.addClipNamed", { clip: name });
+    return t("history.op.changeClip", { clip: name });
+  }
+  if (first === "tracks" && second !== undefined)
+    return t("history.op.changeTrack", { track: trackName(src, second) });
+  if (first === "prefs" && second !== undefined)
+    return t("history.op.changePref", { setting: settingName(src, second) });
+  return t("history.op.changeValue", { value: touchedName(v, src) });
 }
+
+/** A clip's name as the project gives it, else its id. */
+function clipName(src: NameSource, id: string): string {
+  return str(clipOf(src, id)?.name) || id;
+}
+
+/** A track's name, else its id. */
+const trackName = (src: NameSource, id: string): string =>
+  str(itemOf(src, "tracks", id)?.name) || id;
+
+/** A project setting's title, else its id. */
+const settingName = (src: NameSource, id: string): string => src.settingTitle?.(id) || id;
 
 /** A value of a clip by its own name (a whole modifier by its type), or undefined for one of
     another kind (timing, track, the whole clip). */
 function valueOfClip(path: readonly string[], clip: string, src: NameSource): UiText | undefined {
   const [first, second] = path;
   return first === "modifiers" && path[2] !== "props" && second !== undefined
-    ? modifierNamed(clipOf(src.doc, clip), second).name
+    ? modifierNamed(clipOf(src, clip), second).name
     : valueName(path, clip, src);
 }
 
@@ -289,10 +377,9 @@ const TIMING = new Set(["from", "duration"]);
 export function touchedName(touched: Touched, src: NameSource = {}): UiText {
   if ("file" in touched) return userText(touched.file.split(/[\\/]/).at(-1) ?? touched.file);
   const { clip, path } = touched;
-  const { doc } = src;
   const [first, second] = path;
   if (clip !== undefined) {
-    const name = clipName(doc, clip);
+    const name = clipName(src, clip);
     const value = valueOfClip(path, clip, src);
     if (value !== undefined) return t("history.value.ofClip", { value, clip: name });
     if (first !== undefined && TIMING.has(first)) return t("history.value.timing", { clip: name });
@@ -300,16 +387,12 @@ export function touchedName(touched: Touched, src: NameSource = {}): UiText {
     return t("history.value.clip", { clip: name });
   }
   if (first === "settings") return t("history.value.settings");
-  if (first === "tracks" && second !== undefined) {
-    const tracks = isObj(doc) ? doc.tracks : undefined;
-    return t("history.value.track", { track: str(byId(tracks, second)?.name) || second });
-  }
+  if (first === "tracks" && second !== undefined)
+    return t("history.value.track", { track: trackName(src, second) });
   if (first === "prefs" && second !== undefined)
-    return t("history.value.pref", { setting: src.settingTitle?.(second) || second });
-  if (first === "assets" && second !== undefined) {
-    const assets = isObj(doc) ? doc.assets : undefined;
-    return t("history.value.asset", { asset: str(byId(assets, second)?.path) || second });
-  }
+    return t("history.value.pref", { setting: settingName(src, second) });
+  if (first === "assets" && second !== undefined)
+    return t("history.value.asset", { asset: str(itemOf(src, "assets", second)?.path) || second });
   // the whole file: its name, never translated
   return userText("project.json");
 }
@@ -339,4 +422,13 @@ export function redoRefusedText(e: Named, later: Named, src: NameSource = {}): U
     return t("history.redo.changedSince.agent", { name, agent, later: entryName(later, src) });
   if (later.by === "outside") return t("history.redo.changedSince.outside", { name });
   return t("history.redo.changedSince.you", { name, later: entryName(later, src) });
+}
+
+/** The document from before a save from another process: its undo (`replaceDocument`) holds it
+    whole. Undefined for an undo of another shape. */
+export function docBeforeSave(inverse: readonly OperationCall[]): unknown {
+  const [only] = inverse;
+  return inverse.length === 1 && only?.type === "replaceDocument" && isObj(only.payload)
+    ? only.payload.doc
+    : undefined;
 }
