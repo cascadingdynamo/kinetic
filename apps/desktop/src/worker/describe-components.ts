@@ -16,6 +16,10 @@ export function componentsBuilt(problems: readonly Problem[]): boolean {
 
 export interface PropInfo {
   kind: string;
+  /** The prop's words (engine `PropMeta`): label, tooltip sentence, unit word. */
+  title?: string;
+  description?: string;
+  unit?: string;
   default: unknown;
   animatable: boolean;
   min?: number;
@@ -50,6 +54,9 @@ function describeProp(d: PropDef, depth = 0): PropInfo {
     default: plain(d.default),
     animatable: d.animatable === true,
   };
+  for (const k of ["title", "description", "unit"] as const) {
+    if (typeof m[k] === "string") out[k] = m[k] as string;
+  }
   for (const k of ["min", "max", "step"] as const) {
     if (typeof m[k] === "number") out[k] = m[k] as number;
   }
@@ -76,4 +83,19 @@ export function describeComponents(registry: ComponentRegistry): Record<string, 
     };
   }
   return out;
+}
+
+/**
+ * One prop as `kinetic inspect` prints it in text mode: kind (with its unit), default, limits and
+ * whether it can be keyframed: `radius: number (pixels), default 0, min 0, animatable`.
+ */
+export function propInfoLine(prop: string, d: PropInfo): string {
+  const limits = [
+    d.min !== undefined ? `min ${d.min}` : "",
+    d.max !== undefined ? `max ${d.max}` : "",
+    d.options ? `options ${d.options.join("|")}` : "",
+    d.assetKind ? `${d.assetKind} asset` : "",
+  ].filter(Boolean);
+  const kind = `${d.kind}${d.item ? ` of ${d.item.kind}` : ""}${d.unit ? ` (${d.unit})` : ""}`;
+  return `${prop}: ${kind}, default ${JSON.stringify(d.default)}${limits.length ? `, ${limits.join(", ")}` : ""}${d.animatable ? ", animatable" : ""}`;
 }

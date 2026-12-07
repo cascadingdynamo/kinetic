@@ -84,6 +84,11 @@ export const outputChecks = {
     slot: "status",
     note: "Tooltip and hidden word of the badge on a Live Checks row that is a warning.",
   },
+  "checks.severity.suggestion": {
+    text: "Suggestion",
+    slot: "status",
+    note: "Tooltip and hidden word of the badge on a Live Checks row that is a suggestion: advice that fails nothing, such as making a fixed value in a component's code a prop.",
+  },
   "checks.summary.errors": {
     text: "{errors, plural, one {# error} other {# errors}}",
     slot: "status",
@@ -99,6 +104,26 @@ export const outputChecks = {
     slot: "status",
     note: "As above, when errors and warnings both fail; {errors} and {warnings} are how many of each.",
   },
+  "checks.summary.suggestions": {
+    text: "{suggestions, plural, one {# suggestion} other {# suggestions}}",
+    slot: "status",
+    note: "As above, when nothing fails but there are suggestions (advice, such as making a fixed value a prop); {suggestions} is how many.",
+  },
+  "checks.summary.errorsSuggestions": {
+    text: "{errors, plural, one {# error} other {# errors}}, {suggestions, plural, one {# suggestion} other {# suggestions}}",
+    slot: "status",
+    note: "As above, with errors and suggestions; {errors} and {suggestions} are how many of each.",
+  },
+  "checks.summary.warningsSuggestions": {
+    text: "{warnings, plural, one {# warning} other {# warnings}}, {suggestions, plural, one {# suggestion} other {# suggestions}}",
+    slot: "status",
+    note: "As above, with warnings and suggestions; {warnings} and {suggestions} are how many of each.",
+  },
+  "checks.summary.all": {
+    text: "{errors, plural, one {# error} other {# errors}}, {warnings, plural, one {# warning} other {# warnings}}, {suggestions, plural, one {# suggestion} other {# suggestions}}",
+    slot: "status",
+    note: "As above, with errors, warnings and suggestions; {errors}, {warnings} and {suggestions} are how many of each.",
+  },
   "checks.list": {
     text: "Project Checks",
     slot: "aria",
@@ -112,7 +137,7 @@ export const outputChecks = {
   "checks.row.name": {
     text: "{severity}: {message}",
     slot: "aria",
-    note: "Accessible name of a Live Checks row that opens its file: {severity} is Error or Warning (translated here), {message} the check's own text (from the project's code or files). Change the colon or the order if your language needs to.",
+    note: "Accessible name of a Live Checks row that opens its file: {severity} is Error, Warning or Suggestion (translated here), {message} the check's own text (from the project's code or files). Change the colon or the order if your language needs to.",
   },
   "checks.row.nameWhere": {
     text: "{severity}: {message}, {where}",
@@ -199,32 +224,6 @@ export const outputChecks = {
     text: "Kinetic opens only code and text files.",
     slot: "errorFix",
     note: "After 'Couldn't open {file}.': the file is of a kind Kinetic never hands to an editor (a program, an image).",
-  },
-  // A project that didn't open, on the start screen (E16; main sends the cause)
-  "start.failed.what": {
-    text: "Couldn't open {folder}.",
-    slot: "errorWhat",
-    note: "Start screen, under the Open button or in a recent project's row, when a project didn't open (E16); {folder} is the folder's name.",
-  },
-  "start.failed.noProjectJson": {
-    text: "Pick a folder with a project.json file.",
-    slot: "errorFix",
-    note: "After 'Couldn't open {folder}.' (E16): the folder has no project.json.",
-  },
-  "start.failed.missing": {
-    text: "Check that the folder still exists.",
-    slot: "errorFix",
-    note: "After 'Couldn't open {folder}.': the folder is gone.",
-  },
-  "start.failed.unreadable": {
-    text: "Check that Kinetic can read the folder.",
-    slot: "errorFix",
-    note: "After 'Couldn't open {folder}.': the folder or a file in it can't be read (permissions, a link that loops).",
-  },
-  "start.failed.errors": {
-    text: "Fix the errors that Output lists.",
-    slot: "errorFix",
-    note: "After 'Couldn't open {folder}.': the project's files have errors; Output lists each one.",
   },
   // The kit's own words
   "kit.dialog.close": {
@@ -364,18 +363,18 @@ export const outputChecks = {
     slot: "aria",
     note: "Accessible name and tooltip of the arrow beside the keyframe diamond: moves the playhead to the property's next keyframe.",
   },
-  "kit.inlineNumber.mixed": {
+  "kit.mixed": {
     text: "Mixed",
     slot: "aria",
-    note: "What a screen reader says for the value of a number field when the selected clips have different values (the field shows a dash). Typing a number sets them all.",
+    note: "What a screen reader says for a field when the selected clips have different values there (the field shows a dash): a number field's value, a text box's, a list's or a color's description. Typing or choosing a value sets them all.",
   },
   "sandbox-status.label": {
-    text: "Sandbox off; install the .deb for full protection",
+    text: "Sandbox off: the window runs unconfined; install the .deb to turn it on",
     slot: "status",
     note: "Status bar warning badge (a shield icon), tooltip and accessible name: the app runs with Chromium's sandbox off (some Linux systems block it for the AppImage). The .deb package is the Linux install that keeps it on; clicking opens the guide.",
   },
   "unsaved.status.label": {
-    text: "{count, plural, one {# change isn’t saved to project.json} other {# changes aren’t saved to project.json}}",
+    text: "{count, plural, one {# change isn't saved to project.json} other {# changes aren't saved to project.json}}",
     slot: "status",
     note: "Status bar badge (a floppy disk icon, after the read-only lock's place), tooltip and accessible name of the button, while changes on screen couldn't be saved to project.json (a full or read-only disk, a busy file, a missing folder). {count}: how many. Clicking it runs the command Retry Save, as the check count opens Live Checks. The window title says '(Not Saved)' meanwhile.",
   },

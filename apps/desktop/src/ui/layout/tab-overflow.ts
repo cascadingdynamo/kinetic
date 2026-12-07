@@ -4,7 +4,9 @@
    hides the tabs that do not fit whole (`k-tab-out`, layout.css), after tab-fit.ts decides.
    The button lies over the strip's empty end (it takes no room in the row), so nothing in the
    strip moves when it comes or goes; once any tab is hidden, the shown tabs keep clear of it. */
+
 import type { DockviewGroupPanel, IGroupHeaderProps, IHeaderActionsRenderer } from "dockview-core";
+import { hostDocument, hostWindow, isHTMLElement, isNode } from "../look/kit/host-window.js";
 import { MORE_COMPACT } from "../look/kit/MoreButton.js";
 import { type HiddenTab, type MoreSource, mountTabMore } from "./TabMore.js";
 import { fitTabs } from "./tab-fit.js";
@@ -21,7 +23,7 @@ const BARE = "k-tab-bare";
 
 const tabCells = (list: Element): HTMLElement[] =>
   [...list.children].filter(
-    (c): c is HTMLElement => c instanceof HTMLElement && c.classList.contains("dv-tab"),
+    (c): c is HTMLElement => isHTMLElement(c) && c.classList.contains("dv-tab"),
   );
 
 /** Keyboard focus on panel `panelId`'s tab cell in `root` (where the strip's keys and ring are),
@@ -35,9 +37,12 @@ export function focusTabCell(root: ParentNode, panelId: string, retry = true): v
     for (const c of tab.parentElement ? tabCells(tab.parentElement) : []) c.tabIndex = -1;
     tab.tabIndex = 0;
     tab.focus({ preventScroll: true });
-    if (document.activeElement === tab) return;
+    if (tab.ownerDocument.activeElement === tab) return;
   }
-  if (retry) requestAnimationFrame(() => focusTabCell(root, panelId, false));
+  if (retry)
+    hostWindow(isNode(root) ? root : null).requestAnimationFrame(() =>
+      focusTabCell(root, panelId, false),
+    );
 }
 
 const panelOf = (cell: Element): string | undefined =>
@@ -55,7 +60,7 @@ const panelOf = (cell: Element): string | undefined =>
 export function stepShownTab(e: KeyboardEvent): boolean {
   const keys = ["ArrowLeft", "ArrowRight", "Home", "End"];
   if (!keys.includes(e.key) || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return false;
-  const cell = e.target instanceof HTMLElement && e.target.matches(".dv-tab") ? e.target : null;
+  const cell = isHTMLElement(e.target) && e.target.matches(".dv-tab") ? e.target : null;
   const list = cell?.parentElement;
   if (!cell || !list) return false;
   const all = tabCells(list);
@@ -78,7 +83,9 @@ export function stepShownTab(e: KeyboardEvent): boolean {
 
 /** The overflow button of one group's strip (Dockview's right header action). */
 export class TabOverflow implements IHeaderActionsRenderer {
-  readonly element = document.createElement("div");
+  // Dockview's strip is drawn in the main window (a pop-out moves a panel's content, not its
+  // strip: ADR 0016)
+  readonly element = hostDocument(null).createElement("div");
   private listed: readonly HiddenTab[] = [];
   /** the panels the strip showed after the last fit: they stay while they still fit */
   private shownIds = new Set<string>();
@@ -135,16 +142,17 @@ export class TabOverflow implements IHeaderActionsRenderer {
     // The strip's width (a resize, a divider), and the tabs (added, closed, moved, renamed, a
     // badge): measured again before the next paint. Only the strip's own box is observed, which
     // hiding a tab never changes, so a fit never sets off another.
-    const ro = new ResizeObserver(() => this.fit());
+    const win = hostWindow(head);
+    const ro = new win.ResizeObserver(() => this.fit());
     ro.observe(head);
     const mo = new MutationObserver(() => this.fit());
     mo.observe(list, { childList: true, subtree: true, characterData: true });
     const fonts = () => this.fit();
-    document.fonts?.addEventListener("loadingdone", fonts);
+    win.document.fonts?.addEventListener("loadingdone", fonts);
     this.offs.push(() => {
       ro.disconnect();
       mo.disconnect();
-      document.fonts?.removeEventListener("loadingdone", fonts);
+      win.document.fonts?.removeEventListener("loadingdone", fonts);
     });
     this.fit();
   }
@@ -167,7 +175,8 @@ export class TabOverflow implements IHeaderActionsRenderer {
     const slim = this.element.getBoundingClientRect().width;
     this.element.removeAttribute(MORE_COMPACT);
     const widths = cells.map((c) => c.getBoundingClientRect().width);
-    const s = getComputedStyle(head);
+    const win = hostWindow(head);
+    const s = win.getComputedStyle(head);
     let room =
       head.clientWidth -
       (Number.parseFloat(s.paddingLeft) || 0) -
@@ -184,7 +193,7 @@ export class TabOverflow implements IHeaderActionsRenderer {
     const own = cells[active];
     const w = (sel: string) => own?.querySelector(sel)?.getBoundingClientRect().width ?? 0;
     const tab = own?.querySelector(".k-tab");
-    const gap = tab ? Number.parseFloat(getComputedStyle(tab).columnGap) || 0 : 0;
+    const gap = tab ? Number.parseFloat(win.getComputedStyle(tab).columnGap) || 0 : 0;
     const least = own ? (widths[active] ?? 0) - w(".k-tab-title") - w(".k-tab-slot") : 0;
     const bare = Math.max(0, least - w(".k-tab-close") - gap);
     const fit = fitTabs({
@@ -200,7 +209,7 @@ export class TabOverflow implements IHeaderActionsRenderer {
     const { shown, cap, button } = fit;
     // The keyboard on the button when it goes (nothing hidden any more, or no room for it): it
     // goes to the shown tab rather than fall to the page. Read before the button changes.
-    const a = document.activeElement;
+    const a = this.element.ownerDocument.activeElement;
     const wasOnButton = !!a && this.element.contains(a);
     // too narrow for the button whole: it drops its count, or steps aside (tab-fit.ts)
     if (fit.slim) this.element.setAttribute(MORE_COMPACT, "");
@@ -241,10 +250,11 @@ export class TabOverflow implements IHeaderActionsRenderer {
       for (const l of this.listeners) l();
     }
     if (wasOnButton && (listed.every((h) => h.current) || !button)) {
-      requestAnimationFrame(() => {
-        const now = document.activeElement;
+      win.requestAnimationFrame(() => {
+        const doc = this.element.ownerDocument;
+        const now = doc.activeElement;
         const id = this.group.activePanel?.id;
-        if (id && (!now || now === document.body || this.element.contains(now))) {
+        if (id && (!now || now === doc.body || this.element.contains(now))) {
           focusTabCell(this.group.element, id);
         }
       });

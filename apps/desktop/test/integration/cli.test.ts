@@ -64,6 +64,25 @@ afterAll(() => {
   removeTestDir(tmpRoot);
 });
 
+/** The ok fixture with a component whose draw has a fixed color (a make-it-a-prop hint). */
+function hintProject(name: string): string {
+  const dir = join(tmpRoot, name);
+  cpSync(join(fixtures, "ok"), dir, { recursive: true });
+  writeFileSync(
+    join(dir, "components", "Live.ts"),
+    `import { defineComponent, p } from "kinetic";
+export default defineComponent({
+  name: "Live",
+  props: { size: p.number({ default: 64 }) },
+  draw(ctx, props) {
+    ctx.fillStyle = "#ff0000";
+  },
+});
+`,
+  );
+  return dir;
+}
+
 describe("validate", () => {
   it("passes the example project", async () => {
     const r = await cli("validate", example, "--json");
@@ -71,6 +90,91 @@ describe("validate", () => {
     expect(json(r)).toMatchObject({ ok: true, problems: [], clipErrors: [] });
     // Starting the render host is most of this; see the task report if it grows.
     console.info(`validate took ${r.ms} ms`);
+  });
+
+  it("lists a make-it-a-prop suggestion in the agent's list without failing", async () => {
+    const dir = hintProject("hint");
+    const r = await cli("validate", dir, "--json");
+    expect(r.code, r.stderr).toBe(0);
+    expect(json(r)).toMatchObject({
+      ok: true,
+      problems: [
+        {
+          severity: "suggestion",
+          code: "literal-in-draw",
+          file: "components/Live.ts",
+          line: 6,
+          message:
+            'Live\'s draw uses the fixed color "#ff0000". Make it a prop with p.color() so each clip can set it in the Inspector',
+        },
+      ],
+    });
+    const text = await cli("validate", dir);
+    expect(text.code).toBe(0);
+    expect(text.stdout).toContain("0 errors, 0 warnings, 1 suggestion");
+  });
+
+  it("keeps a muted warning in the agent's list, marked with its reason (#15)", async () => {
+    const dir = join(tmpRoot, "muted");
+    cpSync(join(fixtures, "ok"), dir, { recursive: true });
+    const file = join(dir, "project.json");
+    const doc = JSON.parse(readFileSync(file, "utf8"));
+    doc.schemaVersion = 3;
+    doc.tracks[0].clips[0].transform = { wobble: 1 };
+    doc.checks = {
+      muted: [{ check: "unknown-prop", clip: "c1", reason: "kept for the next cut" }],
+    };
+    writeFileSync(file, JSON.stringify(doc, null, 2));
+    const r = await cli("validate", dir, "--json");
+    expect(r.code, r.stderr).toBe(0);
+    expect(json(r)).toMatchObject({
+      ok: true,
+      problems: [
+        {
+          severity: "warning",
+          code: "unknown-prop",
+          clipId: "c1",
+          muted: { reason: "kept for the next cut" },
+        },
+      ],
+    });
+    const text = await cli("validate", dir);
+    expect(text.stdout).toContain("(unknown-prop, muted for clip c1: kept for the next cut)");
+  });
+
+  it("marks a muted warning when the project can't be rendered too, and a hint muted for its file", async () => {
+    const dir = join(tmpRoot, "muted-blocked");
+    cpSync(join(fixtures, "ok"), dir, { recursive: true });
+    const file = join(dir, "project.json");
+    const doc = JSON.parse(readFileSync(file, "utf8"));
+    doc.schemaVersion = 3;
+    const first = doc.tracks[0].clips[0];
+    first.transform = { wobble: 1 };
+    // a second clip on top of the first: an error, so nothing can be rendered
+    doc.tracks[0].clips.push({ ...first, id: "c9", transform: {} });
+    doc.checks = { muted: [{ check: "unknown-prop", clip: first.id, reason: "kept" }] };
+    writeFileSync(file, JSON.stringify(doc, null, 2));
+    const r = await cli("validate", dir, "--json");
+    expect(r.code).not.toBe(0);
+    const wobble = (json(r) as { problems: { code: string; muted?: unknown }[] }).problems.find(
+      (p) => p.code === "unknown-prop",
+    );
+    expect(wobble?.muted).toEqual({ reason: "kept" });
+
+    const hint = hintProject("hint-muted");
+    const hintFile = join(hint, "project.json");
+    const hintDoc = JSON.parse(readFileSync(hintFile, "utf8"));
+    hintDoc.schemaVersion = 3; // format 1 keeps its own "checks" key
+    hintDoc.checks = {
+      mutedFiles: [
+        { check: "literal-in-draw", file: "components/Live.ts", reason: "the brand red" },
+      ],
+    };
+    writeFileSync(hintFile, JSON.stringify(hintDoc, null, 2));
+    const text = await cli("validate", hint);
+    expect(text.stdout).toContain(
+      "(literal-in-draw, muted for file components/Live.ts: the brand red)",
+    );
   });
 
   it("reports a JSON syntax error as file:line:col", async () => {
@@ -160,6 +264,8 @@ describe("inspect", () => {
     };
     expect(out.ok).toBe(true);
     expect(out.settings.durationFrames).toBe(450);
+    // the length as Kinetic works it out (#273)
+    expect((out as unknown as { length: number }).length).toBe(450);
     expect(out.tracks.flatMap((t) => t.clips).length).toBeGreaterThanOrEqual(8);
     expect(out.tracks.some((t) => t.clips.length >= 4)).toBe(true);
     const chart = out.tracks.flatMap((t) => t.clips).find((c) => c.id === "chart");
@@ -393,6 +499,30 @@ describe("render-frame", () => {
 });
 
 describe("export", () => {
+  it("a project 0 frames long (no clips, its length matching the final clip) is refused before anything is written (#273)", async () => {
+    const dir = project("empty-fit", {
+      "project.json": `${JSON.stringify({
+        schemaVersion: 3,
+        settings: {
+          width: 320,
+          height: 240,
+          fps: 30,
+          durationFrames: "fit",
+          background: "#000000",
+        },
+        assets: [],
+        tracks: [{ id: "main", name: "Main", kind: "visual", clips: [] }],
+      })}\n`,
+    });
+    const out = join(tmpRoot, "empty.mp4");
+    const r = await cli("export", dir, "--out", out);
+    expect(r.code).toBe(1);
+    expect(r.stderr).toMatch(/nothing to export: the project is 0 frames long/);
+    expect(existsSync(out) || existsSync(`${out}.partial`)).toBe(false);
+    const shown = json(await cli("inspect", dir, "--json")) as { length: number };
+    expect(shown.length).toBe(0);
+  });
+
   it("writes the 15 s example and streams NDJSON progress", async () => {
     const out = join(tmpRoot, "a.mp4");
     const r = await cli("export", example, "--out", out, "--json");
@@ -414,6 +544,17 @@ describe("export", () => {
     expect(stats?.averagePacketRate).toBeCloseTo(30, 1);
     console.info(`export took ${r.ms} ms`);
   }, 300_000);
+
+  it("refuses an output name with no room for its .partial file, before rendering (#257)", async () => {
+    const folder = mkdtempSync(join(tmpRoot, "long-"));
+    const name = `${"汉".repeat(80)}.mp4`; // 244 bytes: fits the OS, not with ".partial" and more
+    const out = join(folder, name);
+    const r = await cli("export", example, "--out", out, "--json");
+    expect(r.code, r.stderr).toBe(1);
+    expect(`${r.stdout}${r.stderr}`).toContain("the name is too long");
+    expect(r.stdout).not.toContain('"progress"');
+    expect(readdirSync(folder)).toEqual([]);
+  }, 120_000);
 });
 
 /** PIDs of every process below `pid` (Linux /proc). */
@@ -713,8 +854,8 @@ describe("the window app's smoke check (KINETIC_SMOKE=1)", () => {
       .filter((l) => l.startsWith("{"))
       .map((l) => JSON.parse(l) as Record<string, unknown>)
       .filter((l) => "smoke" in l);
-    // with the facts the package smoke check reads: this build's languages, the one set and the
-    // shown texts of the keys it named
+    // with the facts the package smoke check reads: this build's languages, the one set, the
+    // shown texts of the keys it named, and Settings' own window opened and drawn (#120)
     expect(lines, r.stderr).toEqual([
       {
         smoke: "ok",
@@ -724,6 +865,7 @@ describe("the window app's smoke check (KINETIC_SMOKE=1)", () => {
         language: "en",
         texts: { "menu.file": "File" },
         english: { "menu.file": "File" },
+        settingsWindow: "opened",
       },
     ]);
     expect(r.code).toBe(0);

@@ -10,6 +10,7 @@
  */
 import {
   BUILTIN_COMPONENTS,
+  copyJson,
   defaultTransform,
   easingSchema,
   PROP_KIND_TRAITS,
@@ -19,7 +20,7 @@ import {
   type TransformKey,
 } from "@kinetic/engine";
 import { z } from "zod";
-import { isPlainJson } from "../plain-json.js";
+import { isWritableJson } from "../plain-json.js";
 import {
   type ClipAt,
   clipResultProblem,
@@ -247,7 +248,7 @@ export function interpOf(def: PropDef): "number" | "int" | "color" | "discrete" 
 /** Why `value` can't be a static value of `def` (named `label`), or null. */
 export function staticValueProblem(def: PropDef, label: string, value: unknown): string | null {
   if (value === undefined) return `A value for ${label} is needed`;
-  if (!isPlainJson(value)) return `The value for ${label} is not plain JSON`;
+  if (!isWritableJson(value)) return `The value for ${label} is not plain JSON`;
   const r = def.schema.safeParse(value);
   if (r.success) return null;
   return `The value for ${label} is refused: ${r.error.issues[0]?.message ?? "wrong type"}`;
@@ -260,8 +261,9 @@ export function easingProblem(easing: unknown): string | null {
   return "The easing must be an easing name (linear, hold, easeInQuad, …) or { cubicBezier: [x1, y1, x2, y2] }";
 }
 
-/** A copy of a plain JSON value. */
-export const copyOf = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
+/** A copy of a parsed JSON value, the very value the file held: -0 and an own "__proto__" member
+    kept (#264; `copyJson`). Every operation copies with it, never through JSON text. */
+export const copyOf = <T>(v: T): T => copyJson(v);
 
 /**
  * The document with the value at `v` set to `next` (undefined: taken out). A value the container

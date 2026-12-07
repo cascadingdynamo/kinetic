@@ -35,7 +35,8 @@ const SEEDS = Number(env.KINETIC_FUZZ_SEEDS ?? 3);
  * A writer failure (not a refusal of the edit itself): these must never happen. (A key written
  * twice in an object the edit goes through is refused on purpose; unknown-keys.json has one.)
  */
-const WRITER_FAILURE = /nothing was written|Couldn't edit the JSON|nested too deep/;
+const WRITER_FAILURE =
+  /nothing was written|Couldn't edit the JSON|nested too deep|wouldn't give back the project/;
 
 interface Run {
   accepted: number;
@@ -101,6 +102,20 @@ function generatedDoc(): ProjectDoc {
   return d;
 }
 
+/** A stand-in number the hand-written text holds as -0 (JSON.stringify writes -0 as 0). */
+const MINUS_ZERO = 0.000123456789;
+
+/** The editing fixture as a person might hand-write it: -0 values and own "__proto__" keys (#264). */
+function handWrittenDoc(): ProjectDoc {
+  const d = generatedDoc() as Record<string, any>; // biome-ignore lint/suspicious/noExplicitAny: fixture
+  d.tracks[0].clips[0].props.size = MINUS_ZERO;
+  d.tracks[0].clips[0].x = JSON.parse(`{"__proto__": {"a": ${MINUS_ZERO}}, "b": 1}`);
+  d.tracks[0].clips[1].modifiers[0].props.x = MINUS_ZERO;
+  d.assets[2].x = MINUS_ZERO;
+  return d;
+}
+const withMinusZero = (text: string) => text.replaceAll(String(MINUS_ZERO), "-0");
+
 const GENERATED: [string, (d: ProjectDoc) => string][] = [
   ["one line (indent 0)", (d) => JSON.stringify(d)],
   ["indent 2, LF", (d) => `${JSON.stringify(d, null, 2)}\n`],
@@ -117,6 +132,17 @@ const GENERATED: [string, (d: ProjectDoc) => string][] = [
 const seeds = Array.from({ length: SEEDS }, (_, i) => 1009 * (i + 1));
 
 describe("random edit sequences keep every untouched byte", () => {
+  for (const seed of seeds)
+    it(`hand-written -0 and __proto__ keys, seed ${seed}: every undo gives back the same bytes (#264)`, () => {
+      const run = session(
+        withMinusZero(`${JSON.stringify(handWrittenDoc(), null, 2)}\n`),
+        seed,
+        true,
+      );
+      expect(run.problems).toEqual([]);
+      expect(run.undone).toBeGreaterThan(0);
+    });
+
   for (const [name, text] of ODD)
     for (const seed of seeds)
       it(`odd fixture ${name}, seed ${seed}`, () => {

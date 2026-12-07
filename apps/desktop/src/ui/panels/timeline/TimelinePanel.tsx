@@ -1,0 +1,396 @@
+/**
+ * The Timeline panel (plan Tasks 27 and 28; look picks T1 A to T4 A, 2026-12-06): a track header
+ * column and a time area under one ruler, where a press selects and a drag moves or trims
+ * (`use-lanes-pointer.ts`); the keyboard twins are commands (`commands.ts`).
+ *
+ * - The header column has a fixed width; each track's name sits in a fixed-width label with an
+ *   ellipsis (the full name in its tooltip), then three held slots for the hide, solo and lock
+ *   toggles (#55). The slots are kept while empty, so the toggles arrive without moving anything;
+ *   a locked track shows its state now, as a badge in the lock slot.
+ * - The ruler is the kit Scrubber through the time area's window (the Viewport's view on x), so
+ *   its ticks are the lanes' frames; the playhead is the same one the Preview's scrub bar moves.
+ * - The time area pans and zooms with the kit Viewport on x (Ctrl+wheel or a pinch zooms around
+ *   the pointer, Shift+wheel or a sideways scroll pans, the middle button drags); the page scrolls
+ *   the tracks up and down. Only what shows is drawn (`scene.ts`).
+ * - A click selects what is under the pointer (`hitTest`, then `selectionAfterClick`: Shift adds,
+ *   Ctrl toggles; an empty lane picks its track, below the lanes clears). The keyboard selects a
+ *   focused clip with Enter or Space. With more than one clip selected, the corner shows a count.
+ *
+ * Nothing moves when the selection, the playhead or a badge changes: the corner's badge slot, the
+ * header's slots and the ruler's row keep their room, and both scrolling parts keep a stable
+ * scrollbar gutter so the ruler and the lanes stay the same width.
+ */
+import "../panel.css";
+import "./timeline.css";
+import {
+  type CSSProperties,
+  memo,
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { t, userText } from "../../../shared/strings/index.js";
+import type { TimeFormat } from "../../../shared/time-format.js";
+import { CommandButton } from "../../commands/CommandButton.js";
+import { gestureInProgress, subscribeGesture } from "../../history.js";
+import { LockIcon, MagnetIcon, SelectionIcon } from "../../look/icons.js";
+import { Badge, BadgeSlot } from "../../look/kit/Badge.js";
+import { EmptyState } from "../../look/kit/EmptyState.js";
+import { hostWindow } from "../../look/kit/host-window.js";
+import { Scrubber } from "../../look/kit/Scrubber.js";
+import { TimelineClip } from "../../look/kit/TimelineClip.js";
+import { TimelineLane } from "../../look/kit/TimelineLane.js";
+import { Tooltip } from "../../look/kit/Tooltip.js";
+import { useViewport, Viewport } from "../../look/kit/Viewport.js";
+import { Announce, VisuallyHidden } from "../../look/kit/VisuallyHidden.js";
+import type { Point, View } from "../../look/kit/viewport-math.js";
+import { getProjectSelection, setProjectSelection } from "../../selection.js";
+import { useTimeFormat } from "../../settings/time-format.js";
+import { useStore } from "../../store.js";
+import { usePlayheadScrub } from "../playhead-scrub.js";
+import { clipLabel } from "./clip-label.js";
+import { extentOf, type HeldExtent, holdExtent, lastEndOf } from "./extent.js";
+import { useMagnet } from "./magnet.js";
+import { frameX } from "./model/frames.js";
+import { layoutLanes } from "./model/lanes.js";
+import { selectionAfterClick } from "./model/select.js";
+import { type DrawnClip, type DrawnLane, TIMELINE_DIMS, timelineScene } from "./scene.js";
+import { useLanesPointer } from "./use-lanes-pointer.js";
+import { useTimelineModel } from "./use-model.js";
+import { setTimelineViewport } from "./viewport-handle.js";
+
+/** The zoom's limits, in pixels a frame: out to the whole length (fit; before the box is measured,
+    a whole hour of 60 fps in 2000 px), in to 64 px a frame. */
+const MIN_PPF = 2000 / (60 * 60 * 60);
+const MAX_PPF = 64;
+
+export function TimelinePanel() {
+  const project = useStore((s) => s.project);
+  // each opened project gets a fresh body: Fit, and the extent of that project (`extent.ts`)
+  const opens = useStore((s) => s.opens);
+  if (!project)
+    return (
+      <div className="k-panel" data-panel-body="timeline">
+        <EmptyState title={t("timeline.empty.title")} />
+      </div>
+    );
+  return <TimelineBody key={opens} />;
+}
+
+function TimelineBody() {
+  const doc = useStore((s) => s.project?.load.project);
+  // the project length can be 0 (no clips while it matches its final clip): the ruler needs one
+  const length = useStore((s) => s.project?.length ?? 1);
+  const frames = Math.max(length, 1);
+  const fps = useStore((s) => s.project?.fps ?? 30);
+  const selection = useStore((s) => s.selection);
+  const format = useTimeFormat();
+
+  const model = useTimelineModel(doc);
+  const layout = useMemo(() => layoutLanes(model, TIMELINE_DIMS), [model]);
+  const selected = useMemo(() => new Set(selection.clips), [selection.clips]);
+
+  // The lanes' extent: the project's end and a tail of room after it, held still while a gesture
+  // lasts (a drag's preview changes the length when it fits the final clip), grown when the
+  // project needs more room, and shrunk only by Zoom to Fit (`refit`) or a fresh panel
+  // (`extent.ts`).
+  const gesturing = useSyncExternalStore(subscribeGesture, gestureInProgress);
+  const lastEnd = useMemo(() => lastEndOf(model), [model]);
+  const [refit, setRefit] = useState(0);
+  const held = useRef<HeldExtent | null>(null);
+  held.current = holdExtent(held.current, extentOf({ length, lastEnd, fps }), gesturing, refit);
+  const { extent, grew } = held.current;
+
+  // The time area's zoom and pan: this panel's own, while it is mounted.
+  const [scale, setScale] = useState<number | "fit">("fit");
+  const [center, setCenter] = useState<Point | null>(null);
+  // zooming out stops at the whole length (fit); MIN_PPF only until the box is measured
+  const [floor, setFloor] = useState(MIN_PPF);
+  const vp = useViewport({
+    axis: "x",
+    min: floor,
+    max: MAX_PPF,
+    content: { w: extent, h: 1 },
+    scale,
+    onScale: setScale,
+    center,
+    onCenter: setCenter,
+  });
+  useLayoutEffect(() => {
+    if (vp.fitScale > 0 && Number.isFinite(vp.fitScale)) setFloor(Math.min(vp.fitScale, MAX_PPF));
+  }, [vp.fitScale]);
+  // Zoom to Fit also fits the extent to the project again: the one way it shrinks while shown
+  const fit = vp.fit;
+  const fitAll = useCallback(() => {
+    setRefit((n) => n + 1);
+    fit();
+  }, [fit]);
+  useLayoutEffect(
+    () => setTimelineViewport({ zoomBy: vp.zoomBy, stepBy: vp.stepBy, fit: fitAll }),
+    [vp.zoomBy, vp.stepBy, fitAll],
+  );
+
+  // The part of the lanes the page shows (their width is the Viewport's box).
+  const body = useRef<HTMLDivElement>(null);
+  const [shown, setShown] = useState({ h: 0, top: 0 });
+  useLayoutEffect(() => {
+    const scroller = body.current;
+    if (!scroller) return;
+    const measure = () =>
+      setShown((was) =>
+        was.h === scroller.clientHeight && was.top === scroller.scrollTop
+          ? was
+          : { h: scroller.clientHeight, top: scroller.scrollTop },
+      );
+    measure();
+    // its own window's observer and frames: the Timeline may be in a pop-out (ADR 0016)
+    const win = hostWindow(scroller);
+    const ro = new win.ResizeObserver(measure);
+    ro.observe(scroller);
+    // one measure an animation frame, however many scroll events come in it
+    let queued = 0;
+    const onScroll = () => {
+      if (queued) return;
+      queued = win.requestAnimationFrame(() => {
+        queued = 0;
+        measure();
+      });
+    };
+    scroller.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      ro.disconnect();
+      win.cancelAnimationFrame(queued);
+      scroller.removeEventListener("scroll", onScroll);
+    };
+  }, []);
+
+  const view: View = useMemo(() => ({ scale: vp.scale, offset: vp.offset }), [vp.scale, vp.offset]);
+  // The extent grew (a gesture's end, a key's edit, an undo, an agent's edit, an outside save): at
+  // Fit every lane would shrink, so the view keeps its scale and place instead (zoomed in by as
+  // much; Zoom to Fit gives the whole again). Before paint: the rescaled view is never drawn.
+  // Frame 0 sits at the box's left edge at Fit and zoomed in alike (the kit's Fit on axis x), so
+  // nothing moves.
+  const shownView = useRef({ view, size: vp.size, scale });
+  useLayoutEffect(() => {
+    const was = shownView.current;
+    if (grew === 0 || was.scale !== "fit" || !(was.view.scale > 0)) return;
+    setScale(was.view.scale);
+    setCenter({ x: (was.size.w / 2 - was.view.offset.x) / was.view.scale, y: 0 });
+  }, [grew]);
+  useLayoutEffect(() => {
+    shownView.current = { view, size: vp.size, scale };
+  });
+  // not the playhead: playing redraws only the ruler, the line and the clips it meets
+  const scene = useMemo(
+    () =>
+      timelineScene({
+        model,
+        layout,
+        view,
+        width: vp.size.w,
+        scrollTop: shown.top,
+        viewHeight: shown.h,
+        selected,
+      }),
+    [model, layout, view, vp.size.w, shown, selected],
+  );
+  // one function for every clip and every render, so a memoised clip stays as it was
+  const modelRef = useRef(model);
+  modelRef.current = model;
+  const onClipKey = useCallback((id: string, keys: { shift: boolean; ctrl: boolean }) => {
+    const m = modelRef.current.clips.get(id);
+    const track = m ? modelRef.current.tracks[m.track]?.id : undefined;
+    if (!m || !track) return;
+    setProjectSelection(
+      selectionAfterClick(
+        getProjectSelection(),
+        { kind: "clip", clip: id, track, frame: m.from },
+        keys,
+      ),
+    );
+  }, []);
+
+  // a press selects; a press that moves drags (a move or a trim), written once at release
+  const lanesPointer = useLanesPointer({ model, layout, view, frames, fps });
+  const show = lanesPointer.show;
+
+  const count = selection.clips.length;
+  const magnet = useMagnet();
+  const empty = model.tracks.length === 0;
+  return (
+    <div className="k-panel k-tl" data-panel-body="timeline">
+      <div className="k-tl-top">
+        <div className="k-tl-corner">
+          {/* the magnet's state stays in view (a lasting state); N is its key */}
+          <CommandButton id="timeline.magnet" icon={<MagnetIcon />} pressed={magnet} size="sm" />
+          {/* the count, said when it changes (the badge is a picture) */}
+          <Announce>{count > 1 ? t("timeline.selected", { count }) : ""}</Announce>
+          <BadgeSlot>
+            {count > 1 && (
+              <Tooltip title={t("timeline.selected", { count })}>
+                <Badge tone="dim" icon={<SelectionIcon />} count={count} name="selected" />
+              </Tooltip>
+            )}
+          </BadgeSlot>
+        </div>
+        <span className="k-tl-divider" aria-hidden="true" />
+        <Ruler frames={frames} fps={fps} scale={vp.scale} offset={vp.offset.x} />
+      </div>
+      <div className="k-tl-body" ref={body}>
+        <div className="k-tl-rows" style={{ "--k-tl-height": scene.height } as CSSProperties}>
+          <div className="k-tl-heads">
+            {scene.lanes.map((l) => (
+              <TrackHead key={l.id} lane={l} />
+            ))}
+          </div>
+          <span className="k-tl-divider" aria-hidden="true" />
+          <Viewport
+            view={vp}
+            className="k-tl-lanes"
+            placed
+            label={t("timeline.clips")}
+            onPress={lanesPointer.onPress}
+          >
+            {scene.lanes.map((l) => (
+              <TimelineLane key={l.id} y={l.y} refused={show.refused === l.id} />
+            ))}
+            {scene.clips.map((c) => (
+              <Clip key={c.id} clip={c} fps={fps} format={format} onSelect={onClipKey} />
+            ))}
+            <PlayheadLine view={view} />
+            {/* T3 A: an outline where the pointer asked, if it landed elsewhere; the snap line */}
+            {show.ghost && (
+              <span
+                className="k-tl-ghost"
+                aria-hidden="true"
+                style={
+                  {
+                    "--k-tl-x": show.ghost.x,
+                    "--k-tl-w": show.ghost.w,
+                    "--k-tl-y": show.ghost.y,
+                  } as CSSProperties
+                }
+              />
+            )}
+            {show.snapX !== null && (
+              <span
+                className="k-tl-snap"
+                aria-hidden="true"
+                style={{ "--k-tl-x": show.snapX } as CSSProperties}
+              />
+            )}
+          </Viewport>
+        </div>
+        {empty && (
+          // over the lanes, not after them: it shows where the tracks would be, with no scroll
+          <div className="k-tl-empty">
+            <EmptyState title={t("timeline.noTracks")} />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** The ruler: the kit Scrubber through the lanes' window, the one part that follows the playhead
+    with the line and the diamonds it is on. */
+function Ruler(p: { frames: number; fps: number; scale: number; offset: number }) {
+  const playhead = useStore((s) => s.playback.frame);
+  const format = useTimeFormat();
+  const scrub = usePlayheadScrub(p.fps, format);
+  const shown = useMemo(() => ({ scale: p.scale, offset: p.offset }), [p.scale, p.offset]);
+  return (
+    <Scrubber
+      frames={p.frames}
+      value={playhead}
+      fps={p.fps}
+      format={format}
+      ticks="auto"
+      label={t("timeline.playhead")}
+      window={shown}
+      {...scrub}
+    />
+  );
+}
+
+/** The playhead's line through the lanes. */
+function PlayheadLine({ view }: { view: View }) {
+  const x = useStore((s) => frameX(view, s.playback.frame));
+  return (
+    <span className="k-tl-playhead" aria-hidden="true" style={{ "--k-tl-x": x } as CSSProperties} />
+  );
+}
+
+/**
+ * A drawn clip. One with keys follows the playhead only for whether it is on one of them (the
+ * store gives the same answer, so nothing draws, while the playhead is between its keys).
+ */
+const Clip = memo(function Clip({
+  clip: c,
+  fps,
+  format,
+  onSelect,
+}: {
+  clip: DrawnClip;
+  fps: number;
+  format: TimeFormat;
+  onSelect: (id: string, keys: { shift: boolean; ctrl: boolean }) => void;
+}) {
+  const now = useStore((s) =>
+    c.keys.some((k) => k.frame === s.playback.frame) ? s.playback.frame : null,
+  );
+  return (
+    <TimelineClip
+      id={c.id}
+      name={userText(c.name)}
+      label={clipLabel(
+        {
+          name: c.name,
+          track: c.track,
+          from: c.from,
+          end: c.end,
+          enabled: c.enabled,
+          locked: c.locked,
+        },
+        fps,
+        format,
+      )}
+      x={c.x}
+      w={c.w}
+      y={c.top}
+      nameX={c.nameX}
+      selected={c.selected}
+      enabled={c.enabled}
+      keys={c.keys}
+      now={now}
+      onSelect={onSelect}
+    />
+  );
+});
+
+/** A track's header: its name, then the three held slots (hide, solo, lock). */
+function TrackHead({ lane }: { lane: DrawnLane }) {
+  return (
+    <div className="k-tl-head" data-track={lane.id} style={{ "--k-tl-y": lane.y } as CSSProperties}>
+      <Tooltip title={userText(lane.name)}>
+        <span className="k-tl-name">{lane.name}</span>
+      </Tooltip>
+      <span className="k-tl-slot" />
+      <span className="k-tl-slot" />
+      <span className="k-tl-slot">
+        {lane.locked && (
+          <>
+            <Tooltip title={t("timeline.locked")}>
+              <Badge tone="dim" icon={<LockIcon />} name="locked" />
+            </Tooltip>
+            {/* the badge is a picture: its word, for a screen reader reading the header */}
+            <VisuallyHidden>{t("timeline.locked")}</VisuallyHidden>
+          </>
+        )}
+      </span>
+    </div>
+  );
+}

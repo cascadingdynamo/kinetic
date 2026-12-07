@@ -7,10 +7,12 @@ import {
   getCommandsVersion,
   installKeyHandler,
   isAvailable,
+  isShown,
   matchShortcut,
   menuCommands,
   RESERVED_SHORTCUTS,
   registerCommand,
+  runBy,
   runCommand,
   runVia,
   searchCommands,
@@ -120,6 +122,18 @@ describe("command registry", () => {
     expect(matchShortcut(key("l"))?.id).toBe("l");
   });
 
+  it("a symbol typed with AltGr is just that symbol, as one typed with Shift", () => {
+    // [ on a German or French keyboard is AltGr+8 or AltGr+5; Windows reports AltGr as Ctrl+Alt
+    reg(cmd("br", { shortcut: "[" }));
+    reg(cmd("cak", { shortcut: "Ctrl+Alt+K" }));
+    const altGr = (m: string) => m === "AltGraph";
+    const mods = { ctrlKey: true, altKey: true, getModifierState: altGr };
+    expect(matchShortcut(key("[", mods))?.id).toBe("br");
+    // a letter keeps Ctrl+Alt, and a symbol with Ctrl+Alt but no AltGr keeps them too
+    expect(matchShortcut(key("k", mods))?.id).toBe("cak");
+    expect(matchShortcut(key("[", { ctrlKey: true, altKey: true }))).toBeUndefined();
+  });
+
   it("typing in an input does not trigger Space", () => {
     const run = vi.fn();
     reg(cmd("sp", { shortcut: "Space", run }));
@@ -130,7 +144,7 @@ describe("command registry", () => {
       },
       removeEventListener: vi.fn(),
     } as unknown as Window;
-    const off = installKeyHandler(target);
+    const off = installKeyHandler(target, "main");
     handler(key(" ", {}, { tagName: "INPUT" }));
     handler(key(" ", {}, { tagName: "TEXTAREA" }));
     handler(key(" ", {}, { tagName: "DIV", isContentEditable: true }));
@@ -146,12 +160,15 @@ describe("command registry", () => {
     reg(cmd("step", { shortcut: "ArrowRight", repeat: true, run: step }));
     reg(cmd("play", { shortcut: "Space", run: play }));
     let handler: (e: KeyboardEvent) => void = () => {};
-    const off = installKeyHandler({
-      addEventListener: (_: string, h: (e: KeyboardEvent) => void) => {
-        handler = h;
-      },
-      removeEventListener: () => {},
-    } as unknown as Window);
+    const off = installKeyHandler(
+      {
+        addEventListener: (_: string, h: (e: KeyboardEvent) => void) => {
+          handler = h;
+        },
+        removeEventListener: () => {},
+      } as unknown as Window,
+      "main",
+    );
     handler(key("ArrowRight"));
     handler(key("ArrowRight", { repeat: true }));
     handler(key("ArrowRight", { repeat: true }));
@@ -165,12 +182,15 @@ describe("command registry", () => {
   /** Installs the handler on a fake window; returns the handler. */
   function handlerFor(): [(e: KeyboardEvent) => void, () => void] {
     let handler: (e: KeyboardEvent) => void = () => {};
-    const off = installKeyHandler({
-      addEventListener: (_: string, h: (e: KeyboardEvent) => void) => {
-        handler = h;
-      },
-      removeEventListener: () => {},
-    } as unknown as Window);
+    const off = installKeyHandler(
+      {
+        addEventListener: (_: string, h: (e: KeyboardEvent) => void) => {
+          handler = h;
+        },
+        removeEventListener: () => {},
+      } as unknown as Window,
+      "main",
+    );
     return [(e) => handler(e), off];
   }
   const el = (tagName: string, attrs: Record<string, string> = {}, extra: object = {}) => ({
@@ -399,12 +419,15 @@ describe("command registry", () => {
     const run = vi.fn();
     reg(cmd("esc", { shortcut: "Escape", run }));
     let handler: (e: KeyboardEvent) => void = () => {};
-    const off = installKeyHandler({
-      addEventListener: (_: string, h: (e: KeyboardEvent) => void) => {
-        handler = h;
-      },
-      removeEventListener: () => {},
-    } as unknown as Window);
+    const off = installKeyHandler(
+      {
+        addEventListener: (_: string, h: (e: KeyboardEvent) => void) => {
+          handler = h;
+        },
+        removeEventListener: () => {},
+      } as unknown as Window,
+      "main",
+    );
     handler(key("Escape", {}, { tagName: "INPUT" }));
     expect(run).toHaveBeenCalledTimes(1);
     off();
@@ -588,13 +611,30 @@ describe("the shortcut list (?)", () => {
     const { createElement } = await import("react");
     const { renderToStaticMarkup } = await import("react-dom/server");
     const { ShortcutList } = await import("../../src/ui/commands/ShortcutList.js");
-    const html = renderToStaticMarkup(createElement(ShortcutList, { open: true }));
+    const html = renderToStaticMarkup(
+      createElement(ShortcutList, { open: true, windowKey: "main" }),
+    );
     const section = /<section ([^>]*)>\s*<h3 ([^>]*)>/.exec(html);
     expect(section, html).not.toBeNull();
     const labelledBy = /aria-labelledby="([^"]+)"/.exec(section?.[1] ?? "")?.[1];
     expect(section?.[1]).not.toContain("aria-label=");
     expect(labelledBy).toBeDefined();
     expect(section?.[2]).toContain(`id="${labelledBy}"`);
+  });
+
+  it("with no shortcuts, says so with the kit's EmptyState, not the palette's class (#204)", async () => {
+    reg(cmd("s.plain"));
+    const { createElement } = await import("react");
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const { t } = await import("../../src/shared/strings/index.js");
+    const { ShortcutList } = await import("../../src/ui/commands/ShortcutList.js");
+    const html = renderToStaticMarkup(
+      createElement(ShortcutList, { open: true, windowKey: "main" }),
+    );
+    expect(html).not.toContain("k-palette");
+    expect(html).toMatch(
+      new RegExp(`class="k-empty"[^>]*>\\s*<h2 class="k-empty-title">${t("shortcuts.none")}<`),
+    );
   });
 });
 
@@ -705,6 +745,35 @@ describe("commands that need a project (needsProject, #174)", () => {
   });
 });
 
+describe("a command that can't run right now says why (unavailable, #273)", () => {
+  const get = (id: string) => {
+    const c = getCommands().find((x) => x.id === id);
+    if (!c) throw new Error(`${id} not registered`);
+    return c;
+  };
+  it("while its reason is given it can't run, its key does nothing, and the reason shows", async () => {
+    let why: string | undefined = "Add a clip to play";
+    const run = vi.fn();
+    reg(
+      cmd("test.play", {
+        shortcut: "Shift+P",
+        run,
+        unavailable: () => why as never,
+      }),
+    );
+    expect(isAvailable(get("test.play"))).toBe(false);
+    expect(unavailableReason(get("test.play"))).toBe("Add a clip to play");
+    expect(isShown(get("test.play"))).toBe(true);
+    expect(matchShortcut(key("P", { shiftKey: true }))).toBeUndefined();
+    await runCommand("test.play");
+    expect(run).not.toHaveBeenCalled();
+    why = undefined;
+    expect(isAvailable(get("test.play"))).toBe(true);
+    await runCommand("test.play");
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("commands that don't apply on this machine (requires, #174)", () => {
   // Owner (#174): "sandbox guide can probably be hidden on windows too"
   afterEach(() => vi.unstubAllGlobals());
@@ -771,5 +840,33 @@ describe("where a command was run from (runVia)", () => {
     off();
     expect(seen).toEqual([undefined]);
     expect(runVia()).toBeUndefined();
+  });
+});
+
+describe("who runs a command when it isn't the user (runBy)", () => {
+  it("names an agent or an extension in the synchronous part of its run, and a command it runs", async () => {
+    const seen: (string | undefined)[] = [];
+    reg(cmd("test.inner", { run: () => void seen.push(runBy()) }));
+    reg(
+      cmd("test.by", {
+        run: async () => {
+          seen.push(runBy());
+          void runCommand("test.inner");
+          await Promise.resolve();
+          seen.push(runBy());
+        },
+      }),
+    );
+    await runCommand("test.by", { by: "agent:helper" });
+    await runCommand("test.by");
+    expect(seen).toEqual([
+      "agent:helper",
+      "agent:helper",
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    expect(runBy()).toBeUndefined();
   });
 });

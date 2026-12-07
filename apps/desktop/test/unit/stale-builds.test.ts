@@ -14,6 +14,7 @@ import {
   randomPart,
 } from "../../src/main/templates/build-folder.js";
 import { removeTree, sweepStaleBuilds } from "../../src/main/templates/stale-builds.js";
+import { projectNameProblem } from "../../src/shared/templates/index.js";
 
 let parent: string;
 const NOW = Date.now();
@@ -53,6 +54,15 @@ describe("isBuildFolderName", () => {
     expect(isBuildFolderName(".a/b.creating-0123456789ab")).toBe(false);
     expect(isBuildFolderName(".CON.creating-0123456789ab")).toBe(false);
     expect(isBuildFolderName(`.${"x".repeat(300)}.creating-0123456789ab`)).toBe(false);
+  });
+
+  it("still matches an older version's folder for a name over the byte rule (#215)", () => {
+    // 90 CJK characters: refused for a new project now, but an older version could make its
+    // build folder on Windows (NTFS counts UTF-16 units), so a killed create's folder is swept
+    const name = "汉".repeat(90);
+    expect(projectNameProblem(name)).toBe("tooLong");
+    expect(isBuildFolderName(buildFolderName(name, "0123456789ab"))).toBe(true);
+    expect(isBuildFolderName(buildFolderName("汉".repeat(101), "0123456789ab"))).toBe(false);
   });
 
   it("randomPart always has the length and alphabet the pattern accepts", () => {

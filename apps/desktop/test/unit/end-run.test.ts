@@ -12,6 +12,7 @@ import {
   exitAfterEnd,
   holdQuitForWrites,
   makeEndRun,
+  TurnedBack,
 } from "../../src/main/end-run.js";
 import { flushBoundMs } from "../../src/main/store-flush.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
@@ -129,6 +130,193 @@ describe("makeEndRun keeps one deadline for the whole ending", () => {
   });
 });
 
+describe("makeEndRun's hidden wait (#182)", () => {
+  /** The bounds the page's saves and the writes heard (the page moves the clock `pageMs`). */
+  const heardBy = async (o: {
+    strict?: boolean;
+    pageMs?: number;
+    hiddenBoundMs?: number | undefined;
+  }): Promise<{ page: number; writes: number; lateAfterMs?: number }> => {
+    let clock = 0;
+    const heard: { page: number; writes: number; lateAfterMs?: number } = { page: -1, writes: -1 };
+    await makeEndRun({
+      ...steps(),
+      boundMs: 10_000,
+      ...("hiddenBoundMs" in o ? { hiddenBoundMs: () => o.hiddenBoundMs } : {}),
+      now: () => clock,
+      savePage: async (ms) => {
+        heard.page = ms;
+        clock += o.pageMs ?? 0;
+        return true;
+      },
+      finishWrites: async (w) => {
+        heard.writes = w.boundMs;
+        if (w.lateAfterMs !== undefined) heard.lateAfterMs = w.lateAfterMs;
+        return true;
+      },
+    })({ strict: o.strict ?? false });
+    return heard;
+  };
+
+  it("a quit's writes get the hidden wait; its page keeps the shown deadline (it only hands its saves to main)", async () => {
+    // the writes hear the shown bound too, for the log
+    expect(await heardBy({ hiddenBoundMs: 60_000, pageMs: 3000 })).toEqual({
+      page: 10_000,
+      writes: 60_000,
+      lateAfterMs: 7000,
+    });
+    // a page that took the whole shown deadline: the writes' shown share is the half-bound floor
+    expect(await heardBy({ hiddenBoundMs: 60_000, pageMs: 10_000 })).toEqual({
+      page: 10_000,
+      writes: 60_000,
+      lateAfterMs: 5000,
+    });
+  });
+
+  it("a restart (strict) keeps the shown deadline: a failed one runs on with the change still in memory", async () => {
+    expect(await heardBy({ strict: true, hiddenBoundMs: 60_000, pageMs: 3000 })).toEqual({
+      page: 10_000,
+      writes: 7000,
+    });
+  });
+
+  it("no hidden wait asked (a system quit) or none set: the shown deadline, as before", async () => {
+    expect(await heardBy({ hiddenBoundMs: undefined, pageMs: 3000 })).toEqual({
+      page: 10_000,
+      writes: 7000,
+    });
+    expect(await heardBy({ pageMs: 3000 })).toEqual({ page: 10_000, writes: 7000 });
+  });
+
+  it("a quit that joined a restart during its page's saves gives the writes the hidden wait (the app exits)", async () => {
+    const s = steps();
+    const heard: number[] = [];
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    const endRun = makeEndRun({
+      ...s,
+      boundMs: 10_000,
+      hiddenBoundMs: () => 60_000,
+      now: () => 0,
+      savePage: async () => {
+        await gate;
+        return true;
+      },
+      finishWrites: async (w) => {
+        heard.push(w.boundMs);
+        return true;
+      },
+    });
+    const restart = endRun({ strict: true });
+    const quit = endRun();
+    release();
+    await Promise.all([restart, quit]);
+    expect(heard).toEqual([60_000]);
+  });
+});
+
+describe("makeEndRun turns back (#147)", () => {
+  /** Steps whose writes never land: only a turn back ends them. */
+  const stuck = () => {
+    const s = steps();
+    let writing: () => void = () => {};
+    const started = new Promise<void>((r) => (writing = r));
+    return {
+      s: {
+        ...s,
+        finishWrites: async () => {
+          s.order.push("writes");
+          writing();
+          return await new Promise<boolean>(() => {});
+        },
+      },
+      started,
+    };
+  };
+
+  it("a turn back during the writes ends their wait at once: the run answers false, then the log and the mark", async () => {
+    const { s, started } = stuck();
+    const endRun = makeEndRun(s);
+    const quit = endRun();
+    await started;
+    endRun.turnBack();
+    expect(await quit).toBe(false);
+    expect(s.order).toEqual(["agents", "page", "writes", "log", "clean"]);
+  });
+
+  it("turned back during the page's saves, the writes step is skipped: it would close the creates again (#147)", async () => {
+    const s = steps();
+    let asked: () => void = () => {};
+    const pageAsked = new Promise<void>((r) => (asked = r));
+    const finishWrites = vi.fn(async () => true);
+    const endRun = makeEndRun({
+      ...s,
+      finishWrites,
+      savePage: async () => {
+        s.order.push("page");
+        asked();
+        return await new Promise<boolean>(() => {});
+      },
+    });
+    const quit = endRun();
+    await pageAsked;
+    endRun.turnBack();
+    expect(await quit).toBe(false);
+    expect(finishWrites).not.toHaveBeenCalled();
+    expect(s.order).toEqual(["agents", "page", "log", "clean"]);
+  });
+
+  it("a turn back during the page's saves skips its wait too", async () => {
+    const s = steps();
+    let asked: () => void = () => {};
+    const pageAsked = new Promise<void>((r) => (asked = r));
+    const endRun = makeEndRun({
+      ...s,
+      savePage: async () => {
+        asked();
+        return await new Promise<boolean>(() => {});
+      },
+    });
+    const quit = endRun();
+    await pageAsked;
+    endRun.turnBack();
+    expect(await quit).toBe(false);
+  });
+
+  it("a turned-back restart (strict) throws and runs on", async () => {
+    const { s, started } = stuck();
+    const resumed = vi.fn();
+    const endRun = makeEndRun({ ...s, resumed });
+    const restart = endRun({ strict: true });
+    await started;
+    endRun.turnBack();
+    // a TurnedBack, not a failure to save: the restart answers it as cancelled (no notice)
+    await expect(restart).rejects.toBeInstanceOf(TurnedBack);
+    expect(resumed).toHaveBeenCalledTimes(1);
+  });
+
+  it("a strict ending that fails without a turn back still throws a plain failure", async () => {
+    const s = steps();
+    const endRun = makeEndRun({ ...s, finishWrites: async () => false });
+    const restart = endRun({ strict: true });
+    await expect(restart).rejects.toThrow("settings not all saved at the end");
+    await expect(restart).rejects.not.toBeInstanceOf(TurnedBack);
+  });
+
+  it("a turn back with no ending running does nothing; the next ending isn't turned back by it", async () => {
+    const s = steps();
+    const endRun = makeEndRun(s);
+    endRun.turnBack();
+    expect(await endRun()).toBe(true);
+  });
+
+  it("aboutToExit is the steps' own (one place says the app will exit)", () => {
+    const aboutToExit = vi.fn();
+    makeEndRun({ ...steps(), aboutToExit }).aboutToExit();
+    expect(aboutToExit).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("makeEndRun and the page's saves", () => {
   it("a page that couldn't save makes the run unwritten: a quit goes on, strict (a restart) throws", async () => {
     const lax = steps(true, false);
@@ -239,16 +427,17 @@ describe("makeEndRun runs one ending at a time", () => {
 });
 
 describe("exitAfterEnd", () => {
-  it("ends the run, tells beforeExit, then exits 0", async () => {
+  it("says the point of no return first, ends the run, tells beforeExit, then exits 0", async () => {
     const s = steps();
     await exitAfterEnd({
-      endRun: makeEndRun(s),
+      endRun: makeEndRun({ ...s, aboutToExit: () => s.order.push("about to exit") }),
       beforeExit: async (written, error) => {
         s.order.push(`before ${written} ${error}`);
       },
       exit: (code) => s.order.push(`exit ${code}`),
     });
     expect(s.order).toEqual([
+      "about to exit",
       "agents",
       "page",
       "writes",
@@ -390,6 +579,80 @@ describe("holdQuitForWrites with endRun (the user's quit)", () => {
     await vi.waitFor(() => expect(quits).toBe(1));
     // the quit after the wait is told before the windows close (their close then passes)
     expect(s.order).toEqual(["agents", "page", "writes", "log", "clean", "let go"]);
+  });
+
+  it("tells `exiting` just before the quit after the ending, never when the app runs on", async () => {
+    let handler: ((e: { preventDefault(): void }) => void) | undefined;
+    let quits = 0;
+    const app = {
+      on: (_e: "before-quit", fn: (e: { preventDefault(): void }) => void) => {
+        handler = fn;
+      },
+      quit: () => {
+        let prevented = false;
+        handler?.({ preventDefault: () => (prevented = true) });
+        if (!prevented) quits++;
+      },
+    };
+    const s = steps();
+    holdQuitForWrites(app, makeEndRun(s), {
+      exiting: () => s.order.push("exiting"),
+      lettingGo: () => s.order.push("let go"),
+    });
+    app.quit();
+    await vi.waitFor(() => expect(quits).toBe(1));
+    expect(s.order).toEqual(["agents", "page", "writes", "log", "clean", "exiting", "let go"]);
+
+    // a question opened (or a launch turned it back) during the ending: the app runs on, so
+    // nothing is told
+    let held = false;
+    const exiting = vi.fn();
+    const resumed = vi.fn();
+    const b = { ...app };
+    let bHandler: ((e: { preventDefault(): void }) => void) | undefined;
+    b.on = (_e, fn) => {
+      bHandler = fn;
+    };
+    b.quit = () => bHandler?.({ preventDefault: () => {} });
+    holdQuitForWrites(
+      b,
+      async () => {
+        held = true;
+      },
+      { closeHeld: () => held, exiting, resumed },
+    );
+    b.quit();
+    await vi.waitFor(() => expect(resumed).toHaveBeenCalledTimes(1));
+    expect(exiting).not.toHaveBeenCalled();
+  });
+
+  it("an ending a launch turned back runs on (resumed, no quit again), as one a question cancelled", async () => {
+    let handler: ((e: { preventDefault(): void }) => void) | undefined;
+    let quits = 0;
+    const app = {
+      on: (_e: "before-quit", fn: (e: { preventDefault(): void }) => void) => {
+        handler = fn;
+      },
+      quit: () => {
+        let prevented = false;
+        handler?.({ preventDefault: () => (prevented = true) });
+        if (!prevented) quits++;
+      },
+    };
+    let back = false;
+    const resumed = vi.fn();
+    const exiting = vi.fn();
+    holdQuitForWrites(
+      app,
+      async () => {
+        back = true;
+      },
+      { turnedBack: () => back, resumed, exiting },
+    );
+    app.quit();
+    await vi.waitFor(() => expect(resumed).toHaveBeenCalledTimes(1));
+    expect(quits).toBe(0);
+    expect(exiting).not.toHaveBeenCalled();
   });
 
   it("an ending that throws is logged, and the quit still goes on", async () => {

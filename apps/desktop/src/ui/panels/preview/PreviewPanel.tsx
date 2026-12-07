@@ -12,6 +12,7 @@
  * A project from a newer Kinetic is read-only: a notice over the picture says so for as long as it
  * is open (an overlay, so nothing moves), in the same words as the toast of a refused change.
  */
+import "../panel.css";
 import "./preview.css";
 import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
@@ -56,7 +57,9 @@ export function PreviewPanel() {
 function PreviewBody({ full }: { full: boolean }) {
   const { width, height } = useVideoSize();
   const zoom = useStore((s) => s.view.zoom);
-  const { error } = usePreviewUi();
+  const { error, errorFrame } = usePreviewUi();
+  const failed =
+    errorFrame === null ? t("preview.loadFailed") : t("preview.drawFailed", { frame: errorFrame });
   const readOnly = useStore((s) => s.project?.load.readOnly);
   const canvas = useRef<HTMLCanvasElement>(null);
 
@@ -122,7 +125,7 @@ function PreviewBody({ full }: { full: boolean }) {
               tone="bad"
               icon={<ErrorIcon />}
               live={false}
-              text={{ what: t("preview.drawFailed"), fix: userText(error) }}
+              text={{ what: failed, fix: userText(error) }}
             />
           </div>
         )}
@@ -130,7 +133,7 @@ function PreviewBody({ full }: { full: boolean }) {
             text is noticed. */}
         <Announce>
           {error
-            ? t("app.error.toast", { what: t("preview.drawFailed"), fix: userText(error) })
+            ? t("app.error.toast", { what: failed, fix: userText(error) })
             : readOnly === "newer-version"
               ? projectWriteText(READ_ONLY)
               : ""}

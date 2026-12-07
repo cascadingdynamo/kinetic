@@ -1,7 +1,7 @@
 /**
  * The clip meta, track and modifier operations (spec §4.1): setClipMeta, setClipGroup, addTrack,
  * removeTrack, reorderTracks, setTrackMeta, addModifier, removeModifier, moveModifier,
- * setModifierEnabled and their internal undo restoreMembers, each through the operation kit
+ * setModifierEnabled, setAudioClip and their internal undo restoreMembers, each through the operation kit
  * (apply, refuse, undo byte for byte).
  */
 import { describe, expect, it } from "vitest";
@@ -15,6 +15,7 @@ import {
   removeTrack,
   reorderTracks,
   restoreMembers,
+  setAudioClip,
   setClipGroup,
   setClipMeta,
   setModifierEnabled,
@@ -98,6 +99,64 @@ describeOperation(setClipMeta, {
       problem: /label/,
     },
     { name: "a name that isn't text", doc, payload: { clip: "c1", name: 3 }, problem: /name/ },
+  ],
+});
+
+describeOperation(setAudioClip, {
+  applies: [
+    {
+      name: "sets an audio clip's volume (a new member goes last)",
+      doc,
+      payload: { clip: "s1", volume: 0.5 },
+      check: (after) => {
+        expect(clipIn(after, "s1").volume).toBe(0.5);
+        expect(Object.keys(clipIn(after, "s1")).at(-1)).toBe("volume");
+      },
+    },
+    {
+      name: "null takes the volume out (absent means full)",
+      doc: withClip("s1", (c) => {
+        c.volume = 1.5;
+      }),
+      payload: { clip: "s1", volume: null },
+      check: (after) => expect(clipIn(after, "s1")).not.toHaveProperty("volume"),
+    },
+    {
+      name: "points the clip at another audio asset, in place",
+      doc: () => {
+        const d = doc();
+        (d.assets as Obj[]).push({ id: "snd2", type: "audio", path: "b.wav" });
+        return d;
+      },
+      payload: { clip: "s1", asset: "snd2" },
+      check: (after, before) => {
+        expect(clipIn(after, "s1").asset).toBe("snd2");
+        expect(Object.keys(clipIn(after, "s1"))).toEqual(Object.keys(clipIn(before, "s1")));
+      },
+    },
+  ],
+  refuses: [
+    { name: "nothing to change", doc, payload: { clip: "s1" }, problem: /volume or asset/ },
+    { name: "an unknown clip", doc, payload: { clip: "zz", volume: 1 }, problem: /clip "zz"/ },
+    {
+      name: "a visual clip",
+      doc,
+      payload: { clip: "c1", volume: 1 },
+      problem: /not an audio clip/,
+    },
+    { name: "a volume past 2", doc, payload: { clip: "s1", volume: 3 }, problem: /volume/ },
+    {
+      name: "an asset that isn't audio",
+      doc,
+      payload: { clip: "s1", asset: "pic" },
+      problem: /audio asset/,
+    },
+    {
+      name: "an asset the project doesn't have",
+      doc,
+      payload: { clip: "s1", asset: "nope" },
+      problem: /nope/,
+    },
   ],
 });
 
@@ -554,7 +613,7 @@ describe("track flags and locks (Task 16 review)", () => {
       );
   });
 
-  it("a stray hidden flag on an audio track can't be taken out by Kinetic: its undo would put the error back", () => {
+  it("takes a stray hidden flag off an audio track: its undo gives back what the file held (#259)", () => {
     const d = doc();
     trackIn(d, "a3").hidden = true;
     const r = applyOperation(
@@ -562,10 +621,8 @@ describe("track flags and locks (Task 16 review)", () => {
       { type: "setTrackMeta", payload: { track: "a3", hidden: false } },
       testContext(),
     );
-    expect(r).toMatchObject({
-      kind: "undo-impossible",
-      problem: /Only a visual track can be hidden|only a visual track can be hidden/,
-    });
+    if ("problem" in r) throw new Error(r.problem);
+    expect(trackIn(r.doc, "a3").hidden).toBeUndefined();
   });
 
   it("addTrack takes a new locked track without clips, and its undo removes it", () => {

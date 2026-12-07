@@ -12,6 +12,7 @@ import { openSettings } from "../commands/overlays.js";
 import type { ApiCheck, KineticApi, Unregister } from "../extension-api/index.js";
 import { appendOutput } from "../output/log.js";
 import { allProblems, useStore } from "../store.js";
+import { projectCheckTitle } from "./check-titles.js";
 
 export { ipcMessage };
 
@@ -95,6 +96,9 @@ function place(p: Problem): string {
   return `${p.file}${at}`;
 }
 
+/** A file of the project's code (a component and what it imports), not its data or media. */
+const CODE_FILE = /\.(?:[cm]?[jt]sx?)$/;
+
 function fromProject(p: Problem): ApiCheck {
   const target = p.file ?? (p.path.length > 0 ? "project.json" : undefined);
   return {
@@ -102,6 +106,9 @@ function fromProject(p: Problem): ApiCheck {
     message: p.message,
     code: p.code,
     where: place(p),
+    kind: p.file !== undefined && CODE_FILE.test(p.file) ? "code" : "project",
+    ...(p.clipId !== undefined ? { clip: p.clipId } : {}),
+    ...(p.file !== undefined ? { file: p.file } : {}),
     ...(target !== undefined ? { open: () => void openSource(target, p.line) } : {}),
   };
 }
@@ -113,6 +120,9 @@ function fromClip(c: ClipError): ApiCheck {
     code: c.kind,
     where: t("checks.clip.where", { component: userText(c.component), frame: c.frame }),
     group: { id: c.clipId, title: t("checks.clip.title", { clip: userText(c.clipId) }) },
+    clip: c.clipId,
+    // a clip fails to draw because of its component's code
+    kind: "code",
     open: () => void openClip(c),
   };
 }
@@ -122,6 +132,8 @@ export function registerBuiltInCheckSources(api: KineticApi): Unregister {
   const offProject = api.registerCheckSource({
     id: "checks.project",
     get: () => allProblems(useStore.getState()).map(fromProject),
+    // each check's name (Mute and Unmute say it, never the code)
+    titleOf: projectCheckTitle,
     subscribe: (onChange) => {
       let last = allProblems(useStore.getState());
       return useStore.subscribe((s) => {

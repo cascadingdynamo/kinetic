@@ -25,6 +25,7 @@ import { Button } from "../../look/kit/Button.js";
 import { EmptyState } from "../../look/kit/EmptyState.js";
 import { IconButton } from "../../look/kit/IconButton.js";
 import { Tooltip } from "../../look/kit/Tooltip.js";
+import "../panel.css";
 import "./code-viewer.css";
 import { fileOf, type UnreadableWhy, type ViewerBody } from "./follow.js";
 import { codeViewer, codeViewerWiring } from "./viewer.js";

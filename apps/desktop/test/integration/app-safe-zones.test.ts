@@ -19,8 +19,11 @@ import {
   press,
   tabInto,
   typeText,
+  type WindowDriver,
 } from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
+import { realExtraWindows } from "./extra-windows.js";
+import { openSettingsOn, SETTINGS_CLOSED } from "./settings-window.js";
 
 const apps: AppHarness[] = [];
 const dirs: string[] = [];
@@ -365,7 +368,7 @@ describe("safe zones: library and keyboard", () => {
   const MENU_SHOWN = `!!${MENU} && getComputedStyle(${MENU}).visibility !== "hidden"`;
   /** The editor, with two user sets and the library's reads held `delays` ms (first read, then
       each later one; see launchApp's libraryDelayMs). */
-  const slowLibrary = async (delays: number[]) => {
+  const slowLibrary = async (delays: (number | "hold")[]) => {
     const files = { "a.json": userSet("Mine A"), "b.json": userSet("Mine B") };
     const { dir, lib } = profile(files);
     const a = await launchApp({
@@ -393,11 +396,14 @@ describe("safe zones: library and keyboard", () => {
   };
 
   it("the first open shows your sets while the launch's library read is still out, and no row moves after", async () => {
-    // The launch's read takes 4 s; the chooser's own read on open 400 ms (over FRESH_WAIT_MS,
-    // inside FIRST_WAIT_MS). It used to open with the built-ins alone and keep them.
-    const a = await slowLibrary([4000, 400]);
+    // The launch's read is held until the menu is open (a clock would race the launch, which
+    // on a slow disk takes longer than any wait chosen here); the chooser's own read on open
+    // 400 ms (over FRESH_WAIT_MS, inside FIRST_WAIT_MS). It used to open with the built-ins
+    // alone and keep them.
+    const a = await slowLibrary(["hold", 400]);
     const first = await firstLook(a);
     // the launch's read lands later: the open menu stays as it was
+    await a.releaseLibraryReads();
     await a.whenSettled();
     expect(await a.ui(LOOK)).toBe(first);
   }, 90000);
@@ -422,9 +428,10 @@ describe("safe zones: library and keyboard", () => {
   }, 90000);
 
   it("two clicks while the chooser waits: one busy spell, one open, and no row moves", async () => {
-    // The launch's read 4 s, the first click's read 300 ms, any later read 1.4 s: a second click
-    // that read again would bring in the set added below into the open menu.
-    const a = await slowLibrary([4000, 300, 1400]);
+    // The launch's read held (until after both clicks), the first click's read 300 ms, any
+    // later read 1.4 s: a second click that read again would bring in the set added below into
+    // the open menu.
+    const a = await slowLibrary(["hold", 300, 1400]);
     // every change of the button's busy state, in order
     await a.ui(`(() => { window.__busy = []; const b = ${BUTTON};
       new MutationObserver(() => window.__busy.push(b.getAttribute('aria-busy'))).observe(b, { attributeFilter: ['aria-busy'] });
@@ -436,6 +443,8 @@ describe("safe zones: library and keyboard", () => {
     const first = (await a.ui(LOOK)) as string;
     expect(first).toContain("Mine A");
     writeFileSync(join(a.lib, "c.json"), JSON.stringify(userSet("Mine C")));
+    // the launch's read lands now, with the set added: the open menu stays as it was
+    await a.releaseLibraryReads();
     await a.whenSettled();
     expect(await a.ui(LOOK)).toBe(first);
     expect(await a.ui("window.__busy")).toEqual(["true", null]);
@@ -535,110 +544,111 @@ describe("safe zones: registered settings (Task 18)", () => {
   const ROW = `[data-settings] [data-setting="${SHOW_OPTIONAL}"]`;
   const SWITCH = `${ROW} [role=switch]`;
   const openSettings = async (a: AppHarness) => {
-    await a.ui(
-      `window.__kineticTest.openSettings({ settingId: ${JSON.stringify(SHOW_OPTIONAL)} }) && 0`,
-    );
-    await a.waitFor(`!!document.querySelector('${ROW}')`, {
-      label: "Settings on the row",
-    });
-    await a.waitFor(ANIMATIONS_DONE, { label: "the open animation finished" });
+    const s = await openSettingsOn(a, SHOW_OPTIONAL);
+    await s.waitFor(`!!document.querySelector('${ROW}')`, { label: "Settings on the row" });
+    return s;
   };
-  const closeSettings = async (a: AppHarness) => {
-    await a.ui("document.querySelector('[data-settings-done]').click()");
-    await a.waitFor("!document.querySelector('[data-settings]')", {
-      label: "Settings closed",
-    });
+  const closeSettings = async (a: AppHarness, s: WindowDriver) => {
+    await s.closeWindow();
+    await a.waitFor(SETTINGS_CLOSED, { label: "Settings closed" });
   };
-  const switchOn = (a: AppHarness) =>
-    a.ui(`document.querySelector('${SWITCH}').getAttribute('aria-checked')`);
+  const switchOn = (s: WindowDriver) =>
+    s.ui(`document.querySelector('${SWITCH}').getAttribute('aria-checked')`);
 
-  it("the chooser's Show Optional Areas and the Settings row are one setting, both ways", async () => {
-    const a = await open([1280, 800], profile().dir);
-    await openSettings(a);
-    // the App tab's Preview section, with this one row
-    expect(
-      await a.ui(
-        "document.querySelector('[data-settings] .k-seclist-item[aria-selected=true]')?.dataset.value",
-      ),
-    ).toBe("preview");
-    expect(await a.ui(`document.querySelector('${ROW} .k-settings-label').textContent`)).toBe(
-      "Show Optional Areas",
-    );
-    // the Preview section's rows: this one and Show Time Ruler (#178)
-    expect(await a.ui("document.querySelectorAll('[data-settings] .k-settings-row').length")).toBe(
-      2,
-    );
-    expect(await switchOn(a)).toBe("true");
-    await closeSettings(a);
-    await choose(a, "Reels");
-    await choose(a, "Show Optional Areas");
-    await a.waitFor(`${settingValue(SHOW_OPTIONAL)} === false`, {
-      label: "off",
-    });
-    await openSettings(a);
-    expect(await switchOn(a)).toBe("false");
-    await a.ui(`document.querySelector('${SWITCH}').click()`);
-    await a.waitFor(`document.querySelector('${SWITCH}').getAttribute('aria-checked') === 'true'`, {
-      label: "row on",
-    });
-    // saved: on is the default, so main may keep it as true or as no value at all
-    await a.waitFor(`${storedUser(SHOW_OPTIONAL)}.then((v) => v !== false)`, {
-      label: "saved",
-    });
-    expect(await a.ui(settingValue(SHOW_OPTIONAL))).toBe(true);
-    await closeSettings(a);
-    await a.waitFor("!!document.querySelector('[data-safe-hatch]')", {
-      label: "hatched again",
-    });
-    await openMenu(a);
-    expect(
-      await a.ui(
-        `[...${MENU}.querySelectorAll('[role^=menuitem]')].find((i) => i.querySelector('.k-menu-label').textContent === 'Show Optional Areas').getAttribute('aria-checked')`,
-      ),
-    ).toBe("true");
-    expect(await a.errors()).toEqual([]);
-  }, 120000);
+  it.skipIf(!realExtraWindows())(
+    "the chooser's Show Optional Areas and the Settings row are one setting, both ways",
+    async () => {
+      const a = await open([1280, 800], profile().dir);
+      let s = await openSettings(a);
+      // the App tab's Preview section, with this one row
+      expect(
+        await s.ui(
+          "document.querySelector('[data-settings] .k-seclist-item[aria-selected=true]')?.dataset.value",
+        ),
+      ).toBe("preview");
+      expect(await s.ui(`document.querySelector('${ROW} .k-settings-label').textContent`)).toBe(
+        "Show Optional Areas",
+      );
+      // the Preview section's rows: this one and Show Time Ruler (#178)
+      expect(
+        await s.ui("document.querySelectorAll('[data-settings] .k-settings-row').length"),
+      ).toBe(2);
+      expect(await switchOn(s)).toBe("true");
+      await closeSettings(a, s);
+      await choose(a, "Reels");
+      await choose(a, "Show Optional Areas");
+      await a.waitFor(`${settingValue(SHOW_OPTIONAL)} === false`, {
+        label: "off",
+      });
+      s = await openSettings(a);
+      expect(await switchOn(s)).toBe("false");
+      await s.ui(`document.querySelector('${SWITCH}').click()`);
+      await s.waitFor(
+        `document.querySelector('${SWITCH}').getAttribute('aria-checked') === 'true'`,
+        {
+          label: "row on",
+        },
+      );
+      // saved: on is the default, so main may keep it as true or as no value at all
+      await a.waitFor(`${storedUser(SHOW_OPTIONAL)}.then((v) => v !== false)`, {
+        label: "saved",
+      });
+      expect(await a.ui(settingValue(SHOW_OPTIONAL))).toBe(true);
+      await closeSettings(a, s);
+      await a.waitFor("!!document.querySelector('[data-safe-hatch]')", {
+        label: "hatched again",
+      });
+      await openMenu(a);
+      expect(
+        await a.ui(
+          `[...${MENU}.querySelectorAll('[role^=menuitem]')].find((i) => i.querySelector('.k-menu-label').textContent === 'Show Optional Areas').getAttribute('aria-checked')`,
+        ),
+      ).toBe("true");
+      expect(await a.errors()).toEqual([]);
+    },
+    120000,
+  );
 
-  it("Ctrl+K lists the row as a setting; Settings search finds it by its safe-zone words", async () => {
-    const a = await open([1280, 800], profile().dir);
-    press(a, "K", ["control"]);
-    await a.waitFor("!!document.querySelector('[data-palette] input')", {
-      label: "palette open",
-    });
-    typeText(a, "optional");
-    // filtered, a setting's row says where it is in Settings in its tooltip (its described words)
-    const items = `[...document.querySelectorAll('[data-palette] [role=option]')].map(e => [e.querySelector('.k-menu-row-name').textContent, document.getElementById(e.id + '-tip')?.textContent ?? ''])`;
-    await a.waitFor(`${items}.some(([, tip]) => tip.startsWith('In Settings at'))`, {
-      label: "the setting's palette entry",
-    });
-    const rows = (await a.ui(items)) as [string, string][];
-    expect(
-      rows.some(
-        ([name, tip]) => name === "Show Optional Areas" && tip.startsWith("In Settings at"),
-      ),
-    ).toBe(true);
-    press(a, "Escape");
-    await a.waitFor("!document.querySelector('[data-palette]')", {
-      label: "palette closed",
-    });
-    await a.ui("window.__kineticTest.openSettings({}) && 0");
-    await a.waitFor("!!document.querySelector('[data-settings]')", {
-      label: "Settings open",
-    });
-    await a.waitFor(ANIMATIONS_DONE, { label: "the open animation finished" });
-    press(a, "F", ["control"]);
-    await a.waitFor(
-      "document.activeElement === document.querySelector('[data-settings-search] input')",
-      { label: "search focused" },
-    );
-    typeText(a, "hatching");
-    await a.waitFor(`!!document.querySelector('${ROW}')`, {
-      label: "found by a keyword",
-    });
-    expect(await a.ui("document.querySelectorAll('[data-settings] .k-settings-row').length")).toBe(
-      1,
-    );
-  }, 90000);
+  it.skipIf(!realExtraWindows())(
+    "Ctrl+K lists the row as a setting; Settings search finds it by its safe-zone words",
+    async () => {
+      const a = await open([1280, 800], profile().dir);
+      press(a, "K", ["control"]);
+      await a.waitFor("!!document.querySelector('[data-palette] input')", {
+        label: "palette open",
+      });
+      typeText(a, "optional");
+      // filtered, a setting's row says where it is in Settings in its tooltip (its described words)
+      const items = `[...document.querySelectorAll('[data-palette] [role=option]')].map(e => [e.querySelector('.k-menu-row-name').textContent, document.getElementById(e.id + '-tip')?.textContent ?? ''])`;
+      await a.waitFor(`${items}.some(([, tip]) => tip.startsWith('In Settings at'))`, {
+        label: "the setting's palette entry",
+      });
+      const rows = (await a.ui(items)) as [string, string][];
+      expect(
+        rows.some(
+          ([name, tip]) => name === "Show Optional Areas" && tip.startsWith("In Settings at"),
+        ),
+      ).toBe(true);
+      press(a, "Escape");
+      await a.waitFor("!document.querySelector('[data-palette]')", {
+        label: "palette closed",
+      });
+      const s = await openSettingsOn(a);
+      press(s, "F", ["control"]);
+      await s.waitFor(
+        "document.activeElement === document.querySelector('[data-settings-search] input')",
+        { label: "search focused" },
+      );
+      typeText(s, "hatching");
+      await s.waitFor(`!!document.querySelector('${ROW}')`, {
+        label: "found by a keyword",
+      });
+      expect(
+        await s.ui("document.querySelectorAll('[data-settings] .k-settings-row').length"),
+      ).toBe(1);
+    },
+    90000,
+  );
 
   it("each project remembers its own set in .kinetic/prefs.json; project.json is untouched", async () => {
     const { dir } = profile();

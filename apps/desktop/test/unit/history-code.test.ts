@@ -398,8 +398,8 @@ describe("code entries", () => {
     ],
     [
       "code.linkMove",
-      `Can't undo the edit to ${F}; Output says why`,
-      `Can't redo the edit to ${F}; Output says why`,
+      `Can't undo the edit to ${F}; see Output`,
+      `Can't redo the edit to ${F}; see Output`,
     ],
     [
       "code.diskFull",
@@ -423,8 +423,8 @@ describe("code entries", () => {
     ],
     [
       "code.ioFailed",
-      `Couldn't undo: disk error on ${F}; Output says why`,
-      `Couldn't redo: disk error on ${F}; Output says why`,
+      `Couldn't undo: disk error on ${F}; see Output`,
+      `Couldn't redo: disk error on ${F}; see Output`,
     ],
     ["code.noProject", "Couldn't undo: no project is open", "Couldn't redo: no project is open"],
     [

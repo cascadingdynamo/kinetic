@@ -1,7 +1,8 @@
 /**
  * Menu: a floating list of actions (menu bar menus and right-click menus). Opens at a point and
- * stays inside the window. Keyboard: Up/Down (wrapping), Home/End, Enter/Space runs (once: held,
- * they do not repeat), Escape or
+ * stays inside the window. Keyboard: Up/Down (wrapping), Home/End, a typed letter moves to the
+ * next item starting with it (letters typed quickly build one prefix: `menu-typeahead.ts`),
+ * Enter/Space runs (once: held, they do not repeat), Escape or
  * Tab closes; the first item takes focus on open and focus returns to the opener on close.
  * A click outside closes it. Choosing any item closes it, a check item too.
  * A disabled item stays in the arrow order and takes focus (`aria-disabled`), so a screen reader
@@ -31,8 +32,19 @@
  *   there instead of moving over what it opened from (a strip, a button).
  * - `start` is the item the keyboard starts on when the menu opens from the keyboard (default
  *   the first): a list whose first row is the thing already chosen starts on the next.
+ *
+ * A long list to choose from (the Inspector's Add Modifier): `filter` puts a search field above
+ * the items (a kit SearchField, named by `filter.label`), which takes the focus when the menu
+ * opens, however it was opened. Typing keeps the items whose label holds the text (case-blind);
+ * Down goes to the first item shown, Up to the last, Enter runs the first, Escape empties the
+ * field (then closes), Tab closes. Nothing matching shows `filter.noMatch` under the field, and a
+ * polite status says how many items show (`filter.found`), as Settings' and New Project's
+ * searches do. The menu holds one fixed width (`--k-menu-chooser-w`), so
+ * filtering never changes it.
  */
+
 import {
+  type CSSProperties,
   createContext,
   type ReactNode,
   useContext,
@@ -44,10 +56,14 @@ import {
 } from "react";
 import { CheckIcon, CloseIcon, IconSizeProvider } from "../icons.js";
 import { focusModality, giveFocusBack, lastModality } from "./focus-modality.js";
+import { hostWindow } from "./host-window.js";
 import { Kbd } from "./Kbd.js";
 import { endHeldKeystrokes } from "./keystroke.js";
+import { TYPEAHEAD_MS, typeAheadIndex } from "./menu-typeahead.js";
+import { SearchField } from "./SearchField.js";
 import { Tooltip } from "./Tooltip.js";
 import { shownTip, type Text } from "./text.js";
+import { Announce } from "./VisuallyHidden.js";
 
 export interface MenuItemEntry {
   /** A command's name, the name of a thing it lists (a panel's title, a hidden tab's), or the
@@ -104,6 +120,46 @@ export interface MenuProps {
   fixedSide?: boolean;
   /** The item the keyboard starts on when the menu opens from the keyboard (default 0). */
   start?: number;
+  /** The control that opened it (a menu bar title): a press on it doesn't close the menu, so
+      its own click can (a second click on the title closes the menu, as native menus do). */
+  opener?: HTMLElement | null;
+  /** A search field above the items that keeps those whose label holds what is typed. */
+  filter?: FilterWords;
+}
+
+/** A filtered menu's words: its field's name and placeholder, the line shown when nothing
+    matches, and what its status says of the items shown (`found(count)`). */
+export interface FilterWords {
+  label: Text<"aria">;
+  placeholder: Text<"placeholder">;
+  noMatch: Text<"emptyTitle">;
+  found: (count: number) => Text<"status">;
+}
+
+/** What the find field's status says (review R6): nothing while it is empty, else how many
+    items show, or the no-match line. */
+export function filterSaid(
+  query: string,
+  count: number,
+  words: Pick<FilterWords, "noMatch" | "found">,
+): string {
+  if (query.trim() === "") return "";
+  return count === 0 ? words.noMatch : words.found(count);
+}
+
+/** The entries whose items' labels hold `query` (case-blind); a group keeps its matches,
+    separators go while a query is typed. */
+export function filterEntries(items: readonly MenuEntry[], query: string): MenuEntry[] {
+  const q = query.trim().toLowerCase();
+  if (q === "") return [...items];
+  return items.flatMap((e): MenuEntry[] => {
+    if ("separator" in e) return [];
+    if ("group" in e) {
+      const kept = filterEntries(e.items, q);
+      return kept.length > 0 ? [{ group: e.group, items: kept }] : [];
+    }
+    return String(e.label).toLowerCase().includes(q) ? [e] : [];
+  });
 }
 
 const EDGE = 4;
@@ -114,7 +170,7 @@ const EDGE = 4;
 
 export function Menu({
   at,
-  items,
+  items: itemsGiven,
   onClose,
   label,
   inline = false,
@@ -123,21 +179,33 @@ export function Menu({
   align = "start",
   fixedSide = false,
   start = 0,
+  filter,
+  opener,
 }: MenuProps) {
   const ref = useRef<HTMLDivElement>(null);
+  const [query, setQuery] = useState("");
+  const search = useRef<HTMLInputElement | null>(null);
+  const listId = useId();
+  const items = filter ? filterEntries(itemsGiven, query) : itemsGiven;
   const [pos, setPos] = useState<{ left: number; top: number; maxHeight: number } | null>(null);
   // Fixed when the menu opens, then on for good once a key is used inside it.
   const [keys, setKeys] = useState(lastModality() === "keyboard");
+  // the type-ahead's prefix and when its last letter came
+  const typed = useRef({ prefix: "", at: 0 });
   const openedByKeys = useRef(keys);
   // where the keyboard starts: fixed when the menu opens (a later change moves nothing)
   const startAt = useRef(start);
 
   // Every item and group, counted: the menu is placed again when its list changes size.
   const size = countEntries(items);
+  // A filtered menu is placed once: its field stays where it opened while the list narrows.
+  const placeKey = filter ? -1 : size;
   // biome-ignore lint/correctness/useExhaustiveDependencies: placed again when the list's size changes (see below)
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el || inline) return;
+    // the window it is drawn in (ADR 0016)
+    const win = hostWindow(el);
     // A long menu scrolls inside the room it has: above the opener when it opens above (so it
     // never covers it), else the window's height.
     // With `fixedSide`, below the opener too.
@@ -146,24 +214,24 @@ export function Menu({
       placement === "above"
         ? at.y - EDGE
         : fixedSide
-          ? window.innerHeight - at.y - EDGE
-          : window.innerHeight - 2 * EDGE,
+          ? win.innerHeight - at.y - EDGE
+          : win.innerHeight - 2 * EDGE,
     );
     const height = Math.min(el.scrollHeight, room);
     const r = el.getBoundingClientRect();
     const x = align === "end" ? at.x - r.width : at.x;
     setPos({
-      left: Math.max(EDGE, Math.min(x, window.innerWidth - r.width - EDGE)),
+      left: Math.max(EDGE, Math.min(x, win.innerWidth - r.width - EDGE)),
       top: Math.max(
         EDGE,
-        Math.min(placement === "above" ? at.y - height : at.y, window.innerHeight - height - EDGE),
+        Math.min(placement === "above" ? at.y - height : at.y, win.innerHeight - height - EDGE),
       ),
       maxHeight: room,
     });
     // The list's size is a dependency: a menu whose list grows while it is open is placed again,
     // its bottom edge still at `at.y` when it opens above. (The Preview's chooser keeps its list
     // fixed while open, so its rows never move.)
-  }, [at.x, at.y, inline, placement, size, align, fixedSide]);
+  }, [at.x, at.y, inline, placement, placeKey, align, fixedSide]);
 
   // After a removal, the keyboard stays on the row now in the removed one's place (the last row
   // when it was the last): the focused button left the page with its row.
@@ -183,7 +251,7 @@ export function Menu({
     refocus.current = i;
     item.remove.onSelect();
     // a removal that left the list as it was must not move the keyboard later
-    requestAnimationFrame(() => {
+    hostWindow(ref.current).requestAnimationFrame(() => {
       if (refocus.current === i) refocus.current = null;
     });
   };
@@ -194,34 +262,38 @@ export function Menu({
   useLayoutEffect(() => {
     const el = ref.current;
     if (!placed || inline || !el) return;
-    const opener = document.activeElement;
+    const doc = el.ownerDocument;
+    const opener = doc.activeElement;
     const how = focusModality(opener);
     // Opened from the keyboard: the first item is selected. Opened with the mouse: nothing is
     // selected (as in native menus), so focus sits on the menu itself, still inside it for screen
     // readers; the first Down or Up selects an item, Enter and Space do nothing yet.
-    if (openedByKeys.current) {
+    if (search.current) search.current.focus();
+    else if (openedByKeys.current) {
       const list = menuItems(el);
       (list[startAt.current] ?? list[0])?.focus();
     } else el.focus();
     return () => {
       // Reached as it was before: a button clicked to open the menu still lets Space play.
-      if (!document.activeElement || el.contains(document.activeElement))
-        giveFocusBack(opener, how);
+      if (!doc.activeElement || el.contains(doc.activeElement)) giveFocusBack(opener, how);
     };
   }, [placed, inline]);
 
   useEffect(() => {
     if (inline) return;
     const away = (e: PointerEvent) => {
-      if (!ref.current?.contains(e.target as Node)) onClose();
+      const at = e.target as Node;
+      if (!ref.current?.contains(at) && !opener?.contains(at)) onClose();
     };
-    window.addEventListener("pointerdown", away, true);
-    window.addEventListener("blur", onClose);
+    // its own window's clicks and blur: a menu in another window closes with that one
+    const win = hostWindow(ref.current);
+    win.addEventListener("pointerdown", away, true);
+    win.addEventListener("blur", onClose);
     return () => {
-      window.removeEventListener("pointerdown", away, true);
-      window.removeEventListener("blur", onClose);
+      win.removeEventListener("pointerdown", away, true);
+      win.removeEventListener("blur", onClose);
     };
-  }, [onClose, inline]);
+  }, [onClose, inline, opener]);
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     setKeys(true);
@@ -234,8 +306,20 @@ export function Menu({
     const el = ref.current;
     if (!el) return;
     const list = menuItems(el);
-    const i = list.indexOf(document.activeElement as HTMLButtonElement);
+    const i = list.indexOf(el.ownerDocument.activeElement as HTMLButtonElement);
     const go = (n: number) => list[(n + list.length) % list.length]?.focus();
+    // the filter field's own keys: typing stays in it; Down and Up go into the list, Enter runs
+    // the first item shown (Escape with text in it is the field's: it empties it)
+    if (search.current && el.ownerDocument.activeElement === search.current) {
+      if (e.key === "ArrowDown") go(0);
+      else if (e.key === "ArrowUp") go(-1);
+      else if (e.key === "Enter") list[0]?.click();
+      else if (e.key === "Escape" || e.key === "Tab") onClose();
+      else return;
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
     switch (e.key) {
       case "ArrowDown":
         go(i + 1);
@@ -255,7 +339,7 @@ export function Menu({
       case "Enter":
       case " ":
         // Nothing selected yet: do nothing, and keep the key from reaching global shortcuts.
-        if (document.activeElement !== el) return;
+        if (el.ownerDocument.activeElement !== el) return;
         break;
       case "Tab":
         if (inline) return;
@@ -267,8 +351,21 @@ export function Menu({
         if (i < 0 || !flat(items)[i]?.remove) return;
         if (!e.repeat) removeAt(i);
         break;
-      default:
-        return;
+      default: {
+        // a printable character, no Ctrl, Alt or Meta: the type-ahead
+        if (e.key.length !== 1 || e.ctrlKey || e.altKey || e.metaKey) return;
+        const now = e.timeStamp;
+        const t = typed.current;
+        t.prefix = now - t.at < TYPEAHEAD_MS ? t.prefix + e.key : e.key;
+        t.at = now;
+        const names = flat(items).map((x) => ({
+          name: String(x.label),
+          ...(x.disabled ? { disabled: true } : {}),
+        }));
+        const to = typeAheadIndex(names, i, t.prefix);
+        if (to >= 0) list[to]?.focus();
+        break;
+      }
     }
     e.preventDefault();
     e.stopPropagation();
@@ -278,13 +375,48 @@ export function Menu({
   const cls = [
     "k-menu",
     inline && "k-menu--inline",
-    width === "chooser" && "k-menu--chooser",
+    (width === "chooser" || filter) && "k-menu--chooser",
     all.some((i) => i.badge) && "k-menu--badges",
     all.some((i) => i.remove) && "k-menu--removes",
   ]
     .filter(Boolean)
     .join(" ");
 
+  const style: CSSProperties | undefined = inline
+    ? undefined
+    : (pos ?? { left: at.x, top: at.y, visibility: "hidden" });
+  const entries = (
+    <RemoveContext.Provider value={(item) => removeAt(all.indexOf(item))}>
+      <Entries items={items} onClose={onClose} />
+    </RemoveContext.Provider>
+  );
+  if (filter)
+    return (
+      // biome-ignore lint/a11y/noStaticElementInteractions: it hears the keys of the field and the list it holds
+      <div
+        ref={ref}
+        className={`${cls} k-menu--filter`}
+        data-keys={keys ? "" : undefined}
+        onKeyDown={onKeyDown}
+        style={style}
+      >
+        <SearchField
+          label={filter.label}
+          placeholder={filter.placeholder}
+          query={query}
+          onQuery={setQuery}
+          inputRef={search}
+          aria-controls={listId}
+        />
+        <div id={listId} role="menu" aria-label={label} tabIndex={-1} className="k-menu-list">
+          {entries}
+        </div>
+        {all.length === 0 && query.trim() !== "" && (
+          <p className="k-menu-empty">{filter.noMatch}</p>
+        )}
+        <Announce>{filterSaid(query, all.length, filter)}</Announce>
+      </div>
+    );
   return (
     <div
       ref={ref}
@@ -294,11 +426,9 @@ export function Menu({
       data-keys={keys ? "" : undefined}
       tabIndex={-1}
       onKeyDown={onKeyDown}
-      style={inline ? undefined : (pos ?? { left: at.x, top: at.y, visibility: "hidden" })}
+      style={style}
     >
-      <RemoveContext.Provider value={(item) => removeAt(all.indexOf(item))}>
-        <Entries items={items} onClose={onClose} />
-      </RemoveContext.Provider>
+      {entries}
     </div>
   );
 }
@@ -374,7 +504,7 @@ function MenuItem({ item, onClose }: { item: MenuItemEntry; onClose: () => void 
       // Any move over it, not only an enter: a menu can open under a resting pointer, and the
       // arrow keys can move the selection off the item the pointer is on (as native menus do).
       onPointerMove={(e) => {
-        if (document.activeElement === e.currentTarget) return;
+        if (e.currentTarget.ownerDocument.activeElement === e.currentTarget) return;
         measure();
         e.currentTarget.focus();
       }}

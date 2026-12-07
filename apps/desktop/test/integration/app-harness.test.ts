@@ -7,13 +7,14 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { INTEGRATION_HOOK_TIMEOUT_MS } from "../helpers/test-timeouts.js";
 import {
   type AppHarness,
   clickOn,
   EXAMPLE_PROJECT,
   FIRST_FRAME_WAIT_MS,
+  FRAMES_WAIT_MS,
   INPUT_WAIT_MS,
   launchApp,
   OPEN_WAIT_MS,
@@ -75,6 +76,39 @@ describe("slowDiskMismatch: the slow-disk canary every launch runs", () => {
     expect(slowDiskMismatch({ KINETIC_SLOW_IO: "400" }, 400)).toBeUndefined();
     expect(slowDiskMismatch({}, 0)).toBeUndefined();
     expect(slowDiskMismatch({ KINETIC_SLOW_IO: "" }, 0)).toBeUndefined();
+  });
+});
+
+describe("off-screen frames (#260)", () => {
+  it("a page that paints all the time does not pile its dead frames up in the main process", async () => {
+    // the largest window the tests use: the bigger the frame, the faster dead ones pile up
+    app = await launchApp({ size: [2259, 1271] });
+    // a full-window change every frame: each frame is a whole 2259x1271 image (11 MB)
+    await app.ui(`(() => {
+      const d = document.createElement("div");
+      d.style.cssText = "position:fixed;inset:0;z-index:99999;pointer-events:none;background:#808080";
+      document.body.append(d);
+      d.animate([{ opacity: 0.1 }, { opacity: 0.2 }], { duration: 500, iterations: Infinity });
+      return true;
+    })()`);
+    const start = await app.frames();
+    // 1.5 GB of frames (about 135 at this size): three times the growth that failed before the
+    // fix, by bytes painted, not frames or time, so a slow machine only takes longer
+    const enough = 1.5 * 1024 ** 3;
+    await vi.waitFor(
+      async () => {
+        const bytes = (await app?.frames())?.bytes ?? 0;
+        if (bytes - start.bytes < enough)
+          throw new Error(`${Math.round((bytes - start.bytes) / 1048576)} MB of frames painted`);
+      },
+      { timeout: FRAMES_WAIT_MS, interval: 250 },
+    );
+    const { peakMainMb } = await app.frames();
+    // main's growth over where it was when the painting started, the same measure on every OS
+    // (Windows reads the working set, Linux the resident set, from different baselines): at most
+    // one collection's 128 MB of frames, and room for what else main does. Measured on Linux:
+    // 65 MB with the collection, 306 to 360 MB without it.
+    expect(peakMainMb - start.mainMb).toBeLessThan(200);
   });
 });
 
@@ -635,6 +669,24 @@ describe("clickOn", () => {
     await clickOn(a, "#deep");
     await a.settle();
     expect(JSON.parse((await a.ui(HITS)) as string).deep).toBe(1);
+  });
+
+  it("scrolls an element a scrolling box clips, though on the page, into view first", async () => {
+    const a = await start();
+    // the button's centre is inside the window but below the box's visible part (a short panel)
+    await a.ui(`(() => { const box = document.createElement("div");
+      box.style.cssText = "position:fixed;z-index:99998;left:500px;top:100px;width:200px;height:200px;overflow:auto";
+      box.innerHTML = '<div style="height:250px"></div><button id="clipped" style="height:30px">clipped</button>';
+      document.body.append(box);
+      window.__hits = window.__hits ?? {};
+      document.getElementById("clipped").addEventListener("click", () => { window.__hits.clipped = 1; });
+      return true; })()`);
+    expect(
+      await a.ui("document.getElementById('clipped').getBoundingClientRect().bottom < innerHeight"),
+    ).toBe(true);
+    await clickOn(a, "#clipped");
+    await a.settle();
+    expect(JSON.parse((await a.ui(HITS)) as string).clipped).toBe(1);
   });
 
   it("fails at the click, naming what is there instead, when something covers the centre", async () => {

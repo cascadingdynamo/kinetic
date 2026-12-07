@@ -6,12 +6,12 @@ export const transferExtensions = {
   "command.app.settings.export": {
     text: "Export Settings…",
     slot: "menu",
-    note: "Command in the palette's Settings group and the Settings dialog's ⋯ menu: saves the user's own settings (interface size, language, layout presets…) to a file chosen next, to move them to another computer or keep as a backup. Settings tied to this computer are left out.",
+    note: "Command in the palette's Settings group and the Settings window's ⋯ menu: saves the user's own settings (interface size, language, layout presets…) to a file chosen next, to move them to another computer or keep as a backup. Settings tied to this computer are left out.",
   },
   "command.app.settings.import": {
     text: "Import Settings…",
     slot: "menu",
-    note: "Command in the palette's Settings group and the Settings dialog's ⋯ menu: reads a file made by Export Settings and sets the settings in it; a file is chosen next.",
+    note: "Command in the palette's Settings group and the Settings window's ⋯ menu: reads a file made by Export Settings and sets the settings in it; a file is chosen next.",
   },
   "settings.export.done": {
     text: "Settings exported",
@@ -34,24 +34,24 @@ export const transferExtensions = {
     note: "Toast after every setting in the chosen file was imported. It has an Undo button that puts the settings back as they were.",
   },
   "settings.import.notSaved": {
-    text: "Settings imported, but they can't be saved",
+    text: "Settings imported; they revert on restart",
     slot: "toast",
     note: "Warning toast after an import while the settings file couldn't be read at start: the imported settings are in use now but are not written to disk. It has an Undo button.",
   },
   "settings.import.partial": {
-    text: "Some settings imported; Output lists the skipped ones",
+    text: "{count, plural, one {Settings imported; # skipped, see Output} other {Settings imported; # skipped, see Output}}",
     slot: "toast",
-    note: "Toast after an import where some settings in the file were not used (set on each computer, or a value this version can't use); each skipped one and why is a line in the Output panel. It has an Undo button.",
+    note: "Toast after an import where some settings in the file were not used (set on each computer, or a value this version can't use). {count}: how many were skipped; each one and why is a line in the Output panel. It has an Undo button.",
   },
   "settings.import.none": {
-    text: "No settings imported; the reasons are in Output",
+    text: "No settings imported; see Output",
     slot: "toast",
     note: "Warning toast: the chosen file held no setting that could be imported; the Output panel says why for each.",
   },
   "settings.import.nothing": {
-    text: "Nothing to import: these settings already match",
+    text: "Nothing to import: your settings already match the file",
     slot: "toast",
-    note: "Toast, or the Settings dialog's footer, after Import Settings when every setting in the chosen file already has the value it holds now. Nothing was written; there is no Undo.",
+    note: "Toast, or the Settings window's footer, after Import Settings when every setting in the chosen file already has the value it holds now. Nothing was written; there is no Undo.",
   },
   "settings.import.undo": {
     text: "Undo",
@@ -59,9 +59,9 @@ export const transferExtensions = {
     note: "Button on the 'Settings imported' toast: puts every setting the import changed back as it was.",
   },
   "settings.import.undonePartly": {
-    text: "Import undone, except settings you changed since",
+    text: "{count, plural, one {Import undone, except # setting you changed since} other {Import undone, except # settings you changed since}}",
     slot: "toast",
-    note: "Toast after Undo on 'Settings imported' when some of the imported settings were changed again after the import: those keep their newer value (each is listed in Output), the rest are back as they were.",
+    note: "Toast after Undo on 'Settings imported' when some of the imported settings were changed again after the import: those keep their newer value (each is listed in Output), the rest are back as they were. {count}: how many kept their newer value.",
   },
   "settings.import.undone": {
     text: "Import undone",
@@ -69,14 +69,24 @@ export const transferExtensions = {
     note: "Toast after Undo on 'Settings imported': the settings are back as they were before the import.",
   },
   "settings.import.tooLarge.what": {
-    text: "That file is too large to be a settings file.",
+    text: "The chosen file is too large to be a settings file.",
     slot: "errorWhat",
     note: "Error toast, first sentence: the file chosen to import is over 1 MB, so it isn't read. Nothing changed.",
   },
+  "settings.import.tooLargeNamed.what": {
+    text: "{file} is too large to be a settings file.",
+    slot: "errorWhat",
+    note: "Error toast, first sentence: the file chosen to import is over 1 MB, so it isn't read. {file}: its name. Nothing changed.",
+  },
   "settings.import.tooMany.what": {
-    text: "That file holds too many settings to import.",
+    text: "The chosen file holds too many settings to import.",
     slot: "errorWhat",
     note: "Error toast, first sentence: the file chosen to import holds over 1000 settings, more than any file Kinetic writes, so none is imported. Nothing changed.",
+  },
+  "settings.import.tooManyNamed.what": {
+    text: "{file} holds too many settings to import.",
+    slot: "errorWhat",
+    note: "Error toast, first sentence: the file chosen to import holds over 1000 settings, more than any file Kinetic writes, so none is imported. {file}: its name. Nothing changed.",
   },
   "settings.export.tooLarge.what": {
     text: "Couldn't export settings: together they're over 1 MB.",
@@ -124,7 +134,7 @@ export const transferExtensions = {
     note: "Second sentence after a failed write of Kinetic's own settings file: an import or its undo, or a setting changed in Settings or the report viewer (the setting shows its old value again).",
   },
   "extensions.failed": {
-    text: "“{extension}” didn't start; Output says why",
+    text: "“{extension}” didn't start; see Output",
     slot: "toast",
     note: "Warning toast when an extension fails to start; {extension} is its name (or its id). Why it failed is a line in the Output panel.",
   },

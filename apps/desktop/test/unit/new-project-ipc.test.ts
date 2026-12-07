@@ -419,6 +419,22 @@ describe("project:create while the app ends", () => {
     expect(readdirSync(join(parent(), "Film"))).toEqual(["project.json"]);
   });
 
+  it("an ending turned back during its wait (a launch, #147) keeps a running create: it finishes, its folder stays", async () => {
+    const { creates, release, atGate } = slowBridge();
+    const made = call("project:create", req());
+    await atGate;
+    const settled = creates.settle({ io: REAL_IO, waitMs: 20, removeMs: 5000, log });
+    // the launch turns the ending back: the app runs on (`turnBack` reopens the creates)
+    creates.reopen();
+    await settled;
+    // past the wait: nothing was abandoned or removed
+    expect(builds()).toHaveLength(1);
+    release();
+    expect(await made).toMatchObject({ ok: true });
+    expect(existsSync(join(parent(), "Film", "project.json"))).toBe(true);
+    expect(builds()).toEqual([]);
+  });
+
   it("a create the ending abandoned can't start finishing", async () => {
     const creates = new CreatesInFlight();
     const handle = creates.begin();

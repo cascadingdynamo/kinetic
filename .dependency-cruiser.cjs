@@ -116,6 +116,18 @@ module.exports = {
       to: { path: "^apps/desktop/src/ui/code/view/", dependencyTypesNot: ["type-only"] },
     },
     {
+      name: "windows-only-through-their-front-door",
+      comment:
+        "UI code outside src/ui/windows/ imports the window registry only through its front door " +
+        "(windows/index.ts), so one place says what the window layer offers (ADR 0016).",
+      severity: "error",
+      from: { path: "^apps/desktop/src/ui/", pathNot: "^apps/desktop/src/ui/windows/" },
+      to: {
+        path: "^apps/desktop/src/ui/windows/",
+        pathNot: "^apps/desktop/src/ui/windows/index\\.ts$",
+      },
+    },
+    {
       name: "extensions-use-only-the-public-api",
       comment:
         "An extension under src/ui/extensions/<name>/ may import only its own folder (code and " +

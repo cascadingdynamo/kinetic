@@ -12,8 +12,15 @@ const Chart = defineComponent({
   name: "Chart",
   props: {
     items: p.list(p.object({ label: p.text(), value: p.number({ min: 0 }) })),
-    grow: p.int({ min: 1, max: 90, default: 24 }),
-    fit: p.select({ options: ["a", "b"] }),
+    grow: p.int({
+      min: 1,
+      max: 90,
+      default: 24,
+      unit: "frames",
+      title: "Grow",
+      description: "How long it grows.",
+    }),
+    fit: p.select({ options: ["a", "b"], title: "Fit" }),
     still: p.color({ animatable: false }),
     on: p.boolean({ default: true }),
     pic: p.asset({ kind: "image" }),

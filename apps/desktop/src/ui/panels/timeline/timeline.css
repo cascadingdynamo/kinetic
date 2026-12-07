@@ -1,0 +1,129 @@
+/* The Timeline panel (TimelinePanel.tsx; look picks T1 A, T2 A, T4 A): the ruler row over a
+   header column and the lanes. Every place in the lanes is the scene's numbers (scene.ts) times
+   --k-geom-px; no state changes a size, and both rows keep the same scrollbar gutter so the
+   ruler and the lanes are the same width. */
+.k-tl {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--k-panel);
+}
+.k-tl-top {
+  display: grid;
+  flex: none;
+  grid-template-columns: var(--k-tl-head-w) var(--k-line-w) minmax(0, 1fr);
+  overflow-y: hidden;
+  scrollbar-gutter: stable;
+  border-bottom: var(--k-line-w) solid var(--k-line);
+  background: var(--k-panel-2);
+}
+.k-tl-corner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: var(--k-scrubber-h);
+  padding: 0 var(--k-space-2);
+  background: var(--k-panel-2);
+}
+.k-tl-body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+.k-tl-rows {
+  display: grid;
+  grid-template-columns: var(--k-tl-head-w) var(--k-line-w) minmax(0, 1fr);
+  background: var(--k-bg);
+  height: calc(var(--k-tl-height) * var(--k-geom-px));
+  /* the room below the last lane is the lanes' too: a click there clears the selection */
+  min-height: 100%;
+}
+/* "No tracks", over the empty lanes (never after them, which would add a scroll) */
+.k-tl-empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+/* the header column's divider, a column of its own in both rows */
+.k-tl-divider {
+  background: var(--k-line);
+}
+.k-tl-heads {
+  position: relative;
+  background: var(--k-panel);
+}
+.k-tl-head {
+  position: absolute;
+  top: calc(var(--k-tl-y) * var(--k-geom-px));
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  height: var(--k-tl-lane-h);
+  padding: 0 var(--k-space-1) 0 var(--k-space-2);
+  border-bottom: var(--k-line-w) solid var(--k-line);
+}
+.k-tl-name {
+  width: var(--k-tl-name-w);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--k-text-sm);
+}
+/* hide, solo and lock (#55): held while empty, so the toggles arrive without a move */
+.k-tl-slot {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: var(--k-tl-slot);
+  height: var(--k-tl-slot);
+}
+/* the lanes: the kit Viewport's surface (it clips, takes the gestures, keeps a vertical touch
+   scroll the page's); this places it in the grid */
+.k-tl-lanes {
+  min-width: 0;
+}
+/* moved by translate on its own layer: playing moves it every frame with no repaint of the lanes */
+.k-tl-playhead {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: var(--k-line-w-strong);
+  translate: calc(var(--k-tl-x) * var(--k-geom-px) - 50%) 0;
+  will-change: translate;
+  background: var(--k-accent);
+  pointer-events: none;
+}
+/* T3 A: where the pointer asked the dragged clip to go, while it landed elsewhere (the legal
+   spot): a thin solid line */
+.k-tl-ghost {
+  position: absolute;
+  top: calc(var(--k-tl-y) * var(--k-geom-px) + var(--k-tlclip-inset));
+  left: calc(var(--k-tl-x) * var(--k-geom-px));
+  width: calc(var(--k-tl-w) * var(--k-geom-px));
+  height: calc(var(--k-tl-lane-h) - var(--k-tlclip-inset) * 2);
+  box-sizing: border-box;
+  border: var(--k-line-w) solid var(--k-track);
+  border-radius: var(--k-radius-sm);
+  pointer-events: none;
+}
+/* the snap: an accent line through the tracks at the frame the edit landed on */
+.k-tl-snap {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--k-tl-x) * var(--k-geom-px));
+  width: var(--k-line-w);
+  translate: -50% 0;
+  background: var(--k-accent);
+  pointer-events: none;
+}

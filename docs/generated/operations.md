@@ -12,7 +12,7 @@ Every change to a project's project.json is an operation: a call `{ "type": ...,
 - Asset paths are relative to the project folder, with "/" between folders.
 - The result must not have a validation error the project didn't have, and the change must be one Kinetic can undo; otherwise nothing changes and the reason says why.
 - A batch is all or nothing: if one call is refused, none is applied, and the reason starts `Change <n> of <total> (<type>):`.
-- Internal operations (`replaceClips`, `restoreValue`, `restoreMembers`, `replaceDocument`) are the app's own undo steps and outside edits: they are refused by `kinetic apply` and never offered to agents or extensions.
+- Internal operations (`restorePref`, `replaceClips`, `restoreRemoved`, `restoreValue`, `restoreMembers`, `restoreAsset`, `restoreTiming`, `restoreValues`, `replaceDocument`) are the app's own undo steps and outside edits: they are refused by `kinetic apply` and never offered to agents or extensions.
 
 ## The example project
 
@@ -85,7 +85,7 @@ Every example and refusal below runs on this project (a check proves each exampl
                 },
                 {
                   "id": "k_out",
-                  "frame": 30,
+                  "frame": 10,
                   "value": 96
                 }
               ]
@@ -211,7 +211,7 @@ Refused, for example, when:
 
 ## removeClip
 
-Removes a clip. Undo puts it back, at the same place, with the same ids.
+Removes a clip and the checks muted for it. Undo puts both back, at the same place, with the same ids.
 
 When to use it: To take a clip out. To hide it but keep it use setClipMeta with enabled false.
 
@@ -258,6 +258,35 @@ Refused, for example, when:
 - neither from nor track is given: `{"clip":"box"}` gives `Give the clip a new start (from), a new track, or both`
 - it would overlap another clip: `{"clip":"box","from":60}` gives `Clip "box" would overlap clip "title" on track "Main". The nearest free start is frame 90.`
 - from is not a whole number of frames: `{"clip":"box","from":1.5}` gives `Bad moveClip payload: from must be a whole number of frames (0 or more)`
+
+## moveClips
+
+Moves several clips together by the same number of frames, the same number of tracks, or both. Their keys move with them. Undo moves them back.
+
+When to use it: To move a set of clips as one (a selection, clips side by side). For one clip use moveClip; to change a length use trimClip.
+
+To check the result (verify `frames`): Render the frames the clips left and the frames they cover now.
+
+| Field | Type | Required | Meaning |
+|---|---|---|---|
+| `clips` | list of text | yes | The ids of the clips to move, each once (at least one). |
+| `by` | whole number | no | How many frames every clip moves: positive later, negative earlier. Default 0. |
+| `tracks` | whole number | no | How many tracks every clip moves, each a place in the track order: positive down, negative up. Default 0. |
+| `indexes` | list of whole number 0 or more | no | Each clip's place in its track's clips afterwards, from 0, in the order of clips. Default: where it was on its own track, in start order on another. |
+
+Example:
+
+```json
+{"type":"moveClips","payload":{"clips":["title","box"],"by":30}}
+```
+
+Refused, for example, when:
+
+- neither by nor tracks is given: `{"clips":["box"]}` gives `Give the clips a number of frames (by), of tracks (tracks), or both`
+- a clip would overlap a clip that stays: `{"clips":["box"],"by":-90}` gives `Clip "box" would overlap clip "title" on track "Main". The nearest move that fits every clip is by -30.`
+- a clip or one of its keys would go before frame 0: `{"clips":["box"],"by":-1000}` gives `A clip would go before frame 0. The nearest move that fits every clip is by -30.`
+- there is no track that many places away: `{"clips":["box"],"tracks":5}` gives `Clip "box" is on track 2 of 4: there is no track 5 below it. tracks may be -1 to 2.`
+- the track there is of a kind Kinetic doesn't know (here a track of kind "notes" below Main): `{"clips":["box"],"tracks":1}` gives `Track "notes" can't hold clips: its kind is not visual or audio. Fix it in project.json, or move the clips by another number of tracks.`
 
 ## trimClip
 
@@ -357,7 +386,7 @@ Example:
 Refused, for example, when:
 
 - the value is not keyframed yet (setAnimated first): `{"clip":"box","path":["props","fill"],"frame":130,"value":"#ffffff"}` gives `"fill" is not animated. Animate it first (setAnimated).`
-- another key is already at that frame: `{"clip":"title","path":["props","size"],"frame":30,"value":80}` gives `"size" already has a key at frame 30 ("k_out"): change that key instead`
+- another key is already at that frame: `{"clip":"title","path":["props","size"],"frame":10,"value":80}` gives `"size" already has a key at frame 10 ("k_out"): change that key instead`
 
 ## removeKeyframe
 
@@ -434,6 +463,31 @@ Refused, for example, when:
 
 - nothing to change is given: `{"clip":"box"}` gives `Give the clip a name, label or enabled to change`
 
+## setAudioClip
+
+Sets an audio clip's volume (0 to 2, 1 as recorded) or the audio asset it plays. Undo puts them back.
+
+When to use it: To make an audio clip louder or quieter, or to play another sound in its place. To move or trim it use moveClip or trimClip.
+
+To check the result (verify `read`): Sound isn't in the frames: read the clip back, or export and listen.
+
+| Field | Type | Required | Meaning |
+|---|---|---|---|
+| `clip` | text | yes | The id of an audio clip. |
+| `volume` | number or null | no | A multiplier from 0 to 2, where 1 is the sound as recorded; null takes it out (as recorded). |
+| `asset` | text | no | The id of one of the project's audio assets. |
+
+Example:
+
+```json
+{"type":"setAudioClip","payload":{"clip":"song","volume":0.5}}
+```
+
+Refused, for example, when:
+
+- nothing to change is given: `{"clip":"song"}` gives `Give the clip a volume or asset to change`
+- the clip is not an audio clip: `{"clip":"title","volume":0.5}` gives `Clip "title" is not an audio clip: give the id of a clip on an audio track`
+
 ## setClipGroup
 
 Puts clips in one group (they select and move together), or takes them out of their group. Undo puts each back.
@@ -482,7 +536,7 @@ Refused, for example, when:
 
 ## removeTrack
 
-Removes a track with its clips. Undo puts it back.
+Removes a track with its clips and the checks muted for them. Undo puts it all back.
 
 When to use it: To remove a track and every clip on it. To hide it but keep it use setTrackMeta with hidden.
 
@@ -697,7 +751,7 @@ Refused, for example, when:
 
 ## updateSettings
 
-Changes the project's size, frame rate, length or background. Clips keep their frames. Undo puts the old settings back.
+Changes the project's size, frame rate, length or background. A new frame rate keeps the timing: every clip (a locked track's too), offset, key, the length and each component or modifier prop whose unit is frames are rescaled to whole frames (each start and end rounded half up, so no clips overlap). Undo puts the old settings and frames back.
 
 When to use it: To change the project's size, frame rate, length or background. For other project options use setProjectPref.
 
@@ -707,8 +761,8 @@ To check the result (verify `project`): Every frame can change: render across th
 |---|---|---|---|
 | `width` | whole number 1 or more | no | The frame width in pixels. |
 | `height` | whole number 1 or more | no | The frame height in pixels. |
-| `fps` | whole number 1 to 240 | no | Frames per second, a whole number from 1 to 240. |
-| `durationFrames` | whole number 1 or more | no | The project's length in frames. |
+| `fps` | whole number 1 to 240 | no | Frames per second, a whole number from 1 to 240. Every frame value is rescaled so the timing stays the same, props whose unit is "frames" included. |
+| `durationFrames` | text or whole number 1 or more | no | The project's length: a whole number of frames (1 or more), or "fit" to end where the latest clip ends on any track (it follows the clips; an empty project is 0 frames long). |
 | `background` | text | no | The background colour, #RRGGBB. |
 
 Example:
@@ -721,20 +775,22 @@ Refused, for example, when:
 
 - fps is not a whole number from 1 to 240: `{"fps":29.97}` gives `Bad updateSettings payload: fps must be a whole number from 1 to 240`
 - nothing to change is given: `{}` gives `Give at least one setting to change (width, height, fps, durationFrames, background)`
+- the new frame rate would make a clip 0 frames long, put two keys of one value on one frame, or push a prop counted in frames past its maximum (the refusal names a rate that works): `{"fps":1}` gives `At 1 fps two keys of the Text clip at frame 0 would be on the same frame. Use 3 fps or more, or move the keys apart first.`
 
 ## muteCheck
 
-Mutes one Live Checks result for one clip, with the reason (agents read it). Undo unmutes it.
+Mutes one Live Checks result for one clip, or one suggestion for one component file, with the reason (agents read it). Undo unmutes it.
 
-When to use it: To silence one Live Checks result for one clip when it is intended, saying why. unmuteCheck takes it back.
+When to use it: To silence one warning or suggestion when it is intended, saying why (an empty reason is refused): Live Checks stops counting and listing it, and kinetic validate marks it muted with the reason. Give clip for a check about a clip; give file for a suggestion about a component file that has no clip (such as literal-in-draw). An error is never muted (it still counts). unmuteCheck takes it back.
 
 To check the result (verify `none`): A muted check draws nothing differently: nothing to render.
 
 | Field | Type | Required | Meaning |
 |---|---|---|---|
-| `check` | text | yes | The id of the check (as Live Checks names it, like offscreen). |
-| `clip` | text | yes | The id of the clip. |
-| `reason` | text | yes | Why it is fine, in the user's words. |
+| `check` | text | yes | The id of the check, as kinetic validate names it (its code, like offscreen; an extension's check is <source id>/<code>). |
+| `clip` | text | no | The id of the clip (or give file). |
+| `file` | text | no | The component file, from the project folder, like "components/Title.ts" (or give clip). |
+| `reason` | text | yes | Why it is fine, in the user's words; not empty. |
 
 Example:
 
@@ -745,19 +801,22 @@ Example:
 Refused, for example, when:
 
 - it is already muted for that clip: `{"check":"offscreen","clip":"box","reason":"again"}` gives `Check "offscreen" is already muted for clip "box": unmuteCheck it first to give a new reason`
+- the reason is empty: `{"check":"offscreen","clip":"title","reason":" "}` gives `Bad muteCheck payload: reason must say why the check doesn't apply, in the user's words`
+- both clip and file are given: `{"check":"literal-in-draw","clip":"title","file":"components/Title.ts","reason":"the brand red"}` gives `Give clip (a check about a clip) or file (a suggestion about a component file), not both`
 
 ## unmuteCheck
 
-Unmutes a Live Checks result for a clip. Undo mutes it again with its reason.
+Unmutes a Live Checks result for a clip or a component file. Undo mutes it again with its reason.
 
-When to use it: To show a Live Checks result again that muteCheck silenced for a clip.
+When to use it: To show a Live Checks result again that muteCheck silenced for a clip or a component file, also one whose clip is gone.
 
 To check the result (verify `none`): A check draws nothing differently: nothing to render.
 
 | Field | Type | Required | Meaning |
 |---|---|---|---|
 | `check` | text | yes | The id of the check. |
-| `clip` | text | yes | The id of the clip. |
+| `clip` | text | no | The id of the clip (or give file). |
+| `file` | text | no | The component file it was muted for, like "components/Title.ts" (or give clip). |
 
 Example:
 

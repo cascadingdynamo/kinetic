@@ -192,6 +192,15 @@ describe("a disk error keeps the change unsaved", () => {
     expect(h.unsavedCount()).toBe(0);
   });
 
+  it("entries can't be undone one by one (the History's rows) while a change is kept, as Undo can't", async () => {
+    await h.applyBatch([set("test.prefs.a", 1)], { by: "you" });
+    expect(h.canUndoEntries()).toBe(true);
+    failing = { key: "project.write.diskFull", code: "ENOSPC" };
+    await h.applyBatch([set("test.prefs.b", 2)], { by: "agent:test" });
+    expect(h.canUndoEntries()).toBe(false);
+    expect(h.canUndo("you")).toBe(false);
+  });
+
   it("a change refused on Retry for itself (not the file) rolls back with its own toast", async () => {
     failing = { key: "project.write.diskFull", code: "ENOSPC" };
     await h.applyBatch([set("test.prefs.a", 1)], { by: "you" });
@@ -537,6 +546,8 @@ describe("kept changes and the history (Task 20 review, fix round 1)", () => {
       touched: [{ path: ["settings", "fps"] }],
       exact: { before: "a".repeat(64), after: "b".repeat(64) },
     });
+    // the save's undo would put the pref back, so Undo asks (#282 fix round 1): both, one write
+    h.setConflictChooser(async () => true);
     await h.undo();
     const metas = bridge.applyBatch.mock.calls.map((c) => (c[1] as ProjectBatchMeta).heard);
     expect(metas).toEqual([0, 5]);
@@ -544,25 +555,104 @@ describe("kept changes and the history (Task 20 review, fix round 1)", () => {
 });
 
 describe("the conflict question's words", () => {
-  it("Undo asks to undo both; a Retry over another program's save asks to save over theirs", async () => {
+  /** A kept change of `by` to pref a, then another program's (or an agent's) save of a=5: the
+      question Retry Save asks, as the dialog shows it. */
+  async function retryQuestion(by: "you" | "agent:Claude", saver: "outside" | "agent:Claude") {
     const { conflictQuestion } = await import("../../src/ui/commands/defaults.js");
-    expect(conflictQuestion({ track: "you", others: [] })).toMatchObject({
-      title: "Undo both changes?",
-      action: "Undo Both",
-      cancel: "Keep Both",
+    let asked: ReturnType<typeof conflictQuestion> | undefined;
+    h.setConflictChooser(async (c) => {
+      asked = conflictQuestion(c, null);
+      return "dismissed";
     });
-    expect(conflictQuestion({ kind: "retry", track: "you", others: [] })).toMatchObject({
-      title: "Save over their change?",
-      action: "Save Mine",
-      cancel: "Keep Theirs",
+    failing = { key: "project.write.readOnly", code: "EACCES" };
+    await h.applyBatch([set("test.prefs.a", 1)], { by });
+    failing = undefined;
+    file = file.replace('"tracks"', '"prefs": { "test.prefs.a": 5 },\n  "tracks"');
+    writes++;
+    h.recordOutside({
+      write: writes,
+      inverse: [{ type: "replaceDocument", payload: { document: DOC } }],
+      touched: [{ path: ["prefs", "test.prefs.a"] }],
+      exact: { before: "a".repeat(64), after: "b".repeat(64) },
+      ...(saver === "outside" ? {} : { by: saver }),
     });
-    // an agent's kept change is not "mine"
-    expect(conflictQuestion({ kind: "retry", track: "others", others: [] })).toMatchObject({
-      title: "Save over their change?",
-      body: expect.stringContaining("the agent’s change"),
-      action: "Save Agent’s",
-      cancel: "Keep Theirs",
+    await h.retrySave();
+    return asked;
+  }
+
+  it("Retry over another program's save names the kept change and the value it saved", async () => {
+    expect(await retryQuestion("you", "outside")).toEqual({
+      title: "Replace another program's save with “Change Project Setting”?",
+      body: "“Change Project Setting” failed to save. Then another program saved Project Setting “test.prefs.a” to project.json.",
+      action: "Replace",
+      cancel: "Undo Unsaved Change",
     });
+  });
+
+  it("an agent's kept change reads the same: its name says what it is", async () => {
+    const q = await retryQuestion("agent:Claude", "outside");
+    expect(q?.title).toBe("Replace another program's save with “Change Project Setting”?");
+    expect(q?.action).toBe("Replace");
+  });
+});
+
+describe("a kept change's name is frozen when it is kept (fix 3: m1, S1)", () => {
+  it("Retry names the removed clip as it was, and keeps only that clip's names", async () => {
+    const doc = {
+      ...DOC,
+      tracks: [
+        {
+          id: "t1",
+          name: "One",
+          kind: "visual",
+          clips: [
+            { id: "c1", name: "Logo", component: "Rect", from: 0, duration: 5, props: { w: 1 } },
+            { id: "c2", name: "Other", component: "Rect", from: 5, duration: 5, props: { w: 2 } },
+          ],
+        },
+      ],
+    };
+    file = `${JSON.stringify(doc, null, 2)}\n`;
+    h.gatePayload(payload({ reason: "reload" }), (p) => store.useStore.getState().applyPayload(p));
+    const { conflictQuestion } = await import("../../src/ui/commands/defaults.js");
+    let asked: ReturnType<typeof conflictQuestion> | undefined;
+    let before: unknown;
+    h.setConflictChooser(async (c) => {
+      before = c.chosen[0]?.before;
+      asked = conflictQuestion(c, store.useStore.getState().project?.load.project);
+      return "dismissed";
+    });
+    failing = { key: "project.write.readOnly", code: "EACCES" };
+    await h.applyBatch([{ type: "removeClip", payload: { clip: "c1" } }], { by: "you" });
+    failing = undefined;
+    // another program renames the clip meanwhile; its save is told, then the reload arrives
+    const old = JSON.parse(file) as typeof doc;
+    const renamed = structuredClone(old);
+    renamed.tracks[0]!.clips[0]!.name = "Banner";
+    const r = applyBatchToText(
+      file,
+      [{ type: "replaceDocument", payload: { doc: renamed } }],
+      createOperationContext(),
+    );
+    if ("problem" in r) throw new Error(r.problem);
+    file = r.text;
+    writes++;
+    h.recordOutside({
+      write: writes,
+      inverse: [{ type: "replaceDocument", payload: { doc: old } }],
+      touched: r.touched,
+      exact: { before: "a".repeat(64), after: "b".repeat(64) },
+    });
+    h.gatePayload(payload(), (p) => store.useStore.getState().applyPayload(p));
+    await h.retrySave();
+    expect(asked).toEqual({
+      title: "Replace another program's save with “Remove Clip Logo”?",
+      body: "“Remove Clip Logo” failed to save. Then another program saved Clip “Logo” to project.json.",
+      action: "Replace",
+      cancel: "Undo Unsaved Change",
+    });
+    expect(JSON.stringify(before)).toContain('"Logo"');
+    expect(JSON.stringify(before)).not.toContain('"c2"');
   });
 });
 
@@ -573,7 +663,7 @@ describe("a vanished project folder is one toast (Task 20 review)", () => {
     );
     store.useStore
       .getState()
-      .toast("Project folder is gone, showing the last good version" as never, "bad");
+      .toast("Project folder is missing; showing it as last loaded" as never, "bad");
     failing = { key: "project.write.gone", code: "ENOENT" };
     await h.applyBatch([set("test.prefs.a", 1)], { by: "you" });
     expect(h.unsavedCount()).toBe(1);

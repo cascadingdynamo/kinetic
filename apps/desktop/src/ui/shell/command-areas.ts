@@ -1,6 +1,7 @@
 import { registerProjectCommands } from "../commands/project.js";
 import { registerCodeViewerCommands } from "../panels/code/commands.js";
 import { registerPlaybackCommands } from "../panels/preview/commands.js";
+import { registerTimelineCommands } from "../panels/timeline/commands.js";
 
 /**
  * The areas' command sets that start with the shell, in registration order (the menus list
@@ -12,4 +13,5 @@ export const COMMAND_AREAS: readonly (() => () => void)[] = [
   registerProjectCommands,
   registerPlaybackCommands,
   registerCodeViewerCommands,
+  registerTimelineCommands,
 ];

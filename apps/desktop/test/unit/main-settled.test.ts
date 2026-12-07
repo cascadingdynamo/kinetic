@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { trackMainWork, workTracker } from "../integration/main-settled.js";
+import { trackMainWork, trackSnapshots, workTracker } from "../integration/main-settled.js";
 
 const later = () => {
   let resolve!: () => void;
@@ -77,6 +77,25 @@ describe("trackMainWork", () => {
     void handlers.get("project:openDialog")?.();
     void new Store().update({ recent: [] });
     expect(t.running()).toEqual(["project:open", "state write"]);
+    w.resolve();
+    await t.idle(1000);
+  });
+});
+
+describe("trackSnapshots", () => {
+  it("counts every snapshot taken, in any instance, until it ends", async () => {
+    const t = workTracker();
+    const w = later();
+    class Snapshots {
+      take(_why: string): Promise<unknown> {
+        return w.p;
+      }
+    }
+    trackSnapshots(t, Snapshots);
+    // the open's own runs on after the open answers, and after its project closed
+    void new Snapshots().take("open");
+    void new Snapshots().take("edit");
+    expect(t.running()).toEqual(["snapshot", "snapshot"]);
     w.resolve();
     await t.idle(1000);
   });

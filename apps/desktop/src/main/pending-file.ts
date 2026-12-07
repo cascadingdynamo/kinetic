@@ -11,9 +11,11 @@
  * v0.7 and older never read these names.
  */
 import { createHash, randomUUID } from "node:crypto";
+import { basename } from "node:path";
 import type { Notice } from "../shared/notices.js";
 import {
   type FileIo,
+  jsonFileText,
   moveToFree,
   numberedName,
   parseJsonText,
@@ -50,8 +52,15 @@ export const PENDING_SUFFIX = ".pending";
 export const APPLIED_FIELD = "pendingApplied";
 /** Said once if a file is still locked this long after the start (ms). */
 export const LOCKED_NOTICE_AFTER_MS = 30_000;
-export const LOCKED_NOTICE: Notice = { key: "settings.notice.locked" };
-export const STALE_NOTICE: Notice = { key: "settings.notice.pendingStale" };
+/** Another program has held `file` for `LOCKED_NOTICE_AFTER_MS`: the notice names it. */
+export function lockedNotice(file: string): Notice {
+  return { key: "settings.notice.locked", file: basename(file) };
+}
+/** A settings file changed elsewhere while it was locked: the changes made meanwhile are in
+    `kept` (the set-aside pending file, or the pending file itself when it couldn't move). */
+export function staleNotice(file: string, kept: string): Notice {
+  return { key: "settings.notice.pendingStale", file: basename(file), kept: basename(kept) };
+}
 /** Waits between tries to read a locked file, the last repeated. */
 export const LOCK_RETRY_MS = [1000, 2000, 4000, 8000, 16000, 30000];
 
@@ -160,7 +169,7 @@ const pendingJson = (r: PendingRecord) => ({
 
 /** Writes the pending file beside `file` (atomic and flushed; onto that name itself). */
 export async function writePending(file: string, r: PendingRecord, io: FileIo): Promise<void> {
-  const text = `${JSON.stringify(pendingJson(r), null, 2)}\n`;
+  const text = jsonFileText(pendingJson(r));
   await writeTextAtomic(`${file}${PENDING_SUFFIX}`, text, io, { follow: false });
 }
 
@@ -210,8 +219,9 @@ export async function isStale(
   return changed && now.mtimeMs > pending.mtimeMs;
 }
 
-/** Moves the pending file to `.pending.stale` (then `.stale.2`, …: never over one), logged. */
-export async function setAsideStale(file: string, io: FileIo, log?: PendingLog): Promise<void> {
+/** Moves the pending file to `.pending.stale` (then `.stale.2`, …: never over one), logged. The
+    notice names where the changes are now. */
+export async function setAsideStale(file: string, io: FileIo, log?: PendingLog): Promise<Notice> {
   const path = `${file}${PENDING_SUFFIX}`;
   try {
     const aside = await moveToFree(io, path, numberedName(path, ".stale", 2));
@@ -222,16 +232,18 @@ export async function setAsideStale(file: string, io: FileIo, log?: PendingLog):
         aside,
       },
     );
+    return staleNotice(file, aside);
   } catch (e) {
     // left where it is: the next start finds it stale again
     log?.("Could not set aside a stale settings pending file", { file: path, error: String(e) });
+    return staleNotice(file, path);
   }
 }
 
 /** What a pending file found at start means. */
 export type StartPending =
   | { kind: "none" }
-  | { kind: "stale" }
+  | { kind: "stale"; notice: Notice }
   | { kind: "apply"; record: PendingRecord };
 
 /**
@@ -257,8 +269,7 @@ export async function startPending(
     return { kind: "none" };
   }
   if (!at.locked && !at.repaired && at.found && (await isStale(record, file, io, at.found))) {
-    await setAsideStale(file, io, log);
-    return { kind: "stale" };
+    return { kind: "stale", notice: await setAsideStale(file, io, log) };
   }
   return { kind: "apply", record };
 }

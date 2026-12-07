@@ -12,14 +12,16 @@ import { t, type UiText } from "./strings/index.js";
  * only: the toast stays one short line.
  */
 export type Notice =
-  | { key: "settings.notice.reset" }
+  // `file`: the settings file's name; `kept`: its damaged copy's name, or where changes went
+  | { key: "settings.notice.reset"; file: string; kept: string }
+  | { key: "settings.notice.resetNotKept"; file: string }
   | { key: "settings.notice.backupUsed" }
   | { key: "settings.notice.backupUnsaved" }
-  | { key: "settings.notice.locked" }
-  | { key: "settings.notice.pendingStale" }
+  | { key: "settings.notice.locked"; file: string }
+  | { key: "settings.notice.pendingStale"; file: string; kept: string }
   | { key: "settings.notice.unreadable"; reason?: string }
   | { key: "settings.notice.notUpdated"; reason?: string }
-  | { key: "settings.notice.badValues" }
+  | { key: "settings.notice.badValues"; count: number }
   | { key: "settings.notice.saveFailed" }
   | { key: "app.notice.restarted" }
   // the open project's .kinetic/prefs.json (main/project-local.ts), left as it is
@@ -28,30 +30,36 @@ export type Notice =
   // from the page itself (ui/settings/language.ts): `language` is that language's own name
   | { key: "settings.notice.languageUnavailable"; language: string };
 
-/** The same notice (its log reason aside): one already waiting isn't queued twice. */
+/** The file a notice names, if it names one. */
+const fileOf = (n: Notice): string | undefined => ("file" in n ? n.file : undefined);
+
+/** The same notice (its log reason aside): one already waiting isn't queued twice. The same kind
+    about two files (settings.json and state.json both reset at one start) is two notices. */
 export function sameNotice(a: Notice, b: Notice): boolean {
-  return a.key === b.key;
+  return a.key === b.key && fileOf(a) === fileOf(b);
 }
 
 /** The toast text of a notice, in the current language. */
 export function noticeText(n: Notice): UiText<"toast"> {
   switch (n.key) {
     case "settings.notice.reset":
-      return t("settings.notice.reset");
+      return t("settings.notice.reset", { file: n.file, kept: n.kept });
+    case "settings.notice.resetNotKept":
+      return t("settings.notice.resetNotKept", { file: n.file });
     case "settings.notice.backupUsed":
       return t("settings.notice.backupUsed");
     case "settings.notice.backupUnsaved":
       return t("settings.notice.backupUnsaved");
     case "settings.notice.locked":
-      return t("settings.notice.locked");
+      return t("settings.notice.locked", { file: n.file });
     case "settings.notice.pendingStale":
-      return t("settings.notice.pendingStale");
+      return t("settings.notice.pendingStale", { file: n.file, kept: n.kept });
     case "settings.notice.unreadable":
       return t("settings.notice.unreadable");
     case "settings.notice.notUpdated":
       return t("settings.notice.notUpdated");
     case "settings.notice.badValues":
-      return t("settings.notice.badValues");
+      return t("settings.notice.badValues", { count: n.count });
     case "settings.notice.saveFailed":
       return t("settings.notice.saveFailed");
     case "app.notice.restarted":

@@ -4,8 +4,11 @@
  * evaluate JS in the UI window, send real input events and capture its pixels.
  */
 import { appendFileSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
+import v8 from "node:v8";
+import vm from "node:vm";
 import {
+  BrowserWindow,
   clipboard,
   app as electronApp,
   ipcMain,
@@ -16,11 +19,14 @@ import {
   type WebContents,
 } from "electron";
 import { SHELL_MOUNTED_CHANNEL } from "../../src/main/smoke.js";
+import { ProjectSnapshots } from "../../src/main/snapshots.js";
 import { StateStore } from "../../src/main/state.js";
+import { TEST_HIDDEN_WAIT_MS } from "../../src/main/store-flush.js";
 import { UI_URL } from "../../src/main/ui-window.js";
 import { startWindowApp } from "../../src/main/window-app.js";
 import { BARRIER_INPUT, barrierIds } from "../../src/ui/test-hooks.js";
-import { trackMainWork, workTracker } from "./main-settled.js";
+import { realExtraWindows } from "./extra-windows.js";
+import { trackMainWork, trackSnapshots, workTracker } from "./main-settled.js";
 import { rendererLoss } from "./renderer-loss.js";
 
 type AppInput = MouseInputEvent | MouseWheelInputEvent | KeyboardInputEvent;
@@ -43,6 +49,11 @@ type Cmd =
   | { id: number; cmd: "nativeMenu" }
   | { id: number; cmd: "desktopName" }
   | { id: number; cmd: "slowIoMs" }
+  | { id: number; cmd: "holdWrites"; on: boolean; file?: string }
+  | { id: number; cmd: "launchArrives"; folder?: string }
+  | { id: number; cmd: "endingNotes" }
+  | { id: number; cmd: "releaseLibraryReads" }
+  | { id: number; cmd: "snapshotsTaken"; timeoutMs: number }
   | {
       id: number;
       cmd: "dragFiles";
@@ -54,9 +65,33 @@ type Cmd =
   | { id: number; cmd: "axNode"; selector: string }
   | { id: number; cmd: "ime"; compose?: string; commit?: string }
   | { id: number; cmd: "crashRenderer" }
+  | { id: number; cmd: "focusMain" }
   | { id: number; cmd: "rendererPid" }
+  | { id: number; cmd: "frames" }
   | { id: number; cmd: "reload"; timeoutMs: number }
+  | { id: number; cmd: "windows" }
+  | { id: number; cmd: "allWindows" }
+  | { id: number; cmd: "mainThrottling" }
+  | { id: number; cmd: "win"; key: string; op: WinOp }
   | { id: number; cmd: "quit" };
+
+/** What a test does to one extra window (`a.win(key)`, app-harness.ts). */
+type WinOp =
+  | { op: "own"; js: string }
+  | { op: "input"; ev: AppInput }
+  | { op: "capture"; rect?: { x: number; y: number; width: number; height: number } }
+  | { op: "title" }
+  | { op: "close" }
+  | { op: "destroy" }
+  | { op: "bounds" }
+  | { op: "setBounds"; bounds: { x: number; y: number; width: number; height: number } }
+  | { op: "contentSize" }
+  | { op: "setContentSize"; size: { width: number; height: number } }
+  | { op: "focused" }
+  | { op: "url" }
+  | { op: "prefs" }
+  | { op: "zoom" }
+  | { op: "axNode"; selector: string };
 
 const send = (m: unknown) => process.send?.(m);
 /** The commands that act on the page the test built (refused once it is gone: see outsideLoss). */
@@ -94,10 +129,75 @@ const noteLoss = (reason: string, exitCode: number): void => {
     );
   } catch {}
 };
+/** How long `win(key).setBounds` waits for the window manager to give the size asked for, and
+    how often it asks again meanwhile. */
+const SET_BOUNDS_WAIT_MS = 5000;
+const SET_BOUNDS_AGAIN_MS = 250;
+/**
+ * Resizes a window (`ask`) until `read` gives the size wanted, then returns what it reads. A
+ * window manager applies a move or resize after the call returns, and a new window's late first
+ * configure (Wayland, kwin under load) can put its opening size back; Electron says nothing when
+ * it is done. So the size is asked for again, as a user would, until the window holds it: the
+ * page then reads its new size and the move's save is due. A manager that gives another size:
+ * what it gave, after SET_BOUNDS_WAIT_MS.
+ */
+async function resizedTo<B extends { width: number; height: number }>(
+  read: () => B,
+  ask: () => void,
+  want: { width: number; height: number },
+): Promise<B> {
+  const until = Date.now() + SET_BOUNDS_WAIT_MS;
+  let asked = 0;
+  for (;;) {
+    const b = read();
+    if (b.width === want.width && b.height === want.height) return b;
+    // timing-budget: a hang bound for a window manager that resizes otherwise, not a speed claim
+    if (Date.now() > until) return b;
+    // timing-budget: how often to ask again, not a speed claim
+    if (Date.now() >= asked + SET_BOUNDS_AGAIN_MS) {
+      ask();
+      asked = Date.now();
+    }
+    await new Promise((r) => setTimeout(r, 10)); // wait-loop
+  }
+}
 /** Attaches the DevTools protocol to the window's page once, for the commands that use it. */
 const attachDebugger = (wc: Electron.WebContents) => {
   if (!wc.debugger.isAttached()) wc.debugger.attach("1.3");
 };
+/**
+ * The element at `selector` as the accessibility tree of `wc` has it (Chromium's own, through the
+ * DevTools protocol): ignored, and why (an inert subtree behind a modal dialog, say), and its name.
+ */
+async function axNodeOf(wc: Electron.WebContents, selector: string) {
+  attachDebugger(wc);
+  const doc = (await wc.debugger.sendCommand("DOM.getDocument", { depth: 0 })) as {
+    root: { nodeId: number };
+  };
+  const { nodeId } = (await wc.debugger.sendCommand("DOM.querySelector", {
+    nodeId: doc.root.nodeId,
+    selector,
+  })) as { nodeId: number };
+  if (!nodeId) return null;
+  const { nodes } = (await wc.debugger.sendCommand("Accessibility.getPartialAXTree", {
+    nodeId,
+    fetchRelatives: false,
+  })) as {
+    nodes: {
+      ignored: boolean;
+      ignoredReasons?: { name: string }[];
+      name?: { value?: unknown };
+    }[];
+  };
+  const n = nodes[0];
+  return n
+    ? {
+        ignored: n.ignored,
+        reasons: (n.ignoredReasons ?? []).map((r) => r.name),
+        name: n.name?.value ?? null,
+      }
+    : null;
+}
 const errInfo = (e: unknown) =>
   e instanceof Error
     ? { name: e.name, message: e.message }
@@ -115,6 +215,10 @@ const openDelayMs = Number(process.env.KINETIC_TEST_OPEN_DELAY_MS ?? 0);
 const delayOpen = !!folder && openDelayMs > 0;
 
 const folders: string[] = [];
+
+/** `holdWrites`: while set, each settings file write (or only those of `file`) waits at this
+    gate, as on a stalled disk. */
+let writesHeld: { released: Promise<void>; release: () => void; file?: string } | undefined;
 
 /**
  * "Restart now" in place of a real relaunch, which the test would lose: each step as it ran, and,
@@ -169,6 +273,32 @@ const pageEvents: string[] = [];
 const notePage = (line: string) => {
   if (pageEvents.length < 20) pageEvents.push(line.slice(0, 500));
 };
+// Off-screen frames (#260): an off-screen page paints its frames into this process as images, and
+// V8 does not count an image's pixels as memory, so dead frames stay until a collection comes
+// for some other reason: up to a gigabyte at about 40 frames a second. So the driver counts the
+// frames' bytes and collects once every FRAME_COLLECT_BYTES of them (a few ms on main's small
+// heap). Measured on app-drag: the main process's peak went from 1066 MB to about 320 MB.
+const FRAME_COLLECT_BYTES = 128 * 1024 * 1024;
+v8.setFlagsFromString("--expose-gc");
+const collect = vm.runInNewContext("gc") as () => void;
+let framesPainted = 0;
+let paintedBytes = 0;
+let frameBytes = 0;
+let peakMainMb = 0;
+electronApp.on("web-contents-created", (_e, wc) => {
+  if (!wc.isOffscreen()) return;
+  wc.on("paint", (_ev, _dirty, image) => {
+    framesPainted++;
+    const { width, height } = image.getSize();
+    paintedBytes += width * height * 4;
+    frameBytes += width * height * 4;
+    if (frameBytes >= FRAME_COLLECT_BYTES) {
+      frameBytes = 0;
+      collect();
+    }
+    peakMainMb = Math.max(peakMainMb, Math.round(process.memoryUsage.rss() / 1048576));
+  });
+});
 electronApp.on("web-contents-created", (_e, wc) => {
   // the UI window's page only (the render host's page loads too)
   const ui = () => wc.getURL().startsWith(UI_URL);
@@ -249,6 +379,9 @@ const mountedAfter = (seen: number) =>
 // Main's work in progress, for the harness's whenSettled(): counted from before the app starts.
 const mainWork = workTracker();
 trackMainWork(mainWork, ipcMain, StateStore);
+// The project snapshots, apart: whenSettled() does not wait for them (snapshotsTaken() does).
+const snapshotWork = workTracker();
+trackSnapshots(snapshotWork, ProjectSnapshots);
 
 /**
  * The app's processes: Chromium's (browser, GPU, network service, renderers) and, on Windows, the
@@ -264,13 +397,23 @@ function appPids(): number[] {
 
 // Test-only: reads of the safe zones library answer later, as a slow disk would. A list of ms:
 // the first read waits the first value, each later read the next, the last value repeats (the
-// chooser's first open must still show the user's sets while the launch's read is out).
+// chooser's first open must still show the user's sets while the launch's read is out). "hold"
+// in place of a number: that read waits until the test lets it go (`releaseLibraryReads`), so
+// "while the launch's read is still out" never races how long the launch took.
 // Installed after trackMainWork, so it wraps outermost: the delay counts as main's work, and
 // whenSettled() waits it out.
 const libraryDelays = (process.env.KINETIC_TEST_LIBRARY_DELAY_MS ?? "")
   .split(",")
   .filter((v) => v !== "")
-  .map(Number);
+  .map((v) => (v === "hold" ? "hold" : Number(v)));
+let libraryReleased = false;
+let releaseLibrary: () => void = () => {};
+const libraryHeld = new Promise<void>((r) => {
+  releaseLibrary = () => {
+    libraryReleased = true;
+    r();
+  };
+});
 if (libraryDelays.length > 0) {
   let reads = 0;
   const handle = ipcMain.handle.bind(ipcMain);
@@ -281,7 +424,11 @@ if (libraryDelays.length > 0) {
         ? listener
         : async (...args) => {
             const ms = libraryDelays[Math.min(reads++, libraryDelays.length - 1)] ?? 0;
-            await new Promise((r) => setTimeout(r, ms));
+            if (ms === "hold") {
+              if (!libraryReleased) await libraryHeld;
+            } else {
+              await new Promise((r) => setTimeout(r, ms));
+            }
             return await listener(...args);
           },
     );
@@ -292,10 +439,27 @@ startWindowApp({
   // KINETIC_WINDOW_MODE=hidden: a hidden normal window (GPU canvas, as the render host's), for
   // pixel comparisons with export; it gets no animation frames or input, unlike off-screen.
   ...(process.env.KINETIC_WINDOW_MODE === "hidden" ? { hidden: true } : { offscreen: true }),
+  // On a private display (the runner's kwin or Xvfb) or GitHub's Windows runner, extra windows
+  // are real windows: an off-screen extra window has no size in Electron 45 (no layout, input or
+  // pixels). Anywhere else they stay off-screen, so nothing appears on anyone's screen.
+  ...(realExtraWindows() ? { realExtraWindows: true } : {}),
   size,
   testHooks: process.env.KINETIC_TEST_HOOKS !== "0",
   ...(userDataDir ? { userDataDir } : {}),
   ...(folder && !delayOpen ? { folder } : {}),
+  // a test's quit ends before the runner's timeouts (the harness's hang guards count on it)
+  hiddenWaitBaseMs: TEST_HIDDEN_WAIT_MS,
+  // the stores' file writes wait at a gate while held (`holdWrites`), so a test holds one at quit
+  ioSeam: (io) => ({
+    ...io,
+    writeFile: async (path, data) => {
+      // a store writes a temporary file beside its own (`<name>.<pid>.<n>.tmp`), then renames it
+      const held = writesHeld;
+      if (held && (held.file === undefined || basename(path).startsWith(`${held.file}.`)))
+        await held.released;
+      return await io.writeFile(path, data);
+    },
+  }),
   restartSeam: {
     relaunch: (plan) =>
       restarts.push({
@@ -347,6 +511,31 @@ startWindowApp({
   // A shown window gets keyboard focus from the OS; the hidden off-screen one has to ask for it,
   // or the page never has focus and :focus / :focus-visible never match.
   app.window.focus();
+  // KINETIC_TEST_FOCUS_LOG=<file>: every window's focus and blur, and who asked a window for the
+  // focus (with the caller), for a focus race (flaky means bug: find who takes the focus)
+  const focusLog = process.env.KINETIC_TEST_FOCUS_LOG;
+  if (focusLog) {
+    const name = (w: BrowserWindow) =>
+      w === app.window
+        ? "main"
+        : (app.windows.keys().find((k) => app.windows.byKey(k) === w) ?? `#${w.id}`);
+    const note = (s: string) => appendFileSync(focusLog, `${Date.now()} ${process.pid} ${s}\n`);
+    const caller = () =>
+      (new Error().stack ?? "")
+        .split("\n")
+        .slice(3, 7)
+        .map((l) => l.trim())
+        .join(" < ");
+    electronApp.on("browser-window-focus", (_e, w) => note(`focus ${name(w)}`));
+    electronApp.on("browser-window-blur", (_e, w) => note(`blur ${name(w)}`));
+    for (const m of ["focus", "show", "moveTop", "restore"] as const) {
+      const was = BrowserWindow.prototype[m];
+      BrowserWindow.prototype[m] = function (this: BrowserWindow) {
+        note(`${m}() ${name(this)} < ${caller()}`);
+        return was.call(this);
+      };
+    }
+  }
   // How long an odd answer from the page waits for Electron to report why (see pageBound).
   const LOSS_GRACE_MS = 2000;
   // Page loss, for pageBound: counted for the whole run, so a step that ends after a crash or a
@@ -522,6 +711,100 @@ startWindowApp({
       if (lenient && (e as { pageLost?: boolean }).pageLost) return "page lost";
       throw e;
     });
+  /** One step on an extra window (`a.win(key)`): its own page, its input, its pixels. */
+  const winStep = async (key: string, o: WinOp): Promise<unknown> => {
+    const w = app.windows.byKey(key) as BrowserWindow | undefined;
+    if (!w || w.isDestroyed()) {
+      // the rest of a key press whose key down closed the window (Escape in Settings): the
+      // release goes nowhere, as a user's does. `press` sends its parts without waiting, so a
+      // throw here would be an unhandled rejection after the test (Windows closes at once)
+      if (o.op === "input" && (o.ev.type === "keyUp" || o.ev.type === "char"))
+        return { ok: true, gone: true };
+      throw new Error(`win(${key}): no such window`);
+    }
+    const cwc = w.webContents;
+    switch (o.op) {
+      case "own":
+        // the window's own realm (not the opener's, where the page draws it)
+        return await cwc.executeJavaScript(o.js);
+      case "input":
+        // an off-screen window never focused gets no real input (ADR 0016, answer 6)
+        if (!cwc.isFocused()) {
+          w.focus();
+          cwc.focus();
+        }
+        cwc.sendInputEvent(o.ev);
+        return { ok: true };
+      case "capture": {
+        const image = await cwc.capturePage(o.rect);
+        // Electron 45: an off-screen extra window captures empty and sends no paint events
+        // (ADR 0016, answer 6); a test reads its DOM instead
+        if (image.isEmpty())
+          throw new Error(
+            `win(${key}).capture: the image is empty (an off-screen extra window can't be captured in Electron 45; read its DOM instead)`,
+          );
+        return image.toPNG().toString("base64");
+      }
+      case "title":
+        return w.getTitle();
+      case "close":
+        // as the OS's close button does; a close the host holds leaves it open
+        w.close();
+        return { open: !w.isDestroyed() };
+      case "destroy":
+        // main closes it on its own (its close backstop, say): no unload runs, so no pagehide
+        w.destroy();
+        return { ok: true };
+      case "bounds":
+        return w.getBounds();
+      case "setBounds":
+        return await resizedTo(
+          () => w.getBounds(),
+          () => w.setBounds(o.bounds),
+          o.bounds,
+        );
+      case "contentSize": {
+        const b = w.getContentBounds();
+        return { width: b.width, height: b.height };
+      }
+      case "setContentSize": {
+        // the page area: the frame around it is the system's (Windows draws one, a Wayland or X
+        // test display none), so a size meant for the page is asked as one
+        const b = await resizedTo(
+          () => w.getContentBounds(),
+          () => w.setContentSize(o.size.width, o.size.height),
+          o.size,
+        );
+        return { width: b.width, height: b.height };
+      }
+      case "focused":
+        return w.isFocused() || cwc.isFocused();
+      case "url":
+        return cwc.getURL();
+      case "prefs": {
+        // not in Electron's typings, but there at run time (the spike read it the same way)
+        const p =
+          (
+            cwc as unknown as {
+              getLastWebPreferences?(): Electron.WebPreferences & { partition?: string };
+            }
+          ).getLastWebPreferences?.() ?? {};
+        return {
+          preload: p.preload ?? "",
+          sandbox: p.sandbox,
+          contextIsolation: p.contextIsolation,
+          nodeIntegration: p.nodeIntegration,
+          partition: p.partition,
+          offscreen: cwc.isOffscreen(),
+          sameSession: cwc.session === wc.session,
+        };
+      }
+      case "zoom":
+        return cwc.getZoomFactor();
+      case "axNode":
+        return await axNodeOf(cwc, o.selector);
+    }
+  };
   const handle = async (c: Cmd): Promise<unknown> => {
     // the page the test built is gone (see outsideLoss): no page step can go on from it
     if (outsideLoss && PAGE_STEPS.has(c.cmd)) throw pageLost(`${c.cmd}: ${outsideLoss}`);
@@ -586,6 +869,35 @@ startWindowApp({
         return app.window.webContents.getZoomFactor();
       case "nativeMenu":
         return Menu.getApplicationMenu() !== null || app.window.isMenuBarVisible();
+      case "holdWrites":
+        if (c.on && !writesHeld) {
+          let release: () => void = () => {};
+          const released = new Promise<void>((r) => (release = r));
+          writesHeld = { released, release, ...(c.file !== undefined ? { file: c.file } : {}) };
+        } else if (!c.on) {
+          writesHeld?.release();
+          writesHeld = undefined;
+        }
+        return { ok: true };
+      case "endingNotes":
+        return app.endingNotes();
+      case "releaseLibraryReads":
+        releaseLibrary();
+        return { ok: true };
+      case "snapshotsTaken":
+        await snapshotWork.idle(c.timeoutMs);
+        return { ok: true };
+      // a second launch's hand-over as main hears it (the event a real one sends, at a moment the
+      // test picks: app-shell and app-ending-window send real ones)
+      case "launchArrives":
+        electronApp.emit(
+          "second-instance",
+          { preventDefault() {} },
+          [],
+          process.cwd(),
+          c.folder !== undefined ? { folder: c.folder } : null,
+        );
+        return { ok: true };
       case "slowIoMs":
         return app.slowIoMs;
       case "desktopName":
@@ -626,43 +938,16 @@ startWindowApp({
           await wc.debugger.sendCommand("Input.insertText", { text: c.commit });
         return { ok: true };
       }
-      case "axNode": {
-        // The element as the accessibility tree has it (Chromium's own, through the DevTools
-        // protocol): ignored, and why (an inert subtree behind a modal dialog, say), and its name.
-        attachDebugger(wc);
-        const doc = (await wc.debugger.sendCommand("DOM.getDocument", { depth: 0 })) as {
-          root: { nodeId: number };
-        };
-        const { nodeId } = (await wc.debugger.sendCommand("DOM.querySelector", {
-          nodeId: doc.root.nodeId,
-          selector: c.selector,
-        })) as { nodeId: number };
-        if (!nodeId) return null;
-        const { nodes } = (await wc.debugger.sendCommand("Accessibility.getPartialAXTree", {
-          nodeId,
-          fetchRelatives: false,
-        })) as {
-          nodes: {
-            ignored: boolean;
-            ignoredReasons?: { name: string }[];
-            name?: { value?: unknown };
-          }[];
-        };
-        const n = nodes[0];
-        return n
-          ? {
-              ignored: n.ignored,
-              reasons: (n.ignoredReasons ?? []).map((r) => r.name),
-              name: n.name?.value ?? null,
-            }
-          : null;
-      }
+      case "axNode":
+        return await axNodeOf(wc, c.selector);
       case "reload": {
         // From main, as the app's own crash recovery does: the page's location.reload() is a
         // navigation, which the window refuses (will-navigate).
         return await pageBound("reload", c.timeoutMs, false, async () => {
           const loaded = new Promise<void>((r) => wc.once("did-finish-load", () => r()));
           const mounted = mountedAfter(mounts);
+          // as the app's own reloads: the page's extra windows go first (window-host.ts)
+          app.windows.closeAll();
           wc.reload();
           await loaded;
           // The new page starts without keyboard focus in the hidden off-screen window (a shown
@@ -674,6 +959,15 @@ startWindowApp({
           return { ok: true };
         });
       }
+      case "focusMain":
+        // Main gains the focus, as Alt+Tab or a click gives it. The test's main window is
+        // off-screen: its page keeps the focus it was given at launch whatever window the system
+        // focuses after, so it never hears a focus event of its own; it is sent the one the
+        // system sends a shown window (the window layer's current window follows it, open.ts).
+        app.window.focus();
+        wc.focus();
+        await wc.executeJavaScript("window.dispatchEvent(new FocusEvent('focus')), 0");
+        return { ok: true };
       case "crashRenderer":
         // Killed from outside, as the OS or an out-of-memory killer would; forcefullyCrashRenderer
         // hangs here without ever reporting the process gone. Counted as the test's own loss.
@@ -682,6 +976,22 @@ startWindowApp({
         return { ok: true };
       case "rendererPid":
         return wc.getOSProcessId();
+      case "windows":
+        return app.windows.keys();
+      case "allWindows":
+        // every window of the app, extra ones and any the host should have refused
+        return BrowserWindow.getAllWindows().filter((w) => !w.isDestroyed()).length;
+      case "mainThrottling":
+        return wc.getBackgroundThrottling();
+      case "win":
+        return await winStep(c.key, c.op);
+      case "frames":
+        return {
+          painted: framesPainted,
+          bytes: paintedBytes,
+          mainMb: Math.round(process.memoryUsage.rss() / 1048576),
+          peakMainMb,
+        };
       case "quit":
         throw new Error("quit is answered by the app's quit itself");
     }
@@ -699,6 +1009,8 @@ startWindowApp({
         new Promise<void>((sent) => {
           process.send?.({ id: m.id, ...reply, pids: appPids() }, () => sent());
         });
+      // only this quit's notes: an earlier ending (a quit a test turned back) logged its own
+      const notesBefore = app.endingNotes().length;
       app
         .quit((written, error) =>
           answer(
@@ -707,7 +1019,7 @@ startWindowApp({
                   result: {
                     ok: true,
                     written,
-                    notes: app.endingNotes(),
+                    notes: app.endingNotes().slice(notesBefore),
                     windowHides: hides,
                     pids: appPids(),
                   },

@@ -37,6 +37,14 @@ export const FACTS = {
       off: "The sandbox is off.",
     },
   },
+  windowPlace: {
+    about:
+      "Who places the app's windows (main/window-place.ts). Wayland gives apps no global positions, so there a saved x/y is never passed or saved, only the size.",
+    values: {
+      app: "The app places its windows (Windows, X11).",
+      system: "The system places windows; only their size is kept (Wayland).",
+    },
+  },
 } as const satisfies Record<string, { about: string; values: Record<string, string> }>;
 
 export type FactKey = keyof typeof FACTS;
@@ -48,6 +56,7 @@ export type MachineFacts = { readonly [K in FactKey]: FactValue<K> };
 export type Os = MachineFacts["os"];
 export type InstallKind = MachineFacts["install"];
 export type SandboxState = MachineFacts["sandbox"];
+export type WindowPlace = MachineFacts["windowPlace"];
 
 /** A fact named with its value, as `requires` lists it: `"os:windows"`, `"sandbox:off"`. */
 export type FactName = { [K in FactKey]: `${K}:${FactValue<K>}` }[FactKey];
@@ -101,9 +110,9 @@ export const FALLBACK_FACTS: MachineFacts = Object.freeze(
  * shows (#174's command list) run under every profile; the generated doc lists them.
  */
 export const FACT_PROFILES = {
-  windows: { os: "windows", install: "installer", sandbox: "on" },
-  "ubuntu-based": { os: "linux", install: "appimage", sandbox: "off" },
-  "arch-based": { os: "linux", install: "appimage", sandbox: "on" },
+  windows: { os: "windows", install: "installer", sandbox: "on", windowPlace: "app" },
+  "ubuntu-based": { os: "linux", install: "appimage", sandbox: "off", windowPlace: "system" },
+  "arch-based": { os: "linux", install: "appimage", sandbox: "on", windowPlace: "system" },
 } as const satisfies Record<string, MachineFacts>;
 
 export type FactProfile = keyof typeof FACT_PROFILES;
@@ -112,8 +121,9 @@ export type FactProfile = keyof typeof FACT_PROFILES;
 export const PROFILE_ABOUT: Readonly<Record<FactProfile, string>> = {
   windows: "Windows, installed with the installer.",
   "ubuntu-based":
-    "An Ubuntu-based system running the AppImage where the OS blocks the sandbox (Ubuntu 24.04).",
-  "arch-based": "An Arch-based system running the AppImage, sandbox on.",
+    "An Ubuntu-based system running the AppImage where the OS blocks the sandbox (Ubuntu 24.04), on its default GNOME Wayland session.",
+  "arch-based":
+    "An Arch-based system running the AppImage, sandbox on, on a Wayland session (KDE).",
 };
 
 /** The command-line argument main passes the UI window (`additionalArguments`). */

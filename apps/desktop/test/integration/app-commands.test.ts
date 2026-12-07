@@ -6,7 +6,14 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { ANIMATIONS_DONE, type AppHarness, launchApp, press, typeText } from "./app-harness.js";
+import {
+  ANIMATIONS_DONE,
+  type AppHarness,
+  clickOn,
+  launchApp,
+  press,
+  typeText,
+} from "./app-harness.js";
 
 let app: AppHarness | undefined;
 afterEach(async () => {
@@ -102,7 +109,7 @@ describe("commands", () => {
     await runFromPalette(a, "bug");
     await until(
       a,
-      "(document.querySelector('.k-toasts')?.textContent ?? '').includes('Internal error. Details are in the diagnostics folder.')",
+      "(document.querySelector('.k-toasts')?.textContent ?? '').includes('Internal error. Choose “Show Diagnostics Folder” for the details.')",
     );
     expect(await a.ui(`${STATUS}.dataset.count`)).toBe("0");
   });
@@ -388,6 +395,25 @@ describe("commands", () => {
     await until(app, "!document.querySelector('[role=menu]')");
     await open("Help");
     expect(await app.ui(`!!${itemJs("Sandbox Guide")}`)).toBe(facts === "off");
+  });
+
+  it("a second click on a menu's title closes it, and a click after Escape opens it (r3 I3)", async () => {
+    app = await launchApp({ size: [1280, 800] });
+    const file = {
+      js: "[...document.querySelectorAll('.k-menubar-btn')].find(b => b.textContent === 'File')",
+    };
+    const OPEN = "!!document.querySelector('[role=menu][aria-label=File]')";
+    const SHUT = "!document.querySelector('[role=menu]')";
+    await clickOn(app, file);
+    await until(app, OPEN);
+    await clickOn(app, file);
+    await until(app, SHUT);
+    await clickOn(app, file);
+    await until(app, OPEN);
+    press(app, "Escape");
+    await until(app, SHUT);
+    await clickOn(app, file);
+    await until(app, OPEN);
   });
 
   it("a menu item runs its command", async () => {

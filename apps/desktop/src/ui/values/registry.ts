@@ -41,6 +41,7 @@ import {
   getPaletteStage,
   openPaletteAsk,
   type PaletteStage,
+  paletteAsks,
   setOverlay,
   usePaletteStage,
 } from "../commands/overlays.js";
@@ -161,8 +162,8 @@ function removeKind(kind: ValueKind<Any>): void {
   if (kinds.get(kind.id) !== kind) return;
   kinds.delete(kind.id);
   hosts.delete(kind.id);
-  const st = getPaletteStage();
-  if (st.stage === "ask" && st.ask.values.some((v) => v.kindId === kind.id)) setOverlay(null);
+  for (const { windowKey, stage } of paletteAsks())
+    if (stage.ask.values.some((v) => v.kindId === kind.id)) setOverlay(null, { in: windowKey });
 }
 
 function add(kind: ValueKind<Any>): () => void {
@@ -306,10 +307,10 @@ function resolve(st: PaletteStage): ValueRequest | null {
   return value && kind && type ? { kind, type, title: st.ask.title, apply: value.apply } : null;
 }
 
-/** Whether `req` is still what the palette asks for (a newer request replaces it, closing ends
-    it). */
-export function isOpenRequest(req: ValueRequest): boolean {
-  const now = resolve(getPaletteStage());
+/** Whether `req` is still what the palette of the window `windowKey` asks for (a newer request
+    replaces it, closing ends it). */
+export function isOpenRequest(req: ValueRequest, windowKey?: string): boolean {
+  const now = resolve(getPaletteStage(windowKey));
   return now !== null && now.kind.id === req.kind.id && now.apply === req.apply;
 }
 
@@ -317,8 +318,8 @@ export function isOpenRequest(req: ValueRequest): boolean {
  * Whether the palette is in its ask stage with nothing it can ask for (its value's kind or type
  * gone, or never defined): the palette closes such an ask rather than show an empty sheet.
  */
-export function isDeadAsk(): boolean {
-  const st = getPaletteStage();
+export function isDeadAsk(windowKey?: string): boolean {
+  const st = getPaletteStage(windowKey);
   return st.stage === "ask" && resolve(st) === null;
 }
 
@@ -327,8 +328,9 @@ export function getValueRequest(): ValueRequest | null {
   return resolve(getPaletteStage());
 }
 
-/** What the palette asks for while it asks, else null: the asking field renders from this. */
-export function useValueRequest(): ValueRequest | null {
-  const st = usePaletteStage();
+/** What the palette of the window `windowKey` asks for while it asks, else null: the asking
+    field renders from this. */
+export function useValueRequest(windowKey: string): ValueRequest | null {
+  const st = usePaletteStage(windowKey);
   return useMemo(() => resolve(st), [st]);
 }

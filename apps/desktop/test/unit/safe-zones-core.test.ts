@@ -3,6 +3,7 @@
  * spikes/dock-option-a/test-safe.cjs with the same names and numbers (99 checks); the rest covers the
  * format, the tiers and hostile or odd inputs.
  */
+
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
@@ -29,6 +30,7 @@ import {
   type Region,
   ZoneSetSchema,
 } from "../../src/shared/safe-zones/schema.js";
+import { deepFreeze } from "./helpers/deep-freeze.js";
 
 const near = (name: string, got: number, want: number, tol: number) =>
   it(name, () => {
@@ -1409,14 +1411,6 @@ describe("format: user files", () => {
 
 // ---------------------------------------------------------------------------------------------
 // Core: pure, deterministic, any video size.
-
-const deepFreeze = <T>(o: T): T => {
-  if (o && typeof o === "object") {
-    for (const v of Object.values(o)) deepFreeze(v);
-    Object.freeze(o);
-  }
-  return o;
-};
 
 describe("core: pure and deterministic", () => {
   it("never changes its inputs and gives equal results on equal inputs", () => {

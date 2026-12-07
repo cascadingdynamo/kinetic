@@ -3,7 +3,7 @@
  * `<namespace>:<call>` to match the bridge in shared/bridge.ts. Each feature adds its own block here.
  */
 
-import { dirname, isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import {
   createOperationContext,
   type OperationCall,
@@ -51,6 +51,7 @@ import {
   registerTemplate,
   type TemplateDef,
 } from "../shared/templates/index.js";
+import { type WindowDisplay, WindowKeySchema, WindowSpecSchema } from "../shared/windows.js";
 import { type FileIo, REAL_IO } from "./atomic-file.js";
 import { setCloseHeld } from "./close-hold.js";
 import { applyCodeChange, listCodeFiles, readCodeFile } from "./code-files.js";
@@ -78,8 +79,10 @@ import {
   MAX_CORE_VALUE_BYTES,
   MAX_ID_LENGTH,
   MAX_STATE_PATCH_BYTES,
+  PROJECT_PAYLOAD,
   projectPrefProblem,
   type SettingsService,
+  STATE_PATCH,
 } from "./settings.js";
 import {
   DEFAULT_EXPORT_NAME,
@@ -91,6 +94,7 @@ import { listSnapshots, ProjectSnapshots, snapshotsKeptOf } from "./snapshots.js
 import { createProject, takenNames } from "./templates/create-project.js";
 import { CreatesInFlight } from "./templates/creates-in-flight.js";
 import { readNewProjectRequest } from "./templates/request.js";
+import type { WindowHost } from "./window-host.js";
 
 export interface BridgeServices {
   settings: SettingsService;
@@ -99,6 +103,9 @@ export interface BridgeServices {
   settingsNotices?: readonly Notice[] | undefined;
   /** The UI window, for projects opened by the app itself (launch folder, second launch). */
   getWindow?: () => BrowserWindow | undefined;
+  /** The window host (main/window-host.ts): the extra windows the page opens. Without it the
+      `windows:*` calls reject. */
+  windows?: () => WindowHostCalls | undefined;
   /** Reports, and where events from the UI page are written. */
   diagnostics?: Diagnostics | undefined;
   /** Where Output entries from the page are saved (this run's file). */
@@ -131,11 +138,15 @@ export interface BridgeServices {
    * as the one to reopen. `writesDone` resolves once every project write asked for so far has
    * finished (called before and after the ending, so an edit that arrives meanwhile lands before
    * the exit). While it runs, settings writes are
-   * refused. Rejects, with the app still running, if anything couldn't be saved. Without it
+   * refused. Rejects, with the app still running, if anything couldn't be saved; "cancelled",
+   * still running, when a launch turned it back (#147). Without it
    * `app:restart` rejects.
    */
   restart?:
-    | ((open: { project: string | undefined; writesDone: () => Promise<void> }) => Promise<void>)
+    | ((open: {
+        project: string | undefined;
+        writesDone: () => Promise<void>;
+      }) => Promise<"cancelled" | undefined>)
     | undefined;
   /** The file-I/O seam the project writer uses (the real one, or the slow-disk mode's). */
   io?: FileIo | undefined;
@@ -147,6 +158,25 @@ export interface BridgeServices {
       packaged app's `resources` folder. */
   resourceRoot?: string | undefined;
   packaged?: boolean | undefined;
+}
+
+/** What the `windows:*` calls ask of the window host. */
+export type WindowHostCalls = Pick<
+  WindowHost,
+  "prepare" | "close" | "closeHeard" | "focus" | "setKeepOnTop" | "displays" | "setZoom"
+>;
+
+/**
+ * True only for a call from the main frame of the app's own UI window (`win`): the one check of
+ * "is this our page" for every bridge call that needs it. An extra window's page (no preload, so
+ * it cannot call at all), a subframe or any other page is refused.
+ */
+export function isAppPage(
+  e: Pick<IpcMainInvokeEvent | IpcMainEvent, "sender" | "senderFrame">,
+  win: BrowserWindow | undefined,
+): boolean {
+  if (!win || win.isDestroyed()) return false;
+  return e.sender === win.webContents && e.senderFrame === win.webContents.mainFrame;
 }
 
 /** The two file pickers of settings export and import: a path, or null when cancelled. */
@@ -229,6 +259,12 @@ const CHANNELS = [
   "window:isFullScreen",
   "window:setTitle",
   "window:setCloseHeld",
+  "windows:prepare",
+  "windows:close",
+  "windows:closeHeard",
+  "windows:focus",
+  "windows:setKeepOnTop",
+  "windows:displays",
   "clipboard:writeText",
   "library:safeZones",
   "library:showSafeZonesFolder",
@@ -273,10 +309,11 @@ export function checkStatePatch(patch: unknown): Partial<AppState> {
   if (typeof patch !== "object" || patch === null || Array.isArray(patch))
     throw new Error("state:update expects an object");
   for (const key of Object.keys(patch)) {
-    if (key === "version" || !Object.hasOwn(StateSchema.shape, key))
+    // windows: the extra windows' places, which main alone keeps (window-host.ts)
+    if (key === "version" || key === "windows" || !Object.hasOwn(StateSchema.shape, key))
       throw new Error(`state:update: unknown field ${key}`);
   }
-  checkPlainJson(patch, MAX_STATE_PATCH_BYTES, "state:update");
+  checkPlainJson(patch, MAX_STATE_PATCH_BYTES, "state:update", STATE_PATCH);
   return patch as Partial<AppState>;
 }
 const CLIPBOARD_MAX = 1024 * 1024;
@@ -288,12 +325,8 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   const refuseWhileRestarting = (call: string) => {
     if (restarting) throw new Error(`${call}: Kinetic is restarting`);
   };
-  /** True only for a call from the main frame of the app's own UI window. */
-  const fromUi = (e: IpcMainInvokeEvent): boolean => {
-    const win = services.getWindow?.();
-    if (!win || win.isDestroyed()) return false;
-    return e.sender === win.webContents && e.senderFrame === win.webContents.mainFrame;
-  };
+  const fromUi = (e: IpcMainInvokeEvent | IpcMainEvent): boolean =>
+    isAppPage(e, services.getWindow?.());
   const requireUi = (e: IpcMainInvokeEvent, call: string) => {
     if (!fromUi(e)) throw new Error(`${call} is only available to the Kinetic window`);
   };
@@ -338,8 +371,14 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     const path = await pickers.chooseImport(winOf(e));
     if (!path) return { cancelled: true };
     const read = await readImportFile(path);
-    if ("problem" in read) return read;
-    return transfer.plan(read.text);
+    const r = "problem" in read ? read : transfer.plan(read.text);
+    // a file refused for its size or its count is named, as the user picked it
+    if (
+      "problem" in r &&
+      (r.problem.key === "settings.import.tooLarge" || r.problem.key === "settings.import.tooMany")
+    )
+      return { problem: { ...r.problem, file: basename(path) } };
+    return r;
   });
   ipcMain.handle("settings:importApply", async (e, token: unknown) => {
     requireUi(e, "settings:importApply");
@@ -389,6 +428,8 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       throw new Error("window:setZoom expects a number from 0.8 to 2");
     }
     e.sender.setZoomFactor(factor);
+    // zoom is per origin: every window's page zooms, so each window's minimum follows (I6)
+    services.windows?.()?.setZoom(factor);
   });
   // a question is open in the page: the window's close is held (main/close-hold.ts)
   ipcMain.handle("window:setCloseHeld", (e, held: unknown, unsaved: unknown) => {
@@ -412,6 +453,44 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     if (typeof title !== "string") throw new Error("window:setTitle expects a string");
     BrowserWindow.fromWebContents(e.sender)?.setTitle(title.slice(0, 200));
   });
+  // ---- extra windows (ADR 0016, main/window-host.ts) ----
+  // The frame check of the whole window layer: a window opens only for a key prepared here, and
+  // only the main window's main frame may prepare one (Electron's open handler is told no frame).
+  const hostFor = (e: IpcMainInvokeEvent, call: string) => {
+    requireUi(e, call);
+    const host = services.windows?.();
+    if (!host) throw new Error(`${call}: no window host in this run`);
+    return host;
+  };
+  const keyOf = (key: unknown, call: string): string => {
+    const ok = WindowKeySchema.safeParse(key);
+    if (!ok.success) throw new Error(`${call} expects a window key`);
+    return ok.data;
+  };
+  ipcMain.handle("windows:prepare", (e, spec: unknown) => {
+    const host = hostFor(e, "windows:prepare");
+    const ok = WindowSpecSchema.safeParse(spec);
+    if (!ok.success) throw new Error("windows:prepare expects a window spec");
+    host.prepare(ok.data);
+  });
+  ipcMain.handle("windows:close", (e, key: unknown) => {
+    hostFor(e, "windows:close").close(keyOf(key, "windows:close"));
+  });
+  ipcMain.handle("windows:closeHeard", (e, key: unknown) => {
+    hostFor(e, "windows:closeHeard").closeHeard(keyOf(key, "windows:closeHeard"));
+  });
+  ipcMain.handle("windows:focus", (e, key: unknown) => {
+    hostFor(e, "windows:focus").focus(keyOf(key, "windows:focus"));
+  });
+  ipcMain.handle("windows:setKeepOnTop", (e, key: unknown, on: unknown) => {
+    const host = hostFor(e, "windows:setKeepOnTop");
+    const k = keyOf(key, "windows:setKeepOnTop");
+    if (typeof on !== "boolean") throw new Error("windows:setKeepOnTop expects true or false");
+    host.setKeepOnTop(k, on);
+  });
+  ipcMain.handle("windows:displays", (e): WindowDisplay[] =>
+    hostFor(e, "windows:displays").displays(),
+  );
   ipcMain.handle("clipboard:writeText", (e, text: unknown) => {
     requireUi(e, "clipboard:writeText");
     if (typeof text !== "string" || text.length > CLIPBOARD_MAX) {
@@ -453,17 +532,12 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     undefined,
     ["ui", "worker"],
   );
-  const fromUiFrame = (e: IpcMainEvent): boolean => {
-    const win = services.getWindow?.();
-    if (!win || win.isDestroyed()) return false;
-    return e.sender === win.webContents && e.senderFrame === win.webContents.mainFrame;
-  };
   ipcMain.on(DIAGNOSTICS_CHANNEL, (e, msg: unknown) => {
-    if (fromUiFrame(e)) relay.accept(msg, () => false);
+    if (fromUi(e)) relay.accept(msg, () => false);
   });
   // The preview worker's events, passed on by the page: always proc "worker", whatever they say.
   ipcMain.on(DIAGNOSTICS_WORKER_CHANNEL, (e, msg: unknown) => {
-    if (fromUiFrame(e)) relay.accept(asWorker(msg), () => false);
+    if (fromUi(e)) relay.accept(asWorker(msg), () => false);
   });
   let launchSession: LastSession | undefined = services.lastSession;
   ipcMain.handle("diagnostics:lastSession", (e): LastSession => {
@@ -743,7 +817,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   // The page's Preview loaded the open project: its components' prop descriptions (or null when
   // they didn't build), for the operations' component table (spec §4.1).
   ipcMain.on("project:components", (e, dir: unknown, described: unknown) => {
-    if (!fromUiFrame(e)) return;
+    if (!fromUi(e)) return;
     try {
       if (described !== null) checkPlainJson(described, MAX_COMPONENTS_BYTES, "project:components");
     } catch {
@@ -943,6 +1017,10 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     // written where no Undo can take it back (hard rule 3)
     const opened = session;
     const snaps = snapshots;
+    // the component table as the change arrives: the page ran it with the table it had when it
+    // asked, and its messages come in order, so a table published while this waits its turn is
+    // for later changes (review r3 R-m3: one source for the page's run and main's write)
+    const table = components.get();
     const run = projectWrites.then(async () => {
       const s = session;
       if (!opened || s !== opened) return { problem: { key: "project.write.noProject" as const } };
@@ -958,7 +1036,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
         // bytes to put back verbatim only with the very undo batch main issued them with
         issued.exactFor(calls, meta.exact),
         // the ids the page made, so main writes the clip the page shows
-        seededContext(createOperationContext(components.get()), meta.ids ?? []),
+        seededContext(createOperationContext(table), meta.ids ?? []),
         // another program's save it finds is told first; ours is numbered as it is written
         s.writeWatch(),
         // an undo or redo never writes over such a save unasked (the page asks again)
@@ -989,7 +1067,14 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
           ...(r.code ? { code: r.code } : {}),
         });
         // a disk error's code goes with it: the page keeps the change and Output names the code
-        return { problem: r.problem, reason: r.reason, ...(r.code ? { code: r.code } : {}) };
+        // which call, and the operation's own refusal, go to the page for the agent-facing shape
+        return {
+          problem: r.problem,
+          reason: r.reason,
+          ...(r.code ? { code: r.code } : {}),
+          ...(r.at ? { at: r.at } : {}),
+          ...(r.refusal ? { refusal: r.refusal } : {}),
+        };
       }
       // an open (or close) during the write: its undo belongs to no history now (#205), so it is
       // never issued to the project open after it
@@ -1048,7 +1133,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     if (!services.restart) throw new Error("app:restart is not available");
     restarting = true;
     try {
-      await services.restart({
+      return await services.restart({
         project: session?.dir,
         writesDone: async () => {
           let seen: Promise<unknown>;
@@ -1151,11 +1236,12 @@ function batchOf(v: unknown): OperationCall[] {
       throw new Error("project:applyBatch expects calls of { type, payload }");
     return { type: x.type, payload: x.payload ?? null };
   });
-  checkPlainJson(
-    calls.map((c) => c.payload),
-    MAX_BATCH_BYTES,
-    "project:applyBatch",
-  );
+  // each payload by the project's rule (#264): an undo main issued may put back a -0 the file held
+  for (const c of calls)
+    checkPlainJson(c.payload, MAX_BATCH_BYTES, "project:applyBatch", PROJECT_PAYLOAD);
+  const bytes = Buffer.byteLength(JSON.stringify(calls.map((c) => c.payload)), "utf8");
+  if (bytes > MAX_BATCH_BYTES)
+    throw new Error(`project:applyBatch: the value is over ${MAX_BATCH_BYTES / 1024} KiB`);
   return calls;
 }
 

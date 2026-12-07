@@ -5,6 +5,9 @@
  * ids the page sent (`seededContext`), as main does.
  */
 
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { defineComponent, p } from "@kinetic/engine";
 import {
   applyBatchToText,
@@ -144,7 +147,7 @@ describe("history", () => {
     expect(toasts).toHaveLength(1);
     expect(toasts[0]?.tone).toBe("bad");
     expect(toasts[0]?.text).toBe(
-      "Couldn't save the change to project.json. Fix its errors, then try again.",
+      "Couldn't save “Change Project Setting” to project.json. Fix its errors, then try again.",
     );
   });
 
@@ -306,6 +309,52 @@ describe("the optimistic store", () => {
 describe("gestures", () => {
   beforeEach(open);
 
+  it("says whether a gesture is in progress, and tells its listeners when that changes", async () => {
+    const heard = vi.fn();
+    const off = h.subscribeGesture(heard);
+    expect(h.gestureInProgress()).toBe(false);
+    // committed
+    const g = h.beginGesture();
+    expect(h.gestureInProgress()).toBe(true);
+    h.previewGesture(g, [move("c2", 30)]);
+    const done = h.commitGesture(g, { by: "you" });
+    expect(h.gestureInProgress()).toBe(false);
+    await done;
+    // cancelled
+    h.cancelGesture(h.beginGesture());
+    // ended by another change
+    h.beginGesture();
+    await h.applyBatch([move("c2", 25)], { by: "you" });
+    expect(h.gestureInProgress()).toBe(false);
+    // ended by closing the project
+    h.beginGesture();
+    h.clearHistory();
+    expect(h.gestureInProgress()).toBe(false);
+    expect(heard).toHaveBeenCalledTimes(8);
+    off();
+  });
+
+  it("changes the gesture only through setGesture (re-review N1: the Timeline's extent listens)", () => {
+    // A direct `gesture = …` elsewhere would change it without telling subscribeGesture's
+    // listeners, and the Timeline would hold its extent for ever. Comments are left out.
+    const src = readFileSync(
+      join(dirname(fileURLToPath(import.meta.url)), "../../src/ui/history.ts"),
+      "utf8",
+    )
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/\/\/.*$/gm, "");
+    const assigns = [
+      ...src.matchAll(/(?<![\w.$])gesture\s*(?:(?:\?\?|\|\||&&|[-+*/|&])?=(?!=)|\+\+|--)/g),
+    ];
+    expect(assigns).toHaveLength(1);
+    const body = src.slice(src.indexOf("function setGesture("));
+    const end = body.indexOf("\n}\n");
+    expect(end).toBeGreaterThan(0);
+    const at = src.indexOf("function setGesture(");
+    expect(assigns[0]?.index).toBeGreaterThan(at);
+    expect(assigns[0]?.index).toBeLessThan(at + end);
+  });
+
   it("100 previews give one write and one entry", async () => {
     const g = h.beginGesture();
     for (let i = 1; i <= 100; i++) {
@@ -330,6 +379,51 @@ describe("gestures", () => {
     expect(h.historyEntries()).toHaveLength(0);
   });
 
+  it("another batch during a gesture ends it first: the owner hears, the commit writes nothing", async () => {
+    const ended = vi.fn();
+    const g = h.beginGesture({ onCancel: ended });
+    h.previewGesture(g, [move("c1", 40)]);
+    // a key's edit mid-drag (Delete, a nudge): made on the document without the preview
+    await h.applyBatch([move("c2", 25)], { by: "you" });
+    expect(ended).toHaveBeenCalledOnce();
+    expect(clip(shown(), "c1").from).toBe(0);
+    expect(await h.commitGesture(g, { by: "you" })).toBe(false);
+    expect(writes).toBe(1);
+    expect(clip(disk(), "c1").from).toBe(0);
+    expect(clip(disk(), "c2").from).toBe(25);
+    expect(h.historyEntries()).toHaveLength(1);
+    expect(store.useStore.getState().toasts).toEqual([]);
+  });
+
+  it("an undo or redo during a gesture ends it first", async () => {
+    await h.applyBatch([move("c2", 25)], { by: "you" });
+    const ended = vi.fn();
+    const g = h.beginGesture({ onCancel: ended });
+    h.previewGesture(g, [move("c1", 40)]);
+    const undone = h.undo();
+    expect(ended).toHaveBeenCalledOnce();
+    await undone;
+    expect(await h.commitGesture(g, { by: "you" })).toBe(false);
+    expect(clip(disk(), "c1").from).toBe(0);
+    expect(clip(disk(), "c2").from).toBe(20);
+    const g2 = h.beginGesture({ onCancel: ended });
+    h.previewGesture(g2, [move("c1", 40)]);
+    await h.redo();
+    expect(ended).toHaveBeenCalledTimes(2);
+    expect(await h.commitGesture(g2, { by: "you" })).toBe(false);
+    expect(clip(disk(), "c1").from).toBe(0);
+  });
+
+  it("its own commit and cancel don't call the owner back", async () => {
+    const ended = vi.fn();
+    const g = h.beginGesture({ onCancel: ended });
+    h.previewGesture(g, [move("c1", 40)]);
+    await h.commitGesture(g, { by: "you" });
+    const g2 = h.beginGesture({ onCancel: ended });
+    h.cancelGesture(g2);
+    expect(ended).not.toHaveBeenCalled();
+  });
+
   it("nudges on one target within 1 s merge into one entry, each still written", async () => {
     for (const from of [1, 2, 3])
       await h.applyBatch([move("c1", from)], { by: "you", merge: "c1.from" });
@@ -347,6 +441,44 @@ describe("gestures", () => {
     now.mockReturnValue(2001);
     await h.applyBatch([move("c1", 2)], { by: "you", merge: "c1.from" });
     expect(h.historyEntries()).toHaveLength(2);
+  });
+});
+
+describe("what you are editing (Live Checks' grace, #15)", () => {
+  beforeEach(open);
+
+  it("a gesture tells the clips each preview touches, then its end; your change tells its clips", async () => {
+    const seen: unknown[] = [];
+    const off = h.subscribeEditing((e) => seen.push(e));
+    const g = h.beginGesture();
+    h.previewGesture(g, [move("c2", 30)]);
+    h.previewGesture(g, [move("c2", 31), move("c1", 5)]);
+    await h.commitGesture(g, { by: "you" });
+    await h.applyBatch([move("c1", 9)], { by: "you" });
+    off();
+    await h.applyBatch([move("c1", 10)], { by: "you" });
+    expect(seen).toEqual([
+      { kind: "gesture", clips: ["c2"] },
+      { kind: "gesture", clips: ["c1", "c2"] },
+      { kind: "end" },
+      { kind: "change", clips: ["c1"] },
+    ]);
+  });
+
+  it("a cancelled gesture ends too; an agent's change, an undo and a change of no clip tell nothing", async () => {
+    const seen: unknown[] = [];
+    const off = h.subscribeEditing((e) => seen.push(e));
+    const g = h.beginGesture();
+    h.previewGesture(g, [move("c1", 40)]);
+    h.cancelGesture(g);
+    await h.applyBatch([move("c2", 50)], { by: "agent:Claude" });
+    await h.applyOp(set("test.prefs.flag", true), "you");
+    expect(seen).toEqual([{ kind: "gesture", clips: ["c1"] }, { kind: "end" }]);
+    await h.applyBatch([move("c1", 3)], { by: "you" });
+    seen.length = 0;
+    await h.undo();
+    off();
+    expect(seen).toEqual([]);
   });
 });
 
@@ -427,6 +559,33 @@ describe("two tracks", () => {
     expect(clip(disk(), "c1").props.w).toBe(1);
     expect(clip(disk(), "c2").props.w).toBe(2);
     expect(clip(disk(), "c1").from).toBe(40);
+  });
+
+  it("undoToReach is what undoTo undoes: its track back to the entry, and the other track's later changes to the same values", async () => {
+    await h.applyBatch([setW("c1", 5)], { by: "you" });
+    const [first] = h.historyEntries();
+    await h.applyBatch([move("c2", 30)], { by: "agent:test" });
+    await h.applyBatch([setW("c1", 7)], { by: "agent:test" });
+    await h.applyBatch([setW("c2", 6)], { by: "you" });
+    const [, , agentSameValue, mine] = h.historyEntries();
+    const reach = h.undoToReach(first?.id ?? 0);
+    expect([...reach.chosen].sort()).toEqual([first?.id, mine?.id].sort());
+    expect([...reach.others]).toEqual([agentSameValue?.id]);
+    h.setConflictChooser(async () => true);
+    await h.undoTo(first?.id ?? 0);
+    const undone = h
+      .historyEntries()
+      .filter((e) => e.undoneSeq !== undefined)
+      .map((e) => e.id);
+    expect(undone.sort()).toEqual([...reach.chosen, ...reach.others].sort());
+  });
+
+  it("undoToReach is nothing for an undone entry or an unknown id", async () => {
+    await h.applyBatch([setW("c1", 5)], { by: "you" });
+    const [first] = h.historyEntries();
+    await h.undo("you");
+    expect(h.undoToReach(first?.id ?? 0).chosen.size).toBe(0);
+    expect(h.undoToReach(999).chosen.size).toBe(0);
   });
 });
 
@@ -541,9 +700,11 @@ describe("outside edits (plan Task 19)", () => {
   });
 
   it("outside save mid-gesture cancels the gesture and records one outside entry", async () => {
-    const g = h.beginGesture();
+    const ended = vi.fn();
+    const g = h.beginGesture({ onCancel: ended });
     h.previewGesture(g, [set("test.prefs.g", 1)]);
     outside(setPref("test.prefs.o", 1));
+    expect(ended).toHaveBeenCalledOnce();
     expect(await h.commitGesture(g, { by: "you" })).toBe(false);
     expect(calls).toEqual([]);
     expect(h.historyEntries().map((e) => e.by)).toEqual(["outside"]);
@@ -596,7 +757,10 @@ describe("outside edits (plan Task 19)", () => {
     expect(prefs()).toEqual({ "test.prefs.o": 1, "test.prefs.mine": 1 });
   });
 
-  it("your undo of another value doesn't ask about a later outside change", async () => {
+  // #282 fix round 1: the outside change's undo puts its whole document from before back, yours
+  // included, so undoing yours alone would leave that undo putting yours back unasked (or, now,
+  // never possible while yours stays undone): Undo asks, as it does for a later change
+  it("your undo of another value asks about a later outside change: its undo would put yours back", async () => {
     await h.applyOp(set("test.prefs.seed", 0), "you"); // prefs exists: the next touches one key
     await h.applyOp(set("test.prefs.mine", 1), "you");
     outside(setPref("test.prefs.o", 1));
@@ -606,8 +770,8 @@ describe("outside edits (plan Task 19)", () => {
       return false;
     });
     await h.undo();
-    expect(asked).toEqual([]);
-    expect(prefs()).toEqual({ "test.prefs.seed": 0, "test.prefs.o": 1 });
+    expect(asked).toHaveLength(1);
+    expect(prefs()).toEqual({ "test.prefs.seed": 0, "test.prefs.mine": 1, "test.prefs.o": 1 });
   });
 
   it("an outside change's redo is refused once you changed anything since its undo", async () => {
@@ -701,7 +865,7 @@ describe("what an undo writes decides its conflicts (fix round 1)", () => {
     await h.redo("you");
     expect(disk().tracks.find((t) => t.id === "t1")?.clips).toHaveLength(3);
     expect(store.useStore.getState().toasts.at(-1)?.text).toBe(
-      "Couldn't redo: the same values changed after the undo",
+      "Couldn't redo “Remove Track”: undo test's “Add Clip” first",
     );
   });
 
@@ -727,7 +891,8 @@ describe("what an undo writes decides its conflicts (fix round 1)", () => {
       draw: () => {},
     });
     table = new Map([["Box", Box]]);
-    h.setPageComponents(table);
+    // the same module instance the history reads (the modules were reset for this test)
+    (await import("../../src/ui/page-components.js")).setPageComponents(table);
     openWith((c) => {
       c.component = "Box";
       c.props = { o: { a: 1, b: 1 } };
@@ -744,16 +909,18 @@ describe("what an undo writes decides its conflicts (fix round 1)", () => {
     expect((clip(disk(), "c1").props as Record<string, unknown>).o).toEqual({ a: 2, b: 5 });
   });
 
-  it("a nudge, the agent's change of the same value, a nudge: no merge, and Ctrl+Z asks at the first", async () => {
+  it("a nudge, the agent's move of the same clip, a nudge: no merge, and Ctrl+Z at the first follows the agent's move (#282)", async () => {
     await h.applyBatch([move("c1", 1)], { by: "you", merge: "c1.from" });
     await h.applyBatch([move("c1", 5)], { by: "agent:test" });
     await h.applyBatch([move("c1", 6)], { by: "you", merge: "c1.from" });
     expect(h.historyEntries().map((e) => e.by)).toEqual(["you", "agent:test", "you"]);
     await h.undo("you");
     expect(clip(disk(), "c1").from).toBe(5);
+    // moves add up: your first nudge (+1) goes, the agent's (+4) stays, no question
     const asked = ask();
     await h.undo("you");
-    expect(asked).toHaveBeenCalledTimes(1);
+    expect(asked).not.toHaveBeenCalled();
+    expect(clip(disk(), "c1").from).toBe(4);
   });
 
   it("merging is timed from when each change was asked, not answered", async () => {
@@ -846,4 +1013,445 @@ describe("the optimistic view never waits for an answer (fix round 1)", () => {
     await h.commitGesture(g, { by: "you" });
     expect(disk().tracks[0]?.clips[2]?.id).toBe(first);
   });
+});
+
+describe("applyBatchResult: a batch that answers the shared shapes (Task 30)", () => {
+  beforeEach(open);
+  const toasts = () => store.useStore.getState().toasts;
+
+  it("answers the ChangeResult of a written change, recorded as its author", async () => {
+    const r = await h.applyBatchResult([move("c1", 50)], { by: "extension:ext" });
+    expect(r).toMatchObject({
+      ok: true,
+      result: { applied: 1, changed: [{ id: "c1", name: "c1" }], created: [] },
+    });
+    expect(clip(disk(), "c1").from).toBe(50);
+    expect(h.historyEntries().map((e) => [e.by, e.track])).toEqual([["extension:ext", "you"]]);
+  });
+
+  it("names what it created, with the ids main wrote", async () => {
+    const r = await h.applyBatchResult(
+      [
+        {
+          type: "addClip",
+          payload: { track: "t1", clip: { component: "Rect", from: 100, duration: 5, props: {} } },
+        },
+      ],
+      { by: "extension:ext" },
+    );
+    if (!r.ok) throw new Error(r.refusal.message);
+    const made = r.result.created.map((x) => x.id);
+    expect(made).toHaveLength(1);
+    expect(disk().tracks[0]?.clips.map((c) => c.id)).toContain(made[0]);
+  });
+
+  it("a change refused on the page never reaches main: its refusal, no toast, no entry", async () => {
+    const r = await h.applyBatchResult([move("nope", 5)], { by: "extension:ext" });
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.refusal.code).toBe("clip.notFound");
+    expect(calls).toEqual([]);
+    expect(toasts()).toEqual([]);
+    expect(h.historyEntries()).toHaveLength(0);
+    expect(clip(shown(), "c1").from).toBe(0);
+  });
+
+  it("in a batch, the refusal says which call (from 0)", async () => {
+    const r = await h.applyBatchResult([move("c1", 50), move("nope", 5)], {
+      by: "extension:ext",
+    });
+    expect(r).toMatchObject({ ok: false, refusal: { code: "clip.notFound", index: 1 } });
+    if (!r.ok) expect(r.refusal.message).toMatch(/^Change 2 of 2 \(moveClip\)/);
+    expect(clip(shown(), "c1").from).toBe(0);
+  });
+
+  it("main's refusal: its key as the code and its reason as the message", async () => {
+    refuseNext = { key: "project.write.hasErrors" };
+    const r = await h.applyBatchResult([move("c1", 50)], { by: "extension:ext" });
+    expect(r).toEqual({
+      ok: false,
+      refusal: { code: "project.write.hasErrors", message: "refused for the test" },
+    });
+    expect(clip(shown(), "c1").from).toBe(0);
+  });
+
+  it("a batch that changes nothing: applied, nothing to verify, no entry", async () => {
+    const r = await h.applyBatchResult([move("c1", 0)], { by: "extension:ext" });
+    expect(r).toMatchObject({
+      ok: true,
+      result: { applied: 1, changed: [], verify: { kind: "none" } },
+    });
+    expect(h.historyEntries()).toHaveLength(0);
+  });
+
+  it("a change the disk kept unsaved still answers its result", async () => {
+    refuseNext = { key: "project.write.diskFull" };
+    const r = await h.applyBatchResult([move("c1", 50)], { by: "extension:ext" });
+    expect(r).toMatchObject({ ok: true, result: { changed: [{ id: "c1" }] } });
+    expect(h.unsavedCount()).toBe(1);
+  });
+});
+
+describe("the conflict question names both edits (copy round, release 3)", () => {
+  /** DOC with c1 named "Title", opened. */
+  function openNamed() {
+    const d = structuredClone(DOC) as unknown as { tracks: { clips: Record<string, unknown>[] }[] };
+    const c1 = d.tracks[0]?.clips[0] as Record<string, unknown>;
+    c1.name = "Title";
+    file = `${JSON.stringify(d, null, 2)}\n`;
+    h.gatePayload(payload({ reason: "open", writes: 0 }), deliver);
+  }
+  const opacity = (value: number): OperationCall => ({
+    type: "setProp",
+    payload: { clip: "c1", path: ["transform", "opacity"], value },
+  });
+  /** The question Undo asks (`track`), as the dialog shows it; Cancel answers it. */
+  async function question(track: "you" | "others") {
+    const { conflictQuestion } = await import("../../src/ui/commands/defaults.js");
+    let asked: ReturnType<typeof conflictQuestion> | undefined;
+    h.setConflictChooser(async (c) => {
+      asked = conflictQuestion(c, shown());
+      return false;
+    });
+    await h.undo(track);
+    return asked;
+  }
+  beforeEach(openNamed);
+
+  it("yours, then an agent's: the title names both, the body who changed what after whom", async () => {
+    await h.applyOp(opacity(0.5), "you");
+    await h.applyOp(opacity(0.2), "agent:Claude");
+    expect(await question("you")).toEqual({
+      title: "Undo “Change Opacity” and Claude's “Change Opacity”?",
+      body: "Claude changed Opacity of “Title” after you. Undoing yours also undoes Claude's.",
+      action: "Undo Both",
+      cancel: "Cancel",
+    });
+  });
+
+  it("an agent's, then yours: Undo Agent Change names the agent's first", async () => {
+    await h.applyOp(opacity(0.5), "agent:Claude");
+    await h.applyOp(opacity(0.2), "you");
+    expect(await question("others")).toEqual({
+      title: "Undo Claude's “Change Opacity” and your “Change Opacity”?",
+      body: "You changed Opacity of “Title” after Claude. Undoing Claude's also undoes yours.",
+      action: "Undo Both",
+      cancel: "Cancel",
+    });
+  });
+
+  it("three changes: the title counts the later ones, the button all of them", async () => {
+    await h.applyOp(opacity(0.5), "you");
+    await h.applyOp(opacity(0.2), "agent:Claude");
+    await h.applyOp(setW("c1", 7), "agent:Claude");
+    await h.applyOp(opacity(0.3), "agent:Claude");
+    const q = await question("you");
+    expect(q?.title).toBe("Undo “Change Opacity” and 2 later changes?");
+    expect(q?.body).toBe(
+      "Claude changed Opacity of “Title” after you. Undoing yours also undoes Claude's.",
+    );
+    expect(q?.action).toBe("Undo All 3");
+  });
+
+  it("another program's save after yours: named as another program", async () => {
+    await h.applyOp(opacity(0.5), "you");
+    const before = JSON.parse(file) as Record<string, unknown>;
+    const doc = structuredClone(before) as unknown as Doc;
+    (clip(doc, "c1") as Record<string, unknown>).transform = { opacity: 0.9 };
+    file = `${JSON.stringify(doc, null, 2)}\n`;
+    writes++;
+    h.recordOutside({
+      write: writes,
+      inverse: [{ type: "replaceDocument", payload: { doc: before } }],
+      touched: [{ clip: "c1", path: ["transform", "opacity"] }],
+      exact: { before: "a".repeat(64), after: "b".repeat(64) },
+    });
+    expect(await question("you")).toEqual({
+      title: "Undo “Change Opacity” and another program's save?",
+      body: "Another program saved Opacity of “Title” to project.json after you. Undoing yours also undoes its save.",
+      action: "Undo Both",
+      cancel: "Cancel",
+    });
+  });
+
+  /** An agent's change made as `kinetic apply` makes it: another process writes project.json
+      and notes the agent, so the page records it with no calls, by what it touched. */
+  function agentSaves(by: `agent:${string}`, opacityValue: number) {
+    const before = JSON.parse(file) as Record<string, unknown>;
+    const doc = structuredClone(before) as unknown as Doc;
+    (clip(doc, "c1") as Record<string, unknown>).transform = { opacity: opacityValue };
+    file = `${JSON.stringify(doc, null, 2)}\n`;
+    writes++;
+    h.recordOutside({
+      write: writes,
+      by,
+      inverse: [{ type: "replaceDocument", payload: { doc: before } }],
+      touched: [{ clip: "c1", path: ["transform", "opacity"] }],
+      exact: { before: "a".repeat(64), after: "b".repeat(64) },
+    });
+  }
+
+  it("an agent's kinetic apply after yours, with no label: named by the value it changed (fix 1: C1)", async () => {
+    await h.applyOp(opacity(0.5), "you");
+    agentSaves("agent:Claude", 0.9);
+    expect(await question("you")).toEqual({
+      title: "Undo “Change Opacity” and Claude's “Change Opacity”?",
+      body: "Claude changed Opacity of “Title” after you. Undoing yours also undoes Claude's.",
+      action: "Undo Both",
+      cancel: "Cancel",
+    });
+  });
+
+  it("Undo Agent Change on a kinetic apply you changed after names both (fix 1: C1)", async () => {
+    agentSaves("agent:Claude", 0.9);
+    await h.applyOp(opacity(0.2), "you");
+    expect(await question("others")).toEqual({
+      title: "Undo Claude's “Change Opacity” and your “Change Opacity”?",
+      body: "You changed Opacity of “Title” after Claude. Undoing Claude's also undoes yours.",
+      action: "Undo Both",
+      cancel: "Cancel",
+    });
+  });
+
+  it("kinetic apply without --as is an unnamed agent: no command name in a sentence (fix 1: I3)", async () => {
+    await h.applyOp(opacity(0.5), "you");
+    agentSaves("agent:kinetic apply", 0.9);
+    expect(await question("you")).toEqual({
+      title: "Undo “Change Opacity” and the agent's “Change Opacity”?",
+      body: "An agent changed Opacity of “Title” after you. Undoing yours also undoes the agent's.",
+      action: "Undo Both",
+      cancel: "Cancel",
+    });
+  });
+
+  it("an unnamed agent's change first, then yours (fix 1: I3)", async () => {
+    agentSaves("agent:kinetic apply", 0.9);
+    await h.applyOp(opacity(0.2), "you");
+    expect(await question("others")).toEqual({
+      title: "Undo the agent's “Change Opacity” and your “Change Opacity”?",
+      body: "You changed Opacity of “Title” after an agent did. Undoing the agent's also undoes yours.",
+      action: "Undo Both",
+      cancel: "Cancel",
+    });
+  });
+
+  it("a Redo a kinetic apply blocks names the agent's change by its value (fix 1: C1, I3)", async () => {
+    await h.applyOp(opacity(0.5), "you");
+    await h.undo("you");
+    agentSaves("agent:Claude", 0.9);
+    await h.redo("you");
+    expect(store.useStore.getState().toasts.at(-1)?.text).toBe(
+      "Couldn't redo “Change Opacity”: undo Claude's “Change Opacity” first",
+    );
+  });
+
+  it("a Redo an unnamed agent's kinetic apply blocks says the agent's (fix 1: I3)", async () => {
+    await h.applyOp(opacity(0.5), "you");
+    await h.undo("you");
+    agentSaves("agent:kinetic apply", 0.8);
+    await h.redo("you");
+    expect(store.useStore.getState().toasts.at(-1)?.text).toBe(
+      "Couldn't redo “Change Opacity”: undo the agent's “Change Opacity” first",
+    );
+  });
+
+  it("you change Logo's width, Claude's kinetic apply removes Logo: named from before, no nested quotes (re-review N1)", async () => {
+    const d = structuredClone(DOC) as unknown as Doc;
+    (clip(d, "c1") as Record<string, unknown>).name = "Logo";
+    file = `${JSON.stringify(d, null, 2)}\n`;
+    h.gatePayload(payload({ reason: "open", writes: 0 }), deliver);
+    await h.applyOp(setW("c1", 7), "you");
+    // Claude deletes the Logo from another process; main tells the save, then the reload
+    const before = JSON.parse(file) as Record<string, unknown>;
+    const after = structuredClone(before) as unknown as Doc;
+    after.tracks[0]!.clips = after.tracks[0]!.clips.filter((c) => c.id !== "c1");
+    file = `${JSON.stringify(after, null, 2)}\n`;
+    writes++;
+    const r = applyBatchToText(
+      JSON.stringify(before),
+      [{ type: "replaceDocument", payload: { doc: after } }],
+      createOperationContext(),
+    );
+    if ("problem" in r) throw new Error(r.problem);
+    h.recordOutside({
+      write: writes,
+      by: "agent:Claude",
+      inverse: [{ type: "replaceDocument", payload: { doc: before } }],
+      touched: r.touched,
+      exact: { before: "a".repeat(64), after: "b".repeat(64) },
+    });
+    h.gatePayload(payload(), deliver);
+    expect(clip(shown(), "c1")).toBeUndefined();
+    const { historyRows } = await import("../../src/ui/panels/history/history-view.js");
+    const { pageNames } = await import("../../src/ui/page-names.js");
+    expect(historyRows(h.historyEntries(), pageNames()).map((row) => row.name)).toEqual([
+      "Remove Clip Logo",
+      "Change Width",
+    ]);
+    expect(await question("you")).toEqual({
+      title: "Undo “Change Width” and Claude's “Remove Clip Logo”?",
+      body: "Claude removed Clip “Logo” after you. Undoing yours also undoes Claude's.",
+      action: "Undo Both",
+      cancel: "Cancel",
+    });
+  });
+
+  it("the History renders again when the component table arrives: rows name props by its titles (re-review N1)", async () => {
+    const pc = await import("../../src/ui/page-components.js");
+    const heard = vi.fn();
+    const off = h.subscribeHistory(heard);
+    pc.setPageComponents(new Map());
+    expect(heard).toHaveBeenCalledTimes(1);
+    pc.setPageComponents(pc.pageComponents());
+    expect(heard).toHaveBeenCalledTimes(1);
+    off();
+  });
+
+  it("your earlier row keeps the removed clip's titles when an agent removes it in Kinetic (re-review N1)", async () => {
+    await h.applyOp(setW("c1", 7), "you");
+    await h.applyOp({ type: "removeClip", payload: { clip: "c1" } }, "agent:Claude");
+    const { historyRows } = await import("../../src/ui/panels/history/history-view.js");
+    const { pageNames } = await import("../../src/ui/page-names.js");
+    expect(historyRows(h.historyEntries(), pageNames()).map((row) => row.name)).toEqual([
+      "Remove Clip Title",
+      "Change Width",
+    ]);
+  });
+
+  /** Claude's `kinetic apply` from another process: `edit` changes a copy of the file's
+      document; main tells the save (touched as main works it out), then the reload arrives. */
+  function claudeSaves(edit: (d: Doc) => void) {
+    const before = JSON.parse(file) as Record<string, unknown>;
+    const after = structuredClone(before) as unknown as Doc;
+    edit(after);
+    file = `${JSON.stringify(after, null, 2)}\n`;
+    writes++;
+    const r = applyBatchToText(
+      JSON.stringify(before),
+      [{ type: "replaceDocument", payload: { doc: after } }],
+      createOperationContext(),
+    );
+    if ("problem" in r) throw new Error(r.problem);
+    h.recordOutside({
+      write: writes,
+      by: "agent:Claude",
+      inverse: [{ type: "replaceDocument", payload: { doc: before } }],
+      touched: r.touched,
+      exact: { before: "a".repeat(64), after: "b".repeat(64) },
+    });
+    h.gatePayload(payload(), deliver);
+  }
+  const rows = async () => {
+    const { historyRows } = await import("../../src/ui/panels/history/history-view.js");
+    const { pageNames } = await import("../../src/ui/page-names.js");
+    return historyRows(h.historyEntries(), pageNames()).map((row) => row.name);
+  };
+  const removeC1: OperationCall = { type: "removeClip", payload: { clip: "c1" } };
+
+  it("an agent removes the clip in Kinetic: its row names it, the body says removed (fix 3: m2, m3)", async () => {
+    await h.applyOp(setW("c1", 7), "you");
+    await h.applyOp(removeC1, "agent:Claude");
+    expect(await rows()).toEqual(["Remove Clip Title", "Change Width"]);
+    expect(await question("you")).toEqual({
+      title: "Undo “Change Width” and Claude's “Remove Clip Title”?",
+      body: "Claude removed Clip “Title” after you. Undoing yours also undoes Claude's.",
+      action: "Undo Both",
+      cancel: "Cancel",
+    });
+  });
+
+  it("you remove the clip after an agent changed it: Undo Agent Change says you removed it (fix 3: m2)", async () => {
+    await h.applyOp(setW("c1", 7), "agent:Claude");
+    await h.applyOp(removeC1, "you");
+    expect(await question("others")).toEqual({
+      title: "Undo Claude's “Change Width” and your “Remove Clip Title”?",
+      body: "You removed Clip “Title” after Claude. Undoing Claude's also undoes yours.",
+      action: "Undo Both",
+      cancel: "Cancel",
+    });
+  });
+
+  it("Claude's save adds back the clip you removed: the body says added (fix 3: m2)", async () => {
+    const removed = clip(disk(), "c1");
+    await h.applyOp(removeC1, "you");
+    claudeSaves((d) => {
+      d.tracks[0]!.clips.unshift(structuredClone(removed));
+    });
+    expect(await rows()).toEqual(["Add Clip Title", "Remove Clip Title"]);
+    expect(await question("you")).toEqual({
+      title: "Undo “Remove Clip Title” and Claude's “Add Clip Title”?",
+      body: "Claude added Clip “Title” after you. Undoing yours also undoes Claude's.",
+      action: "Undo Both",
+      cancel: "Cancel",
+    });
+  });
+
+  it("a later change that renamed the clip: row and body use the name from the time of the change (fix 3: m4)", async () => {
+    await h.applyOp(opacity(0.5), "you");
+    claudeSaves((d) => {
+      const c = clip(d, "c1") as Record<string, unknown>;
+      c.name = "Banner";
+      c.transform = { opacity: 0.9 };
+    });
+    expect(await rows()).toEqual(["Change Clip Title", "Change Opacity"]);
+    expect(await question("you")).toEqual({
+      title: "Undo “Change Opacity” and Claude's “Change Clip Title”?",
+      body: "Claude changed Opacity of “Title” after you. Undoing yours also undoes Claude's.",
+      action: "Undo Both",
+      cancel: "Cancel",
+    });
+  });
+
+  it("an entry's naming data holds only the clips it names, in Kinetic and from another process (fix 3: S1)", async () => {
+    await h.applyOp(setW("c1", 7), "you");
+    claudeSaves((d) => {
+      (clip(d, "c1") as Record<string, unknown>).transform = { opacity: 0.9 };
+    });
+    await h.applyOp(removeC1, "agent:Claude");
+    const kept = h.historyEntries().map((e) => JSON.stringify(e.before ?? null));
+    expect(kept).toHaveLength(3);
+    for (const k of kept) {
+      expect(k).toContain('"c1"');
+      expect(k).toContain('"Title"');
+      expect(k).not.toContain('"c2"');
+      expect(k).not.toContain('"props"');
+    }
+  });
+
+  it("a Redo the other track blocks names both changes", async () => {
+    await h.applyOp(opacity(0.5), "you");
+    await h.undo("you");
+    await h.applyOp(opacity(0.2), "agent:Claude");
+    await h.redo("you");
+    expect(store.useStore.getState().toasts.at(-1)?.text).toBe(
+      "Couldn't redo “Change Opacity”: undo Claude's “Change Opacity” first",
+    );
+  });
+});
+
+describe("History naming data stays bounded (fix 3: S1)", () => {
+  it("1,000 entries on a large project keep a few hundred bytes each, not the document", async () => {
+    const d = structuredClone(DOC) as unknown as Doc;
+    const big = "x".repeat(1500);
+    d.tracks[0]!.clips = Array.from({ length: 20 }, (_, i) => ({
+      id: `c${i}`,
+      component: "Rect",
+      from: i * 10,
+      duration: 10,
+      props: { w: 1, h: 1, note: big } as never,
+    }));
+    file = `${JSON.stringify(d, null, 2)}\n`;
+    h.gatePayload(payload({ reason: "open", writes: 0 }), deliver);
+    expect(file.length).toBeGreaterThan(25_000);
+    for (let i = 0; i < 1000; i++) {
+      await h.applyOp(setW(`c${i % 20}`, i + 2), "you");
+      // main's reload after each write: a fresh document, sharing nothing with the last
+      if (i % 10 === 9) h.gatePayload(payload(), deliver);
+    }
+    const sizes = h.historyEntries().map((e) => JSON.stringify(e.before ?? null).length);
+    expect(sizes).toHaveLength(1000);
+    expect(Math.max(...sizes)).toBeLessThan(300);
+    expect(sizes.reduce((a, b) => a + b, 0)).toBeLessThan(300_000);
+    // 1,000 writes through the real history take seconds; a slow CI disk or Windows runner more
+  }, 30_000);
 });

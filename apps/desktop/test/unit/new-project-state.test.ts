@@ -90,9 +90,10 @@ describe("the name", () => {
   it("gives the name check's error, before taken", () => {
     expect(nameError(setName(start(), "  "))).toBe(t("newProject.error.empty"));
     expect(nameError(setName(start(), "a/b"))).toBe(t("newProject.error.badChars"));
-    expect(nameError(setName(start(), "nul"))).toBe(t("newProject.error.reserved"));
+    expect(nameError(setName(start(), "nul"))).toBe("Windows reserves “nul” for a device.");
     expect(nameError(setName(start(), "x."))).toBe(t("newProject.error.trailing"));
     expect(nameError(setName(start(), "x".repeat(101)))).toBe(t("newProject.error.tooLong"));
+    expect(nameError(setName(start(), "😀".repeat(80)))).toBe(t("newProject.error.tooLong"));
     expect(nameError(start())).toBeNull();
   });
 
@@ -169,10 +170,16 @@ describe("the folder", () => {
 
 describe("a create that failed", () => {
   it("says each reason but taken in its own words", () => {
-    expect(reasonMessage("io")).toBe(t("newProject.error.io"));
-    expect(reasonMessage("badName")).toBe(t("newProject.error.badName"));
-    expect(reasonMessage("badSize")).toBe(t("newProject.error.badSize"));
-    expect(reasonMessage("noTemplate")).toBe(t("newProject.error.noTemplate"));
+    expect(reasonMessage("io", "Intro")).toBe("Couldn't make the folder “Intro”.");
+    expect(reasonMessage("io", "My Intro")).toBe("Couldn't make the folder “My Intro”.");
+    // no name to give (fix 1: M8): never "the folder ."
+    expect(reasonMessage("io", "")).toBe("Couldn't make the project folder.");
+    expect(reasonMessage("badName", "")).toBe("Couldn't make the project folder.");
+    expect(reasonMessage("badName", "Intro")).toBe(
+      t("newProject.error.badName", { folder: "Intro" }),
+    );
+    expect(reasonMessage("badSize", "Intro")).toBe(t("newProject.error.badSize"));
+    expect(reasonMessage("noTemplate", "Intro")).toBe(t("newProject.error.noTemplate"));
   });
 });
 

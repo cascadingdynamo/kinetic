@@ -25,9 +25,23 @@ export async function flushStores(
   boundMs: number = FLUSH_WAIT_MS,
   /** The file steps under way (`traceIo`), named in the log when the bound passes. */
   running?: () => unknown,
+  /** The shown bound, in a quit's hidden wait (#182): writes still running then are logged (with
+      the steps under way) and waited for on, up to `boundMs`. */
+  lateAfterMs?: number,
 ): Promise<boolean> {
   let bound: ReturnType<typeof setTimeout> | undefined;
+  let late: ReturnType<typeof setTimeout> | undefined;
   try {
+    if (lateAfterMs !== undefined && lateAfterMs < boundMs)
+      late = setTimeout(
+        () =>
+          log("Settings writes outlived the shown bound: waiting on, hidden", {
+            waitedMs: lateAfterMs,
+            hiddenBoundMs: boundMs,
+            ...(running ? { running: running() } : {}),
+          }),
+        lateAfterMs,
+      );
     const ended = await Promise.race([
       Promise.all(waits.map((w) => w())).then(() => true),
       new Promise<false>((r) => {
@@ -45,6 +59,7 @@ export async function flushStores(
     return false;
   } finally {
     clearTimeout(bound);
+    clearTimeout(late);
   }
 }
 
@@ -70,9 +85,38 @@ export const PREFS_FOLDER_STEPS = 5 + 3;
  *   indexer holds the new file (`RENAME_RETRY_MS`, about 2 s), so 2 x 2050 ms more (#165).
  * Never a fixed number in one step and another in the next.
  */
-export function flushBoundMs(slowMs: number, platform: NodeJS.Platform = process.platform): number {
+export function flushBoundMs(
+  slowMs: number,
+  platform: NodeJS.Platform = process.platform,
+  /** The base the owed steps go on: `FLUSH_WAIT_MS`, or `HIDDEN_WAIT_MS` (`hiddenWaitBoundMs`). */
+  baseMs: number = FLUSH_WAIT_MS,
+): number {
   const retries = platform === "win32" ? WRITES_AT_QUIT * RENAME_RETRY_TOTAL_MS : 0;
-  return FLUSH_WAIT_MS + (WRITES_AT_QUIT * STEPS_PER_WRITE + PREFS_FOLDER_STEPS) * slowMs + retries;
+  return baseMs + (WRITES_AT_QUIT * STEPS_PER_WRITE + PREFS_FOLDER_STEPS) * slowMs + retries;
+}
+
+/**
+ * The base of a quit's hidden wait (#182): once the page has saved and the window is hidden,
+ * nothing frozen is on screen, so a write still running may take this long before the quit gives
+ * up on it (and its change is lost). GitHub's Windows runners showed a single small write take
+ * 12.9 s (#165); a user's disk under a scan can do the same.
+ */
+export const HIDDEN_WAIT_MS = 60_000;
+
+/** The hidden wait's base in the integration tests (the test driver passes it): their runner's
+    timeouts are 60 s, and a test's quit must end, by name, before them (the harness's hang
+    guards). Still above the 12.9 s write stall the Windows runners showed (#165). */
+export const TEST_HIDDEN_WAIT_MS = 15_000;
+
+/** The writes' bound in a quit's hidden wait: the one rule (`flushBoundMs`) on `HIDDEN_WAIT_MS`.
+    The process exits as soon as the writes land; it waits this long only for one still running. */
+export function hiddenWaitBoundMs(
+  slowMs: number,
+  platform: NodeJS.Platform = process.platform,
+  /** `HIDDEN_WAIT_MS`, or `TEST_HIDDEN_WAIT_MS` under the test driver. */
+  baseMs: number = HIDDEN_WAIT_MS,
+): number {
+  return flushBoundMs(slowMs, platform, baseMs);
 }
 
 /** The longest a busy rename is retried (`RENAME_RETRY_MS` in all). */
@@ -82,14 +126,20 @@ const RENAME_RETRY_TOTAL_MS = RENAME_RETRY_MS.reduce((a, b) => a + b, 0);
     writes share (`makeEndRun`, end-run.ts). The log isn't on the slowed disk. */
 export const LOG_SLICE_MS = 2000;
 
-/** The whole ending's bound: the one deadline (`flushBoundMs`) the page's saves and the writes
-    share, the writes' floor of half a bound past it when the page took all of it, then the log's
-    slice (a hang guard waiting for a quit uses it). */
+/** The whole ending's bound (a hang guard waiting for a quit uses it): the shown deadline
+    (`flushBoundMs`), which the page may take all of to hand its saves to main, then a quit's
+    hidden wait for the writes (`hiddenWaitBoundMs`), then the log's slice. A restart's ending
+    (the writes' floor of half a bound past the deadline) is shorter. */
 export function endingBoundMs(
   slowMs: number,
   platform: NodeJS.Platform = process.platform,
+  hiddenBaseMs: number = HIDDEN_WAIT_MS,
 ): number {
-  return flushBoundMs(slowMs, platform) * 1.5 + LOG_SLICE_MS;
+  return (
+    flushBoundMs(slowMs, platform) +
+    hiddenWaitBoundMs(slowMs, platform, hiddenBaseMs) +
+    LOG_SLICE_MS
+  );
 }
 
 /**
@@ -109,13 +159,15 @@ export async function finishQuitWrites(o: {
   saveRest?: () => void;
   /** The file steps under way (`traceIo`), for the log when the bound passes. */
   running?: () => unknown;
+  /** A quit's hidden wait: the shown bound (`flushStores`' `lateAfterMs`). */
+  lateAfterMs?: number;
 }): Promise<boolean> {
   try {
     o.saveBounds();
   } catch (e) {
     o.log("Could not save the window's bounds at quit", { error: String(e) });
   }
-  const landed = await flushStores(o.waits, o.log, o.boundMs, o.running);
+  const landed = await flushStores(o.waits, o.log, o.boundMs, o.running, o.lateAfterMs);
   if (!landed || o.strict !== true || !o.saveRest) return landed;
   try {
     o.saveRest();

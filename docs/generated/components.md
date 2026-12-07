@@ -17,55 +17,57 @@ What `draw(ctx, props, time, h)` gets as `time` (see [writing components](../gui
 
 # Built-in components
 
+Title, unit and description are each prop's words: the Inspector's label and tooltip, and what agents read ([ax.md](../guide/ax.md#prop-and-modifier-words)).
+
 ## Caption
 
-| Prop | Kind | Default | Limits | Animatable |
-|---|---|---|---|---|
-| text | text | `"Caption"` | - | no |
-| font | asset | (none) | font asset | yes |
-| size | number | `48` | min 1 | yes |
-| color | color | `"#ffffff"` | - | yes |
-| boxColor | color | `"#000000cc"` | - | yes |
-| padding | number | `16` | min 0 | yes |
-| y | number | `0` | - | yes |
+| Prop | Title | Kind | Unit | Default | Limits | Animatable | Description |
+|---|---|---|---|---|---|---|---|
+| text | Text | text | - | `"Caption"` | - | no | The words shown, on one line. |
+| font | Font | asset | - | (none) | font asset | yes | The font the words are set in, from the project's assets. |
+| size | Size | number | pixels | `48` | min 1 | yes | How tall the letters are. |
+| color | Text Color | color | - | `"#ffffff"` | - | yes | The words are drawn over the Box Color. |
+| boxColor | Box Color | color | - | `"#000000cc"` | - | yes | The color of the box behind the words. |
+| padding | Padding | number | pixels | `16` | min 0 | yes | The space between the words and the edge of the box. |
+| y | Offset Y | number | pixels | `0` | - | yes | How far below the frame's center the caption sits; negative moves it up. |
 
 ## Gradient
 
-| Prop | Kind | Default | Limits | Animatable |
-|---|---|---|---|---|
-| from | color | `"#000000"` | - | yes |
-| to | color | `"#ffffff"` | - | yes |
-| angle | number | `180` | - | yes |
+| Prop | Title | Kind | Unit | Default | Limits | Animatable | Description |
+|---|---|---|---|---|---|---|---|
+| from | Start Color | color | - | `"#000000"` | - | yes | The color at the edge the Angle points away from. |
+| to | End Color | color | - | `"#ffffff"` | - | yes | The color at the edge the Angle points toward. |
+| angle | Angle | number | degrees | `180` | - | yes | Which way the gradient runs: 0 is up, 90 is right, 180 is down. |
 
 ## Image
 
-| Prop | Kind | Default | Limits | Animatable |
-|---|---|---|---|---|
-| asset | asset | (none) | image asset | yes |
-| w | number | `400` | min 0 | yes |
-| h | number | `400` | min 0 | yes |
-| fit | select | `"cover"` | options: cover, contain, stretch | yes |
+| Prop | Title | Kind | Unit | Default | Limits | Animatable | Description |
+|---|---|---|---|---|---|---|---|
+| asset | Image | asset | - | (none) | image asset | yes | The picture shown, from the project's assets. |
+| w | Width | number | pixels | `400` | min 0 | yes | How wide the box the picture fills is. |
+| h | Height | number | pixels | `400` | min 0 | yes | How tall the box the picture fills is. |
+| fit | Fit | select | - | `"cover"` | options: cover, contain, stretch | yes | Cover fills the box and crops, contain shows it all, stretch distorts. |
 
 ## Rect
 
-| Prop | Kind | Default | Limits | Animatable |
-|---|---|---|---|---|
-| w | number | `400` | min 0 | yes |
-| h | number | `400` | min 0 | yes |
-| fill | color | `"#ffffff"` | - | yes |
-| radius | number | `0` | min 0 | yes |
+| Prop | Title | Kind | Unit | Default | Limits | Animatable | Description |
+|---|---|---|---|---|---|---|---|
+| w | Width | number | pixels | `400` | min 0 | yes | The rectangle grows from its center, as much left as right. |
+| h | Height | number | pixels | `400` | min 0 | yes | The rectangle grows from its center, as much up as down. |
+| fill | Fill | color | - | `"#ffffff"` | - | yes | The color inside the rectangle. |
+| radius | Corner Radius | number | pixels | `0` | min 0 | yes | How round the corners are; 0 keeps them square. |
 
 ## Text
 
-| Prop | Kind | Default | Limits | Animatable |
-|---|---|---|---|---|
-| text | text | `"Text"` | - | no |
-| font | asset | (none) | font asset | yes |
-| size | number | `64` | min 1 | yes |
-| color | color | `"#ffffff"` | - | yes |
-| align | select | `"center"` | options: left, center, right | yes |
-| maxWidth | number | `0` | min 0 | yes |
-| lineHeight | number | `1.2` | min 0.5 | yes |
+| Prop | Title | Kind | Unit | Default | Limits | Animatable | Description |
+|---|---|---|---|---|---|---|---|
+| text | Text | text | - | `"Text"` | - | no | The words shown, with their line breaks. |
+| font | Font | asset | - | (none) | font asset | yes | The font the words are set in, from the project's assets. |
+| size | Size | number | pixels | `64` | min 1 | yes | How tall the letters are. |
+| color | Color | color | - | `"#ffffff"` | - | yes | The letters' color; a Text clip draws no box behind them. |
+| align | Alignment | select | - | `"center"` | options: left, center, right | yes | Where each line sits: left, centered or right. |
+| maxWidth | Wrap Width | number | pixels | `0` | min 0 | yes | Lines wrap to fit this width; 0 never wraps. |
+| lineHeight | Line Height | number | multiplier | `1.2` | min 0.5 | yes | The space from one line to the next, as a multiple of the size. |
 
 # Modifiers
 
@@ -73,16 +75,20 @@ A clip's `modifiers` list (project format) uses these types. They stack in list 
 
 ## Blur
 
-| Prop | Kind | Default | Limits | Animatable |
-|---|---|---|---|---|
-| radius | number | `4` | min 0; max 200 | yes |
+Blurs everything the clip draws.
+
+| Prop | Title | Kind | Unit | Default | Limits | Animatable | Description |
+|---|---|---|---|---|---|---|---|
+| radius | Radius | number | pixels | `4` | min 0; max 200 | yes | How far the blur spreads; 0 is sharp. |
 
 ## Shadow
 
-| Prop | Kind | Default | Limits | Animatable |
-|---|---|---|---|---|
-| color | color | `"#000000"` | - | yes |
-| blur | number | `24` | min 0; max 200 | yes |
-| x | number | `0` | - | yes |
-| y | number | `8` | - | yes |
-| opacity | number | `0.6` | min 0; max 1 | yes |
+Adds a drop shadow behind everything the clip draws.
+
+| Prop | Title | Kind | Unit | Default | Limits | Animatable | Description |
+|---|---|---|---|---|---|---|---|
+| color | Color | color | - | `"#000000"` | - | yes | Opacity multiplies its alpha: a 50% color at 50% Opacity draws at 25%. |
+| blur | Blur | number | pixels | `24` | min 0; max 200 | yes | How soft the shadow's edge is; 0 is sharp. |
+| x | Offset X | number | pixels | `0` | - | yes | How far right the shadow falls; negative moves it left. |
+| y | Offset Y | number | pixels | `8` | - | yes | How far down the shadow falls; negative moves it up. |
+| opacity | Opacity | number | fraction 0–1 | `0.6` | min 0; max 1 | yes | How strong the shadow is: 0% is invisible, 100% is solid. |

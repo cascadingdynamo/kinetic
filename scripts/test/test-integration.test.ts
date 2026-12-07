@@ -1,10 +1,13 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { appendFileSync, readdirSync, readFileSync } from "node:fs";
 import { basename, delimiter, join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { rendererLoss } from "../../apps/desktop/test/integration/renderer-loss.js";
 // @ts-expect-error plain .mjs script
 import { MEMORY_MB } from "../heavy-lock.mjs";
 // @ts-expect-error plain .mjs script
 import * as wrapper from "../test-integration.mjs";
+
+const RUN_NOTES_REPORTER = join(import.meta.dirname, "run-notes-reporter.ts");
 
 const {
   XVFB_SERVER_ARGS,
@@ -14,10 +17,29 @@ const {
   findOnPath,
   killRecorded,
   kwinEnv,
+  xvfbEnv,
   reapStale,
   rendererLossSummary,
+  lostFiles,
+  runNotes,
+  splitArgs,
+  runKind,
+  runWithOomRetry,
+  handleSignal,
+  resetSignalsForTest,
+  signalOwner,
+  removeScratch,
+  recordsTime,
+  oomRetry,
+  OUTSIDE_LOSS,
+  retryArgs,
+  withReport,
   capWorkers,
-  runFileCount,
+  planPasses,
+  PASS_VAR,
+  FILES_RAN_VAR,
+  runPasses,
+  isAloneFile,
   runtimeIsPrivate,
   validPid,
   writeState,
@@ -62,19 +84,171 @@ describe("capWorkers: a run opens as many test apps at once as the memory fits (
   });
 });
 
-describe("runFileCount: how many test files a run opens apps for (#217)", () => {
-  const all = [
-    "app-drag.test.ts",
-    "app-layout-large.test.ts",
-    "app-layout-small.test.ts",
-    "x.test.ts",
-  ];
-  it("every file with no filter; else the files a filter is part of the path of", () => {
-    expect(runFileCount([], all)).toBe(4);
-    expect(runFileCount(["--estimate", "20"], all)).toBe(4);
-    expect(runFileCount(["app-layout"], all)).toBe(2);
-    expect(runFileCount(["app-drag", "x.test"], all)).toBe(2);
-    expect(runFileCount(["--reporter", "dot", "nothing-like-it"], all)).toBe(0);
+describe("planPasses: files named *.alone.test.ts run after the rest, one at a time (#297)", () => {
+  const together = { [PASS_VAR]: "together" };
+  const alone = { [PASS_VAR]: "alone" };
+  const names = (passes: { name: string }[]) => passes.map((p) => p.name);
+  it("knows an alone file by its name", () => {
+    expect(isAloneFile("app-timeline-frames.alone.test.ts")).toBe(true);
+    expect(isAloneFile("sub/x.alone.test.ts")).toBe(true);
+    expect(isAloneFile("app-timeline.test.ts")).toBe(false);
+    expect(isAloneFile("alone.test.ts")).toBe(false);
+  });
+  it("a full run: the rest, then the alone files with no file parallelism; vitest picks each pass's files", () => {
+    expect(planPasses(["--silent=false"])).toEqual([
+      { name: "together", args: ["--silent=false"], vars: together },
+      { name: "alone", args: ["--silent=false", "--no-file-parallelism"], vars: alone },
+    ]);
+  });
+  it("gives both passes the run's filters unchanged: vitest matches them, not the runner", () => {
+    // case and an absolute folder are vitest's to read (#318 review, I1)
+    for (const f of ["App-Timeline", "/home/u/kinetic/apps/desktop/test/integration/"]) {
+      const passes = planPasses([f]);
+      expect(names(passes)).toEqual(["together", "alone"]);
+      expect(passes[0].args).toEqual([f]);
+      expect(passes[1].args).toEqual([f, "--no-file-parallelism"]);
+    }
+  });
+  it("a line filter goes only to the pass whose files hold it: vitest refuses one for a file a pass leaves out (R1)", () => {
+    const frames = "apps/desktop/test/integration/app-timeline-frames.alone.test.ts:40";
+    expect(planPasses([frames])).toEqual([
+      { name: "alone", args: [frames, "--no-file-parallelism"], vars: alone },
+    ]);
+    const plain = "apps/desktop/test/integration/app-timeline.test.ts:12";
+    expect(planPasses([plain])).toEqual([{ name: "together", args: [plain], vars: together }]);
+    const both = planPasses(["app-look", frames]);
+    expect(both[0].args).toEqual(["app-look"]);
+    expect(both[1].args).toEqual(["app-look", frames, "--no-file-parallelism"]);
+  });
+  it("puts the filters first, so no bare flag before them takes one as its value", () => {
+    const [first, second] = planPasses(["app-look", "--bail"]);
+    expect(first.args).toEqual(["app-look", "--bail"]);
+    expect(second.args).toEqual(["app-look", "--bail", "--no-file-parallelism"]);
+    expect(splitArgs(second.args).filters).toEqual(["app-look"]);
+  });
+  it("the alone pass keeps the options but no worker cap, and writes its report beside the first", () => {
+    const [, second] = planPasses([
+      "-t",
+      "plays",
+      "--maxWorkers=2",
+      "--maxWorkers",
+      "3",
+      "--outputFile.json=t/timing.json",
+    ]);
+    expect(second.args).toEqual([
+      "-t",
+      "plays",
+      "--outputFile.json=t/timing.alone.json",
+      "--no-file-parallelism",
+    ]);
+    const [, bare] = planPasses(["--outputFile.json", "timing.json"]);
+    expect(bare.args.slice(0, 2)).toEqual(["--outputFile.json", "timing.alone.json"]);
+  });
+  it("the alone pass writes every kind of report file beside the first's (M3)", () => {
+    const [, second] = planPasses([
+      "--outputFile=r.xml",
+      "--outputFile.junit=t/j.xml",
+      "--outputFile.html",
+      "out/index",
+      "a",
+    ]);
+    expect(second.args.slice(0, 5)).toEqual([
+      "a",
+      "--outputFile=r.alone.xml",
+      "--outputFile.junit=t/j.alone.xml",
+      "--outputFile.html",
+      "out/index.alone",
+    ]);
+  });
+  it("a balanced shard, whose files the runner chose, runs only the passes its files need", () => {
+    const shard = ["apps/desktop/test/integration/a.test.ts"];
+    expect(names(planPasses(shard, { shard: ["a.test.ts"] }))).toEqual(["together"]);
+    expect(names(planPasses(shard, { shard: ["f.alone.test.ts"] }))).toEqual(["alone"]);
+    expect(names(planPasses(shard, { shard: ["a.test.ts", "f.alone.test.ts"] }))).toEqual([
+      "together",
+      "alone",
+    ]);
+  });
+});
+
+describe("runPasses: one run, its passes in turn (#297)", () => {
+  const quiet = { log: () => {}, platform: "linux" };
+  /** A launch that notes a file as run, as files-ran.ts does in a test app's vitest. */
+  const ran =
+    (code = 0) =>
+    async (_args: string[], vars: Record<string, string>) => {
+      appendFileSync(vars[FILES_RAN_VAR] ?? "", "x.test.ts\n");
+      return code;
+    };
+  it("runs the alone pass after the rest, even when the rest failed, and fails if either does", async () => {
+    const seen: { args: string[]; pass: string | undefined }[] = [];
+    const codes = [1, 0];
+    const r = await runPasses(
+      async (args: string[], vars: Record<string, string>) => {
+        seen.push({ args, pass: vars[PASS_VAR] });
+        return codes.shift();
+      },
+      [],
+      "skip",
+      quiet,
+    );
+    expect(seen).toEqual([
+      { args: [], pass: "together" },
+      { args: ["--no-file-parallelism"], pass: "alone" },
+    ]);
+    expect(r.code).toBe(1);
+    expect((await runPasses(async () => 0, [], "skip", quiet)).code).toBe(0);
+    const late = [0, 3];
+    expect((await runPasses(async () => late.shift(), [], "skip", quiet)).code).toBe(3);
+    removeScratch();
+  });
+  it("fails a run whose filters no pass found a file for, instead of passing having run nothing (R1)", async () => {
+    const lines: string[] = [];
+    const r = await runPasses(async () => 0, ["nothing-like-it"], "skip", {
+      ...quiet,
+      log: (l: string) => lines.push(l),
+    });
+    expect(r.code).toBe(1);
+    expect(lines.at(-1)).toMatch(/no integration test file matches nothing-like-it/);
+    // a file ran in either pass: the run passes
+    expect((await runPasses(ran(), ["app-look"], "skip", quiet)).code).toBe(0);
+    // no filters, nothing found: vitest's own passWithNoTests stands
+    expect((await runPasses(async () => 0, [], "skip", quiet)).code).toBe(0);
+    // a failed pass keeps its own code
+    expect((await runPasses(async () => 2, ["x"], "skip", quiet)).code).toBe(2);
+    removeScratch();
+  });
+  it("a signal during the first pass ends the run with the signal's code, not 0 (M5)", async () => {
+    resetSignalsForTest();
+    signalOwner(() => {});
+    let calls = 0;
+    const r = await runPasses(
+      async () => {
+        calls++;
+        handleSignal("SIGTERM");
+        return 0;
+      },
+      [],
+      "skip",
+      quiet,
+    );
+    resetSignalsForTest();
+    removeScratch();
+    expect(calls).toBe(1);
+    expect(r.code).toBe(143);
+  });
+  it("says which files run alone before it starts them", async () => {
+    const lines: string[] = [];
+    await runPasses(async () => 0, [], "skip", { ...quiet, log: (l: string) => lines.push(l) });
+    expect(lines).toEqual([expect.stringMatching(/one at a time.*\*\.alone\.test\.ts/)]);
+    lines.length = 0;
+    await runPasses(async () => 0, ["apps/desktop/test/integration/f.alone.test.ts"], "skip", {
+      ...quiet,
+      shard: ["f.alone.test.ts"],
+      log: (l: string) => lines.push(l),
+    });
+    expect(lines[0]).toMatch(/one at a time.*: f\.alone\.test\.ts$/);
+    removeScratch();
   });
 });
 
@@ -209,11 +383,32 @@ describe("writeState", () => {
 });
 
 describe("kwinEnv", () => {
+  it("says how a test file makes a private display of its own: kwin, its path and the size", () => {
+    const e = kwinEnv({}, "s", "/usr/bin/kwin_wayland");
+    expect(e.KINETIC_VDISPLAY_KIND).toBe("kwin");
+    expect(e.KINETIC_VDISPLAY_TOOL).toBe("/usr/bin/kwin_wayland");
+    expect(e.KINETIC_VDISPLAY_SIZE).toMatch(/^\d+x\d+$/);
+  });
   it("points at the private socket and drops DISPLAY", () => {
     const e = kwinEnv({ DISPLAY: ":0", WAYLAND_DISPLAY: "wayland-0", A: "1" }, "s");
     expect(e.WAYLAND_DISPLAY).toBe("s");
     expect(e.DISPLAY).toBeUndefined();
     expect(e.A).toBe("1");
+  });
+});
+
+describe("xvfbEnv", () => {
+  it("says how a test file makes a private X display of its own: Xvfb, its path and the size", () => {
+    const e = xvfbEnv({ WAYLAND_DISPLAY: "wayland-0", A: "1" }, "/usr/bin/Xvfb");
+    expect(e.KINETIC_VDISPLAY_KIND).toBe("xvfb");
+    expect(e.KINETIC_VDISPLAY_TOOL).toBe("/usr/bin/Xvfb");
+    expect(e.KINETIC_VDISPLAY_SIZE).toMatch(/^\d+x\d+$/);
+    expect(e.KINETIC_VDISPLAY_ACTIVE).toBe("1");
+    expect(e.WAYLAND_DISPLAY).toBeUndefined();
+    expect(e.A).toBe("1");
+  });
+  it("without an Xvfb to run, every app shares xvfb-run's display (no own display)", () => {
+    expect(xvfbEnv({}, null).KINETIC_VDISPLAY_KIND).toBeUndefined();
   });
 });
 
@@ -500,5 +695,312 @@ describe("the runner's signals (#170 review)", () => {
       .filter((what) => what !== '"exit"');
     expect(handlers).toEqual(["s"]);
     expect(src).toMatch(/for \(const s of FORWARDED\) process\.on\(s, \(\) => onSignal\(s\)\);/);
+  });
+});
+
+describe("a test file's own display left by a run killed outright (review m4)", () => {
+  const own = `${SOCK}-42`;
+  it("a killed run's sweep removes its files' displays' sockets and locks too", () => {
+    const f = `${SOCK}.json`;
+    const w = world({ [f]: good, [own]: "", [`${own}.lock`]: "" }, procs);
+    expect(reapStale("/r", w.d)).toBe(1);
+    expect(w.removed).toEqual(expect.arrayContaining([own, `${own}.lock`]));
+  });
+  it("one whose run record is gone goes once its file's process (the pid it names) is gone", () => {
+    const w = world(
+      { [own]: "", [`${own}.lock`]: "", "kinetic-test-6-def-43": "" },
+      {
+        43: { start: "200", cmd: "node vitest worker" },
+      },
+    );
+    expect(reapStale("/r", w.d)).toBe(0);
+    expect(w.removed.sort()).toEqual([own, `${own}.lock`]);
+    expect(w.kills).toEqual([]);
+  });
+  it("leaves another's files, a run's own socket and anything else", () => {
+    const w = world(
+      { [SOCK]: "", [`${SOCK}.lock`]: "", "other-42": "", "kinetic-test-x-42": "" },
+      {},
+    );
+    reapStale("/r", w.d);
+    expect(w.removed).toEqual([]);
+  });
+});
+
+describe("running a file again after the out-of-memory killer took its test app (#217)", () => {
+  const loss = (file: string, reason = "killed") =>
+    JSON.stringify({ file, reason, exitCode: 9, availableMb: 382 });
+
+  it("lostFiles: the files that lost a renderer to an outside kill, once each", () => {
+    const text = [
+      loss("app-drag.test.ts"),
+      loss("app-drag.test.ts"),
+      "not json",
+      loss("app-crash.test.ts", "crashed"), // the renderer's own crash: a bug, never retried
+      loss("app-look.test.ts"),
+    ].join("\n");
+    expect(lostFiles(text)).toEqual(["app-drag.test.ts", "app-look.test.ts"]);
+    expect(lostFiles("")).toEqual([]);
+  });
+
+  // what the run-notes reporter and a failed teardown write (run-notes.mjs), one JSON line each
+  // as a page step fails once its renderer was killed (renderer-loss.ts)
+  const OUTSIDE =
+    "eval: the page's renderer was ended from outside the test (killed, exit code 15, 382 MB " +
+    "of memory available then); the app reloaded the page";
+  // each failed file with the errors it holds: by default only the out-of-memory loss
+  const run = (
+    failed: string[],
+    o: { unhandled?: number; reason?: string; errors?: Record<string, string[]> } = {},
+  ) =>
+    JSON.stringify({
+      kind: "run",
+      reason: o.reason ?? "failed",
+      unhandled: o.unhandled ?? 0,
+      failed,
+      errors: Object.fromEntries(failed.map((f) => [f, o.errors?.[f] ?? [OUTSIDE, OUTSIDE]])),
+    });
+  const teardown = (message: string) => JSON.stringify({ kind: "teardown", message });
+  // the last teardown's note: every teardown before it ended cleanly (N1)
+  const done = JSON.stringify({ kind: "teardown-done" });
+
+  it("runNotes: the run's end and any failed teardown; no run line when vitest never got there", () => {
+    const notes = runNotes(
+      [run(["app-drag.test.ts"]), "not json", teardown("tests left 1 temp folder"), done].join(
+        "\n",
+      ),
+    );
+    expect(notes.run).toEqual({
+      reason: "failed",
+      unhandled: 0,
+      failed: ["app-drag.test.ts"],
+      errors: { "app-drag.test.ts": [OUTSIDE, OUTSIDE] },
+    });
+    expect(notes.teardown).toEqual(["tests left 1 temp folder"]);
+    expect(notes.done).toBe(true);
+    expect(runNotes("")).toEqual({ run: null, teardown: [], done: false });
+  });
+
+  it("oomRetry: only a failed run fully explained by files whose test app the killer took", () => {
+    const lost = ["app-drag.test.ts"];
+    const notes = (...lines: string[]) => runNotes(lines.join("\n"));
+    const drag = run(["app-drag.test.ts"]);
+    expect(oomRetry({ code: 1, lost, notes: notes(drag, done) })).toEqual(["app-drag.test.ts"]);
+    // N1: no note that every teardown ended (one threw on its own, not through failTeardown):
+    // a failure no file shows may be there, so no rerun
+    expect(oomRetry({ code: 1, lost, notes: notes(drag) })).toBeNull();
+    // vitest ends a run with failed tests by 1: any other code (a crash, a signal) can't tell
+    expect(oomRetry({ code: 2, lost, notes: notes(drag, done) })).toBeNull();
+    // a failure elsewhere says something about the code: no retry hides it
+    expect(
+      oomRetry({
+        code: 1,
+        lost,
+        notes: notes(run(["app-drag.test.ts", "app-look.test.ts"]), done),
+      }),
+    ).toBeNull();
+    // C1: an unhandled error, or a teardown that failed (a temp folder a test left, dist changed
+    // during the run), is a failure no test file shows: it is never retried away
+    expect(
+      oomRetry({ code: 1, lost, notes: notes(run(["app-drag.test.ts"], { unhandled: 1 }), done) }),
+    ).toBeNull();
+    expect(
+      oomRetry({ code: 1, lost, notes: notes(drag, teardown("tests left 1 temp folder"), done) }),
+    ).toBeNull();
+    // a run cut short, or one whose end vitest never reported, can't tell
+    expect(
+      oomRetry({
+        code: 1,
+        lost,
+        notes: notes(run(["app-drag.test.ts"], { reason: "interrupted" })),
+      }),
+    ).toBeNull();
+    expect(oomRetry({ code: 1, lost, notes: notes() })).toBeNull();
+    expect(oomRetry({ code: 0, lost, notes: notes(run([], { reason: "passed" })) })).toBeNull();
+    expect(oomRetry({ code: 1, lost: [], notes: notes(drag) })).toBeNull();
+    expect(oomRetry({ code: 1, lost, notes: notes(run([])) })).toBeNull();
+  });
+
+  it("oomRetry: a lost file reruns only when every error in it is the out-of-memory loss (I1)", () => {
+    const lost = ["app-drag.test.ts"];
+    const drag = (errors: string[]) =>
+      runNotes(
+        [run(["app-drag.test.ts"], { errors: { "app-drag.test.ts": errors } }), done].join("\n"),
+      );
+    expect(oomRetry({ code: 1, lost, notes: drag([OUTSIDE]) })).toEqual(["app-drag.test.ts"]);
+    // a real failure earlier in the file (a flaky assertion), then the loss: the failure surfaces
+    expect(oomRetry({ code: 1, lost, notes: drag(["expected 3 to be 4", OUTSIDE]) })).toBeNull();
+    // a file that failed with nothing to show for it can't tell
+    expect(oomRetry({ code: 1, lost, notes: drag([]) })).toBeNull();
+    // N3: the loss as a page step fails with it, also inside the driver's error, not an
+    // assertion that quotes the words
+    const wrapped = `driver error: {"name":"Error","message":"settle${OUTSIDE.slice(4)}"}`;
+    expect(oomRetry({ code: 1, lost, notes: drag([wrapped]) })).toEqual(["app-drag.test.ts"]);
+    const quoted = `expected '${OUTSIDE}' to match /x/`;
+    expect(oomRetry({ code: 1, lost, notes: drag([quoted]) })).toBeNull();
+  });
+
+  /**
+   * A fake vitest launch: each attempt writes the renderer losses and run notes the real one
+   * would (to the files the runner names in `vars`) and resolves its exit code.
+   */
+  const fakeLaunch = (attempts: Array<{ code: number; lost?: string[]; notes?: string }>) => {
+    const calls: string[][] = [];
+    const launch = async (args: string[], vars: Record<string, string>) => {
+      calls.push(args);
+      const a = attempts.shift() ?? { code: 0 };
+      const { appendFileSync } = await import("node:fs");
+      for (const f of a.lost ?? [])
+        appendFileSync(vars.KINETIC_RENDERER_LOSSES as string, `${loss(f)}\n`);
+      if (a.notes && vars.KINETIC_RUN_NOTES) appendFileSync(vars.KINETIC_RUN_NOTES, `${a.notes}\n`);
+      return a.code;
+    };
+    return { launch, calls };
+  };
+  const lostDrag = {
+    code: 1,
+    lost: ["app-drag.test.ts"],
+    notes: `${run(["app-drag.test.ts"])}\n${done}`,
+  };
+
+  it("runWithOomRetry: a signal during the wait for memory ends it at once, with no second attempt (I2)", async () => {
+    resetSignalsForTest();
+    const { launch, calls } = fakeLaunch([lostDrag, { code: 0 }]);
+    let readings = 0;
+    const result = await runWithOomRetry(launch, ["app-drag"], "flock", {
+      platform: "linux",
+      // never enough: only the signal can end the wait
+      memory: () => {
+        readings++;
+        return { available: 0, total: 10_000 };
+      },
+      log: () => {},
+      onWait: () => setTimeout(() => handleSignal("SIGINT"), 20),
+    });
+    resetSignalsForTest();
+    removeScratch();
+    expect(calls).toHaveLength(1);
+    expect(result.code).toBe(130);
+    // the need's reading, then the wait's first: the signal ended the pause, not its 2 s step
+    expect(readings).toBe(2);
+  });
+
+  it("runWithOomRetry: a rerun is noted in the lock's log, and the run's time is not recorded (I3, M1)", async () => {
+    resetSignalsForTest();
+    const { launch, calls } = fakeLaunch([lostDrag, { code: 0 }]);
+    const events: Array<[string, Record<string, unknown>]> = [];
+    const result = await runWithOomRetry(launch, ["app-drag"], "flock", {
+      platform: "linux",
+      memory: () => ({ available: 100_000, total: 100_000 }),
+      log: () => {},
+      logEvent: (_env: unknown, event: string, fields: Record<string, unknown>) =>
+        events.push([event, fields]),
+      env: {},
+    });
+    removeScratch();
+    expect(calls).toHaveLength(2);
+    expect(result).toEqual({ code: 0, retried: true });
+    expect(events).toEqual([
+      ["oom-rerun", expect.objectContaining({ files: "app-drag.test.ts", result: "passed" })],
+    ]);
+    // M1: attempt 1, the wait and attempt 2 under one run's key would skew its estimate
+    expect(recordsTime(result)).toBe(false);
+    expect(recordsTime({ code: 0 })).toBe(true);
+    expect(recordsTime({ code: 1 })).toBe(false);
+  });
+
+  it("runWithOomRetry: a stress run never reruns: it counts every failure (I3 ruling)", async () => {
+    resetSignalsForTest();
+    const { launch, calls } = fakeLaunch([lostDrag, { code: 0 }]);
+    const events: string[] = [];
+    const result = await runWithOomRetry(launch, ["app-drag"], "held", {
+      platform: "linux",
+      memory: () => ({ available: 100_000, total: 100_000 }),
+      log: () => {},
+      logEvent: (_env: unknown, _event: string, fields: { result: string }) =>
+        events.push(fields.result),
+      env: { KINETIC_OOM_RERUN: "0" },
+    });
+    removeScratch();
+    expect(calls).toHaveLength(1);
+    expect(result).toEqual({ code: 1 });
+    expect(events).toEqual(["off: a stress run counts every failure"]);
+  });
+
+  it("runWithOomRetry: never on Windows, as the memory checks there (M5)", async () => {
+    resetSignalsForTest();
+    const { launch, calls } = fakeLaunch([lostDrag, { code: 0 }]);
+    const result = await runWithOomRetry(launch, ["app-drag"], "unlocked", {
+      memory: () => ({ available: 100_000, total: 100_000 }),
+      log: () => {},
+      logEvent: () => {},
+      env: {},
+      platform: "win32",
+    });
+    removeScratch();
+    expect(calls).toEqual([["app-drag"]]); // no run-notes reporter either
+    expect(result).toEqual({ code: 1 });
+  });
+
+  it("the out-of-memory loss's words are the ones a lost page step fails with", () => {
+    // a page step fails with `<step>: <message>` (app-driver.ts, pageLost)
+    expect(`eval: ${rendererLoss("killed", 15, 180).message}`).toMatch(OUTSIDE_LOSS);
+    expect(`eval: ${rendererLoss("killed", 15, null).message}`).toMatch(OUTSIDE_LOSS);
+    expect(`eval: ${rendererLoss("crashed", 15, 180).message}`).not.toMatch(OUTSIDE_LOSS);
+  });
+
+  it("withReport: adds the run-notes reporter beside the run's own reporters", () => {
+    expect(withReport(["app-drag"])).toEqual([
+      "app-drag",
+      "--reporter=default",
+      `--reporter=${RUN_NOTES_REPORTER}`,
+    ]);
+    expect(withReport(["--reporter", "dot"])).toEqual([
+      "--reporter",
+      "dot",
+      `--reporter=${RUN_NOTES_REPORTER}`,
+    ]);
+  });
+
+  it("splitArgs: options and file filters as vitest reads them, for every part of the runner (M3)", () => {
+    expect(splitArgs(["--silent=false", "app-drag", "-t", "drags", "--maxWorkers=2"])).toEqual({
+      options: ["--silent=false", "-t", "drags", "--maxWorkers=2"],
+      filters: ["app-drag"],
+    });
+    // the plain word after a bare flag is its value, as vitest's own parser reads it (to vitest
+    // `--silent app-look` is `--silent=app-look`, refused): never a file to run, count or rerun
+    const odd = ["--silent", "app-look", "app-drag"];
+    expect(splitArgs(odd)).toEqual({ options: ["--silent", "app-look"], filters: ["app-drag"] });
+    expect(runKind(odd)).toBe("files");
+  });
+
+  it("retryArgs: no report file of any kind of its own (M3)", () => {
+    expect(
+      retryArgs(
+        ["--outputFile=r.xml", "--outputFile.junit", "j.xml", "--outputFile.html=o", "-t", "x"],
+        ["app-drag.test.ts"],
+      ),
+    ).toEqual([join("apps", "desktop", "test", "integration", "app-drag.test.ts"), "-t", "x"]);
+  });
+
+  it("retryArgs: the run's options with only the files to run again, and no report file of its own", () => {
+    expect(
+      retryArgs(
+        ["--silent=false", "app-drag", "-t", "drags", "app-look", "--outputFile.json=timing.json"],
+        ["app-drag.test.ts"],
+      ),
+    ).toEqual([
+      join("apps", "desktop", "test", "integration", "app-drag.test.ts"),
+      "--silent=false",
+      "-t",
+      "drags",
+    ]);
+  });
+
+  it("retryArgs: the files first, so the alone pass's last bare flag never takes one as its value", () => {
+    const args = retryArgs(["--no-file-parallelism"], ["f.alone.test.ts"]);
+    expect(splitArgs(args).filters).toEqual([
+      join("apps", "desktop", "test", "integration", "f.alone.test.ts"),
+    ]);
   });
 });

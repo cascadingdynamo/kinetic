@@ -30,6 +30,8 @@ import {
 const OPT_OUTS: Record<string, OptOut> = {
   "panels/preview/preview.css: @container (max-width: 460px) {":
     "container query conditions cannot read custom properties",
+  "panels/history/history.css: @container (max-width: 240px) {":
+    "container query conditions cannot read custom properties",
   "layout/Overlay.tsx: transform: `translate(${r.x}px, ${r.y}px)`,":
     "measured pixel geometry: the drag overlay's one boxStyle helper places every mark",
   "layout/dockview-adapter.ts: el.style.transform = `translate(${o.left - n.left}px,${o.top - n.top}px) scale(${o.width / n.width},${o.height / n.height})`;":
@@ -40,10 +42,12 @@ const OPT_OUTS: Record<string, OptOut> = {
     "the picture's size is computed from the panel and the video size",
   "look/kit/Viewport.tsx: style={{ transform: `translate(${snap(view.offset.x)}px, ${snap(view.offset.y)}px)` }}":
     "the pan offset is measured pointer geometry, snapped to device pixels",
-  'look/kit/Menu.tsx: style={inline ? undefined : (pos ?? { left: at.x, top: at.y, visibility: "hidden" })}':
-    "a menu opens at the pointer or its opener: measured pixel placement",
   "look/kit/cue.ts: ring.style.cssText = `left:${x}px;top:${y}px;width:${el.offsetWidth}px;height:${el.offsetHeight}px`;":
     "measured geometry: the cue's ring is placed over the control it was drawn for",
+  "look/kit/Menu.tsx: style={style}": {
+    reason: "measured geometry: a menu is placed where it fits in the window (its list's room)",
+    count: 2,
+  },
   "shell/StatusBar.tsx: style={this.lastWidth === undefined ? undefined : { inlineSize: this.lastWidth }}":
     "a crashed status item keeps the measured width it had, so the bar does not shift",
 };
@@ -222,11 +226,13 @@ describe("look units", () => {
   });
 
   it("lists the opt-outs (with their reasons)", () => {
-    // 1 CSS (container queries cannot read custom properties) and 8 measured-geometry sites in TS
+    // 2 CSS (container queries cannot read custom properties) and 8 measured-geometry sites in TS
     // (the hidden twins' placement went with the twins, Task 10; a narrow strip's tab cap, #93;
-    // the kit Viewport's pan offset, M3 Task 11; the cue ring's box, palette Task 10; a floating tip's style is use-anchored.ts's
-    // anchoredStyle now, which the scan does not flag)
-    expect(Object.keys(OPT_OUTS)).toHaveLength(9);
+    // the kit Viewport's pan offset, M3 Task 11; the cue ring's box, palette Task 10; a menu's
+    // placement, a `style` held over several lines since its filter field, read whole since
+    // review R8; a floating tip's style is use-anchored.ts's anchoredStyle now, which the scan
+    // does not flag)
+    expect(Object.keys(OPT_OUTS)).toHaveLength(10);
     expect(OPT_OUTS["panels/preview/preview.css: @container (max-width: 460px) {"]).toBe(
       "container query conditions cannot read custom properties",
     );
@@ -372,6 +378,10 @@ describe("look units", () => {
       '<p title="interface Foo">x</p>\n<a style={{ width: n }} />',
       'const a = "type x =";\n<a style={{ width: n }} />',
       "interface P { a: number }\nconst s = { width: w };\n<a style={s} />",
+      // a held value that goes on over several lines (review R8: the menu's placement)
+      "const style: CSSProperties | undefined = inline\n  ? undefined\n  : (pos ?? { left: at.x });\n<a style={style} />",
+      "const s =\n  pos ?? { top: y };\n<a style={s} />",
+      "const s = on &&\n  { width: w };\n<a style={s} />",
     ])
       expect(f(bad).length, bad).toBeGreaterThan(0);
     for (const ok of [

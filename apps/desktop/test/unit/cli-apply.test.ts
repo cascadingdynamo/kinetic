@@ -16,6 +16,7 @@ import {
 } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { applyCalls, formatApplied, formatRefusal, readBatch } from "../../src/main/cli-apply.js";
+import { projectPrefProblem } from "../../src/main/settings.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
 
 let dir: string;
@@ -116,6 +117,14 @@ describe("readBatch", () => {
     });
   });
 
+  it("checks a restorePref undo of a core project setting as a set one (#261)", () => {
+    const bad = { id: "kinetic.project.snapshotsKept", value: "lots", index: 0 };
+    expect(projectPrefProblem({ type: "restorePref", payload: bad })).toEqual(
+      projectPrefProblem({ type: "setProjectPref", payload: { id: bad.id, value: bad.value } }),
+    );
+    expect(projectPrefProblem({ type: "restorePref", payload: bad })).not.toBeNull();
+  });
+
   it("refuses a core project setting with a bad value, as the app does", () => {
     expect(
       readBatch(
@@ -157,6 +166,32 @@ describe("readBatch: the labelled envelope (Task 47)", () => {
 });
 
 describe("applyCalls", () => {
+  it("refuses a batch nested far too deep plainly, writing nothing (#263)", async () => {
+    const n = 100_000;
+    const deep = `${"[".repeat(n)}${"]".repeat(n)}`;
+    expect(
+      readBatch(`[{"type":"setProjectPref","payload":{"id":"acme.a.b","value":${deep}}}]`),
+    ).toMatchObject({
+      refusal: {
+        index: 0,
+        message: expect.stringMatching(/^acme\.a\.b: the value is nested too deep/),
+      },
+    });
+    const batch = readBatch(
+      `[{"type":"setProp","payload":{"clip":"box","path":["props","x"],"value":${deep}}}]`,
+    );
+    if (!("calls" in batch)) throw new Error(batch.refusal.message);
+    const r = await applyCalls(dir, batch.calls, ctx());
+    expect(r).toMatchObject({
+      ok: false,
+      refusal: {
+        code: "setProp.tooDeep",
+        message: expect.stringMatching(/^The payload is nested too deep/),
+      },
+    });
+    expect(readFileSync(file(), "utf8")).toBe(TEXT);
+  });
+
   it("gives the ChangeResult of the write: what changed, what it made, how to check it", async () => {
     const r = await applyCalls(
       dir,

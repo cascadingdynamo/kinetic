@@ -31,7 +31,8 @@ const pad = (n: number, width: number) => String(n).padStart(width, "0");
 
 /**
  * `frame` written in `format`. `style: "label"` is a ruler's label, which sits on whole seconds:
- * a seconds label drops its zero decimals ("2s", "1.5s"); the others are as shown elsewhere.
+ * a seconds label on a whole second drops its decimals ("2s"); any other keeps them all ("1.50s",
+ * "8.80s" beside "8.83s"), so labels side by side are one width. The others are as shown elsewhere.
  */
 export function formatTime(
   frame: number,
@@ -44,7 +45,7 @@ export function formatTime(
   if (format === "frames") return String(f);
   if (format === "seconds") {
     const s = (f / perSecond).toFixed(secondDecimals(perSecond));
-    return `${style === "label" ? s.replace(/\.?0+$/, "") : s}s`;
+    return `${style === "label" ? s.replace(/\.0+$/, "") : s}s`;
   }
   const seconds = Math.floor(f / perSecond);
   const ff = f % perSecond;
@@ -53,6 +54,14 @@ export function formatTime(
   const ss = seconds % 60;
   return `${pad(hh, 2)}:${pad(mm, 2)}:${pad(ss, 2)}:${pad(ff, String(perSecond - 1).length)}`;
 }
+
+/** A time readout holds room for at least this long a project (an hour), so a length that follows
+    the clips never widens it as an edit crosses a digit; a longer project widens it once. */
+export const READOUT_SECONDS = 60 * 60;
+
+/** The frame a readout holds room for: the last frame, or an hour's worth when that is more. */
+export const readoutFrame = (last: number, fps: number): number =>
+  Math.max(last, READOUT_SECONDS * fps);
 
 /**
  * The characters the widest time from frame 0 to `last` takes in `format`: a readout holds this

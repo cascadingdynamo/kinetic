@@ -16,7 +16,7 @@ kinetic validate <dir> [--json]
 
 Check a project: project.json, component code, props and assets.
 
-Builds the components and validates every clip's props against their schemas, the same way a render does, without drawing a frame. Problems are grouped by file, with `file:line:col` where known and the JSON path of the value otherwise. Warnings do not fail the command.
+Builds the components and validates every clip's props against their schemas, the same way a render does, without drawing a frame. Problems are grouped by file, with `file:line:col` where known and the JSON path of the value otherwise. Warnings and suggestions do not fail the command. A suggestion (`literal-in-draw`) names a fixed color, drawn text or number in a component's `draw` that each clip could set if it were a prop.
 
 | Argument | Required | Meaning |
 |---|---|---|
@@ -38,7 +38,7 @@ kinetic inspect <dir> [--json]
 
 Summarize a project: settings, tracks, clips and every component's props.
 
-Clips are listed with `from` and `to` in frames (`to` is exclusive) and in seconds. Components include the built-ins and the project's own, each prop with its kind, default, limits and whether it can be keyframed. This is the summary an AI agent reads before editing a project. JSON fields: `settings`, `tracks`, `components`.
+Clips are listed with `from` and `to` in frames (`to` is exclusive) and in seconds. Components include the built-ins and the project's own, each prop with its kind, unit, default, limits, whether it can be keyframed, and its title and description when the component gives them (JSON: `components.<Name>.props.<prop>` has `title`, `description` and `unit`; text mode prints the unit after the kind). This is the summary an AI agent reads before editing a project. JSON fields: `settings`, `tracks`, `components`.
 
 | Argument | Required | Meaning |
 |---|---|---|
@@ -88,7 +88,7 @@ Shows `Rendering <done>/<total>` while it works when stdout is a terminal. With 
 
 The file is written as `<out>.partial` and renamed when complete. As with render-frame, problems and clip errors do not stop the export but make it exit 1. Ctrl+C (SIGINT), SIGTERM or SIGHUP (a closed terminal; on Windows, closing the console window) stops the export and removes `<out>.partial`; with `--json` the last line is then `{"type":"error",...}`.
 
-An export that was killed outright (SIGKILL, Task Manager) leaves `<out>.partial`; the next export to the same file removes it first. Only a `.partial` that an export marked as its own is removed, once that export's process is gone: if `<out>.partial` is some other file, or another export to the same file is running, the export stops before rendering (exit 1).
+An export that was killed outright (SIGKILL, Task Manager) leaves `<out>.partial`; the next export to the same file removes it first. Only a `.partial` that an export marked as its own is removed, once that export's process is gone: if `<out>.partial` is some other file, or another export to the same file is running, the export stops before rendering (exit 1). So does an output name too long to leave room for those names beside it (`<out>.partial` and its moved-aside copy must fit 255 bytes too, so the name may take at most 217 UTF-8 bytes).
 
 | Argument | Required | Meaning |
 |---|---|---|
@@ -116,7 +116,7 @@ Change a project: run a batch of operations on project.json, all or nothing.
 
 The batch file is a JSON list of operation calls, each `{ "type": <operation>, "payload": { ... } }`, run in order, or a labelled batch `{ "label": <text>, "calls": [ ... ] }` (the label names the change in the app's History); every operation, its payload and its refusals are in the [operations reference](operations.md). A refused call refuses the whole batch and nothing is written: the message names the call (`Change 2 of 3 (moveClip)`), where in the file (`[1].payload.from`), why, and what would be accepted (an example call, the clips or tracks there are, the nearest free frame). Internal operations (the app's own undo steps) are refused.
 
-The write is the one the app makes: project.json is read fresh, only the changed values are rewritten (every other byte stays), a file in an older format is upgraded with a `project.json.backup` first, and a file with errors is never written. While another Kinetic writes the project (the app, another `apply`) the write waits up to 10 seconds, then is refused (`another Kinetic (process N) is writing this project`). A project open in the app takes the change as one entry in its history, on the others track, named for the agent (`--as`, default `kinetic apply`), which Undo takes back. Just before every write a snapshot of the project as it was is taken in `<dir>/.kinetic/snapshots/` (none is added when the newest one already holds it), so a change made with the app closed can be taken back too; the output names it. `validate` checks the project but draws nothing: render the frames the change touched (`verify`) to see drawing errors.
+The write is the one the app makes: project.json is read fresh, only the changed values are rewritten (every other byte stays), a file in an older format is upgraded with a `project.json.backup` first, and a change that would add a validation error is never written (a file that already has errors may be changed, so removing or fixing a broken item works). While another Kinetic writes the project (the app, another `apply`) the write waits up to 10 seconds, then is refused (`another Kinetic (process N) is writing this project`). A project open in the app takes the change as one entry in its history, on the others track, named for the agent (`--as`, default `kinetic apply`), which Undo takes back. Just before every write a snapshot of the project as it was is taken in `<dir>/.kinetic/snapshots/` (none is added when the newest one already holds it), so a change made with the app closed can be taken back too; the output names it. `validate` checks the project but draws nothing: render the frames the change touched (`verify`) to see drawing errors.
 
 `--dry-run` works the change out as the write would (the same checks and refusals) and writes nothing: no file, snapshot or lock. The ids it reports for new things are made up for the dry run only: the real write makes new ones, so never refer to a dry run's `created` ids.
 

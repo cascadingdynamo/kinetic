@@ -3,14 +3,17 @@
  * the menu bar from the command registry, the dock area from the layout module, the status bar
  * and toasts from the store. `#kit` shows the kit showcase in the dock area (for look reviews).
  */
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { t, userText } from "../../shared/strings/index.js";
+import { historyBusy, subscribeHistory } from "../history.js";
 import { layout } from "../layout/api.js";
 import { KitShowcase, KitStatus } from "../look/KitShowcase.js";
 import { focusTopDialog } from "../look/kit/Dialog.js";
 import { setFocusFallback } from "../look/kit/focus-modality.js";
 import { StatusItem } from "../look/kit/StatusItem.js";
 import { useStore } from "../store.js";
+import { MAIN_WINDOW } from "../window-scope.js";
+import { BlockedScrim, useBlockedContent } from "./BlockedScrim.js";
 import { CrashDialog } from "./CrashDialog.js";
 import { Dock } from "./Dock.js";
 import { FileDropOverlay } from "./FileDropOverlay.js";
@@ -34,6 +37,8 @@ export function App({ menuBar, children }: AppProps) {
   const dismiss = useStore((s) => s.dismissToast);
   const kit = useHash() === "#kit";
   const project = useStore((s) => s.project);
+  // an undo still working out what to take back after 200 ms: the progress cursor (#282)
+  const busy = useSyncExternalStore(subscribeHistory, historyBusy);
 
   // The setup, with the project connection (the smoke "shell mounted" signal) last.
   useEffect(() => startShell(toast), [toast]);
@@ -45,51 +50,57 @@ export function App({ menuBar, children }: AppProps) {
     [],
   );
 
+  const content = useRef<HTMLDivElement>(null);
+  useBlockedContent(MAIN_WINDOW, content);
+
   return (
-    <div className="k-app">
-      <header className="k-menubar">
-        <nav className="k-menubar-slot" aria-label={t("app.menuBar")}>
-          {menuBar}
-        </nav>
-      </header>
-      <main className="k-dock">
-        {kit ? (
-          <KitShowcase toast={toast} />
-        ) : (
-          <>
-            {/* The dock stays mounted behind the start screen so its commands and saved layout are ready. */}
-            <div className="k-dock-layer" inert={project === null}>
-              {children ?? <Dock />}
-            </div>
-            {project === null && <StartScreen />}
-          </>
-        )}
-      </main>
-      <StatusBar
-        items={!kit}
-        left={
-          kit ? (
-            <KitStatus />
+    <>
+      <div className="k-app" ref={content} aria-busy={busy || undefined}>
+        <header className="k-menubar">
+          <nav className="k-menubar-slot" aria-label={t("app.menuBar")}>
+            {menuBar}
+          </nav>
+        </header>
+        <main className="k-dock">
+          {kit ? (
+            <KitShowcase toast={toast} />
           ) : (
             <>
-              <StatusItem>{project ? project.name : t("app.noProject")}</StatusItem>
-              <VideoSizeStatus />
-              <PlaybackStatus />
+              {/* The dock stays mounted behind the start screen so its commands and saved layout are ready. */}
+              <div className="k-dock-layer" inert={project === null}>
+                {children ?? <Dock />}
+              </div>
+              {project === null && <StartScreen />}
             </>
-          )
-        }
-        right={
-          <StatusItem>
-            {t("app.version", { version: userText(window.kinetic?.app.version ?? "") })}
-          </StatusItem>
-        }
-      />
-      {/* the command overlays: every one registered (commands/overlay-registry.ts) */}
-      <Overlays />
-      <CrashDialog />
-      <FileDropOverlay />
-      <Toasts toasts={toasts} onDismiss={dismiss} />
-    </div>
+          )}
+        </main>
+        <StatusBar
+          items={!kit}
+          left={
+            kit ? (
+              <KitStatus />
+            ) : (
+              <>
+                <StatusItem>{project ? project.name : t("app.noProject")}</StatusItem>
+                <VideoSizeStatus />
+                <PlaybackStatus />
+              </>
+            )
+          }
+          right={
+            <StatusItem>
+              {t("app.version", { version: userText(window.kinetic?.app.version ?? "") })}
+            </StatusItem>
+          }
+        />
+        {/* the command overlays: every one registered (commands/overlay-registry.ts) */}
+        <Overlays windowKey={MAIN_WINDOW} />
+        <CrashDialog />
+        <FileDropOverlay />
+        <Toasts toasts={toasts} onDismiss={dismiss} windowKey={MAIN_WINDOW} />
+      </div>
+      <BlockedScrim windowKey={MAIN_WINDOW} />
+    </>
   );
 }
 

@@ -257,13 +257,50 @@ describe("state:get and state:update", () => {
   });
 });
 
+describe("a value nested so deep its file wouldn't load again (#263 review)", () => {
+  /** An array nested `n` levels. */
+  const nested = (n: number) => JSON.parse(`${"[".repeat(n)}${"]".repeat(n)}`) as unknown;
+
+  it("is refused, and the files read back with every other value intact", async () => {
+    await start([]);
+    await call("settings:set", ui, "user", "kinetic.appearance.uiScale", 1.5);
+    await call("state:update", ui, { recent: ["/a"] });
+    await expect(call("settings:set", ui, "user", "acme.a.deep", nested(1010))).rejects.toThrow(
+      /nested too deep/,
+    );
+    await expect(call("state:update", ui, { layout: nested(1010) })).rejects.toThrow(
+      /nested too deep/,
+    );
+    // the deepest allowed still loads: a value sits two levels into its file (values.<id>, and
+    // set.<field> in a pending file), so 998 levels under it reach the 1000 a file may hold
+    await expect(call("state:update", ui, { layout: nested(999) })).rejects.toThrow(/too deep/);
+    await call("settings:set", ui, "user", "acme.a.deepest", nested(998));
+    await call("state:update", ui, { layout: nested(998) });
+    await whenBackupsWritten();
+    const stores = await SettingsStores.load(dir);
+    expect(stores.user.values()).toMatchObject({
+      "kinetic.appearance.uiScale": 1.5,
+      "acme.a.deepest": nested(998),
+    });
+    expect(stores.state.get()).toMatchObject({ recent: ["/a"], layout: nested(998) });
+  });
+});
+
 describe("settings:notice", () => {
   it("hands out each notice once, as a key, then null", async () => {
-    const h = await start([{ key: "settings.notice.reset" }, { key: "settings.notice.badValues" }]);
-    h.queueNotice({ key: "settings.notice.reset" }); // already waiting: not twice
+    const reset = {
+      key: "settings.notice.reset",
+      file: "settings.json",
+      kept: "settings.json.corrupt",
+    } as const;
+    const h = await start([reset, { key: "settings.notice.badValues", count: 2 }]);
+    h.queueNotice(reset); // already waiting: not twice
     h.queueNotice({ key: "app.notice.restarted" });
-    expect(await call("settings:notice", ui)).toEqual({ key: "settings.notice.reset" });
-    expect(await call("settings:notice", ui)).toEqual({ key: "settings.notice.badValues" });
+    expect(await call("settings:notice", ui)).toEqual(reset);
+    expect(await call("settings:notice", ui)).toEqual({
+      key: "settings.notice.badValues",
+      count: 2,
+    });
     expect(await call("settings:notice", ui)).toEqual({ key: "app.notice.restarted" });
     expect(await call("settings:notice", ui)).toBeNull();
   });
@@ -447,7 +484,7 @@ describe("the language setting and the locale files (plan Task 8)", () => {
   it("a stored language that is no language code is a bad value", async () => {
     const loaded = await startWithLocales({ [LANGUAGE]: 42 });
     expect(loaded.badIds).toEqual([LANGUAGE]);
-    expect(loaded.notices).toEqual([{ key: "settings.notice.badValues" }]);
+    expect(loaded.notices).toEqual([expect.objectContaining({ key: "settings.notice.badValues" })]);
   });
 });
 

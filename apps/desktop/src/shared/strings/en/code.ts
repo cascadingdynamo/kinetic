@@ -150,7 +150,7 @@ export const code = {
     note: "Toast when Undo of a change to a code file is refused because it would make a file (or rename one) under a name another file has now. {name} is that name, a path in the project like components/Title.ts. The change can't be undone or redone any more: Undo and Redo go past it from now on. Output has main's full message.",
   },
   "history.code.undoStale.other": {
-    text: "Can't undo the edit to “{file}”; Output says why",
+    text: "Can't undo the edit to “{file}”; see Output",
     slot: "toast",
     note: "Toast when Undo of a change to a code file is refused for a rarer reason about the files as they are now (a link, a path that changed kind). {file} is the file's path in the project, like components/Title.ts. The change can't be undone or redone any more: Undo and Redo go past it from now on. Output has main's full message.",
   },
@@ -175,7 +175,7 @@ export const code = {
     note: "Toast when Undo of a change to a code file can't be written because another program has the file open and locked (Windows). {file} is the file's path in the project, like components/Title.ts. Nothing changed; the change stays in the history, so Undo or Redo can try again once the cause is gone. Output has main's full message.",
   },
   "history.code.undoFailed.disk": {
-    text: "Couldn't undo: disk error on “{file}”; Output says why",
+    text: "Couldn't undo: disk error on “{file}”; see Output",
     slot: "toast",
     note: "Toast when Undo of a change to a code file fails with an error from the disk or drive; the Output panel has the system's error. {file} is the file's path in the project, like components/Title.ts. Nothing changed; the change stays in the history, so Undo or Redo can try again once the cause is gone. Output has main's full message.",
   },
@@ -205,7 +205,7 @@ export const code = {
     note: "Toast when Redo of a change to a code file is refused because it would make a file (or rename one) under a name another file has now. {name} is that name, a path in the project like components/Title.ts. The change can't be undone or redone any more: Undo and Redo go past it from now on. Output has main's full message.",
   },
   "history.code.redoStale.other": {
-    text: "Can't redo the edit to “{file}”; Output says why",
+    text: "Can't redo the edit to “{file}”; see Output",
     slot: "toast",
     note: "Toast when Redo of a change to a code file is refused for a rarer reason about the files as they are now (a link, a path that changed kind). {file} is the file's path in the project, like components/Title.ts. The change can't be undone or redone any more: Undo and Redo go past it from now on. Output has main's full message.",
   },
@@ -230,7 +230,7 @@ export const code = {
     note: "Toast when Redo of a change to a code file can't be written because another program has the file open and locked (Windows). {file} is the file's path in the project, like components/Title.ts. Nothing changed; the change stays in the history, so Undo or Redo can try again once the cause is gone. Output has main's full message.",
   },
   "history.code.redoFailed.disk": {
-    text: "Couldn't redo: disk error on “{file}”; Output says why",
+    text: "Couldn't redo: disk error on “{file}”; see Output",
     slot: "toast",
     note: "Toast when Redo of a change to a code file fails with an error from the disk or drive; the Output panel has the system's error. {file} is the file's path in the project, like components/Title.ts. Nothing changed; the change stays in the history, so Undo or Redo can try again once the cause is gone. Output has main's full message.",
   },

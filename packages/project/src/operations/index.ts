@@ -1,10 +1,14 @@
+import { MAX_JSON_DEPTH, MAX_PAYLOAD_DEPTH, tooDeepAt, tooDeepProblem } from "@kinetic/engine";
+import { holdsUnwritableNumber } from "../plain-json.js";
+import { problemKey } from "../problem-place.js";
 import { writeDocumentChange } from "../text-diff.js";
 import { type Touched, touchedValues } from "../touched.js";
 import { withCheckCache } from "./check-cache.js";
 import type { OperationContext } from "./context.js";
 import { asRefusal, type Reason, type Refusal, reasonText, schemaRefusal } from "./refusal.js";
 import { getOperation } from "./registry.js";
-import { assetPathsProblem, trackLockProblem } from "./rules.js";
+import { assetPathsProblem, errorsOf, trackLockProblem } from "./rules.js";
+import { firstDifference } from "./self-check.js";
 import type { Operation, OperationCall, ProjectDoc } from "./types.js";
 
 export { aboutProblems, type FieldSchema, payloadFields, UNIT_WORDS } from "./about.js";
@@ -21,6 +25,7 @@ export {
 } from "./context.js";
 export { exampleProject } from "./example-project.js";
 export { type MoveClipPayload, moveClip } from "./move-clip.js";
+export { type MoveClipsPayload, moveClips } from "./move-clips.js";
 export { type MoveModifierPayload, moveModifier } from "./move-modifier.js";
 export { type MuteCheckPayload, muteCheck } from "./mute-check.js";
 export {
@@ -50,9 +55,19 @@ export { type RemoveTrackPayload, removeTrack } from "./remove-track.js";
 export { type ReorderTracksPayload, reorderTracks } from "./reorder-tracks.js";
 export { type ReplaceClipsPayload, replaceClips } from "./replace-clips.js";
 export { type ReplaceDocumentPayload, replaceDocument } from "./replace-document.js";
+export { type RestoreAssetPayload, restoreAsset } from "./restore-asset.js";
 export { type RestoreMembersPayload, restoreMembers } from "./restore-members.js";
+export { type RestorePrefPayload, restorePref } from "./restore-pref.js";
+export { type RestoreRemovedPayload, restoreRemoved } from "./restore-removed.js";
+export {
+  type RestoreTimingPayload,
+  restoreTiming,
+  restoreTimingCall,
+} from "./restore-timing.js";
 export { type RestoreValuePayload, restoreValue } from "./restore-value.js";
+export { type RestoreValuesPayload, restoreValues, valueUndoCall } from "./restore-values.js";
 export { type SetAnimatedPayload, setAnimated } from "./set-animated.js";
+export { type SetAudioClipPayload, setAudioClip } from "./set-audio-clip.js";
 export { type SetClipGroupPayload, setClipGroup } from "./set-clip-group.js";
 export { type SetClipMetaPayload, setClipMeta } from "./set-clip-meta.js";
 export { type SetKeyframePayload, setKeyframe } from "./set-keyframe.js";
@@ -61,6 +76,7 @@ export {
   isSettingId,
   MAX_PREF_BYTES,
   MAX_PREF_DEPTH,
+  prefCallOf,
   type SetProjectPrefPayload,
   setProjectPref,
 } from "./set-project-pref.js";
@@ -105,6 +121,9 @@ function applyOnce(
         code: "operation.unknown",
         message: `There is no operation "${call.type}"`,
       });
+    // a payload nested too deep would overflow the walks after it (#263)
+    const deep = tooDeepProblem(call.payload, "The payload", MAX_PAYLOAD_DEPTH);
+    if (deep !== null) return refused({ code: `${call.type}.tooDeep`, message: deep });
     const parsed = op.schema.safeParse(call.payload);
     if (!parsed.success) {
       const r = schemaRefusal(call.type, parsed.error);
@@ -120,8 +139,8 @@ function applyOnce(
     const broken = resultProblem(op, doc, payload, next, ctx);
     if (broken !== null) return refused(asRefusal(call.type, broken));
     const inverse = op.invert(doc, payload, next);
-    // hard rule 3: a change is made only if its undo would be accepted on the new document
-    const undo = undoProblem(next, inverse, ctx);
+    // hard rule 3: a change is made only if its undo gives back the document it started from
+    const undo = undoProblem(doc, next, inverse, ctx);
     if (undo !== null) return undoImpossible(call.type, undo);
     return { doc: next, inverse };
   } catch (e) {
@@ -163,8 +182,103 @@ export function applyBatch(
   doc: ProjectDoc,
   calls: readonly OperationCall[],
   ctx: OperationContext,
+  o: ApplyBatchOptions = {},
 ): { doc: ProjectDoc; inverse: OperationCall[] } | OperationProblem {
-  return withCheckCache(() => batchOnce(doc, calls, ctx));
+  return withCheckCache(() => {
+    const r = batchOnce(doc, calls, ctx);
+    if (!("problem" in r)) return r;
+    if (o.returnsTo !== undefined) return givesBack(doc, calls, ctx, o.returnsTo) ?? r;
+    if (o.judgedBy !== undefined) return bringsBack(doc, calls, ctx, o.judgedBy) ?? r;
+    return r;
+  });
+}
+
+/** What a batch may know besides its calls. */
+export interface ApplyBatchOptions {
+  /**
+   * The document an undo (or redo) returns to, when the caller holds it: main, from the bytes it
+   * kept of the change being undone (never from the page), and only with the very undo calls it
+   * issued with those bytes (`issued.exactFor`): with any other calls the batch could write any
+   * document main once held. A batch whose result is exactly this document is accepted even
+   * when its own rules refuse it: what it gives back is what the file held, broken or not (#259).
+   */
+  returnsTo?: ProjectDoc;
+  /**
+   * The document from before the change being undone (or, for a redo, the one it returns to),
+   * when the file has moved on since so `returnsTo` can't be given: main's kept bytes of it, and
+   * only with the very undo calls it issued with them, as `returnsTo`. A batch its own rules
+   * refuse may still add back exactly the errors this document had (by code and stable place,
+   * `problemKey`), nothing new; the shared rules (a lock, an asset path, the depth) still hold
+   * (review r3 R-I2).
+   */
+  judgedBy?: ProjectDoc;
+}
+
+/**
+ * The batch run plainly (each call's shape, then `apply`; no rule judges what it puts back) when
+ * its result is exactly `returnsTo`, with its undo calls; else null. Each call's own undo must
+ * give back the document before it (hard rule 3), so the redo works the same way.
+ */
+function givesBack(
+  doc: ProjectDoc,
+  calls: readonly OperationCall[],
+  ctx: OperationContext,
+  returnsTo: ProjectDoc,
+): { doc: ProjectDoc; inverse: OperationCall[] } | null {
+  let current = doc;
+  const inverse: OperationCall[] = [];
+  try {
+    for (const call of calls) {
+      const op = getOperation(call.type);
+      const parsed = op?.schema.safeParse(call.payload);
+      if (!op || !parsed?.success) return null;
+      const next = op.apply(current, parsed.data, ctx);
+      const inv = op.invert(current, parsed.data, next);
+      if (undoProblem(current, next, inv, ctx) !== null) return null;
+      current = next;
+      inverse.unshift(inv);
+    }
+  } catch {
+    return null;
+  }
+  return firstDifference(current, returnsTo) === null ? { doc: current, inverse } : null;
+}
+
+/**
+ * The batch run plainly (each call's shape, `apply`, the shared rules and its own undo check)
+ * when every error its result has was in `doc` or in `judgedBy`, by code and stable place, with
+ * its undo calls; else null (`ApplyBatchOptions.judgedBy`).
+ */
+function bringsBack(
+  doc: ProjectDoc,
+  calls: readonly OperationCall[],
+  ctx: OperationContext,
+  judgedBy: ProjectDoc,
+): { doc: ProjectDoc; inverse: OperationCall[] } | null {
+  let current = doc;
+  const inverse: OperationCall[] = [];
+  try {
+    for (const call of calls) {
+      const op = getOperation(call.type);
+      const parsed = op?.schema.safeParse(call.payload);
+      if (!op || !parsed?.success) return null;
+      const next = op.apply(current, parsed.data, ctx);
+      if (sharedProblem(op, current, next) !== null) return null;
+      const inv = op.invert(current, parsed.data, next);
+      if (undoProblem(current, next, inv, ctx) !== null) return null;
+      current = next;
+      inverse.unshift(inv);
+    }
+  } catch {
+    return null;
+  }
+  const had = new Set(
+    [doc, judgedBy].flatMap((d) => errorsOf(d, ctx).map((p) => problemKey(d, p))),
+  );
+  const result = current;
+  return errorsOf(result, ctx).every((p) => had.has(problemKey(result, p)))
+    ? { doc: result, inverse }
+    : null;
 }
 
 function batchOnce(
@@ -213,10 +327,20 @@ export interface OperationProblem {
   at?: { index: number; reason: string };
 }
 
+/** The frame rate `doc`'s settings hold, if any. */
+function fpsOf(doc: ProjectDoc): unknown {
+  const s = doc.settings;
+  return typeof s === "object" && s !== null && !Array.isArray(s)
+    ? (s as { fps?: unknown }).fps
+    : undefined;
+}
+
 /**
  * Why the document `apply` made breaks a rule, or null: the shared rules first (a locked track's
  * clips stay as they are, and a new or changed asset path is a safe relative one, unless the
- * operation records an `outsideChange`), then the operation's own `check`.
+ * operation records an `outsideChange`; an internal undo that `putsBackAssets` skips the path
+ * rule only; a frame rate change by an operation that `rescalesTiming` skips the lock rule
+ * only), then the operation's own `check`.
  */
 function resultProblem(
   op: Operation<unknown>,
@@ -225,30 +349,67 @@ function resultProblem(
   after: ProjectDoc,
   ctx: OperationContext,
 ): Reason {
-  const shared = op.outsideChange
-    ? null
-    : (trackLockProblem(before, after) ?? assetPathsProblem(before, after));
-  return shared ?? op.check?.(before, payload, after, ctx) ?? null;
+  return (
+    sharedRulesProblem(op, before, after) ??
+    op.check?.(before, payload, after, ctx) ??
+    depthProblem(after)
+  );
 }
 
+/** The shared rules of `resultProblem`, without the operation's own `check`. */
+function sharedRulesProblem(op: Operation<unknown>, before: ProjectDoc, after: ProjectDoc): Reason {
+  const rateChanged = op.rescalesTiming === true && fpsOf(before) !== fpsOf(after);
+  return op.outsideChange
+    ? null
+    : ((rateChanged ? null : trackLockProblem(before, after)) ??
+        (op.putsBackAssets ? null : assetPathsProblem(before, after)));
+}
+
+/** What it writes must load again (#263: parseProjectText refuses a file nested deeper). */
+const depthProblem = (after: ProjectDoc): string | null =>
+  tooDeepAt(after, MAX_JSON_DEPTH) === null
+    ? null
+    : `the project would be nested too deep (over ${MAX_JSON_DEPTH} levels)`;
+
+/** Every shared rule and the depth, never the operation's own `check` (`bringsBack`). */
+const sharedProblem = (op: Operation<unknown>, before: ProjectDoc, after: ProjectDoc): Reason =>
+  sharedRulesProblem(op, before, after) ?? depthProblem(after);
+
 /**
- * The reason `call` would be refused on `doc`, or null: its shape, `validate`, then `apply` and
- * `check` on the result, as `applyOperation` runs it (the undo's own undo is not checked again).
+ * Why `call`, the undo of the change from `before` to `after`, couldn't undo it, or null (hard
+ * rule 3). The undo is judged against the document it returns to (#259): one whose result is
+ * exactly `before` is always allowed, even when `before` was already broken (a hand-written
+ * asset, clip or pref the change removed or fixed), since all it brings back is what the file
+ * held; nothing in it is new. Any other undo is refused (#261): with the reason its own rules
+ * give on `after` (its shape, `validate`, then the shared rules and `check` on its result), else
+ * that it wouldn't give the project back as it was. So `invert`'s contract (the undo gives back
+ * the document exactly, key order included) is checked on every change, not only in its tests.
  */
-function undoProblem(doc: ProjectDoc, call: OperationCall, ctx: OperationContext): string | null {
+function undoProblem(
+  before: ProjectDoc,
+  after: ProjectDoc,
+  call: OperationCall,
+  ctx: OperationContext,
+): string | null {
   const op = getOperation(call.type);
   if (!op) return `unknown operation "${call.type}"`;
   const parsed = op.schema.safeParse(call.payload);
   if (!parsed.success) return parsed.error.issues[0]?.message ?? "wrong shape";
-  const reason = op.validate(doc, parsed.data, ctx);
-  if (reason !== null) return reasonText(reason);
+  let back: ProjectDoc;
   try {
-    const next = op.apply(doc, parsed.data, ctx);
-    const broken = resultProblem(op, doc, parsed.data, next, ctx);
-    return broken === null ? null : reasonText(broken);
+    back = op.apply(after, parsed.data, ctx);
   } catch (e) {
     return e instanceof Error ? e.message : String(e);
   }
+  const differs = firstDifference(back, before);
+  // a value JSON can't write (1e400 reads as Infinity) can't be put back, however exactly
+  if (differs === null && !holdsUnwritableNumber(parsed.data)) return null;
+  const reason = op.validate(after, parsed.data, ctx);
+  if (reason !== null) return reasonText(reason);
+  const broken = resultProblem(op, after, parsed.data, back, ctx);
+  if (broken !== null) return reasonText(broken);
+  const where = differs !== null && differs.length > 0 ? ` (at ${differs.join(".")})` : "";
+  return `it wouldn't give back the project as it was${where}`;
 }
 
 /**
@@ -273,6 +434,8 @@ export function applyOperationToText(
     return textProblem("project.notJson", "project.json is not valid JSON");
   }
   if (!isObject(doc)) return textProblem("project.notObject", "project.json is not a JSON object");
+  const deep = tooDeepProblem(doc, "project.json", MAX_JSON_DEPTH);
+  if (deep !== null) return textProblem("project.tooDeep", deep);
   const r = applyOperation(doc, call, ctx);
   if ("problem" in r) return r;
 
@@ -292,6 +455,7 @@ export function applyBatchToText(
   text: string,
   calls: readonly OperationCall[],
   ctx: OperationContext,
+  o: ApplyBatchOptions = {},
 ):
   | {
       text: string;
@@ -309,7 +473,9 @@ export function applyBatchToText(
     return textProblem("project.notJson", "project.json is not valid JSON");
   }
   if (!isObject(doc)) return textProblem("project.notObject", "project.json is not a JSON object");
-  const r = applyBatch(doc, calls, ctx);
+  const deep = tooDeepProblem(doc, "project.json", MAX_JSON_DEPTH);
+  if (deep !== null) return textProblem("project.tooDeep", deep);
+  const r = applyBatch(doc, calls, ctx, o);
   if ("problem" in r) return r;
   const touched = touchedValues(doc, r.doc);
   const docs = { before: doc, after: r.doc };

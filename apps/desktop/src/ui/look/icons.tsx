@@ -2,12 +2,12 @@
  * Inline SVG icons (the CSP blocks icon fonts and remote images). 16x16 grid, 1.5px strokes in
  * currentColor, so an icon takes its colour from the text around it. Decorative: pair each with a
  * text label or an IconButton `label`. Every icon takes `size` ("xs" 12px, "sm" 14px, "md" 16px by default,
- * "lg" 20px; the `--k-icon*` tokens): size is a prop, never a CSS restyle. It is the only file that
+ * "lg" 20px, "xl" 40px for a picture that stands alone; the `--k-icon*` tokens): size is a prop, never a CSS restyle. It is the only file that
  * draws SVG (test/unit/look-icons.test.ts). To add one, see docs/guide/look.md ("Icons").
  */
 import { createContext, type ReactNode, useContext } from "react";
 
-export type IconSize = "xs" | "sm" | "md" | "lg";
+export type IconSize = "xs" | "sm" | "md" | "lg" | "xl";
 
 export interface IconProps {
   size?: IconSize | undefined;
@@ -134,6 +134,15 @@ export function AlertIcon({ size }: IconProps) {
     </Svg>
   );
 }
+/** A clip being clicked (the Inspector with nothing selected): a clip and a pointer on it. */
+export function SelectClipIcon({ size }: IconProps) {
+  return (
+    <Svg size={size}>
+      <rect x="1.5" y="5" width="9" height="6" rx="1" />
+      <path d="M9.5 9.5 14 11.75l-2 .6-.9 2.15z" />
+    </Svg>
+  );
+}
 /**
  * A protection that needs attention (the sandbox badge): a shield outline with an
  * exclamation mark (the same stem and dot as ErrorIcon). Not a warning triangle, so it
@@ -254,6 +263,15 @@ export function SearchIcon({ size }: IconProps) {
   );
 }
 
+/** Add one more (the Inspector's Add Modifier): a plus. */
+export function PlusIcon({ size }: IconProps) {
+  return (
+    <Svg size={size}>
+      <path d="M8 3v10M3 8h10" />
+    </Svg>
+  );
+}
+
 /** More actions: three dots in a row (a dialog's ⋯ menu). */
 export function MoreIcon({ size }: IconProps) {
   return (
@@ -312,12 +330,62 @@ export function HistoryIcon({ size }: IconProps) {
   );
 }
 
+/** Made by you (a History row): a person. */
+export function PersonIcon({ size }: IconProps) {
+  return (
+    <Svg size={size}>
+      <circle cx="8" cy="5.5" r="2.5" />
+      <path d="M3 13.5c.8-2.6 2.7-4 5-4s4.2 1.4 5 4" />
+    </Svg>
+  );
+}
+
+/** Made by an AI agent (a History row, Undo Agent Change): a four-point spark. */
+export function AgentIcon({ size }: IconProps) {
+  return (
+    <Svg size={size}>
+      <path d="M8 2.25 9.5 6.5l4.25 1.5L9.5 9.5 8 13.75 6.5 9.5 2.25 8 6.5 6.5z" />
+    </Svg>
+  );
+}
+
+/** Saved by another program (a History row): a file with an arrow coming in. */
+export function OutsideIcon({ size }: IconProps) {
+  return (
+    <Svg size={size}>
+      <path d="M4 1.5h5l3 3v10H4z" />
+      <path d="M9 1.5v3h3" />
+      <path d="M6 10.5h3.5M8 9l1.5 1.5L8 12" />
+    </Svg>
+  );
+}
+
 /** Not editable here: a padlock. */
 export function LockIcon({ size }: IconProps) {
   return (
     <Svg size={size}>
       <rect x="3.5" y="7" width="9" height="6.5" rx="1" />
       <path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" />
+    </Svg>
+  );
+}
+
+/** Selected (the Timeline's count of selected clips): a box drawn in corners, as a marquee. */
+export function SelectionIcon({ size }: IconProps) {
+  return (
+    <Svg size={size}>
+      <path d="M2.5 2.5h4M9.5 2.5h4v4M13.5 9.5v4h-4M6.5 13.5h-4v-4M2.5 6.5v-4" />
+    </Svg>
+  );
+}
+
+/** Snapping (the Timeline's magnet): a horseshoe magnet, its poles down. */
+export function MagnetIcon({ size }: IconProps) {
+  return (
+    <Svg size={size}>
+      <path d="M3.5 9V7a4.5 4.5 0 0 1 9 0v2" />
+      <path d="M6.5 9V7a1.5 1.5 0 0 1 3 0v2" />
+      <path d="M3.5 9h3v4h-3zM9.5 9h3v4h-3z" />
     </Svg>
   );
 }
@@ -403,6 +471,36 @@ export function CodeIcon({ size }: IconProps) {
     <Svg size={size}>
       <path d="M5.5 4.5 2 8l3.5 3.5" />
       <path d="M10.5 4.5 14 8l-3.5 3.5" />
+    </Svg>
+  );
+}
+
+/** Choose what a list shows: a funnel (Live Checks' filters). */
+export function FilterIcon({ size }: IconProps) {
+  return (
+    <Svg size={size}>
+      <path d="M2.5 3h11L9.25 8.25v4.5l-2.5 1v-5.5z" />
+    </Svg>
+  );
+}
+
+/** Heard again (unmute a check): a bell. */
+export function BellIcon({ size }: IconProps) {
+  return (
+    <Svg size={size}>
+      <path d="M4 11V7.25a4 4 0 0 1 8 0V11l1 1.25H3z" />
+      <path d="M6.75 14h2.5" />
+    </Svg>
+  );
+}
+
+/** Muted (a check no longer counted for a clip): the bell, crossed out. */
+export function BellOffIcon({ size }: IconProps) {
+  return (
+    <Svg size={size}>
+      <path d="M4 11V7.25a4 4 0 0 1 6.9-2.75M12 7.5V11l1 1.25H5.5" />
+      <path d="M6.75 14h2.5" />
+      <path d="m2.5 13.5 11-11" />
     </Svg>
   );
 }

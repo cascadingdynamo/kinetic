@@ -7,6 +7,13 @@ export {
   verifyOf,
 } from "./change-result.js";
 export {
+  componentHints,
+  drawLiterals,
+  type LiteralHint,
+  type LiteralKind,
+  literalHintMessage,
+} from "./component-hints.js";
+export {
   aspectLabel,
   findFormat,
   VIDEO_FORMATS,
@@ -18,6 +25,7 @@ export {
   type TouchedScope,
   touchedScope,
 } from "./frame-ranges.js";
+export { FRAME_FIELD_PATHS, frameFields, rescaleFrames } from "./frame-values.js";
 export {
   type EditResult,
   insertElementAt,
@@ -39,10 +47,27 @@ export {
   V2_COLLIDING_KEYS,
 } from "./migrate.js";
 export {
+  canMute,
+  checkIdOf,
+  goneClipTargets,
+  idleMutes,
+  MUTED_CLIP_GONE,
+  type MutableFinding,
+  type MuteEntry,
+  type MuteTarget,
+  markMuted,
+  mutedReason,
+  muteEntries,
+  muteTargetOf,
+  sameTarget,
+} from "./muted.js";
+export { registryOf } from "./operations/clips.js";
+export {
   type AddAssetPayload,
   type AddClipPayload,
   type AddModifierPayload,
   type AddTrackPayload,
+  type ApplyBatchOptions,
   aboutProblems,
   addAsset,
   addClip,
@@ -65,9 +90,11 @@ export {
   MAX_PREF_DEPTH,
   MAX_REFUSAL_LENGTH,
   type MoveClipPayload,
+  type MoveClipsPayload,
   type MoveModifierPayload,
   type MuteCheckPayload,
   moveClip,
+  moveClips,
   moveModifier,
   muteCheck,
   notFound,
@@ -80,6 +107,7 @@ export {
   operationTypes,
   type ProjectDoc,
   payloadFields,
+  prefCallOf,
   publicOperationTypes,
   REFUSAL_RULES,
   type Reason,
@@ -93,8 +121,13 @@ export {
   type ReorderTracksPayload,
   type ReplaceClipsPayload,
   type ReplaceDocumentPayload,
+  type RestoreAssetPayload,
   type RestoreMembersPayload,
+  type RestorePrefPayload,
+  type RestoreRemovedPayload,
+  type RestoreTimingPayload,
   type RestoreValuePayload,
+  type RestoreValuesPayload,
   reasonText,
   recordingContext,
   refusalLint,
@@ -107,9 +140,16 @@ export {
   reorderTracks,
   replaceClips,
   replaceDocument,
+  restoreAsset,
   restoreMembers,
+  restorePref,
+  restoreRemoved,
+  restoreTiming,
+  restoreTimingCall,
   restoreValue,
+  restoreValues,
   type SetAnimatedPayload,
+  type SetAudioClipPayload,
   type SetClipGroupPayload,
   type SetClipMetaPayload,
   type SetKeyframePayload,
@@ -121,6 +161,7 @@ export {
   schemaRefusal,
   seededContext,
   setAnimated,
+  setAudioClip,
   setClipGroup,
   setClipMeta,
   setKeyframe,
@@ -138,11 +179,23 @@ export {
   updateSettings,
   VERIFY_KINDS,
   type VerifyKind,
+  valueUndoCall,
 } from "./operations/index.js";
 export { type AboutRun, runAbout } from "./operations/run-about.js";
 export { valuePathProblem } from "./operations/values.js";
 export { parseProjectText } from "./parse.js";
-export { isPlainJson } from "./plain-json.js";
+export {
+  type ClipSpan,
+  type FrameRoom,
+  type MoveGroup,
+  moveRule,
+  nearestFreeDelta,
+  nearestFreeStart,
+  splitRange,
+  trimRoom,
+} from "./placement.js";
+export { isPlainJson, isWritableJson } from "./plain-json.js";
+export { problemKey, stablePath } from "./problem-place.js";
 export { hasErrors, type Problem, type ProblemCode } from "./problems.js";
 export {
   type Asset,
@@ -152,13 +205,36 @@ export {
   type ClipLabel,
   type Modifier,
   type MutedCheck,
+  type MutedFileCheck,
   type Project,
+  projectSchema,
   type Settings,
   type Track,
   type VisualClip,
   type VisualTrack,
 } from "./schema.js";
 export { serializeProject } from "./serialize.js";
+export {
+  moveStartsBy,
+  movesOnly,
+  REBASE,
+  rebaseCalls,
+  shiftValueAt,
+  TAKES_CLIPS_OUT,
+  unfollowableClips,
+} from "./shift.js";
 export { diffDocuments, MAX_EDITS_PER_VALUE } from "./text-diff.js";
-export { MAX_TOUCHED, type Touched, touchedValues, touchesOverlap, undoReach } from "./touched.js";
+export {
+  clashesWith,
+  isShiftMarker,
+  MAX_TOUCHED,
+  mergeTouched,
+  SHIFT,
+  shiftsOf,
+  startShifts,
+  type Touched,
+  touchedValues,
+  touchesOverlap,
+  undoReach,
+} from "./touched.js";
 export { validateProject } from "./validate.js";

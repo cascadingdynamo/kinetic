@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { isPlainJson } from "../plain-json.js";
+import { isWritableJson } from "../plain-json.js";
 import { isObj } from "./clips.js";
 import {
   applyMembers,
@@ -27,7 +27,7 @@ export interface RestoreMembersPayload {
 
 /** The members each kind of target may have put back: never values, clips or modifier props. */
 const RESTORABLE: Record<TargetKind, readonly string[]> = {
-  clip: ["name", "label", "enabled", "group", "modifiers"],
+  clip: ["name", "label", "enabled", "group", "modifiers", "volume", "asset"],
   modifier: ["enabled"],
   track: ["name", "locked", "hidden", "muted"],
   settings: ["width", "height", "fps", "durationFrames", "background"],
@@ -80,7 +80,7 @@ export const restoreMembers: Operation<RestoreMembersPayload> = {
       for (const m of part.members) {
         if (!RESTORABLE[kind].includes(m.name))
           return `"${m.name}" can't be restored on ${KIND_NAME[kind]}`;
-        if (m.value !== undefined && !isPlainJson(m.value))
+        if (m.value !== undefined && !isWritableJson(m.value))
           return `The value of "${m.name}" is not plain JSON`;
         const others = Object.keys(obj).filter((k) => k !== m.name).length;
         if (m.value !== undefined && m.index > others)

@@ -12,14 +12,46 @@ export const Caption = defineComponent<{
 }>({
   name: "Caption",
   props: {
-    text: p.text({ default: "Caption" }),
-    font: p.asset({ kind: "font" }),
-    size: p.number({ min: 1, default: 48 }),
-    color: p.color({ default: "#ffffff" }),
-    boxColor: p.color({ default: "#000000cc" }),
-    padding: p.number({ min: 0, default: 16 }),
-    // Vertical offset of the caption's center from the canvas center.
-    y: p.number({ default: 0 }),
+    text: p.text({
+      default: "Caption",
+      title: "Text",
+      description: "The words shown, on one line.",
+    }),
+    font: p.asset({
+      kind: "font",
+      title: "Font",
+      description: "The font the words are set in, from the project's assets.",
+    }),
+    size: p.number({
+      min: 1,
+      default: 48,
+      unit: "pixels",
+      title: "Size",
+      description: "How tall the letters are.",
+    }),
+    color: p.color({
+      default: "#ffffff",
+      title: "Text Color",
+      description: "The words are drawn over the Box Color.",
+    }),
+    boxColor: p.color({
+      default: "#000000cc",
+      title: "Box Color",
+      description: "The color of the box behind the words.",
+    }),
+    padding: p.number({
+      min: 0,
+      default: 16,
+      unit: "pixels",
+      title: "Padding",
+      description: "The space between the words and the edge of the box.",
+    }),
+    y: p.number({
+      default: 0,
+      unit: "pixels",
+      title: "Offset Y",
+      description: "How far below the frame's center the caption sits; negative moves it up.",
+    }),
   },
   bounds(props, env) {
     const style = { font: `${props.size}px "${env.font(props.font)}"` };

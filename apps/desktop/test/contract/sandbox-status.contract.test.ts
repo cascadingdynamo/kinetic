@@ -15,7 +15,7 @@ import { sandboxStatus } from "../../src/ui/extensions/sandbox-status/index.js";
 import { AlertIcon, ErrorIcon } from "../../src/ui/look/icons.js";
 import { statusItems } from "../../src/ui/shell/status-items.js";
 
-const LABEL = "Sandbox off; install the .deb for full protection";
+const LABEL = "Sandbox off: the window runs unconfined; install the .deb to turn it on";
 /** The owner-approved glyph (option F): a shield outline with an exclamation mark, no slash. */
 const SHIELD = "M8 1.75 13 3.5v3.75c0 3-2.1 5.4-5 6.75-2.9-1.35-5-3.75-5-6.75V3.5z";
 const STEM = "M8 5v3.5";
@@ -44,7 +44,12 @@ function render(sandboxDisabled: boolean): string {
 describe("api.app.facts", () => {
   it("gives the machine facts, frozen", () => {
     const facts = createKineticApi("x", deps(true)).app.facts;
-    expect(facts).toEqual({ os: "linux", install: "appimage", sandbox: "off" });
+    expect(facts).toEqual({
+      os: "linux",
+      install: "appimage",
+      sandbox: "off",
+      windowPlace: "system",
+    });
     expect(Object.isFrozen(facts)).toBe(true);
     expect(Object.isFrozen(createKineticApi("x", deps(true)).app)).toBe(true);
   });
@@ -86,6 +91,13 @@ describe("api.app.facts.sandbox", () => {
   it("is off when the app started with --no-sandbox", () => {
     expect(createKineticApi("x", deps(true)).app.facts.sandbox).toBe("off");
     expect(createKineticApi("x", deps(false)).app.facts.sandbox).toBe("on");
+  });
+});
+
+describe("api.app.facts.windowPlace", () => {
+  it("is app where the app places its windows, system where the system does (Wayland)", () => {
+    for (const windowPlace of ["app", "system"] as const)
+      expect(withFacts({ ...FALLBACK_FACTS, windowPlace }).app.facts.windowPlace).toBe(windowPlace);
   });
 });
 

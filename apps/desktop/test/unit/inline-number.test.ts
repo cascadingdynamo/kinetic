@@ -8,9 +8,16 @@ import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { userText } from "../../src/shared/strings/index.js";
-import { InlineNumber, readEntry, typingBack } from "../../src/ui/look/kit/InlineNumber.js";
+import {
+  fieldCommits,
+  InlineNumber,
+  readEntry,
+  typingBack,
+} from "../../src/ui/look/kit/InlineNumber.js";
 import {
   BOX_SCRUB_PX,
+  distanceScrub,
+  fieldKeyStep,
   fieldKeyValue,
   formatNumber,
   reservedChars,
@@ -92,6 +99,35 @@ describe("the spin button's keys (APG)", () => {
   });
 });
 
+describe("a step on mixed values (review R1): how far, never one clip's value", () => {
+  const r = { step: 1, decimals: 0, min: 0, max: 100 };
+  it("an arrow moves by its step, unclamped: the first clip at an end still moves the others", () => {
+    expect(fieldKeyStep("ArrowUp", NONE, r)).toBe(1);
+    expect(fieldKeyStep("ArrowDown", NONE, r)).toBe(-1);
+    // a partial clamp never shortens it (first clip at 95, max 100)
+    expect(fieldKeyStep("ArrowUp", SHIFT, r)).toBe(10);
+    expect(fieldKeyStep("PageDown", NONE, r)).toBe(-10);
+  });
+  it("is never rounded from a clip's value, and a tenth on whole numbers still moves one", () => {
+    expect(fieldKeyStep("ArrowUp", FINE, { ...r, decimals: 1 })).toBe(0.1);
+    expect(fieldKeyStep("ArrowUp", FINE, r)).toBe(1);
+    expect(fieldKeyStep("ArrowUp", NONE, { ...r, step: 0.25, decimals: 2 })).toBe(0.25);
+  });
+  it("Home, End and other keys are no step (Home and End set them all)", () => {
+    for (const k of ["Home", "End", "Enter", "a"]) expect(fieldKeyStep(k, NONE, r)).toBeUndefined();
+  });
+  it("a scrub on mixed values reports its distance, never clamped at one clip's end", () => {
+    const calls: number[] = [];
+    const s = startScrub(
+      { ...distanceScrub({ step: 1, decimals: 0 }), threshold: 0, x: 100 },
+      { onStart: () => {}, onValue: (n) => calls.push(n), onEnd: () => {} },
+    );
+    s.move(100 + 3 * SCRUB_PX_PER_STEP, NONE);
+    s.move(100 - 2 * SCRUB_PX_PER_STEP, NONE);
+    expect(calls).toEqual([3, -2]);
+  });
+});
+
 describe("typing", () => {
   it("a typed value is read, clamped and rounded to the field's decimals", () => {
     expect(readEntry("12.346", -Infinity, Infinity, undefined, 2)).toBe(12.35);
@@ -100,6 +136,45 @@ describe("typing", () => {
     expect(readEntry("abc", 0, 100, undefined, 1)).toBeUndefined();
     // without decimals, as the frame number has it
     expect(readEntry("42", 0, 100)).toBe(42);
+  });
+});
+
+describe("fieldCommits: each way in tells onCommit how the value came (via)", () => {
+  const field = (value: number, mixed = false) => {
+    const onCommit = vi.fn();
+    return { onCommit, c: fieldCommits(() => ({ value, mixed, onCommit })) };
+  };
+
+  it("typed, a key step and a scrub's move each name themselves", () => {
+    const { onCommit, c } = field(10);
+    c.typed(12);
+    c.step(11);
+    c.scrub(14);
+    expect(onCommit.mock.calls).toEqual([
+      [12, "typed"],
+      [11, "step"],
+      [14, "scrub"],
+    ]);
+  });
+
+  it("a typed value or a step equal to the value commits nothing; on a mixed field it does", () => {
+    const same = field(10);
+    same.c.typed(10);
+    same.c.step(10);
+    expect(same.onCommit).not.toHaveBeenCalled();
+    const mixed = field(10, true);
+    mixed.c.typed(10);
+    mixed.c.step(10);
+    expect(mixed.onCommit.mock.calls).toEqual([
+      [10, "typed"],
+      [10, "step"],
+    ]);
+  });
+
+  it("a scrub's move always commits (a cancel puts the start value back through it)", () => {
+    const { onCommit, c } = field(10);
+    c.scrub(10);
+    expect(onCommit).toHaveBeenCalledWith(10, "scrub");
   });
 });
 
@@ -281,6 +356,20 @@ describe("wireScrub: which pointer event ends the gesture how", () => {
     expect(scrubSpy.end).not.toHaveBeenCalled();
     expect(scrubSpy.cancel).toHaveBeenCalledOnce();
   });
+  // review T1: a field in another window (Settings) hears Esc in its own window, not main's
+  it("with no `keys`, Esc is heard in the target's own window", () => {
+    const child = new EventTarget();
+    const el = Object.assign(new EventTarget(), {
+      nodeType: 1,
+      ownerDocument: { nodeType: 9, defaultView: child },
+    });
+    const scrubSpy = { started: true, move: vi.fn(), end: vi.fn(), cancel: vi.fn() };
+    wireScrub({ target: el, scrub: scrubSpy });
+    const esc = Object.assign(new Event("keydown", { cancelable: true }), { key: "Escape" });
+    child.dispatchEvent(esc);
+    expect(esc.defaultPrevented).toBe(true);
+    expect(scrubSpy.cancel).toHaveBeenCalledOnce();
+  });
   it("a release gives the pointer back too", () => {
     const el = Object.assign(new EventTarget(), {
       setPointerCapture: vi.fn(),
@@ -292,6 +381,15 @@ describe("wireScrub: which pointer event ends the gesture how", () => {
     el.dispatchEvent(pointer("pointerup", 200));
     expect(el.releasePointerCapture).toHaveBeenCalledWith(3);
     expect(scrubSpy.end).toHaveBeenCalledOnce();
+  });
+  it("a move with no button held (its release was lost) cancels, and nothing listens after", () => {
+    const w = wired();
+    w.el.dispatchEvent(Object.assign(pointer("pointermove", 120), { buttons: 1 }));
+    w.el.dispatchEvent(Object.assign(pointer("pointermove", 140), { buttons: 0 }));
+    w.el.dispatchEvent(pointer("pointermove", 200));
+    w.el.dispatchEvent(pointer("pointerup", 200));
+    expect(w.calls).toEqual(["start", "value 15", "value 10", "end false"]);
+    expect(w.onClick).not.toHaveBeenCalled();
   });
   it("abort (the field unmounting mid-scrub) cancels, and nothing listens after", () => {
     const w = wired();

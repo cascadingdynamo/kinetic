@@ -9,6 +9,8 @@ import { randomBytes } from "node:crypto";
 import { constants, readlinkSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import * as fsp from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
+import { MAX_JSON_DEPTH, tooDeepAt, tooDeepProblem } from "@kinetic/engine";
+import { fitFileName } from "../shared/file-name.js";
 
 /**
  * The one seam for the app's file work: the settings stores, the migration and the project
@@ -212,7 +214,12 @@ const RECENT_STEPS = 16;
     ignored. Throws on text that isn't JSON. Every reader of the settings files uses it. */
 export function parseJsonText(text: string | Uint8Array): unknown {
   const s = typeof text === "string" ? text : Buffer.from(text).toString("utf8");
-  return JSON.parse(s.startsWith("\uFEFF") ? s.slice(1) : s);
+  const json: unknown = JSON.parse(s.startsWith("\uFEFF") ? s.slice(1) : s);
+  // a file nested too deep is unreadable like one that isn't JSON (#263): the walks after this
+  // (checks, migrations, structured cloning to the page) would overflow on it
+  const deep = tooDeepProblem(json, "The file", MAX_JSON_DEPTH);
+  if (deep !== null) throw new SyntaxError(deep);
+  return json;
 }
 
 /**
@@ -271,11 +278,16 @@ let tmpCount = 0;
 /**
  * A temp file's name beside `path`, unique per call (two writes at once never share one):
  * `<name>.<pid>.<n><hex>.tmp`, with a dot first when `hidden` (a file being made, not replaced).
- * `isTempName` knows them, so a listing leaves out writes in flight.
+ * `isTempName` knows them, so a listing leaves out writes in flight. The name is cut short
+ * beside a long one (a settings export's, from the save dialog; #257), so nothing looks a temp
+ * file up by its full name.
  */
 export function tempBeside(path: string, hidden = false): string {
   const unique = `${process.pid}.${(++tmpCount).toString(36)}${randomBytes(4).toString("hex")}`;
-  return join(dirname(path), `${hidden ? "." : ""}${basename(path)}.${unique}.tmp`);
+  return join(
+    dirname(path),
+    fitFileName(`${hidden ? "." : ""}${basename(path)}`, `.${unique}.tmp`),
+  );
 }
 
 /** Whether a file name is one `tempBeside` makes. */
@@ -481,13 +493,24 @@ export async function syncFolder(dir: string): Promise<void> {
  * old one. A symlinked file is written through to its target, so the link stays (a dotfiles
  * setup), and the file keeps its mode.
  */
+/**
+ * The text of a JSON file Kinetic writes (settings, state, pending changes): two-space indent and
+ * a final newline. Throws, writing nothing, for data nested so deep that `parseJsonText` would
+ * refuse the file (#263): one value must never make its whole file unreadable at the next start.
+ */
+export function jsonFileText(data: unknown): string {
+  if (tooDeepAt(data, MAX_JSON_DEPTH) !== null)
+    throw new Error(`The file would be nested too deep (over ${MAX_JSON_DEPTH} levels)`);
+  return `${JSON.stringify(data, null, 2)}\n`;
+}
+
 export async function writeJsonAtomic(
   dir: string,
   name: string,
   data: unknown,
   io: FileIo,
 ): Promise<void> {
-  await writeTextAtomic(join(dir, name), `${JSON.stringify(data, null, 2)}\n`, io);
+  await writeTextAtomic(join(dir, name), jsonFileText(data), io);
 }
 
 /**
@@ -567,7 +590,7 @@ export function writeJsonSync(
   }
   const tmp = `${file}.${process.pid}.sync.tmp`;
   try {
-    writeFileSync(tmp, `${JSON.stringify(data, null, 2)}\n`);
+    writeFileSync(tmp, jsonFileText(data));
     for (let attempt = 0; ; attempt++) {
       try {
         io.renameSync(tmp, file);

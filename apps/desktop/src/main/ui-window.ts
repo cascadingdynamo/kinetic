@@ -24,12 +24,14 @@ declare const __APP_VERSION__: string | undefined;
 registerSchemes();
 
 const bundleDir = dirname(fileURLToPath(import.meta.url));
-const PARTITION = "persist:kinetic-ui";
+export const PARTITION = "persist:kinetic-ui";
 export const UI_URL = `${UI_SCHEME}://app/index.html`;
 
 /** Served path -> file in the bundle folder and content type. */
 const SERVED: Record<string, { file: string; type: string }> = {
   "/index.html": { file: "ui.html", type: "text/html; charset=utf-8" },
+  // every extra window's page (ADR 0016): empty, no script of its own; the main page draws it
+  "/window.html": { file: "window.html", type: "text/html; charset=utf-8" },
   "/ui.js": { file: "ui.js", type: "text/javascript; charset=utf-8" },
   "/ui.css": { file: "ui.css", type: "text/css; charset=utf-8" },
   "/render-worker.js": { file: "render-worker.js", type: "text/javascript; charset=utf-8" },
@@ -107,11 +109,15 @@ export function createUiWindow(o: UiWindowOptions = {}): BrowserWindow {
       nodeIntegrationInWorker: false,
       sandbox: true,
       spellcheck: false,
+      // Every window's timers, debounces and observers run in this page's realm (ADR 0016): they
+      // must keep their pace while this window is minimised and the user works in another one.
+      backgroundThrottling: false,
       zoomFactor: o.zoom ?? 1,
       ...(o.offscreen ? { offscreen: true } : {}),
     },
   });
   const wc = win.webContents;
+  // nothing opens until the window host takes over the handler (window-host.ts)
   wc.setWindowOpenHandler(() => ({ action: "deny" }));
   wc.on("will-navigate", (e) => e.preventDefault());
   wc.on("preload-error", (_e, _path, err) => {

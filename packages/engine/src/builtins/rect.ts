@@ -4,10 +4,32 @@ import { p } from "../props.js";
 export const Rect = defineComponent<{ w: number; h: number; fill: string; radius: number }>({
   name: "Rect",
   props: {
-    w: p.number({ min: 0, default: 400 }),
-    h: p.number({ min: 0, default: 400 }),
-    fill: p.color({ default: "#ffffff" }),
-    radius: p.number({ min: 0, default: 0 }),
+    w: p.number({
+      min: 0,
+      default: 400,
+      unit: "pixels",
+      title: "Width",
+      description: "The rectangle grows from its center, as much left as right.",
+    }),
+    h: p.number({
+      min: 0,
+      default: 400,
+      unit: "pixels",
+      title: "Height",
+      description: "The rectangle grows from its center, as much up as down.",
+    }),
+    fill: p.color({
+      default: "#ffffff",
+      title: "Fill",
+      description: "The color inside the rectangle.",
+    }),
+    radius: p.number({
+      min: 0,
+      default: 0,
+      unit: "pixels",
+      title: "Corner Radius",
+      description: "How round the corners are; 0 keeps them square.",
+    }),
   },
   bounds: (props, env) => ({
     x: env.width / 2 - props.w / 2,

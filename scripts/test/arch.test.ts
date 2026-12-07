@@ -117,6 +117,7 @@ describe("architecture guardrails (real rules)", () => {
     ["no-electron-in-ui-and-shared", "apps/desktop/src/shared/bad-electron.ts"],
     ["preload-imports-only-electron-and-shared", "apps/desktop/src/ui/preload.ts"],
     ["dockview-only-in-layout", "apps/desktop/src/ui/bad-dockview.ts"],
+    ["windows-only-through-their-front-door", "apps/desktop/src/ui/bad-windows-deep.ts"],
     ["no-circular", "packages/engine/src/circular-a.ts"],
     ["codemirror-only-in-the-code-view", "apps/desktop/src/ui/bad-codemirror.ts"],
     ["code-view-is-its-own-bundle", "apps/desktop/src/ui/code/view/bad-store.ts"],
@@ -140,6 +141,13 @@ describe("architecture guardrails (real rules)", () => {
       (v) => v.from === "apps/desktop/src/ui/code/view/index.ts",
     );
     expect(ok).toEqual([]);
+  });
+
+  it("lets UI code import the window registry's front door, and the registry its own files", () => {
+    const hit = fixture.summary.violations.find(
+      (v) => v.from.endsWith("ui/ok-windows.ts") || v.from.includes("ui/windows/"),
+    );
+    expect(hit).toBeUndefined();
   });
 
   it("allows dockview-core inside src/ui/layout", () => {

@@ -23,7 +23,8 @@
  * per-file lock (`whileNoWrite`), so the session sees the file's versions in the order they were
  * read, and a read never falls inside one of the app's writes: the app's own write is told apart
  * from another program's by its bytes, never by timing. `outsideChangeOf` turns two versions into
- * the change: its undo (`replaceDocument` with the document before), the values it touched.
+ * the change: its undo (`replaceDocument` with the document before; an agent's save from
+ * `kinetic apply`, value by value), the values it touched.
  *
  * A file in an older format (1 or 2) is upgraded on its first change, never on open (spec §4.4): its original bytes
  * are copied to `project.json.backup` (or `.backup.1`, `.backup.2`, …: an existing backup is never
@@ -37,8 +38,10 @@
  * milliseconds between the two can still be read, as with the rename gap above: no portable
  * call opens a file only if it is still the one checked.)
  */
+
 import { createHash } from "node:crypto";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS } from "@kinetic/engine";
 import {
   applyBatchToText,
@@ -47,14 +50,18 @@ import {
   migrateText,
   type OperationCall,
   type OperationContext,
+  type Problem,
   type ProjectDoc,
   parseProjectText,
+  prefCallOf,
+  problemKey,
   type Refusal,
   type Touched,
   touchedValues,
   touchesOverlap,
   undoReach,
   validateProject,
+  valueUndoCall,
 } from "@kinetic/project";
 import type { ProjectWriteProblem } from "../shared/project-write.js";
 import { type ReplaceStep, replaceIfUnchanged } from "./atomic-file.js";
@@ -156,7 +163,7 @@ function documentOf(bytes: Buffer): Record<string, unknown> | null {
   }
   if (readOnlyRefusal(text) ?? checkProject(text, [])) return null;
   const parsed = parseProjectText(text, "project.json");
-  if ("problem" in parsed) return null;
+  if ("problem" in parsed || errorsOf(parsed.json).length > 0) return null;
   const doc = upgradeForReading(parsed.json).json;
   return isObject(doc) ? doc : null;
 }
@@ -167,11 +174,15 @@ export const isGoodProject = (bytes: Buffer): boolean => documentOf(bytes) !== n
 /**
  * The change from `before` (bytes the history accounts for) to `after` (a version another program
  * saved), without its number; null when `after` must not become history or changes no value (only
- * its spacing, say).
+ * its spacing, say). Its undo puts the whole document back; an agent's save (`byAgent`: its note
+ * proved it went from exactly `before` to exactly `after`) is undone value by value instead
+ * (`valueUndoCall`), as the agent's change made in the app would be, so the other track's later
+ * changes to other values stay and a later whole-clip move is followed (#282).
  */
 export function outsideChangeOf(
   before: Buffer,
   after: Buffer,
+  byAgent = false,
 ): Omit<OutsideChange, "write"> | null {
   const was = documentOf(before);
   const now = documentOf(after);
@@ -181,7 +192,9 @@ export function outsideChangeOf(
   return {
     before,
     after,
-    inverse: [{ type: "replaceDocument", payload: { doc: was } }],
+    inverse: [
+      byAgent ? valueUndoCall(was, now) : { type: "replaceDocument", payload: { doc: was } },
+    ],
     touched,
   };
 }
@@ -250,27 +263,43 @@ const isObject = (v: unknown): v is Record<string, unknown> =>
 const UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 /**
- * Why `text` must not be written, or null. Main checks project.json alone: it doesn't build the
- * project's own components, so a clip naming one of them ("unknown-component") is left to the
- * render worker, which knows them; every other error refuses.
+ * project.json's validation errors as main counts them. Main checks project.json alone: it doesn't
+ * build the project's own components, so a clip naming one of them ("unknown-component") is left
+ * to the render worker, which knows them.
+ */
+function errorsOf(json: unknown): Problem[] {
+  return validateProject(json, BUILTIN_COMPONENTS, BUILTIN_MODIFIERS).problems.filter(
+    (p) => p.severity === "error" && p.code !== "unknown-component",
+  );
+}
+
+/**
+ * The first validation error `after` has that `before` didn't, by its kind (code) and its place
+ * (`problemKey`), or undefined: a write may keep the errors a file already has, never add one
+ * (owner, 2026-12-06, #259). So removing or fixing a hand-written broken item is written. An undo
+ * after the file moved on may also add back the errors of the document it undoes to (`alsoHad`,
+ * main's kept bytes of the entry's document from before; review r3 R-I2).
+ */
+function addedError(before: unknown, after: unknown, alsoHad?: unknown): Problem | undefined {
+  const had = new Set(
+    [before, ...(alsoHad === undefined ? [] : [alsoHad])].flatMap((d) =>
+      errorsOf(d).map((p) => problemKey(d, p)),
+    ),
+  );
+  return errorsOf(after).find((p) => !had.has(problemKey(after, p)));
+}
+
+/**
+ * Why `text` must not be changed at all, or null: it is not a project.json Kinetic can read. A file
+ * with validation errors may be changed: the change is refused only when it adds one
+ * (`addedError`).
  */
 function checkProject(text: string, calls: readonly OperationCall[]): ProjectWriteRefusal | null {
   const parsed = parseProjectText(text, "project.json");
   if ("problem" in parsed)
     return refuse({ key: "project.write.hasErrors" }, `project.json: ${parsed.problem.message}`);
-  const errors = validateProject(
-    parsed.json,
-    BUILTIN_COMPONENTS,
-    BUILTIN_MODIFIERS,
-  ).problems.filter((p) => p.severity === "error" && p.code !== "unknown-component");
-  const first = errors[0];
-  if (first)
-    return refuse(
-      { key: "project.write.hasErrors" },
-      `project.json has errors: ${first.message} (at ${first.path.join(".") || "the top"})`,
-    );
   const prefs = isObject(parsed.json) ? parsed.json.prefs : undefined;
-  if (calls.some((c) => c.type === "setProjectPref") && prefs !== undefined && !isObject(prefs))
+  if (calls.some((c) => prefCallOf(c) !== null) && prefs !== undefined && !isObject(prefs))
     return refuse(
       { key: "project.write.prefsNotObject" },
       '"prefs" in project.json is not an object',
@@ -338,9 +367,11 @@ function baseText(text: string): { text: string; upgrade: boolean } | ProjectWri
 
 /** The pref id the batch's first pref call names, for the "can't be undone" message. */
 function prefIdOf(calls: readonly OperationCall[]): string {
-  const call = calls.find((c) => c.type === "setProjectPref");
-  const id = (call?.payload as { id?: unknown } | null | undefined)?.id;
-  return typeof id === "string" ? id : "";
+  for (const c of calls) {
+    const p = prefCallOf(c);
+    if (p !== null) return p.id;
+  }
+  return "";
 }
 
 const hashOf = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
@@ -352,6 +383,21 @@ const KEEP_COUNT = 200;
 export const KEEP_TOTAL_BYTES = 32 * 1024 * 1024;
 const byHash = new Map<string, Buffer>();
 let keptBytes = 0;
+
+/** The document kept bytes hold, upgraded as the file is, or undefined (none kept, or not a
+    project). Unlike `documentOf`, a document with errors counts: it may be what an undo gives
+    back (#259). */
+function keptDocument(bytes: Buffer | undefined): ProjectDoc | undefined {
+  if (bytes === undefined) return undefined;
+  try {
+    const parsed = parseProjectText(UTF8.decode(bytes), "project.json");
+    if ("problem" in parsed) return undefined;
+    const doc = upgradeForReading(parsed.json).json;
+    return isObject(doc) ? doc : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 /** Keeps `bytes` for an exact undo; gives their hash. */
 export function rememberBytes(bytes: Buffer): string {
@@ -532,6 +578,12 @@ function changeOf(
   calls: readonly OperationCall[],
   ctx: OperationContext,
   checkInverse: InverseCheck | undefined,
+  /** The document an undo returns to (main's kept bytes of it): an undo that gives it back
+      exactly is accepted even where its own rules refuse what it puts back (#259). */
+  returnsTo?: ProjectDoc,
+  /** Without `returnsTo` (the file moved on since): the document the undo returns to, kept by
+      main; the undo may add back exactly the errors it had, nothing new (review r3 R-I2). */
+  judgedBy?: ProjectDoc,
 ):
   | {
       base: { text: string; upgrade: boolean };
@@ -542,7 +594,12 @@ function changeOf(
   if (refusal) return refusal;
   const base = baseText(text);
   if (!("text" in base)) return base;
-  const r = applyBatchToText(base.text, calls, ctx);
+  const r = applyBatchToText(
+    base.text,
+    calls,
+    ctx,
+    returnsTo ? { returnsTo } : judgedBy ? { judgedBy } : {},
+  );
   if ("problem" in r) {
     const at = r.at ? { at: r.at } : {};
     const key: ProjectWriteProblem =
@@ -550,6 +607,21 @@ function changeOf(
         ? { key: "project.write.undoImpossible", id: prefIdOf(calls) }
         : { key: "project.write.refused" };
     return { ...refuse(key, r.problem), ...at, refusal: r.refusal };
+  }
+  const was = parseProjectText(base.text, "project.json");
+  const now = parseProjectText(r.text, "project.json");
+  // an undo that gives back exactly the document it returns to adds nothing: the file had it
+  const exactBack = returnsTo !== undefined && isDeepStrictEqual(r.after, returnsTo);
+  const added =
+    exactBack || "problem" in was || "problem" in now
+      ? undefined
+      : addedError(was.json, now.json, returnsTo === undefined ? judgedBy : undefined);
+  if (added) {
+    const reason = `This change adds an error to project.json: ${added.message} (at ${added.path.join(".") || "the top"})`;
+    return {
+      ...refuse({ key: "project.write.refused" }, reason),
+      refusal: { code: "project.write.addsError", message: reason },
+    };
   }
   let undo: string | null = null;
   // the undo calls come in reverse order: the call of undo j is calls.length - 1 - j
@@ -698,7 +770,19 @@ async function applyNow(
         );
       return diskRefusal(e, "Couldn't read project.json", true);
     }
-    const planned = changeOf(text, calls, ctx, checkInverse);
+    // the file is still as the change being undone left it: its bytes from before, verbatim
+    const kept = exact === undefined ? undefined : byHash.get(exact.before);
+    const verbatim = kept !== undefined && hashOf(bytes) === exact?.after ? kept : undefined;
+    // and the document they hold is the one this undo returns to: it is judged against it (#259);
+    // once the file moved on, the undo may still add back exactly that document's errors (R-I2)
+    const planned = changeOf(
+      text,
+      calls,
+      ctx,
+      checkInverse,
+      keptDocument(verbatim),
+      verbatim === undefined ? keptDocument(kept) : undefined,
+    );
     if ("problem" in planned) return planned;
     const { base, r } = planned;
     // an undo or redo that would write over a save the page hasn't heard of yet: refused, so the
@@ -712,9 +796,6 @@ async function applyNow(
     // written with the first change), and makes no history entry
     if (r.touched.length === 0)
       return { inverse: r.inverse, touched: [], docs: { before: r.before, after: r.after } };
-    // the file is still as the change being undone left it: its bytes from before, verbatim
-    const verbatim =
-      exact !== undefined && hashOf(bytes) === exact.after ? byHash.get(exact.before) : undefined;
     const next = verbatim ?? Buffer.from(r.text, "utf8");
     if (dry) return WOULD_WRITE;
     // the backup is made after every check, just before the write (one copy per bytes); then

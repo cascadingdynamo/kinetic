@@ -6,6 +6,8 @@
 import { randomBytes } from "node:crypto";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+// a failed teardown is noted for the integration runner, so no retry hides it
+import { failTeardown } from "../../../../scripts/test/run-notes.mjs";
 // @ts-expect-error plain .mjs script
 import * as distUse from "../../bin/dist-use.mjs";
 import { assertTestDisplay } from "./display-guard.js";
@@ -44,7 +46,7 @@ export default function setup(): () => void {
     const after = distFingerprint(desktopDir);
     releaseDist(desktopDir);
     if (after !== before) {
-      throw new Error(
+      failTeardown(
         "apps/desktop/dist changed during the run: something rebuilt it while the tests " +
           "launched the app, so launch failures in this run may come from that, not the app " +
           "(see docs/guide/parallel-work.md, Heavy jobs take turns).",

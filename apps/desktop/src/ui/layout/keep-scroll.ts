@@ -12,6 +12,7 @@
  * console-like scroller that should keep following new content marks itself
  * `data-keep-scroll="end"`: if it was at the end when hidden, it goes back to the (new) end.
  */
+import { hostWindow, isElement, isHTMLElement } from "../look/kit/host-window.js";
 
 /** Within this many pixels of the end counts as "at the end". */
 const AT_END = 8;
@@ -41,6 +42,12 @@ export interface ScrollKeeper {
 export function keepScroll(host: HTMLElement): ScrollKeeper {
   const places = new Map<Element, Place>();
   let frame = 0;
+  /** The window `frame` was asked of (a frame is cancelled where it was asked). */
+  let frameWin: Window | null = null;
+  const cancelFrame = () => {
+    frameWin?.cancelAnimationFrame(frame);
+    frame = 0;
+  };
 
   const remember = (el: Element) => {
     if (!laidOut(el) || !host.contains(el)) return;
@@ -48,7 +55,7 @@ export function keepScroll(host: HTMLElement): ScrollKeeper {
     else places.set(el, placeOf(el));
   };
   const onScroll = (e: Event) => {
-    if (e.target instanceof Element) remember(e.target);
+    if (isElement(e.target)) remember(e.target);
   };
   host.addEventListener("scroll", onScroll, { capture: true, passive: true });
 
@@ -64,7 +71,7 @@ export function keepScroll(host: HTMLElement): ScrollKeeper {
         done = false;
         continue;
       }
-      const end = p.atEnd && el instanceof HTMLElement && el.dataset.keepScroll === "end";
+      const end = p.atEnd && isHTMLElement(el) && el.dataset.keepScroll === "end";
       const top = end ? el.scrollHeight : p.top;
       if (el.scrollTop !== top) el.scrollTop = top;
       if (el.scrollLeft !== p.left) el.scrollLeft = p.left;
@@ -83,18 +90,21 @@ export function keepScroll(host: HTMLElement): ScrollKeeper {
       }
     },
     restore() {
-      cancelAnimationFrame(frame);
+      // the frames of the window the host is in now (it moves with its panel: ADR 0016)
+      cancelFrame();
+      const win = hostWindow(host);
+      frameWin = win;
       if (apply()) return;
       // Not laid out yet: try again on the next few frames, unless the reader scrolls first.
       let tries = 3;
       const again = () => {
         if (apply() || --tries === 0) return;
-        frame = requestAnimationFrame(again);
+        frame = win.requestAnimationFrame(again);
       };
-      frame = requestAnimationFrame(again);
+      frame = win.requestAnimationFrame(again);
     },
     dispose() {
-      cancelAnimationFrame(frame);
+      cancelFrame();
       host.removeEventListener("scroll", onScroll, { capture: true });
       places.clear();
     },

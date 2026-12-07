@@ -1,6 +1,6 @@
 import { en } from "./en/index.js";
 import { formatMessage, MessageError, strict } from "./format.js";
-import type { UiText, Values } from "./types.js";
+import type { Slot, UiText, Values } from "./types.js";
 
 export { en } from "./en/index.js";
 export { checkMessage, formatMessage, MessageError } from "./format.js";
@@ -23,8 +23,32 @@ export function setLocale(code: string, next: Partial<Record<string, string>> | 
   } catch {
     canonical = undefined;
   }
+  const before = { table, locale };
   table = next === null || canonical === undefined ? null : next;
   locale = table === null ? "en" : (canonical as string);
+  if (table === before.table && locale === before.locale) return;
+  // each listener on its own: one that throws stops neither the rest nor setLocale (it is
+  // rethrown on its own, so it is still reported)
+  for (const fn of [...localeListeners]) {
+    try {
+      fn(locale);
+    } catch (error) {
+      queueMicrotask(() => {
+        throw error;
+      });
+    }
+  }
+}
+
+const localeListeners = new Set<(code: string) => void>();
+
+/** Calls `onChange` with the language's code after each switch of the UI language (or its
+    texts); returns the unsubscribe. */
+export function subscribeLocale(onChange: (code: string) => void): () => void {
+  localeListeners.add(onChange);
+  return () => {
+    localeListeners.delete(onChange);
+  };
 }
 
 export function currentLocale(): string {
@@ -68,7 +92,10 @@ export function userText(s: string): UiText<"data"> {
 
 /** Names joined as the current language writes a list: "A", "A and B", "A, B and C". English is
     written as the copy guide has it, without the serial comma (British style). Each name is shown
-    as it is (the user's or a reviewed name), so the result is data. */
+    as it is (the user's or a reviewed name), so the result is data; a list of reviewed texts of
+    one slot (a header's badge words) stays in that slot. */
+export function listText<S extends Slot>(names: readonly UiText<S>[]): UiText<S>;
+export function listText(names: readonly string[]): UiText<"data">;
 export function listText(names: readonly string[]): UiText<"data"> {
   const locale = currentLocale();
   const lang = locale === "en" || locale.startsWith("en-") ? "en-GB" : locale;

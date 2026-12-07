@@ -35,7 +35,7 @@ import { CheckIcon, FolderIcon, LayoutIcon, OpensIcon, PanelIcon, SettingsIcon }
 import { KeyCaps } from "./KeyCaps.js";
 import { ariaKeyShortcuts, Tooltip } from "./Tooltip.js";
 import { shownTip, type Text } from "./text.js";
-import { useIsCut } from "./use-is-cut.js";
+import { cutFade, useIsCut } from "./use-is-cut.js";
 import { VisuallyHidden } from "./VisuallyHidden.js";
 
 /** A kind icon for the gutter. */
@@ -140,10 +140,7 @@ export function MenuRow({
           .filter(Boolean)
           .join(" ")}
       >
-        <span
-          ref={name}
-          className={cut ? "k-menu-row-name k-menu-row-name--cut" : "k-menu-row-name"}
-        >
+        <span ref={name} className="k-menu-row-name" {...cutFade(cut)}>
           {title}
         </span>
         {opens && (

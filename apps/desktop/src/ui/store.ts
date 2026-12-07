@@ -3,15 +3,17 @@
  * read) and `showDocument` (the history's optimistic view, `ui/history.ts`: a change shows at
  * once, before main has written it; a refusal shows the document before it again).
  */
-import type { ClipError } from "@kinetic/engine";
+import { type ClipError, FIT_TO_CLIPS, projectLength } from "@kinetic/engine";
 import type { Problem } from "@kinetic/project";
 import { create } from "zustand";
 import type { ProjectPayload } from "../shared/bridge.js";
 import { EMPTY_SELECTION, type ProjectSelection, pruneSelection } from "../shared/selection.js";
 import { t } from "../shared/strings/index.js";
 import type { LoadPayload } from "../worker/protocol.js";
+import { ALL_CHECKS, type ChecksFilter } from "./checks/filter.js";
 import type { ToastAction, ToastTone } from "./look/kit/Toast.js";
 import type { Text } from "./look/kit/text.js";
+import { MAIN_WINDOW, onWindowClosed, runningInWindow, uiWindowOf } from "./window-scope.js";
 
 export type Speed = 1 | 2 | 4 | -1 | -2 | -4;
 /**
@@ -34,7 +36,9 @@ export interface ProjectState {
   name: string;
   load: LoadPayload;
   fps: number;
-  durationFrames: number;
+  /** The project's length in frames, from the engine's `projectLength` (#273): 0 for a project
+      whose length matches its final clip and that has no clips (nothing to play). */
+  length: number;
 }
 
 export interface PlaybackState {
@@ -49,6 +53,9 @@ export interface PlaybackState {
 
 export interface ToastItem {
   id: number;
+  /** The app window it was raised in (the current one then): it shows there only, and goes
+      when that window closes (ADR 0016). */
+  in: string;
   text: Text<"toast">;
   tone?: ToastTone;
   actions?: ToastAction[];
@@ -65,21 +72,33 @@ export interface StoreState {
       components, fonts/images that don't decode). Cleared by every payload. Show
       `allProblems(state)`, not either list alone. */
   workerProblems: Problem[];
+  /** The open project's first full check pass is in: the preview worker answered its first load
+      (or failed to), or it is never drawn (a newer Kinetic's). Until then an entry of the muted
+      checks that nothing reports is not yet known to be idle. Reset by open and close only, so a
+      reload keeps what is known. */
+  checksSettled: boolean;
   clipErrors: ClipError[];
   playback: PlaybackState;
   /** The Preview's view: the zoom ("fit", or 1 = one video pixel per device pixel) and the pan,
       as the video point at the centre of the picture's box (null: the video's centre). */
   view: { zoom: "fit" | number; center: { x: number; y: number } | null; safeZones: SafeZonesView };
   toasts: ToastItem[];
+  /** Live Checks' filters (view state, `checks/filter.ts`): which rows it lists. */
+  checksFilter: ChecksFilter;
   /** What is selected (`ui/selection.ts` reads and sets it): never an id the shown document
       lacks. Every document change drops the ids it removed; open and close empty it. */
   selection: ProjectSelection;
+  /** How many projects this window has opened (a payload with reason "open"; a reload doesn't
+      count): a view keyed on it starts afresh with each, as the Timeline's zoom and extent do. */
+  opens: number;
   applyPayload(p: ProjectPayload): void;
   /** Shows `doc` as the open project's project.json (the history's view of it); nothing when no
       project is open or it is already shown. fps and duration follow its settings. */
   showDocument(doc: unknown): void;
   /** The worker's problems for `load`; dropped if `load` is no longer the current project's. */
   setWorkerProblems(load: LoadPayload, problems: Problem[]): void;
+  /** The worker couldn't load `load`: its check pass is over all the same (`checksSettled`). */
+  settleChecks(load: LoadPayload): void;
   /** Back to no project open (the user closed it). */
   closeProject(): void;
   setFrame(n: number): void;
@@ -92,6 +111,7 @@ export interface StoreState {
   setZoom(z: "fit" | number): void;
   setCenter(c: { x: number; y: number } | null): void;
   setSafeZones(patch: Partial<SafeZonesView>): void;
+  setChecksFilter(patch: Partial<ChecksFilter>): void;
   setClipErrors(e: ClipError[]): void;
   setDropping(b: boolean): void;
   toast(text: Text<"toast">, tone?: ToastTone, actions?: ToastAction[], key?: string): void;
@@ -114,8 +134,8 @@ function clamp(n: number, duration: number): number {
   return Math.max(0, Math.min(Math.max(0, duration - 1), Math.round(n)));
 }
 
-/** fps and duration from a loaded project's settings, or null when they are missing or invalid. */
-function readSettings(load: LoadPayload): { fps: number; durationFrames: number } | null {
+/** fps and length from a loaded project, or null when its settings are missing or invalid. */
+function readSettings(load: LoadPayload): { fps: number; length: number } | null {
   const project: unknown = load.project;
   const settings =
     typeof project === "object" && project !== null && "settings" in project
@@ -125,8 +145,9 @@ function readSettings(load: LoadPayload): { fps: number; durationFrames: number 
   const fps = "fps" in settings ? settings.fps : null;
   const durationFrames = "durationFrames" in settings ? settings.durationFrames : null;
   if (typeof fps !== "number" || !(fps > 0)) return null;
-  if (!Number.isInteger(durationFrames) || (durationFrames as number) < 1) return null;
-  return { fps, durationFrames: durationFrames as number };
+  const set = Number.isInteger(durationFrames) && (durationFrames as number) >= 1;
+  if (!set && durationFrames !== FIT_TO_CLIPS) return null;
+  return { fps, length: projectLength(project) };
 }
 
 const INITIAL_PLAYBACK: PlaybackState = {
@@ -164,30 +185,47 @@ export function allProblems(s: Pick<StoreState, "problems" | "workerProblems">):
   return all;
 }
 
+/** Whether there is anything to play: an open project longer than 0 frames (#273). The Play
+    button, Space and the Play commands all ask this. */
+export const canPlay = (s: Pick<StoreState, "project">): boolean => (s.project?.length ?? 0) > 0;
+
+/** The playback once the project is `length` frames long: the frame kept inside it, and paused
+    when there is nothing to play (#273: a length of 0 never keeps playing, looping or not). */
+const followLength = (pb: PlaybackState, length: number): PlaybackState => ({
+  ...pb,
+  frame: clamp(pb.frame, length),
+  ...(length === 0 ? { playing: false, speed: 1 } : {}),
+});
+
 export const useStore = create<StoreState>()((set, get) => ({
   project: null,
   problems: [],
   workerProblems: [],
+  checksSettled: false,
   clipErrors: [],
   playback: INITIAL_PLAYBACK,
   view: { zoom: "fit", center: null, safeZones: { set: null, viewer: null, crop: true } },
   toasts: [],
+  checksFilter: ALL_CHECKS,
   selection: EMPTY_SELECTION,
+  opens: 0,
 
   applyPayload(p) {
     const load = p.load;
     const settings = load ? readSettings(load) : null;
     if (load && settings) {
-      const { fps, durationFrames } = settings;
+      const { fps, length } = settings;
       set((s) => ({
-        project: { dir: p.dir, name: p.name, load, fps, durationFrames },
+        project: { dir: p.dir, name: p.name, load, fps, length },
+        opens: p.reason === "open" ? s.opens + 1 : s.opens,
         problems: p.problems,
         workerProblems: [],
         clipErrors: [],
+        ...(p.reason === "open" ? { checksSettled: load.readOnly !== undefined } : {}),
         playback:
           p.reason === "open"
             ? { ...INITIAL_PLAYBACK, loop: s.playback.loop }
-            : { ...s.playback, frame: clamp(s.playback.frame, durationFrames) },
+            : followLength(s.playback, length),
         selection:
           p.reason === "open" ? EMPTY_SELECTION : pruneSelection(s.selection, load.project),
         // a newly opened project shows its own remembered set (safe-zones.ts fills it at once)
@@ -225,16 +263,21 @@ export const useStore = create<StoreState>()((set, get) => ({
         ...project,
         load,
         fps: settings.fps,
-        durationFrames: settings.durationFrames,
+        length: settings.length,
       },
-      playback: { ...s.playback, frame: clamp(s.playback.frame, settings.durationFrames) },
+      playback: followLength(s.playback, settings.length),
       selection: pruneSelection(s.selection, doc),
     }));
   },
 
   setWorkerProblems(load, problems) {
     if (get().project?.load !== load) return;
-    set({ workerProblems: problems });
+    set({ workerProblems: problems, checksSettled: true });
+  },
+
+  settleChecks(load) {
+    if (get().project?.load !== load || get().checksSettled) return;
+    set({ checksSettled: true });
   },
 
   closeProject() {
@@ -242,6 +285,7 @@ export const useStore = create<StoreState>()((set, get) => ({
       project: null,
       problems: [],
       workerProblems: [],
+      checksSettled: false,
       clipErrors: [],
       playback: { ...INITIAL_PLAYBACK },
       selection: EMPTY_SELECTION,
@@ -250,11 +294,13 @@ export const useStore = create<StoreState>()((set, get) => ({
 
   setFrame(n) {
     set((s) => ({
-      playback: { ...s.playback, frame: clamp(n, s.project?.durationFrames ?? 1) },
+      playback: { ...s.playback, frame: clamp(n, s.project?.length ?? 1) },
     }));
   },
 
   play() {
+    // a project 0 frames long has nothing to play (#273)
+    if (!canPlay(get())) return;
     set((s) =>
       s.playback.playing
         ? s
@@ -270,6 +316,7 @@ export const useStore = create<StoreState>()((set, get) => ({
   },
   shuttle(dir) {
     if (dir === 0) return get().pause();
+    if (!canPlay(get())) return;
     set((s) => {
       const { playing, speed, frame } = s.playback;
       let next: Speed;
@@ -296,6 +343,10 @@ export const useStore = create<StoreState>()((set, get) => ({
   setCenter(center) {
     set((s) => ({ view: { ...s.view, center } }));
   },
+  setChecksFilter(patch) {
+    set((s) => ({ checksFilter: { ...s.checksFilter, ...patch } }));
+  },
+
   setSafeZones(patch) {
     set((s) => ({ view: { ...s.view, safeZones: { ...s.view.safeZones, ...patch } } }));
   },
@@ -307,12 +358,19 @@ export const useStore = create<StoreState>()((set, get) => ({
   },
 
   toast(text, tone, actions, key) {
+    // A command run from a window's keys or palette toasts in that window; anything else
+    // (an autosave, an agent, background work) in main (owner, review G2). A bare window (the
+    // clean preview) draws no toasts: they show in main then.
+    const ran = runningInWindow();
+    const at = ran === undefined ? MAIN_WINDOW : uiWindowOf(ran);
     set((s) => ({
-      // The same words again replace the old toast (a burst of saves shows one, not a stack).
+      // The same words again in the same window replace the old toast (a burst of saves shows
+      // one, not a stack).
       toasts: [
-        ...s.toasts.filter((t) => t.text !== text || t.actions),
+        ...s.toasts.filter((t) => t.text !== text || t.in !== at || t.actions),
         {
           id: nextToastId++,
+          in: at,
           text,
           ...(tone ? { tone } : {}),
           ...(actions ? { actions } : {}),
@@ -337,3 +395,9 @@ export const useStore = create<StoreState>()((set, get) => ({
     }));
   },
 }));
+
+// a window that closed takes its toasts with it; none moves to another window
+onWindowClosed((key) => {
+  if (useStore.getState().toasts.some((t) => t.in === key))
+    useStore.setState((s) => ({ toasts: s.toasts.filter((t) => t.in !== key) }));
+});

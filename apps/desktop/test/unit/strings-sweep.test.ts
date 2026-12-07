@@ -3,8 +3,6 @@
  * the checked Loop Playback and Focus Mode items, key names in the window's language, the editor's
  * failures said from main's codes (E18), and lists of panels joined as the language joins them.
  */
-import { createElement as h } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CodedError } from "../../src/shared/coded-error.js";
 import { listText, setLocale, t, userText } from "../../src/shared/strings/index.js";
@@ -15,7 +13,6 @@ import { layout } from "../../src/ui/layout/api.js";
 import { registerLayoutCommands } from "../../src/ui/layout/commands.js";
 import { ariaKey } from "../../src/ui/look/kit/key-names.js";
 import { ariaKeyShortcuts } from "../../src/ui/look/kit/Tooltip.js";
-import { Placeholder } from "../../src/ui/panels/Placeholder.js";
 import { registerPlaybackCommands } from "../../src/ui/panels/preview/commands.js";
 import { percentUnit } from "../../src/ui/settings/text.js";
 import { useStore } from "../../src/ui/store.js";
@@ -34,12 +31,6 @@ describe("exemplars where they show", () => {
     offs.push(registerPlaybackCommands());
     expect(title("playback.shuttleBack")).toBe("Play Reverse");
     expect(title("playback.stopAndReturn")).toBe("Stop and Return");
-  });
-
-  it("E14: a placeholder panel says when it arrives, with no hint", () => {
-    const html = renderToStaticMarkup(h(Placeholder, { id: "timeline" }));
-    expect(html).toContain("Arrives in milestone 3");
-    expect(html).not.toContain("k-empty-hint");
   });
 
   it("E13: Live Checks with nothing wrong says what it checks", () => {
@@ -142,7 +133,7 @@ describe("one placeholder name per thing", () => {
 describe("settings words (review fixes)", () => {
   it("unreadable settings: cause and effect (changes aren't kept), with no 'until restart'", () => {
     expect(t("settings.notice.unreadable")).toBe(
-      "Couldn't read your settings, so changes won't be saved",
+      "Couldn't read your settings; changes revert on restart",
     );
   });
   it("the % after a number field is the language's own percent sign, from the number formatter", () => {

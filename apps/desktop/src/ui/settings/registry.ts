@@ -15,7 +15,7 @@
  * back (hard rule 3).
  */
 
-import { isPlainJson } from "@kinetic/project";
+import { isPlainJson, prefCallOf } from "@kinetic/project";
 import { ipcMessage } from "../../shared/project-error.js";
 import {
   CORE_SECTIONS,
@@ -28,6 +28,7 @@ import type { AnySettingDef, Scope, SectionDef, Tab } from "../../shared/setting
 import { sendDiag } from "../diagnostics.js";
 import { applyOp, type ChangeBy, onOperationApplied } from "../history.js";
 import { notifyAll } from "../listeners.js";
+import { carryWindow, MAIN_WINDOW, runningInWindow } from "../window-scope.js";
 import { checkSettingGuard, settingGuard } from "./guards.js";
 
 export type Unregister = () => void;
@@ -218,19 +219,65 @@ export async function setValue(id: string, value: unknown, by: ChangeBy = "you")
   if (!isPlainJson(value)) throw new SettingRefused(`${id}: the value must be plain JSON`);
   const r = schemaOf(def).safeParse(value);
   if (!r.success) throw new SettingRefused(r.error.issues[0]?.message ?? `${id}: bad value`);
+  // the write goes on in the window it was asked in, after the guard's question too (I2)
+  const back = carryWindow();
   if (settingGuard(id)) await checkSettingGuard(id, value);
-  await writeTo(def.scope, id, { value }, by);
+  await back(() => writeTo(def.scope, id, { value }, by));
 }
 
 /** Removes the stored value, so the default applies (in the project: an undoable operation). */
 export async function resetValue(id: string): Promise<void> {
   const def = settingOf(id);
+  const back = carryWindow();
   if (settingGuard(id)) await checkSettingGuard(id, def.default);
-  await writeTo(def.scope, id, undefined);
+  await back(() => writeTo(def.scope, id, undefined));
 }
 
-/** Writes not answered yet, for `settingsWritesDone`. */
-const inFlight = new Set<Promise<unknown>>();
+/**
+ * Who changed a user, machine or project-local setting last, as far as this page knows: its own
+ * write (`by` a ChangeBy) or an import or an import's undo it asked main for, each with the window
+ * it was asked in (`window`: the main window for a click outside every window's action); or
+ * another program, which changed the file (`file`: settings.json, machine.json).
+ */
+export type SettingWriter =
+  | { by: ChangeBy | "import" | "importUndo"; window: string }
+  | { by: "file"; file: "settings.json" | "machine.json" };
+const writers = new Map<string, SettingWriter>();
+/** The settings main is changing for this page now (an import, its undo), by id. */
+const askedOfMain = new Map<string, SettingWriter>();
+
+/**
+ * Runs `run`, which asks main to change the settings `ids` for this page (an import, its undo):
+ * the changes main announces for them meanwhile, read once it has ended, are this page's, by
+ * `by` in the window it was asked in; any other change main announces is another program's.
+ */
+export async function askMainToWrite<T>(
+  ids: readonly string[],
+  by: "import" | "importUndo",
+  run: () => Promise<T>,
+): Promise<T> {
+  const writer: SettingWriter = { by, window: runningInWindow() ?? MAIN_WINDOW };
+  for (const id of ids) askedOfMain.set(id, writer);
+  try {
+    return await run();
+  } finally {
+    await settleSettings();
+    for (const id of ids) if (askedOfMain.get(id) === writer) askedOfMain.delete(id);
+  }
+}
+
+/**
+ * Who changed setting `id` (user, machine or project-local) last, as far as this page knows: its
+ * own writes (`setValue`, `resetValue`), an import or its undo it asked for (`askMainToWrite`),
+ * another program's change to the file; undefined when none yet. A project setting's is the
+ * history's (`lastChangeTo`). Settings' undo names them.
+ */
+export function lastWriterOf(id: string): SettingWriter | undefined {
+  return writers.get(id);
+}
+
+/** Project writes not handed to main yet (they queue in the history), for `settingsWritesHanded`. */
+const queued = new Set<Promise<unknown>>();
 
 async function writeTo(
   scope: Scope,
@@ -239,19 +286,29 @@ async function writeTo(
   by: ChangeBy = "you",
 ) {
   if (scope === "project-local" && !projectOpen) noProject();
-  const p = scope === "project" ? writeProject(id, next, by) : write(scope, id, next);
-  inFlight.add(p);
+  if (scope !== "project") {
+    writers.set(id, { by, window: runningInWindow() ?? MAIN_WINDOW });
+    // main has the request as soon as `write` is called (its IPC is sent before any wait)
+    await write(scope, id, next);
+    return;
+  }
+  const p = writeProject(id, next, by);
+  queued.add(p);
   try {
     await p;
   } finally {
-    inFlight.delete(p);
+    queued.delete(p);
   }
 }
 
-/** Resolves once every write asked for so far has been answered, saved or not (a restart waits
-    for them). Never rejects. */
-export async function settingsWritesDone(): Promise<void> {
-  await Promise.allSettled([...inFlight]);
+/**
+ * Resolves once every write asked for so far is main's (an ending's page save, #182): a user,
+ * machine or project-local write is the moment it is asked for, and main's writes step waits for
+ * its write; a project write queues in the history first, so it is waited for, answered or not.
+ * Never rejects.
+ */
+export async function settingsWritesHanded(): Promise<void> {
+  await Promise.allSettled([...queued]);
 }
 
 /**
@@ -343,10 +400,9 @@ export function clearProjectValues(): void {
 
 // An undo or redo of a pref shows its value at once; the watcher's reload confirms it.
 onOperationApplied((call) => {
-  if (call.type !== "setProjectPref" || !projectOpen) return;
-  const p = call.payload as { id?: unknown; value?: unknown };
-  if (typeof p?.id !== "string") return;
-  const next = Object.hasOwn(p, "value") ? { value: p.value } : undefined;
+  const p = prefCallOf(call);
+  if (p === null || !projectOpen) return;
+  const next = "value" in p ? { value: p.value } : undefined;
   stored = withValue(stored, "project", p.id, next);
   announce();
 });
@@ -453,6 +509,18 @@ async function readAll(): Promise<void> {
   };
   for (const p of pending.values())
     if (p.scope === "user" || p.scope === "machine") next = withValue(next, p.scope, p.id, p.next);
+  // a value main changed: an import or its undo this page asked for, else another program's
+  // change to the file
+  for (const scope of ["user", "machine"] as const)
+    for (const id of new Set([...Object.keys(stored[scope]), ...Object.keys(next[scope])]))
+      if (JSON.stringify(stored[scope][id]) !== JSON.stringify(next[scope][id]))
+        writers.set(
+          id,
+          askedOfMain.get(id) ?? {
+            by: "file",
+            file: scope === "user" ? "settings.json" : "machine.json",
+          },
+        );
   stored = next;
   announce();
 }

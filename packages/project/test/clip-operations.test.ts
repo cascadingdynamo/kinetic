@@ -291,12 +291,6 @@ describeOperation(moveClip, {
       problem: /whole number/,
     },
     { name: "a negative frame", doc, payload: { clip: "c1", from: -1 }, problem: /whole number/ },
-    {
-      name: "a key pushed before frame 0",
-      doc,
-      payload: { clip: "c2", from: 5 },
-      problem: /before frame 0/,
-    },
     { name: "a locked track", doc: locked, payload: { clip: "c1", from: 40 }, problem: /locked/ },
     {
       name: "an audio clip onto a visual track",
@@ -307,6 +301,22 @@ describeOperation(moveClip, {
     { name: "nothing to change", doc, payload: { clip: "c1" }, problem: /from.*track/ },
     { name: "an unknown clip", doc, payload: { clip: "zz", from: 1 }, problem: /clip "zz"/ },
   ],
+});
+
+describe("moveClip and a key before the clip's start", () => {
+  it("does not limit how early the clip goes: the key may land before frame 0", () => {
+    // c2 (60–90) has k1 at 50, 10 frames before its start; c2 onto t2 at 5 puts k1 at -5
+    const r = applyOperation(
+      doc(),
+      { type: "moveClip", payload: { clip: "c2", track: "t2", from: 5 } },
+      testContext(),
+    );
+    if (!("doc" in r)) throw new Error(r.problem);
+    const moved = (r.doc.tracks as { clips: Record<string, unknown>[] }[])[1]?.clips[0] as {
+      props: { size: { keyframes: { id: string; frame: number }[] } };
+    };
+    expect(moved.props.size.keyframes[0]).toMatchObject({ id: "k1", frame: -5 });
+  });
 });
 
 describeOperation(trimClip, {
@@ -567,6 +577,16 @@ describeOperation(replaceClips, {
       doc,
       payload: { remove: [], put: [{ track: "t1", index: 0, clip: clip("c1", 0, 10) }] },
     },
+    {
+      name: "without an index: a clip with its id keeps its place (an undo following a move)",
+      doc,
+      payload: { remove: [], put: [{ track: "t1", clip: clip("c1", 2, 10) }] },
+    },
+    {
+      name: "without an index: a new clip on a track goes in start order",
+      doc,
+      payload: { remove: ["c1"], put: [{ track: "t1", clip: clip("c9", 100, 5) }] },
+    },
   ],
   refuses: [
     {
@@ -597,6 +617,32 @@ describeOperation(replaceClips, {
       problem: /locked/,
     },
   ],
+});
+
+describe("replaceClips without an index (#282 review I3)", () => {
+  const order = (d: ProjectDoc) =>
+    (d.tracks as { id: string; clips: { id: string }[] }[]).map((t) => t.clips.map((c) => c.id));
+  const put = (p: unknown) => {
+    const r = applyOperation(doc(), { type: "replaceClips", payload: p }, testContext());
+    if ("problem" in r) throw new Error(r.problem);
+    return order(r.doc);
+  };
+  it("puts a clip with its id where it was, a new one in start order", () => {
+    expect(put({ remove: [], put: [{ track: "t1", clip: clip("c1", 2, 10) }] })[0]).toEqual([
+      "c1",
+      "c2",
+    ]);
+    expect(put({ remove: [], put: [{ track: "t1", clip: clip("c9", 40, 10) }] })[0]).toEqual([
+      "c1",
+      "c9",
+      "c2",
+    ]);
+    expect(put({ remove: [], put: [{ track: "t1", clip: clip("c9", 100, 5) }] })[0]).toEqual([
+      "c1",
+      "c2",
+      "c9",
+    ]);
+  });
 });
 
 describe("splitClip keeps the motion", () => {
@@ -934,15 +980,17 @@ describe("modifier keys", () => {
   });
 });
 
-describe("the undo check runs the undo, not only its validate (hard rule 3)", () => {
-  it("refuses to remove a clip whose re-adding would be refused by its check", () => {
-    // c1's size is the wrong type: addClip's check refuses a clip with a validation error, so
-    // the undo of removing it could never run
+describe("the undo check judges an undo against the document it returns to (hard rule 3, #259)", () => {
+  it("removes a clip with a hand-written error: its undo gives back exactly what the file held", () => {
+    // c1's size is the wrong type: addClip's check alone would refuse a clip with that error
     const d = doc();
     const c1 = trackOf(d, 0).clips[0] as Obj;
     c1.props = { size: "big" };
     const r = applyOperation(d, { type: "removeClip", payload: { clip: "c1" } }, testContext());
-    expect(r).toMatchObject({ kind: "undo-impossible" });
+    if ("problem" in r) throw new Error(r.problem);
+    const undone = applyBatch(r.doc, [r.inverse], noNewIds(), { returnsTo: d });
+    if ("problem" in undone) throw new Error(undone.problem);
+    expect(sameDocument(undone.doc, d)).toBe(true);
   });
 });
 
@@ -971,6 +1019,7 @@ describe("a project component never shadows a built-in in the checks", () => {
 describe("modifier props are checked with the context's modifier registry", () => {
   const Glow = defineModifier<unknown>({
     type: "Glow",
+    summary: "Glows.",
     props: { strength: p.number({ min: 0 }) },
     apply: () => {},
   });

@@ -8,8 +8,12 @@ import {
   applyBatch,
   applyOperation,
   createOperationContext,
+  FRAME_FIELD_PATHS,
+  getOperation,
   type OperationCall,
+  operationTypes,
   type ProjectDoc,
+  SHIFT,
   type Touched,
   touchedValues,
   touchesOverlap,
@@ -47,10 +51,13 @@ describe("touchedValues", () => {
     expect(touchedValues(d, after)).toEqual([{ clip: "c1", path: ["props", "size"] }]);
   });
 
-  it("a move in time touches the clip's from only", () => {
+  it("a move in time touches the clip's from, and names the whole-clip move (#282)", () => {
     const d = doc();
     const after = run(d, [{ type: "moveClip", payload: { clip: "c2", from: 50 } }]);
-    expect(touchedValues(d, after)).toEqual([{ clip: "c2", path: ["from"] }]);
+    expect(touchedValues(d, after)).toEqual([
+      { clip: "c2", path: ["from"] },
+      { clip: "c2", path: [SHIFT, "10"] },
+    ]);
   });
 
   it("a move to another track touches the clip's place (and both tracks' clips), not its values", () => {
@@ -84,10 +91,10 @@ describe("touchedValues", () => {
     const d = doc();
     const after = run(d, [
       { type: "setProjectPref", payload: { id: "test.prefs.a", value: 1 } },
-      { type: "updateSettings", payload: { fps: 60 } },
+      { type: "updateSettings", payload: { width: 1280 } },
     ]);
     expect(sorted(touchedValues(d, after))).toEqual(
-      sorted([{ path: ["prefs"] }, { path: ["settings", "fps"] }]),
+      sorted([{ path: ["prefs"] }, { path: ["settings", "width"] }]),
     );
   });
 
@@ -146,10 +153,15 @@ describe("touchedValues over random edits", () => {
         expect(t.length === 0, JSON.stringify(call)).toBe(
           JSON.stringify(d) === JSON.stringify(r.doc),
         );
-        // the undo touches what the change touched
+        // the undo touches what the change touched (a whole-clip move back the other way)
         const back = applyOperation(r.doc, r.inverse, testContext());
         if ("problem" in back) throw new Error(back.problem);
-        expect(sorted(touchedValues(r.doc, back.doc))).toEqual(sorted(t));
+        const reversed = t.map((x) =>
+          "clip" in x && x.path[0] === SHIFT
+            ? { ...x, path: [SHIFT, String(-Number(x.path[1]))] }
+            : x,
+        );
+        expect(sorted(touchedValues(r.doc, back.doc))).toEqual(sorted(reversed));
         d = r.doc;
       }
     }
@@ -157,6 +169,114 @@ describe("touchedValues over random edits", () => {
 });
 
 describe("undoReach: what undo calls put back whole (Task 18 fix round 1)", () => {
+  // review r3 C1: an internal restore with no reach let an fps change's undo take back another
+  // track's later work without asking. Every internal operation is here, with what it puts back
+  const INTERNAL_REACH: Record<string, { payload: unknown; reach: unknown[] }> = {
+    replaceDocument: { payload: { doc: {} }, reach: [{ path: [] }] },
+    restoreValue: {
+      payload: { clip: "X", path: ["props", "w"], value: 1, index: 0 },
+      reach: [{ clip: "X", path: ["props", "w"] }],
+    },
+    replaceClips: { payload: { remove: ["X"], put: [] }, reach: [{ clip: "X", path: [] }] },
+    restoreRemoved: {
+      payload: {
+        call: {
+          type: "replaceClips",
+          payload: { remove: [], put: [{ track: "t", index: 0, clip: { id: "X" } }] },
+        },
+        checks: [{ name: "checks", value: {}, index: 4 }],
+      },
+      reach: [{ clip: "X", path: [] }, { path: ["checks"] }],
+    },
+    restoreMembers: {
+      payload: {
+        restore: [{ target: "settings", members: [{ name: "fps", value: 30, index: 0 }] }],
+      },
+      reach: [{ path: ["settings", "fps"] }],
+    },
+    restorePref: {
+      payload: { id: "acme.a.b", value: 1, index: 0 },
+      reach: [{ path: ["prefs", "acme.a.b"] }],
+    },
+    restoreTiming: {
+      payload: {
+        values: [
+          { path: ["settings", "fps"], value: 30 },
+          { clip: "X", path: ["from"] },
+        ],
+      },
+      // every frame value of the project, not only the ones it puts back (R-I1): see below
+      reach: [
+        { path: ["settings", "fps"] },
+        { clip: "X", path: ["from"] },
+        ...undoReach([{ type: "restoreTiming", payload: { values: [] } }]),
+      ],
+    },
+    restoreValues: {
+      payload: {
+        values: [
+          { clip: "X", path: ["props", "w"], value: 1 },
+          { path: ["settings", "background"], value: "#000000" },
+        ],
+      },
+      reach: [{ clip: "X", path: ["props", "w"] }, { path: ["settings", "background"] }],
+    },
+    restoreAsset: {
+      payload: { assets: [{ asset: { id: "logo", type: "image", path: "a.png" }, index: 0 }] },
+      reach: [{ path: ["assets", "logo"] }],
+    },
+  };
+
+  it("every internal operation reaches what it puts back (a guard: a new one needs a case)", () => {
+    const internal = operationTypes().filter((t) => getOperation(t)?.internal === true);
+    expect(internal.sort()).toEqual(Object.keys(INTERNAL_REACH).sort());
+    for (const [type, { payload, reach }] of Object.entries(INTERNAL_REACH))
+      expect(undoReach([{ type, payload }]), type).toEqual(reach);
+  });
+
+  /**
+   * A frame rate change's undo or redo (`restoreTiming`) changes the meaning of every frame value
+   * of the project (review r3 R-I1, controller ruling), so it reaches each one, whatever values
+   * it names: a later change to any of them, by anyone, makes the history ask first. The frame
+   * values come from the schema's marks (`FRAME_FIELD_PATHS`), so a new marked member is in
+   * reach with no change here; a component's or modifier's props may count frames (#269).
+   */
+  it("a frame rate change's restore reaches every frame value of the project", () => {
+    const reach = undoReach([{ type: "restoreTiming", payload: { values: [] } }]);
+    const at = (dotted: string): Touched => {
+      const parts = dotted.split(".").map((k) => (k === "*" ? "k_1" : k));
+      if (parts[0] !== "tracks") return { path: parts };
+      // tracks.*.clips.*.<in the clip>: named by the clip's id
+      expect(parts.slice(0, 4)).toEqual(["tracks", "k_1", "clips", "k_1"]);
+      return { clip: "c9", path: parts.slice(4) };
+    };
+    for (const f of FRAME_FIELD_PATHS) expect(touchesOverlap(reach, [at(f)]), f).toBe(true);
+    for (const t of [
+      { path: ["settings", "fps"] },
+      { clip: "c9", path: [] },
+      { path: ["tracks", "t9", "clips", "c9"] },
+      { path: ["tracks", "t9"] },
+      { clip: "c9", path: ["props", "exitFrames"] },
+      { clip: "c9", path: ["modifiers", "m1", "props", "periodFrames"] },
+    ])
+      expect(touchesOverlap(reach, [t]), JSON.stringify(t)).toBe(true);
+    for (const t of [
+      { path: ["settings", "background"] },
+      { path: ["tracks", "t9", "name"] },
+      { path: ["tracks", "#order"] },
+      { clip: "c9", path: ["name"] },
+      { clip: "c9", path: ["#place"] },
+      { path: ["assets", "a1"] },
+      { path: ["prefs", "acme.a.b"] },
+    ])
+      expect(touchesOverlap(reach, [t]), JSON.stringify(t)).toBe(false);
+  });
+
+  it("a restored pref reaches its pref, as a set one does (#261)", () => {
+    expect(
+      undoReach([{ type: "restorePref", payload: { id: "acme.a.b", value: 1, index: 0 } }]),
+    ).toEqual(undoReach([{ type: "setProjectPref", payload: { id: "acme.a.b", value: 1 } }]));
+  });
   it("a restored value reaches its whole path, every key of an animated prop", () => {
     expect(
       undoReach([

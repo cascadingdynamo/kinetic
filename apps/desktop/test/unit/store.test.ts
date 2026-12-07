@@ -81,6 +81,43 @@ describe("worker problems", () => {
     expect(s().workerProblems).toEqual([]);
   });
 
+  it("the first full check pass: settled once the worker first reports, kept across reloads, reset by open and close (release prep N4)", () => {
+    expect(s().checksSettled).toBe(false);
+    s().applyPayload(payload());
+    expect(s().checksSettled).toBe(false);
+    const load = s().project?.load;
+    if (!load) throw new Error("no project");
+    s().setWorkerProblems(load, []);
+    expect(s().checksSettled).toBe(true);
+    s().applyPayload(payload({ reason: "reload" }));
+    expect(s().checksSettled).toBe(true);
+    s().applyPayload(payload());
+    expect(s().checksSettled).toBe(false);
+    // a worker that fails to load still ends the pass: what the other checks found is all there is
+    const again = s().project?.load;
+    if (!again) throw new Error("no project");
+    s().settleChecks(again);
+    expect(s().checksSettled).toBe(true);
+    s().closeProject();
+    expect(s().checksSettled).toBe(false);
+  });
+
+  it("a project from a newer Kinetic is never drawn, so its checks are settled at open", () => {
+    const p = payload();
+    s().applyPayload({ ...p, load: p.load ? { ...p.load, readOnly: "newer-version" } : null });
+    expect(s().checksSettled).toBe(true);
+  });
+
+  it("a late answer for an older load settles nothing", () => {
+    s().applyPayload(payload());
+    const old = s().project?.load;
+    if (!old) throw new Error("no project");
+    s().applyPayload(payload());
+    s().setWorkerProblems(old, []);
+    s().settleChecks(old);
+    expect(s().checksSettled).toBe(false);
+  });
+
   it("allProblems returns the same array while nothing changed (safe as a selector)", () => {
     s().applyPayload(payload({ problems: [asset] }));
     expect(allProblems(s())).toBe(allProblems(s()));
@@ -92,7 +129,7 @@ describe("store", () => {
     s().applyPayload(payload());
     s().setFrame(90);
     s().applyPayload(payload({ reason: "reload" }, 50));
-    expect(s().project?.durationFrames).toBe(50);
+    expect(s().project?.length).toBe(50);
     expect(s().project?.fps).toBe(30);
     expect(s().playback.frame).toBe(49);
   });
@@ -109,7 +146,7 @@ describe("store", () => {
     s().applyPayload(payload());
     s().applyPayload(payload({ load: null, reason: "gone" }));
     expect(s().project).not.toBeNull();
-    expect(s().problems.map((p) => p.message)).toContain("Project folder is gone.");
+    expect(s().problems.map((p) => p.message)).toContain("Project folder is missing.");
     expect(s().problems.map((p) => p.code)).toContain("project-folder-gone");
   });
 
@@ -160,7 +197,7 @@ describe("store", () => {
     s().applyPayload(payload());
     const broken = { project: {}, componentCode: "", assets: [] };
     s().applyPayload(payload({ load: broken, reason: "reload" }));
-    expect(s().project?.durationFrames).toBe(100);
+    expect(s().project?.length).toBe(100);
     expect(s().problems.map((p) => p.code)).toEqual(["schema"]);
     // E17: what failed, then what to do
     expect(s().problems[0]?.message).toBe(
@@ -198,5 +235,49 @@ describe("the Preview's view: zoom and pan", () => {
     useStore.getState().setCenter({ x: 100, y: 200 });
     useStore.getState().setZoom("fit");
     expect(useStore.getState().view).toMatchObject({ zoom: "fit", center: null });
+  });
+});
+
+describe("the project's length (#273)", () => {
+  const fit = (clips: { from: number; duration: number }[]): ProjectPayload => ({
+    ...payload(),
+    load: {
+      project: { settings: { fps: 30, durationFrames: "fit" }, tracks: [{ clips }] },
+      componentCode: "",
+      assets: [],
+    },
+  });
+  it("matching the final clip: the end of the last clip, and it follows the clips", () => {
+    s().applyPayload(fit([{ from: 0, duration: 40 }]));
+    expect(s().project?.length).toBe(40);
+    s().showDocument({
+      settings: { fps: 30, durationFrames: "fit" },
+      tracks: [{ clips: [{ from: 10, duration: 50 }] }],
+    });
+    expect(s().project?.length).toBe(60);
+  });
+  it("playing, looping, when the length drops to 0 (an agent removes every clip): it pauses (r3 I2)", () => {
+    s().applyPayload(fit([{ from: 0, duration: 40 }]));
+    s().setLoop(true);
+    s().play();
+    expect(s().playback.playing).toBe(true);
+    s().showDocument({ settings: { fps: 30, durationFrames: "fit" }, tracks: [{ clips: [] }] });
+    expect(s().playback).toMatchObject({ playing: false, frame: 0 });
+  });
+  it("the same when the file changes on disk to no clips", () => {
+    s().applyPayload(fit([{ from: 0, duration: 40 }]));
+    s().play();
+    s().applyPayload({ ...fit([]), reason: "reload" });
+    expect(s().playback.playing).toBe(false);
+  });
+  it("no clips: length 0, frame 0, and Play does nothing", () => {
+    s().applyPayload(fit([]));
+    expect(s().project?.length).toBe(0);
+    s().setFrame(12);
+    expect(s().playback.frame).toBe(0);
+    s().play();
+    s().togglePlay();
+    s().shuttle(1);
+    expect(s().playback.playing).toBe(false);
   });
 });

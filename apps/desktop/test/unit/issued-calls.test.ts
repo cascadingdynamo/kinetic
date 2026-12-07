@@ -37,6 +37,15 @@ describe("IssuedCalls", () => {
     expect(issued.refusal([{ type: "noSuchThing", payload: {} }])).toMatch(/noSuchThing/);
   });
 
+  it("tells -0 from 0: an issued undo putting back a -0 is not one putting back 0 (#264)", () => {
+    const issued = new IssuedCalls();
+    issued.remember([restore(-0)]);
+    expect(issued.refusal([restore(0)])).toMatch(/restoreValue/);
+    expect(issued.refusal([restore(-0)])).toBeNull();
+    issued.remember([restore([0, { a: 0 }])]);
+    expect(issued.refusal([restore([-0, { a: 0 }])])).toMatch(/restoreValue/);
+  });
+
   it("forgets everything when the project closes or another opens", () => {
     const issued = new IssuedCalls();
     issued.remember([restore(1)]);

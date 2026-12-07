@@ -34,6 +34,8 @@ import {
   typeText,
 } from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
+import { realExtraWindows } from "./extra-windows.js";
+import { openSettingsOn } from "./settings-window.js";
 
 const shots = process.env.KINETIC_NEWPROJECT_SHOTS;
 
@@ -390,7 +392,7 @@ describe.skipIf(!shots).each([
   [1280, 800],
   [2259, 1271], // a 4K screen at the OS's 1.7 scale
 ] as const)("New Project screenshots at %ix%i", (width, height) => {
-  const save = async (a: AppHarness, name: string) => {
+  const save = async (a: Pick<AppHarness, "settle" | "waitFor" | "capture">, name: string) => {
     await a.settle();
     await a.waitFor(ANIMATIONS_DONE, { label: "still" });
     mkdirSync(shots as string, { recursive: true });
@@ -437,12 +439,11 @@ describe.skipIf(!shots).each([
     await save(a, "thirty-none");
   });
 
-  it("captures Settings on the shared layout", async () => {
+  // Settings is its own window: real only on a private display (extra-windows.ts)
+  it.skipIf(!realExtraWindows())("captures Settings on the shared layout", async () => {
     app = await launchApp({ size: [width, height] });
     await app.waitFor("!!window.__kineticTest?.openSettings", { label: "test hooks" });
-    await app.ui("window.__kineticTest.openSettings({}), true");
-    await app.waitFor("!!document.querySelector('[data-settings]')", { label: "Settings open" });
-    await save(app, "settings");
+    await save(await openSettingsOn(app), "settings");
   });
 });
 
@@ -459,7 +460,11 @@ describe("New Project: while it creates", () => {
     await a.settle();
     expect(await a.ui(OPEN)).toBe(true);
     expect(await a.ui("!!document.querySelector('[data-start-screen]')")).toBe(true);
-    await a.waitFor(`!${DIALOG}`, { label: "the dialog closed once the project opened" });
+    // the dialog closes once the project is made and open: an open's bound, not an input's
+    await a.waitFor(`!${DIALOG}`, {
+      label: "the dialog closed once the project opened",
+      timeoutMs: OPEN_WAIT_MS,
+    });
     await a.waitFor("!document.querySelector('[data-start-screen]')", {
       label: "the project is open",
     });
@@ -575,7 +580,7 @@ describe("New Project: make and open", () => {
       try {
         await clickOn(a, "[data-np-create]");
         await a.waitFor(
-          `${DIALOG}.querySelector('.k-dialogfoot-said')?.textContent.includes("Couldn't make the project's folder.")`,
+          `${DIALOG}.querySelector('.k-dialogfoot-said')?.textContent.includes("Couldn't make the folder “")`,
           { label: "the failure shows in the dialog" },
         );
         expect(await a.ui(OPEN)).toBe(true);

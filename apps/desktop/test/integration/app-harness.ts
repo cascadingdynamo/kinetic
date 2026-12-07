@@ -3,14 +3,14 @@
  * real pointer/keyboard input, capture pixels. Off-screen because on this machine automated
  * visible windows produce no animation frames, so pointer moves would never arrive.
  */
-import { appendFileSync, mkdirSync, mkdtempSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, renameSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { KeyboardInputEvent, MouseInputEvent, MouseWheelInputEvent } from "electron";
 import { afterAll, expect } from "vitest";
 import { copyExample, removeExampleCopy } from "../helpers/example.js";
-import { startDriver, withNotes } from "./electron-harness.js";
+import { type QuitAnswer, startDriver, withNotes } from "./electron-harness.js";
 import { inputOrder } from "./input-order.js";
 import { charOf, type KeyModifier, keyFor } from "./key-chars.js";
 import { settledLoop } from "./settled-loop.js";
@@ -44,11 +44,10 @@ export { charOf, type KeyModifier } from "./key-chars.js";
  * the keypress does (Enter in the palette opened Settings, and its keypress closed it at once).
  * Sending key events any other way needs a `// raw-key: <reason>` line above (a unit test checks).
  */
-export function press(
-  a: Pick<AppHarness, "input">,
-  keyCode: string,
-  modifiers: KeyModifier[] = [],
-) {
+export function press(a: Pick<AppHarness, "input">, key: string, modifiers: KeyModifier[] = []) {
+  // Electron names the arrows "Up", "Right"...: the DOM's "ArrowRight" would send a key with no
+  // name (e.key ""), which no shortcut matches
+  const keyCode = key.startsWith("Arrow") ? key.slice("Arrow".length) : key;
   a.input({ type: "keyDown", keyCode, modifiers });
   const ch = charOf(keyCode, modifiers);
   if (ch !== undefined) a.input({ type: "char", keyCode: ch, modifiers });
@@ -83,9 +82,14 @@ export type ClickTarget = string | { js: string };
 export async function clickOn(
   a: Pick<AppHarness, "ui" | "zoom" | "input">,
   target: ClickTarget,
-  opts: { button?: "left" | "right" | "middle"; clickCount?: number } = {},
+  opts: {
+    button?: "left" | "right" | "middle";
+    clickCount?: number;
+    /** Keys held through the click (an Alt+click). */
+    modifiers?: KeyModifier[];
+  } = {},
 ): Promise<void> {
-  const { button = "left", clickCount = 1 } = opts;
+  const { button = "left", clickCount = 1, modifiers = [] } = opts;
   const el =
     typeof target === "string"
       ? `document.querySelector(${JSON.stringify(target)})`
@@ -96,12 +100,21 @@ export async function clickOn(
     if (!el) return { problem: "there is no such element" };
     const centre = () => { const r = el.getBoundingClientRect();
       return { r, x: r.x + r.width / 2, y: r.y + r.height / 2 }; };
+    // the mouse is hit-tested against the scroll position the compositor has drawn, which
+    // trails the script's scroll by a frame: wait for two frames, then measure
+    const drawn = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const hit = (c) => { const at = document.elementFromPoint(c.x, c.y);
+      return at === el || el.contains(at); };
     let c = centre();
     if (c.x < 0 || c.y < 0 || c.x >= innerWidth || c.y >= innerHeight) {
       el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
-      // the mouse is hit-tested against the scroll position the compositor has drawn, which
-      // trails the script's scroll by a frame: wait for two frames, then measure
-      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      await drawn();
+      c = centre();
+    } else if (c.r.width > 0 && c.r.height > 0 && !hit(c)) {
+      // on the page but outside the visible part of a scrolling panel (a small window): scrolled
+      // to only as far as it takes; an element already shown that something covers stays put
+      el.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+      await drawn();
       c = centre();
     }
     if (c.r.width === 0 || c.r.height === 0)
@@ -116,10 +129,10 @@ export async function clickOn(
   const zoom = await a.zoom();
   const x = Math.round(m.x * zoom);
   const y = Math.round(m.y * zoom);
-  a.input({ type: "mouseMove", x, y });
+  a.input({ type: "mouseMove", x, y, modifiers });
   for (let n = 1; n <= clickCount; n++) {
-    a.input({ type: "mouseDown", x, y, button, clickCount: n });
-    a.input({ type: "mouseUp", x, y, button, clickCount: n });
+    a.input({ type: "mouseDown", x, y, button, clickCount: n, modifiers });
+    a.input({ type: "mouseUp", x, y, button, clickCount: n, modifiers });
   }
 }
 
@@ -159,6 +172,29 @@ export const INPUT_WAIT_MS = 10_000;
 export const OPEN_WAIT_MS = 20_000;
 
 /**
+ * The file steps a snapshot of a project like the examples takes, one after another (about 35:
+ * the .kinetic folders, a look, size and read of each component, a folder look and write of
+ * each copy, the rename, the prune), with room: each is slowed in the slow-disk mode.
+ */
+export const SNAPSHOT_STEPS = 50;
+
+/**
+ * The file steps one project write takes, one after another (about 15: the folder look, the write
+ * lock's file and its check, the read, the access checks, the temp file and its mode, the read
+ * before the rename, the rename, the lock's release), with room: each is slowed in the slow-disk
+ * mode.
+ */
+export const PROJECT_WRITE_STEPS = 20;
+
+/**
+ * How much longer `writes` project writes take in the slow-disk mode (`slowMs` each file step,
+ * `app.slowIoMs()`): what a bound that waits them out adds. 0 on a normal disk.
+ */
+export function slowWritesMs(writes: number, slowMs: number): number {
+  return writes * PROJECT_WRITE_STEPS * slowMs;
+}
+
+/**
  * The bound on a launched page's first drawn frame: `launchApp` waits for it before it returns
  * (the barrier's marker still gets INPUT_WAIT_MS; only the frames wait gets this). A first frame
  * later than INPUT_WAIT_MS passes but is logged, so a slow start stays visible.
@@ -170,6 +206,14 @@ export const OPEN_WAIT_MS = 20_000;
  * how long a real failure takes to report.
  */
 export const FIRST_FRAME_WAIT_MS = 30_000;
+
+/**
+ * How long a test may wait for an off-screen page to paint a given amount of frames (#260's
+ * regression test: 1.5 GB of them). Frame rates differ a lot by machine: about 40 a second on
+ * the dev machine, perhaps under 10 on a 2-core CI runner with software drawing. 45 s leaves room
+ * for that inside a test's 60 s timeout; it only decides how long a real failure takes to report.
+ */
+export const FRAMES_WAIT_MS = 45_000;
 
 /** Writes a slow-start line to stderr, and to the GitHub step summary when there is one. */
 function reportSlowStart(line: string): void {
@@ -225,6 +269,74 @@ export interface WaitOptions {
 
 /** A key held through a drag's moves (see `moveHeld`). */
 export type HeldModifier = "shift" | "control" | "meta";
+
+/** One extra window of the app (ADR 0016), as `a.win(key)` drives it. */
+export interface WindowDriver {
+  /** Evaluates JS in the page's realm (one page draws every window) with `document` and `window`
+      bound to this window's, once the main window's input sent before it is handled. */
+  ui(js: string): Promise<unknown>;
+  /** Polls `ui(js)` until it is truthy, as the harness's `waitFor` (false while the window is
+      not open). */
+  waitFor(js: string, opts?: WaitOptions): Promise<void>;
+  /** The harness's `settle()`, then two of this window's frames: input sent to it is handled
+      and drawn. */
+  settle(): Promise<void>;
+  /** Evaluates JS in the window's own realm (the empty window page's), not the page's. */
+  own(js: string): Promise<unknown>;
+  /** Sends one input event to this window (focused first: an off-screen window never focused
+      gets no real input). */
+  input(ev: AppInput): Promise<void>;
+  /** The window as PNG, or only `rect` of it (page pixels). Rejects for an off-screen window:
+      Electron 45 captures those empty (ADR 0016, answer 6). */
+  capture(rect?: { x: number; y: number; width: number; height: number }): Promise<Buffer>;
+  /** The native window's title. */
+  title(): Promise<string>;
+  /** Asks the window to close, as the OS's close button does; true when it is still open after. */
+  closeWindow(): Promise<boolean>;
+  /** Main destroys the window on its own (as its close backstop does): no unload, no pagehide. */
+  destroy(): Promise<void>;
+  bounds(): Promise<{ x: number; y: number; width: number; height: number }>;
+  /** Moves and resizes the window, as a user would; resolves with its bounds after. */
+  setBounds(b: { x: number; y: number; width: number; height: number }): Promise<{
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  }>;
+  /** The page area's size (the window less the frame the system draws around it, if any). */
+  contentSize(): Promise<{ width: number; height: number }>;
+  /** Resizes the page area, the window's place kept, as a user would; resolves with its size
+      after (another size when the window manager gave one). */
+  setContentSize(size: { width: number; height: number }): Promise<{
+    width: number;
+    height: number;
+  }>;
+  focused(): Promise<boolean>;
+  /** The URL its webContents shows. */
+  url(): Promise<string>;
+  /** What its webContents was made with (preload, sandbox, session) and whether off-screen. */
+  prefs(): Promise<{
+    preload: string;
+    sandbox?: boolean;
+    contextIsolation?: boolean;
+    nodeIntegration?: boolean;
+    offscreen: boolean;
+    sameSession: boolean;
+  }>;
+  /** Its webContents' zoom factor. */
+  zoom(): Promise<number>;
+  /** As the harness's `axNode`, in this window's accessibility tree. */
+  axNode(selector: string): Promise<{ ignored: boolean; reasons: string[]; name: unknown } | null>;
+}
+
+/** What `frames()` gives: off-screen frames painted, their bytes, main's memory (MB) now and at
+    its peak since the launch. */
+export interface FrameStats {
+  painted: number;
+  bytes: number;
+  mainMb: number;
+  peakMainMb: number;
+}
 
 export interface AppHarness {
   /**
@@ -334,6 +446,32 @@ export interface AppHarness {
   desktopName(): Promise<string | null>;
   /** How long the app's file steps wait first (its slow-disk mode, from KINETIC_SLOW_IO); 0 when off. */
   slowIoMs(): Promise<number>;
+  /**
+   * Resolves once every project snapshot asked for so far has ended (the open's own runs on after
+   * the open, and after its project closed; `whenSettled()` does not wait for it). Before a test
+   * reads the snapshots folder or moves the project's folder (on Windows, open files hold it).
+   * Bound: OPEN_WAIT_MS (what an open writes) plus, in the slow-disk mode, `SNAPSHOT_STEPS` slowed
+   * steps.
+   */
+  snapshotsTaken(): Promise<void>;
+  /**
+   * Moves (renames) a project folder the app has opened, as a user would in the file manager:
+   * first waits for main's work (`whenSettled()`: a write or read still running) and for the
+   * snapshots (`snapshotsTaken()`), since on Windows a file the app still has open inside the
+   * folder makes the rename fail with EPERM (#310: the open's snapshot, still copying into
+   * `<project>/.kinetic/snapshots/`). The one way an integration test moves a folder
+   * (scripts/test/no-bare-folder-move.test.ts).
+   */
+  moveFolder(from: string, to: string): Promise<void>;
+  /** Lets go every safe zones library read `libraryDelayMs` holds ("hold"), and later ones. */
+  releaseLibraryReads(): Promise<void>;
+  /** On: every settings file write waits at a gate until off, as on a stalled disk (#182); for a
+      test that holds a write at quit. `file` (settings.json, say): only that file's writes. */
+  holdWrites(on: boolean, file?: string): Promise<void>;
+  /** A second launch hands `folder` over now (main's `second-instance` event, sent by the driver). */
+  launchArrives(folder?: string): Promise<void>;
+  /** What the ending so far logged as going wrong or late (it answers during the ending too). */
+  endingNotes(): Promise<string[]>;
   /** Sends one phase of a native drag of these files or folders over the window. */
   dragFiles(
     phase: "dragEnter" | "dragOver" | "drop" | "dragCancel",
@@ -341,11 +479,17 @@ export interface AppHarness {
   ): Promise<void>;
   /** Reloads the UI window's page (from main) and returns once the new page has loaded. */
   reload(): Promise<void>;
+  /** The main window gains the focus, as Alt+Tab or a click on it gives it (from an extra
+      window: main's page then hears focus and is the current window). */
+  focusMain(): Promise<void>;
   /** Makes the UI window's renderer process crash. */
   crashRenderer(): Promise<void>;
   /** The UI window's renderer process id, for a test that ends it from outside the app (as the
       out-of-memory killer does), unlike `crashRenderer`, which the driver knows about. */
   rendererPid(): Promise<number>;
+  /** The off-screen frames painted so far and their bytes, and the main process's memory now and
+      at its peak while they were (#260: dead frames must not pile up there). */
+  frames(): Promise<FrameStats>;
   /** Sends the app a signal (SIGTERM as at logout) and waits for it to exit. */
   signal(sig: NodeJS.Signals): Promise<void>;
   /** Closes the window with no question open, as its close button does, and waits for the app
@@ -356,9 +500,18 @@ export interface AppHarness {
   endsBy(js: string): Promise<void>;
   /** Kills the app without letting it quit (as a crash or a power cut would). */
   kill(): Promise<void>;
+  /** One extra window, by key (ADR 0016). */
+  win(key: string): WindowDriver;
+  /** The keys of the extra windows main's window host has now. */
+  windows(): Promise<string[]>;
+  /** How many windows the app has (the main one and every extra one, refused ones included). */
+  allWindows(): Promise<number>;
+  /** Whether Chromium throttles the main page while its window is hidden (it must not: every
+      window's timers run in that page, ADR 0016). */
+  mainThrottling(): Promise<boolean>;
   /** The app's own quit; resolves with how often the window was hidden by then (the ending
       hides it first, when it was shown). */
-  quit(): Promise<{ windowHides: number | undefined }>;
+  quit(): Promise<QuitAnswer>;
   userDataDir: string;
   /** The diagnostics folder this launch writes to. */
   diagnosticsDir: string;
@@ -402,8 +555,9 @@ export async function launchApp(o: {
   /** The file settings export and import use instead of a dialog (test hooks only). */
   settingsFile?: string;
   /** Reads of the safe zones library answer this much later (a slow disk): the first read waits
-      the first value, each later one the next, the last repeating. */
-  libraryDelayMs?: number[];
+      the first value, each later one the next, the last repeating. "hold": that read waits until
+      `releaseLibraryReads()`, however long the launch took. */
+  libraryDelayMs?: (number | "hold")[];
   /** Test of the harness only: its GPU process is held this long at its start (Linux). */
   gpuHoldMs?: number;
   /** Test of the harness only: JS run in the page before the launch waits for its first frame. */
@@ -567,6 +721,28 @@ export async function launchApp(o: {
     async slowIoMs() {
       return await driver.call<number>({ cmd: "slowIoMs" });
     },
+    async snapshotsTaken() {
+      const timeoutMs =
+        OPEN_WAIT_MS + SNAPSHOT_STEPS * (await driver.call<number>({ cmd: "slowIoMs" }));
+      await driver.call({ cmd: "snapshotsTaken", timeoutMs });
+    },
+    async moveFolder(from, to) {
+      await harness.whenSettled();
+      await harness.snapshotsTaken();
+      renameSync(from, to);
+    },
+    async releaseLibraryReads() {
+      await driver.call({ cmd: "releaseLibraryReads" });
+    },
+    async holdWrites(on, file) {
+      await driver.call({ cmd: "holdWrites", on, ...(file !== undefined ? { file } : {}) });
+    },
+    async launchArrives(folder) {
+      await driver.call({ cmd: "launchArrives", ...(folder !== undefined ? { folder } : {}) });
+    },
+    async endingNotes() {
+      return await driver.call<string[]>({ cmd: "endingNotes" });
+    },
     async dragFiles(phase, files) {
       await driver.call({ cmd: "dragFiles", phase, files });
     },
@@ -593,11 +769,17 @@ export async function launchApp(o: {
     async reload() {
       await driver.call({ cmd: "reload", timeoutMs: OPEN_WAIT_MS });
     },
+    async focusMain() {
+      await driver.call({ cmd: "focusMain" });
+    },
     async crashRenderer() {
       await driver.call({ cmd: "crashRenderer" });
     },
     async rendererPid() {
       return await driver.call<number>({ cmd: "rendererPid" });
+    },
+    async frames() {
+      return await driver.call<FrameStats>({ cmd: "frames" });
     },
     async signal(sig) {
       await driver.signal(sig);
@@ -614,6 +796,50 @@ export async function launchApp(o: {
     async quit() {
       return await driver.quit();
     },
+    win(key) {
+      const step = <T>(op: Record<string, unknown>) =>
+        order.readOther(() => driver.call<T>({ cmd: "win", key, op }));
+      // `js` with `document` and `window` bound to this window's; `absent` runs when it is not open
+      const inWin = (js: string, absent: string) =>
+        `((w) => { if (!w) ${absent}; return ((document, window) => (${js}))(w.document, w); })(window.__kineticWindows?.get(${JSON.stringify(key)}))`;
+      return {
+        ui: (js) =>
+          order.read(inWin(js, `throw new Error("win(${key}): the page has no such window")`)),
+        waitFor: (js, opts = {}) =>
+          waitFor(inWin(js, "return false"), { ...opts, label: opts.label ?? `${key}: ${js}` }),
+        settle: async () => {
+          await settle();
+          await order.read(
+            inWin(
+              "new Promise((r) => window.requestAnimationFrame(() => window.requestAnimationFrame(() => r(true))))",
+              "return true",
+            ),
+          );
+        },
+        own: (js) => step({ op: "own", js }),
+        input: async (ev) => {
+          assertTestLive("input");
+          await step({ op: "input", ev });
+        },
+        capture: async (rect) =>
+          Buffer.from(await step<string>({ op: "capture", ...(rect ? { rect } : {}) }), "base64"),
+        title: () => step({ op: "title" }),
+        closeWindow: async () => (await step<{ open: boolean }>({ op: "close" })).open,
+        destroy: async () => void (await step({ op: "destroy" })),
+        bounds: () => step({ op: "bounds" }),
+        setBounds: (bounds) => step({ op: "setBounds", bounds }),
+        contentSize: () => step({ op: "contentSize" }),
+        setContentSize: (size) => step({ op: "setContentSize", size }),
+        focused: () => step({ op: "focused" }),
+        url: () => step({ op: "url" }),
+        prefs: () => step({ op: "prefs" }),
+        zoom: () => step({ op: "zoom" }),
+        axNode: (selector) => step({ op: "axNode", selector }),
+      };
+    },
+    windows: () => order.readOther(() => driver.call<string[]>({ cmd: "windows" })),
+    allWindows: () => order.readOther(() => driver.call<number>({ cmd: "allWindows" })),
+    mainThrottling: () => driver.call<boolean>({ cmd: "mainThrottling" }),
   };
   try {
     // The first frame, before anything else: until the GPU process is up the page draws
@@ -661,6 +887,29 @@ export async function launchApp(o: {
     throw e instanceof Error ? withNotes(e, notes) : e;
   }
   return harness;
+}
+
+/**
+ * Skips a test that needs its window at the size it asked for (`size`, window pixels) when the
+ * window came out smaller: Windows fits a window to its screen, and the Windows CI runner's is
+ * 1024x768, so a 1280x800 window there is narrower, and at Interface Size 2x half that again.
+ * Linux tests run on a 2600x1700 virtual display: there a smaller window is a broken setup, so
+ * the test goes on and fails by its own checks. Measured on the page (its CSS size times the
+ * zoom), so it may be called at any Interface Size.
+ */
+export async function needsFullSize(
+  a: Pick<AppHarness, "ui" | "zoom">,
+  size: readonly [number, number],
+  ctx: { skip: (note?: string) => void },
+): Promise<void> {
+  const zoom = await a.zoom();
+  const inner = (await a.ui("[window.innerWidth, window.innerHeight]")) as [number, number];
+  const got = inner.map((n) => Math.round(n * zoom));
+  const shrunk = (got[0] ?? 0) < size[0] - 1 || (got[1] ?? 0) < size[1] - 1;
+  if (shrunk && process.platform === "win32")
+    ctx.skip(
+      `the window came out ${got[0]}x${got[1]}, smaller than the ${size[0]}x${size[1]} asked for`,
+    );
 }
 
 /**

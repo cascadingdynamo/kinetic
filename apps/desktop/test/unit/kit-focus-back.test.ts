@@ -46,6 +46,9 @@ const doc = new FakeDoc();
 /** An element of that page; `focus()` works only while it is in the page and enabled. A move of
     the focus says where it went (`relatedTarget`), as the browser's does. */
 class FakeEl extends Hears {
+  // an HTML element by what it is (isHTMLElement), as one of any window
+  readonly nodeType = 1;
+  readonly namespaceURI = "http://www.w3.org/1999/xhtml";
   isConnected = true;
   disabled = false;
   readonly ownerDocument = doc;
@@ -118,6 +121,25 @@ describe("giveFocusBack", () => {
     disabled.disabled = true;
     for (const el of [gone, disabled, doc.body, null]) expect(giveFocusBack(el)).toBe(true);
     expect(fallback).toHaveBeenCalledTimes(4);
+  });
+
+  // review F7: a window's fallback is its own; another window's focus is never moved
+  it("an opener in another window: that window's fallback takes it, never main's", () => {
+    const mainFallback = vi.fn(() => true);
+    offs.push(setFocusFallback(mainFallback));
+    const other = { body: null, activeElement: null };
+    const otherFallback = vi.fn(() => true);
+    offs.push(setFocusFallback(otherFallback, other as unknown as Document));
+    const gone = Object.assign(new FakeEl(), { isConnected: false });
+    Object.defineProperty(gone, "ownerDocument", { value: other });
+    expect(giveFocusBack(gone)).toBe(true);
+    expect(otherFallback).toHaveBeenCalledOnce();
+    expect(mainFallback).not.toHaveBeenCalled();
+    // a window with no fallback of its own: nothing takes it, main's focus stays
+    const third = Object.assign(new FakeEl(), { isConnected: false });
+    Object.defineProperty(third, "ownerDocument", { value: { body: null } });
+    expect(giveFocusBack(third)).toBe(false);
+    expect(mainFallback).not.toHaveBeenCalled();
   });
 
   it("with no fallback set, says nothing took it", () => {

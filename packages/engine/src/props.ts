@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { parseColor } from "./color.js";
 import { EASING_NAMES } from "./easing.js";
+import { isUnitWord, UNIT_WORDS, type UnitWord } from "./units.js";
 
 export type PropKind =
   | "text"
@@ -14,6 +15,15 @@ export type PropKind =
   | "object";
 
 export interface PropMeta {
+  /**
+   * The prop's name as people read it, Title Case: "Corner Radius". Plain English; the Inspector
+   * derives a strings key from the owner and prop name to translate a built-in's title.
+   */
+  title?: string;
+  /** One sentence on what it does, sentence case with a period: the Inspector's tooltip. */
+  description?: string;
+  /** What a number counts in, a word from `UNIT_WORDS` (numbers only). */
+  unit?: UnitWord;
   min?: number;
   max?: number;
   step?: number;
@@ -40,7 +50,22 @@ const clamp = (v: number, min?: number, max?: number): number => {
   return r;
 };
 
-interface NumOpts {
+/** The words every `p.*()` takes (see PropMeta). */
+export interface PropWords {
+  title?: string;
+  description?: string;
+}
+
+/** Copies the words given into `meta`, leaving out those not given. */
+function words(meta: PropMeta, o: PropWords & { unit?: UnitWord }): PropMeta {
+  if (o.title !== undefined) meta.title = o.title;
+  if (o.description !== undefined) meta.description = o.description;
+  if (o.unit !== undefined) meta.unit = o.unit;
+  return meta;
+}
+
+interface NumOpts extends PropWords {
+  unit?: UnitWord;
   default?: number;
   min?: number;
   max?: number;
@@ -60,7 +85,7 @@ function numeric(kind: "number" | "int", o: NumOpts = {}): PropDef {
     kind,
     animatable: byDefault(kind, o.animatable),
     default: o.default ?? clamp(0, o.min, o.max),
-    meta,
+    meta: words(meta, o),
     schema: s,
   };
 }
@@ -89,80 +114,83 @@ const byDefault = (kind: PropKind, o?: boolean): boolean =>
   o ?? PROP_KIND_TRAITS[kind].animatableByDefault;
 
 export const p = {
-  text(o: { default?: string; multiline?: boolean } = {}): PropDef {
+  text(o: PropWords & { default?: string; multiline?: boolean } = {}): PropDef {
     const meta: PropMeta = {};
     if (o.multiline !== undefined) meta.multiline = o.multiline;
     return {
       kind: "text",
       animatable: byDefault("text"),
       default: o.default ?? "",
-      meta,
+      meta: words(meta, o),
       schema: z.string(),
     };
   },
   number: (o?: NumOpts): PropDef => numeric("number", o),
   int: (o?: NumOpts): PropDef => numeric("int", o),
-  color(o: { default?: string; animatable?: boolean } = {}): PropDef {
+  color(o: PropWords & { default?: string; animatable?: boolean } = {}): PropDef {
     return {
       kind: "color",
       animatable: byDefault("color", o.animatable),
       default: o.default ?? "#ffffff",
-      meta: {},
+      meta: words({}, o),
       schema: z
         .string()
         .regex(/^#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/, "expected #RRGGBB or #RRGGBBAA")
         .refine((s) => parseColor(s) !== null, "invalid color"),
     };
   },
-  boolean(o: { default?: boolean } = {}): PropDef {
+  boolean(o: PropWords & { default?: boolean } = {}): PropDef {
     return {
       kind: "boolean",
       animatable: byDefault("boolean"),
       default: o.default ?? false,
-      meta: {},
+      meta: words({}, o),
       schema: z.boolean(),
     };
   },
   /** Animatable by default; keyframes hold their value until the next one (discrete). */
-  select(o: { options: string[]; default?: string; animatable?: boolean }): PropDef {
+  select(o: PropWords & { options: string[]; default?: string; animatable?: boolean }): PropDef {
     const [first] = o.options;
     if (first === undefined) throw new Error("p.select: options must be non-empty");
     return {
       kind: "select",
       animatable: byDefault("select", o.animatable),
       default: o.default ?? first,
-      meta: { options: [...o.options] },
+      meta: words({ options: [...o.options] }, o),
       schema: z.enum(o.options as [string, ...string[]]),
     };
   },
   /** Animatable by default; keyframes hold their value until the next one (discrete). */
-  asset(o: { kind: "image" | "font" | "audio"; animatable?: boolean }): PropDef {
+  asset(o: PropWords & { kind: "image" | "font" | "audio"; animatable?: boolean }): PropDef {
     return {
       kind: "asset",
       animatable: byDefault("asset", o.animatable),
       default: "",
-      meta: { assetKind: o.kind },
+      meta: words({ assetKind: o.kind }, o),
       schema: z.string(),
     };
   },
-  list(item: PropDef, o: { default?: unknown[] } = {}): PropDef {
+  list(item: PropDef, o: PropWords & { default?: unknown[] } = {}): PropDef {
     return {
       kind: "list",
       animatable: byDefault("list"),
       default: o.default ?? [],
-      meta: {},
+      meta: words({}, o),
       schema: z.array(item.schema),
       item,
     };
   },
-  object(shape: Record<string, PropDef>, o: { default?: Record<string, unknown> } = {}): PropDef {
+  object(
+    shape: Record<string, PropDef>,
+    o: PropWords & { default?: Record<string, unknown> } = {},
+  ): PropDef {
     const zs: Record<string, z.ZodType> = {};
     for (const [k, d] of Object.entries(shape)) zs[k] = d.schema;
     return {
       kind: "object",
       animatable: byDefault("object"),
       default: o.default ?? defaultProps({ props: shape }),
-      meta: {},
+      meta: words({}, o),
       schema: z.strictObject(zs),
       shape,
     };
@@ -228,7 +256,8 @@ function buildValueSchema(def: PropDef, o: PropValueSchemaOptions): z.ZodType {
     // unique) in one place for every keyframe, including values no schema covers. Rendering
     // never reads it, so v1-shaped data still resolves.
     id: z.unknown().optional(),
-    frame: z.number().int().min(0),
+    // a key may sit before frame 0 (a clip moved early, ADR 0014): it shapes the motion, never plays
+    frame: z.number().int(),
     value,
     easing: easingSchema.optional(),
   });
@@ -247,8 +276,35 @@ const PROP_KINDS: readonly string[] = Object.keys(PROP_KIND_TRAITS);
  * A problem inside a list item or object field is prefixed with its path (`item.w: ...`).
  */
 export function propDefProblem(v: unknown): string | undefined {
-  const r = checkPropDef(v, []);
+  const r = checkPropDef(v, []) ?? checkWords(v as PropDef, []);
   return r && (r.path.length > 0 ? `${r.path.join(".")}: ${r.why}` : r.why);
+}
+
+/**
+ * What `defineComponent` and `defineModifier` (and the render worker's re-check) say about prop
+ * `key`, or undefined: `prop "w" is not a prop definition (…)` when `v` isn't one, `prop "w": …`
+ * when it is one with a wrong word (a unit outside the list, an empty title).
+ */
+export function propProblem(key: string, v: unknown): string | undefined {
+  const at = (r: { path: string[]; why: string }) =>
+    r.path.length > 0 ? `${r.path.join(".")}: ${r.why}` : r.why;
+  const bad = checkPropDef(v, []);
+  if (bad) return `prop "${key}" is not a prop definition (${at(bad)})`;
+  const word = checkWords(v as PropDef, []);
+  return word && `prop "${key}": ${at(word)}`;
+}
+
+/** The first wrong word in a well-formed `def`, nested lists and objects included. */
+function checkWords(def: PropDef, path: string[]): { path: string[]; why: string } | undefined {
+  const why = metaProblem(def.kind, def.meta);
+  if (why) return { path, why };
+  if (def.kind === "list" && def.item) return checkWords(def.item, [...path, "item"]);
+  if (def.kind === "object" && def.shape)
+    for (const [k, sub] of Object.entries(def.shape)) {
+      const r = checkWords(sub, [...path, k]);
+      if (r) return r;
+    }
+  return undefined;
 }
 
 function checkPropDef(v: unknown, path: string[]): { path: string[]; why: string } | undefined {
@@ -282,6 +338,27 @@ function checkPropDef(v: unknown, path: string[]): { path: string[]; why: string
       const r = checkPropDef(sub, [...path, k]);
       if (r) return r;
     }
+  }
+  return undefined;
+}
+
+/**
+ * What is wrong with a prop's words (title, description, unit), if anything. All are optional, and
+ * only their form is checked here: what they say (seconds for time) is held to the built-ins by
+ * the metadata guard, since a project component's words may well be about a clock's seconds hand.
+ */
+function metaProblem(kind: PropKind, meta: PropMeta): string | undefined {
+  for (const k of ["title", "description"] as const) {
+    const v: unknown = meta[k];
+    if (v === undefined) continue;
+    if (typeof v !== "string") return `its ${k} must be text`;
+    if (v.trim() === "") return `its ${k} is empty`;
+  }
+  if (meta.unit !== undefined) {
+    if (kind !== "number" && kind !== "int")
+      return `only a number prop has a unit (this one is ${kind})`;
+    if (!isUnitWord(meta.unit))
+      return `unit "${String(meta.unit)}" is not one of: ${UNIT_WORDS.join(", ")}`;
   }
   return undefined;
 }

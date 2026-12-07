@@ -1,6 +1,8 @@
 /** The UI window's page: mounts the shell frame into #root. Styles come from ui.css (look/). */
 // First: the test input hooks must see input before any app module's listeners (test hooks only).
+
 import { testInput } from "./test-input.js";
+import { MAIN_WINDOW } from "./window-scope.js";
 import "./look/index.css";
 import { createElement, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
@@ -26,17 +28,20 @@ import { confirm, confirmEdit } from "./look/kit/confirm.js";
 import { Dialog, focusTopDialog } from "./look/kit/Dialog.js";
 import { addTemplates } from "./new-project/test-templates.js";
 import { listOutput } from "./output/log.js";
+import { followPageLanguage } from "./page-language.js";
 import { startPage } from "./page-start.js";
 import { zoneChooserWait } from "./panels/preview/Transport.js";
 import { getPanels, registerPanel } from "./panels/registry.js";
 import { PreviewWorker, watchdogHold } from "./preview/worker-client.js";
 import { loadZoneLibrary } from "./safe-zones/library.js";
+import { getProjectSelection, setProjectSelection } from "./selection.js";
 import { reportSaveFailed } from "./settings/feedback.js";
 import { followInterfaceSize } from "./settings/interface-size.js";
 import { loadLanguage } from "./settings/language.js";
 import { getValue, loadSettings, registerSetting, setValue } from "./settings/registry.js";
+import { registerSettingsWindow } from "./settings/window.js";
 import { App } from "./shell/App.js";
-import { onEnding, saveForEnding } from "./shell/app-ending.js";
+import { endingTurnedBack, onEnding, saveForEnding } from "./shell/app-ending.js";
 import { registerBuiltInOverlays } from "./shell/builtin-overlays.js";
 import { lastSessionAnswer } from "./shell/CrashDialog.js";
 import { startCore } from "./shell/core.js";
@@ -45,15 +50,19 @@ import { toastTimers } from "./shell/Toasts.js";
 import { closeBlocked, holdCloseWhileUnsaved, questionHeld } from "./shell/unsaved-ending.js";
 import { exposeSmokeTexts } from "./smoke-texts.js";
 import { useStore } from "./store.js";
-import { exposeForTests } from "./test-hooks.js";
+import { exposeForTests, installWindowsTestHook } from "./test-hooks.js";
 import { defineValueKind, defineValueType, requestValue } from "./values/index.js";
+import * as windowsDoor from "./windows/index.js";
 
 // The window's own errors go to main (proc "ui"); main writes the report.
 installUiDiagnostics(window);
 // Main's one ending (a quit, a closed window, a restart) asks the page to save what it holds.
 window.kinetic.app.onEnding(saveForEnding);
+window.kinetic.app.onRunsOn(endingTurnedBack);
 // What the release smoke check reads: the shown text of the keys it names.
 exposeSmokeTexts(window);
+// The extra windows' test handles (test hooks only): test kinds on the window registry.
+installWindowsTestHook(windowsDoor);
 
 // A handle for the integration tests (and devtools): the preview worker, the loaded project and
 // the store.
@@ -106,6 +115,8 @@ exposeForTests("__kineticTest", {
         done: e.undoneSeq === undefined,
       })),
   },
+  /** The selection, for a test that selects clips without the Timeline. */
+  selection: { get: getProjectSelection, set: setProjectSelection },
   /** The settings runtime, for a test setting (an extension's door is `api.registerSetting`). */
   settings: { registerSetting, setValue, getValue },
   /** The kit's confirmation, for a test that asks one. */
@@ -114,12 +125,19 @@ exposeForTests("__kineticTest", {
       while the ending runs. */
   onEnding,
   confirmEdit,
-  /** Opens the Settings dialog on a target, as "Open settings" on the editor warning does. */
+  /** Opens the Settings window on a target, as "Open settings" on the editor warning does. */
   openSettings,
+  /** Loads the stored language again, as the page does at start: a test of what follows a
+      language change while a window is open (R7). */
+  loadLanguage: () => loadLanguage(),
   /** New Project: open it as File → New Project… will, and add a template to this page's
       registry (an `<owner>.<name>` id; main does not know it, so Create refuses it);
       `addTemplates(n)` adds `test.t1`… to the page's and main's registries (Create works). */
-  newProject: { open: () => setOverlay("newProject"), registerTemplate, addTemplates },
+  newProject: {
+    open: () => setOverlay("newProject", { in: MAIN_WINDOW }),
+    registerTemplate,
+    addTemplates,
+  },
   /** For a test panel's component (or tab badge), written in page script: React's createElement
       and useSyncExternalStore, and kit parts; and the focus fallback's topmost dialog, for a test
       on dialogs built in the page. */
@@ -157,9 +175,10 @@ exposeForTests("__kineticTest", {
 // The default commands (Undo and Redo among them) come before any extension, so an extension can
 // never take their keys; they live as long as the page.
 registerDefaultCommands();
-// The command overlays (the palette, the shortcut list, Settings, New Project), before the shell
-// mounts them.
+// The command overlays (the palette, the shortcut list, New Project), before the shell mounts
+// them, and Settings' window (Ctrl+, opens it).
 registerBuiltInOverlays();
+registerSettingsWindow();
 // Kinetic's own templates, for New Project (main fills its own copy of the registry).
 registerBuiltInTemplates();
 // An open question (the kit's `confirm`) holds the window's close too: main cancels the close and
@@ -167,7 +186,7 @@ registerBuiltInTemplates();
 // kept unsaved: the held close asks before it quits without them (shell/unsaved-ending.ts).
 onHeldChange(questionHeld);
 holdCloseWhileUnsaved();
-window.kinetic?.window.onCloseBlocked(() => void closeBlocked());
+window.kinetic?.window.onCloseBlocked((key) => void closeBlocked(key));
 // The ending writes those changes once more, or says the page couldn't save (a restart stops).
 onEnding(saveUnsavedForEnding);
 // The toasts' clock, so a test moves time on instead of sleeping: `hold` pauses the timers for the
@@ -180,6 +199,8 @@ exposeForTests("__kineticToasts", {
 
 // Interface Size zooms the page whenever its value changes (a reset, an import, its Undo).
 followInterfaceSize();
+// <html lang> and dir say the strings language (#255); extra windows copy them.
+followPageLanguage();
 // An extension's write that main couldn't save is said like Kinetic's own, once.
 setSaveFailedReporter(reportSaveFailed);
 // The user's safe-zone sets: a bad file is named in Output now, not first when the chooser opens.

@@ -237,14 +237,8 @@ describe("restartPending", () => {
 });
 
 describe("restartKinetic", () => {
-  it("asks main, which runs the one ending; the page's part waits for an unanswered settings write", async () => {
-    let answer: () => void = () => {};
-    bridge.settings.set.mockImplementationOnce(
-      () =>
-        new Promise<void>((r) => {
-          answer = r;
-        }),
-    );
+  it("asks main, which runs the one ending; the page's part doesn't wait for main's answer to a settings write (main's writes step does)", async () => {
+    bridge.settings.set.mockImplementationOnce(() => new Promise<void>(() => {}));
     const restart = vi.fn(async () => {});
     (window as unknown as { kinetic: Record<string, unknown> }).kinetic.app = { restart };
     const r = await import("../../src/ui/settings/restart.js");
@@ -252,16 +246,34 @@ describe("restartKinetic", () => {
     void rt.setValue(RUNS, 30);
     await r.restartKinetic();
     expect(restart).toHaveBeenCalledTimes(1);
-    // main's endRun asks the page: its answer waits for the write
-    let saved: boolean | undefined;
-    void ending.saveForEnding().then((s) => {
-      saved = s;
+    // the write's request is main's already: the page answers with main's write still running
+    expect(bridge.settings.set).toHaveBeenCalledTimes(1);
+    expect(await ending.saveForEnding()).toBe(true);
+  });
+
+  it("settles pending input first, so a value typed in Settings is sent before main refuses writes (Task 7)", async () => {
+    const said: string[] = [];
+    const restart = vi.fn(async () => {
+      said.push("restart");
     });
-    await flush();
-    expect(saved).toBeUndefined();
-    answer();
-    await flush();
-    expect(saved).toBe(true);
+    (window as unknown as { kinetic: Record<string, unknown> }).kinetic.app = { restart };
+    const r = await import("../../src/ui/settings/restart.js");
+    const ending = await import("../../src/ui/shell/app-ending.js");
+    // a field that commits on blur, as the window layer's step blurs it
+    const off = ending.onEndingInput(() => {
+      said.push("blur");
+      void rt.setValue(RUNS, 30);
+    });
+    bridge.settings.set.mockImplementationOnce(async (scope: Scope, id: string, value: unknown) => {
+      said.push(`set ${id}=${JSON.stringify(value)}`);
+      bridge.files[scope][id] = value;
+    });
+    try {
+      await r.restartKinetic();
+    } finally {
+      off();
+    }
+    expect(said).toEqual(["blur", `set ${RUNS}=30`, "restart"]);
   });
 
   it("a restart whose save fails can be asked again: nothing of the first one is left", async () => {
@@ -325,6 +337,21 @@ describe("the restart question and the Restart Kinetic Afterwards box", () => {
       "Couldn't save before restarting, so Kinetic is still running",
       "warn",
     ]);
+  });
+
+  it("a restart a launch turned back (#147) closes the question quietly: nothing said, nothing failed", async () => {
+    toasts.length = 0;
+    await rt.setValue(RUNS, 30);
+    appRestart.mockResolvedValueOnce("cancelled");
+    const say = await r.restartAfterwards([RUNS])?.run(() => {});
+    expect(say).toBeUndefined();
+    expect(toasts).toEqual([]);
+    // the Restart Now question's run resolves too (false: nothing done), so the question closes
+    appRestart.mockResolvedValueOnce("cancelled");
+    r.showRestartPrompt();
+    const run = (asked.at(-1) as { run: (h: () => void) => Promise<unknown> }).run;
+    await expect(run(() => {})).resolves.toBe(false);
+    expect(toasts).toEqual([]);
   });
 
   it("closing Settings asks once about what now waits, in one question", async () => {

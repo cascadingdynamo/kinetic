@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { setLocale, userText as u } from "../../src/shared/strings/index.js";
 import { CardPicker, focusFellOut, heldAfterBlur } from "../../src/ui/look/kit/CardPicker.js";
+import { ColorField } from "../../src/ui/look/kit/ColorField.js";
 import { CARD_COLUMNS } from "../../src/ui/look/kit/card-grid-math.js";
 import { DialogFoot } from "../../src/ui/look/kit/DialogFoot.js";
 import { HeaderRow } from "../../src/ui/look/kit/HeaderRow.js";
@@ -12,6 +13,7 @@ import { IconButton } from "../../src/ui/look/kit/IconButton.js";
 import { InlineNumber, readEntry } from "../../src/ui/look/kit/InlineNumber.js";
 import { Menu, type MenuEntry } from "../../src/ui/look/kit/Menu.js";
 import { MoreButton } from "../../src/ui/look/kit/MoreButton.js";
+import { MIXED_MARK } from "../../src/ui/look/kit/mixed.js";
 import { reservedChars } from "../../src/ui/look/kit/number-scrub.js";
 import { SearchField } from "../../src/ui/look/kit/SearchField.js";
 import {
@@ -21,8 +23,10 @@ import {
   segmentKey,
   segmentsFit,
 } from "../../src/ui/look/kit/SegmentedControl.js";
+import { Select } from "../../src/ui/look/kit/Select.js";
 import { Slider } from "../../src/ui/look/kit/Slider.js";
 import { TextField } from "../../src/ui/look/kit/TextField.js";
+import { Toggle } from "../../src/ui/look/kit/Toggle.js";
 import { titleRepeatsName } from "../../src/ui/look/kit/Tooltip.js";
 
 const field = (combobox?: { controls: string; expanded: boolean; activeDescendant?: string }) =>
@@ -469,7 +473,8 @@ describe("SegmentedControl", () => {
       expect(src).toMatch(/fonts\??\.addEventListener\(\s*"loadingdone"/);
       expect(src).toMatch(/fonts\??\.removeEventListener\(\s*"loadingdone"/);
     }
-    expect(read("use-is-cut.ts")).toMatch(/new ResizeObserver/);
+    // made from the element's own window (host-window.ts)
+    expect(read("use-is-cut.ts")).toMatch(/hostWindow\(el\)\.ResizeObserver/);
     expect(read("Notice.tsx")).toMatch(/useIsCut\(/);
   });
 
@@ -798,5 +803,109 @@ describe("SearchField", () => {
   it("shows the X, named Clear Search, while it holds a query", () => {
     const html = search("exa");
     expect(html).toMatch(/<span class="k-searchfield-clear"><[^>]*aria-label="Clear Search"/);
+  });
+});
+
+describe("mixed values (several clips, different values: review C1, I2 A)", () => {
+  it("a text field shows an empty box with the mixed mark, never one clip's text", () => {
+    const html = renderToStaticMarkup(
+      h(TextField, { label: u("Text"), value: "", mixed: true, onChange: () => {} }),
+    );
+    expect(html).toContain(`placeholder="${MIXED_MARK}"`);
+    expect(html).toContain('value=""');
+  });
+
+  it("a switch says mixed, on neither side: a checkbox while mixed (review R2)", () => {
+    // ARIA 1.2 has no mixed switch (it is read as off); a checkbox's mixed is read as such
+    const mixed = renderToStaticMarkup(
+      h(Toggle, { label: u("Loop"), checked: false, mixed: true, onChange: () => {} }),
+    );
+    expect(mixed).toMatch(/<button type="button" role="checkbox" aria-checked="mixed"/);
+    const on = renderToStaticMarkup(
+      h(Toggle, { label: u("Loop"), checked: true, onChange: () => {} }),
+    );
+    expect(on).toMatch(/<button type="button" role="switch" aria-checked="true"/);
+  });
+
+  it("a select shows the mixed mark as an entry that can't be chosen", () => {
+    const html = renderToStaticMarkup(
+      h(Select, {
+        label: u("Align"),
+        value: "left",
+        mixed: true,
+        options: [
+          { value: "left", label: u("Left") },
+          { value: "right", label: u("Right") },
+        ],
+        onChange: () => {},
+      }),
+    );
+    expect(html).toMatch(
+      new RegExp(`<option value="" disabled="" selected="">${MIXED_MARK}</option>`),
+    );
+    expect(html).not.toMatch(/value="left" selected/);
+  });
+});
+
+describe("a mixed mark is heard as Mixed, in every kind of control (review R5)", () => {
+  /** The words of the element the markup's control (`tag`) names as its description. */
+  const described = (html: string, tag: string): string[] => {
+    const ids = new RegExp(`<${tag}[^>]*aria-describedby="([^"]+)"`).exec(html)?.[1] ?? "";
+    return ids.split(" ").map((id) => new RegExp(`id="${id}"[^>]*>([^<]*)<`).exec(html)?.[1] ?? "");
+  };
+  it("a text field", () => {
+    const html = renderToStaticMarkup(
+      h(TextField, { label: u("Text"), value: "", mixed: true, onChange: () => {} }),
+    );
+    expect(described(html, "input")).toContain("Mixed");
+    const one = renderToStaticMarkup(
+      h(TextField, { label: u("Text"), value: "a", onChange: () => {} }),
+    );
+    expect(one).not.toContain("Mixed");
+  });
+  it("a select", () => {
+    const html = renderToStaticMarkup(
+      h(Select, {
+        label: u("Align"),
+        value: "left",
+        mixed: true,
+        options: [{ value: "left", label: u("Left") }],
+        onChange: () => {},
+      }),
+    );
+    expect(described(html, "select")).toContain("Mixed");
+  });
+  it("a colour's hex box", () => {
+    const html = renderToStaticMarkup(
+      h(ColorField, { name: u("Fill"), value: "#ff0000", mixed: true, onChange: () => {} }),
+    );
+    expect(described(html, 'input class="k-colorfield-hex"')).toContain("Mixed");
+  });
+});
+
+describe("InlineNumber field: a prop's description (review I7)", () => {
+  const field = (extra: Record<string, unknown>) =>
+    renderToStaticMarkup(
+      h(InlineNumber, {
+        name: u("Blur"),
+        value: 4,
+        onCommit: () => {},
+        error: { what: u("Not a number."), fix: u("Type a number.") },
+        ...extra,
+      }),
+    );
+  it("describes the box with the description, and the name gets its tooltip", () => {
+    const html = field({ description: u("How soft the shadow's edge is.") });
+    const desc = html.match(
+      /<span id="([^"]+)" hidden="">How soft the shadow&#x27;s edge is\.<\/span>/,
+    );
+    expect(desc).not.toBeNull();
+    expect(html).toContain(`aria-describedby="${desc?.[1]}"`);
+    expect(html).toContain("k-tip-anchor");
+  });
+  it("without one, nothing extra", () => {
+    const html = field({});
+    expect(html).not.toContain("aria-describedby");
+    expect(html).not.toContain("k-tip-anchor");
   });
 });

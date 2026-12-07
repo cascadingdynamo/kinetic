@@ -24,8 +24,8 @@ import { constants } from "node:fs";
 import { access, readFile, stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { ClipError } from "@kinetic/engine";
-import type { Problem } from "@kinetic/project";
+import { type ClipError, projectLength } from "@kinetic/engine";
+import { markMuted, type Problem } from "@kinetic/project";
 import { app, BrowserWindow, powerMonitor, type Session, session } from "electron";
 import { DIAGNOSTICS_CHANNEL, type Diagnostics, initDiagnostics } from "../diagnostics/index.js";
 import { RENDER_HOST_CSP } from "../host/csp.js";
@@ -66,15 +66,32 @@ export function registerRenderHostScheme(): void {
 if (typeof app?.isReady === "function" && !app.isReady()) registerRenderHostScheme();
 
 /**
+ * An export of a project 0 frames long (#273: its length matches the final clip, and it has
+ * none): there is nothing to write, so it is refused before anything starts.
+ */
+export class NothingToExportError extends Error {
+  constructor() {
+    super(
+      "nothing to export: the project is 0 frames long (it has no clips). Add a clip, or set a length.",
+    );
+    this.name = "NothingToExportError";
+  }
+}
+
+/**
  * The project cannot be rendered at all: project.json is missing, unparsable or fails schema
  * validation, or the component files do not build. (A component module that builds but fails
  * when loaded is only a problem; its clips draw placeholders.)
  */
+/** The project can't be rendered at all. `problems` is the agents' complete list, a muted one
+    marked with its reason (`markMuted` with the project's document), as every other answer's. */
 export class RenderBlockedError extends Error {
-  constructor(readonly problems: Problem[]) {
+  readonly problems: Problem[];
+  constructor(problems: Problem[], doc: unknown) {
     const first = problems.find((p) => p.severity === "error");
     super(`The project cannot be rendered: ${first?.message ?? "unknown problem"}`);
     this.name = "RenderBlockedError";
+    this.problems = markMuted(problems, doc);
   }
 }
 
@@ -99,6 +116,8 @@ type Result = Extract<HostReply, { type: "frame" | "done" | "inspected" }>;
 interface Pending {
   /** Task 8 load problems of the project, reported along with the worker's. */
   loadProblems: Problem[];
+  /** The project's document, for marking muted problems. */
+  doc: unknown;
   problems: Problem[];
   /** Key prefix and code hash for remembering watchdog skips. */
   project: string;
@@ -107,6 +126,11 @@ interface Pending {
   reject(e: Error): void;
   onProgress?: (done: number, total: number) => void;
 }
+
+/** The agents' complete list: the load's problems, then the worker's, a muted one marked with its
+    reason (#15), never left out. */
+const found = (p: LoadedProject, worker: Problem[]): Problem[] =>
+  markMuted([...p.problems, ...worker], p.json);
 
 const bundleDir = dirname(fileURLToPath(import.meta.url));
 let instances = 0;
@@ -370,7 +394,7 @@ export class RenderHost {
         this.finish(msg.jobId);
         p.reject(
           msg.blocked
-            ? new RenderBlockedError([...p.loadProblems, ...p.problems])
+            ? new RenderBlockedError([...p.loadProblems, ...p.problems], p.doc)
             : new Error(msg.message),
         );
         return;
@@ -389,7 +413,7 @@ export class RenderHost {
 
   private async payload(p: LoadedProject): Promise<LoadPayload> {
     const load = await buildLoadPayload(p);
-    if (!load) throw new RenderBlockedError(p.problems);
+    if (!load) throw new RenderBlockedError(p.problems, p.json);
     return load;
   }
 
@@ -427,6 +451,7 @@ export class RenderHost {
     const result = new Promise<Result>((res, rej) => {
       this.pending.set(jobId, {
         loadProblems: p.problems,
+        doc: p.json,
         problems,
         project,
         codeHash,
@@ -471,7 +496,7 @@ export class RenderHost {
     }));
     const r = await result;
     if (r.type !== "inspected") throw new Error("render host sent an unexpected reply");
-    return { problems: [...p.problems, ...problems], components: r.components };
+    return { problems: found(p, problems), components: r.components };
   }
 
   async renderFrame(
@@ -495,7 +520,7 @@ export class RenderHost {
     if (r.type !== "frame") throw new Error("render host sent an unexpected reply");
     return {
       png: new Uint8Array(r.png),
-      problems: [...p.problems, ...problems],
+      problems: found(p, problems),
       clipErrors: r.clipErrors,
       bounds: r.bounds,
     };
@@ -507,6 +532,7 @@ export class RenderHost {
     onProgress?: (done: number, total: number) => void,
     signal?: AbortSignal,
   ): Promise<{ problems: Problem[]; clipErrors: ClipError[] }> {
+    if (p.json !== null && projectLength(p.json) === 0) throw new NothingToExportError();
     const out = resolve(outPath);
     const partial = `${out}.partial`;
     const folder = dirname(out);
@@ -561,7 +587,7 @@ export class RenderHost {
       await writeVideo(handle, r.mp4);
       // renames only if <out>.partial is still our file, else says so
       await claimed.finish(out);
-      return { problems: [...p.problems, ...started.problems], clipErrors: r.clipErrors };
+      return { problems: found(p, started.problems), clipErrors: r.clipErrors };
     } catch (e) {
       // removes <out>.partial only if it is still our file
       await claimed.discard();

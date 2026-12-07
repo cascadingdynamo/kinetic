@@ -27,6 +27,9 @@ const OTHER = { pid: 4242, token: "theirs" };
 function lease(onPoll: (mono: number) => void = () => {}) {
   let mono = 0;
   const c = {
+    // a poll every 200 fake ms (not POLL_MS): a minute's wait is 300 polls of real file reads,
+    // not 2,400, so a loaded machine can't push a test past its time limit
+    pollMs: 200,
     offset: 0,
     now: () => Date.now() + c.offset,
     monotonic: () => mono,
@@ -234,20 +237,18 @@ describe("withWriteLock", () => {
   });
 
   it("its own lock is touched while held, and only while it is still its own", async () => {
-    let beat: (() => void) | undefined;
+    // each beat is awaited, never guessed at with timer turns: a busy thread pool (other file
+    // work in the process) can hold a beat's read past any number of turns
+    let beat: (() => Promise<void>) | undefined;
     let stopped = false;
     const touched: number[] = [];
     await withWriteLock(
       dir,
       async () => {
-        (beat as () => void)();
-        await new Promise((r) => setTimeout(r, 0));
-        await new Promise((r) => setTimeout(r, 0));
+        await (beat as () => Promise<void>)();
         // another process judged it stale and took the name: no longer touched
         writeFileSync(lock(), JSON.stringify(OTHER));
-        (beat as () => void)();
-        await new Promise((r) => setTimeout(r, 0));
-        await new Promise((r) => setTimeout(r, 0));
+        await (beat as () => Promise<void>)();
       },
       {
         now: () => 42_000,
@@ -264,6 +265,65 @@ describe("withWriteLock", () => {
       },
     );
     expect([touched, stopped]).toEqual([[42_000], true]);
+  });
+
+  it("a beat still running when the write ends finishes before the lock is let go", async () => {
+    let beat: (() => Promise<void>) | undefined;
+    let finishTouch: (() => void) | undefined;
+    let touchStarted: () => void = () => {};
+    const started = new Promise<void>((r) => {
+      touchStarted = r;
+    });
+    const order: string[] = [];
+    await withWriteLock(
+      dir,
+      async () => {
+        // the timer fires; its touch is slow (a busy disk) and the write ends meanwhile
+        void (beat as () => Promise<void>)();
+        await started;
+        setTimeout(() => (finishTouch as () => void)(), 20);
+      },
+      {
+        touch: () =>
+          new Promise<void>((r) => {
+            finishTouch = () => {
+              order.push(`touched, lock ${existsSync(lock()) ? "held" : "gone"}`);
+              r();
+            };
+            touchStarted();
+          }),
+        every: (_ms, fn) => {
+          beat = fn;
+          return () => {};
+        },
+      },
+    );
+    order.push(`released, lock ${existsSync(lock()) ? "held" : "gone"}`);
+    // never a touch after the release, when the name may be another write's
+    expect(order).toEqual(["touched, lock held", "released, lock gone"]);
+  });
+
+  it("beats never overlap: one still running is the next one", async () => {
+    let beat: (() => Promise<void>) | undefined;
+    let touches = 0;
+    await withWriteLock(
+      dir,
+      async () => {
+        const b = beat as () => Promise<void>;
+        await Promise.all([b(), b(), b()]);
+      },
+      {
+        touch: async () => {
+          touches++;
+          await new Promise((r) => setTimeout(r, 5));
+        },
+        every: (_ms, fn) => {
+          beat = fn;
+          return () => {};
+        },
+      },
+    );
+    expect(touches).toBe(1);
   });
 
   it("an abort (Ctrl+C) ends the wait and runs nothing", async () => {

@@ -13,7 +13,8 @@
  * the left when there is no room, so it covers none of the items around it; its anchor is a block
  * then, and the text may hold line breaks ("\n"). `shrink` lets the anchor fill a flex row's free
  * room and shrink below its words (a path that ends in an ellipsis).
- * The bubble is rendered into `document.body` (a portal), so a transformed or clipping ancestor of
+ * The bubble is rendered into its control's own document's body (a portal; a control in another
+ * window gets its tip there, ADR 0016), so a transformed or clipping ancestor of
  * the control (Dockview's tab strip, a sliding group) can neither clip it nor move it. Inside an
  * open modal dialog it goes into the dialog instead: the dialog is in the browser's top layer,
  * above everything in `body` (`tipLayer`, which InlineNumber's error bubble uses too).
@@ -21,6 +22,7 @@
 import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { t } from "../../../shared/strings/index.js";
+import { hostDocument } from "./host-window.js";
 import { ariaKey } from "./key-names.js";
 import type { Text } from "./text.js";
 import { anchoredStyle, useAnchored } from "./use-anchored.js";
@@ -98,9 +100,9 @@ export interface TooltipProps {
 }
 
 /** Where a floating bubble near `anchor` is rendered (a portal): the open modal dialog it is in,
-    which is in the top layer, else `document.body`. */
+    which is in the top layer, else the body of the anchor's own document. */
 export function tipLayer(anchor: Element | null): Element {
-  return anchor?.closest("dialog[open]") ?? document.body;
+  return anchor?.closest("dialog[open]") ?? hostDocument(anchor).body;
 }
 
 export function Tooltip({
@@ -134,8 +136,15 @@ export function Tooltip({
     setOpen(false);
   };
 
+  // The pointer is over the control: a tip enabled while it rests there (a label just cut by a
+  // narrowing panel, whose measure lands after the pointer came in) shows as if it had just come.
+  const inside = useRef(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: show only touches refs and setters
   useEffect(() => {
-    if (!disabled) return;
+    if (!disabled) {
+      if (inside.current) show(HOVER_DELAY_MS);
+      return;
+    }
     clearTimeout(timer.current);
     setOpen(false);
   }, [disabled]);
@@ -205,8 +214,14 @@ export function Tooltip({
     <span
       ref={anchor}
       className={`k-tip-anchor${placement === "side" ? " k-tip-anchor--side" : ""}${shrink ? " k-tip-anchor--shrink" : ""}`}
-      onPointerEnter={() => show(HOVER_DELAY_MS)}
-      onPointerLeave={hide}
+      onPointerEnter={() => {
+        inside.current = true;
+        show(HOVER_DELAY_MS);
+      }}
+      onPointerLeave={() => {
+        inside.current = false;
+        hide();
+      }}
       onPointerDown={showOnClick ? undefined : hide}
       onClick={showOnClick ? () => show(0) : undefined}
       onFocus={(e) => {

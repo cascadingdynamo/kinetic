@@ -90,3 +90,21 @@ export function trackMainWork(
     return tracker.track("state write", update.call(this, patch));
   };
 }
+
+/**
+ * Wraps the project snapshots' `take` (before the app makes any), so every snapshot counts as
+ * work in `tracker` until it has ended, in whichever project's instance, also after that project
+ * closed. A snapshot runs on after the call that asked for it has answered (the open's own is
+ * never waited for), and on a slow disk it copies for seconds: `whenSettled()` does not wait for
+ * it (every open would), so the driver keeps it in a tracker of its own (`snapshotsTaken()`), for
+ * a test that reads the snapshots or moves the project's folder.
+ */
+export function trackSnapshots(
+  tracker: WorkTracker,
+  snapshots: { prototype: { take(...args: never[]): Promise<unknown> } },
+): void {
+  const take = snapshots.prototype.take;
+  snapshots.prototype.take = function (this: unknown, ...args: never[]) {
+    return tracker.track("snapshot", take.apply(this, args));
+  };
+}

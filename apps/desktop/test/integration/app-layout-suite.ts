@@ -16,6 +16,7 @@ import {
   clickOn,
   EXAMPLE_PROJECT,
   launchApp,
+  needsFullSize,
   newProfileDir,
   press,
   RECORD_STRIP,
@@ -34,7 +35,6 @@ afterEach(async () => {
   for (const d of dirs.splice(0)) removeTestDir(d);
 });
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const until = (a: AppHarness, js: string) => a.waitFor(js);
 function dblclick(a: AppHarness, x: number, y: number) {
   for (const clickCount of [1, 2]) {
@@ -162,19 +162,6 @@ export const defineLayoutTests = (sizes: readonly (readonly [number, number])[])
       await until(a, READY);
       return a;
     };
-    /**
-     * Skips a test that needs the whole window on a screen smaller than it: Windows shrinks such a
-     * window to fit, and the Windows CI runner's screen is 1024x768 (Linux tests run on a
-     * 2600x1700 virtual display).
-     */
-    const needsFullSize = async (a: AppHarness, ctx: { skip: (note?: string) => void }) => {
-      const got = (await a.ui("[screen.availWidth, screen.availHeight]")) as [number, number];
-      // Windows only: elsewhere a small screen is a broken test setup, and the test must fail
-      if (process.platform === "win32" && (got[0] < width || got[1] < height))
-        ctx.skip(
-          `the screen (${got[0]}x${got[1]} available) is smaller than this ${width}x${height} window`,
-        );
-    };
     const relaunch = async (a: AppHarness) => {
       const dir = a.userDataDir;
       apps.splice(apps.indexOf(a), 1);
@@ -185,7 +172,7 @@ export const defineLayoutTests = (sizes: readonly (readonly [number, number])[])
     it("Edit preset at large size shows Live Checks, Preview, Inspector, Timeline", async () => {
       const a = await start();
       // panel contents render a moment after their tabs
-      await until(a, "!!document.querySelector('[data-placeholder=timeline]')");
+      await until(a, "!!document.querySelector('[data-panel-body=timeline]')");
       expect(await a.ui(OPEN)).toEqual(["checks", "inspector", "preview", "timeline"]);
       const [pr, pv, ins, tl] = (await Promise.all(
         ["checks", "preview", "inspector", "timeline"].map((id) => a.ui(groupRect(id))),
@@ -196,9 +183,8 @@ export const defineLayoutTests = (sizes: readonly (readonly [number, number])[])
       expect(pv.w).toBeGreaterThan(pr.w);
       expect(tl.y).toBeGreaterThanOrEqual(pv.y + pv.h - 1);
       expect(tl.w).toBeGreaterThan(pr.w + pv.w + ins.w - 4); // full width
-      expect(
-        await a.ui("document.querySelector('[data-placeholder=timeline]').textContent"),
-      ).toContain("Arrives in milestone 3");
+      // every panel of the preset is the real one: no placeholder is left
+      expect(await a.ui("document.querySelectorAll('[data-placeholder]').length")).toBe(0);
       await shot(a, `task-7-edit-${width}x${height}.png`);
     });
 
@@ -298,7 +284,7 @@ export const defineLayoutTests = (sizes: readonly (readonly [number, number])[])
       const dir = tmpUserData();
       writeFileSync(join(dir, "settings.json"), "{ not json");
       const a = await start(dir);
-      const NOTICE = `${RAISED}.filter((t) => t.includes("Settings were damaged"))`;
+      const NOTICE = `${RAISED}.filter((t) => t.includes("settings.json was damaged; reset to defaults"))`;
       await until(a, `${NOTICE}.length >= 1`);
       expect(await a.ui(`${NOTICE}.length`)).toBe(1);
       expect(await a.ui("window.kinetic.settings.notice()")).toBeNull();
@@ -1167,7 +1153,7 @@ export const defineLayoutTests = (sizes: readonly (readonly [number, number])[])
 
     it("Compact is suggested once when the window is narrower than 1400 px; 'Don't Ask Again' persists", async (ctx) => {
       const a = await start(tmpUserData());
-      await needsFullSize(a, ctx);
+      await needsFullSize(a, [width, height], ctx);
       const SUGGESTION = `[...document.querySelectorAll('.k-toast')].filter(t => t.textContent.includes("Use Compact"))`;
       // The suggestion is decided as the saved layout is restored (Dock.tsx suggestCompactOnce),
       // which start() has waited for; settle() lets a toast it raised render.
@@ -1204,14 +1190,12 @@ export const defineLayoutTests = (sizes: readonly (readonly [number, number])[])
         a,
         `window.kinetic.settings.all().then(s => s.user["kinetic.layout.presets"] ?? []).then(p => p.some(x => x.name === 'Mine'))`,
       );
-      await sleep(350); // the menu bar ignores a click on the title of a menu that just closed
       await openMenuBar(a, "Layout");
       expect(await menuLabels(a)).toContain("“Mine” Layout");
       press(a, "Escape");
 
       // E24: the same name again turns Save into Replace and shows the hint, in place: the button
       // keeps its width and the hint its line, so nothing in the dialog moves
-      await sleep(350);
       await openMenuBar(a, "Layout");
       await clickMenuItem(a, "Save Layout Preset…");
       await until(a, "document.activeElement?.tagName === 'INPUT'");
@@ -1256,7 +1240,7 @@ export const defineLayoutTests = (sizes: readonly (readonly [number, number])[])
 
     it("double-click a divider evens both sides (within 2 px)", async (ctx) => {
       const a = await start();
-      await needsFullSize(a, ctx);
+      await needsFullSize(a, [width, height], ctx);
       const pr = (await a.ui(groupRect("checks"))) as Rect;
       const pv = (await a.ui(groupRect("preview"))) as Rect;
       expect(Math.abs(pr.w - pv.w)).toBeGreaterThan(20);

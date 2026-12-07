@@ -15,8 +15,8 @@ import { useSyncExternalStore } from "react";
 import { componentTable } from "../../../shared/component-table.js";
 import { type ComponentInfo, componentsBuilt } from "../../../worker/describe-components.js";
 import type { LoadPayload } from "../../../worker/protocol.js";
-import { setPageComponents } from "../../history.js";
 import { layout } from "../../layout/index.js";
+import { setPageComponents } from "../../page-components.js";
 import { isSuperseded, PreviewWorker } from "../../preview/worker-client.js";
 import { type StoreState, useStore } from "../../store.js";
 import { isDropping, nextFrame, rawFrame } from "./clock.js";
@@ -28,9 +28,11 @@ const DROP_HOLD_MS = 1000;
 export interface PreviewUiState {
   full: boolean;
   error: string | null;
+  /** The frame that failed to draw; null when the project failed to load in the Preview. */
+  errorFrame: number | null;
 }
 
-let ui: PreviewUiState = { full: false, error: null };
+let ui: PreviewUiState = { full: false, error: null, errorFrame: null };
 const uiListeners = new Set<() => void>();
 function setUi(next: Partial<PreviewUiState>): void {
   const merged = { ...ui, ...next };
@@ -139,7 +141,8 @@ function sync(s: StoreState, prev: StoreState): void {
         },
         (e: unknown) => {
           if (w !== worker || loaded !== load) return;
-          setUi({ error: messageOf(e) });
+          store().settleChecks(load);
+          setUi({ error: messageOf(e), errorFrame: null });
           publishComponents(dir, null);
         },
       );
@@ -169,7 +172,8 @@ function sync(s: StoreState, prev: StoreState): void {
  * the operations' component table (spec §4.1): in the app they compile only in this worker.
  */
 function publishComponents(dir: string, components: Record<string, ComponentInfo> | null): void {
-  // the page runs each change on its own copy first, with the same table (ui/history.ts)
+  // the page runs each change on its own copy first, with the same table (ui/history.ts), and
+  // the Inspector reads its words and sections from it
   setPageComponents(components ? componentTable(components) : null);
   if (typeof window === "undefined") return;
   window.kinetic?.project?.publishComponents(dir, components);
@@ -205,7 +209,7 @@ function tick(): void {
     nowMs: now,
     fps: project.fps,
     speed: s.playback.speed,
-    duration: project.durationFrames,
+    duration: project.length,
     loop: s.playback.loop,
   });
   if (s.playback.dropping && performance.now() - lastDropMs > DROP_HOLD_MS) s.setDropping(false);
@@ -258,7 +262,7 @@ function pump(): void {
       if (!isSuperseded(e)) {
         // Show it and move on: the next frame is asked for as usual.
         failedFrame = want;
-        setUi({ error: messageOf(e) });
+        setUi({ error: messageOf(e), errorFrame: want });
       }
       pump();
     },

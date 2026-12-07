@@ -2,7 +2,7 @@
  * Hot reload in the real window: edit the project on disk and the app keeps its frame, keeps the
  * last good preview when a change is broken, and survives its folder being renamed.
  */
-import { mkdtempSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -114,7 +114,7 @@ describe("hot reload", () => {
     const dir = await openCopy();
     await app?.ui(`${STORE}.setFrame(${FRAME})`);
     const before = await app?.ui(HASH);
-    renameSync(dir, `${dir}-renamed`);
+    await app?.moveFolder(dir, `${dir}-renamed`);
     await vi.waitFor(
       async () =>
         expect(await app?.ui(`${STORE}.problems.map(p => p.code)`)).toContain(
@@ -123,7 +123,7 @@ describe("hot reload", () => {
       { timeout: INPUT_WAIT_MS },
     );
     expect(await app?.ui(`${STORE}.problems.map(p => p.message)`)).toContain(
-      "Project folder is gone.",
+      "Project folder is missing.",
     );
     expect(await app?.ui(`${STORE}.project !== null`)).toBe(true);
     expect(await app?.ui(HASH)).toBe(before);

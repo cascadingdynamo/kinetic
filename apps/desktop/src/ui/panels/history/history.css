@@ -1,0 +1,137 @@
+/* The History panel: the toolbar, then one row per change, newest first. Every row is one
+   height, and pointing at, undoing or redoing one changes only its colours and marks: nothing
+   moves. */
+.k-history {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  /* the narrow layout below follows the panel's width */
+  container-type: inline-size;
+}
+.k-history-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--k-space-1);
+  height: var(--k-control-h);
+  padding: 0 var(--k-space-2);
+  border-bottom: var(--k-line-w) solid var(--k-line);
+}
+.k-history-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-gutter: stable; /* rows never narrow when the list starts to scroll */
+}
+.k-history-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+/* The row's cells: the rail, the source icon, the name and the time, in fixed columns so they
+   line up down the list. On the row's button (a done change) or a plain box (an undone one). */
+.k-history-cells {
+  display: grid;
+  /* the time column is as wide as the language's widest time (--k-history-time-ch, set by
+     HistoryPanel.tsx): no wider than its format needs */
+  grid-template-columns:
+    var(--k-history-rail-w) var(--k-icon-sm) minmax(0, 1fr)
+    calc(var(--k-history-time-ch) * 1ch);
+  align-items: center;
+  gap: var(--k-space-2);
+  width: 100%;
+  height: var(--k-control-h);
+  /* the left lane's line sits in from the panel's edge, never along it */
+  padding: 0 var(--k-space-3) 0 var(--k-space-2);
+  color: var(--k-text);
+}
+/* Two lanes: yours on the left, agents' and other programs' on the right, each a faint line
+   through every row, so the sides read as two lines down the list. */
+.k-history-rail {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  align-self: stretch;
+}
+.k-history-rail::before,
+.k-history-rail::after {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: var(--k-line-w);
+  background: var(--k-line);
+  content: "";
+}
+.k-history-rail::before {
+  left: 25%;
+}
+.k-history-rail::after {
+  left: 75%;
+}
+.k-history-dot {
+  position: relative;
+  z-index: var(--k-z-raise);
+  grid-row: 1;
+  grid-column: 1;
+  align-self: center;
+  justify-self: center;
+  width: var(--k-history-dot);
+  height: var(--k-history-dot);
+  border: var(--k-line-w) solid var(--k-dim);
+  border-radius: var(--k-radius-full);
+  background: var(--k-dim);
+}
+.k-history-rail[data-lane="others"] .k-history-dot {
+  grid-column: 2;
+}
+.k-history-src {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--k-dim);
+}
+.k-history-name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.k-history-time {
+  overflow: hidden;
+  white-space: nowrap;
+  color: var(--k-faint);
+  font-size: var(--k-text-xs);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+/* Undone: dimmed, its dot hollow; it stays for Redo. */
+.k-history-row[data-done="false"] .k-history-cells,
+.k-history-row[data-done="false"] .k-history-src {
+  color: var(--k-faint);
+}
+.k-history-row[data-done="false"] .k-history-dot {
+  border-color: var(--k-faint);
+  background: transparent;
+}
+/* What choosing the pointed-at row, or the one the keyboard is on, would undo: its side back to
+   it, and fainter the other side's later changes to the same values (Undo asks about those). */
+.k-history-row[data-struck="true"] .k-history-name {
+  color: var(--k-dim);
+  text-decoration: line-through;
+}
+.k-history-row[data-struck="also"] .k-history-name {
+  color: var(--k-faint);
+  text-decoration: line-through;
+}
+/* Too narrow for the time and a readable name: the name takes the time's room. The time's box
+   keeps no width (its tooltip and accessible name still say it); the negative margin takes back
+   the gap before it. */
+@container (max-width: 240px) {
+  .k-history-cells {
+    grid-template-columns: var(--k-history-rail-w) var(--k-icon-sm) minmax(0, 1fr) 0;
+  }
+  .k-history-time {
+    width: 0;
+    margin-left: calc(var(--k-space-2) * -1);
+    visibility: hidden;
+  }
+}

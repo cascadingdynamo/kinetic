@@ -7,6 +7,9 @@
  * there, so a count appearing or going moves nothing. The badge's words (`badge.words`, "2
  * changed settings") are the item's tooltip and its accessible description; a cut title is its
  * tooltip when it has no badge. `panel` is the id of the pane the tabs control.
+ * `sizeFor`: titles beyond its own items that it is as wide as (another view's sections, such as
+ * the Settings dialog's other tab), so the list's width is the same in every view: hidden rows
+ * of the same make, out of the accessibility tree, that only give the list their width.
  * `className` is for placement only.
  */
 import { type KeyboardEvent, type ReactNode, useLayoutEffect, useRef, useState } from "react";
@@ -28,6 +31,8 @@ export interface SectionListProps<V extends string> {
   onChange: (value: V) => void;
   /** The id of the pane that shows the chosen section. */
   panel?: string;
+  /** Titles beyond `items` the list is as wide as (another view's), so its width never changes. */
+  sizeFor?: readonly Text<"title">[];
   className?: string;
 }
 
@@ -56,6 +61,7 @@ export function SectionList<V extends string>({
   value,
   onChange,
   panel,
+  sizeFor = [],
   className,
 }: SectionListProps<V>) {
   const list = useRef<HTMLDivElement>(null);
@@ -92,6 +98,16 @@ export function SectionList<V extends string>({
           }}
         />
       ))}
+      {sizeFor.length > 0 && (
+        <div className="k-seclist-sizer" aria-hidden="true">
+          {sizeFor.map((title) => (
+            <span key={title} className="k-seclist-sizer-item">
+              <span className="k-seclist-sizer-title">{title}</span>
+              <BadgeSlot />
+            </span>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

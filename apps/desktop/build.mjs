@@ -1,6 +1,7 @@
 // Bundles the desktop app into dist/: main.cjs (Electron main), preload.cjs, host.js + host.html
-// (hidden render host page), ui-preload.cjs, ui.js + ui.css + ui.html (the UI window), render-worker.js (module worker),
-// code-view.js (the code view, a module the page loads on first use).
+// (hidden render host page), ui-preload.cjs, ui.js + ui.css + ui.html (the UI window), window.html
+// (every extra window's empty page), render-worker.js (module worker), code-view.js (the code
+// view, a module the page loads on first use).
 // Usage: node build.mjs [--driver <file.ts>]...  (each --driver adds a test-only main entry,
 // dist/test-<file name>.cjs, e.g. driver.ts -> test-driver.cjs)
 import { execFileSync } from "node:child_process";
@@ -173,6 +174,7 @@ await Promise.all([
   ),
 ]);
 copyFileSync(join(root, "src/ui/index.html"), join(dist, "ui.html"));
+copyFileSync(join(root, "src/ui/window.html"), join(dist, "window.html"));
 copyFileSync(join(root, "src/host/host.html"), join(dist, "host.html"));
 // The language files (English is built into the bundles): dist/locales, read by main (locales.ts).
 copyLocales(join(root, "src/shared/strings/locales"), join(dist, "locales"));

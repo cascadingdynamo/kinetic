@@ -28,12 +28,14 @@
  * the name shown): Tab focuses it with the value selected, so typing replaces it; arrows step;
  * Enter keeps what was typed, Esc puts the value back; a click away keeps a valid entry. After
  * a click opened it, Enter and Esc give the focus back to where it was. `mixed` shows a dash
- * (several values): typing sets them all. `disabled` dims it and takes it out of the Tab order.
+ * (several values): typing sets them all; an arrow or a scrub moves each by the same amount
+ * (`onCommit`'s `by`), and the dash stays while it scrubs. `disabled` dims it and takes it out of the Tab order.
  *
  * Both forms hold their width for `chars` characters (default: the widest of min and max at the
  * field's decimals), so no value moves anything. For a settings-style form field, use
  * NumberField.
  */
+
 import {
   type CSSProperties,
   type PointerEvent as ReactPointerEvent,
@@ -50,11 +52,16 @@ import { t } from "../../../shared/strings/index.js";
 import { cueEnd, cueMs } from "./cue.js";
 import { errorTip } from "./error-tip.js";
 import { focusModality, giveFocusBack, type Modality } from "./focus-modality.js";
+import { hostDocument, isHTMLElement } from "./host-window.js";
+import { idList } from "./ids.js";
 import { endHeldKeystrokes } from "./keystroke.js";
+import { MIXED_MARK } from "./mixed.js";
 import { clampNumber, parseNumber } from "./NumberField.js";
 import {
   BOX_SCRUB_PX,
   decimalsOf,
+  distanceScrub,
+  fieldKeyStep,
   fieldKeyValue,
   formatNumber,
   reservedChars,
@@ -65,6 +72,9 @@ import {
 import { Tooltip } from "./Tooltip.js";
 import type { Text } from "./text.js";
 import { useIsCut } from "./use-is-cut.js";
+
+/** How a value was entered: typed, a key step or a scrub's move (`onCommit`). */
+export type CommitVia = "typed" | "step" | "scrub";
 
 export interface InlineNumberHandle {
   /** Opens the editor (as a double-click would); open already, selects all again. `cue`: the
@@ -79,16 +89,22 @@ interface SharedProps {
   /** Reads typed text; undefined means "not a value". Default: a number. Clamped to min..max
       and rounded to `decimals` after. */
   parse?: (text: string) => number | undefined;
-  /** A new value was entered (only called when it differs; a mixed field always calls it). */
-  onCommit: (value: number) => void;
+  /** A new value was entered (only called when it differs; a mixed field always calls it), and
+      how: typed (Enter, a click away), a key step (arrows, Page Up/Down, Home, End) or a scrub's
+      move. An owner that merges a run of steps into one change tells them apart by `via`. On a
+      mixed field an arrow step or a scrub also gives `by`, how far it moved them: the step or the
+      scrub's distance, unclamped and measured from none of the values (a dash has no one value
+      to step from), so the owner moves each of its values by that much and keeps each in
+      min..max itself; `value` is then the first value moved, for show only. */
+  onCommit: (value: number, via: CommitVia, by?: number) => void;
   /** The editor opened (or closed): a player pauses here, a layout can make room. */
   onEditingChange?: (editing: boolean) => void;
   /** Shown when the typed text is not a value: what is wrong, and what to type. */
   error: { what: Text<"errorWhat">; fix: Text<"errorFix"> };
   /** Characters to hold room for; default: the widest of min and max at `decimals`. */
   chars?: number;
-  /** Places after the point, shown and kept. Default: the readout shows the value as it is; a
-      field uses the decimals of `step`. */
+  /** Places after the point, shown (and kept, unless `keep` says otherwise). Default: the
+      readout shows the value as it is; a field uses the decimals of `step`. */
   decimals?: number;
   /** Placement only. */
   className?: string;
@@ -127,6 +143,14 @@ interface FieldBaseProps extends SharedProps {
   step?: number;
   /** Dimmed, out of the Tab order, no scrub. */
   disabled?: boolean;
+  /** Places a typed value keeps (default `decimals`): a field that shows whole numbers can
+      still take 12.5, which it then shows as typed (display rounding only). */
+  keep?: number;
+  /** What the value is (a prop's description): the name's tooltip, and the box's description. */
+  description?: Text<"tooltip">;
+  /** How the value is written at rest and as typing's starting text (a time in the user's
+      format, as the readout's `format`); also its accessible value. `parse` reads it back. */
+  format?: (value: number) => string;
   /** A scrub started: the `onCommit`s until `onGestureEnd` are one gesture's live values. */
   onGestureStart?: () => void;
 }
@@ -164,7 +188,6 @@ export type InlineNumberFieldProps = MixedScrubProps | ScrubProps | NoScrubProps
 export type InlineNumberProps = InlineNumberReadoutProps | InlineNumberFieldProps;
 
 /** The mark a field shows for several different values (a symbol, not words). */
-const MIXED_MARK = "\u2013";
 /** The room a field with an open range holds: -1234.56. */
 const FIELD_OPEN_CHARS = 8;
 
@@ -181,6 +204,31 @@ export function readEntry(
   if (read === undefined) return undefined;
   const n = clampNumber(read, min, max);
   return decimals === undefined ? n : clampNumber(roundTo(n, decimals), min, max);
+}
+
+/**
+ * The field's one way to `onCommit`, saying how the value came (`via`) and, on a mixed field's
+ * step or scrub, how far it moved them (`by`). A typed value or a key
+ * step commits only when it differs from the value (a mixed field always: it sets them all); a
+ * scrub's move always (the scrub reports only changes, and a cancel puts the start value back
+ * through it). `now` reads the field's props at each call.
+ */
+export function fieldCommits(
+  now: () => {
+    value: number;
+    mixed: boolean;
+    onCommit: (value: number, via: CommitVia, by?: number) => void;
+  },
+): Record<CommitVia, (n: number, by?: number) => void> {
+  const keyed = (via: "typed" | "step") => (n: number, by?: number) => {
+    const f = now();
+    if (n !== f.value || f.mixed) f.onCommit(n, via, ...(by === undefined ? [] : [by]));
+  };
+  return {
+    typed: keyed("typed"),
+    step: keyed("step"),
+    scrub: (n, by) => now().onCommit(n, "scrub", ...(by === undefined ? [] : [by])),
+  };
 }
 
 /** Where the focus goes back to once typing ends (Enter, Esc), or null: it stays in the field. */
@@ -273,7 +321,8 @@ function InlineNumberReadout({
       cueCancel.current = cueEnd(box.current, cueMs(), stopCue);
     }
     // And how it got there: a control reached with the mouse gets it back as such (Space plays).
-    back.current = { el: document.activeElement, how: focusModality(document.activeElement) };
+    const active = hostDocument(box.current).activeElement;
+    back.current = { el: active, how: focusModality(active) };
     setText(shown);
     setInvalid(false);
     setEditing(true);
@@ -290,7 +339,7 @@ function InlineNumberReadout({
     back.current = { el: null, how: undefined };
     // After the editor is gone and the readout shows again (see the effect below).
     refocus.current = giveBack ? to : null;
-    if (giveBack && !(to.el instanceof HTMLElement && to.el !== document.body))
+    if (giveBack && !(isHTMLElement(to.el) && to.el !== to.el.ownerDocument.body))
       input.current?.blur();
   };
   const commit = () => {
@@ -300,7 +349,7 @@ function InlineNumberReadout({
       stopCue();
       return setInvalid(true);
     }
-    if (n !== value) onCommit(n);
+    if (n !== value) onCommit(n, "typed");
     end(true);
   };
 
@@ -415,11 +464,16 @@ function InlineNumberField(props: InlineNumberFieldProps) {
     mixed = false,
     onGestureStart,
     onGestureEnd,
+    keep: keepProp,
+    description,
+    format,
   } = props;
   const id = useId();
   const nameId = `${id}-name`;
   const errorId = `${id}-error`;
+  const descId = `${id}-desc`;
   const decimals = decimalsProp ?? decimalsOf(step);
+  const keep = keepProp ?? decimals;
   const box = useRef<HTMLSpanElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const nameEl = useRef<HTMLSpanElement>(null);
@@ -449,7 +503,7 @@ function InlineNumberField(props: InlineNumberFieldProps) {
 
   const showsMixed = mixed && live === undefined;
   const current = live ?? value;
-  const formatted = formatNumber(current, decimals);
+  const formatted = format ? format(current) : formatNumber(current, decimals);
   const text = draft ?? (showsMixed ? (focused ? "" : MIXED_MARK) : formatted);
   const range = { step, decimals, min, max };
 
@@ -458,14 +512,15 @@ function InlineNumberField(props: InlineNumberFieldProps) {
   useLayoutEffect(() => {
     if (!reselect.current) return;
     reselect.current = false;
-    if (document.activeElement === input.current) input.current?.select();
+    if (input.current && input.current.ownerDocument.activeElement === input.current)
+      input.current.select();
   });
 
   const openTyping = () => {
     if (disabled) return;
     // The key that opened it (a command's) ends here: a held one's repeats type nothing into it.
     endHeldKeystrokes();
-    back.current = typingBack(back.current, document.activeElement, input.current);
+    back.current = typingBack(back.current, hostDocument(box.current).activeElement, input.current);
     input.current?.focus();
     input.current?.select();
   };
@@ -475,23 +530,25 @@ function InlineNumberField(props: InlineNumberFieldProps) {
   const giveBack = () => {
     const to = back.current;
     back.current = null;
-    if (to && to.el instanceof HTMLElement && to.el !== document.body && to.el !== input.current)
+    if (to && isHTMLElement(to.el) && to.el !== to.el.ownerDocument.body && to.el !== input.current)
       giveFocusBack(to.el, to.how);
     else input.current?.blur();
   };
-  /** Commits `n` from the keyboard or typing (a mixed field always commits: it sets them all). */
-  const commit = (n: number) => {
-    if (n !== value || mixed) onCommit(n);
-  };
+  /** The field's props as they are now, for its commits. */
+  const now = useRef({ value, mixed, onCommit });
+  now.current = { value, mixed, onCommit };
+  const commits = useRef<ReturnType<typeof fieldCommits> | null>(null);
+  commits.current ??= fieldCommits(() => now.current);
+  const commit = commits.current;
   /** Commits typed text; false when it is not a value (the error tip shows, unless `quiet`). */
   const commitText = (typed: string, quiet = false): number | false | undefined => {
     if (typed.trim() === "") return undefined;
-    const n = readEntry(typed, min, max, parse, decimals);
+    const n = readEntry(typed, min, max, parse, keep);
     if (n === undefined) {
       if (!quiet) setInvalid(true);
       return false;
     }
-    commit(n);
+    commit.typed(n);
     return n;
   };
 
@@ -501,18 +558,26 @@ function InlineNumberField(props: InlineNumberFieldProps) {
     threshold: number,
     from: number,
     onClick?: () => void,
+    /** A typed entry was just kept: every value is `from` now, so the scrub is not mixed. */
+    typedFirst = false,
   ) => {
-    const startedMixed = mixed;
+    const startedMixed = mixed && !typedFirst;
+    // several values: the scrub counts its distance, unclamped (each value is kept in min..max
+    // by the owner), and the dash stays (review R1)
+    const start = startedMixed ? distanceScrub(range) : { ...range, value: from };
     const g = startScrub(
-      { value: from, ...range, threshold, x: e.clientX, restoreOnCancel: !startedMixed },
+      { ...start, threshold, x: e.clientX, restoreOnCancel: !startedMixed },
       {
         onStart: () => {
           setScrubbing(true);
           onGestureStart?.();
         },
         onValue: (n) => {
-          setLive(n);
-          onCommit(n);
+          if (startedMixed) commit.scrub(clampNumber(from + n, min, max), n);
+          else {
+            setLive(n);
+            commit.scrub(n);
+          }
         },
         onEnd: (committed) => {
           abortScrub.current = null;
@@ -524,7 +589,6 @@ function InlineNumberField(props: InlineNumberFieldProps) {
     );
     abortScrub.current = wireScrub({
       target: e.currentTarget,
-      keys: window,
       scrub: g,
       onClick,
       pointerId: e.pointerId,
@@ -570,14 +634,18 @@ function InlineNumberField(props: InlineNumberFieldProps) {
               // Typing is open: a valid entry is kept and the scrub starts from it; anything
               // else is dropped quietly (no error flashes on the way to a drag).
               let from = current;
+              let typedFirst = false;
               if (open.current) {
                 const typed = draftNow.current;
                 const kept = typed === null ? undefined : commitText(typed, true);
-                if (typeof kept === "number") from = kept;
+                if (typeof kept === "number") {
+                  from = kept;
+                  typedFirst = true;
+                }
                 setDraft(null);
                 setInvalid(false);
               }
-              beginScrub(e, 0, from);
+              beginScrub(e, 0, from, undefined, typedFirst);
             }
           : undefined
       }
@@ -593,12 +661,17 @@ function InlineNumberField(props: InlineNumberFieldProps) {
 
   return (
     <span className={cls} style={style}>
-      {nameCut && !compact ? (
-        <Tooltip title={name} describe={false} disabled={scrubbing}>
+      {(nameCut || description !== undefined) && !compact ? (
+        <Tooltip title={description ?? name} describe={false} disabled={scrubbing}>
           {label}
         </Tooltip>
       ) : (
         label
+      )}
+      {description !== undefined && (
+        <span id={descId} hidden>
+          {description}
+        </span>
       )}
       {/* biome-ignore lint/a11y/noStaticElementInteractions: a pointer's way in (scrub, or a click anywhere on the box to type); the keyboard's is the spin button inside */}
       <span
@@ -632,13 +705,15 @@ function InlineNumberField(props: InlineNumberFieldProps) {
           aria-valuemax={Number.isFinite(max) ? max : undefined}
           aria-valuetext={
             showsMixed
-              ? t("kit.inlineNumber.mixed")
+              ? t("kit.mixed")
               : unit
                 ? t("kit.inlineNumber.valueText", { value: formatted, unit })
-                : undefined
+                : format
+                  ? formatted
+                  : undefined
           }
           aria-invalid={invalid ? true : undefined}
-          aria-describedby={invalid ? errorId : undefined}
+          aria-describedby={idList(invalid && errorId, description !== undefined && descId)}
           value={text}
           onFocus={(e) => {
             open.current = true;
@@ -687,14 +762,20 @@ function InlineNumberField(props: InlineNumberFieldProps) {
             if (e.altKey || e.metaKey) return;
             // Once something is typed, Left, Right, Home and End move the caret.
             if (draft !== null && CARET_KEYS.has(e.key)) return;
-            const typed = draft === null ? undefined : readEntry(draft, min, max, parse, decimals);
-            const n = fieldKeyValue(e.key, e, typed ?? value, range);
+            const typed = draft === null ? undefined : readEntry(draft, min, max, parse, keep);
+            // a step on several values moves each by the step, measured from none of them
+            // (review R1); Home and End go to an end, for all
+            const by = mixed && typed === undefined ? fieldKeyStep(e.key, e, range) : undefined;
+            const n =
+              by !== undefined
+                ? clampNumber(value + by, min, max)
+                : fieldKeyValue(e.key, e, typed ?? value, range);
             if (n === undefined) return;
             e.preventDefault();
             setDraft(null);
             setInvalid(false);
             reselect.current = true;
-            commit(n);
+            commit.step(n, by);
           }}
         />
         {unitCut && unit ? (

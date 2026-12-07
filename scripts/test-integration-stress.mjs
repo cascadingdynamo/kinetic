@@ -50,8 +50,7 @@ import {
   withMargin,
 } from "./heavy-lock.mjs";
 import { isMain } from "./is-main.mjs";
-import { killRecorded, runFileCount } from "./test-integration.mjs";
-import { listIntegrationFiles } from "./test-shards.mjs";
+import { killRecorded, RERUN_VAR } from "./test-integration.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const USAGE =
@@ -129,9 +128,12 @@ export function stressEstimateMs(opts, last) {
   return opts.runs * DEFAULT_ESTIMATE_MS[opts.files.length > 0 ? "files" : "suite"];
 }
 
-/** The environment of each run: the GPU delay, when asked for, for the Electron harness. */
+/** The environment of each run: no out-of-memory rerun, and the GPU delay when asked for. */
 export function runEnv(env, opts) {
-  return opts.gpuDelay > 0 ? { ...env, KINETIC_TEST_GPU_DELAY_S: String(opts.gpuDelay) } : env;
+  // a stress run is there to see every failure: its runs never rerun a file the out-of-memory
+  // killer hit (test-integration.mjs, RERUN_VAR; #217 review, I3)
+  const run = { ...env, [RERUN_VAR]: "0" };
+  return opts.gpuDelay > 0 ? { ...run, KINETIC_TEST_GPU_DELAY_S: String(opts.gpuDelay) } : run;
 }
 
 /**
@@ -280,7 +282,6 @@ if (isMain(import.meta.url)) {
   // One machine-wide lock for all the runs (each run sees it held and does not wait again);
   // the memory floor is checked once it is ours, so a waiting runner does not judge too early.
   // A stress session is long anyway: it waits as long as it takes, unless told otherwise.
-  const files = runFileCount(opts.files, listIntegrationFiles());
   const needMb = stressNeedMb(opts, { totalMb: memoryNow().total });
   // the lock waits for that much before the first run (#217)
   if (opts.minMemGb !== null) process.env.KINETIC_MIN_MEM_MB = String(needMb);
@@ -290,7 +291,7 @@ if (isMain(import.meta.url)) {
       memoryMb: jobMemoryMb("files", { files: 1 }),
       // a stress session waits for memory as an integration run does (warns on Windows)
       gate: memoryGate("suite"),
-      what: `a stress run of ${opts.files.length > 0 ? `${files} file${files === 1 ? "" : "s"}` : "the suite"}`,
+      what: `a stress run of ${opts.files.length > 0 ? opts.files.join(" ") : "the suite"}`,
       maxWait: maxWaitS(process.env, 0),
       units: true,
       key: `stress ${opts.runs} ${opts.files.join(" ")}`.trimEnd(),

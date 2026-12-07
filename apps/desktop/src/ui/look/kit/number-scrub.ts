@@ -3,6 +3,8 @@
  * code: how a value is shown at its decimals, how much room a field holds, an arrow key's step
  * and the scrub gesture (drag the name, or the box once it has moved BOX_SCRUB_PX).
  */
+
+import { hostWindow, isNode } from "./host-window.js";
 import { clampNumber } from "./NumberField.js";
 
 /** Pixels of pointer travel per step while scrubbing. */
@@ -126,6 +128,29 @@ export function fieldKeyValue(
   return undefined;
 }
 
+/**
+ * How far a key moves several different values at once (a mixed field, review R1): the step
+ * (times stepMultiplier; PageUp and PageDown ten), unclamped and taken from no one value, so a
+ * value already at an end never stops or shortens the others' step (the owner keeps each in
+ * min..max). A step smaller than the field shows still moves by its smallest shown unit.
+ * Undefined for Home, End (they set every value) and keys that are not the field's.
+ */
+export function fieldKeyStep(key: string, keys: StepKeys, r: StepRange): number | undefined {
+  const dir = KEY_STEPS[key] ?? (key === "PageUp" ? 1 : key === "PageDown" ? -1 : undefined);
+  if (dir === undefined) return undefined;
+  const page = key === "PageUp" || key === "PageDown";
+  const by = r.step * stepMultiplier(page ? { shiftKey: true, ctrlKey: false } : keys);
+  return dir * Math.max(roundTo(by, r.decimals), 10 ** -r.decimals);
+}
+
+/** A scrub's start on several different values (a mixed field, review R1): it counts the
+    distance from 0 with no ends, so `onValue` gets how far the pointer moved them all. */
+export function distanceScrub(r: Pick<StepRange, "step" | "decimals">): StepRange & {
+  value: number;
+} {
+  return { value: 0, step: r.step, decimals: r.decimals, min: -Infinity, max: Infinity };
+}
+
 export interface ScrubStart extends StepRange {
   value: number;
   /** Pixels to move before the scrub starts (0 on the name, BOX_SCRUB_PX on the box). */
@@ -212,8 +237,9 @@ export function startScrub(o: ScrubStart, on: ScrubEvents): Scrub {
 export interface ScrubWiring {
   /** The element that has the pointer (captured). */
   target: EventTarget;
-  /** Where Esc is heard first: the window, in the capture phase. */
-  keys: EventTarget;
+  /** Where Esc is heard first, in the capture phase: the target's own window unless given (a
+      test's stand-in). Never the page's `window`: a field in another window hears its keys there. */
+  keys?: EventTarget;
   scrub: Scrub;
   /** Released before the scrub started: a click (on the box, it starts typing). */
   onClick?: (() => void) | undefined;
@@ -229,6 +255,8 @@ type Capturing = EventTarget & {
 };
 
 type PointerLike = Event & {
+  /** The buttons held; 0 on a move after a release the page never heard. */
+  buttons?: number;
   clientX: number;
   clientY: number;
   shiftKey: boolean;
@@ -238,14 +266,22 @@ type PointerLike = Event & {
 /**
  * Wires a scrub to its pointer and Esc until it ends, and returns `abort` (the field unmounting
  * mid-scrub). Only a release keeps what the scrub reached; Esc, a lost pointer (pointercancel,
- * or the capture lost without a release) and `abort` cancel it, with nothing written (spec 4.3).
+ * the capture lost without a release, or a move with no button held: the release went somewhere
+ * the page never heard) and `abort` cancel it, with nothing written (spec 4.3).
  * However it ends, it ends once: the listeners come off and `pointerId`'s capture is released.
  */
 export function wireScrub(w: ScrubWiring): () => void {
   const target = w.target as Capturing;
+  if (!w.keys && !isNode(w.target))
+    throw new Error("wireScrub: a target that is no node needs keys");
+  const keys: EventTarget = w.keys ?? hostWindow(w.target as Node);
   let live = true;
   const move = (e: Event) => {
     const p = e as PointerLike;
+    if (p.buttons === 0) {
+      lost();
+      return;
+    }
     w.scrub.move(p.clientX, p, p.clientY);
   };
   let cancelled = false;
@@ -278,7 +314,7 @@ export function wireScrub(w: ScrubWiring): () => void {
     target.removeEventListener("pointerup", up);
     target.removeEventListener("pointercancel", lost);
     target.removeEventListener("lostpointercapture", lost);
-    w.keys.removeEventListener("keydown", key, true);
+    keys.removeEventListener("keydown", key, true);
     // after the listeners are off: giving it back fires lostpointercapture, heard by no one now
     const id = w.pointerId;
     if (id !== undefined && target.hasPointerCapture?.(id)) target.releasePointerCapture?.(id);
@@ -287,7 +323,7 @@ export function wireScrub(w: ScrubWiring): () => void {
   target.addEventListener("pointerup", up);
   target.addEventListener("pointercancel", lost);
   target.addEventListener("lostpointercapture", lost);
-  w.keys.addEventListener("keydown", key, true);
+  keys.addEventListener("keydown", key, true);
   if (w.pointerId !== undefined) target.setPointerCapture?.(w.pointerId);
   return lost;
 }

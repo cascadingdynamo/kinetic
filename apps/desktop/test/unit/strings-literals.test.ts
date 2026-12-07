@@ -48,6 +48,8 @@ import {
 
 /** Files the guard skips, each with its reason. */
 const EXEMPT_FILES: Record<string, string> = {
+  "editing/api-batch.ts":
+    "a Refusal's English for the extension that called applyOperations (ax.md), never shown to the user",
   "look/KitShowcase.tsx":
     "demo text for the kit snapshots, dev only: sample words that show the kit, not app copy",
 };
@@ -81,9 +83,24 @@ const OPT_OUTS: Record<string, OptOut> = {
     EXTENSION_ERROR,
   "extension-api/host.ts: if (!english) return t(key as StringKey, vals) as string as ApiText;":
     "an extension's own key, known only at run time (api.t checks its owner prefix); Kinetic's strings hold the in-tree extensions' keys",
+  'history.ts: message: "No project is open, so nothing was changed",':
+    "a Refusal's message: English for the extension or agent that asked (ax.md), never shown to the user",
+  "history.ts: message: refused.reason ?? `The change wasn't saved (${refused.problem.key})`,":
+    "a Refusal's message: English for the extension or agent that asked (ax.md); the user sees main's problem as its own toast",
+  "prop-words.ts: return Object.hasOwn(en, key) ? (t(key as StringKey) as string) : english;":
+    "a built-in's words key, built only by shared/strings/engine-words.ts (the generator's builder too), read only when Kinetic has it",
+  "history-names.ts: Object.hasOwn(en, key) ? t(key as StringKey) : undefined;":
+    "a history entry's label key, read only when Kinetic's strings have it (an extension's key goes through NameSource.keyText)",
   "smoke-texts.ts: out[key] = t(key as StringKey);":
     "the release smoke check names the keys at run time and reads their shown text; not shown to anyone",
   'look/kit/Menu.tsx: .join(" ");': CLASS_LIST,
+  "look/kit/Menu.tsx: const q = query.trim().toLowerCase();":
+    "a filter's typed text folded for a case-blind match, never shown",
+  "look/kit/Menu.tsx: return String(e.label).toLowerCase().includes(q) ? [e] : [];":
+    "an item's label folded for a case-blind match, never shown",
+  "prop-words.ts: .map((w) => w[0]?.toUpperCase() + w.slice(1))":
+    "a prop's own code name (the user's text) in Title Case, shown only when it has no title",
+  'prop-words.ts: .join(" ");': "the words of a prop's own code name joined again (keyTitle)",
   'layout/Overlay.tsx: const cx = (...parts: (string | false)[]) => parts.filter(Boolean).join(" ");':
     CLASS_LIST,
   'look/kit/MoreButton.tsx: const cls = ["k-morebtn", empty && "k-morebtn--empty", className].filter(Boolean).join(" ");':
@@ -101,6 +118,10 @@ const OPT_OUTS: Record<string, OptOut> = {
   },
   'layout/targets.ts: const key = `${sh}|${[...groups].sort().join(",")}`;': TREE_SIGNATURE,
   'look/kit/Button.tsx: .join(" ");': CLASS_LIST,
+  'look/kit/FoldHeader.tsx: className={["k-fold", level === 2 && "k-fold--sub", className].filter(Boolean).join(" ")}':
+    CLASS_LIST,
+  'panels/inspector/inspector-model.ts: text: "string",':
+    "maps the prop kind text to its control's name, an id, never shown",
   'look/kit/HeaderRow.tsx: <div className={["k-headrow", bar && "k-headrow--bar", className].filter(Boolean).join(" ")}>':
     CLASS_LIST,
   'look/kit/IconButton.tsx: .join(" ");': CLASS_LIST,

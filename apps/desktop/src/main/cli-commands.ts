@@ -62,7 +62,7 @@ export const CLI_COMMANDS: CliCommand[] = [
     usage: "validate <dir> [--json]",
     summary: "Check a project: project.json, component code, props and assets.",
     notes: [
-      "Builds the components and validates every clip's props against their schemas, the same way a render does, without drawing a frame. Problems are grouped by file, with `file:line:col` where known and the JSON path of the value otherwise. Warnings do not fail the command.",
+      "Builds the components and validates every clip's props against their schemas, the same way a render does, without drawing a frame. Problems are grouped by file, with `file:line:col` where known and the JSON path of the value otherwise. Warnings and suggestions do not fail the command. A suggestion (`literal-in-draw`) names a fixed color, drawn text or number in a component's `draw` that each clip could set if it were a prop.",
     ],
     positionals: [DIR],
     options: [JSON_OPTION],
@@ -73,7 +73,7 @@ export const CLI_COMMANDS: CliCommand[] = [
     usage: "inspect <dir> [--json]",
     summary: "Summarize a project: settings, tracks, clips and every component's props.",
     notes: [
-      "Clips are listed with `from` and `to` in frames (`to` is exclusive) and in seconds. Components include the built-ins and the project's own, each prop with its kind, default, limits and whether it can be keyframed. This is the summary an AI agent reads before editing a project. JSON fields: `settings`, `tracks`, `components`.",
+      "Clips are listed with `from` and `to` in frames (`to` is exclusive) and in seconds. Components include the built-ins and the project's own, each prop with its kind, unit, default, limits, whether it can be keyframed, and its title and description when the component gives them (JSON: `components.<Name>.props.<prop>` has `title`, `description` and `unit`; text mode prints the unit after the kind). This is the summary an AI agent reads before editing a project. JSON fields: `settings`, `tracks`, `components`.",
     ],
     positionals: [DIR],
     options: [JSON_OPTION],
@@ -109,7 +109,7 @@ export const CLI_COMMANDS: CliCommand[] = [
     notes: [
       'Shows `Rendering <done>/<total>` while it works when stdout is a terminal. With `--json` it prints one JSON object per line: `{"type":"progress","done","total"}` while rendering, then a final `{"type":"done","ok","problems","clipErrors","out","seconds","renderSeconds"}` (`seconds` is the video\'s length, `renderSeconds` how long the export took), or `{"type":"error",...}` if no file was written.',
       'The file is written as `<out>.partial` and renamed when complete. As with render-frame, problems and clip errors do not stop the export but make it exit 1. Ctrl+C (SIGINT), SIGTERM or SIGHUP (a closed terminal; on Windows, closing the console window) stops the export and removes `<out>.partial`; with `--json` the last line is then `{"type":"error",...}`.',
-      "An export that was killed outright (SIGKILL, Task Manager) leaves `<out>.partial`; the next export to the same file removes it first. Only a `.partial` that an export marked as its own is removed, once that export's process is gone: if `<out>.partial` is some other file, or another export to the same file is running, the export stops before rendering (exit 1).",
+      "An export that was killed outright (SIGKILL, Task Manager) leaves `<out>.partial`; the next export to the same file removes it first. Only a `.partial` that an export marked as its own is removed, once that export's process is gone: if `<out>.partial` is some other file, or another export to the same file is running, the export stops before rendering (exit 1). So does an output name too long to leave room for those names beside it (`<out>.partial` and its moved-aside copy must fit 255 bytes too, so the name may take at most 217 UTF-8 bytes).",
     ],
     positionals: [DIR],
     options: [
@@ -132,7 +132,7 @@ export const CLI_COMMANDS: CliCommand[] = [
     summary: "Change a project: run a batch of operations on project.json, all or nothing.",
     notes: [
       'The batch file is a JSON list of operation calls, each `{ "type": <operation>, "payload": { ... } }`, run in order, or a labelled batch `{ "label": <text>, "calls": [ ... ] }` (the label names the change in the app\'s History); every operation, its payload and its refusals are in the [operations reference](operations.md). A refused call refuses the whole batch and nothing is written: the message names the call (`Change 2 of 3 (moveClip)`), where in the file (`[1].payload.from`), why, and what would be accepted (an example call, the clips or tracks there are, the nearest free frame). Internal operations (the app\'s own undo steps) are refused.',
-      "The write is the one the app makes: project.json is read fresh, only the changed values are rewritten (every other byte stays), a file in an older format is upgraded with a `project.json.backup` first, and a file with errors is never written. While another Kinetic writes the project (the app, another `apply`) the write waits up to 10 seconds, then is refused (`another Kinetic (process N) is writing this project`). A project open in the app takes the change as one entry in its history, on the others track, named for the agent (`--as`, default `kinetic apply`), which Undo takes back. Just before every write a snapshot of the project as it was is taken in `<dir>/.kinetic/snapshots/` (none is added when the newest one already holds it), so a change made with the app closed can be taken back too; the output names it. `validate` checks the project but draws nothing: render the frames the change touched (`verify`) to see drawing errors.",
+      "The write is the one the app makes: project.json is read fresh, only the changed values are rewritten (every other byte stays), a file in an older format is upgraded with a `project.json.backup` first, and a change that would add a validation error is never written (a file that already has errors may be changed, so removing or fixing a broken item works). While another Kinetic writes the project (the app, another `apply`) the write waits up to 10 seconds, then is refused (`another Kinetic (process N) is writing this project`). A project open in the app takes the change as one entry in its history, on the others track, named for the agent (`--as`, default `kinetic apply`), which Undo takes back. Just before every write a snapshot of the project as it was is taken in `<dir>/.kinetic/snapshots/` (none is added when the newest one already holds it), so a change made with the app closed can be taken back too; the output names it. `validate` checks the project but draws nothing: render the frames the change touched (`verify`) to see drawing errors.",
       "`--dry-run` works the change out as the write would (the same checks and refusals) and writes nothing: no file, snapshot or lock. The ids it reports for new things are made up for the dry run only: the real write makes new ones, so never refer to a dry run's `created` ids.",
       'JSON fields, the change (the same shape every agent-facing surface gives): `applied` (how many calls), `changed` and `created` (the clips, tracks, assets and modifiers it changed or made, each `{ "id", "name" }`, so a new clip\'s id is there), `verify` (how to check it: `{ "kind": "none" }`, `{ "kind": "frames", "ranges": [{ "from", "to" }, ...] }` with the frames to render, `{ "kind": "project" }` or `{ "kind": "read" }`), `warnings` (validation warnings it added); then `label`, `written` (false when the batch changed nothing, and in a dry run), `dryRun` and `wouldWrite` with `--dry-run`, `snapshot` (`{ "path": ".kinetic/snapshots/<name>" }`, the project as it was before this write, or `{ "notTaken": <reason> }`; null when nothing was written). A refusal is `refused`: `code`, `message`, `field` and `accepted` (what would be accepted) when known, `index` (from 0), `type`, `at`, for a disk error `errno`, and `fix`: what to do, when the file, the disk or another Kinetic is at fault (`index` null) or the undo of a call would be impossible (also the text output\'s line before "Nothing was written.").',
       "Ctrl+C (SIGINT), SIGTERM or SIGHUP never cuts a write: before it starts, and while it waits for another Kinetic's write, nothing is written and apply stops at once; once it has started it ends whole, then apply stops with `apply stopped by <signal>; the batch was written whole` or `…; nothing was written` (with `--json`: `ok` false, `stopped`, `written`, `snapshot`, `error`).",
@@ -360,14 +360,18 @@ export function formatProblems(problems: Problem[]): string {
     const file = p.file ?? "project.json";
     byFile.set(file, [...(byFile.get(file) ?? []), p]);
   }
-  const rank = (p: Problem) => (p.severity === "error" ? 0 : 1);
+  const RANK = { error: 0, warning: 1, suggestion: 2 } as const;
+  const rank = (p: Problem) => RANK[p.severity];
   const lines: string[] = [];
   for (const file of [...byFile.keys()].sort()) {
     lines.push(file);
     for (const p of [...(byFile.get(file) ?? [])].sort((a, b) => rank(a) - rank(b))) {
       const loc = p.line !== undefined ? `${file}:${p.line}:${p.column ?? 1}` : file;
       const where = p.path.length > 0 ? `  ${jsonPath(p.path)}` : "";
-      lines.push(`  ${p.severity.padEnd(7)}  ${loc}${where}  ${p.message} (${p.code})`);
+      // a muted one is listed too, marked with its reason (#15): agents see it and respect it
+      const target = p.clipId !== undefined ? `clip ${p.clipId}` : `file ${file}`;
+      const muted = p.muted ? `, muted for ${target}: ${p.muted.reason}` : "";
+      lines.push(`  ${p.severity.padEnd(7)}  ${loc}${where}  ${p.message} (${p.code}${muted})`);
     }
   }
   return lines.join("\n");

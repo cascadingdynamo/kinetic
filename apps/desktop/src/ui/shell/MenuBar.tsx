@@ -18,10 +18,12 @@ import {
   menuCommands,
   menuName,
   runCommand,
+  shortcutIn,
   subscribeCommands,
 } from "../commands/registry.js";
 import { Menu, type MenuEntry } from "../look/kit/Menu.js";
 import { useStore } from "../store.js";
+import { MAIN_WINDOW } from "../window-scope.js";
 
 interface Open {
   category: CommandCategory;
@@ -31,18 +33,29 @@ interface Open {
 /**
  * One menu's items: every command of the category that shows in menus, greyed when it can't run
  * now (`isAvailable`, so a `when` that throws greys its item and breaks nothing). A command with
- * `checked` is an on/off item with a check while it is on (a `checked` that throws: off).
+ * `checked` is an on/off item with a check while it is on (a `checked` that throws: off). A
+ * separator parts the groups (`menuGroup`), where one item's group differs from the one before.
  */
+/** A menu item's key, formatted, when it has one. */
+const withKey = (k: string | undefined) => (k ? { shortcut: formatShortcut(k) } : {});
+
 export function menuBarItems(category: CommandCategory): MenuEntry[] {
-  return menuCommands(category).map((c) => ({
-    label: commandName(c),
-    ...(c.shortcut ? { shortcut: formatShortcut(c.shortcut) } : {}),
-    ...(c.checked ? { checked: isChecked(c.checked), toggle: true } : {}),
-    disabled: !isAvailable(c),
-    onSelect: () => {
-      void runCommand(c.id);
-    },
-  }));
+  const out: MenuEntry[] = [];
+  let group: string | undefined;
+  for (const [i, c] of menuCommands(category).entries()) {
+    if (i > 0 && c.menuGroup !== group) out.push({ separator: true });
+    group = c.menuGroup;
+    out.push({
+      label: commandName(c),
+      ...withKey(shortcutIn(c, MAIN_WINDOW).shortcut),
+      ...(c.checked ? { checked: isChecked(c.checked), toggle: true } : {}),
+      disabled: !isAvailable(c),
+      onSelect: () => {
+        void runCommand(c.id);
+      },
+    });
+  }
+  return out;
 }
 
 /** A command's on/off state; a `checked` that throws or answers anything but true is off. */
@@ -84,7 +97,6 @@ export function MenuBar() {
   // Opening or closing a project changes which commands are available (e.g. Playback).
   const hasProject = useStore((s) => s.project !== null);
   const [open, setOpen] = useState<Open | null>(null);
-  const closedAt = useRef<{ category: CommandCategory; t: number } | null>(null);
   const buttons = useRef(new Map<CommandCategory, HTMLButtonElement>());
 
   const categories = useMemo(() => {
@@ -100,12 +112,7 @@ export function MenuBar() {
     const r = buttons.current.get(category)?.getBoundingClientRect();
     if (r) setOpen({ category, at: { x: r.left, y: r.bottom + 2 } });
   };
-  const close = () => {
-    setOpen((o) => {
-      if (o) closedAt.current = { category: o.category, t: performance.now() };
-      return null;
-    });
-  };
+  const close = () => setOpen(null);
   const step = (dir: 1 | -1) => {
     if (!open) return;
     const i = categories.indexOf(open.category);
@@ -138,13 +145,9 @@ export function MenuBar() {
           // A click does not move focus here, so after a menu closes Space plays again instead of
           // re-opening this menu (Tab and the keyboard still reach the titles).
           onMouseDown={(e) => e.preventDefault()}
-          onClick={() => {
-            const last = closedAt.current;
-            closedAt.current = null;
-            // The click that closes an open menu (pointerdown outside) must not reopen it.
-            if (last?.category === category && performance.now() - last.t < 300) return;
-            openMenu(category);
-          }}
+          // A press on the open menu's own title doesn't close it (Menu `opener`): this click
+          // does, so a second click on a title closes its menu and a click after Escape opens it.
+          onClick={() => (open?.category === category ? close() : openMenu(category))}
           onPointerEnter={() => {
             if (open && open.category !== category) openMenu(category);
           }}
@@ -159,6 +162,7 @@ export function MenuBar() {
           label={menuName(open.category)}
           items={menuBarItems(open.category)}
           onClose={close}
+          opener={buttons.current.get(open.category) ?? null}
         />
       )}
     </div>

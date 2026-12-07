@@ -6,37 +6,37 @@ export const appSettings = {
   "settings.section.appearance": {
     text: "Appearance",
     slot: "title",
-    note: "Settings dialog, App tab: section with the interface size and language.",
+    note: "Settings window, App tab: section with the interface size and language.",
   },
   "settings.section.editing": {
     text: "Editing",
     slot: "title",
-    note: "Settings dialog, App tab: section with the editor command.",
+    note: "Settings window, App tab: section with the editor command.",
   },
   "settings.section.layout": {
     text: "Layout",
     slot: "title",
-    note: "Settings dialog, App tab: section with the saved layout presets.",
+    note: "Settings window, App tab: section with the saved layout presets.",
   },
   "settings.section.preview": {
     text: "Preview",
     slot: "title",
-    note: "Settings dialog, App tab: section with what the Preview panel's safe-zone overlay shows.",
+    note: "Settings window, App tab: section with what the Preview panel's safe-zone overlay shows.",
   },
   "settings.section.output": {
     text: "Output",
     slot: "title",
-    note: "Settings dialog, App tab: section with how many log runs are kept and what a crash report includes.",
+    note: "Settings window, App tab: section with how many log runs are kept and what a crash report includes.",
   },
   "settings.section.video": {
     text: "Video",
     slot: "title",
-    note: "Settings dialog, Project tab: section with the project's video settings (size, fps, length).",
+    note: "Settings window, Project tab: section with the project's video settings (size, fps, length).",
   },
   "settings.section.snapshots": {
     text: "Snapshots",
     slot: "title",
-    note: "Settings dialog, Project tab: section about the copies of the project Kinetic keeps in its .kinetic folder (taken when the project opens and every 10 minutes while editing).",
+    note: "Settings window, Project tab: section about the copies of the project Kinetic keeps in its .kinetic folder (taken when the project opens and every 10 minutes while editing).",
   },
   // Core settings
   "settings.appearance.uiScale.title": {
@@ -111,42 +111,47 @@ export const appSettings = {
     note: "Warning toast at start: a settings or app state file (window, recent projects) wasn't valid; it was set aside and the copy Kinetic kept from the last start that read it cleanly is in use instead of defaults.",
   },
   "settings.notice.backupUnsaved": {
-    text: "Using your settings backup, but changes won't be saved",
+    text: "Using your settings backup; changes revert on restart",
     slot: "toast",
     note: "Warning toast at start: a settings or app state file couldn't be used, and the copy Kinetic kept from the last clean start is in use, but the file couldn't be replaced (a read-only or locked folder), so changes made now stay until Kinetic closes.",
   },
   "settings.notice.locked": {
-    text: "Settings file is busy, so changes are kept until it's free",
+    text: "Another program holds {file}; changes save when it's free",
     slot: "toast",
-    note: "Warning toast, at most once a session: another program (often an antivirus scanner or a sync tool) has held a settings file for 30 seconds. Kinetic keeps the changes made meanwhile in a separate file and puts them in the settings file once it can read it again.",
+    note: "Warning toast, at most once a session per file: another program (often an antivirus scanner or a sync tool) has held a settings file for 30 seconds. Kinetic keeps the changes made meanwhile in a separate file and puts them in the settings file once the other program lets it go. {file}: the settings file's name ('settings.json').",
   },
   "settings.notice.pendingStale": {
-    text: "Settings changed elsewhere, so recent changes were set aside",
+    text: "{file} changed on disk; changes you made meanwhile are in {kept}",
     slot: "toast",
-    note: "Warning toast, at most once a session: while a settings file was held by another program, Kinetic kept the changes made meanwhile in a separate file; then the settings file was changed by something else (another copy or version of Kinetic, an editor). Kinetic uses that file as it is and keeps the earlier changes in a separate file (.pending.stale) instead of applying them.",
+    note: "Warning toast, at most once a session: while a settings file was held by another program, Kinetic kept the changes made meanwhile in a separate file; then the settings file was changed by something else (another copy or version of Kinetic, an editor). Kinetic uses that file as it is and keeps the earlier changes in a separate file (.pending.stale) instead of applying them. {file}: the settings file's name ('settings.json'); {kept}: the file the earlier changes are in ('settings.json.pending.stale').",
   },
   "settings.notice.reset": {
-    text: "Settings were damaged and reset to defaults; a copy was kept",
+    text: "{file} was damaged; reset to defaults, old file kept as {kept}",
     slot: "toast",
-    note: "Warning toast at start: a settings or app state file (window, recent projects) wasn't valid; a copy was kept and defaults are in use.",
+    note: "Warning toast at start: a settings or app state file (window, recent projects) wasn't valid; a copy was kept and defaults are in use. {file}: the file's name ('settings.json'); {kept}: the copy's name ('settings.json.corrupt').",
+  },
+  "settings.notice.resetNotKept": {
+    text: "{file} was damaged and reset to defaults",
+    slot: "toast",
+    note: "Warning toast at start: a settings or app state file wasn't valid and defaults are in use; no copy of it could be written. {file}: the file's name ('settings.json').",
   },
   "settings.notice.unreadable": {
-    text: "Couldn't read your settings, so changes won't be saved",
+    text: "Couldn't read your settings; changes revert on restart",
     slot: "toast",
     note: "Warning toast at start: a settings file couldn't be opened at all (no permission, say), so defaults are used and nothing is written this session: a change made now is lost when Kinetic quits. The cause goes to the diagnostics log.",
   },
   "settings.notice.notUpdated": {
-    text: "Settings couldn't be updated; changes revert on restart",
+    text: "Couldn't update the settings format; changes revert on restart",
     slot: "toast",
     note: "Warning toast at start: settings from an older version couldn't be moved to the new files (a full disk, say); this session keeps changes in memory only. The cause goes to the diagnostics log.",
   },
   "settings.notice.badValues": {
-    text: "Some settings had unusable values and use their defaults",
+    text: "{count, plural, one {# setting had an unusable value; it uses its default} other {# settings had unusable values; they use their defaults}}",
     slot: "toast",
-    note: "Warning toast at start: one or more stored settings were invalid; each uses its default and the stored value is kept.",
+    note: "Warning toast at start: stored settings were invalid; each uses its default and the stored value is kept. {count}: how many settings.",
   },
   "settings.notice.saveFailed": {
-    text: "Couldn't save settings; recent changes revert on restart",
+    text: "Couldn't save settings; unsaved changes revert on restart",
     slot: "toast",
     note: "Warning toast, shown once a session, when a settings or app state file couldn't be written (a full disk, say).",
   },
@@ -206,7 +211,7 @@ export const appSettings = {
     note: "Settings row label (a switch), the same words as the item in the Preview's Safe Zones menu: also hatch the areas an app covers only sometimes.",
   },
   "settings.preview.safeZones.showOptional.description": {
-    text: "Also hatch the areas an app covers only sometimes.",
+    text: "Also hatch areas the chosen app covers only in some states, such as a shop sticker or a taller caption.",
     slot: "description",
     note: "Tooltip of the Show Optional Areas row in Settings: what the switch adds to the Preview's safe-zone overlay.",
   },
@@ -219,10 +224,5 @@ export const appSettings = {
     text: "Show Time Ruler",
     slot: "label",
     note: "Settings row label (a switch): the ruler with the times above the Preview's play controls, where you drag or click to move the playhead.",
-  },
-  "settings.preview.scrubBar.show.description": {
-    text: "The ruler above the play controls, for dragging the playhead.",
-    slot: "description",
-    note: "Tooltip of the Show Time Ruler row in Settings: what the switch adds to the Preview. The step and Go to Frame commands work either way.",
   },
 } as const satisfies Record<string, StringEntry>;

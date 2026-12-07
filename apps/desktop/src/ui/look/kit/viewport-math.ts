@@ -46,6 +46,16 @@ const MIN_FIT = 0.01;
 /** No minus zero (a test compares with 0, a style prints "-0px"). */
 const z = (n: number) => (n === 0 ? 0 : n);
 
+/** Where content point `c` is on screen in `v`: offset + c × scale. */
+export function screenOf(v: View, c: Point): Point {
+  return { x: v.offset.x + c.x * v.scale, y: v.offset.y + c.y * v.scale };
+}
+
+/** The content point under viewport point `p` in `v` (the inverse of `screenOf`). */
+export function contentAt(v: View, p: Point): Point {
+  return { x: z((p.x - v.offset.x) / v.scale), y: z((p.y - v.offset.y) / v.scale) };
+}
+
 /**
  * `scale` times `factor`, kept in min..max. A scale already outside them (a fit in a tiny panel,
  * a value set from outside) is its own limit on that side, so a zoom never jumps the wrong way.
@@ -88,18 +98,24 @@ export function clampView(v: View, port: Size, content: Size, axis: Axis): View 
   };
 }
 
-/** The scale at which the content fits the viewport less `pad` on each side (x: the width only). */
+/**
+ * The scale at which the content fits the viewport less `pad` on each side. Axis x fits the width
+ * only, edge to edge with no pad: the pan limits hold a content bigger than the box at its edges
+ * (`clampView`), so a padded Fit would jump by the pad the moment the view left it (a zoom, or a
+ * content that grew under a held scale).
+ */
 export function fitScale(port: Size, content: Size, pad: number, axis: Axis): number {
+  if (axis === "x") pad = 0;
   const sx = (port.w - pad * 2) / content.w;
   const sy = (port.h - pad * 2) / content.h;
   const s = axis === "xy" ? Math.min(sx, sy) : sx;
   return Number.isFinite(s) && s > MIN_FIT ? s : MIN_FIT;
 }
 
-/** The content fitted and centred (x: from the left edge plus `pad`). */
+/** The content fitted and centred (x: from the left edge, no pad; `fitScale`). */
 export function fitView(port: Size, content: Size, pad: number, axis: Axis): View {
   const scale = fitScale(port, content, pad, axis);
-  if (axis === "x") return { scale, offset: { x: pad, y: 0 } };
+  if (axis === "x") return { scale, offset: { x: 0, y: 0 } };
   return clampView({ scale, offset: { x: 0, y: 0 } }, port, content, axis);
 }
 
@@ -216,10 +232,7 @@ export function viewAt(
 
 /** The content point at the box's centre in `v` (the pan as `viewAt` takes it). */
 export function centerOf(v: View, port: Size): Point {
-  return {
-    x: z((port.w / 2 - v.offset.x) / v.scale),
-    y: z((port.h / 2 - v.offset.y) / v.scale),
-  };
+  return contentAt(v, { x: port.w / 2, y: port.h / 2 });
 }
 
 /**
@@ -254,10 +267,9 @@ export interface PinchStart {
 export function pinchView(s: PinchStart, mid: Point, dist: number, lim: Limits): View {
   const ratio = s.dist > 0 ? dist / s.dist : 1;
   const scale = zoomScale(s.view.scale, ratio, lim.min, lim.max);
-  const cx = (s.mid.x - s.view.offset.x) / s.view.scale;
-  const cy = (s.mid.y - s.view.offset.y) / s.view.scale;
+  const c = contentAt(s.view, s.mid);
   return {
     scale,
-    offset: { x: z(mid.x - cx * scale), y: lim.axis === "xy" ? z(mid.y - cy * scale) : 0 },
+    offset: { x: z(mid.x - c.x * scale), y: lim.axis === "xy" ? z(mid.y - c.y * scale) : 0 },
   };
 }

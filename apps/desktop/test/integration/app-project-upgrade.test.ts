@@ -104,7 +104,9 @@ describe("an old project is upgraded on its first change", () => {
     await a.whenSettled(); // the write is on disk before it is read
     expect(readFileSync(join(proj, "project.json.backup"), "utf8")).toBe(original);
     // the snapshot taken on open holds the version 1 file and the components (plan Task 21); the
-    // one before the upgrade would hold the same, so the newest stands for it
+    // one before the upgrade would hold the same, so the newest stands for it. The open's runs
+    // on after the open: on a slow disk it is still copying (a half-made folder) until now
+    await a.snapshotsTaken();
     const snaps = join(proj, ".kinetic", "snapshots");
     const names = readdirSync(snaps);
     expect(names).toHaveLength(1);

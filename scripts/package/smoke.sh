@@ -8,7 +8,8 @@
 #
 # 1. Starts the app with KINETIC_SMOKE=1. Exactly one stdout line must parse as JSON with a
 #    "smoke" key, and it must be {"smoke":"ok","sandbox":<expected>,"userData":<this run's
-#    profile>}. Exit 0 alone proves nothing: a second instance also exits 0, silently.
+#    profile>,"settingsWindow":"opened"} (the app opened Settings in its own window and saw it
+#    drawn). Exit 0 alone proves nothing: a second instance also exits 0, silently.
 # 1b. For each language the package ships besides English, starts again set to it and checks that
 #    the app shows that language file's texts for a few of its keys (the file was read from inside
 #    the package).
@@ -116,6 +117,10 @@ fi
 printf '%s' "$lines" | jq -e --arg p "$profile/" '.userData | startswith($p)' >/dev/null ||
   fail "userData is not in this run's profile (another instance answered?)"
 [ "$code" -eq 0 ] || fail "the app reported ok but exited $code"
+# A second window opens (#120): the app opened Settings in its own window and saw it drawn.
+settings="$(printf '%s' "$lines" | jq -r '.settingsWindow // "not reported"')"
+[ "$settings" = opened ] || fail "Settings' window did not open: $settings"
+echo "settings window: opened"
 
 # 1b. Each language the package ships is read from inside it (app.asar): start again with a
 #     profile set to it, name up to 40 of its keys (KINETIC_SMOKE_KEYS: keys whose text is plain,

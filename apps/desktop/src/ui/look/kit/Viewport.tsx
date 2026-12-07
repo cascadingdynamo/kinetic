@@ -18,8 +18,11 @@
  *
  * No keys: the caller's commands call `zoomBy` and `stepBy` (the command registry holds the keys),
  * and Space is never taken (the owner's Space rule: no Space-drag pan). Fit leaves
- * `--k-viewport-pad` around the content, read with the box's size (on mount and on resize).
+ * `--k-viewport-pad` around the content, read with the box's size (on mount and on resize); on
+ * axis x it fits edge to edge, where the pan limits hold a bigger content, so leaving Fit moves
+ * nothing.
  */
+
 import {
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
@@ -29,7 +32,9 @@ import {
   useRef,
   useState,
 } from "react";
+import { hostWindow, useHostWindow } from "./host-window.js";
 import { wireScrub } from "./number-scrub.js";
+import type { Text } from "./text.js";
 import {
   type Axis,
   canPan,
@@ -87,6 +92,8 @@ export interface ViewportApi {
   offset: Point;
   /** The scale at which the content fits the box. */
   fitScale: number;
+  /** The box's size, measured (on mount and on every resize). */
+  size: Size;
   /** Is the content bigger than the box (something to drag to)? */
   pannable: boolean;
   /** A left-button drag would pan here (the grab cursor). */
@@ -187,10 +194,13 @@ export function useViewport(o: ViewportOptions): ViewportApi {
         setBox({
           w: node.clientWidth,
           h: node.clientHeight,
-          pad: Number.parseFloat(getComputedStyle(node).getPropertyValue("--k-viewport-pad")) || 0,
+          pad:
+            Number.parseFloat(
+              hostWindow(node).getComputedStyle(node).getPropertyValue("--k-viewport-pad"),
+            ) || 0,
         });
       measure();
-      const ro = new ResizeObserver(measure);
+      const ro = new (hostWindow(node).ResizeObserver)(measure);
       ro.observe(node);
       const onWheel = (e: WheelEvent) => {
         const { o: opts, size: s } = latest.current;
@@ -279,7 +289,6 @@ export function useViewport(o: ViewportOptions): ViewportApi {
     setPanning(true);
     abort.current = wireScrub({
       target: e.currentTarget,
-      keys: window,
       pointerId: e.pointerId,
       scrub: {
         started: true,
@@ -315,6 +324,7 @@ export function useViewport(o: ViewportOptions): ViewportApi {
     scale: v.scale,
     offset: v.offset,
     fitScale,
+    size,
     pannable,
     grab: pannable && o.leftDrag === true,
     panning,
@@ -329,21 +339,34 @@ export function useViewport(o: ViewportOptions): ViewportApi {
 
 /**
  * The surface of a `useViewport`: it takes the pointer and the wheel and places `children` at the
- * view's offset, snapped to device pixels so a picture stays sharp. `className` is placement only.
+ * view's offset, snapped to device pixels so a picture stays sharp. With `placed`, the children
+ * place themselves through the view (the Timeline's lanes: each clip at its frame's x) and sit in
+ * the surface as they are. `className` is placement only.
  */
 export function Viewport({
   view,
   className,
   onDoubleClick,
+  onPress,
+  placed,
+  label,
   children,
 }: {
   view: ViewportApi;
   className?: string;
   /** A double-click on the surface (the Preview's: back to Fit); not one an inner part kept. */
   onDoubleClick?: () => void;
+  /** A press on the surface, before it can start a pan: calling `preventDefault` keeps it (the
+      Timeline's left button selects what it hit). */
+  onPress?: (e: ReactPointerEvent<HTMLDivElement>) => void;
+  /** The children are placed through the view by the caller: no layer at the view's offset. */
+  placed?: boolean;
+  /** The surface's accessible name, as a group (the Timeline's "Clips"). */
+  label?: Text<"aria">;
   children: ReactNode;
 }) {
-  const dpr = window.devicePixelRatio || 1;
+  // the pixels of the window it is drawn in
+  const dpr = useHostWindow().devicePixelRatio || 1;
   const snap = (n: number) => Math.round(n * dpr) / dpr;
   const cls = [
     "k-viewport",
@@ -360,7 +383,11 @@ export function Viewport({
       ref={view.bind.ref}
       className={cls}
       data-viewport
-      onPointerDown={view.bind.onPointerDown}
+      {...(label ? { role: "group", "aria-label": label } : {})}
+      onPointerDown={(e) => {
+        onPress?.(e);
+        view.bind.onPointerDown(e);
+      }}
       onPointerMove={view.bind.onPointerMove}
       onPointerUp={view.bind.onPointerUp}
       onPointerCancel={view.bind.onPointerCancel}
@@ -368,12 +395,16 @@ export function Viewport({
         if (onDoubleClick && !e.defaultPrevented && !inNoDrag(e)) onDoubleClick();
       }}
     >
-      <div
-        className="k-viewport-content"
-        style={{ transform: `translate(${snap(view.offset.x)}px, ${snap(view.offset.y)}px)` }}
-      >
-        {children}
-      </div>
+      {placed ? (
+        children
+      ) : (
+        <div
+          className="k-viewport-content"
+          style={{ transform: `translate(${snap(view.offset.x)}px, ${snap(view.offset.y)}px)` }}
+        >
+          {children}
+        </div>
+      )}
     </div>
   );
 }

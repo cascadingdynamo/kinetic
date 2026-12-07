@@ -4,6 +4,7 @@ import { addClip } from "./add-clip.js";
 import { addModifier } from "./add-modifier.js";
 import { addTrack } from "./add-track.js";
 import { moveClip } from "./move-clip.js";
+import { moveClips } from "./move-clips.js";
 import { moveModifier } from "./move-modifier.js";
 import { muteCheck } from "./mute-check.js";
 import { removeAsset } from "./remove-asset.js";
@@ -14,9 +15,15 @@ import { removeTrack } from "./remove-track.js";
 import { reorderTracks } from "./reorder-tracks.js";
 import { replaceClips } from "./replace-clips.js";
 import { replaceDocument } from "./replace-document.js";
+import { restoreAsset } from "./restore-asset.js";
 import { restoreMembers } from "./restore-members.js";
+import { restorePref } from "./restore-pref.js";
+import { restoreRemoved } from "./restore-removed.js";
+import { restoreTiming } from "./restore-timing.js";
 import { restoreValue } from "./restore-value.js";
+import { restoreValues } from "./restore-values.js";
 import { setAnimated } from "./set-animated.js";
+import { setAudioClip } from "./set-audio-clip.js";
 import { setClipGroup } from "./set-clip-group.js";
 import { setClipMeta } from "./set-clip-meta.js";
 import { setKeyframe } from "./set-keyframe.js";
@@ -34,18 +41,22 @@ import { updateSettings } from "./update-settings.js";
 const operations = new Map<string, Operation<unknown>>(
   [
     setProjectPref,
+    restorePref,
     addClip,
     removeClip,
     moveClip,
+    moveClips,
     trimClip,
     splitClip,
     replaceClips,
+    restoreRemoved,
     setProp,
     setKeyframe,
     removeKeyframe,
     setAnimated,
     restoreValue,
     setClipMeta,
+    setAudioClip,
     setClipGroup,
     addTrack,
     removeTrack,
@@ -58,7 +69,10 @@ const operations = new Map<string, Operation<unknown>>(
     restoreMembers,
     addAsset,
     removeAsset,
+    restoreAsset,
     updateSettings,
+    restoreTiming,
+    restoreValues,
     muteCheck,
     unmuteCheck,
     replaceDocument,
@@ -71,6 +85,10 @@ const operations = new Map<string, Operation<unknown>>(
  */
 export function registerOperation<P>(op: Operation<P>): void {
   if (operations.has(op.type)) throw new Error(`An operation "${op.type}" is already registered`);
+  if (op.putsBackAssets && op.internal !== true)
+    throw new Error(
+      `Operation "${op.type}" sets putsBackAssets: only an internal operation (an undo) may put back asset paths the shared rule refuses`,
+    );
   const gaps = aboutProblems(op as Operation<unknown>);
   if (gaps.length > 0) throw new Error(gaps.join("; "));
   operations.set(op.type, op as Operation<unknown>);

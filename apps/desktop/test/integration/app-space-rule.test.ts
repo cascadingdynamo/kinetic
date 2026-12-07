@@ -6,6 +6,8 @@
  * - A kit Toggle, Checkbox or Select after a mouse click: Space plays and the control is unchanged.
  * - A keyboard-focused Toggle: Space flips it and does not play.
  * - In an open dialog plain shortcuts stay off.
+ * - A press on what takes no focus (a Timeline clip, the scrub bar) leaves the focus on a control
+ *   the keyboard reached earlier; Space after it plays, and the control is unchanged (#271).
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -156,9 +158,10 @@ describe("Space after a mouse click on a kit control", () => {
 describe("dialogs", () => {
   it("in an open dialog, Space does not play, whatever has the focus", async () => {
     const a = await open();
-    press(a, ",", ["control"]);
+    // a question in main (Settings is its own window now, not a dialog over main)
+    await a.ui("void window.__kineticTest.confirm({ title: 'Discard?', action: 'Discard' }); true");
     await a.waitFor("!!document.querySelector('dialog[open] .k-dialog-title')", {
-      label: "Settings opened",
+      label: "the question opened",
     });
     // its open animation moves the title: a click measured mid-way can miss it
     await a.waitFor(ANIMATIONS_DONE, { label: "the dialog finished opening" });
@@ -230,5 +233,58 @@ describe("focus given back keeps how it was reached (reached with the mouse: Spa
     await a.waitFor(isLoopButton, { label: "focus went back to the Loop button" });
     await spacePlays(a);
     expect(await loop()).toBe(loopBefore);
+  });
+});
+
+describe("Space after a click that leaves the keyboard's focus in place (#271)", () => {
+  const LOOP = '.k-transport [aria-label="Loop Playback"]';
+  const TL = '[data-panel-body="timeline"]';
+  const loop = (a: AppHarness) => a.ui(`${STORE}.playback.loop`);
+
+  /** The example with the Timeline and the scrub bar showing. */
+  async function both(): Promise<AppHarness> {
+    const a = await open();
+    await a.ui(
+      'window.__kineticTest.settings.setValue("kinetic.preview.scrubBar.show", true).then(() => 0)',
+    );
+    await a.ui("window.__kineticTest.api.runCommand('window.show.timeline').then(() => 0)");
+    await a.waitFor(
+      `!!document.querySelector('[data-scrub]') && !!document.querySelector('${TL} [data-clip]')`,
+      {
+        label: "the scrub bar and the Timeline's clips show",
+      },
+    );
+    await a.settle();
+    return a;
+  }
+
+  it("Tab to Loop, click a Timeline clip: Space plays, Loop is unchanged", async () => {
+    const a = await both();
+    await tabInto(a, LOOP);
+    const before = await loop(a);
+    await click(a, `${TL} [data-clip]`);
+    expect(await a.ui(`document.activeElement === document.querySelector('${LOOP}')`)).toBe(true);
+    await spacePlays(a);
+    expect(await loop(a)).toBe(before);
+  });
+
+  it("Tab to Loop, click the scrub bar: Space plays, Loop is unchanged", async () => {
+    const a = await both();
+    await tabInto(a, LOOP);
+    const before = await loop(a);
+    await click(a, "[data-scrub]");
+    await a.ui(`(${STORE}.setFrame(0), 0)`);
+    await spacePlays(a);
+    expect(await loop(a)).toBe(before);
+  });
+
+  it("Tab to a Timeline clip, click the scrub bar: Space plays, the selection is unchanged", async () => {
+    const a = await both();
+    await tabInto(a, `${TL} [data-clip]`);
+    const before = await a.ui(`${STORE}.selection.clips`);
+    await click(a, "[data-scrub]");
+    await a.ui(`(${STORE}.setFrame(0), 0)`);
+    await spacePlays(a);
+    expect(await a.ui(`${STORE}.selection.clips`)).toEqual(before);
   });
 });

@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ioOf, RENAME_RETRY_MS, slowIo, traceIo } from "../../src/main/atomic-file.js";
+import { makeEndRun } from "../../src/main/end-run.js";
 import { whenBackupsWritten } from "../../src/main/keyed-file.js";
 import { whenLockChecksDone } from "../../src/main/pending-file.js";
 import { SettingsService, SettingsStores } from "../../src/main/settings.js";
@@ -19,6 +20,8 @@ import {
   finishQuitWrites,
   flushBoundMs,
   flushStores,
+  HIDDEN_WAIT_MS,
+  hiddenWaitBoundMs,
   LOG_SLICE_MS,
 } from "../../src/main/store-flush.js";
 import { fakeTimeIo } from "./helpers/fake-time-io.js";
@@ -166,10 +169,105 @@ describe("flushStores", () => {
     expect(flushBoundMs(400, "win32")).toBe(5000 + 20 * 400 + 2 * retries);
   });
 
-  it("the whole ending's bound: one deadline, the writes' half-bound floor past it, then the log's short slice", () => {
+  it("the hidden wait (#182): 60 s in place of the 5 s, plus the same slow-disk steps and Windows retries", () => {
+    expect(HIDDEN_WAIT_MS).toBe(60_000);
+    for (const [slow, platform] of [
+      [0, "linux"],
+      [400, "linux"],
+      [0, "win32"],
+      [400, "win32"],
+    ] as const)
+      expect(hiddenWaitBoundMs(slow, platform)).toBe(
+        flushBoundMs(slow, platform) - FLUSH_WAIT_MS + HIDDEN_WAIT_MS,
+      );
+  });
+
+  it("the whole ending's bound: the shown deadline (the page), a quit's hidden wait (the writes), then the log's short slice", () => {
     expect(LOG_SLICE_MS).toBe(2000);
-    expect(endingBoundMs(0, "linux")).toBe(flushBoundMs(0, "linux") * 1.5 + LOG_SLICE_MS);
-    expect(endingBoundMs(400, "win32")).toBe(flushBoundMs(400, "win32") * 1.5 + LOG_SLICE_MS);
+    for (const [slow, platform] of [
+      [0, "linux"],
+      [400, "win32"],
+    ] as const) {
+      expect(endingBoundMs(slow, platform)).toBe(
+        flushBoundMs(slow, platform) + hiddenWaitBoundMs(slow, platform) + LOG_SLICE_MS,
+      );
+      // a restart's ending (on the shown bound) is shorter
+      expect(endingBoundMs(slow, platform)).toBeGreaterThan(
+        flushBoundMs(slow, platform) * 1.5 + LOG_SLICE_MS,
+      );
+    }
+  });
+});
+
+describe("the hidden wait (#182)", () => {
+  it("a quit's write stalled past the old bound still lands: the window is hidden, so the writes wait on", async () => {
+    const service = serve(await SettingsStores.load(dir, time.io));
+    const stuck = time.hold("writeFile");
+    void service.state.update({ lastProject: "/p/late" });
+    await stuck.reached;
+    const log = vi.fn();
+    const boundMs = flushBoundMs(0, "win32");
+    let done = false;
+    const ended = makeEndRun({
+      boundMs,
+      hiddenBoundMs: () => hiddenWaitBoundMs(0, "win32"),
+      // the deadlines read this clock (fake time moves only the timers): the steps before the
+      // writes take no time here
+      now: () => 0,
+      stopAgents: async () => {},
+      savePage: async () => true,
+      finishWrites: ({ strict, boundMs: ms, lateAfterMs }) =>
+        finishQuitWrites({
+          saveBounds: () => {},
+          waits: [() => service.whenWritten()],
+          log,
+          boundMs: ms,
+          ...(lateAfterMs !== undefined ? { lateAfterMs } : {}),
+          strict,
+        }),
+      flushLog: async () => {},
+      markClean: () => {},
+    })();
+    void ended.then(() => {
+      done = true;
+    });
+    // twice the old bound: the old ending would have given up (and lost the change) long ago
+    await time.advanceWhileHeld(boundMs * 2);
+    expect(done).toBe(false);
+    // the diagnostics say the writes outlived the shown bound, and which step was running
+    expect(log).toHaveBeenCalledWith(
+      "Settings writes outlived the shown bound: waiting on, hidden",
+      expect.objectContaining({ waitedMs: boundMs }),
+    );
+    stuck.release();
+    expect(await time.run(ended)).toBe(true);
+    expect(log).not.toHaveBeenCalledWith(
+      "Settings writes still running at quit",
+      expect.anything(),
+    );
+    expect(JSON.parse(readFileSync(join(dir, "state.json"), "utf8")).lastProject).toBe("/p/late");
+  });
+
+  it("a write that outlives even the hidden wait is named, and the quit goes on", async () => {
+    const service = serve(await SettingsStores.load(dir, time.io));
+    const stuck = time.hold("writeFile");
+    void service.state.update({ lastProject: "/p/never" });
+    await stuck.reached;
+    const log = vi.fn();
+    const hiddenMs = hiddenWaitBoundMs(0, "linux");
+    const flushed = finishQuitWrites({
+      saveBounds: () => {},
+      waits: [() => service.whenWritten()],
+      log,
+      boundMs: hiddenMs,
+      lateAfterMs: flushBoundMs(0, "linux"),
+    });
+    await time.advanceWhileHeld(hiddenMs);
+    expect(await flushed).toBe(false);
+    expect(log).toHaveBeenCalledWith(
+      "Settings writes still running at quit",
+      expect.objectContaining({ waitedMs: hiddenMs }),
+    );
   });
 });
 

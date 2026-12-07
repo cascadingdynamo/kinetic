@@ -13,6 +13,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { copyExample } from "../helpers/example.js";
 import { type AppHarness, clickOn, launchApp, press } from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
+import { realExtraWindows } from "./extra-windows.js";
+import { openSettingsOn } from "./settings-window.js";
 
 let app: AppHarness | undefined;
 const temps: string[] = [];
@@ -75,14 +77,19 @@ describe("project prefs, Undo and Redo", () => {
     );
     await a.waitFor("!!document.querySelector('[role=menu]')", { label: "the Edit menu opened" });
     const items = (await a.ui(menuItems)) as [string, boolean][];
-    // your track, then agents' and other programs' (plan Task 18), which has nothing yet
+    // your track, then agents' and other programs' (plan Task 18), which has nothing yet; then
+    // the Timeline's edits of the selected clips (none selected: off)
     expect(items.map(([label]) => label)).toEqual([
       "Undo",
       "Redo",
-      "Undo Others' Change",
-      "Redo Others' Change",
+      "Undo Agent Change",
+      "Redo Agent Change",
+      "Split Clips at Playhead",
+      "Delete Clips",
+      "Trim Start to Playhead",
+      "Trim End to Playhead",
     ]);
-    expect(items.map(([, off]) => off)).toEqual([false, true, true, true]);
+    expect(items.map(([, off]) => off)).toEqual([false, true, true, true, true, true, true, true]);
     press(a, "Escape");
     await a.waitFor("!document.querySelector('[role=menu]')", { label: "the menu closed" });
     await a.settle();
@@ -102,29 +109,31 @@ describe("project prefs, Undo and Redo", () => {
     expect(readFileSync(file, "utf8")).toBe(set);
   });
 
-  it("Ctrl+Z in the Settings editor-command field undoes the typing and leaves project.json alone", async () => {
-    const { file, a } = await openCopy();
-    await a.ui(
-      `window.__kineticTest.settings.setValue(${JSON.stringify(FLAG)}, true).then(() => 0)`,
-    );
-    await a.whenSettled(); // the write is on disk before it is read
-    const set = readFileSync(file, "utf8");
-    await a.ui("window.__kineticTest.openSettings({ settingId: 'kinetic.editing.editorCommand' })");
-    await a.waitFor("!!document.querySelector('[data-settings]')", { label: "Settings opened" });
-    const field = "[data-settings] [data-setting='kinetic.editing.editorCommand'] input";
-    await clickOn(a, field);
-    for (const ch of "abc") press(a, ch);
-    await a.waitFor(`document.querySelector(${JSON.stringify(field)}).value === 'abc'`, {
-      label: "typed into the field",
-    });
-    press(a, "Z", ["control"]);
-    await a.waitFor(`document.querySelector(${JSON.stringify(field)}).value !== 'abc'`, {
-      label: "the typing was undone",
-    });
-    await a.whenSettled();
-    expect(readFileSync(file, "utf8")).toBe(set);
-    expect(await a.ui(`window.__kineticTest.settings.getValue(${JSON.stringify(FLAG)})`)).toBe(
-      true,
-    );
-  });
+  it.skipIf(!realExtraWindows())(
+    "Ctrl+Z in the Settings editor-command field undoes the typing and leaves project.json alone",
+    async () => {
+      const { file, a } = await openCopy();
+      await a.ui(
+        `window.__kineticTest.settings.setValue(${JSON.stringify(FLAG)}, true).then(() => 0)`,
+      );
+      await a.whenSettled(); // the write is on disk before it is read
+      const set = readFileSync(file, "utf8");
+      const s = await openSettingsOn(a, "kinetic.editing.editorCommand");
+      const field = "[data-settings] [data-setting='kinetic.editing.editorCommand'] input";
+      await clickOn(s, field);
+      for (const ch of "abc") press(s, ch);
+      await s.waitFor(`document.querySelector(${JSON.stringify(field)}).value === 'abc'`, {
+        label: "typed into the field",
+      });
+      press(s, "Z", ["control"]);
+      await s.waitFor(`document.querySelector(${JSON.stringify(field)}).value !== 'abc'`, {
+        label: "the typing was undone",
+      });
+      await a.whenSettled();
+      expect(readFileSync(file, "utf8")).toBe(set);
+      expect(await a.ui(`window.__kineticTest.settings.getValue(${JSON.stringify(FLAG)})`)).toBe(
+        true,
+      );
+    },
+  );
 });

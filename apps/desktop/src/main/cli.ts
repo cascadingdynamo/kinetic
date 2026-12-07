@@ -7,16 +7,24 @@
  */
 import { readFile, writeFile } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
-import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS, type ClipError } from "@kinetic/engine";
+import {
+  BUILTIN_COMPONENTS,
+  BUILTIN_MODIFIERS,
+  type ClipError,
+  FIT_TO_CLIPS,
+  projectLength,
+} from "@kinetic/engine";
 import {
   createOperationContext,
   hasErrors,
+  markMuted,
   type Problem,
   type Project,
   validateProject,
 } from "@kinetic/project";
 import { type Diagnostics, diagnosticsDir } from "../diagnostics/index.js";
 import { agentBy, DEFAULT_AGENT } from "../shared/change-by.js";
+import { propInfoLine } from "../worker/describe-components.js";
 import {
   type ApplyRefusal,
   type ApplyResult,
@@ -34,7 +42,7 @@ import {
   usageText,
 } from "./cli-commands.js";
 import { type LoadedProject, loadProjectFolder } from "./project-folder.js";
-import { RenderBlockedError, RenderHost } from "./render-host.js";
+import { NothingToExportError, RenderBlockedError, RenderHost } from "./render-host.js";
 
 type Options = Record<string, string | true>;
 
@@ -89,10 +97,12 @@ function formatClipErrors(errors: ClipError[]): string {
 }
 
 function summary(problems: Problem[]): string {
-  const errors = problems.filter((p) => p.severity === "error").length;
-  const warnings = problems.length - errors;
+  const count = (severity: Problem["severity"]) =>
+    problems.filter((p) => p.severity === severity).length;
+  const suggestions = count("suggestion");
   const n = (k: number, w: string) => `${k} ${w}${k === 1 ? "" : "s"}`;
-  return `${n(errors, "error")}, ${n(warnings, "warning")}`;
+  const base = `${n(count("error"), "error")}, ${n(count("warning"), "warning")}`;
+  return suggestions > 0 ? `${base}, ${n(suggestions, "suggestion")}` : base;
 }
 
 /** Prints problems and clip errors in human mode. */
@@ -119,7 +129,8 @@ class Cli {
   private async inspectProject(dir: string) {
     const loaded = await loadProjectFolder(userPath(dir));
     if (loaded.json === null || loaded.componentCode === null) {
-      return { loaded, problems: loaded.problems, components: {} };
+      // the agents' list, as the render host gives it: a muted problem marked with its reason
+      return { loaded, problems: markMuted(loaded.problems, loaded.json), components: {} };
     }
     try {
       const r = await (await this.renderHost()).inspect(loaded);
@@ -165,6 +176,8 @@ class Cli {
       })),
     }));
     const code = exitFor(problems);
+    // the length as everything else reads it (#273): "fit" follows the clips
+    const length = project ? projectLength(project) : null;
     if (o.json) {
       await out(
         JSON.stringify({
@@ -172,6 +185,7 @@ class Cli {
           problems,
           clipErrors: [],
           settings: project?.settings ?? null,
+          length,
           tracks,
           components,
         }),
@@ -182,7 +196,7 @@ class Cli {
     if (project) {
       const s = project.settings;
       lines.push(
-        `${dir}: ${s.width}x${s.height}, ${s.fps} fps, ${s.durationFrames} frames (${sec(s.durationFrames)} s), background ${s.background}`,
+        `${dir}: ${s.width}x${s.height}, ${s.fps} fps, ${length} frames (${sec(length ?? 0)} s${s.durationFrames === FIT_TO_CLIPS ? ", matching the final clip" : ""}), background ${s.background}`,
         "",
         "Tracks (clip frames: from-to, to is exclusive):",
       );
@@ -209,17 +223,7 @@ class Cli {
       const c = components[name];
       if (!c) continue;
       lines.push(`  ${name} (${c.source}${used.has(name) ? ", used" : ""})`);
-      for (const [prop, d] of Object.entries(c.props)) {
-        const limits = [
-          d.min !== undefined ? `min ${d.min}` : "",
-          d.max !== undefined ? `max ${d.max}` : "",
-          d.options ? `options ${d.options.join("|")}` : "",
-          d.assetKind ? `${d.assetKind} asset` : "",
-        ].filter(Boolean);
-        lines.push(
-          `    ${prop}: ${d.kind}${d.item ? ` of ${d.item.kind}` : ""}, default ${JSON.stringify(d.default)}${limits.length ? `, ${limits.join(", ")}` : ""}${d.animatable ? ", animatable" : ""}`,
-        );
-      }
+      for (const [prop, d] of Object.entries(c.props)) lines.push(`    ${propInfoLine(prop, d)}`);
     }
     await out(lines.join("\n"));
     await report(problems);
@@ -232,9 +236,11 @@ class Cli {
     const frame = Number(frameText);
     const outFile = userPath(o.out as string);
     const loaded = await loadProjectFolder(userPath(pos.dir as string));
-    const total = structure(loaded)?.settings.durationFrames;
-    if (total !== undefined && frame >= total) {
-      throw new UsageError(`frame must be between 0 and ${total - 1}`);
+    const shape = structure(loaded);
+    // a project of length 0 still has frame 0: its background
+    const last = shape ? Math.max(projectLength(shape), 1) - 1 : undefined;
+    if (last !== undefined && frame > last) {
+      throw new UsageError(`frame must be between 0 and ${last}`);
     }
     let r: { png: Uint8Array; problems: Problem[]; clipErrors: ClipError[] };
     try {
@@ -313,6 +319,7 @@ class Cli {
         return STOP_EXIT[stoppedBy];
       }
       if (e instanceof RenderBlockedError) return this.blocked(e.problems, o, { type: "error" });
+      if (e instanceof NothingToExportError) throw new CommandError(e.message);
       if (e instanceof Error && e.message.startsWith("cannot write")) {
         throw new CommandError(e.message);
       }
@@ -322,7 +329,8 @@ class Cli {
     }
     if (tty) await out("");
     const renderSeconds = Math.round((Date.now() - started) / 100) / 10;
-    const seconds = settings ? settings.durationFrames / settings.fps : null;
+    const shape = structure(loaded);
+    const seconds = settings && shape ? projectLength(shape) / settings.fps : null;
     const code = exitFor(r.problems, r.clipErrors);
     if (o.json) {
       await out(
