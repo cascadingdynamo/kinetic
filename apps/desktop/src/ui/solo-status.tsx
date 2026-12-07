@@ -12,7 +12,7 @@
  * shield, 0, fixed for the run) and left of the held slots (read-only, 1), so nothing appearing
  * beside it moves it either.
  */
-import { listText, t, userText } from "../shared/strings/index.js";
+import { t } from "../shared/strings/index.js";
 import type { KineticApi, Unregister } from "./extension-api/index.js";
 import { SoloIcon } from "./look/icons.js";
 import { Badge } from "./look/kit/Badge.js";
@@ -25,13 +25,7 @@ function SoloStatus({ api }: { api: KineticApi }) {
   const soloed = useSoloed();
   if (!open) return null;
   const count = soloed.length;
-  const words =
-    count > 0
-      ? t("timeline.solo.status", {
-          count,
-          names: listText(soloed.map((s) => userText(s.name))),
-        })
-      : "";
+  const words = count > 0 ? t("timeline.solo.status") : "";
   return (
     <span data-status="solo" data-count={count > 0 ? count : undefined}>
       <BadgeGroup

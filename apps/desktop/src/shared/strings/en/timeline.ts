@@ -53,9 +53,9 @@ export const timeline = {
     note: "As the visual one, for an audio track: another audio track is soloed, so this one isn't heard in the Preview (the export still plays it). Its name is dim; its Mute Track toggle shows only its own flag (a plain speaker, unpressed).",
   },
   "timeline.solo.status": {
-    text: "{count, plural, one {{names} is soloed: the Preview skips others of its kind. Click to end solo} other {{names} are soloed: the Preview skips others of their kind. Click to end solo}}",
+    text: "Solo changes the Preview only; exports include every track. Click to end solo",
     slot: "status",
-    note: "Status bar badge (headphones and the count of soloed tracks), its tooltip and the button's accessible name, while any track is soloed (Solo Track in the Timeline's headers). Each kind solos on its own: a soloed visual track keeps the other visual tracks out of the Preview, and audio still plays (and the other way round). Only the Preview skips them: exports and project.json never have solo. Clicking the badge runs Turn Off Solo at once (solo has no undo), so the words end with what the click does. {names}: the soloed tracks' names, joined as the language joins a list; {count}: how many.",
+    note: "Status bar badge (headphones and the count of soloed tracks), its tooltip and the button's accessible name, while any track is soloed (Solo Track in the Timeline's headers). Each kind solos on its own: a soloed visual track keeps the other visual tracks out of the Preview, and audio still plays (and the other way round). Only the Preview skips them: exports and project.json never have solo. Clicking the badge runs Turn Off Solo at once (solo has no undo), so the words end with what the click does. The words say the two facts a person can't see from the badge: only the Preview changes, and exports keep every track (the Timeline's headers show which tracks are soloed; the badge's count says how many). Keep under the status slot's 80 characters.",
   },
   "command.timeline.soloOff": {
     text: "Turn Off Solo",

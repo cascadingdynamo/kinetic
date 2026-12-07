@@ -7,7 +7,7 @@
  * play. A soloed track that is hidden or muted stays hidden or muted: if it is the only soloed
  * track of its kind, the Preview draws (or plays) no track of that kind at all, as Premiere does.
  * The reason is never left unsaid: each silenced track's header names the solo (`silencedBy`),
- * and the status bar's solo badge names the soloed tracks (`soloedTracks`).
+ * and the status bar's solo badge counts the soloed tracks (`soloedTracks`).
  *
  * Plain functions over the document, shared by the Preview (`soloView`) and the Timeline's
  * headers (`trackShown`), so both read solo the same way.

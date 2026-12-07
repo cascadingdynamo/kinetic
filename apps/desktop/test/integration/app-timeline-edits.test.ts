@@ -528,7 +528,7 @@ describe("Timeline edits", () => {
     const said = `document.querySelector('${SOLO} button').getAttribute("aria-label")`;
     // its words: the per-kind rule, and what the click does (solo has no undo)
     expect(await a.ui(said)).toBe(
-      "Main is soloed: the Preview skips others of its kind. Click to end solo",
+      "Solo changes the Preview only; exports include every track. Click to end solo",
     );
     expect(await a.ui(`document.querySelector('${SOLO} .k-badge-count').textContent`)).toBe("1");
     // the other visual tracks: a dim name and the header's description say why; their Hide
