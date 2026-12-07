@@ -16,19 +16,23 @@ import { type CheckEntry, listChecks } from "./registry.js";
 /** How long after your last change to a clip its new findings wait. */
 export const GRACE_MS = 1500;
 
+/**
+ * One clip's hold. It ends when neither of its reasons is left: no gesture in progress and no
+ * change timer running. Each hold owns its one timer, and the timer ends the hold itself, so no
+ * clock is ever compared: a wall clock that steps back, or a timer that fires a little early,
+ * cannot keep a hold past its time.
+ */
 interface Hold {
   /** Held while a gesture that touched it is in progress. */
   gesture: boolean;
-  /** Held until this time (ms) after your last change to it; 0: no change timer. */
-  until: number;
+  /** Runs for `GRACE_MS` after your last change to the clip; restarted by each change. */
+  timer: ReturnType<typeof setTimeout> | undefined;
   /** The findings the clip had when the hold began: those stay listed. */
   known: ReadonlySet<string>;
 }
 
 const holds = new Map<string, Hold>();
 const listeners = new Set<() => void>();
-/** One timer per change, each due when that change's holds end. */
-const timers = new Set<ReturnType<typeof setTimeout>>();
 let version = 0;
 
 /** A finding's identity across changes of its message: its source, its check and its clip. */
@@ -48,42 +52,38 @@ function holdFor(clip: string): Hold {
       .filter((e) => e.clip === clip)
       .map(identity),
   );
-  const h: Hold = { gesture: false, until: 0, known };
+  const h: Hold = { gesture: false, timer: undefined, known };
   holds.set(clip, h);
   return h;
 }
 
-/** Drops the holds that ended. */
-function sweep(): void {
-  const now = Date.now();
-  let dropped = false;
-  for (const [clip, h] of holds) {
-    if (!h.gesture && h.until <= now) {
-      holds.delete(clip);
-      dropped = true;
-    }
-  }
-  if (dropped) changed();
+/** Ends `clip`'s hold when nothing holds it any more; says whether it ended. */
+function endIfFree(clip: string, h: Hold): boolean {
+  if (h.gesture || h.timer !== undefined) return false;
+  holds.delete(clip);
+  return true;
 }
 
 function onEdit(e: Editing): void {
+  let ended = false;
   if (e.kind === "end") {
-    for (const h of holds.values()) h.gesture = false;
+    for (const [clip, h] of holds) {
+      h.gesture = false;
+      if (endIfFree(clip, h)) ended = true;
+    }
   } else if (e.kind === "gesture") {
     for (const clip of e.clips) holdFor(clip).gesture = true;
   } else {
-    const until = Date.now() + GRACE_MS;
     for (const clip of e.clips) {
       const h = holdFor(clip);
-      h.until = Math.max(h.until, until);
+      if (h.timer !== undefined) clearTimeout(h.timer);
+      h.timer = setTimeout(() => {
+        h.timer = undefined;
+        if (holds.get(clip) === h && endIfFree(clip, h)) changed();
+      }, GRACE_MS);
     }
-    const timer = setTimeout(() => {
-      timers.delete(timer);
-      sweep();
-    }, GRACE_MS);
-    timers.add(timer);
   }
-  sweep();
+  if (ended) changed();
 }
 
 /** Starts listening to what you edit (`source`: the history's `subscribeEditing`; a test's fake). */
@@ -93,8 +93,7 @@ export function startChecksGrace(
   const off = source(onEdit);
   return () => {
     off();
-    for (const timer of timers) clearTimeout(timer);
-    timers.clear();
+    for (const h of holds.values()) if (h.timer !== undefined) clearTimeout(h.timer);
     const had = holds.size > 0;
     holds.clear();
     if (had) changed();

@@ -109,6 +109,44 @@ describe("Live Checks' grace", () => {
     expect(listed()).toEqual(["b on c1"]);
   });
 
+  it("a hold ends on time when the wall clock steps back (it never compares clocks)", () => {
+    tell({ kind: "change", clips: ["c1"] });
+    setChecks([{ severity: "error", message: "boom", code: "x", clip: "c1" }]);
+    vi.setSystemTime(Date.now() - 5);
+    vi.advanceTimersByTime(GRACE_MS);
+    expect(listed()).toEqual(["boom"]);
+  });
+
+  it("a hold ends on time when the wall clock lags its timer (a timer that fires early)", () => {
+    tell({ kind: "change", clips: ["c1"] });
+    setChecks([onClip("c1", "b")]);
+    // the timer fires while Date.now() still reads 1 ms before the hold's end
+    vi.setSystemTime(Date.now() - 1);
+    vi.advanceTimersByTime(GRACE_MS);
+    expect(listed()).toEqual(["b on c1"]);
+  });
+
+  it("a hold never outlives GRACE_MS after the last change once its gesture has ended", () => {
+    tell({ kind: "gesture", clips: ["c1"] });
+    tell({ kind: "change", clips: ["c1"] });
+    setChecks([onClip("c1", "b")]);
+    vi.advanceTimersByTime(GRACE_MS * 2);
+    expect(listed()).toEqual([]);
+    tell({ kind: "end" });
+    // the change's time is long past: the end of the gesture ends the hold
+    expect(listed()).toEqual(["b on c1"]);
+  });
+
+  it("a gesture that ends before the change's time keeps the hold until that time", () => {
+    tell({ kind: "gesture", clips: ["c1"] });
+    tell({ kind: "change", clips: ["c1"] });
+    setChecks([onClip("c1", "b")]);
+    tell({ kind: "end" });
+    expect(listed()).toEqual([]);
+    vi.advanceTimersByTime(GRACE_MS);
+    expect(listed()).toEqual(["b on c1"]);
+  });
+
   it("a finding with no clip is never held", () => {
     tell({ kind: "change", clips: ["c1"] });
     setChecks([{ severity: "error", message: "bad fps" }]);
