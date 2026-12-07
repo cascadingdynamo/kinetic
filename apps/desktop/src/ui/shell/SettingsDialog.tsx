@@ -277,6 +277,11 @@ function SettingsBody({
   const pane = useRef<HTMLDivElement>(null);
   const project = useStore((s) => s.project);
   const shown = tabView(tab, listSections(tab), listSettings());
+  // the section list is as wide on both tabs (its longest name across them): switching tabs
+  // moves nothing
+  const allTitles = (["app", "project"] as const).flatMap((t) =>
+    tabView(t, listSections(t), listSettings()).map(({ section: s }) => keyText(s.title)),
+  );
   const current = shown.find((s) => s.section.id === section) ?? shown[0];
   const allRows = shown.flatMap((s) => s.rows);
   const searching = !isEmptyQuery(query);
@@ -394,6 +399,7 @@ function SettingsBody({
               value={current.section.id}
               onChange={choose}
               panel={paneId}
+              sizeFor={allTitles}
             />
           )}
         </div>

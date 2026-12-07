@@ -1793,7 +1793,8 @@ textarea {
   display: flex;
   flex-direction: column;
 }
-.k-seclist-item {
+.k-seclist-item,
+.k-seclist-sizer-item {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1821,11 +1822,25 @@ textarea {
   outline: var(--k-focus);
   outline-offset: calc(var(--k-focus-offset) * -1);
 }
-.k-seclist-title {
+.k-seclist-title,
+.k-seclist-sizer-title {
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+/* SectionList sizeFor: rows that give the list their width and nothing else (no height, never
+   seen, never hit) */
+.k-seclist-sizer {
+  display: flex;
+  flex-direction: column;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+}
+.k-seclist-sizer-item {
+  height: 0;
 }
 
 /* ---------- CardPicker ---------- */

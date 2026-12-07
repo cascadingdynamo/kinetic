@@ -240,6 +240,7 @@
   /* the least the Settings dialog's section list and label column narrow to in a small window */
   --k-settings-nav-w-narrow: 128px;
   --k-settings-label-w-narrow: 96px;
+  --k-settings-slider-min-w: 64px; /* the least a settings row's slider shrinks to (a long label beside it) */
   /* the kit CardPicker (New Project's templates): one card size at any count */
   --k-cardpicker-card-h: 92px; /* a card: its shape over its name */
   --k-cardpicker-thumb-h: 48px; /* the room a card's shape is drawn in */
