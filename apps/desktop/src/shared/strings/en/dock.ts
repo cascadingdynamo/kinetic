@@ -4,9 +4,9 @@ import type { StringEntry } from "../types.js";
 export const dock = {
   // The dock: layout presets and the Compact suggestion (shell/Dock.tsx)
   "layout.compact.suggest": {
-    text: "The Compact layout fits this window better",
+    text: "This window is under {width, number} px wide; Compact fits it",
     slot: "toast",
-    note: "Toast, once per run, when a project is open and the window is narrow. Compact is a layout preset's name.",
+    note: "Toast, once per run, when a project is open and the window is narrow. {width}: the width below which it is suggested. Compact is a layout preset's name; the toast's buttons apply it or stop asking.",
   },
   "layout.compact.use": {
     text: "Use Compact",
@@ -70,12 +70,12 @@ export const dock = {
   },
   // Reloads and problems of the open project (project.ts, store.ts)
   "project.reload.gone": {
-    text: "Project folder is gone, showing the last good version",
+    text: "Project folder is missing; showing it as last loaded",
     slot: "toast",
     note: "Error toast when the open project's folder was deleted or moved; the window keeps showing the last version that loaded.",
   },
   "project.reload.errors": {
-    text: "Project has errors, showing the last good version",
+    text: "project.json has errors; showing the last version without errors",
     slot: "toast",
     note: "Error toast when a change on disk broke the project; the window keeps showing the last version that loaded. Live Checks lists the errors.",
   },
@@ -105,7 +105,7 @@ export const dock = {
     note: "Error toast when the system's folder picker (Open Project…) couldn't be shown.",
   },
   "project.problem.gone": {
-    text: "Project folder is gone.",
+    text: "Project folder is missing.",
     slot: "errorWhat",
     note: "Live Checks error when the open project's folder was deleted or moved.",
   },

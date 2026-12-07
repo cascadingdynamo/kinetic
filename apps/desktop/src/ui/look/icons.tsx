@@ -322,7 +322,7 @@ export function PersonIcon({ size }: IconProps) {
   );
 }
 
-/** Made by an AI agent (a History row, Undo Others' Change): a four-point spark. */
+/** Made by an AI agent (a History row, Undo Agent Change): a four-point spark. */
 export function AgentIcon({ size }: IconProps) {
   return (
     <Svg size={size}>

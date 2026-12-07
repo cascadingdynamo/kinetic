@@ -6,8 +6,8 @@
  *   (Cancel, Escape, the X). For anything that is not an undoable edit (Reset All, an import,
  *   files, snapshots). It has no `askSetting`: it always asks (a type test pins that).
  * - `ask({ title, body?, action, cancel })` answers "action", "cancel" (the safe button) or
- *   "dismiss" (Escape, the X): for a question whose safe button is itself a choice ("Keep
- *   Theirs"), where closing it must mean "not now".
+ *   "dismiss" (Escape, the X): for a question whose safe button is itself a choice ("Undo
+ *   Unsaved Change", the Retry question's), where closing it must mean "not now".
  * - `confirmEdit({ ..., edit, askSetting? })`: the confirmed thing is an edit that goes through
  *   the undo history, so Ctrl+Z takes it back. `edit` is the history's own `OperationCall`, which
  *   `confirmEdit` applies with `applyOp` when confirmed: nothing else can be passed, so an edit

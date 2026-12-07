@@ -56,7 +56,9 @@ export function PreviewPanel() {
 function PreviewBody({ full }: { full: boolean }) {
   const { width, height } = useVideoSize();
   const zoom = useStore((s) => s.view.zoom);
-  const { error } = usePreviewUi();
+  const { error, errorFrame } = usePreviewUi();
+  const failed =
+    errorFrame === null ? t("preview.loadFailed") : t("preview.drawFailed", { frame: errorFrame });
   const readOnly = useStore((s) => s.project?.load.readOnly);
   const canvas = useRef<HTMLCanvasElement>(null);
 
@@ -122,7 +124,7 @@ function PreviewBody({ full }: { full: boolean }) {
               tone="bad"
               icon={<ErrorIcon />}
               live={false}
-              text={{ what: t("preview.drawFailed"), fix: userText(error) }}
+              text={{ what: failed, fix: userText(error) }}
             />
           </div>
         )}
@@ -130,7 +132,7 @@ function PreviewBody({ full }: { full: boolean }) {
             text is noticed. */}
         <Announce>
           {error
-            ? t("app.error.toast", { what: t("preview.drawFailed"), fix: userText(error) })
+            ? t("app.error.toast", { what: failed, fix: userText(error) })
             : readOnly === "newer-version"
               ? projectWriteText(READ_ONLY)
               : ""}

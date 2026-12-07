@@ -920,7 +920,7 @@ describe("settings dialog", () => {
         await pickMore(app, "Import Settings");
         await until(
           app,
-          "document.querySelector('[data-settings-said=done]')?.textContent?.startsWith('Nothing to import: these settings already match')",
+          "document.querySelector('[data-settings-said=done]')?.textContent?.startsWith('Nothing to import: your settings already match the file')",
         );
         expect(await app.ui(NOT_ASKING)).toBe(true);
         expect(await app.ui("!!document.querySelector('[data-settings-undo]')")).toBe(false);
@@ -1494,8 +1494,8 @@ describe("the language (plan Task 8)", () => {
     const dir = profile({ [LANGUAGE]: "xx", "kinetic.appearance.uiScale": "huge" });
     try {
       app = await launchApp({ size: [1280, 800], userDataDir: dir, localesDir: LOCALES });
-      await until(app, `${toasts("Xx: sömé séttîngs wéré ünüsàblé")} === 1`);
-      expect(await app.ui(toasts("Some settings had unusable values"))).toBe(0);
+      await until(app, `${toasts("Xx: 1 séttîngs wéré ünüsàblé")} === 1`);
+      expect(await app.ui(toasts("1 setting had an unusable value; it uses its default"))).toBe(0);
     } finally {
       await app?.quit();
       app = undefined;

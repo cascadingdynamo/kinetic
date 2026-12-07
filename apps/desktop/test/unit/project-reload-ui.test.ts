@@ -52,7 +52,7 @@ describe("a reload that worked: no toast, Output says what changed (E22)", () =>
 describe("reloadToast: only a failure is said", () => {
   it("a broken change says the last good version is showing", () => {
     expect(reloadToast(payload({ load: null, problems: [bad] }))).toEqual({
-      text: "Project has errors, showing the last good version",
+      text: "project.json has errors; showing the last version without errors",
       tone: "bad",
     });
   });
@@ -61,7 +61,7 @@ describe("reloadToast: only a failure is said", () => {
   });
   it("folder gone and open", () => {
     expect(reloadToast(payload({ load: null, reason: "gone" }))?.text).toBe(
-      "Project folder is gone, showing the last good version",
+      "Project folder is missing; showing it as last loaded",
     );
     expect(reloadToast(payload({ reason: "open" }))).toBeNull();
   });
@@ -157,7 +157,7 @@ describe("openFailureText", () => {
     });
     expect(openFailureText("/u/Promo", "errors")).toEqual({
       what,
-      fix: "Fix the errors that Output lists.",
+      fix: "Fix the errors listed in Output.",
     });
     expect(openFailureText("/u/Promo", undefined)).toEqual({ what });
   });

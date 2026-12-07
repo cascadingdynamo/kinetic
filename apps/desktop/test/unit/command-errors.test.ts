@@ -71,7 +71,9 @@ describe("installCommandErrorReporter", () => {
     expect(listOutput()).toHaveLength(0);
     const toasts = useStore.getState().toasts;
     expect(toasts).toHaveLength(1);
-    expect(toasts[0]?.text).toBe("Internal error. Details are in the diagnostics folder.");
+    expect(toasts[0]?.text).toBe(
+      "Internal error. Choose “Show Diagnostics Folder” for the details.",
+    );
     expect(toasts[0]?.actions?.map((a) => a.label)).toContain("Show Diagnostics Folder");
     expect(sent).toHaveLength(2);
     expect(sent[0]).toMatchObject({

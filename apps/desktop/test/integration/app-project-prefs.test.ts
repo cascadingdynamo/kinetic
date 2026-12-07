@@ -80,8 +80,8 @@ describe("project prefs, Undo and Redo", () => {
     expect(items.map(([label]) => label)).toEqual([
       "Undo",
       "Redo",
-      "Undo Others' Change",
-      "Redo Others' Change",
+      "Undo Agent Change",
+      "Redo Agent Change",
       "Split Clips at Playhead",
       "Delete Clips",
       "Trim Start to Playhead",

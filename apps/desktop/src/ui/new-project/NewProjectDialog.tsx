@@ -228,7 +228,7 @@ export function NewProjectDialog({ open }: { open: boolean }) {
               <Notice
                 tone="bad"
                 icon={<ErrorIcon />}
-                text={{ what: reasonMessage(failed) }}
+                text={{ what: reasonMessage(failed, form?.name.trim() ?? "") }}
                 live={false}
                 truncate
                 cutTip
@@ -260,7 +260,7 @@ export function NewProjectDialog({ open }: { open: boolean }) {
         />
       )}
       <Announce urgent nth={failures}>
-        {failed ? reasonMessage(failed) : ""}
+        {failed ? reasonMessage(failed, form?.name.trim() ?? "") : ""}
       </Announce>
     </Dialog>
   );

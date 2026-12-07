@@ -49,7 +49,7 @@ export const safeZones = {
     note: "Tooltip beside the Crop Marks item of the Safe Zones menu.",
   },
   "safeZones.optional.hint": {
-    text: "Hatch areas that only sometimes cover the video.",
+    text: "Also hatch areas the chosen app covers only in some states, such as a shop sticker or a taller caption.",
     slot: "description",
     note: "Tooltip beside the Show Optional Areas item of the Safe Zones menu.",
   },
