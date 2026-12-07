@@ -22,6 +22,8 @@ afterEach(async () => {
 
 const STORE = "window.__kineticPreview.store.getState()";
 const ENTRIES = "window.__kineticTest.history.entries().length";
+/** The bad toasts' text (a write that failed): the layout hint's toast may show beside them. */
+const BAD_TOASTS = `${STORE}.toasts.filter((t) => t.tone === "bad").map((t) => t.text)`;
 const TL = '[data-panel-body="timeline"]';
 const DOC = `${STORE}.project.load.project`;
 
@@ -169,7 +171,7 @@ describe("Timeline edits", () => {
     await a.whenSettled();
     expect(await clipOf(a, 1, 0)).toMatchObject({ id: "d", from: 40 });
     expect(await a.ui(ENTRIES)).toBe(0);
-    expect(await a.ui(`${STORE}.toasts.length`)).toBe(0);
+    expect(await a.ui(BAD_TOASTS)).toEqual([]);
   });
 
   it("a lost pointer (pointercancel) mid-drag writes nothing", async () => {
@@ -202,7 +204,7 @@ describe("Timeline edits", () => {
     await a.whenSettled();
     expect(await a.ui(`${DOC}.tracks[1].clips.length`)).toBe(0);
     expect(await a.ui(ENTRIES)).toBe(1);
-    expect(await a.ui(`${STORE}.toasts.length`)).toBe(0);
+    expect(await a.ui(BAD_TOASTS)).toEqual([]);
     await undo(a);
     await a.waitFor(`${DOC}.tracks[1].clips[0]?.from === 40`);
   });
