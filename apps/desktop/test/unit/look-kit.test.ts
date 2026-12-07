@@ -817,6 +817,8 @@ const KIT_CLASS_OPT_OUTS: Record<string, OptOut> = {};
 const KIT_CSS_OPT_OUTS: Record<string, OptOut> = {
   "layout/layout.css: body.k-dragging, body.k-dragging *":
     "a drag locks the cursor and text selection over the whole window, whatever is under the pointer",
+  'shell/shell.css: .k-app[aria-busy="true"], .k-app[aria-busy="true"] *':
+    "an undo still planning (historyBusy) shows the progress cursor over the whole window, whatever is under the pointer, as a drag locks it",
   "shell/shell.css: .k-status-slot > *":
     "a slot hosts any extension's status component and keeps it flush with the bar's height",
   "output/output.css: .k-output-row > .k-tip-anchor":

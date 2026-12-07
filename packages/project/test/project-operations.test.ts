@@ -529,6 +529,7 @@ const LOCKED_CALLS: Record<string, unknown> = {
     restore: [{ target: { clip: "c3" }, members: [{ name: "name", value: "x", index: 0 }] }],
   },
   restoreTiming: { values: [{ clip: "c3", path: ["from"], value: 1 }] },
+  restoreValues: { values: [{ clip: "c3", path: ["props", "size"], value: 1 }] },
 };
 
 /** Operations that change a locked track's clips on purpose: a frame rate change keeps every clip
@@ -617,6 +618,8 @@ const INTERNAL: Record<string, string> = {
   restoreRemoved:
     "the undo of a removal that took muted checks with the clips; puts whole clips and the checks back",
   restoreTiming: "the undo of a frame rate change: the settings and every clip as they were",
+  restoreValues:
+    "the undo of an agent's save from another process, worked out value by value from the two documents (#282)",
   restoreAsset: "the undo of removeAsset; may put back a path the file already held (#206)",
   restorePref:
     "the undo of setProjectPref where a setProjectPref would not give the document back exactly (#261)",

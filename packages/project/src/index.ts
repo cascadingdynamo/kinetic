@@ -126,6 +126,7 @@ export {
   type RestoreRemovedPayload,
   type RestoreTimingPayload,
   type RestoreValuePayload,
+  type RestoreValuesPayload,
   reasonText,
   recordingContext,
   refusalLint,
@@ -145,6 +146,7 @@ export {
   restoreTiming,
   restoreTimingCall,
   restoreValue,
+  restoreValues,
   type SetAnimatedPayload,
   type SetAudioClipPayload,
   type SetClipGroupPayload,
@@ -176,6 +178,7 @@ export {
   updateSettings,
   VERIFY_KINDS,
   type VerifyKind,
+  valueUndoCall,
 } from "./operations/index.js";
 export { type AboutRun, runAbout } from "./operations/run-about.js";
 export { valuePathProblem } from "./operations/values.js";
@@ -210,6 +213,27 @@ export {
   type VisualTrack,
 } from "./schema.js";
 export { serializeProject } from "./serialize.js";
+export {
+  moveStartsBy,
+  movesOnly,
+  REBASE,
+  rebaseCalls,
+  shiftValueAt,
+  TAKES_CLIPS_OUT,
+  unfollowableClips,
+} from "./shift.js";
 export { diffDocuments, MAX_EDITS_PER_VALUE } from "./text-diff.js";
-export { MAX_TOUCHED, type Touched, touchedValues, touchesOverlap, undoReach } from "./touched.js";
+export {
+  clashesWith,
+  isShiftMarker,
+  MAX_TOUCHED,
+  mergeTouched,
+  SHIFT,
+  shiftsOf,
+  startShifts,
+  type Touched,
+  touchedValues,
+  touchesOverlap,
+  undoReach,
+} from "./touched.js";
 export { validateProject } from "./validate.js";

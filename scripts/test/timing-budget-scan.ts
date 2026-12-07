@@ -464,13 +464,22 @@ export function scanTimingBudgets(src: string): number[] {
 }
 
 /** `file:line: code` for each unmarked wall-clock comparison in `files`. */
+/** Each source's scan, by its text: the guard's tests check the whole repo several times over
+    with one file changed, and a full scan takes seconds (on a busy machine past the unit tests'
+    time limit). The scan is pure, so a text scanned once needs no second scan. */
+const scanned = new Map<string, number[]>();
+
 export function checkTimingBudgets(files: Record<string, string>): string[] {
   const out: string[] = [];
   for (const [file, src] of Object.entries(files)) {
     if (!isTimedFile(file)) continue;
     const lines = src.split("\n");
-    for (const n of scanTimingBudgets(src))
-      out.push(`${file}:${n}: ${(lines[n - 1] ?? "").trim()}`);
+    let found = scanned.get(src);
+    if (!found) {
+      found = scanTimingBudgets(src);
+      scanned.set(src, found);
+    }
+    for (const n of found) out.push(`${file}:${n}: ${(lines[n - 1] ?? "").trim()}`);
   }
   return out;
 }

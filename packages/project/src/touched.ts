@@ -13,6 +13,7 @@
  * named by file (`{ file }`); the Code panel's entries use that form.
  */
 import { FRAME_FIELD_PATHS, FRAME_PROP_PATHS } from "./frame-values.js";
+import { eachKeyed } from "./operations/clips.js";
 import type { ProjectDoc } from "./operations/types.js";
 
 export type Touched = { clip?: string; path: string[] } | { file: string };
@@ -169,7 +170,178 @@ function diffTracks(a: Obj[], b: Obj[], ia: string[], ib: string[], out: Out): v
  */
 export function touchedValues(before: ProjectDoc, after: ProjectDoc): Touched[] {
   const out = changedValues(before, after);
-  return out.length > MAX_TOUCHED ? [{ path: [] }] : out;
+  if (out.length > MAX_TOUCHED) return [{ path: [] }];
+  return out.length === 0 ? out : [...out, ...shiftMarkers(before, after)];
+}
+
+// ---- whole-clip moves (#282) ----
+
+/**
+ * The name of a whole-clip move among the values a change touched: `{ clip, path: ["#shift",
+ * "<d>"] }`, beside the clip's `from` and key frames it changed. It says the change moved that
+ * clip's start and every key it has by the same d frames, its length and content time unchanged:
+ * the transform moveClip makes. An undo of an earlier change follows it (its calls rebased by d,
+ * `shift.ts`) instead of asking (`clashesWith`).
+ */
+export const SHIFT = "#shift";
+
+export const isShiftMarker = (t: Touched): boolean => !isFile(t) && t.path[0] === SHIFT;
+
+/** The whole-clip moves among `touched`, by clip: their frames added up (two nudges, one entry). */
+export function shiftsOf(touched: readonly Touched[]): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const t of touched) {
+    if (isFile(t) || t.clip === undefined || t.path[0] !== SHIFT) continue;
+    const d = Number(t.path[1]);
+    if (Number.isInteger(d)) out.set(t.clip, (out.get(t.clip) ?? 0) + d);
+  }
+  for (const [c, d] of out) if (d === 0) out.delete(c);
+  return out;
+}
+
+/** Each key of the clip by id, with its frame; null when a key has no id (it can't be followed). */
+function keyFrames(clip: Obj): Map<string, unknown> | null {
+  const out = new Map<string, unknown>();
+  let ok = true;
+  eachKeyed(clip, (v) => {
+    for (const k of v.keyframes) {
+      if (typeof k.id !== "string") ok = false;
+      else out.set(k.id, k.frame);
+    }
+  });
+  return ok ? out : null;
+}
+
+/** The clip's members a move never changes: a change to one is not a move. */
+const KEPT_BY_MOVE = ["duration", "offset", "contentLength"] as const;
+
+/**
+ * How many frames `b` is `a` moved whole (start and every key it has on both sides, by the same
+ * whole number, length and content time unchanged); undefined when it is not such a move.
+ */
+function clipShift(a: Obj, b: Obj): number | undefined {
+  if (!Number.isInteger(a.from) || !Number.isInteger(b.from)) return undefined;
+  const d = (b.from as number) - (a.from as number);
+  if (d === 0) return undefined;
+  for (const m of KEPT_BY_MOVE) if (!same(a[m], b[m])) return undefined;
+  const ka = keyFrames(a);
+  const kb = keyFrames(b);
+  if (!ka || !kb) return undefined;
+  for (const [id, f] of ka) {
+    if (!kb.has(id)) continue;
+    const g = kb.get(id);
+    if (typeof f !== "number" || typeof g !== "number" || g - f !== d) return undefined;
+  }
+  return d;
+}
+
+function clipsById(doc: ProjectDoc): Map<string, Obj> {
+  const out = new Map<string, Obj>();
+  for (const t of Array.isArray(doc.tracks) ? doc.tracks : [])
+    if (isObj(t) && Array.isArray(t.clips))
+      for (const c of t.clips) if (isObj(c) && typeof c.id === "string") out.set(c.id, c);
+  return out;
+}
+
+const fpsOf = (doc: ProjectDoc): unknown => (isObj(doc.settings) ? doc.settings.fps : undefined);
+
+/** A marker for each clip `after` holds moved whole from `before`; none across a rate change
+    (it retimes every frame by a factor: never a move). */
+function shiftMarkers(before: ProjectDoc, after: ProjectDoc): Touched[] {
+  if (!same(fpsOf(before), fpsOf(after))) return [];
+  const was = clipsById(before);
+  const out: Touched[] = [];
+  for (const [id, b] of clipsById(after)) {
+    const a = was.get(id);
+    if (a === undefined || a === b) continue;
+    const d = clipShift(a, b);
+    if (d !== undefined) out.push({ clip: id, path: [SHIFT, String(d)] });
+  }
+  return out;
+}
+
+/** A key's frame inside a clip, where a whole-clip move changes it (moveClip's keyed values). */
+function isKeyFrameLeaf(p: readonly string[]): boolean {
+  const base =
+    p[0] === "props" || p[0] === "transform"
+      ? 2
+      : p[0] === "modifiers" && p[2] === "props"
+        ? 4
+        : -1;
+  return base > 0 && p.length === base + 3 && p[base] === "keyframes" && p[base + 2] === "frame";
+}
+
+/** A value a clip's move made (its start, a key's frame, the marker), when `shifts` moved it. */
+function movedBy(t: Touched, shifts: ReadonlyMap<string, number>): boolean {
+  if (isFile(t) || t.clip === undefined || !shifts.has(t.clip)) return false;
+  const p = t.path;
+  return p[0] === SHIFT || (p.length === 1 && p[0] === "from") || isKeyFrameLeaf(p);
+}
+
+/**
+ * Whether flipping a change whose reach is `reach` would take back part of a later change that
+ * touched `later`: a value of one overlaps a value of the other (`touchesOverlap`), except a
+ * value the later change's whole-clip move made, met by a value of that very clip (never "any
+ * clip" or the whole project). Those the flip follows instead, its calls moved by the same
+ * frames (`rebaseCalls`, which may still refuse). A whole clip (added, taken out: `path: []`) and
+ * a clip's place never pass: the move goes with the clip (#282 review I1).
+ *
+ * `carried`: clips the flip's calls move only relative to where they are (`movesOnly`, a whole-
+ * clip move's undo) and that `later` changed under them (another track's undo, made after the
+ * flip's entry yet with the other track's entry older): any value of such a clip passes too but
+ * its whole and its place, since the calls follow its start wherever it went (`moveStartsBy`).
+ */
+export function clashesWith(
+  reach: readonly Touched[],
+  later: readonly Touched[],
+  carried?: ReadonlySet<string>,
+): boolean {
+  const shifts = shiftsOf(later);
+  const passes = (x: Touched, y: Touched): boolean => {
+    if (isFile(x) || isFile(y) || x.clip === undefined || x.clip !== y.clip) return false;
+    if (x.path.length === 0 || y.path.length === 0) return false;
+    if (movedBy(y, shifts)) return true;
+    return carried?.has(y.clip) === true && y.path[0] !== "#place" && x.path[0] !== "#place";
+  };
+  return reach.some((x) => later.some((y) => overlaps(x, y) && !passes(x, y)));
+}
+
+/**
+ * How many frames each clip's start moved from `before` to `after` (clips in both, a whole number
+ * of frames either side), whatever else changed: what a whole-clip move's undo follows under it
+ * (`moveStartsBy`).
+ */
+export function startShifts(before: ProjectDoc, after: ProjectDoc): Map<string, number> {
+  const was = clipsById(before);
+  const out = new Map<string, number>();
+  for (const [id, b] of clipsById(after)) {
+    const a = was.get(id);
+    if (!a || !Number.isInteger(a.from) || !Number.isInteger(b.from)) continue;
+    const d = (b.from as number) - (a.from as number);
+    if (d !== 0) out.set(id, d);
+  }
+  return out;
+}
+
+/**
+ * The values of two changes that become one entry (merged nudges). A clip keeps its move marker
+ * only when no part changed its start or a key's frame without one: a key moved by hand would
+ * otherwise pass as part of the move.
+ */
+export function mergeTouched(a: readonly Touched[], b: readonly Touched[]): Touched[] {
+  const parts = [a, b].map((t) => ({ t, shifts: shiftsOf(t) }));
+  const drop = new Set<string>();
+  for (const { shifts } of parts)
+    for (const c of shifts.keys())
+      for (const other of parts)
+        if (
+          !other.shifts.has(c) &&
+          other.t.some((t) => movedBy(t, new Map([[c, 1]])) && !isShiftMarker(t))
+        )
+          drop.add(c);
+  return [...a, ...b].filter(
+    (t) => !(isShiftMarker(t) && !isFile(t) && t.clip !== undefined && drop.has(t.clip)),
+  );
 }
 
 /**
@@ -257,7 +429,8 @@ export function touchesOverlap(a: readonly Touched[], b: readonly Touched[]): bo
  * What running `calls` (an entry's undo, or while undone its redo) puts back whole, beyond the
  * values it names leaf by leaf: a restored value at its path (`restoreValue` writes the whole
  * value there, every key of an animated prop or every member of an object), every frame value
- * of the project for a frame rate change's undo or redo (`restoreTiming`), each asset `restoreAsset` puts back, each clip a
+ * of the project for a frame rate change's undo or redo (`restoreTiming`), each value a
+ * `restoreValues` puts back, a moved clip's place (`moveClip` names its track, `moveClips` its places), each asset `restoreAsset` puts back, each clip a
  * `replaceClips` takes out or puts in (also inside a `restoreRemoved`, which puts the project's
  * `checks` back whole), each member a `restoreMembers` puts back, a pref, and the
  * whole project for a whole document (`replaceDocument`). A later change to anything here is
@@ -299,6 +472,28 @@ export function undoReach(calls: readonly { type: string; payload: unknown }[]):
             if (isObj(m) && typeof m.name === "string")
               out.push({ ...at, path: [...at.path, m.name] });
         }
+        break;
+      case "restoreValues":
+        for (const v of Array.isArray(p.values) ? p.values : [])
+          if (isObj(v) && Array.isArray(v.path))
+            out.push(
+              typeof v.clip === "string"
+                ? { clip: v.clip, path: v.path.map(String) }
+                : { path: v.path.map(String) },
+            );
+        break;
+      case "moveClip":
+        // it always names the clip's track: one moved to another track since goes back (#282)
+        if (typeof p.clip === "string" && typeof p.track === "string")
+          out.push({ clip: p.clip, path: ["#place"] });
+        break;
+      case "moveClips":
+        // its places (an undo's always has them) are places in the tracks its clips were on:
+        // one moved to another track since would be put at a place meant for another track
+        // (and moved relative to it), so it asks, as moveClip's track does (#282)
+        if (Array.isArray(p.indexes) && Array.isArray(p.clips))
+          for (const id of p.clips)
+            if (typeof id === "string") out.push({ clip: id, path: ["#place"] });
         break;
       case "restoreTiming":
         for (const v of Array.isArray(p.values) ? p.values : [])
