@@ -1152,6 +1152,18 @@ describe("Keyframes in the Inspector", () => {
       keyframes: [expect.objectContaining({ frame: 370, value: Number(x0) })],
     });
     await shot(a, "keybutton-on-key.png");
+    // each of the three buttons is a target at least 24×24 px (WCAG 2.2 2.5.8, owner 2026-12-07),
+    // whatever the size of what it draws
+    expect(
+      await a.ui(`[...${row("X")}.querySelectorAll(".k-keybutton button")].map((b) => {
+        const r = b.getBoundingClientRect();
+        return [b.getAttribute("aria-label"), r.width >= 24 && r.height >= 24];
+      })`),
+    ).toEqual([
+      ["Previous Keyframe", true],
+      ["Keyframe", true],
+      ["Next Keyframe", true],
+    ]);
 
     // between keys (after the only one here): typing a value adds a key at the playhead
     await at(a, 400);

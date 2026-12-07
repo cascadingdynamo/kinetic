@@ -13,7 +13,7 @@
 import type { OperationCall, Problem } from "@kinetic/project";
 import { type CSSProperties, type ReactNode, useId, useRef, useState } from "react";
 import { t, userText } from "../../../shared/strings/index.js";
-import { editValue, type ValueInterp } from "../../editing/edit-value.js";
+import { editValue } from "../../editing/edit-value.js";
 import type { ApiPropDef } from "../../extension-api/index.js";
 import { AlertIcon, ErrorIcon, MoreIcon, PlusIcon } from "../../look/icons.js";
 import { Badge } from "../../look/kit/Badge.js";
@@ -44,7 +44,6 @@ import {
   mergeKey,
   NUMBER_CHARS,
   nextShown,
-  type SelectedClip,
   shared,
   shownDecimals,
   shownUnit,
@@ -81,6 +80,10 @@ export function FindingSlot({ findings }: { findings: readonly Problem[] }) {
     </span>
   );
 }
+
+/** A row's classes: with a name column of its own or not, with the keyframe column or not. */
+const rowClass = (named: boolean, bare: boolean): string =>
+  `k-insp-row${named ? " k-insp-row--named" : ""}${bare ? " k-insp-row--bare" : ""}`;
 
 /** A row's name: fixed width, an ellipsis when cut, its words and description in the tooltip. */
 function NameCell({ id, name, tip }: { id: string; name: Text<"label">; tip?: Text<"tooltip"> }) {
@@ -160,6 +163,7 @@ export function NumberRow({
   error,
   findings,
   keys,
+  bare = false,
   onFocus,
   callsFor,
 }: {
@@ -188,6 +192,8 @@ export function NumberRow({
   findings: readonly Problem[];
   /** The row's keyframe control (`KeyCell`); none: its room, kept. */
   keys?: ReactNode;
+  /** A member of an object or a list item (never keyframed on its own): no keyframe column. */
+  bare?: boolean;
   /** The row took the focus. */
   onFocus?: () => void;
   /** The calls that give each clip its new shown value (`next`, in `values`' order). */
@@ -207,7 +213,7 @@ export function NumberRow({
       : t("inspector.number.fixOpen");
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: hears its own controls' focus (focusin), adds no interaction
-    <div className="k-insp-row" onFocus={onFocus}>
+    <div className={rowClass(false, bare)} onFocus={onFocus}>
       <InlineNumber
         className="k-insp-number"
         name={name}
@@ -230,7 +236,7 @@ export function NumberRow({
         onCommit={(n, _via, by) => edit.onCommit(n, by)}
         onGestureEnd={edit.onGestureEnd}
       />
-      {keys ?? <KeySlot />}
+      {bare ? null : (keys ?? <KeySlot />)}
       <FindingSlot findings={findings} />
     </div>
   );
@@ -242,11 +248,14 @@ export function TextRow({
   value,
   mixed = false,
   disabled,
+  bare = false,
   findings,
   callsFor,
 }: {
   name: Text<"label">;
   value: string;
+  /** A member of an object or a list item: no keyframe column. */
+  bare?: boolean;
   /** Several clips with different text: an empty box with the mixed mark; what is typed sets
       them all, and leaving it empty changes nothing. */
   mixed?: boolean;
@@ -261,7 +270,7 @@ export function TextRow({
     setDraft(null);
   };
   return (
-    <div className="k-insp-row k-insp-row--named">
+    <div className={rowClass(true, bare)}>
       <NameCell id={id} name={name} />
       <TextField
         label={name}
@@ -273,7 +282,7 @@ export function TextRow({
         onEnter={write}
         onBlur={write}
       />
-      <KeySlot />
+      {bare ? null : <KeySlot />}
       <FindingSlot findings={findings} />
     </div>
   );
@@ -465,7 +474,14 @@ export function ValueRows({
     (_next: string, part: ColorPart) => mergeKey(ids, [...prop, ...member], part),
   );
 
-  const keys = keyable ? <KeyCell ctx={ctx} path={prop} interp={kind} name={name} /> : <KeySlot />;
+  // an object's member or a list's item is never keyframed on its own: its rows, indented
+  // already, give the keyframe column's room to their names
+  const bare = member.length > 0;
+  const keys = bare ? null : keyable ? (
+    <KeyCell ctx={ctx} path={prop} interp={kind} name={name} />
+  ) : (
+    <KeySlot />
+  );
   const focus = () => ctx.focus(prop);
 
   if (kindOf === "list")
@@ -523,6 +539,7 @@ export function ValueRows({
         merge={merge}
         findings={findings}
         keys={keys}
+        bare={bare}
         onFocus={focus}
         callsFor={(next) =>
           callsEach(next.map((n) => (def.kind === "int" ? Math.round(n / factor) : n / factor)))
@@ -538,6 +555,7 @@ export function ValueRows({
         value={String(values[0] ?? "")}
         mixed={shared(values).mixed}
         disabled={locked}
+        bare={bare}
         findings={findings}
         callsFor={calls}
       />
@@ -548,14 +566,14 @@ export function ValueRows({
   // a colour field has its own name column
   return kindOf === "color" ? (
     // biome-ignore lint/a11y/noStaticElementInteractions: hears its own controls' focus (focusin), adds no interaction
-    <div className="k-insp-row" onFocus={focus}>
+    <div className={rowClass(false, bare)} onFocus={focus}>
       {body}
       {keys}
       <FindingSlot findings={findings} />
     </div>
   ) : (
     // biome-ignore lint/a11y/noStaticElementInteractions: hears its own controls' focus (focusin), adds no interaction
-    <div className="k-insp-row k-insp-row--named" onFocus={focus}>
+    <div className={rowClass(true, bare)} onFocus={focus}>
       <NameCell id={nameId} name={name} {...(tip ? { tip } : {})} />
       {body}
       {keys}
