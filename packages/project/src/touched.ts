@@ -258,7 +258,8 @@ export function touchesOverlap(a: readonly Touched[], b: readonly Touched[]): bo
  * values it names leaf by leaf: a restored value at its path (`restoreValue` writes the whole
  * value there, every key of an animated prop or every member of an object), every frame value
  * of the project for a frame rate change's undo or redo (`restoreTiming`), each asset `restoreAsset` puts back, each clip a
- * `replaceClips` takes out or puts in, each member a `restoreMembers` puts back, a pref, and the
+ * `replaceClips` takes out or puts in (also inside a `restoreRemoved`, which puts the project's
+ * `checks` back whole), each member a `restoreMembers` puts back, a pref, and the
  * whole project for a whole document (`replaceDocument`). A later change to anything here is
  * taken back by running them, so the history asks first (plan Task 18, fix round 1). Calls of
  * other operations reach what their change touched, which the entry already names.
@@ -284,6 +285,11 @@ export function undoReach(calls: readonly { type: string; payload: unknown }[]):
         for (const id of ids) if (typeof id === "string") out.push({ clip: id, path: [] });
         break;
       }
+      case "restoreRemoved":
+        // the clips its call puts back, and the project's checks member whole
+        if (isObj(p.call)) out.push(...undoReach([p.call as { type: string; payload: unknown }]));
+        out.push({ path: ["checks"] });
+        break;
       case "restoreMembers":
         for (const r of Array.isArray(p.restore) ? p.restore : []) {
           if (!isObj(r)) continue;

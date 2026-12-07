@@ -460,6 +460,10 @@ const LOCKED_CALLS: Record<string, unknown> = {
   trimClip: { clip: "c3", edge: "end", frame: 20 },
   splitClip: { clip: "c3", at: 10 },
   replaceClips: { remove: ["c3"], put: [] },
+  restoreRemoved: {
+    call: { type: "addClip", payload: { track: "t2", clip: clip("c9", 40, 5) } },
+    checks: [],
+  },
   setProp: { clip: "c3", path: ["props", "size"], value: 1 },
   setKeyframe: { clip: "c3", path: ["transform", "x"], key: "k9", frame: 0, value: 3 },
   removeKeyframe: { clip: "c3", path: ["transform", "x"], key: "k9" },
@@ -552,6 +556,8 @@ const INTERNAL: Record<string, string> = {
   replaceClips: "the undo of splits and other changes to several clips; puts whole clips back",
   restoreValue: "the undo of the value operations; checks no prop definition",
   restoreMembers: "the undo of the meta, modifier, settings and check operations",
+  restoreRemoved:
+    "the undo of a removal that took muted checks with the clips; puts whole clips and the checks back",
   restoreTiming: "the undo of a frame rate change: the settings and every clip as they were",
   restoreAsset: "the undo of removeAsset; may put back a path the file already held (#206)",
   restorePref:

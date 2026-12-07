@@ -1,6 +1,7 @@
 import { z } from "zod";
+import { withCheckList } from "./clip-mutes.js";
 import { idField } from "./clips.js";
-import { restoreMembersCall, withMembers } from "./members.js";
+import { restoreMembersCall } from "./members.js";
 import { isEntry, mutedOf } from "./mute-check.js";
 import type { Operation } from "./types.js";
 
@@ -46,12 +47,7 @@ export const unmuteCheck: Operation<UnmuteCheckPayload> = {
   apply(doc, p) {
     const { checks, muted } = mutedOf(doc) as Exclude<ReturnType<typeof mutedOf>, string>;
     const left = muted.filter((x) => !isEntry(x, p.check, p.clip));
-    const next = withMembers(checks, [
-      { name: "muted", value: left.length > 0 ? left : undefined },
-    ]);
-    return withMembers(doc, [
-      { name: "checks", value: Object.keys(next).length > 0 ? next : undefined },
-    ]);
+    return withCheckList(doc, checks, "muted", left);
   },
 
   invert(before) {

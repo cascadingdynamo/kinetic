@@ -17,6 +17,7 @@ import { replaceDocument } from "./replace-document.js";
 import { restoreAsset } from "./restore-asset.js";
 import { restoreMembers } from "./restore-members.js";
 import { restorePref } from "./restore-pref.js";
+import { restoreRemoved } from "./restore-removed.js";
 import { restoreTiming } from "./restore-timing.js";
 import { restoreValue } from "./restore-value.js";
 import { setAnimated } from "./set-animated.js";
@@ -44,6 +45,7 @@ const operations = new Map<string, Operation<unknown>>(
     trimClip,
     splitClip,
     replaceClips,
+    restoreRemoved,
     setProp,
     setKeyframe,
     removeKeyframe,

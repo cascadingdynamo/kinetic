@@ -12,7 +12,7 @@ Every change to a project's project.json is an operation: a call `{ "type": ...,
 - Asset paths are relative to the project folder, with "/" between folders.
 - The result must not have a validation error the project didn't have, and the change must be one Kinetic can undo; otherwise nothing changes and the reason says why.
 - A batch is all or nothing: if one call is refused, none is applied, and the reason starts `Change <n> of <total> (<type>):`.
-- Internal operations (`restorePref`, `replaceClips`, `restoreValue`, `restoreMembers`, `restoreAsset`, `restoreTiming`, `replaceDocument`) are the app's own undo steps and outside edits: they are refused by `kinetic apply` and never offered to agents or extensions.
+- Internal operations (`restorePref`, `replaceClips`, `restoreRemoved`, `restoreValue`, `restoreMembers`, `restoreAsset`, `restoreTiming`, `replaceDocument`) are the app's own undo steps and outside edits: they are refused by `kinetic apply` and never offered to agents or extensions.
 
 ## The example project
 
@@ -211,7 +211,7 @@ Refused, for example, when:
 
 ## removeClip
 
-Removes a clip. Undo puts it back, at the same place, with the same ids.
+Removes a clip and the checks muted for it. Undo puts both back, at the same place, with the same ids.
 
 When to use it: To take a clip out. To hide it but keep it use setClipMeta with enabled false.
 
@@ -482,7 +482,7 @@ Refused, for example, when:
 
 ## removeTrack
 
-Removes a track with its clips. Undo puts it back.
+Removes a track with its clips and the checks muted for them. Undo puts it all back.
 
 When to use it: To remove a track and every clip on it. To hide it but keep it use setTrackMeta with hidden.
 
