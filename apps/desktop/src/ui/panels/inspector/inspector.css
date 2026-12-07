@@ -128,11 +128,12 @@
   display: flex;
 }
 
-/* the colour label row (Task 37): a swatch of the chosen hue, then the list; the swatch keeps its
+/* the colour label row (Task 37): the list in the value column (lined up with the other fields),
+   then a swatch of the chosen hue; the swatch keeps its
    room with no label (an outline only), so choosing one moves nothing */
 .k-insp-color {
   display: grid;
-  grid-template-columns: var(--k-icon) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) var(--k-icon);
   align-items: center;
   gap: var(--k-space-2);
   min-width: 0;

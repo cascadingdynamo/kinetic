@@ -314,7 +314,7 @@ export function ChoiceRow({
 }
 
 /**
- * The clip's colour label (Task 37): None or a label of the project's list, by name, after a
+ * The clip's colour label (Task 37): None or a label of the project's list, by name, then a
  * swatch of the chosen hue (the picture; the list holds the words). Several clips with different
  * labels show the mixed mark and an empty swatch; a choice sets them all.
  */
@@ -336,6 +336,14 @@ export function ColorLabelRow({
     <div className="k-insp-row k-insp-row--named">
       <NameCell id={id} name={name} />
       <span className="k-insp-color">
+        <Select
+          label={name}
+          labelledBy={id}
+          value={s.label ?? none}
+          mixed={s.mixed}
+          options={options}
+          onChange={(v) => commitCalls(labelCalls(clips, v === none ? null : (v as ClipLabel)))}
+        />
         <span
           className="k-insp-swatch"
           aria-hidden="true"
@@ -344,14 +352,6 @@ export function ColorLabelRow({
               ? ({ "--k-insp-swatch": `var(--k-label-${s.label})` } as CSSProperties)
               : undefined
           }
-        />
-        <Select
-          label={name}
-          labelledBy={id}
-          value={s.label ?? none}
-          mixed={s.mixed}
-          options={options}
-          onChange={(v) => commitCalls(labelCalls(clips, v === none ? null : (v as ClipLabel)))}
         />
       </span>
       <FindingSlot findings={[]} />

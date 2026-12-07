@@ -38,6 +38,7 @@
     "app-shell.test.ts": 257,
     "app-space-rule.test.ts": 104,
     "app-tab-overflow.test.ts": 337,
+    "app-timeline-clip-states.test.ts": 40,
     "app-timeline-edits.test.ts": 40,
     "app-timeline-frames.alone.test.ts": 20,
     "app-timeline.test.ts": 40,
