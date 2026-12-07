@@ -567,6 +567,16 @@ describeOperation(replaceClips, {
       doc,
       payload: { remove: [], put: [{ track: "t1", index: 0, clip: clip("c1", 0, 10) }] },
     },
+    {
+      name: "without an index: a clip with its id keeps its place (an undo following a move)",
+      doc,
+      payload: { remove: [], put: [{ track: "t1", clip: clip("c1", 2, 10) }] },
+    },
+    {
+      name: "without an index: a new clip on a track goes in start order",
+      doc,
+      payload: { remove: ["c1"], put: [{ track: "t1", clip: clip("c9", 100, 5) }] },
+    },
   ],
   refuses: [
     {
@@ -597,6 +607,32 @@ describeOperation(replaceClips, {
       problem: /locked/,
     },
   ],
+});
+
+describe("replaceClips without an index (#282 review I3)", () => {
+  const order = (d: ProjectDoc) =>
+    (d.tracks as { id: string; clips: { id: string }[] }[]).map((t) => t.clips.map((c) => c.id));
+  const put = (p: unknown) => {
+    const r = applyOperation(doc(), { type: "replaceClips", payload: p }, testContext());
+    if ("problem" in r) throw new Error(r.problem);
+    return order(r.doc);
+  };
+  it("puts a clip with its id where it was, a new one in start order", () => {
+    expect(put({ remove: [], put: [{ track: "t1", clip: clip("c1", 2, 10) }] })[0]).toEqual([
+      "c1",
+      "c2",
+    ]);
+    expect(put({ remove: [], put: [{ track: "t1", clip: clip("c9", 40, 10) }] })[0]).toEqual([
+      "c1",
+      "c9",
+      "c2",
+    ]);
+    expect(put({ remove: [], put: [{ track: "t1", clip: clip("c9", 100, 5) }] })[0]).toEqual([
+      "c1",
+      "c2",
+      "c9",
+    ]);
+  });
 });
 
 describe("splitClip keeps the motion", () => {

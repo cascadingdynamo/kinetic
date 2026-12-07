@@ -19,7 +19,10 @@ import { isKeyed, isObj, type Obj, shiftedClip, shiftKeys } from "./operations/c
 import type { OperationCall } from "./operations/types.js";
 
 type Rebase = (p: Obj, clip: string, d: number) => Obj | null;
-type Rule = Rebase | "frameless" | "mention" | "never";
+/** "takesOut": carries no frame, but takes out clips it doesn't name (a track's): it is left as it
+    is, and the history never lets it pass a moved clip, as the clip's whole reach (`path: []`)
+    never passes a move (`clashesWith`). */
+type Rule = Rebase | "frameless" | "takesOut" | "mention" | "never";
 
 /** Where a keyed value sits in a clip, by its path's first names: its length, else -1. */
 function keyedBase(path: readonly string[]): number {
@@ -91,6 +94,15 @@ function mentions(payload: unknown, clip: string): boolean {
   return false;
 }
 
+/** A moveClip payload `d` frames later. Its index goes: the place it named was for the old start,
+    so the call takes the place a move to the new start takes (moveClip's own default; #282 review
+    I3). */
+function shiftedMove(p: Obj, d: number): Obj {
+  if (typeof p.from !== "number" || d === 0) return p;
+  const { index: _, ...rest } = p;
+  return { ...rest, from: p.from + d };
+}
+
 const onClip =
   (fn: (p: Obj, d: number) => Obj | null): Rebase =>
   (p, clip, d) =>
@@ -112,7 +124,7 @@ export const REBASE: Readonly<Record<string, Rule>> = {
       d,
     ),
   })),
-  moveClip: onClip((p, d) => (typeof p.from === "number" ? { ...p, from: p.from + d } : p)),
+  moveClip: onClip((p, d) => shiftedMove(p, d)),
   trimClip: onClip((p, d) => (typeof p.frame === "number" ? { ...p, frame: p.frame + d } : p)),
   restoreMembers: (p, clip, d) => {
     if (!Array.isArray(p.restore)) return p;
@@ -140,11 +152,13 @@ export const REBASE: Readonly<Record<string, Rule>> = {
     if (!Array.isArray(p.put)) return p;
     return {
       ...p,
-      put: p.put.map((x) =>
-        isObj(x) && isObj(x.clip) && x.clip.id === clip
-          ? { ...x, clip: shiftedClip(x.clip, d) }
-          : x,
-      ),
+      // a clip put back at another start takes the place a move there would (`replaceClips`
+      // without an index): the place it had was for its old start (#282 review I3)
+      put: p.put.map((x) => {
+        if (!isObj(x) || !isObj(x.clip) || x.clip.id !== clip) return x;
+        const { index: _, ...rest } = x;
+        return { ...rest, clip: shiftedClip(x.clip, d) };
+      }),
     };
   },
   addClip: (p, clip, d) =>
@@ -165,7 +179,8 @@ export const REBASE: Readonly<Record<string, Rule>> = {
   restorePref: "frameless",
   setClipMeta: "frameless",
   setClipGroup: "frameless",
-  removeTrack: "frameless",
+  // takes its clips out (an added track's undo, #282 review I1)
+  removeTrack: "takesOut",
   reorderTracks: "frameless",
   setTrackMeta: "frameless",
   removeModifier: "frameless",
@@ -208,7 +223,7 @@ export function rebaseCalls(
     if (rule === "never") return null;
     let p = call.payload;
     for (const [clip, d] of shifts) {
-      if (rule === "frameless") break;
+      if (rule === "frameless" || rule === "takesOut") break;
       if (rule === undefined || rule === "mention") {
         if (mentions(p, clip)) return null;
         continue;
@@ -220,4 +235,44 @@ export function rebaseCalls(
     out.push(p === call.payload ? call : { ...call, payload: p });
   }
   return out;
+}
+
+/**
+ * The operation types that can take a clip out of the project (a guard test runs every example
+ * and checks it): an undo or redo holding one never follows a move of a clip it takes out, since
+ * the clip's whole reach never passes a move (`clashesWith`) and none of them is "frameless" in
+ * `REBASE`.
+ */
+export const TAKES_CLIPS_OUT: ReadonlySet<string> = new Set([
+  "removeClip",
+  "removeTrack",
+  "replaceClips",
+  "replaceDocument",
+  "splitClip",
+]);
+
+/**
+ * Whether every call of `calls` that names `clip` is a moveClip of it: all they do to the clip is
+ * relative to where it is (its keys move with its start), so a change of its start made under
+ * them (another track's undo) is followed by moving their start by the same frames
+ * (`moveStartsBy`), whatever else changed.
+ */
+export function movesOnly(calls: readonly OperationCall[], clip: string): boolean {
+  return calls.every(
+    (c) =>
+      !mentions(c.payload, clip) ||
+      (c.type === "moveClip" && isObj(c.payload) && c.payload.clip === clip),
+  );
+}
+
+/** `calls` with each moveClip of a clip in `starts` moved by its frames (`movesOnly`). */
+export function moveStartsBy(
+  calls: readonly OperationCall[],
+  starts: ReadonlyMap<string, number>,
+): OperationCall[] {
+  return calls.map((c) => {
+    if (c.type !== "moveClip" || !isObj(c.payload)) return c;
+    const d = starts.get(String(c.payload.clip)) ?? 0;
+    return d === 0 ? c : { ...c, payload: shiftedMove(c.payload, d) };
+  });
 }

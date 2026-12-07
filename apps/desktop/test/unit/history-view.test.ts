@@ -27,6 +27,7 @@ function entry(over: Partial<Entry> & Pick<Entry, "by" | "seq">): Entry {
     target: "project",
     touched: [],
     at: Date.UTC(2026, 11, 6, 12, 4),
+    pos: [over.seq, 0],
     ...over,
   };
 }

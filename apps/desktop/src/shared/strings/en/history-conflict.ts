@@ -212,4 +212,17 @@ export const historyConflict = {
     slot: "toast",
     note: "Toast when Redo Agent Change is refused because the user changed one of its values after the undo. Nothing changed.",
   },
+  // The toasts when an undo or redo is refused because another change, made before it, was
+  // undone since and changed values it would set (#282): redoing that one first makes it
+  // possible. {name}: the change refused; {later}: the change that was undone
+  "history.undo.undoneSince": {
+    text: "Couldn't undo “{name}”: redo “{later}” first",
+    slot: "toast",
+    note: "Toast when Undo is refused because another change, made before it, was undone since and changed values this undo would set. Nothing changed.",
+  },
+  "history.redo.undoneSince": {
+    text: "Couldn't redo “{name}”: redo “{later}” first",
+    slot: "toast",
+    note: "Toast when Redo is refused because another change, made before it, was undone after it and changed values this redo would set. Nothing changed.",
+  },
 } as const satisfies Record<string, StringEntry>;

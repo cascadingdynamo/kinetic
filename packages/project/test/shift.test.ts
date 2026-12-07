@@ -9,7 +9,11 @@ import {
   applyBatch,
   applyOperation,
   clashesWith,
+  exampleProject,
+  getOperation,
   mergeTouched,
+  moveStartsBy,
+  movesOnly,
   type OperationCall,
   operationTypes,
   type ProjectDoc,
@@ -18,6 +22,8 @@ import {
   SHIFT,
   shiftsOf,
   shiftValueAt,
+  startShifts,
+  TAKES_CLIPS_OUT,
   type Touched,
   touchedValues,
   undoReach,
@@ -100,7 +106,31 @@ describe("clashesWith: what a later move leaves alone", () => {
   it("a value of the moved clip meets only what the move made: no clash", () => {
     expect(clashesWith([{ clip: "c2", path: ["props", "size"] }], move)).toBe(false);
     expect(clashesWith([{ clip: "c2", path: ["from"] }], move)).toBe(false);
-    expect(clashesWith([{ clip: "c2", path: [] }], move)).toBe(false);
+  });
+
+  it("the whole clip (added or taken out) and its place never pass a move (review I1)", () => {
+    expect(clashesWith([{ clip: "c2", path: [] }], move)).toBe(true);
+    expect(
+      clashesWith([{ clip: "c2", path: ["#place"] }], [...move, { clip: "c2", path: ["#place"] }]),
+    ).toBe(true);
+  });
+
+  it("carried: a clip the flip only moves passes any change of it but its whole and its place", () => {
+    const trimmed: Touched[] = [
+      { clip: "c2", path: ["from"] },
+      { clip: "c2", path: ["duration"] },
+      { clip: "c2", path: ["props", "size", "keyframes", "k1"] },
+    ];
+    const reach: Touched[] = [
+      { clip: "c2", path: ["from"] },
+      { clip: "c2", path: ["props", "size", "keyframes", "k1", "frame"] },
+      { clip: "c2", path: ["#place"] },
+    ];
+    expect(clashesWith(reach, trimmed)).toBe(true);
+    expect(clashesWith(reach, trimmed, new Set(["c2"]))).toBe(false);
+    expect(clashesWith(reach, trimmed, new Set(["c1"]))).toBe(true);
+    expect(clashesWith(reach, [{ clip: "c2", path: [] }], new Set(["c2"]))).toBe(true);
+    expect(clashesWith(reach, [{ clip: "c2", path: ["#place"] }], new Set(["c2"]))).toBe(true);
   });
 
   it("anything beyond the move still clashes", () => {
@@ -155,6 +185,81 @@ describe("mergeTouched", () => {
 describe("rebaseCalls", () => {
   it("every operation type is classified (a guard: a new one must say how it follows a move)", () => {
     expect(operationTypes().filter((t) => REBASE[t] === undefined)).toEqual([]);
+  });
+
+  /**
+   * A guard (review M3): every type whose example takes a clip out of the project is listed in
+   * `TAKES_CLIPS_OUT`, and none of those is "frameless", which would let it pass a moved clip
+   * unseen. Types without an example (internal ones) are listed by hand.
+   */
+  it("every type that can take a clip out says so, and never passes a move unseen", () => {
+    const ids = (d: ProjectDoc) =>
+      new Set((d as unknown as Clips).tracks.flatMap((t) => t.clips.map((c) => String(c.id))));
+    const takesOut: string[] = [];
+    for (const type of operationTypes()) {
+      const op = getOperation(type);
+      if (!op?.about) continue;
+      const doc = exampleProject();
+      const r = applyOperation(doc, { type, payload: op.about.example }, testContext());
+      if ("problem" in r) continue;
+      const after = ids(r.doc);
+      if ([...ids(doc)].some((id) => !after.has(id))) takesOut.push(type);
+    }
+    expect(takesOut.filter((t) => !TAKES_CLIPS_OUT.has(t))).toEqual([]);
+    for (const t of TAKES_CLIPS_OUT) {
+      expect(operationTypes(), t).toContain(t);
+      expect(REBASE[t], t).not.toBe("frameless");
+    }
+    // the internal ones that take clips out, by hand
+    for (const t of ["replaceClips", "replaceDocument", "removeTrack"])
+      expect(TAKES_CLIPS_OUT.has(t), t).toBe(true);
+  });
+
+  it("a moved clip's move back takes the place a move to that frame would (review I3)", () => {
+    const shifts = new Map([["c2", 10]]);
+    const back: OperationCall = {
+      type: "moveClip",
+      payload: { clip: "c2", from: 60, track: "t1", index: 1 },
+    };
+    expect(rebaseCalls([back], shifts)).toEqual([
+      { type: "moveClip", payload: { clip: "c2", from: 70, track: "t1" } },
+    ]);
+    const put: OperationCall = {
+      type: "replaceClips",
+      payload: { remove: [], put: [{ track: "t1", index: 0, clip: { id: "c2", from: 60 } }] },
+    };
+    expect(rebaseCalls([put], shifts)).toEqual([
+      {
+        type: "replaceClips",
+        payload: { remove: [], put: [{ track: "t1", clip: { id: "c2", from: 70 } }] },
+      },
+    ]);
+    // unmoved: the same calls, index and all
+    expect(rebaseCalls([back, put], new Map([["c1", 5]]))).toEqual([back, put]);
+  });
+
+  it("movesOnly and moveStartsBy: a clip's own moves follow its start", () => {
+    const back: OperationCall = { type: "moveClip", payload: { clip: "c2", from: 60, index: 0 } };
+    const val: OperationCall = {
+      type: "restoreValue",
+      payload: { clip: "c2", path: ["props", "size"], value: 1 },
+    };
+    expect(movesOnly([back], "c2")).toBe(true);
+    expect(movesOnly([back, val], "c2")).toBe(false);
+    expect(movesOnly([val], "c1")).toBe(true);
+    expect(moveStartsBy([back, val], new Map([["c2", -5]]))).toEqual([
+      { type: "moveClip", payload: { clip: "c2", from: 55 } },
+      val,
+    ]);
+  });
+
+  it("startShifts: each clip's start change, whatever else changed", () => {
+    const d = editingDoc();
+    const trimmed = run(d, [
+      { type: "trimClip", payload: { clip: "c2", edge: "start", frame: 65 } },
+    ]);
+    expect(startShifts(d, trimmed.doc)).toEqual(new Map([["c2", 5]]));
+    expect(startShifts(d, run(d, [moveC2(100)]).doc)).toEqual(new Map([["c2", 40]]));
   });
 
   it("no moves: the same calls", () => {

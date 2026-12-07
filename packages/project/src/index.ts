@@ -173,7 +173,14 @@ export {
   type VisualTrack,
 } from "./schema.js";
 export { serializeProject } from "./serialize.js";
-export { REBASE, rebaseCalls, shiftValueAt } from "./shift.js";
+export {
+  moveStartsBy,
+  movesOnly,
+  REBASE,
+  rebaseCalls,
+  shiftValueAt,
+  TAKES_CLIPS_OUT,
+} from "./shift.js";
 export { diffDocuments, MAX_EDITS_PER_VALUE } from "./text-diff.js";
 export {
   clashesWith,
@@ -182,6 +189,7 @@ export {
   mergeTouched,
   SHIFT,
   shiftsOf,
+  startShifts,
   type Touched,
   touchedValues,
   touchesOverlap,

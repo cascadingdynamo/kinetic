@@ -283,23 +283,44 @@ function movedBy(t: Touched, shifts: ReadonlyMap<string, number>): boolean {
  * touched `later`: a value of one overlaps a value of the other (`touchesOverlap`), except a
  * value the later change's whole-clip move made, met by a value of that very clip (never "any
  * clip" or the whole project). Those the flip follows instead, its calls moved by the same
- * frames (`rebaseCalls`, which may still refuse).
+ * frames (`rebaseCalls`, which may still refuse). A whole clip (added, taken out: `path: []`) and
+ * a clip's place never pass: the move goes with the clip (#282 review I1).
+ *
+ * `carried`: clips the flip's calls move only relative to where they are (`movesOnly`, a whole-
+ * clip move's undo) and that `later` changed under them (another track's undo, made after the
+ * flip's entry yet with the other track's entry older): any value of such a clip passes too but
+ * its whole and its place, since the calls follow its start wherever it went (`moveStartsBy`).
  */
-export function clashesWith(reach: readonly Touched[], later: readonly Touched[]): boolean {
+export function clashesWith(
+  reach: readonly Touched[],
+  later: readonly Touched[],
+  carried?: ReadonlySet<string>,
+): boolean {
   const shifts = shiftsOf(later);
-  return reach.some((x) =>
-    later.some(
-      (y) =>
-        overlaps(x, y) &&
-        !(
-          !isFile(x) &&
-          !isFile(y) &&
-          x.clip !== undefined &&
-          x.clip === y.clip &&
-          movedBy(y, shifts)
-        ),
-    ),
-  );
+  const passes = (x: Touched, y: Touched): boolean => {
+    if (isFile(x) || isFile(y) || x.clip === undefined || x.clip !== y.clip) return false;
+    if (x.path.length === 0 || y.path.length === 0) return false;
+    if (movedBy(y, shifts)) return true;
+    return carried?.has(y.clip) === true && y.path[0] !== "#place" && x.path[0] !== "#place";
+  };
+  return reach.some((x) => later.some((y) => overlaps(x, y) && !passes(x, y)));
+}
+
+/**
+ * How many frames each clip's start moved from `before` to `after` (clips in both, a whole number
+ * of frames either side), whatever else changed: what a whole-clip move's undo follows under it
+ * (`moveStartsBy`).
+ */
+export function startShifts(before: ProjectDoc, after: ProjectDoc): Map<string, number> {
+  const was = clipsById(before);
+  const out = new Map<string, number>();
+  for (const [id, b] of clipsById(after)) {
+    const a = was.get(id);
+    if (!a || !Number.isInteger(a.from) || !Number.isInteger(b.from)) continue;
+    const d = (b.from as number) - (a.from as number);
+    if (d !== 0) out.set(id, d);
+  }
+  return out;
 }
 
 /**
