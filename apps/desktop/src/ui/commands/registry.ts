@@ -89,6 +89,10 @@ export interface Command {
       Export Settings stay out of File (owner), and the safe-zone choices, whose one menu is the
       Preview toolbar's chooser. */
   menu?: false;
+  /** Its group in its menu: a separator stands where the group changes from one item to the
+      next (Undo and Redo, then the clip edits: "clip"). None: the same group as other items
+      without one. */
+  menuGroup?: string;
   /** false: in no palette list (Ctrl+K) of its own; a palette provider that draws it another way
       claims it instead (`ui/palette/entries.ts`). */
   palette?: false;
@@ -140,7 +144,8 @@ export const commandName = (c: Pick<Command, "title">): UiText<"menu"> => c.titl
  * the built-in commands named in `KEY_OWNERS`: Ctrl+Z is Undo's, Ctrl+Shift+Z and Ctrl+Y Redo's
  * (`app.undo`, `app.redo` in defaults.ts, registered before any extension starts: every window
  * but Settings; in the Settings window `settings.undo` and `settings.redo`, whose scopes never
- * meet theirs).
+ * meet theirs), S splits and Delete deletes the selected clips (`clip.split`, `clip.delete`,
+ * panels/timeline/commands.ts).
  */
 export const RESERVED_SHORTCUTS = ["Ctrl+Z", "Ctrl+Shift+Z", "Ctrl+Y", "S", "Delete"] as const;
 const RESERVED = new Set<string>(RESERVED_SHORTCUTS.map(canonicalShortcut));
@@ -150,6 +155,8 @@ const KEY_OWNERS = new Map<string, readonly string[]>(
       ["Ctrl+Z", ["app.undo", "settings.undo"]],
       ["Ctrl+Shift+Z", ["app.redo", "settings.redo"]],
       ["Ctrl+Y", ["app.redo", "settings.redo"]],
+      ["S", ["clip.split"]],
+      ["Delete", ["clip.delete"]],
     ] as const
   ).map(([k, ids]) => [canonicalShortcut(k), ids]),
 );
@@ -658,11 +665,24 @@ export function runVia(): "palette" | undefined {
   return via;
 }
 
+/** Who runs a command when it isn't the user: an agent (`agent:<name>`, the MCP server's runs)
+    or an extension on its own (`extension:<owner>`). */
+export type CommandRunBy = `agent:${string}` | `extension:${string}`;
+
+/** Who runs the command running now, when it isn't the user, during the synchronous part of its
+    `run`. */
+let by: CommandRunBy | undefined;
 /**
- * Runs a command. An unknown id rejects (the caller asked for something that does not exist);
- * a command that throws or rejects is reported and this still resolves. `via: "palette"`: the
- * palette ran it (`runVia`).
+ * Who runs the command running now when it isn't the user (`runCommand(id, { by })`), in the
+ * synchronous part of its `run`, else undefined (the user: the palette, a menu, a shortcut, a
+ * button). A command it runs in that part inherits it. An extension's command reads it so an
+ * agent's or another extension's run never puts its edits on the user's track
+ * (`extension-host/user-action.ts`).
  */
+export function runBy(): CommandRunBy | undefined {
+  return by;
+}
+
 /**
  * The window a run of `c` is checked in (review H1). A key press or a palette row names its own
  * window (`runInWindow`): a main-window command there does nothing. Any other run (an extension,
@@ -675,7 +695,16 @@ function runWindowOf(c: Command): string {
   return c.windows === "main" ? MAIN_WINDOW : uiWindowKey();
 }
 
-export async function runCommand(id: string, opts?: { via?: "palette" }): Promise<void> {
+/**
+ * Runs a command. An unknown id rejects (the caller asked for something that does not exist);
+ * a command that throws or rejects is reported and this still resolves. `via: "palette"`: the
+ * palette ran it (`runVia`). `by`: an agent or an extension runs it, not the user (`runBy`);
+ * every run an agent asks for must pass it.
+ */
+export async function runCommand(
+  id: string,
+  opts?: { via?: "palette"; by?: CommandRunBy },
+): Promise<void> {
   const c = commands.get(id);
   if (!c) throw new Error(`No command "${id}"`);
   if (!isAvailable(c, runWindowOf(c))) return;
@@ -690,13 +719,16 @@ export async function runCommand(id: string, opts?: { via?: "palette" }): Promis
   };
   let ran: void | Promise<void>;
   const prev = via;
+  const prevBy = by;
   via = opts?.via ?? prev;
+  by = opts?.by ?? prevBy;
   try {
     ran = c.run();
   } catch (e) {
     return report(e);
   } finally {
     via = prev;
+    by = prevBy;
   }
   try {
     await ran;

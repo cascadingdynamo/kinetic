@@ -580,7 +580,7 @@ describe("New Project: make and open", () => {
       try {
         await clickOn(a, "[data-np-create]");
         await a.waitFor(
-          `${DIALOG}.querySelector('.k-dialogfoot-said')?.textContent.includes("Couldn't make the project's folder.")`,
+          `${DIALOG}.querySelector('.k-dialogfoot-said')?.textContent.includes("Couldn't make the folder “")`,
           { label: "the failure shows in the dialog" },
         );
         expect(await a.ui(OPEN)).toBe(true);

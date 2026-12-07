@@ -7,6 +7,7 @@
  */
 
 import {
+  type ComponentProps,
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
@@ -26,14 +27,9 @@ import {
   type TimeFormat,
   timeChars,
 } from "../../../shared/time-format.js";
+import { CommandButton } from "../../commands/CommandButton.js";
 import { formatShortcut } from "../../commands/keys.js";
-import {
-  commandName,
-  getCommands,
-  runCommand,
-  shortcutIn,
-  unavailableReason,
-} from "../../commands/registry.js";
+import { getCommands, shortcutIn } from "../../commands/registry.js";
 import {
   CollapseIcon,
   ExpandIcon,
@@ -71,6 +67,7 @@ import {
   registerValueHost,
   type ValueRequestInit,
 } from "../../values/index.js";
+import { usePlayheadScrub } from "../playhead-scrub.js";
 import { useVideoSize } from "./format.js";
 import { frameType, PLAYHEAD } from "./frame-kind.js";
 import { usePreviewUi } from "./playback.js";
@@ -109,41 +106,14 @@ const zonesBeforeOpen = (): { read: Promise<void>; waitMs: number } =>
 
 const keepFocus = (e: { preventDefault(): void }) => e.preventDefault();
 
+/** A transport button: the registry's button, found by its last id part (`data-transport`). */
+function TransportButton(p: ComponentProps<typeof CommandButton>) {
+  return <CommandButton {...p} data-transport={p.id.split(".").pop()} />;
+}
+
 /** A zoom as the language writes a percentage ("100%", "100 %"): a number, shown as is. */
 const percent = (fraction: number) =>
   userText(new Intl.NumberFormat(currentLocale(), { style: "percent" }).format(fraction));
-
-/** A button that runs a command: its label and tooltip shortcut come from the registry. */
-function CommandButton({
-  id,
-  icon,
-  label,
-  pressed,
-  size,
-}: {
-  id: string;
-  icon: ReactNode;
-  label?: Text<"button" | "menu">;
-  pressed?: boolean;
-  size?: "sm" | "md" | "lg";
-}) {
-  const c = getCommands().find((x) => x.id === id);
-  // greyed with its reason when it can't run now (Play with no clips: "Add a clip to play")
-  const reason = c ? unavailableReason(c) : undefined;
-  return (
-    <IconButton
-      icon={icon}
-      label={label ?? (c ? commandName(c) : userText(id))}
-      {...(reason === undefined ? {} : { disabledReason: reason })}
-      {...(c ? keyOf(shortcutIn(c).shortcut) : {})}
-      {...(pressed === undefined ? {} : { pressed })}
-      {...(size === undefined ? {} : { size })}
-      data-transport={id.split(".").pop()}
-      onMouseDown={keepFocus}
-      onClick={() => void runCommand(id)}
-    />
-  );
-}
 
 /**
  * The Preview's scrub bar: the kit Scrubber over the project's frames. A drag holds playback and
@@ -158,7 +128,6 @@ export function ScrubBar() {
   const frame = useStore((s) => s.playback.frame);
   const project = useStore((s) => s.project);
   const format = useTimeFormat();
-  const resume = useRef(false);
   const box = useRef<HTMLDivElement>(null);
   // The setting can turn the ruler off while it has the keyboard: the focus goes to the shell's
   // fallback (the active panel) instead of the page itself.
@@ -169,6 +138,7 @@ export function ScrubBar() {
     };
   }, []);
   const fps = project?.fps ?? 30;
+  const scrub = usePlayheadScrub(fps, format);
   return (
     <div className="k-transport-scrub" data-scrub ref={box}>
       <Scrubber
@@ -178,27 +148,7 @@ export function ScrubBar() {
         format={format}
         ticks="auto"
         label={t("preview.playhead")}
-        valueText={(f) =>
-          format === "frames"
-            ? t("preview.playhead.value.alone", { frame: f })
-            : t("preview.playhead.value", { frame: f, time: userText(formatTime(f, fps, format)) })
-        }
-        onChange={(f) => {
-          // a key on the focused ruler steps as the step commands do: playback pauses first
-          // (a drag has paused it already, and carries on at the end)
-          const s = useStore.getState();
-          if (s.playback.playing) s.pause();
-          s.setFrame(f);
-        }}
-        onGestureStart={() => {
-          const s = useStore.getState();
-          resume.current = s.playback.playing;
-          if (s.playback.playing) s.pause();
-        }}
-        onGestureEnd={() => {
-          if (resume.current) useStore.getState().play();
-          resume.current = false;
-        }}
+        {...scrub}
       />
     </div>
   );
@@ -469,19 +419,19 @@ export function Transport({ fitScale }: { fitScale: number }) {
           {playing && speed !== 1 && <span className="k-transport-speed">{speed}×</span>}
         </div>
         <div className="k-transport-controls">
-          <CommandButton id="playback.start" icon={<ToStartIcon />} />
-          <CommandButton id="playback.stepBack" icon={<StepBackIcon />} />
-          <CommandButton
+          <TransportButton id="playback.start" icon={<ToStartIcon />} />
+          <TransportButton id="playback.stepBack" icon={<StepBackIcon />} />
+          <TransportButton
             id="playback.toggle"
             icon={playing ? <PauseIcon size="lg" /> : <PlayIcon size="lg" />}
             label={playing ? t("preview.pause") : t("preview.play")}
             size="lg"
           />
-          <CommandButton id="playback.stepForward" icon={<StepForwardIcon />} />
-          <CommandButton id="playback.end" icon={<ToEndIcon />} />
+          <TransportButton id="playback.stepForward" icon={<StepForwardIcon />} />
+          <TransportButton id="playback.end" icon={<ToEndIcon />} />
         </div>
         <div className="k-transport-tools">
-          <CommandButton id="playback.loop" icon={<LoopIcon />} pressed={loop} />
+          <TransportButton id="playback.loop" icon={<LoopIcon />} pressed={loop} />
           <MenuButton
             label={t("preview.safeZones")}
             caption={chosenApp ? userText(chosenApp.name) : t("preview.safeZones.noneValue")}
@@ -499,7 +449,7 @@ export function Transport({ fitScale }: { fitScale: number }) {
             items={zoomItems}
             text={zoom === "fit" ? t("preview.zoom.fitValue") : percent(zoomPct / 100)}
           />
-          <CommandButton
+          <TransportButton
             id="view.previewFullscreen"
             icon={full ? <CollapseIcon /> : <ExpandIcon />}
             label={

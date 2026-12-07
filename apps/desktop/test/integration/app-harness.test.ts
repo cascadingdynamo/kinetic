@@ -671,6 +671,24 @@ describe("clickOn", () => {
     expect(JSON.parse((await a.ui(HITS)) as string).deep).toBe(1);
   });
 
+  it("scrolls an element a scrolling box clips, though on the page, into view first", async () => {
+    const a = await start();
+    // the button's centre is inside the window but below the box's visible part (a short panel)
+    await a.ui(`(() => { const box = document.createElement("div");
+      box.style.cssText = "position:fixed;z-index:99998;left:500px;top:100px;width:200px;height:200px;overflow:auto";
+      box.innerHTML = '<div style="height:250px"></div><button id="clipped" style="height:30px">clipped</button>';
+      document.body.append(box);
+      window.__hits = window.__hits ?? {};
+      document.getElementById("clipped").addEventListener("click", () => { window.__hits.clipped = 1; });
+      return true; })()`);
+    expect(
+      await a.ui("document.getElementById('clipped').getBoundingClientRect().bottom < innerHeight"),
+    ).toBe(true);
+    await clickOn(a, "#clipped");
+    await a.settle();
+    expect(JSON.parse((await a.ui(HITS)) as string).clipped).toBe(1);
+  });
+
   it("fails at the click, naming what is there instead, when something covers the centre", async () => {
     const a = await start();
     await a.ui(BUTTON("under", 300, 300));

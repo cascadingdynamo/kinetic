@@ -222,7 +222,7 @@ export const outputChecks = {
     note: "After 'Couldn't open {folder}.': the folder or a file in it can't be read (permissions, a link that loops).",
   },
   "start.failed.errors": {
-    text: "Fix the errors that Output lists.",
+    text: "Fix the errors listed in Output.",
     slot: "errorFix",
     note: "After 'Couldn't open {folder}.': the project's files have errors; Output lists each one.",
   },
@@ -364,18 +364,18 @@ export const outputChecks = {
     slot: "aria",
     note: "Accessible name and tooltip of the arrow beside the keyframe diamond: moves the playhead to the property's next keyframe.",
   },
-  "kit.inlineNumber.mixed": {
+  "kit.mixed": {
     text: "Mixed",
     slot: "aria",
-    note: "What a screen reader says for the value of a number field when the selected clips have different values (the field shows a dash). Typing a number sets them all.",
+    note: "What a screen reader says for a field when the selected clips have different values there (the field shows a dash): a number field's value, a text box's, a list's or a color's description. Typing or choosing a value sets them all.",
   },
   "sandbox-status.label": {
-    text: "Sandbox off; install the .deb for full protection",
+    text: "Sandbox off: the window runs unconfined; install the .deb to turn it on",
     slot: "status",
     note: "Status bar warning badge (a shield icon), tooltip and accessible name: the app runs with Chromium's sandbox off (some Linux systems block it for the AppImage). The .deb package is the Linux install that keeps it on; clicking opens the guide.",
   },
   "unsaved.status.label": {
-    text: "{count, plural, one {# change isn’t saved to project.json} other {# changes aren’t saved to project.json}}",
+    text: "{count, plural, one {# change isn't saved to project.json} other {# changes aren't saved to project.json}}",
     slot: "status",
     note: "Status bar badge (a floppy disk icon, after the read-only lock's place), tooltip and accessible name of the button, while changes on screen couldn't be saved to project.json (a full or read-only disk, a busy file, a missing folder). {count}: how many. Clicking it runs the command Retry Save, as the check count opens Live Checks. The window title says '(Not Saved)' meanwhile.",
   },

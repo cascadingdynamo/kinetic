@@ -5,7 +5,7 @@
  * real windows: test/integration/app-english-uk.test.ts.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { onLocaleChange, setLocale } from "../../src/shared/strings/index.js";
+import { setLocale, subscribeLocale } from "../../src/shared/strings/index.js";
 import { localeDirection } from "../../src/shared/strings/languages.js";
 import { followPageLanguage } from "../../src/ui/page-language.js";
 
@@ -43,11 +43,11 @@ describe("the page's language (#255)", () => {
     const thrown: unknown[] = [];
     const onError = (e: unknown) => thrown.push(e);
     process.on("uncaughtException", onError);
-    const broken = onLocaleChange(() => {
+    const broken = subscribeLocale(() => {
       throw new Error("broken listener");
     });
     const heard = vi.fn();
-    const fine = onLocaleChange(heard);
+    const fine = subscribeLocale(heard);
     try {
       expect(() => setLocale("en-GB", {})).not.toThrow();
       expect(heard).toHaveBeenCalledWith("en-GB");

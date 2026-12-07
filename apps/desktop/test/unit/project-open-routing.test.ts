@@ -43,7 +43,7 @@ describe("a failed open takes the right route", () => {
     expect(await openProjectFolder("/x")).toBe(false);
     expect(listOutput()).toHaveLength(0);
     expect(useStore.getState().toasts.map((t) => t.text)).toEqual([
-      "Internal error. Details are in the diagnostics folder.",
+      "Internal error. Choose “Show Diagnostics Folder” for the details.",
     ]);
     expect(sent).toHaveLength(1);
   });
@@ -111,7 +111,7 @@ describe("one route for every way of opening", () => {
     expect(getStartFailure()).toBeNull();
     expect(listOutput()).toHaveLength(0);
     expect(useStore.getState().toasts.map((t) => t.text)).toEqual([
-      "Internal error. Details are in the diagnostics folder.",
+      "Internal error. Choose “Show Diagnostics Folder” for the details.",
     ]);
   });
 

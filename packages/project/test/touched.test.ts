@@ -13,6 +13,7 @@ import {
   type OperationCall,
   operationTypes,
   type ProjectDoc,
+  SHIFT,
   type Touched,
   touchedValues,
   touchesOverlap,
@@ -50,10 +51,13 @@ describe("touchedValues", () => {
     expect(touchedValues(d, after)).toEqual([{ clip: "c1", path: ["props", "size"] }]);
   });
 
-  it("a move in time touches the clip's from only", () => {
+  it("a move in time touches the clip's from, and names the whole-clip move (#282)", () => {
     const d = doc();
     const after = run(d, [{ type: "moveClip", payload: { clip: "c2", from: 50 } }]);
-    expect(touchedValues(d, after)).toEqual([{ clip: "c2", path: ["from"] }]);
+    expect(touchedValues(d, after)).toEqual([
+      { clip: "c2", path: ["from"] },
+      { clip: "c2", path: [SHIFT, "10"] },
+    ]);
   });
 
   it("a move to another track touches the clip's place (and both tracks' clips), not its values", () => {
@@ -149,10 +153,15 @@ describe("touchedValues over random edits", () => {
         expect(t.length === 0, JSON.stringify(call)).toBe(
           JSON.stringify(d) === JSON.stringify(r.doc),
         );
-        // the undo touches what the change touched
+        // the undo touches what the change touched (a whole-clip move back the other way)
         const back = applyOperation(r.doc, r.inverse, testContext());
         if ("problem" in back) throw new Error(back.problem);
-        expect(sorted(touchedValues(r.doc, back.doc))).toEqual(sorted(t));
+        const reversed = t.map((x) =>
+          "clip" in x && x.path[0] === SHIFT
+            ? { ...x, path: [SHIFT, String(-Number(x.path[1]))] }
+            : x,
+        );
+        expect(sorted(touchedValues(r.doc, back.doc))).toEqual(sorted(reversed));
         d = r.doc;
       }
     }
@@ -192,6 +201,15 @@ describe("undoReach: what undo calls put back whole (Task 18 fix round 1)", () =
         { clip: "X", path: ["from"] },
         ...undoReach([{ type: "restoreTiming", payload: { values: [] } }]),
       ],
+    },
+    restoreValues: {
+      payload: {
+        values: [
+          { clip: "X", path: ["props", "w"], value: 1 },
+          { path: ["settings", "background"], value: "#000000" },
+        ],
+      },
+      reach: [{ clip: "X", path: ["props", "w"] }, { path: ["settings", "background"] }],
     },
     restoreAsset: {
       payload: { assets: [{ asset: { id: "logo", type: "image", path: "a.png" }, index: 0 }] },

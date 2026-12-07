@@ -457,6 +457,7 @@ const LOCKED_CALLS: Record<string, unknown> = {
   addClip: { track: "t2", clip: clip("c9", 40, 5) },
   removeClip: { clip: "c3" },
   moveClip: { clip: "c3", from: 40 },
+  moveClips: { clips: ["c3"], by: 40 },
   trimClip: { clip: "c3", edge: "end", frame: 20 },
   splitClip: { clip: "c3", at: 10 },
   replaceClips: { remove: ["c3"], put: [] },
@@ -472,10 +473,12 @@ const LOCKED_CALLS: Record<string, unknown> = {
   moveModifier: { clip: "c3", modifier: "m3", index: 1 },
   setModifierEnabled: { clip: "c3", modifier: "m3", enabled: false },
   removeTrack: { track: "t2" },
+  setAudioClip: { clip: "s1", volume: 0.5 },
   restoreMembers: {
     restore: [{ target: { clip: "c3" }, members: [{ name: "name", value: "x", index: 0 }] }],
   },
   restoreTiming: { values: [{ clip: "c3", path: ["from"], value: 1 }] },
+  restoreValues: { values: [{ clip: "c3", path: ["props", "size"], value: 1 }] },
 };
 
 /** Operations that change a locked track's clips on purpose: a frame rate change keeps every clip
@@ -499,10 +502,19 @@ const NO_CLIP_CHANGE: Record<string, string> = {
   replaceDocument: "an outside edit or a snapshot restore: the file is what the user made it",
 };
 
+/** The fixture with its audio track locked too (named so), for the audio clip's operations. */
+const lockedAudio = (): ProjectDoc => {
+  const d = doc();
+  for (const t of d.tracks as Record<string, unknown>[])
+    if (t.id === "a3") Object.assign(t, { locked: true, name: "Locked" });
+  return d;
+};
+const LOCKED_DOCS: Record<string, () => ProjectDoc> = { setAudioClip: lockedAudio };
+
 describe("a locked track", () => {
   for (const [type, payload] of Object.entries(LOCKED_CALLS)) {
     it(`refuses ${type} on its clips, with the lock as the reason`, () => {
-      const r = applyOperation(doc(), { type, payload }, testContext());
+      const r = applyOperation((LOCKED_DOCS[type] ?? doc)(), { type, payload }, testContext());
       expect(r).toMatchObject({
         problem: 'Track "Locked" is locked. Unlock it to change its clips.',
       });
@@ -553,6 +565,8 @@ const INTERNAL: Record<string, string> = {
   restoreValue: "the undo of the value operations; checks no prop definition",
   restoreMembers: "the undo of the meta, modifier, settings and check operations",
   restoreTiming: "the undo of a frame rate change: the settings and every clip as they were",
+  restoreValues:
+    "the undo of an agent's save from another process, worked out value by value from the two documents (#282)",
   restoreAsset: "the undo of removeAsset; may put back a path the file already held (#206)",
   restorePref:
     "the undo of setProjectPref where a setProjectPref would not give the document back exactly (#261)",

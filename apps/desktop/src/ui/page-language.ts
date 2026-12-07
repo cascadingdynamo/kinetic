@@ -4,7 +4,7 @@
  * reader reads the words in the language they are in. The one place they are set: every extra
  * window copies the main document's and keeps them in step (`ui/windows/mount.ts`).
  */
-import { currentLocale, onLocaleChange } from "../shared/strings/index.js";
+import { currentLocale, subscribeLocale } from "../shared/strings/index.js";
 import { localeDirection } from "../shared/strings/languages.js";
 import { mainDocument } from "./look/kit/host-window.js";
 
@@ -16,5 +16,5 @@ export function followPageLanguage(doc: Document = mainDocument()): () => void {
     doc.documentElement.dir = localeDirection(code);
   };
   show(currentLocale());
-  return onLocaleChange(show);
+  return subscribeLocale(show);
 }

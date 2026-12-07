@@ -19,7 +19,7 @@ export interface RestoreTimingPayload {
 /** Where `v` sits in `doc`, as keys and list indexes from the top (the last one may not be
     there yet); null when the object or list holding it is gone. A list with ids is entered by
     the id `v` names. */
-function locate(doc: ProjectDoc, v: TimingValue): (string | number)[] | null {
+export function locateAt(doc: ProjectDoc, v: TimingValue): (string | number)[] | null {
   let at: unknown = doc;
   const out: (string | number)[] = [];
   if (v.clip !== undefined) {
@@ -50,7 +50,7 @@ function locate(doc: ProjectDoc, v: TimingValue): (string | number)[] | null {
 
 /** `doc` with the value at `path` (from `locate`) set to `v.value`, or taken out without one:
     each object and list on the way is copied, the rest is shared. */
-function withValue(
+export function withValue(
   doc: ProjectDoc,
   path: readonly (string | number)[],
   v: TimingValue,
@@ -70,7 +70,8 @@ function withValue(
   return root as ProjectDoc;
 }
 
-const name = (v: TimingValue) => [...(v.clip ? [`clip "${v.clip}"`] : []), ...v.path].join(".");
+export const valueLabel = (v: TimingValue) =>
+  [...(v.clip ? [`clip "${v.clip}"`] : []), ...v.path].join(".");
 
 /**
  * Internal (the undo and redo of a frame rate change, #107): puts back each value the rescale
@@ -96,15 +97,15 @@ export const restoreTiming: Operation<RestoreTimingPayload> = {
 
   validate(doc, p) {
     for (const v of p.values)
-      if (locate(doc, v) === null) return `${name(v)} is no longer in project.json`;
+      if (locateAt(doc, v) === null) return `${valueLabel(v)} is no longer in project.json`;
     return null;
   },
 
   apply(doc, p) {
     let out: ProjectDoc = doc;
     for (const v of p.values) {
-      const at = locate(out, v);
-      if (at === null) throw new Error(`${name(v)} is no longer in project.json`);
+      const at = locateAt(out, v);
+      if (at === null) throw new Error(`${valueLabel(v)} is no longer in project.json`);
       out = withValue(out, at, v);
     }
     return out;
@@ -124,6 +125,21 @@ export const restoreTiming: Operation<RestoreTimingPayload> = {
 const onItsOwn = (t: Exclude<Touched, { file: string }>) =>
   t.path.length > 0 && !t.path.some((k) => k.startsWith("#"));
 
+/** Each value that differs from `from` to `to`, as it is in `from` (absent: it goes); null when
+    one can't be put back on its own (a whole clip, a place, an order). */
+export function valuesBack(from: ProjectDoc, to: ProjectDoc): TimingValue[] | null {
+  const changed = changedValues(from, to);
+  if (!changed.every(onItsOwn)) return null;
+  return changed.map((t): TimingValue => {
+    const v: TimingValue = t.clip === undefined ? { path: t.path } : { clip: t.clip, path: t.path };
+    const at = locateAt(from, v);
+    if (at === null) return v;
+    let x: unknown = from;
+    for (const k of at) x = isObj(x) || Array.isArray(x) ? (x as Obj)[k as string] : undefined;
+    return x === undefined ? v : { ...v, value: x };
+  });
+}
+
 /**
  * The call that turns `to` back into `from`, value by value: each value that differs, as it is in
  * `from`. A rate change only changes values, so this is the norm; were anything else to differ
@@ -131,15 +147,7 @@ const onItsOwn = (t: Exclude<Touched, { file: string }>) =>
  * undo reach is the whole project, so the history asks before it).
  */
 export function restoreTimingCall(from: ProjectDoc, to: ProjectDoc): OperationCall {
-  const changed = changedValues(from, to);
-  if (!changed.every(onItsOwn)) return { type: "replaceDocument", payload: { doc: from } };
-  const values = changed.map((t): TimingValue => {
-    const v: TimingValue = t.clip === undefined ? { path: t.path } : { clip: t.clip, path: t.path };
-    const at = locate(from, v);
-    if (at === null) return v;
-    let x: unknown = from;
-    for (const k of at) x = isObj(x) || Array.isArray(x) ? (x as Obj)[k as string] : undefined;
-    return x === undefined ? v : { ...v, value: x };
-  });
+  const values = valuesBack(from, to);
+  if (values === null) return { type: "replaceDocument", payload: { doc: from } };
   return { type: "restoreTiming", payload: { values } };
 }

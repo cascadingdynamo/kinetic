@@ -33,6 +33,7 @@ import { zoneChooserWait } from "./panels/preview/Transport.js";
 import { getPanels, registerPanel } from "./panels/registry.js";
 import { PreviewWorker, watchdogHold } from "./preview/worker-client.js";
 import { loadZoneLibrary } from "./safe-zones/library.js";
+import { getProjectSelection, setProjectSelection } from "./selection.js";
 import { reportSaveFailed } from "./settings/feedback.js";
 import { followInterfaceSize } from "./settings/interface-size.js";
 import { loadLanguage } from "./settings/language.js";
@@ -111,6 +112,8 @@ exposeForTests("__kineticTest", {
         done: e.undoneSeq === undefined,
       })),
   },
+  /** The selection, for a test that selects clips without the Timeline. */
+  selection: { get: getProjectSelection, set: setProjectSelection },
   /** The settings runtime, for a test setting (an extension's door is `api.registerSetting`). */
   settings: { registerSetting, setValue, getValue },
   /** The kit's confirmation, for a test that asks one. */

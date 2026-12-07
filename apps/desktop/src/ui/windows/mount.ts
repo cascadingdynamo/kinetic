@@ -9,7 +9,7 @@
 
 import { createElement } from "react";
 import { createRoot } from "react-dom/client";
-import { onLocaleChange } from "../../shared/strings/index.js";
+import { subscribeLocale } from "../../shared/strings/index.js";
 import { settleIn } from "../settled.js";
 import type { MountRequest } from "./open.js";
 import { WindowFrame } from "./WindowFrame.js";
@@ -69,7 +69,7 @@ export async function dressWindow(
 ): Promise<() => void> {
   // the title follows the language (R7): read again on every language change
   child.title = title();
-  const offTitle = onLocaleChange(() => {
+  const offTitle = subscribeLocale(() => {
     child.title = title();
   });
   const html = child.documentElement;

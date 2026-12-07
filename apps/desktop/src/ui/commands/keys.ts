@@ -63,6 +63,7 @@ export function eventToShortcut(e: {
   metaKey: boolean;
   altKey: boolean;
   shiftKey: boolean;
+  getModifierState?: (key: string) => boolean;
 }): string | undefined {
   if (["Control", "Shift", "Alt", "Meta", "AltGraph", "Dead"].includes(e.key)) return undefined;
   const mods = new Set<string>();
@@ -70,7 +71,15 @@ export function eventToShortcut(e: {
   if (e.altKey) mods.add("Alt");
   if (e.shiftKey) mods.add("Shift");
   const key = normaliseKey(e.key);
-  if (mods.has("Shift") && isShiftedSymbol(key)) mods.delete("Shift");
+  if (isShiftedSymbol(key)) {
+    mods.delete("Shift");
+    // a symbol typed with AltGr ([ on a German or French keyboard) is just that symbol too;
+    // Windows reports AltGr as Ctrl+Alt
+    if (e.getModifierState?.("AltGraph") === true) {
+      mods.delete("Ctrl");
+      mods.delete("Alt");
+    }
+  }
   return build(mods, key);
 }
 

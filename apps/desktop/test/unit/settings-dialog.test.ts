@@ -295,7 +295,7 @@ describe("a failed save says it once, in the caller's words", () => {
       since: "0.7.0",
     });
     expect(saveFailedText(local, new Error("project.local.failed"))).toContain(
-      "Couldn't save this project's local setting.",
+      "Couldn't save Video to .kinetic/prefs.json.",
     );
   });
 });

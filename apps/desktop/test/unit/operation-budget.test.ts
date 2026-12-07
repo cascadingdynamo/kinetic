@@ -25,7 +25,8 @@ import {
 const STORE_BUDGET_LOOPS = 16 / CALIBRATION_DECK_MS;
 const WRITE_BUDGET_LOOPS = 50 / CALIBRATION_DECK_MS;
 
-/** 5 visual tracks of 100 Rect clips each, every clip with a keyed transform and a modifier. */
+/** 5 visual tracks of 100 Rect clips each, every clip with a keyed transform and a modifier;
+    an empty track and an audio track with one clip. */
 function project500(): ProjectDoc {
   let k = 0;
   const tracks = Array.from({ length: 5 }, (_, t) => ({
@@ -55,8 +56,20 @@ function project500(): ProjectDoc {
   return {
     schemaVersion: 2,
     settings: { width: 1920, height: 1080, fps: 30, durationFrames: 2100, background: "#000000" },
-    assets: [{ id: "a0", type: "image", path: "a.png" }],
-    tracks: [...tracks, { id: "t5", name: "Empty", kind: "visual", clips: [] }],
+    assets: [
+      { id: "a0", type: "image", path: "a.png" },
+      { id: "snd", type: "audio", path: "a.wav" },
+    ],
+    tracks: [
+      ...tracks,
+      { id: "t5", name: "Empty", kind: "visual", clips: [] },
+      {
+        id: "t6",
+        name: "Music",
+        kind: "audio",
+        clips: [{ id: "s0", asset: "snd", from: 0, duration: 2000 }],
+      },
+    ],
     checks: { muted: [{ clip: "c0_0", check: "x", reason: "r" }] },
   };
 }
@@ -68,6 +81,7 @@ const CALLS: Record<string, OperationCall["payload"]> = {
   addModifier: { clip: "c2_50", modifier: { type: "Shadow", props: { x: 2 } } },
   addTrack: { track: { id: "t9", name: "New", kind: "visual", clips: [] } },
   moveClip: { clip: "c2_50", from: 1001 },
+  moveClips: { clips: ["c2_50", "c2_51"], by: 1 },
   moveModifier: { clip: "c2_50", modifier: "m2_50b", index: 0 },
   muteCheck: { clip: "c2_50", check: "y", reason: "r" },
   removeAsset: { asset: "a0" },
@@ -75,10 +89,11 @@ const CALLS: Record<string, OperationCall["payload"]> = {
   removeKeyframe: { clip: "c2_50", path: ["transform", "x"], key: "k501" },
   removeModifier: { clip: "c2_50", modifier: "m2_50" },
   removeTrack: { track: "t5" },
-  reorderTracks: { order: ["t5", "t4", "t3", "t2", "t1", "t0"] },
+  reorderTracks: { order: ["t6", "t5", "t4", "t3", "t2", "t1", "t0"] },
   setAnimated: { clip: "c2_50", path: ["props", "w"], animated: true, frame: 1001 },
   setClipGroup: { clips: ["c2_50", "c2_51"], group: "g" },
   setClipMeta: { clip: "c2_50", name: "Hi" },
+  setAudioClip: { clip: "s0", volume: 0.5 },
   setKeyframe: { clip: "c2_50", path: ["transform", "x"], frame: 1005, value: 9 },
   setModifierEnabled: { clip: "c2_50", modifier: "m2_50", enabled: false },
   setProjectPref: { id: "acme.budget.a", value: 1 },

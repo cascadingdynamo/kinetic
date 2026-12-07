@@ -78,14 +78,14 @@ export const palette = {
     note: "The line under the command palette's list in the Settings window: what Enter does on Redo Setting Change.",
   },
   "command.history.undoOthers.does": {
-    text: "Takes back the last change an agent or another program made",
+    text: "Takes back the last agent change, saves by other programs included",
     slot: "description",
-    note: "The line under the command palette's list: what Enter does on Undo Others' Change (the user's own changes are left alone).",
+    note: "The line under the command palette's list: what Enter does on Undo Agent Change (the user's own changes are left alone).",
   },
   "command.history.redoOthers.does": {
-    text: "Puts back the last change by others that was undone",
+    text: "Puts back the last agent change that “Undo Agent Change” took back",
     slot: "description",
-    note: "The line under the command palette's list: what Enter does on Redo Others' Change ('others': AI agents and other programs).",
+    note: "The line under the command palette's list: what Enter does on Redo Agent Change (agents' changes and other programs' saves).",
   },
   "command.project.retrySave.does": {
     text: "Writes the unsaved changes to project.json again",
@@ -168,7 +168,7 @@ export const palette = {
     note: "The line under the command palette's list: what Enter does on Play Forward: each press while playing forward doubles the speed, up to 4×.",
   },
   "command.playback.goTo.does": {
-    text: "Asks for a frame here",
+    text: "Asks for the frame to go to",
     slot: "description",
     note: "The line under the command palette's list: what Enter does on Go to Frame… (the palette asks for the frame in its own field).",
   },
@@ -208,22 +208,22 @@ export const palette = {
     note: "The line under the command palette's list: what Enter does on Zoom Preview Out.",
   },
   "command.view.panLeft.does": {
-    text: "Moves the Preview's view a little to the left",
+    text: "Pans the Preview left by one step",
     slot: "description",
     note: "The line under the command palette's list: what Enter does on Pan Preview Left.",
   },
   "command.view.panRight.does": {
-    text: "Moves the Preview's view a little to the right",
+    text: "Pans the Preview right by one step",
     slot: "description",
     note: "The line under the command palette's list: what Enter does on Pan Preview Right.",
   },
   "command.view.panUp.does": {
-    text: "Moves the Preview's view a little up",
+    text: "Pans the Preview up by one step",
     slot: "description",
     note: "The line under the command palette's list: what Enter does on Pan Preview Up.",
   },
   "command.view.panDown.does": {
-    text: "Moves the Preview's view a little down",
+    text: "Pans the Preview down by one step",
     slot: "description",
     note: "The line under the command palette's list: what Enter does on Pan Preview Down.",
   },

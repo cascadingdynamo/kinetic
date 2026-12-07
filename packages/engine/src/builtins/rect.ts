@@ -9,14 +9,14 @@ export const Rect = defineComponent<{ w: number; h: number; fill: string; radius
       default: 400,
       unit: "pixels",
       title: "Width",
-      description: "How wide the rectangle is.",
+      description: "The rectangle grows from its center, as much left as right.",
     }),
     h: p.number({
       min: 0,
       default: 400,
       unit: "pixels",
       title: "Height",
-      description: "How tall the rectangle is.",
+      description: "The rectangle grows from its center, as much up as down.",
     }),
     fill: p.color({
       default: "#ffffff",

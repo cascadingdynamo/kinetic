@@ -131,8 +131,15 @@ export function Tooltip({
     setOpen(false);
   };
 
+  // The pointer is over the control: a tip enabled while it rests there (a label just cut by a
+  // narrowing panel, whose measure lands after the pointer came in) shows as if it had just come.
+  const inside = useRef(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: show only touches refs and setters
   useEffect(() => {
-    if (!disabled) return;
+    if (!disabled) {
+      if (inside.current) show(HOVER_DELAY_MS);
+      return;
+    }
     clearTimeout(timer.current);
     setOpen(false);
   }, [disabled]);
@@ -202,8 +209,14 @@ export function Tooltip({
     <span
       ref={anchor}
       className={placement === "side" ? "k-tip-anchor k-tip-anchor--side" : "k-tip-anchor"}
-      onPointerEnter={() => show(HOVER_DELAY_MS)}
-      onPointerLeave={hide}
+      onPointerEnter={() => {
+        inside.current = true;
+        show(HOVER_DELAY_MS);
+      }}
+      onPointerLeave={() => {
+        inside.current = false;
+        hide();
+      }}
       onPointerDown={showOnClick ? undefined : hide}
       onClick={showOnClick ? () => show(0) : undefined}
       onFocus={(e) => {

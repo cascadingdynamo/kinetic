@@ -39,6 +39,7 @@ export {
   V1_COLLIDING_KEYS,
   V2_COLLIDING_KEYS,
 } from "./migrate.js";
+export { registryOf } from "./operations/clips.js";
 export {
   type AddAssetPayload,
   type AddClipPayload,
@@ -67,9 +68,11 @@ export {
   MAX_PREF_DEPTH,
   MAX_REFUSAL_LENGTH,
   type MoveClipPayload,
+  type MoveClipsPayload,
   type MoveModifierPayload,
   type MuteCheckPayload,
   moveClip,
+  moveClips,
   moveModifier,
   muteCheck,
   type Operation,
@@ -100,6 +103,7 @@ export {
   type RestorePrefPayload,
   type RestoreTimingPayload,
   type RestoreValuePayload,
+  type RestoreValuesPayload,
   reasonText,
   recordingContext,
   refusalLint,
@@ -118,7 +122,9 @@ export {
   restoreTiming,
   restoreTimingCall,
   restoreValue,
+  restoreValues,
   type SetAnimatedPayload,
+  type SetAudioClipPayload,
   type SetClipGroupPayload,
   type SetClipMetaPayload,
   type SetKeyframePayload,
@@ -130,6 +136,7 @@ export {
   schemaRefusal,
   seededContext,
   setAnimated,
+  setAudioClip,
   setClipGroup,
   setClipMeta,
   setKeyframe,
@@ -147,10 +154,21 @@ export {
   updateSettings,
   VERIFY_KINDS,
   type VerifyKind,
+  valueUndoCall,
 } from "./operations/index.js";
 export { type AboutRun, runAbout } from "./operations/run-about.js";
 export { valuePathProblem } from "./operations/values.js";
 export { parseProjectText } from "./parse.js";
+export {
+  type ClipSpan,
+  type FrameRoom,
+  type MoveGroup,
+  moveRule,
+  nearestFreeDelta,
+  nearestFreeStart,
+  splitRange,
+  trimRoom,
+} from "./placement.js";
 export { isPlainJson, isWritableJson } from "./plain-json.js";
 export { problemKey, stablePath } from "./problem-place.js";
 export { hasErrors, type Problem, type ProblemCode } from "./problems.js";
@@ -170,6 +188,27 @@ export {
   type VisualTrack,
 } from "./schema.js";
 export { serializeProject } from "./serialize.js";
+export {
+  moveStartsBy,
+  movesOnly,
+  REBASE,
+  rebaseCalls,
+  shiftValueAt,
+  TAKES_CLIPS_OUT,
+  unfollowableClips,
+} from "./shift.js";
 export { diffDocuments, MAX_EDITS_PER_VALUE } from "./text-diff.js";
-export { MAX_TOUCHED, type Touched, touchedValues, touchesOverlap, undoReach } from "./touched.js";
+export {
+  clashesWith,
+  isShiftMarker,
+  MAX_TOUCHED,
+  mergeTouched,
+  SHIFT,
+  shiftsOf,
+  startShifts,
+  type Touched,
+  touchedValues,
+  touchesOverlap,
+  undoReach,
+} from "./touched.js";
 export { validateProject } from "./validate.js";

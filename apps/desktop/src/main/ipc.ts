@@ -3,7 +3,7 @@
  * `<namespace>:<call>` to match the bridge in shared/bridge.ts. Each feature adds its own block here.
  */
 
-import { dirname, isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import {
   createOperationContext,
   type OperationCall,
@@ -366,8 +366,14 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     const path = await pickers.chooseImport(winOf(e));
     if (!path) return { cancelled: true };
     const read = await readImportFile(path);
-    if ("problem" in read) return read;
-    return transfer.plan(read.text);
+    const r = "problem" in read ? read : transfer.plan(read.text);
+    // a file refused for its size or its count is named, as the user picked it
+    if (
+      "problem" in r &&
+      (r.problem.key === "settings.import.tooLarge" || r.problem.key === "settings.import.tooMany")
+    )
+      return { problem: { ...r.problem, file: basename(path) } };
+    return r;
   });
   ipcMain.handle("settings:importApply", async (e, token: unknown) => {
     requireUi(e, "settings:importApply");
@@ -1054,7 +1060,14 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
           ...(r.code ? { code: r.code } : {}),
         });
         // a disk error's code goes with it: the page keeps the change and Output names the code
-        return { problem: r.problem, reason: r.reason, ...(r.code ? { code: r.code } : {}) };
+        // which call, and the operation's own refusal, go to the page for the agent-facing shape
+        return {
+          problem: r.problem,
+          reason: r.reason,
+          ...(r.code ? { code: r.code } : {}),
+          ...(r.at ? { at: r.at } : {}),
+          ...(r.refusal ? { refusal: r.refusal } : {}),
+        };
       }
       // an open (or close) during the write: its undo belongs to no history now (#205), so it is
       // never issued to the project open after it

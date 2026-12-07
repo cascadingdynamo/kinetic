@@ -15,7 +15,7 @@ import { sandboxStatus } from "../../src/ui/extensions/sandbox-status/index.js";
 import { AlertIcon, ErrorIcon } from "../../src/ui/look/icons.js";
 import { statusItems } from "../../src/ui/shell/status-items.js";
 
-const LABEL = "Sandbox off; install the .deb for full protection";
+const LABEL = "Sandbox off: the window runs unconfined; install the .deb to turn it on";
 /** The owner-approved glyph (option F): a shield outline with an exclamation mark, no slash. */
 const SHIELD = "M8 1.75 13 3.5v3.75c0 3-2.1 5.4-5 6.75-2.9-1.35-5-3.75-5-6.75V3.5z";
 const STEM = "M8 5v3.5";

@@ -28,11 +28,6 @@ export const preview = {
     slot: "title",
     note: "Name of a panel (the log of events and errors): its dock tab, Window > Show {panel}, the move menus.",
   },
-  "panel.placeholder.title": {
-    text: "Arrives in milestone 3",
-    slot: "emptyTitle",
-    note: "Timeline and Inspector panels, which are empty until milestone 3 of the app's roadmap (E14). No hint follows.",
-  },
   "panel.crashed.title": {
     text: "{panel} stopped working",
     slot: "emptyTitle",
@@ -70,9 +65,14 @@ export const preview = {
     note: "Accessible name of the picture in the Preview panel: the open project's video at the current frame.",
   },
   "preview.drawFailed": {
-    text: "Couldn't draw this frame.",
+    text: "Couldn't draw frame {frame, number}.",
     slot: "errorWhat",
-    note: "Over the Preview's picture when the project's code failed to draw the current frame; the error's own message (from the user's code, untranslated) follows.",
+    note: "Over the Preview's picture when the project's code failed to draw a frame. {frame}: that frame's number. The error's own message (from the user's code, untranslated) follows.",
+  },
+  "preview.loadFailed": {
+    text: "Couldn't load the project in the Preview.",
+    slot: "errorWhat",
+    note: "Over the Preview's picture when the project's components or assets failed to load. The error's own message (untranslated) follows.",
   },
   "preview.playhead": {
     text: "Playhead",

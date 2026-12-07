@@ -15,6 +15,8 @@ import {
   runAbout,
 } from "@kinetic/project";
 
+const SAFE = Number.MAX_SAFE_INTEGER;
+
 /** A payload member's type in words: `whole number ≥ 0`, `"start" or "end"`, `list of text`. */
 function typeText(f: FieldSchema): string {
   if (f.anyOf) return f.anyOf.map(typeText).join(" or ");
@@ -24,10 +26,13 @@ function typeText(f: FieldSchema): string {
   return types
     .map((t) => {
       if (t === "integer") {
-        const max = f.maximum !== undefined && f.maximum < 2 ** 53 - 1 ? ` to ${f.maximum}` : "";
-        return f.minimum !== undefined
-          ? `whole number ${f.minimum}${max ? max : " or more"}`
-          : "whole number";
+        // zod writes the safe-integer limits as the bounds of a plain int: those are no bound
+        const min = f.minimum !== undefined && f.minimum > -SAFE ? f.minimum : undefined;
+        const max = f.maximum !== undefined && f.maximum < SAFE ? f.maximum : undefined;
+        if (min !== undefined && max !== undefined) return `whole number ${min} to ${max}`;
+        if (min !== undefined) return `whole number ${min} or more`;
+        if (max !== undefined) return `whole number ${max} or less`;
+        return "whole number";
       }
       if (t === "number") return "number";
       if (t === "string") return "text";

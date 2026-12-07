@@ -246,7 +246,7 @@ describe("the restart prompt and badge", () => {
 
     await promptFromBadge(app);
     expect(await app.ui(PROMPT_TEXT)).toContain(
-      "Kinetic saves hello-short, then closes and opens it again. Undo history starts fresh.",
+      "Kinetic saves hello-short, then closes and opens it again. Undo history is cleared.",
     );
     await clickOn(app, "[data-confirm-ok]");
     // the restart is one call to main, which whenSettled waits for

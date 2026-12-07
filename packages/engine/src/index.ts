@@ -15,6 +15,13 @@ export {
   MissingAssetError,
   type TextStyle,
 } from "./component.js";
+export {
+  type ContentField,
+  type ContentRegistries,
+  type ContentSection,
+  clipContentSections,
+  clipModifierSections,
+} from "./content-sections.js";
 export { EASING_NAMES, type Easing, type EasingName, ease } from "./easing.js";
 export {
   copyJson,
@@ -64,6 +71,7 @@ export {
   type PropWords,
   p,
   propDefProblem,
+  propProblem,
   propValueSchema,
 } from "./props.js";
 export { seededRandom } from "./random.js";

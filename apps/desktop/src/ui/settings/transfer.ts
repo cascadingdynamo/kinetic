@@ -131,7 +131,9 @@ async function undoImport(r: ImportResult): Promise<void> {
   );
   back(() =>
     sayDone(
-      left.length > 0 ? t("settings.import.undonePartly") : t("settings.import.undone"),
+      left.length > 0
+        ? t("settings.import.undonePartly", { count: left.length })
+        : t("settings.import.undone"),
       "info",
     ),
   );
@@ -174,7 +176,10 @@ async function importOutcome(
       changed: true,
       say: () => back(() => sayDone(t("settings.import.notSaved"), "warn", undo)),
     };
-  const text = r.skipped.length > 0 ? t("settings.import.partial") : t("settings.import.done");
+  const text =
+    r.skipped.length > 0
+      ? t("settings.import.partial", { count: r.skipped.length })
+      : t("settings.import.done");
   return { changed: true, say: () => back(() => sayDone(text, "info", undo)) };
 }
 
@@ -226,7 +231,7 @@ export async function importSettingsFromFile(): Promise<void> {
         const yes = await back(() =>
           confirm({
             title: t("settings.import.confirm.title"),
-            body: t("settings.import.confirm.body"),
+            body: t("settings.import.confirm.body", { count: ask.lost.length }),
             action: t("settings.import.confirm.action"),
             run: apply,
             busy: t("settings.import.busy"),

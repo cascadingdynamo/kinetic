@@ -12,6 +12,12 @@
   grid-template-rows: var(--k-bar-h) minmax(0, 1fr) var(--k-status-h);
   height: 100%;
 }
+/* an undo still planning (history.ts, historyBusy): the progress cursor everywhere, as the kit's
+   busy icon button shows it */
+.k-app[aria-busy="true"],
+.k-app[aria-busy="true"] * {
+  cursor: progress;
+}
 .k-menubar {
   display: flex;
   align-items: center;

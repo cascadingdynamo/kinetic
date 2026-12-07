@@ -10,6 +10,7 @@
 
 import { useEffect, useRef } from "react";
 import { installKeyHandler } from "../commands/registry.js";
+import { listenForUserInput } from "../extension-host/user-action.js";
 import { focusTopDialog, TABBABLE } from "../look/kit/Dialog.js";
 import { setFocusFallback, trackFocusModality } from "../look/kit/focus-modality.js";
 import { hostWindowContext } from "../look/kit/host-window.js";
@@ -37,6 +38,8 @@ export function WindowFrame({
   useEffect(() => {
     trackFocusModality(win);
     trackKeystrokes(win);
+    // a press in an extension's popped-out panel starts its work as the user's (user-action.ts)
+    listenForUserInput(win);
     return installKeyHandler(win, windowKey);
   }, [win, windowKey]);
   const content = useRef<HTMLDivElement>(null);

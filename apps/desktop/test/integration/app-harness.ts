@@ -3,7 +3,7 @@
  * real pointer/keyboard input, capture pixels. Off-screen because on this machine automated
  * visible windows produce no animation frames, so pointer moves would never arrive.
  */
-import { appendFileSync, mkdirSync, mkdtempSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, renameSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -44,11 +44,10 @@ export { charOf, type KeyModifier } from "./key-chars.js";
  * the keypress does (Enter in the palette opened Settings, and its keypress closed it at once).
  * Sending key events any other way needs a `// raw-key: <reason>` line above (a unit test checks).
  */
-export function press(
-  a: Pick<AppHarness, "input">,
-  keyCode: string,
-  modifiers: KeyModifier[] = [],
-) {
+export function press(a: Pick<AppHarness, "input">, key: string, modifiers: KeyModifier[] = []) {
+  // Electron names the arrows "Up", "Right"...: the DOM's "ArrowRight" would send a key with no
+  // name (e.key ""), which no shortcut matches
+  const keyCode = key.startsWith("Arrow") ? key.slice("Arrow".length) : key;
   a.input({ type: "keyDown", keyCode, modifiers });
   const ch = charOf(keyCode, modifiers);
   if (ch !== undefined) a.input({ type: "char", keyCode: ch, modifiers });
@@ -83,9 +82,14 @@ export type ClickTarget = string | { js: string };
 export async function clickOn(
   a: Pick<AppHarness, "ui" | "zoom" | "input">,
   target: ClickTarget,
-  opts: { button?: "left" | "right" | "middle"; clickCount?: number } = {},
+  opts: {
+    button?: "left" | "right" | "middle";
+    clickCount?: number;
+    /** Keys held through the click (an Alt+click). */
+    modifiers?: KeyModifier[];
+  } = {},
 ): Promise<void> {
-  const { button = "left", clickCount = 1 } = opts;
+  const { button = "left", clickCount = 1, modifiers = [] } = opts;
   const el =
     typeof target === "string"
       ? `document.querySelector(${JSON.stringify(target)})`
@@ -96,12 +100,21 @@ export async function clickOn(
     if (!el) return { problem: "there is no such element" };
     const centre = () => { const r = el.getBoundingClientRect();
       return { r, x: r.x + r.width / 2, y: r.y + r.height / 2 }; };
+    // the mouse is hit-tested against the scroll position the compositor has drawn, which
+    // trails the script's scroll by a frame: wait for two frames, then measure
+    const drawn = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const hit = (c) => { const at = document.elementFromPoint(c.x, c.y);
+      return at === el || el.contains(at); };
     let c = centre();
     if (c.x < 0 || c.y < 0 || c.x >= innerWidth || c.y >= innerHeight) {
       el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
-      // the mouse is hit-tested against the scroll position the compositor has drawn, which
-      // trails the script's scroll by a frame: wait for two frames, then measure
-      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      await drawn();
+      c = centre();
+    } else if (c.r.width > 0 && c.r.height > 0 && !hit(c)) {
+      // on the page but outside the visible part of a scrolling panel (a small window): scrolled
+      // to only as far as it takes; an element already shown that something covers stays put
+      el.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+      await drawn();
       c = centre();
     }
     if (c.r.width === 0 || c.r.height === 0)
@@ -116,10 +129,10 @@ export async function clickOn(
   const zoom = await a.zoom();
   const x = Math.round(m.x * zoom);
   const y = Math.round(m.y * zoom);
-  a.input({ type: "mouseMove", x, y });
+  a.input({ type: "mouseMove", x, y, modifiers });
   for (let n = 1; n <= clickCount; n++) {
-    a.input({ type: "mouseDown", x, y, button, clickCount: n });
-    a.input({ type: "mouseUp", x, y, button, clickCount: n });
+    a.input({ type: "mouseDown", x, y, button, clickCount: n, modifiers });
+    a.input({ type: "mouseUp", x, y, button, clickCount: n, modifiers });
   }
 }
 
@@ -437,6 +450,15 @@ export interface AppHarness {
    * steps.
    */
   snapshotsTaken(): Promise<void>;
+  /**
+   * Moves (renames) a project folder the app has opened, as a user would in the file manager:
+   * first waits for main's work (`whenSettled()`: a write or read still running) and for the
+   * snapshots (`snapshotsTaken()`), since on Windows a file the app still has open inside the
+   * folder makes the rename fail with EPERM (#310: the open's snapshot, still copying into
+   * `<project>/.kinetic/snapshots/`). The one way an integration test moves a folder
+   * (scripts/test/no-bare-folder-move.test.ts).
+   */
+  moveFolder(from: string, to: string): Promise<void>;
   /** Lets go every safe zones library read `libraryDelayMs` holds ("hold"), and later ones. */
   releaseLibraryReads(): Promise<void>;
   /** On: every settings file write waits at a gate until off, as on a stalled disk (#182); for a
@@ -699,6 +721,11 @@ export async function launchApp(o: {
       const timeoutMs =
         OPEN_WAIT_MS + SNAPSHOT_STEPS * (await driver.call<number>({ cmd: "slowIoMs" }));
       await driver.call({ cmd: "snapshotsTaken", timeoutMs });
+    },
+    async moveFolder(from, to) {
+      await harness.whenSettled();
+      await harness.snapshotsTaken();
+      renameSync(from, to);
     },
     async releaseLibraryReads() {
       await driver.call({ cmd: "releaseLibraryReads" });

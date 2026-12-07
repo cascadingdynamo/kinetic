@@ -18,7 +18,7 @@ export const videoSettings = {
     note: "Settings window, Project tab, Video section: row label of the video's length (how long the project plays and exports).",
   },
   "settings.video.length.description": {
-    text: "The project ends where its latest clip ends, on any track.",
+    text: "The project ends where its final clip ends, on any track.",
     slot: "description",
     note: "Tooltip of the Length row (Video section): what Match Length to Final Clip does. The clip that ends latest in time sets the end, on any track (video or audio).",
   },
@@ -93,7 +93,7 @@ export const videoSettings = {
     note: "Second half of the error tip under a Size or Frame Rate box (Video section): {min} and {max} are the smallest and largest value it takes (16 and 7680 pixels, 1 and 240 fps). A number outside them is brought inside, a size rounded up to an even number and a frame rate to a whole one, with no tip.",
   },
   "settings.video.size.value": {
-    text: "{width} × {height}",
+    text: "{width} × {height} px",
     slot: "status",
     note: "The video's size in words, which Settings search finds in the Video section: {width} and {height} in pixels (1080 × 1920).",
   },

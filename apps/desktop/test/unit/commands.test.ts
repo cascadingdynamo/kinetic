@@ -11,6 +11,7 @@ import {
   menuCommands,
   RESERVED_SHORTCUTS,
   registerCommand,
+  runBy,
   runCommand,
   runVia,
   searchCommands,
@@ -118,6 +119,18 @@ describe("command registry", () => {
     expect(matchShortcut(key("?", { shiftKey: true }))?.id).toBe("q");
     expect(matchShortcut(key("L", { shiftKey: true }))?.id).toBe("sl");
     expect(matchShortcut(key("l"))?.id).toBe("l");
+  });
+
+  it("a symbol typed with AltGr is just that symbol, as one typed with Shift", () => {
+    // [ on a German or French keyboard is AltGr+8 or AltGr+5; Windows reports AltGr as Ctrl+Alt
+    reg(cmd("br", { shortcut: "[" }));
+    reg(cmd("cak", { shortcut: "Ctrl+Alt+K" }));
+    const altGr = (m: string) => m === "AltGraph";
+    const mods = { ctrlKey: true, altKey: true, getModifierState: altGr };
+    expect(matchShortcut(key("[", mods))?.id).toBe("br");
+    // a letter keeps Ctrl+Alt, and a symbol with Ctrl+Alt but no AltGr keeps them too
+    expect(matchShortcut(key("k", mods))?.id).toBe("cak");
+    expect(matchShortcut(key("[", { ctrlKey: true, altKey: true }))).toBeUndefined();
   });
 
   it("typing in an input does not trigger Space", () => {
@@ -778,5 +791,33 @@ describe("where a command was run from (runVia)", () => {
     off();
     expect(seen).toEqual([undefined]);
     expect(runVia()).toBeUndefined();
+  });
+});
+
+describe("who runs a command when it isn't the user (runBy)", () => {
+  it("names an agent or an extension in the synchronous part of its run, and a command it runs", async () => {
+    const seen: (string | undefined)[] = [];
+    reg(cmd("test.inner", { run: () => void seen.push(runBy()) }));
+    reg(
+      cmd("test.by", {
+        run: async () => {
+          seen.push(runBy());
+          void runCommand("test.inner");
+          await Promise.resolve();
+          seen.push(runBy());
+        },
+      }),
+    );
+    await runCommand("test.by", { by: "agent:helper" });
+    await runCommand("test.by");
+    expect(seen).toEqual([
+      "agent:helper",
+      "agent:helper",
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    expect(runBy()).toBeUndefined();
   });
 });

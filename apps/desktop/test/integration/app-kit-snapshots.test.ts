@@ -100,6 +100,8 @@ const APP_TOASTS =
  * notice) would cover part of the page.
  */
 const COMPACT_TEXT = "The Compact layout fits this window better";
+/** The app's own Compact suggestion at this size (the showcase's sample above keeps fixed words). */
+const APP_COMPACT_TEXT = "This window is under 1,400 px wide; Compact fits it";
 const ONLY_COMPACT_TOAST = `(() => { const t = ${APP_TOASTS}; return t.length === 1 && t[0] === "${COMPACT_TEXT}"; })()`;
 
 type Rect = { x: number; y: number; width: number; height: number };
@@ -219,7 +221,7 @@ beforeAll(async () => {
   await app.reducedMotion(true);
   // The project is open (the baselines have its menu bar) and the window is narrow, so the app
   // raises its own Compact suggestion; it is answered here, and the showcase raises its own sample.
-  await app.waitFor(`${APP_TOASTS}.includes("${COMPACT_TEXT}")`, {
+  await app.waitFor(`${APP_TOASTS}.includes("${APP_COMPACT_TEXT}")`, {
     label: "the app's Compact suggestion is up",
   });
   await app.ui(
@@ -361,7 +363,9 @@ describe("Menu row in the real window", () => {
           title: x(".k-menu-row-name"),
           slots: [...row.querySelectorAll("[data-slot]")].map((s) => s.getBoundingClientRect().left),
           keysEnd: r.right - keys.right,
-          wide: row.querySelector("[data-slot=key]").getBoundingClientRect().width > 48,
+          // wider than the token: a key name that doesn't fit the slot
+          wide: row.querySelector("[data-slot=key]").getBoundingClientRect().width >
+            parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--k-keycap-key-w")) + 0.5,
         };
       }))`) as Promise<{ title: number; slots: number[]; keysEnd: number; wide: boolean }[][]>;
   const rowOf = (title: string, list = 0) =>
@@ -375,9 +379,10 @@ describe("Menu row in the real window", () => {
     const lists = await geometry();
     expect(lists).toHaveLength(2);
     for (const all of lists) {
-      // a key name wider than its slot widens that row's key slot (tested below): the rest line up
-      const rows = all.filter((r) => !r.wide);
+      // every English key name fits the key slot (Page Down the longest), so every row lines up
+      const rows = all;
       expect(rows.length).toBeGreaterThan(2);
+      expect(rows.filter((r) => r.wide)).toEqual([]);
       const first = rows[0] as (typeof rows)[0];
       for (const r of rows) {
         // every title starts at the same x, every slot of the keys too, down the list
@@ -387,22 +392,6 @@ describe("Menu row in the real window", () => {
         expectSamePx(r.keysEnd, first.keysEnd, "keys end");
       }
     }
-    // the one long key ("Page Down"): its slot widens to fit it, the keys stay flush right, and
-    // the modifiers move left by just the extra width
-    const wide = lists[0]?.filter((r) => r.wide) ?? [];
-    expect(wide).toHaveLength(1);
-    const [w, base] = [wide[0], lists[0]?.find((r) => !r.wide)] as [
-      (typeof wide)[0],
-      (typeof wide)[0],
-    ];
-    expectSamePx(w.keysEnd, base.keysEnd, "keys end");
-    const extra = (base.slots[3] as number) - (w.slots[3] as number);
-    expect(extra).toBeGreaterThan(0);
-    expectSamePx(
-      w.slots.map((x) => x + extra),
-      base.slots,
-      "slot x",
-    );
     // never truncated: each cap shows whole, inside its slot, in both lists
     const caps =
       (await app.ui(`[...document.querySelectorAll("[data-kit-menurows] .k-kbd--cap")].map((c) => {

@@ -69,10 +69,10 @@ const RULES: { re: RegExp; text: (m: RegExpMatchArray) => string }[] = [
   },
   // the page's window or document handed on as a value: `keys: window`, `listen(document, f)`,
   // `(doc = document)`, `"x" in window`, `document!.x`, `(window as T)` (`typeof window` asks
-  // whether there is one: not a use)
+  // whether there is one: not a use; nor is a JSX prop that is only named so, `window={shown}`)
   {
     re: new RegExp(
-      `(?<!typeof\\s+)${BARE}(window|document)(?=\\s*(?:[,)\\]};=]|\\?\\?|!(?!=))|\\s+as\\b|[ \\t]*$)`,
+      `(?<!typeof\\s+)${BARE}(window|document)(?=\\s*(?:[,)\\]};]|=(?!\\s*[{"'])|\\?\\?|!(?!=))|\\s+as\\b|[ \\t]*$)`,
       "gm",
     ),
     text: (m) => m[1] as string,

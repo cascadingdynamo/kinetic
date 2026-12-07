@@ -3,9 +3,9 @@
  * the menu bar from the command registry, the dock area from the layout module, the status bar
  * and toasts from the store. `#kit` shows the kit showcase in the dock area (for look reviews).
  */
-
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { t, userText } from "../../shared/strings/index.js";
+import { historyBusy, subscribeHistory } from "../history.js";
 import { layout } from "../layout/api.js";
 import { KitShowcase, KitStatus } from "../look/KitShowcase.js";
 import { focusTopDialog } from "../look/kit/Dialog.js";
@@ -37,6 +37,8 @@ export function App({ menuBar, children }: AppProps) {
   const dismiss = useStore((s) => s.dismissToast);
   const kit = useHash() === "#kit";
   const project = useStore((s) => s.project);
+  // an undo still working out what to take back after 200 ms: the progress cursor (#282)
+  const busy = useSyncExternalStore(subscribeHistory, historyBusy);
 
   // The setup, with the project connection (the smoke "shell mounted" signal) last.
   useEffect(() => startShell(toast), [toast]);
@@ -53,7 +55,7 @@ export function App({ menuBar, children }: AppProps) {
 
   return (
     <>
-      <div className="k-app" ref={content}>
+      <div className="k-app" ref={content} aria-busy={busy || undefined}>
         <header className="k-menubar">
           <nav className="k-menubar-slot" aria-label={t("app.menuBar")}>
             {menuBar}

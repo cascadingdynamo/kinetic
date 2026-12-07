@@ -12,7 +12,7 @@ Every change to a project's project.json is an operation: a call `{ "type": ...,
 - Asset paths are relative to the project folder, with "/" between folders.
 - The result must not have a validation error the project didn't have, and the change must be one Kinetic can undo; otherwise nothing changes and the reason says why.
 - A batch is all or nothing: if one call is refused, none is applied, and the reason starts `Change <n> of <total> (<type>):`.
-- Internal operations (`restorePref`, `replaceClips`, `restoreValue`, `restoreMembers`, `restoreAsset`, `restoreTiming`, `replaceDocument`) are the app's own undo steps and outside edits: they are refused by `kinetic apply` and never offered to agents or extensions.
+- Internal operations (`restorePref`, `replaceClips`, `restoreValue`, `restoreMembers`, `restoreAsset`, `restoreTiming`, `restoreValues`, `replaceDocument`) are the app's own undo steps and outside edits: they are refused by `kinetic apply` and never offered to agents or extensions.
 
 ## The example project
 
@@ -259,6 +259,35 @@ Refused, for example, when:
 - it would overlap another clip: `{"clip":"box","from":60}` gives `Clip "box" would overlap clip "title" on track "Main". The nearest free start is frame 90.`
 - from is not a whole number of frames: `{"clip":"box","from":1.5}` gives `Bad moveClip payload: from must be a whole number of frames (0 or more)`
 
+## moveClips
+
+Moves several clips together by the same number of frames, the same number of tracks, or both. Their keys move with them. Undo moves them back.
+
+When to use it: To move a set of clips as one (a selection, clips side by side). For one clip use moveClip; to change a length use trimClip.
+
+To check the result (verify `frames`): Render the frames the clips left and the frames they cover now.
+
+| Field | Type | Required | Meaning |
+|---|---|---|---|
+| `clips` | list of text | yes | The ids of the clips to move, each once (at least one). |
+| `by` | whole number | no | How many frames every clip moves: positive later, negative earlier. Default 0. |
+| `tracks` | whole number | no | How many tracks every clip moves, each a place in the track order: positive down, negative up. Default 0. |
+| `indexes` | list of whole number 0 or more | no | Each clip's place in its track's clips afterwards, from 0, in the order of clips. Default: where it was on its own track, in start order on another. |
+
+Example:
+
+```json
+{"type":"moveClips","payload":{"clips":["title","box"],"by":30}}
+```
+
+Refused, for example, when:
+
+- neither by nor tracks is given: `{"clips":["box"]}` gives `Give the clips a number of frames (by), of tracks (tracks), or both`
+- a clip would overlap a clip that stays: `{"clips":["box"],"by":-90}` gives `Clip "box" would overlap clip "title" on track "Main". The nearest move that fits every clip is by -30.`
+- a clip or one of its keys would go before frame 0: `{"clips":["box"],"by":-1000}` gives `A clip would go before frame 0. The nearest move that fits every clip is by -30.`
+- there is no track that many places away: `{"clips":["box"],"tracks":5}` gives `Clip "box" is on track 2 of 4: there is no track 5 below it. tracks may be -1 to 2.`
+- the track there is of a kind Kinetic doesn't know (here a track of kind "notes" below Main): `{"clips":["box"],"tracks":1}` gives `Track "notes" can't hold clips: its kind is not visual or audio. Fix it in project.json, or move the clips by another number of tracks.`
+
 ## trimClip
 
 Moves one edge of a clip: its start (the end stays) or its end (the start stays). Keys stay where they are, and the clip keeps drawing the same thing at the frames it still covers: a start trim later moves the clip's `offset` (content frames skipped at its start) with it. A start trim earlier first shows the content the `offset` hides; past the content's first frame the animation moves with the edge (`offset` 0, and a stored `contentLength` grows by the rest). Undo puts the clip back as it was.
@@ -433,6 +462,31 @@ Example:
 Refused, for example, when:
 
 - nothing to change is given: `{"clip":"box"}` gives `Give the clip a name, label or enabled to change`
+
+## setAudioClip
+
+Sets an audio clip's volume (0 to 2, 1 as recorded) or the audio asset it plays. Undo puts them back.
+
+When to use it: To make an audio clip louder or quieter, or to play another sound in its place. To move or trim it use moveClip or trimClip.
+
+To check the result (verify `read`): Sound isn't in the frames: read the clip back, or export and listen.
+
+| Field | Type | Required | Meaning |
+|---|---|---|---|
+| `clip` | text | yes | The id of an audio clip. |
+| `volume` | number or null | no | A multiplier from 0 to 2, where 1 is the sound as recorded; null takes it out (as recorded). |
+| `asset` | text | no | The id of one of the project's audio assets. |
+
+Example:
+
+```json
+{"type":"setAudioClip","payload":{"clip":"song","volume":0.5}}
+```
+
+Refused, for example, when:
+
+- nothing to change is given: `{"clip":"song"}` gives `Give the clip a volume or asset to change`
+- the clip is not an audio clip: `{"clip":"title","volume":0.5}` gives `Clip "title" is not an audio clip: give the id of a clip on an audio track`
 
 ## setClipGroup
 

@@ -84,6 +84,10 @@ textarea {
   width: var(--k-icon-lg);
   height: var(--k-icon-lg);
 }
+.k-icon--xl {
+  width: var(--k-icon-xl);
+  height: var(--k-icon-xl);
+}
 
 .k-kbd {
   font-family: var(--k-font);
@@ -549,6 +553,30 @@ textarea {
   color: var(--k-dim);
 }
 /* Choosers. A fixed width: the menu never follows its labels. */
+/* A menu with a filter field (Menu's `filter`): the field stays at the top, only the list
+   scrolls, and its scrollbar's room is always held so filtering never moves the rows sideways. */
+.k-menu--filter {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.k-menu--filter > .k-searchfield {
+  flex: none;
+  margin-bottom: var(--k-space-1);
+}
+/* nothing matches: one quiet line under the field, as the card picker's empty line */
+.k-menu-empty {
+  margin: 0;
+  padding: var(--k-space-1) var(--k-space-2);
+  color: var(--k-faint);
+  font-size: var(--k-text-sm);
+}
+.k-menu--filter > .k-menu-list {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
 .k-menu--chooser {
   width: var(--k-menu-chooser-w);
   min-width: var(--k-menu-chooser-w);
@@ -760,6 +788,11 @@ textarea {
   margin: 0;
   color: var(--k-text);
   line-height: var(--k-leading);
+}
+.k-confirm-lines {
+  display: flex;
+  flex-direction: column;
+  gap: var(--k-space-2);
 }
 .k-dialog-foot {
   display: flex;
@@ -1137,8 +1170,11 @@ textarea {
 .k-select-wrap {
   position: relative;
   display: flex;
+  min-width: 0;
 }
 .k-select {
+  /* narrower than its longest choice when the room is (review I2): the choice is cut */
+  min-width: 0;
   appearance: none;
   padding-right: var(--k-space-6);
   background-color: var(--k-panel-2);
@@ -1281,7 +1317,9 @@ textarea {
   --k-num-box-edges: calc(var(--k-space-2) + 2 * var(--k-space-1) + 2 * var(--k-line-w));
   --k-num-box-w: calc(var(--k-inline-num-ch) * 1ch + var(--k-num-unit-w) + var(--k-num-box-edges));
   display: inline-grid;
-  grid-template-columns: var(--k-num-name-w) var(--k-num-box-w);
+  /* the name gives way first when the room is short (review I2): it ends in …, never shorter
+     than --k-num-name-min-w (R3); narrower than that, it stacks (below) */
+  grid-template-columns: minmax(var(--k-num-name-min-w), var(--k-num-name-w)) var(--k-num-box-w);
   align-items: center;
   gap: var(--k-space-2);
   width: auto;
@@ -1388,6 +1426,18 @@ textarea {
   cursor: default;
 }
 
+/* ---------- Quiet (look/kit/Quiet.tsx) ---------- */
+/* A switched-off part that stays editable: its words one step down, its boxes as they are; full
+   strength while the pointer or the focus is in it. Colours only, so nothing moves. */
+.k-quiet {
+  display: contents;
+}
+.k-quiet[data-quiet]:not(:hover, :focus-within) {
+  --k-dim: var(--k-quiet-name);
+  --k-text: var(--k-quiet-value);
+  color: var(--k-quiet-value);
+}
+
 /* On a dialog's surface (--k-panel-2, the box's own fill on a panel: a dialog, or a window drawn
    as one, `.k-dialog-surface`, Settings' window) the box takes the fill a dialog's fields have
    (`.k-input`: --k-bg, --k-panel disabled), so it is seen there as it is in the Inspector: the
@@ -1408,17 +1458,25 @@ textarea {
 
 /* InlineNumber's field vocabulary: the name column, then swatch, hex box and alpha in one row of
    --k-num-field-h parts, so a colour row is as tall as a number row. */
+/* The name's column, then the parts. Narrow (a docked Inspector, 200% Interface Size), the
+   parts wrap under the name and the alpha under the hex, so nothing scrolls sideways (review I2). */
 .k-colorfield {
-  display: grid;
-  grid-template-columns: var(--k-num-name-w) minmax(0, 1fr);
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--k-space-2);
+  gap: var(--k-space-1) var(--k-space-2);
+}
+.k-colorfield > :first-child {
+  flex: 0 1 var(--k-num-name-w);
+  min-width: var(--k-num-name-min-w);
 }
 .k-colorfield-parts {
   display: flex;
+  flex: 1 1 0;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--k-space-2);
-  min-width: 0;
+  gap: var(--k-space-1) var(--k-space-2);
+  min-width: min-content;
 }
 .k-colorfield-swatch {
   position: relative;
@@ -1690,11 +1748,121 @@ textarea {
   cursor: ew-resize;
 }
 
+/* ---------- TimelineClip (look/kit/TimelineClip.tsx) ---------- */
+/* A clip on a lane (look pick T1 A): its name over a row of diamonds, in a box inset from the
+   lane; selected (T2 A) is a ring inside the same box, off is dimmed. Its place is the scene's
+   numbers; no state moves it. */
+.k-tlclip {
+  position: absolute;
+  left: calc(var(--k-tlclip-x) * var(--k-geom-px));
+  top: calc(var(--k-tlclip-y) * var(--k-geom-px) + var(--k-tlclip-inset));
+  width: calc(var(--k-tlclip-w) * var(--k-geom-px));
+  height: calc(var(--k-tl-lane-h) - var(--k-tlclip-inset) * 2);
+  /* a clip's redraw (a diamond lit by the playhead) stays inside it; not paint, which would clip */
+  contain: layout style;
+}
+.k-tlclip > .k-tip-anchor {
+  position: absolute;
+  inset: 0;
+}
+.k-tlclip-body {
+  position: absolute;
+  inset: 0;
+  display: block;
+  padding: 0;
+  border: 0;
+  border-radius: var(--k-radius-sm);
+  background: var(--k-tlclip-bg);
+  color: var(--k-text);
+  text-align: left;
+  /* visible: the selected ring and the name clip themselves; the diamonds sit inside (scene.ts) */
+  overflow: visible;
+  cursor: default;
+}
+/* the edges: the trim cursor where a press grabs an edge, the lanes' hit-test zone: the edge
+   width, at most a third of a narrow clip (whose middle still moves it) */
+.k-tlclip-body::before,
+.k-tlclip-body::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: min(var(--k-tlclip-edge), calc(100% / 3));
+  cursor: ew-resize;
+}
+.k-tlclip-body::before {
+  left: 0;
+}
+.k-tlclip-body::after {
+  right: 0;
+}
+.k-tlclip-body:hover {
+  background: var(--k-tlclip-bg-hover);
+}
+.k-tlclip-body:focus-visible {
+  outline: var(--k-focus);
+  outline-offset: var(--k-focus-offset);
+}
+.k-tlclip--selected .k-tlclip-body {
+  box-shadow: var(--k-shadow-tlclip-selected);
+}
+.k-tlclip--off .k-tlclip-body {
+  color: var(--k-faint);
+  background: var(--k-hover);
+}
+.k-tlclip-name {
+  position: absolute;
+  top: var(--k-tlclip-name-top);
+  left: calc(var(--k-tlclip-pad) + var(--k-tlclip-name-x, 0) * var(--k-geom-px));
+  width: var(--k-tlclip-name-w);
+  max-width: calc(100% - var(--k-tlclip-pad) - var(--k-tlclip-name-x, 0) * var(--k-geom-px));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--k-text-xs);
+  line-height: var(--k-tlclip-name-line);
+}
+.k-tlclip-keys {
+  position: absolute;
+  top: var(--k-tlclip-keys-top);
+  left: 0;
+  right: 0;
+  height: var(--k-icon-xs);
+  color: var(--k-dim);
+}
+.k-tlclip-key {
+  position: absolute;
+  top: 0;
+  left: calc(var(--k-tlclip-key-x) * var(--k-geom-px));
+  display: flex;
+  translate: -50% 0;
+}
+.k-tlclip-key--now {
+  color: var(--k-accent);
+}
+
+/* ---------- TimelineLane (look/kit/TimelineLane.tsx) ---------- */
+.k-tllane {
+  position: absolute;
+  top: calc(var(--k-tllane-y) * var(--k-geom-px));
+  left: 0;
+  right: 0;
+  box-sizing: border-box;
+  height: var(--k-tl-lane-h);
+  border-bottom: var(--k-line-w) solid var(--k-line);
+  background: var(--k-bg);
+}
+/* refuses what is dragged over it (another kind of track, a locked one) */
+.k-tllane--refused {
+  background: var(--k-bad-fill-strong);
+}
+
 /* ---------- Viewport (look/kit/Viewport.tsx) ---------- */
 /* Pan and zoom over content; the content layer sits at the view's offset. */
 .k-viewport {
   position: relative;
-  overflow: hidden;
+  /* clip, not hidden: nothing (find, a script, scrollIntoView) can scroll it; a pan is the view's */
+  overflow: clip;
   /* the viewport has every pointer gesture; on axis x a vertical touch scroll stays the page's */
   touch-action: none;
 }
@@ -2004,6 +2172,10 @@ textarea {
   transform: translateX(calc(var(--k-toggle-w) - var(--k-toggle-h)));
   background: var(--k-on-accent);
 }
+/* mixed (several clips, on and off): the thumb in the middle, on neither side */
+.k-toggle[aria-checked="mixed"] .k-toggle-thumb {
+  transform: translateX(calc((var(--k-toggle-w) - var(--k-toggle-h)) / 2));
+}
 .k-toggle:hover .k-toggle-track {
   background: var(--k-line-strong);
 }
@@ -2285,6 +2457,106 @@ button.k-status-item:hover {
   white-space: nowrap;
 }
 
+/* ---------- FoldHeader (look/kit/FoldHeader.tsx) ---------- */
+
+.k-fold {
+  display: flex;
+  align-items: center;
+  min-height: var(--k-control-h);
+  gap: var(--k-space-2);
+  padding-right: var(--k-space-2);
+  background: var(--k-panel-2);
+}
+.k-fold--sub {
+  background: none;
+}
+/* The button is the band (look pick I1 A): its tooltip anchor grows, so the badges and a
+   section's own control sit in one column at the end whatever the title's length. */
+.k-fold > .k-tip-anchor {
+  display: flex;
+  flex: 1;
+  align-self: stretch;
+  min-width: 0;
+}
+/* hovering the button lights the whole band, badges included */
+.k-fold:has(> .k-tip-anchor > .k-fold-btn:hover) {
+  background: var(--k-hover);
+}
+.k-fold--sub .k-fold-btn {
+  font-weight: inherit;
+}
+.k-fold-btn {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  align-self: stretch;
+  min-width: 0;
+  gap: var(--k-space-1);
+  padding: 0 0 0 var(--k-space-2);
+  border: 0;
+  background: none;
+  color: var(--k-text);
+  font: inherit;
+  font-weight: var(--k-weight-strong);
+  text-align: left;
+  cursor: pointer;
+}
+.k-fold-btn:focus-visible {
+  outline: var(--k-focus);
+  outline-offset: calc(var(--k-focus-offset) * -1);
+}
+.k-fold-chevron {
+  display: inline-flex;
+  flex: none;
+  color: var(--k-dim);
+  transition: transform var(--k-dur-fast);
+}
+.k-fold[data-open="false"] .k-fold-chevron {
+  transform: rotate(-90deg);
+}
+.k-fold-title {
+  overflow: hidden;
+  min-width: var(--k-fold-title-min-w);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.k-fold-extra,
+.k-fold-badges {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+}
+
+/* ---------- Narrow containers (InlineNumber, ColorField) ---------- */
+
+/* A narrow container (a docked Inspector at 200% Interface Size: under 31ch, where a name at its
+   least, a box and a badge slot no longer fit on one line) stacks each field's name over its box,
+   the box at the start. A fixed width, so a field changes only when its container is resized,
+   never while it is edited (review R3). The container is the panel that holds the fields
+   (`container-type: inline-size`). After the fields' own rules, so it wins over them. */
+@container (max-width: 31ch) {
+  .k-inline-num--field:not(.k-inline-num--compact) {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 0;
+  }
+  .k-inline-num--field:not(.k-inline-num--compact) .k-inline-num-box {
+    justify-self: start;
+  }
+  .k-colorfield > :first-child {
+    flex-basis: 100%;
+  }
+  /* the parts take the row under the name: the swatch and the hex box on one line, the alpha
+     under them */
+  .k-colorfield-parts {
+    flex-basis: 100%;
+    min-width: 0;
+  }
+  .k-colorfield-hex {
+    flex-basis: calc(100% - var(--k-num-field-h) - var(--k-space-2));
+    min-width: 0;
+  }
+}
+
 /* ---------- Kit showcase (#kit) ---------- */
 
 .k-kit {
@@ -2326,6 +2598,11 @@ button.k-status-item:hover {
   height: var(--k-control-h-sm);
   margin: 0 var(--k-space-2);
   background: var(--k-line);
+}
+/* two lanes, two TimelineClips on the first; the second refuses a drag */
+.k-kit-tlclips {
+  position: relative;
+  height: calc(var(--k-tl-lane-h) * 2);
 }
 .k-kit-scrubbers {
   display: grid;
@@ -2411,6 +2688,12 @@ button.k-status-item:hover {
 }
 .k-kit-row--top {
   align-items: flex-start;
+}
+.k-kit-fold {
+  display: flex;
+  flex-direction: column;
+  width: var(--k-kit-tile-min);
+  gap: var(--k-space-1);
 }
 .k-kit-seclist {
   align-self: flex-start;

@@ -23,7 +23,8 @@
  * per-file lock (`whileNoWrite`), so the session sees the file's versions in the order they were
  * read, and a read never falls inside one of the app's writes: the app's own write is told apart
  * from another program's by its bytes, never by timing. `outsideChangeOf` turns two versions into
- * the change: its undo (`replaceDocument` with the document before), the values it touched.
+ * the change: its undo (`replaceDocument` with the document before; an agent's save from
+ * `kinetic apply`, value by value), the values it touched.
  *
  * A file in an older format (1 or 2) is upgraded on its first change, never on open (spec §4.4): its original bytes
  * are copied to `project.json.backup` (or `.backup.1`, `.backup.2`, …: an existing backup is never
@@ -61,6 +62,7 @@ import {
   touchesOverlap,
   undoReach,
   validateProject,
+  valueUndoCall,
 } from "@kinetic/project";
 import type { ProjectWriteProblem } from "../shared/project-write.js";
 import { TargetChanged } from "./atomic-file.js";
@@ -183,11 +185,15 @@ export const isGoodProject = (bytes: Buffer): boolean => documentOf(bytes) !== n
 /**
  * The change from `before` (bytes the history accounts for) to `after` (a version another program
  * saved), without its number; null when `after` must not become history or changes no value (only
- * its spacing, say).
+ * its spacing, say). Its undo puts the whole document back; an agent's save (`byAgent`: its note
+ * proved it went from exactly `before` to exactly `after`) is undone value by value instead
+ * (`valueUndoCall`), as the agent's change made in the app would be, so the other track's later
+ * changes to other values stay and a later whole-clip move is followed (#282).
  */
 export function outsideChangeOf(
   before: Buffer,
   after: Buffer,
+  byAgent = false,
 ): Omit<OutsideChange, "write"> | null {
   const was = documentOf(before);
   const now = documentOf(after);
@@ -197,7 +203,9 @@ export function outsideChangeOf(
   return {
     before,
     after,
-    inverse: [{ type: "replaceDocument", payload: { doc: was } }],
+    inverse: [
+      byAgent ? valueUndoCall(was, now) : { type: "replaceDocument", payload: { doc: was } },
+    ],
     touched,
   };
 }

@@ -312,7 +312,7 @@ describe.skipIf(!realExtraWindows())("Settings in its own window (#120)", () => 
     const s = await openSettingsWindow(app);
     expect(await s.title()).toBe("Einstellungen");
     // the language changed while it is open: the page loads it again (as at start), and the
-    // window's title follows (windows/mount.ts, onLocaleChange)
+    // window's title follows (windows/mount.ts, subscribeLocale)
     await app.ui(
       `window.__kineticTest.settings.setValue("kinetic.appearance.language", "en").then(() => 0)`,
     );

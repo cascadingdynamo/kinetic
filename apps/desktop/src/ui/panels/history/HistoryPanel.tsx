@@ -5,9 +5,10 @@
  * the source icon's tooltip and the row's accessible name say who (the agent by name). Pointing at
  * a row, or the keyboard on it, strikes through the rows choosing it would undo (its side, back to
  * it, and fainter the other side's later changes to the same values, which Undo asks about first:
- * `undoToReach`, the rule `undoTo` follows); choosing it undoes them as one step. Undone rows stay,
+ * `undoToReach`, the rule `undoTo` follows; the other side's are marked once its plan, made in
+ * slices off the drawing, is ready: `aimUndoPreview`); choosing it undoes them as one step. Undone rows stay,
  * dimmed, for Redo; a redone row keeps its place (the list is in the order changes were first
- * made). The toolbar runs Undo and Undo Others' Change, each disabled while its side has nothing to
+ * made). The toolbar runs Undo and Undo Agent Change, each disabled while its side has nothing to
  * undo; the rows are disabled with them while a change is kept unsaved (`canUndoEntries`).
  *
  * Nothing moves under the pointer or the keyboard: rows are one height and the marks are drawn in
@@ -23,6 +24,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
   useCallback,
+  useEffect,
   useId,
   useLayoutEffect,
   useRef,
@@ -33,14 +35,17 @@ import { t } from "../../../shared/strings/index.js";
 import { formatShortcut } from "../../commands/keys.js";
 import { commandName, getCommands, runCommand } from "../../commands/registry.js";
 import {
+  aimUndoPreview,
   canUndo,
   canUndoEntries,
   historyEntries,
   historyEra,
   subscribeHistory,
+  subscribeUndoPreview,
   type Track,
+  undoPreviewVersion,
   undoTo,
-  undoToReach,
+  undoToPreview,
 } from "../../history.js";
 import {
   AgentIcon,
@@ -56,6 +61,7 @@ import { RowButton } from "../../look/kit/RowButton.js";
 import { Tooltip } from "../../look/kit/Tooltip.js";
 import { useIsCut } from "../../look/kit/use-is-cut.js";
 import { VisuallyHidden } from "../../look/kit/VisuallyHidden.js";
+import { pageNames } from "../../page-names.js";
 import {
   type HistoryRow,
   heldRows,
@@ -136,11 +142,16 @@ function RowBody({ row }: { row: HistoryRow }) {
 const STRUCK = { chosen: "true", also: "also" } as const;
 
 export function HistoryPanel() {
-  useSyncExternalStore(bump, readVersion);
+  const at = useSyncExternalStore(bump, readVersion);
+  useSyncExternalStore(subscribeUndoPreview, undoPreviewVersion);
   const entries = historyEntries();
   const [aim, setAim] = useState<number | null>(null);
   const hintId = useId();
-  const reach = aim === null ? undefined : undoToReach(aim);
+  // read only: the plan is made in slices after the drawing (re-review 3, N3)
+  const reach = aim === null ? undefined : undoToPreview(aim);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `at` changes with the history, whose changes can make the preview stale
+  useEffect(() => aimUndoPreview(aim), [aim, at]);
+  useEffect(() => () => aimUndoPreview(null), []);
   const leave = useCallback((id: number) => setAim((a) => (a === id ? null : a)), []);
   const usable = canUndoEntries();
 
@@ -150,7 +161,7 @@ export function HistoryPanel() {
   // the rows shown, and the history they are of: a project opened or closed forgets them
   const shown = useRef<{ era: number; rows: HistoryRow[] } | null>(null);
   const era = historyEra();
-  const live = historyRows(entries);
+  const live = historyRows(entries, pageNames());
   const held = pointerIn || keysIn ? shown.current : null;
   const rows = held !== null && held.era === era ? heldRows(held.rows, live) : live;
   useLayoutEffect(() => {
@@ -258,7 +269,7 @@ export function HistoryPanel() {
             };
             const struck = reach?.chosen.has(row.id)
               ? STRUCK.chosen
-              : reach?.others.has(row.id)
+              : reach?.others?.has(row.id)
                 ? STRUCK.also
                 : undefined;
             return (

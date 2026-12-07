@@ -13,6 +13,15 @@ describe("resolveAnimatable", () => {
     expect(resolveAnimatable(kfs, 5, "number")).toBe(0);
     expect(resolveAnimatable(kfs, 15, "number")).toBe(50);
     expect(resolveAnimatable(kfs, 25, "number")).toBe(100);
+  });
+  it("a key before frame 0 shapes the frames after it", () => {
+    const kfs = {
+      keyframes: [
+        { frame: -10, value: 0 },
+        { frame: 10, value: 100 },
+      ],
+    };
+    expect(resolveAnimatable(kfs, 0, "number")).toBe(50);
     expect(resolveAnimatable(kfs, 20, "number")).toBe(100);
   });
   it("static", () => {

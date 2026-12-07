@@ -1,7 +1,12 @@
 import { appSettings } from "./app-settings.js";
 import { dock } from "./dock.js";
+import { engineComponents } from "./engine-components.js";
+import { engineModifiers } from "./engine-modifiers.js";
 import { errorsAndWrites } from "./errors-and-writes.js";
 import { history } from "./history.js";
+import { historyConflict } from "./history-conflict.js";
+import { historyRewind } from "./history-rewind.js";
+import { inspector } from "./inspector.js";
 import { layout } from "./layout.js";
 import { menus } from "./menus.js";
 import { newProject } from "./new-project.js";
@@ -11,12 +16,14 @@ import { preview } from "./preview.js";
 import { safeZones } from "./safe-zones.js";
 import { settingsDialog } from "./settings-dialog.js";
 import { startCrash } from "./start-crash.js";
+import { timeline } from "./timeline.js";
 import { transferExtensions } from "./transfer-extensions.js";
 import { videoSettings } from "./video-settings.js";
 
 /**
  * The English strings by area file: the file name to its table. A key must be in one file only
- * (strings-split.test.ts names both files when it is in two); add a new area file here.
+ * (strings-split.test.ts names both files when it is in two); add a new area file here. The
+ * engine-* areas are generated from the built-ins' words (npm run docs:gen): edit the engine.
  */
 export const areas = {
   "app-settings": appSettings,
@@ -33,7 +40,13 @@ export const areas = {
   "output-checks": outputChecks,
   "new-project": newProject,
   palette: palette,
+  inspector: inspector,
+  "engine-components": engineComponents,
+  "engine-modifiers": engineModifiers,
   history: history,
+  timeline: timeline,
+  "history-conflict": historyConflict,
+  "history-rewind": historyRewind,
 } as const;
 
 /**
@@ -56,5 +69,11 @@ export const en = {
   ...outputChecks,
   ...newProject,
   ...palette,
+  ...inspector,
+  ...engineComponents,
+  ...engineModifiers,
   ...history,
+  ...timeline,
+  ...historyConflict,
+  ...historyRewind,
 } as const;

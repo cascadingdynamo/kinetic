@@ -149,6 +149,14 @@ describe("scanMainDocument: each rule, at its line", () => {
     expect(found(s)).toEqual([{ line: 8, text: "document." }]);
   });
 
+  // a component's prop that happens to be named window (the Scrubber's shown range) is no use of
+  // the page's window; the page's window given as a prop's value is
+  it("a JSX prop named window is not a hit; the page's window as its value is", () => {
+    expect(found(src("<Scrubber", "  window={shown}", '  document="x"', "/>"))).toEqual([]);
+    expect(found(src("<Keys", "  target={window}", "/>"))).toEqual([{ line: 2, text: "window" }]);
+    expect(found("const w = (doc = document);")).toEqual([{ line: 1, text: "document" }]);
+  });
+
   it("the main-window shell and the window layer are exempt, nothing else", () => {
     const bad = "document.body.append(x);";
     for (const file of MAIN_DOCUMENT_FREE.map((p) => (p.endsWith("/") ? `${p}open.ts` : p)))
