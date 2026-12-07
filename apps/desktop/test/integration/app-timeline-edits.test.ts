@@ -14,7 +14,16 @@ import { writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { copyExample } from "../helpers/example.js";
-import { type AppHarness, clickOn, launchApp, OPEN_WAIT_MS, press } from "./app-harness.js";
+import { INTEGRATION_TIMEOUT_MS } from "../helpers/test-timeouts.js";
+import {
+  type AppHarness,
+  clickOn,
+  INPUT_WAIT_MS,
+  launchApp,
+  OPEN_WAIT_MS,
+  press,
+  slowWritesMs,
+} from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
 import { timelineProject } from "./timeline-project.js";
 
@@ -346,7 +355,14 @@ describe("Timeline edits", () => {
     expect(await clipOf(a, 0, 1)).toMatchObject({ id: "b", from: 80 });
   });
 
-  it("at Fit, nudges, an outside save and Delete of the last clip move nothing else; Zoom to Fit then fits", async () => {
+  /**
+   * Twenty nudges and a Delete are 21 project writes: in the slow-disk mode each takes
+   * PROJECT_WRITE_STEPS slowed steps, so the test's bound and the wait for the ten queued left
+   * nudges grow with them (0 extra on a normal disk).
+   */
+  it("at Fit, nudges, an outside save and Delete of the last clip move nothing else; Zoom to Fit then fits", {
+    timeout: INTEGRATION_TIMEOUT_MS + slowWritesMs(21, Number(process.env.KINETIC_SLOW_IO || 0)),
+  }, async () => {
     const a = await open();
     const shownBoxes = async () => ({
       a: await box(a, `${TL} [data-clip="a"]`),
@@ -379,7 +395,7 @@ describe("Timeline edits", () => {
       press(a, "ArrowLeft", ["alt"]);
       await a.waitFor(`${DOC}.tracks[0].clips[1].from === ${60 + i}`);
     }
-    await a.whenSettled();
+    await a.whenSettled(INPUT_WAIT_MS + slowWritesMs(10, await a.slowIoMs()));
     await a.settle();
     same((await shownBoxes()).a, first.a);
     // another program saves b far past the end: the lanes grow without moving
