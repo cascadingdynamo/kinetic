@@ -291,12 +291,6 @@ describeOperation(moveClip, {
       problem: /whole number/,
     },
     { name: "a negative frame", doc, payload: { clip: "c1", from: -1 }, problem: /whole number/ },
-    {
-      name: "a key pushed before frame 0",
-      doc,
-      payload: { clip: "c2", from: 5 },
-      problem: /before frame 0/,
-    },
     { name: "a locked track", doc: locked, payload: { clip: "c1", from: 40 }, problem: /locked/ },
     {
       name: "an audio clip onto a visual track",
@@ -307,6 +301,22 @@ describeOperation(moveClip, {
     { name: "nothing to change", doc, payload: { clip: "c1" }, problem: /from.*track/ },
     { name: "an unknown clip", doc, payload: { clip: "zz", from: 1 }, problem: /clip "zz"/ },
   ],
+});
+
+describe("moveClip and a key before the clip's start", () => {
+  it("does not limit how early the clip goes: the key may land before frame 0", () => {
+    // c2 (60–90) has k1 at 50, 10 frames before its start; c2 onto t2 at 5 puts k1 at -5
+    const r = applyOperation(
+      doc(),
+      { type: "moveClip", payload: { clip: "c2", track: "t2", from: 5 } },
+      testContext(),
+    );
+    if (!("doc" in r)) throw new Error(r.problem);
+    const moved = (r.doc.tracks as { clips: Record<string, unknown>[] }[])[1]?.clips[0] as {
+      props: { size: { keyframes: { id: string; frame: number }[] } };
+    };
+    expect(moved.props.size.keyframes[0]).toMatchObject({ id: "k1", frame: -5 });
+  });
 });
 
 describeOperation(trimClip, {

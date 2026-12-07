@@ -4,6 +4,7 @@ import { addClip } from "./add-clip.js";
 import { addModifier } from "./add-modifier.js";
 import { addTrack } from "./add-track.js";
 import { moveClip } from "./move-clip.js";
+import { moveClips } from "./move-clips.js";
 import { moveModifier } from "./move-modifier.js";
 import { muteCheck } from "./mute-check.js";
 import { removeAsset } from "./remove-asset.js";
@@ -42,6 +43,7 @@ const operations = new Map<string, Operation<unknown>>(
     addClip,
     removeClip,
     moveClip,
+    moveClips,
     trimClip,
     splitClip,
     replaceClips,

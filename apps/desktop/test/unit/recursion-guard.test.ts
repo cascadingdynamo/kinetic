@@ -85,6 +85,8 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/main/templates/stale-builds.ts: removeTree":
     "a folder on disk, as deep as the system's path limit allows",
   "apps/desktop/src/ui/look/kit/Menu.tsx: countEntries": "the app's own menus",
+  "apps/desktop/src/ui/panels/timeline/model/model.ts: mergeRuns":
+    "halves the list of tracks each call: log2 of the track count deep",
   "apps/desktop/src/ui/look/kit/Menu.tsx: flat": "the app's own menus",
   "apps/desktop/src/ui/look/kit/Menu.tsx: filterEntries": "the app's own menus",
   "apps/desktop/src/ui/panels/inspector/inspector-model.ts: hasKeys": GATED(

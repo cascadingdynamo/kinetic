@@ -79,6 +79,10 @@ export interface Command {
       Export Settings stay out of File (owner), and the safe-zone choices, whose one menu is the
       Preview toolbar's chooser. */
   menu?: false;
+  /** Its group in its menu: a separator stands where the group changes from one item to the
+      next (Undo and Redo, then the clip edits: "clip"). None: the same group as other items
+      without one. */
+  menuGroup?: string;
   /** false: in no palette list (Ctrl+K) of its own; a palette provider that draws it another way
       claims it instead (`ui/palette/entries.ts`). */
   palette?: false;
@@ -117,7 +121,8 @@ export const commandName = (c: Pick<Command, "title">): UiText<"menu"> => c.titl
 /**
  * Keys the editor keeps for itself (undo, redo, split, delete). No command may bind them, except
  * the built-in command named in `KEY_OWNERS`: Ctrl+Z is Undo's, Ctrl+Shift+Z and Ctrl+Y Redo's
- * (`app.undo`, `app.redo` in defaults.ts, registered before any extension starts).
+ * (`app.undo`, `app.redo` in defaults.ts, registered before any extension starts), S splits and
+ * Delete deletes the selected clips (`clip.split`, `clip.delete`, panels/timeline/commands.ts).
  */
 export const RESERVED_SHORTCUTS = ["Ctrl+Z", "Ctrl+Shift+Z", "Ctrl+Y", "S", "Delete"] as const;
 const RESERVED = new Set<string>(RESERVED_SHORTCUTS.map(canonicalShortcut));
@@ -127,6 +132,8 @@ const KEY_OWNERS = new Map<string, string>(
       ["Ctrl+Z", "app.undo"],
       ["Ctrl+Shift+Z", "app.redo"],
       ["Ctrl+Y", "app.redo"],
+      ["S", "clip.split"],
+      ["Delete", "clip.delete"],
     ] as const
   ).map(([k, id]) => [canonicalShortcut(k), id]),
 );

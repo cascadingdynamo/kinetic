@@ -4,6 +4,7 @@ import { formatTime } from "../../src/shared/time-format.js";
 import {
   clampRange,
   frameAt,
+  frameAtIn,
   LABEL_GAP_PX,
   labelsClear,
   rulerMarks,
@@ -204,5 +205,70 @@ describe("labelsClear: a label never sits under a bracket", () => {
       outPoint: 330,
     });
     expect(kept.length).toBeGreaterThanOrEqual(2);
+  });
+});
+
+describe("a zoomed ruler (the Timeline's: a window on the frames)", () => {
+  // 4 px a frame, frame 0 at x = -400: the ruler shows frames 100 to 200 of 0..899
+  const w = { scale: 4, offset: -400 };
+  it("frameAtIn: the frame under x through the window, whole and inside 0..last", () => {
+    expect(frameAtIn(0, 0, 899, w)).toBe(100);
+    expect(frameAtIn(401.9, 0, 899, w)).toBe(200);
+    expect(frameAtIn(402.1, 10, 899, w)).toBe(198);
+    expect(frameAtIn(-9999, 0, 899, w)).toBe(0);
+    expect(frameAtIn(99999, 0, 899, w)).toBe(899);
+  });
+  it("ticks and labels only the frames the window shows, at the window's scale", () => {
+    const m = rulerMarks({ last: 899, fps: 30, width: 400, labelPx: 30, window: w });
+    // 4 px a frame: a minor tick every 2 frames (5 px apart), majors on whole seconds
+    expect(m.minor[0]).toBe(100);
+    expect(m.minor.at(-1)).toBe(200);
+    expect(m.minor[1]).toBe(102);
+    expect(m.major).toEqual([120, 150, 180]);
+    // every label inside the box, its text too
+    for (const f of m.labels) {
+      const x = w.offset + f * w.scale;
+      expect(x).toBeGreaterThanOrEqual(0);
+      expect(x + 30).toBeLessThanOrEqual(400);
+    }
+    expect(m.labels.length).toBeGreaterThan(0);
+  });
+  it("zoomed in so far that a second is wider than the box, marks and labels frames", () => {
+    // 64 px a frame from frame 280: the 400 px box shows frames 280 to 286, no whole second
+    const m = rulerMarks({
+      last: 899,
+      fps: 30,
+      width: 400,
+      labelPx: 30,
+      window: { scale: 64, offset: -280 * 64 },
+    });
+    expect(m.labels.length).toBeGreaterThan(1);
+    expect(m.labels.some((f) => f % 30 !== 0)).toBe(true);
+  });
+  it("the whole ruler is the window that fits it: the same marks as before", () => {
+    const whole = rulerMarks({ last: 449, fps: 30, width: 450, labelPx: 30 });
+    const fit = rulerMarks({
+      last: 449,
+      fps: 30,
+      width: 450,
+      labelPx: 30,
+      window: { scale: 450 / 449, offset: 0 },
+    });
+    expect(fit).toEqual(whole);
+  });
+  it("labelsClear places the brackets through the window", () => {
+    const labels = [120, 150, 180];
+    const kept = labelsClear({
+      labels,
+      last: 899,
+      width: 400,
+      widthOf: () => 30,
+      handleW: 8,
+      inPoint: 151,
+      window: w,
+    });
+    // the in bracket sits just before frame 151's x (604 - 400 = 204): it covers 196..204,
+    // which frame 150's label (200..230) runs under
+    expect(kept).toEqual([120, 180]);
   });
 });

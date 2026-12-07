@@ -1739,11 +1739,121 @@ textarea {
   cursor: ew-resize;
 }
 
+/* ---------- TimelineClip (look/kit/TimelineClip.tsx) ---------- */
+/* A clip on a lane (look pick T1 A): its name over a row of diamonds, in a box inset from the
+   lane; selected (T2 A) is a ring inside the same box, off is dimmed. Its place is the scene's
+   numbers; no state moves it. */
+.k-tlclip {
+  position: absolute;
+  left: calc(var(--k-tlclip-x) * var(--k-geom-px));
+  top: calc(var(--k-tlclip-y) * var(--k-geom-px) + var(--k-tlclip-inset));
+  width: calc(var(--k-tlclip-w) * var(--k-geom-px));
+  height: calc(var(--k-tl-lane-h) - var(--k-tlclip-inset) * 2);
+  /* a clip's redraw (a diamond lit by the playhead) stays inside it; not paint, which would clip */
+  contain: layout style;
+}
+.k-tlclip > .k-tip-anchor {
+  position: absolute;
+  inset: 0;
+}
+.k-tlclip-body {
+  position: absolute;
+  inset: 0;
+  display: block;
+  padding: 0;
+  border: 0;
+  border-radius: var(--k-radius-sm);
+  background: var(--k-tlclip-bg);
+  color: var(--k-text);
+  text-align: left;
+  /* visible: the selected ring and the name clip themselves; the diamonds sit inside (scene.ts) */
+  overflow: visible;
+  cursor: default;
+}
+/* the edges: the trim cursor where a press grabs an edge, the lanes' hit-test zone: the edge
+   width, at most a third of a narrow clip (whose middle still moves it) */
+.k-tlclip-body::before,
+.k-tlclip-body::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: min(var(--k-tlclip-edge), calc(100% / 3));
+  cursor: ew-resize;
+}
+.k-tlclip-body::before {
+  left: 0;
+}
+.k-tlclip-body::after {
+  right: 0;
+}
+.k-tlclip-body:hover {
+  background: var(--k-tlclip-bg-hover);
+}
+.k-tlclip-body:focus-visible {
+  outline: var(--k-focus);
+  outline-offset: var(--k-focus-offset);
+}
+.k-tlclip--selected .k-tlclip-body {
+  box-shadow: var(--k-shadow-tlclip-selected);
+}
+.k-tlclip--off .k-tlclip-body {
+  color: var(--k-faint);
+  background: var(--k-hover);
+}
+.k-tlclip-name {
+  position: absolute;
+  top: var(--k-tlclip-name-top);
+  left: calc(var(--k-tlclip-pad) + var(--k-tlclip-name-x, 0) * var(--k-geom-px));
+  width: var(--k-tlclip-name-w);
+  max-width: calc(100% - var(--k-tlclip-pad) - var(--k-tlclip-name-x, 0) * var(--k-geom-px));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--k-text-xs);
+  line-height: var(--k-tlclip-name-line);
+}
+.k-tlclip-keys {
+  position: absolute;
+  top: var(--k-tlclip-keys-top);
+  left: 0;
+  right: 0;
+  height: var(--k-icon-xs);
+  color: var(--k-dim);
+}
+.k-tlclip-key {
+  position: absolute;
+  top: 0;
+  left: calc(var(--k-tlclip-key-x) * var(--k-geom-px));
+  display: flex;
+  translate: -50% 0;
+}
+.k-tlclip-key--now {
+  color: var(--k-accent);
+}
+
+/* ---------- TimelineLane (look/kit/TimelineLane.tsx) ---------- */
+.k-tllane {
+  position: absolute;
+  top: calc(var(--k-tllane-y) * var(--k-geom-px));
+  left: 0;
+  right: 0;
+  box-sizing: border-box;
+  height: var(--k-tl-lane-h);
+  border-bottom: var(--k-line-w) solid var(--k-line);
+  background: var(--k-bg);
+}
+/* refuses what is dragged over it (another kind of track, a locked one) */
+.k-tllane--refused {
+  background: var(--k-bad-fill-strong);
+}
+
 /* ---------- Viewport (look/kit/Viewport.tsx) ---------- */
 /* Pan and zoom over content; the content layer sits at the view's offset. */
 .k-viewport {
   position: relative;
-  overflow: hidden;
+  /* clip, not hidden: nothing (find, a script, scrollIntoView) can scroll it; a pan is the view's */
+  overflow: clip;
   /* the viewport has every pointer gesture; on axis x a vertical touch scroll stays the page's */
   touch-action: none;
 }
@@ -2479,6 +2589,11 @@ button.k-status-item:hover {
   height: var(--k-control-h-sm);
   margin: 0 var(--k-space-2);
   background: var(--k-line);
+}
+/* two lanes, two TimelineClips on the first; the second refuses a drag */
+.k-kit-tlclips {
+  position: relative;
+  height: calc(var(--k-tl-lane-h) * 2);
 }
 .k-kit-scrubbers {
   display: grid;

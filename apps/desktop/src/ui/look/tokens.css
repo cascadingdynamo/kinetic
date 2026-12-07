@@ -62,6 +62,8 @@
   --k-quiet-value: var(--k-dim); /* values, one step down from --k-text */
   /* status */
   --k-bad-fill: color-mix(in oklab, var(--k-bad) 10%, transparent);
+  /* a whole lane that refuses a drop: seen at a glance */
+  --k-bad-fill-strong: color-mix(in oklab, var(--k-bad) 22%, transparent);
   /* interaction overlays, laid over any surface */
   --k-hover: color-mix(in oklab, var(--k-text) 5%, transparent);
   --k-press: color-mix(in oklab, var(--k-text) 9%, transparent);
@@ -111,6 +113,10 @@
   --k-shadow-field-focus: 0 0 0 var(--k-line-w) var(--k-accent); /* a selected field's ring */
   /* a chosen segment's ring: --k-dim holds 3:1 on the panel and on the accent fill (WCAG 1.4.11) */
   --k-shadow-seg-chosen: inset 0 0 0 var(--k-line-w) var(--k-dim);
+  /* the Timeline (look picks T1 A, T2 A): a clip's body, and its ring when selected */
+  --k-tlclip-bg: color-mix(in oklab, var(--k-text) 13%, var(--k-panel-2));
+  --k-tlclip-bg-hover: color-mix(in oklab, var(--k-text) 18%, var(--k-panel-2));
+  --k-shadow-tlclip-selected: inset 0 0 0 var(--k-line-w-strong) var(--k-accent);
   /* the dock (the Quiet look): a ring inside each group, a line under each tab strip, the
      active tab's underline (accent only in the focused group), and a sash lit in its gutter */
   --k-dock-ring: color-mix(in oklab, var(--k-line) 80%, transparent);
@@ -219,7 +225,7 @@
   --k-keycap-ctrl-w: 30px; /* the Ctrl slot */
   --k-keycap-alt-w: 26px; /* the Alt slot */
   --k-keycap-shift-w: 35px; /* the Shift slot */
-  --k-keycap-key-w: 48px; /* the key's slot, at least: Space and Home (31px of text on Linux) plus a one-glyph margin for other systems' fonts (Segoe UI); a longer key name widens it */
+  --k-keycap-key-w: 76px; /* the key's slot, at least: the longest English key word, Page Down (a 68.5px cap on Linux), plus a one-glyph margin for other systems' fonts (Segoe UI), so every row of a list lines up; only a longer translation widens it */
   /* a cut title fades out over its last 20px instead of ending in "…" (a mask: only the alpha
      counts, and --k-text is opaque) */
   --k-fade-end: linear-gradient(to right, var(--k-text) calc(100% - 20px), transparent);
@@ -267,6 +273,28 @@
   --k-scrubber-head-h: 8px;
   --k-scrubber-handle-w: 8px; /* an in or out bracket */
   --k-scrubber-handle-hit: 8px; /* a bracket's grab area past each side of it */
+  /* the Timeline (look picks T1 A compact, T4 A headers): geometry the scene (panels/timeline/
+     scene.ts) gives as plain numbers reaches CSS as calc(var(--n) * var(--k-geom-px)) */
+  --k-geom-px: 1px;
+  --k-tl-lane-h: 34px; /* a track's height: the scene's TIMELINE_DIMS.laneHeight */
+  /* the track header column: its padding, the name and the three toggle slots, so none is cut */
+  --k-tl-head-w: calc(
+    var(--k-space-2) +
+    var(--k-tl-name-w) +
+    3 *
+    var(--k-tl-slot) +
+    var(--k-space-1)
+  );
+  --k-tl-name-w: 60px; /* a track's name label (a longer name ends in …) */
+  --k-tl-slot: 20px; /* a header's toggle slot (hide, solo, lock), kept while empty */
+  --k-tlclip-inset: 3px; /* a clip's box inside its lane, top and bottom */
+  --k-tlclip-pad: 6px; /* the clip's name from its left edge */
+  --k-tlclip-edge: 6px; /* an edge's grab zone (the Timeline's EDGE_PX): the resize cursor shows there */
+  --k-tlclip-name-w: 88px; /* the clip's name label (a longer name ends in …) */
+  --k-tlclip-name-top: 2px; /* the name's line from the clip's top */
+  --k-tlclip-name-line: 13px;
+  --k-tlclip-keys-top: 15px; /* the diamonds' row from the clip's top: their centre is 24 px into
+     the lane, the scene's TIMELINE_DIMS.keyRow */
   --k-play-btn: 34px; /* the transport's play button, a step up from icon buttons */
   --k-kit-side-min: 260px; /* the showcase's side column */
   --k-kit-row-min: 200px; /* the showcase's second row */

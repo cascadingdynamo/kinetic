@@ -370,6 +370,26 @@ export function LockIcon({ size }: IconProps) {
   );
 }
 
+/** Selected (the Timeline's count of selected clips): a box drawn in corners, as a marquee. */
+export function SelectionIcon({ size }: IconProps) {
+  return (
+    <Svg size={size}>
+      <path d="M2.5 2.5h4M9.5 2.5h4v4M13.5 9.5v4h-4M6.5 13.5h-4v-4M2.5 6.5v-4" />
+    </Svg>
+  );
+}
+
+/** Snapping (the Timeline's magnet): a horseshoe magnet, its poles down. */
+export function MagnetIcon({ size }: IconProps) {
+  return (
+    <Svg size={size}>
+      <path d="M3.5 9V7a4.5 4.5 0 0 1 9 0v2" />
+      <path d="M6.5 9V7a1.5 1.5 0 0 1 3 0v2" />
+      <path d="M3.5 9h3v4h-3zM9.5 9h3v4h-3z" />
+    </Svg>
+  );
+}
+
 /** Not saved: a floppy disk (the status bar's unsaved changes, in the "bad" tone). */
 export function UnsavedIcon({ size }: IconProps) {
   return (

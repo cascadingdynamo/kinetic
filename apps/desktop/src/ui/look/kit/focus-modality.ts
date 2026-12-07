@@ -3,7 +3,8 @@
  * not only a modifier) or by pointer. One tracker for the app: the shortcut handler uses it so
  * Space and Enter go to a control only when the keyboard put the focus there (after a mouse
  * click, Space plays), and Menu uses it to show the focused item only when opened by keys.
- * Focus the app moves itself (a dialog opening) takes the input that caused it; focus the app
+ * A pointer press makes the element that has the focus count as pointer-focused, whether or not
+ * the press moves it. Focus the app moves itself (a dialog opening) takes the input that caused it; focus the app
  * gives back (`restoreFocus`, when an editor, dialog or menu closes) keeps how that element was
  * reached before, so a control reached with the mouse still lets Space play.
  */
@@ -31,7 +32,18 @@ export function trackFocusModality(win: Window): void {
     },
     true,
   );
-  win.addEventListener("pointerdown", () => (last = "pointer"), true);
+  // a press counts for the focus it leaves in place too: a click on what takes no focus (a
+  // Timeline clip, the Preview) leaves it on a control the keyboard reached earlier, and Space
+  // after that click must play, not act on the control (#271)
+  win.addEventListener(
+    "pointerdown",
+    () => {
+      last = "pointer";
+      const at = win.document?.activeElement;
+      if (at) focusedBy.set(at, "pointer");
+    },
+    true,
+  );
   win.addEventListener("focusin", (e) => noteFocus(e.target, last), true);
 }
 

@@ -15,6 +15,7 @@ import { preview } from "./preview.js";
 import { safeZones } from "./safe-zones.js";
 import { settingsDialog } from "./settings-dialog.js";
 import { startCrash } from "./start-crash.js";
+import { timeline } from "./timeline.js";
 import { transferExtensions } from "./transfer-extensions.js";
 
 /**
@@ -40,6 +41,7 @@ export const areas = {
   "engine-components": engineComponents,
   "engine-modifiers": engineModifiers,
   history: history,
+  timeline: timeline,
   "history-conflict": historyConflict,
 } as const;
 
@@ -66,5 +68,6 @@ export const en = {
   ...engineComponents,
   ...engineModifiers,
   ...history,
+  ...timeline,
   ...historyConflict,
 } as const;

@@ -165,6 +165,7 @@ const ROWS: Record<string, Broken[] | string> = {
   addModifier: "adds only what it makes: its undo removes it",
   addTrack: "adds only what it makes: its undo removes it",
   moveClip: "moves a clip: its undo moves it back, as it was",
+  moveClips: "moves clips by the same frames and tracks: its undo moves each back, as it was",
   trimClip: "changes the clip's edges and offset, which must be valid frames to trim at all",
   splitClip: "splits a clip it can resolve: its undo is the clips it made, as replaceClips",
   setKeyframe: "a key's undo is restoreValue, covered by setProp's row (the same undo)",

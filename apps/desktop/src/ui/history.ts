@@ -241,9 +241,23 @@ let pending: Pending[] = [];
 /** A payload read after a write whose answer hasn't come: delivered once it has. */
 let held: { p: ProjectPayload; deliver: (p: ProjectPayload) => void } | undefined;
 /** The gesture in progress: its calls so far, and the ids its first preview made (each preview
-    and its commit make the same ones). */
-let gesture: { id: GestureId; calls: OperationCall[]; ids: string[] } | undefined;
+    and its commit make the same ones), and its owner's word for an end it didn't ask for. */
+type Gesture = {
+  id: GestureId;
+  calls: OperationCall[];
+  ids: string[];
+  onCancel?: (() => void) | undefined;
+};
+let gesture: Gesture | undefined;
 let nextGesture = 1;
+const gestureListeners = new Set<() => void>();
+
+/** The one way `gesture` changes: its listeners hear each start and end (`subscribeGesture`). */
+function setGesture(next: Gesture | undefined): void {
+  const was = gesture !== undefined;
+  gesture = next;
+  if (was !== (next !== undefined)) notifyAll(gestureListeners, "gesture");
+}
 
 /** A change the page shows that main couldn't write (a disk error), oldest first: its batch stays
     among the unanswered ones (`pending`), so every reload keeps it on top. */
@@ -525,10 +539,7 @@ function insert(e: Entry): void {
  * showed was made on the document before the save.
  */
 export function recordOutside(c: ProjectOutsideChange): void {
-  if (gesture) {
-    gesture = undefined;
-    show();
-  }
+  endGestureFirst();
   latestWrite = Math.max(latestWrite, c.write);
   clock = Math.max(clock, c.write);
   if (c.touched.length > 0) {
@@ -611,9 +622,10 @@ function pageRefusal(p: OperationProblem): BatchRefusal {
 /** `strict`: refuse a change the page's own run refuses (or can't run: no document yet) without
     asking main, as `applyBatchResult` does. */
 function runBatch(calls: OperationCall[], o: BatchOptions, strict: boolean): Promise<Outcome> {
+  if (gesture && gesture.id !== o.gesture) endGestureFirst();
   // the gesture's ids go with its commit, so the write makes the ids the preview showed
   const ids = o.gesture !== undefined && gesture?.id === o.gesture ? gesture.ids : [];
-  if (o.gesture !== undefined && gesture?.id === o.gesture) gesture = undefined;
+  if (o.gesture !== undefined && gesture?.id === o.gesture) setGesture(undefined);
   if (calls.length === 0) {
     show();
     return Promise.resolve({ ok: true });
@@ -796,6 +808,7 @@ export function retrySave(): Promise<boolean> {
     document as main has it. In its turn, so a Retry already on its way lands first (what it
     wrote is an entry, never dropped from the screen). */
 export function discardUnsaved(): Promise<void> {
+  endGestureFirst();
   return enqueue(async () => {
     undoneKept = [];
     if (unsaved.length === 0) return;
@@ -826,10 +839,41 @@ export function applyOp(call: OperationCall, by: ChangeBy): Promise<boolean> {
 
 // ---- gestures ----
 
-/** Starts a gesture: its moves show in the store only (`previewGesture`). */
-export function beginGesture(): GestureId {
-  gesture = { id: nextGesture++, calls: [], ids: [] };
-  return gesture.id;
+/**
+ * Starts a gesture: its moves show in the store only (`previewGesture`). Any other change while
+ * it lasts (another batch, an undo or redo, an outside save, the project closing) ends it first
+ * with nothing written: its preview was made on the document from before that change, so its
+ * commit would write a stale call (a move of a clip a key just deleted). `onCancel` tells the
+ * owner (a drag) so it stops too; the gesture's own commit and cancel don't call it.
+ */
+export function beginGesture(o: { onCancel?: () => void } = {}): GestureId {
+  const id = nextGesture++;
+  setGesture({ id, calls: [], ids: [], onCancel: o.onCancel });
+  return id;
+}
+
+/**
+ * Is a gesture in progress (a drag previewing its moves)? What the page shows then is the
+ * gesture's preview: a view that must hold still under the pointer (the Timeline's extent) reads
+ * this and waits for the end. `subscribeGesture` hears each start and end.
+ */
+export function gestureInProgress(): boolean {
+  return gesture !== undefined;
+}
+
+/** Calls `fn` when a gesture starts or ends; returns the unsubscribe function. */
+export function subscribeGesture(fn: () => void): Unregister {
+  gestureListeners.add(fn);
+  return () => gestureListeners.delete(fn);
+}
+
+/** Ends the gesture in progress, if any, with nothing written, and tells its owner. */
+function endGestureFirst(): void {
+  const g = gesture;
+  if (!g) return;
+  setGesture(undefined);
+  show();
+  g.onCancel?.();
 }
 
 /** Shows `calls` (the whole gesture so far, from its start) without writing anything. */
@@ -848,7 +892,7 @@ export function commitGesture(id: GestureId, o: Omit<BatchOptions, "gesture">): 
 /** Ends the gesture with nothing written (Esc, a lost pointer): the store shows what it did. */
 export function cancelGesture(id: GestureId): void {
   if (gesture?.id !== id) return;
-  gesture = undefined;
+  setGesture(undefined);
   show();
 }
 
@@ -954,6 +998,7 @@ const redoableKept = (track: Track) => {
     change (a disk error kept it, never written) is taken back on the page alone: no write, so it
     works while the disk still fails; its Redo puts it back, kept. */
 export function undo(track: Track = "you"): Promise<void> {
+  endGestureFirst();
   return enqueueFlip(async () => {
     const k = undoableKept(track);
     if (k) {
@@ -999,6 +1044,7 @@ export function undoToReach(entryId: number): { chosen: Set<number>; others: Set
 
 /** Undoes the entry's track back to it, that entry included, as one write. */
 export function undoTo(entryId: number): Promise<void> {
+  endGestureFirst();
   return enqueueFlip(async () => {
     if (!(await saveUnsaved(era, { say: true, ask: true }))) return;
     const at = undoToChosen(entryId);
@@ -1009,6 +1055,7 @@ export function undoTo(entryId: number): Promise<void> {
 /** Makes the last undone change on `track` again. A refused redo stays, so it can be tried again;
     one whose values the other track changed since it was undone is refused with a toast. */
 export function redo(track: Track = "you"): Promise<void> {
+  endGestureFirst();
   return enqueueFlip(async () => {
     const mine = era;
     const k = redoableKept(track);
@@ -1151,9 +1198,11 @@ export function clearHistory(): void {
   unsavedCode = "";
   base = undefined;
   held = undefined;
-  gesture = undefined;
+  const g = gesture;
+  setGesture(undefined);
   setPageComponents(null);
   changed();
+  g?.onCancel?.();
 }
 
 /** Calls `fn` when Undo or Redo becomes possible or impossible; returns the unsubscribe function. */
