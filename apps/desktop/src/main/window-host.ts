@@ -505,7 +505,12 @@ export function createWindowHost(deps: WindowHostDeps): WindowHost {
         },
       });
       win.on("closed", () => {
-        if (live.get(key)?.win === win) live.delete(key);
+        if (live.get(key)?.win === win) {
+          live.delete(key);
+          // closed by main, not the page (the backstop, an unanswered X, the test's destroy): no
+          // unload reaches the page and its `closed` flag lags, so it is told now
+          if (!letGo.has(key)) send("windows:closed", key);
+        }
         letGo.delete(key);
         unheard.delete(key);
         waitingToShow.delete(win);

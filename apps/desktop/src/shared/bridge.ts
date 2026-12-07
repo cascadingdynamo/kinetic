@@ -323,6 +323,10 @@ export interface KineticBridge {
     /** The user asked to close an extra window (its X, Alt+F4): main kept it open; the page
         decides what the close means and calls `close`. Returns the unsubscribe function. */
     onCloseRequested(cb: (key: string) => void): () => void;
+    /** Main closed a window the page did not close (the close backstop, an unanswered X): no
+        unload reaches the page, and its `closed` flag is set later. Returns the unsubscribe
+        function. */
+    onClosed(cb: (key: string) => void): () => void;
     /** A `remember: "page"` window moved or was resized: where it is now. */
     onPlaceChanged(cb: (key: string, place: SavedPlace) => void): () => void;
   };

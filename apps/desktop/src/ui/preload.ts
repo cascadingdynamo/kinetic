@@ -115,6 +115,11 @@ const bridge: KineticBridge = {
       ipcRenderer.on("windows:closeRequested", on);
       return () => ipcRenderer.off("windows:closeRequested", on);
     },
+    onClosed(cb) {
+      const on = (_e: unknown, key: string) => cb(key);
+      ipcRenderer.on("windows:closed", on);
+      return () => ipcRenderer.off("windows:closed", on);
+    },
     onPlaceChanged(cb) {
       const on = (_e: unknown, key: string, place: SavedPlace) => cb(key, place);
       ipcRenderer.on("windows:placeChanged", on);

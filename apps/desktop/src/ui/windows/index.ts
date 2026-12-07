@@ -92,7 +92,7 @@ export function keepOnTop(key: string): boolean {
 export function setKeepOnTop(key: string, on: boolean): void {
   windows().setKeepOnTop(key, on);
 }
-/** Starts hearing main's close requests (the shell's start); returns the stop. */
+/** Starts hearing main's close requests and the windows main closed (the shell's start); returns the stop. */
 export function startWindows(): () => void {
   return windows().start();
 }

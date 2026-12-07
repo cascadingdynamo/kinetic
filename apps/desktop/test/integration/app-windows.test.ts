@@ -155,20 +155,24 @@ describe("extra windows", () => {
     app = await launchApp({ size: [800, 600] });
     await open(app, "test.one");
     await app.focusMain();
-    // a real question: main holds every window's close for it, and the page keeps the window
-    await app.ui(
-      '(void window.__kineticTest.confirm({ title: "Keep working?", action: "Keep" }), 0)',
+    // a real question: main holds every window's close for it, and the page keeps the window.
+    // It shows in the window current when it is asked, read in the same call: a window manager
+    // may give test.one the focus it mapped it with after focusMain (seen under load)
+    const at = await app.ui(
+      `(void window.__kineticTest.confirm({ title: "Keep working?", action: "Keep" }), ${W}.current())`,
     );
-    // asked while main is current: it shows there, and test.one's X is what is held
     const ASKING = "!!document.querySelector('dialog[open] [data-confirm-ok]')";
     const one = app.win("test.one");
-    await app.waitFor(ASKING);
+    const asker = at === "test.one" ? one : app;
+    await asker.waitFor(ASKING);
+    // test.one's X is held wherever the question is
     expect(await one.closeWindow()).toBe(true);
     await app.waitFor(`${W}.closeBlocked.includes("test.one")`);
     expect(await app.ui(`${W}.closeRequests.length`)).toBe(0);
     expect(await app.windows()).toEqual(["test.one"]);
-    press(app, "Escape");
-    await app.waitFor("!document.querySelector('dialog[open] [data-confirm-ok]')");
+    if (asker === app) press(app, "Escape");
+    else await pressIn(one, "Escape");
+    await asker.waitFor("!document.querySelector('dialog[open] [data-confirm-ok]')");
   });
 
   it("a navigation main cancels (a script's, a link's) closes nothing and keeps a held close held", async () => {
@@ -395,7 +399,7 @@ describe("the window registry", () => {
     await app.ui(`${W}.open("test.solo")`);
     await app.win("test.solo").destroy();
     expect(await app.windows()).toEqual([]);
-    // no pagehide reached the page: it finds the window closed when it looks
+    // no pagehide reached the page: main told it (its `closed` flag may still read false)
     expect(await app.ui(`${W}.keys()`)).toEqual([]);
     expect(await app.ui(`${W}.open("test.solo")`)).toBe("test.solo");
     expect(await app.windows()).toEqual(["test.solo"]);

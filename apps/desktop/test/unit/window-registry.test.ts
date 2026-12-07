@@ -76,6 +76,7 @@ function setup(o: { deny?: boolean } = {}) {
   const calls: string[] = [];
   const children = new Map<string, FakeWin>();
   const closeRequested = new Set<(key: string) => void>();
+  const closedByMain = new Set<(key: string) => void>();
   const bridge = {
     prepare: vi.fn(async (spec: { key: string }) => void calls.push(`prepare ${spec.key}`)),
     close: vi.fn(async (key: string) => {
@@ -92,6 +93,10 @@ function setup(o: { deny?: boolean } = {}) {
     onCloseRequested(cb: (key: string) => void) {
       closeRequested.add(cb);
       return () => closeRequested.delete(cb);
+    },
+    onClosed(cb: (key: string) => void) {
+      closedByMain.add(cb);
+      return () => closedByMain.delete(cb);
     },
   };
   const main = new FakeWin("main");
@@ -116,7 +121,22 @@ function setup(o: { deny?: boolean } = {}) {
   const requestClose = (key: string) => {
     for (const cb of closeRequested) cb(key);
   };
-  return { layer, bridge, calls, children, main, open, mount, unmounted, requestClose };
+  /** Main says it closed `key` on its own (no pagehide reached the page). */
+  const mainClosed = (key: string) => {
+    for (const cb of closedByMain) cb(key);
+  };
+  return {
+    layer,
+    bridge,
+    calls,
+    children,
+    main,
+    open,
+    mount,
+    unmounted,
+    requestClose,
+    mainClosed,
+  };
 }
 
 const keys = (l: ReturnType<typeof setup>["layer"]) => l.listWindows().map((w) => w.key);
@@ -318,6 +338,33 @@ describe("closing", () => {
     expect(keys(s.layer)).toEqual(["settings"]);
     // a late pagehide of the dead one changes nothing
     expect(s.unmounted).toEqual(["settings", "acme.notes:1"]);
+  });
+
+  it("main says it closed a window: the page forgets it at once, before its `closed` reads true", async () => {
+    const s = setup();
+    reg.registerWindowKind(kind("settings", { single: true }));
+    const heard = vi.fn();
+    s.layer.subscribeWindows(heard);
+    const off = s.layer.start();
+    const first = await s.layer.openWindow("settings");
+    // main destroyed it (the backstop, an unanswered X); Chromium sets `closed` later
+    s.mainClosed("settings");
+    expect(first.win.closed).toBe(false);
+    expect(keys(s.layer)).toEqual([]);
+    expect(s.unmounted).toEqual(["settings"]);
+    expect(heard).toHaveBeenCalled();
+    // its single kind opens a new window, not the dead one focused (nothing would open)
+    const again = await s.layer.openWindow("settings");
+    expect(again).not.toBe(first);
+    expect(s.open).toHaveBeenCalledTimes(2);
+    expect(s.bridge.focus).not.toHaveBeenCalled();
+    expect(keys(s.layer)).toEqual(["settings"]);
+    // a note for a key the page doesn't hold, or after the stop, changes nothing
+    s.mainClosed("acme.stray:1");
+    off();
+    s.mainClosed("settings");
+    expect(keys(s.layer)).toEqual(["settings"]);
+    expect(s.unmounted).toEqual(["settings"]);
   });
 
   it("a close request for a window main already closed asks nothing; blur skips it (R1)", async () => {

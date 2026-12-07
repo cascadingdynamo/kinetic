@@ -545,6 +545,23 @@ describe("closing", () => {
     expect(host.keys()).toEqual([]);
   });
 
+  it("a window main closes on its own is told to the page; one the page closed is not", () => {
+    let t = 1000;
+    const { host, open, main } = setup({ now: () => t });
+    host.prepare(SPEC);
+    host.prepare({ ...SPEC, key: "panel:1" });
+    const own = open("settings");
+    const backstop = open("panel:1");
+    // the backstop: an X the page never heard closes it, and no unload reaches the page
+    expect(backstop.tryClose()).toBe(true);
+    t += CLOSE_ANSWER_MS;
+    expect(backstop.tryClose()).toBe(false);
+    expect(main.webContents.send).toHaveBeenCalledWith("windows:closed", "panel:1");
+    host.close("settings");
+    expect(own.destroyed).toBe(true);
+    expect(main.webContents.send).not.toHaveBeenCalledWith("windows:closed", "settings");
+  });
+
   it("while a question holds, every child's close is held and the page hears which", () => {
     const { host, open, main } = setup();
     host.prepare(SPEC);

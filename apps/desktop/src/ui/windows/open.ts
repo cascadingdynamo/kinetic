@@ -54,7 +54,7 @@ export interface MountRequest {
 export interface WindowLayerDeps {
   bridge: Pick<
     KineticBridge["windows"],
-    "prepare" | "close" | "closeHeard" | "focus" | "setKeepOnTop" | "onCloseRequested"
+    "prepare" | "close" | "closeHeard" | "focus" | "setKeepOnTop" | "onCloseRequested" | "onClosed"
   >;
   /** The main window (its focus makes it the current window). */
   main: Window;
@@ -81,7 +81,7 @@ export interface WindowLayer {
   /** The user asked to close a window (main kept it open): what its kind says, else close it.
       A window this page doesn't know, or whose kind's answer throws, is closed. */
   handleCloseRequest(key: string): Promise<void>;
-  /** Hears main's close requests; returns the stop. */
+  /** Hears main's close requests and the windows main closed; returns the stop. */
   start(): () => void;
   /** The ending: the focused element of every open extra window is blurred, so a field that
       commits on blur commits before the page saves (ADR 0016). */
@@ -162,9 +162,10 @@ export function createWindowLayer(deps: WindowLayerDeps): WindowLayer {
   };
 
   /**
-   * Forgets every window that has closed. `pagehide` is the prompt path, but a window main
-   * destroys on its own (the close backstop, an unanswered X) runs no unload, so every read of
-   * the open windows checks `closed` too.
+   * Forgets every window that has closed. `pagehide` is the prompt path; a window main destroys on
+   * its own (the close backstop, an unanswered X) runs no unload, so main says so (`onClosed`,
+   * heard from `start`). Every read of the open windows checks `closed` too, the backstop of
+   * that note (Chromium sets the flag later).
    */
   const sweep = () => {
     for (const [key, e] of [...live]) if (e.ref.win.closed) forget(key, true);
@@ -342,9 +343,14 @@ export function createWindowLayer(deps: WindowLayerDeps): WindowLayer {
       if (live.has(key)) void deps.bridge.closeHeard(key).catch(report);
     },
     start() {
-      return deps.bridge.onCloseRequested(
-        (key) => void layer.handleCloseRequest(key).catch(report),
-      );
+      const offs = [
+        deps.bridge.onCloseRequested((key) => void layer.handleCloseRequest(key).catch(report)),
+        // a key the page holds no window of (it closed it itself, say) is no-op in forget
+        deps.bridge.onClosed((key) => forget(key)),
+      ];
+      return () => {
+        for (const off of offs) off();
+      };
     },
     blurWindows() {
       sweep();
