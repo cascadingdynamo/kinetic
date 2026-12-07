@@ -696,6 +696,29 @@ export async function launchApp(o: {
 }
 
 /**
+ * Skips a test that needs its window at the size it asked for (`size`, window pixels) when the
+ * window came out smaller: Windows fits a window to its screen, and the Windows CI runner's is
+ * 1024x768, so a 1280x800 window there is narrower, and at Interface Size 2x half that again.
+ * Linux tests run on a 2600x1700 virtual display: there a smaller window is a broken setup, so
+ * the test goes on and fails by its own checks. Measured on the page (its CSS size times the
+ * zoom), so it may be called at any Interface Size.
+ */
+export async function needsFullSize(
+  a: Pick<AppHarness, "ui" | "zoom">,
+  size: readonly [number, number],
+  ctx: { skip: (note?: string) => void },
+): Promise<void> {
+  const zoom = await a.zoom();
+  const inner = (await a.ui("[window.innerWidth, window.innerHeight]")) as [number, number];
+  const got = inner.map((n) => Math.round(n * zoom));
+  const shrunk = (got[0] ?? 0) < size[0] - 1 || (got[1] ?? 0) < size[1] - 1;
+  if (shrunk && process.platform === "win32")
+    ctx.skip(
+      `the window came out ${got[0]}x${got[1]}, smaller than the ${size[0]}x${size[1]} asked for`,
+    );
+}
+
+/**
  * Presses Tab until the keyboard focus is inside `selector` (the page's own menus and bars come
  * first in the tab order, so the count is not fixed). Waits for each press to land; fails if the
  * focus never gets there. Returns how many presses it took and the class of the first stop, so a

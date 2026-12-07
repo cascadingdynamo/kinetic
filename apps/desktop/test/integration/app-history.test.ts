@@ -351,9 +351,13 @@ describe("History panel", () => {
     await a.waitFor(`${ROWS}.length === 1`, { label: "one row" });
     const TIME = `${ROWS}[0].querySelector('.k-history-time')`;
     const NAME = `${ROWS}[0].querySelector('.k-history-name')`;
-    expect(await a.ui(`${TIME}.getBoundingClientRect().width > 0`)).toBe(true);
+    const PANEL = "document.querySelector('[data-panel-body=history]')";
+    // wide enough for the time, whatever width the dock gave the panel in this window (a smaller
+    // screen shrinks the window, and the dock's panels with it: Windows fits it to the screen)
+    await a.ui(`${PANEL}.style.width = '320px', 0`);
+    await a.waitFor(`${TIME}.getBoundingClientRect().width > 0`, { label: "the time is shown" });
 
-    await a.ui(`document.querySelector('[data-panel-body=history]').style.width = '180px', 0`);
+    await a.ui(`${PANEL}.style.width = '180px', 0`);
     await a.waitFor(`${TIME}.getBoundingClientRect().width === 0`, { label: "the time gives way" });
     await a.waitFor(`${NAME}.scrollWidth > ${NAME}.clientWidth`, { label: "the name is cut" });
     await pointAt(a, NAME);

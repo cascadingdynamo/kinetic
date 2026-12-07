@@ -15,6 +15,7 @@ import {
   clickOn,
   EXAMPLE_PROJECT,
   launchApp,
+  needsFullSize,
   newProfileDir,
   press,
   typeText,
@@ -1950,10 +1951,12 @@ const NAV_WIDTH =
   "Math.round(document.querySelector('[data-settings] .k-settings-nav').getBoundingClientRect().width * 100) / 100";
 
 describe("the settings row grid", () => {
-  it.each([1, 2])(
+  it.for([1, 2])(
     "at Interface Size %dx in 1280×800 no App or Project label or section name is cut, values share a left edge, the last column is at the edge, and the section list keeps its width",
-    async (zoom) => {
+    async (zoom, ctx) => {
       app = await launchApp({ size: [1280, 800], folder: EXAMPLE_PROJECT });
+      // what is measured is room in a 1280×800 window: not in one a smaller screen shrank
+      await needsFullSize(app, [1280, 800], ctx);
       await app.waitFor("!!window.__kineticPreview.store.getState().project", {
         label: "the project opened",
       });

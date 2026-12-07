@@ -11,7 +11,14 @@ import { join } from "node:path";
 import { migrateText } from "@kinetic/project";
 import { afterEach, describe, expect, it } from "vitest";
 import { copyExample } from "../helpers/example.js";
-import { ANIMATIONS_DONE, type AppHarness, clickOn, launchApp, press } from "./app-harness.js";
+import {
+  ANIMATIONS_DONE,
+  type AppHarness,
+  clickOn,
+  launchApp,
+  needsFullSize,
+  press,
+} from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
 
 let app: AppHarness | undefined;
@@ -338,14 +345,16 @@ describe("Video settings in Settings", () => {
   // the value column, at every width and Interface Size (no switch when they don't fit)
   // the label column gives up room when the values need it (the owner, 2026-12-06), so the
   // choice shows whole at 2x too
-  it.each([
+  it.for([
     [1, [1280, 800]],
     [2, [1280, 800]],
     [1, [2259, 1271]],
   ] as [number, [number, number]][])(
     "at Interface Size %dx in a %j window the Length row holds its choice over its time box in the value column, and a change moves nothing",
-    async (zoom, size) => {
+    async ([zoom, size], ctx) => {
       const { a } = await openVideo(zoom, size);
+      // what is measured is the layout in a window of that size: not in one a smaller screen shrank
+      await needsFullSize(a, size, ctx);
       await a.whenSettled();
       expect(await a.ui(LENGTH_LAYOUT)).toEqual(LAID_OUT);
       const rows = await a.ui(ROWS);
