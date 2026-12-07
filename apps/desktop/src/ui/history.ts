@@ -63,6 +63,7 @@ import {
   touchedValues,
   touchesOverlap,
   undoReach,
+  unfollowableClips,
 } from "@kinetic/project";
 import type {
   ProjectBatchAnswer,
@@ -77,8 +78,8 @@ import {
   type ProjectWriteProblem,
   projectWriteText,
 } from "../shared/project-write.js";
-import { type StringKey, t } from "../shared/strings/index.js";
-import { entryName, type Named, redoRefusedText } from "./history-names.js";
+import type { StringKey } from "../shared/strings/index.js";
+import { entryName, type Named, redoAfterUndoneText, redoRefusedText } from "./history-names.js";
 import { notifyAll } from "./listeners.js";
 import { appendOutput } from "./output/log.js";
 import { allProblems, useStore } from "./store.js";
@@ -207,13 +208,52 @@ interface Step {
   starts?: ReadonlyMap<string, number>;
   /** How its entry is named (a toast can name it after the entry left the history). */
   named: Named;
+  /** Its entry as this write left it (#282 fix round 2): `state.inverse` takes this write back on
+      the document it wrote, so the writes since a place can be taken back one by one, latest
+      first, through documents that each were the file once (`rewindOf`). */
+  state: EntryState;
+}
+
+/** What an entry's flips depend on, as one write left it (`Step.state`). */
+interface EntryState {
+  inverse: OperationCall[];
+  touched: Touched[];
+  seq: number;
+  undoneSeq?: number;
+  pos: Pos;
+}
+
+const stateOf = (e: Entry): EntryState => ({
+  inverse: e.inverse,
+  touched: e.touched,
+  seq: e.seq,
+  ...(e.undoneSeq !== undefined ? { undoneSeq: e.undoneSeq } : {}),
+  pos: e.pos,
+});
+
+/** Puts `e` as `st` says (no exact bytes: they were issued for other calls). */
+function setState(e: Entry, st: EntryState): void {
+  e.inverse = st.inverse;
+  e.touched = st.touched;
+  e.seq = st.seq;
+  e.pos = st.pos;
+  if (st.undoneSeq !== undefined) e.undoneSeq = st.undoneSeq;
+  else delete e.undoneSeq;
+  delete e.exact;
 }
 
 // ---- state ----
 
 let entries: Entry[] = [];
-/** Every write of every entry, in no set order (`Step`). */
+/** Every entry of this history by id, also the ones a new change took off the History (a
+    rewind can bring one back, `rewindOf`). */
+let known = new Map<number, Entry>();
+/** Every write of every entry, in place order (`Step`, `addStep`). */
 let steps: Step[] = [];
+/** The same writes by entry, each list in place order. */
+let stepsOf = new Map<number, Step[]>();
+/** The ids of `entries`, the History. */
+let listed = new Set<number>();
 let nextId = 1;
 /** The newest number main gave a write or an outside edit (`ProjectPayload.writes`): entries are
     ordered by those numbers. */
@@ -309,6 +349,58 @@ function enqueueFlip(job: () => Promise<void>): Promise<void> {
       flipsQueued--;
     }
   });
+}
+
+// ---- the steps, indexed (#282 fix round 2: an undo reads only the writes after a place) ----
+
+/** The first index of `list` (in place order) whose place is after `pos`. */
+function firstAfter(list: readonly Step[], pos: Pos): number {
+  let lo = 0;
+  let hi = list.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (isAfter((list[mid] as Step).at, pos)) hi = mid;
+    else lo = mid + 1;
+  }
+  return lo;
+}
+
+/** Puts `s` in its place among `list` (place order). */
+function placeIn(list: Step[], s: Step): void {
+  list.splice(firstAfter(list, s.at), 0, s);
+}
+
+function addStep(s: Step): void {
+  placeIn(steps, s);
+  const own = stepsOf.get(s.entry);
+  if (own) placeIn(own, s);
+  else stepsOf.set(s.entry, [s]);
+}
+
+/** Moves `s` to the place `at` (a merged change's one write takes the later one's place). */
+function moveStep(s: Step, at: Pos): void {
+  for (const list of [steps, stepsOf.get(s.entry) ?? []]) {
+    const i = list.indexOf(s);
+    if (i >= 0) list.splice(i, 1);
+  }
+  s.at = at;
+  addStep(s);
+}
+
+/**
+ * The place a flip's first entry takes (its `[clock, i]`, the next ones after it): after every
+ * write so far. A flip whose writes change nothing (two undos of one value that cancel) gets no
+ * number of its own from main, so it goes after the last write that has the same number.
+ */
+function nextPlace(): number {
+  const last = steps.at(-1)?.at;
+  return last && last[0] === clock ? last[1] + 1 : 0;
+}
+
+/** The writes of entry `id` after `pos`, in place order. */
+function stepsAfter(id: number, pos: Pos): Step[] {
+  const own = stepsOf.get(id) ?? [];
+  return own.slice(firstAfter(own, pos));
 }
 
 // ---- the optimistic document ----
@@ -473,17 +565,18 @@ function record(calls: OperationCall[], w: Written, o: BatchOptions, at: number)
     last.at = at;
     last.seq = clock;
     // one write with the one before it (nothing was written in between)
-    const step = steps.find((s) => s.entry === last.id && comparePos(s.at, last.pos) === 0);
+    const step = stepsOf.get(last.id)?.at(-1);
     last.pos = [clock, 0];
     if (step) {
-      step.at = last.pos;
+      moveStep(step, last.pos);
       step.touched = mergeTouched(step.touched, w.touched);
       step.named = namedOf(last);
+      step.state = stateOf(last);
     }
     return;
   }
   // a new change on a track ends that track's redo
-  entries = entries.filter((e) => e.track !== track || e.undoneSeq === undefined);
+  endRedo(track);
   insert({
     id: nextId++,
     calls,
@@ -511,10 +604,34 @@ const namedOf = (e: Entry): Named => ({
 /** Adds `e` in main's order (an outside edit can be told after a later write's answer), with its
     change as its first write. */
 function insert(e: Entry): void {
-  steps.push({ entry: e.id, at: e.pos, kind: "do", touched: e.touched, named: namedOf(e) });
+  addStep({
+    entry: e.id,
+    at: e.pos,
+    kind: "do",
+    touched: e.touched,
+    named: namedOf(e),
+    state: stateOf(e),
+  });
+  known.set(e.id, e);
+  listEntry(e);
+}
+
+/** Puts `e` on the History in main's order. */
+function listEntry(e: Entry): void {
   const at = entries.findIndex((x) => x.seq > e.seq);
   if (at < 0) entries.push(e);
   else entries.splice(at, 0, e);
+  listed.add(e.id);
+}
+
+/** A new change on `track` ends its redo: its undone entries leave the History (`known` keeps
+    them, with their writes). */
+function endRedo(track: Track): void {
+  entries = entries.filter((e) => {
+    const stays = e.track !== track || e.undoneSeq === undefined;
+    if (!stays) listed.delete(e.id);
+    return stays;
+  });
 }
 
 /**
@@ -531,7 +648,7 @@ export function recordOutside(c: ProjectOutsideChange): void {
   latestWrite = Math.max(latestWrite, c.write);
   clock = Math.max(clock, c.write);
   if (c.touched.length > 0) {
-    entries = entries.filter((e) => e.track !== "others" || e.undoneSeq === undefined);
+    endRedo("others");
     insert({
       id: nextId++,
       calls: [],
@@ -606,7 +723,7 @@ export function applyBatch(calls: OperationCall[], o: BatchOptions): Promise<boo
     (as when a change is written, `record`). */
 function keep(u: Unsaved): void {
   const track = trackOf(u.o.by);
-  entries = entries.filter((e) => e.track !== track || e.undoneSeq === undefined);
+  endRedo(track);
   unsaved.push(u);
   changed();
 }
@@ -804,38 +921,189 @@ interface Later {
   under: boolean;
   /** How far its writes moved each clip's start; undefined when the page couldn't run one. */
   starts: Map<string, number> | undefined;
+  /** Its whole-clip moves (`shiftsOf` what it touched). */
+  moves: Map<string, number>;
+}
+
+/** The writes of one entry as flipping another meets them (`Later`), from its writes since. */
+function laterFrom(id: number, list: Step[]): Later {
+  list.sort((a, b) => comparePos(a.at, b.at));
+  let starts: Map<string, number> | undefined = new Map();
+  for (const s of list) {
+    if (!s.starts || !starts) {
+      starts = undefined;
+      continue;
+    }
+    for (const [clip, d] of s.starts) starts.set(clip, (starts.get(clip) ?? 0) + d);
+  }
+  const touched = list.flatMap((s) => s.touched);
+  return {
+    entry: id,
+    e: listed.has(id) ? known.get(id) : undefined,
+    named: (list.at(-1) as Step).named,
+    touched,
+    under: (list[0] as Step).kind !== "do",
+    starts,
+    moves: shiftsOf(touched),
+  };
+}
+
+/** Adds `b`'s numbers into `a` (`sign` -1 takes them out), dropping the ones that come to 0. */
+function addInto(a: Map<string, number>, b: ReadonlyMap<string, number>, sign: 1 | -1): void {
+  for (const [k, d] of b) {
+    const v = (a.get(k) ?? 0) + sign * d;
+    if (v === 0) a.delete(k);
+    else a.set(k, v);
+  }
+}
+
+/** How far a Later moved each clip's start beyond its whole-clip moves (an undo made under). */
+function underStarts(l: Later): Map<string, number> | undefined {
+  if (!l.under || !l.starts) return undefined;
+  const out = new Map(l.starts);
+  addInto(out, l.moves, -1);
+  return out;
+}
+
+const hasAny = (path: readonly string[]): boolean => path.slice(0, 2).includes("#any");
+
+/** The index keys of a touched value (`Tally`): where a reach that may overlap it looks. */
+function touchKeys(y: Touched): string[] {
+  if ("file" in y) return [`F|${y.file}`];
+  if (y.clip === undefined) return [y.path.length === 0 ? "G" : "N"];
+  if (y.clip === "#any" || hasAny(y.path)) return ["W"];
+  const [p0, p1] = y.path;
+  if (p0 === undefined) return [`E|${y.clip}`, `S|${y.clip}`];
+  if (p1 === undefined) return [`E|${y.clip}|${p0}`, `S|${y.clip}`, `S|${y.clip}|${p0}`];
+  return [`E|${y.clip}|${p0}|${p1}`, `S|${y.clip}`, `S|${y.clip}|${p0}`];
+}
+
+/** The keys a reach value looks in: every touched value it may overlap is under one of them;
+    null: any may. */
+function reachKeys(x: Touched): string[] | null {
+  if ("file" in x) return [`F|${x.file}`, "G", "W"];
+  if (x.clip === undefined) return x.path.length === 0 ? null : ["N", "G", "W"];
+  if (x.clip === "#any" || hasAny(x.path)) return null;
+  const [p0, p1] = x.path;
+  const c = x.clip;
+  if (p0 === undefined) return [`S|${c}`, "G", "W"];
+  if (p1 === undefined) return [`E|${c}`, `S|${c}|${p0}`, "G", "W"];
+  return [`E|${c}`, `E|${c}|${p0}`, `E|${c}|${p0}|${p1}`, "G", "W"];
+}
+
+/** What a flip checks once per entry, not once per write it meets. */
+interface Prep {
+  e: Entry;
+  reach: Touched[];
+  carried: Set<string>;
+  unfollowable: "all" | Set<string>;
+}
+const prep = (e: Entry): Prep => ({
+  e,
+  reach: reach(e),
+  carried: carriedBy(e),
+  unfollowable: unfollowableClips(e.inverse),
+});
+
+/**
+ * Writes gathered entry by entry, with the entries that have an odd number of them (`laterOf`):
+ * a plan adds the writes after each entry it flips as it goes back, so it reads each write once.
+ * It keeps each counted entry's `Later` indexed by the values it touched and the clips it moved,
+ * and the sums of their moves, so a flip looks only at the ones it may clash with (`clashing`)
+ * and follows the sums (`follow`): the cost of a plan grows with the history, not its square
+ * (#282 fix round 2).
+ */
+class Tally {
+  private readonly by = new Map<number, Step[]>();
+  private readonly counted = new Map<number, Later>();
+  private readonly index = new Map<string, Set<number>>();
+  private readonly moves = new Map<string, number>();
+  private readonly under = new Map<string, number>();
+
+  add(s: Step): void {
+    const list = this.by.get(s.entry);
+    if (list) list.push(s);
+    else this.by.set(s.entry, [s]);
+    const was = this.counted.get(s.entry);
+    if (was) this.leave(was);
+    if ((list?.length ?? 1) % 2 === 1)
+      this.enter(laterFrom(s.entry, [...(this.by.get(s.entry) as Step[])]));
+  }
+
+  private keysOf(l: Later): Set<string> {
+    const keys = new Set(l.touched.flatMap(touchKeys));
+    for (const clip of l.moves.keys()) keys.add(`M|${clip}`);
+    if (l.moves.size > 0) keys.add("M");
+    return keys;
+  }
+
+  private enter(l: Later): void {
+    this.counted.set(l.entry, l);
+    for (const k of this.keysOf(l)) {
+      const set = this.index.get(k);
+      if (set) set.add(l.entry);
+      else this.index.set(k, new Set([l.entry]));
+    }
+    addInto(this.moves, l.moves, 1);
+    const u = underStarts(l);
+    if (u) addInto(this.under, u, 1);
+  }
+
+  private leave(l: Later): void {
+    this.counted.delete(l.entry);
+    for (const k of this.keysOf(l)) this.index.get(k)?.delete(l.entry);
+    addInto(this.moves, l.moves, -1);
+    const u = underStarts(l);
+    if (u) addInto(this.under, u, -1);
+  }
+
+  /** What flipping entry `skip` meets of the writes added (`laterOf`). */
+  view(skip: number): Later[] {
+    return [...this.counted.values()].filter((l) => l.entry !== skip);
+  }
+
+  /** The ones of them flipping `p.e` takes back part of (`clashes`). */
+  clashing(p: Prep): Later[] {
+    const ids = new Set<number>();
+    const look = (k: string) => {
+      for (const id of this.index.get(k) ?? []) ids.add(id);
+    };
+    for (const x of p.reach) {
+      const keys = reachKeys(x);
+      if (!keys) return this.view(p.e.id).filter((l) => clashes(p, l));
+      keys.forEach(look);
+    }
+    if (p.unfollowable === "all") look("M");
+    else for (const clip of p.unfollowable) look(`M|${clip}`);
+    ids.delete(p.e.id);
+    return [...ids].map((id) => this.counted.get(id) as Later).filter((l) => clashes(p, l));
+  }
+
+  /** `p.e`'s calls made to follow them all (`followCalls`), from the sums. */
+  follow(p: Prep): OperationCall[] | null {
+    const calls = rebaseCalls(p.e.inverse, this.moves);
+    if (!calls) return null;
+    const extra = new Map<string, number>();
+    for (const clip of p.carried) {
+      const d = this.under.get(clip) ?? 0;
+      if (d !== 0) extra.set(clip, d);
+    }
+    return moveStartsBy(calls, extra);
+  }
+
+  /** Whether any of them is counted besides `skip`. */
+  any(skip: number): boolean {
+    return [...this.counted.keys()].some((id) => id !== skip);
+  }
 }
 
 /** The writes since `e`'s last write, entry by entry (`Later`); `extra`: writes the flip being
     planned makes first. */
 function laterOf(e: Entry, extra: readonly Step[] = []): Later[] {
-  const by = new Map<number, Step[]>();
-  for (const s of [...steps, ...extra]) {
-    if (s.entry === e.id || !isAfter(s.at, e.pos)) continue;
-    by.set(s.entry, [...(by.get(s.entry) ?? []), s]);
-  }
-  const out: Later[] = [];
-  for (const [id, list] of by) {
-    if (list.length % 2 === 0) continue;
-    list.sort((a, b) => comparePos(a.at, b.at));
-    let starts: Map<string, number> | undefined = new Map();
-    for (const s of list) {
-      if (!s.starts || !starts) {
-        starts = undefined;
-        continue;
-      }
-      for (const [clip, d] of s.starts) starts.set(clip, (starts.get(clip) ?? 0) + d);
-    }
-    out.push({
-      entry: id,
-      e: entries.find((x) => x.id === id),
-      named: (list.at(-1) as Step).named,
-      touched: list.flatMap((s) => s.touched),
-      under: (list[0] as Step).kind !== "do",
-      starts,
-    });
-  }
-  return out;
+  const tally = new Tally();
+  for (let i = firstAfter(steps, e.pos); i < steps.length; i++) tally.add(steps[i] as Step);
+  for (const s of extra) tally.add(s);
+  return tally.view(e.id);
 }
 
 /** The clips `e`'s calls only move (a whole-clip move's undo or redo, `movesOnly`): they follow
@@ -847,33 +1115,35 @@ function carriedBy(e: Entry): Set<string> {
 }
 
 /**
- * Whether flipping `e` now would take back part of `l`, written since: they share a value
+ * Whether flipping `p.e` now would take back part of `l`, written since: they share a value
  * (`clashesWith`), or `l` moved a clip whole and `e`'s calls can't follow the move
  * (`rebaseCalls`). A later whole-clip move alone is followed (#282); so is any change of a clip's
  * start made under `e` when `e` only moves that clip (`carriedBy`).
  */
-function clashes(e: Entry, l: Later): boolean {
-  const carried = l.under && l.starts ? carriedBy(e) : undefined;
+function clashes(p: Prep, l: Later): boolean {
+  const carried = l.under && l.starts ? p.carried : undefined;
   return (
-    clashesWith(reach(e), l.touched, carried) ||
-    rebaseCalls(e.inverse, shiftsOf(l.touched)) === null
+    clashesWith(p.reach, l.touched, carried) ||
+    (l.moves.size > 0 && rebaseCalls(p.e.inverse, l.moves) === null)
   );
 }
 
 /** `e`'s calls made to follow `view` (none of which `clashes`): moved by its whole-clip moves,
     and a clip `e` only moves by its start's other changes made under it. Null: can't follow. */
 function followCalls(e: Entry, view: readonly Later[]): OperationCall[] | null {
-  const calls = rebaseCalls(e.inverse, shiftsOf(view.flatMap((l) => l.touched)));
-  if (!calls) return null;
-  const carried = carriedBy(e);
-  const extra = new Map<string, number>();
+  const moves = new Map<string, number>();
+  const under = new Map<string, number>();
   for (const l of view) {
-    if (!l.under || !l.starts) continue;
-    const moved = shiftsOf(l.touched);
-    for (const clip of carried) {
-      const d = (l.starts.get(clip) ?? 0) - (moved.get(clip) ?? 0);
-      if (d !== 0) extra.set(clip, (extra.get(clip) ?? 0) + d);
-    }
+    addInto(moves, l.moves, 1);
+    const u = underStarts(l);
+    if (u) addInto(under, u, 1);
+  }
+  const calls = rebaseCalls(e.inverse, moves);
+  if (!calls) return null;
+  const extra = new Map<string, number>();
+  for (const clip of carriedBy(e)) {
+    const d = under.get(clip) ?? 0;
+    if (d !== 0) extra.set(clip, d);
   }
   return moveStartsBy(calls, extra);
 }
@@ -885,9 +1155,7 @@ const sameCalls = (a: readonly OperationCall[], b: readonly OperationCall[]): bo
 const followed = (e: Entry, view: readonly Later[]): Later[] => {
   const carried = carriedBy(e);
   return view.filter(
-    (l) =>
-      shiftsOf(l.touched).size > 0 ||
-      (l.under && [...carried].some((c) => (l.starts?.get(c) ?? 0) !== 0)),
+    (l) => l.moves.size > 0 || (l.under && [...carried].some((c) => (l.starts?.get(c) ?? 0) !== 0)),
   );
 };
 
@@ -909,7 +1177,8 @@ interface UndoPlan {
   followed: boolean;
   /** Done entries that must be undone too (the conflict question names them). */
   pull: Entry[];
-  /** An entry it can't undo now, and the write in the way (one no question can take back). */
+  /** An entry it can't undo by following, and the write in the way (one no question can take
+      back by undoing it: an undo made since, of a change older than the entry). */
   blocked?: { e: Entry; by: Later };
 }
 
@@ -919,89 +1188,167 @@ interface UndoPlan {
  * round 1). Asks for more (`pull`) when an entry's calls would take back a later done entry's
  * change, when calls made to follow a change are refused (before frame 0, onto another clip:
  * the change they followed comes along instead), and when these undos would leave a later done
- * entry unable to be undone right (below). Blocked when what is in the way can't come along: an
- * undo made since, of a change older than the entry, refused with a toast (Redo of that change
- * makes it possible again).
+ * entry unable to be undone right (below). Blocked when what is in the way can't come along by
+ * being undone: an undo made since, of a change older than the entry (the undo then rewinds
+ * instead, `rewindOf`).
+ *
+ * Cost (#282 fix round 2): the entries go latest first, so the writes after each one are the
+ * ones after the one before it plus a few more; a `Tally` adds each write once. The check of the
+ * later done entries reads only the ones a fresh undo can reach (made while one of `set` was
+ * done), and their full view only when the fresh undos change what their calls follow.
  */
 function planUndo(set: readonly Entry[]): UndoPlan {
   const order = [...set].sort((a, b) => comparePos(b.pos, a.pos));
   const plan: UndoPlan = { order, calls: [], steps: [], followed: false, pull: [] };
+  const inSet = new Set(set);
   const pull = new Set<Entry>();
   const pullOrBlock = (e: Entry, l: Later) => {
-    if (l.e && l.e.undoneSeq === undefined && !set.includes(l.e)) pull.add(l.e);
+    if (l.e && l.e.undoneSeq === undefined && !inSet.has(l.e)) pull.add(l.e);
     else plan.blocked ??= { e, by: l };
   };
   let doc = top();
+  const tally = new Tally();
+  let cursor = steps.length;
   order.forEach((e, i) => {
-    const view = laterOf(e, plan.steps);
-    for (const l of view) if (clashes(e, l)) pullOrBlock(e, l);
-    const own = followCalls(e, view) ?? e.inverse;
+    // every write after this entry's last one: the ones after the entry before it are in already
+    while (cursor > 0 && isAfter((steps[cursor - 1] as Step).at, e.pos))
+      tally.add(steps[--cursor] as Step);
+    const p = prep(e);
+    for (const l of tally.clashing(p)) pullOrBlock(e, l);
+    const own = tally.follow(p) ?? e.inverse;
     const moved = !sameCalls(own, e.inverse);
     if (moved) plan.followed = true;
     const next = tryOn(doc, own);
     // calls made to follow a change that the operations refuse: that change comes along instead
-    if (!next && moved) for (const l of followed(e, view)) pullOrBlock(e, l);
-    plan.steps.push({
+    if (!next && moved) for (const l of followed(e, tally.view(e.id))) pullOrBlock(e, l);
+    // its own calls refused (a later change took the place it goes back to, say): no undo of
+    // anything named can make room, so the writes since are taken back instead (`rewindOf`)
+    if (doc && !next && !moved && tally.any(e.id))
+      plan.blocked ??= { e, by: tally.view(e.id)[0] as Later };
+    const step: Step = {
       entry: e.id,
       at: [Number.POSITIVE_INFINITY, i],
       kind: "undo",
       touched: doc && next ? touchedValues(doc, next) : reachNoMove(e),
       ...(doc && next ? { starts: startShifts(doc, next) } : {}),
       named: namedOf(e),
-    });
+      // what it leaves is known once main answers (`undoEntries`)
+      state: stateOf(e),
+    };
+    plan.steps.push(step);
+    tally.add(step);
     plan.calls.push(own);
     doc = next;
   });
-  if (pull.size === 0 && !plan.blocked) {
-    // each done entry these undos pass under (it came after one of them): its own undo has to
-    // stay possible and right, so when they change what it would set, or its calls could no
-    // longer follow, it comes along now, asked about; left behind, its undo could never be done
-    // while they stay undone (an outside save's undo would put them back, say)
-    const ids = new Set(set.map((e) => e.id));
-    for (const r of entries) {
-      if (r.undoneSeq !== undefined || set.includes(r)) continue;
-      const view = laterOf(r, plan.steps);
-      const fresh = view.filter((l) => ids.has(l.entry));
-      if (fresh.length === 0) continue;
-      if (fresh.some((l) => clashes(r, l))) {
-        pull.add(r);
-        continue;
-      }
-      const own = followCalls(r, view);
-      if (own && !sameCalls(own, followCalls(r, laterOf(r)) ?? []) && !tryOn(doc, own)) pull.add(r);
-    }
-  }
-  plan.pull = [...pull];
+  if (pull.size === 0 && !plan.blocked) laterDone(set, plan, doc, pull);
+  // oldest first, as the question names them
+  plan.pull = [...pull].sort(byPos);
   return plan;
 }
 
-/** `chosen` and every done entry that has to be undone with it (`planUndo`), and the plan. */
-function closure(chosen: Entry[]): { set: Entry[]; plan: UndoPlan } {
+/**
+ * Each done entry these undos pass under (made while one of them was done): its own undo has to
+ * stay possible and right, so when they change what it would set, or its calls could no longer
+ * follow, it comes along now, asked about; left behind, its undo could never be done while they
+ * stay undone (an outside save's undo would put them back, say).
+ */
+function laterDone(
+  set: readonly Entry[],
+  plan: UndoPlan,
+  doc: ProjectDoc | undefined,
+  pull: Set<Entry>,
+): void {
+  const inSet = new Set(set);
+  const fresh = new Map(plan.order.map((e, i) => [e.id, plan.steps[i] as Step]));
+  // before the first write of every entry of the set, none of them was done
+  let from: Pos | undefined;
+  for (const e of set) {
+    const first = stepsOf.get(e.id)?.[0]?.at;
+    if (first && (!from || comparePos(first, from) < 0)) from = first;
+  }
+  if (!from) return;
+  for (const r of entries) {
+    if (r.undoneSeq !== undefined || inSet.has(r) || !isAfter(r.pos, from)) continue;
+    // what the fresh undos add to its view (an entry done when it was made: an even number of
+    // writes since, with the undo odd) and take out of it (an odd number: the undo cancels it)
+    const added: Later[] = [];
+    const gone: Later[] = [];
+    for (const f of set) {
+      const since = stepsAfter(f.id, r.pos);
+      if (since.length % 2 === 0) added.push(laterFrom(f.id, [...since, fresh.get(f.id) as Step]));
+      else gone.push(laterFrom(f.id, since));
+    }
+    if (added.length === 0) continue;
+    const p = prep(r);
+    if (added.some((l) => clashes(p, l))) {
+      pull.add(r);
+      continue;
+    }
+    // its calls follow nothing the fresh undos change: they stay as they were
+    const unmoved = (ls: Later[]) =>
+      ls.length === 0 || sameCalls(followCalls(r, ls) ?? [], r.inverse);
+    if (unmoved(added) && unmoved(gone)) continue;
+    const own = followCalls(r, laterOf(r, plan.steps));
+    if (own && !sameCalls(own, followCalls(r, laterOf(r)) ?? []) && !tryOn(doc, own)) pull.add(r);
+  }
+}
+
+/**
+ * Undoing `chosen` when following can't (`UndoPlan.blocked`, #282 fix round 2): every write since
+ * the earliest of them is taken back, the latest first, each by the calls its entry held right
+ * after it (`Step.state`), so every document on the way was the file once; every entry those
+ * writes were made by goes back to how it was then. CLAUDE.md rule 3: every change stays
+ * undoable, so where following would leave a knot (an undo that needs a redo that is refused),
+ * this takes everything since back, asked first as any Undo Both is. An undo made since, of a
+ * change older than `chosen`, is taken back too: that change is done again, as it was.
+ */
+interface Rewind {
+  /** The writes to take back, the latest first. */
+  steps: Step[];
+  /** The entries besides `chosen` whose writes it takes back and that stay or come back on the
+      History (the question names them). */
+  others: Entry[];
+}
+
+function rewindOf(chosen: readonly Entry[]): Rewind {
+  let from = chosen[0]?.pos ?? ([Number.POSITIVE_INFINITY, 0] as Pos);
+  for (const e of chosen) if (comparePos(e.pos, from) < 0) from = e.pos;
+  // its own last write and every one after it
+  const list = steps.slice(firstAfter(steps, [from[0], from[1] - 1])).reverse();
+  const ids = new Set(list.map((s) => s.entry));
+  const others: Entry[] = [];
+  for (const id of ids) {
+    const e = known.get(id);
+    if (!e || chosen.includes(e)) continue;
+    // one off the History stays off unless it was there before `from`
+    const before = (stepsOf.get(id) ?? []).some((s) => comparePos(s.at, from) < 0);
+    if (listed.has(id) || before) others.push(e);
+  }
+  return { steps: list, others: others.sort(byPos) };
+}
+
+/** `chosen` and every done entry that has to be undone with it (`planUndo`), and the plan; when
+    the plan is blocked, the rewind that takes its place. */
+function closure(chosen: Entry[]): { set: Entry[]; plan: UndoPlan; rewind?: Rewind } {
   let set = [...chosen];
   for (;;) {
     const plan = planUndo(set);
+    if (plan.blocked) return { set, plan, rewind: rewindOf(chosen) };
     // each round adds at least one entry, so this ends
-    if (plan.pull.length === 0 || plan.blocked) return { set, plan };
+    if (plan.pull.length === 0) return { set, plan };
     set = [...set, ...plan.pull];
   }
 }
 
-/** Undo of `e` refused: `l`, an undo made since of a change before it, changed what it would set,
-    and no question can take that back. */
-function undoBlocked(e: Entry, l: Later): void {
-  const text = t("history.undo.undoneSince", {
-    name: entryName(namedOf(e)),
-    later: entryName(l.named),
-  });
-  useStore.getState().toast(text, "bad");
-}
+/** The entries an undo of `chosen` would take back besides them (the question names them). */
+const othersOf = (c: { set: Entry[]; rewind?: Rewind }, chosen: readonly Entry[]): Entry[] =>
+  c.rewind ? c.rewind.others : c.set.filter((e) => !chosen.includes(e));
 
 /** Undoes `chosen` (entries of `track`), asking first when the other track has to come along. */
 async function undoEntries(track: Track, chosen: Entry[], mine: number): Promise<void> {
-  let { set, plan } = closure(chosen);
+  let c = closure(chosen);
   for (;;) {
-    if (plan.blocked) return undoBlocked(plan.blocked.e, plan.blocked.by);
-    const others = set.filter((e) => !chosen.includes(e));
+    const others = othersOf(c, chosen);
     if (others.length > 0) {
       const oldest = [...chosen].sort(byPos);
       const values = sharedValues(oldest.flatMap(reach), others);
@@ -1013,12 +1360,15 @@ async function undoEntries(track: Track, chosen: Entry[], mine: number): Promise
     // a change recorded while the question was open (an outside save) would be taken back
     // unasked, or changes the plan: ask again, naming it too
     const now = closure(chosen);
-    if (now.set.length === set.length && !now.plan.blocked) {
-      plan = now.plan;
+    const same = othersOf(now, chosen);
+    if (!now.rewind === !c.rewind && same.length === others.length) {
+      c = now;
       break;
     }
-    ({ set, plan } = now);
+    c = now;
   }
+  if (c.rewind) return rewind(c.rewind, chosen, mine);
+  const { plan } = c;
   const { order } = plan;
   // byte for byte only for one entry as it left the file: main checks the bytes are still its
   // own; calls moved to follow a later change are not the ones main issued them with
@@ -1039,16 +1389,79 @@ async function undoEntries(track: Track, chosen: Entry[], mine: number): Promise
   // the answer's undo calls are in reverse: the first entry's redo calls come last
   let at = w.inverse.length;
   const now = clock;
+  const first = nextPlace();
   order.forEach((e, i) => {
     const n = plan.calls[i]?.length ?? 0;
     e.inverse = w.inverse.slice(at - n, at);
     at -= n;
     e.undoneSeq = now;
-    e.pos = [now, i];
-    // as planned (and as the question was asked): what the page's run of it changed
-    steps.push({ ...(plan.steps[i] as Step), at: e.pos });
+    e.pos = [now, first + i];
     if (order.length === 1 && w.exact) e.exact = w.exact;
     else delete e.exact;
+    // as planned (and as the question was asked): what the page's run of it changed
+    addStep({ ...(plan.steps[i] as Step), at: e.pos, state: stateOf(e) });
+  });
+  changed();
+}
+
+/**
+ * Takes back the writes of `rw` as one write (`rewindOf`), each by its entry's calls right after
+ * it; each entry ends as it was before its first write taken back, or, when that write made it,
+ * undone with the calls that put it back (main's answer).
+ */
+async function rewind(rw: Rewind, chosen: readonly Entry[], mine: number): Promise<void> {
+  // the page's run of each, for the writes' values and moves
+  const runs: { touched: Touched[]; starts?: ReadonlyMap<string, number> }[] = [];
+  let doc = top();
+  for (const s of rw.steps) {
+    const next = tryOn(doc, s.state.inverse);
+    runs.push(
+      doc && next
+        ? { touched: touchedValues(doc, next), starts: startShifts(doc, next) }
+        : { touched: s.touched.filter((t) => !isShiftMarker(t)) },
+    );
+    doc = next;
+  }
+  const authors = [...new Set([...chosen, ...rw.others].map((e) => e.by))];
+  const w = await write(
+    rw.steps.flatMap((s) => s.state.inverse),
+    {
+      by: chosen[0]?.by ?? "you",
+      step: "undo",
+      ...(authors.length > 1 ? { authors } : {}),
+    },
+    mine,
+  );
+  if (!w || "kept" in w || mine !== era) return;
+  let at = w.inverse.length;
+  const now = clock;
+  const first = nextPlace();
+  rw.steps.forEach((s, j) => {
+    const k = first + j;
+    const n = s.state.inverse.length;
+    // the calls that make this write again, on the document taking it back left
+    const again = w.inverse.slice(at - n, at);
+    at -= n;
+    const e = known.get(s.entry);
+    if (!e) return;
+    const own = stepsOf.get(s.entry) ?? [];
+    const prev = own[own.indexOf(s) - 1];
+    // as it was before this write; a write that made it leaves it undone, `again` its redo
+    const state: EntryState = prev
+      ? prev.state
+      : { inverse: again, touched: e.touched, seq: e.seq, undoneSeq: now, pos: [now, k] };
+    const run = runs[j] as (typeof runs)[number];
+    addStep({
+      entry: s.entry,
+      at: [now, k],
+      kind: s.kind === "undo" ? "redo" : "undo",
+      touched: run.touched,
+      ...(run.starts ? { starts: run.starts } : {}),
+      named: s.named,
+      state,
+    });
+    setState(e, state);
+    if (prev && !listed.has(e.id)) listEntry(e);
   });
   changed();
 }
@@ -1092,7 +1505,8 @@ export function undo(track: Track = "you"): Promise<void> {
 /** The entries `undoTo(entryId)` would take back of its own track (it and the track's later done
     ones), and none when it is undone or unknown. */
 function undoToChosen(entryId: number): { track: Track; chosen: Entry[] } | undefined {
-  const target = entries.find((e) => e.id === entryId && e.undoneSeq === undefined);
+  const found = listed.has(entryId) ? known.get(entryId) : undefined;
+  const target = found?.undoneSeq === undefined ? found : undefined;
   if (!target) return undefined;
   return {
     track: target.track,
@@ -1108,10 +1522,9 @@ function undoToChosen(entryId: number): { track: Track; chosen: Entry[] } | unde
 export function undoToReach(entryId: number): { chosen: Set<number>; others: Set<number> } {
   const at = undoToChosen(entryId);
   if (!at) return { chosen: new Set(), others: new Set() };
-  const { set } = closure(at.chosen);
   return {
     chosen: new Set(at.chosen.map((e) => e.id)),
-    others: new Set(set.filter((e) => !at.chosen.includes(e)).map((e) => e.id)),
+    others: new Set(othersOf(closure(at.chosen), at.chosen).map((e) => e.id)),
   };
 }
 
@@ -1161,7 +1574,8 @@ export function redo(track: Track = "you"): Promise<void> {
     // move it can't follow, refuses it; whole-clip moves (and its clip's start changed under it,
     // when it only moves the clip) it follows
     const view = laterOf(e);
-    const since = view.find((l) => clashes(e, l));
+    const p = prep(e);
+    const since = view.find((l) => clashes(p, l));
     if (since) return redoRefused(e, since);
     const own = followCalls(e, view) ?? e.inverse;
     const moved = !sameCalls(own, e.inverse);
@@ -1182,14 +1596,15 @@ export function redo(track: Track = "you"): Promise<void> {
     else delete e.exact;
     delete e.undoneSeq;
     e.seq = clock;
-    e.pos = [clock, 0];
-    steps.push({
+    e.pos = [clock, nextPlace()];
+    addStep({
       entry: e.id,
       at: e.pos,
       kind: "redo",
       touched: before && after ? touchedValues(before, after) : reachNoMove(e),
       ...(before && after ? { starts: startShifts(before, after) } : {}),
       named: namedOf(e),
+      state: stateOf(e),
     });
     changed();
   });
@@ -1200,10 +1615,7 @@ function redoRefused(e: Entry, l: Later): void {
   const text =
     l.e && l.e.undoneSeq === undefined
       ? redoRefusedText(namedOf(e), l.e)
-      : t("history.redo.undoneSince", {
-          name: entryName(namedOf(e)),
-          later: entryName(l.named),
-        });
+      : redoAfterUndoneText(namedOf(e), l.named);
   useStore.getState().toast(text, "bad");
 }
 
@@ -1259,7 +1671,10 @@ export function clearHistory(): void {
   // main numbers each open project's writes from 0 again
   clock = 0;
   entries = [];
+  known = new Map();
+  listed = new Set();
   steps = [];
+  stepsOf = new Map();
   pending = [];
   unsaved = [];
   undoneKept = [];

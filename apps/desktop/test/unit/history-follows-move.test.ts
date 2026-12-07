@@ -10,6 +10,7 @@
 import { isDeepStrictEqual } from "node:util";
 import {
   applyBatchToText,
+  CURRENT_SCHEMA_VERSION,
   createOperationContext,
   type OperationCall,
   seededContext,
@@ -17,6 +18,11 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { outsideChangeOf } from "../../src/main/project-write.js";
 import type { ProjectBatchMeta, ProjectPayload } from "../../src/shared/bridge.js";
+import {
+  CALIBRATION_DECK_MS,
+  RELATIVE_COST_HANG_MS,
+  relativeCost,
+} from "./helpers/relative-time.js";
 
 type History = typeof import("../../src/ui/history.js");
 type Store = typeof import("../../src/ui/store.js");
@@ -862,6 +868,8 @@ describe("refusals that no question can take back (#282 fix round 1)", () => {
     await h.redo("others");
     expect(title()?.props.h).toBe(1);
     expect(toasts().map((t) => t.tone)).toEqual(["bad"]);
+    // whose the undone change is tells it from the refused one of the same name (m2)
+    expect(toasts()[0]?.text).toBe("Couldn't redo “Change h” while your “Change h” is undone");
     await h.redo("you");
     expect(title()?.props.h).toBe(2);
     await h.redo("others");
@@ -870,16 +878,93 @@ describe("refusals that no question can take back (#282 fix round 1)", () => {
 });
 
 /**
- * The class invariant, as a property (#282 fix round 1): random short sequences of moves, trims,
- * key edits, undos, redos and undoTo on both tracks, the questions answered at random. Every
- * flip either changes the file, asks, or says why not (no silent failure); every file is valid;
- * and undoing everything (Undo Both to every question) gives back the file the sequence started
- * from, then redoing everything and undoing it again does too: no step left a clip's start or a
- * key anywhere a change can't account for. Seeded, so a failure names its sequence.
+ * Re-review 1, N2: following can leave a knot, an undo whose followed calls are refused while the
+ * change they follow is undone (its redo refused in turn). CLAUDE.md rule 3: every change stays
+ * undoable, so that undo rewinds instead: every write since the change is taken back, each by the
+ * calls its entry held right after it, asked first with the Undo All question.
  */
-describe("any sequence undoes back to where it started (#282 fix round 1)", () => {
+describe("an undo following can't make rewinds instead (#282 fix round 2)", () => {
+  const clipB: OperationCall = {
+    type: "addClip",
+    payload: {
+      track: "t1",
+      clip: { id: "b", component: "Rect", from: 150, duration: 10, props: { w: 1, h: 1 } },
+    },
+  };
+  const moveB = (from: number): OperationCall => ({
+    type: "moveClip",
+    payload: { clip: "b", from },
+  });
+  /** The agent's move, followed, would put the title over clip b: following your trim's undo
+      made under it, and your later move of b to where it would land. */
+  async function knot() {
+    await you(addTitle(), clipB);
+    await you(trimStart(45)); // 45, 15 long
+    await agent(move(100)); // 100 to 115
+    await h.undo("you"); // the trim, followed under the move: 95, 20 long
+    await you(moveB(45)); // b 45 to 55, where the move's undo would put the title
+    expect([title()?.from, title()?.duration]).toEqual([95, 20]);
+  }
+
+  it("asks Undo All, naming what it takes back; Leave It changes nothing", async () => {
+    await knot();
+    const was = file;
+    const asked = chooser(false);
+    await h.undo("others");
+    expect(asked).toHaveBeenCalledTimes(1);
+    const c = asked.mock.calls[0]?.[0] as { others: { calls: OperationCall[] }[] };
+    expect(c.others.map((e) => e.calls[0])).toEqual([trimStart(45), moveB(45)]);
+    expect(file).toBe(was);
+    expect(toasts()).toEqual([]);
+  });
+
+  it("Undo All goes back to the file before the agent's move: your trim's undo is taken back too", async () => {
+    await knot();
+    chooser(true);
+    await h.undo("others");
+    expect([title()?.from, title()?.duration]).toEqual([45, 15]);
+    const b = JSON.parse(file).tracks[0].clips.find((c: { id: string }) => c.id === "b");
+    expect(b.from).toBe(150);
+    const done = h
+      .historyEntries()
+      .filter((e) => e.undoneSeq === undefined)
+      .map((e) => e.calls[0]?.type);
+    expect(done).toEqual(["addClip", "trimClip"]);
+    // and from there, every undo goes through to the start
+    for (let n = 0; n < 10 && h.canUndo("you"); n++) await h.undo("you");
+    expect(JSON.parse(file).tracks[0].clips).toEqual([]);
+    expect(toasts()).toEqual([]);
+  });
+
+  it("redo puts the agent's move back after the rewind", async () => {
+    await knot();
+    chooser(true);
+    await h.undo("others");
+    await h.redo("others");
+    expect([title()?.from, title()?.duration]).toEqual([100, 15]);
+  });
+});
+
+/**
+ * The class invariant, as a property (#282 fix rounds 1 and 2): random sequences of changes,
+ * undos, redos and undoTo on both tracks, the questions answered at random. After every flip:
+ * it changed the file, asked, or said why not (no silent failure), and a clip's `h`, its key
+ * values, its length and each key's offset from its start changed only when a flipped entry can
+ * change them (a move never can: it moves the keys with the start). At the end, undoing
+ * everything (Undo Both or Undo All to every question) gives back the file the sequence started
+ * from, with no redo needed (CLAUDE.md rule 3: every change stays undoable); redoing what can be
+ * redone and undoing it all again does too. Seeded, so a failure names its sequence.
+ *
+ * Two generators: `narrow` (fix round 1's: one moving clip, moves, trims, key edits, `h`), kept
+ * as it was so seeds 437 and 1332 replay the knots re-review 1 found; `wide` adds a second moving
+ * clip, splits, added clips and tracks, merged nudges, and saves by another program and by an
+ * agent's `kinetic apply`.
+ */
+describe("any sequence undoes back to where it started (#282)", () => {
+  // in the current version: an outside save's undo puts the whole document back, migrated
   const START = {
     ...DOC,
+    schemaVersion: CURRENT_SCHEMA_VERSION,
     tracks: [
       {
         id: "t1",
@@ -910,6 +995,8 @@ describe("any sequence undoes back to where it started (#282 fix round 1)", () =
 
   const SEEDS = Number(process.env.R282_SEEDS ?? 150);
   const STEPS = Number(process.env.R282_STEPS ?? 16);
+  /** A hang bound; a wide run (`R282_SEEDS`) sets its own. */
+  const HANG_MS = Number(process.env.R282_HANG_MS ?? 120_000);
 
   /** mulberry32: a small seeded generator. */
   function rng(seed: number) {
@@ -923,7 +1010,64 @@ describe("any sequence undoes back to where it started (#282 fix round 1)", () =
     };
   }
 
-  async function sequence(seed: number): Promise<void> {
+  type AnyClip = {
+    id: string;
+    from: number;
+    duration: number;
+    props: Record<string, unknown>;
+  };
+  type AnyDoc = { tracks: { id: string; clips: AnyClip[] }[] };
+  const clipIn = (doc: AnyDoc, id: string): AnyClip | undefined =>
+    doc.tracks.flatMap((t) => t.clips).find((c) => c.id === id);
+  const keysOf = (c: AnyClip): Key[] => {
+    const v = c.props.w;
+    return typeof v === "object" && v !== null && "keyframes" in v
+      ? (v as { keyframes: Key[] }).keyframes
+      : [];
+  };
+  /** What of a clip a flip may change only when a flipped entry can change it. */
+  const facets = (c: AnyClip) => ({
+    h: JSON.stringify(c.props.h),
+    values:
+      typeof c.props.w === "object"
+        ? keysOf(c)
+            .map((k) => `${k.id}:${JSON.stringify(k.value)}`)
+            .sort()
+            .join()
+        : JSON.stringify(c.props.w),
+    duration: c.duration,
+    offsets: keysOf(c)
+      .map((k) => `${k.id}:${k.frame - c.from}`)
+      .sort()
+      .join(),
+  });
+  /** Which facets an entry can change (`saved`: another process wrote anything). */
+  function canChange(e: { calls: readonly OperationCall[]; saved?: true }): Set<string> {
+    if (e.saved) return new Set(["h", "values", "duration", "offsets"]);
+    const out = new Set<string>();
+    for (const c of e.calls) {
+      const p = c.payload as { path?: string[] };
+      if (c.type === "setProp" && p.path?.[1] === "h") out.add("h");
+      if (c.type === "setProp" && p.path?.[1] === "w") out.add("values");
+      if (c.type === "setKeyframe" || c.type === "setAnimated") {
+        out.add("values");
+        out.add("offsets");
+      }
+      if (c.type === "trimClip") {
+        out.add("duration");
+        out.add("offsets");
+        // a trim that cuts keys drops them: their values go with them
+        out.add("values");
+      }
+      if (c.type === "splitClip") for (const f of ["values", "duration", "offsets"]) out.add(f);
+    }
+    return out;
+  }
+
+  /** Seeds whose undo needed a redo first, or never reached the start (each said why). */
+  const blocked: number[] = [];
+
+  async function sequence(seed: number, steps: number, gen: "narrow" | "wide"): Promise<void> {
     const r = rng(seed);
     const int = (lo: number, hi: number) => lo + Math.floor(r() * (hi - lo + 1));
     const pick = <T>(xs: readonly T[]): T => xs[Math.floor(r() * xs.length)] as T;
@@ -946,7 +1090,7 @@ describe("any sequence undoes back to where it started (#282 fix round 1)", () =
             `  #${e.id} ${e.by} ${e.undoneSeq === undefined ? "done" : "undone"} ${JSON.stringify(e.calls)}`,
         );
       throw new Error(
-        `seed ${seed}: ${why}\n${log.join("\n")}\ntoasts:\n${said.join("\n")}\nentries:\n${rows.join("\n")}`,
+        `seed ${seed} (${gen}): ${why}\n${log.join("\n")}\ntoasts:\n${said.join("\n")}\nentries:\n${rows.join("\n")}`,
       );
     };
     /** The file and which entries are done: what a flip changes (an undo and a redo of the same
@@ -954,17 +1098,40 @@ describe("any sequence undoes back to where it started (#282 fix round 1)", () =
     const state = () =>
       `${file}${h
         .historyEntries()
-        .map((e) => e.undoneSeq ?? "-")
+        .map((e) => `${e.id}:${e.undoneSeq ?? "-"}`)
         .join()}`;
     const keys = () => {
-      const v = title()?.props.w;
-      return typeof v === "object" ? v.keyframes : [];
+      const t = title();
+      return t ? keysOf(t as unknown as AnyClip) : [];
     };
+    const doneIds = () =>
+      new Map(h.historyEntries().map((e) => [e.id, e.undoneSeq === undefined] as const));
+
+    /** Per flip (m1): each clip's facets change only when a flipped entry can change them. */
+    function checkFacets(before: string, done: Map<number, boolean>, what: string) {
+      const now = doneIds();
+      const flipped = h.historyEntries().filter((e) => done.get(e.id) !== now.get(e.id));
+      const may = new Set(flipped.flatMap((e) => [...canChange(e)]));
+      const a = JSON.parse(before) as AnyDoc;
+      const b = JSON.parse(file) as AnyDoc;
+      for (const id of ["title", "b"]) {
+        const ca = clipIn(a, id);
+        const cb = clipIn(b, id);
+        if (!ca || !cb) continue;
+        const fa = facets(ca);
+        const fb = facets(cb);
+        for (const f of ["h", "values", "duration", "offsets"] as const)
+          if (fa[f] !== fb[f] && !may.has(f))
+            fail(`${what}: ${f} of ${id} changed (${fa[f]} to ${fb[f]}) by a flip that can't`);
+      }
+    }
 
     /** A flip of `track` must change the file, ask, or toast, when it was possible. */
     async function flip(kind: "undo" | "redo" | "undoTo", track: "you" | "others", yes = false) {
       const can = kind === "redo" ? h.canRedo(track) : h.canUndo(track);
       const was = state();
+      const before = file;
+      const done = doneIds();
       const toastsWere = toasts();
       let asked = 0;
       h.setConflictChooser(async () => {
@@ -972,25 +1139,119 @@ describe("any sequence undoes back to where it started (#282 fix round 1)", () =
         return yes || r() < 0.5;
       });
       if (kind === "undoTo") {
-        const done = h.historyEntries().filter((e) => e.undoneSeq === undefined);
-        if (done.length === 0) return;
-        const e = pick(done);
+        const open = h.historyEntries().filter((e) => e.undoneSeq === undefined);
+        if (open.length === 0) return;
+        const e = pick(open);
         log.push(`undoTo ${e.by} #${e.id}`);
         await h.undoTo(e.id);
       } else {
         log.push(`${kind} ${track}`);
         await (kind === "undo" ? h.undo(track) : h.redo(track));
       }
+      checkFacets(before, done, `${kind} ${track}`);
       if (kind !== "undoTo" && !can) return;
       if (state() === was && asked === 0 && toasts() === toastsWere)
         fail(`${kind} ${track} did nothing and said nothing`);
     }
 
-    for (let i = 0; i < STEPS; i++) {
+    /** Another process saves `edit` of the file; main tells it as `outsideChangeOf` does (an
+        agent's `kinetic apply` with a note it proves, else another program). */
+    function save(edit: (doc: AnyDoc) => void, agentNote: boolean) {
+      const before = Buffer.from(file);
+      const doc = JSON.parse(file) as AnyDoc;
+      edit(doc);
+      const text = `${JSON.stringify(doc, null, 2)}\n`;
+      const c = outsideChangeOf(before, Buffer.from(text), agentNote);
+      if (!c) return;
+      file = text;
+      writes++;
+      h.recordOutside({
+        write: writes,
+        inverse: c.inverse,
+        touched: c.touched,
+        exact: { before: `h${writes - 1}`, after: `h${writes}` },
+        ...(agentNote ? { by: "agent:Claude" as const } : {}),
+      });
+      // and the reload main sends after it, as the file watcher does
+      h.gatePayload(payload(), (p) => store.useStore.getState().applyPayload(p));
+    }
+
+    let added = 0;
+    for (let i = 0; i < steps; i++) {
       const by = r() < 0.5 ? "you" : "agent:test";
       const step = int(0, 9);
       const t = title();
       if (step <= 5 && t) {
+        // the wide generator: half its changes come from its own kinds
+        if (gen === "wide" && r() < 0.5) {
+          const b = clipIn(JSON.parse(file) as AnyDoc, "b");
+          const kind = int(0, 6);
+          if (kind === 0 && b) {
+            const call: OperationCall = {
+              type: "moveClip",
+              payload: { clip: "b", from: int(0, 200) },
+            };
+            log.push(`${by} ${JSON.stringify(call)}`);
+            await h.applyBatch([call], { by });
+          } else if (kind === 1 && t.duration > 1) {
+            const call: OperationCall = {
+              type: "splitClip",
+              payload: { clip: "title", at: t.from + int(1, t.duration - 1) },
+            };
+            log.push(`${by} ${JSON.stringify(call)}`);
+            await h.applyBatch([call], { by });
+          } else if (kind === 2) {
+            added++;
+            const call: OperationCall =
+              r() < 0.5
+                ? {
+                    type: "addClip",
+                    payload: {
+                      track: "t2",
+                      clip: {
+                        id: `c${added}`,
+                        component: "Rect",
+                        from: int(0, 250),
+                        duration: 5,
+                        props: { w: 1, h: 1 },
+                      },
+                    },
+                  }
+                : {
+                    type: "addTrack",
+                    payload: { track: { id: `n${added}`, name: "New", kind: "visual", clips: [] } },
+                  };
+            log.push(`${by} ${JSON.stringify(call)}`);
+            await h.applyBatch([call], { by });
+          } else if (kind === 3) {
+            // merged nudges: two one-frame moves of one clip within the merge window
+            const d = r() < 0.5 ? -1 : 1;
+            for (const n of [1, 2]) {
+              const call = move(Math.max(0, t.from + d * n));
+              log.push(`${by} nudge ${JSON.stringify(call)}`);
+              await h.applyBatch([call], { by, merge: "nudge:title" });
+            }
+          } else if (kind === 4 || kind === 5) {
+            // a save by another process: a key's value, the title's h, or a whole-clip move of b
+            const agentNote = kind === 4;
+            const what = int(0, 2);
+            const v = int(0, 9);
+            const d = int(-10, 10);
+            log.push(`${agentNote ? "kinetic apply" : "outside"} save ${what} ${v} ${d}`);
+            save((doc) => {
+              const c = clipIn(doc, "title");
+              const cb = clipIn(doc, "b");
+              if (what === 0 && c && keysOf(c).length > 0) (keysOf(c)[0] as Key).value = v;
+              else if (what === 1 && c) c.props.h = v;
+              else if (cb && cb.from + d >= 0) cb.from += d;
+            }, agentNote);
+          } else {
+            const call = setH(int(2, 9));
+            log.push(`${by} ${JSON.stringify(call)}`);
+            await h.applyBatch([call], { by });
+          }
+          continue;
+        }
         let call: OperationCall;
         if (step === 0)
           call = r() < 0.2 ? move(int(0, 120), pick(["t1", "t2"])) : move(int(0, 120));
@@ -1012,26 +1273,26 @@ describe("any sequence undoes back to where it started (#282 fix round 1)", () =
       else await flip("redo", by === "you" ? "you" : "others");
     }
 
-    /** Undo everything, Undo Both to every question: true once nothing is left to undo, false
-        when every undo left is refused (each said so; checked by `flip`). */
-    async function undoAll(what: string): Promise<boolean> {
-      for (let n = 0; n < 200; n++) {
-        if (!h.canUndo("you") && !h.canUndo("others")) return true;
+    /** Undo everything, yes to every question: from any state, every undo goes through, so it
+        ends with nothing left to undo (CLAUDE.md rule 3); a refused one fails the sequence. */
+    async function undoAll(what: string): Promise<void> {
+      for (let n = 0; n < 400; n++) {
+        if (!h.canUndo("you") && !h.canUndo("others")) return;
+        const track = h.canUndo("you") && (!h.canUndo("others") || r() < 0.5) ? "you" : "others";
         const was = state();
-        for (const track of ["you", "others"] as const) {
-          if (!h.canUndo(track)) continue;
-          await flip("undo", track, true);
-          if (state() !== was) break;
+        await flip("undo", track, true);
+        if (state() === was) {
+          blocked.push(seed);
+          fail(`${what}: undo ${track} was refused`);
         }
-        if (state() === was) return false;
       }
-      return fail(`${what}: undo never ended`);
+      fail(`${what}: undo never ended`);
     }
 
     /** Redo everything the history still holds; a refused redo (it says so) tries the other
         track, and both refused ends it. */
     async function redoAll(): Promise<void> {
-      for (let n = 0; n < 200; n++) {
+      for (let n = 0; n < 400; n++) {
         const was = state();
         for (const track of ["you", "others"] as const) {
           if (!h.canRedo(track)) continue;
@@ -1042,38 +1303,141 @@ describe("any sequence undoes back to where it started (#282 fix round 1)", () =
       }
     }
 
-    // undo everything; an undo refused because a change under it is undone (an overlap the
-    // follow would make, say) is what a user meets too: redo, then undo again
-    let done = await undoAll("undo all");
-    for (let round = 0; !done && round < 3; round++) {
-      await redoAll();
-      done = await undoAll(`undo all, round ${round + 2}`);
-    }
-    if (!done) {
-      blocked.push(seed);
-      return;
-    }
-    if (!isDeepStrictEqual(JSON.parse(file), JSON.parse(start)))
+    /** The document with each track's clips in id order: a clip's place in its track's list
+        says nothing (no two clips of a track overlap), and an undo that puts a clip back at its
+        old index can't keep it when another clip's undo, out of order, took that index first
+        (the same before #282). */
+    const same = (a: string, b: string) => {
+      const norm = (text: string) => {
+        const d = JSON.parse(text) as AnyDoc;
+        for (const t of d.tracks) t.clips.sort((x, y) => x.id.localeCompare(y.id));
+        return d;
+      };
+      return isDeepStrictEqual(norm(a), norm(b));
+    };
+    await undoAll("undo all");
+    if (!same(file, start))
       fail(`everything undone, but the file is not where it started:\n${file}`);
     // and back: redo everything the history still holds, then undo it all again
     await redoAll();
-    done = await undoAll("undo all again");
-    for (let round = 0; !done && round < 3; round++) {
-      await redoAll();
-      done = await undoAll(`undo all again, round ${round + 2}`);
-    }
-    if (!done) blocked.push(seed);
-    else if (!isDeepStrictEqual(JSON.parse(file), JSON.parse(start)))
+    await undoAll("undo all again");
+    if (!same(file, start))
       fail(`everything undone again, but the file is not where it started:\n${file}`);
   }
 
-  /** Seeds whose undo was refused to the end (each refusal said so): a follow that can't be
-      made without an overlap waits for a redo. */
-  const blocked: number[] = [];
+  it(
+    "seeded sequences (fix round 1's generator)",
+    async () => {
+      for (let seed = Number(process.env.R282_FROM ?? 1); seed <= SEEDS; seed++)
+        await sequence(seed, STEPS, "narrow");
+      expect(blocked).toEqual([]);
+    },
+    HANG_MS,
+  );
 
-  it("seeded sequences", async () => {
-    for (let seed = Number(process.env.R282_FROM ?? 1); seed <= SEEDS; seed++) await sequence(seed);
-    if (process.env.R282_SEEDS) console.log(`blocked to the end: ${blocked.join(", ") || "none"}`);
-    expect(blocked).toEqual([]);
-  }, 120_000);
+  it(
+    "seeded sequences (the wide generator)",
+    async () => {
+      for (let seed = Number(process.env.R282_FROM ?? 1); seed <= SEEDS; seed++)
+        await sequence(seed, STEPS, "wide");
+      expect(blocked).toEqual([]);
+    },
+    HANG_MS,
+  );
+
+  it(
+    "the knots re-review 1 found (seeds 437 and 1332, 22 steps) undo back to the start",
+    async () => {
+      for (const seed of [437, 1332]) await sequence(seed, 22, "narrow");
+      expect(blocked).toEqual([]);
+    },
+    HANG_MS,
+  );
+});
+
+/**
+ * What an undo costs as the history grows (re-review 1, N1): the steps stay until the project
+ * closes, so a long agent session reaches thousands of writes, and planning an undo must not
+ * read every write for every entry. Measured against the calibration loop (helpers/relative-time),
+ * so a busy machine slows both alike; the plan an undo makes is `undoToReach`'s (the same
+ * `closure` Undo runs before it writes).
+ */
+describe("undo cost after many writes (#282 fix round 2)", () => {
+  /** The spec's budget for one undo, as calibration loops. */
+  const UNDO_BUDGET_LOOPS = 50 / CALIBRATION_DECK_MS;
+  const WRITES = 2000;
+
+  async function longSession(n = WRITES): Promise<void> {
+    await you(addTitle(), anim(40), key(50, 5));
+    for (let i = 0; i < n; i++) {
+      if (i % 2) await you(setH(2 + (i % 7)));
+      else await agent(move(41 + (i % 50)));
+    }
+  }
+
+  it(
+    "one undo after 2,000 writes plans within the budget",
+    async () => {
+      await longSession();
+      const latest = h
+        .historyEntries()
+        .filter((e) => e.by === "agent:test")
+        .at(-1);
+      if (!latest) throw new Error("no agent entry");
+      const reach = h.undoToReach(latest.id);
+      expect([...reach.chosen]).toEqual([latest.id]);
+      expect(reach.others.size).toBe(0);
+      const cost = relativeCost(
+        () => latest.id,
+        (id) => h.undoToReach(id),
+      );
+      console.log(`undo plan, ${WRITES} writes: ${cost.toFixed(2)} calibration loops`);
+      expect(cost).toBeLessThan(UNDO_BUDGET_LOOPS);
+      // and it is right: the agent's last move goes back, your h stays
+      const h0 = title()?.props.h;
+      await h.undo("others");
+      // the agent's moves go to 41 + (i % 50) at every even i: back to the one before the last
+      expect(title()?.from).toBe(41 + ((WRITES - 4) % 50));
+      expect(title()?.props.h).toBe(h0);
+    },
+    RELATIVE_COST_HANG_MS,
+  );
+
+  it(
+    "undoing back to the first change (every entry, both tracks) costs in proportion to the writes",
+    async () => {
+      // every entry's calls are tried on the page's copy (as main will run them), so this plan
+      // can't be under one undo's budget at any size; what it must not do is grow with the
+      // square of the history (re-review 1 measured 1 s at 800 writes, 7 s at 1,600)
+      const costAt = async (n: number) => {
+        h.clearHistory();
+        file = `${JSON.stringify(DOC, null, 2)}\n`;
+        writes = 0;
+        h.gatePayload(payload({ reason: "open", writes: 0 }), (p) =>
+          store.useStore.getState().applyPayload(p),
+        );
+        await longSession(n);
+        const first = h.historyEntries()[0];
+        if (!first) throw new Error("no entry");
+        const reach = h.undoToReach(first.id);
+        expect(reach.chosen.size + reach.others.size).toBe(h.historyEntries().length);
+        const cost = relativeCost(
+          () => first.id,
+          (id) => h.undoToReach(id),
+          { rounds: 5, warmUp: 2 },
+        );
+        console.log(`undo-all plan, ${n} writes: ${cost.toFixed(2)} calibration loops`);
+        return cost;
+      };
+      const small = await costAt(WRITES / 4);
+      const large = await costAt(WRITES);
+      // four times the writes: about four times the cost (the square would be sixteen)
+      expect(large / small).toBeLessThan(7);
+      chooser(true);
+      const first = h.historyEntries()[0];
+      await h.undoTo(first?.id ?? 0);
+      expect(JSON.parse(file).tracks[0].clips).toEqual([]);
+    },
+    RELATIVE_COST_HANG_MS,
+  );
 });

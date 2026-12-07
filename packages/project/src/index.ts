@@ -180,6 +180,7 @@ export {
   rebaseCalls,
   shiftValueAt,
   TAKES_CLIPS_OUT,
+  unfollowableClips,
 } from "./shift.js";
 export { diffDocuments, MAX_EDITS_PER_VALUE } from "./text-diff.js";
 export {

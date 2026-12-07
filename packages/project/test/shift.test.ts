@@ -27,6 +27,7 @@ import {
   type Touched,
   touchedValues,
   undoReach,
+  unfollowableClips,
   valueUndoCall,
 } from "../src/index.js";
 import { editingDoc, kf } from "./fixtures.js";
@@ -185,6 +186,44 @@ describe("mergeTouched", () => {
 describe("rebaseCalls", () => {
   it("every operation type is classified (a guard: a new one must say how it follows a move)", () => {
     expect(operationTypes().filter((t) => REBASE[t] === undefined)).toEqual([]);
+  });
+
+  /**
+   * The history checks `rebaseCalls` only against moves of the clips `unfollowableClips` names
+   * (#282 fix round 2): for every type's example, and its undo, a move of any id it holds, by any
+   * frames, that refuses to follow is one of them.
+   */
+  it("unfollowableClips names every clip whose move a call refuses to follow", () => {
+    const missed: string[] = [];
+    for (const type of operationTypes()) {
+      const op = getOperation(type);
+      if (!op?.about) continue;
+      const call: OperationCall = { type, payload: op.about.example };
+      const done = applyOperation(exampleProject(), call, testContext());
+      const calls = "problem" in done ? [call] : [call, done.inverse];
+      for (const c of calls) {
+        const named = unfollowableClips([c]);
+        const strings = new Set<string>();
+        const stack: unknown[] = [c.payload];
+        while (stack.length > 0) {
+          const x = stack.pop();
+          if (typeof x === "string") strings.add(x);
+          else if (Array.isArray(x)) stack.push(...x);
+          else if (x && typeof x === "object") stack.push(...Object.values(x));
+        }
+        for (const id of strings)
+          for (const d of [-7, 1, 30])
+            if (rebaseCalls([c], new Map([[id, d]])) === null && named !== "all" && !named.has(id))
+              missed.push(`${c.type} ${id} ${d}`);
+      }
+    }
+    expect(missed).toEqual([]);
+    expect(
+      unfollowableClips([
+        { type: "setProp", payload: { clip: "c", path: ["props", "x"], value: 1 } },
+      ]),
+    ).toEqual(new Set());
+    expect(unfollowableClips([{ type: "replaceDocument", payload: { doc: {} } }])).toBe("all");
   });
 
   /**

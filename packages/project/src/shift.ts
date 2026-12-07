@@ -238,10 +238,41 @@ export function rebaseCalls(
 }
 
 /**
- * The operation types that can take a clip out of the project (a guard test runs every example
- * and checks it): an undo or redo holding one never follows a move of a clip it takes out, since
- * the clip's whole reach never passes a move (`clashesWith`) and none of them is "frameless" in
- * `REBASE`.
+ * The clips a move of which can make `rebaseCalls(calls, …)` null: "all" when a call follows no
+ * move ("never"); else, of the strings its payloads hold, the ones a move of which it refuses
+ * ("mention": it names them; a rule: tried with a one-frame move, as no rule's refusal depends on
+ * the frames). What a history checks first, so it tries `rebaseCalls` only against the moves
+ * that could refuse it (#282 fix round 2).
+ */
+export function unfollowableClips(calls: readonly OperationCall[]): "all" | Set<string> {
+  const out = new Set<string>();
+  for (const call of calls) {
+    const rule = REBASE[call.type];
+    if (rule === "never") return "all";
+    if (rule === "frameless" || rule === "takesOut") continue;
+    const p = call.payload;
+    const named = new Set<string>();
+    const stack: unknown[] = [p];
+    while (stack.length > 0) {
+      const x = stack.pop();
+      if (typeof x === "string") named.add(x);
+      else if (Array.isArray(x)) stack.push(...x);
+      else if (isObj(x)) stack.push(...Object.values(x));
+    }
+    for (const x of named)
+      if (rule === undefined || rule === "mention" || (isObj(p) && rule(p, x, 1) === null))
+        out.add(x);
+  }
+  return out;
+}
+
+/**
+ * The operation types that can take a clip out of the project: none of them may be "frameless"
+ * in `REBASE`. A second guard only: what keeps an undo or redo from following a move of a clip it
+ * takes out is the whole-clip rule in `clashesWith` (a clip's whole reach, `path: []`, never
+ * passes a move), whatever the call's type. This list is checked by running each type's one
+ * `about.example` on `exampleProject()` (shift.test.ts), so a type whose example happens not to
+ * take a clip out is missed here; internal types are listed by hand.
  */
 export const TAKES_CLIPS_OUT: ReadonlySet<string> = new Set([
   "removeClip",

@@ -224,3 +224,16 @@ export function redoRefusedText(e: Named, later: Named): UiText<"toast"> {
   if (later.by === "outside") return t("history.redo.changedSince.outside", { name });
   return t("history.redo.changedSince.you", { name, later: entryName(later) });
 }
+
+/**
+ * The toast when Redo of `e` is refused because `undone`, made before it, was undone after it and
+ * changed values the redo would set (#282): names both, and whose `undone` is.
+ */
+export function redoAfterUndoneText(e: Named, undone: Named): UiText<"toast"> {
+  const name = entryName(e);
+  const agent = agentOf(undone.by);
+  if (agent !== undefined)
+    return t("history.redo.undoneSince.agent", { name, agent, later: entryName(undone) });
+  if (undone.by === "outside") return t("history.redo.undoneSince.outside", { name });
+  return t("history.redo.undoneSince.you", { name, later: entryName(undone) });
+}

@@ -212,17 +212,22 @@ export const historyConflict = {
     slot: "toast",
     note: "Toast when Redo Agent Change is refused because the user changed one of its values after the undo. Nothing changed.",
   },
-  // The toasts when an undo or redo is refused because another change, made before it, was
-  // undone since and changed values it would set (#282): redoing that one first makes it
-  // possible. {name}: the change refused; {later}: the change that was undone
-  "history.undo.undoneSince": {
-    text: "Couldn't undo “{name}”: redo “{later}” first",
+  // The toasts when Redo is refused because another change, made before it, was undone after it
+  // and changed values the redo would set (#282): redoing that one first makes it possible.
+  // {name}: the change Redo would make again; {later}: the change that is undone
+  "history.redo.undoneSince.you": {
+    text: "Couldn't redo “{name}” while your “{later}” is undone",
     slot: "toast",
-    note: "Toast when Undo is refused because another change, made before it, was undone since and changed values this undo would set. Nothing changed.",
+    note: "Toast when Redo is refused because the user's change {later}, made before {name}, was undone after it and its undo changed values the redo would set. Nothing changed. Redoing {later} first makes it possible again.",
   },
-  "history.redo.undoneSince": {
-    text: "Couldn't redo “{name}”: redo “{later}” first",
+  "history.redo.undoneSince.agent": {
+    text: "Couldn't redo “{name}” while {agent}'s “{later}” is undone",
     slot: "toast",
-    note: "Toast when Redo is refused because another change, made before it, was undone after it and changed values this redo would set. Nothing changed.",
+    note: "Toast when Redo is refused because the agent {agent}'s change {later}, made before {name}, was undone after it and its undo changed values the redo would set. Nothing changed. Redoing {later} first makes it possible again.",
+  },
+  "history.redo.undoneSince.outside": {
+    text: "Couldn't redo “{name}” while another program's save is undone",
+    slot: "toast",
+    note: "Toast when Redo is refused because another program's save of project.json, made before {name}, was undone after it and its undo changed values the redo would set. Nothing changed. Redoing that save first makes it possible again.",
   },
 } as const satisfies Record<string, StringEntry>;
