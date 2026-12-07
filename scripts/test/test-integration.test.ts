@@ -34,6 +34,10 @@ const {
   withReport,
   capWorkers,
   runFileCount,
+  runFiles,
+  planPasses,
+  runPasses,
+  isAloneFile,
   runtimeIsPrivate,
   validPid,
   writeState,
@@ -91,6 +95,121 @@ describe("runFileCount: how many test files a run opens apps for (#217)", () => 
     expect(runFileCount(["app-layout"], all)).toBe(2);
     expect(runFileCount(["app-drag", "x.test"], all)).toBe(2);
     expect(runFileCount(["--reporter", "dot", "nothing-like-it"], all)).toBe(0);
+  });
+});
+
+describe("runFiles: the files a run includes, as vitest matches its filters (#297)", () => {
+  const all = ["app-drag.test.ts", "app-look.test.ts", "sub/x.test.ts"];
+  it("matches a bare name, a repo path, a ./ path, a Windows path and an absolute path", () => {
+    expect(runFiles([], all)).toEqual(all);
+    expect(runFiles(["app-"], all)).toEqual(["app-drag.test.ts", "app-look.test.ts"]);
+    // a balanced shard's filters are repo paths: the old count matched none of them
+    expect(runFiles(["apps/desktop/test/integration/app-drag.test.ts"], all)).toEqual([
+      "app-drag.test.ts",
+    ]);
+    expect(runFiles(["./apps/desktop/test/integration/sub/x.test.ts"], all)).toEqual([
+      "sub/x.test.ts",
+    ]);
+    expect(runFiles(["apps\\desktop\\test\\integration\\app-look.test.ts"], all)).toEqual([
+      "app-look.test.ts",
+    ]);
+    expect(
+      runFiles(["/home/u/kinetic/apps/desktop/test/integration/app-look.test.ts"], all),
+    ).toEqual(["app-look.test.ts"]);
+    expect(runFileCount(["apps/desktop/test/integration/app-drag.test.ts"], all)).toBe(1);
+  });
+});
+
+describe("planPasses: files named *.alone.test.ts run after the rest, one at a time (#297)", () => {
+  const all = ["a.test.ts", "b.test.ts", "frames.alone.test.ts", "more.alone.test.ts"];
+  const dir = (f: string) => join("apps", "desktop", "test", "integration", f);
+  it("knows an alone file by its name", () => {
+    expect(isAloneFile("app-timeline-frames.alone.test.ts")).toBe(true);
+    expect(isAloneFile("sub/x.alone.test.ts")).toBe(true);
+    expect(isAloneFile("app-timeline.test.ts")).toBe(false);
+    expect(isAloneFile("alone.test.ts")).toBe(false);
+  });
+  it("a full run: the rest with the alone files left out, then the alone files with no file parallelism", () => {
+    expect(planPasses(["--silent=false"], all)).toEqual([
+      {
+        name: "together",
+        files: ["a.test.ts", "b.test.ts"],
+        args: [
+          "--silent=false",
+          "--exclude=**/frames.alone.test.ts",
+          "--exclude=**/more.alone.test.ts",
+        ],
+      },
+      {
+        name: "alone",
+        files: ["frames.alone.test.ts", "more.alone.test.ts"],
+        args: [
+          "--silent=false",
+          "--no-file-parallelism",
+          dir("frames.alone.test.ts"),
+          dir("more.alone.test.ts"),
+        ],
+      },
+    ]);
+  });
+  it("the alone pass keeps the options but no worker cap, and writes its report beside the first", () => {
+    const [, alone] = planPasses(
+      ["-t", "plays", "--maxWorkers=2", "--maxWorkers", "3", "--outputFile.json=t/timing.json"],
+      all,
+    );
+    expect(alone.args).toEqual([
+      "-t",
+      "plays",
+      "--outputFile.json=t/timing.alone.json",
+      "--no-file-parallelism",
+      dir("frames.alone.test.ts"),
+      dir("more.alone.test.ts"),
+    ]);
+    const [, bare] = planPasses(["--outputFile.json", "timing.json"], all);
+    expect(bare.args.slice(0, 2)).toEqual(["--outputFile.json", "timing.alone.json"]);
+  });
+  it("a run of only alone files is the alone pass; of none, the run as given", () => {
+    expect(planPasses(["frames"], all).map((p: { name: string }) => p.name)).toEqual(["alone"]);
+    expect(planPasses(["a.test", "b.test"], all)).toEqual([
+      { name: "together", files: ["a.test.ts", "b.test.ts"], args: ["a.test", "b.test"] },
+    ]);
+    expect(planPasses(["nothing-like-it"], all)).toEqual([
+      { name: "together", files: [], args: ["nothing-like-it"] },
+    ]);
+  });
+});
+
+describe("runPasses: one run, its passes in turn (#297)", () => {
+  const all = ["a.test.ts", "frames.alone.test.ts"];
+  const quiet = { files: all, log: () => {}, platform: "linux" };
+  it("runs the alone pass after the rest, even when the rest failed, and fails if either does", async () => {
+    const seen: string[][] = [];
+    const codes = [1, 0];
+    const r = await runPasses(
+      async (args: string[]) => {
+        seen.push(args);
+        return codes.shift();
+      },
+      [],
+      "skip",
+      quiet,
+    );
+    expect(seen.map((a) => a.at(-1))).toEqual([
+      "--exclude=**/frames.alone.test.ts",
+      join("apps", "desktop", "test", "integration", "frames.alone.test.ts"),
+    ]);
+    expect(r.code).toBe(1);
+    const ok = await runPasses(async () => 0, [], "skip", quiet);
+    expect(ok.code).toBe(0);
+    const late = [0, 3];
+    expect((await runPasses(async () => late.shift(), [], "skip", quiet)).code).toBe(3);
+    removeScratch();
+  });
+  it("says which files run alone before it starts them", async () => {
+    const lines: string[] = [];
+    await runPasses(async () => 0, [], "skip", { ...quiet, log: (l: string) => lines.push(l) });
+    expect(lines).toEqual([expect.stringMatching(/one at a time.*frames\.alone\.test\.ts/)]);
+    removeScratch();
   });
 });
 

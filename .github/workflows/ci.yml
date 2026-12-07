@@ -85,6 +85,8 @@ jobs:
       - run: npm ci
       # The script starts Xvfb itself (XVFB_SERVER_ARGS in scripts/test-integration.mjs, with
       # -noreset) and exits 1 if it cannot, so CI and local xvfb runs share one display setup.
+      # It runs the job's *.alone.test.ts files (frame ceilings, issue #297) after the rest, one
+      # at a time with no other test app open; their times go to integration-timing.alone.json.
       - name: Integration tests
         env:
           KINETIC_VDISPLAY: xvfb
@@ -105,7 +107,7 @@ jobs:
         if: ${{ matrix.shard && !cancelled() }}
         with:
           name: integration-timing-${{ matrix.shard }}
-          path: integration-timing.json
+          path: integration-timing*.json
           if-no-files-found: warn
           retention-days: 14
       # The kit snapshot report and the actual images (what seeds a linux-ci baseline folder later).

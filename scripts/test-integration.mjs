@@ -222,7 +222,7 @@ async function runDirect(lock, extra, env = process.env, realDisplay = false) {
         resolve(exitCodeFor(code, sig));
       });
     });
-  const { code, retried } = await runWithOomRetry(launch, extra, lock.mode);
+  const { code, retried } = await runPasses(launch, extra, lock.mode);
   exitRun(lock, runs, code, retried);
 }
 
@@ -515,14 +515,86 @@ export function capWorkers(extra, { mode, availableMb, totalMb, defaultWorkers, 
 }
 
 /**
- * How many of `allFiles` a run with these vitest arguments runs: those a file filter (a plain
- * argument, as `runKind` reads them) is part of the path of, as vitest matches them; every file
- * when none is given. What the memory a run needs scales with (#217). Pure.
+ * The files of `allFiles` (names under INTEGRATION_DIR, with `/`) a run with these vitest
+ * arguments includes: every file when it gives no file filter (a plain argument, as `runKind`
+ * reads them), else those a filter is part of the path of, as vitest matches them. A filter may
+ * be a bare name (`app-drag`), a repo path (a balanced shard's), `./`, Windows or absolute. The
+ * one reading of which files a run has, for the memory it needs and its passes. Pure.
+ */
+export function runFiles(extra, allFiles) {
+  const { filters } = splitArgs(extra);
+  if (filters.length === 0) return [...allFiles];
+  const norm = filters.map((x) => x.split("\\").join("/").replace(/^\.\//, ""));
+  return allFiles.filter((f) => {
+    const path = `${INTEGRATION_DIR}/${f}`;
+    return norm.some((x) => path.includes(x) || x.endsWith(`/${path}`));
+  });
+}
+
+/**
+ * How many of `allFiles` a run with these vitest arguments runs (`runFiles`). What the memory a
+ * run needs scales with (#217). Pure.
  */
 export function runFileCount(extra, allFiles) {
-  const { filters } = splitArgs(extra);
-  if (filters.length === 0) return allFiles.length;
-  return allFiles.filter((f) => filters.some((x) => f.includes(x))).length;
+  return runFiles(extra, allFiles).length;
+}
+
+/**
+ * A file that must run with no other test app open beside it (#297): its name ends in
+ * `.alone.test.ts`. A frame ceiling measures the machine as much as the app, and with 5 or 6
+ * other test apps sharing the CPU every frame doubled. alone-files.test.ts keeps every file with
+ * a frame ceiling one of these.
+ */
+export const isAloneFile = (f) => /\.alone\.test\.ts$/.test(f);
+
+/** `x/timing.json` -> `x/timing.alone.json`: the alone pass's report, beside the first's. */
+const aloneReport = (p) => (/\.json$/.test(p) ? p.replace(/\.json$/, ".alone.json") : `${p}.alone`);
+
+/**
+ * The vitest passes of a run, in order (#297): `together`, the run's files but the alone ones
+ * (`--exclude` for each), in parallel as always; then `alone`, the alone files the run includes,
+ * one at a time (`--no-file-parallelism`), with the run's options but no worker cap and its JSON
+ * report to `<name>.alone.json`. A run of only alone files is the alone pass; one that includes
+ * none (or no file at all) is the run as given. Each file the run includes is in exactly one
+ * pass. [{ name, files, args }]. Pure.
+ */
+export function planPasses(extra, allFiles) {
+  const files = runFiles(extra, allFiles);
+  const alone = files.filter(isAloneFile);
+  const together = files.filter((f) => !isAloneFile(f));
+  const passes = [];
+  if (together.length > 0 || alone.length === 0) {
+    passes.push({
+      name: "together",
+      files: together,
+      args: [...extra, ...alone.map((f) => `--exclude=**/${f}`)],
+    });
+  }
+  if (alone.length > 0) {
+    const { options } = splitArgs(extra);
+    const args = [];
+    for (let i = 0; i < options.length; i++) {
+      const a = options[i];
+      const bare = !a.includes("=") && i + 1 < options.length && !options[i + 1].startsWith("-");
+      if (/^--max-?[wW]orkers\b/.test(a)) {
+        if (bare) i++;
+        continue;
+      }
+      if (isOutputJson(a)) {
+        if (a.includes("="))
+          args.push(`--outputFile.json=${aloneReport(a.slice(a.indexOf("=") + 1))}`);
+        else if (bare) args.push(a, aloneReport(options[++i]));
+        continue;
+      }
+      args.push(a);
+    }
+    passes.push({
+      name: "alone",
+      files: alone,
+      args: [...args, "--no-file-parallelism", ...alone.map((f) => join(INTEGRATION_DIR, f))],
+    });
+  }
+  return passes;
 }
 
 /**
@@ -819,6 +891,30 @@ export async function runWithOomRetry(launch, extra, mode, o = {}) {
   return { code: again.code, retried: true };
 }
 
+/**
+ * Runs a run's passes (planPasses) in turn through `launch`, each with its own out-of-memory
+ * rerun (runWithOomRetry), inside the run's one hold of the heavy lock (#297). The alone pass
+ * runs even when the first failed, so one run reports every failure; a signal stops it. Resolves
+ * the first failing pass's code (0 when all pass) and whether any pass was run again.
+ */
+export async function runPasses(launch, extra, mode, o = {}) {
+  const { files = listIntegrationFiles(), log = (l) => console.error(l) } = o;
+  let code = 0;
+  let retried = false;
+  for (const pass of planPasses(extra, files)) {
+    if (ending) break;
+    if (pass.name === "alone") {
+      log(
+        `\nnext, one at a time with no other test app open (frame ceilings, #297): ${fileList(pass.files)}`,
+      );
+    }
+    const r = await runWithOomRetry(launch, pass.args, mode, o);
+    if (code === 0) code = r.code;
+    retried ||= Boolean(r.retried);
+  }
+  return { code, retried };
+}
+
 /** The time-history key of an integration run with these (vitest) arguments. */
 export const runKey = (extra) => `integration ${extra.join(" ")}`.trimEnd();
 
@@ -946,7 +1042,7 @@ async function runKwin(lock, kwin, extra) {
         resolve(exitCodeFor(code, sig));
       });
     });
-  const { code, retried } = await runWithOomRetry(launch, extra, lock.mode);
+  const { code, retried } = await runPasses(launch, extra, lock.mode);
   done(code, retried);
 }
 
@@ -983,7 +1079,7 @@ async function runXvfb(lock, xvfb, extra) {
         resolve(exitCodeFor(code, sig));
       });
     });
-  const { code, retried } = await runWithOomRetry(launch, extra, lock.mode);
+  const { code, retried } = await runPasses(launch, extra, lock.mode);
   exitRun(lock, runs, code, retried);
 }
 
