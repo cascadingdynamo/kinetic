@@ -24,8 +24,12 @@ import {
   applyBatch,
   beginGesture,
   cancelGesture,
+  canRedoEntry,
   commitGesture,
+  historyClock,
   previewGesture,
+  redoEntry,
+  undoEntry,
 } from "../history.js";
 import { type CommitVia, InlineNumber } from "../look/kit/InlineNumber.js";
 import { parseNumber } from "../look/kit/NumberField.js";
@@ -35,6 +39,8 @@ import { useStore } from "../store.js";
 import { FactRow } from "./SettingRow.js";
 import { matchesWords, parseQuery, textsOf } from "./search.js";
 import { useTimeFormat } from "./time-format.js";
+import { recordAction, registerUndoFact, type SettingSnap } from "./undo.js";
+import { inSettings } from "./window-key.js";
 
 /** A video setting edited in the Video section (`durationFrames`: a set length, #273). */
 export type VideoValue = "width" | "height" | "fps" | "durationFrames";
@@ -72,6 +78,67 @@ function valueIn(project: Project, name: VideoValue): number | undefined {
   return typeof v === "number" ? v : undefined;
 }
 
+/** A video setting's id in Settings' undo (it is no registry setting). */
+export const videoUndoId = (name: VideoValue): string => `video.${name}`;
+
+// Settings' undo reads them from the shown document (review I1)
+const UNDO_NAMES: Record<VideoValue, () => string> = {
+  width: () => t("settings.video.width"),
+  height: () => t("settings.video.height"),
+  fps: () => t("settings.video.fps.title"),
+  durationFrames: () => t("settings.video.length.title"),
+};
+for (const name of Object.keys(UNDO_NAMES) as VideoValue[])
+  registerUndoFact(videoUndoId(name), {
+    read: () => {
+      const settings = (
+        useStore.getState().project?.load.project as
+          | { settings?: Record<string, unknown> }
+          | undefined
+      )?.settings;
+      return settings && name in settings ? { value: settings[name] } : undefined;
+    },
+    name: UNDO_NAMES[name],
+    path: ["settings", name],
+  });
+
+/**
+ * Runs a Video edit (`run`, given what tells the history's entry) as one entry of Settings' undo
+ * too: Ctrl+Z in Settings' window takes it back with the history's undo of that entry, while the
+ * value is still the one the edit left (review I1), and Ctrl+Shift+Z makes it again with the
+ * history's redo of it while that is the history's next Redo. What each did is the entry's answer
+ * (re-review I5: a declined or refused undo keeps it). A quick run of arrow steps the history
+ * joined is one entry here as well. `from`: what it held before, for an edit that already shows its
+ * value as it starts (a scrub). Resolves with `run`'s answer.
+ */
+function recordedEdit(
+  name: VideoValue,
+  run: (entry: (id: number) => void) => Promise<boolean>,
+  from?: { snap: SettingSnap },
+): Promise<boolean> {
+  let linked: number | undefined;
+  let since: number | undefined;
+  const id = videoUndoId(name);
+  return recordAction(
+    [id],
+    () =>
+      run((entry) => {
+        linked = entry;
+        // the clock as the history records it: who changed it after is read from here (I7)
+        since = historyClock();
+      }),
+    {
+      ok: (ok) => ok && linked !== undefined,
+      link: () => linked,
+      since: () => since,
+      undo: () => (linked === undefined ? Promise.resolve("gone") : undoEntry(linked)),
+      redo: () => (linked === undefined ? Promise.resolve("gone") : redoEntry(linked)),
+      canRedo: () => linked !== undefined && canRedoEntry(linked),
+      ...(from ? { before: new Map([[id, from.snap]]) } : {}),
+    },
+  );
+}
+
 const callOf = (name: VideoValue, v: number): OperationCall => ({
   type: "updateSettings",
   payload: { [name]: v },
@@ -97,9 +164,12 @@ export function setLengthMode(mode: LengthMode): Promise<boolean> {
   const project = useStore.getState().project;
   if (!project || lengthModeIn(project) === mode) return Promise.resolve(true);
   const value = mode === "fit" ? FIT_TO_CLIPS : Math.max(1, project.length);
-  return applyBatch([{ type: "updateSettings", payload: { durationFrames: value } }], {
-    by: "you",
-  });
+  return recordedEdit("durationFrames", (entry) =>
+    applyBatch([{ type: "updateSettings", payload: { durationFrames: value } }], {
+      by: "you",
+      entry,
+    }),
+  );
 }
 
 /**
@@ -115,9 +185,11 @@ export function setVideoValue(
 ): Promise<boolean> {
   const v = videoValueOf(name, n);
   if (valueIn(useStore.getState().project, name) === v) return Promise.resolve(true);
-  return applyBatch(
-    [callOf(name, v)],
-    via === "step" ? { by: "you", merge: `settings.video.${name}` } : { by: "you" },
+  return recordedEdit(name, (entry) =>
+    applyBatch(
+      [callOf(name, v)],
+      via === "step" ? { by: "you", merge: `settings.video.${name}`, entry } : { by: "you", entry },
+    ),
   );
 }
 
@@ -139,10 +211,16 @@ export function startVideoScrub(name: VideoValue): VideoScrub {
       last = videoValueOf(name, n);
       previewGesture(id, last === from ? [] : [callOf(name, last)]);
     },
-    async end(kept) {
-      if (kept && last !== from) return commitGesture(id, { by: "you" });
+    end(kept) {
+      if (kept && last !== from) {
+        // the moves already show, so Settings' undo is told the start value itself; recorded as
+        // the commit starts, so a Ctrl+Z pressed while it lands waits for it (re-review minor 6)
+        return recordedEdit(name, (entry) => commitGesture(id, { by: "you", entry }), {
+          snap: from === undefined ? undefined : { value: from },
+        });
+      }
       cancelGesture(id);
-      return kept;
+      return Promise.resolve(kept);
     },
   };
 }
@@ -291,9 +369,10 @@ function VideoNumber({
         return n === undefined ? undefined : videoValueOf(name, n);
       }}
       error={{ what: error, fix: t("settings.video.error.fix", { min, max }) }}
-      onGestureStart={on.onGestureStart}
-      onCommit={(n, via) => void on.onCommit(n, via)}
-      onGestureEnd={(kept) => void on.onGestureEnd(kept)}
+      // an action of Settings' window: its refusal is said there (owner G2, review I2)
+      onGestureStart={() => inSettings(on.onGestureStart)}
+      onCommit={(n, via) => void inSettings(() => on.onCommit(n, via))}
+      onGestureEnd={(kept) => void inSettings(() => on.onGestureEnd(kept))}
     />
   );
 }
@@ -340,7 +419,7 @@ function LengthControl({ label, labelId }: { label: Text<"label">; labelId: stri
           { value: "fit", label: t("settings.video.length.fit") },
           { value: "set", label: t("settings.video.length.set") },
         ]}
-        onChange={(m) => void setLengthMode(m)}
+        onChange={(m) => void inSettings(() => setLengthMode(m))}
       />
       <InlineNumber
         name={label}
@@ -361,9 +440,9 @@ function LengthControl({ label, labelId }: { label: Text<"label">; labelId: stri
           what: t("settings.video.length.error"),
           fix: t("settings.video.length.fix"),
         }}
-        onGestureStart={on.onGestureStart}
-        onCommit={(n, via) => void on.onCommit(toFrames(n), via)}
-        onGestureEnd={(kept) => void on.onGestureEnd(kept)}
+        onGestureStart={() => inSettings(on.onGestureStart)}
+        onCommit={(n, via) => void inSettings(() => on.onCommit(toFrames(n), via))}
+        onGestureEnd={(kept) => void inSettings(() => on.onGestureEnd(kept))}
       />
     </div>
   );

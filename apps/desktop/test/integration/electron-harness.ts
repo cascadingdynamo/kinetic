@@ -15,6 +15,7 @@ import {
   SECOND_LAUNCH_MS,
 } from "../helpers/hang-guards.js";
 import { assertTestDisplay } from "./display-guard.js";
+import { ownDisplay } from "./own-display.js";
 
 const desktopDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 /** Says so when apps/desktop/dist changed since the run's build (bin/dist-use.mjs); else "". */
@@ -292,7 +293,13 @@ export async function launchSecond(o: {
   const diagDir = mkdtempSync(join(tmpdir(), "kinetic-diag-"));
   const child = spawn(electron, [join(desktopDir, "dist", "main.cjs"), o.folder], {
     stdio: "ignore",
-    env: { ...process.env, KINETIC_USER_DATA: o.userDataDir, KINETIC_DIAGNOSTICS_DIR: diagDir },
+    env: {
+      ...process.env,
+      // the first instance's display (own-display.ts)
+      ...(await ownDisplay()),
+      KINETIC_USER_DATA: o.userDataDir,
+      KINETIC_DIAGNOSTICS_DIR: diagDir,
+    },
   });
   let code: number | null = null;
   const notes = await tearDown({
@@ -333,7 +340,13 @@ export async function startDriver(
   // A test may pass its own diagnostics folder (to keep it across launches); then it also owns it.
   const given = o.env?.KINETIC_DIAGNOSTICS_DIR;
   const diagDir = given ?? mkdtempSync(join(tmpdir(), "kinetic-diag-"));
-  const env = { ...process.env, ...o.env, KINETIC_DIAGNOSTICS_DIR: diagDir };
+  // this test file's own display (own-display.ts): no other file's app takes the focus from it
+  const env = {
+    ...process.env,
+    ...(await ownDisplay()),
+    ...o.env,
+    KINETIC_DIAGNOSTICS_DIR: diagDir,
+  };
   // A diagnostics folder the driver made goes with the app (`tearDown`), however it ended.
   const owned = [
     ...(o.ownedDirs ?? []),

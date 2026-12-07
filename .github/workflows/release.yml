@@ -4,10 +4,12 @@ name: Release
 # was red because this workflow ran on the same push, in parallel with CI. A commit that is no
 # longer main's tip when its CI passes is skipped; the newer commit's own CI run decides.
 # A merge to main releases through a draft: draft -> package (build, verify, upload) -> smoke
-# (install and start each Linux package on Ubuntu 22.04 and 24.04) -> publish. A failure leaves
+# (install and start each Linux package on Ubuntu 22.04 and 24.04, and the Windows installer on
+# Windows) -> publish. A failure leaves
 # the draft unpublished; GitHub creates the tag only when the draft is published, so fixing and
 # merging again computes the same version and replaces the draft.
-# Run by hand (workflow_dispatch) it is a dry run: only `package-dry-run` and `smoke-dry-run` run,
+# Run by hand (workflow_dispatch) it is a dry run: only `package-dry-run` and the two dry-run smoke
+# jobs run,
 # with read-only tokens; the files are kept as a short-lived workflow artifact and smoke-tested
 # like a release's. It never touches releases.
 # Both package jobs build with .github/actions/build-packages, so the dry run builds what a
@@ -258,8 +260,59 @@ jobs:
           dir: ${{ runner.temp }}/pkg
           os: ${{ matrix.os }}
 
+  # The Windows installer, on Windows: installed for the current user, started, Settings' window
+  # opened (#120). Linux builds it, so this is the only run of the Windows package before release.
+  smoke-windows:
+    needs: [draft, package]
+    if: github.event_name == 'workflow_run' && needs.draft.outputs.version != 'none'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write # a draft release is visible only to a token with push access
+    env:
+      VERSION: ${{ needs.draft.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+      - name: Download the installer from the draft
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/pkg"
+          gh release download "v$VERSION" --dir "$RUNNER_TEMP/pkg" \
+            --pattern "Kinetic-$VERSION-windows-x64-setup.exe"
+      - uses: ./.github/actions/smoke-windows
+        with:
+          dir: ${{ runner.temp }}/pkg
+
+  # The dry run's Windows smoke test: the same checks as `smoke-windows`, on the installer
+  # package-dry-run built.
+  smoke-windows-dry-run:
+    needs: package-dry-run
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: kinetic-packages
+          path: ${{ runner.temp }}/pkg
+      - uses: ./.github/actions/smoke-windows
+        with:
+          dir: ${{ runner.temp }}/pkg
+
   publish:
-    needs: [draft, smoke]
+    needs: [draft, smoke, smoke-windows]
     if: github.event_name == 'workflow_run' && needs.draft.outputs.version != 'none'
     runs-on: ubuntu-latest
     timeout-minutes: 5

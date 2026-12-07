@@ -442,9 +442,16 @@ export function touchedName(touched: Touched, src: NameSource = {}): UiText {
 /** The most values a sentence names; the rest are counted. */
 export const VALUES_NAMED = 3;
 
-/** Values as one list for a sentence: each named once, up to `VALUES_NAMED`, then how many more. */
-export function valuesText(values: readonly Touched[], src: NameSource = {}): UiText {
-  const names = [...new Set(clipsSayAll(values).map((v) => touchedName(v, src) as string))];
+/** Values as one list for a sentence: each named once, up to `VALUES_NAMED`, then how many more.
+    `named`: a value's own name when the caller has one (Settings' Video rows: "Length"). */
+export function valuesText(
+  values: readonly Touched[],
+  src: NameSource = {},
+  named?: (v: Touched) => string | undefined,
+): UiText {
+  const names = [
+    ...new Set(clipsSayAll(values).map((v) => named?.(v) ?? (touchedName(v, src) as string))),
+  ];
   const shown: string[] = names.slice(0, VALUES_NAMED);
   if (names.length > VALUES_NAMED)
     shown.push(t("history.value.more", { count: names.length - VALUES_NAMED }));

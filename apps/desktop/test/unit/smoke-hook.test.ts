@@ -8,6 +8,7 @@ import {
   installSmokeHook,
   readyWhenShellMounts,
   SHELL_MOUNTED_CHANNEL,
+  settingsWindowFact,
   smokeExit,
   smokeKeysFromEnv,
 } from "../../src/main/smoke.js";
@@ -185,5 +186,33 @@ describe("smokeKeysFromEnv", () => {
   it("gives none for anything else", () => {
     for (const v of [undefined, "", "nope", "{}", "[1]", '["a",2]', '"a"'])
       expect(smokeKeysFromEnv({ KINETIC_SMOKE_KEYS: v })).toEqual([]);
+  });
+});
+
+describe("settingsWindowFact (#120: the smoke check opens a second window)", () => {
+  it("is opened when the page drew Settings in its window and main has that window shown", async () => {
+    expect(await settingsWindowFact({ open: async () => "opened", shown: () => true })).toBe(
+      "opened",
+    );
+  });
+
+  it("says what went wrong otherwise, and never throws", async () => {
+    expect(await settingsWindowFact({ open: async () => "opened", shown: () => false })).toBe(
+      "drawn, but main has no shown Settings window",
+    );
+    expect(
+      await settingsWindowFact({ open: async () => "not drawn within 20 s", shown: () => true }),
+    ).toBe("not drawn within 20 s");
+    expect(await settingsWindowFact({ open: async () => undefined, shown: () => true })).toBe(
+      "not reported",
+    );
+    expect(
+      await settingsWindowFact({
+        open: async () => {
+          throw new Error("no such function");
+        },
+        shown: () => true,
+      }),
+    ).toBe("not opened: no such function");
   });
 });

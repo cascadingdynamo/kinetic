@@ -264,6 +264,19 @@ describe("read-without-settled", () => {
     expect(found(s, INTEGRATION)).toEqual([{ line: 10, rule: "read-without-settled" }]);
   });
 
+  it("a quit through the window's X (closeToQuit) settles as a clean quit does", () => {
+    const s = src(
+      'import { launchApp } from "./app-harness.js";',
+      'it("x", async () => {',
+      "  const a = await launchApp({});",
+      '  const early = readFileSync(join(dir, "settings.json"), "utf8");', // 4
+      "  await a.closeToQuit();",
+      '  expect(readFileSync(join(dir, "settings.json"), "utf8")).toBe(early);',
+      "});",
+    );
+    expect(found(s, INTEGRATION)).toEqual([{ line: 4, rule: "read-without-settled" }]);
+  });
+
   it("a read in a poll's callback is reported once, as the poll", () => {
     const s = src(
       'import { launchApp } from "./app-harness.js";',

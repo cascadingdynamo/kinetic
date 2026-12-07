@@ -6,11 +6,13 @@
  * When the shown tab has no room for its own X (bare), it is listed too, first and checked, so the
  * pointer can still close it; the button still counts the hidden tabs only.
  */
+
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { t } from "../../shared/strings/index.js";
 import { isParkedFocus, lastModality } from "../look/kit/focus-modality.js";
+import { hostDocument, hostWindow } from "../look/kit/host-window.js";
 import { Menu, type MenuEntry } from "../look/kit/Menu.js";
 import { MoreButton } from "../look/kit/MoreButton.js";
 import { panelName } from "../panels/registry.js";
@@ -88,21 +90,23 @@ export function TabMore({ src }: { src: MoreSource }) {
         pressedOpen.current = false;
       }, 0);
     };
-    window.addEventListener("pointerdown", down, true);
-    window.addEventListener("pointerup", up, true);
-    window.addEventListener("pointercancel", up, true);
+    const win = hostWindow(button.current);
+    win.addEventListener("pointerdown", down, true);
+    win.addEventListener("pointerup", up, true);
+    win.addEventListener("pointercancel", up, true);
     return () => {
-      window.removeEventListener("pointerdown", down, true);
-      window.removeEventListener("pointerup", up, true);
-      window.removeEventListener("pointercancel", up, true);
+      win.removeEventListener("pointerdown", down, true);
+      win.removeEventListener("pointerup", up, true);
+      win.removeEventListener("pointercancel", up, true);
     };
   }, []);
   // a window resize moves the strip: the list closes, as the tab menu does
   useEffect(() => {
     if (!at) return;
     const close = () => setAt(null);
-    window.addEventListener("resize", close);
-    return () => window.removeEventListener("resize", close);
+    const win = hostWindow(button.current);
+    win.addEventListener("resize", close);
+    return () => win.removeEventListener("resize", close);
   }, [at]);
   // Nothing hidden any more (the last one closed or shown, the strip widened): the list closes,
   // and a keyboard that was in it goes to the shown tab (the strip does the same for one that
@@ -112,11 +116,12 @@ export function TabMore({ src }: { src: MoreSource }) {
     if (count > 0 || !open.current) return;
     setAt(null);
     if (lastModality() !== "keyboard") return;
-    requestAnimationFrame(() => {
+    const doc = hostDocument(button.current);
+    doc.defaultView?.requestAnimationFrame(() => {
       // nowhere, or only where the menu's focus fallback parked it (the button it would go back
       // to is hidden now): the shown tab is the better place
-      const a = document.activeElement;
-      if (!a || a === document.body || isParkedFocus(a)) src.focusShown();
+      const a = doc.activeElement;
+      if (!a || a === doc.body || isParkedFocus(a)) src.focusShown();
     });
   }, [count, src]);
 
@@ -152,7 +157,7 @@ export function TabMore({ src }: { src: MoreSource }) {
             start={firstToShow(listed)}
             onClose={() => setAt(null)}
           />,
-          document.body,
+          hostDocument(button.current).body,
         )}
     </>
   );

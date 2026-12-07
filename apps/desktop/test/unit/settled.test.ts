@@ -47,6 +47,29 @@ describe("createSettled", () => {
     expect(s.busy()).toEqual([]);
   });
 
+  it("counts the running animations of an extra window's document while it is watched", () => {
+    const w = fakeWindow(true);
+    const child = fakeWindow(true);
+    const s = createSettled(w as never);
+    const off = s.watchDocument(child.document as never);
+    child.anims = [{ playState: "running", iterations: 1, name: "k-slide" }];
+    expect(s.busy()).toEqual(["animation k-slide"]);
+    off();
+    expect(s.busy()).toEqual([]);
+  });
+
+  it("an extra window that is hidden (the ending hid it) draws no frames: its animations never end, so they don't count", () => {
+    const w = fakeWindow(true);
+    const child = fakeWindow(true);
+    const doc = { ...child.document, visibilityState: "visible" };
+    const s = createSettled(w as never);
+    s.watchDocument(doc as never);
+    child.anims = [{ playState: "running", iterations: 1, name: "k-fade" }];
+    expect(s.busy()).toEqual(["animation k-fade"]);
+    doc.visibilityState = "hidden";
+    expect(s.busy()).toEqual([]);
+  });
+
   it("counts running finite animations, not infinite ones (a spinner) or finished ones", () => {
     const w = fakeWindow(true);
     const s = createSettled(w as never);

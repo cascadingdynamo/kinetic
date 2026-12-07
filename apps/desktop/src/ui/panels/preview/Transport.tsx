@@ -29,7 +29,7 @@ import {
 } from "../../../shared/time-format.js";
 import { CommandButton } from "../../commands/CommandButton.js";
 import { formatShortcut } from "../../commands/keys.js";
-import { getCommands } from "../../commands/registry.js";
+import { getCommands, shortcutIn } from "../../commands/registry.js";
 import {
   CollapseIcon,
   ExpandIcon,
@@ -120,6 +120,10 @@ const percent = (fraction: number) =>
  * carries on from the new spot on release (or from where it was, after Esc); a key on the
  * focused ruler pauses it, as the step commands (`playback.stepForward`, ...) do.
  */
+/** A control's key, formatted, when its command has one in this window. */
+const keyOf = (k: string | undefined): { shortcut?: string } =>
+  k ? { shortcut: formatShortcut(k) } : {};
+
 export function ScrubBar() {
   const frame = useStore((s) => s.playback.frame);
   const project = useStore((s) => s.project);
@@ -217,7 +221,7 @@ function FrameReadout({
       valueLabel={t("preview.frame.value", { frame: String(named.current) })}
       label={request ? editingName(request.title) : t("preview.frame.edit")}
       hint={t("preview.frame.hint")}
-      shortcut={goTo?.shortcut ? formatShortcut(goTo.shortcut) : undefined}
+      shortcut={goTo ? keyOf(shortcutIn(goTo).shortcut).shortcut : undefined}
     />
   );
 }

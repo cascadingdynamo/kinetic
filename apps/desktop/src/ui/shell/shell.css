@@ -45,6 +45,15 @@
   outline: var(--k-focus);
   outline-offset: calc(var(--k-focus-offset) * -1);
 }
+/* The dock fills the shell's dock area, a gutter in from its edges (Dockview puts its gap only
+   between groups). The dock's size is this box's content box (Dock.size()). */
+.k-dock-host {
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
+  padding: var(--k-dock-gap);
+  background: var(--k-bg);
+}
 .k-statusbar {
   display: flex;
   align-items: stretch;
@@ -337,4 +346,13 @@
 }
 .k-swap-word--off {
   visibility: hidden;
+}
+
+/* A window blocked by a question in another window (shell/BlockedScrim.tsx): a plain dim layer
+   over everything, nothing else in it. */
+.k-blocked {
+  position: fixed;
+  inset: 0;
+  z-index: var(--k-z-blocked);
+  background: var(--k-scrim);
 }

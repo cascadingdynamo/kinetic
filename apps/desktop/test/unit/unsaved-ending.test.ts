@@ -6,6 +6,13 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+const closeRequests: string[] = [];
+vi.mock("../../src/ui/windows/index.js", () => ({
+  requestCloseWindow: vi.fn(async (key: string) => {
+    closeRequests.push(key);
+  }),
+}));
+
 let answer = false;
 const asked: { title: string; action: string; variant?: string }[] = [];
 vi.mock("../../src/ui/look/kit/confirm.js", () => ({
@@ -124,5 +131,27 @@ describe("unsaved changes at the end", () => {
     expect(held.at(-1)).toBe(false);
     expect(closed).toBe(1);
     off();
+  });
+
+  it("another window's held close (Settings' X) with changes unsaved asks nothing: it closes as its X does (ADR 0016)", async () => {
+    closeRequests.length = 0;
+    const off = ending.holdCloseWhileUnsaved();
+    await keepOne();
+    await ending.closeBlocked("settings");
+    expect(asked).toEqual([]);
+    expect(closed).toBe(0);
+    expect(closeRequests).toEqual(["settings"]);
+    // the main window's held close still asks
+    await ending.closeBlocked("main");
+    expect(asked[0]?.title).toBe("Quit without saving changes?");
+    expect(closeRequests).toEqual(["settings"]);
+    off();
+  });
+
+  it("another window's held close after the unsaved changes were saved still closes it (review minor 3)", async () => {
+    closeRequests.length = 0;
+    await ending.closeBlocked("settings");
+    expect(asked).toEqual([]);
+    expect(closeRequests).toEqual(["settings"]);
   });
 });

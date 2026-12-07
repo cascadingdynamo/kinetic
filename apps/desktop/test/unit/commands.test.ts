@@ -143,7 +143,7 @@ describe("command registry", () => {
       },
       removeEventListener: vi.fn(),
     } as unknown as Window;
-    const off = installKeyHandler(target);
+    const off = installKeyHandler(target, "main");
     handler(key(" ", {}, { tagName: "INPUT" }));
     handler(key(" ", {}, { tagName: "TEXTAREA" }));
     handler(key(" ", {}, { tagName: "DIV", isContentEditable: true }));
@@ -159,12 +159,15 @@ describe("command registry", () => {
     reg(cmd("step", { shortcut: "ArrowRight", repeat: true, run: step }));
     reg(cmd("play", { shortcut: "Space", run: play }));
     let handler: (e: KeyboardEvent) => void = () => {};
-    const off = installKeyHandler({
-      addEventListener: (_: string, h: (e: KeyboardEvent) => void) => {
-        handler = h;
-      },
-      removeEventListener: () => {},
-    } as unknown as Window);
+    const off = installKeyHandler(
+      {
+        addEventListener: (_: string, h: (e: KeyboardEvent) => void) => {
+          handler = h;
+        },
+        removeEventListener: () => {},
+      } as unknown as Window,
+      "main",
+    );
     handler(key("ArrowRight"));
     handler(key("ArrowRight", { repeat: true }));
     handler(key("ArrowRight", { repeat: true }));
@@ -178,12 +181,15 @@ describe("command registry", () => {
   /** Installs the handler on a fake window; returns the handler. */
   function handlerFor(): [(e: KeyboardEvent) => void, () => void] {
     let handler: (e: KeyboardEvent) => void = () => {};
-    const off = installKeyHandler({
-      addEventListener: (_: string, h: (e: KeyboardEvent) => void) => {
-        handler = h;
-      },
-      removeEventListener: () => {},
-    } as unknown as Window);
+    const off = installKeyHandler(
+      {
+        addEventListener: (_: string, h: (e: KeyboardEvent) => void) => {
+          handler = h;
+        },
+        removeEventListener: () => {},
+      } as unknown as Window,
+      "main",
+    );
     return [(e) => handler(e), off];
   }
   const el = (tagName: string, attrs: Record<string, string> = {}, extra: object = {}) => ({
@@ -364,12 +370,15 @@ describe("command registry", () => {
     const run = vi.fn();
     reg(cmd("esc", { shortcut: "Escape", run }));
     let handler: (e: KeyboardEvent) => void = () => {};
-    const off = installKeyHandler({
-      addEventListener: (_: string, h: (e: KeyboardEvent) => void) => {
-        handler = h;
-      },
-      removeEventListener: () => {},
-    } as unknown as Window);
+    const off = installKeyHandler(
+      {
+        addEventListener: (_: string, h: (e: KeyboardEvent) => void) => {
+          handler = h;
+        },
+        removeEventListener: () => {},
+      } as unknown as Window,
+      "main",
+    );
     handler(key("Escape", {}, { tagName: "INPUT" }));
     expect(run).toHaveBeenCalledTimes(1);
     off();
@@ -553,7 +562,9 @@ describe("the shortcut list (?)", () => {
     const { createElement } = await import("react");
     const { renderToStaticMarkup } = await import("react-dom/server");
     const { ShortcutList } = await import("../../src/ui/commands/ShortcutList.js");
-    const html = renderToStaticMarkup(createElement(ShortcutList, { open: true }));
+    const html = renderToStaticMarkup(
+      createElement(ShortcutList, { open: true, windowKey: "main" }),
+    );
     const section = /<section ([^>]*)>\s*<h3 ([^>]*)>/.exec(html);
     expect(section, html).not.toBeNull();
     const labelledBy = /aria-labelledby="([^"]+)"/.exec(section?.[1] ?? "")?.[1];
@@ -568,7 +579,9 @@ describe("the shortcut list (?)", () => {
     const { renderToStaticMarkup } = await import("react-dom/server");
     const { t } = await import("../../src/shared/strings/index.js");
     const { ShortcutList } = await import("../../src/ui/commands/ShortcutList.js");
-    const html = renderToStaticMarkup(createElement(ShortcutList, { open: true }));
+    const html = renderToStaticMarkup(
+      createElement(ShortcutList, { open: true, windowKey: "main" }),
+    );
     expect(html).not.toContain("k-palette");
     expect(html).toMatch(
       new RegExp(`class="k-empty"[^>]*>\\s*<h2 class="k-empty-title">${t("shortcuts.none")}<`),

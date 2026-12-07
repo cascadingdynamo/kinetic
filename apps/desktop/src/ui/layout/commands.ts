@@ -3,7 +3,8 @@
    They show in the Layout and Window menus and in Ctrl+K. Saved presets get a command each;
    the set is rebuilt whenever the saved presets change. The palette draws the Show commands
    through the panels provider and the presets through the layouts provider (each claims its
-   family), registered and removed with the commands. */
+   family), registered and removed with the commands. Every one acts on the main window's dock:
+   `windows: "main"` (greyed with "Only in the main window" elsewhere, ADR 0016). */
 import { t, type UiText, userText } from "../../shared/strings/index.js";
 import { type Command, registerCommand } from "../commands/registry.js";
 import { registerCommandFamily } from "../palette/commands-provider.js";
@@ -38,6 +39,7 @@ export function registerLayoutCommands(deps: LayoutCommandDeps): () => void {
           return presetTitle(name);
         },
         category: "Layout",
+        windows: "main",
         needsProject: true,
         run: () => {
           layout.applyPreset(name);
@@ -50,6 +52,7 @@ export function registerLayoutCommands(deps: LayoutCommandDeps): () => void {
         return t("command.layout.focusMode");
       },
       category: "Layout",
+      windows: "main",
       needsProject: true,
       shortcut: "Ctrl+B",
       checked: () => layout.inFocusMode(),
@@ -64,6 +67,7 @@ export function registerLayoutCommands(deps: LayoutCommandDeps): () => void {
         return t("command.layout.savePreset.does");
       },
       category: "Layout",
+      windows: "main",
       needsProject: true,
       opens: true,
       run: deps.savePreset,
@@ -78,6 +82,7 @@ export function registerLayoutCommands(deps: LayoutCommandDeps): () => void {
         return t("command.layout.movePanel.does");
       },
       category: "Layout",
+      windows: "main",
       needsProject: true,
       when: () => layout.openPanels().length > 1 && !layout.hasMaximized(),
       run: () => layout.openMoveChooser(),
@@ -91,6 +96,7 @@ export function registerLayoutCommands(deps: LayoutCommandDeps): () => void {
         return t("command.layout.moveTabLeft.does");
       },
       category: "Layout",
+      windows: "main",
       needsProject: true,
       // Ctrl+K only: the owner keeps the menus short (#87)
       menu: false,
@@ -107,6 +113,7 @@ export function registerLayoutCommands(deps: LayoutCommandDeps): () => void {
         return t("command.layout.moveTabRight.does");
       },
       category: "Layout",
+      windows: "main",
       needsProject: true,
       // Ctrl+K only: the owner keeps the menus short (#87)
       menu: false,
@@ -123,6 +130,7 @@ export function registerLayoutCommands(deps: LayoutCommandDeps): () => void {
         return t("command.layout.reset.does");
       },
       category: "Layout",
+      windows: "main",
       needsProject: true,
       run: () => layout.reset(),
     },
@@ -139,6 +147,7 @@ export function registerLayoutCommands(deps: LayoutCommandDeps): () => void {
           return t("command.window.show", { panel: userText(p.title) });
         },
         category: "Window",
+        windows: "main",
         needsProject: true,
         run: () => layout.showPanel(p.id),
       }),
@@ -157,6 +166,7 @@ export function registerLayoutCommands(deps: LayoutCommandDeps): () => void {
           return presetTitle(p.name);
         },
         category: "Layout",
+        windows: "main",
         needsProject: true,
         run: () => {
           if (!layout.applyPreset(p.name))

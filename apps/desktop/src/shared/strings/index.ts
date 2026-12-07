@@ -26,13 +26,25 @@ export function setLocale(code: string, next: Partial<Record<string, string>> | 
   const before = { table, locale };
   table = next === null || canonical === undefined ? null : next;
   locale = table === null ? "en" : (canonical as string);
-  if (table !== before.table || locale !== before.locale) for (const l of [...localeListeners]) l();
+  if (table === before.table && locale === before.locale) return;
+  // each listener on its own: one that throws stops neither the rest nor setLocale (it is
+  // rethrown on its own, so it is still reported)
+  for (const fn of [...localeListeners]) {
+    try {
+      fn(locale);
+    } catch (error) {
+      queueMicrotask(() => {
+        throw error;
+      });
+    }
+  }
 }
 
-const localeListeners = new Set<() => void>();
+const localeListeners = new Set<(code: string) => void>();
 
-/** Calls `onChange` after each switch of the UI language (or its texts); returns the unsubscribe. */
-export function subscribeLocale(onChange: () => void): () => void {
+/** Calls `onChange` with the language's code after each switch of the UI language (or its
+    texts); returns the unsubscribe. */
+export function subscribeLocale(onChange: (code: string) => void): () => void {
   localeListeners.add(onChange);
   return () => {
     localeListeners.delete(onChange);

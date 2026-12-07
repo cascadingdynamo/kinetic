@@ -13,6 +13,7 @@ import type { LoadPayload } from "../worker/protocol.js";
 import { ALL_CHECKS, type ChecksFilter } from "./checks/filter.js";
 import type { ToastAction, ToastTone } from "./look/kit/Toast.js";
 import type { Text } from "./look/kit/text.js";
+import { MAIN_WINDOW, onWindowClosed, runningInWindow, uiWindowOf } from "./window-scope.js";
 
 export type Speed = 1 | 2 | 4 | -1 | -2 | -4;
 /**
@@ -52,6 +53,9 @@ export interface PlaybackState {
 
 export interface ToastItem {
   id: number;
+  /** The app window it was raised in (the current one then): it shows there only, and goes
+      when that window closes (ADR 0016). */
+  in: string;
   text: Text<"toast">;
   tone?: ToastTone;
   actions?: ToastAction[];
@@ -354,12 +358,19 @@ export const useStore = create<StoreState>()((set, get) => ({
   },
 
   toast(text, tone, actions, key) {
+    // A command run from a window's keys or palette toasts in that window; anything else
+    // (an autosave, an agent, background work) in main (owner, review G2). A bare window (the
+    // clean preview) draws no toasts: they show in main then.
+    const ran = runningInWindow();
+    const at = ran === undefined ? MAIN_WINDOW : uiWindowOf(ran);
     set((s) => ({
-      // The same words again replace the old toast (a burst of saves shows one, not a stack).
+      // The same words again in the same window replace the old toast (a burst of saves shows
+      // one, not a stack).
       toasts: [
-        ...s.toasts.filter((t) => t.text !== text || t.actions),
+        ...s.toasts.filter((t) => t.text !== text || t.in !== at || t.actions),
         {
           id: nextToastId++,
+          in: at,
           text,
           ...(tone ? { tone } : {}),
           ...(actions ? { actions } : {}),
@@ -384,3 +395,9 @@ export const useStore = create<StoreState>()((set, get) => ({
     }));
   },
 }));
+
+// a window that closed takes its toasts with it; none moves to another window
+onWindowClosed((key) => {
+  if (useStore.getState().toasts.some((t) => t.in === key))
+    useStore.setState((s) => ({ toasts: s.toasts.filter((t) => t.in !== key) }));
+});

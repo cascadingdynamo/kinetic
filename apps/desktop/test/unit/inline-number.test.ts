@@ -356,6 +356,20 @@ describe("wireScrub: which pointer event ends the gesture how", () => {
     expect(scrubSpy.end).not.toHaveBeenCalled();
     expect(scrubSpy.cancel).toHaveBeenCalledOnce();
   });
+  // review T1: a field in another window (Settings) hears Esc in its own window, not main's
+  it("with no `keys`, Esc is heard in the target's own window", () => {
+    const child = new EventTarget();
+    const el = Object.assign(new EventTarget(), {
+      nodeType: 1,
+      ownerDocument: { nodeType: 9, defaultView: child },
+    });
+    const scrubSpy = { started: true, move: vi.fn(), end: vi.fn(), cancel: vi.fn() };
+    wireScrub({ target: el, scrub: scrubSpy });
+    const esc = Object.assign(new Event("keydown", { cancelable: true }), { key: "Escape" });
+    child.dispatchEvent(esc);
+    expect(esc.defaultPrevented).toBe(true);
+    expect(scrubSpy.cancel).toHaveBeenCalledOnce();
+  });
   it("a release gives the pointer back too", () => {
     const el = Object.assign(new EventTarget(), {
       setPointerCapture: vi.fn(),

@@ -20,6 +20,8 @@ import {
   typeText,
 } from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
+import { realExtraWindows } from "./extra-windows.js";
+import { openSettingsWindow, SETTINGS_OPEN } from "./settings-window.js";
 
 /** Where the open tooltip is drawn, against `control` (a page expression for the element it
     labels): the gap under the control, whether it lies inside the window, whether it is visible,
@@ -718,7 +720,7 @@ describe("menu highlight", () => {
     await a.settle(); // both keys handled, and whatever they did has rendered
     expect(await a.ui("document.querySelectorAll('[role=menu]').length")).toBe(1);
     expect(await a.ui("document.activeElement?.getAttribute('role')")).toBe("menu");
-    expect(await a.ui("!!document.querySelector('[data-settings], .k-settings')")).toBe(false);
+    expect(await a.ui(SETTINGS_OPEN)).toBe(false);
   });
 
   it("hover moves the selection; the arrow keys go on from the hovered item", async () => {
@@ -1422,7 +1424,7 @@ describe.each([
 /* Screenshots for the owner's review of the look (KINETIC_LOOK_SHOTS=<folder>): the dock at rest at
    both sizes, a tab's focus ring, a menu, a dialog and the start screen. */
 describe.skipIf(!shots)("look review screenshots", () => {
-  const save = async (a: AppHarness, name: string) => {
+  const save = async (a: Pick<AppHarness, "waitFor" | "capture">, name: string) => {
     await a.waitFor(ANIMATIONS_DONE, { label: "animations finished" });
     mkdirSync(shots as string, { recursive: true });
     writeFileSync(join(shots as string, name), await a.capture());
@@ -1449,9 +1451,8 @@ describe.skipIf(!shots)("look review screenshots", () => {
     await app.waitFor("!!document.querySelector('[role=menu] [role=menuitem]')", { label: "menu" });
     await save(app, "menu.png");
     press(app, "Escape");
-    press(app, ",", ["control"]);
-    await app.waitFor("!!document.querySelector('[data-settings]')", { label: "settings dialog" });
-    await save(app, "dialog.png");
+    // Settings is its own window: on a private display only (extra-windows.ts)
+    if (realExtraWindows()) await save(await openSettingsWindow(app), "settings-window.png");
   });
   it("the status bar counts, and a click on one opening its panel with the keyboard in it", async () => {
     app = await launchApp({ folder: EXAMPLE_PROJECT, size: [1280, 800] });

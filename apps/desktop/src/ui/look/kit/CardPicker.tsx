@@ -21,6 +21,7 @@
  * The group always has a name: `label`, or `labelledBy`, the id of an element outside it (the
  * dialog's "Start from"). `className` is for placement only.
  */
+
 import { type CSSProperties, type KeyboardEvent, useLayoutEffect, useRef } from "react";
 import {
   CARD_COLUMNS,
@@ -31,6 +32,7 @@ import {
   viewportRows,
 } from "./card-grid-math.js";
 import { focusModality, giveFocusBack, type Modality } from "./focus-modality.js";
+import { isNode } from "./host-window.js";
 import { Tooltip } from "./Tooltip.js";
 import type { Text } from "./text.js";
 import { useIsCut } from "./use-is-cut.js";
@@ -127,16 +129,17 @@ export function CardPicker<T extends string>({
       ?.focus({ preventScroll: true });
   };
 
-  const inside = (n: unknown) => n instanceof Node && (root.current?.contains(n) ?? false);
+  const inside = (n: unknown) => isNode(n) && (root.current?.contains(n) ?? false);
   // After each render: a focused card that left the list hands the focus to the Tab stop.
   useLayoutEffect(() => {
     const was = held.current;
-    if (!was || typeof document === "undefined") return;
-    if (!focusFellOut(document.activeElement, document.body, inside)) return;
+    if (!was || !root.current) return;
+    const doc = root.current.ownerDocument;
+    if (!focusFellOut(doc.activeElement, doc.body, inside)) return;
     held.current = null;
     const stop = group.current?.querySelector<HTMLElement>("[role=radio][tabindex='0']") ?? null;
     stop?.focus({ preventScroll: true });
-    if (giveFocusBack(stop, was.how) && stop && document.activeElement === stop)
+    if (giveFocusBack(stop, was.how) && stop && doc.activeElement === stop)
       held.current = { how: was.how };
   });
 

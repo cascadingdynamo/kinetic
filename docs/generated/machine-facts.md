@@ -37,15 +37,24 @@ Chromium's sandbox. Off when the app started with `--no-sandbox`: the AppImage's
 | `sandbox:on` | The sandbox is on. |
 | `sandbox:off` | The sandbox is off. |
 
+### `windowPlace`
+
+Who places the app's windows (main/window-place.ts). Wayland gives apps no global positions, so there a saved x/y is never passed or saved, only the size.
+
+| Name | Means |
+|---|---|
+| `windowPlace:app` | The app places its windows (Windows, X11). |
+| `windowPlace:system` | The system places windows; only their size is kept (Wayland). |
+
 ## Machines tested
 
 Equal platforms: tests that pin what each machine shows run under every one of these.
 
-| Machine | `os` | `install` | `sandbox` | Stands for |
-|---|---|---|---|---|
-| windows | `os:windows` | `install:installer` | `sandbox:on` | Windows, installed with the installer. |
-| ubuntu-based | `os:linux` | `install:appimage` | `sandbox:off` | An Ubuntu-based system running the AppImage where the OS blocks the sandbox (Ubuntu 24.04). |
-| arch-based | `os:linux` | `install:appimage` | `sandbox:on` | An Arch-based system running the AppImage, sandbox on. |
+| Machine | `os` | `install` | `sandbox` | `windowPlace` | Stands for |
+|---|---|---|---|---|---|
+| windows | `os:windows` | `install:installer` | `sandbox:on` | `windowPlace:app` | Windows, installed with the installer. |
+| ubuntu-based | `os:linux` | `install:appimage` | `sandbox:off` | `windowPlace:system` | An Ubuntu-based system running the AppImage where the OS blocks the sandbox (Ubuntu 24.04), on its default GNOME Wayland session. |
+| arch-based | `os:linux` | `install:appimage` | `sandbox:on` | `windowPlace:system` | An Arch-based system running the AppImage, sandbox on, on a Wayland session (KDE). |
 
 ## What differs by machine
 

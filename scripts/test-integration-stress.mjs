@@ -50,8 +50,7 @@ import {
   withMargin,
 } from "./heavy-lock.mjs";
 import { isMain } from "./is-main.mjs";
-import { killRecorded, RERUN_VAR, runFileCount } from "./test-integration.mjs";
-import { listIntegrationFiles } from "./test-shards.mjs";
+import { killRecorded, RERUN_VAR } from "./test-integration.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const USAGE =
@@ -283,7 +282,6 @@ if (isMain(import.meta.url)) {
   // One machine-wide lock for all the runs (each run sees it held and does not wait again);
   // the memory floor is checked once it is ours, so a waiting runner does not judge too early.
   // A stress session is long anyway: it waits as long as it takes, unless told otherwise.
-  const files = runFileCount(opts.files, listIntegrationFiles());
   const needMb = stressNeedMb(opts, { totalMb: memoryNow().total });
   // the lock waits for that much before the first run (#217)
   if (opts.minMemGb !== null) process.env.KINETIC_MIN_MEM_MB = String(needMb);
@@ -293,7 +291,7 @@ if (isMain(import.meta.url)) {
       memoryMb: jobMemoryMb("files", { files: 1 }),
       // a stress session waits for memory as an integration run does (warns on Windows)
       gate: memoryGate("suite"),
-      what: `a stress run of ${opts.files.length > 0 ? `${files} file${files === 1 ? "" : "s"}` : "the suite"}`,
+      what: `a stress run of ${opts.files.length > 0 ? opts.files.join(" ") : "the suite"}`,
       maxWait: maxWaitS(process.env, 0),
       units: true,
       key: `stress ${opts.runs} ${opts.files.join(" ")}`.trimEnd(),

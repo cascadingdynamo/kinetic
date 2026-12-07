@@ -35,6 +35,7 @@
  * field's decimals), so no value moves anything. For a settings-style form field, use
  * NumberField.
  */
+
 import {
   type CSSProperties,
   type PointerEvent as ReactPointerEvent,
@@ -51,6 +52,7 @@ import { t } from "../../../shared/strings/index.js";
 import { cueEnd, cueMs } from "./cue.js";
 import { errorTip } from "./error-tip.js";
 import { focusModality, giveFocusBack, type Modality } from "./focus-modality.js";
+import { hostDocument, isHTMLElement } from "./host-window.js";
 import { idList } from "./ids.js";
 import { endHeldKeystrokes } from "./keystroke.js";
 import { MIXED_MARK } from "./mixed.js";
@@ -319,7 +321,8 @@ function InlineNumberReadout({
       cueCancel.current = cueEnd(box.current, cueMs(), stopCue);
     }
     // And how it got there: a control reached with the mouse gets it back as such (Space plays).
-    back.current = { el: document.activeElement, how: focusModality(document.activeElement) };
+    const active = hostDocument(box.current).activeElement;
+    back.current = { el: active, how: focusModality(active) };
     setText(shown);
     setInvalid(false);
     setEditing(true);
@@ -336,7 +339,7 @@ function InlineNumberReadout({
     back.current = { el: null, how: undefined };
     // After the editor is gone and the readout shows again (see the effect below).
     refocus.current = giveBack ? to : null;
-    if (giveBack && !(to.el instanceof HTMLElement && to.el !== document.body))
+    if (giveBack && !(isHTMLElement(to.el) && to.el !== to.el.ownerDocument.body))
       input.current?.blur();
   };
   const commit = () => {
@@ -509,14 +512,15 @@ function InlineNumberField(props: InlineNumberFieldProps) {
   useLayoutEffect(() => {
     if (!reselect.current) return;
     reselect.current = false;
-    if (document.activeElement === input.current) input.current?.select();
+    if (input.current && input.current.ownerDocument.activeElement === input.current)
+      input.current.select();
   });
 
   const openTyping = () => {
     if (disabled) return;
     // The key that opened it (a command's) ends here: a held one's repeats type nothing into it.
     endHeldKeystrokes();
-    back.current = typingBack(back.current, document.activeElement, input.current);
+    back.current = typingBack(back.current, hostDocument(box.current).activeElement, input.current);
     input.current?.focus();
     input.current?.select();
   };
@@ -526,7 +530,7 @@ function InlineNumberField(props: InlineNumberFieldProps) {
   const giveBack = () => {
     const to = back.current;
     back.current = null;
-    if (to && to.el instanceof HTMLElement && to.el !== document.body && to.el !== input.current)
+    if (to && isHTMLElement(to.el) && to.el !== to.el.ownerDocument.body && to.el !== input.current)
       giveFocusBack(to.el, to.how);
     else input.current?.blur();
   };
@@ -585,7 +589,6 @@ function InlineNumberField(props: InlineNumberFieldProps) {
     );
     abortScrub.current = wireScrub({
       target: e.currentTarget,
-      keys: window,
       scrub: g,
       onClick,
       pointerId: e.pointerId,

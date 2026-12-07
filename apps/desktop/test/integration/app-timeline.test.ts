@@ -1,111 +1,15 @@
 /**
  * The Timeline panel in the real window (plan Task 27): the example's tracks and clips at their
  * frames, a click selecting and Shift adding (without taking the focus, so Space still plays), the
- * corner's count badge arriving without moving anything, windowing in a 500-clip project, and a
- * frame-time ceiling while panning it (3× a 60 fps frame: no task over 50 ms). Each test opens its
- * own copy of the example.
+ * corner's count badge arriving without moving anything, and windowing in a 500-clip project.
+ * Each test opens its own copy of the example. Its frame ceilings (playing and panning) are in
+ * app-timeline-frames.alone.test.ts, which runs with no other test app beside it (#297).
  */
-import { writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { copyExample } from "../helpers/example.js";
-import {
-  type AppHarness,
-  clickOn,
-  launchApp,
-  OPEN_WAIT_MS,
-  press,
-  tabInto,
-} from "./app-harness.js";
-import { removeTestDir } from "./electron-harness.js";
+import { describe, expect, it } from "vitest";
+import { type AppHarness, clickOn, press, tabInto } from "./app-harness.js";
+import { BIG, STORE, TL, timelineWindows } from "./timeline-window.js";
 
-const apps: AppHarness[] = [];
-const dirs: string[] = [];
-afterEach(async () => {
-  for (const a of apps.splice(0)) await a.quit().catch(() => {});
-  for (const d of dirs.splice(0)) removeTestDir(d);
-});
-
-const STORE = "window.__kineticPreview.store.getState()";
-const TL = '[data-panel-body="timeline"]';
-
-/** A copy of the example, or with `doc` as its project.json (written, never read back). */
-function project(doc?: Record<string, unknown>): string {
-  const dir = copyExample();
-  dirs.push(dirname(dir));
-  if (doc) writeFileSync(join(dir, "project.json"), JSON.stringify(doc, null, 2));
-  return dir;
-}
-
-/** `tracks` tracks of `per` Rect clips, 15 frames every 20. */
-const grid = (tracks: number, per: number) => ({
-  schemaVersion: 3,
-  settings: { width: 1080, height: 1920, fps: 30, durationFrames: per * 20, background: "#0b0820" },
-  assets: [],
-  tracks: Array.from({ length: tracks }, (_, t) => ({
-    id: `t${t}`,
-    name: `Track ${t}`,
-    kind: "visual",
-    clips: Array.from({ length: per }, (_, i) => ({
-      id: `c${t}_${i}`,
-      component: "Rect",
-      from: i * 20,
-      duration: 15,
-      props: {},
-    })),
-  })),
-});
-
-/** Frame gaps over `n` animation frames, and the long tasks (over 50 ms) among them. */
-const FRAME_STATS = (n: number) => `(async () => {
-  const long = [];
-  const ob = new PerformanceObserver((l) => { for (const e of l.getEntries()) long.push(e.duration); });
-  ob.observe({ type: "longtask", buffered: false });
-  const gaps = [];
-  let last = performance.now();
-  for (let i = 0; i < ${n}; i++) {
-    await new Promise((f) => requestAnimationFrame(f));
-    const now = performance.now();
-    gaps.push(now - last);
-    last = now;
-  }
-  for (let i = 0; i < 3; i++) await new Promise((f) => requestAnimationFrame(f));
-  ob.disconnect();
-  gaps.sort((x, y) => x - y);
-  return { long, p50: gaps[Math.floor(${n} / 2)], p95: gaps[Math.floor(${n} * 0.95)], max: gaps[${n} - 1],
-    clips: document.querySelectorAll('${TL} [data-clip]').length };
-})()`;
-
-/** 10 tracks of 50 Rect clips, 15 frames every 20: 500 clips over 1000 frames. */
-const BIG = {
-  schemaVersion: 3,
-  settings: { width: 1080, height: 1920, fps: 30, durationFrames: 1000, background: "#0b0820" },
-  assets: [],
-  tracks: Array.from({ length: 10 }, (_, t) => ({
-    id: `t${t}`,
-    name: `Track ${t}`,
-    kind: "visual",
-    clips: Array.from({ length: 50 }, (_, i) => ({
-      id: `c${t}_${i}`,
-      component: "Rect",
-      from: i * 20,
-      duration: 15,
-      props: {},
-    })),
-  })),
-};
-
-async function openTimeline(dir: string, clips = true): Promise<AppHarness> {
-  const a = await launchApp({ size: [1280, 800], folder: dir });
-  apps.push(a);
-  await vi.waitFor(async () => expect(await a.ui(`!!${STORE}.project`)).toBe(true), {
-    timeout: OPEN_WAIT_MS,
-  });
-  await a.ui("window.__kineticTest.api.runCommand('window.show.timeline').then(() => 0)");
-  await a.waitFor(`!!document.querySelector('${TL} ${clips ? "[data-clip]" : ".k-tl-body"}')`);
-  await a.settle();
-  return a;
-}
+const { project, openTimeline } = timelineWindows();
 
 const rectOf = (sel: string) =>
   `(() => { const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect();
@@ -268,63 +172,5 @@ describe("the Timeline panel", () => {
       `(() => { const b = document.querySelector('${TL} .k-tl-body'); b.scrollTop = b.scrollHeight; return 0 })()`,
     );
     await a.waitFor(`!!document.querySelector('${TL} [data-clip="c9_0"]')`);
-  });
-
-  it("plays a 4000-clip project at fit with no frame over 3× a 60 fps frame", async () => {
-    const a = await openTimeline(project(grid(40, 100)));
-    press(a, "Space");
-    await a.waitFor(`${STORE}.playback.playing`);
-    const stats = (await a.ui(FRAME_STATS(60))) as {
-      long: number[];
-      p50: number;
-      p95: number;
-      max: number;
-      clips: number;
-    };
-    console.log(
-      `timeline playback: frame p50 ${stats.p50.toFixed(1)} ms, p95 ${stats.p95.toFixed(1)} ms, max ${stats.max.toFixed(1)} ms, ${stats.clips} clips drawn`,
-    );
-    const out = process.env.KINETIC_TIMELINE_PERF_OUT;
-    if (out) writeFileSync(`${out}.play`, `${JSON.stringify(stats)}\n`);
-    expect(stats.long).toEqual([]);
-  });
-
-  it("pans a zoomed 500-clip project with no frame over 3× a 60 fps frame", async () => {
-    const a = await openTimeline(project(BIG));
-    // zoomed in to 8 px a frame, then 60 pan steps, one a frame, measured in the page
-    const stats = (await a.ui(`(async () => {
-      const lanes = document.querySelector('${TL} [data-viewport]');
-      const r = lanes.getBoundingClientRect();
-      const wheel = (o) => lanes.dispatchEvent(new WheelEvent("wheel",
-        { bubbles: true, cancelable: true, clientX: r.x + 10, clientY: r.y + 10, ...o }));
-      for (let i = 0; i < 12; i++) wheel({ ctrlKey: true, deltaY: -100 });
-      await new Promise((f) => requestAnimationFrame(() => requestAnimationFrame(f)));
-      const long = [];
-      const ob = new PerformanceObserver((l) => { for (const e of l.getEntries()) long.push(e.duration); });
-      ob.observe({ type: "longtask", buffered: false });
-      const gaps = [];
-      let last = performance.now();
-      for (let i = 0; i < 60; i++) {
-        wheel({ deltaX: 60 });
-        await new Promise((f) => requestAnimationFrame(f));
-        const now = performance.now();
-        gaps.push(now - last);
-        last = now;
-      }
-      // the last frames' tasks reach the observer
-      for (let i = 0; i < 3; i++) await new Promise((f) => requestAnimationFrame(f));
-      ob.disconnect();
-      gaps.sort((x, y) => x - y);
-      return { long, p50: gaps[30], p95: gaps[57], max: gaps[59],
-        clips: document.querySelectorAll('${TL} [data-clip]').length };
-    })()`)) as { long: number[]; p50: number; p95: number; max: number; clips: number };
-    console.log(
-      `timeline pan: frame p50 ${stats.p50.toFixed(1)} ms, p95 ${stats.p95.toFixed(1)} ms, max ${stats.max.toFixed(1)} ms, ${stats.clips} clips drawn`,
-    );
-    // a local perf run (on the Deck) records its numbers: KINETIC_TIMELINE_PERF_OUT=<file>
-    const out = process.env.KINETIC_TIMELINE_PERF_OUT;
-    if (out) writeFileSync(out, `${JSON.stringify(stats)}\n`);
-    expect(stats.long).toEqual([]);
-    expect(stats.clips).toBeLessThan(500);
   });
 });

@@ -9,7 +9,12 @@ import { CORE_SETTINGS } from "../../src/shared/settings/core.js";
 import { defineSetting } from "../../src/shared/settings/define.js";
 import type { AnySettingDef } from "../../src/shared/settings/types.js";
 import { setLocale } from "../../src/shared/strings/index.js";
-import { getOverlay, getSettingsTarget, setOverlay } from "../../src/ui/commands/overlays.js";
+import {
+  getOverlay,
+  getSettingsTarget,
+  setOverlay,
+  setSettingsOpener,
+} from "../../src/ui/commands/overlays.js";
 import {
   getCommands,
   isAvailable,
@@ -29,8 +34,8 @@ import {
   loadSettings,
   registerSetting,
 } from "../../src/ui/settings/registry.js";
+import { openView, tabView } from "../../src/ui/settings/SettingsView.js";
 import { parseQuery, searchSettings } from "../../src/ui/settings/search.js";
-import { openView, tabView } from "../../src/ui/shell/SettingsDialog.js";
 import { standInOverlays } from "./overlay-stand-ins.js";
 
 // the overlays opened here, without the shell's startup
@@ -177,7 +182,11 @@ describe("a palette entry per setting", () => {
   let off: (() => void) | undefined;
   let offEntries: (() => void) | undefined;
   let projectOpen = false;
+  // what opens Settings' window (settings/window.ts in the app)
+  const opened = vi.fn();
+  let offOpener: (() => void) | undefined;
   beforeEach(async () => {
+    offOpener = setSettingsOpener(opened);
     vi.stubGlobal("window", { kinetic: { settings, window: { setZoom: async () => {} } } });
     await loadSettings();
     projectOpen = false;
@@ -185,6 +194,7 @@ describe("a palette entry per setting", () => {
     offEntries = registerSettingEntries({ projectOpen: () => projectOpen });
   });
   afterEach(() => {
+    offOpener?.();
     offEntries?.();
     off?.();
     setOverlay(null);
@@ -233,15 +243,14 @@ describe("a palette entry per setting", () => {
     "every entry (project open: %s): its title finds it first, and it opens Settings on its section",
     async (open) => {
       projectOpen = open;
-      const shown = entries().filter(isAvailable);
+      const shown = entries().filter((c) => isAvailable(c));
       expect(shown.length).toBeGreaterThan(0);
       for (const c of shown) {
         const id = c.id.slice(settingCommandId("").length);
         // typed as shown, the title picks the entry: Enter runs it
         expect(searchCommands(c.title.toLowerCase())[0]?.id, c.title).toBe(c.id);
-        setOverlay("palette");
         await runCommand(c.id);
-        expect(getOverlay(), id).toBe("settings");
+        expect(opened, id).toHaveBeenCalled();
         expect(getSettingsTarget()).toEqual({ settingId: id });
         const def = listSettings().find((d) => d.id === id);
         const view = openView(getSettingsTarget(), projectOpen, listSettings());

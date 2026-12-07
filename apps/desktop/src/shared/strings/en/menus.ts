@@ -77,7 +77,7 @@ export const menus = {
   "command.app.settings": {
     text: "Settings",
     slot: "menu",
-    note: "Kinetic menu item and command (Ctrl+,): opens the Settings dialog. No ellipsis: it opens a window and asks nothing first.",
+    note: "Kinetic menu item and command (Ctrl+,): opens the Settings window (or brings it forward). No ellipsis: it asks nothing first.",
   },
   "command.file.new": {
     text: "New Project…",
@@ -144,6 +144,11 @@ export const menus = {
     text: "Open a project first",
     slot: "description",
     note: "Command palette: why a dimmed row can't run now; the command acts on the open project and none is open (the start screen shows). Enter does nothing on it.",
+  },
+  "palette.unavailable.mainWindow": {
+    text: "Only in the main window",
+    slot: "description",
+    note: "Command palette in another window (Settings, a popped-out panel): why a dimmed row can't run there; the command acts on the main window's own parts (the dock's layout and panels). Enter does nothing on it.",
   },
   "palette.tip.group": {
     text: "In the {area} group",

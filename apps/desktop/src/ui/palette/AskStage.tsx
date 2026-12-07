@@ -34,7 +34,16 @@ import {
 import { editingName, requestName } from "../values/words.js";
 import { isCloseKey, isTabKey } from "./keys.js";
 
-export function AskStage({ req, back }: { req: ValueRequest<number>; back: () => void }) {
+export function AskStage({
+  req,
+  back,
+  windowKey,
+}: {
+  req: ValueRequest<number>;
+  back: () => void;
+  /** The window whose palette asks. */
+  windowKey: string;
+}) {
   const { kind, type, title } = req;
   const rangeId = useId();
   // The value now, followed while it asks (playback, an agent): Enter compares against it, so
@@ -47,7 +56,7 @@ export function AskStage({ req, back }: { req: ValueRequest<number>; back: () =>
   });
   const [invalid, setInvalid] = useState(0);
   const close = () => {
-    if (isOpenRequest(req)) setOverlay(null);
+    if (isOpenRequest(req, windowKey)) setOverlay(null, { in: windowKey });
   };
 
   // No value left to edit (the project closed): the palette goes.
@@ -62,7 +71,7 @@ export function AskStage({ req, back }: { req: ValueRequest<number>; back: () =>
     // The bounds are read again now: the project may have changed while it asked.
     const f = type.field() as NumberValueField;
     const value = clampNumber(v, f.min, f.max);
-    if (isOpenRequest(req) && live !== null && value !== live) req.apply(value);
+    if (isOpenRequest(req, windowKey) && live !== null && value !== live) req.apply(value);
     close();
   };
   const f = type.field() as NumberValueField;

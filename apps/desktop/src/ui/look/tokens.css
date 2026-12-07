@@ -149,6 +149,7 @@
   --k-z-menu: 900;
   --k-z-tip: 1000;
   --k-z-drop: 1100; /* the file drop veil */
+  --k-z-blocked: 1200; /* a window blocked by a question in another window: over everything */
 
   /* Spacing: a 4px grid */
   --k-space-1: 4px;

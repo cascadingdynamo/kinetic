@@ -37,6 +37,12 @@ export const SLEEP_OPT_OUTS: Record<string, SleepOptOut> = {
     reason: "the point of the test: two captures 500 ms apart must be identical (time passing).",
     lines: ["await new Promise((r) => setTimeout(r, 500));"],
   },
+  "apps/desktop/test/integration/app-windows.test.ts": {
+    reason:
+      "the time is the measurement, in the page: a main-realm 100 ms timer must fire on time " +
+      "while the main page is hidden (backgroundThrottling off, ADR 0016).",
+    lines: ["setTimeout(tick, 100);", "setTimeout(tick, 100);"],
+  },
 };
 
 const POLL = "await new Promise((r) => setTimeout(r, 100));";
@@ -53,6 +59,19 @@ export const WAIT_LOOPS: Record<string, SleepOptOut> = {
     reason:
       "waitFor's own poll: the interval between reads of the condition, bounded by its deadline.",
     lines: ["await new Promise((r) => setTimeout(r, 10));"],
+  },
+  "apps/desktop/test/integration/app-driver.ts": {
+    reason:
+      "resizedTo (win(key).setBounds, setContentSize): polls the window's size until the window manager has applied it " +
+      "(Electron has no event for it; a late first configure can put it back), asking again " +
+      "meanwhile; bounded by SET_BOUNDS_WAIT_MS.",
+    lines: ["await new Promise((r) => setTimeout(r, 10));"],
+  },
+  "apps/desktop/test/integration/own-display.ts": {
+    reason:
+      "start: polls the file's own kwin's socket until it takes a connection (kwin says nothing " +
+      "when it is ready, as in the runner); ends when the compositor exits, bounded by START_MS.",
+    lines: ["await new Promise((r) => setTimeout(r, 50));"],
   },
   "apps/desktop/test/integration/render-host.test.ts": {
     reason:

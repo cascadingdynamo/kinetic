@@ -18,10 +18,12 @@ import {
   menuCommands,
   menuName,
   runCommand,
+  shortcutIn,
   subscribeCommands,
 } from "../commands/registry.js";
 import { Menu, type MenuEntry } from "../look/kit/Menu.js";
 import { useStore } from "../store.js";
+import { MAIN_WINDOW } from "../window-scope.js";
 
 interface Open {
   category: CommandCategory;
@@ -34,6 +36,9 @@ interface Open {
  * `checked` is an on/off item with a check while it is on (a `checked` that throws: off). A
  * separator parts the groups (`menuGroup`), where one item's group differs from the one before.
  */
+/** A menu item's key, formatted, when it has one. */
+const withKey = (k: string | undefined) => (k ? { shortcut: formatShortcut(k) } : {});
+
 export function menuBarItems(category: CommandCategory): MenuEntry[] {
   const out: MenuEntry[] = [];
   let group: string | undefined;
@@ -42,7 +47,7 @@ export function menuBarItems(category: CommandCategory): MenuEntry[] {
     group = c.menuGroup;
     out.push({
       label: commandName(c),
-      ...(c.shortcut ? { shortcut: formatShortcut(c.shortcut) } : {}),
+      ...withKey(shortcutIn(c, MAIN_WINDOW).shortcut),
       ...(c.checked ? { checked: isChecked(c.checked), toggle: true } : {}),
       disabled: !isAvailable(c),
       onSelect: () => {

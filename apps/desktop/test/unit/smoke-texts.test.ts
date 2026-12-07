@@ -1,6 +1,6 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { setLocale } from "../../src/shared/strings/index.js";
-import { shownTexts, smokeReading } from "../../src/ui/smoke-texts.js";
+import { shownTexts, smokeReading, smokeSettings } from "../../src/ui/smoke-texts.js";
 
 afterEach(() => setLocale("en", null));
 
@@ -25,5 +25,46 @@ describe("smokeReading", () => {
       texts: { "layout.tab.maximize": "Maximise", "no.such.key": null },
       english: { "layout.tab.maximize": "Maximize", "no.such.key": null },
     });
+  });
+});
+
+describe("smokeSettings (#120: the smoke check opens Settings in its own window)", () => {
+  it("opens Settings and answers opened once its window has drawn it", async () => {
+    let polls = 0;
+    const open = vi.fn();
+    const r = await smokeSettings({
+      open,
+      drawn: () => ++polls >= 3,
+      boundMs: 1000,
+      wait: async () => {},
+    });
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(r).toBe("opened");
+  });
+
+  it("gives up at its bound and says so", async () => {
+    let now = 0;
+    const r = await smokeSettings({
+      open: () => {},
+      drawn: () => false,
+      boundMs: 200,
+      wait: async (ms) => {
+        now += ms;
+      },
+      now: () => now,
+    });
+    expect(r).toBe("not drawn within 0.2 s");
+  });
+
+  it("says why when opening throws", async () => {
+    const r = await smokeSettings({
+      open: () => {
+        throw new Error("no opener");
+      },
+      drawn: () => true,
+      boundMs: 200,
+      wait: async () => {},
+    });
+    expect(r).toBe("not opened: no opener");
   });
 });

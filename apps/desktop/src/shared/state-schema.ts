@@ -4,6 +4,7 @@
  * main, preload and UI: no Node, no electron.
  */
 import { z } from "zod";
+import { SavedPlaceSchema } from "./windows.js";
 
 export const WindowStateSchema = z.object({
   x: z.number().optional(),
@@ -30,6 +31,9 @@ export const StateSchema = z.looseObject({
   /** Docking layout; validated by the layout module, not here. */
   layout: z.unknown().optional(),
   dismissedCompactHint: z.boolean().default(false),
+  /** The places of the extra windows that main remembers (`remember: "state"`, ADR 0016), by
+      window key. Written by main only. */
+  windows: z.record(z.string(), SavedPlaceSchema).optional(),
   // `safeZonesShowOptional` was here until Task 18: it is the user setting
   // `kinetic.preview.safeZones.showOptional` now (moved by settings-migrate.ts); an older value
   // left behind is kept as a field this build doesn't know, and never read.

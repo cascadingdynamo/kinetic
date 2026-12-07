@@ -1,12 +1,12 @@
 /**
- * The window during the ending (`endingWindow`, main/ending-window.ts): hidden once the page has
- * saved, shown again if the app runs on after all.
+ * The windows during the ending (`endingWindow`, main/ending-window.ts): hidden once their places
+ * are saved, shown again if the app runs on after all. Every app window: the main one and the
+ * extra ones (window-host.ts).
  */
 import { describe, expect, it } from "vitest";
-import { endingWindow } from "../../src/main/ending-window.js";
+import { type EndingEntry, endingWindow } from "../../src/main/ending-window.js";
 
-const fake = (visible = true) => {
-  const said: string[] = [];
+const fakeWin = (name: string, said: string[], visible = true) => {
   const w = {
     visible,
     destroyed: false,
@@ -14,25 +14,31 @@ const fake = (visible = true) => {
     isDestroyed: () => w.destroyed,
     hide: () => {
       w.visible = false;
-      said.push("hide");
+      said.push(`${name} hidden`);
     },
     show: () => {
       w.visible = true;
-      said.push("show");
+      said.push(`${name} shown`);
     },
   };
   const bounds = {
-    saveNow: () => said.push("bounds saved"),
-    hold: (on: boolean) => said.push(on ? "bounds held" : "bounds released"),
+    saveNow: () => said.push(`${name} saved`),
+    hold: (on: boolean) => said.push(on ? `${name} held` : `${name} released`),
   };
-  return { w, bounds, said, ending: endingWindow(w, bounds) };
+  return { w, entry: { win: w, bounds } as EndingEntry };
+};
+
+const fake = (visible = true) => {
+  const said: string[] = [];
+  const { w, entry } = fakeWin("main", said, visible);
+  return { w, said, ending: endingWindow(() => [entry]) };
 };
 
 describe("endingWindow", () => {
   it("hides a visible window, its bounds saved and held first", () => {
     const { ending, said } = fake();
     ending.hide();
-    expect(said).toEqual(["bounds saved", "bounds held", "hide"]);
+    expect(said).toEqual(["main saved", "main held", "main hidden"]);
   });
 
   it("leaves a window that isn't visible alone (a test's), and a resume shows nothing", () => {
@@ -47,7 +53,7 @@ describe("endingWindow", () => {
     ending.hide();
     ending.runOn();
     ending.runOn();
-    expect(said).toEqual(["bounds saved", "bounds held", "hide", "show", "bounds released"]);
+    expect(said).toEqual(["main saved", "main held", "main hidden", "main shown", "main released"]);
     expect(w.visible).toBe(true);
   });
 
@@ -60,6 +66,38 @@ describe("endingWindow", () => {
     later.ending.hide();
     later.w.destroyed = true;
     later.ending.runOn();
-    expect(later.said).toEqual(["bounds saved", "bounds held", "hide"]);
+    expect(later.said).toEqual(["main saved", "main held", "main hidden"]);
+  });
+
+  it("saves and holds every visible window's place (main and children) before hiding any", () => {
+    const said: string[] = [];
+    const main = fakeWin("main", said);
+    const settings = fakeWin("settings", said);
+    const unseen = fakeWin("unseen", said, false);
+    const ending = endingWindow(() => [main.entry, settings.entry, unseen.entry]);
+    ending.hide();
+    expect(said).toEqual([
+      "main saved",
+      "main held",
+      "settings saved",
+      "settings held",
+      "main hidden",
+      "settings hidden",
+    ]);
+    said.length = 0;
+    ending.runOn();
+    expect(said).toEqual(["main shown", "main released", "settings shown", "settings released"]);
+  });
+
+  it("a child destroyed while hidden is skipped when the app runs on", () => {
+    const said: string[] = [];
+    const main = fakeWin("main", said);
+    const child = fakeWin("child", said);
+    const ending = endingWindow(() => [main.entry, child.entry]);
+    ending.hide();
+    child.w.destroyed = true;
+    said.length = 0;
+    ending.runOn();
+    expect(said).toEqual(["main shown", "main released"]);
   });
 });

@@ -51,6 +51,11 @@ const smokeAction = yaml.load(
   readFileSync(join(root, ".github/actions/smoke-packages/action.yml"), "utf8"),
 ) as { inputs?: Record<string, unknown>; runs: { using: string; steps: Step[] } };
 const SMOKE_ACTION = "./.github/actions/smoke-packages";
+/** The composite action both Windows smoke jobs test the installer with (#120). */
+const winSmokeAction = yaml.load(
+  readFileSync(join(root, ".github/actions/smoke-windows/action.yml"), "utf8"),
+) as { inputs?: Record<string, unknown>; runs: { using: string; steps: Step[] } };
+const WIN_SMOKE_ACTION = "./.github/actions/smoke-windows";
 // A GitHub expression, written without "${" so the linter does not read it as a template.
 const expr = (e: string) => `$${"{{"} ${e} }}`;
 /** The shared tag pruning both the draft and the package job run before computing next. */
@@ -71,12 +76,15 @@ const jobs = {
   publish: job("publish"),
   dryRun: job("package-dry-run"),
   smokeDryRun: job("smoke-dry-run"),
+  smokeWindows: job("smoke-windows"),
+  smokeWindowsDryRun: job("smoke-windows-dry-run"),
 };
 const needs = (j: Job) => (j.needs === undefined ? [] : ([] as string[]).concat(j.needs));
 const allSteps = [
   ...Object.values(release.jobs).flatMap((j) => j.steps),
   ...buildAction.runs.steps,
   ...smokeAction.runs.steps,
+  ...winSmokeAction.runs.steps,
 ];
 const runOf = (steps: Step[]) => steps.map((s) => s.run ?? "").join("\n");
 const text = (s: Step) => `${s.run ?? ""}\n${JSON.stringify(s.with ?? {})}`;
@@ -114,7 +122,7 @@ describe("release workflow", () => {
       ].join(" && "),
     );
     // Every other release job runs only after the gated draft, so it inherits the gate.
-    for (const name of ["package", "smoke", "publish"]) {
+    for (const name of ["package", "smoke", "smoke-windows", "publish"]) {
       expect(needs(job(name)), name).toContain("draft");
       expect(words(job(name).if), name).toBe(
         "github.event_name == 'workflow_run' && needs.draft.outputs.version != 'none'",
@@ -146,13 +154,13 @@ describe("release workflow", () => {
 
   it("builds and tags exactly the commit CI passed, not main's tip or GITHUB_SHA", () => {
     const headSha = expr("github.event.workflow_run.head_sha");
-    for (const name of ["draft", "package", "smoke"]) {
+    for (const name of ["draft", "package", "smoke", "smoke-windows"]) {
       const checkouts = job(name).steps.filter((s) => s.uses?.startsWith("actions/checkout@"));
       expect(checkouts.length, name).toBe(1);
       expect(checkouts[0]?.with?.ref, name).toBe(headSha);
     }
     // GITHUB_SHA is main's tip when the event fired, which may be a newer, untested commit.
-    for (const name of ["draft", "package", "smoke", "publish"]) {
+    for (const name of ["draft", "package", "smoke", "smoke-windows", "publish"]) {
       expect(runOf(job(name).steps), name).not.toContain("GITHUB_SHA");
     }
     const step = jobs.draft.steps.find((s) => s.id === "draft");
@@ -183,13 +191,19 @@ describe("release workflow", () => {
       "publish",
       "smoke",
       "smoke-dry-run",
+      "smoke-windows",
+      "smoke-windows-dry-run",
     ]);
     expect(needs(jobs.draft)).toEqual([]);
     expect(needs(jobs.dryRun)).toEqual([]);
     expect(needs(jobs.package)).toEqual(["draft"]);
     expect(needs(jobs.smoke)).toEqual(expect.arrayContaining(["draft", "package"]));
-    expect(needs(jobs.publish)).toEqual(expect.arrayContaining(["draft", "smoke"]));
+    expect(needs(jobs.smokeWindows)).toEqual(expect.arrayContaining(["draft", "package"]));
+    expect(needs(jobs.publish)).toEqual(
+      expect.arrayContaining(["draft", "smoke", "smoke-windows"]),
+    );
     expect(needs(jobs.smokeDryRun)).toEqual(["package-dry-run"]);
+    expect(needs(jobs.smokeWindowsDryRun)).toEqual(["package-dry-run"]);
   });
 
   it("never makes or pushes a tag itself", () => {
@@ -389,7 +403,7 @@ describe("release workflow", () => {
   });
 
   it("on a manual run only the dry run builds, with read-only access", () => {
-    for (const name of ["draft", "package", "smoke", "publish"]) {
+    for (const name of ["draft", "package", "smoke", "smoke-windows", "publish"]) {
       expect(job(name).if ?? "", name).toContain("github.event_name == 'workflow_run'");
       expect(job(name).if ?? "", name).not.toContain("workflow_dispatch");
     }
@@ -399,11 +413,11 @@ describe("release workflow", () => {
     for (const s of jobs.dryRun.steps) expect(Object.keys(s.env ?? {})).not.toContain("GH_TOKEN");
     // The dry run smoke-tests what it built, read-only too, so a broken package fails before a
     // release does (v0.6.0's export crash on 24.04 was first seen by the release itself).
-    expect(jobs.smokeDryRun.if).toBe("github.event_name == 'workflow_dispatch'");
-    expect(jobs.smokeDryRun.permissions).toEqual({ contents: "read" });
-    expect(touchesRelease(jobs.smokeDryRun)).toBe(false);
-    for (const s of jobs.smokeDryRun.steps) {
-      expect(Object.keys(s.env ?? {})).not.toContain("GH_TOKEN");
+    for (const j of [jobs.smokeDryRun, jobs.smokeWindowsDryRun]) {
+      expect(j.if).toBe("github.event_name == 'workflow_dispatch'");
+      expect(j.permissions).toEqual({ contents: "read" });
+      expect(touchesRelease(j)).toBe(false);
+      for (const s of j.steps) expect(Object.keys(s.env ?? {})).not.toContain("GH_TOKEN");
     }
     const artifact = jobs.dryRun.steps.find((s) => s.uses?.startsWith("actions/upload-artifact@"));
     expect(artifact?.with?.["if-no-files-found"]).toBe("error");
@@ -485,11 +499,34 @@ describe("release workflow", () => {
 
   it("smokes the artifact the dry run uploaded", () => {
     const up = jobs.dryRun.steps.find((s) => s.uses?.startsWith("actions/upload-artifact@"));
-    const down = jobs.smokeDryRun.steps.find((s) =>
-      s.uses?.startsWith("actions/download-artifact@"),
-    );
-    expect(down?.with?.name).toBe(up?.with?.name);
-    expect(down?.with?.path).toBe(`${expr("runner.temp")}/pkg`);
+    for (const j of [jobs.smokeDryRun, jobs.smokeWindowsDryRun]) {
+      const down = j.steps.find((s) => s.uses?.startsWith("actions/download-artifact@"));
+      expect(down?.with?.name).toBe(up?.with?.name);
+      expect(down?.with?.path).toBe(`${expr("runner.temp")}/pkg`);
+    }
+  });
+
+  it("smoke-tests the Windows installer on Windows: installed, started, Settings' window (#120)", () => {
+    for (const j of [jobs.smokeWindows, jobs.smokeWindowsDryRun]) {
+      expect(j["runs-on"]).toBe("windows-latest");
+      const uses = j.steps.find((s) => s.uses === WIN_SMOKE_ACTION);
+      expect(uses?.with?.dir).toBe(`${expr("runner.temp")}/pkg`);
+    }
+    // the release's job takes the installer from the draft, as the Linux smoke job does
+    const download = runOf(jobs.smokeWindows.steps);
+    expect(download).toContain("gh release download");
+    expect(download).toContain('--pattern "Kinetic-$VERSION-windows-x64-setup.exe"');
+    expect(winSmokeAction.runs.using).toBe("composite");
+    const run = runOf(winSmokeAction.runs.steps);
+    expect(run).toContain("scripts/package/smoke-windows.ps1");
+    const ps1 = readFileSync(join(root, "scripts/package/smoke-windows.ps1"), "utf8");
+    // what it requires of the app's smoke line, as smoke.sh does on Linux
+    expect(ps1).toContain("KINETIC_SMOKE");
+    expect(ps1).toContain("settingsWindow");
+    expect(ps1).toContain("/S");
+    // the launch's handle is taken at once, so its exit code is still there after WaitForExit
+    // (review-t7 I1 point 4): .NET reads it through the handle the process object holds
+    expect(ps1).toMatch(/\$p = Start-Process [^\n]*-PassThru\r?\n\$null = \$p\.Handle[^\n]*\r?\n/);
   });
 
   it("builds on Ubuntu 24.04 with wine, verifies, then uploads", () => {

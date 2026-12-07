@@ -7,14 +7,19 @@
  * that throws stops the signal too, either way failing the smoke run. An extension that fails to
  * start does not: it is reported and the shell carries on.
  */
+
 import { noticeText } from "../../shared/notices.js";
 import type { UiText } from "../../shared/strings/index.js";
 import { installCommandErrorReporter } from "../command-errors.js";
 import { installKeyHandler } from "../commands/registry.js";
+import { mainWindow } from "../look/kit/host-window.js";
 import { watchChecksForOutput, watchMainForOutput } from "../output/events.js";
 import { startPlayback } from "../panels/preview/playback.js";
 import { connectProject } from "../project.js";
 import { takeLanguageNotice } from "../settings/language.js";
+import { restartSaysSaveFailure } from "../settings/restart.js";
+import { MAIN_WINDOW } from "../window-scope.js";
+import { startWindows } from "../windows/index.js";
 import { coreFailure } from "./core.js";
 
 /** Runs the setup, the project connection last; returns the cleanup for the effect. */
@@ -27,7 +32,9 @@ export function startShell(toast: (text: UiText<"toast">, tone: "warn") => void)
   const offErrors = installCommandErrorReporter();
   const offOutputEvents = watchChecksForOutput();
   const offMainOutput = watchMainForOutput();
-  const offKeys = installKeyHandler(window);
+  const offKeys = installKeyHandler(mainWindow(), MAIN_WINDOW);
+  // the user's close of an extra window (its X, Alt+F4) asks its kind what it means
+  const offWindows = startWindows();
   // What went wrong at start (a settings file reset, say): one toast per notice, each once. The
   // page's own language notice comes first.
   const language = takeLanguageNotice();
@@ -40,13 +47,18 @@ export function startShell(toast: (text: UiText<"toast">, tone: "warn") => void)
     });
   void nextNotice().catch(() => {});
   const offNotice =
-    window.kinetic.settings.onNotice?.((n) => toast(noticeText(n), "warn")) ?? (() => {});
+    window.kinetic.settings.onNotice?.((n) => {
+      // a restart's own failure says it (restart.ts), so not twice
+      if (n.key === "settings.notice.saveFailed" && restartSaysSaveFailure()) return;
+      toast(noticeText(n), "warn");
+    }) ?? (() => {});
   // Last: this sends the smoke check's "shell mounted" signal (see the comment at the top).
   const offConnect = connectProject();
   return () => {
     offConnect();
     offNotice();
     offKeys();
+    offWindows();
     offErrors();
     offOutputEvents();
     offMainOutput();
