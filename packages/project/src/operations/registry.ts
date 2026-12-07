@@ -20,6 +20,7 @@ import { restoreMembers } from "./restore-members.js";
 import { restorePref } from "./restore-pref.js";
 import { restoreTiming } from "./restore-timing.js";
 import { restoreValue } from "./restore-value.js";
+import { restoreValues } from "./restore-values.js";
 import { setAnimated } from "./set-animated.js";
 import { setAudioClip } from "./set-audio-clip.js";
 import { setClipGroup } from "./set-clip-group.js";
@@ -69,6 +70,7 @@ const operations = new Map<string, Operation<unknown>>(
     restoreAsset,
     updateSettings,
     restoreTiming,
+    restoreValues,
     muteCheck,
     unmuteCheck,
     replaceDocument,

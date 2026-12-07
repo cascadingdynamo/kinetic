@@ -241,6 +241,26 @@ export function mapKeyed(clip: Obj, fn: (v: Keyed, at: Place) => Keyed): Obj {
   return out;
 }
 
+/**
+ * The clip's keys, every keyframed value's, `delta` frames later (earlier when negative): what a
+ * whole-clip move does to them (moveClip), and what an undo that follows a move does to the
+ * values it puts back (`shift.ts`, #282). A key without a number frame stays as it is.
+ */
+export function shiftKeys(clip: Obj, delta: number): Obj {
+  if (delta === 0) return clip;
+  return mapKeyed(clip, (v) => ({
+    ...v,
+    keyframes: v.keyframes.map((k) =>
+      typeof k.frame === "number" ? { ...k, frame: k.frame + delta } : k,
+    ),
+  }));
+}
+
+/** The clip moved whole by `delta` frames: its start and every key (spec §7.1). */
+export function shiftedClip(clip: Obj, delta: number): Obj {
+  return { ...shiftKeys(clip, delta), from: Number(clip.from) + delta };
+}
+
 /** Calls `fn` on every keyframed value of the clip. */
 export function eachKeyed(clip: Obj, fn: (v: Keyed, at: Place) => void): void {
   mapKeyed(clip, (v, at) => {

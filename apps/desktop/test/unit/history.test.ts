@@ -719,7 +719,10 @@ describe("outside edits (plan Task 19)", () => {
     expect(prefs()).toEqual({ "test.prefs.o": 1, "test.prefs.mine": 1 });
   });
 
-  it("your undo of another value doesn't ask about a later outside change", async () => {
+  // #282 fix round 1: the outside change's undo puts its whole document from before back, yours
+  // included, so undoing yours alone would leave that undo putting yours back unasked (or, now,
+  // never possible while yours stays undone): Undo asks, as it does for a later change
+  it("your undo of another value asks about a later outside change: its undo would put yours back", async () => {
     await h.applyOp(set("test.prefs.seed", 0), "you"); // prefs exists: the next touches one key
     await h.applyOp(set("test.prefs.mine", 1), "you");
     outside(setPref("test.prefs.o", 1));
@@ -729,8 +732,8 @@ describe("outside edits (plan Task 19)", () => {
       return false;
     });
     await h.undo();
-    expect(asked).toEqual([]);
-    expect(prefs()).toEqual({ "test.prefs.seed": 0, "test.prefs.o": 1 });
+    expect(asked).toHaveLength(1);
+    expect(prefs()).toEqual({ "test.prefs.seed": 0, "test.prefs.mine": 1, "test.prefs.o": 1 });
   });
 
   it("an outside change's redo is refused once you changed anything since its undo", async () => {
@@ -868,16 +871,18 @@ describe("what an undo writes decides its conflicts (fix round 1)", () => {
     expect((clip(disk(), "c1").props as Record<string, unknown>).o).toEqual({ a: 2, b: 5 });
   });
 
-  it("a nudge, the agent's change of the same value, a nudge: no merge, and Ctrl+Z asks at the first", async () => {
+  it("a nudge, the agent's move of the same clip, a nudge: no merge, and Ctrl+Z at the first follows the agent's move (#282)", async () => {
     await h.applyBatch([move("c1", 1)], { by: "you", merge: "c1.from" });
     await h.applyBatch([move("c1", 5)], { by: "agent:test" });
     await h.applyBatch([move("c1", 6)], { by: "you", merge: "c1.from" });
     expect(h.historyEntries().map((e) => e.by)).toEqual(["you", "agent:test", "you"]);
     await h.undo("you");
     expect(clip(disk(), "c1").from).toBe(5);
+    // moves add up: your first nudge (+1) goes, the agent's (+4) stays, no question
     const asked = ask();
     await h.undo("you");
-    expect(asked).toHaveBeenCalledTimes(1);
+    expect(asked).not.toHaveBeenCalled();
+    expect(clip(disk(), "c1").from).toBe(4);
   });
 
   it("merging is timed from when each change was asked, not answered", async () => {

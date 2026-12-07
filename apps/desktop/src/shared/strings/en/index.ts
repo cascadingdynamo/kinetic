@@ -5,6 +5,7 @@ import { engineModifiers } from "./engine-modifiers.js";
 import { errorsAndWrites } from "./errors-and-writes.js";
 import { history } from "./history.js";
 import { historyConflict } from "./history-conflict.js";
+import { historyRewind } from "./history-rewind.js";
 import { inspector } from "./inspector.js";
 import { layout } from "./layout.js";
 import { menus } from "./menus.js";
@@ -43,6 +44,7 @@ export const areas = {
   history: history,
   timeline: timeline,
   "history-conflict": historyConflict,
+  "history-rewind": historyRewind,
 } as const;
 
 /**
@@ -70,4 +72,5 @@ export const en = {
   ...history,
   ...timeline,
   ...historyConflict,
+  ...historyRewind,
 } as const;

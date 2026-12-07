@@ -473,6 +473,8 @@ export const BUTTON_VERBS: readonly string[] = [
   "Import",
   "Undo",
   "Redo",
+  // the question an undo asks when it takes back every write since a change (history.rewind.*)
+  "Rewind",
   "Try",
   "Reload",
   "Reopen",

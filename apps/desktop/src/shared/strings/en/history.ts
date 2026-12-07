@@ -274,4 +274,11 @@ export const history = {
     slot: "label",
     note: "History row: a change Kinetic has no name for.",
   },
+  // An Undo, Redo or History row pressed while a long undo is still being planned (the progress
+  // cursor shows): the press is dropped, and the first one in that time says so (ui/history.ts)
+  "history.busy.ignored": {
+    text: "Still undoing “{name}”: try again when it ends",
+    slot: "toast",
+    note: "Toast when the user presses Undo, Redo or a History row while Kinetic is still working out a long undo (thousands of changes): that press did nothing. Shown once per wait. {name}: the change being undone, as its History row names it.",
+  },
 } as const satisfies Record<string, StringEntry>;

@@ -9,7 +9,13 @@ import { cpSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createOperationContext, migrateText, type OperationCall } from "@kinetic/project";
+import {
+  createOperationContext,
+  migrateText,
+  type OperationCall,
+  rebaseCalls,
+  shiftsOf,
+} from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { noteAgentWrite } from "../../src/main/agent-write.js";
 import type { FileIo } from "../../src/main/atomic-file.js";
@@ -207,6 +213,62 @@ describe("an agent's write from another process (Task 47)", () => {
     saveOutside(dir, withSize(original.toString("utf8"), 112));
     await until("the second reload", () => reloads(got).length === 2);
     expect(changes.map((c) => c.by)).toEqual([undefined, undefined]);
+  });
+});
+
+describe("an agent's write is undone value by value, and follows your later move (#282)", () => {
+  const animate = (clip: string): OperationCall[] => [
+    { type: "setAnimated", payload: { clip, path: ["transform", "x"], animated: true, frame: 0 } },
+    { type: "setKeyframe", payload: { clip, path: ["transform", "x"], frame: 10, value: 9 } },
+  ];
+  type Doc = { tracks: { clips: { from: number; transform?: { x?: unknown } }[] }[] };
+  const clipOf = (file: string) =>
+    (JSON.parse(readFileSync(file, "utf8")) as Doc).tracks[0]?.clips[0];
+
+  it("kinetic apply's write: its undo puts back each value, byte for byte while the file is as it left it", async () => {
+    const { dir, file, got, changes, s, original } = await openCopy();
+    const id = firstClip(original.toString("utf8")) as string;
+    const a = await applyCalls(dir, animate(id), createOperationContext(), io, undefined, {
+      agent: "Claude",
+    });
+    expect(a).toMatchObject({ ok: true, written: true });
+    fw.emit(dir, "project.json");
+    await until("the reload", () => reloads(got).length === 1);
+    const c = changes[0] as OutsideChange;
+    expect(c.by).toBe("agent:Claude");
+    expect(c.inverse.map((x) => x.type)).toEqual(["restoreValues"]);
+    const r = await write(s, c.inverse, outsideExact(c));
+    expect(r).toMatchObject({ write: 2 });
+    expect(readFileSync(file).equals(original)).toBe(true);
+  });
+
+  it("after your move, the page's rebased undo takes the animation away and leaves the clip moved", async () => {
+    const { dir, file, got, changes, s, original } = await openCopy();
+    const id = firstClip(original.toString("utf8")) as string;
+    const x = clipOf(file)?.transform?.x;
+    const a = await applyCalls(dir, animate(id), createOperationContext(), io, undefined, {
+      agent: "Claude",
+    });
+    expect(a).toMatchObject({ ok: true, written: true });
+    fw.emit(dir, "project.json");
+    await until("the reload", () => reloads(got).length === 1);
+    const c = changes[0] as OutsideChange;
+    // you move the clip: the app's own write
+    const m = await write(s, [{ type: "moveClip", payload: { clip: id, from: 5 } }]);
+    if ("problem" in m) throw new Error(m.reason);
+    expect(clipOf(file)?.transform?.x).toEqual({
+      keyframes: [
+        expect.objectContaining({ frame: 5 }),
+        expect.objectContaining({ frame: 15, value: 9 }),
+      ],
+    });
+    // the page's undo of the agent's entry: its calls follow the move (`rebaseCalls`)
+    const calls = rebaseCalls(c.inverse, shiftsOf(m.touched));
+    if (!calls) throw new Error("the undo can't follow the move");
+    const u = await flip(s, calls);
+    expect(u).toMatchObject({ write: expect.any(Number) });
+    expect(clipOf(file)?.from).toBe(5);
+    expect(clipOf(file)?.transform?.x).toEqual(x);
   });
 });
 

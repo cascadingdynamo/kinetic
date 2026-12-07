@@ -387,9 +387,9 @@ export class ProjectSession {
     // marks the note there as used)
     const fresh = note !== null && note.id !== this.usedNote ? note : null;
     if (note) this.usedNote = note.id;
-    const change = was && outsideChangeOf(was, bytes);
+    const agent = was && agentOfChange(fresh, was, bytes);
+    const change = was && outsideChangeOf(was, bytes, agent !== null);
     if (!change) return null;
-    const agent = agentOfChange(fresh, was, bytes);
     const told = { ...change, write: ++this.writes, ...(agent ?? {}) };
     this.onOutside(told);
     return told;
