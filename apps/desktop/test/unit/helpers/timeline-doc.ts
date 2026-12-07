@@ -25,11 +25,20 @@ const rect = (id: string, from: number, duration: number, extra: Obj = {}): Obj 
  * - `over` (visual): d 40–50.
  * - `sound` (audio): s 0–40.
  * - `held` (visual, locked): e 200–210.
+ *
+ * The length fits the final clip by default (`"fit"`, new projects' default since release 3), so
+ * every Timeline test meets the length a drag's preview changes (release fix C1).
  */
-export function timelineDoc(): ProjectDoc {
+export function timelineDoc(o: { durationFrames?: number | "fit" } = {}): ProjectDoc {
   return {
     schemaVersion: 3,
-    settings: { width: 1920, height: 1080, fps: 30, durationFrames: 300, background: "#000000" },
+    settings: {
+      width: 1920,
+      height: 1080,
+      fps: 30,
+      durationFrames: o.durationFrames ?? "fit",
+      background: "#000000",
+    },
     assets: [{ id: "snd", type: "audio", path: "a.wav" }],
     tracks: [
       {
@@ -72,7 +81,7 @@ export function bigProject(tracks: number, perTrack: number): ProjectDoc {
       width: 1920,
       height: 1080,
       fps: 30,
-      durationFrames: perTrack * 20,
+      durationFrames: "fit",
       background: "#000000",
     },
     assets: [],

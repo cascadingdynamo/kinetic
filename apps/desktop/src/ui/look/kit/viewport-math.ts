@@ -98,18 +98,24 @@ export function clampView(v: View, port: Size, content: Size, axis: Axis): View 
   };
 }
 
-/** The scale at which the content fits the viewport less `pad` on each side (x: the width only). */
+/**
+ * The scale at which the content fits the viewport less `pad` on each side. Axis x fits the width
+ * only, edge to edge with no pad: the pan limits hold a content bigger than the box at its edges
+ * (`clampView`), so a padded Fit would jump by the pad the moment the view left it (a zoom, or a
+ * content that grew under a held scale).
+ */
 export function fitScale(port: Size, content: Size, pad: number, axis: Axis): number {
+  if (axis === "x") pad = 0;
   const sx = (port.w - pad * 2) / content.w;
   const sy = (port.h - pad * 2) / content.h;
   const s = axis === "xy" ? Math.min(sx, sy) : sx;
   return Number.isFinite(s) && s > MIN_FIT ? s : MIN_FIT;
 }
 
-/** The content fitted and centred (x: from the left edge plus `pad`). */
+/** The content fitted and centred (x: from the left edge, no pad; `fitScale`). */
 export function fitView(port: Size, content: Size, pad: number, axis: Axis): View {
   const scale = fitScale(port, content, pad, axis);
-  if (axis === "x") return { scale, offset: { x: pad, y: 0 } };
+  if (axis === "x") return { scale, offset: { x: 0, y: 0 } };
   return clampView({ scale, offset: { x: 0, y: 0 } }, port, content, axis);
 }
 

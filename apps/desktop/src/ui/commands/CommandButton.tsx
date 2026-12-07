@@ -2,7 +2,8 @@
  * A button that runs a command (the Preview's transport, the Timeline's magnet): an IconButton
  * whose name and tooltip shortcut come from the command registry, so a renamed command or a
  * changed key shows here with no second copy. `pressed` makes it a toggle for a command with a
- * state (Loop, the magnet). A command that can't run now is greyed with its reason. A press takes no focus, so Space after a click still plays.
+ * state (Loop, the magnet). A command that can't run now is greyed with its reason. A press takes
+ * no focus, so Space after a click still plays.
  * `data-command` carries the command's id (tests and a screen's own CSS find it by that).
  */
 import type { ReactNode } from "react";

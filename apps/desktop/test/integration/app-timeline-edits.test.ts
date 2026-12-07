@@ -4,7 +4,9 @@
  * Delete deletes, Alt+Arrow nudges), and the magnet's button in the corner. Each gesture is one
  * history entry: one Undo puts it back. A
  * drag over a taken spot shows an outline under the pointer while the clip waits at the nearest
- * legal spot, and lands there.
+ * legal spot, and lands there. The length fits the final clip (the default): a drag of the last
+ * clip changes it while it lasts, and the lanes hold still (release fix C1). Set KINETIC_SHOTS_DIR
+ * to save timeline-tail.png, timeline-drag-past-end.png and timeline-dropped-past-end.png there.
  */
 import { writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -12,6 +14,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { copyExample } from "../helpers/example.js";
 import { type AppHarness, clickOn, launchApp, OPEN_WAIT_MS, press } from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
+import { timelineProject } from "./timeline-project.js";
 
 const apps: AppHarness[] = [];
 const dirs: string[] = [];
@@ -21,6 +24,8 @@ afterEach(async () => {
 });
 
 const STORE = "window.__kineticPreview.store.getState()";
+/** Set it to also save the drag past the end (before, during, after) there, for a look pass. */
+const SHOTS = process.env.KINETIC_SHOTS_DIR;
 const ENTRIES = "window.__kineticTest.history.entries().length";
 /** The bad toasts' text (a write that failed): the layout hint's toast may show beside them. */
 const BAD_TOASTS = `${STORE}.toasts.filter((t) => t.tone === "bad").map((t) => t.text)`;
@@ -35,17 +40,13 @@ const rect = (id: string, from: number, duration: number) => ({
   props: {},
 });
 
-/** main: a 0–30, b 60–90; over: d 40–50; held (locked): empty. 300 frames at 30 fps. */
-const EDITS = {
-  schemaVersion: 3,
-  settings: { width: 1080, height: 1920, fps: 30, durationFrames: 300, background: "#0b0820" },
-  assets: [],
-  tracks: [
-    { id: "main", name: "Main", kind: "visual", clips: [rect("a", 0, 30), rect("b", 60, 30)] },
-    { id: "over", name: "Over", kind: "visual", clips: [rect("d", 40, 10)] },
-    { id: "held", name: "Held", kind: "visual", locked: true, clips: [] },
-  ],
-};
+/** main: a 0–30, b 60–90; over: d 40–50; held (locked): empty. 30 fps; the length fits the
+    final clip (b's end, 90), the default, so a drag of b changes it while it lasts. */
+const EDITS = timelineProject([
+  { id: "main", name: "Main", kind: "visual", clips: [rect("a", 0, 30), rect("b", 60, 30)] },
+  { id: "over", name: "Over", kind: "visual", clips: [rect("d", 40, 10)] },
+  { id: "held", name: "Held", kind: "visual", locked: true, clips: [] },
+]);
 
 async function open(): Promise<AppHarness> {
   const dir = copyExample();
@@ -240,6 +241,103 @@ describe("Timeline edits", () => {
     await drag(a, from, [from[0] + 3 * 64, from[1]]);
     await a.waitFor(`${DOC}.tracks[1].clips[0].from !== 40`);
     expect(await clipOf(a, 1, 0)).toMatchObject({ id: "d", from: 43 });
+  });
+
+  it("drags the last clip right past the end at Fit: it follows the pointer, nothing rescales", async () => {
+    const a = await open();
+    expect(await a.ui(`${STORE}.project.length`)).toBe(90);
+    const a0 = await box(a, `${TL} [data-clip="a"]`);
+    const b = await box(a, `${TL} [data-clip="b"]`);
+    const lanes = await box(a, `${TL} .k-tl-lanes`);
+    const k = a0.w / 30;
+    // room after the end at Fit: b's end plus 40 frames is still in the box
+    expect(b.x + b.w + 40 * k).toBeLessThan(lanes.x + lanes.w);
+    const c: [number, number] = [b.x + b.w / 2, b.y + b.h / 2];
+    const shot = async (name: string) => {
+      if (!SHOTS) return;
+      const r = await box(a, TL);
+      const png = await a.capture({ x: r.x, y: r.y, width: r.w, height: r.h });
+      writeFileSync(join(SHOTS, name), png);
+    };
+    await shot("timeline-tail.png");
+    let during: { a: Box; b: Box; length: number } | null = null;
+    await drag(a, c, [c[0] + 40 * k, c[1]], async () => {
+      await shot("timeline-drag-past-end.png");
+      during = {
+        a: await box(a, `${TL} [data-clip="a"]`),
+        b: await box(a, `${TL} [data-clip="b"]`),
+        length: (await a.ui(`${STORE}.project.length`)) as number,
+      };
+    });
+    if (!during) throw new Error("no hold");
+    const d = during as { a: Box; b: Box; length: number };
+    // the length followed the preview, the lanes did not: a is where and as wide as it was
+    expect(d.length).toBe(130);
+    expect(d.a.x).toBeCloseTo(a0.x, 0);
+    expect(d.a.w).toBeCloseTo(a0.w, 0);
+    expect(Math.abs(d.b.x - (b.x + 40 * k))).toBeLessThanOrEqual(1);
+    await a.waitFor(`${DOC}.tracks[0].clips[1].from !== 60`);
+    expect(await clipOf(a, 0, 1)).toMatchObject({ id: "b", from: 100 });
+    await a.whenSettled();
+    await a.settle();
+    // the drop past the old end grew the lanes without moving what was under the pointer
+    const after = await box(a, `${TL} [data-clip="b"]`);
+    expect(Math.abs(after.x - d.b.x)).toBeLessThanOrEqual(1);
+    await shot("timeline-dropped-past-end.png");
+    expect((await box(a, `${TL} [data-clip="a"]`)).w).toBeCloseTo(a0.w, 0);
+  });
+
+  it("drags the last clip left at Fit: it follows the pointer and the lanes keep their scale", async () => {
+    const a = await open();
+    const a0 = await box(a, `${TL} [data-clip="a"]`);
+    const b = await box(a, `${TL} [data-clip="b"]`);
+    const k = a0.w / 30;
+    const c: [number, number] = [b.x + b.w / 2, b.y + b.h / 2];
+    let during: Box | null = null;
+    await drag(a, c, [c[0] - 20 * k, c[1]], async () => {
+      during = await box(a, `${TL} [data-clip="a"]`);
+    });
+    expect((during as Box | null)?.w).toBeCloseTo(a0.w, 0);
+    await a.waitFor(`${DOC}.tracks[0].clips[1].from !== 60`);
+    expect(await clipOf(a, 0, 1)).toMatchObject({ id: "b", from: 40 });
+    await a.whenSettled();
+    await a.settle();
+    // the shorter project does not rescale the lanes under the pointer that let go
+    expect((await box(a, `${TL} [data-clip="a"]`)).w).toBeCloseTo(a0.w, 0);
+    const after = await box(a, `${TL} [data-clip="b"]`);
+    expect(Math.abs(after.x - (b.x - 20 * k))).toBeLessThanOrEqual(1);
+  });
+
+  it("drags the last clip past the end zoomed in: the scale holds and the drop lands", async () => {
+    const a = await open();
+    const run = (id: string) => a.ui(`window.__kineticTest.api.runCommand('${id}').then(() => 0)`);
+    for (let i = 0; i < 3; i++) await run("timeline.zoomIn");
+    await a.settle();
+    // pan right until b is in the box with room after it
+    const lanes = await box(a, `${TL} .k-tl-lanes`);
+    const bAt = () =>
+      a.ui(`(() => { const e = document.querySelector('${TL} [data-clip="b"]');
+        if (!e) return null; const r = e.getBoundingClientRect();
+        return { x: r.x, y: r.y, w: r.width, h: r.height }; })()`) as Promise<Box | null>;
+    for (let i = 0; i < 40; i++) {
+      const b = await bAt();
+      if (b && b.x >= lanes.x && b.x + b.w * 2 <= lanes.x + lanes.w) break;
+      await run(!b || b.x < lanes.x ? "timeline.panLeft" : "timeline.panRight");
+      await a.settle();
+    }
+    const b = await bAt();
+    if (!b) throw new Error("b not shown");
+    const k = b.w / 30;
+    const c: [number, number] = [b.x + b.w / 2, b.y + b.h / 2];
+    let during: Box | null = null;
+    await drag(a, c, [c[0] + 20 * k, c[1]], async () => {
+      during = await bAt();
+    });
+    const d = during as Box | null;
+    expect(d?.w).toBeCloseTo(b.w, 0);
+    expect(Math.abs((d?.x ?? 0) - (b.x + 20 * k))).toBeLessThanOrEqual(1);
+    await a.waitFor(`${DOC}.tracks[0].clips[1].from !== 60`);
+    expect(await clipOf(a, 0, 1)).toMatchObject({ id: "b", from: 80 });
   });
 
   it("shows a locked track's padlock whole, inside its header", async () => {

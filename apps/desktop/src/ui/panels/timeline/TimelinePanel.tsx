@@ -29,10 +29,12 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import { t, userText } from "../../../shared/strings/index.js";
 import type { TimeFormat } from "../../../shared/time-format.js";
 import { CommandButton } from "../../commands/CommandButton.js";
+import { gestureInProgress, subscribeGesture } from "../../history.js";
 import { LockIcon, MagnetIcon, SelectionIcon } from "../../look/icons.js";
 import { Badge, BadgeSlot } from "../../look/kit/Badge.js";
 import { EmptyState } from "../../look/kit/EmptyState.js";
@@ -48,6 +50,7 @@ import { useTimeFormat } from "../../settings/time-format.js";
 import { useStore } from "../../store.js";
 import { usePlayheadScrub } from "../playhead-scrub.js";
 import { clipLabel } from "./clip-label.js";
+import { extentOf, type HeldExtent, holdExtent, lastEndOf } from "./extent.js";
 import { useMagnet } from "./magnet.js";
 import { frameX } from "./model/frames.js";
 import { layoutLanes } from "./model/lanes.js";
@@ -76,7 +79,8 @@ export function TimelinePanel() {
 function TimelineBody() {
   const doc = useStore((s) => s.project?.load.project);
   // the project length can be 0 (no clips while it matches its final clip): the ruler needs one
-  const frames = useStore((s) => Math.max(s.project?.length ?? 1, 1));
+  const length = useStore((s) => s.project?.length ?? 1);
+  const frames = Math.max(length, 1);
   const fps = useStore((s) => s.project?.fps ?? 30);
   const selection = useStore((s) => s.selection);
   const format = useTimeFormat();
@@ -84,6 +88,15 @@ function TimelineBody() {
   const model = useTimelineModel(doc);
   const layout = useMemo(() => layoutLanes(model, TIMELINE_DIMS), [model]);
   const selected = useMemo(() => new Set(selection.clips), [selection.clips]);
+
+  // The lanes' extent: the project's end and a tail of room after it, held still while a gesture
+  // lasts (a drag's preview changes the length when it fits the final clip) and grown, never
+  // shrunk, when one ends (`extent.ts`).
+  const gesturing = useSyncExternalStore(subscribeGesture, gestureInProgress);
+  const lastEnd = useMemo(() => lastEndOf(model), [model]);
+  const held = useRef<HeldExtent | null>(null);
+  held.current = holdExtent(held.current, extentOf({ length, lastEnd, fps }), gesturing);
+  const { extent, grew } = held.current;
 
   // The time area's zoom and pan: this panel's own, while it is mounted.
   const [scale, setScale] = useState<number | "fit">("fit");
@@ -94,7 +107,7 @@ function TimelineBody() {
     axis: "x",
     min: floor,
     max: MAX_PPF,
-    content: { w: Math.max(1, frames), h: 1 },
+    content: { w: extent, h: 1 },
     scale,
     onScale: setScale,
     center,
@@ -141,6 +154,20 @@ function TimelineBody() {
   }, []);
 
   const view: View = useMemo(() => ({ scale: vp.scale, offset: vp.offset }), [vp.scale, vp.offset]);
+  // A gesture's end grew the extent: at Fit the lanes would shrink under the pointer that just let
+  // go, so the view keeps its scale and place instead (zoomed in by as much; Fit gives the whole
+  // again). Before paint: the rescaled view is never drawn. Frame 0 sits at the box's left edge at
+  // Fit and zoomed in alike (the kit's Fit on axis x), so nothing moves.
+  const shownView = useRef({ view, size: vp.size, scale });
+  useLayoutEffect(() => {
+    const was = shownView.current;
+    if (grew === 0 || was.scale !== "fit" || !(was.view.scale > 0)) return;
+    setScale(was.view.scale);
+    setCenter({ x: (was.size.w / 2 - was.view.offset.x) / was.view.scale, y: 0 });
+  }, [grew]);
+  useLayoutEffect(() => {
+    shownView.current = { view, size: vp.size, scale };
+  });
   // not the playhead: playing redraws only the ruler, the line and the clips it meets
   const scene = useMemo(
     () =>

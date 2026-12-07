@@ -33,6 +33,7 @@ import { getProjectSelection, setProjectSelection } from "../../selection.js";
 import { useStore } from "../../store.js";
 import { type Drag, type DragStep, dragStep, startDrag } from "./drag.js";
 import { magnetOn } from "./magnet.js";
+import { rawFrameAtX } from "./model/frames.js";
 import { hitTest } from "./model/hit-test.js";
 import type { LaneLayout } from "./model/lanes.js";
 import type { TimelineModel } from "./model/model.js";
@@ -79,7 +80,8 @@ export function useLanesPointer(o: {
     const { model, layout, view } = latest.current;
     const box = e.currentTarget.getBoundingClientRect();
     const at = (x: number, y: number) => ({ x: x - box.left, y: y - box.top });
-    const hit = hitTest(model, layout, TIMELINE_DIMS, view, at(e.clientX, e.clientY), {
+    const p0 = at(e.clientX, e.clientY);
+    const hit = hitTest(model, layout, TIMELINE_DIMS, view, p0, {
       edgePx: EDGE_PX,
       keyPx: KEY_PX,
     });
@@ -91,7 +93,13 @@ export function useLanesPointer(o: {
     if (!plainOnSelected) setProjectSelection(selectionAfterClick(before, hit, keys));
     // Ctrl toggles; a key is selected, not dragged (key drags are Task 34's)
     if (keys.ctrl || (hit.kind !== "clip" && hit.kind !== "edge")) return;
-    const drag: Drag | null = startDrag(model, layout, hit, getProjectSelection().clips);
+    const drag: Drag | null = startDrag(
+      model,
+      layout,
+      hit,
+      getProjectSelection().clips,
+      rawFrameAtX(view, p0.x),
+    );
     if (!drag) return;
 
     const x0 = e.clientX;

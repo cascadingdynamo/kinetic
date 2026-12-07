@@ -306,6 +306,31 @@ describe("the optimistic store", () => {
 describe("gestures", () => {
   beforeEach(open);
 
+  it("says whether a gesture is in progress, and tells its listeners when that changes", async () => {
+    const heard = vi.fn();
+    const off = h.subscribeGesture(heard);
+    expect(h.gestureInProgress()).toBe(false);
+    // committed
+    const g = h.beginGesture();
+    expect(h.gestureInProgress()).toBe(true);
+    h.previewGesture(g, [move("c2", 30)]);
+    const done = h.commitGesture(g, { by: "you" });
+    expect(h.gestureInProgress()).toBe(false);
+    await done;
+    // cancelled
+    h.cancelGesture(h.beginGesture());
+    // ended by another change
+    h.beginGesture();
+    await h.applyBatch([move("c2", 25)], { by: "you" });
+    expect(h.gestureInProgress()).toBe(false);
+    // ended by closing the project
+    h.beginGesture();
+    h.clearHistory();
+    expect(h.gestureInProgress()).toBe(false);
+    expect(heard).toHaveBeenCalledTimes(8);
+    off();
+  });
+
   it("100 previews give one write and one entry", async () => {
     const g = h.beginGesture();
     for (let i = 1; i <= 100; i++) {

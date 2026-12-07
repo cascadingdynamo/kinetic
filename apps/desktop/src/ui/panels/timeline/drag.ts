@@ -24,7 +24,9 @@ export interface Drag {
   readonly clip: string;
   /** "start" or "end" for a trim; none for a move. */
   readonly edge?: "start" | "end";
-  /** A move: the frames between the clip's start and the pointer when it was grabbed. */
+  /** A move: the frames between the clip's start and the pointer when it was grabbed, to the
+      fraction of a frame, so the clip keeps that place under the pointer (a whole frame here
+      would add a frame's rounding to every move grabbed past the middle of a frame). */
   readonly grab: number;
   /** The other selected clips, moving along. */
   readonly with: readonly string[];
@@ -40,12 +42,14 @@ export interface DragStep {
   refused: LaneRefusal | null;
 }
 
-/** A drag from a press on a clip (a move) or an edge (a trim); null for anything else. */
+/** A drag from a press on a clip (a move) or an edge (a trim), the pointer at frame `at`
+    (fractional, `rawFrameAtX`); null for anything else. */
 export function startDrag(
   m: TimelineModel,
   layout: LaneLayout,
   hit: Hit,
   with_: readonly string[],
+  at: number,
 ): Drag | null {
   if (hit.kind === "edge") return { m, layout, clip: hit.clip, edge: hit.edge, grab: 0, with: [] };
   if (hit.kind !== "clip") return null;
@@ -53,7 +57,7 @@ export function startDrag(
   if (!c) return null;
   const others = with_.filter((id) => id !== hit.clip);
   prepareMove(m, { clip: hit.clip, with: others });
-  return { m, layout, clip: hit.clip, grab: hit.frame - c.from, with: others };
+  return { m, layout, clip: hit.clip, grab: at - c.from, with: others };
 }
 
 /** The drag with the pointer at `p` (in the lanes' box). */

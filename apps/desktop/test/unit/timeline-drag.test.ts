@@ -20,9 +20,9 @@ const view = { scale: 2, offset: { x: 0, y: 0 } };
 const H = TIMELINE_DIMS.laneHeight;
 const snap = { magnet: false, thresholdPx: 8, scale: 2 };
 
-/** A drag from `hit`, with the other selected clips `with_`. */
-function drag(hit: Hit, with_: string[] = []): Drag {
-  const d = startDrag(m, layout, hit, with_);
+/** A drag from `hit`, with the other selected clips `with_`, the pointer at frame `at`. */
+function drag(hit: Hit, with_: string[] = [], at = "frame" in hit ? hit.frame : 0): Drag {
+  const d = startDrag(m, layout, hit, with_, at);
   if (!d) throw new Error("no drag");
   return d;
 }
@@ -38,6 +38,17 @@ describe("a Timeline drag", () => {
     expect(dragStep(d, { x: 140.6, y: H + 5 }, view, snap).ghost).toBeNull();
     expect(s.snapX).toBeNull();
     expect(s.refused).toBeNull();
+  });
+
+  it("keeps where in the clip the pointer grabbed it, to the fraction of a frame", () => {
+    // d (40–50) grabbed six tenths into frame 45: the pointer 10 frames on puts it at 50
+    const d = drag({ kind: "clip", clip: "d", track: "over", frame: 45 }, [], 45.6);
+    const s = dragStep(d, { x: 2 * 55.6, y: H + 5 }, view, snap);
+    expect(s.call).toEqual({ type: "moveClip", payload: { clip: "d", from: 50 } });
+    expect(dragStep(d, { x: 2 * 25.6, y: H + 5 }, view, snap).call).toEqual({
+      type: "moveClip",
+      payload: { clip: "d", from: 20 },
+    });
   });
 
   it("jumps to the nearest legal spot while the outline stays where the pointer asks", () => {

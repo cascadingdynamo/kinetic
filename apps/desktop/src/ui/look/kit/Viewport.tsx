@@ -18,7 +18,9 @@
  *
  * No keys: the caller's commands call `zoomBy` and `stepBy` (the command registry holds the keys),
  * and Space is never taken (the owner's Space rule: no Space-drag pan). Fit leaves
- * `--k-viewport-pad` around the content, read with the box's size (on mount and on resize).
+ * `--k-viewport-pad` around the content, read with the box's size (on mount and on resize); on
+ * axis x it fits edge to edge, where the pan limits hold a bigger content, so leaving Fit moves
+ * nothing.
  */
 import {
   type MouseEvent as ReactMouseEvent,

@@ -119,6 +119,14 @@ describe("fit", () => {
   it("on axis x fits the width only", () => {
     expect(fitScale(port, { w: 4000, h: 9999 }, 0, "x")).toBeCloseTo(800 / 4000, 9);
   });
+  it("on axis x fits edge to edge, where the pan limits hold it: leaving Fit moves nothing", () => {
+    const content = { w: 4000, h: 1 };
+    expect(fitScale(port, content, 24, "x")).toBeCloseTo(800 / 4000, 9);
+    const v = fitView(port, content, 24, "x");
+    expect(v.offset).toEqual({ x: 0, y: 0 });
+    // the same scale outside Fit, with the content now bigger than the box (it grew): same place
+    expect(clampView(v, port, { w: 6000, h: 1 }, "x")).toEqual(v);
+  });
   it("an unmeasured viewport or empty content gives a small positive scale, never 0 or NaN", () => {
     expect(fitScale({ w: 0, h: 0 }, video, 24, "xy")).toBeGreaterThan(0);
     expect(fitScale(port, { w: 0, h: 0 }, 24, "xy")).toBeGreaterThan(0);

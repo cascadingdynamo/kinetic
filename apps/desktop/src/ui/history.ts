@@ -184,10 +184,22 @@ let pending: Pending[] = [];
 let held: { p: ProjectPayload; deliver: (p: ProjectPayload) => void } | undefined;
 /** The gesture in progress: its calls so far, and the ids its first preview made (each preview
     and its commit make the same ones), and its owner's word for an end it didn't ask for. */
-let gesture:
-  | { id: GestureId; calls: OperationCall[]; ids: string[]; onCancel?: (() => void) | undefined }
-  | undefined;
+type Gesture = {
+  id: GestureId;
+  calls: OperationCall[];
+  ids: string[];
+  onCancel?: (() => void) | undefined;
+};
+let gesture: Gesture | undefined;
 let nextGesture = 1;
+const gestureListeners = new Set<() => void>();
+
+/** The one way `gesture` changes: its listeners hear each start and end (`subscribeGesture`). */
+function setGesture(next: Gesture | undefined): void {
+  const was = gesture !== undefined;
+  gesture = next;
+  if (was !== (next !== undefined)) notifyAll(gestureListeners, "gesture");
+}
 
 /** A change the page shows that main couldn't write (a disk error), oldest first: its batch stays
     among the unanswered ones (`pending`), so every reload keeps it on top. */
@@ -475,7 +487,7 @@ export function applyBatch(calls: OperationCall[], o: BatchOptions): Promise<boo
   if (gesture && gesture.id !== o.gesture) endGestureFirst();
   // the gesture's ids go with its commit, so the write makes the ids the preview showed
   const ids = o.gesture !== undefined && gesture?.id === o.gesture ? gesture.ids : [];
-  if (o.gesture !== undefined && gesture?.id === o.gesture) gesture = undefined;
+  if (o.gesture !== undefined && gesture?.id === o.gesture) setGesture(undefined);
   if (calls.length === 0) {
     show();
     return Promise.resolve(true);
@@ -659,15 +671,31 @@ export function applyOp(call: OperationCall, by: ChangeBy): Promise<boolean> {
  * owner (a drag) so it stops too; the gesture's own commit and cancel don't call it.
  */
 export function beginGesture(o: { onCancel?: () => void } = {}): GestureId {
-  gesture = { id: nextGesture++, calls: [], ids: [], onCancel: o.onCancel };
-  return gesture.id;
+  const id = nextGesture++;
+  setGesture({ id, calls: [], ids: [], onCancel: o.onCancel });
+  return id;
+}
+
+/**
+ * Is a gesture in progress (a drag previewing its moves)? What the page shows then is the
+ * gesture's preview: a view that must hold still under the pointer (the Timeline's extent) reads
+ * this and waits for the end. `subscribeGesture` hears each start and end.
+ */
+export function gestureInProgress(): boolean {
+  return gesture !== undefined;
+}
+
+/** Calls `fn` when a gesture starts or ends; returns the unsubscribe function. */
+export function subscribeGesture(fn: () => void): Unregister {
+  gestureListeners.add(fn);
+  return () => gestureListeners.delete(fn);
 }
 
 /** Ends the gesture in progress, if any, with nothing written, and tells its owner. */
 function endGestureFirst(): void {
   const g = gesture;
   if (!g) return;
-  gesture = undefined;
+  setGesture(undefined);
   show();
   g.onCancel?.();
 }
@@ -688,7 +716,7 @@ export function commitGesture(id: GestureId, o: Omit<BatchOptions, "gesture">): 
 /** Ends the gesture with nothing written (Esc, a lost pointer): the store shows what it did. */
 export function cancelGesture(id: GestureId): void {
   if (gesture?.id !== id) return;
-  gesture = undefined;
+  setGesture(undefined);
   show();
 }
 
@@ -968,7 +996,7 @@ export function clearHistory(): void {
   base = undefined;
   held = undefined;
   const g = gesture;
-  gesture = undefined;
+  setGesture(undefined);
   components = null;
   changed();
   g?.onCancel?.();
