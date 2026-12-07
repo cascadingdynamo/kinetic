@@ -238,17 +238,14 @@ export const FOCUSABLE =
  * A row of the Project tab's Video section (project.json's `settings`, not registry settings):
  * the label, then a value (read-only, `data-readonly`) or controls. An editable one shows the
  * history badge, as a project setting's row does: its change is an operation that Ctrl+Z takes
- * back. The same grid, every slot there. `below`: the controls always go on a line of their own
- * below the label, across the label and control columns, at every width and Interface Size (the
- * owner, 2026-12-06: switching only when they don't fit is itself a layout change), each at its
- * natural width.
+ * back. The same grid, every slot there: controls taller than one line (Length's two rows) sit
+ * in the value column from its top, with the label, badges and reset on their first line.
  */
 export function FactRow({
   label,
   labelId,
   description = "",
   editable = false,
-  below = false,
   children,
 }: {
   label: Text<"label">;
@@ -257,23 +254,19 @@ export function FactRow({
   /** One sentence: the label's tooltip (the Length row's rule). */
   description?: Text<"description"> | NoText;
   editable?: boolean;
-  below?: boolean;
   children: ReactNode;
 }) {
   const own = useId();
   const id = labelId ?? own;
   return (
-    <div
-      className={below ? "k-settings-row k-settings-row--below" : "k-settings-row"}
-      data-readonly={editable ? undefined : true}
-    >
+    <div className="k-settings-row" data-readonly={editable ? undefined : true}>
       <RowLabel id={id} text={label} description={description} />
       <div
         className={
           editable ? "k-settings-control k-settings-facts" : "k-settings-control k-settings-value"
         }
       >
-        {below ? <div className="k-settings-natural">{children}</div> : children}
+        {children}
       </div>
       <span className="k-settings-states">
         <BadgeSlotOf words={null} icon={<RestartIcon />} name="restart" />

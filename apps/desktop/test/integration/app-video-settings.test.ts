@@ -104,10 +104,13 @@ async function closeAndUndo(a: AppHarness) {
 }
 
 /**
- * The Length choice shows whole: as wide as its longest choice (a copy at its natural width
- * says how wide that is), and the choice and the box stay left of the row's badge slots.
+ * The Length row's layout (the owner, 2026-12-06): "Length" in the label column as Size's is;
+ * the value column holds two rows, the choice on the first and the time box under it, both from
+ * the left edge the other rows' values start at; the reset slot on the first row. The choice
+ * shows whole: as wide as its longest choice (a copy at its natural width says how wide that
+ * is), and the choice and the box stay left of the row's badge slots.
  */
-const LENGTH_WHOLE = `(() => {
+const LENGTH_LAYOUT = `(() => {
   const s = document.querySelector('.k-settings-pane .k-settings-length select');
   const copy = s.cloneNode(true);
   copy.style.width = 'max-content';
@@ -119,14 +122,34 @@ const LENGTH_WHOLE = `(() => {
   const end = row.querySelector('.k-settings-states').getBoundingClientRect().left;
   const box = row.querySelector('.k-inline-num-box').getBoundingClientRect();
   const r = s.getBoundingClientRect();
-  // the label's line, then the controls' own line, from the label's left edge
-  const label = row.querySelector('.k-settings-label').getBoundingClientRect();
+  const label = row.querySelector('.k-settings-label-cell').getBoundingClientRect();
+  const reset = row.querySelector('.k-settings-reset').getBoundingClientRect();
+  // Size's row: the first other row with number boxes
+  const size = [...document.querySelectorAll('.k-settings-pane .k-settings-row')].find(
+    (e) => e !== row && e.querySelector('.k-inline-num-box'),
+  );
+  const sizeLabel = size.querySelector('.k-settings-label-cell').getBoundingClientRect();
+  const valueLeft = size.querySelector('.k-inline-num-box').getBoundingClientRect().left;
+  const near = (x, y) => Math.abs(x - y) < 1;
   return {
     whole: r.width + 0.5 >= natural,
     inRow: r.right <= end + 0.5 && box.right <= end + 0.5,
-    below: r.top >= label.bottom - 0.5 && Math.abs(r.left - label.left) < 1,
+    labelInColumn: near(label.left, sizeLabel.left) && near(label.right, sizeLabel.right),
+    labelOnFirstRow: label.top < r.bottom && label.bottom > r.top,
+    sameLeft: near(r.left, valueLeft) && near(box.left, valueLeft),
+    boxUnderChoice: box.top >= r.bottom - 0.5,
+    resetOnFirstRow: reset.top < r.bottom && reset.bottom > r.top && reset.bottom <= box.top + 0.5,
   };
 })()`;
+const LAID_OUT = {
+  whole: true,
+  inRow: true,
+  labelInColumn: true,
+  labelOnFirstRow: true,
+  sameLeft: true,
+  boxUnderChoice: true,
+  resetOnFirstRow: true,
+};
 
 /** The project's length at `fps`, rescaled from `s` as a frame rate change does (#107). */
 const lengthAt = (s: Record<string, unknown>, fps: number) =>
@@ -253,18 +276,27 @@ describe("Video settings in Settings", () => {
     expect(settingsIn(file)).toEqual(before);
   });
 
-  // the owner, 2026-12-06: the choice and the box always sit on their own line below the label,
-  // at every width and Interface Size (a switch when they don't fit would itself move the row)
+  // the owner, 2026-12-06: "Length" in the label column, the choice and under it the time box in
+  // the value column, at every width and Interface Size (no switch when they don't fit)
+  // At 2x in 1280x800 the value column is narrower than "Match Length to Final Clip" (about 185
+  // of 201 px), so the choice is cut there: the layout is checked, whole is not.
   it.each([
-    [1, [1280, 800]],
-    [2, [1280, 800]],
-    [1, [2259, 1271]],
-  ] as [number, [number, number]][])(
-    "at Interface Size %dx in a %j window the Length choice shows whole below its label, and a change moves nothing",
-    async (zoom, size) => {
+    [1, [1280, 800], true],
+    [2, [1280, 800], false],
+    [1, [2259, 1271], true],
+  ] as [number, [number, number], boolean][])(
+    "at Interface Size %dx in a %j window the Length row holds its choice over its time box in the value column, and a change moves nothing",
+    async (zoom, size, fits) => {
       const { a } = await openVideo(zoom, size);
       await a.whenSettled();
-      expect(await a.ui(LENGTH_WHOLE)).toEqual({ whole: true, inRow: true, below: true });
+      const laidOut = async () => {
+        const got = (await a.ui(LENGTH_LAYOUT)) as Record<string, boolean>;
+        if (!fits) delete got.whole;
+        return got;
+      };
+      const want: Record<string, boolean> = { ...LAID_OUT };
+      if (!fits) delete want.whole;
+      expect(await laidOut()).toEqual(want);
       const rows = await a.ui(ROWS);
       await a.ui(`document.querySelector('.k-settings-pane .k-settings-length select').focus()`);
       press(a, "Up");
@@ -275,19 +307,19 @@ describe("Video settings in Settings", () => {
         ),
       ).toBe("fit");
       expect(await a.ui(ROWS)).toEqual(rows);
-      expect(await a.ui(LENGTH_WHOLE)).toEqual({ whole: true, inRow: true, below: true });
+      expect(await laidOut()).toEqual(want);
       await shot(a, `length-${zoom}x-${size[0]}`);
     },
   );
 
-  it("the Length choice stays below its label even where its column has room for it", async () => {
-    // a control column far wider than the choice and the box need: fitting never decides it
+  it("the Length row keeps its two rows even where its column has room for both on one", async () => {
+    // a value column far wider than the choice and the box need: fitting never decides it
     const { a } = await openVideo(
       1,
       [1280, 800],
       ".k-settings-pane .k-settings-row { grid-template-columns: 120px 1200px 60px 30px !important; }",
     );
     await a.whenSettled();
-    expect(await a.ui(LENGTH_WHOLE)).toMatchObject({ whole: true, below: true });
+    expect(await a.ui(LENGTH_LAYOUT)).toEqual(LAID_OUT);
   });
 });

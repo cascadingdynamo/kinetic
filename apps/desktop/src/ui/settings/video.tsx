@@ -307,9 +307,10 @@ export function parseLength(text: string, fps: number, format: TimeFormat): numb
 }
 
 /**
- * The Length row (#273): the two ways as one choice (a select as wide as its longest choice, so
- * neither is ever cut and a change moves nothing), then the time box. While the length matches
- * the final clip the box is grayed and shows that length; a set length is edited in it (typed,
+ * The Length row (#273): the two ways as one choice (a select as wide as its longest choice, at
+ * most the value column, so a change moves nothing), and under it the time box, both in the value
+ * column: two rows at every width and Interface Size (the owner, 2026-12-06). While the length
+ * matches the final clip the box is grayed and shows that length; a set length is edited in it (typed,
  * stepped by a frame, or scrubbed). The box keeps its place either way, so nothing moves.
  */
 function LengthControl({ label, labelId }: { label: Text<"label">; labelId: string }) {
@@ -377,7 +378,6 @@ function LengthRow({ label }: { label: Text<"label"> }) {
       labelId={labelId}
       description={t("settings.video.length.description")}
       editable
-      below
     >
       <LengthControl label={label} labelId={labelId} />
     </FactRow>
