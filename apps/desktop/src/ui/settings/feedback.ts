@@ -210,16 +210,14 @@ export async function resetSayLater(
 }
 
 /** Runs an undo or redo of Settings' list and says, in the window it ran in, which settings it
-    left because they were changed elsewhere (review I3). */
+    left because the main window or an agent changed them after (review I3). */
 export async function undoAndSay(run: () => Promise<Skipped>): Promise<void> {
   const back = carryWindow();
   const { skipped } = await run();
   if (skipped.length === 0) return;
   const byId = new Map(listSettings().map((d) => [d.id, d]));
   const names = listText(skipped.map((id) => (byId.get(id) ? keyText(byId.get(id)!.title) : id)));
-  back(() =>
-    sayDone(t("settings.undo.changedElsewhere", { count: skipped.length, names }), "warn"),
-  );
+  back(() => sayDone(t("settings.undo.notUndone", { count: skipped.length, names }), "warn"));
 }
 
 /** Ctrl+Z in Settings' window. */

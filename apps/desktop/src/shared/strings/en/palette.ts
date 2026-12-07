@@ -68,12 +68,12 @@ export const palette = {
     note: "The line under the command palette's list: what Enter does on Redo.",
   },
   "command.settings.undo.does": {
-    text: "Puts back the setting you changed last",
+    text: "Takes back the last setting change",
     slot: "description",
     note: "The line under the command palette's list in the Settings window: what Enter does on Undo Setting Change.",
   },
   "command.settings.redo.does": {
-    text: "Makes the setting change you undid again",
+    text: "Puts back the last setting change that was undone",
     slot: "description",
     note: "The line under the command palette's list in the Settings window: what Enter does on Redo Setting Change.",
   },

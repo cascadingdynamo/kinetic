@@ -183,10 +183,10 @@ export const settingsDialog = {
     slot: "button",
     note: "The Reset All button of the 'Reset all settings?' question while the settings are reset; it can't be pressed then.",
   },
-  "settings.undo.changedElsewhere": {
-    text: "{count, plural, one {{names} was changed elsewhere, so it keeps its new value} other {{names} were changed elsewhere, so they keep their new values}}",
+  "settings.undo.notUndone": {
+    text: "{count, plural, one {{names} not undone: the main window or an agent changed it} other {{names} not undone: the main window or an agent changed them}}",
     slot: "toast",
-    note: "Said in the Settings window's footer when Ctrl+Z (or Undo) skips settings that were changed since, from the main window or by an agent: their newer value is kept. {names} lists the settings' names, joined as the language joins a list (Language and Runs Kept); {count} is how many.",
+    note: "Said in the Settings window's footer when Ctrl+Z (or Undo) leaves settings alone because, after the change made in Settings, the main window or an agent changed them: their newer value is kept. {names} lists the settings' names, joined as the language joins a list (Language and Runs Kept); {count} is how many.",
   },
   "settings.restart.failed": {
     text: "Couldn't save before restarting, so Kinetic is still running",
