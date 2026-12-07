@@ -13,7 +13,15 @@ import { migrateText } from "@kinetic/project";
 import { afterEach, describe, expect, it } from "vitest";
 import { copyExample } from "../helpers/example.js";
 import { expectSamePx } from "../helpers/same-px.js";
-import { type AppHarness, clickOn, launchApp, press, tabInto } from "./app-harness.js";
+import { INTEGRATION_TIMEOUT_MS } from "../helpers/test-timeouts.js";
+import {
+  type AppHarness,
+  clickOn,
+  launchApp,
+  press,
+  slowWritesMs,
+  tabInto,
+} from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
 
 let app: AppHarness | undefined;
@@ -86,7 +94,15 @@ async function openWithHistory(): Promise<AppHarness> {
   return a;
 }
 
-describe("History panel", () => {
+/**
+ * A test's bound here: the runner's, plus what the most project writes one test makes, one after
+ * another, add in the slow-disk mode (KINETIC_SLOW_IO, which the launch checks the app takes):
+ * seven (four changes, an undo, two more changes), and one to spare.
+ */
+const HISTORY_TIMEOUT_MS =
+  INTEGRATION_TIMEOUT_MS + slowWritesMs(8, Number(process.env.KINETIC_SLOW_IO || 0));
+
+describe("History panel", { timeout: HISTORY_TIMEOUT_MS }, () => {
   it("lists both tracks newest first; choosing a row undoes its track back to it, nothing moves", async () => {
     const a = await openWithHistory();
     // empty: no rows, both buttons disabled
