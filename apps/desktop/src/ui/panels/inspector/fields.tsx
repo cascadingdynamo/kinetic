@@ -13,6 +13,7 @@
 import type { OperationCall, Problem } from "@kinetic/project";
 import { type CSSProperties, type ReactNode, useId, useRef, useState } from "react";
 import { t, userText } from "../../../shared/strings/index.js";
+import { editValue, type ValueInterp } from "../../editing/edit-value.js";
 import type { ApiPropDef } from "../../extension-api/index.js";
 import { AlertIcon, ErrorIcon, MoreIcon, PlusIcon } from "../../look/icons.js";
 import { Badge } from "../../look/kit/Badge.js";
@@ -50,17 +51,12 @@ import {
   valueAtFrame,
   withMember,
 } from "./inspector-model.js";
+import { KeyCell, KeySlot } from "./key-cell.js";
 import { clipsOwner, useMenuFor } from "./menu-for.js";
 import { indexPath } from "./modifiers-model.js";
+import type { RowContext } from "./row-context.js";
 
-/** What every row reads: the selected clips, the playhead and the project's findings. */
-export interface RowContext {
-  clips: readonly SelectedClip[];
-  frame: number;
-  problems: readonly Problem[];
-  /** The project's assets, for an asset value's list. */
-  assets: readonly { id: string; type: string }[];
-}
+export type { RowContext } from "./row-context.js";
 
 /** The badge slot at a row's end: the worst finding at the value, its words the tooltip. */
 export function FindingSlot({ findings }: { findings: readonly Problem[] }) {
@@ -163,6 +159,8 @@ export function NumberRow({
   parse,
   error,
   findings,
+  keys,
+  onFocus,
   callsFor,
 }: {
   name: Text<"label">;
@@ -188,6 +186,10 @@ export function NumberRow({
   parse?: (text: string) => number | undefined;
   error?: { what: Text<"errorWhat">; fix: Text<"errorFix"> };
   findings: readonly Problem[];
+  /** The row's keyframe control (`KeyCell`); none: its room, kept. */
+  keys?: ReactNode;
+  /** The row took the focus. */
+  onFocus?: () => void;
   /** The calls that give each clip its new shown value (`next`, in `values`' order). */
   callsFor: (next: readonly number[]) => OperationCall[];
 }) {
@@ -204,7 +206,8 @@ export function NumberRow({
       ? t("inspector.number.fix", { min, max })
       : t("inspector.number.fixOpen");
   return (
-    <div className="k-insp-row">
+    // biome-ignore lint/a11y/noStaticElementInteractions: hears its own controls' focus (focusin), adds no interaction
+    <div className="k-insp-row" onFocus={onFocus}>
       <InlineNumber
         className="k-insp-number"
         name={name}
@@ -227,6 +230,7 @@ export function NumberRow({
         onCommit={(n, _via, by) => edit.onCommit(n, by)}
         onGestureEnd={edit.onGestureEnd}
       />
+      {keys ?? <KeySlot />}
       <FindingSlot findings={findings} />
     </div>
   );
@@ -269,6 +273,7 @@ export function TextRow({
         onEnter={write}
         onBlur={write}
       />
+      <KeySlot />
       <FindingSlot findings={findings} />
     </div>
   );
@@ -306,6 +311,7 @@ export function ChoiceRow({
         options={list}
         onChange={onPick}
       />
+      <KeySlot />
       <FindingSlot findings={findings} />
     </div>
   );
@@ -424,21 +430,30 @@ export function ValueRows({
           ? "number"
           : "discrete";
   const read = whole.map((w) => valueAtFrame(w, ctx.frame, kind));
-  const animated = read.some((r) => r.animated);
+  // a value that can be keyframed is edited at the playhead (`editValue`); one that can't, but
+  // holds keys anyway (a hand-edited file), stays read-only
+  const keyable = def.animatable && member.length === 0;
+  const locked = !def.animatable && read.some((r) => r.animated);
   const values = read.map((r) => {
     const v = at(r.value, member);
     return v === undefined ? def.default : v;
   });
-  /** Each clip's own new value (in the clips' order), written into its whole value. */
-  const callsEach = (each: readonly unknown[]): OperationCall[] =>
-    ctx.clips.map((c, i) => ({
-      type: "setProp",
-      payload: {
-        clip: c.clip.id,
-        path: [...prop],
-        value: member.length === 0 ? each[i] : withMember(whole[i] ?? def.default, member, each[i]),
-      },
-    }));
+  /** Each clip's own new value (in the clips' order), written into its whole value: a static
+      value set, an animated one keyed at the playhead (`editValue`, one rule for every editor). */
+  const callsEach = (each: readonly unknown[]): OperationCall[] => {
+    const frame = ctx.playhead();
+    return ctx.clips.flatMap((c, i) =>
+      editValue({
+        clip: c.clip,
+        path: prop,
+        value:
+          member.length === 0
+            ? each[i]
+            : withMember(read[i]?.value ?? def.default, member, each[i]),
+        frame,
+      }),
+    );
+  };
   const calls = (v: unknown): OperationCall[] => callsEach(ctx.clips.map(() => v));
   const kindOf = controlOf(def);
   const merge = mergeKey(ids, [...prop, ...member]);
@@ -449,6 +464,9 @@ export function ValueRows({
       callsEach(colors(values).map((own) => mergeColor(own, next, part, by))),
     (_next: string, part: ColorPart) => mergeKey(ids, [...prop, ...member], part),
   );
+
+  const keys = keyable ? <KeyCell ctx={ctx} path={prop} interp={kind} name={name} /> : <KeySlot />;
+  const focus = () => ctx.focus(prop);
 
   if (kindOf === "list")
     return (
@@ -495,7 +513,7 @@ export function ValueRows({
         name={name}
         unit={unit === undefined ? undefined : UNIT_TEXT[unit]()}
         values={shown}
-        disabled={animated}
+        disabled={locked}
         min={def.min === undefined ? undefined : def.min * factor}
         max={def.max === undefined ? undefined : def.max * factor}
         step={step}
@@ -504,6 +522,8 @@ export function ValueRows({
         description={tip}
         merge={merge}
         findings={findings}
+        keys={keys}
+        onFocus={focus}
         callsFor={(next) =>
           callsEach(next.map((n) => (def.kind === "int" ? Math.round(n / factor) : n / factor)))
         }
@@ -517,24 +537,28 @@ export function ValueRows({
         name={name}
         value={String(values[0] ?? "")}
         mixed={shared(values).mixed}
-        disabled={animated}
+        disabled={locked}
         findings={findings}
         callsFor={calls}
       />
     );
 
   const set = (v: unknown) => commitCalls(calls(v));
-  const body = control(def, name, nameId, values, animated, set, colorEdit, ctx);
+  const body = control(def, name, nameId, values, locked, set, colorEdit, ctx);
   // a colour field has its own name column
   return kindOf === "color" ? (
-    <div className="k-insp-row">
+    // biome-ignore lint/a11y/noStaticElementInteractions: hears its own controls' focus (focusin), adds no interaction
+    <div className="k-insp-row" onFocus={focus}>
       {body}
+      {keys}
       <FindingSlot findings={findings} />
     </div>
   ) : (
-    <div className="k-insp-row k-insp-row--named">
+    // biome-ignore lint/a11y/noStaticElementInteractions: hears its own controls' focus (focusin), adds no interaction
+    <div className="k-insp-row k-insp-row--named" onFocus={focus}>
       <NameCell id={nameId} name={name} {...(tip ? { tip } : {})} />
       {body}
+      {keys}
       <FindingSlot findings={findings} />
     </div>
   );

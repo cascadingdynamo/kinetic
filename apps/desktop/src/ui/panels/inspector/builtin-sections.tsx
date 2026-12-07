@@ -14,11 +14,13 @@ import type { OperationCall } from "@kinetic/project";
 import { useSyncExternalStore } from "react";
 import type { ProjectSelection } from "../../../shared/selection.js";
 import { t } from "../../../shared/strings/index.js";
+import { editValue } from "../../editing/edit-value.js";
 import type { ApiClipSections, ApiWords, KineticApi } from "../../extension-api/index.js";
 import { clipSectionsOf } from "../../extension-host/clip-sections.js";
 import { registerInspectorSection, type SectionBadges } from "../../inspector/sections.js";
 import type { Text } from "../../look/kit/text.js";
 import { pageComponents, subscribePageComponents } from "../../page-components.js";
+import { getProjectSelection, setProjectSelection } from "../../selection.js";
 import { useTimeFormat } from "../../settings/time-format.js";
 import { allProblems, useStore } from "../../store.js";
 import { ChoiceRow, NumberRow, type RowContext, TextRow, ValueRows } from "./fields.js";
@@ -38,6 +40,7 @@ import {
   transformValue,
   valueAtFrame,
 } from "./inspector-model.js";
+import { KeyCell } from "./key-cell.js";
 import { indexPath } from "./modifiers-model.js";
 import { ModifiersBody } from "./modifiers-section.js";
 
@@ -81,6 +84,15 @@ function contentOf(c: readonly SelectedClip[]): ApiClipSections["content"] {
 const modifierSectionsOf = (c: SelectedClip): ApiClipSections["modifiers"] =>
   clipSectionsOf(c.clip as Record<string, unknown>, pageComponents(), shownWords).modifiers;
 
+const playhead = () => useStore.getState().playback.frame;
+
+/** A row's value becomes the focused value, on the primary clip (the selection's last). */
+function focusValue(path: readonly string[]): void {
+  const s = getProjectSelection();
+  const clip = s.clips.at(-1);
+  if (clip !== undefined) setProjectSelection({ ...s, focusedValue: { clip, path: [...path] } });
+}
+
 /** What every row reads, from the store. */
 function useRowContext(selection: ProjectSelection): RowContext {
   const doc = useStore((s) => s.project?.load.project) as Doc;
@@ -92,7 +104,7 @@ function useRowContext(selection: ProjectSelection): RowContext {
   const assets = (Array.isArray(doc?.assets) ? doc.assets : []).flatMap((a) =>
     typeof a?.id === "string" ? [{ id: a.id as string, type: String(a.type ?? "") }] : [],
   );
-  return { clips, frame, problems, assets };
+  return { clips, frame, problems, assets, playhead, focus: focusValue };
 }
 
 /** The live selection: a section's own prop is the API's frozen copy, the store's is the same. */
@@ -196,19 +208,27 @@ function TransformSection() {
             name={f.title()}
             unit={f.unit()}
             values={shown}
-            disabled={read.some((r) => r.animated)}
             min={f.min}
             max={f.max}
             step={f.step}
             decimals={shownDecimals(shown, f.step)}
             merge={mergeKey(ids, ["transform", f.key])}
             findings={fieldFindings(ctx.problems, ids, ["transform", f.key])}
-            callsFor={(next) =>
-              ids.map((clip, i) => ({
-                type: "setProp",
-                payload: { clip, path: ["transform", f.key], value: (next[i] ?? 0) / f.factor },
-              }))
+            keys={
+              <KeyCell ctx={ctx} path={["transform", f.key]} interp="number" name={f.title()} />
             }
+            onFocus={() => ctx.focus(["transform", f.key])}
+            callsFor={(next) => {
+              const frame = ctx.playhead();
+              return ctx.clips.flatMap((c, i) =>
+                editValue({
+                  clip: c.clip,
+                  path: ["transform", f.key],
+                  value: (next[i] ?? 0) / f.factor,
+                  frame,
+                }),
+              );
+            }}
           />
         );
       })}

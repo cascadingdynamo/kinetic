@@ -46,7 +46,7 @@ export const setKeyframe: Operation<SetKeyframePayload> = {
     summary:
       "Adds a key to a keyframed value, or changes one key (by id): its frame, value or easing. Undo puts the keys back as they were.",
     whenToUse:
-      "To add a key to a keyframed value or change one (its frame, value or easing). For a static value use setProp; to start keyframing use setAnimated.",
+      "To add a key to a keyframed value or change one (its frame, value or easing). To change a keyframed value at a frame, as the Inspector does: give the id of the key at that frame, or no id to add a key there. For a static value use setProp; to start keyframing use setAnimated.",
     verify: { kind: "frames", why: "Render the frames of the clip around the key." },
     fields: {
       clip: "The id of the clip.",

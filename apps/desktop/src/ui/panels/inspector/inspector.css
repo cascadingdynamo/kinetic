@@ -28,9 +28,11 @@
   gap: var(--k-space-1);
   padding: var(--k-space-2);
 }
+/* Every row: its value, the keyframe column (a KeyButton, or its room kept: values line up down
+   the panel, Task 33), the badge slot. */
 .k-insp-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) var(--k-badge-icon-slot-w);
+  grid-template-columns: minmax(0, 1fr) var(--k-keybutton-w) var(--k-badge-icon-slot-w);
   align-items: center;
   gap: var(--k-space-2);
   min-height: var(--k-num-field-h);
@@ -38,7 +40,11 @@
 .k-insp-row--named {
   grid-template-columns:
     minmax(var(--k-num-name-min-w), var(--k-num-name-w)) minmax(0, 1fr)
-    var(--k-badge-icon-slot-w);
+    var(--k-keybutton-w) var(--k-badge-icon-slot-w);
+}
+.k-insp-key {
+  display: inline-flex;
+  justify-content: center;
 }
 .k-insp-namecell {
   display: grid;
@@ -52,7 +58,7 @@
     align-items: end;
   }
   .k-insp-row--named {
-    grid-template-columns: minmax(0, 1fr) var(--k-badge-icon-slot-w);
+    grid-template-columns: minmax(0, 1fr) var(--k-keybutton-w) var(--k-badge-icon-slot-w);
   }
   .k-insp-namecell {
     grid-column: 1 / -1;

@@ -152,6 +152,16 @@ export const palette = {
     slot: "description",
     note: "The line under the command palette's list: what Enter does on Go to End.",
   },
+  "command.keyframe.previous.does": {
+    text: "Moves the playhead to the selected value's previous keyframe",
+    slot: "description",
+    note: "The line under the command palette's list: what Enter does on Previous Keyframe. The value is the one being edited in the Inspector; with none, any value of the selected clips.",
+  },
+  "command.keyframe.next.does": {
+    text: "Moves the playhead to the selected value's next keyframe",
+    slot: "description",
+    note: "The line under the command palette's list: what Enter does on Next Keyframe. The value is the one being edited in the Inspector; with none, any value of the selected clips.",
+  },
   "command.playback.shuttleBack.does": {
     text: "Plays backward, faster with each press up to 4×",
     slot: "description",

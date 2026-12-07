@@ -305,6 +305,7 @@
   --k-num-name-min-w: 6ch; /* a name column at its narrowest: a short name whole, never nothing (R3) */
   --k-fold-title-min-w: 6ch; /* a FoldHeader title at its narrowest, beside its badges (R3) */
   --k-num-field-h: 24px; /* an InlineNumber field's value box: 24px meets WCAG 2.5.8 */
+  --k-keybutton-w: calc(3 * var(--k-num-field-h)); /* a KeyButton: arrow, diamond, arrow */
   --k-num-unit-w: 3ch; /* an InlineNumber field's unit slot, held whether it shows a unit or not */
   --k-colorfield-hex-w: 96px; /* a colour field's hex box, at least: #rrggbbaa whole */
   --k-swatch-check: 6px; /* one square of the checker behind a colour swatch */

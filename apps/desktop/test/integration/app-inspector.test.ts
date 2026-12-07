@@ -9,13 +9,14 @@
  * Reset, Remove), and Add Modifier at the end; every action one change of yours. An extension's
  * section sits among them by order and folds the same way.
  */
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { migrateText } from "@kinetic/project";
 import { afterEach, describe, expect, it } from "vitest";
 import { copyExample } from "../helpers/example.js";
 import {
+  ANIMATIONS_DONE,
   type AppHarness,
   clickOn,
   INPUT_WAIT_MS,
@@ -142,8 +143,14 @@ describe("the Inspector", () => {
     expect(
       await a.ui(`!!document.querySelector('${section("inspector.content")} .k-colorfield')`),
     ).toBe(true);
-    // an animated value (w, keyframed) shows its value at the playhead, greyed
-    expect(await a.ui(`${numberInput("inspector.content", "Width")}?.disabled`)).toBe(true);
+    // an animated value (w, keyframed) shows its value at the playhead and can be edited there:
+    // its keyframe control is lit (Task 33)
+    expect(await a.ui(`${numberInput("inspector.content", "Width")}?.disabled`)).toBe(false);
+    expect(
+      await a.ui(
+        `${numberInput("inspector.content", "Width")}?.closest(".k-insp-row").querySelector(".k-keybutton-key").dataset.state`,
+      ),
+    ).not.toBe("off");
     // the Transform section holds the seven transform values
     expect(
       await a.ui(
@@ -1001,7 +1008,6 @@ export default defineComponent<{ on: boolean; mode: string; font: string }>({
         const opacity = (e) => { let o = 1; for (let x = e; x; x = x.parentElement) o *= Number(getComputedStyle(x).opacity); return o; };
         const off = document.querySelector('${MODS} [data-modifier="m2"] .k-inline-num');
         const on = document.querySelector('${MODS} [data-modifier="m1"] .k-inline-num');
-        const animated = [...document.querySelectorAll('${section("inspector.content")} .k-inline-num')].find((f) => f.querySelector(".k-inline-num-name")?.textContent === "Width");
         const name = off.querySelector(".k-inline-num-name");
         const value = off.querySelector("input");
         const boxBg = (f) => getComputedStyle(f.querySelector(".k-inline-num-box")).backgroundColor;
@@ -1010,7 +1016,7 @@ export default defineComponent<{ on: boolean; mode: string; font: string }>({
           name: ratio(getComputedStyle(name).color, bg(name)) >= 4.5,
           value: ratio(getComputedStyle(value).color, bg(value)) >= 4.5,
           quieter: getComputedStyle(name).color !== getComputedStyle(on.querySelector(".k-inline-num-name")).color,
-          box: boxBg(off) === boxBg(on) && boxBg(off) !== boxBg(animated),
+          box: boxBg(off) === boxBg(on),
         };
       })()`)) as Record<string, unknown>;
       expect(look).toEqual({ opacity: 1, name: true, value: true, quieter: true, box: true });
@@ -1089,5 +1095,110 @@ export default defineComponent<{ on: boolean; mode: string; font: string }>({
       });
       expect(await sections(a)).not.toContain("inspector.modifiers");
     });
+  });
+});
+
+/* The keyframe control (M3 Task 33): KINETIC_KEY_SHOTS=<folder> saves the Transform section in
+   each state for the owner's review. */
+const keyShots = process.env.KINETIC_KEY_SHOTS;
+
+describe("Keyframes in the Inspector", () => {
+  const row = (name: string) =>
+    `${numberInput("inspector.transform", name)}?.closest(".k-insp-row")`;
+  const diamond = (name: string) => `${row(name)}.querySelector(".k-keybutton-key")`;
+  const stateOf = (a: AppHarness, name: string) =>
+    a.ui(`${diamond(name)}.dataset.state`) as Promise<string>;
+  const xOf = (file: string) => clipOf(file, "underline").transform?.x;
+  const at = async (a: AppHarness, frame: number) => {
+    await a.ui(`(${STORE}.setFrame(${frame}), 0)`);
+    await a.settle();
+  };
+  const shot = async (a: AppHarness, name: string) => {
+    if (!keyShots) return;
+    await a.waitFor(ANIMATIONS_DONE, { label: "animations finished" });
+    const r = (await a.ui(
+      `(() => { const r = document.querySelector('${section("inspector.transform")}').getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; })()`,
+    )) as { x: number; y: number; width: number; height: number };
+    const z = await a.zoom();
+    mkdirSync(keyShots, { recursive: true });
+    writeFileSync(
+      join(keyShots, name),
+      await a.capture({
+        x: Math.round(r.x * z),
+        y: Math.round(r.y * z),
+        width: Math.round(r.width * z),
+        height: Math.round(r.height * z),
+      }),
+    );
+  };
+
+  it("the diamond animates a value; an edit between keys adds one; arrows and Shift+J/K jump; Stop Animating is one Undo step", async () => {
+    const { a, file } = await openCopy();
+    await select(a, ["underline"]);
+    await a.waitFor(`!!${diamond("X")}`, { label: "the Transform's keyframe controls" });
+    await at(a, 370);
+    expect(await stateOf(a, "X")).toBe("off");
+    await shot(a, "keybutton-off.png");
+    const x0 = (await a.ui(`${numberInput("inspector.transform", "X")}.value`)) as string;
+    const entries = () => a.ui(`${T}.history.entries().length`) as Promise<number>;
+    const n0 = await entries();
+
+    // off: a click makes the value animated with a key at the playhead, one change of yours
+    await clickOn(a, { js: diamond("X") });
+    await a.waitFor(`${diamond("X")}.dataset.state === "on-key"`, { label: "a key at 370" });
+    await a.whenSettled();
+    expect(await entries()).toBe(n0 + 1);
+    expect(xOf(file)).toEqual({
+      keyframes: [expect.objectContaining({ frame: 370, value: Number(x0) })],
+    });
+    await shot(a, "keybutton-on-key.png");
+
+    // between keys (after the only one here): typing a value adds a key at the playhead
+    await at(a, 400);
+    expect(await stateOf(a, "X")).toBe("between");
+    await shot(a, "keybutton-between.png");
+    await typeInto(a, "inspector.transform", "X", "123");
+    await a.waitFor(`${diamond("X")}.dataset.state === "on-key"`, { label: "a key at 400" });
+    await a.whenSettled();
+    expect(await entries()).toBe(n0 + 2);
+    expect(
+      (xOf(file) as { keyframes: { frame: number; value: number }[] }).keyframes.map((k) => [
+        k.frame,
+        k.value,
+      ]),
+    ).toEqual([
+      [370, Number(x0)],
+      [400, 123],
+    ]);
+    // typing again at the same frame changes that key, it adds none
+    await typeInto(a, "inspector.transform", "X", "124");
+    await a.whenSettled();
+    expect((xOf(file) as { keyframes: unknown[] }).keyframes).toHaveLength(2);
+
+    // the arrows jump between the keys; so do Shift+J and Shift+K for the focused value
+    await clickOn(a, { js: `${row("X")}.querySelector('[aria-label="Previous Keyframe"]')` });
+    await a.settle();
+    expect(await a.ui(`${STORE}.playback.frame`)).toBe(370);
+    await a.ui(`(${numberInput("inspector.transform", "X")}.blur(), 0)`);
+    press(a, "K", ["shift"]);
+    await a.settle();
+    expect(await a.ui(`${STORE}.playback.frame`)).toBe(400);
+    press(a, "J", ["shift"]);
+    await a.settle();
+    expect(await a.ui(`${STORE}.playback.frame`)).toBe(370);
+
+    // Stop Animating, from the diamond's menu: static again, holding what it showed; one entry
+    await at(a, 400);
+    await clickOn(a, { js: diamond("X") }, { button: "right" });
+    await a.waitFor(`!!document.querySelector('[role="menu"]')`, { label: "the diamond's menu" });
+    await clickOn(a, {
+      js: `[...document.querySelectorAll('[role="menuitem"]')].find((m) => m.textContent.includes("Stop Animating"))`,
+    });
+    await a.waitFor(`${diamond("X")}.dataset.state === "off"`, { label: "static again" });
+    await a.whenSettled();
+    expect(xOf(file)).toBe(124);
+    await a.ui(`${T}.history.undo()`);
+    await a.whenSettled();
+    expect((xOf(file) as { keyframes: unknown[] }).keyframes).toHaveLength(2);
   });
 });

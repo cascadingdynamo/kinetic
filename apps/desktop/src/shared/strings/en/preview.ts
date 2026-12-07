@@ -170,6 +170,16 @@ export const preview = {
     slot: "menu",
     note: "Command and menu item: goes to the last frame (End). Also the tooltip of its button under the Preview, followed by the shortcut.",
   },
+  "command.keyframe.previous": {
+    text: "Previous Keyframe",
+    slot: "menu",
+    note: "Command and menu item: moves the playhead to the previous keyframe of the value being edited in the Inspector, or of any value of the selected clips (Shift+J).",
+  },
+  "command.keyframe.next": {
+    text: "Next Keyframe",
+    slot: "menu",
+    note: "Command and menu item: moves the playhead to the next keyframe of the value being edited in the Inspector, or of any value of the selected clips (Shift+K).",
+  },
   "command.playback.shuttleBack": {
     text: "Play Reverse",
     slot: "menu",

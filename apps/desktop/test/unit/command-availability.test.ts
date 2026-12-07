@@ -98,6 +98,9 @@ const TABLE: Readonly<Record<string, Row>> = {
   "playback.goTo": needs,
   "playback.stopAndReturn": needs,
   "playback.loop": needs,
+  // the focused value's keys (editing/commands.ts, #52), with or without the Inspector
+  "keyframe.previous": needs,
+  "keyframe.next": needs,
   "view.previewFullscreen": needs,
   "view.exitPreviewFullscreen": needs,
   "view.zoomFit": needs,
