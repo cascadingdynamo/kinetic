@@ -7,6 +7,7 @@
 import { BUILTIN_COMPONENTS, type PropDef } from "@kinetic/engine";
 import { z } from "zod";
 import { eachKeyframeId } from "../keyframe-ids.js";
+import { type ClipSpan, nearestFreeStart, trimRoom } from "../placement.js";
 import type { Problem } from "../problems.js";
 import { audioClipSchema, visualClipSchema } from "../schema.js";
 import { validateProject } from "../validate.js";
@@ -140,40 +141,6 @@ export function lockedProblem(t: Track): Refusal | null {
 }
 
 /**
- * The start nearest to `wanted` where a clip `duration` long fits among `others` (spans of the
- * track's other clips, `end` exclusive), never before 0; an earlier one wins a tie.
- */
-export function nearestFreeStart(
-  others: readonly { from: number; end: number }[],
-  duration: number,
-  wanted: number,
-): number {
-  const spans = [...others].sort((a, b) => a.from - b.from);
-  let best = Number.NaN;
-  const consider = (lo: number, hi: number) => {
-    // a clip may start anywhere in lo..hi (hi: last start that still fits)
-    if (hi < lo) return;
-    const at = Math.min(Math.max(wanted, lo), hi);
-    if (Number.isNaN(best) || Math.abs(at - wanted) < Math.abs(best - wanted)) best = at;
-    else if (Math.abs(at - wanted) === Math.abs(best - wanted) && at < best) best = at;
-  };
-  let free = 0;
-  for (const s of spans) {
-    consider(free, s.from - duration);
-    free = Math.max(free, s.end);
-  }
-  consider(free, Number.MAX_SAFE_INTEGER);
-  return best;
-}
-
-/** A clip's place on its track: its id, first frame and the frame after its last. */
-export interface ClipSpan {
-  id: string;
-  from: number;
-  end: number;
-}
-
-/**
  * What an overlap refusal says would work, for the operation that caused it: the payload member
  * to change (`field`), the value that fits (`accepted`) and a sentence naming it. `moved` is the
  * changed clip, `others` the rest of its track.
@@ -203,15 +170,18 @@ export const startElsewhere =
 export const trimLess =
   (edge: "start" | "end"): OverlapFix =>
   (moved, others) => {
-    if (edge === "end") {
-      const next = Math.min(...others.filter((o) => o.end > moved.from).map((o) => o.from));
-      return { field: "frame", accepted: next, says: `The latest end that fits is frame ${next}.` };
-    }
-    const prev = Math.max(0, ...others.filter((o) => o.from < moved.end).map((o) => o.end));
+    // the room the clip's other edge leaves (placement.ts, the Timeline's trim drag uses it too)
+    const room = trimRoom(others, edge, edge === "end" ? moved.from : moved.end);
+    if (edge === "end")
+      return {
+        field: "frame",
+        accepted: room.hi,
+        says: `The latest end that fits is frame ${room.hi}.`,
+      };
     return {
       field: "frame",
-      accepted: prev,
-      says: `The earliest start that fits is frame ${prev}.`,
+      accepted: room.lo,
+      says: `The earliest start that fits is frame ${room.lo}.`,
     };
   };
 
@@ -355,8 +325,6 @@ export function clipRulesProblem(
             const f = k.frame;
             if (typeof f !== "number" || !Number.isInteger(f))
               keyProblem ??= `A key of clip "${String(c.id)}" is not at a whole frame`;
-            else if (f < 0)
-              keyProblem ??= `A key of clip "${String(c.id)}" would be before frame 0`;
             else if (f <= prev)
               keyProblem ??= `The keys of clip "${String(c.id)}" are not in frame order`;
             if (typeof f === "number") prev = f;

@@ -61,6 +61,7 @@ export {
   muteTargetOf,
   sameTarget,
 } from "./muted.js";
+export { registryOf } from "./operations/clips.js";
 export {
   type AddAssetPayload,
   type AddClipPayload,
@@ -89,9 +90,11 @@ export {
   MAX_PREF_DEPTH,
   MAX_REFUSAL_LENGTH,
   type MoveClipPayload,
+  type MoveClipsPayload,
   type MoveModifierPayload,
   type MuteCheckPayload,
   moveClip,
+  moveClips,
   moveModifier,
   muteCheck,
   type Operation,
@@ -143,6 +146,7 @@ export {
   restoreTimingCall,
   restoreValue,
   type SetAnimatedPayload,
+  type SetAudioClipPayload,
   type SetClipGroupPayload,
   type SetClipMetaPayload,
   type SetKeyframePayload,
@@ -154,6 +158,7 @@ export {
   schemaRefusal,
   seededContext,
   setAnimated,
+  setAudioClip,
   setClipGroup,
   setClipMeta,
   setKeyframe,
@@ -175,6 +180,16 @@ export {
 export { type AboutRun, runAbout } from "./operations/run-about.js";
 export { valuePathProblem } from "./operations/values.js";
 export { parseProjectText } from "./parse.js";
+export {
+  type ClipSpan,
+  type FrameRoom,
+  type MoveGroup,
+  moveRule,
+  nearestFreeDelta,
+  nearestFreeStart,
+  splitRange,
+  trimRoom,
+} from "./placement.js";
 export { isPlainJson, isWritableJson } from "./plain-json.js";
 export { problemKey, stablePath } from "./problem-place.js";
 export { hasErrors, type Problem, type ProblemCode } from "./problems.js";

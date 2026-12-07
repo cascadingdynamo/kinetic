@@ -36,6 +36,7 @@ import {
   LayoutIcon,
   LockIcon,
   LoopIcon,
+  MagnetIcon,
   MoreIcon,
   OpensIcon,
   OutsideIcon,
@@ -43,10 +44,13 @@ import {
   PauseIcon,
   PersonIcon,
   PlayIcon,
+  PlusIcon,
   ResetIcon,
   RestartIcon,
   SafeZonesIcon,
   SearchIcon,
+  SelectClipIcon,
+  SelectionIcon,
   SettingsIcon,
   ShieldAlertIcon,
   StepBackIcon,
@@ -66,6 +70,7 @@ import { Dialog } from "./kit/Dialog.js";
 import { DialogFoot } from "./kit/DialogFoot.js";
 import { EmptyState } from "./kit/EmptyState.js";
 import { Fieldset } from "./kit/Fieldset.js";
+import { FoldHeader } from "./kit/FoldHeader.js";
 import { HeaderRow } from "./kit/HeaderRow.js";
 import { IconButton } from "./kit/IconButton.js";
 import { InlineNumber } from "./kit/InlineNumber.js";
@@ -77,6 +82,7 @@ import { MenuRow, type MenuRowProps } from "./kit/MenuRow.js";
 import { MORE_COMPACT, MoreButton } from "./kit/MoreButton.js";
 import { Notice } from "./kit/Notice.js";
 import { NumberField } from "./kit/NumberField.js";
+import { Quiet } from "./kit/Quiet.js";
 import { RowButton } from "./kit/RowButton.js";
 import { Scrubber } from "./kit/Scrubber.js";
 import { SearchField } from "./kit/SearchField.js";
@@ -86,6 +92,8 @@ import { Select } from "./kit/Select.js";
 import { Slider } from "./kit/Slider.js";
 import { StatusItem } from "./kit/StatusItem.js";
 import { TextField } from "./kit/TextField.js";
+import { TimelineClip } from "./kit/TimelineClip.js";
+import { TimelineLane } from "./kit/TimelineLane.js";
 import { Toast, type ToastAction, ToastStack } from "./kit/Toast.js";
 import { Toggle } from "./kit/Toggle.js";
 import { Tooltip } from "./kit/Tooltip.js";
@@ -271,6 +279,44 @@ function ViewportDemo() {
         style={{ "--k-kit-vp-unit": view.scale } as CSSProperties}
       />
     </Viewport>
+  );
+}
+
+/** Two folding section headers (the Inspector's): one open with a finding, one folded. */
+function FoldDemo() {
+  const [open, setOpen] = useState([true, false]);
+  const toggle = (i: number) => (all: boolean) =>
+    setOpen((o) => (all ? o.map(() => !o[i]) : o.map((v, j) => (j === i ? !v : v))));
+  const keys = <KeyframeIcon shape="linear" mark="between" />;
+  return (
+    <div className="k-kit-fold" data-kit-fold>
+      <FoldHeader
+        title={u("Lower Third")}
+        open={open[0] ?? true}
+        onToggle={toggle(0)}
+        controls="kit-fold-a"
+        badges={[
+          <Badge key="w" name="findings" tone="warn" icon={<AlertIcon />} count={1} />,
+          null,
+        ]}
+        badgeWords={u("1 Live Checks finding")}
+      />
+      <FoldHeader
+        title={u("Transform")}
+        open={open[1] ?? false}
+        onToggle={toggle(1)}
+        controls="kit-fold-b"
+        badges={[null, <Badge key="k" name="animated" tone="dim" icon={keys} count={2} />]}
+        badgeWords={u("2 animated values")}
+      />
+      <FoldHeader
+        level={2}
+        title={u("Shadow")}
+        open={open[0] ?? true}
+        onToggle={toggle(0)}
+        controls="kit-fold-c"
+      />
+    </div>
   );
 }
 
@@ -616,6 +662,17 @@ export function KitShowcase({
             disabled
             error={{ what: u("Not a number."), fix: u("Type 0 to 100.") }}
           />
+          <Quiet on>
+            <InlineNumber
+              name={u("Radius")}
+              value={4}
+              onCommit={() => {}}
+              min={0}
+              max={100}
+              unit={u("px")}
+              error={{ what: u("Not a number."), fix: u("Type 0 to 100.") }}
+            />
+          </Quiet>
         </div>
         <ColorKeyDemo />
         <h3 className="k-kit-head">Choices</h3>
@@ -778,8 +835,46 @@ export function KitShowcase({
               ticks="auto"
               label={u("Playhead")}
             />
+            <div className="k-kit-tlclips" data-kit-tlclips>
+              <TimelineLane y={0} />
+              <TimelineLane y={34} refused />
+              <TimelineClip
+                id="title"
+                name={u("Title card")}
+                label={u("Title card")}
+                x={0}
+                w={150}
+                y={0}
+                selected
+                enabled
+                keys={[
+                  { frame: 0, x: 8 },
+                  { frame: 12, x: 56 },
+                ]}
+                now={12}
+                onSelect={() => {}}
+              />
+              <TimelineClip
+                id="logo"
+                name={u("Logo reveal with a long name")}
+                label={u("Logo reveal with a long name")}
+                x={160}
+                w={110}
+                y={0}
+                selected={false}
+                enabled={false}
+                keys={[]}
+                onSelect={() => {}}
+              />
+            </div>
           </div>
           <ViewportDemo />
+        </div>
+        {/* Sections that fold (the Inspector): a band, the chevron first, badges always shown.
+            A row of its own, so the scrubbers' widths (and the ruler labels under the brackets)
+            never depend on it */}
+        <div className="k-kit-row">
+          <FoldDemo />
         </div>
       </section>
 
@@ -1045,6 +1140,12 @@ export function KitShowcase({
           <Tile name="InfoIcon">
             <InfoIcon />
           </Tile>
+          <Tile name="PlusIcon">
+            <PlusIcon />
+          </Tile>
+          <Tile name="SelectClipIcon">
+            <SelectClipIcon />
+          </Tile>
           <Tile name="ChevronDownIcon">
             <ChevronDownIcon />
           </Tile>
@@ -1077,6 +1178,12 @@ export function KitShowcase({
           </Tile>
           <Tile name="LockIcon">
             <LockIcon />
+          </Tile>
+          <Tile name="MagnetIcon">
+            <MagnetIcon />
+          </Tile>
+          <Tile name="SelectionIcon">
+            <SelectionIcon />
           </Tile>
           <Tile name="UnsavedIcon">
             <UnsavedIcon />

@@ -1007,7 +1007,7 @@ describe.each([
   it("clip-like pointer drag inside a panel shows no overlay", async () => {
     const before = await ui<string>(SIG);
     const p = await ui<Pt>(`(() => {
-      const host = document.querySelector('[data-placeholder=timeline]');
+      const host = document.querySelector('[data-panel-body=timeline]');
       const clip = document.createElement('div');
       clip.id = 'test-clip';
       Object.assign(clip.style, { position: 'absolute', left: '20px', top: '20px', width: '120px', height: '24px', touchAction: 'none' });

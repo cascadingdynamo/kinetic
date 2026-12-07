@@ -12,7 +12,8 @@ describe("propValueSchema", () => {
     expect(ok(d, "5")).toBe(false);
     expect(ok(d, { keyframes: [] })).toBe(false);
     expect(ok(d, { keyframes: [{ frame: 0, value: 11 }] })).toBe(false);
-    expect(ok(d, { keyframes: [{ frame: -1, value: 1 }] })).toBe(false);
+    // a key may sit before frame 0 (ADR 0014): it shapes the motion and never plays
+    expect(ok(d, { keyframes: [{ frame: -1, value: 1 }] })).toBe(true);
     expect(ok(d, { keyframes: [{ frame: 1.5, value: 1 }] })).toBe(false);
   });
   it("int", () => {

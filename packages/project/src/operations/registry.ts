@@ -4,6 +4,7 @@ import { addClip } from "./add-clip.js";
 import { addModifier } from "./add-modifier.js";
 import { addTrack } from "./add-track.js";
 import { moveClip } from "./move-clip.js";
+import { moveClips } from "./move-clips.js";
 import { moveModifier } from "./move-modifier.js";
 import { muteCheck } from "./mute-check.js";
 import { removeAsset } from "./remove-asset.js";
@@ -21,6 +22,7 @@ import { restoreRemoved } from "./restore-removed.js";
 import { restoreTiming } from "./restore-timing.js";
 import { restoreValue } from "./restore-value.js";
 import { setAnimated } from "./set-animated.js";
+import { setAudioClip } from "./set-audio-clip.js";
 import { setClipGroup } from "./set-clip-group.js";
 import { setClipMeta } from "./set-clip-meta.js";
 import { setKeyframe } from "./set-keyframe.js";
@@ -42,6 +44,7 @@ const operations = new Map<string, Operation<unknown>>(
     addClip,
     removeClip,
     moveClip,
+    moveClips,
     trimClip,
     splitClip,
     replaceClips,
@@ -52,6 +55,7 @@ const operations = new Map<string, Operation<unknown>>(
     setAnimated,
     restoreValue,
     setClipMeta,
+    setAudioClip,
     setClipGroup,
     addTrack,
     removeTrack,

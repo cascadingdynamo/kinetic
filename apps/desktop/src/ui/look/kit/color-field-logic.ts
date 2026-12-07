@@ -45,6 +45,8 @@ export const typeHex = (text: string): HexState => ({ draft: text, invalid: fals
 export function settleHex(
   state: HexState,
   value: string,
+  /** Several colours: `value` is only the first's, so its own code is still a change. */
+  mixed = false,
 ): { state: HexState; commit: string | undefined } {
   if (state.draft === null) return { state, commit: undefined };
   const typed = state.draft.trim();
@@ -53,7 +55,8 @@ export function settleHex(
   if (!read) return { state: { draft: state.draft, invalid: true }, commit: undefined };
   const alpha = readColor(value)[3];
   const next = formatColor([read[0], read[1], read[2], alpha]);
-  return { state: HEX_IDLE, commit: next === formatColor(readColor(value)) ? undefined : next };
+  const same = !mixed && next === formatColor(readColor(value));
+  return { state: HEX_IDLE, commit: same ? undefined : next };
 }
 
 /**
@@ -63,8 +66,9 @@ export function settleHex(
 export function blurHex(
   state: HexState,
   value: string,
+  mixed = false,
 ): { state: HexState; commit: string | undefined } {
-  const r = settleHex(state, value);
+  const r = settleHex(state, value, mixed);
   return r.state.invalid ? { state: HEX_IDLE, commit: undefined } : r;
 }
 

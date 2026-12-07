@@ -16,6 +16,8 @@ import {
 } from "../../src/ui/look/kit/InlineNumber.js";
 import {
   BOX_SCRUB_PX,
+  distanceScrub,
+  fieldKeyStep,
   fieldKeyValue,
   formatNumber,
   reservedChars,
@@ -94,6 +96,35 @@ describe("the spin button's keys (APG)", () => {
     const open = { ...r, min: -Infinity, max: Infinity };
     expect(fieldKeyValue("Home", NONE, 5, open)).toBeUndefined();
     expect(fieldKeyValue("End", NONE, 5, open)).toBeUndefined();
+  });
+});
+
+describe("a step on mixed values (review R1): how far, never one clip's value", () => {
+  const r = { step: 1, decimals: 0, min: 0, max: 100 };
+  it("an arrow moves by its step, unclamped: the first clip at an end still moves the others", () => {
+    expect(fieldKeyStep("ArrowUp", NONE, r)).toBe(1);
+    expect(fieldKeyStep("ArrowDown", NONE, r)).toBe(-1);
+    // a partial clamp never shortens it (first clip at 95, max 100)
+    expect(fieldKeyStep("ArrowUp", SHIFT, r)).toBe(10);
+    expect(fieldKeyStep("PageDown", NONE, r)).toBe(-10);
+  });
+  it("is never rounded from a clip's value, and a tenth on whole numbers still moves one", () => {
+    expect(fieldKeyStep("ArrowUp", FINE, { ...r, decimals: 1 })).toBe(0.1);
+    expect(fieldKeyStep("ArrowUp", FINE, r)).toBe(1);
+    expect(fieldKeyStep("ArrowUp", NONE, { ...r, step: 0.25, decimals: 2 })).toBe(0.25);
+  });
+  it("Home, End and other keys are no step (Home and End set them all)", () => {
+    for (const k of ["Home", "End", "Enter", "a"]) expect(fieldKeyStep(k, NONE, r)).toBeUndefined();
+  });
+  it("a scrub on mixed values reports its distance, never clamped at one clip's end", () => {
+    const calls: number[] = [];
+    const s = startScrub(
+      { ...distanceScrub({ step: 1, decimals: 0 }), threshold: 0, x: 100 },
+      { onStart: () => {}, onValue: (n) => calls.push(n), onEnd: () => {} },
+    );
+    s.move(100 + 3 * SCRUB_PX_PER_STEP, NONE);
+    s.move(100 - 2 * SCRUB_PX_PER_STEP, NONE);
+    expect(calls).toEqual([3, -2]);
   });
 });
 
@@ -336,6 +367,15 @@ describe("wireScrub: which pointer event ends the gesture how", () => {
     el.dispatchEvent(pointer("pointerup", 200));
     expect(el.releasePointerCapture).toHaveBeenCalledWith(3);
     expect(scrubSpy.end).toHaveBeenCalledOnce();
+  });
+  it("a move with no button held (its release was lost) cancels, and nothing listens after", () => {
+    const w = wired();
+    w.el.dispatchEvent(Object.assign(pointer("pointermove", 120), { buttons: 1 }));
+    w.el.dispatchEvent(Object.assign(pointer("pointermove", 140), { buttons: 0 }));
+    w.el.dispatchEvent(pointer("pointermove", 200));
+    w.el.dispatchEvent(pointer("pointerup", 200));
+    expect(w.calls).toEqual(["start", "value 15", "value 10", "end false"]);
+    expect(w.onClick).not.toHaveBeenCalled();
   });
   it("abort (the field unmounting mid-scrub) cancels, and nothing listens after", () => {
     const w = wired();

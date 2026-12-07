@@ -5,6 +5,9 @@
  * ids the page sent (`seededContext`), as main does.
  */
 
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { defineComponent, p } from "@kinetic/engine";
 import {
   applyBatchToText,
@@ -306,6 +309,52 @@ describe("the optimistic store", () => {
 describe("gestures", () => {
   beforeEach(open);
 
+  it("says whether a gesture is in progress, and tells its listeners when that changes", async () => {
+    const heard = vi.fn();
+    const off = h.subscribeGesture(heard);
+    expect(h.gestureInProgress()).toBe(false);
+    // committed
+    const g = h.beginGesture();
+    expect(h.gestureInProgress()).toBe(true);
+    h.previewGesture(g, [move("c2", 30)]);
+    const done = h.commitGesture(g, { by: "you" });
+    expect(h.gestureInProgress()).toBe(false);
+    await done;
+    // cancelled
+    h.cancelGesture(h.beginGesture());
+    // ended by another change
+    h.beginGesture();
+    await h.applyBatch([move("c2", 25)], { by: "you" });
+    expect(h.gestureInProgress()).toBe(false);
+    // ended by closing the project
+    h.beginGesture();
+    h.clearHistory();
+    expect(h.gestureInProgress()).toBe(false);
+    expect(heard).toHaveBeenCalledTimes(8);
+    off();
+  });
+
+  it("changes the gesture only through setGesture (re-review N1: the Timeline's extent listens)", () => {
+    // A direct `gesture = …` elsewhere would change it without telling subscribeGesture's
+    // listeners, and the Timeline would hold its extent for ever. Comments are left out.
+    const src = readFileSync(
+      join(dirname(fileURLToPath(import.meta.url)), "../../src/ui/history.ts"),
+      "utf8",
+    )
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/\/\/.*$/gm, "");
+    const assigns = [
+      ...src.matchAll(/(?<![\w.$])gesture\s*(?:(?:\?\?|\|\||&&|[-+*/|&])?=(?!=)|\+\+|--)/g),
+    ];
+    expect(assigns).toHaveLength(1);
+    const body = src.slice(src.indexOf("function setGesture("));
+    const end = body.indexOf("\n}\n");
+    expect(end).toBeGreaterThan(0);
+    const at = src.indexOf("function setGesture(");
+    expect(assigns[0]?.index).toBeGreaterThan(at);
+    expect(assigns[0]?.index).toBeLessThan(at + end);
+  });
+
   it("100 previews give one write and one entry", async () => {
     const g = h.beginGesture();
     for (let i = 1; i <= 100; i++) {
@@ -328,6 +377,51 @@ describe("gestures", () => {
     expect(writes).toBe(0);
     expect(clip(shown(), "c1").from).toBe(0);
     expect(h.historyEntries()).toHaveLength(0);
+  });
+
+  it("another batch during a gesture ends it first: the owner hears, the commit writes nothing", async () => {
+    const ended = vi.fn();
+    const g = h.beginGesture({ onCancel: ended });
+    h.previewGesture(g, [move("c1", 40)]);
+    // a key's edit mid-drag (Delete, a nudge): made on the document without the preview
+    await h.applyBatch([move("c2", 25)], { by: "you" });
+    expect(ended).toHaveBeenCalledOnce();
+    expect(clip(shown(), "c1").from).toBe(0);
+    expect(await h.commitGesture(g, { by: "you" })).toBe(false);
+    expect(writes).toBe(1);
+    expect(clip(disk(), "c1").from).toBe(0);
+    expect(clip(disk(), "c2").from).toBe(25);
+    expect(h.historyEntries()).toHaveLength(1);
+    expect(store.useStore.getState().toasts).toEqual([]);
+  });
+
+  it("an undo or redo during a gesture ends it first", async () => {
+    await h.applyBatch([move("c2", 25)], { by: "you" });
+    const ended = vi.fn();
+    const g = h.beginGesture({ onCancel: ended });
+    h.previewGesture(g, [move("c1", 40)]);
+    const undone = h.undo();
+    expect(ended).toHaveBeenCalledOnce();
+    await undone;
+    expect(await h.commitGesture(g, { by: "you" })).toBe(false);
+    expect(clip(disk(), "c1").from).toBe(0);
+    expect(clip(disk(), "c2").from).toBe(20);
+    const g2 = h.beginGesture({ onCancel: ended });
+    h.previewGesture(g2, [move("c1", 40)]);
+    await h.redo();
+    expect(ended).toHaveBeenCalledTimes(2);
+    expect(await h.commitGesture(g2, { by: "you" })).toBe(false);
+    expect(clip(disk(), "c1").from).toBe(0);
+  });
+
+  it("its own commit and cancel don't call the owner back", async () => {
+    const ended = vi.fn();
+    const g = h.beginGesture({ onCancel: ended });
+    h.previewGesture(g, [move("c1", 40)]);
+    await h.commitGesture(g, { by: "you" });
+    const g2 = h.beginGesture({ onCancel: ended });
+    h.cancelGesture(g2);
+    expect(ended).not.toHaveBeenCalled();
   });
 
   it("nudges on one target within 1 s merge into one entry, each still written", async () => {
@@ -606,9 +700,11 @@ describe("outside edits (plan Task 19)", () => {
   });
 
   it("outside save mid-gesture cancels the gesture and records one outside entry", async () => {
-    const g = h.beginGesture();
+    const ended = vi.fn();
+    const g = h.beginGesture({ onCancel: ended });
     h.previewGesture(g, [set("test.prefs.g", 1)]);
     outside(setPref("test.prefs.o", 1));
+    expect(ended).toHaveBeenCalledOnce();
     expect(await h.commitGesture(g, { by: "you" })).toBe(false);
     expect(calls).toEqual([]);
     expect(h.historyEntries().map((e) => e.by)).toEqual(["outside"]);
@@ -792,7 +888,8 @@ describe("what an undo writes decides its conflicts (fix round 1)", () => {
       draw: () => {},
     });
     table = new Map([["Box", Box]]);
-    h.setPageComponents(table);
+    // the same module instance the history reads (the modules were reset for this test)
+    (await import("../../src/ui/page-components.js")).setPageComponents(table);
     openWith((c) => {
       c.component = "Box";
       c.props = { o: { a: 1, b: 1 } };
@@ -910,6 +1007,83 @@ describe("the optimistic view never waits for an answer (fix round 1)", () => {
     expect(shown().tracks[0]?.clips[2]?.id).toBe(first);
     await h.commitGesture(g, { by: "you" });
     expect(disk().tracks[0]?.clips[2]?.id).toBe(first);
+  });
+});
+
+describe("applyBatchResult: a batch that answers the shared shapes (Task 30)", () => {
+  beforeEach(open);
+  const toasts = () => store.useStore.getState().toasts;
+
+  it("answers the ChangeResult of a written change, recorded as its author", async () => {
+    const r = await h.applyBatchResult([move("c1", 50)], { by: "extension:ext" });
+    expect(r).toMatchObject({
+      ok: true,
+      result: { applied: 1, changed: [{ id: "c1", name: "c1" }], created: [] },
+    });
+    expect(clip(disk(), "c1").from).toBe(50);
+    expect(h.historyEntries().map((e) => [e.by, e.track])).toEqual([["extension:ext", "you"]]);
+  });
+
+  it("names what it created, with the ids main wrote", async () => {
+    const r = await h.applyBatchResult(
+      [
+        {
+          type: "addClip",
+          payload: { track: "t1", clip: { component: "Rect", from: 100, duration: 5, props: {} } },
+        },
+      ],
+      { by: "extension:ext" },
+    );
+    if (!r.ok) throw new Error(r.refusal.message);
+    const made = r.result.created.map((x) => x.id);
+    expect(made).toHaveLength(1);
+    expect(disk().tracks[0]?.clips.map((c) => c.id)).toContain(made[0]);
+  });
+
+  it("a change refused on the page never reaches main: its refusal, no toast, no entry", async () => {
+    const r = await h.applyBatchResult([move("nope", 5)], { by: "extension:ext" });
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.refusal.code).toBe("clip.notFound");
+    expect(calls).toEqual([]);
+    expect(toasts()).toEqual([]);
+    expect(h.historyEntries()).toHaveLength(0);
+    expect(clip(shown(), "c1").from).toBe(0);
+  });
+
+  it("in a batch, the refusal says which call (from 0)", async () => {
+    const r = await h.applyBatchResult([move("c1", 50), move("nope", 5)], {
+      by: "extension:ext",
+    });
+    expect(r).toMatchObject({ ok: false, refusal: { code: "clip.notFound", index: 1 } });
+    if (!r.ok) expect(r.refusal.message).toMatch(/^Change 2 of 2 \(moveClip\)/);
+    expect(clip(shown(), "c1").from).toBe(0);
+  });
+
+  it("main's refusal: its key as the code and its reason as the message", async () => {
+    refuseNext = { key: "project.write.hasErrors" };
+    const r = await h.applyBatchResult([move("c1", 50)], { by: "extension:ext" });
+    expect(r).toEqual({
+      ok: false,
+      refusal: { code: "project.write.hasErrors", message: "refused for the test" },
+    });
+    expect(clip(shown(), "c1").from).toBe(0);
+  });
+
+  it("a batch that changes nothing: applied, nothing to verify, no entry", async () => {
+    const r = await h.applyBatchResult([move("c1", 0)], { by: "extension:ext" });
+    expect(r).toMatchObject({
+      ok: true,
+      result: { applied: 1, changed: [], verify: { kind: "none" } },
+    });
+    expect(h.historyEntries()).toHaveLength(0);
+  });
+
+  it("a change the disk kept unsaved still answers its result", async () => {
+    refuseNext = { key: "project.write.diskFull" };
+    const r = await h.applyBatchResult([move("c1", 50)], { by: "extension:ext" });
+    expect(r).toMatchObject({ ok: true, result: { changed: [{ id: "c1" }] } });
+    expect(h.unsavedCount()).toBe(1);
   });
 });
 
@@ -1117,12 +1291,13 @@ describe("the conflict question names both edits (copy round, release 3)", () =>
     });
   });
 
-  it("the History renders again when the component table arrives: rows name props by its titles (re-review N1)", () => {
+  it("the History renders again when the component table arrives: rows name props by its titles (re-review N1)", async () => {
+    const pc = await import("../../src/ui/page-components.js");
     const heard = vi.fn();
     const off = h.subscribeHistory(heard);
-    h.setPageComponents(new Map());
+    pc.setPageComponents(new Map());
     expect(heard).toHaveBeenCalledTimes(1);
-    h.setPageComponents(h.pageComponents());
+    pc.setPageComponents(pc.pageComponents());
     expect(heard).toHaveBeenCalledTimes(1);
     off();
   });

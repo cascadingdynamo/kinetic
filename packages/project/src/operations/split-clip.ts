@@ -1,5 +1,6 @@
 import { type Animatable, PROP_KIND_TRAITS, resolveAnimatable } from "@kinetic/engine";
 import { z } from "zod";
+import { splitRange } from "../placement.js";
 import {
   clipResultProblem,
   findClip,
@@ -183,11 +184,11 @@ export const splitClip: Operation<SplitClipPayload> = {
     const at = findClip(doc, p.clip);
     if (!at) return noClip(doc, p.clip);
     const from = Number(at.clip.from);
-    const last = from + Number(at.clip.duration) - 1;
-    if (!(p.at > from && p.at <= last))
-      return last > from
-        ? `Split at a frame inside the clip (${from + 1} to ${last})`
-        : "A clip 1 frame long can't be split";
+    // the frames the Timeline offers too (placement.ts)
+    const room = splitRange({ from, end: from + Number(at.clip.duration) });
+    if (!room) return "A clip 1 frame long can't be split";
+    if (!(p.at >= room.lo && p.at <= room.hi))
+      return `Split at a frame inside the clip (${room.lo} to ${room.hi})`;
     return null;
   },
 

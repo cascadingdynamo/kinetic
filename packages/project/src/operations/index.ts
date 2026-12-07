@@ -25,6 +25,7 @@ export {
 } from "./context.js";
 export { exampleProject } from "./example-project.js";
 export { type MoveClipPayload, moveClip } from "./move-clip.js";
+export { type MoveClipsPayload, moveClips } from "./move-clips.js";
 export { type MoveModifierPayload, moveModifier } from "./move-modifier.js";
 export { type MuteCheckPayload, muteCheck } from "./mute-check.js";
 export {
@@ -64,6 +65,7 @@ export {
 } from "./restore-timing.js";
 export { type RestoreValuePayload, restoreValue } from "./restore-value.js";
 export { type SetAnimatedPayload, setAnimated } from "./set-animated.js";
+export { type SetAudioClipPayload, setAudioClip } from "./set-audio-clip.js";
 export { type SetClipGroupPayload, setClipGroup } from "./set-clip-group.js";
 export { type SetClipMetaPayload, setClipMeta } from "./set-clip-meta.js";
 export { type SetKeyframePayload, setKeyframe } from "./set-keyframe.js";

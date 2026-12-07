@@ -369,9 +369,18 @@ export function closeOf(text: string, open: number): number {
   return text.length;
 }
 
+/** Does the expression from `start` go on past the line end at `i`: the line ends in an
+    operator, or the next one starts with one (`? a`, `: b`, `?? c`, `|| d`, `.e`)? A value held
+    over several lines is read whole, so it hides nothing (review R8). */
+function goesOn(text: string, start: number, i: number): boolean {
+  const before = text.slice(start, i).trimEnd();
+  if (before === "" || /(?:[=?:(,+\-*/|&]|\?\?)$/.test(before)) return true;
+  return /^\s*(?:\?|:|\|\||&&|\.(?!\.)|\+|-(?!-))/.test(text.slice(i + 1));
+}
+
 /**
  * The expression a local `const|let|var name = ...` holds (up to the `;`, or the line end outside
- * brackets), or null. The first declaration wins (a text scan has no scopes).
+ * brackets where the expression does not go on: `goesOn`), or null. The first declaration wins (a text scan has no scopes).
  */
 export function localValue(text: string, name: string): string | null {
   const re = new RegExp(
@@ -381,7 +390,7 @@ export function localValue(text: string, name: string): string | null {
   if (!m) return null;
   let i = m.index + m[0].length;
   const start = i;
-  while (i < text.length && text[i] !== ";" && text[i] !== "\n") {
+  while (i < text.length && text[i] !== ";" && (text[i] !== "\n" || goesOn(text, start, i))) {
     if ("{([\"'`".includes(text[i] as string)) {
       if ("\"'`".includes(text[i] as string)) {
         const q = text[i] as string;

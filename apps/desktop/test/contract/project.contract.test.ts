@@ -42,7 +42,9 @@ describe("api.project.get", () => {
     const snap = createKineticApi("ext").project.get();
     expect(snap).toMatchObject({ name: "hello-short", width: 1080, height: 1920, fps: 30 });
     expect(snap?.durationFrames).toBe(450);
-    expect(snap?.tracks).toEqual([
+    expect(
+      snap?.tracks.map(({ id, name, kind, clipCount }) => ({ id, name, kind, clipCount })),
+    ).toEqual([
       { id: "background", name: "Background", kind: "visual", clipCount: 1 },
       { id: "main", name: "Main", kind: "visual", clipCount: 3 },
       { id: "overlay", name: "Captions", kind: "visual", clipCount: 5 },
