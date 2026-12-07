@@ -173,6 +173,11 @@ function CodeHost({ file, text }: { file: string; text: string }) {
           mode: "read",
           label: now.file,
           ...(scrollTo ? { scrollTo } : {}),
+          // kept while the view is on the page: a dock takes it out before it unmounts
+          onScroll: (mark) => {
+            if (shown.current)
+              codeViewerWiring.rememberScroll(shown.current.file, shown.current.text, mark);
+          },
         });
         view.current = made;
         shown.current = now;
@@ -183,8 +188,6 @@ function CodeHost({ file, text }: { file: string; text: string }) {
     );
     return () => {
       gone = true;
-      if (made && shown.current)
-        codeViewerWiring.rememberScroll(shown.current.file, shown.current.text, made.scrollMark());
       made?.destroy();
       view.current = undefined;
       shown.current = undefined;
@@ -205,6 +208,8 @@ function CodeHost({ file, text }: { file: string; text: string }) {
     if (was.file === file) v.setDoc(text);
     else v.open({ doc: text, language: languageOf(file), label: file });
     shown.current = { file, text };
+    // the kept scroll goes with the text shown now (it is kept per text)
+    codeViewerWiring.rememberScroll(file, text, v.scrollMark());
   }, [file, text]);
 
   if (failedOn !== null)

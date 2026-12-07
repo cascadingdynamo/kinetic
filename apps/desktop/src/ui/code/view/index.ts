@@ -19,8 +19,10 @@
  * - **Line ends** (`line-ends.ts`): a CRLF file is shown with "\n" and given back with CRLF.
  * - **open** shows another file in the same view (its text, language and name), at its top: the
  *   code area never goes away between two files (no blank, no content shift).
- * - **scrollMark** / `scrollTo`: where the view is scrolled to, given to the next view of the
- *   same text (a docked panel that remounts keeps its place).
+ * - **scrollMark** / `onScroll` / `scrollTo`: where the view is scrolled to, given to the next
+ *   view of the same text (a docked panel that remounts keeps its place). `onScroll` reports it
+ *   while the view is on the page: once a dock has taken the view out, its scroller reads 0.
+ *   `scrollTo` is applied once the view has a size (a panel can be made before it is laid out).
  */
 import { history } from "@codemirror/commands";
 import { javascript } from "@codemirror/lang-javascript";
@@ -67,6 +69,8 @@ export interface CodeViewOptions extends CodeViewFile {
   mode: "read" | "edit";
   /** Where to scroll to at start: a `scrollMark` taken on this same text. */
   scrollTo?: ScrollMark;
+  /** The user (or a key, or `open`) scrolled the view: where it is now. */
+  onScroll?: (mark: ScrollMark) => void;
   /** CodeMirror's own words (fold markers, announcements), in the page's language. */
   phrases: Record<string, string>;
   /** The user changed the text (edit mode; never mid-composition). */
@@ -226,9 +230,31 @@ export function createCodeView(parent: HTMLElement, o: CodeViewOptions): CodeVie
     parent,
     // the parent's own document: a pop-out window's, not the page's
     root: parent.ownerDocument,
-    ...(o.scrollTo ? { scrollTo: o.scrollTo } : {}),
   });
   const v = view;
+  // a scroll mark is measured: applied once the view has a size, so a view made before its
+  // panel is laid out doesn't clamp it to the top
+  let sized: ResizeObserver | undefined;
+  if (o.scrollTo) {
+    const to = o.scrollTo;
+    const apply = () => v.dispatch({ effects: to });
+    if (v.scrollDOM.clientHeight > 0) apply();
+    else {
+      const RO = parent.ownerDocument.defaultView?.ResizeObserver;
+      sized = RO
+        ? new RO(() => {
+            if (v.scrollDOM.clientHeight === 0) return;
+            sized?.disconnect();
+            sized = undefined;
+            apply();
+          })
+        : undefined;
+      sized?.observe(v.scrollDOM);
+    }
+  }
+  const onScroll = o.onScroll;
+  const scrolled = onScroll ? () => onScroll(v.scrollSnapshot()) : undefined;
+  if (scrolled) v.scrollDOM.addEventListener("scroll", scrolled, { passive: true });
   /** Tells and saves what is pending, and hands back an outside text held for a composition. */
   const settleAll = () => {
     gate.flush();
@@ -263,6 +289,8 @@ export function createCodeView(parent: HTMLElement, o: CodeViewOptions): CodeVie
       // held for an open composition is handed back, never dropped
       settleAll();
       gate.dispose();
+      sized?.disconnect();
+      if (scrolled) v.scrollDOM.removeEventListener("scroll", scrolled);
       v.destroy();
       view = undefined;
     },
