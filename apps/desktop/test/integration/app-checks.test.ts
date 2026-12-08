@@ -147,7 +147,7 @@ describe("checks", () => {
     expect(bad).toContain("line");
   });
 
-  it("an editor that won't start: the warn toast with Open Settings, no application failure (#322)", async () => {
+  it("an editor program that isn't there: the warn toast with Open Settings, no application failure (#322)", async () => {
     const { a } = await open("problems");
     // Electron's real wrapper is what the unit tests' acrossIpc builds, a class's own name kept
     const real = (await a.ui(
@@ -181,14 +181,14 @@ describe("checks", () => {
         `(({ text, tone, actions }) => ({ text, tone, actions: actions?.map((x) => x.label) }))(${STORE}.toasts[0])`,
       ),
     ).toEqual({
-      text: "Couldn't start the editor (no-such-editor). Check Editor Command in Settings.",
+      text: "Couldn't find the editor (no-such-editor). Check Editor Command in Settings.",
       tone: "warn",
       actions: ["Open Settings"],
     });
     // The user's own setup, not an application failure: main's English goes to Output (the
     // failure branch, which logs "command failed" to diagnostics, adds no Output line)
     expect(await a.ui("window.__kineticTest.output()")).toContain(
-      `Couldn't start ${missing}. Check the editor command in Settings.`,
+      `Couldn't find ${missing}. Check the editor command in Settings.`,
     );
   });
 
