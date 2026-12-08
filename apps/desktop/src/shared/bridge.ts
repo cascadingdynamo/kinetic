@@ -418,6 +418,15 @@ export interface KineticBridge {
     localPrefs(): Promise<Record<string, unknown>>;
     /** How many snapshots the open project has (0 with none open). */
     snapshotCount(): Promise<number>;
+    /** An audio asset's file bytes (for its waveform; the render worker never gets them), or
+        null when the open project has no such audio asset or its file can't be read. */
+    audioBytes(id: string): Promise<Uint8Array | null>;
+    /** A file of the open project's cache folder (`.kinetic/cache/<name>`, view data such as a
+        sound's waveform peaks): its bytes, or null when there is none (or no project is open). */
+    cacheRead(name: string): Promise<Uint8Array | null>;
+    /** Writes a cache file (`project-cache.ts`: one plain name, never through a link); nothing
+        when no project is open. */
+    cacheWrite(name: string, bytes: Uint8Array): Promise<void>;
     /** Stores one project-local pref (undefined removes it) and gives every value now stored.
         Rejects, storing nothing, when no project is open, the id or value is refused (as for
         `settings.set`), or the file can't be written (the message is a strings key). */

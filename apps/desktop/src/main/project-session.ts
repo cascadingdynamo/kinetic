@@ -146,6 +146,18 @@ export function prefsOf(json: unknown): Record<string, unknown> | undefined {
 }
 
 /** Relative asset paths (posix style) the project lists, for deciding which file events matter. */
+/** The audio assets' checked files, by id. */
+function audioFilesOf(loaded: LoadedProject): Map<string, string> {
+  const out = new Map<string, string>();
+  const declared = (loaded.json as { assets?: unknown } | null)?.assets;
+  for (const a of Array.isArray(declared) ? declared : []) {
+    const { id, type } = (a ?? {}) as { id?: unknown; type?: unknown };
+    const file = typeof id === "string" ? loaded.assetFiles.get(id) : undefined;
+    if (type === "audio" && file && typeof id === "string") out.set(id, file);
+  }
+  return out;
+}
+
 function assetPaths(json: unknown): string[] {
   const assets = (json as { assets?: unknown } | null)?.assets;
   if (!Array.isArray(assets)) return [];
@@ -170,6 +182,9 @@ export class ProjectSession {
   private running = false;
   private assets = new Set<string>();
   private problems: Problem[] = [];
+  /** The audio assets' files, by asset id, as the last readable project.json declared them
+      (inside the folder: `loadProjectFolder` checked them). */
+  private audioFiles = new Map<string, string>();
   private send: (p: ProjectPayload) => void = () => {};
   /** The app's own writes to project.json that have finished (`noteWrite`); see `ProjectPayload.writes`. */
   private writes = 0;
@@ -253,7 +268,22 @@ export class ProjectSession {
   private remember(loaded: LoadedProject): void {
     this.problems = loaded.problems;
     // A broken project.json keeps the asset list we had.
-    if (loaded.json !== null) this.assets = new Set(assetPaths(loaded.json));
+    if (loaded.json !== null) {
+      this.assets = new Set(assetPaths(loaded.json));
+      this.audioFiles = audioFilesOf(loaded);
+    }
+  }
+
+  /** An audio asset's bytes (a sound's waveform, Task 39), or null when the open project has no
+      such audio asset or its file can't be read. */
+  async audioBytes(id: unknown): Promise<Uint8Array | null> {
+    const file = typeof id === "string" ? this.audioFiles.get(id) : undefined;
+    if (!file) return null;
+    try {
+      return new Uint8Array(await ioOf(this.io).readFile(file));
+    } catch {
+      return null;
+    }
   }
 
   /** Starts the folder watch. Returns the error when the OS refuses (unreadable subfolder, limit). */

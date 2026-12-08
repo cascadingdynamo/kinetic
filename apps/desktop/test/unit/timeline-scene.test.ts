@@ -76,6 +76,30 @@ describe("the Timeline's scene", () => {
     expect(b?.group).toBeUndefined();
   });
 
+  it("gives an audio clip its sound: the asset and the content frames its drawn box shows (Task 39)", () => {
+    const doc = timelineDoc() as unknown as { tracks: { clips: Record<string, unknown>[] }[] };
+    const whole = sceneOf(doc, { view: view(4), width: 2000, height: 600 });
+    expect(whole.clips.find((c) => c.id === "s")?.sound).toEqual({ asset: "snd", from: 0, to: 40 });
+    // a visual clip has none
+    expect(whole.clips.find((c) => c.id === "a")?.sound).toBeUndefined();
+    // offset 15: its content starts 15 frames into the file (a new document: models are cached)
+    const offsetDoc = () => {
+      const d = timelineDoc() as unknown as typeof doc;
+      for (const t of d.tracks) for (const c of t.clips) if (c.id === "s") c.offset = 15;
+      return d;
+    };
+    const off = sceneOf(offsetDoc(), { view: view(4), width: 2000, height: 600 });
+    expect(off.clips.find((c) => c.id === "s")?.sound).toEqual({ asset: "snd", from: 15, to: 55 });
+    // scrolled so the clip's start is cut off: the drawn box shows from that frame on
+    const cut = sceneOf(offsetDoc(), { view: view(4, -200), width: 2000, height: 600 });
+    const from = (200 - OVERSCAN_PX) / 4;
+    expect(cut.clips.find((c) => c.id === "s")?.sound).toEqual({
+      asset: "snd",
+      from: 15 + from,
+      to: 55,
+    });
+  });
+
   it("pointing at a grouped clip rings its group's other clips, not itself or other groups", () => {
     const clips = [
       { id: "a", group: "g" },

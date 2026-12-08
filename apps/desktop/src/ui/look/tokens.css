@@ -137,6 +137,8 @@
   --k-tlclip-hatch-line: color-mix(in oklab, var(--k-bg) 55%, transparent);
   /* an off clip's name: a step below the text, so it keeps 4.5:1 where a hatch line crosses it */
   --k-tlclip-off-name: color-mix(in oklab, var(--k-text) 70%, var(--k-dim));
+  /* an audio clip's waveform (Task 39): the secondary text colour, as the diamonds */
+  --k-tlclip-wave: var(--k-dim);
   /* the other clips of a pointed-at clip's group: a ring the selection's accent ring outranks */
   --k-shadow-tlclip-mate: inset 0 0 0 var(--k-line-w) var(--k-text);
   /* the dock (the Quiet look): a ring inside each group, a line under each tab strip, the
@@ -323,6 +325,8 @@
     transparent var(--k-line-w-strong) var(--k-tlclip-hatch-gap)
   );
   --k-tlclip-group-gap: 4px; /* the group badge's slot after the clip's name label */
+  --k-tlclip-wave-gap: 3px; /* an audio clip's waveform: from under the name to this far above
+                               the clip's bottom edge */
   --k-tlclip-keys-top: 15px; /* the diamonds' row from the clip's top: their centre is 24 px into
      the lane, the scene's TIMELINE_DIMS.keyRow */
   --k-play-btn: 34px; /* the transport's play button, a step up from icon buttons */

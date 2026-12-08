@@ -54,6 +54,9 @@ export interface DrawnClip {
   readonly grouped: boolean;
   /** Its group's id, while the group has two or more clips (pointing at it rings the others). */
   readonly group?: string;
+  /** An audio clip's sound (Task 39): its asset, and the content frames (fractional: drawing
+      only) its drawn box shows, from its left to its right. */
+  readonly sound?: { readonly asset: string; readonly from: number; readonly to: number };
   readonly selected: boolean;
   /** On a locked track. */
   readonly locked: boolean;
@@ -163,6 +166,16 @@ export function timelineScene(o: SceneInput): Scene {
       enabled: c.enabled,
       grouped,
       ...(grouped && c.group !== undefined ? { group: c.group } : {}),
+      ...(c.sound
+        ? {
+            sound: {
+              asset: c.sound.asset,
+              // a clip widened to its least width shows no more than its own frames
+              from: c.sound.offset + Math.max(0, (x - x0) / framesPx(view, 1)),
+              to: c.sound.offset + Math.min(c.end - c.from, (x + w - x0) / framesPx(view, 1)),
+            },
+          }
+        : {}),
       selected: o.selected.has(c.id),
       locked: t?.locked === true,
       x,

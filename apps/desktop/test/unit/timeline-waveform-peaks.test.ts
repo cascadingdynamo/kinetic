@@ -1,0 +1,85 @@
+/**
+ * Waveform peaks (plan Task 39, #58): one byte per bucket, the loudest sample of any channel in
+ * it, folded in slices that give the page back between them; the cache file's format; and which
+ * buckets a clip shows (its content time, `frame - from + offset`, at the project's fps).
+ */
+import { describe, expect, it } from "vitest";
+import {
+  clipBuckets,
+  foldPeaks,
+  PEAKS_PER_SECOND,
+  readPeaksFile,
+  wavePoints,
+  writePeaksFile,
+} from "../../src/ui/panels/timeline/waveform/peaks.js";
+
+const tone = (n: number, f: (i: number) => number) =>
+  Float32Array.from({ length: n }, (_, i) => f(i));
+
+describe("folding samples into peaks", () => {
+  it("each bucket holds the loudest sample of any channel, as 0 to 255", async () => {
+    // 1000 samples a second: 10 samples a bucket at 100 buckets a second
+    const left = tone(30, (i) => (i < 10 ? 0.5 : i < 20 ? -1 : 0));
+    const right = tone(30, (i) => (i < 10 ? -0.25 : 0));
+    const p = await foldPeaks([left, right], 1000);
+    expect([...p.peaks]).toEqual([128, 255, 0]);
+    expect(p.perSecond).toBe(PEAKS_PER_SECOND);
+  });
+
+  it("gives the page back between slices and equals the one-pass result", async () => {
+    const long = tone(200_000, (i) => Math.sin(i / 50) * ((i % 7000) / 7000));
+    let yields = 0;
+    const sliced = await foldPeaks([long], 48_000, {
+      slice: 10_000,
+      pause: () => {
+        yields++;
+        return Promise.resolve();
+      },
+    });
+    expect(yields).toBeGreaterThanOrEqual(19);
+    const whole = await foldPeaks([long], 48_000, { slice: 1e9, pause: () => Promise.resolve() });
+    expect([...sliced.peaks]).toEqual([...whole.peaks]);
+    // 200 000 samples at 48 kHz: 4.17 s, 417 buckets (the last one partly filled)
+    expect(sliced.peaks.length).toBe(Math.ceil((200_000 / 48_000) * PEAKS_PER_SECOND));
+  });
+
+  it("no samples: no peaks", async () => {
+    expect((await foldPeaks([], 48_000)).peaks.length).toBe(0);
+  });
+});
+
+describe("the cache file", () => {
+  it("reads back what it wrote", () => {
+    const peaks = { perSecond: 100, peaks: Uint8Array.from([0, 10, 255, 3]) };
+    const back = readPeaksFile(writePeaksFile(peaks));
+    expect(back?.perSecond).toBe(100);
+    expect([...(back?.peaks ?? [])]).toEqual([0, 10, 255, 3]);
+  });
+
+  it("a file that isn't one (wrong header, cut short) reads as none", () => {
+    const good = writePeaksFile({ perSecond: 100, peaks: Uint8Array.from([1, 2, 3]) });
+    const bad = good.slice();
+    bad[0] = 0;
+    expect(readPeaksFile(bad)).toBeNull();
+    expect(readPeaksFile(good.slice(0, good.length - 1))).toBeNull();
+    expect(readPeaksFile(new Uint8Array(0))).toBeNull();
+  });
+});
+
+describe("a clip's buckets", () => {
+  it("follow the clip's content time: offset frames in, at the project's fps", () => {
+    // 30 fps, 100 buckets a second: a frame is 3.33 buckets
+    expect(clipBuckets({ offset: 0, duration: 30 }, 30, 100)).toEqual({ from: 0, to: 100 });
+    expect(clipBuckets({ offset: 15, duration: 30 }, 30, 100)).toEqual({ from: 50, to: 150 });
+    expect(clipBuckets({ duration: 3 }, 25, 100)).toEqual({ from: 0, to: 12 });
+  });
+
+  it("one height per drawn column, the loudest bucket under it; past the file's end, silence", () => {
+    const peaks = { perSecond: 100, peaks: Uint8Array.from([0, 255, 0, 51, 0, 0]) };
+    // six buckets over three columns: two each
+    expect(wavePoints(peaks, { from: 0, to: 6 }, 3)).toEqual([1, 0.2, 0]);
+    // the clip runs past the file's end: those columns are silent
+    expect(wavePoints(peaks, { from: 4, to: 10 }, 3)).toEqual([0, 0, 0]);
+    expect(wavePoints(peaks, { from: 0, to: 6 }, 0)).toEqual([]);
+  });
+});

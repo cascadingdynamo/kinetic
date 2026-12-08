@@ -82,6 +82,7 @@ import { setTrackFlag } from "./track-toggles.js";
 import { useLanesPointer } from "./use-lanes-pointer.js";
 import { useTimelineModel } from "./use-model.js";
 import { setTimelineViewport } from "./viewport-handle.js";
+import { useWave } from "./waveform/use-wave.js";
 
 /** The zoom's limits, in pixels a frame: out to the whole length (fit; before the box is measured,
     a whole hour of 60 fps in 2000 px), in to 64 px a frame. */
@@ -423,6 +424,8 @@ const Clip = memo(function Clip({
   const now = useStore((s) =>
     c.keys.some((k) => k.frame === s.playback.frame) ? s.playback.frame : null,
   );
+  // an audio clip's waveform (Task 39); none for a visual clip
+  const wave = useWave(c.sound, c.w, fps);
   return (
     <TimelineClip
       id={c.id}
@@ -450,6 +453,7 @@ const Clip = memo(function Clip({
       tint={c.label}
       grouped={c.grouped}
       mate={mate}
+      wave={wave}
       onHover={onHover}
       keys={c.keys}
       now={now}

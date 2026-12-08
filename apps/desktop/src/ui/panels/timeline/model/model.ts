@@ -57,6 +57,9 @@ export interface ClipBox {
   readonly rows: readonly (readonly string[])[];
   /** Its keys inside it (from ≤ frame < end), by frame then row. Keys outside draw nothing. */
   readonly keys: readonly KeyMark[];
+  /** An audio clip's sound (Task 39): its asset and how many frames into it the clip starts
+      (`offset`, the engine's content time). */
+  readonly sound?: { readonly asset: string; readonly offset: number };
 }
 
 export interface TrackBox {
@@ -241,6 +244,14 @@ function buildTrack(
       from: c.from,
       end,
       ...k,
+      ...(t.kind === "audio" && text(c.asset)
+        ? {
+            sound: {
+              asset: c.asset as string,
+              offset: Number.isInteger(c.offset) ? (c.offset as number) : 0,
+            },
+          }
+        : {}),
     };
     clips.set(c.id, box);
     boxOf.set(c, box);

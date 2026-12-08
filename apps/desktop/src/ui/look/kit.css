@@ -1894,6 +1894,25 @@ textarea {
 .k-tlclip--mate:not(.k-tlclip--selected) .k-tlclip-body {
   box-shadow: var(--k-shadow-tlclip-mate);
 }
+/* an audio clip's waveform (Task 39): in the diamonds' row (an audio clip has no keys),
+   stretched across the clip, around a centre line that alone marks a file with no sound */
+.k-tlclip-wave {
+  position: absolute;
+  top: var(--k-tlclip-keys-top);
+  left: 0;
+  width: 100%;
+  height: calc(100% - var(--k-tlclip-keys-top) - var(--k-tlclip-wave-gap));
+  overflow: visible;
+  pointer-events: none;
+}
+.k-tlclip-wave-mid {
+  stroke: var(--k-tlclip-wave);
+  stroke-width: var(--k-line-w);
+  vector-effect: non-scaling-stroke;
+}
+.k-tlclip-wave-shape {
+  fill: var(--k-tlclip-wave);
+}
 .k-tlclip-keys {
   position: absolute;
   top: var(--k-tlclip-keys-top);

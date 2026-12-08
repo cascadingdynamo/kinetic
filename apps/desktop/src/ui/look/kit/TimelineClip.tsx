@@ -56,6 +56,10 @@ export interface TimelineClipProps {
   /** The pointer came onto this clip (its id) or left it (null). Keep it the same function
       between renders, or every clip draws again. */
   onHover?: (id: string | null) => void;
+  /** An audio clip's waveform (Task 39): one height per column, 0 to 1, across the clip, drawn
+      under the name around a centre line (all 0: a flat line, a file with no sound to show).
+      None while it is being made. */
+  wave?: readonly number[] | undefined;
   /** A colour label's hue name (`--k-label-<tint>`): the body is tinted with it. */
   tint?: string | undefined;
   keys: readonly TimelineClipKey[];
@@ -83,6 +87,7 @@ export const TimelineClip = memo(function TimelineClip({
   grouped = false,
   mate = false,
   onHover,
+  wave,
 }: TimelineClipProps) {
   const cls = `k-tlclip${selected ? " k-tlclip--selected" : ""}${enabled ? "" : " k-tlclip--off"}${tint ? ` k-tlclip--tint-${tint}` : ""}${mate ? " k-tlclip--mate" : ""}`;
   return (
@@ -117,6 +122,7 @@ export const TimelineClip = memo(function TimelineClip({
               {grouped && <LinkIcon size="xs" />}
             </span>
           </span>
+          {wave && <Wave heights={wave} />}
           {keys.length > 0 && (
             <span className="k-tlclip-keys" aria-hidden="true">
               {keys.map((k) => (
@@ -139,3 +145,26 @@ export const TimelineClip = memo(function TimelineClip({
     </div>
   );
 });
+
+const n = (v: number) => String(Math.round(v * 1000) / 1000);
+
+/** A waveform: tops left to right, bottoms back, around a centre line; a viewBox one unit a
+    column and two high, stretched to the clip by its CSS. */
+function Wave({ heights }: { heights: readonly number[] }) {
+  const cols = heights.length;
+  const tops = heights.map((h, i) => `${n(i + 0.5)} ${n(1 - h)}`);
+  const bottoms = heights.map((h, i) => `${n(i + 0.5)} ${n(1 + h)}`).reverse();
+  const d = cols > 0 ? `M${[...tops, ...bottoms].join("L")}Z` : "";
+  return (
+    <svg
+      className="k-tlclip-wave"
+      aria-hidden="true"
+      focusable="false"
+      viewBox={`0 0 ${Math.max(1, cols)} 2`}
+      preserveAspectRatio="none"
+    >
+      <path className="k-tlclip-wave-mid" d={`M0 1H${Math.max(1, cols)}`} />
+      {heights.some((h) => h > 0) && <path className="k-tlclip-wave-shape" d={d} />}
+    </svg>
+  );
+}
