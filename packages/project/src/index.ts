@@ -61,7 +61,7 @@ export {
   muteTargetOf,
   sameTarget,
 } from "./muted.js";
-export { registryOf } from "./operations/clips.js";
+export { lockedTrackOfRefusal, registryOf } from "./operations/clips.js";
 export {
   type AddAssetPayload,
   type AddClipPayload,

@@ -49,6 +49,9 @@ vi.mock("../../src/ui/output/status.js", () => ({
 vi.mock("../../src/ui/settings/restart-status.js", () => ({
   registerRestartStatus: step("registerRestartStatus"),
 }));
+vi.mock("../../src/ui/solo-status.js", () => ({
+  registerSoloStatus: step("registerSoloStatus"),
+}));
 vi.mock("../../src/ui/commands/registry.js", () => ({
   installKeyHandler: step("installKeyHandler"),
 }));
@@ -165,12 +168,14 @@ describe("core start (before any extension)", () => {
       "registerTimelineCommands",
       "registerOutputStatus",
       "registerRestartStatus",
+      "registerSoloStatus",
       "registerBuiltInCheckSources",
     ]);
     calls.length = 0;
     stop();
     expect(calls).toEqual([
       "off registerBuiltInCheckSources",
+      "off registerSoloStatus",
       "off registerRestartStatus",
       "off registerOutputStatus",
       "off registerTimelineCommands",

@@ -11,6 +11,17 @@ export function frameX(v: View, frame: number): number {
   return screenOf(v, { x: frame, y: 0 }).x;
 }
 
+/**
+ * Where to put the middle of a line `width` px wide drawn at `x` through the lanes (the playhead):
+ * at the lanes' left edge (x from 0 to half its width) it is moved in to half its width, so it is
+ * seen whole rather than cut in half by the edge (owner, #301: frame 0's line 1 px off the ruler's
+ * mark). Further left it is the frame off screen and stays there; anywhere else it is `x`.
+ */
+export function lineX(x: number, width: number): number {
+  const half = width / 2;
+  return x >= 0 && x < half ? half : x;
+}
+
 /** How wide `frames` frames are, in pixels. */
 export function framesPx(v: View, frames: number): number {
   return frames * v.scale;

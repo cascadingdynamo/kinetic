@@ -78,13 +78,46 @@
   white-space: nowrap;
   font-size: var(--k-text-sm);
 }
-/* hide, solo and lock (#55): held while empty, so the toggles arrive without a move */
+/* a track the Preview doesn't draw or play (hidden, muted, another track soloed): a dim name,
+   the same box */
+.k-tl-head[data-shown="off"] .k-tl-name {
+  color: var(--k-faint);
+}
+/* hide (or mute), solo and lock (#55): each toggle in a fixed slot, so on and off move nothing */
 .k-tl-slot {
+  position: relative;
   display: inline-grid;
   flex: none;
   place-items: center;
   width: var(--k-tl-slot);
   height: var(--k-tl-slot);
+}
+/* the lock as the cause: the focus ring's look over the lock toggle, fading out once; it is
+   taken away after LOCK_CUE_MS (lock-cue.ts) */
+.k-tl-cue {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--k-radius);
+  outline: var(--k-focus);
+  pointer-events: none;
+  opacity: 0;
+  animation: k-tl-cue calc(var(--k-dur) * 4) var(--k-ease);
+}
+/* reduced motion drops the fade, not the information: the outline shows still until it goes */
+@media (prefers-reduced-motion: reduce) {
+  .k-tl-cue {
+    animation: none;
+    opacity: 1;
+  }
+}
+@keyframes k-tl-cue {
+  0%,
+  50% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
 }
 /* the lanes: the kit Viewport's surface (it clips, takes the gestures, keeps a vertical touch
    scroll the page's); this places it in the grid */
@@ -101,6 +134,18 @@
   translate: calc(var(--k-tl-x) * var(--k-geom-px) - 50%) 0;
   will-change: translate;
   background: var(--k-accent);
+  pointer-events: none;
+}
+/* where the project ends (#301): a faint line through the lanes, under the clips, so the room
+   after it reads as room; the playhead's own line stays the one that stands out */
+.k-tl-end {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--k-tl-x) * var(--k-geom-px));
+  width: var(--k-line-w);
+  translate: -50% 0;
+  background: var(--k-line-strong);
   pointer-events: none;
 }
 /* T3 A: where the pointer asked the dragged clip to go, while it landed elsewhere (the legal

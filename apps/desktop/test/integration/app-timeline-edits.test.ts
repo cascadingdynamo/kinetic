@@ -8,9 +8,12 @@
  * clip changes it while it lasts, and the lanes hold still (release fix C1); so do keys, an outside
  * save and Delete that change it, until Zoom to Fit (re-review I1). Set KINETIC_SHOTS_DIR
  * to save timeline-tail.png, timeline-drag-past-end.png, timeline-dropped-past-end.png and
- * timeline-frame0-zoomed.png there.
+ * timeline-frame0-zoomed.png there, track-toggles-off.png and track-toggles-on.png (the
+ * track headers before and after Hide, Lock and Solo, #55), solo-headers.png and
+ * solo-status-bar.png (a soloed track: the others' plain eyes and dim names, the status bar's badge) and
+ * timeline-frame0-end.png (the playhead's line at frame 0 and the project's end, #301).
  */
-import { writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { copyExample } from "../helpers/example.js";
@@ -112,15 +115,27 @@ async function drag(
   await a.settle();
 }
 
+/** A header toggle's aria-pressed ("true" or "false"). */
+const pressed = (track: string, toggle: string) =>
+  `document.querySelector('${TL} .k-tl-head[data-track="${track}"] [data-toggle="${toggle}"]').getAttribute("aria-pressed")`;
+
+/** Saves the element's picture to KINETIC_SHOTS_DIR as `name`, when it is set. */
+async function shotOf(a: AppHarness, sel: string, name: string) {
+  if (!SHOTS) return;
+  const r = await box(a, sel);
+  writeFileSync(join(SHOTS, name), await a.capture({ x: r.x, y: r.y, width: r.w, height: r.h }));
+}
+
 const clipOf = (a: AppHarness, track: number, i: number) =>
   a.ui(`${DOC}.tracks[${track}].clips[${i}]`) as Promise<{
     id: string;
     from: number;
     duration: number;
   }>;
-/** Undo, once the change is on disk (Undo waits for the write in flight: `canUndo`, history.ts). */
-async function undo(a: AppHarness): Promise<void> {
-  await a.whenSettled();
+/** Undo, once the change is on disk (Undo waits for the write in flight: `canUndo`, history.ts).
+    `boundMs` is the wait's bound when more than one write may still be queued (whenSettled's). */
+async function undo(a: AppHarness, boundMs?: number): Promise<void> {
+  await a.whenSettled(boundMs);
   await a.ui("window.__kineticTest.api.runCommand('app.undo').then(() => 0)");
 }
 
@@ -427,12 +442,285 @@ describe("Timeline edits", () => {
     same((await shownBoxes()).d, fitted.d);
   });
 
-  it("shows a locked track's padlock whole, inside its header", async () => {
+  it("shows a locked track's lock toggle whole, inside its header, pressed", async () => {
     const a = await open();
     const head = await box(a, `${TL} .k-tl-head[data-track="held"]`);
-    const lock = await box(a, `${TL} .k-tl-head[data-track="held"] .k-badge`);
+    const lock = await box(a, `${TL} .k-tl-head[data-track="held"] [data-toggle="lock"]`);
     expect(lock.w).toBeGreaterThan(0);
     expect(lock.x + lock.w).toBeLessThanOrEqual(head.x + head.w);
+    expect(await a.ui(`${pressed("held", "lock")}`)).toBe("true");
+  });
+
+  /**
+   * Hide and Lock are a project write each and Solo a `.kinetic/prefs.json` write; the open's own
+   * writes (state, the magnet's setting) may still be queued behind them, and the two Undos are two
+   * more project writes. In the slow-disk mode each takes PROJECT_WRITE_STEPS slowed steps, so the
+   * waits for them, and the test's bound, grow with them (0 extra on a normal disk).
+   */
+  it("hide and lock are one entry each, saved in project.json; Undo takes each back; nothing moves (#55)", {
+    timeout: INTEGRATION_TIMEOUT_MS + slowWritesMs(8, Number(process.env.KINETIC_SLOW_IO || 0)),
+  }, async () => {
+    const a = await open();
+    const slow = await a.slowIoMs();
+    const heads = () =>
+      a.ui(`[...document.querySelectorAll('${TL} .k-tl-head .k-tl-name, ${TL} .k-tl-head [data-toggle]')]
+        .map((e) => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].join(); })`);
+    const before = await heads();
+    await shotOf(a, `${TL} .k-tl-heads`, "track-toggles-off.png");
+    const n0 = (await a.ui(ENTRIES)) as number;
+    await clickOn(a, `${TL} .k-tl-head[data-track="over"] [data-toggle="hide"]`);
+    await a.waitFor(`${pressed("over", "hide")} === "true"`);
+    await clickOn(a, `${TL} .k-tl-head[data-track="main"] [data-toggle="lock"]`);
+    await a.waitFor(`${pressed("main", "lock")} === "true"`);
+    await clickOn(a, `${TL} .k-tl-head[data-track="main"] [data-toggle="solo"]`);
+    await a.waitFor(`${pressed("main", "solo")} === "true"`);
+    await a.settle();
+    await shotOf(a, `${TL} .k-tl-heads`, "track-toggles-on.png");
+    expect(await heads()).toEqual(before);
+    // each entry lands with main's answer, after its toggle shows pressed: count once written
+    // the toggles' writes are done: up to two of the open's, hide's, lock's and solo's
+    await a.whenSettled(INPUT_WAIT_MS + slowWritesMs(5, slow));
+    expect(await a.ui(ENTRIES)).toBe(n0 + 2);
+    const on = JSON.parse(readFileSync(join(projectDir, "project.json"), "utf8"));
+    expect(on.tracks[1].hidden).toBe(true);
+    expect(on.tracks[0].locked).toBe(true);
+    // the hidden track's name dims: the Preview doesn't draw it
+    expect(
+      await a.ui(`document.querySelector('${TL} .k-tl-head[data-track="over"]').dataset.shown`),
+    ).toBe("off");
+    await undo(a);
+    await a.waitFor(`${pressed("main", "lock")} === "false"`);
+    await undo(a, INPUT_WAIT_MS + slowWritesMs(1, slow)); // after the first undo's write
+    await a.waitFor(`${pressed("over", "hide")} === "false"`);
+    await a.whenSettled(INPUT_WAIT_MS + slowWritesMs(1, slow)); // the second undo's write is done
+    const off = JSON.parse(readFileSync(join(projectDir, "project.json"), "utf8"));
+    expect(off.tracks[1].hidden).toBeUndefined();
+    expect(off.tracks[0].locked).toBeUndefined();
+    expect(await heads()).toEqual(before);
+  });
+
+  it("solo is this computer's view: in .kinetic/prefs.json, never project.json or the history (#55)", async () => {
+    const a = await open();
+    const disk = () => readFileSync(join(projectDir, "project.json"), "utf8");
+    await a.whenSettled(); // nothing of the open is still writing
+    const was = disk();
+    const n0 = (await a.ui(ENTRIES)) as number;
+    await clickOn(a, `${TL} .k-tl-head[data-track="main"] [data-toggle="solo"]`);
+    await a.waitFor(`${pressed("main", "solo")} === "true"`);
+    await a.whenSettled(); // the setting's write is done
+    const prefs = readFileSync(join(projectDir, ".kinetic", "prefs.json"), "utf8");
+    expect(JSON.parse(prefs)).toMatchObject({ values: { "kinetic.timeline.solo": ["main"] } });
+    expect(disk()).toBe(was);
+    expect(await a.ui(ENTRIES)).toBe(n0);
+    // the other visual tracks dim: the Preview draws only the soloed one
+    expect(
+      await a.ui(`document.querySelector('${TL} .k-tl-head[data-track="over"]').dataset.shown`),
+    ).toBe("off");
+    expect(
+      await a.ui(`document.querySelector('${TL} .k-tl-head[data-track="main"]').dataset.shown`),
+    ).toBeUndefined();
+    await clickOn(a, `${TL} .k-tl-head[data-track="main"] [data-toggle="solo"]`);
+    await a.waitFor(`${pressed("main", "solo")} === "false"`);
+    await a.whenSettled();
+    expect(disk()).toBe(was);
+  });
+
+  it("solo shows in the status bar with the Timeline closed and after a relaunch; its click turns solo off (#55)", async () => {
+    const a = await open();
+    const SOLO = '.k-statusbar [data-status="solo"]';
+    // its slot is there with nothing soloed: the badge coming moves nothing
+    expect(await a.ui(`!!document.querySelector('${SOLO}')`)).toBe(true);
+    expect(await a.ui(`!!document.querySelector('${SOLO} [data-badge="solo"]')`)).toBe(false);
+    const slot = await box(a, SOLO);
+    await clickOn(a, `${TL} .k-tl-head[data-track="main"] [data-toggle="solo"]`);
+    await a.waitFor(`!!document.querySelector('${SOLO} [data-badge="solo"]')`);
+    await a.whenSettled();
+    expect(await box(a, SOLO)).toEqual(slot);
+    const said = `document.querySelector('${SOLO} button').getAttribute("aria-label")`;
+    // its words: the per-kind rule, and what the click does (solo has no undo)
+    expect(await a.ui(said)).toBe(
+      "Solo changes the Preview only; exports include every track. Click to end solo",
+    );
+    expect(await a.ui(`document.querySelector('${SOLO} .k-badge-count').textContent`)).toBe("1");
+    // the other visual tracks: a dim name and the header's description say why; their Hide
+    // Track shows only their own flag, a plain eye, unpressed (review R-I1: a struck eye
+    // invited a click that hides the track in the export too)
+    const over = `${TL} .k-tl-head[data-track="over"]`;
+    const overIcon = `document.querySelector('${over} [data-toggle="hide"]').dataset.icon`;
+    expect(await a.ui(overIcon)).toBe("on");
+    expect(await a.ui(pressed("over", "hide"))).toBe("false");
+    expect(await a.ui(`document.querySelector('${over}').dataset.shown`)).toBe("off");
+    expect(
+      await a.ui(`document.getElementById(document.querySelector('${over}')
+        .getAttribute("aria-describedby")).textContent`),
+    ).toBe("Not drawn in the Preview: Main is soloed");
+    await shotOf(a, `${TL}`, "solo-headers.png");
+    await shotOf(a, ".k-statusbar", "solo-status-bar.png");
+    // its click does what it says: hides Over, in project.json, and only then strikes the eye
+    await clickOn(a, `${over} [data-toggle="hide"]`);
+    await a.waitFor(`${pressed("over", "hide")} === "true"`);
+    expect(await a.ui(overIcon)).toBe("off");
+    await a.whenSettled(); // the hide's write is done
+    expect(
+      JSON.parse(readFileSync(join(projectDir, "project.json"), "utf8")).tracks[1].hidden,
+    ).toBe(true);
+    // the Timeline closed: the badge stays (the Preview still shows only Main)
+    await a.ui(`window.__kineticLayout.closePanel("timeline"); 0`);
+    await a.waitFor(`!document.querySelector('${TL}')`);
+    expect(await a.ui(`!!document.querySelector('${SOLO} [data-badge="solo"]')`)).toBe(true);
+    // a relaunch: solo is kept in .kinetic/prefs.json, and so is the badge
+    await a.whenSettled();
+    await a.quit();
+    apps.splice(apps.indexOf(a), 1);
+    const b = await launchApp({ size: [1280, 800], folder: projectDir });
+    apps.push(b);
+    await vi.waitFor(async () => expect(await b.ui(`!!${STORE}.project`)).toBe(true), {
+      timeout: OPEN_WAIT_MS,
+    });
+    await b.waitFor(`!!document.querySelector('${SOLO} [data-badge="solo"]')`);
+    // its click runs Turn Off Solo: the badge goes, prefs.json keeps no solo
+    await clickOn(b, `${SOLO} button`);
+    await b.waitFor(`!document.querySelector('${SOLO} [data-badge="solo"]')`);
+    await b.whenSettled();
+    const prefs = join(projectDir, ".kinetic", "prefs.json");
+    const values = existsSync(prefs)
+      ? (JSON.parse(readFileSync(prefs, "utf8")) as { values?: Record<string, unknown> }).values
+      : undefined;
+    expect(values?.["kinetic.timeline.solo"]).toBeUndefined();
+  });
+
+  it("hide and mute show a plain eye or speaker while off, struck through only while on (#55)", async () => {
+    const a = await open();
+    const icon = (track: string) =>
+      a.ui(
+        `document.querySelector('${TL} .k-tl-head[data-track="${track}"] [data-toggle="hide"]').dataset.icon`,
+      );
+    expect(await icon("over")).toBe("on");
+    await clickOn(a, `${TL} .k-tl-head[data-track="over"] [data-toggle="hide"]`);
+    await a.waitFor(`${pressed("over", "hide")} === "true"`);
+    expect(await icon("over")).toBe("off");
+  });
+
+  it("at frame 0 the playhead's line is whole inside the lanes; a faint line marks the project's end (#301)", async () => {
+    const a = await open();
+    await a.ui("window.__kineticTest.api.runCommand('playback.start').then(() => 0)");
+    await a.waitFor(`${STORE}.playback.frame === 0`);
+    await a.settle();
+    const lanes = await box(a, `${TL} .k-tl-lanes`);
+    const line = await box(a, `${TL} [data-playhead]`);
+    // the whole line in the lanes, its middle 1 px in (it is 2 px wide)
+    expect(line.x).toBeGreaterThanOrEqual(lanes.x);
+    expect(line.x + line.w / 2 - lanes.x).toBeCloseTo(1, 1);
+    // the end: at the project's length (90, b's end), where b's right edge is
+    const end = await box(a, `${TL} [data-project-end]`);
+    expect(
+      await a.ui(`document.querySelector('${TL} [data-project-end]').dataset.projectEnd`),
+    ).toBe("90");
+    const b = await box(a, `${TL} [data-clip="b"]`);
+    expect(Math.abs(end.x + end.w / 2 - (b.x + b.w))).toBeLessThanOrEqual(1);
+    // faint: not the playhead's accent
+    expect(
+      await a.ui(`getComputedStyle(document.querySelector('${TL} [data-project-end]')).backgroundColor !==
+        getComputedStyle(document.querySelector('${TL} [data-playhead]')).backgroundColor`),
+    ).toBe(true);
+    await shotOf(a, `${TL}`, "timeline-frame0-end.png");
+  });
+
+  it("a locked track's clip refuses Delete and a nudge: the toast names the track and the lock, the lock flashes (#55)", async () => {
+    const a = await open();
+    const before = (await a.ui(ENTRIES)) as number;
+    await clickOn(a, `${TL} .k-tl-head[data-track="main"] [data-toggle="lock"]`);
+    // the lock's own entry lands with main's answer, after the toggle shows pressed
+    await a.waitFor(`${ENTRIES} === ${before + 1}`);
+    expect(await a.ui(pressed("main", "lock"))).toBe("true");
+    const n0 = before + 1;
+    await clickOn(a, `${TL} [data-clip="b"]`);
+    press(a, "Delete");
+    await a.waitFor(`${BAD_TOASTS}.length > 0`);
+    const toasts = (await a.ui(BAD_TOASTS)) as string[];
+    expect(toasts.at(-1)).toMatch(/track “Main” is locked/);
+    expect(toasts.at(-1)).toMatch(/Turn off “Lock Track” on “Main”, then try again/);
+    expect(
+      await a.ui(`!!document.querySelector('${TL} .k-tl-head[data-track="main"] [data-cue-lock]')`),
+    ).toBe(true);
+    expect(await a.ui(`${DOC}.tracks[0].clips.map((c) => c.id)`)).toEqual(["a", "b"]);
+    expect(await a.ui(ENTRIES)).toBe(n0);
+  });
+
+  it("a drag of a locked track's clip moves nothing: outline, tinted lane, the lock flashes, one toast (#55)", async () => {
+    const a = await open();
+    const before = (await a.ui(ENTRIES)) as number;
+    await clickOn(a, `${TL} .k-tl-head[data-track="main"] [data-toggle="lock"]`);
+    // the lock's own entry lands with main's answer, after the toggle shows pressed
+    await a.waitFor(`${ENTRIES} === ${before + 1}`);
+    expect(await a.ui(pressed("main", "lock"))).toBe("true");
+    const n0 = before + 1;
+    // every cue the header shows (each is a new number), for the one-cue-per-gesture check
+    await a.ui(`(() => { window.__lockCues = new Set();
+      const seen = () => document.querySelectorAll('${TL} [data-cue-lock]')
+        .forEach((e) => window.__lockCues.add(e.dataset.cueLock));
+      new MutationObserver(seen).observe(document.querySelector('${TL}'),
+        { subtree: true, childList: true, attributes: true }); return 0; })()`);
+    const b = await box(a, `${TL} [data-clip="b"]`);
+    const c: [number, number] = [b.x + b.w / 2, b.y + b.h / 2];
+    let during = { ghost: false, refused: false, cue: false, from: -1 };
+    await drag(a, c, [c[0] + 60, c[1]], async () => {
+      during = (await a.ui(`({
+        ghost: !!document.querySelector('${TL} .k-tl-ghost'),
+        refused: !!document.querySelector('${TL} .k-tllane--refused'),
+        cue: !!document.querySelector('${TL} .k-tl-head[data-track="main"] [data-cue-lock]'),
+        from: ${DOC}.tracks[0].clips[1].from,
+      })`)) as typeof during;
+    });
+    expect(during).toEqual({ ghost: true, refused: true, cue: true, from: 60 });
+    await a.waitFor(`${BAD_TOASTS}.length > 0`);
+    expect(((await a.ui(BAD_TOASTS)) as string[]).length).toBe(1);
+    await a.whenSettled();
+    // one cue for one refused gesture: the release's refusal doesn't show it again
+    expect(await a.ui("window.__lockCues.size")).toBe(1);
+    expect((await clipOf(a, 0, 1)).from).toBe(60);
+    expect(await a.ui(ENTRIES)).toBe(n0);
+  });
+
+  it("under reduced motion the lock's outline shows still, without the fade, then goes (#55)", async () => {
+    const a = await open();
+    await a.reducedMotion(true);
+    // Held is locked but empty: a refused change needs Main locked
+    const before = (await a.ui(ENTRIES)) as number;
+    await clickOn(a, `${TL} .k-tl-head[data-track="main"] [data-toggle="lock"]`);
+    await a.waitFor(`${ENTRIES} === ${before + 1}`);
+    await clickOn(a, `${TL} [data-clip="b"]`);
+    press(a, "Delete");
+    const cue = `document.querySelector('${TL} .k-tl-head[data-track="main"] [data-cue-lock]')`;
+    await a.waitFor(`!!${cue}`);
+    expect(
+      await a.ui(`[getComputedStyle(${cue}).animationName, getComputedStyle(${cue}).opacity]`),
+    ).toEqual(["none", "1"]);
+    // it goes after LOCK_CUE_MS (1 s)
+    await a.waitFor(`!${cue}`, { label: "the lock's outline went" });
+  });
+
+  it("the toggles work from the keyboard and say their state: a group per track, pressed (#55)", async () => {
+    const a = await open();
+    const hide = `${TL} .k-tl-head[data-track="over"] [data-toggle="hide"]`;
+    expect(
+      await a.ui(`(() => { const g = document.querySelector('${TL} .k-tl-head[data-track="over"]');
+        return [g.getAttribute("role"), g.getAttribute("aria-label")]; })()`),
+    ).toEqual(["group", "Over"]);
+    expect(await a.ui(`document.querySelector('${hide}').getAttribute("aria-label")`)).toBe(
+      "Hide Track",
+    );
+    // Tab from the track above's Lock Track reaches it: the keyboard's focus, so Enter and Space
+    // press it (after a mouse click Space would play)
+    await a.ui(
+      `document.querySelector('${TL} .k-tl-head[data-track="main"] [data-toggle="lock"]').focus()`,
+    );
+    press(a, "Tab");
+    await a.waitFor(`document.activeElement === document.querySelector('${hide}')`);
+    press(a, "Enter");
+    await a.waitFor(`${pressed("over", "hide")} === "true"`);
+    press(a, "Space");
+    await a.waitFor(`${pressed("over", "hide")} === "false"`);
   });
 
   it("trims an edge by dragging it", async () => {

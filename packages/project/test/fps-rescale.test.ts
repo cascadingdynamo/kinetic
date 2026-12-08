@@ -273,7 +273,10 @@ describe("updateSettings and a locked track", () => {
       { type: "moveClip", payload: { clip: first, from: 500 } },
       testContext(),
     );
-    expect(r).toMatchObject({ problem: 'Track "Main" is locked. Unlock it to change its clips.' });
+    expect(r).toMatchObject({
+      problem:
+        'Track "Main" is locked, so its clips can\'t change. Ask the user before unlocking it.',
+    });
   });
 
   it("the same rate changes nothing but the settings", () => {

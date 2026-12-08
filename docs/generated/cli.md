@@ -18,6 +18,8 @@ Check a project: project.json, component code, props and assets.
 
 Builds the components and validates every clip's props against their schemas, the same way a render does, without drawing a frame. Problems are grouped by file, with `file:line:col` where known and the JSON path of the value otherwise. Warnings and suggestions do not fail the command. A suggestion (`literal-in-draw`) names a fixed color, drawn text or number in a component's `draw` that each clip could set if it were a prop.
 
+Tracks with a toggle on are listed after the problems as `note:` lines (a hidden track draws nothing and a muted one sounds nothing, in the Preview and the export; a locked track refuses every change to its clips), never as problems. JSON field: `tracks`, those tracks with `id`, `name`, `kind`, `locked` and `hidden` (visual) or `muted` (audio).
+
 | Argument | Required | Meaning |
 |---|---|---|
 | `<dir>` | yes | The project folder (holds project.json). |
@@ -38,7 +40,7 @@ kinetic inspect <dir> [--json]
 
 Summarize a project: settings, tracks, clips and every component's props.
 
-Clips are listed with `from` and `to` in frames (`to` is exclusive) and in seconds. Components include the built-ins and the project's own, each prop with its kind, unit, default, limits, whether it can be keyframed, and its title and description when the component gives them (JSON: `components.<Name>.props.<prop>` has `title`, `description` and `unit`; text mode prints the unit after the kind). This is the summary an AI agent reads before editing a project. JSON fields: `settings`, `tracks`, `components`.
+Clips are listed with `from` and `to` in frames (`to` is exclusive) and in seconds. Components include the built-ins and the project's own, each prop with its kind, unit, default, limits, whether it can be keyframed, and its title and description when the component gives them (JSON: `components.<Name>.props.<prop>` has `title`, `description` and `unit`; text mode prints the unit after the kind). This is the summary an AI agent reads before editing a project. Each track shows its toggles: `locked` (its clips refuse every change), and `hidden` on a visual track or `muted` on an audio one (not drawn or heard, in the Preview and the export); setTrackMeta changes them. Solo is the app's view on one computer and never shows here. JSON fields: `settings`, `tracks`, `components`.
 
 | Argument | Required | Meaning |
 |---|---|---|

@@ -22,10 +22,50 @@ export const timeline = {
     slot: "aria",
     note: "Accessible name of the Timeline's area of clips, one row per track.",
   },
-  "timeline.locked": {
-    text: "Locked",
+  "timeline.track.hide": {
+    text: "Hide Track",
+    slot: "button",
+    note: "Toggle button (an eye, struck through) in a visual track's header: on, the track is hidden, not drawn in the Preview or the export. Its tooltip and accessible name; on or off is said as pressed, not in these words. Undo takes it back.",
+  },
+  "timeline.track.mute": {
+    text: "Mute Track",
+    slot: "button",
+    note: "Toggle button (a speaker, crossed out) in an audio track's header, where a visual track has Hide Track: on, the track is not heard in the Preview or the export. Its tooltip and accessible name; on or off is said as pressed.",
+  },
+  "timeline.track.solo": {
+    text: "Solo Track",
+    slot: "button",
+    note: "Toggle button (headphones) in a track's header: on, the Preview draws (or plays) only the soloed tracks of that kind. This computer's view of the project only: the export and project.json never change. Its tooltip and accessible name; on or off is said as pressed.",
+  },
+  "timeline.track.lock": {
+    text: "Lock Track",
+    slot: "button",
+    note: "Toggle button (a padlock) in a track's header: on, the track's clips can't be changed by anyone, a person or an agent. Its tooltip and accessible name; on or off is said as pressed. Undo takes it back.",
+  },
+  "timeline.track.silenced.visual": {
+    text: "{count, plural, one {Not drawn in the Preview: {names} is soloed} other {Not drawn in the Preview: {names} are soloed}}",
+    slot: "description",
+    note: "Read by a screen reader as the description of a visual track's header while another visual track is soloed, so this one isn't drawn in the Preview (the export still draws it). On screen its name is dim; its Hide Track toggle shows only its own flag (a plain eye, unpressed), since solo changes nothing in the project. {names}: the soloed tracks' names, joined as the language joins a list; {count}: how many.",
+  },
+  "timeline.track.silenced.audio": {
+    text: "{count, plural, one {Not heard in the Preview: {names} is soloed} other {Not heard in the Preview: {names} are soloed}}",
+    slot: "description",
+    note: "As the visual one, for an audio track: another audio track is soloed, so this one isn't heard in the Preview (the export still plays it). Its name is dim; its Mute Track toggle shows only its own flag (a plain speaker, unpressed).",
+  },
+  "timeline.solo.status": {
+    text: "Solo changes the Preview only; exports include every track. Click to end solo",
     slot: "status",
-    note: "Words of the padlock badge in a track's header: the track is locked, so its clips can't be changed.",
+    note: "Status bar badge (headphones and the count of soloed tracks), its tooltip and the button's accessible name, while any track is soloed (Solo Track in the Timeline's headers). Each kind solos on its own: a soloed visual track keeps the other visual tracks out of the Preview, and audio still plays (and the other way round). Only the Preview skips them: exports and project.json never have solo. Clicking the badge runs Turn Off Solo at once (solo has no undo), so the words end with what the click does. The words say the two facts a person can't see from the badge: only the Preview changes, and exports keep every track (the Timeline's headers show which tracks are soloed; the badge's count says how many). Keep under the status slot's 80 characters.",
+  },
+  "command.timeline.soloOff": {
+    text: "Turn Off Solo",
+    slot: "menu",
+    note: "Command and menu item, shown while any track is soloed: takes solo off every track, so the Preview draws and plays every track that isn't hidden or muted again. The status bar's solo badge runs it too.",
+  },
+  "command.timeline.soloOff.does": {
+    text: "Brings every soloed-out track back into the Preview",
+    slot: "description",
+    note: "The line under the command palette's list: what Enter does on Turn Off Solo.",
   },
   "timeline.selected": {
     text: "{count, plural, one {# clip selected} other {# clips selected}}",

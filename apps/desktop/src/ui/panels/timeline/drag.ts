@@ -37,6 +37,9 @@ export interface DragStep {
   /** A move that landed elsewhere than asked: the outline where the pointer asks the clip to go
       (snapped, on a whole frame), in the lanes' box; null when it landed there. */
   ghost: { x: number; w: number; y: number } | null;
+  /** A move: the outline where the pointer asks the clip to go, wherever it lands (shown when
+      the operations refuse the move, a lock, so the clip stays put; #55). */
+  asked: { x: number; w: number; y: number } | null;
   /** The snap's line, when the edit landed on what it snapped to. */
   snapX: number | null;
   refused: LaneRefusal | null;
@@ -71,10 +74,16 @@ export function dragStep(
   const snapX = (to: { frame: number } | null) => (to ? frameX(view, to.frame) : null);
   if (d.edge) {
     const t = trimDrag(d.m, { clip: d.clip, edge: d.edge, frame: raw }, s);
-    return { call: t?.call ?? null, ghost: null, snapX: snapX(t?.to ?? null), refused: null };
+    return {
+      call: t?.call ?? null,
+      ghost: null,
+      asked: null,
+      snapX: snapX(t?.to ?? null),
+      refused: null,
+    };
   }
   const c = d.m.clips.get(d.clip);
-  if (!c) return { call: null, ghost: null, snapX: null, refused: null };
+  if (!c) return { call: null, ghost: null, asked: null, snapX: null, refused: null };
   const last = d.layout.lanes.length - 1;
   const lane = laneAtY(d.layout, p.y) ?? (p.y < 0 ? 0 : last);
   const move = moveDrag(d.m, { clip: d.clip, from: raw - d.grab, lane, with: d.with }, s);
@@ -82,11 +91,14 @@ export function dragStep(
   const elsewhere =
     move !== null &&
     (move.from !== move.wanted || (asked !== undefined && move.track !== asked.track));
+  const outline =
+    move === null
+      ? null
+      : { x: frameX(view, move.wanted), w: framesPx(view, c.end - c.from), y: asked?.y ?? 0 };
   return {
     call: move?.call ?? null,
-    ghost: elsewhere
-      ? { x: frameX(view, move.wanted), w: framesPx(view, c.end - c.from), y: asked?.y ?? 0 }
-      : null,
+    ghost: elsewhere ? outline : null,
+    asked: outline,
     snapX: snapX(move?.to ?? null),
     refused: move?.refused ?? null,
   };
